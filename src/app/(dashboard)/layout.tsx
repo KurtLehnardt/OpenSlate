@@ -4,6 +4,7 @@ import { HouseholdProvider } from '@/components/providers/household-provider'
 import { Sidebar } from '@/components/nav/sidebar'
 import { MobileNav } from '@/components/nav/mobile-nav'
 import { Header } from '@/components/nav/header'
+import { SleepMode } from '@/components/sleep/sleep-mode'
 
 export default async function DashboardLayout({
   children,
@@ -65,6 +66,7 @@ export default async function DashboardLayout({
         </div>
         <MobileNav />
       </div>
+      <SleepMode />
     </HouseholdProvider>
   )
 }

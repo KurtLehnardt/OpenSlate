@@ -2,6 +2,7 @@
 
 import { useHousehold } from '@/lib/hooks/use-household'
 import { ConnectionStatus } from '@/components/ui/connection-status'
+import { WeatherWidget } from '@/components/weather/weather-widget'
 
 export function Header() {
   const { household } = useHousehold()
@@ -11,7 +12,7 @@ export function Header() {
       <h2 className="text-lg font-semibold lg:text-xl">{household.name}</h2>
       <div className="flex items-center gap-3 text-sm text-muted-foreground">
         <ConnectionStatus />
-        <span aria-label="Weather placeholder">&#9728;&#65039; --&deg;</span>
+        <WeatherWidget location={household.location_zip || household.location_name} />
       </div>
     </header>
   )

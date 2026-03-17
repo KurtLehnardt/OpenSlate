@@ -76,6 +76,8 @@ export async function updateHousehold(formData: FormData) {
   const name = formData.get('name') as string
   const timezone = formData.get('timezone') as string
   const location = formData.get('location') as string
+  const sleepStart = formData.get('sleep_start') as string | null
+  const sleepEnd = formData.get('sleep_end') as string | null
 
   if (!name?.trim()) {
     return { error: 'Household name is required' }
@@ -99,6 +101,8 @@ export async function updateHousehold(formData: FormData) {
       name: name.trim(),
       timezone: timezone || 'America/New_York',
       location_name: location?.trim() || null,
+      sleep_start: sleepStart?.trim() || null,
+      sleep_end: sleepEnd?.trim() || null,
     })
     .eq('id', householdId)
 

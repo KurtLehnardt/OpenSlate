@@ -46,6 +46,11 @@ export function SettingsForm({ household }: { household: Household }) {
   const [timezone, setTimezone] = useState(household.timezone)
   const [deleteLoading, setDeleteLoading] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
+  const [sleepEnabled, setSleepEnabled] = useState(
+    !!(household.sleep_start && household.sleep_end)
+  )
+  const [sleepStart, setSleepStart] = useState(household.sleep_start ?? '21:00')
+  const [sleepEnd, setSleepEnd] = useState(household.sleep_end ?? '06:00')
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -56,6 +61,13 @@ export function SettingsForm({ household }: { household: Household }) {
     const formData = new FormData(e.currentTarget)
     formData.set('householdId', household.id)
     formData.set('timezone', timezone)
+    if (sleepEnabled) {
+      formData.set('sleep_start', sleepStart)
+      formData.set('sleep_end', sleepEnd)
+    } else {
+      formData.set('sleep_start', '')
+      formData.set('sleep_end', '')
+    }
 
     const result = await updateHousehold(formData)
 
@@ -135,6 +147,60 @@ export function SettingsForm({ household }: { household: Household }) {
               {loading ? 'Saving...' : 'Save Changes'}
             </Button>
           </form>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Sleep Mode</CardTitle>
+          <CardDescription>
+            Dim the display on a schedule. Tap anywhere to wake.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={sleepEnabled}
+              onClick={() => setSleepEnabled(!sleepEnabled)}
+              className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${
+                sleepEnabled ? 'bg-primary' : 'bg-muted'
+              }`}
+            >
+              <span
+                className={`pointer-events-none block h-6 w-6 rounded-full bg-background shadow-lg ring-0 transition-transform ${
+                  sleepEnabled ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+            <Label>Enable sleep mode</Label>
+          </div>
+
+          {sleepEnabled && (
+            <div className="grid grid-cols-2 gap-4">
+              <div className="space-y-2">
+                <Label htmlFor="sleep-start">Bedtime</Label>
+                <Input
+                  id="sleep-start"
+                  type="time"
+                  value={sleepStart}
+                  onChange={(e) => setSleepStart(e.target.value)}
+                  className="h-12"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="sleep-end">Wake time</Label>
+                <Input
+                  id="sleep-end"
+                  type="time"
+                  value={sleepEnd}
+                  onChange={(e) => setSleepEnd(e.target.value)}
+                  className="h-12"
+                />
+              </div>
+            </div>
+          )}
         </CardContent>
       </Card>
 

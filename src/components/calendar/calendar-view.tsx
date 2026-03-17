@@ -212,6 +212,7 @@ export function CalendarView({
           onEventClick={handleEventInstanceClick}
           onSlotClick={handleSlotClick}
           timezone={household.timezone}
+          location={household.location_zip || household.location_name}
         />
       )}
       {view === 'week' && (

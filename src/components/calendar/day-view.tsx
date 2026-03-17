@@ -1,8 +1,9 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState, useCallback } from 'react'
 import type { EventInstance } from '@/lib/recurrence'
 import type { Event, Member } from '@/types/database'
+import type { HourlyForecast } from '@/lib/weather'
 
 interface DayViewProps {
   events: EventInstance[]
@@ -11,6 +12,7 @@ interface DayViewProps {
   onEventClick: (event: EventInstance) => void
   onSlotClick: (date: Date) => void
   timezone: string
+  location?: string | null
 }
 
 const HOUR_HEIGHT = 80
@@ -80,11 +82,35 @@ export function DayView({
   members,
   onEventClick,
   onSlotClick,
+  location,
 }: DayViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const allDayEvents = events.filter((inst) => inst.event.all_day)
   const timedEvents = events.filter((inst) => !inst.event.all_day)
   const today = isToday(currentDate)
+  const [hourlyWeather, setHourlyWeather] = useState<Map<number, HourlyForecast>>(new Map())
+
+  const fetchHourlyWeather = useCallback(async () => {
+    if (!location) return
+    try {
+      const res = await fetch(`/api/weather?location=${encodeURIComponent(location)}`)
+      if (!res.ok) return
+      const data = await res.json()
+      const map = new Map<number, HourlyForecast>()
+      if (data.hourly) {
+        for (const h of data.hourly as HourlyForecast[]) {
+          map.set(h.hour, h)
+        }
+      }
+      setHourlyWeather(map)
+    } catch {
+      // silently fail - weather is optional
+    }
+  }, [location])
+
+  useEffect(() => {
+    fetchHourlyWeather()
+  }, [fetchHourlyWeather, currentDate])
 
   // Scroll to current time on mount
   useEffect(() => {
@@ -156,12 +182,15 @@ export function DayView({
                 className="absolute left-0 right-0 border-b border-border/50"
                 style={{ top: i * HOUR_HEIGHT, height: HOUR_HEIGHT }}
               >
-                {/* Weather placeholder slot */}
-                {/* TODO: Weather data slot for hour block */}
-
                 <div className="flex h-full">
                   <div className="w-16 lg:w-20 shrink-0 text-xs text-muted-foreground pr-2 pt-1 text-right border-r border-border/50">
-                    {formatHourLabel(hour)}
+                    <div>{formatHourLabel(hour)}</div>
+                    {hourlyWeather.has(hour) && (
+                      <div className="mt-0.5 text-[10px] leading-tight" title={hourlyWeather.get(hour)!.condition.description}>
+                        <span aria-hidden="true">{hourlyWeather.get(hour)!.emoji}</span>{' '}
+                        {hourlyWeather.get(hour)!.temp}&deg;
+                      </div>
+                    )}
                   </div>
                   <button
                     type="button"
