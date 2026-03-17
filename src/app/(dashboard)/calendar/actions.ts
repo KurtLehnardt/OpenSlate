@@ -184,13 +184,17 @@ export async function deleteEvent(eventId: string) {
 
   const { data: callerMember } = await admin
     .from('members')
-    .select('id')
+    .select('id, role')
     .eq('household_id', existingEvent.household_id)
     .eq('user_id', user.id)
     .single()
 
   if (!callerMember) {
     return { error: 'You are not a member of this household' }
+  }
+
+  if (callerMember.role !== 'admin') {
+    return { error: 'Only admins can delete events' }
   }
 
   const { error } = await admin.from('events').delete().eq('id', eventId)
@@ -232,14 +236,15 @@ export async function getEvents(
     return { error: 'You are not a member of this household', events: [] }
   }
 
-  // Fetch events in range, plus any recurring events that started before range
-  // (they might have occurrences within the range)
+  // Fetch events in range, plus recurring events whose start_time is within
+  // 1 year before the query range start (they might have occurrences within the range)
+  const recurringLowerBound = new Date(new Date(startDate).getTime() - 365 * 24 * 60 * 60 * 1000).toISOString()
   const { data: events, error } = await admin
     .from('events')
     .select('*, member:members!member_id(id, name, color)')
     .eq('household_id', householdId)
     .or(
-      `and(start_time.gte.${startDate},start_time.lte.${endDate}),recurrence_rule.not.is.null`
+      `and(start_time.gte.${startDate},start_time.lte.${endDate}),and(recurrence_rule.not.is.null,start_time.gte.${recurringLowerBound})`
     )
     .order('start_time', { ascending: true })
 

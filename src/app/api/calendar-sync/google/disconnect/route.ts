@@ -40,8 +40,9 @@ export async function POST(request: NextRequest) {
   }
 
   // Build query to find synced calendars
-  let query = admin
-    .from('synced_calendars')
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let query = (admin
+    .from('synced_calendars') as any)
     .select('id, oauth_token')
     .eq('household_id', member.household_id)
     .eq('member_id', member.id)
@@ -84,7 +85,8 @@ export async function POST(request: NextRequest) {
   }
 
   // Delete synced_calendar rows (cascade will delete synced_events)
-  const calendarIds = calendars.map((c) => c.id)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const calendarIds = calendars.map((c: any) => c.id)
   const { error: deleteError } = await admin
     .from('synced_calendars')
     .delete()

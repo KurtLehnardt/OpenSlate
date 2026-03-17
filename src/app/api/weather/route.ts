@@ -1,9 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getWeatherData } from '@/lib/weather'
+import { createClient } from '@/lib/supabase/server'
 
 export const dynamic = 'force-dynamic'
 
 export async function GET(request: NextRequest) {
+  // Auth check
+  const supabase = await createClient()
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return NextResponse.json({ error: 'Not authenticated' }, { status: 401 })
+  }
+
   const { searchParams } = request.nextUrl
   const location = searchParams.get('location')
 

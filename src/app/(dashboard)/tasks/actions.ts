@@ -310,6 +310,38 @@ export async function uncompleteTask(completionId: string) {
 
   const admin = createAdminClient()
 
+  // Fetch completion to get task_id, then verify household membership
+  const { data: completion } = await admin
+    .from('task_completions')
+    .select('id, task_id')
+    .eq('id', completionId)
+    .single()
+
+  if (!completion) {
+    return { error: 'Completion not found' }
+  }
+
+  const { data: task } = await admin
+    .from('tasks')
+    .select('household_id')
+    .eq('id', completion.task_id)
+    .single()
+
+  if (!task) {
+    return { error: 'Task not found' }
+  }
+
+  const { data: callerMember } = await admin
+    .from('members')
+    .select('id')
+    .eq('household_id', task.household_id)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household' }
+  }
+
   const { error } = await admin
     .from('task_completions')
     .delete()
@@ -348,12 +380,14 @@ export async function getCompletions(householdId: string, date: string) {
   }
 
   // Get completions for the given date (start of day to end of day)
+  // Use a single JOINed query instead of two separate queries + JS filter
   const startOfDay = `${date}T00:00:00.000Z`
   const endOfDay = `${date}T23:59:59.999Z`
 
   const { data: completions, error } = await admin
     .from('task_completions')
-    .select('*')
+    .select('*, tasks!inner(household_id)')
+    .eq('tasks.household_id', householdId)
     .gte('completed_at', startOfDay)
     .lte('completed_at', endOfDay)
 
@@ -361,16 +395,7 @@ export async function getCompletions(householdId: string, date: string) {
     return { error: error.message, completions: [] }
   }
 
-  // Filter to only completions for tasks in this household
-  const { data: householdTasks } = await admin
-    .from('tasks')
-    .select('id')
-    .eq('household_id', householdId)
-
-  const taskIds = new Set((householdTasks ?? []).map((t) => t.id))
-  const filtered = (completions ?? []).filter((c) => taskIds.has(c.task_id))
-
-  return { completions: filtered }
+  return { completions: completions ?? [] }
 }
 
 export async function resetDailyTasks() {

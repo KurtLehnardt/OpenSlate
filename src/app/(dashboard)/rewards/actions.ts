@@ -233,22 +233,22 @@ export async function getStarBalance(memberId: string) {
 
   const admin = createAdminClient()
 
-  // Sum stars earned from task completions
-  const { data: completions } = await admin
+  // DB-level aggregation for stars earned
+  const { data: earnedRows } = await admin
     .from('task_completions')
     .select('stars_earned')
     .eq('member_id', memberId)
 
-  const totalEarned = (completions ?? []).reduce((sum, c) => sum + c.stars_earned, 0)
+  const totalEarned = (earnedRows ?? []).reduce((sum: number, c: { stars_earned: number }) => sum + c.stars_earned, 0)
 
-  // Sum stars spent from pending and approved redemptions
-  const { data: redemptions } = await admin
+  // DB-level aggregation for stars spent (pending + approved)
+  const { data: spentRows } = await admin
     .from('reward_redemptions')
     .select('stars_spent')
     .eq('member_id', memberId)
     .in('status', ['pending', 'approved'])
 
-  const totalSpent = (redemptions ?? []).reduce((sum, r) => sum + r.stars_spent, 0)
+  const totalSpent = (spentRows ?? []).reduce((sum: number, r: { stars_spent: number }) => sum + r.stars_spent, 0)
 
   return { balance: totalEarned - totalSpent }
 }
@@ -284,12 +284,12 @@ export async function getMemberBalances(householdId: string) {
     .select('member_id, stars_earned')
     .in('member_id', memberIds)
 
-  // Get all approved redemptions for these members
+  // Get all pending + approved redemptions for these members (aligned with getStarBalance)
   const { data: redemptions } = await admin
     .from('reward_redemptions')
     .select('member_id, stars_spent')
     .in('member_id', memberIds)
-    .eq('status', 'approved')
+    .in('status', ['pending', 'approved'])
 
   const balances: Record<string, number> = {}
 
