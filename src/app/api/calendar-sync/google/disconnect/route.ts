@@ -43,7 +43,7 @@ export async function POST(request: NextRequest) {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let query = (admin
     .from('synced_calendars') as any)
-    .select('id, oauth_token')
+    .select('id')
     .eq('household_id', member.household_id)
     .eq('member_id', member.id)
     .eq('provider', 'google')
@@ -70,10 +70,18 @@ export async function POST(request: NextRequest) {
   }
 
   // Revoke token (only need to do this once since all calendars share the same token)
-  const firstCalendar = calendars[0]
-  if (firstCalendar.oauth_token) {
+  // Read token from synced_calendar_tokens
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const firstCalendar = calendars[0] as any
+  const { data: tokenRow } = await admin
+    .from('synced_calendar_tokens')
+    .select('oauth_token')
+    .eq('synced_calendar_id', firstCalendar.id)
+    .single()
+
+  if (tokenRow?.oauth_token) {
     try {
-      const accessToken = decrypt(firstCalendar.oauth_token)
+      const accessToken = decrypt(tokenRow.oauth_token)
       await fetch(
         `https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(accessToken)}`,
         { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }
@@ -84,7 +92,7 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  // Delete synced_calendar rows (cascade will delete synced_events)
+  // Delete synced_calendar rows (cascade will delete synced_events and synced_calendar_tokens)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const calendarIds = calendars.map((c: any) => c.id)
   const { error: deleteError } = await admin

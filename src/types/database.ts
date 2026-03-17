@@ -15,6 +15,7 @@ export interface Database {
           sleep_start: string | null
           sleep_end: string | null
           parental_lock_pin_hash: string | null
+          parental_lock_pin_salt: string | null
           settings: Json
           created_at: string
           updated_at: string
@@ -28,6 +29,7 @@ export interface Database {
           sleep_start?: string | null
           sleep_end?: string | null
           parental_lock_pin_hash?: string | null
+          parental_lock_pin_salt?: string | null
           settings?: Json
           created_at?: string
           updated_at?: string
@@ -41,6 +43,7 @@ export interface Database {
           sleep_start?: string | null
           sleep_end?: string | null
           parental_lock_pin_hash?: string | null
+          parental_lock_pin_salt?: string | null
           settings?: Json
           created_at?: string
           updated_at?: string
@@ -771,6 +774,35 @@ export interface Database {
           }
         ]
       }
+      synced_calendar_tokens: {
+        Row: {
+          synced_calendar_id: string
+          oauth_token: string | null
+          oauth_refresh_token: string | null
+          updated_at: string
+        }
+        Insert: {
+          synced_calendar_id: string
+          oauth_token?: string | null
+          oauth_refresh_token?: string | null
+          updated_at?: string
+        }
+        Update: {
+          synced_calendar_id?: string
+          oauth_token?: string | null
+          oauth_refresh_token?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'synced_calendar_tokens_synced_calendar_id_fkey'
+            columns: ['synced_calendar_id']
+            isOneToOne: true
+            referencedRelation: 'synced_calendars'
+            referencedColumns: ['id']
+          }
+        ]
+      }
       synced_calendars: {
         Row: {
           id: string
@@ -780,8 +812,6 @@ export interface Database {
           external_id: string | null
           display_name: string
           color: string | null
-          oauth_token: string | null
-          oauth_refresh_token: string | null
           last_synced_at: string | null
           sync_interval_minutes: number
           is_active: boolean
@@ -796,8 +826,6 @@ export interface Database {
           external_id?: string | null
           display_name: string
           color?: string | null
-          oauth_token?: string | null
-          oauth_refresh_token?: string | null
           last_synced_at?: string | null
           sync_interval_minutes?: number
           is_active?: boolean
@@ -812,8 +840,6 @@ export interface Database {
           external_id?: string | null
           display_name?: string
           color?: string | null
-          oauth_token?: string | null
-          oauth_refresh_token?: string | null
           last_synced_at?: string | null
           sync_interval_minutes?: number
           is_active?: boolean
@@ -1035,6 +1061,7 @@ export type Recipe = Tables<'recipes'>
 export type Meal = Tables<'meals'>
 
 export type SyncedCalendar = Tables<'synced_calendars'>
+export type SyncedCalendarToken = Tables<'synced_calendar_tokens'>
 export type SyncedEvent = Tables<'synced_events'>
 export type CalendarProvider = 'google' | 'ics'
 

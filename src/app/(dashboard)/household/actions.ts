@@ -207,7 +207,8 @@ export async function deleteHousehold(householdId: string) {
 
 export async function updateParentalLockPin(
   householdId: string,
-  pinHash: string | null
+  pinHash: string | null,
+  pinSalt: string | null
 ) {
   const supabase = await createClient()
 
@@ -235,7 +236,7 @@ export async function updateParentalLockPin(
 
   const { error } = await admin
     .from('households')
-    .update({ parental_lock_pin_hash: pinHash })
+    .update({ parental_lock_pin_hash: pinHash, parental_lock_pin_salt: pinSalt })
     .eq('id', householdId)
 
   if (error) {

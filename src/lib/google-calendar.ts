@@ -137,37 +137,46 @@ export async function fetchGoogleEvents(
 
 /**
  * Orchestrate a full sync for a single synced calendar:
- * 1. Refresh the access token
- * 2. Fetch events for the next 90 days
- * 3. Upsert events into synced_events
- * 4. Update last_synced_at
+ * 1. Read tokens from synced_calendar_tokens
+ * 2. Refresh the access token
+ * 3. Fetch events for the next 90 days
+ * 4. Upsert events into synced_events
+ * 5. Update last_synced_at
  */
 export async function syncGoogleCalendar(
-  syncedCalendar: SyncedCalendar & { oauth_refresh_token?: string; oauth_token?: string },
+  syncedCalendar: SyncedCalendar,
   admin: SupabaseClient
 ): Promise<void> {
-  if (!syncedCalendar.oauth_refresh_token) {
+  // 1. Read tokens from synced_calendar_tokens
+  const { data: tokenRow } = await admin
+    .from('synced_calendar_tokens')
+    .select('oauth_token, oauth_refresh_token')
+    .eq('synced_calendar_id', syncedCalendar.id)
+    .single()
+
+  if (!tokenRow?.oauth_refresh_token) {
     throw new Error(
       `No refresh token for synced calendar ${syncedCalendar.id}`
     )
   }
 
-  // 1. Refresh token
+  // 2. Refresh token
   const { accessToken, encryptedAccessToken, newEncryptedRefreshToken } =
-    await refreshAccessToken(syncedCalendar.oauth_refresh_token)
+    await refreshAccessToken(tokenRow.oauth_refresh_token)
 
-  // Update stored tokens
+  // Update stored tokens in synced_calendar_tokens
   const tokenUpdate: Record<string, string> = {
     oauth_token: encryptedAccessToken,
+    updated_at: new Date().toISOString(),
   }
   if (newEncryptedRefreshToken) {
     tokenUpdate.oauth_refresh_token = newEncryptedRefreshToken
   }
 
   await admin
-    .from('synced_calendars')
+    .from('synced_calendar_tokens')
     .update(tokenUpdate)
-    .eq('id', syncedCalendar.id)
+    .eq('synced_calendar_id', syncedCalendar.id)
 
   // 2. Fetch events for next 90 days
   const now = new Date()

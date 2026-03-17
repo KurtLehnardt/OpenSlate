@@ -103,7 +103,7 @@ function PinSetup({
       setError('PIN must be 4 digits')
       return
     }
-    const valid = await verifyPin(currentPin, household.parental_lock_pin_hash!)
+    const valid = await verifyPin(currentPin, household.parental_lock_pin_hash!, household.parental_lock_pin_salt!)
     if (!valid) {
       setError('Incorrect PIN')
       return
@@ -128,8 +128,8 @@ function PinSetup({
     }
     setSaving(true)
     try {
-      const hash = await hashPin(newPin)
-      const result = await updateParentalLockPin(household.id, hash)
+      const { hash, salt } = await hashPin(newPin)
+      const result = await updateParentalLockPin(household.id, hash, salt)
       if (result?.error) {
         setError(result.error)
       } else {
@@ -148,14 +148,14 @@ function PinSetup({
       setError('Enter current PIN to disable')
       return
     }
-    const valid = await verifyPin(currentPin, household.parental_lock_pin_hash!)
+    const valid = await verifyPin(currentPin, household.parental_lock_pin_hash!, household.parental_lock_pin_salt!)
     if (!valid) {
       setError('Incorrect PIN')
       return
     }
     setSaving(true)
     try {
-      const result = await updateParentalLockPin(household.id, null)
+      const result = await updateParentalLockPin(household.id, null, null)
       if (result?.error) {
         setError(result.error)
       } else {

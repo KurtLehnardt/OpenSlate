@@ -185,9 +185,9 @@ export async function GET(request: NextRequest) {
     console.error('Calendar list fetch error:', err)
   }
 
-  // Store calendars in synced_calendars
+  // Store calendars in synced_calendars, tokens in synced_calendar_tokens
   for (const cal of calendars) {
-    const { error } = await admin.from('synced_calendars').upsert(
+    const { data: upsertedCal, error } = await admin.from('synced_calendars').upsert(
       {
         household_id: householdId,
         member_id: memberId,
@@ -195,30 +195,44 @@ export async function GET(request: NextRequest) {
         external_id: cal.id,
         display_name: cal.summary,
         color: cal.backgroundColor || null,
-        oauth_token: encryptedAccessToken,
-        oauth_refresh_token: encryptedRefreshToken,
         is_active: true,
       },
       { onConflict: 'household_id,provider,external_id' }
-    )
+    ).select('id').single()
 
     if (error) {
       console.error(`Failed to upsert calendar ${cal.id}:`, error)
+      continue
+    }
+
+    // Store tokens in separate table
+    if (upsertedCal) {
+      await admin.from('synced_calendar_tokens').upsert({
+        synced_calendar_id: upsertedCal.id,
+        oauth_token: encryptedAccessToken,
+        oauth_refresh_token: encryptedRefreshToken,
+      }, { onConflict: 'synced_calendar_id' })
     }
   }
 
   // If no calendars found, still store a primary entry so tokens are saved
   if (calendars.length === 0) {
-    await admin.from('synced_calendars').insert({
+    const { data: insertedCal } = await admin.from('synced_calendars').insert({
       household_id: householdId,
       member_id: memberId,
       provider: 'google',
       external_id: 'primary',
       display_name: 'Google Calendar',
-      oauth_token: encryptedAccessToken,
-      oauth_refresh_token: encryptedRefreshToken,
       is_active: true,
-    })
+    }).select('id').single()
+
+    if (insertedCal) {
+      await admin.from('synced_calendar_tokens').insert({
+        synced_calendar_id: insertedCal.id,
+        oauth_token: encryptedAccessToken,
+        oauth_refresh_token: encryptedRefreshToken,
+      })
+    }
   }
 
   return NextResponse.redirect(
