@@ -45,6 +45,7 @@ export interface Database {
           created_at?: string
           updated_at?: string
         }
+        Relationships: []
       }
       members: {
         Row: {
@@ -83,6 +84,7 @@ export interface Database {
           created_at?: string
           updated_at?: string
         }
+        Relationships: []
       }
       events: {
         Row: {
@@ -133,6 +135,7 @@ export interface Database {
           created_at?: string
           updated_at?: string
         }
+        Relationships: []
       }
       tasks: {
         Row: {
@@ -171,6 +174,7 @@ export interface Database {
           created_at?: string
           updated_at?: string
         }
+        Relationships: []
       }
       task_completions: {
         Row: {
@@ -194,6 +198,7 @@ export interface Database {
           completed_at?: string
           stars_earned?: number
         }
+        Relationships: []
       }
       lists: {
         Row: {
@@ -223,6 +228,7 @@ export interface Database {
           created_at?: string
           updated_at?: string
         }
+        Relationships: []
       }
       list_items: {
         Row: {
@@ -249,6 +255,7 @@ export interface Database {
           sort_order?: number
           created_at?: string
         }
+        Relationships: []
       }
       household_invites: {
         Row: {
@@ -284,6 +291,7 @@ export interface Database {
           created_by?: string
           created_at?: string
         }
+        Relationships: []
       }
     }
     Views: {
