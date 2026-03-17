@@ -500,6 +500,99 @@ export interface Database {
         }
         Relationships: []
       }
+      albums: {
+        Row: {
+          id: string
+          household_id: string
+          title: string
+          is_screensaver: boolean
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          title: string
+          is_screensaver?: boolean
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          household_id?: string
+          title?: string
+          is_screensaver?: boolean
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'albums_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: false
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      media: {
+        Row: {
+          id: string
+          household_id: string
+          type: string
+          storage_path: string
+          thumbnail_path: string | null
+          duration_seconds: number | null
+          file_size_bytes: number
+          album_id: string | null
+          uploaded_by: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          type: string
+          storage_path: string
+          thumbnail_path?: string | null
+          duration_seconds?: number | null
+          file_size_bytes: number
+          album_id?: string | null
+          uploaded_by?: string | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          household_id?: string
+          type?: string
+          storage_path?: string
+          thumbnail_path?: string | null
+          duration_seconds?: number | null
+          file_size_bytes?: number
+          album_id?: string | null
+          uploaded_by?: string | null
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'media_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: false
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'media_album_id_fkey'
+            columns: ['album_id']
+            isOneToOne: false
+            referencedRelation: 'albums'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'media_uploaded_by_fkey'
+            columns: ['uploaded_by']
+            isOneToOne: false
+            referencedRelation: 'members'
+            referencedColumns: ['id']
+          }
+        ]
+      }
     }
     Views: {
       [_ in never]: never
@@ -529,6 +622,10 @@ export type HouseholdInvite = Tables<'household_invites'>
 export type Reward = Tables<'rewards'>
 export type RewardRedemption = Tables<'reward_redemptions'>
 export type DeviceLink = Tables<'device_links'>
+
+export type Album = Tables<'albums'>
+export type Media = Tables<'media'>
+export type MediaType = 'photo' | 'video'
 
 export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack'
 export type RecipeSource = 'manual' | 'ai_generated' | 'imported'
