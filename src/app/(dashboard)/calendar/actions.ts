@@ -1,0 +1,236 @@
+'use server'
+
+import { revalidatePath } from 'next/cache'
+import { createClient } from '@/lib/supabase/server'
+
+export async function createEvent(formData: FormData) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated' }
+  }
+
+  const householdId = formData.get('householdId') as string
+  const title = formData.get('title') as string
+  const description = formData.get('description') as string | null
+  const startTime = formData.get('start_time') as string
+  const endTime = formData.get('end_time') as string | null
+  const allDay = formData.get('all_day') === 'true'
+  const memberId = formData.get('member_id') as string | null
+  const location = formData.get('location') as string | null
+  const colorOverride = formData.get('color_override') as string | null
+  const recurrenceRule = formData.get('recurrence_rule') as string | null
+
+  if (!title?.trim()) {
+    return { error: 'Title is required' }
+  }
+
+  if (!startTime) {
+    return { error: 'Start time is required' }
+  }
+
+  // Verify caller belongs to household
+  const { data: callerMember } = await supabase
+    .from('members')
+    .select('id')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household' }
+  }
+
+  const { data: event, error } = await supabase
+    .from('events')
+    .insert({
+      household_id: householdId,
+      title: title.trim(),
+      description: description?.trim() || null,
+      start_time: startTime,
+      end_time: endTime || null,
+      all_day: allDay,
+      member_id: memberId || null,
+      location: location?.trim() || null,
+      color_override: colorOverride || null,
+      recurrence_rule: recurrenceRule || null,
+    })
+    .select()
+    .single()
+
+  if (error) {
+    return { error: error.message }
+  }
+
+  revalidatePath('/calendar')
+  return { success: true, event }
+}
+
+export async function updateEvent(formData: FormData) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated' }
+  }
+
+  const eventId = formData.get('eventId') as string
+  const title = formData.get('title') as string
+  const description = formData.get('description') as string | null
+  const startTime = formData.get('start_time') as string
+  const endTime = formData.get('end_time') as string | null
+  const allDay = formData.get('all_day') === 'true'
+  const memberId = formData.get('member_id') as string | null
+  const location = formData.get('location') as string | null
+  const colorOverride = formData.get('color_override') as string | null
+  const recurrenceRule = formData.get('recurrence_rule') as string | null
+
+  if (!title?.trim()) {
+    return { error: 'Title is required' }
+  }
+
+  if (!startTime) {
+    return { error: 'Start time is required' }
+  }
+
+  // Verify the event exists and caller has access
+  const { data: existingEvent } = await supabase
+    .from('events')
+    .select('household_id')
+    .eq('id', eventId)
+    .single()
+
+  if (!existingEvent) {
+    return { error: 'Event not found' }
+  }
+
+  const { data: callerMember } = await supabase
+    .from('members')
+    .select('id')
+    .eq('household_id', existingEvent.household_id)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household' }
+  }
+
+  const { data: event, error } = await supabase
+    .from('events')
+    .update({
+      title: title.trim(),
+      description: description?.trim() || null,
+      start_time: startTime,
+      end_time: endTime || null,
+      all_day: allDay,
+      member_id: memberId || null,
+      location: location?.trim() || null,
+      color_override: colorOverride || null,
+      recurrence_rule: recurrenceRule || null,
+    })
+    .eq('id', eventId)
+    .select()
+    .single()
+
+  if (error) {
+    return { error: error.message }
+  }
+
+  revalidatePath('/calendar')
+  return { success: true, event }
+}
+
+export async function deleteEvent(eventId: string) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated' }
+  }
+
+  // Verify the event exists and caller has access
+  const { data: existingEvent } = await supabase
+    .from('events')
+    .select('household_id')
+    .eq('id', eventId)
+    .single()
+
+  if (!existingEvent) {
+    return { error: 'Event not found' }
+  }
+
+  const { data: callerMember } = await supabase
+    .from('members')
+    .select('id')
+    .eq('household_id', existingEvent.household_id)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household' }
+  }
+
+  const { error } = await supabase.from('events').delete().eq('id', eventId)
+
+  if (error) {
+    return { error: error.message }
+  }
+
+  revalidatePath('/calendar')
+  return { success: true }
+}
+
+export async function getEvents(
+  householdId: string,
+  startDate: string,
+  endDate: string
+) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated', events: [] }
+  }
+
+  // Verify caller belongs to household
+  const { data: callerMember } = await supabase
+    .from('members')
+    .select('id')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household', events: [] }
+  }
+
+  // Fetch events in range, plus any recurring events that started before range
+  // (they might have occurrences within the range)
+  const { data: events, error } = await supabase
+    .from('events')
+    .select('*, member:members!member_id(id, name, color)')
+    .eq('household_id', householdId)
+    .or(
+      `and(start_time.gte.${startDate},start_time.lte.${endDate}),recurrence_rule.not.is.null`
+    )
+    .order('start_time', { ascending: true })
+
+  if (error) {
+    return { error: error.message, events: [] }
+  }
+
+  return { events: events ?? [] }
+}

@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation'
 import { CalendarDays, CheckSquare, List, Users, Settings } from 'lucide-react'
 
 const navItems = [
-  { href: '/dashboard', label: 'Calendar', icon: CalendarDays },
+  { href: '/calendar', label: 'Calendar', icon: CalendarDays },
   { href: '/dashboard/tasks', label: 'Tasks', icon: CheckSquare },
   { href: '/dashboard/lists', label: 'Lists', icon: List },
   { href: '/household/members', label: 'Household', icon: Users },
