@@ -8,6 +8,7 @@ import { getTasks, getCompletions, completeTask, uncompleteTask, deleteTask } fr
 import { TaskFormDialog } from '@/components/tasks/task-form'
 import { MemberProgress } from '@/components/tasks/member-progress'
 import { CompletionAnimation } from '@/components/tasks/completion-animation'
+import { TasksWallView } from '@/components/tasks/tasks-wall-view'
 import type { Task, TaskCompletion, Member } from '@/types/database'
 
 interface TaskWithMember extends Task {
@@ -47,6 +48,7 @@ export function TasksView({ initialTasks, initialCompletions }: TasksViewProps) 
   const [collapsedCategories, setCollapsedCategories] = useState<Set<string>>(new Set())
   const [animatingTaskId, setAnimatingTaskId] = useState<string | null>(null)
   const [animatingStarValue, setAnimatingStarValue] = useState(1)
+  const [viewMode, setViewMode] = useState<'list' | 'wall'>('list')
   const [isPending, startTransition] = useTransition()
 
   const today = new Date().toISOString().slice(0, 10)
@@ -147,14 +149,71 @@ export function TasksView({ initialTasks, initialCompletions }: TasksViewProps) 
     })
   }
 
+  if (viewMode === 'wall') {
+    return (
+      <div>
+        {/* Floating toggle to switch back to list */}
+        <div className="fixed top-4 right-4 z-50">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setViewMode('list')}
+            className="min-h-[40px] bg-background/80 backdrop-blur-sm"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-2">
+              <line x1="8" y1="6" x2="21" y2="6" />
+              <line x1="8" y1="12" x2="21" y2="12" />
+              <line x1="8" y1="18" x2="21" y2="18" />
+              <line x1="3" y1="6" x2="3.01" y2="6" />
+              <line x1="3" y1="12" x2="3.01" y2="12" />
+              <line x1="3" y1="18" x2="3.01" y2="18" />
+            </svg>
+            List View
+          </Button>
+        </div>
+        <TasksWallView
+          members={members}
+          tasks={tasks}
+          completions={completions}
+          currentMemberId={currentMember.id}
+          onToggleComplete={handleToggleComplete}
+          animatingTaskId={animatingTaskId}
+          animatingStarValue={animatingStarValue}
+          onAnimationComplete={() => setAnimatingTaskId(null)}
+          isPending={isPending}
+        />
+        <TaskFormDialog
+          open={showForm}
+          onOpenChange={setShowForm}
+          task={editingTask}
+          onSaved={refreshData}
+        />
+      </div>
+    )
+  }
+
   return (
     <div className="space-y-6 max-w-2xl mx-auto">
       {/* Header */}
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">Tasks</h1>
-        <Button onClick={() => { setEditingTask(undefined); setShowForm(true) }} className="min-h-[48px]">
-          + Add Task
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setViewMode('wall')}
+            className="min-h-[48px]"
+            title="Wall Display"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="3" width="7" height="18" rx="1" />
+              <rect x="14" y="3" width="7" height="18" rx="1" />
+            </svg>
+          </Button>
+          <Button onClick={() => { setEditingTask(undefined); setShowForm(true) }} className="min-h-[48px]">
+            + Add Task
+          </Button>
+        </div>
       </div>
 
       {/* Member progress */}

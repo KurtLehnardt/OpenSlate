@@ -1,0 +1,523 @@
+'use server'
+
+import { revalidatePath } from 'next/cache'
+import { createClient } from '@/lib/supabase/server'
+
+export async function getLists(householdId: string) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated', lists: [] }
+  }
+
+  const { data: callerMember } = await supabase
+    .from('members')
+    .select('id')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household', lists: [] }
+  }
+
+  const { data: lists, error } = await supabase
+    .from('lists')
+    .select('*')
+    .eq('household_id', householdId)
+    .order('sort_order', { ascending: true })
+
+  if (error) {
+    return { error: error.message, lists: [] }
+  }
+
+  // Get item counts for each list
+  const listsWithCounts = await Promise.all(
+    (lists ?? []).map(async (list) => {
+      const { count: totalCount } = await supabase
+        .from('list_items')
+        .select('*', { count: 'exact', head: true })
+        .eq('list_id', list.id)
+
+      const { count: checkedCount } = await supabase
+        .from('list_items')
+        .select('*', { count: 'exact', head: true })
+        .eq('list_id', list.id)
+        .eq('checked', true)
+
+      return {
+        ...list,
+        item_count: totalCount ?? 0,
+        checked_count: checkedCount ?? 0,
+      }
+    })
+  )
+
+  return { lists: listsWithCounts }
+}
+
+export async function getListWithItems(listId: string) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated' }
+  }
+
+  const { data: list, error: listError } = await supabase
+    .from('lists')
+    .select('*')
+    .eq('id', listId)
+    .single()
+
+  if (listError || !list) {
+    return { error: 'List not found' }
+  }
+
+  const { data: callerMember } = await supabase
+    .from('members')
+    .select('id')
+    .eq('household_id', list.household_id)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household' }
+  }
+
+  const { data: items, error: itemsError } = await supabase
+    .from('list_items')
+    .select('*')
+    .eq('list_id', listId)
+    .order('sort_order', { ascending: true })
+
+  if (itemsError) {
+    return { error: itemsError.message }
+  }
+
+  return { list, items: items ?? [] }
+}
+
+export async function createList(formData: FormData) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated' }
+  }
+
+  const householdId = formData.get('householdId') as string
+  const name = formData.get('name') as string
+
+  if (!name?.trim()) {
+    return { error: 'Name is required' }
+  }
+
+  const { data: callerMember } = await supabase
+    .from('members')
+    .select('id')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household' }
+  }
+
+  // Get max sort_order
+  const { data: existing } = await supabase
+    .from('lists')
+    .select('sort_order')
+    .eq('household_id', householdId)
+    .order('sort_order', { ascending: false })
+    .limit(1)
+
+  const nextOrder = existing && existing.length > 0 ? existing[0].sort_order + 1 : 0
+
+  const { data: list, error } = await supabase
+    .from('lists')
+    .insert({
+      household_id: householdId,
+      name: name.trim(),
+      sort_order: nextOrder,
+    })
+    .select()
+    .single()
+
+  if (error) {
+    return { error: error.message }
+  }
+
+  revalidatePath('/lists')
+  return { success: true, list }
+}
+
+export async function updateList(formData: FormData) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated' }
+  }
+
+  const listId = formData.get('listId') as string
+  const name = formData.get('name') as string
+
+  if (!name?.trim()) {
+    return { error: 'Name is required' }
+  }
+
+  const { data: existingList } = await supabase
+    .from('lists')
+    .select('household_id')
+    .eq('id', listId)
+    .single()
+
+  if (!existingList) {
+    return { error: 'List not found' }
+  }
+
+  const { data: callerMember } = await supabase
+    .from('members')
+    .select('id')
+    .eq('household_id', existingList.household_id)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household' }
+  }
+
+  const { data: list, error } = await supabase
+    .from('lists')
+    .update({ name: name.trim() })
+    .eq('id', listId)
+    .select()
+    .single()
+
+  if (error) {
+    return { error: error.message }
+  }
+
+  revalidatePath('/lists')
+  return { success: true, list }
+}
+
+export async function deleteList(listId: string) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated' }
+  }
+
+  const { data: existingList } = await supabase
+    .from('lists')
+    .select('household_id, is_default')
+    .eq('id', listId)
+    .single()
+
+  if (!existingList) {
+    return { error: 'List not found' }
+  }
+
+  if (existingList.is_default) {
+    return { error: 'Cannot delete the default list' }
+  }
+
+  const { data: callerMember } = await supabase
+    .from('members')
+    .select('id, role')
+    .eq('household_id', existingList.household_id)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household' }
+  }
+
+  if (callerMember.role !== 'admin') {
+    return { error: 'Only admins can delete lists' }
+  }
+
+  // Delete items first
+  await supabase.from('list_items').delete().eq('list_id', listId)
+
+  const { error } = await supabase.from('lists').delete().eq('id', listId)
+
+  if (error) {
+    return { error: error.message }
+  }
+
+  revalidatePath('/lists')
+  return { success: true }
+}
+
+export async function addItem(formData: FormData) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated' }
+  }
+
+  const listId = formData.get('list_id') as string
+  const text = formData.get('text') as string
+
+  if (!text?.trim()) {
+    return { error: 'Text is required' }
+  }
+
+  const { data: list } = await supabase
+    .from('lists')
+    .select('household_id')
+    .eq('id', listId)
+    .single()
+
+  if (!list) {
+    return { error: 'List not found' }
+  }
+
+  const { data: callerMember } = await supabase
+    .from('members')
+    .select('id')
+    .eq('household_id', list.household_id)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household' }
+  }
+
+  // Get max sort_order for unchecked items
+  const { data: existing } = await supabase
+    .from('list_items')
+    .select('sort_order')
+    .eq('list_id', listId)
+    .eq('checked', false)
+    .order('sort_order', { ascending: false })
+    .limit(1)
+
+  const nextOrder = existing && existing.length > 0 ? existing[0].sort_order + 1 : 0
+
+  const { data: item, error } = await supabase
+    .from('list_items')
+    .insert({
+      list_id: listId,
+      text: text.trim(),
+      sort_order: nextOrder,
+    })
+    .select()
+    .single()
+
+  if (error) {
+    return { error: error.message }
+  }
+
+  revalidatePath('/lists')
+  return { success: true, item }
+}
+
+export async function updateItem(formData: FormData) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated' }
+  }
+
+  const itemId = formData.get('itemId') as string
+  const text = formData.get('text') as string | null
+  const checkedStr = formData.get('checked') as string | null
+
+  const updateData: Record<string, unknown> = {}
+  if (text !== null) updateData.text = text.trim()
+  if (checkedStr !== null) updateData.checked = checkedStr === 'true'
+
+  const { data: item, error } = await supabase
+    .from('list_items')
+    .update(updateData)
+    .eq('id', itemId)
+    .select()
+    .single()
+
+  if (error) {
+    return { error: error.message }
+  }
+
+  revalidatePath('/lists')
+  return { success: true, item }
+}
+
+export async function deleteItem(itemId: string) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated' }
+  }
+
+  const { error } = await supabase.from('list_items').delete().eq('id', itemId)
+
+  if (error) {
+    return { error: error.message }
+  }
+
+  revalidatePath('/lists')
+  return { success: true }
+}
+
+export async function toggleItem(itemId: string) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated' }
+  }
+
+  // Get current state
+  const { data: item } = await supabase
+    .from('list_items')
+    .select('checked')
+    .eq('id', itemId)
+    .single()
+
+  if (!item) {
+    return { error: 'Item not found' }
+  }
+
+  const { data: updated, error } = await supabase
+    .from('list_items')
+    .update({ checked: !item.checked })
+    .eq('id', itemId)
+    .select()
+    .single()
+
+  if (error) {
+    return { error: error.message }
+  }
+
+  revalidatePath('/lists')
+  return { success: true, item: updated }
+}
+
+export async function reorderItems(items: { id: string; sort_order: number }[]) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated' }
+  }
+
+  // Batch update sort orders
+  const results = await Promise.all(
+    items.map(({ id, sort_order }) =>
+      supabase.from('list_items').update({ sort_order }).eq('id', id)
+    )
+  )
+
+  const failed = results.find((r) => r.error)
+  if (failed?.error) {
+    return { error: failed.error.message }
+  }
+
+  revalidatePath('/lists')
+  return { success: true }
+}
+
+export async function clearChecked(listId: string) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated' }
+  }
+
+  const { error } = await supabase
+    .from('list_items')
+    .delete()
+    .eq('list_id', listId)
+    .eq('checked', true)
+
+  if (error) {
+    return { error: error.message }
+  }
+
+  revalidatePath('/lists')
+  return { success: true }
+}
+
+export async function ensureDefaultList(householdId: string) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated' }
+  }
+
+  // Check if any lists exist
+  const { data: existing } = await supabase
+    .from('lists')
+    .select('id')
+    .eq('household_id', householdId)
+    .limit(1)
+
+  if (existing && existing.length > 0) {
+    return { exists: true }
+  }
+
+  // Create default grocery list
+  const { data: list, error } = await supabase
+    .from('lists')
+    .insert({
+      household_id: householdId,
+      name: 'Grocery List',
+      is_default: true,
+      sort_order: 0,
+    })
+    .select()
+    .single()
+
+  if (error) {
+    return { error: error.message }
+  }
+
+  return { success: true, list }
+}
