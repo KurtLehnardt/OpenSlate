@@ -153,3 +153,42 @@ export async function deleteHousehold(householdId: string) {
   revalidatePath('/', 'layout')
   redirect('/household/create')
 }
+
+export async function updateParentalLockPin(
+  householdId: string,
+  pinHash: string | null
+) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated' }
+  }
+
+  // Verify user is admin
+  const { data: member } = await supabase
+    .from('members')
+    .select('role')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (member?.role !== 'admin') {
+    return { error: 'Only admins can manage parental lock' }
+  }
+
+  const { error } = await supabase
+    .from('households')
+    .update({ parental_lock_pin_hash: pinHash })
+    .eq('id', householdId)
+
+  if (error) {
+    return { error: error.message }
+  }
+
+  revalidatePath('/', 'layout')
+  return { success: true }
+}

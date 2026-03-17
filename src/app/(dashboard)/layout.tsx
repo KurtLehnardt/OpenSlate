@@ -1,6 +1,8 @@
 import { redirect } from 'next/navigation'
+import { cookies } from 'next/headers'
 import { createClient } from '@/lib/supabase/server'
 import { HouseholdProvider } from '@/components/providers/household-provider'
+import { ParentalLockProvider } from '@/components/providers/parental-lock-provider'
 import { Sidebar } from '@/components/nav/sidebar'
 import { MobileNav } from '@/components/nav/mobile-nav'
 import { Header } from '@/components/nav/header'
@@ -21,17 +23,27 @@ export default async function DashboardLayout({
     redirect('/login')
   }
 
-  // Find member record for current user
-  const { data: member } = await supabase
+  // Find ALL member records for current user (multi-household support)
+  const { data: allMemberships } = await supabase
     .from('members')
     .select('*')
     .eq('user_id', user.id)
-    .limit(1)
-    .single()
+    .order('created_at', { ascending: true })
 
-  if (!member) {
-    // Check if we're already on the create page to avoid infinite redirect
+  if (!allMemberships || allMemberships.length === 0) {
     redirect('/household/create')
+  }
+
+  // Check for a selected household preference via cookie
+  const cookieStore = await cookies()
+  const selectedHouseholdId = cookieStore.get('skylite-selected-household')?.value
+
+  // Pick the member record for the selected household, or default to first
+  let member = selectedHouseholdId
+    ? allMemberships.find((m) => m.household_id === selectedHouseholdId)
+    : undefined
+  if (!member) {
+    member = allMemberships[0]
   }
 
   // Fetch household
@@ -52,21 +64,32 @@ export default async function DashboardLayout({
     .eq('household_id', household.id)
     .order('created_at', { ascending: true })
 
+  // Fetch all households the user belongs to (for switcher)
+  const householdIds = allMemberships.map((m) => m.household_id)
+  const { data: allHouseholds } = await supabase
+    .from('households')
+    .select('*')
+    .in('id', householdIds)
+    .order('created_at', { ascending: true })
+
   return (
     <HouseholdProvider
       household={household}
       currentMember={member}
       members={members ?? []}
+      allHouseholds={allHouseholds ?? []}
     >
-      <div className="flex min-h-screen">
-        <Sidebar />
-        <div className="flex-1 flex flex-col min-h-screen">
-          <Header />
-          <main className="flex-1 p-4 lg:p-6 pb-20 lg:pb-6">{children}</main>
+      <ParentalLockProvider>
+        <div className="flex min-h-screen">
+          <Sidebar />
+          <div className="flex-1 flex flex-col min-h-screen">
+            <Header />
+            <main className="flex-1 p-4 lg:p-6 pb-20 lg:pb-6">{children}</main>
+          </div>
+          <MobileNav />
         </div>
-        <MobileNav />
-      </div>
-      <SleepMode />
+        <SleepMode />
+      </ParentalLockProvider>
     </HouseholdProvider>
   )
 }

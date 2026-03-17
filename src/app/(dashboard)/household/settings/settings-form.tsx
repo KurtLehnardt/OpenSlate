@@ -28,7 +28,8 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog'
 import type { Household } from '@/types/database'
-import { updateHousehold, deleteHousehold } from '../actions'
+import { updateHousehold, deleteHousehold, updateParentalLockPin } from '../actions'
+import { hashPin, verifyPin } from '@/lib/pin'
 
 const TIMEZONES = [
   { value: 'America/New_York', label: 'Eastern (ET)' },
@@ -38,6 +39,268 @@ const TIMEZONES = [
   { value: 'America/Anchorage', label: 'Alaska (AKT)' },
   { value: 'Pacific/Honolulu', label: 'Hawaii (HT)' },
 ]
+
+function PinSetup({
+  household,
+  onSaved,
+}: {
+  household: Household
+  onSaved: () => void
+}) {
+  const isEnabled = !!household.parental_lock_pin_hash
+  const [step, setStep] = useState<'idle' | 'verify-current' | 'enter' | 'confirm'>(
+    'idle'
+  )
+  const [currentPin, setCurrentPin] = useState('')
+  const [newPin, setNewPin] = useState('')
+  const [confirmPin, setConfirmPin] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  function startSetPin() {
+    setError(null)
+    setCurrentPin('')
+    setNewPin('')
+    setConfirmPin('')
+    if (isEnabled) {
+      setStep('verify-current')
+    } else {
+      setStep('enter')
+    }
+  }
+
+  async function handleVerifyCurrent() {
+    setError(null)
+    if (currentPin.length !== 4) {
+      setError('PIN must be 4 digits')
+      return
+    }
+    const valid = await verifyPin(currentPin, household.parental_lock_pin_hash!)
+    if (!valid) {
+      setError('Incorrect PIN')
+      return
+    }
+    setStep('enter')
+  }
+
+  function handleEnterNew() {
+    setError(null)
+    if (newPin.length !== 4 || !/^\d{4}$/.test(newPin)) {
+      setError('PIN must be exactly 4 digits')
+      return
+    }
+    setStep('confirm')
+  }
+
+  async function handleConfirm() {
+    setError(null)
+    if (confirmPin !== newPin) {
+      setError('PINs do not match')
+      return
+    }
+    setSaving(true)
+    try {
+      const hash = await hashPin(newPin)
+      const result = await updateParentalLockPin(household.id, hash)
+      if (result?.error) {
+        setError(result.error)
+      } else {
+        setStep('idle')
+        onSaved()
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleDisable() {
+    if (!isEnabled) return
+    setError(null)
+    if (currentPin.length !== 4) {
+      setError('Enter current PIN to disable')
+      return
+    }
+    const valid = await verifyPin(currentPin, household.parental_lock_pin_hash!)
+    if (!valid) {
+      setError('Incorrect PIN')
+      return
+    }
+    setSaving(true)
+    try {
+      const result = await updateParentalLockPin(household.id, null)
+      if (result?.error) {
+        setError(result.error)
+      } else {
+        setStep('idle')
+        onSaved()
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (step === 'idle') {
+    return (
+      <div className="space-y-3">
+        <div className="flex items-center gap-3">
+          <div
+            className={`h-2.5 w-2.5 rounded-full ${isEnabled ? 'bg-green-500' : 'bg-muted-foreground/40'}`}
+          />
+          <span className="text-sm">
+            {isEnabled ? 'Parental lock is enabled' : 'Parental lock is disabled'}
+          </span>
+        </div>
+        <div className="flex gap-2">
+          <Button
+            type="button"
+            variant={isEnabled ? 'outline' : 'default'}
+            className="min-h-[48px]"
+            onClick={startSetPin}
+          >
+            {isEnabled ? 'Change PIN' : 'Set PIN'}
+          </Button>
+          {isEnabled && (
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-[48px]"
+              onClick={() => {
+                setCurrentPin('')
+                setError(null)
+                setStep('verify-current')
+              }}
+            >
+              Disable
+            </Button>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-3">
+      {step === 'verify-current' && (
+        <>
+          <div className="space-y-2">
+            <Label>Current PIN</Label>
+            <Input
+              type="password"
+              inputMode="numeric"
+              maxLength={4}
+              pattern="\d{4}"
+              placeholder="****"
+              value={currentPin}
+              onChange={(e) => setCurrentPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+              className="h-12 w-32 text-center text-xl tracking-widest"
+            />
+          </div>
+          {error && <p className="text-sm text-destructive">{error}</p>}
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              className="min-h-[48px]"
+              onClick={handleVerifyCurrent}
+            >
+              Verify
+            </Button>
+            {/* Show disable button when accessed from "Disable" flow */}
+            <Button
+              type="button"
+              variant="destructive"
+              className="min-h-[48px]"
+              onClick={handleDisable}
+              disabled={saving}
+            >
+              {saving ? 'Saving...' : 'Disable Lock'}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-[48px]"
+              onClick={() => setStep('idle')}
+            >
+              Cancel
+            </Button>
+          </div>
+        </>
+      )}
+
+      {step === 'enter' && (
+        <>
+          <div className="space-y-2">
+            <Label>New PIN (4 digits)</Label>
+            <Input
+              type="password"
+              inputMode="numeric"
+              maxLength={4}
+              pattern="\d{4}"
+              placeholder="****"
+              value={newPin}
+              onChange={(e) => setNewPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
+              className="h-12 w-32 text-center text-xl tracking-widest"
+              autoFocus
+            />
+          </div>
+          {error && <p className="text-sm text-destructive">{error}</p>}
+          <div className="flex gap-2">
+            <Button type="button" className="min-h-[48px]" onClick={handleEnterNew}>
+              Next
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-[48px]"
+              onClick={() => setStep('idle')}
+            >
+              Cancel
+            </Button>
+          </div>
+        </>
+      )}
+
+      {step === 'confirm' && (
+        <>
+          <div className="space-y-2">
+            <Label>Confirm PIN</Label>
+            <Input
+              type="password"
+              inputMode="numeric"
+              maxLength={4}
+              pattern="\d{4}"
+              placeholder="****"
+              value={confirmPin}
+              onChange={(e) =>
+                setConfirmPin(e.target.value.replace(/\D/g, '').slice(0, 4))
+              }
+              className="h-12 w-32 text-center text-xl tracking-widest"
+              autoFocus
+            />
+          </div>
+          {error && <p className="text-sm text-destructive">{error}</p>}
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              className="min-h-[48px]"
+              onClick={handleConfirm}
+              disabled={saving}
+            >
+              {saving ? 'Saving...' : 'Save PIN'}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-[48px]"
+              onClick={() => setStep('idle')}
+            >
+              Cancel
+            </Button>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
 
 export function SettingsForm({ household }: { household: Household }) {
   const [error, setError] = useState<string | null>(null)
@@ -51,6 +314,7 @@ export function SettingsForm({ household }: { household: Household }) {
   )
   const [sleepStart, setSleepStart] = useState(household.sleep_start ?? '21:00')
   const [sleepEnd, setSleepEnd] = useState(household.sleep_end ?? '06:00')
+  const [pinSavedMsg, setPinSavedMsg] = useState(false)
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -201,6 +465,30 @@ export function SettingsForm({ household }: { household: Household }) {
               </div>
             </div>
           )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Parental Lock</CardTitle>
+          <CardDescription>
+            Require a 4-digit PIN to create, edit, or delete events, tasks, and lists.
+            After entering the correct PIN, the lock stays open for 5 minutes.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {pinSavedMsg && (
+            <p className="mb-3 text-sm text-green-600">
+              Parental lock settings saved.
+            </p>
+          )}
+          <PinSetup
+            household={household}
+            onSaved={() => {
+              setPinSavedMsg(true)
+              setTimeout(() => setPinSavedMsg(false), 3000)
+            }}
+          />
         </CardContent>
       </Card>
 

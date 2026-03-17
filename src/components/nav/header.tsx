@@ -1,16 +1,33 @@
 'use client'
 
 import { useHousehold } from '@/lib/hooks/use-household'
+import { useParentalLock } from '@/lib/hooks/use-parental-lock'
 import { ConnectionStatus } from '@/components/ui/connection-status'
 import { WeatherWidget } from '@/components/weather/weather-widget'
+import { LockKeyholeIcon, UnlockKeyholeIcon } from 'lucide-react'
 
 export function Header() {
   const { household } = useHousehold()
+  const { isEnabled, isLocked, unlock } = useParentalLock()
 
   return (
     <header className="flex items-center justify-between px-4 py-3 border-b bg-background lg:px-6">
       <h2 className="text-lg font-semibold lg:text-xl">{household.name}</h2>
       <div className="flex items-center gap-3 text-sm text-muted-foreground">
+        {isEnabled && (
+          <button
+            type="button"
+            onClick={unlock}
+            className="flex items-center justify-center rounded-md p-1.5 transition-colors hover:bg-muted"
+            aria-label={isLocked ? 'Unlock parental lock' : 'Parental lock unlocked'}
+          >
+            {isLocked ? (
+              <LockKeyholeIcon className="h-4 w-4" />
+            ) : (
+              <UnlockKeyholeIcon className="h-4 w-4 text-green-600" />
+            )}
+          </button>
+        )}
         <ConnectionStatus />
         <WeatherWidget location={household.location_zip || household.location_name} />
       </div>

@@ -5,6 +5,8 @@ import { usePathname } from 'next/navigation'
 import { CalendarDays, CheckSquare, List, Users, Settings, LogOut } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useHousehold } from '@/lib/hooks/use-household'
+import { usePermissions } from '@/lib/hooks/use-permissions'
+import { HouseholdSwitcher } from '@/components/nav/household-switcher'
 import { logout } from '@/app/(auth)/actions'
 
 const navItems = [
@@ -17,7 +19,8 @@ const navItems = [
 
 export function Sidebar() {
   const pathname = usePathname()
-  const { household, currentMember } = useHousehold()
+  const { household, currentMember, allHouseholds } = useHousehold()
+  const { can } = usePermissions()
 
   const initials = currentMember.name
     .split(' ')
@@ -29,12 +32,22 @@ export function Sidebar() {
   return (
     <aside className="hidden lg:flex flex-col w-64 border-r bg-sidebar text-sidebar-foreground h-screen sticky top-0">
       <div className="p-4 border-b">
-        <h1 className="text-lg font-bold">{household.name}</h1>
+        {allHouseholds.length > 1 ? (
+          <HouseholdSwitcher
+            households={allHouseholds}
+            currentHouseholdId={household.id}
+          />
+        ) : (
+          <h1 className="text-lg font-bold">{household.name}</h1>
+        )}
         <p className="text-xs text-muted-foreground">Skylite Calendar</p>
       </div>
 
       <nav className="flex-1 p-2 space-y-1">
-        {navItems.map((item) => {
+        {navItems.filter((item) => {
+          if (item.href === '/household/settings' && !can('manage_settings')) return false
+          return true
+        }).map((item) => {
           const isActive =
             pathname === item.href || pathname.startsWith(item.href + '/')
           return (

@@ -6,6 +6,7 @@ export interface HouseholdContextType {
   household: Household
   currentMember: Member
   members: Member[]
+  allHouseholds: Household[]
 }
 
 export const HouseholdContext = createContext<HouseholdContextType | null>(null)
