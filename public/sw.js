@@ -1,4 +1,4 @@
-const CACHE_NAME = 'skylite-v1'
+const CACHE_NAME = 'skylite-v2'
 const STATIC_ASSETS = [
   '/',
   '/dashboard',
@@ -51,14 +51,89 @@ self.addEventListener('notificationclick', (event) => {
   )
 })
 
+// Cache strategy helpers
+function isStaticAsset(url) {
+  return (
+    url.pathname.startsWith('/_next/static/') ||
+    url.pathname.startsWith('/icons/') ||
+    url.pathname.match(/\.(js|css|woff2?|ttf|otf|png|jpg|jpeg|svg|webp|ico)$/)
+  )
+}
+
+function isAPIRoute(url) {
+  return (
+    url.pathname.startsWith('/api/') ||
+    url.pathname.includes('supabase') ||
+    url.hostname !== self.location.hostname
+  )
+}
+
+function isNavigationOrPage(request) {
+  return request.mode === 'navigate' || request.headers.get('accept')?.includes('text/html')
+}
+
 self.addEventListener('fetch', (event) => {
+  const url = new URL(event.request.url)
+
+  // Only handle GET requests for caching
   if (event.request.method !== 'GET') return
 
+  // Static assets: CacheFirst
+  if (isStaticAsset(url)) {
+    event.respondWith(
+      caches.match(event.request).then((cached) => {
+        if (cached) return cached
+        return fetch(event.request).then((response) => {
+          if (response.ok) {
+            const clone = response.clone()
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone))
+          }
+          return response
+        }).catch(() => caches.match(event.request))
+      })
+    )
+    return
+  }
+
+  // API / data routes: NetworkFirst (stale-while-revalidate behavior)
+  if (isAPIRoute(url)) {
+    event.respondWith(
+      fetch(event.request)
+        .then((response) => {
+          if (response.ok) {
+            const clone = response.clone()
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone))
+          }
+          return response
+        })
+        .catch(() => caches.match(event.request))
+    )
+    return
+  }
+
+  // Navigation / HTML pages: NetworkFirst with cache fallback
+  if (isNavigationOrPage(event.request)) {
+    event.respondWith(
+      fetch(event.request)
+        .then((response) => {
+          if (response.ok) {
+            const clone = response.clone()
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone))
+          }
+          return response
+        })
+        .catch(() =>
+          caches.match(event.request).then((cached) => cached || caches.match('/'))
+        )
+    )
+    return
+  }
+
+  // Default: NetworkFirst
   event.respondWith(
     fetch(event.request)
       .then((response) => {
-        // Cache successful responses for static assets
-        if (response.ok && event.request.url.includes('/_next/static/')) {
+        if (response.ok) {
           const clone = response.clone()
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone))
         }
