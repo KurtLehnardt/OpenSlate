@@ -308,6 +308,123 @@ export interface Database {
         }
         Relationships: []
       }
+      rewards: {
+        Row: {
+          id: string
+          household_id: string
+          title: string
+          description: string | null
+          star_cost: number
+          image_url: string | null
+          is_active: boolean
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          title: string
+          description?: string | null
+          star_cost?: number
+          image_url?: string | null
+          is_active?: boolean
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          household_id?: string
+          title?: string
+          description?: string | null
+          star_cost?: number
+          image_url?: string | null
+          is_active?: boolean
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      reward_redemptions: {
+        Row: {
+          id: string
+          reward_id: string
+          member_id: string
+          stars_spent: number
+          status: string
+          approved_by: string | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          reward_id: string
+          member_id: string
+          stars_spent: number
+          status?: string
+          approved_by?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          reward_id?: string
+          member_id?: string
+          stars_spent?: number
+          status?: string
+          approved_by?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      device_links: {
+        Row: {
+          id: string
+          household_id: string
+          device_name: string
+          device_type: string | null
+          pairing_code: string | null
+          pairing_code_expires_at: string | null
+          linked_at: string | null
+          last_seen_at: string | null
+          device_token: string | null
+          is_active: boolean
+          settings: Json
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          device_name?: string
+          device_type?: string | null
+          pairing_code?: string | null
+          pairing_code_expires_at?: string | null
+          linked_at?: string | null
+          last_seen_at?: string | null
+          device_token?: string | null
+          is_active?: boolean
+          settings?: Json
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          household_id?: string
+          device_name?: string
+          device_type?: string | null
+          pairing_code?: string | null
+          pairing_code_expires_at?: string | null
+          linked_at?: string | null
+          last_seen_at?: string | null
+          device_token?: string | null
+          is_active?: boolean
+          settings?: Json
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
@@ -334,3 +451,6 @@ export type TaskCompletion = Tables<'task_completions'>
 export type List = Tables<'lists'>
 export type ListItem = Tables<'list_items'>
 export type HouseholdInvite = Tables<'household_invites'>
+export type Reward = Tables<'rewards'>
+export type RewardRedemption = Tables<'reward_redemptions'>
+export type DeviceLink = Tables<'device_links'>
