@@ -3,7 +3,6 @@
 import { useState, useCallback, useTransition } from 'react'
 import { ChevronLeft, ChevronRight, ShoppingCart, BookOpen } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { useHousehold } from '@/lib/hooks/use-household'
 import { useRealtime } from '@/lib/hooks/use-realtime'
 import { getMeals, getRecipes } from '@/app/(dashboard)/meals/actions'
 import { MealCell } from '@/components/meals/meal-cell'
@@ -81,7 +80,6 @@ export function MealsView({
   householdId,
   initialWeekStart,
 }: MealsViewProps) {
-  const { household } = useHousehold()
   const [meals, setMeals] = useState<MealWithRecipe[]>(initialMeals)
   const [recipes, setRecipes] = useState<Recipe[]>(initialRecipes)
   const [weekStart, setWeekStart] = useState(initialWeekStart)
@@ -131,7 +129,7 @@ export function MealsView({
 
   useRealtime({
     table: 'meals',
-    filter: `household_id=eq.${household.id}`,
+    filter: `household_id=eq.${householdId}`,
     onInsert: () => refreshMeals(),
     onUpdate: () => refreshMeals(),
     onDelete: () => refreshMeals(),
@@ -139,7 +137,7 @@ export function MealsView({
 
   useRealtime({
     table: 'recipes',
-    filter: `household_id=eq.${household.id}`,
+    filter: `household_id=eq.${householdId}`,
     onInsert: refreshRecipes,
     onUpdate: refreshRecipes,
     onDelete: refreshRecipes,
