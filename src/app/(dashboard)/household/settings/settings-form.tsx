@@ -28,9 +28,10 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog'
-import type { Household } from '@/types/database'
+import type { Household, SyncedCalendar } from '@/types/database'
 import { updateHousehold, deleteHousehold, updateParentalLockPin } from '../actions'
 import { hashPin, verifyPin } from '@/lib/pin'
+import { SyncedCalendarsSection } from '@/components/settings/synced-calendars-section'
 
 const TIMEZONES = [
   { value: 'America/New_York', label: 'Eastern (ET)' },
@@ -329,7 +330,13 @@ function PinSetup({
   )
 }
 
-export function SettingsForm({ household }: { household: Household }) {
+export function SettingsForm({
+  household,
+  syncedCalendars,
+}: {
+  household: Household
+  syncedCalendars: SyncedCalendar[]
+}) {
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -720,6 +727,11 @@ export function SettingsForm({ household }: { household: Household }) {
           </Link>
         </CardContent>
       </Card>
+
+      <SyncedCalendarsSection
+        initialCalendars={syncedCalendars}
+        householdId={household.id}
+      />
 
       <Card className="border-destructive/50">
         <CardHeader>

@@ -249,3 +249,52 @@ export async function getEvents(
 
   return { events: events ?? [] }
 }
+
+export async function getSyncedEvents(
+  householdId: string,
+  startDate: string,
+  endDate: string
+) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated', syncedEvents: [] }
+  }
+
+  const admin = createAdminClient()
+
+  // Verify caller belongs to household
+  const { data: callerMember } = await admin
+    .from('members')
+    .select('id')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household', syncedEvents: [] }
+  }
+
+  const { data: syncedEvents, error } = await admin
+    .from('synced_events')
+    .select('*, synced_calendar:synced_calendars!synced_calendar_id(id, provider, color, display_name, is_active)')
+    .eq('household_id', householdId)
+    .gte('start_time', startDate)
+    .lte('start_time', endDate)
+    .order('start_time', { ascending: true })
+
+  if (error) {
+    return { error: error.message, syncedEvents: [] }
+  }
+
+  // Filter out events from inactive calendars
+  const activeEvents = (syncedEvents ?? []).filter(
+    (e) => e.synced_calendar?.is_active !== false
+  )
+
+  return { syncedEvents: activeEvents }
+}

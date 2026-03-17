@@ -35,6 +35,12 @@ export default async function SettingsPage() {
 
   if (!household) redirect('/household/create')
 
+  const { data: syncedCalendars } = await admin
+    .from('synced_calendars')
+    .select('*')
+    .eq('household_id', household.id)
+    .order('created_at', { ascending: true })
+
   return (
     <div className="space-y-6">
       <div>
@@ -43,7 +49,7 @@ export default async function SettingsPage() {
           Manage your household configuration
         </p>
       </div>
-      <SettingsForm household={household} />
+      <SettingsForm household={household} syncedCalendars={syncedCalendars ?? []} />
     </div>
   )
 }
