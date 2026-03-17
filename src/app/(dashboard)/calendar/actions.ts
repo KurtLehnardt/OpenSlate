@@ -27,6 +27,8 @@ export async function createEvent(formData: FormData) {
   const location = formData.get('location') as string | null
   const colorOverride = formData.get('color_override') as string | null
   const recurrenceRule = formData.get('recurrence_rule') as string | null
+  const reminderMinutesRaw = formData.get('reminder_minutes') as string | null
+  const reminderMinutes = reminderMinutesRaw ? parseInt(reminderMinutesRaw, 10) : null
 
   if (!title?.trim()) {
     return { error: 'Title is required' }
@@ -61,6 +63,7 @@ export async function createEvent(formData: FormData) {
       location: location?.trim() || null,
       color_override: colorOverride || null,
       recurrence_rule: recurrenceRule || null,
+      reminder_minutes: Number.isFinite(reminderMinutes) ? reminderMinutes : null,
     })
     .select()
     .single()
@@ -96,6 +99,8 @@ export async function updateEvent(formData: FormData) {
   const location = formData.get('location') as string | null
   const colorOverride = formData.get('color_override') as string | null
   const recurrenceRule = formData.get('recurrence_rule') as string | null
+  const reminderMinutesRaw = formData.get('reminder_minutes') as string | null
+  const reminderMinutes = reminderMinutesRaw ? parseInt(reminderMinutesRaw, 10) : null
 
   if (!title?.trim()) {
     return { error: 'Title is required' }
@@ -139,6 +144,7 @@ export async function updateEvent(formData: FormData) {
       location: location?.trim() || null,
       color_override: colorOverride || null,
       recurrence_rule: recurrenceRule || null,
+      reminder_minutes: Number.isFinite(reminderMinutes) ? reminderMinutes : null,
     })
     .eq('id', eventId)
     .select()

@@ -89,6 +89,9 @@ export function EventFormDialog({
   const [customFreq, setCustomFreq] = useState<'DAILY' | 'WEEKLY' | 'MONTHLY' | 'YEARLY'>('WEEKLY')
   const [customInterval, setCustomInterval] = useState('1')
   const [customCount, setCustomCount] = useState('')
+  const [reminderMinutes, setReminderMinutes] = useState<string>(
+    event?.reminder_minutes != null ? String(event.reminder_minutes) : 'none'
+  )
 
   const defaultDateStr = event
     ? formatDateForInput(event.start_time)
@@ -168,6 +171,7 @@ export function EventFormDialog({
     )
     formData.set('color_override', useCustomColor ? colorOverride : '')
     formData.set('recurrence_rule', buildRecurrenceRule() ?? '')
+    formData.set('reminder_minutes', reminderMinutes === 'none' ? '' : reminderMinutes)
 
     if (isEditing) {
       formData.set('eventId', event.id)
@@ -423,6 +427,24 @@ export function EventFormDialog({
               </div>
             </div>
           )}
+
+          {/* Reminder */}
+          <div className="space-y-2">
+            <Label>Reminder</Label>
+            <Select value={reminderMinutes} onValueChange={(v) => setReminderMinutes(v ?? 'none')}>
+              <SelectTrigger className="h-12 w-full">
+                <SelectValue placeholder="No reminder" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">None</SelectItem>
+                <SelectItem value="5">5 minutes before</SelectItem>
+                <SelectItem value="10">10 minutes before</SelectItem>
+                <SelectItem value="15">15 minutes before</SelectItem>
+                <SelectItem value="30">30 minutes before</SelectItem>
+                <SelectItem value="60">1 hour before</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
 
           {error && <p className="text-sm text-destructive">{error}</p>}
 
