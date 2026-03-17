@@ -84,6 +84,17 @@ export async function updateHousehold(formData: FormData) {
   const sleepStart = formData.get('sleep_start') as string | null
   const sleepEnd = formData.get('sleep_end') as string | null
 
+  // Screensaver settings (optional — only present when settings form includes them)
+  const ssIdleTimeout = formData.get('screensaver_idle_timeout') as string | null
+  const ssCycleInterval = formData.get('screensaver_cycle_interval') as string | null
+  const ssTransition = formData.get('screensaver_transition') as string | null
+
+  // Meal preference settings
+  const mealDietaryRaw = formData.get('meal_dietary_restrictions') as string | null
+  const mealCuisineRaw = formData.get('meal_cuisine_preferences') as string | null
+  const mealFamilySizeRaw = formData.get('meal_family_size') as string | null
+  const mealBudget = formData.get('meal_budget') as string | null
+
   if (!name?.trim()) {
     return { error: 'Household name is required' }
   }
@@ -100,15 +111,51 @@ export async function updateHousehold(formData: FormData) {
     return { error: 'Only admins can update household settings' }
   }
 
+  // Merge screensaver + meal settings into existing JSONB settings
+  const hasScreensaverSettings = ssIdleTimeout !== null || ssCycleInterval !== null || ssTransition !== null
+  const hasMealSettings = mealDietaryRaw !== null || mealCuisineRaw !== null || mealFamilySizeRaw !== null || mealBudget !== null
+  let mergedSettings: Record<string, unknown> | undefined
+  if (hasScreensaverSettings || hasMealSettings) {
+    const { data: existing } = await admin
+      .from('households')
+      .select('settings')
+      .eq('id', householdId)
+      .single()
+
+    const prev = (existing?.settings && typeof existing.settings === 'object' && !Array.isArray(existing.settings))
+      ? (existing.settings as Record<string, unknown>)
+      : {}
+
+    mergedSettings = { ...prev }
+    if (ssIdleTimeout !== null) mergedSettings.screensaver_idle_timeout = Number(ssIdleTimeout)
+    if (ssCycleInterval !== null) mergedSettings.screensaver_cycle_interval = Number(ssCycleInterval)
+    if (ssTransition !== null) mergedSettings.screensaver_transition = ssTransition
+
+    // Meal preferences
+    if (mealDietaryRaw !== null) {
+      try { mergedSettings.meal_dietary_restrictions = JSON.parse(mealDietaryRaw) } catch { mergedSettings.meal_dietary_restrictions = [] }
+    }
+    if (mealCuisineRaw !== null) {
+      try { mergedSettings.meal_cuisine_preferences = JSON.parse(mealCuisineRaw) } catch { mergedSettings.meal_cuisine_preferences = [] }
+    }
+    if (mealFamilySizeRaw !== null) mergedSettings.meal_family_size = Math.min(20, Math.max(1, Number(mealFamilySizeRaw) || 4))
+    if (mealBudget !== null) mergedSettings.meal_budget = mealBudget
+  }
+
+  const updatePayload: Record<string, unknown> = {
+    name: name.trim(),
+    timezone: timezone || 'America/New_York',
+    location_name: location?.trim() || null,
+    sleep_start: sleepStart?.trim() || null,
+    sleep_end: sleepEnd?.trim() || null,
+  }
+  if (mergedSettings) {
+    updatePayload.settings = mergedSettings
+  }
+
   const { error } = await admin
     .from('households')
-    .update({
-      name: name.trim(),
-      timezone: timezone || 'America/New_York',
-      location_name: location?.trim() || null,
-      sleep_start: sleepStart?.trim() || null,
-      sleep_end: sleepEnd?.trim() || null,
-    })
+    .update(updatePayload)
     .eq('id', householdId)
 
   if (error) {

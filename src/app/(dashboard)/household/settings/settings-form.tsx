@@ -41,6 +41,32 @@ const TIMEZONES = [
   { value: 'Pacific/Honolulu', label: 'Hawaii (HT)' },
 ]
 
+const DIETARY_OPTIONS = [
+  { value: 'vegetarian', label: 'Vegetarian' },
+  { value: 'vegan', label: 'Vegan' },
+  { value: 'gluten-free', label: 'Gluten-Free' },
+  { value: 'dairy-free', label: 'Dairy-Free' },
+  { value: 'nut-free', label: 'Nut-Free' },
+  { value: 'kosher', label: 'Kosher' },
+  { value: 'halal', label: 'Halal' },
+  { value: 'low-carb', label: 'Low-Carb' },
+  { value: 'keto', label: 'Keto' },
+  { value: 'paleo', label: 'Paleo' },
+]
+
+const CUISINE_OPTIONS = [
+  { value: 'italian', label: 'Italian' },
+  { value: 'mexican', label: 'Mexican' },
+  { value: 'asian', label: 'Asian' },
+  { value: 'american', label: 'American' },
+  { value: 'mediterranean', label: 'Mediterranean' },
+  { value: 'indian', label: 'Indian' },
+  { value: 'thai', label: 'Thai' },
+  { value: 'japanese', label: 'Japanese' },
+  { value: 'french', label: 'French' },
+  { value: 'middle-eastern', label: 'Middle Eastern' },
+]
+
 function PinSetup({
   household,
   onSaved,
@@ -331,6 +357,20 @@ export function SettingsForm({ household }: { household: Household }) {
     typeof ssSettings.screensaver_transition === 'string' ? ssSettings.screensaver_transition : 'fade'
   )
 
+  // Meal preferences from JSONB
+  const [mealDietaryRestrictions, setMealDietaryRestrictions] = useState<string[]>(
+    Array.isArray(ssSettings.meal_dietary_restrictions) ? (ssSettings.meal_dietary_restrictions as string[]) : []
+  )
+  const [mealCuisinePreferences, setMealCuisinePreferences] = useState<string[]>(
+    Array.isArray(ssSettings.meal_cuisine_preferences) ? (ssSettings.meal_cuisine_preferences as string[]) : []
+  )
+  const [mealFamilySize, setMealFamilySize] = useState<string>(
+    String(typeof ssSettings.meal_family_size === 'number' ? ssSettings.meal_family_size : 4)
+  )
+  const [mealBudget, setMealBudget] = useState<string>(
+    typeof ssSettings.meal_budget === 'string' ? ssSettings.meal_budget : 'moderate'
+  )
+
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
     setLoading(true)
@@ -352,6 +392,12 @@ export function SettingsForm({ household }: { household: Household }) {
     formData.set('screensaver_idle_timeout', ssIdleTimeout)
     formData.set('screensaver_cycle_interval', ssCycleInterval)
     formData.set('screensaver_transition', ssTransition)
+
+    // Meal preferences
+    formData.set('meal_dietary_restrictions', JSON.stringify(mealDietaryRestrictions))
+    formData.set('meal_cuisine_preferences', JSON.stringify(mealCuisinePreferences))
+    formData.set('meal_family_size', mealFamilySize)
+    formData.set('meal_budget', mealBudget)
 
     const result = await updateHousehold(formData)
 
@@ -538,6 +584,97 @@ export function SettingsForm({ household }: { household: Household }) {
                 <SelectItem value="fade">Fade</SelectItem>
                 <SelectItem value="slide">Slide</SelectItem>
                 <SelectItem value="ken-burns">Ken Burns</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Meal Preferences</CardTitle>
+          <CardDescription>
+            Configure dietary restrictions, cuisine preferences, and budget for meal planning.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-6">
+          <div className="space-y-2">
+            <Label>Dietary Restrictions</Label>
+            <div className="flex flex-wrap gap-2">
+              {DIETARY_OPTIONS.map((opt) => {
+                const active = mealDietaryRestrictions.includes(opt.value)
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() =>
+                      setMealDietaryRestrictions((prev) =>
+                        active ? prev.filter((v) => v !== opt.value) : [...prev, opt.value]
+                      )
+                    }
+                    className={`min-h-[48px] rounded-full border px-4 py-2 text-sm font-medium transition-colors ${
+                      active
+                        ? 'border-primary bg-primary text-primary-foreground'
+                        : 'border-border bg-background text-foreground hover:bg-muted'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <Label>Cuisine Preferences</Label>
+            <div className="flex flex-wrap gap-2">
+              {CUISINE_OPTIONS.map((opt) => {
+                const active = mealCuisinePreferences.includes(opt.value)
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() =>
+                      setMealCuisinePreferences((prev) =>
+                        active ? prev.filter((v) => v !== opt.value) : [...prev, opt.value]
+                      )
+                    }
+                    className={`min-h-[48px] rounded-full border px-4 py-2 text-sm font-medium transition-colors ${
+                      active
+                        ? 'border-primary bg-primary text-primary-foreground'
+                        : 'border-border bg-background text-foreground hover:bg-muted'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="meal-family-size">Family Size</Label>
+            <Input
+              id="meal-family-size"
+              type="number"
+              min={1}
+              max={20}
+              value={mealFamilySize}
+              onChange={(e) => setMealFamilySize(e.target.value)}
+              className="h-12 w-32"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <Label>Budget Level</Label>
+            <Select value={mealBudget} onValueChange={(v: string | null) => setMealBudget(v ?? 'moderate')}>
+              <SelectTrigger className="h-12 w-full">
+                <SelectValue placeholder="Select budget" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="budget">Budget</SelectItem>
+                <SelectItem value="moderate">Moderate</SelectItem>
+                <SelectItem value="premium">Premium</SelectItem>
               </SelectContent>
             </Select>
           </div>
