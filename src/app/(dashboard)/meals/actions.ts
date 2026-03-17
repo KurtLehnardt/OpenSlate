@@ -684,6 +684,8 @@ async function checkAndIncrementAILimit(
   admin: ReturnType<typeof createAdminClient>,
   householdId: string
 ): Promise<{ error?: string; remaining?: number }> {
+  const MAX_DAILY = 20
+  const MAX_RETRIES = 3
   const today = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'UTC',
     year: 'numeric',
@@ -691,47 +693,69 @@ async function checkAndIncrementAILimit(
     day: '2-digit',
   }).format(new Date()) // YYYY-MM-DD
 
-  const { data: household, error: fetchError } = await admin
-    .from('households')
-    .select('settings')
-    .eq('id', householdId)
-    .single()
+  for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+    // 1. Read current state
+    const { data: household, error: fetchError } = await admin
+      .from('households')
+      .select('settings')
+      .eq('id', householdId)
+      .single()
 
-  if (fetchError || !household) {
-    return { error: 'Failed to fetch household settings' }
+    if (fetchError || !household) {
+      return { error: 'Failed to fetch household settings' }
+    }
+
+    const settings = (household.settings ?? {}) as Record<string, unknown>
+    const storedDate = settings.ai_generation_date as string | undefined
+    const currentCount = storedDate === today
+      ? ((settings.ai_generation_count as number) ?? 0)
+      : 0
+
+    if (currentCount >= MAX_DAILY) {
+      return { error: `Daily AI generation limit reached (${MAX_DAILY}/day)` }
+    }
+
+    const newCount = currentCount + 1
+
+    // 2. Conditional update using optimistic locking — the WHERE clause
+    //    ensures another concurrent request hasn't changed the count since
+    //    we read it. If it has, the update returns 0 rows and we retry.
+    // Build the updated settings payload
+    const updatedSettings = {
+      ...settings,
+      ai_generation_count: newCount,
+      ai_generation_date: today,
+    }
+
+    let query = admin
+      .from('households')
+      .update({ settings: updatedSettings as unknown as Json })
+      .eq('id', householdId)
+
+    // Apply optimistic lock filter on the settings JSONB field
+    if (storedDate === today) {
+      query = query
+        .eq('settings->>ai_generation_date', today)
+        .eq('settings->>ai_generation_count', String(currentCount))
+    } else if (storedDate) {
+      query = query.eq('settings->>ai_generation_date', storedDate)
+    }
+
+    const { data: updated, error: updateError } = await query.select('id')
+
+    if (updateError) {
+      return { error: 'Failed to update rate limit counter' }
+    }
+
+    // If the update matched a row, we succeeded atomically
+    if (updated && updated.length > 0) {
+      return { remaining: MAX_DAILY - newCount }
+    }
+
+    // No row matched — another request changed the value. Retry.
   }
 
-  const settings = (household.settings ?? {}) as Record<string, unknown>
-  const storedDate = settings.ai_generation_date as string | undefined
-  let count = (settings.ai_generation_count as number) ?? 0
-
-  // Reset count if the stored date is not today
-  if (storedDate !== today) {
-    count = 0
-  }
-
-  if (count >= 20) {
-    return { error: 'Daily AI generation limit reached (20/day)' }
-  }
-
-  const newCount = count + 1
-
-  const { error: updateError } = await admin
-    .from('households')
-    .update({
-      settings: {
-        ...settings,
-        ai_generation_count: newCount,
-        ai_generation_date: today,
-      } as unknown as Json,
-    })
-    .eq('id', householdId)
-
-  if (updateError) {
-    return { error: 'Failed to update rate limit counter' }
-  }
-
-  return { remaining: 20 - newCount }
+  return { error: 'Rate limit check failed due to contention, please try again' }
 }
 
 // ---------------------------------------------------------------------------

@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { createRecipe, updateRecipe } from '@/app/(dashboard)/meals/actions'
-import type { Recipe, RecipeIngredient } from '@/types/database'
+import type { Recipe, RecipeIngredient, GeneratedRecipe } from '@/types/database'
 
 const UNITS = [
   '', 'cups', 'tbsp', 'tsp', 'oz', 'lbs', 'pieces', 'whole',
@@ -23,6 +23,7 @@ const UNITS = [
 
 interface RecipeFormProps {
   recipe?: Recipe
+  initialData?: GeneratedRecipe
   householdId: string
   onSaved: () => void
   onCancel: () => void
@@ -30,25 +31,32 @@ interface RecipeFormProps {
 
 export function RecipeForm({
   recipe,
+  initialData,
   householdId,
   onSaved,
   onCancel,
 }: RecipeFormProps) {
-  const [title, setTitle] = useState(recipe?.title ?? '')
-  const [description, setDescription] = useState(recipe?.description ?? '')
+  // initialData (from AI generator) pre-fills the form in "create" mode
+  const seed = recipe ?? initialData
+  const [title, setTitle] = useState(seed?.title ?? '')
+  const [description, setDescription] = useState(seed?.description ?? '')
   const [ingredients, setIngredients] = useState<RecipeIngredient[]>(() => {
-    if (recipe && Array.isArray(recipe.ingredients) && recipe.ingredients.length > 0) {
-      return recipe.ingredients as unknown as RecipeIngredient[]
+    const src = recipe ? recipe.ingredients : initialData?.ingredients
+    if (src && Array.isArray(src) && src.length > 0) {
+      return src as unknown as RecipeIngredient[]
     }
     return [{ item: '', quantity: '', unit: '' }]
   })
   const [instructions, setInstructions] = useState<string[]>(() => {
-    if (recipe && Array.isArray(recipe.instructions) && recipe.instructions.length > 0) {
-      return recipe.instructions as string[]
+    const src = recipe ? recipe.instructions : initialData?.instructions
+    if (src && Array.isArray(src) && src.length > 0) {
+      return src as string[]
     }
     return ['']
   })
-  const [tagsInput, setTagsInput] = useState(recipe?.tags.join(', ') ?? '')
+  const [tagsInput, setTagsInput] = useState(
+    recipe?.tags.join(', ') ?? initialData?.tags.join(', ') ?? ''
+  )
   const [isPending, startTransition] = useTransition()
 
   function addIngredient() {
@@ -99,7 +107,7 @@ export function RecipeForm({
       fd.set('ingredients', JSON.stringify(validIngredients))
       fd.set('instructions', JSON.stringify(validInstructions))
       fd.set('tags', tagsInput)
-      fd.set('source', 'manual')
+      fd.set('source', initialData ? 'ai_generated' : 'manual')
 
       if (recipe) {
         fd.set('recipeId', recipe.id)
