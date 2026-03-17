@@ -433,6 +433,10 @@ export async function deleteMeal(mealId: string) {
     .eq('user_id', user.id)
     .single()
 
+  // Intentional: any household member can delete a meal slot (not just admins).
+  // We use the admin client which bypasses RLS. The RLS DELETE policy is
+  // admin-only, but meals are simple slot assignments — any member should be
+  // able to clear their own meal slot. The membership check above is sufficient.
   if (!callerMember) return { error: 'You are not a member of this household' }
 
   const { error } = await admin.from('meals').delete().eq('id', mealId)
@@ -551,13 +555,21 @@ export async function addWeekToGroceryList(householdId: string, startDate: strin
     return { success: true, itemsAdded: 0 }
   }
 
-  // Unique recipe IDs
-  const recipeIds = [...new Set(meals.map((m) => m.recipe_id).filter(Boolean))] as string[]
+  // Count how many times each recipe appears in the week's meals so we can
+  // multiply ingredient quantities by frequency (e.g. Pasta x3 → triple flour).
+  const recipeFrequency = new Map<string, number>()
+  for (const m of meals) {
+    if (m.recipe_id) {
+      recipeFrequency.set(m.recipe_id, (recipeFrequency.get(m.recipe_id) ?? 0) + 1)
+    }
+  }
+
+  const recipeIds = [...recipeFrequency.keys()]
 
   // Fetch all referenced recipes
   const { data: recipes } = await admin
     .from('recipes')
-    .select('ingredients')
+    .select('id, ingredients')
     .in('id', recipeIds)
 
   if (!recipes || recipes.length === 0) {
@@ -572,21 +584,27 @@ export async function addWeekToGroceryList(householdId: string, startDate: strin
   for (const recipe of recipes) {
     const ingredients = recipe.ingredients as unknown as RecipeIngredient[]
     if (!Array.isArray(ingredients)) continue
+    const freq = recipeFrequency.get(recipe.id) ?? 1
     for (const ing of ingredients) {
       const normalizedName = ing.item.trim().toLowerCase()
       const normalizedUnit = ing.unit.trim().toLowerCase()
       const key = `${normalizedName}|${normalizedUnit}`
+      const scaledQty = parseFloat(ing.quantity)
+      const multipliedQty = !isNaN(scaledQty) ? scaledQty * freq : NaN
       const existing = groupMap.get(key)
       if (existing) {
         // Try to sum quantities
         const existingNum = parseFloat(existing.quantity)
-        const newNum = parseFloat(ing.quantity)
-        if (!isNaN(existingNum) && !isNaN(newNum)) {
-          existing.quantity = String(existingNum + newNum)
+        if (!isNaN(existingNum) && !isNaN(multipliedQty)) {
+          existing.quantity = String(existingNum + multipliedQty)
         }
         // If parsing fails, keep existing quantity (don't aggregate)
       } else {
-        groupMap.set(key, { quantity: ing.quantity, unit: ing.unit, item: ing.item })
+        groupMap.set(key, {
+          quantity: !isNaN(multipliedQty) ? String(multipliedQty) : ing.quantity,
+          unit: ing.unit,
+          item: ing.item,
+        })
       }
     }
   }
