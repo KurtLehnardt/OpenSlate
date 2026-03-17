@@ -1,0 +1,231 @@
+import { encrypt, decrypt } from '@/lib/crypto'
+import type { SyncedCalendar } from '@/types/database'
+import type { SupabaseClient } from '@supabase/supabase-js'
+
+interface GoogleTokenRefreshResponse {
+  access_token: string
+  expires_in: number
+  token_type: string
+  scope: string
+  refresh_token?: string
+}
+
+interface GoogleEventDateTime {
+  dateTime?: string
+  date?: string
+  timeZone?: string
+}
+
+interface GoogleEvent {
+  id: string
+  summary?: string
+  description?: string
+  location?: string
+  start: GoogleEventDateTime
+  end: GoogleEventDateTime
+  recurrence?: string[]
+  colorId?: string
+  status?: string
+}
+
+interface GoogleEventsListResponse {
+  items: GoogleEvent[]
+  nextPageToken?: string
+}
+
+/**
+ * Refresh a Google OAuth2 access token using an encrypted refresh token.
+ * Returns the new encrypted access token and optionally a new encrypted refresh token
+ * if Google rotated it.
+ */
+export async function refreshAccessToken(
+  encryptedRefreshToken: string
+): Promise<{ accessToken: string; encryptedAccessToken: string; newEncryptedRefreshToken?: string }> {
+  const refreshToken = decrypt(encryptedRefreshToken)
+
+  const clientId = process.env.GOOGLE_CLIENT_ID
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET
+
+  if (!clientId || !clientSecret) {
+    throw new Error('Google OAuth credentials not configured')
+  }
+
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_id: clientId,
+      client_secret: clientSecret,
+      refresh_token: refreshToken,
+      grant_type: 'refresh_token',
+    }),
+  })
+
+  if (!res.ok) {
+    const errBody = await res.text()
+    throw new Error(`Failed to refresh access token: ${errBody}`)
+  }
+
+  const data: GoogleTokenRefreshResponse = await res.json()
+
+  const result: {
+    accessToken: string
+    encryptedAccessToken: string
+    newEncryptedRefreshToken?: string
+  } = {
+    accessToken: data.access_token,
+    encryptedAccessToken: encrypt(data.access_token),
+  }
+
+  // Google may rotate refresh tokens
+  if (data.refresh_token) {
+    result.newEncryptedRefreshToken = encrypt(data.refresh_token)
+  }
+
+  return result
+}
+
+/**
+ * Fetch events from Google Calendar API with pagination.
+ */
+export async function fetchGoogleEvents(
+  accessToken: string,
+  calendarId: string,
+  timeMin: string,
+  timeMax: string
+): Promise<GoogleEvent[]> {
+  const allEvents: GoogleEvent[] = []
+  let pageToken: string | undefined
+
+  do {
+    const params = new URLSearchParams({
+      timeMin,
+      timeMax,
+      singleEvents: 'true',
+      orderBy: 'startTime',
+      maxResults: '250',
+    })
+
+    if (pageToken) {
+      params.set('pageToken', pageToken)
+    }
+
+    const res = await fetch(
+      `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events?${params.toString()}`,
+      {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      }
+    )
+
+    if (!res.ok) {
+      const errBody = await res.text()
+      throw new Error(
+        `Failed to fetch events for calendar ${calendarId}: ${errBody}`
+      )
+    }
+
+    const data: GoogleEventsListResponse = await res.json()
+    const events = (data.items || []).filter(
+      (e) => e.status !== 'cancelled'
+    )
+    allEvents.push(...events)
+    pageToken = data.nextPageToken
+  } while (pageToken)
+
+  return allEvents
+}
+
+/**
+ * Orchestrate a full sync for a single synced calendar:
+ * 1. Refresh the access token
+ * 2. Fetch events for the next 90 days
+ * 3. Upsert events into synced_events
+ * 4. Update last_synced_at
+ */
+export async function syncGoogleCalendar(
+  syncedCalendar: SyncedCalendar,
+  admin: SupabaseClient
+): Promise<void> {
+  if (!syncedCalendar.oauth_refresh_token) {
+    throw new Error(
+      `No refresh token for synced calendar ${syncedCalendar.id}`
+    )
+  }
+
+  // 1. Refresh token
+  const { accessToken, encryptedAccessToken, newEncryptedRefreshToken } =
+    await refreshAccessToken(syncedCalendar.oauth_refresh_token)
+
+  // Update stored tokens
+  const tokenUpdate: Record<string, string> = {
+    oauth_token: encryptedAccessToken,
+  }
+  if (newEncryptedRefreshToken) {
+    tokenUpdate.oauth_refresh_token = newEncryptedRefreshToken
+  }
+
+  await admin
+    .from('synced_calendars')
+    .update(tokenUpdate)
+    .eq('id', syncedCalendar.id)
+
+  // 2. Fetch events for next 90 days
+  const now = new Date()
+  const ninetyDaysFromNow = new Date(
+    now.getTime() + 90 * 24 * 60 * 60 * 1000
+  )
+
+  const calendarId = syncedCalendar.external_id || 'primary'
+  const events = await fetchGoogleEvents(
+    accessToken,
+    calendarId,
+    now.toISOString(),
+    ninetyDaysFromNow.toISOString()
+  )
+
+  // 3. Upsert events into synced_events
+  if (events.length > 0) {
+    const rows = events.map((event) => {
+      const startDateTime = event.start.dateTime || event.start.date || ''
+      const endDateTime = event.end.dateTime || event.end.date || ''
+      const allDay = !event.start.dateTime
+
+      return {
+        synced_calendar_id: syncedCalendar.id,
+        external_event_id: event.id,
+        household_id: syncedCalendar.household_id,
+        title: event.summary || '(No title)',
+        description: event.description || null,
+        location: event.location || null,
+        start_time: startDateTime,
+        end_time: endDateTime,
+        all_day: allDay,
+        recurrence_rule: event.recurrence?.[0] || null,
+        provider_color: event.colorId || null,
+        raw_data: event as unknown as Record<string, unknown>,
+        last_updated: new Date().toISOString(),
+      }
+    })
+
+    // Batch upsert (Supabase handles arrays)
+    const { error } = await admin
+      .from('synced_events')
+      .upsert(rows, {
+        onConflict: 'synced_calendar_id,external_event_id',
+      })
+
+    if (error) {
+      console.error(
+        `Failed to upsert events for calendar ${syncedCalendar.id}:`,
+        error
+      )
+      throw error
+    }
+  }
+
+  // 4. Update last_synced_at
+  await admin
+    .from('synced_calendars')
+    .update({ last_synced_at: new Date().toISOString() })
+    .eq('id', syncedCalendar.id)
+}
