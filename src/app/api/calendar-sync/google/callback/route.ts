@@ -1,9 +1,46 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { encrypt } from '@/lib/crypto'
+import { createHmac } from 'crypto'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
+
+const STATE_MAX_AGE_MS = 10 * 60 * 1000 // 10 minutes
+
+function getHmacKey(): string {
+  const key = process.env.ENCRYPTION_KEY
+  if (!key) throw new Error('ENCRYPTION_KEY is not set')
+  return key
+}
+
+function verifyState(stateParam: string): { memberId: string; householdId: string } | null {
+  try {
+    const decoded = Buffer.from(stateParam, 'base64url').toString('utf-8')
+    const dotIndex = decoded.lastIndexOf('.')
+    if (dotIndex === -1) return null
+
+    const json = decoded.slice(0, dotIndex)
+    const receivedHmac = decoded.slice(dotIndex + 1)
+
+    const expectedHmac = createHmac('sha256', getHmacKey()).update(json).digest('hex')
+    if (receivedHmac !== expectedHmac) return null
+
+    const payload = JSON.parse(json)
+
+    // Replay protection: reject if older than 10 minutes
+    if (typeof payload.ts !== 'number' || Date.now() - payload.ts > STATE_MAX_AGE_MS) {
+      return null
+    }
+
+    if (!payload.memberId || !payload.householdId) return null
+
+    return { memberId: payload.memberId, householdId: payload.householdId }
+  } catch {
+    return null
+  }
+}
 
 interface GoogleTokenResponse {
   access_token: string
@@ -44,18 +81,40 @@ export async function GET(request: NextRequest) {
     )
   }
 
-  let memberId: string
-  let householdId: string
-
-  try {
-    const decoded = JSON.parse(
-      Buffer.from(stateParam, 'base64url').toString('utf-8')
-    )
-    memberId = decoded.memberId
-    householdId = decoded.householdId
-  } catch {
+  // B2: Verify HMAC-signed state
+  const stateData = verifyState(stateParam)
+  if (!stateData) {
     return NextResponse.redirect(
       `${appUrl}/household/settings?error=google_auth_invalid_state`
+    )
+  }
+
+  const { memberId, householdId } = stateData
+
+  // B3: Authenticate the callback — verify the logged-in user owns the member
+  const supabase = await createClient()
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return NextResponse.redirect(
+      `${appUrl}/household/settings?error=google_auth_not_authenticated`
+    )
+  }
+
+  const admin = createAdminClient()
+
+  const { data: member } = await admin
+    .from('members')
+    .select('id')
+    .eq('id', memberId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!member) {
+    return NextResponse.redirect(
+      `${appUrl}/household/settings?error=google_auth_forbidden`
     )
   }
 
@@ -127,8 +186,6 @@ export async function GET(request: NextRequest) {
   }
 
   // Store calendars in synced_calendars
-  const admin = createAdminClient()
-
   for (const cal of calendars) {
     const { error } = await admin.from('synced_calendars').upsert(
       {

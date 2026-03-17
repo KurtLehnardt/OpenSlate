@@ -47,6 +47,30 @@ export async function getSyncedCalendars(householdId: string) {
   return { calendars: data ?? [] }
 }
 
+function validateICSUrl(url: string): { valid: boolean; error?: string } {
+  try {
+    const parsed = new URL(url)
+    if (parsed.protocol !== 'https:') {
+      return { valid: false, error: 'Only HTTPS URLs are allowed' }
+    }
+    const hostname = parsed.hostname.toLowerCase()
+    if (
+      hostname === 'localhost' ||
+      hostname.startsWith('127.') ||
+      hostname.startsWith('10.') ||
+      hostname.startsWith('192.168.') ||
+      hostname === '169.254.169.254' ||
+      hostname.startsWith('172.') ||
+      hostname === '[::1]'
+    ) {
+      return { valid: false, error: 'Internal URLs are not allowed' }
+    }
+    return { valid: true }
+  } catch {
+    return { valid: false, error: 'Invalid URL' }
+  }
+}
+
 export async function addICSCalendar(formData: FormData) {
   const householdId = formData.get('householdId') as string
   const url = formData.get('url') as string
@@ -55,6 +79,12 @@ export async function addICSCalendar(formData: FormData) {
 
   if (!householdId || !url || !displayName?.trim()) {
     return { error: 'Household ID, URL, and display name are required' }
+  }
+
+  // S1: SSRF prevention — validate URL before fetching
+  const urlCheck = validateICSUrl(url)
+  if (!urlCheck.valid) {
+    return { error: urlCheck.error }
   }
 
   const { member, admin } = await requireHouseholdMember(householdId)

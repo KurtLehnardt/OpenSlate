@@ -1,9 +1,22 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { createHmac, randomUUID } from 'crypto'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
+
+function getHmacKey(): string {
+  const key = process.env.ENCRYPTION_KEY
+  if (!key) throw new Error('ENCRYPTION_KEY is not set')
+  return key
+}
+
+export function signState(payload: object): string {
+  const json = JSON.stringify(payload)
+  const hmac = createHmac('sha256', getHmacKey()).update(json).digest('hex')
+  return Buffer.from(`${json}.${hmac}`).toString('base64url')
+}
 
 export async function GET() {
   const supabase = await createClient()
@@ -41,9 +54,14 @@ export async function GET() {
   }
 
   const redirectUri = `${appUrl}/api/calendar-sync/google/callback`
-  const state = Buffer.from(
-    JSON.stringify({ memberId: member.id, householdId: member.household_id })
-  ).toString('base64url')
+
+  const statePayload = {
+    memberId: member.id,
+    householdId: member.household_id,
+    nonce: randomUUID(),
+    ts: Date.now(),
+  }
+  const state = signState(statePayload)
 
   const params = new URLSearchParams({
     client_id: clientId,
