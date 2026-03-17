@@ -19,7 +19,12 @@ export function openDB(): Promise<IDBDatabase> {
       }
     }
 
-    request.onsuccess = () => resolve(request.result)
+    request.onsuccess = () => {
+      const db = request.result
+      db.onclose = () => { dbPromise = null }
+      db.onversionchange = () => { db.close(); dbPromise = null }
+      resolve(db)
+    }
     request.onerror = () => {
       dbPromise = null
       reject(request.error)

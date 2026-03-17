@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { WifiOffIcon, RefreshCwIcon, AlertTriangleIcon, XIcon } from 'lucide-react'
 import { useOnlineStatus } from '@/lib/hooks/use-online-status'
 import { replayQueue, getConflicts, clearConflicts, type Conflict } from '@/lib/offline-queue'
@@ -11,24 +11,14 @@ export function OfflineIndicator() {
   const [conflicts, setConflicts] = useState<Conflict[]>([])
   const [showConflicts, setShowConflicts] = useState(false)
 
-  const replay = useCallback(async () => {
-    if (syncing) return
+  const isReplayingRef = useRef(false)
+  const wasOfflineRef = useRef(!isOnline)
+
+  const handleReplay = useCallback(async () => {
     setSyncing(true)
 
     try {
-      const result = await replayQueue(async (actionPath, payload) => {
-        // Call the server action via fetch
-        const res = await fetch(actionPath, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        })
-        if (!res.ok) {
-          return { error: `Server returned ${res.status}` }
-        }
-        const data = await res.json().catch(() => ({}))
-        return data.error ? { error: data.error } : {}
-      })
+      const result = await replayQueue()
 
       await refreshQueueLength()
 
@@ -42,14 +32,16 @@ export function OfflineIndicator() {
     } finally {
       setSyncing(false)
     }
-  }, [syncing, refreshQueueLength])
+  }, [refreshQueueLength])
 
   // Auto-replay when coming back online
   useEffect(() => {
-    if (isOnline && queueLength > 0 && !syncing) {
-      replay()
+    if (isOnline && wasOfflineRef.current && queueLength > 0 && !isReplayingRef.current) {
+      isReplayingRef.current = true
+      handleReplay().finally(() => { isReplayingRef.current = false })
     }
-  }, [isOnline, queueLength, syncing, replay])
+    wasOfflineRef.current = !isOnline
+  }, [isOnline, queueLength]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const dismissConflicts = useCallback(async () => {
     await clearConflicts()

@@ -3,24 +3,39 @@ import { openDB } from '@/lib/offline-db'
 const QUEUE_STORE = 'mutation_queue'
 const CONFLICT_STORE = 'conflicts'
 
+/**
+ * Map of action identifiers to dynamic imports of server action functions.
+ * Only the most critical mutation actions are mapped for offline replay.
+ * Cross-session replay (after page reload while offline) only works for mapped actions.
+ */
+const ACTION_MAP: Record<string, () => Promise<(formData: FormData) => Promise<any>>> = {
+  'createEvent': () => import('@/app/(dashboard)/calendar/actions').then(m => m.createEvent),
+  'updateEvent': () => import('@/app/(dashboard)/calendar/actions').then(m => m.updateEvent),
+  'createTask': () => import('@/app/(dashboard)/tasks/actions').then(m => m.createTask),
+  'updateTask': () => import('@/app/(dashboard)/tasks/actions').then(m => m.updateTask),
+  'addItem': () => import('@/app/(dashboard)/lists/actions').then(m => m.addItem),
+  'createList': () => import('@/app/(dashboard)/lists/actions').then(m => m.createList),
+  'upsertMeal': () => import('@/app/(dashboard)/meals/actions').then(m => m.upsertMeal),
+}
+
 export interface QueuedMutation {
   id: string
-  actionPath: string
-  payload: Record<string, unknown>
+  actionId: string
+  payload: Record<string, string>
   timestamp: number
 }
 
 export interface Conflict {
   id: string
-  actionPath: string
-  payload: Record<string, unknown>
+  actionId: string
+  payload: Record<string, string>
   error: string
   timestamp: number
 }
 
 export async function queueMutation(
-  actionPath: string,
-  payload: Record<string, unknown>
+  actionId: string,
+  payload: Record<string, string>
 ): Promise<void> {
   const db = await openDB()
   const tx = db.transaction(QUEUE_STORE, 'readwrite')
@@ -28,7 +43,7 @@ export async function queueMutation(
 
   const item: QueuedMutation = {
     id: crypto.randomUUID(),
-    actionPath,
+    actionId,
     payload,
     timestamp: Date.now(),
   }
@@ -105,7 +120,7 @@ async function addConflict(
 
   const conflict: Conflict = {
     id: mutation.id,
-    actionPath: mutation.actionPath,
+    actionId: mutation.actionId,
     payload: mutation.payload,
     error,
     timestamp: Date.now(),
@@ -155,18 +170,35 @@ export async function clearConflicts(): Promise<void> {
   })
 }
 
-export async function replayQueue(
-  executeAction: (actionPath: string, payload: Record<string, unknown>) => Promise<{ error?: string }>
-): Promise<{ replayed: number; conflicts: number }> {
+function reconstructFormData(payload: Record<string, string>): FormData {
+  const formData = new FormData()
+  for (const [key, value] of Object.entries(payload)) {
+    formData.append(key, value)
+  }
+  return formData
+}
+
+export async function replayQueue(): Promise<{ replayed: number; conflicts: number }> {
   const queued = await getAllQueued()
   let replayed = 0
   let conflicts = 0
 
   for (const mutation of queued) {
     try {
-      const result = await executeAction(mutation.actionPath, mutation.payload)
-      if (result.error) {
-        await addConflict(mutation, result.error)
+      const actionLoader = ACTION_MAP[mutation.actionId]
+      if (!actionLoader) {
+        await addConflict(mutation, `Unknown action: ${mutation.actionId}`)
+        conflicts++
+        await removeFromQueue(mutation.id)
+        continue
+      }
+
+      const actionFn = await actionLoader()
+      const formData = reconstructFormData(mutation.payload)
+      const result = await actionFn(formData)
+
+      if (result && typeof result === 'object' && 'error' in result && result.error) {
+        await addConflict(mutation, String(result.error))
         conflicts++
       } else {
         replayed++

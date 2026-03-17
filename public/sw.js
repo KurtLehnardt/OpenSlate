@@ -95,18 +95,18 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  // API / data routes: NetworkFirst (stale-while-revalidate behavior)
+  // API / data routes: true stale-while-revalidate
   if (isAPIRoute(url)) {
     event.respondWith(
-      fetch(event.request)
-        .then((response) => {
-          if (response.ok) {
-            const clone = response.clone()
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, clone))
-          }
-          return response
+      caches.open(CACHE_NAME).then(cache => {
+        return cache.match(event.request).then(cached => {
+          const fetchPromise = fetch(event.request).then(response => {
+            if (response.ok) cache.put(event.request, response.clone())
+            return response
+          }).catch(() => cached) // if network fails and we have cache, return cache
+          return cached || fetchPromise // return cached immediately, update in background
         })
-        .catch(() => caches.match(event.request))
+      })
     )
     return
   }
