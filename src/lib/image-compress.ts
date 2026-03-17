@@ -64,15 +64,19 @@ export async function compressToWebP(
     if (blob.size <= maxBytes) return blob
   }
 
-  // Still too large — reduce dimensions by 50% and retry at low quality
-  width = Math.round(width / 2)
-  height = Math.round(height / 2)
-  canvas.width = width
-  canvas.height = height
-  ctx.drawImage(img, 0, 0, width, height)
+  // Still too large — keep halving dimensions until under limit (max 5 iterations)
+  for (let i = 0; i < 5; i++) {
+    width = Math.round(width / 2)
+    height = Math.round(height / 2)
+    canvas.width = width
+    canvas.height = height
+    ctx.drawImage(img, 0, 0, width, height)
 
-  const blob = await canvasToBlob(canvas, 0.3)
-  return blob
+    const blob = await canvasToBlob(canvas, 0.3)
+    if (blob.size <= maxBytes) return blob
+  }
+
+  throw new Error('Image could not be compressed under the size limit')
 }
 
 /**

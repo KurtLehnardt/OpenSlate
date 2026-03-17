@@ -194,6 +194,17 @@ export async function uploadPhoto(formData: FormData) {
   if (!file) return { error: 'File is required' }
   if (!householdId) return { error: 'Household ID is required' }
 
+  // Server-side file size validation (5 MB limit)
+  if (file.size > 5 * 1024 * 1024) {
+    return { error: 'File too large. Maximum size is 5MB.' }
+  }
+
+  // MIME type validation
+  const allowedTypes = ['image/webp', 'image/jpeg', 'image/png', 'image/gif', 'image/heic', 'image/heif']
+  if (!file.type?.startsWith('image/') || !allowedTypes.includes(file.type)) {
+    return { error: 'Invalid file type. Only images are allowed.' }
+  }
+
   const membership = await verifyMembership(admin, householdId, user.id)
   if ('error' in membership && !('member' in membership)) return { error: membership.error }
 
