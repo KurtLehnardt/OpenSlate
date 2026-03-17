@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { createInvite } from '@/lib/invites'
 
 export async function addMember(formData: FormData) {
@@ -14,6 +15,8 @@ export async function addMember(formData: FormData) {
   if (!user) {
     return { error: 'Not authenticated' }
   }
+
+  const admin = createAdminClient()
 
   const householdId = formData.get('householdId') as string
   const name = formData.get('name') as string
@@ -30,7 +33,7 @@ export async function addMember(formData: FormData) {
   }
 
   // Verify caller is admin
-  const { data: callerMember } = await supabase
+  const { data: callerMember } = await admin
     .from('members')
     .select('role')
     .eq('household_id', householdId)
@@ -41,7 +44,7 @@ export async function addMember(formData: FormData) {
     return { error: 'Only admins can add members' }
   }
 
-  const { error } = await supabase.from('members').insert({
+  const { error } = await admin.from('members').insert({
     household_id: householdId,
     name: name.trim(),
     email: email?.trim() || null,
@@ -68,6 +71,8 @@ export async function updateMember(formData: FormData) {
     return { error: 'Not authenticated' }
   }
 
+  const admin = createAdminClient()
+
   const memberId = formData.get('memberId') as string
   const householdId = formData.get('householdId') as string
   const name = formData.get('name') as string
@@ -80,7 +85,7 @@ export async function updateMember(formData: FormData) {
   }
 
   // Verify caller is admin or editing self
-  const { data: callerMember } = await supabase
+  const { data: callerMember } = await admin
     .from('members')
     .select('id, role')
     .eq('household_id', householdId)
@@ -102,7 +107,7 @@ export async function updateMember(formData: FormData) {
     updateData.role = role
   }
 
-  const { error } = await supabase
+  const { error } = await admin
     .from('members')
     .update(updateData)
     .eq('id', memberId)
@@ -126,8 +131,10 @@ export async function removeMember(memberId: string) {
     return { error: 'Not authenticated' }
   }
 
+  const admin = createAdminClient()
+
   // Get the member to be removed
-  const { data: targetMember } = await supabase
+  const { data: targetMember } = await admin
     .from('members')
     .select('household_id')
     .eq('id', memberId)
@@ -138,7 +145,7 @@ export async function removeMember(memberId: string) {
   }
 
   // Verify caller is admin
-  const { data: callerMember } = await supabase
+  const { data: callerMember } = await admin
     .from('members')
     .select('id, role')
     .eq('household_id', targetMember.household_id)
@@ -153,7 +160,7 @@ export async function removeMember(memberId: string) {
     return { error: 'You cannot remove yourself' }
   }
 
-  const { error } = await supabase.from('members').delete().eq('id', memberId)
+  const { error } = await admin.from('members').delete().eq('id', memberId)
 
   if (error) {
     return { error: error.message }
@@ -174,6 +181,8 @@ export async function inviteMember(formData: FormData) {
     return { error: 'Not authenticated' }
   }
 
+  const admin = createAdminClient()
+
   const householdId = formData.get('householdId') as string
   const email = formData.get('email') as string
   const role = (formData.get('role') as 'admin' | 'member' | 'child') || 'member'
@@ -183,9 +192,9 @@ export async function inviteMember(formData: FormData) {
   }
 
   // Verify caller is admin
-  const { data: callerMember } = await supabase
+  const { data: callerMember } = await admin
     .from('members')
-    .select('role')
+    .select('id, role')
     .eq('household_id', householdId)
     .eq('user_id', user.id)
     .single()
@@ -199,7 +208,7 @@ export async function inviteMember(formData: FormData) {
       householdId,
       email: email.trim(),
       role,
-      createdBy: user.id,
+      createdBy: callerMember.id,
     })
 
     revalidatePath('/household/members')

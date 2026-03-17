@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { redirect } from 'next/navigation'
 import { MemberList } from './member-list'
 
@@ -11,7 +12,9 @@ export default async function MembersPage() {
 
   if (!user) redirect('/login')
 
-  const { data: currentMember } = await supabase
+  const admin = createAdminClient()
+
+  const { data: currentMember } = await admin
     .from('members')
     .select('*')
     .eq('user_id', user.id)
@@ -20,13 +23,13 @@ export default async function MembersPage() {
 
   if (!currentMember) redirect('/household/create')
 
-  const { data: members } = await supabase
+  const { data: members } = await admin
     .from('members')
     .select('*')
     .eq('household_id', currentMember.household_id)
     .order('created_at', { ascending: true })
 
-  const { data: household } = await supabase
+  const { data: household } = await admin
     .from('households')
     .select('*')
     .eq('id', currentMember.household_id)

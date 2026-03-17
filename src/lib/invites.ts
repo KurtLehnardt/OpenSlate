@@ -1,4 +1,4 @@
-import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import crypto from 'crypto'
 
 export async function generateInviteToken(): Promise<string> {
@@ -16,12 +16,12 @@ export async function createInvite({
   role?: 'admin' | 'member' | 'child'
   createdBy: string
 }) {
-  const supabase = await createClient()
+  const admin = createAdminClient()
   const token = await generateInviteToken()
   const expiresAt = new Date()
   expiresAt.setDate(expiresAt.getDate() + 7) // 7 day expiry
 
-  const { data, error } = await supabase
+  const { data, error } = await admin
     .from('household_invites')
     .insert({
       household_id: householdId,

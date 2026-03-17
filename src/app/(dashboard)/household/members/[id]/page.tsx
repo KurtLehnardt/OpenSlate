@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { redirect, notFound } from 'next/navigation'
 import { MemberProfile } from './profile'
 
@@ -16,7 +17,9 @@ export default async function MemberProfilePage({
 
   if (!user) redirect('/login')
 
-  const { data: currentMember } = await supabase
+  const admin = createAdminClient()
+
+  const { data: currentMember } = await admin
     .from('members')
     .select('*')
     .eq('user_id', user.id)
@@ -25,7 +28,7 @@ export default async function MemberProfilePage({
 
   if (!currentMember) redirect('/household/create')
 
-  const { data: member } = await supabase
+  const { data: member } = await admin
     .from('members')
     .select('*')
     .eq('id', id)

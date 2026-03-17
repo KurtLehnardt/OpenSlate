@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { redirect } from 'next/navigation'
 import { TasksView } from '@/components/tasks/tasks-view'
 
@@ -11,7 +12,9 @@ export default async function TasksPage() {
 
   if (!user) redirect('/login')
 
-  const { data: member } = await supabase
+  const admin = createAdminClient()
+
+  const { data: member } = await admin
     .from('members')
     .select('*')
     .eq('user_id', user.id)
@@ -21,7 +24,7 @@ export default async function TasksPage() {
   if (!member) redirect('/household/create')
 
   // Fetch tasks for household
-  const { data: tasks } = await supabase
+  const { data: tasks } = await admin
     .from('tasks')
     .select('*')
     .eq('household_id', member.household_id)
@@ -29,7 +32,7 @@ export default async function TasksPage() {
     .order('title', { ascending: true })
 
   // Fetch members for enrichment
-  const { data: members } = await supabase
+  const { data: members } = await admin
     .from('members')
     .select('id, name, color')
     .eq('household_id', member.household_id)
@@ -45,7 +48,7 @@ export default async function TasksPage() {
   const startOfDay = `${today}T00:00:00.000Z`
   const endOfDay = `${today}T23:59:59.999Z`
 
-  const { data: allCompletions } = await supabase
+  const { data: allCompletions } = await admin
     .from('task_completions')
     .select('*')
     .gte('completed_at', startOfDay)

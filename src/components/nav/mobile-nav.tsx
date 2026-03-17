@@ -2,11 +2,12 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { CalendarDays, CheckSquare, List, Users, Settings } from 'lucide-react'
+import { CalendarDays, CheckSquare, Star, List, Users, Settings } from 'lucide-react'
 
 const navItems = [
   { href: '/calendar', label: 'Calendar', icon: CalendarDays },
   { href: '/tasks', label: 'Tasks', icon: CheckSquare },
+  { href: '/rewards', label: 'Rewards', icon: Star },
   { href: '/lists', label: 'Lists', icon: List },
   { href: '/household/members', label: 'Household', icon: Users },
   { href: '/household/settings', label: 'Settings', icon: Settings },

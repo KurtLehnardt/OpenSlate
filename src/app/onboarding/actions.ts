@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 
 export async function createHouseholdOnboarding(data: {
   name: string
@@ -22,8 +23,11 @@ export async function createHouseholdOnboarding(data: {
     return { error: 'Household name is required' }
   }
 
+  // Use service role to bypass RLS for initial household + member creation
+  const adminClient = createAdminClient()
+
   // Create household
-  const { data: household, error: householdError } = await supabase
+  const { data: household, error: householdError } = await adminClient
     .from('households')
     .insert({
       name: data.name.trim(),
@@ -41,7 +45,7 @@ export async function createHouseholdOnboarding(data: {
   const userName =
     user.user_metadata?.name || user.email?.split('@')[0] || 'Admin'
 
-  const { data: member, error: memberError } = await supabase
+  const { data: member, error: memberError } = await adminClient
     .from('members')
     .insert({
       household_id: household.id,
@@ -55,7 +59,7 @@ export async function createHouseholdOnboarding(data: {
     .single()
 
   if (memberError) {
-    await supabase.from('households').delete().eq('id', household.id)
+    await adminClient.from('households').delete().eq('id', household.id)
     return { error: memberError.message }
   }
 
@@ -87,7 +91,9 @@ export async function addMemberOnboarding(data: {
     return { error: 'Color is required' }
   }
 
-  const { error } = await supabase.from('members').insert({
+  const adminClient = createAdminClient()
+
+  const { error } = await adminClient.from('members').insert({
     household_id: data.householdId,
     name: data.name.trim(),
     role: data.role || 'member',
@@ -117,7 +123,9 @@ export async function updateHouseholdSleep(data: {
     return { error: 'Not authenticated' }
   }
 
-  const { error } = await supabase
+  const adminClient = createAdminClient()
+
+  const { error } = await adminClient
     .from('households')
     .update({
       sleep_start: data.sleepStart || null,

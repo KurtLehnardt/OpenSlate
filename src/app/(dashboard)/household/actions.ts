@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 
 export async function createHousehold(formData: FormData) {
   const supabase = await createClient()
@@ -15,6 +16,8 @@ export async function createHousehold(formData: FormData) {
     return { error: 'Not authenticated' }
   }
 
+  const admin = createAdminClient()
+
   const name = formData.get('name') as string
   const timezone = formData.get('timezone') as string
   const location = formData.get('location') as string
@@ -24,7 +27,7 @@ export async function createHousehold(formData: FormData) {
   }
 
   // Create household
-  const { data: household, error: householdError } = await supabase
+  const { data: household, error: householdError } = await admin
     .from('households')
     .insert({
       name: name.trim(),
@@ -42,7 +45,7 @@ export async function createHousehold(formData: FormData) {
   const userName =
     user.user_metadata?.name || user.email?.split('@')[0] || 'Admin'
 
-  const { error: memberError } = await supabase.from('members').insert({
+  const { error: memberError } = await admin.from('members').insert({
     household_id: household.id,
     user_id: user.id,
     name: userName,
@@ -53,7 +56,7 @@ export async function createHousehold(formData: FormData) {
 
   if (memberError) {
     // Clean up household if member creation fails
-    await supabase.from('households').delete().eq('id', household.id)
+    await admin.from('households').delete().eq('id', household.id)
     return { error: memberError.message }
   }
 
@@ -72,6 +75,8 @@ export async function updateHousehold(formData: FormData) {
     return { error: 'Not authenticated' }
   }
 
+  const admin = createAdminClient()
+
   const householdId = formData.get('householdId') as string
   const name = formData.get('name') as string
   const timezone = formData.get('timezone') as string
@@ -84,7 +89,7 @@ export async function updateHousehold(formData: FormData) {
   }
 
   // Verify user is admin
-  const { data: member } = await supabase
+  const { data: member } = await admin
     .from('members')
     .select('role')
     .eq('household_id', householdId)
@@ -95,7 +100,7 @@ export async function updateHousehold(formData: FormData) {
     return { error: 'Only admins can update household settings' }
   }
 
-  const { error } = await supabase
+  const { error } = await admin
     .from('households')
     .update({
       name: name.trim(),
@@ -125,8 +130,10 @@ export async function deleteHousehold(householdId: string) {
     return { error: 'Not authenticated' }
   }
 
+  const admin = createAdminClient()
+
   // Verify user is admin
-  const { data: member } = await supabase
+  const { data: member } = await admin
     .from('members')
     .select('role')
     .eq('household_id', householdId)
@@ -138,10 +145,10 @@ export async function deleteHousehold(householdId: string) {
   }
 
   // Delete all members first
-  await supabase.from('members').delete().eq('household_id', householdId)
+  await admin.from('members').delete().eq('household_id', householdId)
 
   // Delete household
-  const { error } = await supabase
+  const { error } = await admin
     .from('households')
     .delete()
     .eq('id', householdId)
@@ -168,8 +175,10 @@ export async function updateParentalLockPin(
     return { error: 'Not authenticated' }
   }
 
+  const admin = createAdminClient()
+
   // Verify user is admin
-  const { data: member } = await supabase
+  const { data: member } = await admin
     .from('members')
     .select('role')
     .eq('household_id', householdId)
@@ -180,7 +189,7 @@ export async function updateParentalLockPin(
     return { error: 'Only admins can manage parental lock' }
   }
 
-  const { error } = await supabase
+  const { error } = await admin
     .from('households')
     .update({ parental_lock_pin_hash: pinHash })
     .eq('id', householdId)

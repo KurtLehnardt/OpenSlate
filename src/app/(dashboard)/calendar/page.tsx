@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { redirect } from 'next/navigation'
 import { CalendarView } from '@/components/calendar/calendar-view'
 
@@ -11,7 +12,9 @@ export default async function CalendarPage() {
 
   if (!user) redirect('/login')
 
-  const { data: member } = await supabase
+  const admin = createAdminClient()
+
+  const { data: member } = await admin
     .from('members')
     .select('*')
     .eq('user_id', user.id)
@@ -30,7 +33,7 @@ export default async function CalendarPage() {
   weekEnd.setDate(weekEnd.getDate() + 6)
   weekEnd.setHours(23, 59, 59, 999)
 
-  const { data: events } = await supabase
+  const { data: events } = await admin
     .from('events')
     .select('*, member:members!member_id(id, name, color)')
     .eq('household_id', member.household_id)

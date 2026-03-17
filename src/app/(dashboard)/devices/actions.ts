@@ -1,0 +1,289 @@
+'use server'
+
+import crypto from 'crypto'
+import { revalidatePath } from 'next/cache'
+import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
+import type { Json } from '@/types/database'
+
+function generateCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789' // no O/0/1/I/L for readability
+  const bytes = crypto.randomBytes(6)
+  return Array.from(bytes).map(b => chars[b % chars.length]).join('')
+}
+
+function generateToken(): string {
+  return crypto.randomBytes(32).toString('hex')
+}
+
+export async function generatePairingCode(householdId: string) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated' }
+  }
+
+  const admin = createAdminClient()
+
+  // Verify user is admin
+  const { data: member } = await admin
+    .from('members')
+    .select('role')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (member?.role !== 'admin') {
+    return { error: 'Only admins can generate pairing codes' }
+  }
+
+  const code = generateCode()
+  const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString() // 10 min
+
+  // Clean up any existing unused pairing codes for this household
+  await admin
+    .from('device_links')
+    .delete()
+    .eq('household_id', householdId)
+    .is('linked_at', null)
+    .not('pairing_code', 'is', null)
+
+  const { data, error } = await admin
+    .from('device_links')
+    .insert({
+      household_id: householdId,
+      pairing_code: code,
+      pairing_code_expires_at: expiresAt,
+      device_name: 'Pending device',
+    })
+    .select()
+    .single()
+
+  if (error) {
+    return { error: error.message }
+  }
+
+  return { code, expiresAt, id: data.id }
+}
+
+export async function pairDevice(
+  code: string,
+  deviceName: string,
+  deviceType: string
+) {
+  const admin = createAdminClient()
+
+  // Find device link by pairing code
+  const { data: deviceLink, error: findError } = await admin
+    .from('device_links')
+    .select('*')
+    .eq('pairing_code', code.toUpperCase())
+    .is('linked_at', null)
+    .gt('pairing_code_expires_at', new Date().toISOString())
+    .single()
+
+  if (findError || !deviceLink) {
+    return { error: 'Invalid or expired pairing code' }
+  }
+
+  const deviceToken = generateToken()
+
+  const { error: updateError } = await admin
+    .from('device_links')
+    .update({
+      device_name: deviceName || 'Unknown Device',
+      device_type: deviceType || null,
+      device_token: deviceToken,
+      linked_at: new Date().toISOString(),
+      pairing_code: null,
+      pairing_code_expires_at: null,
+      last_seen_at: new Date().toISOString(),
+    })
+    .eq('id', deviceLink.id)
+
+  if (updateError) {
+    return { error: updateError.message }
+  }
+
+  revalidatePath('/devices')
+  return { deviceToken, householdId: deviceLink.household_id }
+}
+
+export async function getDevices(householdId: string) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated', devices: [] }
+  }
+
+  const admin = createAdminClient()
+
+  // Verify user is a member of this household
+  const { data: member } = await admin
+    .from('members')
+    .select('id')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!member) {
+    return { error: 'You are not a member of this household', devices: [] }
+  }
+
+  const { data: devices, error } = await admin
+    .from('device_links')
+    .select('*')
+    .eq('household_id', householdId)
+    .not('linked_at', 'is', null)
+    .order('created_at', { ascending: false })
+
+  if (error) {
+    return { error: error.message, devices: [] }
+  }
+
+  return { devices: devices ?? [] }
+}
+
+export async function unlinkDevice(deviceId: string) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated' }
+  }
+
+  const admin = createAdminClient()
+
+  // Get device to check household
+  const { data: device } = await admin
+    .from('device_links')
+    .select('household_id')
+    .eq('id', deviceId)
+    .single()
+
+  if (!device) {
+    return { error: 'Device not found' }
+  }
+
+  // Verify user is admin
+  const { data: member } = await admin
+    .from('members')
+    .select('role')
+    .eq('household_id', device.household_id)
+    .eq('user_id', user.id)
+    .single()
+
+  if (member?.role !== 'admin') {
+    return { error: 'Only admins can unlink devices' }
+  }
+
+  const { error } = await admin
+    .from('device_links')
+    .update({ is_active: false })
+    .eq('id', deviceId)
+
+  if (error) {
+    return { error: error.message }
+  }
+
+  revalidatePath('/devices')
+  return { success: true }
+}
+
+export async function updateDeviceHeartbeat(deviceToken: string) {
+  const admin = createAdminClient()
+
+  const { data, error } = await admin
+    .from('device_links')
+    .update({ last_seen_at: new Date().toISOString() })
+    .eq('device_token', deviceToken)
+    .eq('is_active', true)
+    .select('settings')
+    .single()
+
+  if (error) {
+    return { error: 'Device not found or inactive' }
+  }
+
+  return { settings: data.settings }
+}
+
+export async function updateDeviceSettings(
+  deviceId: string,
+  settings: Record<string, Json | undefined>
+) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated' }
+  }
+
+  const admin = createAdminClient()
+
+  // Get device to check household
+  const { data: device } = await admin
+    .from('device_links')
+    .select('household_id')
+    .eq('id', deviceId)
+    .single()
+
+  if (!device) {
+    return { error: 'Device not found' }
+  }
+
+  // Verify user is admin
+  const { data: member } = await admin
+    .from('members')
+    .select('role')
+    .eq('household_id', device.household_id)
+    .eq('user_id', user.id)
+    .single()
+
+  if (member?.role !== 'admin') {
+    return { error: 'Only admins can update device settings' }
+  }
+
+  const { error } = await admin
+    .from('device_links')
+    .update({ settings })
+    .eq('id', deviceId)
+
+  if (error) {
+    return { error: error.message }
+  }
+
+  revalidatePath('/devices')
+  return { success: true }
+}
+
+export async function getDeviceByToken(token: string) {
+  const admin = createAdminClient()
+
+  const { data, error } = await admin
+    .from('device_links')
+    .select('*')
+    .eq('device_token', token)
+    .eq('is_active', true)
+    .single()
+
+  if (error || !data) {
+    return { error: 'Device not found or inactive' }
+  }
+
+  return { device: data }
+}

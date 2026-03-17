@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 
 export async function getTasks(householdId: string) {
   const supabase = await createClient()
@@ -14,7 +15,9 @@ export async function getTasks(householdId: string) {
     return { error: 'Not authenticated', tasks: [] }
   }
 
-  const { data: callerMember } = await supabase
+  const admin = createAdminClient()
+
+  const { data: callerMember } = await admin
     .from('members')
     .select('id')
     .eq('household_id', householdId)
@@ -25,7 +28,7 @@ export async function getTasks(householdId: string) {
     return { error: 'You are not a member of this household', tasks: [] }
   }
 
-  const { data: tasks, error } = await supabase
+  const { data: tasks, error } = await admin
     .from('tasks')
     .select('*, assigned_member:members!tasks_assigned_member_id_fkey(id, name, color)')
     .eq('household_id', householdId)
@@ -34,7 +37,7 @@ export async function getTasks(householdId: string) {
 
   if (error) {
     // Fallback: try without the foreign key hint
-    const { data: tasksPlain, error: error2 } = await supabase
+    const { data: tasksPlain, error: error2 } = await admin
       .from('tasks')
       .select('*')
       .eq('household_id', householdId)
@@ -46,7 +49,7 @@ export async function getTasks(householdId: string) {
     }
 
     // Manually attach member info
-    const { data: members } = await supabase
+    const { data: members } = await admin
       .from('members')
       .select('id, name, color')
       .eq('household_id', householdId)
@@ -74,6 +77,8 @@ export async function createTask(formData: FormData) {
     return { error: 'Not authenticated' }
   }
 
+  const admin = createAdminClient()
+
   const householdId = formData.get('householdId') as string
   const title = formData.get('title') as string
   const description = formData.get('description') as string | null
@@ -86,7 +91,7 @@ export async function createTask(formData: FormData) {
     return { error: 'Title is required' }
   }
 
-  const { data: callerMember } = await supabase
+  const { data: callerMember } = await admin
     .from('members')
     .select('id')
     .eq('household_id', householdId)
@@ -97,7 +102,7 @@ export async function createTask(formData: FormData) {
     return { error: 'You are not a member of this household' }
   }
 
-  const { data: task, error } = await supabase
+  const { data: task, error } = await admin
     .from('tasks')
     .insert({
       household_id: householdId,
@@ -130,6 +135,8 @@ export async function updateTask(formData: FormData) {
     return { error: 'Not authenticated' }
   }
 
+  const admin = createAdminClient()
+
   const taskId = formData.get('taskId') as string
   const title = formData.get('title') as string
   const description = formData.get('description') as string | null
@@ -142,7 +149,7 @@ export async function updateTask(formData: FormData) {
     return { error: 'Title is required' }
   }
 
-  const { data: existingTask } = await supabase
+  const { data: existingTask } = await admin
     .from('tasks')
     .select('household_id')
     .eq('id', taskId)
@@ -152,7 +159,7 @@ export async function updateTask(formData: FormData) {
     return { error: 'Task not found' }
   }
 
-  const { data: callerMember } = await supabase
+  const { data: callerMember } = await admin
     .from('members')
     .select('id')
     .eq('household_id', existingTask.household_id)
@@ -163,7 +170,7 @@ export async function updateTask(formData: FormData) {
     return { error: 'You are not a member of this household' }
   }
 
-  const { data: task, error } = await supabase
+  const { data: task, error } = await admin
     .from('tasks')
     .update({
       title: title.trim(),
@@ -196,7 +203,9 @@ export async function deleteTask(taskId: string) {
     return { error: 'Not authenticated' }
   }
 
-  const { data: existingTask } = await supabase
+  const admin = createAdminClient()
+
+  const { data: existingTask } = await admin
     .from('tasks')
     .select('household_id')
     .eq('id', taskId)
@@ -207,7 +216,7 @@ export async function deleteTask(taskId: string) {
   }
 
   // Check caller is admin
-  const { data: callerMember } = await supabase
+  const { data: callerMember } = await admin
     .from('members')
     .select('id, role')
     .eq('household_id', existingTask.household_id)
@@ -223,9 +232,9 @@ export async function deleteTask(taskId: string) {
   }
 
   // Delete completions first
-  await supabase.from('task_completions').delete().eq('task_id', taskId)
+  await admin.from('task_completions').delete().eq('task_id', taskId)
 
-  const { error } = await supabase.from('tasks').delete().eq('id', taskId)
+  const { error } = await admin.from('tasks').delete().eq('id', taskId)
 
   if (error) {
     return { error: error.message }
@@ -246,8 +255,10 @@ export async function completeTask(taskId: string, memberId: string) {
     return { error: 'Not authenticated' }
   }
 
+  const admin = createAdminClient()
+
   // Get the task to find its star_value
-  const { data: task } = await supabase
+  const { data: task } = await admin
     .from('tasks')
     .select('star_value, household_id')
     .eq('id', taskId)
@@ -257,7 +268,7 @@ export async function completeTask(taskId: string, memberId: string) {
     return { error: 'Task not found' }
   }
 
-  const { data: callerMember } = await supabase
+  const { data: callerMember } = await admin
     .from('members')
     .select('id')
     .eq('household_id', task.household_id)
@@ -268,7 +279,7 @@ export async function completeTask(taskId: string, memberId: string) {
     return { error: 'You are not a member of this household' }
   }
 
-  const { data: completion, error } = await supabase
+  const { data: completion, error } = await admin
     .from('task_completions')
     .insert({
       task_id: taskId,
@@ -297,7 +308,9 @@ export async function uncompleteTask(completionId: string) {
     return { error: 'Not authenticated' }
   }
 
-  const { error } = await supabase
+  const admin = createAdminClient()
+
+  const { error } = await admin
     .from('task_completions')
     .delete()
     .eq('id', completionId)
@@ -321,7 +334,9 @@ export async function getCompletions(householdId: string, date: string) {
     return { error: 'Not authenticated', completions: [] }
   }
 
-  const { data: callerMember } = await supabase
+  const admin = createAdminClient()
+
+  const { data: callerMember } = await admin
     .from('members')
     .select('id')
     .eq('household_id', householdId)
@@ -336,7 +351,7 @@ export async function getCompletions(householdId: string, date: string) {
   const startOfDay = `${date}T00:00:00.000Z`
   const endOfDay = `${date}T23:59:59.999Z`
 
-  const { data: completions, error } = await supabase
+  const { data: completions, error } = await admin
     .from('task_completions')
     .select('*')
     .gte('completed_at', startOfDay)
@@ -347,7 +362,7 @@ export async function getCompletions(householdId: string, date: string) {
   }
 
   // Filter to only completions for tasks in this household
-  const { data: householdTasks } = await supabase
+  const { data: householdTasks } = await admin
     .from('tasks')
     .select('id')
     .eq('household_id', householdId)

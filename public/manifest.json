@@ -2,7 +2,7 @@
   "name": "Skylite - Family Calendar",
   "short_name": "Skylite",
   "description": "The family calendar that runs your household",
-  "start_url": "/dashboard",
+  "start_url": "/calendar",
   "display": "standalone",
   "background_color": "#ffffff",
   "theme_color": "#3B82F6",
