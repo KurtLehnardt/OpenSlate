@@ -3,7 +3,15 @@
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
-import type { RecipeIngredient } from '@/types/database'
+import { generateRecipe, generateMealPlan } from '@/lib/ai'
+import type {
+  RecipeIngredient,
+  GeneratedRecipe,
+  GeneratedMealPlan,
+  GeneratedMealSlot,
+  MealPreferences,
+  Json,
+} from '@/types/database'
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -666,4 +674,355 @@ export async function addWeekToGroceryList(householdId: string, startDate: strin
   revalidatePath('/lists')
   revalidatePath('/meals')
   return { success: true, itemsAdded: toInsert.length }
+}
+
+// ---------------------------------------------------------------------------
+// AI Rate Limiting Helper
+// ---------------------------------------------------------------------------
+
+async function checkAndIncrementAILimit(
+  admin: ReturnType<typeof createAdminClient>,
+  householdId: string
+): Promise<{ error?: string; remaining?: number }> {
+  const today = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'UTC',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date()) // YYYY-MM-DD
+
+  const { data: household, error: fetchError } = await admin
+    .from('households')
+    .select('settings')
+    .eq('id', householdId)
+    .single()
+
+  if (fetchError || !household) {
+    return { error: 'Failed to fetch household settings' }
+  }
+
+  const settings = (household.settings ?? {}) as Record<string, unknown>
+  const storedDate = settings.ai_generation_date as string | undefined
+  let count = (settings.ai_generation_count as number) ?? 0
+
+  // Reset count if the stored date is not today
+  if (storedDate !== today) {
+    count = 0
+  }
+
+  if (count >= 20) {
+    return { error: 'Daily AI generation limit reached (20/day)' }
+  }
+
+  const newCount = count + 1
+
+  const { error: updateError } = await admin
+    .from('households')
+    .update({
+      settings: {
+        ...settings,
+        ai_generation_count: newCount,
+        ai_generation_date: today,
+      } as unknown as Json,
+    })
+    .eq('id', householdId)
+
+  if (updateError) {
+    return { error: 'Failed to update rate limit counter' }
+  }
+
+  return { remaining: 20 - newCount }
+}
+
+// ---------------------------------------------------------------------------
+// AI Recipe Generation
+// ---------------------------------------------------------------------------
+
+export async function generateAIRecipe(formData: FormData) {
+  const user = await getAuthUser()
+  if (!user) return { error: 'Not authenticated' }
+
+  const admin = createAdminClient()
+
+  const householdId = formData.get('householdId') as string
+  const prompt = formData.get('prompt') as string
+  const cuisine = formData.get('cuisine') as string | null
+  const dietaryRestrictionsRaw = formData.get('dietaryRestrictions') as string | null
+
+  if (!prompt?.trim()) return { error: 'Prompt is required' }
+
+  const { data: callerMember } = await admin
+    .from('members')
+    .select('id')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) return { error: 'You are not a member of this household' }
+
+  const limitResult = await checkAndIncrementAILimit(admin, householdId)
+  if (limitResult.error) return { error: limitResult.error }
+
+  try {
+    const dietaryRestrictions = dietaryRestrictionsRaw
+      ? dietaryRestrictionsRaw.split(',').map((s) => s.trim()).filter(Boolean)
+      : undefined
+
+    const recipe = await generateRecipe(prompt.trim(), {
+      cuisine: cuisine?.trim() || undefined,
+      dietaryRestrictions,
+    })
+
+    return { recipe, remaining: limitResult.remaining }
+  } catch (e) {
+    return { error: (e as Error).message }
+  }
+}
+
+export async function saveAIRecipe(formData: FormData) {
+  const user = await getAuthUser()
+  if (!user) return { error: 'Not authenticated' }
+
+  const admin = createAdminClient()
+
+  const householdId = formData.get('householdId') as string
+  const recipeJson = formData.get('recipeJson') as string
+
+  if (!recipeJson) return { error: 'Recipe data is required' }
+
+  const { data: callerMember } = await admin
+    .from('members')
+    .select('id')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) return { error: 'You are not a member of this household' }
+
+  let parsed: GeneratedRecipe
+  try {
+    parsed = JSON.parse(recipeJson) as GeneratedRecipe
+  } catch {
+    return { error: 'Invalid recipe JSON' }
+  }
+
+  // Validate ingredients and instructions using existing helpers
+  const ingResult = validateIngredients(parsed.ingredients)
+  if (!ingResult.valid) return { error: ingResult.error }
+
+  const insResult = validateInstructions(parsed.instructions)
+  if (!insResult.valid) return { error: insResult.error }
+
+  const { data: recipe, error } = await admin
+    .from('recipes')
+    .insert({
+      household_id: householdId,
+      title: parsed.title.trim(),
+      description: parsed.description?.trim() || null,
+      ingredients: ingResult.data as unknown as Json,
+      instructions: insResult.data as unknown as Json,
+      source: 'ai_generated',
+      tags: parsed.tags ?? [],
+    })
+    .select()
+    .single()
+
+  if (error) return { error: error.message }
+
+  revalidatePath('/meals')
+  return { recipe }
+}
+
+// ---------------------------------------------------------------------------
+// AI Meal Plan Generation
+// ---------------------------------------------------------------------------
+
+export async function generateAIMealPlan(formData: FormData) {
+  const user = await getAuthUser()
+  if (!user) return { error: 'Not authenticated' }
+
+  const admin = createAdminClient()
+
+  const householdId = formData.get('householdId') as string
+  const weekStart = formData.get('weekStart') as string
+
+  if (!weekStart) return { error: 'Week start date is required' }
+
+  const { data: callerMember } = await admin
+    .from('members')
+    .select('id')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) return { error: 'You are not a member of this household' }
+
+  const limitResult = await checkAndIncrementAILimit(admin, householdId)
+  if (limitResult.error) return { error: limitResult.error }
+
+  // Fetch household settings for meal preferences
+  const { data: household } = await admin
+    .from('households')
+    .select('settings')
+    .eq('id', householdId)
+    .single()
+
+  const settings = (household?.settings ?? {}) as Record<string, unknown>
+  const preferences: MealPreferences = (settings.meal_preferences as MealPreferences) ?? {
+    dietary_restrictions: [],
+    cuisine_preferences: [],
+    family_size: 4,
+    budget: 'moderate',
+  }
+
+  // Fetch existing recipes (title + tags only, for context)
+  const { data: existingRecipes } = await admin
+    .from('recipes')
+    .select('id, title, tags')
+    .eq('household_id', householdId)
+
+  const recipesForContext = (existingRecipes ?? []).map((r) => ({
+    title: r.title,
+    tags: r.tags ?? [],
+  }))
+
+  try {
+    const plan = await generateMealPlan(preferences, recipesForContext, weekStart)
+
+    // Match generated meals against existing recipes by title
+    const recipeTitleMap = new Map(
+      (existingRecipes ?? []).map((r) => [r.title.toLowerCase(), r.id])
+    )
+
+    for (const day of plan.days) {
+      for (const meal of day.meals) {
+        if (meal.isExisting) {
+          const matchedId = recipeTitleMap.get(meal.title.toLowerCase())
+          if (matchedId) {
+            meal.recipeId = matchedId
+          }
+        }
+      }
+    }
+
+    return { plan, remaining: limitResult.remaining }
+  } catch (e) {
+    return { error: (e as Error).message }
+  }
+}
+
+export async function acceptMealPlan(planJson: string, householdId: string) {
+  const user = await getAuthUser()
+  if (!user) return { error: 'Not authenticated' }
+
+  const admin = createAdminClient()
+
+  const { data: callerMember } = await admin
+    .from('members')
+    .select('id')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) return { error: 'You are not a member of this household' }
+
+  let plan: GeneratedMealPlan
+  try {
+    plan = JSON.parse(planJson) as GeneratedMealPlan
+  } catch {
+    return { error: 'Invalid plan JSON' }
+  }
+
+  let mealsCreated = 0
+  let recipesCreated = 0
+
+  for (const day of plan.days) {
+    for (const meal of day.meals) {
+      let recipeId: string | null = null
+
+      if (meal.isExisting && meal.recipeId) {
+        recipeId = meal.recipeId
+      } else if (!meal.isExisting && meal.recipe) {
+        // Insert new recipe
+        const { data: newRecipe, error: recipeError } = await admin
+          .from('recipes')
+          .insert({
+            household_id: householdId,
+            title: meal.recipe.title.trim(),
+            description: meal.recipe.description?.trim() || null,
+            ingredients: meal.recipe.ingredients as unknown as Json,
+            instructions: meal.recipe.instructions as unknown as Json,
+            source: 'ai_generated',
+            tags: meal.recipe.tags ?? [],
+          })
+          .select('id')
+          .single()
+
+        if (recipeError || !newRecipe) continue
+        recipeId = newRecipe.id
+        recipesCreated++
+      }
+
+      // Upsert meal
+      const { error: mealError } = await admin
+        .from('meals')
+        .upsert(
+          {
+            household_id: householdId,
+            date: day.date,
+            meal_type: meal.mealType,
+            title: meal.title,
+            recipe_id: recipeId,
+          },
+          { onConflict: 'household_id,date,meal_type' }
+        )
+
+      if (!mealError) mealsCreated++
+    }
+  }
+
+  revalidatePath('/meals')
+  return { success: true, mealsCreated, recipesCreated }
+}
+
+export async function regenerateMealSlot(formData: FormData) {
+  const user = await getAuthUser()
+  if (!user) return { error: 'Not authenticated' }
+
+  const admin = createAdminClient()
+
+  const householdId = formData.get('householdId') as string
+  const mealType = formData.get('mealType') as string
+  const date = formData.get('date') as string
+  const context = formData.get('context') as string | null
+
+  if (!mealType || !date) return { error: 'Meal type and date are required' }
+
+  const { data: callerMember } = await admin
+    .from('members')
+    .select('id')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) return { error: 'You are not a member of this household' }
+
+  const limitResult = await checkAndIncrementAILimit(admin, householdId)
+  if (limitResult.error) return { error: limitResult.error }
+
+  try {
+    const prompt = `Generate a ${mealType} recipe for ${date}.${context ? ` Context: ${context}` : ''}`
+    const recipe = await generateRecipe(prompt)
+
+    const slot: GeneratedMealSlot = {
+      mealType: mealType as GeneratedMealSlot['mealType'],
+      title: recipe.title,
+      isExisting: false,
+      recipe,
+    }
+
+    return { slot, remaining: limitResult.remaining }
+  } catch (e) {
+    return { error: (e as Error).message }
+  }
 }
