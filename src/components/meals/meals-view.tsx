@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useCallback, useTransition } from 'react'
-import { ChevronLeft, ChevronRight, ShoppingCart, BookOpen } from 'lucide-react'
+import { ChevronLeft, ChevronRight, ShoppingCart, BookOpen, Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useRealtime } from '@/lib/hooks/use-realtime'
 import { getMeals, getRecipes } from '@/app/(dashboard)/meals/actions'
@@ -11,7 +11,9 @@ import { RecipeBrowser } from '@/components/meals/recipe-browser'
 import { RecipeDetail } from '@/components/meals/recipe-detail'
 import { RecipeForm } from '@/components/meals/recipe-form'
 import { AddToGroceryButton } from '@/components/meals/add-to-grocery-button'
-import type { Recipe, MealType } from '@/types/database'
+import { AIRecipeGenerator } from '@/components/meals/ai-recipe-generator'
+import { AIMealPlanGenerator } from '@/components/meals/ai-meal-plan-generator'
+import type { Recipe, MealType, GeneratedRecipe } from '@/types/database'
 
 const MEAL_TYPES: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack']
 const MEAL_TYPE_LABELS: Record<MealType, string> = {
@@ -88,6 +90,9 @@ export function MealsView({
   const [selectedRecipe, setSelectedRecipe] = useState<Recipe | null>(null)
   const [editingRecipe, setEditingRecipe] = useState<Recipe | undefined>()
   const [showRecipeForm, setShowRecipeForm] = useState(false)
+  const [showAIRecipeGenerator, setShowAIRecipeGenerator] = useState(false)
+  const [showAIMealPlanGenerator, setShowAIMealPlanGenerator] = useState(false)
+  const [aiRecipeForEdit, setAiRecipeForEdit] = useState<GeneratedRecipe | null>(null)
   const [isPending, startTransition] = useTransition()
 
   const weekEnd = getWeekEnd(weekStart)
@@ -162,12 +167,21 @@ export function MealsView({
   function handleRecipeFormSaved() {
     setShowRecipeForm(false)
     setEditingRecipe(undefined)
+    setAiRecipeForEdit(null)
     refreshRecipes()
   }
 
   function handleRecipeDeleted() {
     setSelectedRecipe(null)
     refreshRecipes()
+  }
+
+  function handleAIEditAndSave(generated: GeneratedRecipe) {
+    // Store the AI recipe data, then open the form in "create" mode.
+    // We set aiRecipeForEdit so we can pass it as initialData to the form.
+    setAiRecipeForEdit(generated)
+    setEditingRecipe(undefined)
+    setShowRecipeForm(true)
   }
 
   if (showRecipeBrowser) {
@@ -189,6 +203,7 @@ export function MealsView({
             setEditingRecipe(undefined)
             setShowRecipeForm(true)
           }}
+          onAIGenerate={() => setShowAIRecipeGenerator(true)}
         />
         {selectedRecipe && (
           <RecipeDetail
@@ -206,14 +221,23 @@ export function MealsView({
         {showRecipeForm && (
           <RecipeForm
             recipe={editingRecipe}
+            initialData={aiRecipeForEdit ?? undefined}
             householdId={householdId}
             onSaved={handleRecipeFormSaved}
             onCancel={() => {
               setShowRecipeForm(false)
               setEditingRecipe(undefined)
+              setAiRecipeForEdit(null)
             }}
           />
         )}
+        <AIRecipeGenerator
+          open={showAIRecipeGenerator}
+          onOpenChange={setShowAIRecipeGenerator}
+          householdId={householdId}
+          onRecipeSaved={refreshRecipes}
+          onEditAndSave={handleAIEditAndSave}
+        />
       </div>
     )
   }
@@ -224,6 +248,14 @@ export function MealsView({
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">Meals</h1>
         <div className="flex items-center gap-2">
+          <Button
+            variant="outline"
+            onClick={() => setShowAIMealPlanGenerator(true)}
+            className="min-h-[44px] gap-1"
+          >
+            <Sparkles className="size-4 text-amber-500" />
+            <span className="hidden sm:inline">Generate Week</span>
+          </Button>
           <Button
             variant="outline"
             onClick={() => setShowRecipeBrowser(true)}
@@ -346,14 +378,35 @@ export function MealsView({
       {showRecipeForm && (
         <RecipeForm
           recipe={editingRecipe}
+          initialData={aiRecipeForEdit ?? undefined}
           householdId={householdId}
           onSaved={handleRecipeFormSaved}
           onCancel={() => {
             setShowRecipeForm(false)
             setEditingRecipe(undefined)
+            setAiRecipeForEdit(null)
           }}
         />
       )}
+
+      {/* AI Recipe Generator */}
+      <AIRecipeGenerator
+        open={showAIRecipeGenerator}
+        onOpenChange={setShowAIRecipeGenerator}
+        householdId={householdId}
+        onRecipeSaved={refreshRecipes}
+        onEditAndSave={handleAIEditAndSave}
+      />
+
+      {/* AI Meal Plan Generator */}
+      <AIMealPlanGenerator
+        open={showAIMealPlanGenerator}
+        onOpenChange={setShowAIMealPlanGenerator}
+        householdId={householdId}
+        weekStart={weekStart}
+        existingMeals={meals}
+        onPlanAccepted={refreshAll}
+      />
     </div>
   )
 }

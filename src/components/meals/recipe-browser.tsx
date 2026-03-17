@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useMemo } from 'react'
-import { Search, Plus } from 'lucide-react'
+import { Search, Plus, Sparkles } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -12,12 +12,14 @@ interface RecipeBrowserProps {
   householdId: string
   onSelectRecipe: (recipe: Recipe) => void
   onCreateRecipe: () => void
+  onAIGenerate?: () => void
 }
 
 export function RecipeBrowser({
   recipes,
   onSelectRecipe,
   onCreateRecipe,
+  onAIGenerate,
 }: RecipeBrowserProps) {
   const [search, setSearch] = useState('')
   const [activeTags, setActiveTags] = useState<Set<string>>(new Set())
@@ -55,10 +57,18 @@ export function RecipeBrowser({
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <h2 className="text-lg font-semibold">Recipes</h2>
-        <Button onClick={onCreateRecipe} className="min-h-[44px] gap-1">
-          <Plus className="size-4" />
-          Add Recipe
-        </Button>
+        <div className="flex items-center gap-2">
+          {onAIGenerate && (
+            <Button variant="outline" onClick={onAIGenerate} className="min-h-[44px] gap-1">
+              <Sparkles className="size-4 text-amber-500" />
+              AI Generate
+            </Button>
+          )}
+          <Button onClick={onCreateRecipe} className="min-h-[44px] gap-1">
+            <Plus className="size-4" />
+            Add Recipe
+          </Button>
+        </div>
       </div>
 
       <div className="relative">

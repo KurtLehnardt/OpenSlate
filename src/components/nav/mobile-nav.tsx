@@ -11,6 +11,7 @@ import {
   MoreHorizontal,
   Star,
   ImageIcon,
+  FileUp,
   Users,
   Settings,
 } from 'lucide-react'
@@ -26,6 +27,7 @@ const primaryItems = [
 const moreItems = [
   { href: '/rewards', label: 'Rewards', icon: Star },
   { href: '/photos', label: 'Photos', icon: ImageIcon },
+  { href: '/import', label: 'Import', icon: FileUp },
   { href: '/household/members', label: 'Household', icon: Users },
   { href: '/household/settings', label: 'Settings', icon: Settings },
 ]
