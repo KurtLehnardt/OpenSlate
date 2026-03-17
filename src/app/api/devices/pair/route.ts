@@ -1,30 +1,8 @@
 import { NextResponse } from 'next/server'
 import { pairDevice } from '@/app/(dashboard)/devices/actions'
 
-const rateLimitMap = new Map<string, { count: number; resetAt: number }>()
-
-function checkRateLimit(ip: string): boolean {
-  const now = Date.now()
-  const entry = rateLimitMap.get(ip)
-  if (!entry || now > entry.resetAt) {
-    rateLimitMap.set(ip, { count: 1, resetAt: now + 60_000 })
-    return true
-  }
-  entry.count++
-  return entry.count <= 10
-}
-
 export async function POST(request: Request) {
   try {
-    const ip = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown'
-
-    if (!checkRateLimit(ip)) {
-      return NextResponse.json(
-        { error: 'Too many pairing attempts. Please try again later.' },
-        { status: 429 }
-      )
-    }
-
     const body = await request.json()
     const { code, deviceName, deviceType } = body
 
@@ -42,7 +20,8 @@ export async function POST(request: Request) {
     )
 
     if (result.error) {
-      return NextResponse.json({ error: result.error }, { status: 400 })
+      const status = result.error.includes('Too many') ? 429 : 400
+      return NextResponse.json({ error: result.error }, { status })
     }
 
     const response = NextResponse.json({

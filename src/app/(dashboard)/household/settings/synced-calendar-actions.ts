@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { fetchAndParseICS, syncICSCalendar } from '@/lib/ics-sync'
+import { validateUrl } from '@/lib/url-validation'
 import type { SyncedCalendar } from '@/types/database'
 
 async function requireHouseholdMember(householdId: string) {
@@ -47,29 +48,6 @@ export async function getSyncedCalendars(householdId: string) {
   return { calendars: data ?? [] }
 }
 
-function validateICSUrl(url: string): { valid: boolean; error?: string } {
-  try {
-    const parsed = new URL(url)
-    if (parsed.protocol !== 'https:') {
-      return { valid: false, error: 'Only HTTPS URLs are allowed' }
-    }
-    const hostname = parsed.hostname.toLowerCase()
-    if (
-      hostname === 'localhost' ||
-      hostname.startsWith('127.') ||
-      hostname.startsWith('10.') ||
-      hostname.startsWith('192.168.') ||
-      hostname === '169.254.169.254' ||
-      hostname.startsWith('172.') ||
-      hostname === '[::1]'
-    ) {
-      return { valid: false, error: 'Internal URLs are not allowed' }
-    }
-    return { valid: true }
-  } catch {
-    return { valid: false, error: 'Invalid URL' }
-  }
-}
 
 export async function addICSCalendar(formData: FormData) {
   const householdId = formData.get('householdId') as string
@@ -82,7 +60,7 @@ export async function addICSCalendar(formData: FormData) {
   }
 
   // S1: SSRF prevention — validate URL before fetching
-  const urlCheck = validateICSUrl(url)
+  const urlCheck = validateUrl(url)
   if (!urlCheck.valid) {
     return { error: urlCheck.error }
   }

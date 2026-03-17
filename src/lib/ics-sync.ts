@@ -2,6 +2,7 @@ import * as ical from 'node-ical'
 import type { VEvent, ParameterValue } from 'node-ical'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database, SyncedCalendar } from '@/types/database'
+import { validateUrl } from '@/lib/url-validation'
 
 export interface ParsedICSEvent {
   uid: string
@@ -25,6 +26,11 @@ function extractParameterValue(value: ParameterValue | undefined): string | unde
  * Fetch an ICS URL and parse all VEVENT items into a flat array.
  */
 export async function fetchAndParseICS(url: string): Promise<ParsedICSEvent[]> {
+  const urlCheck = validateUrl(url)
+  if (!urlCheck.valid) {
+    throw new Error(urlCheck.error ?? 'Invalid URL')
+  }
+
   const data = await ical.async.fromURL(url)
   const events: ParsedICSEvent[] = []
 
@@ -94,6 +100,36 @@ export async function syncICSCalendar(
 
     if (upsertError) {
       throw new Error(`Failed to upsert synced events: ${upsertError.message}`)
+    }
+  }
+
+  // Delete stale synced events no longer in the ICS feed
+  const parsedUids = parsed.map((e) => e.uid)
+  if (parsedUids.length > 0) {
+    const { error: deleteError } = await admin
+      .from('synced_events')
+      .delete()
+      .eq('synced_calendar_id', syncedCalendar.id)
+      .not('external_event_id', 'in', `(${parsedUids.join(',')})`)
+
+    if (deleteError) {
+      console.error(
+        `Failed to delete stale ICS events for calendar ${syncedCalendar.id}:`,
+        deleteError
+      )
+    }
+  } else {
+    // No events parsed — remove all synced events for this calendar
+    const { error: deleteAllError } = await admin
+      .from('synced_events')
+      .delete()
+      .eq('synced_calendar_id', syncedCalendar.id)
+
+    if (deleteAllError) {
+      console.error(
+        `Failed to delete all ICS events for calendar ${syncedCalendar.id}:`,
+        deleteAllError
+      )
     }
   }
 

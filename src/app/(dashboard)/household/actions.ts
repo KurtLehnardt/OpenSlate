@@ -191,10 +191,7 @@ export async function deleteHousehold(householdId: string) {
     return { error: 'Only admins can delete a household' }
   }
 
-  // Delete all members first
-  await admin.from('members').delete().eq('household_id', householdId)
-
-  // Delete household
+  // Delete household (members cascade via ON DELETE CASCADE)
   const { error } = await admin
     .from('households')
     .delete()

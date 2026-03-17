@@ -308,7 +308,19 @@ export async function reviewImportItem(
   }
 
   // Accept: create entity based on type
-  const data = editedData ? (JSON.parse(editedData) as Record<string, unknown>) : (item.data as Record<string, unknown>)
+  let data: Record<string, unknown>
+  if (editedData) {
+    try {
+      data = JSON.parse(editedData) as Record<string, unknown>
+    } catch {
+      return { error: 'Invalid JSON in edited data' }
+    }
+    if (!data || typeof data !== 'object' || typeof data.title !== 'string' || !data.title) {
+      return { error: 'Edited data must include a non-empty "title" string' }
+    }
+  } else {
+    data = item.data as Record<string, unknown>
+  }
   const itemType = item.item_type
 
   let targetId: string | null = null
@@ -407,7 +419,7 @@ export async function reviewImportItem(
     .update({
       status: newStatus,
       target_id: targetId,
-      ...(editedData ? { data: JSON.parse(editedData) as Json } : {}),
+      ...(editedData ? { data: data as unknown as Json } : {}),
     })
     .eq('id', itemId)
 
