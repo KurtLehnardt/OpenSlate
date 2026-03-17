@@ -317,6 +317,20 @@ export function SettingsForm({ household }: { household: Household }) {
   const [sleepEnd, setSleepEnd] = useState(household.sleep_end ?? '06:00')
   const [pinSavedMsg, setPinSavedMsg] = useState(false)
 
+  // Screensaver settings from JSONB
+  const ssSettings = (household.settings && typeof household.settings === 'object' && !Array.isArray(household.settings))
+    ? (household.settings as Record<string, unknown>)
+    : {}
+  const [ssIdleTimeout, setSsIdleTimeout] = useState<string>(
+    String(typeof ssSettings.screensaver_idle_timeout === 'number' ? ssSettings.screensaver_idle_timeout : 300000)
+  )
+  const [ssCycleInterval, setSsCycleInterval] = useState<string>(
+    String(typeof ssSettings.screensaver_cycle_interval === 'number' ? ssSettings.screensaver_cycle_interval : 10000)
+  )
+  const [ssTransition, setSsTransition] = useState<string>(
+    typeof ssSettings.screensaver_transition === 'string' ? ssSettings.screensaver_transition : 'fade'
+  )
+
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
     setLoading(true)
@@ -333,6 +347,11 @@ export function SettingsForm({ household }: { household: Household }) {
       formData.set('sleep_start', '')
       formData.set('sleep_end', '')
     }
+
+    // Screensaver settings
+    formData.set('screensaver_idle_timeout', ssIdleTimeout)
+    formData.set('screensaver_cycle_interval', ssCycleInterval)
+    formData.set('screensaver_transition', ssTransition)
 
     const result = await updateHousehold(formData)
 
@@ -377,7 +396,7 @@ export function SettingsForm({ household }: { household: Household }) {
 
             <div className="space-y-2">
               <Label>Timezone</Label>
-              <Select value={timezone} onValueChange={(v) => setTimezone(v ?? 'America/New_York')}>
+              <Select value={timezone} onValueChange={(v: string | null) => setTimezone(v ?? 'America/New_York')}>
                 <SelectTrigger className="h-12 w-full">
                   <SelectValue placeholder="Select timezone" />
                 </SelectTrigger>
@@ -466,6 +485,62 @@ export function SettingsForm({ household }: { household: Household }) {
               </div>
             </div>
           )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Screensaver</CardTitle>
+          <CardDescription>
+            Show a photo slideshow when the display is idle. Photos come from albums marked as screensaver.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="space-y-2">
+            <Label>Idle Timeout</Label>
+            <Select value={ssIdleTimeout} onValueChange={(v: string | null) => setSsIdleTimeout(v ?? '300000')}>
+              <SelectTrigger className="h-12 w-full">
+                <SelectValue placeholder="Select timeout" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="120000">2 minutes</SelectItem>
+                <SelectItem value="300000">5 minutes</SelectItem>
+                <SelectItem value="600000">10 minutes</SelectItem>
+                <SelectItem value="900000">15 minutes</SelectItem>
+                <SelectItem value="1800000">30 minutes</SelectItem>
+                <SelectItem value="0">Never</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-2">
+            <Label>Cycle Interval</Label>
+            <Select value={ssCycleInterval} onValueChange={(v: string | null) => setSsCycleInterval(v ?? '10000')}>
+              <SelectTrigger className="h-12 w-full">
+                <SelectValue placeholder="Select interval" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="5000">5 seconds</SelectItem>
+                <SelectItem value="10000">10 seconds</SelectItem>
+                <SelectItem value="15000">15 seconds</SelectItem>
+                <SelectItem value="30000">30 seconds</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-2">
+            <Label>Transition Style</Label>
+            <Select value={ssTransition} onValueChange={(v: string | null) => setSsTransition(v ?? 'fade')}>
+              <SelectTrigger className="h-12 w-full">
+                <SelectValue placeholder="Select transition" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="fade">Fade</SelectItem>
+                <SelectItem value="slide">Slide</SelectItem>
+                <SelectItem value="ken-burns">Ken Burns</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
         </CardContent>
       </Card>
 
