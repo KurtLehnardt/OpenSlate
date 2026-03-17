@@ -4,14 +4,14 @@ import { useEffect, useRef, useMemo, useState } from 'react'
 import type { EventInstance } from '@/lib/recurrence'
 import type { Event, Member } from '@/types/database'
 
-/* ── Constants ─────────────────────────────────────── */
+/* -- Constants -- */
 const HOUR_HEIGHT = 80
 const START_HOUR = 6
 const END_HOUR = 22
 const TOTAL_HOURS = END_HOUR - START_HOUR
 const DEFAULT_SCROLL_HOUR = 8
 
-/* ── Helpers ───────────────────────────────────────── */
+/* -- Helpers -- */
 function getWeekStart(date: Date): Date {
   const d = new Date(date)
   d.setDate(d.getDate() - d.getDay())
@@ -39,6 +39,14 @@ function formatDayHeader(date: Date, tz: string): string {
   }).format(date)
 }
 
+function formatDayHeaderMobile(date: Date, tz: string): string {
+  return new Intl.DateTimeFormat('en-US', {
+    weekday: 'narrow',
+    day: 'numeric',
+    timeZone: tz,
+  }).format(date)
+}
+
 function formatTime(date: Date, tz: string): string {
   return new Intl.DateTimeFormat('en-US', {
     hour: 'numeric',
@@ -52,6 +60,13 @@ function formatHourLabel(hour: number): string {
   if (hour < 12) return `${hour} AM`
   if (hour === 12) return '12 PM'
   return `${hour - 12} PM`
+}
+
+function formatHourLabelShort(hour: number): string {
+  if (hour === 0) return '12a'
+  if (hour < 12) return `${hour}a`
+  if (hour === 12) return '12p'
+  return `${hour - 12}p`
 }
 
 function clamp(val: number, min: number, max: number): number {
@@ -128,14 +143,12 @@ function layoutOverlaps(
   }
 
   // Determine total columns needed for each group of overlapping events
-  // Group events by overlap clusters
   const result: { instance: EventInstance; col: number; totalCols: number }[] = []
 
   for (const item of columns) {
     const start = item.instance.instanceStart.getTime()
     const end = item.instance.instanceEnd?.getTime() ?? start + 3600000
 
-    // Find all events that overlap with this one
     const overlapping = columns.filter((c) => {
       const cStart = c.instance.instanceStart.getTime()
       const cEnd = c.instance.instanceEnd?.getTime() ?? cStart + 3600000
@@ -166,7 +179,7 @@ function getMemberColor(members: Member[], memberId: string | null): string {
   return m?.color ?? '#3B82F6'
 }
 
-/* ── Props ─────────────────────────────────────────── */
+/* -- Props -- */
 export interface WeekViewProps {
   events: EventInstance[]
   currentDate: Date
@@ -176,7 +189,7 @@ export interface WeekViewProps {
   timezone: string
 }
 
-/* ── Component ─────────────────────────────────────── */
+/* -- Component -- */
 export function WeekView({
   events,
   currentDate,
@@ -187,6 +200,15 @@ export function WeekView({
 }: WeekViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const [now, setNow] = useState(new Date())
+  const [isMobile, setIsMobile] = useState(false)
+
+  // Detect mobile
+  useEffect(() => {
+    const check = () => setIsMobile(window.innerWidth < 768)
+    check()
+    window.addEventListener('resize', check)
+    return () => window.removeEventListener('resize', check)
+  }, [])
 
   // Update current time every minute
   useEffect(() => {
@@ -203,7 +225,7 @@ export function WeekView({
   }, [])
 
   const weekStart = useMemo(() => getWeekStart(currentDate), [currentDate])
-  const days = useMemo(() => {
+  const allDays = useMemo(() => {
     return Array.from({ length: 7 }, (_, i) => {
       const d = new Date(weekStart)
       d.setDate(d.getDate() + i)
@@ -211,18 +233,30 @@ export function WeekView({
     })
   }, [weekStart])
 
+  // On mobile, show 3 days centered on today or current day
+  const days = useMemo(() => {
+    if (!isMobile) return allDays
+    // Find index of current date within the week, center around it
+    const todayIdx = allDays.findIndex((d) => isSameDay(d, currentDate))
+    const centerIdx = todayIdx >= 0 ? todayIdx : 0
+    const startIdx = Math.max(0, Math.min(centerIdx - 1, 4))
+    return allDays.slice(startIdx, startIdx + 3)
+  }, [isMobile, allDays, currentDate])
+
+  const dayCount = days.length
+
   // Group events by day
   const { allDayByDay, timedByDay } = useMemo(() => {
     const allDay: Map<number, EventInstance[]> = new Map()
     const timed: Map<number, EventInstance[]> = new Map()
 
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < dayCount; i++) {
       allDay.set(i, [])
       timed.set(i, [])
     }
 
     for (const inst of events) {
-      for (let i = 0; i < 7; i++) {
+      for (let i = 0; i < dayCount; i++) {
         if (isSameDay(inst.instanceStart, days[i])) {
           if (inst.event.all_day) {
             allDay.get(i)!.push(inst)
@@ -235,7 +269,7 @@ export function WeekView({
     }
 
     return { allDayByDay: allDay, timedByDay: timed }
-  }, [events, days])
+  }, [events, days, dayCount])
 
   const hasAllDay = useMemo(() => {
     for (const arr of allDayByDay.values()) {
@@ -261,25 +295,29 @@ export function WeekView({
     []
   )
 
+  const gutterWidth = isMobile ? 40 : 60
+  const gridCols = `${gutterWidth}px repeat(${dayCount}, 1fr)`
+
   return (
-    <div className="border rounded-lg overflow-hidden flex flex-col" style={{ height: 'calc(100vh - 160px)' }}>
+    <div className="border rounded-lg overflow-hidden flex flex-col" style={{ height: 'calc(100vh - 200px)' }}>
       {/* Sticky header */}
       <div className="shrink-0">
         {/* Day column headers */}
-        <div className="grid border-b" style={{ gridTemplateColumns: '60px repeat(7, 1fr)' }}>
+        <div className="grid border-b" style={{ gridTemplateColumns: gridCols }}>
           {/* Time gutter header */}
           <div className="border-r bg-muted/30" />
-          {days.map((day, i) => (
+          {days.map((day) => (
             <div
               key={day.toISOString()}
-              className={`p-2 text-center text-sm font-medium border-r last:border-r-0 wall:text-lg ${
+              className={`p-1.5 lg:p-2 text-center text-xs lg:text-sm font-medium border-r last:border-r-0 wall:text-lg ${
                 isToday(day)
                   ? 'bg-primary/10 text-primary font-bold'
                   : 'bg-muted/30'
               }`}
             >
-              <span className={`${isToday(day) ? 'bg-primary text-primary-foreground rounded-full px-2 py-0.5' : ''}`}>
-                {formatDayHeader(day, timezone)}
+              <span className={`${isToday(day) ? 'bg-primary text-primary-foreground rounded-full px-1.5 py-0.5 lg:px-2' : ''}`}>
+                <span className="hidden md:inline">{formatDayHeader(day, timezone)}</span>
+                <span className="md:hidden">{formatDayHeaderMobile(day, timezone)}</span>
               </span>
             </div>
           ))}
@@ -287,16 +325,16 @@ export function WeekView({
 
         {/* All-day events row */}
         {hasAllDay && (
-          <div className="grid border-b" style={{ gridTemplateColumns: '60px repeat(7, 1fr)' }}>
-            <div className="border-r bg-muted/30 flex items-center justify-end pr-2">
-              <span className="text-[10px] text-muted-foreground">ALL DAY</span>
+          <div className="grid border-b" style={{ gridTemplateColumns: gridCols }}>
+            <div className="border-r bg-muted/30 flex items-center justify-end pr-1 lg:pr-2">
+              <span className="text-[9px] lg:text-[10px] text-muted-foreground">ALL DAY</span>
             </div>
             {days.map((day, i) => {
               const dayAllDay = allDayByDay.get(i) ?? []
               return (
                 <div
                   key={`allday-${day.toISOString()}`}
-                  className={`border-r last:border-r-0 p-1 min-h-[36px] ${
+                  className={`border-r last:border-r-0 p-0.5 lg:p-1 min-h-[32px] lg:min-h-[36px] ${
                     isToday(day) ? 'bg-primary/5' : ''
                   }`}
                 >
@@ -309,7 +347,7 @@ export function WeekView({
                         key={`${inst.event.id}-${idx}`}
                         type="button"
                         onClick={() => onEventClick(inst.event)}
-                        className="block w-full text-left px-2 py-1 rounded text-xs font-medium text-white truncate mb-0.5 min-h-[24px]"
+                        className="block w-full text-left px-1 lg:px-2 py-0.5 lg:py-1 rounded text-[10px] lg:text-xs font-medium text-white truncate mb-0.5 min-h-[24px]"
                         style={{ backgroundColor: color }}
                       >
                         {inst.event.title}
@@ -328,7 +366,7 @@ export function WeekView({
         <div
           className="grid relative"
           style={{
-            gridTemplateColumns: '60px repeat(7, 1fr)',
+            gridTemplateColumns: gridCols,
             height: TOTAL_HOURS * HOUR_HEIGHT,
           }}
         >
@@ -337,13 +375,16 @@ export function WeekView({
             {hours.map((hour) => (
               <div
                 key={hour}
-                className="absolute w-full text-right pr-2 text-xs text-muted-foreground wall:text-sm"
+                className="absolute w-full text-right pr-1 lg:pr-2 text-[10px] lg:text-xs text-muted-foreground wall:text-sm"
                 style={{
                   top: (hour - START_HOUR) * HOUR_HEIGHT,
                   height: HOUR_HEIGHT,
                 }}
               >
-                <span className="relative -top-2">{formatHourLabel(hour)}</span>
+                <span className="relative -top-2">
+                  <span className="hidden md:inline">{formatHourLabel(hour)}</span>
+                  <span className="md:hidden">{formatHourLabelShort(hour)}</span>
+                </span>
               </div>
             ))}
           </div>
@@ -406,28 +447,28 @@ export function WeekView({
                         e.stopPropagation()
                         onEventClick(inst.event)
                       }}
-                      className="absolute rounded-md px-1.5 py-1 text-white overflow-hidden cursor-pointer hover:brightness-110 transition-all shadow-sm z-10 text-left"
+                      className="absolute rounded-md px-1 py-0.5 lg:px-1.5 lg:py-1 text-white overflow-hidden cursor-pointer hover:brightness-110 transition-all shadow-sm z-10 text-left min-h-[24px]"
                       style={{
                         top,
                         height,
-                        left: `calc(${leftPercent}% + 2px)`,
-                        width: `calc(${widthPercent}% - 4px)`,
+                        left: `calc(${leftPercent}% + 1px)`,
+                        width: `calc(${widthPercent}% - 2px)`,
                         backgroundColor: color,
                       }}
                     >
-                      <div className="flex items-start gap-1 h-full">
-                        {/* Member avatar circle */}
+                      <div className="flex items-start gap-0.5 lg:gap-1 h-full">
+                        {/* Member avatar circle - hide on very small mobile */}
                         <span
-                          className="shrink-0 size-5 rounded-full bg-white/30 flex items-center justify-center text-[10px] font-bold wall:size-6 wall:text-xs"
+                          className="shrink-0 size-4 lg:size-5 rounded-full bg-white/30 hidden sm:flex items-center justify-center text-[8px] lg:text-[10px] font-bold wall:size-6 wall:text-xs"
                         >
                           {initial}
                         </span>
                         <div className="min-w-0 flex-1 overflow-hidden">
-                          <p className="text-xs font-semibold truncate wall:text-sm leading-tight">
+                          <p className="text-[10px] lg:text-xs font-semibold truncate wall:text-sm leading-tight">
                             {inst.event.title}
                           </p>
                           {height > 36 && (
-                            <p className="text-[10px] opacity-80 truncate wall:text-xs leading-tight">
+                            <p className="text-[9px] lg:text-[10px] opacity-80 truncate wall:text-xs leading-tight">
                               {formatTime(inst.instanceStart, timezone)}
                               {inst.instanceEnd &&
                                 ` - ${formatTime(inst.instanceEnd, timezone)}`}
@@ -442,13 +483,13 @@ export function WeekView({
             )
           })}
 
-          {/* Current time indicator — red line */}
+          {/* Current time indicator -- red line */}
           {currentTimeTop !== null && todayIndex >= 0 && (
             <div
               className="absolute pointer-events-none z-20"
               style={{
                 top: currentTimeTop,
-                left: 60,
+                left: gutterWidth,
                 right: 0,
               }}
             >
@@ -460,13 +501,6 @@ export function WeekView({
           )}
         </div>
       </div>
-
-      {/* Mobile: simplified single-day view */}
-      <style>{`
-        @media (max-width: 767px) {
-          .week-view-mobile-hide { display: none; }
-        }
-      `}</style>
     </div>
   )
 }

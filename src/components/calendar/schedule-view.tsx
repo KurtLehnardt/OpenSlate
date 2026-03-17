@@ -187,7 +187,7 @@ export function ScheduleView({
                     key={`${inst.event.id}-${i}`}
                     type="button"
                     onClick={() => onEventClick(inst)}
-                    className="flex items-stretch gap-0 w-full text-left rounded-lg border hover:bg-muted/50 transition-colors overflow-hidden min-h-[60px]"
+                    className="flex items-stretch gap-0 w-full text-left rounded-lg border hover:bg-muted/50 transition-colors overflow-hidden min-h-[56px] active:bg-muted/70"
                   >
                     {/* Colored left border */}
                     <div

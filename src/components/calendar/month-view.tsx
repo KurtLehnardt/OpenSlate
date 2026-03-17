@@ -101,7 +101,7 @@ export function MonthView({
             return (
               <div
                 key={`empty-${idx}`}
-                className="border-r border-b last:border-r-0 min-h-[80px] lg:min-h-[110px] bg-muted/10"
+                className="border-r border-b last:border-r-0 min-h-[60px] lg:min-h-[110px] bg-muted/10"
               />
             )
           }
@@ -116,7 +116,7 @@ export function MonthView({
           return (
             <div
               key={`day-${idx}`}
-              className={`border-r border-b last:border-r-0 min-h-[80px] lg:min-h-[110px] p-1 cursor-pointer hover:bg-muted/20 transition-colors ${
+              className={`border-r border-b last:border-r-0 min-h-[60px] lg:min-h-[110px] p-0.5 lg:p-1 cursor-pointer hover:bg-muted/20 transition-colors ${
                 !isCurrentMonth ? 'bg-muted/10' : ''
               }`}
               onClick={() => onSlotClick(day)}
@@ -166,26 +166,21 @@ export function MonthView({
               </div>
 
               {/* Colored dots - visible on mobile only */}
-              <div className="flex md:hidden gap-0.5 justify-center flex-wrap mt-0.5">
-                {dayEvents.slice(0, 5).map((inst, i) => {
+              <div className="flex md:hidden gap-1 justify-center flex-wrap mt-0.5">
+                {dayEvents.slice(0, 4).map((inst, i) => {
                   const color = getEventColor(inst.event, members)
                   return (
-                    <button
+                    <span
                       key={`dot-${inst.event.id}-${i}`}
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        onEventClick(inst)
-                      }}
-                      className="size-1.5 rounded-full shrink-0"
+                      className="size-2 rounded-full shrink-0"
                       style={{ backgroundColor: color }}
                       title={inst.event.title}
                     />
                   )
                 })}
-                {dayEvents.length > 5 && (
-                  <span className="text-[8px] text-muted-foreground">
-                    +{dayEvents.length - 5}
+                {dayEvents.length > 4 && (
+                  <span className="text-[8px] text-muted-foreground leading-none">
+                    +{dayEvents.length - 4}
                   </span>
                 )}
               </div>

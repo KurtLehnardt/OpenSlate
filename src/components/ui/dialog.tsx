@@ -53,11 +53,24 @@ function DialogContent({
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-background p-4 text-sm ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          // Desktop: centered dialog
+          "fixed z-50 grid w-full gap-4 rounded-xl bg-background p-4 text-sm ring-1 ring-foreground/10 duration-100 outline-none",
+          // Mobile: bottom sheet style
+          "bottom-0 left-0 right-0 max-h-[90vh] overflow-y-auto rounded-t-2xl rounded-b-none",
+          "data-open:animate-in data-open:slide-in-from-bottom data-closed:animate-out data-closed:slide-out-to-bottom",
+          // Desktop: centered overlay
+          "sm:bottom-auto sm:top-1/2 sm:left-1/2 sm:right-auto sm:max-w-sm sm:max-h-none sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl",
+          "sm:data-open:slide-in-from-bottom-0 sm:data-open:fade-in-0 sm:data-open:zoom-in-95 sm:data-closed:fade-out-0 sm:data-closed:zoom-out-95 sm:data-closed:slide-out-to-bottom-0",
+          "max-w-full sm:max-w-sm",
           className
         )}
+        style={{ paddingBottom: 'max(1rem, env(safe-area-inset-bottom))' }}
         {...props}
       >
+        {/* Mobile drag handle */}
+        <div className="sm:hidden flex justify-center -mt-2 mb-1">
+          <div className="w-10 h-1.5 bg-muted-foreground/30 rounded-full" />
+        </div>
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close
@@ -65,7 +78,7 @@ function DialogContent({
             render={
               <Button
                 variant="ghost"
-                className="absolute top-2 right-2"
+                className="absolute top-2 right-2 sm:top-2 sm:right-2"
                 size="icon-sm"
               />
             }

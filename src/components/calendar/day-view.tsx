@@ -167,7 +167,7 @@ export function DayView({
       <div
         ref={scrollRef}
         className="relative overflow-y-auto"
-        style={{ maxHeight: 'calc(100vh - 260px)' }}
+        style={{ maxHeight: 'calc(100vh - 300px)' }}
       >
         <div className="relative" style={{ height: TOTAL_HOURS * HOUR_HEIGHT }}>
           {/* Hour lines and labels */}
