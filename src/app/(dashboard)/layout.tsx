@@ -31,7 +31,7 @@ export default async function DashboardLayout({
     .order('created_at', { ascending: true })
 
   if (!allMemberships || allMemberships.length === 0) {
-    redirect('/household/create')
+    redirect('/onboarding')
   }
 
   // Check for a selected household preference via cookie
@@ -84,7 +84,7 @@ export default async function DashboardLayout({
           <Sidebar />
           <div className="flex-1 flex flex-col min-h-screen">
             <Header />
-            <main className="flex-1 p-4 lg:p-6 pb-20 lg:pb-6">{children}</main>
+            <main className="flex-1 p-3 lg:p-6 pb-24 lg:pb-6 overflow-x-hidden">{children}</main>
           </div>
           <MobileNav />
         </div>

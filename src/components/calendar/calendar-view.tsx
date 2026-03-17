@@ -5,6 +5,7 @@ import { Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useHousehold } from '@/lib/hooks/use-household'
 import { useRealtime } from '@/lib/hooks/use-realtime'
+import { useSwipe } from '@/lib/hooks/use-swipe'
 import { getEvents } from '@/app/(dashboard)/calendar/actions'
 import { expandRecurringEvents, type EventInstance } from '@/lib/recurrence'
 import { CalendarHeader, type CalendarViewType } from './calendar-header'
@@ -95,14 +96,22 @@ function navigateDate(
   return d
 }
 
-/* ── Main CalendarView ────────────────────────────── */
+/* Detect initial mobile state */
+function getInitialView(): CalendarViewType {
+  if (typeof window !== 'undefined' && window.innerWidth < 768) {
+    return 'schedule'
+  }
+  return 'week'
+}
+
+/* -- Main CalendarView -- */
 export function CalendarView({
   initialEvents,
 }: {
   initialEvents: EventWithMember[]
 }) {
   const { household, members } = useHousehold()
-  const [view, setView] = useState<CalendarViewType>('week')
+  const [view, setView] = useState<CalendarViewType>(getInitialView)
   const [currentDate, setCurrentDate] = useState(new Date())
   const [events, setEvents] = useState<EventWithMember[]>(initialEvents)
   const [memberFilter, setMemberFilter] = useState<Set<string>>(
@@ -187,12 +196,19 @@ export function CalendarView({
     setShowEventForm(true)
   }
 
+  // Swipe navigation for calendar
+  const swipeHandlers = useSwipe({
+    onSwipeLeft: () => handleDateChange('next'),
+    onSwipeRight: () => handleDateChange('prev'),
+    threshold: 60,
+  })
+
   const selectedMember = selectedEvent?.member_id
     ? members.find((m) => m.id === selectedEvent.member_id) ?? null
     : null
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3 lg:space-y-4" {...swipeHandlers}>
       <CalendarHeader
         currentDate={currentDate}
         view={view}

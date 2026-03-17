@@ -11,14 +11,16 @@ export function Header() {
   const { isEnabled, isLocked, unlock } = useParentalLock()
 
   return (
-    <header className="flex items-center justify-between px-4 py-3 border-b bg-background lg:px-6">
-      <h2 className="text-lg font-semibold lg:text-xl">{household.name}</h2>
-      <div className="flex items-center gap-3 text-sm text-muted-foreground">
+    <header className="flex items-center justify-between px-3 py-2 border-b bg-background lg:px-6 lg:py-3">
+      <h2 className="text-base font-semibold lg:text-xl truncate max-w-[50vw] lg:max-w-none">
+        {household.name}
+      </h2>
+      <div className="flex items-center gap-2 lg:gap-3 text-sm text-muted-foreground">
         {isEnabled && (
           <button
             type="button"
             onClick={unlock}
-            className="flex items-center justify-center rounded-md p-1.5 transition-colors hover:bg-muted"
+            className="flex items-center justify-center rounded-md p-2 min-w-[40px] min-h-[40px] transition-colors hover:bg-muted"
             aria-label={isLocked ? 'Unlock parental lock' : 'Parental lock unlocked'}
           >
             {isLocked ? (
@@ -28,7 +30,9 @@ export function Header() {
             )}
           </button>
         )}
-        <ConnectionStatus />
+        <span className="hidden sm:block">
+          <ConnectionStatus />
+        </span>
         <WeatherWidget location={household.location_zip || household.location_name} />
       </div>
     </header>

@@ -16,8 +16,14 @@ export function MobileNav() {
   const pathname = usePathname()
 
   return (
-    <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-50 border-t bg-background h-16 pb-[env(safe-area-inset-bottom)]">
-      <div className="flex items-center justify-around h-full px-2">
+    <nav
+      className="lg:hidden fixed bottom-0 left-0 right-0 z-50 border-t bg-background/95 backdrop-blur-sm"
+      style={{
+        height: 'calc(64px + env(safe-area-inset-bottom, 0px))',
+        paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+      }}
+    >
+      <div className="flex items-center justify-around h-16 px-1">
         {navItems.map((item) => {
           const isActive =
             pathname === item.href || pathname.startsWith(item.href + '/')
@@ -25,13 +31,13 @@ export function MobileNav() {
             <Link
               key={item.href}
               href={item.href}
-              className={`flex flex-col items-center justify-center gap-1 min-w-[48px] min-h-[48px] rounded-lg text-xs transition-colors ${
+              className={`flex flex-col items-center justify-center gap-0.5 min-w-[48px] min-h-[48px] rounded-lg text-[10px] transition-colors ${
                 isActive
-                  ? 'text-primary font-medium'
+                  ? 'text-primary font-semibold'
                   : 'text-muted-foreground hover:text-foreground'
               }`}
             >
-              <item.icon className="size-5" />
+              <item.icon className={`size-5 ${isActive ? 'stroke-[2.5]' : ''}`} />
               <span>{item.label}</span>
             </Link>
           )

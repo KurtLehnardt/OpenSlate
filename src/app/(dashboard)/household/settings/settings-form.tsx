@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -489,6 +490,22 @@ export function SettingsForm({ household }: { household: Household }) {
               setTimeout(() => setPinSavedMsg(false), 3000)
             }}
           />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Setup Wizard</CardTitle>
+          <CardDescription>
+            Re-run the initial setup wizard to reconfigure your household from scratch.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Link href="/onboarding">
+            <Button variant="outline" className="min-h-[48px]">
+              Re-run setup wizard
+            </Button>
+          </Link>
         </CardContent>
       </Card>
 

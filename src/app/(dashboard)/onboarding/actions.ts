@@ -1,0 +1,134 @@
+'use server'
+
+import { revalidatePath } from 'next/cache'
+import { createClient } from '@/lib/supabase/server'
+
+export async function createHouseholdOnboarding(data: {
+  name: string
+  timezone: string
+  location: string
+}) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated' }
+  }
+
+  if (!data.name?.trim()) {
+    return { error: 'Household name is required' }
+  }
+
+  // Create household
+  const { data: household, error: householdError } = await supabase
+    .from('households')
+    .insert({
+      name: data.name.trim(),
+      timezone: data.timezone || 'America/New_York',
+      location_name: data.location?.trim() || null,
+    })
+    .select()
+    .single()
+
+  if (householdError) {
+    return { error: householdError.message }
+  }
+
+  // Create admin member for current user
+  const userName =
+    user.user_metadata?.name || user.email?.split('@')[0] || 'Admin'
+
+  const { data: member, error: memberError } = await supabase
+    .from('members')
+    .insert({
+      household_id: household.id,
+      user_id: user.id,
+      name: userName,
+      email: user.email,
+      role: 'admin',
+      color: '#3B82F6',
+    })
+    .select()
+    .single()
+
+  if (memberError) {
+    await supabase.from('households').delete().eq('id', household.id)
+    return { error: memberError.message }
+  }
+
+  revalidatePath('/', 'layout')
+  return { success: true, householdId: household.id, member }
+}
+
+export async function addMemberOnboarding(data: {
+  householdId: string
+  name: string
+  role: 'admin' | 'member' | 'child'
+  color: string
+}) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated' }
+  }
+
+  if (!data.name?.trim()) {
+    return { error: 'Name is required' }
+  }
+
+  if (!data.color) {
+    return { error: 'Color is required' }
+  }
+
+  const { error } = await supabase.from('members').insert({
+    household_id: data.householdId,
+    name: data.name.trim(),
+    role: data.role || 'member',
+    color: data.color,
+  })
+
+  if (error) {
+    return { error: error.message }
+  }
+
+  revalidatePath('/', 'layout')
+  return { success: true }
+}
+
+export async function updateHouseholdSleep(data: {
+  householdId: string
+  sleepStart: string | null
+  sleepEnd: string | null
+}) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated' }
+  }
+
+  const { error } = await supabase
+    .from('households')
+    .update({
+      sleep_start: data.sleepStart || null,
+      sleep_end: data.sleepEnd || null,
+    })
+    .eq('id', data.householdId)
+
+  if (error) {
+    return { error: error.message }
+  }
+
+  revalidatePath('/', 'layout')
+  return { success: true }
+}
