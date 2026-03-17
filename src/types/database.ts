@@ -771,6 +771,138 @@ export interface Database {
           }
         ]
       }
+      synced_calendars: {
+        Row: {
+          id: string
+          household_id: string
+          member_id: string | null
+          provider: string
+          external_id: string | null
+          display_name: string
+          color: string | null
+          oauth_token: string | null
+          oauth_refresh_token: string | null
+          last_synced_at: string | null
+          sync_interval_minutes: number
+          is_active: boolean
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          member_id?: string | null
+          provider: string
+          external_id?: string | null
+          display_name: string
+          color?: string | null
+          oauth_token?: string | null
+          oauth_refresh_token?: string | null
+          last_synced_at?: string | null
+          sync_interval_minutes?: number
+          is_active?: boolean
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          household_id?: string
+          member_id?: string | null
+          provider?: string
+          external_id?: string | null
+          display_name?: string
+          color?: string | null
+          oauth_token?: string | null
+          oauth_refresh_token?: string | null
+          last_synced_at?: string | null
+          sync_interval_minutes?: number
+          is_active?: boolean
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'synced_calendars_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: false
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'synced_calendars_member_id_fkey'
+            columns: ['member_id']
+            isOneToOne: false
+            referencedRelation: 'members'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      synced_events: {
+        Row: {
+          id: string
+          synced_calendar_id: string
+          external_event_id: string
+          household_id: string
+          title: string
+          description: string | null
+          location: string | null
+          start_time: string
+          end_time: string
+          all_day: boolean
+          recurrence_rule: string | null
+          provider_color: string | null
+          raw_data: Json | null
+          last_updated: string
+        }
+        Insert: {
+          id?: string
+          synced_calendar_id: string
+          external_event_id: string
+          household_id: string
+          title: string
+          description?: string | null
+          location?: string | null
+          start_time: string
+          end_time: string
+          all_day?: boolean
+          recurrence_rule?: string | null
+          provider_color?: string | null
+          raw_data?: Json | null
+          last_updated?: string
+        }
+        Update: {
+          id?: string
+          synced_calendar_id?: string
+          external_event_id?: string
+          household_id?: string
+          title?: string
+          description?: string | null
+          location?: string | null
+          start_time?: string
+          end_time?: string
+          all_day?: boolean
+          recurrence_rule?: string | null
+          provider_color?: string | null
+          raw_data?: Json | null
+          last_updated?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'synced_events_synced_calendar_id_fkey'
+            columns: ['synced_calendar_id']
+            isOneToOne: false
+            referencedRelation: 'synced_calendars'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'synced_events_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: false
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          }
+        ]
+      }
       notification_preferences: {
         Row: {
           id: string
@@ -901,6 +1033,10 @@ export type RecipeSource = 'manual' | 'ai_generated' | 'imported'
 export interface RecipeIngredient { item: string; quantity: string; unit: string }
 export type Recipe = Tables<'recipes'>
 export type Meal = Tables<'meals'>
+
+export type SyncedCalendar = Tables<'synced_calendars'>
+export type SyncedEvent = Tables<'synced_events'>
+export type CalendarProvider = 'google' | 'ics'
 
 export type Import = Tables<'imports'>
 export type ImportItem = Tables<'import_items'>
