@@ -4,6 +4,25 @@ import { createAdminClient } from '@/lib/supabase/admin'
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
+function getTimeInTimezone(date: Date, timeZone: string): { hours: number; minutes: number; dateStr: string } {
+  const formatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+  const parts = formatter.formatToParts(date)
+  const get = (type: string) => parts.find(p => p.type === type)?.value || '0'
+  return {
+    hours: parseInt(get('hour')),
+    minutes: parseInt(get('minute')),
+    dateStr: `${get('year')}-${get('month')}-${get('day')}`,
+  }
+}
+
 export async function GET(request: NextRequest) {
   // Verify CRON_SECRET — always required
   const cronSecret = process.env.CRON_SECRET
@@ -49,24 +68,22 @@ export async function GET(request: NextRequest) {
 
       const timezone = household?.timezone || 'America/Los_Angeles'
 
-      // Get current time in household timezone
-      const nowInTz = new Date(now.toLocaleString('en-US', { timeZone: timezone }))
-      const currentTimeStr = nowInTz.toTimeString().slice(0, 5) // HH:MM
+      // Get current time in household timezone using reliable Intl.DateTimeFormat
+      const tz = getTimeInTimezone(now, timezone)
 
       // Check if current time matches task_digest_time within a 5-minute window
       const digestTime = pref.task_digest_time // e.g. "08:00"
       const [digestH, digestM] = digestTime.split(':').map(Number)
-      const [nowH, nowM] = currentTimeStr.split(':').map(Number)
       const digestMinutes = digestH * 60 + digestM
-      const nowMinutes = nowH * 60 + nowM
+      const nowMinutes = tz.hours * 60 + tz.minutes
       const diff = nowMinutes - digestMinutes
 
       if (diff < 0 || diff >= 5) {
         continue
       }
 
-      // Check if already sent today (use timezone-adjusted components, not UTC .toISOString())
-      const todayStr = `${nowInTz.getFullYear()}-${String(nowInTz.getMonth() + 1).padStart(2, '0')}-${String(nowInTz.getDate()).padStart(2, '0')}`
+      // Check if already sent today using the timezone-correct date string
+      const todayStr = tz.dateStr
       const { data: alreadySent } = await admin
         .from('sent_notifications')
         .select('id')

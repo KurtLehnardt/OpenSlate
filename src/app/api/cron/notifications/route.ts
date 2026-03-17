@@ -4,6 +4,25 @@ import { createAdminClient } from '@/lib/supabase/admin'
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
+function getTimeInTimezone(date: Date, timeZone: string): { hours: number; minutes: number; dateStr: string } {
+  const formatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+  const parts = formatter.formatToParts(date)
+  const get = (type: string) => parts.find(p => p.type === type)?.value || '0'
+  return {
+    hours: parseInt(get('hour')),
+    minutes: parseInt(get('minute')),
+    dateStr: `${get('year')}-${get('month')}-${get('day')}`,
+  }
+}
+
 export async function GET(request: NextRequest) {
   // Verify CRON_SECRET — always required
   const cronSecret = process.env.CRON_SECRET
@@ -103,8 +122,8 @@ export async function GET(request: NextRequest) {
             if (hhRecord?.timezone) timezone = hhRecord.timezone
           }
 
-          const nowInTz = new Date(now.toLocaleString('en-US', { timeZone: timezone }))
-          const nowTimeStr = nowInTz.toTimeString().slice(0, 5) // HH:MM
+          const tz = getTimeInTimezone(now, timezone)
+          const nowTimeStr = `${String(tz.hours).padStart(2, '0')}:${String(tz.minutes).padStart(2, '0')}`
           const qStart = prefs.quiet_hours_start
           const qEnd = prefs.quiet_hours_end
 

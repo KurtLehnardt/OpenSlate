@@ -72,10 +72,10 @@ export async function deletePushSubscription(endpoint: string) {
 
   const admin = createAdminClient()
 
-  // Find the subscription to verify membership
+  // Find the subscription to verify membership and ownership
   const { data: subscription } = await admin
     .from('push_subscriptions')
-    .select('id, household_id')
+    .select('id, household_id, member_id')
     .eq('endpoint', endpoint)
     .single()
 
@@ -90,6 +90,11 @@ export async function deletePushSubscription(endpoint: string) {
     .single()
 
   if (!callerMember) return { error: 'You are not a member of this household' }
+
+  // Verify caller owns this subscription
+  if (subscription.member_id !== callerMember.id) {
+    return { error: 'You do not own this subscription' }
+  }
 
   const { error } = await admin
     .from('push_subscriptions')
@@ -106,11 +111,23 @@ export async function deletePushSubscription(endpoint: string) {
 // Notification Preferences
 // ---------------------------------------------------------------------------
 
-export async function getNotificationPreferences(memberId: string) {
+export async function getNotificationPreferences(householdId: string) {
   const user = await getAuthUser()
   if (!user) return { error: 'Not authenticated', preferences: null }
 
   const admin = createAdminClient()
+
+  // Derive the member from auth — never trust a client-supplied memberId
+  const { data: callerMember } = await admin
+    .from('members')
+    .select('id')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) return { error: 'You are not a member of this household', preferences: null }
+
+  const memberId = callerMember.id
 
   const { data: preferences } = await admin
     .from('notification_preferences')
