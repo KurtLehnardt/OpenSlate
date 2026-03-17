@@ -9,6 +9,7 @@ import { expandRecurringEvents, type EventInstance } from '@/lib/recurrence'
 import { CalendarHeader, type CalendarViewType } from './calendar-header'
 import { EventFormDialog } from './event-form'
 import { EventDetailDialog } from './event-detail'
+import { WeekView as WeekViewGrid } from './week-view'
 import type { Event, Member } from '@/types/database'
 
 type EventWithMember = Event & { member: Pick<Member, 'id' | 'name' | 'color'> | null }
@@ -185,84 +186,6 @@ function DayView({
                     }}
                   >
                     {formatTime(inst.instanceStart)} {inst.event.title}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )
-        })}
-      </div>
-    </div>
-  )
-}
-
-/* ── Week View ────────────────────────────────────── */
-function WeekView({
-  instances,
-  onEventClick,
-  onSlotClick,
-  currentDate,
-}: {
-  instances: EventInstance[]
-  onEventClick: (event: Event) => void
-  onSlotClick: (date: Date) => void
-  currentDate: Date
-}) {
-  const weekStart = getWeekStart(currentDate)
-  const days = Array.from({ length: 7 }, (_, i) => {
-    const d = new Date(weekStart)
-    d.setDate(d.getDate() + i)
-    return d
-  })
-
-  return (
-    <div className="border rounded-lg overflow-hidden">
-      <div className="grid grid-cols-7 border-b">
-        {days.map((day) => (
-          <div
-            key={day.toISOString()}
-            className={`p-2 text-center text-sm font-medium border-r last:border-r-0 ${
-              isToday(day)
-                ? 'bg-primary text-primary-foreground'
-                : 'bg-muted/30'
-            }`}
-          >
-            {formatDayHeader(day)}
-          </div>
-        ))}
-      </div>
-      <div className="grid grid-cols-7 min-h-[400px]">
-        {days.map((day) => {
-          const dayInstances = instances.filter(
-            (inst) =>
-              inst.instanceStart.getDate() === day.getDate() &&
-              inst.instanceStart.getMonth() === day.getMonth() &&
-              inst.instanceStart.getFullYear() === day.getFullYear()
-          )
-          return (
-            <div
-              key={day.toISOString()}
-              className="border-r last:border-r-0 p-1 cursor-pointer hover:bg-muted/20"
-              onClick={() => onSlotClick(day)}
-            >
-              <div className="space-y-1">
-                {dayInstances.map((inst, i) => (
-                  <button
-                    key={`${inst.event.id}-${i}`}
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      onEventClick(inst.event)
-                    }}
-                    className="block w-full text-left px-1.5 py-1 rounded text-xs font-medium text-white truncate min-h-[28px]"
-                    style={{
-                      backgroundColor:
-                        inst.event.color_override || '#3B82F6',
-                    }}
-                  >
-                    {inst.event.all_day
-                      ? inst.event.title
-                      : `${formatTime(inst.instanceStart)} ${inst.event.title}`}
                   </button>
                 ))}
               </div>
@@ -558,11 +481,13 @@ export function CalendarView({
         />
       )}
       {view === 'week' && (
-        <WeekView
-          instances={instances}
+        <WeekViewGrid
+          events={instances}
+          currentDate={currentDate}
+          members={members}
           onEventClick={handleEventClick}
           onSlotClick={handleSlotClick}
-          currentDate={currentDate}
+          timezone={household.timezone}
         />
       )}
       {view === 'month' && (

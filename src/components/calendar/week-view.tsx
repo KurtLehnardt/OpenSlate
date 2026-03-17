@@ -1,0 +1,472 @@
+'use client'
+
+import { useEffect, useRef, useMemo, useState } from 'react'
+import type { EventInstance } from '@/lib/recurrence'
+import type { Event, Member } from '@/types/database'
+
+/* ── Constants ─────────────────────────────────────── */
+const HOUR_HEIGHT = 80
+const START_HOUR = 6
+const END_HOUR = 22
+const TOTAL_HOURS = END_HOUR - START_HOUR
+const DEFAULT_SCROLL_HOUR = 8
+
+/* ── Helpers ───────────────────────────────────────── */
+function getWeekStart(date: Date): Date {
+  const d = new Date(date)
+  d.setDate(d.getDate() - d.getDay())
+  d.setHours(0, 0, 0, 0)
+  return d
+}
+
+function isSameDay(a: Date, b: Date): boolean {
+  return (
+    a.getDate() === b.getDate() &&
+    a.getMonth() === b.getMonth() &&
+    a.getFullYear() === b.getFullYear()
+  )
+}
+
+function isToday(date: Date): boolean {
+  return isSameDay(date, new Date())
+}
+
+function formatDayHeader(date: Date, tz: string): string {
+  return new Intl.DateTimeFormat('en-US', {
+    weekday: 'short',
+    day: 'numeric',
+    timeZone: tz,
+  }).format(date)
+}
+
+function formatTime(date: Date, tz: string): string {
+  return new Intl.DateTimeFormat('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZone: tz,
+  }).format(date)
+}
+
+function formatHourLabel(hour: number): string {
+  if (hour === 0) return '12 AM'
+  if (hour < 12) return `${hour} AM`
+  if (hour === 12) return '12 PM'
+  return `${hour - 12} PM`
+}
+
+function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, val))
+}
+
+/** Returns top offset (px) and height (px) for an event within the visible grid. */
+function getEventPosition(
+  start: Date,
+  end: Date | null,
+  dayDate: Date
+): { top: number; height: number } {
+  const dayStart = new Date(dayDate)
+  dayStart.setHours(START_HOUR, 0, 0, 0)
+  const dayEnd = new Date(dayDate)
+  dayEnd.setHours(END_HOUR, 0, 0, 0)
+
+  const effectiveStart = start < dayStart ? dayStart : start
+  const effectiveEnd = end
+    ? end > dayEnd
+      ? dayEnd
+      : end
+    : new Date(start.getTime() + 60 * 60 * 1000) // default 1hr if no end
+
+  const startMinutes =
+    (effectiveStart.getTime() - dayStart.getTime()) / (1000 * 60)
+  const endMinutes =
+    (effectiveEnd.getTime() - dayStart.getTime()) / (1000 * 60)
+
+  const pxPerMinute = HOUR_HEIGHT / 60
+  const top = clamp(startMinutes * pxPerMinute, 0, TOTAL_HOURS * HOUR_HEIGHT)
+  const height = clamp(
+    (endMinutes - startMinutes) * pxPerMinute,
+    20,
+    TOTAL_HOURS * HOUR_HEIGHT - top
+  )
+
+  return { top, height }
+}
+
+/** Compute overlap columns for events in a single day. */
+function layoutOverlaps(
+  events: EventInstance[]
+): { instance: EventInstance; col: number; totalCols: number }[] {
+  if (events.length === 0) return []
+
+  // Sort by start time, then by duration (longer first)
+  const sorted = [...events].sort((a, b) => {
+    const diff = a.instanceStart.getTime() - b.instanceStart.getTime()
+    if (diff !== 0) return diff
+    const aDur = (a.instanceEnd?.getTime() ?? a.instanceStart.getTime() + 3600000) - a.instanceStart.getTime()
+    const bDur = (b.instanceEnd?.getTime() ?? b.instanceStart.getTime() + 3600000) - b.instanceStart.getTime()
+    return bDur - aDur
+  })
+
+  const columns: { instance: EventInstance; col: number; endTime: number }[] = []
+
+  for (const inst of sorted) {
+    const start = inst.instanceStart.getTime()
+    const end = inst.instanceEnd?.getTime() ?? start + 3600000
+
+    // Find first column where this event doesn't overlap
+    let col = 0
+    // eslint-disable-next-line no-constant-condition
+    while (true) {
+      const conflict = columns.find(
+        (c) => c.col === col && c.endTime > start
+      )
+      if (!conflict) break
+      col++
+    }
+
+    columns.push({ instance: inst, col, endTime: end })
+  }
+
+  // Determine total columns needed for each group of overlapping events
+  // Group events by overlap clusters
+  const result: { instance: EventInstance; col: number; totalCols: number }[] = []
+
+  for (const item of columns) {
+    const start = item.instance.instanceStart.getTime()
+    const end = item.instance.instanceEnd?.getTime() ?? start + 3600000
+
+    // Find all events that overlap with this one
+    const overlapping = columns.filter((c) => {
+      const cStart = c.instance.instanceStart.getTime()
+      const cEnd = c.instance.instanceEnd?.getTime() ?? cStart + 3600000
+      return cStart < end && cEnd > start
+    })
+
+    const totalCols = Math.max(...overlapping.map((c) => c.col)) + 1
+
+    result.push({
+      instance: item.instance,
+      col: item.col,
+      totalCols,
+    })
+  }
+
+  return result
+}
+
+function getMemberInitial(members: Member[], memberId: string | null): string {
+  if (!memberId) return '?'
+  const m = members.find((mem) => mem.id === memberId)
+  return m ? m.name.charAt(0).toUpperCase() : '?'
+}
+
+function getMemberColor(members: Member[], memberId: string | null): string {
+  if (!memberId) return '#3B82F6'
+  const m = members.find((mem) => mem.id === memberId)
+  return m?.color ?? '#3B82F6'
+}
+
+/* ── Props ─────────────────────────────────────────── */
+export interface WeekViewProps {
+  events: EventInstance[]
+  currentDate: Date
+  members: Member[]
+  onEventClick: (event: Event) => void
+  onSlotClick: (date: Date) => void
+  timezone: string
+}
+
+/* ── Component ─────────────────────────────────────── */
+export function WeekView({
+  events,
+  currentDate,
+  members,
+  onEventClick,
+  onSlotClick,
+  timezone,
+}: WeekViewProps) {
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const [now, setNow] = useState(new Date())
+
+  // Update current time every minute
+  useEffect(() => {
+    const interval = setInterval(() => setNow(new Date()), 60_000)
+    return () => clearInterval(interval)
+  }, [])
+
+  // Scroll to default hour on mount
+  useEffect(() => {
+    if (scrollRef.current) {
+      const scrollTop = (DEFAULT_SCROLL_HOUR - START_HOUR) * HOUR_HEIGHT
+      scrollRef.current.scrollTop = scrollTop
+    }
+  }, [])
+
+  const weekStart = useMemo(() => getWeekStart(currentDate), [currentDate])
+  const days = useMemo(() => {
+    return Array.from({ length: 7 }, (_, i) => {
+      const d = new Date(weekStart)
+      d.setDate(d.getDate() + i)
+      return d
+    })
+  }, [weekStart])
+
+  // Group events by day
+  const { allDayByDay, timedByDay } = useMemo(() => {
+    const allDay: Map<number, EventInstance[]> = new Map()
+    const timed: Map<number, EventInstance[]> = new Map()
+
+    for (let i = 0; i < 7; i++) {
+      allDay.set(i, [])
+      timed.set(i, [])
+    }
+
+    for (const inst of events) {
+      for (let i = 0; i < 7; i++) {
+        if (isSameDay(inst.instanceStart, days[i])) {
+          if (inst.event.all_day) {
+            allDay.get(i)!.push(inst)
+          } else {
+            timed.get(i)!.push(inst)
+          }
+          break
+        }
+      }
+    }
+
+    return { allDayByDay: allDay, timedByDay: timed }
+  }, [events, days])
+
+  const hasAllDay = useMemo(() => {
+    for (const arr of allDayByDay.values()) {
+      if (arr.length > 0) return true
+    }
+    return false
+  }, [allDayByDay])
+
+  // Current time indicator position
+  const currentTimeTop = useMemo(() => {
+    const hours = now.getHours() + now.getMinutes() / 60
+    if (hours < START_HOUR || hours > END_HOUR) return null
+    return (hours - START_HOUR) * HOUR_HEIGHT
+  }, [now])
+
+  const todayIndex = useMemo(() => {
+    return days.findIndex((d) => isToday(d))
+  }, [days])
+
+  // Hours array for time labels
+  const hours = useMemo(
+    () => Array.from({ length: TOTAL_HOURS }, (_, i) => START_HOUR + i),
+    []
+  )
+
+  return (
+    <div className="border rounded-lg overflow-hidden flex flex-col" style={{ height: 'calc(100vh - 160px)' }}>
+      {/* Sticky header */}
+      <div className="shrink-0">
+        {/* Day column headers */}
+        <div className="grid border-b" style={{ gridTemplateColumns: '60px repeat(7, 1fr)' }}>
+          {/* Time gutter header */}
+          <div className="border-r bg-muted/30" />
+          {days.map((day, i) => (
+            <div
+              key={day.toISOString()}
+              className={`p-2 text-center text-sm font-medium border-r last:border-r-0 wall:text-lg ${
+                isToday(day)
+                  ? 'bg-primary/10 text-primary font-bold'
+                  : 'bg-muted/30'
+              }`}
+            >
+              <span className={`${isToday(day) ? 'bg-primary text-primary-foreground rounded-full px-2 py-0.5' : ''}`}>
+                {formatDayHeader(day, timezone)}
+              </span>
+            </div>
+          ))}
+        </div>
+
+        {/* All-day events row */}
+        {hasAllDay && (
+          <div className="grid border-b" style={{ gridTemplateColumns: '60px repeat(7, 1fr)' }}>
+            <div className="border-r bg-muted/30 flex items-center justify-end pr-2">
+              <span className="text-[10px] text-muted-foreground">ALL DAY</span>
+            </div>
+            {days.map((day, i) => {
+              const dayAllDay = allDayByDay.get(i) ?? []
+              return (
+                <div
+                  key={`allday-${day.toISOString()}`}
+                  className={`border-r last:border-r-0 p-1 min-h-[36px] ${
+                    isToday(day) ? 'bg-primary/5' : ''
+                  }`}
+                >
+                  {dayAllDay.map((inst, idx) => {
+                    const color =
+                      inst.event.color_override ||
+                      getMemberColor(members, inst.event.member_id)
+                    return (
+                      <button
+                        key={`${inst.event.id}-${idx}`}
+                        type="button"
+                        onClick={() => onEventClick(inst.event)}
+                        className="block w-full text-left px-2 py-1 rounded text-xs font-medium text-white truncate mb-0.5 min-h-[24px]"
+                        style={{ backgroundColor: color }}
+                      >
+                        {inst.event.title}
+                      </button>
+                    )
+                  })}
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Scrollable time grid */}
+      <div ref={scrollRef} className="flex-1 overflow-y-auto overflow-x-hidden relative">
+        <div
+          className="grid relative"
+          style={{
+            gridTemplateColumns: '60px repeat(7, 1fr)',
+            height: TOTAL_HOURS * HOUR_HEIGHT,
+          }}
+        >
+          {/* Time labels column */}
+          <div className="relative border-r">
+            {hours.map((hour) => (
+              <div
+                key={hour}
+                className="absolute w-full text-right pr-2 text-xs text-muted-foreground wall:text-sm"
+                style={{
+                  top: (hour - START_HOUR) * HOUR_HEIGHT,
+                  height: HOUR_HEIGHT,
+                }}
+              >
+                <span className="relative -top-2">{formatHourLabel(hour)}</span>
+              </div>
+            ))}
+          </div>
+
+          {/* Day columns */}
+          {days.map((day, dayIndex) => {
+            const dayTimed = timedByDay.get(dayIndex) ?? []
+            const laid = layoutOverlaps(dayTimed)
+
+            return (
+              <div
+                key={day.toISOString()}
+                className={`relative border-r last:border-r-0 ${
+                  isToday(day) ? 'bg-primary/5' : ''
+                }`}
+              >
+                {/* Hour grid lines */}
+                {hours.map((hour) => {
+                  const slotDate = new Date(day)
+                  slotDate.setHours(hour, 0, 0, 0)
+                  return (
+                    <div
+                      key={hour}
+                      className="absolute w-full border-t border-border/50 cursor-pointer hover:bg-muted/30 transition-colors"
+                      style={{
+                        top: (hour - START_HOUR) * HOUR_HEIGHT,
+                        height: HOUR_HEIGHT,
+                      }}
+                      onClick={() => onSlotClick(slotDate)}
+                    >
+                      {/* Half-hour line */}
+                      <div
+                        className="absolute w-full border-t border-border/20"
+                        style={{ top: HOUR_HEIGHT / 2 }}
+                      />
+                    </div>
+                  )
+                })}
+
+                {/* Event bars */}
+                {laid.map(({ instance: inst, col, totalCols }, idx) => {
+                  const { top, height } = getEventPosition(
+                    inst.instanceStart,
+                    inst.instanceEnd,
+                    day
+                  )
+                  const color =
+                    inst.event.color_override ||
+                    getMemberColor(members, inst.event.member_id)
+                  const initial = getMemberInitial(members, inst.event.member_id)
+
+                  const widthPercent = 100 / totalCols
+                  const leftPercent = col * widthPercent
+
+                  return (
+                    <button
+                      key={`${inst.event.id}-${idx}`}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                        onEventClick(inst.event)
+                      }}
+                      className="absolute rounded-md px-1.5 py-1 text-white overflow-hidden cursor-pointer hover:brightness-110 transition-all shadow-sm z-10 text-left"
+                      style={{
+                        top,
+                        height,
+                        left: `calc(${leftPercent}% + 2px)`,
+                        width: `calc(${widthPercent}% - 4px)`,
+                        backgroundColor: color,
+                      }}
+                    >
+                      <div className="flex items-start gap-1 h-full">
+                        {/* Member avatar circle */}
+                        <span
+                          className="shrink-0 size-5 rounded-full bg-white/30 flex items-center justify-center text-[10px] font-bold wall:size-6 wall:text-xs"
+                        >
+                          {initial}
+                        </span>
+                        <div className="min-w-0 flex-1 overflow-hidden">
+                          <p className="text-xs font-semibold truncate wall:text-sm leading-tight">
+                            {inst.event.title}
+                          </p>
+                          {height > 36 && (
+                            <p className="text-[10px] opacity-80 truncate wall:text-xs leading-tight">
+                              {formatTime(inst.instanceStart, timezone)}
+                              {inst.instanceEnd &&
+                                ` - ${formatTime(inst.instanceEnd, timezone)}`}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    </button>
+                  )
+                })}
+              </div>
+            )
+          })}
+
+          {/* Current time indicator — red line */}
+          {currentTimeTop !== null && todayIndex >= 0 && (
+            <div
+              className="absolute pointer-events-none z-20"
+              style={{
+                top: currentTimeTop,
+                left: 60,
+                right: 0,
+              }}
+            >
+              <div className="relative w-full">
+                <div className="absolute -left-1.5 -top-1.5 size-3 rounded-full bg-red-500" />
+                <div className="w-full h-0.5 bg-red-500" />
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Mobile: simplified single-day view */}
+      <style>{`
+        @media (max-width: 767px) {
+          .week-view-mobile-hide { display: none; }
+        }
+      `}</style>
+    </div>
+  )
+}
