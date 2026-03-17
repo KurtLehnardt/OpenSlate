@@ -1,6 +1,8 @@
 'use client'
 
 import { useState, useCallback, useTransition } from 'react'
+import { CheckSquare } from 'lucide-react'
+import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { useHousehold } from '@/lib/hooks/use-household'
 import { useRealtime } from '@/lib/hooks/use-realtime'
@@ -112,14 +114,16 @@ export function TasksView({ initialTasks, initialCompletions }: TasksViewProps) 
     const existing = getCompletionForTask(task.id)
     if (existing) {
       startTransition(async () => {
-        await uncompleteTask(existing.id)
+        const result = await uncompleteTask(existing.id)
+        if (result.error) toast.error(result.error)
         refreshData()
       })
     } else {
       setAnimatingTaskId(task.id)
       setAnimatingStarValue(task.star_value)
       startTransition(async () => {
-        await completeTask(task.id, currentMember.id)
+        const result = await completeTask(task.id, currentMember.id)
+        if (result.error) toast.error(result.error)
         refreshData()
       })
     }
@@ -130,8 +134,9 @@ export function TasksView({ initialTasks, initialCompletions }: TasksViewProps) 
     startTransition(async () => {
       const result = await deleteTask(taskId)
       if (result.error) {
-        alert(result.error)
+        toast.error(result.error)
       } else {
+        toast.success('Task deleted')
         refreshData()
       }
     })
@@ -252,9 +257,13 @@ export function TasksView({ initialTasks, initialCompletions }: TasksViewProps) 
 
       {/* Task categories */}
       {Object.keys(tasksByCategory).length === 0 ? (
-        <div className="text-center py-12 text-muted-foreground">
-          <p className="text-lg">No tasks yet</p>
-          <p className="text-sm mt-1">Create your first task to get started</p>
+        <div className="text-center py-16 text-muted-foreground">
+          <CheckSquare className="size-12 mx-auto mb-3 opacity-40" />
+          <p className="text-lg font-medium">No tasks yet</p>
+          <p className="text-sm mt-1 mb-4">Add some tasks for your family.</p>
+          <Button onClick={() => { setEditingTask(undefined); setShowForm(true) }}>
+            + Add Your First Task
+          </Button>
         </div>
       ) : (
         <div className="space-y-4">

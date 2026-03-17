@@ -1,6 +1,8 @@
 'use client'
 
 import { useState, useRef, useTransition, type KeyboardEvent } from 'react'
+import { ClipboardList } from 'lucide-react'
+import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { addItem, toggleItem, deleteItem, clearChecked, reorderItems } from '@/app/(dashboard)/lists/actions'
@@ -35,7 +37,7 @@ export function ListItems({ list, items, setItems, onRefresh }: ListItemsProps) 
       formData.set('text', text)
       const result = await addItem(formData)
       if (result.error) {
-        alert(result.error)
+        toast.error(result.error)
         setNewItemText(text) // Restore on error
       } else {
         onRefresh()
@@ -427,9 +429,10 @@ export function ListItems({ list, items, setItems, onRefresh }: ListItemsProps) 
 
       {/* Empty state */}
       {items.length === 0 && (
-        <div className="text-center py-8 text-muted-foreground">
-          <p>No items yet</p>
-          <p className="text-sm mt-1">Add your first item above</p>
+        <div className="text-center py-12 text-muted-foreground">
+          <ClipboardList className="size-10 mx-auto mb-3 opacity-40" />
+          <p className="text-base font-medium">This list is empty</p>
+          <p className="text-sm mt-1">Add your first item above.</p>
         </div>
       )}
     </div>

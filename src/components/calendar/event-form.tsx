@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -177,10 +178,12 @@ export function EventFormDialog({
 
     if (result?.error) {
       setError(result.error)
+      toast.error(result.error)
       setLoading(false)
     } else {
       setLoading(false)
       onOpenChange(false)
+      toast.success(isEditing ? 'Event updated' : 'Event created')
       onSaved()
     }
   }

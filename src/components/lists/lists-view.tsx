@@ -1,6 +1,8 @@
 'use client'
 
 import { useState, useCallback, useTransition } from 'react'
+import { List as ListIcon } from 'lucide-react'
+import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { useHousehold } from '@/lib/hooks/use-household'
 import { useRealtime } from '@/lib/hooks/use-realtime'
@@ -99,8 +101,9 @@ export function ListsView({ initialLists, initialItems, initialSelectedListId }:
     startTransition(async () => {
       const result = await deleteList(listId)
       if (result.error) {
-        alert(result.error)
+        toast.error(result.error)
       } else {
+        toast.success('List deleted')
         refreshLists()
         if (selectedListId === listId) {
           // Select first available list
@@ -207,8 +210,11 @@ export function ListsView({ initialLists, initialItems, initialSelectedListId }:
             ))}
 
             {lists.length === 0 && (
-              <div className="text-center py-8 text-muted-foreground">
-                <p>No lists yet</p>
+              <div className="text-center py-16 text-muted-foreground">
+                <ListIcon className="size-12 mx-auto mb-3 opacity-40" />
+                <p className="text-lg font-medium">No lists yet</p>
+                <p className="text-sm mt-1 mb-4">Create a list to organize your family&apos;s to-dos.</p>
+                <Button onClick={handleCreateList}>+ New List</Button>
               </div>
             )}
           </div>

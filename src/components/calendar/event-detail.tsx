@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -62,10 +63,11 @@ export function EventDetailDialog({
     setDeleting(false)
 
     if (result?.error) {
-      // Could show a toast here
+      toast.error(result.error)
       return
     }
 
+    toast.success('Event deleted')
     setShowDeleteConfirm(false)
     onOpenChange(false)
     onDeleted()

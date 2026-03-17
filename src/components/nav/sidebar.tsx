@@ -11,8 +11,8 @@ import { logout } from '@/app/(auth)/actions'
 
 const navItems = [
   { href: '/calendar', label: 'Calendar', icon: CalendarDays },
-  { href: '/dashboard/tasks', label: 'Tasks', icon: CheckSquare },
-  { href: '/dashboard/lists', label: 'Lists', icon: List },
+  { href: '/tasks', label: 'Tasks', icon: CheckSquare },
+  { href: '/lists', label: 'Lists', icon: List },
   { href: '/household/members', label: 'Household', icon: Users },
   { href: '/household/settings', label: 'Settings', icon: Settings },
 ]
