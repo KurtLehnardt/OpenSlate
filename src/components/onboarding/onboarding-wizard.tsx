@@ -23,7 +23,7 @@ import {
   createHouseholdOnboarding,
   addMemberOnboarding,
   updateHouseholdSleep,
-} from '@/app/(dashboard)/onboarding/actions'
+} from '@/app/onboarding/actions'
 
 const TOTAL_STEPS = 6
 
