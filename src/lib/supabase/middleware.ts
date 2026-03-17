@@ -31,10 +31,30 @@ export async function updateSession(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser()
 
-  const publicPaths = ['/login', '/signup', '/invite', '/auth/callback']
+  const publicPaths = ['/login', '/signup', '/invite', '/auth/callback', '/pair', '/api/devices/pair', '/api/devices/heartbeat']
   const isPublicPath = publicPaths.some(path => request.nextUrl.pathname.startsWith(path))
 
+  // Check for device token (paired devices can access read-only views)
+  const deviceToken = request.cookies.get('skylite-device-token')?.value
+  const deviceAllowedPaths = ['/calendar', '/tasks', '/lists']
+  const isDeviceAllowedPath = deviceAllowedPaths.some(path =>
+    request.nextUrl.pathname.startsWith(path)
+  )
+
   if (!user && !isPublicPath) {
+    // Allow paired devices to access certain routes without user auth
+    if (deviceToken && isDeviceAllowedPath) {
+      // Add device token to request headers for downstream use
+      const requestHeaders = new Headers(request.headers)
+      requestHeaders.set('x-device-token', deviceToken)
+      supabaseResponse = NextResponse.next({
+        request: {
+          headers: requestHeaders,
+        },
+      })
+      return supabaseResponse
+    }
+
     const url = request.nextUrl.clone()
     url.pathname = '/login'
     return NextResponse.redirect(url)
