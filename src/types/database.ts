@@ -1,0 +1,313 @@
+export type MemberRole = 'admin' | 'member' | 'child'
+
+export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[]
+
+export interface Database {
+  public: {
+    Tables: {
+      households: {
+        Row: {
+          id: string
+          name: string
+          timezone: string
+          location_zip: string | null
+          location_name: string | null
+          sleep_start: string | null
+          sleep_end: string | null
+          parental_lock_pin_hash: string | null
+          settings: Json
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          name: string
+          timezone?: string
+          location_zip?: string | null
+          location_name?: string | null
+          sleep_start?: string | null
+          sleep_end?: string | null
+          parental_lock_pin_hash?: string | null
+          settings?: Json
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          name?: string
+          timezone?: string
+          location_zip?: string | null
+          location_name?: string | null
+          sleep_start?: string | null
+          sleep_end?: string | null
+          parental_lock_pin_hash?: string | null
+          settings?: Json
+          created_at?: string
+          updated_at?: string
+        }
+      }
+      members: {
+        Row: {
+          id: string
+          household_id: string
+          user_id: string | null
+          name: string
+          email: string | null
+          role: MemberRole
+          color: string
+          avatar_url: string | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          user_id?: string | null
+          name: string
+          email?: string | null
+          role?: MemberRole
+          color: string
+          avatar_url?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          household_id?: string
+          user_id?: string | null
+          name?: string
+          email?: string | null
+          role?: MemberRole
+          color?: string
+          avatar_url?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+      }
+      events: {
+        Row: {
+          id: string
+          household_id: string
+          member_id: string | null
+          title: string
+          description: string | null
+          start_time: string
+          end_time: string | null
+          all_day: boolean
+          location: string | null
+          color_override: string | null
+          recurrence_rule: string | null
+          recurrence_parent_id: string | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          member_id?: string | null
+          title: string
+          description?: string | null
+          start_time: string
+          end_time?: string | null
+          all_day?: boolean
+          location?: string | null
+          color_override?: string | null
+          recurrence_rule?: string | null
+          recurrence_parent_id?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          household_id?: string
+          member_id?: string | null
+          title?: string
+          description?: string | null
+          start_time?: string
+          end_time?: string | null
+          all_day?: boolean
+          location?: string | null
+          color_override?: string | null
+          recurrence_rule?: string | null
+          recurrence_parent_id?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+      }
+      tasks: {
+        Row: {
+          id: string
+          household_id: string
+          assigned_member_id: string | null
+          title: string
+          description: string | null
+          category: string | null
+          recurrence: string | null
+          star_value: number
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          assigned_member_id?: string | null
+          title: string
+          description?: string | null
+          category?: string | null
+          recurrence?: string | null
+          star_value?: number
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          household_id?: string
+          assigned_member_id?: string | null
+          title?: string
+          description?: string | null
+          category?: string | null
+          recurrence?: string | null
+          star_value?: number
+          created_at?: string
+          updated_at?: string
+        }
+      }
+      task_completions: {
+        Row: {
+          id: string
+          task_id: string
+          member_id: string
+          completed_at: string
+          stars_earned: number
+        }
+        Insert: {
+          id?: string
+          task_id: string
+          member_id: string
+          completed_at?: string
+          stars_earned?: number
+        }
+        Update: {
+          id?: string
+          task_id?: string
+          member_id?: string
+          completed_at?: string
+          stars_earned?: number
+        }
+      }
+      lists: {
+        Row: {
+          id: string
+          household_id: string
+          name: string
+          is_default: boolean
+          sort_order: number
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          name: string
+          is_default?: boolean
+          sort_order?: number
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          household_id?: string
+          name?: string
+          is_default?: boolean
+          sort_order?: number
+          created_at?: string
+          updated_at?: string
+        }
+      }
+      list_items: {
+        Row: {
+          id: string
+          list_id: string
+          text: string
+          checked: boolean
+          sort_order: number
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          list_id: string
+          text: string
+          checked?: boolean
+          sort_order?: number
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          list_id?: string
+          text?: string
+          checked?: boolean
+          sort_order?: number
+          created_at?: string
+        }
+      }
+      household_invites: {
+        Row: {
+          id: string
+          household_id: string
+          email: string
+          token: string
+          role: MemberRole
+          expires_at: string
+          accepted_at: string | null
+          created_by: string
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          email: string
+          token: string
+          role?: MemberRole
+          expires_at: string
+          accepted_at?: string | null
+          created_by: string
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          household_id?: string
+          email?: string
+          token?: string
+          role?: MemberRole
+          expires_at?: string
+          accepted_at?: string | null
+          created_by?: string
+          created_at?: string
+        }
+      }
+    }
+    Views: {
+      [_ in never]: never
+    }
+    Functions: {
+      [_ in never]: never
+    }
+    Enums: {
+      [_ in never]: never
+    }
+  }
+}
+
+export type Tables<T extends keyof Database['public']['Tables']> = Database['public']['Tables'][T]['Row']
+export type InsertTables<T extends keyof Database['public']['Tables']> = Database['public']['Tables'][T]['Insert']
+export type UpdateTables<T extends keyof Database['public']['Tables']> = Database['public']['Tables'][T]['Update']
+
+// Convenience types
+export type Household = Tables<'households'>
+export type Member = Tables<'members'>
+export type Event = Tables<'events'>
+export type Task = Tables<'tasks'>
+export type TaskCompletion = Tables<'task_completions'>
+export type List = Tables<'lists'>
+export type ListItem = Tables<'list_items'>
+export type HouseholdInvite = Tables<'household_invites'>

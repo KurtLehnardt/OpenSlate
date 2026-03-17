@@ -9,6 +9,19 @@
   --color-foreground: var(--foreground);
   --font-sans: var(--font-sans);
   --font-mono: var(--font-geist-mono);
+  --color-member-red: #EF4444;
+  --color-member-orange: #F97316;
+  --color-member-amber: #F59E0B;
+  --color-member-yellow: #EAB308;
+  --color-member-lime: #84CC16;
+  --color-member-green: #22C55E;
+  --color-member-teal: #14B8A6;
+  --color-member-cyan: #06B6D4;
+  --color-member-blue: #3B82F6;
+  --color-member-indigo: #6366F1;
+  --color-member-purple: #A855F7;
+  --color-member-pink: #EC4899;
+  --breakpoint-wall: 1920px;
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -121,9 +134,15 @@
     @apply border-border outline-ring/50;
   }
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground text-base antialiased;
   }
   html {
     @apply font-sans;
+  }
+}
+
+@media (min-width: 1920px) {
+  body {
+    font-size: 18px;
   }
 }
