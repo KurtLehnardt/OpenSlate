@@ -59,6 +59,25 @@ export async function POST(request: NextRequest) {
 
     const householdId = forwarding.household_id
 
+    // 4b. Rate limit: max 10 imports per household per day (all sources)
+    const today = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'UTC',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date())
+
+    const { count: todayCount } = await admin
+      .from('imports')
+      .select('id', { count: 'exact', head: true })
+      .eq('household_id', householdId)
+      .gte('created_at', `${today}T00:00:00Z`)
+
+    if ((todayCount ?? 0) >= 10) {
+      console.log(`Email import rate-limited for household ${householdId} (${todayCount}/10 today)`)
+      return NextResponse.json({ ok: true })
+    }
+
     // 5. Create imports row with source 'email'
     const body = textBody || htmlBody || ''
     const originalFilename = subject ? `Email: ${subject}` : `Email from ${from || 'unknown'}`
