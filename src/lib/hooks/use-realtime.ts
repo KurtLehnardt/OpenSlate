@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useMemo } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import type { RealtimeChannel } from '@supabase/supabase-js'
 
@@ -22,6 +22,7 @@ export function useRealtime({
   enabled = true,
 }: UseRealtimeOptions) {
   const channelRef = useRef<RealtimeChannel | null>(null)
+  const channelSuffix = useMemo(() => Math.random().toString(36).slice(2, 10), [])
 
   useEffect(() => {
     if (!enabled) return
@@ -38,7 +39,7 @@ export function useRealtime({
     }
 
     const channel = supabase
-      .channel(`${table}-changes`)
+      .channel(`${table}-${filter || 'all'}-${channelSuffix}`)
       .on('postgres_changes', channelConfig, (payload) => {
         switch (payload.eventType) {
           case 'INSERT':
@@ -60,7 +61,7 @@ export function useRealtime({
       supabase.removeChannel(channel)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [table, filter, enabled]) // intentionally exclude callbacks to avoid re-subscribing
+  }, [table, filter, enabled, channelSuffix]) // intentionally exclude callbacks to avoid re-subscribing
 
   return channelRef
 }

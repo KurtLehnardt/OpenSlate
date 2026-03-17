@@ -143,7 +143,7 @@ export async function fetchGoogleEvents(
  * 4. Update last_synced_at
  */
 export async function syncGoogleCalendar(
-  syncedCalendar: SyncedCalendar,
+  syncedCalendar: SyncedCalendar & { oauth_refresh_token?: string; oauth_token?: string },
   admin: SupabaseClient
 ): Promise<void> {
   if (!syncedCalendar.oauth_refresh_token) {
@@ -223,7 +223,37 @@ export async function syncGoogleCalendar(
     }
   }
 
-  // 4. Update last_synced_at
+  // 4. Delete stale synced events no longer present in Google
+  const fetchedIds = events.map((e) => e.id)
+  if (fetchedIds.length > 0) {
+    const { error: deleteError } = await admin
+      .from('synced_events')
+      .delete()
+      .eq('synced_calendar_id', syncedCalendar.id)
+      .not('external_event_id', 'in', `(${fetchedIds.join(',')})`)
+
+    if (deleteError) {
+      console.error(
+        `Failed to delete stale events for calendar ${syncedCalendar.id}:`,
+        deleteError
+      )
+    }
+  } else {
+    // No events fetched — remove all synced events for this calendar
+    const { error: deleteAllError } = await admin
+      .from('synced_events')
+      .delete()
+      .eq('synced_calendar_id', syncedCalendar.id)
+
+    if (deleteAllError) {
+      console.error(
+        `Failed to delete all events for calendar ${syncedCalendar.id}:`,
+        deleteAllError
+      )
+    }
+  }
+
+  // 5. Update last_synced_at
   await admin
     .from('synced_calendars')
     .update({ last_synced_at: new Date().toISOString() })
