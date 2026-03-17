@@ -377,6 +377,81 @@ export interface Database {
         }
         Relationships: []
       }
+      recipes: {
+        Row: {
+          id: string
+          household_id: string
+          title: string
+          description: string | null
+          ingredients: Json
+          instructions: Json
+          image_url: string | null
+          source: string
+          tags: string[]
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          title: string
+          description?: string | null
+          ingredients?: Json
+          instructions?: Json
+          image_url?: string | null
+          source?: string
+          tags?: string[]
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          household_id?: string
+          title?: string
+          description?: string | null
+          ingredients?: Json
+          instructions?: Json
+          image_url?: string | null
+          source?: string
+          tags?: string[]
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      meals: {
+        Row: {
+          id: string
+          household_id: string
+          date: string
+          meal_type: string
+          title: string
+          recipe_id: string | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          date: string
+          meal_type: string
+          title: string
+          recipe_id?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          household_id?: string
+          date?: string
+          meal_type?: string
+          title?: string
+          recipe_id?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       device_links: {
         Row: {
           id: string
@@ -454,3 +529,9 @@ export type HouseholdInvite = Tables<'household_invites'>
 export type Reward = Tables<'rewards'>
 export type RewardRedemption = Tables<'reward_redemptions'>
 export type DeviceLink = Tables<'device_links'>
+
+export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack'
+export type RecipeSource = 'manual' | 'ai_generated' | 'imported'
+export interface RecipeIngredient { item: string; quantity: string; unit: string }
+export type Recipe = Tables<'recipes'>
+export type Meal = Tables<'meals'>
