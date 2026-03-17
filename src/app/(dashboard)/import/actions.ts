@@ -79,6 +79,156 @@ async function findOrCreateGroceryList(
 }
 
 // ---------------------------------------------------------------------------
+// Internal helper — processes a single import item without auth checks
+// ---------------------------------------------------------------------------
+
+async function _reviewImportItemInternal(
+  admin: ReturnType<typeof createAdminClient>,
+  householdId: string,
+  itemId: string,
+  itemType: string,
+  itemData: Record<string, unknown>,
+  action: 'accept' | 'discard',
+  editedData?: string
+) {
+  if (action === 'discard') {
+    const { error } = await admin
+      .from('import_items')
+      .update({ status: 'discarded' })
+      .eq('id', itemId)
+
+    if (error) return { error: error.message }
+
+    revalidatePath('/import')
+    return { success: true }
+  }
+
+  // Accept: create entity based on type
+  let data: Record<string, unknown>
+  if (editedData) {
+    try {
+      data = JSON.parse(editedData) as Record<string, unknown>
+    } catch {
+      return { error: 'Invalid JSON in edited data' }
+    }
+    if (!data || typeof data !== 'object' || typeof data.title !== 'string' || !data.title) {
+      return { error: 'Edited data must include a non-empty "title" string' }
+    }
+  } else {
+    data = itemData
+  }
+
+  let targetId: string | null = null
+
+  if (itemType === 'event') {
+    const eventData = data as {
+      title: string
+      date?: string
+      start_time?: string
+      end_time?: string
+      location?: string
+      description?: string
+      all_day?: boolean
+    }
+
+    const startTime = eventData.all_day
+      ? `${eventData.date}T00:00:00`
+      : `${eventData.date}T${eventData.start_time || '00:00'}:00`
+
+    const endTime = eventData.end_time && eventData.date
+      ? `${eventData.date}T${eventData.end_time}:00`
+      : null
+
+    const { data: event, error } = await admin
+      .from('events')
+      .insert({
+        household_id: householdId,
+        title: eventData.title,
+        description: eventData.description || null,
+        start_time: startTime,
+        end_time: endTime,
+        all_day: eventData.all_day ?? false,
+        location: eventData.location || null,
+      })
+      .select('id')
+      .single()
+
+    if (error) return { error: error.message }
+    targetId = event?.id ?? null
+  } else if (itemType === 'task') {
+    const taskData = data as {
+      title: string
+      description?: string
+      category?: string
+    }
+
+    const { data: task, error } = await admin
+      .from('tasks')
+      .insert({
+        household_id: householdId,
+        title: taskData.title,
+        description: taskData.description || null,
+        category: taskData.category || null,
+      })
+      .select('id')
+      .single()
+
+    if (error) return { error: error.message }
+    targetId = task?.id ?? null
+  } else if (itemType === 'list_item') {
+    const listItemData = data as {
+      title: string
+      list_name?: string
+    }
+
+    const listId = await findOrCreateGroceryList(admin, householdId)
+
+    // Get max sort_order
+    const { data: sortData } = await admin
+      .from('list_items')
+      .select('sort_order')
+      .eq('list_id', listId)
+      .order('sort_order', { ascending: false })
+      .limit(1)
+
+    const nextOrder = sortData && sortData.length > 0 ? sortData[0].sort_order + 1 : 0
+
+    const { data: listItem, error } = await admin
+      .from('list_items')
+      .insert({
+        list_id: listId,
+        text: listItemData.title,
+        sort_order: nextOrder,
+      })
+      .select('id')
+      .single()
+
+    if (error) return { error: error.message }
+    targetId = listItem?.id ?? null
+  }
+
+  // Update import_items status + target_id
+  const newStatus = editedData ? 'edited' : 'accepted'
+  const { error: updateError } = await admin
+    .from('import_items')
+    .update({
+      status: newStatus,
+      target_id: targetId,
+      ...(editedData ? { data: data as unknown as Json } : {}),
+    })
+    .eq('id', itemId)
+
+  if (updateError) return { error: updateError.message }
+
+  revalidatePath('/import')
+  if (itemType === 'event') revalidatePath('/calendar')
+  if (itemType === 'task') revalidatePath('/chores')
+  if (itemType === 'list_item') revalidatePath('/lists')
+
+  return { success: true, targetId }
+}
+
+// ---------------------------------------------------------------------------
 // Upload & Process Import
 // ---------------------------------------------------------------------------
 
@@ -268,7 +418,7 @@ export async function getImport(importId: string) {
 }
 
 // ---------------------------------------------------------------------------
-// Review Import Item
+// Review Import Item (public — authenticates per call)
 // ---------------------------------------------------------------------------
 
 export async function reviewImportItem(
@@ -295,142 +445,15 @@ export async function reviewImportItem(
   const membership = await verifyMembership(admin, householdId, user.id)
   if ('error' in membership && !('member' in membership)) return { error: membership.error }
 
-  if (action === 'discard') {
-    const { error } = await admin
-      .from('import_items')
-      .update({ status: 'discarded' })
-      .eq('id', itemId)
-
-    if (error) return { error: error.message }
-
-    revalidatePath('/import')
-    return { success: true }
-  }
-
-  // Accept: create entity based on type
-  let data: Record<string, unknown>
-  if (editedData) {
-    try {
-      data = JSON.parse(editedData) as Record<string, unknown>
-    } catch {
-      return { error: 'Invalid JSON in edited data' }
-    }
-    if (!data || typeof data !== 'object' || typeof data.title !== 'string' || !data.title) {
-      return { error: 'Edited data must include a non-empty "title" string' }
-    }
-  } else {
-    data = item.data as Record<string, unknown>
-  }
-  const itemType = item.item_type
-
-  let targetId: string | null = null
-
-  if (itemType === 'event') {
-    const eventData = data as {
-      title: string
-      date?: string
-      start_time?: string
-      end_time?: string
-      location?: string
-      description?: string
-      all_day?: boolean
-    }
-
-    const startTime = eventData.all_day
-      ? `${eventData.date}T00:00:00`
-      : `${eventData.date}T${eventData.start_time || '00:00'}:00`
-
-    const endTime = eventData.end_time && eventData.date
-      ? `${eventData.date}T${eventData.end_time}:00`
-      : null
-
-    const { data: event, error } = await admin
-      .from('events')
-      .insert({
-        household_id: householdId,
-        title: eventData.title,
-        description: eventData.description || null,
-        start_time: startTime,
-        end_time: endTime,
-        all_day: eventData.all_day ?? false,
-        location: eventData.location || null,
-      })
-      .select('id')
-      .single()
-
-    if (error) return { error: error.message }
-    targetId = event?.id ?? null
-  } else if (itemType === 'task') {
-    const taskData = data as {
-      title: string
-      description?: string
-      category?: string
-    }
-
-    const { data: task, error } = await admin
-      .from('tasks')
-      .insert({
-        household_id: householdId,
-        title: taskData.title,
-        description: taskData.description || null,
-        category: taskData.category || null,
-      })
-      .select('id')
-      .single()
-
-    if (error) return { error: error.message }
-    targetId = task?.id ?? null
-  } else if (itemType === 'list_item') {
-    const listItemData = data as {
-      title: string
-      list_name?: string
-    }
-
-    const listId = await findOrCreateGroceryList(admin, householdId)
-
-    // Get max sort_order
-    const { data: sortData } = await admin
-      .from('list_items')
-      .select('sort_order')
-      .eq('list_id', listId)
-      .order('sort_order', { ascending: false })
-      .limit(1)
-
-    const nextOrder = sortData && sortData.length > 0 ? sortData[0].sort_order + 1 : 0
-
-    const { data: listItem, error } = await admin
-      .from('list_items')
-      .insert({
-        list_id: listId,
-        text: listItemData.title,
-        sort_order: nextOrder,
-      })
-      .select('id')
-      .single()
-
-    if (error) return { error: error.message }
-    targetId = listItem?.id ?? null
-  }
-
-  // Update import_items status + target_id
-  const newStatus = editedData ? 'edited' : 'accepted'
-  const { error: updateError } = await admin
-    .from('import_items')
-    .update({
-      status: newStatus,
-      target_id: targetId,
-      ...(editedData ? { data: data as unknown as Json } : {}),
-    })
-    .eq('id', itemId)
-
-  if (updateError) return { error: updateError.message }
-
-  revalidatePath('/import')
-  if (itemType === 'event') revalidatePath('/calendar')
-  if (itemType === 'task') revalidatePath('/chores')
-  if (itemType === 'list_item') revalidatePath('/lists')
-
-  return { success: true, targetId }
+  return _reviewImportItemInternal(
+    admin,
+    householdId,
+    itemId,
+    item.item_type,
+    item.data as Record<string, unknown>,
+    action,
+    editedData
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -471,7 +494,14 @@ export async function acceptAllImportItems(importId: string) {
   const errors: string[] = []
 
   for (const item of pendingItems) {
-    const result = await reviewImportItem(item.id, 'accept')
+    const result = await _reviewImportItemInternal(
+      admin,
+      importRow.household_id,
+      item.id,
+      item.item_type,
+      item.data as Record<string, unknown>,
+      'accept'
+    )
     if (result.success) {
       accepted++
     } else if (result.error) {

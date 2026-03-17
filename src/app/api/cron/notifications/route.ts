@@ -54,100 +54,150 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Failed to query events' }, { status: 500 })
     }
 
-    for (const event of events ?? []) {
+    if (!events || events.length === 0) {
+      return NextResponse.json({ sent: 0 })
+    }
+
+    // Filter events to only those whose reminder window is active
+    const activeEvents = events.filter((event) => {
       const startTime = new Date(event.start_time)
       const reminderTime = new Date(startTime.getTime() - event.reminder_minutes! * 60 * 1000)
+      return reminderTime <= now && startTime > now
+    })
 
-      // Check if it's time to send: reminderTime <= now AND startTime > now
-      if (reminderTime > now || startTime <= now) {
+    if (activeEvents.length === 0) {
+      return NextResponse.json({ sent: 0 })
+    }
+
+    // Collect unique household_ids and member_ids
+    const householdIds = [...new Set(activeEvents.map((e) => e.household_id))]
+    const assignedMemberIds = activeEvents
+      .filter((e) => e.member_id)
+      .map((e) => e.member_id!)
+    const householdOnlyEvents = activeEvents.filter((e) => !e.member_id)
+    const householdIdsNeedingMembers = [...new Set(householdOnlyEvents.map((e) => e.household_id))]
+    const eventIds = activeEvents.map((e) => e.id)
+
+    // Batch-fetch household timezones
+    const { data: households } = await admin
+      .from('households')
+      .select('id, timezone')
+      .in('id', householdIds)
+
+    const householdTimezoneMap = new Map<string, string>()
+    for (const hh of households ?? []) {
+      householdTimezoneMap.set(hh.id, hh.timezone || 'America/Los_Angeles')
+    }
+
+    // Batch-fetch all members for households that need all-member notifications
+    let householdMembersMap = new Map<string, string[]>()
+    if (householdIdsNeedingMembers.length > 0) {
+      const { data: members } = await admin
+        .from('members')
+        .select('id, household_id')
+        .in('household_id', householdIdsNeedingMembers)
+
+      for (const m of members ?? []) {
+        const existing = householdMembersMap.get(m.household_id) ?? []
+        existing.push(m.id)
+        householdMembersMap.set(m.household_id, existing)
+      }
+    }
+
+    // Build full list of (event, memberId) pairs to process
+    const pairs: { event: typeof activeEvents[number]; memberId: string }[] = []
+    for (const event of activeEvents) {
+      if (event.member_id) {
+        pairs.push({ event, memberId: event.member_id })
+      } else {
+        const memberIds = householdMembersMap.get(event.household_id) ?? []
+        for (const mid of memberIds) {
+          pairs.push({ event, memberId: mid })
+        }
+      }
+    }
+
+    if (pairs.length === 0) {
+      return NextResponse.json({ sent: 0 })
+    }
+
+    // Collect all unique member_ids from pairs
+    const allMemberIds = [...new Set(pairs.map((p) => p.memberId))]
+
+    // Batch-fetch sent_notifications for relevant event_ids
+    const { data: sentNotifications } = await admin
+      .from('sent_notifications')
+      .select('event_id, member_id')
+      .in('event_id', eventIds)
+      .eq('notification_type', 'event_reminder')
+
+    const sentSet = new Set(
+      (sentNotifications ?? []).map((sn) => `${sn.event_id}:${sn.member_id}`)
+    )
+
+    // Batch-fetch notification_preferences for all relevant members
+    const { data: allPrefs } = await admin
+      .from('notification_preferences')
+      .select('member_id, event_reminders, quiet_hours_start, quiet_hours_end')
+      .in('member_id', allMemberIds)
+
+    const prefsMap = new Map<string, {
+      event_reminders: boolean | null
+      quiet_hours_start: string | null
+      quiet_hours_end: string | null
+    }>()
+    for (const p of allPrefs ?? []) {
+      prefsMap.set(p.member_id, p)
+    }
+
+    // Process each pair using lookup maps
+    for (const { event, memberId } of pairs) {
+      // Check if already sent
+      if (sentSet.has(`${event.id}:${memberId}`)) {
         continue
       }
 
-      // Determine which members to notify
-      let memberIds: string[] = []
-
-      if (event.member_id) {
-        memberIds = [event.member_id]
-      } else {
-        // Notify all household members
-        const { data: members } = await admin
-          .from('members')
-          .select('id')
-          .eq('household_id', event.household_id)
-
-        memberIds = (members ?? []).map((m) => m.id)
+      // Check member notification preferences
+      const prefs = prefsMap.get(memberId)
+      if (prefs && prefs.event_reminders === false) {
+        continue
       }
 
-      for (const memberId of memberIds) {
-        // Check if already sent
-        const { data: alreadySent } = await admin
-          .from('sent_notifications')
-          .select('id')
-          .eq('event_id', event.id)
-          .eq('member_id', memberId)
-          .eq('notification_type', 'event_reminder')
-          .limit(1)
+      // Check quiet hours (using household timezone)
+      if (prefs?.quiet_hours_start && prefs?.quiet_hours_end) {
+        const timezone = householdTimezoneMap.get(event.household_id) ?? 'America/Los_Angeles'
+        const tz = getTimeInTimezone(now, timezone)
+        const nowTimeStr = `${String(tz.hours).padStart(2, '0')}:${String(tz.minutes).padStart(2, '0')}`
+        const qStart = prefs.quiet_hours_start
+        const qEnd = prefs.quiet_hours_end
 
-        if (alreadySent && alreadySent.length > 0) {
-          continue
+        if (qStart <= qEnd) {
+          if (nowTimeStr >= qStart && nowTimeStr < qEnd) continue
+        } else {
+          if (nowTimeStr >= qStart || nowTimeStr < qEnd) continue
         }
+      }
 
-        // Check member notification preferences
-        const { data: prefs } = await admin
-          .from('notification_preferences')
-          .select('event_reminders, quiet_hours_start, quiet_hours_end')
-          .eq('member_id', memberId)
-          .single()
+      // Send the notification
+      try {
+        const { sendToMember } = await import('@/lib/push')
+        await sendToMember(memberId, {
+          title: 'Upcoming Event',
+          body: `${event.title} in ${event.reminder_minutes} minutes`,
+          url: '/calendar',
+          tag: `event-${event.id}`,
+        })
 
-        if (prefs && !prefs.event_reminders) {
-          continue
-        }
+        // Record sent notification
+        await admin.from('sent_notifications').insert({
+          event_id: event.id,
+          member_id: memberId,
+          notification_type: 'event_reminder',
+        })
 
-        // Check quiet hours (using household timezone)
-        if (prefs?.quiet_hours_start && prefs?.quiet_hours_end) {
-          let timezone = 'America/Los_Angeles'
-          const { data: hhRecord } = await admin
-            .from('households')
-            .select('timezone')
-            .eq('id', event.household_id)
-            .single()
-          if (hhRecord?.timezone) timezone = hhRecord.timezone
-
-          const tz = getTimeInTimezone(now, timezone)
-          const nowTimeStr = `${String(tz.hours).padStart(2, '0')}:${String(tz.minutes).padStart(2, '0')}`
-          const qStart = prefs.quiet_hours_start
-          const qEnd = prefs.quiet_hours_end
-
-          if (qStart <= qEnd) {
-            // Same-day quiet hours (e.g. 22:00 - 06:00 would be qStart > qEnd)
-            if (nowTimeStr >= qStart && nowTimeStr < qEnd) continue
-          } else {
-            // Overnight quiet hours
-            if (nowTimeStr >= qStart || nowTimeStr < qEnd) continue
-          }
-        }
-
-        // Send the notification
-        try {
-          const { sendToMember } = await import('@/lib/push')
-          await sendToMember(memberId, {
-            title: 'Upcoming Event',
-            body: `${event.title} in ${event.reminder_minutes} minutes`,
-            url: '/calendar',
-            tag: `event-${event.id}`,
-          })
-
-          // Record sent notification
-          await admin.from('sent_notifications').insert({
-            event_id: event.id,
-            member_id: memberId,
-            notification_type: 'event_reminder',
-          })
-
-          sentCount++
-        } catch (err) {
-          console.error(`Failed to send reminder for event ${event.id} to member ${memberId}:`, err)
-        }
+        sentCount++
+      } catch (err) {
+        console.error(`Failed to send reminder for event ${event.id} to member ${memberId}:`, err)
       }
     }
 
