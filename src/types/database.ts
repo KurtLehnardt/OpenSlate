@@ -100,6 +100,7 @@ export interface Database {
           color_override: string | null
           recurrence_rule: string | null
           recurrence_parent_id: string | null
+          reminder_minutes: number | null
           created_at: string
           updated_at: string
         }
@@ -116,6 +117,7 @@ export interface Database {
           color_override?: string | null
           recurrence_rule?: string | null
           recurrence_parent_id?: string | null
+          reminder_minutes?: number | null
           created_at?: string
           updated_at?: string
         }
@@ -132,6 +134,7 @@ export interface Database {
           color_override?: string | null
           recurrence_rule?: string | null
           recurrence_parent_id?: string | null
+          reminder_minutes?: number | null
           created_at?: string
           updated_at?: string
         }
@@ -593,6 +596,140 @@ export interface Database {
           }
         ]
       }
+      push_subscriptions: {
+        Row: {
+          id: string
+          member_id: string
+          household_id: string
+          endpoint: string
+          p256dh: string
+          auth: string
+          user_agent: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          member_id: string
+          household_id: string
+          endpoint: string
+          p256dh: string
+          auth: string
+          user_agent?: string | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          member_id?: string
+          household_id?: string
+          endpoint?: string
+          p256dh?: string
+          auth?: string
+          user_agent?: string | null
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'push_subscriptions_member_id_fkey'
+            columns: ['member_id']
+            isOneToOne: false
+            referencedRelation: 'members'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'push_subscriptions_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: false
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      notification_preferences: {
+        Row: {
+          id: string
+          member_id: string
+          event_reminders: boolean
+          event_reminder_minutes: number
+          task_digest: boolean
+          task_digest_time: string
+          quiet_hours_start: string | null
+          quiet_hours_end: string | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          member_id: string
+          event_reminders?: boolean
+          event_reminder_minutes?: number
+          task_digest?: boolean
+          task_digest_time?: string
+          quiet_hours_start?: string | null
+          quiet_hours_end?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          member_id?: string
+          event_reminders?: boolean
+          event_reminder_minutes?: number
+          task_digest?: boolean
+          task_digest_time?: string
+          quiet_hours_start?: string | null
+          quiet_hours_end?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'notification_preferences_member_id_fkey'
+            columns: ['member_id']
+            isOneToOne: true
+            referencedRelation: 'members'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      sent_notifications: {
+        Row: {
+          id: string
+          event_id: string | null
+          member_id: string
+          notification_type: string
+          sent_at: string
+        }
+        Insert: {
+          id?: string
+          event_id?: string | null
+          member_id: string
+          notification_type: string
+          sent_at?: string
+        }
+        Update: {
+          id?: string
+          event_id?: string | null
+          member_id?: string
+          notification_type?: string
+          sent_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'sent_notifications_event_id_fkey'
+            columns: ['event_id']
+            isOneToOne: false
+            referencedRelation: 'events'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'sent_notifications_member_id_fkey'
+            columns: ['member_id']
+            isOneToOne: false
+            referencedRelation: 'members'
+            referencedColumns: ['id']
+          }
+        ]
+      }
     }
     Views: {
       [_ in never]: never
@@ -626,6 +763,11 @@ export type DeviceLink = Tables<'device_links'>
 export type Album = Tables<'albums'>
 export type Media = Tables<'media'>
 export type MediaType = 'photo' | 'video'
+
+export type PushSubscription = Tables<'push_subscriptions'>
+export type NotificationPreferences = Tables<'notification_preferences'>
+export type SentNotification = Tables<'sent_notifications'>
+export type NotificationType = 'event_reminder' | 'task_digest'
 
 export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack'
 export type RecipeSource = 'manual' | 'ai_generated' | 'imported'
