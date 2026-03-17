@@ -1,0 +1,375 @@
+'use server'
+
+import { revalidatePath } from 'next/cache'
+import { createClient } from '@/lib/supabase/server'
+
+export async function getTasks(householdId: string) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated', tasks: [] }
+  }
+
+  const { data: callerMember } = await supabase
+    .from('members')
+    .select('id')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household', tasks: [] }
+  }
+
+  const { data: tasks, error } = await supabase
+    .from('tasks')
+    .select('*, assigned_member:members!tasks_assigned_member_id_fkey(id, name, color)')
+    .eq('household_id', householdId)
+    .order('category', { ascending: true })
+    .order('title', { ascending: true })
+
+  if (error) {
+    // Fallback: try without the foreign key hint
+    const { data: tasksPlain, error: error2 } = await supabase
+      .from('tasks')
+      .select('*')
+      .eq('household_id', householdId)
+      .order('category', { ascending: true })
+      .order('title', { ascending: true })
+
+    if (error2) {
+      return { error: error2.message, tasks: [] }
+    }
+
+    // Manually attach member info
+    const { data: members } = await supabase
+      .from('members')
+      .select('id, name, color')
+      .eq('household_id', householdId)
+
+    const memberMap = new Map((members ?? []).map((m) => [m.id, m]))
+    const enriched = (tasksPlain ?? []).map((t) => ({
+      ...t,
+      assigned_member: t.assigned_member_id ? memberMap.get(t.assigned_member_id) ?? null : null,
+    }))
+
+    return { tasks: enriched }
+  }
+
+  return { tasks: tasks ?? [] }
+}
+
+export async function createTask(formData: FormData) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated' }
+  }
+
+  const householdId = formData.get('householdId') as string
+  const title = formData.get('title') as string
+  const description = formData.get('description') as string | null
+  const category = formData.get('category') as string | null
+  const assignedMemberId = formData.get('assigned_member_id') as string | null
+  const recurrence = formData.get('recurrence') as string | null
+  const starValue = parseInt(formData.get('star_value') as string) || 1
+
+  if (!title?.trim()) {
+    return { error: 'Title is required' }
+  }
+
+  const { data: callerMember } = await supabase
+    .from('members')
+    .select('id')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household' }
+  }
+
+  const { data: task, error } = await supabase
+    .from('tasks')
+    .insert({
+      household_id: householdId,
+      title: title.trim(),
+      description: description?.trim() || null,
+      category: category || null,
+      assigned_member_id: assignedMemberId && assignedMemberId !== 'unassigned' ? assignedMemberId : null,
+      recurrence: recurrence && recurrence !== 'none' ? recurrence : null,
+      star_value: starValue,
+    })
+    .select()
+    .single()
+
+  if (error) {
+    return { error: error.message }
+  }
+
+  revalidatePath('/tasks')
+  return { success: true, task }
+}
+
+export async function updateTask(formData: FormData) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated' }
+  }
+
+  const taskId = formData.get('taskId') as string
+  const title = formData.get('title') as string
+  const description = formData.get('description') as string | null
+  const category = formData.get('category') as string | null
+  const assignedMemberId = formData.get('assigned_member_id') as string | null
+  const recurrence = formData.get('recurrence') as string | null
+  const starValue = parseInt(formData.get('star_value') as string) || 1
+
+  if (!title?.trim()) {
+    return { error: 'Title is required' }
+  }
+
+  const { data: existingTask } = await supabase
+    .from('tasks')
+    .select('household_id')
+    .eq('id', taskId)
+    .single()
+
+  if (!existingTask) {
+    return { error: 'Task not found' }
+  }
+
+  const { data: callerMember } = await supabase
+    .from('members')
+    .select('id')
+    .eq('household_id', existingTask.household_id)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household' }
+  }
+
+  const { data: task, error } = await supabase
+    .from('tasks')
+    .update({
+      title: title.trim(),
+      description: description?.trim() || null,
+      category: category || null,
+      assigned_member_id: assignedMemberId && assignedMemberId !== 'unassigned' ? assignedMemberId : null,
+      recurrence: recurrence && recurrence !== 'none' ? recurrence : null,
+      star_value: starValue,
+    })
+    .eq('id', taskId)
+    .select()
+    .single()
+
+  if (error) {
+    return { error: error.message }
+  }
+
+  revalidatePath('/tasks')
+  return { success: true, task }
+}
+
+export async function deleteTask(taskId: string) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated' }
+  }
+
+  const { data: existingTask } = await supabase
+    .from('tasks')
+    .select('household_id')
+    .eq('id', taskId)
+    .single()
+
+  if (!existingTask) {
+    return { error: 'Task not found' }
+  }
+
+  // Check caller is admin
+  const { data: callerMember } = await supabase
+    .from('members')
+    .select('id, role')
+    .eq('household_id', existingTask.household_id)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household' }
+  }
+
+  if (callerMember.role !== 'admin') {
+    return { error: 'Only admins can delete tasks' }
+  }
+
+  // Delete completions first
+  await supabase.from('task_completions').delete().eq('task_id', taskId)
+
+  const { error } = await supabase.from('tasks').delete().eq('id', taskId)
+
+  if (error) {
+    return { error: error.message }
+  }
+
+  revalidatePath('/tasks')
+  return { success: true }
+}
+
+export async function completeTask(taskId: string, memberId: string) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated' }
+  }
+
+  // Get the task to find its star_value
+  const { data: task } = await supabase
+    .from('tasks')
+    .select('star_value, household_id')
+    .eq('id', taskId)
+    .single()
+
+  if (!task) {
+    return { error: 'Task not found' }
+  }
+
+  const { data: callerMember } = await supabase
+    .from('members')
+    .select('id')
+    .eq('household_id', task.household_id)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household' }
+  }
+
+  const { data: completion, error } = await supabase
+    .from('task_completions')
+    .insert({
+      task_id: taskId,
+      member_id: memberId,
+      stars_earned: task.star_value,
+    })
+    .select()
+    .single()
+
+  if (error) {
+    return { error: error.message }
+  }
+
+  revalidatePath('/tasks')
+  return { success: true, completion }
+}
+
+export async function uncompleteTask(completionId: string) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated' }
+  }
+
+  const { error } = await supabase
+    .from('task_completions')
+    .delete()
+    .eq('id', completionId)
+
+  if (error) {
+    return { error: error.message }
+  }
+
+  revalidatePath('/tasks')
+  return { success: true }
+}
+
+export async function getCompletions(householdId: string, date: string) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated', completions: [] }
+  }
+
+  const { data: callerMember } = await supabase
+    .from('members')
+    .select('id')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household', completions: [] }
+  }
+
+  // Get completions for the given date (start of day to end of day)
+  const startOfDay = `${date}T00:00:00.000Z`
+  const endOfDay = `${date}T23:59:59.999Z`
+
+  const { data: completions, error } = await supabase
+    .from('task_completions')
+    .select('*')
+    .gte('completed_at', startOfDay)
+    .lte('completed_at', endOfDay)
+
+  if (error) {
+    return { error: error.message, completions: [] }
+  }
+
+  // Filter to only completions for tasks in this household
+  const { data: householdTasks } = await supabase
+    .from('tasks')
+    .select('id')
+    .eq('household_id', householdId)
+
+  const taskIds = new Set((householdTasks ?? []).map((t) => t.id))
+  const filtered = (completions ?? []).filter((c) => taskIds.has(c.task_id))
+
+  return { completions: filtered }
+}
+
+export async function resetDailyTasks() {
+  // Utility: identifies tasks that should reset based on recurrence
+  // Daily tasks reset every day
+  // Weekday tasks reset Mon-Fri
+  // Weekly tasks reset once per week
+  const now = new Date()
+  const dayOfWeek = now.getDay() // 0=Sun, 6=Sat
+  const isWeekday = dayOfWeek >= 1 && dayOfWeek <= 5
+
+  return {
+    shouldResetDaily: true,
+    shouldResetWeekdays: isWeekday,
+    shouldResetWeekly: dayOfWeek === 1, // Reset weekly tasks on Monday
+  }
+}

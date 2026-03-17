@@ -1,0 +1,341 @@
+'use client'
+
+import { useState, useCallback, useTransition } from 'react'
+import { Button } from '@/components/ui/button'
+import { useHousehold } from '@/lib/hooks/use-household'
+import { useRealtime } from '@/lib/hooks/use-realtime'
+import { getTasks, getCompletions, completeTask, uncompleteTask, deleteTask } from '@/app/(dashboard)/tasks/actions'
+import { TaskFormDialog } from '@/components/tasks/task-form'
+import { MemberProgress } from '@/components/tasks/member-progress'
+import { CompletionAnimation } from '@/components/tasks/completion-animation'
+import type { Task, TaskCompletion, Member } from '@/types/database'
+
+interface TaskWithMember extends Task {
+  assigned_member: { id: string; name: string; color: string } | null
+}
+
+const CATEGORY_LABELS: Record<string, string> = {
+  morning_routine: 'Morning Routine',
+  after_school: 'After School',
+  evening_routine: 'Evening Routine',
+  chores: 'Chores',
+  custom: 'Custom',
+}
+
+const CATEGORY_ICONS: Record<string, string> = {
+  morning_routine: '🌅',
+  after_school: '🎒',
+  evening_routine: '🌙',
+  chores: '🧹',
+  custom: '📋',
+}
+
+const CATEGORY_ORDER = ['morning_routine', 'after_school', 'evening_routine', 'chores', 'custom']
+
+interface TasksViewProps {
+  initialTasks: TaskWithMember[]
+  initialCompletions: TaskCompletion[]
+}
+
+export function TasksView({ initialTasks, initialCompletions }: TasksViewProps) {
+  const { household, currentMember, members } = useHousehold()
+  const [tasks, setTasks] = useState<TaskWithMember[]>(initialTasks)
+  const [completions, setCompletions] = useState<TaskCompletion[]>(initialCompletions)
+  const [showForm, setShowForm] = useState(false)
+  const [editingTask, setEditingTask] = useState<Task | undefined>()
+  const [filterMemberId, setFilterMemberId] = useState<string | null>(null)
+  const [collapsedCategories, setCollapsedCategories] = useState<Set<string>>(new Set())
+  const [animatingTaskId, setAnimatingTaskId] = useState<string | null>(null)
+  const [animatingStarValue, setAnimatingStarValue] = useState(1)
+  const [isPending, startTransition] = useTransition()
+
+  const today = new Date().toISOString().slice(0, 10)
+
+  const refreshData = useCallback(() => {
+    startTransition(async () => {
+      const [tasksResult, completionsResult] = await Promise.all([
+        getTasks(household.id),
+        getCompletions(household.id, today),
+      ])
+      if (tasksResult.tasks) setTasks(tasksResult.tasks as TaskWithMember[])
+      if (completionsResult.completions) setCompletions(completionsResult.completions)
+    })
+  }, [household.id, today])
+
+  // Realtime sync for tasks
+  useRealtime({
+    table: 'tasks',
+    filter: `household_id=eq.${household.id}`,
+    onInsert: refreshData,
+    onUpdate: refreshData,
+    onDelete: refreshData,
+  })
+
+  // Realtime sync for completions
+  useRealtime({
+    table: 'task_completions',
+    onInsert: refreshData,
+    onUpdate: refreshData,
+    onDelete: refreshData,
+  })
+
+  const filteredTasks = filterMemberId
+    ? tasks.filter((t) => t.assigned_member_id === filterMemberId || !t.assigned_member_id)
+    : tasks
+
+  const tasksByCategory = CATEGORY_ORDER.reduce<Record<string, TaskWithMember[]>>((acc, cat) => {
+    const catTasks = filteredTasks.filter((t) => (t.category || 'custom') === cat)
+    if (catTasks.length > 0) {
+      acc[cat] = catTasks
+    }
+    return acc
+  }, {})
+
+  // Also include any tasks with categories not in CATEGORY_ORDER
+  const knownCats = new Set(CATEGORY_ORDER)
+  const unknownCatTasks = filteredTasks.filter((t) => t.category && !knownCats.has(t.category))
+  if (unknownCatTasks.length > 0) {
+    tasksByCategory['other'] = unknownCatTasks
+  }
+
+  function getCompletionForTask(taskId: string): TaskCompletion | undefined {
+    return completions.find((c) => c.task_id === taskId && c.member_id === currentMember.id)
+  }
+
+  function isTaskCompletedByAnyone(taskId: string): boolean {
+    return completions.some((c) => c.task_id === taskId)
+  }
+
+  async function handleToggleComplete(task: TaskWithMember) {
+    const existing = getCompletionForTask(task.id)
+    if (existing) {
+      startTransition(async () => {
+        await uncompleteTask(existing.id)
+        refreshData()
+      })
+    } else {
+      setAnimatingTaskId(task.id)
+      setAnimatingStarValue(task.star_value)
+      startTransition(async () => {
+        await completeTask(task.id, currentMember.id)
+        refreshData()
+      })
+    }
+  }
+
+  async function handleDeleteTask(taskId: string) {
+    if (!confirm('Delete this task?')) return
+    startTransition(async () => {
+      const result = await deleteTask(taskId)
+      if (result.error) {
+        alert(result.error)
+      } else {
+        refreshData()
+      }
+    })
+  }
+
+  function toggleCategory(cat: string) {
+    setCollapsedCategories((prev) => {
+      const next = new Set(prev)
+      if (next.has(cat)) {
+        next.delete(cat)
+      } else {
+        next.add(cat)
+      }
+      return next
+    })
+  }
+
+  return (
+    <div className="space-y-6 max-w-2xl mx-auto">
+      {/* Header */}
+      <div className="flex items-center justify-between">
+        <h1 className="text-2xl font-bold">Tasks</h1>
+        <Button onClick={() => { setEditingTask(undefined); setShowForm(true) }} className="min-h-[48px]">
+          + Add Task
+        </Button>
+      </div>
+
+      {/* Member progress */}
+      <MemberProgress members={members} tasks={tasks} completions={completions} />
+
+      {/* Member filter chips */}
+      <div className="flex flex-wrap gap-2">
+        <button
+          onClick={() => setFilterMemberId(null)}
+          className={`rounded-full px-4 py-2 text-sm font-medium transition-colors min-h-[40px] ${
+            !filterMemberId
+              ? 'bg-primary text-primary-foreground'
+              : 'bg-muted text-muted-foreground hover:bg-muted/80'
+          }`}
+        >
+          All
+        </button>
+        {members.map((m) => (
+          <button
+            key={m.id}
+            onClick={() => setFilterMemberId(filterMemberId === m.id ? null : m.id)}
+            className={`flex items-center gap-2 rounded-full px-4 py-2 text-sm font-medium transition-colors min-h-[40px] ${
+              filterMemberId === m.id
+                ? 'bg-primary text-primary-foreground'
+                : 'bg-muted text-muted-foreground hover:bg-muted/80'
+            }`}
+          >
+            <span
+              className="size-2.5 rounded-full shrink-0"
+              style={{ backgroundColor: m.color }}
+            />
+            {m.name}
+          </button>
+        ))}
+      </div>
+
+      {/* Task categories */}
+      {Object.keys(tasksByCategory).length === 0 ? (
+        <div className="text-center py-12 text-muted-foreground">
+          <p className="text-lg">No tasks yet</p>
+          <p className="text-sm mt-1">Create your first task to get started</p>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {Object.entries(tasksByCategory).map(([cat, catTasks]) => {
+            const isCollapsed = collapsedCategories.has(cat)
+            const completedInCat = catTasks.filter((t) => isTaskCompletedByAnyone(t.id)).length
+
+            return (
+              <div key={cat} className="rounded-xl border bg-card overflow-hidden">
+                {/* Category header */}
+                <button
+                  onClick={() => toggleCategory(cat)}
+                  className="flex items-center justify-between w-full px-4 py-3 text-left hover:bg-muted/50 transition-colors min-h-[48px]"
+                >
+                  <div className="flex items-center gap-2">
+                    <span>{CATEGORY_ICONS[cat] || '📋'}</span>
+                    <span className="font-semibold">
+                      {CATEGORY_LABELS[cat] || cat}
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      {completedInCat}/{catTasks.length}
+                    </span>
+                  </div>
+                  <svg
+                    className={`size-5 text-muted-foreground transition-transform ${
+                      isCollapsed ? '' : 'rotate-180'
+                    }`}
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                  >
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+                  </svg>
+                </button>
+
+                {/* Task items */}
+                {!isCollapsed && (
+                  <div className="divide-y">
+                    {catTasks.map((task) => {
+                      const completion = getCompletionForTask(task.id)
+                      const isCompleted = !!completion
+
+                      return (
+                        <div
+                          key={task.id}
+                          className="relative flex items-center gap-3 px-4 py-3 hover:bg-muted/30 transition-colors min-h-[56px]"
+                        >
+                          {/* Large checkbox */}
+                          <button
+                            onClick={() => handleToggleComplete(task)}
+                            disabled={isPending}
+                            className={`flex items-center justify-center shrink-0 size-12 rounded-xl border-2 transition-all ${
+                              isCompleted
+                                ? 'bg-green-500 border-green-500 text-white'
+                                : 'border-muted-foreground/30 hover:border-primary'
+                            }`}
+                          >
+                            {isCompleted && (
+                              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                                <polyline points="20 6 9 17 4 12" />
+                              </svg>
+                            )}
+                          </button>
+
+                          {/* Task info */}
+                          <div className="flex-1 min-w-0">
+                            <div className={`font-medium ${isCompleted ? 'line-through text-muted-foreground' : ''}`}>
+                              {task.title}
+                            </div>
+                            {task.assigned_member && (
+                              <div className="flex items-center gap-1.5 mt-0.5">
+                                <span
+                                  className="size-2 rounded-full shrink-0"
+                                  style={{ backgroundColor: task.assigned_member.color }}
+                                />
+                                <span className="text-xs text-muted-foreground">
+                                  {task.assigned_member.name}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Star value */}
+                          <div className="flex items-center gap-1 text-sm text-yellow-500 font-medium shrink-0">
+                            <span>{task.star_value}</span>
+                            <span>⭐</span>
+                          </div>
+
+                          {/* Edit/Delete buttons for admin */}
+                          {currentMember.role === 'admin' && (
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                onClick={() => { setEditingTask(task); setShowForm(true) }}
+                                className="size-8 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                                title="Edit task"
+                              >
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                  <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+                                  <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+                                </svg>
+                              </button>
+                              <button
+                                onClick={() => handleDeleteTask(task.id)}
+                                className="size-8 flex items-center justify-center rounded-lg text-muted-foreground hover:text-destructive hover:bg-muted transition-colors"
+                                title="Delete task"
+                              >
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                  <polyline points="3 6 5 6 21 6" />
+                                  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                                </svg>
+                              </button>
+                            </div>
+                          )}
+
+                          {/* Completion animation */}
+                          {animatingTaskId === task.id && (
+                            <CompletionAnimation
+                              starValue={animatingStarValue}
+                              onComplete={() => setAnimatingTaskId(null)}
+                            />
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {/* Task form dialog */}
+      <TaskFormDialog
+        open={showForm}
+        onOpenChange={setShowForm}
+        task={editingTask}
+        onSaved={refreshData}
+      />
+    </div>
+  )
+}
