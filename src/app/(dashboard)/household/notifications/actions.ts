@@ -30,14 +30,13 @@ export async function savePushSubscription(formData: FormData) {
   const p256dh = formData.get('p256dh') as string
   const auth = formData.get('auth') as string
   const userAgent = formData.get('userAgent') as string | null
-  const memberId = formData.get('memberId') as string
   const householdId = formData.get('householdId') as string
 
-  if (!endpoint || !p256dh || !auth || !memberId || !householdId) {
+  if (!endpoint || !p256dh || !auth || !householdId) {
     return { error: 'Missing required fields' }
   }
 
-  // Verify caller is a member of this household
+  // Derive member ID from authenticated user — never trust client-supplied memberId
   const { data: callerMember } = await admin
     .from('members')
     .select('id')
@@ -51,7 +50,7 @@ export async function savePushSubscription(formData: FormData) {
     .from('push_subscriptions')
     .upsert(
       {
-        member_id: memberId,
+        member_id: callerMember.id,
         household_id: householdId,
         endpoint,
         p256dh,

@@ -5,13 +5,14 @@ export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 export async function GET(request: NextRequest) {
-  // Verify CRON_SECRET (skip in development if not set)
+  // Verify CRON_SECRET — always required
   const cronSecret = process.env.CRON_SECRET
-  if (cronSecret) {
-    const auth = request.headers.get('authorization')
-    if (auth !== `Bearer ${cronSecret}`) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
+  if (!cronSecret) {
+    return NextResponse.json({ error: 'CRON_SECRET not configured' }, { status: 500 })
+  }
+  const authHeader = request.headers.get('authorization')
+  if (authHeader !== `Bearer ${cronSecret}`) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
   const admin = createAdminClient()
@@ -83,9 +84,27 @@ export async function GET(request: NextRequest) {
           continue
         }
 
-        // Check quiet hours
+        // Check quiet hours (using household timezone)
         if (prefs?.quiet_hours_start && prefs?.quiet_hours_end) {
-          const nowTimeStr = now.toTimeString().slice(0, 5) // HH:MM
+          // Fetch the household timezone for this member
+          const { data: memberRecord } = await admin
+            .from('members')
+            .select('household_id')
+            .eq('id', memberId)
+            .single()
+
+          let timezone = 'America/Los_Angeles'
+          if (memberRecord) {
+            const { data: hhRecord } = await admin
+              .from('households')
+              .select('timezone')
+              .eq('id', memberRecord.household_id)
+              .single()
+            if (hhRecord?.timezone) timezone = hhRecord.timezone
+          }
+
+          const nowInTz = new Date(now.toLocaleString('en-US', { timeZone: timezone }))
+          const nowTimeStr = nowInTz.toTimeString().slice(0, 5) // HH:MM
           const qStart = prefs.quiet_hours_start
           const qEnd = prefs.quiet_hours_end
 

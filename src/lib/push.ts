@@ -1,11 +1,19 @@
 import webpush from 'web-push'
 import { createAdminClient } from '@/lib/supabase/admin'
 
-webpush.setVapidDetails(
-  process.env.VAPID_SUBJECT || 'mailto:admin@skylite.app',
-  process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY!,
-  process.env.VAPID_PRIVATE_KEY!
-)
+let vapidConfigured = false
+
+function ensureVapidConfigured() {
+  if (vapidConfigured) return
+  const publicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY
+  const privateKey = process.env.VAPID_PRIVATE_KEY
+  const subject = process.env.VAPID_SUBJECT || 'mailto:admin@skylite.app'
+  if (!publicKey || !privateKey) {
+    throw new Error('VAPID keys not configured. Set NEXT_PUBLIC_VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY env vars.')
+  }
+  webpush.setVapidDetails(subject, publicKey, privateKey)
+  vapidConfigured = true
+}
 
 interface PushSubscriptionKeys {
   endpoint: string
@@ -29,6 +37,7 @@ export async function sendPushNotification(
   subscription: PushSubscriptionKeys,
   payload: PushPayload
 ): Promise<{ gone: boolean }> {
+  ensureVapidConfigured()
   try {
     await webpush.sendNotification(subscription, JSON.stringify(payload))
     return { gone: false }

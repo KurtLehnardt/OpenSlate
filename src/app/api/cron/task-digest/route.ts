@@ -5,13 +5,14 @@ export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
 export async function GET(request: NextRequest) {
-  // Verify CRON_SECRET (skip in development if not set)
+  // Verify CRON_SECRET — always required
   const cronSecret = process.env.CRON_SECRET
-  if (cronSecret) {
-    const auth = request.headers.get('authorization')
-    if (auth !== `Bearer ${cronSecret}`) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
+  if (!cronSecret) {
+    return NextResponse.json({ error: 'CRON_SECRET not configured' }, { status: 500 })
+  }
+  const authHeader = request.headers.get('authorization')
+  if (authHeader !== `Bearer ${cronSecret}`) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
   const admin = createAdminClient()
@@ -64,8 +65,8 @@ export async function GET(request: NextRequest) {
         continue
       }
 
-      // Check if already sent today
-      const todayStr = nowInTz.toISOString().slice(0, 10) // YYYY-MM-DD
+      // Check if already sent today (use timezone-adjusted components, not UTC .toISOString())
+      const todayStr = `${nowInTz.getFullYear()}-${String(nowInTz.getMonth() + 1).padStart(2, '0')}-${String(nowInTz.getDate()).padStart(2, '0')}`
       const { data: alreadySent } = await admin
         .from('sent_notifications')
         .select('id')
@@ -80,18 +81,7 @@ export async function GET(request: NextRequest) {
         continue
       }
 
-      // Count incomplete tasks assigned to this member for today
-      const { count, error: taskError } = await admin
-        .from('tasks')
-        .select('id', { count: 'exact', head: true })
-        .eq('assigned_member_id', pref.member_id)
-
-      if (taskError) {
-        console.error('Failed to count tasks:', taskError)
-        continue
-      }
-
-      // Filter out tasks that have been completed today
+      // Get tasks assigned to this member and filter out completed ones
       const { data: tasks } = await admin
         .from('tasks')
         .select('id')
