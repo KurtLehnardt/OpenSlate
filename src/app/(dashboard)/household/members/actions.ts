@@ -194,7 +194,7 @@ export async function inviteMember(formData: FormData) {
   // Verify caller is admin
   const { data: callerMember } = await admin
     .from('members')
-    .select('role')
+    .select('id, role')
     .eq('household_id', householdId)
     .eq('user_id', user.id)
     .single()
@@ -208,7 +208,7 @@ export async function inviteMember(formData: FormData) {
       householdId,
       email: email.trim(),
       role,
-      createdBy: user.id,
+      createdBy: callerMember.id,
     })
 
     revalidatePath('/household/members')
