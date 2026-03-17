@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { OnboardingWizard } from '@/components/onboarding/onboarding-wizard'
 
 export default async function OnboardingPage() {
@@ -13,8 +14,10 @@ export default async function OnboardingPage() {
     redirect('/login')
   }
 
+  const admin = createAdminClient()
+
   // If user already has a household, redirect to calendar
-  const { data: memberships } = await supabase
+  const { data: memberships } = await admin
     .from('members')
     .select('*')
     .eq('user_id', user.id)

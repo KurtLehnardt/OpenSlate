@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { redirect } from 'next/navigation'
 import { ListsView } from '@/components/lists/lists-view'
 
@@ -11,7 +12,9 @@ export default async function ListsPage() {
 
   if (!user) redirect('/login')
 
-  const { data: member } = await supabase
+  const admin = createAdminClient()
+
+  const { data: member } = await admin
     .from('members')
     .select('*')
     .eq('user_id', user.id)
@@ -21,14 +24,14 @@ export default async function ListsPage() {
   if (!member) redirect('/household/create')
 
   // Check if any lists exist, create default if not
-  const { data: existingLists } = await supabase
+  const { data: existingLists } = await admin
     .from('lists')
     .select('id')
     .eq('household_id', member.household_id)
     .limit(1)
 
   if (!existingLists || existingLists.length === 0) {
-    await supabase.from('lists').insert({
+    await admin.from('lists').insert({
       household_id: member.household_id,
       name: 'Grocery List',
       is_default: true,
@@ -37,7 +40,7 @@ export default async function ListsPage() {
   }
 
   // Fetch all lists
-  const { data: lists } = await supabase
+  const { data: lists } = await admin
     .from('lists')
     .select('*')
     .eq('household_id', member.household_id)
@@ -46,12 +49,12 @@ export default async function ListsPage() {
   // Get item counts
   const listsWithCounts = await Promise.all(
     (lists ?? []).map(async (list) => {
-      const { count: totalCount } = await supabase
+      const { count: totalCount } = await admin
         .from('list_items')
         .select('*', { count: 'exact', head: true })
         .eq('list_id', list.id)
 
-      const { count: checkedCount } = await supabase
+      const { count: checkedCount } = await admin
         .from('list_items')
         .select('*', { count: 'exact', head: true })
         .eq('list_id', list.id)
@@ -77,7 +80,7 @@ export default async function ListsPage() {
   }> = []
 
   if (firstList) {
-    const { data: items } = await supabase
+    const { data: items } = await admin
       .from('list_items')
       .select('*')
       .eq('list_id', firstList.id)

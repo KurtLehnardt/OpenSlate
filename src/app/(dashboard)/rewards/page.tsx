@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { redirect } from 'next/navigation'
 import { RewardsView } from '@/components/rewards/rewards-view'
 
@@ -11,7 +12,9 @@ export default async function RewardsPage() {
 
   if (!user) redirect('/login')
 
-  const { data: member } = await supabase
+  const admin = createAdminClient()
+
+  const { data: member } = await admin
     .from('members')
     .select('*')
     .eq('user_id', user.id)
@@ -23,7 +26,7 @@ export default async function RewardsPage() {
   const householdId = member.household_id
 
   // Fetch active rewards
-  const { data: rewards } = await supabase
+  const { data: rewards } = await admin
     .from('rewards')
     .select('*')
     .eq('household_id', householdId)
@@ -31,7 +34,7 @@ export default async function RewardsPage() {
     .order('star_cost', { ascending: true })
 
   // Fetch all members
-  const { data: members } = await supabase
+  const { data: members } = await admin
     .from('members')
     .select('id, name, color, role')
     .eq('household_id', householdId)
@@ -39,7 +42,7 @@ export default async function RewardsPage() {
   const memberIds = (members ?? []).map((m) => m.id)
 
   // Compute balances: earned - spent
-  const { data: completions } = await supabase
+  const { data: completions } = await admin
     .from('task_completions')
     .select('member_id, stars_earned')
     .in('member_id', memberIds)
@@ -48,13 +51,13 @@ export default async function RewardsPage() {
 
   let redemptionsAll: { member_id: string; stars_spent: number; status: string }[] = []
   if (rewardIds.length > 0) {
-    const { data } = await supabase
+    const { data } = await admin
       .from('reward_redemptions')
       .select('member_id, stars_spent, status')
       .in('member_id', memberIds)
     redemptionsAll = data ?? []
   } else {
-    const { data } = await supabase
+    const { data } = await admin
       .from('reward_redemptions')
       .select('member_id, stars_spent, status')
       .in('member_id', memberIds)
@@ -87,7 +90,7 @@ export default async function RewardsPage() {
   }> = []
 
   if (rewardIds.length > 0) {
-    const { data: pending } = await supabase
+    const { data: pending } = await admin
       .from('reward_redemptions')
       .select('*')
       .in('reward_id', rewardIds)

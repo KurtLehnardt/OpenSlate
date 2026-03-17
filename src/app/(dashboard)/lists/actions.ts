@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 
 export async function getLists(householdId: string) {
   const supabase = await createClient()
@@ -14,7 +15,9 @@ export async function getLists(householdId: string) {
     return { error: 'Not authenticated', lists: [] }
   }
 
-  const { data: callerMember } = await supabase
+  const admin = createAdminClient()
+
+  const { data: callerMember } = await admin
     .from('members')
     .select('id')
     .eq('household_id', householdId)
@@ -25,7 +28,7 @@ export async function getLists(householdId: string) {
     return { error: 'You are not a member of this household', lists: [] }
   }
 
-  const { data: lists, error } = await supabase
+  const { data: lists, error } = await admin
     .from('lists')
     .select('*')
     .eq('household_id', householdId)
@@ -38,12 +41,12 @@ export async function getLists(householdId: string) {
   // Get item counts for each list
   const listsWithCounts = await Promise.all(
     (lists ?? []).map(async (list) => {
-      const { count: totalCount } = await supabase
+      const { count: totalCount } = await admin
         .from('list_items')
         .select('*', { count: 'exact', head: true })
         .eq('list_id', list.id)
 
-      const { count: checkedCount } = await supabase
+      const { count: checkedCount } = await admin
         .from('list_items')
         .select('*', { count: 'exact', head: true })
         .eq('list_id', list.id)
@@ -71,7 +74,9 @@ export async function getListWithItems(listId: string) {
     return { error: 'Not authenticated' }
   }
 
-  const { data: list, error: listError } = await supabase
+  const admin = createAdminClient()
+
+  const { data: list, error: listError } = await admin
     .from('lists')
     .select('*')
     .eq('id', listId)
@@ -81,7 +86,7 @@ export async function getListWithItems(listId: string) {
     return { error: 'List not found' }
   }
 
-  const { data: callerMember } = await supabase
+  const { data: callerMember } = await admin
     .from('members')
     .select('id')
     .eq('household_id', list.household_id)
@@ -92,7 +97,7 @@ export async function getListWithItems(listId: string) {
     return { error: 'You are not a member of this household' }
   }
 
-  const { data: items, error: itemsError } = await supabase
+  const { data: items, error: itemsError } = await admin
     .from('list_items')
     .select('*')
     .eq('list_id', listId)
@@ -116,6 +121,8 @@ export async function createList(formData: FormData) {
     return { error: 'Not authenticated' }
   }
 
+  const admin = createAdminClient()
+
   const householdId = formData.get('householdId') as string
   const name = formData.get('name') as string
 
@@ -123,7 +130,7 @@ export async function createList(formData: FormData) {
     return { error: 'Name is required' }
   }
 
-  const { data: callerMember } = await supabase
+  const { data: callerMember } = await admin
     .from('members')
     .select('id')
     .eq('household_id', householdId)
@@ -135,7 +142,7 @@ export async function createList(formData: FormData) {
   }
 
   // Get max sort_order
-  const { data: existing } = await supabase
+  const { data: existing } = await admin
     .from('lists')
     .select('sort_order')
     .eq('household_id', householdId)
@@ -144,7 +151,7 @@ export async function createList(formData: FormData) {
 
   const nextOrder = existing && existing.length > 0 ? existing[0].sort_order + 1 : 0
 
-  const { data: list, error } = await supabase
+  const { data: list, error } = await admin
     .from('lists')
     .insert({
       household_id: householdId,
@@ -173,6 +180,8 @@ export async function updateList(formData: FormData) {
     return { error: 'Not authenticated' }
   }
 
+  const admin = createAdminClient()
+
   const listId = formData.get('listId') as string
   const name = formData.get('name') as string
 
@@ -180,7 +189,7 @@ export async function updateList(formData: FormData) {
     return { error: 'Name is required' }
   }
 
-  const { data: existingList } = await supabase
+  const { data: existingList } = await admin
     .from('lists')
     .select('household_id')
     .eq('id', listId)
@@ -190,7 +199,7 @@ export async function updateList(formData: FormData) {
     return { error: 'List not found' }
   }
 
-  const { data: callerMember } = await supabase
+  const { data: callerMember } = await admin
     .from('members')
     .select('id')
     .eq('household_id', existingList.household_id)
@@ -201,7 +210,7 @@ export async function updateList(formData: FormData) {
     return { error: 'You are not a member of this household' }
   }
 
-  const { data: list, error } = await supabase
+  const { data: list, error } = await admin
     .from('lists')
     .update({ name: name.trim() })
     .eq('id', listId)
@@ -227,7 +236,9 @@ export async function deleteList(listId: string) {
     return { error: 'Not authenticated' }
   }
 
-  const { data: existingList } = await supabase
+  const admin = createAdminClient()
+
+  const { data: existingList } = await admin
     .from('lists')
     .select('household_id, is_default')
     .eq('id', listId)
@@ -241,7 +252,7 @@ export async function deleteList(listId: string) {
     return { error: 'Cannot delete the default list' }
   }
 
-  const { data: callerMember } = await supabase
+  const { data: callerMember } = await admin
     .from('members')
     .select('id, role')
     .eq('household_id', existingList.household_id)
@@ -257,9 +268,9 @@ export async function deleteList(listId: string) {
   }
 
   // Delete items first
-  await supabase.from('list_items').delete().eq('list_id', listId)
+  await admin.from('list_items').delete().eq('list_id', listId)
 
-  const { error } = await supabase.from('lists').delete().eq('id', listId)
+  const { error } = await admin.from('lists').delete().eq('id', listId)
 
   if (error) {
     return { error: error.message }
@@ -280,6 +291,8 @@ export async function addItem(formData: FormData) {
     return { error: 'Not authenticated' }
   }
 
+  const admin = createAdminClient()
+
   const listId = formData.get('list_id') as string
   const text = formData.get('text') as string
 
@@ -287,7 +300,7 @@ export async function addItem(formData: FormData) {
     return { error: 'Text is required' }
   }
 
-  const { data: list } = await supabase
+  const { data: list } = await admin
     .from('lists')
     .select('household_id')
     .eq('id', listId)
@@ -297,7 +310,7 @@ export async function addItem(formData: FormData) {
     return { error: 'List not found' }
   }
 
-  const { data: callerMember } = await supabase
+  const { data: callerMember } = await admin
     .from('members')
     .select('id')
     .eq('household_id', list.household_id)
@@ -309,7 +322,7 @@ export async function addItem(formData: FormData) {
   }
 
   // Get max sort_order for unchecked items
-  const { data: existing } = await supabase
+  const { data: existing } = await admin
     .from('list_items')
     .select('sort_order')
     .eq('list_id', listId)
@@ -319,7 +332,7 @@ export async function addItem(formData: FormData) {
 
   const nextOrder = existing && existing.length > 0 ? existing[0].sort_order + 1 : 0
 
-  const { data: item, error } = await supabase
+  const { data: item, error } = await admin
     .from('list_items')
     .insert({
       list_id: listId,
@@ -348,6 +361,8 @@ export async function updateItem(formData: FormData) {
     return { error: 'Not authenticated' }
   }
 
+  const admin = createAdminClient()
+
   const itemId = formData.get('itemId') as string
   const text = formData.get('text') as string | null
   const checkedStr = formData.get('checked') as string | null
@@ -356,7 +371,7 @@ export async function updateItem(formData: FormData) {
   if (text !== null) updateData.text = text.trim()
   if (checkedStr !== null) updateData.checked = checkedStr === 'true'
 
-  const { data: item, error } = await supabase
+  const { data: item, error } = await admin
     .from('list_items')
     .update(updateData)
     .eq('id', itemId)
@@ -382,7 +397,9 @@ export async function deleteItem(itemId: string) {
     return { error: 'Not authenticated' }
   }
 
-  const { error } = await supabase.from('list_items').delete().eq('id', itemId)
+  const admin = createAdminClient()
+
+  const { error } = await admin.from('list_items').delete().eq('id', itemId)
 
   if (error) {
     return { error: error.message }
@@ -403,8 +420,10 @@ export async function toggleItem(itemId: string) {
     return { error: 'Not authenticated' }
   }
 
+  const admin = createAdminClient()
+
   // Get current state
-  const { data: item } = await supabase
+  const { data: item } = await admin
     .from('list_items')
     .select('checked')
     .eq('id', itemId)
@@ -414,7 +433,7 @@ export async function toggleItem(itemId: string) {
     return { error: 'Item not found' }
   }
 
-  const { data: updated, error } = await supabase
+  const { data: updated, error } = await admin
     .from('list_items')
     .update({ checked: !item.checked })
     .eq('id', itemId)
@@ -440,10 +459,12 @@ export async function reorderItems(items: { id: string; sort_order: number }[]) 
     return { error: 'Not authenticated' }
   }
 
+  const admin = createAdminClient()
+
   // Batch update sort orders
   const results = await Promise.all(
     items.map(({ id, sort_order }) =>
-      supabase.from('list_items').update({ sort_order }).eq('id', id)
+      admin.from('list_items').update({ sort_order }).eq('id', id)
     )
   )
 
@@ -467,7 +488,9 @@ export async function clearChecked(listId: string) {
     return { error: 'Not authenticated' }
   }
 
-  const { error } = await supabase
+  const admin = createAdminClient()
+
+  const { error } = await admin
     .from('list_items')
     .delete()
     .eq('list_id', listId)
@@ -492,8 +515,10 @@ export async function ensureDefaultList(householdId: string) {
     return { error: 'Not authenticated' }
   }
 
+  const admin = createAdminClient()
+
   // Check if any lists exist
-  const { data: existing } = await supabase
+  const { data: existing } = await admin
     .from('lists')
     .select('id')
     .eq('household_id', householdId)
@@ -504,7 +529,7 @@ export async function ensureDefaultList(householdId: string) {
   }
 
   // Create default grocery list
-  const { data: list, error } = await supabase
+  const { data: list, error } = await admin
     .from('lists')
     .insert({
       household_id: householdId,

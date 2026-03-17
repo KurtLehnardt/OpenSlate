@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation'
 import { cookies } from 'next/headers'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { HouseholdProvider } from '@/components/providers/household-provider'
 import { ParentalLockProvider } from '@/components/providers/parental-lock-provider'
 import { Sidebar } from '@/components/nav/sidebar'
@@ -23,8 +24,10 @@ export default async function DashboardLayout({
     redirect('/login')
   }
 
+  const admin = createAdminClient()
+
   // Find ALL member records for current user (multi-household support)
-  const { data: allMemberships } = await supabase
+  const { data: allMemberships } = await admin
     .from('members')
     .select('*')
     .eq('user_id', user.id)
@@ -47,7 +50,7 @@ export default async function DashboardLayout({
   }
 
   // Fetch household
-  const { data: household } = await supabase
+  const { data: household } = await admin
     .from('households')
     .select('*')
     .eq('id', member.household_id)
@@ -58,7 +61,7 @@ export default async function DashboardLayout({
   }
 
   // Fetch all household members
-  const { data: members } = await supabase
+  const { data: members } = await admin
     .from('members')
     .select('*')
     .eq('household_id', household.id)
@@ -66,7 +69,7 @@ export default async function DashboardLayout({
 
   // Fetch all households the user belongs to (for switcher)
   const householdIds = allMemberships.map((m) => m.household_id)
-  const { data: allHouseholds } = await supabase
+  const { data: allHouseholds } = await admin
     .from('households')
     .select('*')
     .in('id', householdIds)

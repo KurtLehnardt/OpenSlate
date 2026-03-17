@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { cookies } from 'next/headers'
 import { DeviceManagement } from '@/components/devices/device-management'
 
@@ -14,11 +15,13 @@ export default async function DevicesPage() {
     redirect('/login')
   }
 
+  const admin = createAdminClient()
+
   // Find current household
   const cookieStore = await cookies()
   const selectedHouseholdId = cookieStore.get('skylite-selected-household')?.value
 
-  const { data: allMemberships } = await supabase
+  const { data: allMemberships } = await admin
     .from('members')
     .select('*')
     .eq('user_id', user.id)
@@ -36,7 +39,7 @@ export default async function DevicesPage() {
   }
 
   // Fetch devices
-  const { data: devices } = await supabase
+  const { data: devices } = await admin
     .from('device_links')
     .select('*')
     .eq('household_id', member.household_id)

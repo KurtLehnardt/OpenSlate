@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 
 export async function getRewards(householdId: string) {
   const supabase = await createClient()
@@ -14,7 +15,9 @@ export async function getRewards(householdId: string) {
     return { error: 'Not authenticated', rewards: [] }
   }
 
-  const { data: callerMember } = await supabase
+  const admin = createAdminClient()
+
+  const { data: callerMember } = await admin
     .from('members')
     .select('id')
     .eq('household_id', householdId)
@@ -25,7 +28,7 @@ export async function getRewards(householdId: string) {
     return { error: 'You are not a member of this household', rewards: [] }
   }
 
-  const { data: rewards, error } = await supabase
+  const { data: rewards, error } = await admin
     .from('rewards')
     .select('*')
     .eq('household_id', householdId)
@@ -50,6 +53,8 @@ export async function createReward(formData: FormData) {
     return { error: 'Not authenticated' }
   }
 
+  const admin = createAdminClient()
+
   const householdId = formData.get('householdId') as string
   const title = formData.get('title') as string
   const description = formData.get('description') as string | null
@@ -60,7 +65,7 @@ export async function createReward(formData: FormData) {
     return { error: 'Title is required' }
   }
 
-  const { data: callerMember } = await supabase
+  const { data: callerMember } = await admin
     .from('members')
     .select('id, role')
     .eq('household_id', householdId)
@@ -75,7 +80,7 @@ export async function createReward(formData: FormData) {
     return { error: 'Only admins can create rewards' }
   }
 
-  const { data: reward, error } = await supabase
+  const { data: reward, error } = await admin
     .from('rewards')
     .insert({
       household_id: householdId,
@@ -106,6 +111,8 @@ export async function updateReward(formData: FormData) {
     return { error: 'Not authenticated' }
   }
 
+  const admin = createAdminClient()
+
   const rewardId = formData.get('rewardId') as string
   const title = formData.get('title') as string
   const description = formData.get('description') as string | null
@@ -116,7 +123,7 @@ export async function updateReward(formData: FormData) {
     return { error: 'Title is required' }
   }
 
-  const { data: existingReward } = await supabase
+  const { data: existingReward } = await admin
     .from('rewards')
     .select('household_id')
     .eq('id', rewardId)
@@ -126,7 +133,7 @@ export async function updateReward(formData: FormData) {
     return { error: 'Reward not found' }
   }
 
-  const { data: callerMember } = await supabase
+  const { data: callerMember } = await admin
     .from('members')
     .select('id, role')
     .eq('household_id', existingReward.household_id)
@@ -141,7 +148,7 @@ export async function updateReward(formData: FormData) {
     return { error: 'Only admins can update rewards' }
   }
 
-  const { data: reward, error } = await supabase
+  const { data: reward, error } = await admin
     .from('rewards')
     .update({
       title: title.trim(),
@@ -172,7 +179,9 @@ export async function deleteReward(rewardId: string) {
     return { error: 'Not authenticated' }
   }
 
-  const { data: existingReward } = await supabase
+  const admin = createAdminClient()
+
+  const { data: existingReward } = await admin
     .from('rewards')
     .select('household_id')
     .eq('id', rewardId)
@@ -182,7 +191,7 @@ export async function deleteReward(rewardId: string) {
     return { error: 'Reward not found' }
   }
 
-  const { data: callerMember } = await supabase
+  const { data: callerMember } = await admin
     .from('members')
     .select('id, role')
     .eq('household_id', existingReward.household_id)
@@ -198,7 +207,7 @@ export async function deleteReward(rewardId: string) {
   }
 
   // Soft delete
-  const { error } = await supabase
+  const { error } = await admin
     .from('rewards')
     .update({ is_active: false })
     .eq('id', rewardId)
@@ -222,8 +231,10 @@ export async function getStarBalance(memberId: string) {
     return { error: 'Not authenticated', balance: 0 }
   }
 
+  const admin = createAdminClient()
+
   // Sum stars earned from task completions
-  const { data: completions } = await supabase
+  const { data: completions } = await admin
     .from('task_completions')
     .select('stars_earned')
     .eq('member_id', memberId)
@@ -231,7 +242,7 @@ export async function getStarBalance(memberId: string) {
   const totalEarned = (completions ?? []).reduce((sum, c) => sum + c.stars_earned, 0)
 
   // Sum stars spent from approved redemptions
-  const { data: redemptions } = await supabase
+  const { data: redemptions } = await admin
     .from('reward_redemptions')
     .select('stars_spent')
     .eq('member_id', memberId)
@@ -253,8 +264,10 @@ export async function getMemberBalances(householdId: string) {
     return { error: 'Not authenticated', balances: {} }
   }
 
+  const admin = createAdminClient()
+
   // Get all members in household
-  const { data: members } = await supabase
+  const { data: members } = await admin
     .from('members')
     .select('id')
     .eq('household_id', householdId)
@@ -266,13 +279,13 @@ export async function getMemberBalances(householdId: string) {
   const memberIds = members.map((m) => m.id)
 
   // Get all task completions for these members
-  const { data: completions } = await supabase
+  const { data: completions } = await admin
     .from('task_completions')
     .select('member_id, stars_earned')
     .in('member_id', memberIds)
 
   // Get all approved redemptions for these members
-  const { data: redemptions } = await supabase
+  const { data: redemptions } = await admin
     .from('reward_redemptions')
     .select('member_id, stars_spent')
     .in('member_id', memberIds)
@@ -304,8 +317,10 @@ export async function redeemReward(rewardId: string, memberId: string) {
     return { error: 'Not authenticated' }
   }
 
+  const admin = createAdminClient()
+
   // Get the reward
-  const { data: reward } = await supabase
+  const { data: reward } = await admin
     .from('rewards')
     .select('*')
     .eq('id', rewardId)
@@ -317,7 +332,7 @@ export async function redeemReward(rewardId: string, memberId: string) {
   }
 
   // Check caller is a member of this household
-  const { data: callerMember } = await supabase
+  const { data: callerMember } = await admin
     .from('members')
     .select('id')
     .eq('household_id', reward.household_id)
@@ -335,7 +350,7 @@ export async function redeemReward(rewardId: string, memberId: string) {
   }
 
   // Create pending redemption
-  const { data: redemption, error } = await supabase
+  const { data: redemption, error } = await admin
     .from('reward_redemptions')
     .insert({
       reward_id: rewardId,
@@ -365,8 +380,10 @@ export async function approveRedemption(redemptionId: string, approverId: string
     return { error: 'Not authenticated' }
   }
 
+  const admin = createAdminClient()
+
   // Get the redemption with reward info
-  const { data: redemption } = await supabase
+  const { data: redemption } = await admin
     .from('reward_redemptions')
     .select('*, reward:rewards(*)')
     .eq('id', redemptionId)
@@ -380,7 +397,7 @@ export async function approveRedemption(redemptionId: string, approverId: string
   const reward = (redemption as any).reward
 
   // Check caller is admin in this household
-  const { data: callerMember } = await supabase
+  const { data: callerMember } = await admin
     .from('members')
     .select('id, role')
     .eq('household_id', reward.household_id)
@@ -391,7 +408,7 @@ export async function approveRedemption(redemptionId: string, approverId: string
     return { error: 'Only admins can approve redemptions' }
   }
 
-  const { error } = await supabase
+  const { error } = await admin
     .from('reward_redemptions')
     .update({
       status: 'approved',
@@ -418,8 +435,10 @@ export async function rejectRedemption(redemptionId: string) {
     return { error: 'Not authenticated' }
   }
 
+  const admin = createAdminClient()
+
   // Get the redemption with reward info
-  const { data: redemption } = await supabase
+  const { data: redemption } = await admin
     .from('reward_redemptions')
     .select('*, reward:rewards(*)')
     .eq('id', redemptionId)
@@ -433,7 +452,7 @@ export async function rejectRedemption(redemptionId: string) {
   const reward = (redemption as any).reward
 
   // Check caller is admin in this household
-  const { data: callerMember } = await supabase
+  const { data: callerMember } = await admin
     .from('members')
     .select('id, role')
     .eq('household_id', reward.household_id)
@@ -444,7 +463,7 @@ export async function rejectRedemption(redemptionId: string) {
     return { error: 'Only admins can reject redemptions' }
   }
 
-  const { error } = await supabase
+  const { error } = await admin
     .from('reward_redemptions')
     .update({ status: 'rejected' })
     .eq('id', redemptionId)
@@ -468,7 +487,9 @@ export async function getPendingRedemptions(householdId: string) {
     return { error: 'Not authenticated', redemptions: [] }
   }
 
-  const { data: callerMember } = await supabase
+  const admin = createAdminClient()
+
+  const { data: callerMember } = await admin
     .from('members')
     .select('id')
     .eq('household_id', householdId)
@@ -480,7 +501,7 @@ export async function getPendingRedemptions(householdId: string) {
   }
 
   // Get rewards for this household
-  const { data: rewards } = await supabase
+  const { data: rewards } = await admin
     .from('rewards')
     .select('id, title, star_cost')
     .eq('household_id', householdId)
@@ -491,7 +512,7 @@ export async function getPendingRedemptions(householdId: string) {
 
   const rewardIds = rewards.map((r) => r.id)
 
-  const { data: redemptions, error } = await supabase
+  const { data: redemptions, error } = await admin
     .from('reward_redemptions')
     .select('*')
     .in('reward_id', rewardIds)
@@ -503,7 +524,7 @@ export async function getPendingRedemptions(householdId: string) {
   }
 
   // Get member names
-  const { data: members } = await supabase
+  const { data: members } = await admin
     .from('members')
     .select('id, name, color')
     .eq('household_id', householdId)

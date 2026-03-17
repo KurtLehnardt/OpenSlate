@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 
 export async function createEvent(formData: FormData) {
   const supabase = await createClient()
@@ -13,6 +14,8 @@ export async function createEvent(formData: FormData) {
   if (!user) {
     return { error: 'Not authenticated' }
   }
+
+  const admin = createAdminClient()
 
   const householdId = formData.get('householdId') as string
   const title = formData.get('title') as string
@@ -34,7 +37,7 @@ export async function createEvent(formData: FormData) {
   }
 
   // Verify caller belongs to household
-  const { data: callerMember } = await supabase
+  const { data: callerMember } = await admin
     .from('members')
     .select('id')
     .eq('household_id', householdId)
@@ -45,7 +48,7 @@ export async function createEvent(formData: FormData) {
     return { error: 'You are not a member of this household' }
   }
 
-  const { data: event, error } = await supabase
+  const { data: event, error } = await admin
     .from('events')
     .insert({
       household_id: householdId,
@@ -81,6 +84,8 @@ export async function updateEvent(formData: FormData) {
     return { error: 'Not authenticated' }
   }
 
+  const admin = createAdminClient()
+
   const eventId = formData.get('eventId') as string
   const title = formData.get('title') as string
   const description = formData.get('description') as string | null
@@ -101,7 +106,7 @@ export async function updateEvent(formData: FormData) {
   }
 
   // Verify the event exists and caller has access
-  const { data: existingEvent } = await supabase
+  const { data: existingEvent } = await admin
     .from('events')
     .select('household_id')
     .eq('id', eventId)
@@ -111,7 +116,7 @@ export async function updateEvent(formData: FormData) {
     return { error: 'Event not found' }
   }
 
-  const { data: callerMember } = await supabase
+  const { data: callerMember } = await admin
     .from('members')
     .select('id')
     .eq('household_id', existingEvent.household_id)
@@ -122,7 +127,7 @@ export async function updateEvent(formData: FormData) {
     return { error: 'You are not a member of this household' }
   }
 
-  const { data: event, error } = await supabase
+  const { data: event, error } = await admin
     .from('events')
     .update({
       title: title.trim(),
@@ -158,8 +163,10 @@ export async function deleteEvent(eventId: string) {
     return { error: 'Not authenticated' }
   }
 
+  const admin = createAdminClient()
+
   // Verify the event exists and caller has access
-  const { data: existingEvent } = await supabase
+  const { data: existingEvent } = await admin
     .from('events')
     .select('household_id')
     .eq('id', eventId)
@@ -169,7 +176,7 @@ export async function deleteEvent(eventId: string) {
     return { error: 'Event not found' }
   }
 
-  const { data: callerMember } = await supabase
+  const { data: callerMember } = await admin
     .from('members')
     .select('id')
     .eq('household_id', existingEvent.household_id)
@@ -180,7 +187,7 @@ export async function deleteEvent(eventId: string) {
     return { error: 'You are not a member of this household' }
   }
 
-  const { error } = await supabase.from('events').delete().eq('id', eventId)
+  const { error } = await admin.from('events').delete().eq('id', eventId)
 
   if (error) {
     return { error: error.message }
@@ -205,8 +212,10 @@ export async function getEvents(
     return { error: 'Not authenticated', events: [] }
   }
 
+  const admin = createAdminClient()
+
   // Verify caller belongs to household
-  const { data: callerMember } = await supabase
+  const { data: callerMember } = await admin
     .from('members')
     .select('id')
     .eq('household_id', householdId)
@@ -219,7 +228,7 @@ export async function getEvents(
 
   // Fetch events in range, plus any recurring events that started before range
   // (they might have occurrences within the range)
-  const { data: events, error } = await supabase
+  const { data: events, error } = await admin
     .from('events')
     .select('*, member:members!member_id(id, name, color)')
     .eq('household_id', householdId)

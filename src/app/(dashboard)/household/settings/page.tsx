@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import { redirect } from 'next/navigation'
 import { SettingsForm } from './settings-form'
 
@@ -11,7 +12,9 @@ export default async function SettingsPage() {
 
   if (!user) redirect('/login')
 
-  const { data: currentMember } = await supabase
+  const admin = createAdminClient()
+
+  const { data: currentMember } = await admin
     .from('members')
     .select('*')
     .eq('user_id', user.id)
@@ -24,7 +27,7 @@ export default async function SettingsPage() {
     redirect('/dashboard')
   }
 
-  const { data: household } = await supabase
+  const { data: household } = await admin
     .from('households')
     .select('*')
     .eq('id', currentMember.household_id)

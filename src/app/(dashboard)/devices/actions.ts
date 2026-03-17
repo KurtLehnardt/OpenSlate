@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
+import { createAdminClient } from '@/lib/supabase/admin'
 import type { Json } from '@/types/database'
 
 function generateCode(): string {
@@ -33,8 +34,10 @@ export async function generatePairingCode(householdId: string) {
     return { error: 'Not authenticated' }
   }
 
+  const admin = createAdminClient()
+
   // Verify user is admin
-  const { data: member } = await supabase
+  const { data: member } = await admin
     .from('members')
     .select('role')
     .eq('household_id', householdId)
@@ -49,14 +52,14 @@ export async function generatePairingCode(householdId: string) {
   const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString() // 10 min
 
   // Clean up any existing unused pairing codes for this household
-  await supabase
+  await admin
     .from('device_links')
     .delete()
     .eq('household_id', householdId)
     .is('linked_at', null)
     .not('pairing_code', 'is', null)
 
-  const { data, error } = await supabase
+  const { data, error } = await admin
     .from('device_links')
     .insert({
       household_id: householdId,
@@ -79,10 +82,10 @@ export async function pairDevice(
   deviceName: string,
   deviceType: string
 ) {
-  const supabase = await createClient()
+  const admin = createAdminClient()
 
   // Find device link by pairing code
-  const { data: deviceLink, error: findError } = await supabase
+  const { data: deviceLink, error: findError } = await admin
     .from('device_links')
     .select('*')
     .eq('pairing_code', code.toUpperCase())
@@ -96,7 +99,7 @@ export async function pairDevice(
 
   const deviceToken = generateToken()
 
-  const { error: updateError } = await supabase
+  const { error: updateError } = await admin
     .from('device_links')
     .update({
       device_name: deviceName || 'Unknown Device',
@@ -128,7 +131,9 @@ export async function getDevices(householdId: string) {
     return { error: 'Not authenticated', devices: [] }
   }
 
-  const { data: devices, error } = await supabase
+  const admin = createAdminClient()
+
+  const { data: devices, error } = await admin
     .from('device_links')
     .select('*')
     .eq('household_id', householdId)
@@ -153,8 +158,10 @@ export async function unlinkDevice(deviceId: string) {
     return { error: 'Not authenticated' }
   }
 
+  const admin = createAdminClient()
+
   // Get device to check household
-  const { data: device } = await supabase
+  const { data: device } = await admin
     .from('device_links')
     .select('household_id')
     .eq('id', deviceId)
@@ -165,7 +172,7 @@ export async function unlinkDevice(deviceId: string) {
   }
 
   // Verify user is admin
-  const { data: member } = await supabase
+  const { data: member } = await admin
     .from('members')
     .select('role')
     .eq('household_id', device.household_id)
@@ -176,7 +183,7 @@ export async function unlinkDevice(deviceId: string) {
     return { error: 'Only admins can unlink devices' }
   }
 
-  const { error } = await supabase
+  const { error } = await admin
     .from('device_links')
     .update({ is_active: false })
     .eq('id', deviceId)
@@ -190,9 +197,9 @@ export async function unlinkDevice(deviceId: string) {
 }
 
 export async function updateDeviceHeartbeat(deviceToken: string) {
-  const supabase = await createClient()
+  const admin = createAdminClient()
 
-  const { data, error } = await supabase
+  const { data, error } = await admin
     .from('device_links')
     .update({ last_seen_at: new Date().toISOString() })
     .eq('device_token', deviceToken)
@@ -221,8 +228,10 @@ export async function updateDeviceSettings(
     return { error: 'Not authenticated' }
   }
 
+  const admin = createAdminClient()
+
   // Get device to check household
-  const { data: device } = await supabase
+  const { data: device } = await admin
     .from('device_links')
     .select('household_id')
     .eq('id', deviceId)
@@ -233,7 +242,7 @@ export async function updateDeviceSettings(
   }
 
   // Verify user is admin
-  const { data: member } = await supabase
+  const { data: member } = await admin
     .from('members')
     .select('role')
     .eq('household_id', device.household_id)
@@ -244,7 +253,7 @@ export async function updateDeviceSettings(
     return { error: 'Only admins can update device settings' }
   }
 
-  const { error } = await supabase
+  const { error } = await admin
     .from('device_links')
     .update({ settings })
     .eq('id', deviceId)
@@ -258,9 +267,9 @@ export async function updateDeviceSettings(
 }
 
 export async function getDeviceByToken(token: string) {
-  const supabase = await createClient()
+  const admin = createAdminClient()
 
-  const { data, error } = await supabase
+  const { data, error } = await admin
     .from('device_links')
     .select('*')
     .eq('device_token', token)
