@@ -9,7 +9,10 @@ import { expandRecurringEvents, type EventInstance } from '@/lib/recurrence'
 import { CalendarHeader, type CalendarViewType } from './calendar-header'
 import { EventFormDialog } from './event-form'
 import { EventDetailDialog } from './event-detail'
+import { DayView } from './day-view'
 import { WeekView as WeekViewGrid } from './week-view'
+import { MonthView } from './month-view'
+import { ScheduleView } from './schedule-view'
 import type { Event, Member } from '@/types/database'
 
 type EventWithMember = Event & { member: Pick<Member, 'id' | 'name' | 'color'> | null }
@@ -42,8 +45,17 @@ function getDateRange(
       return { start, end }
     }
     case 'month': {
-      const start = new Date(d.getFullYear(), d.getMonth(), 1)
-      const end = new Date(d.getFullYear(), d.getMonth() + 1, 0, 23, 59, 59)
+      // Expand range to include visible days from prev/next months in the grid
+      const firstOfMonth = new Date(d.getFullYear(), d.getMonth(), 1)
+      const startOffset = firstOfMonth.getDay()
+      const start = new Date(firstOfMonth)
+      start.setDate(start.getDate() - startOffset)
+
+      const lastOfMonth = new Date(d.getFullYear(), d.getMonth() + 1, 0)
+      const endOffset = 6 - lastOfMonth.getDay()
+      const end = new Date(lastOfMonth)
+      end.setDate(end.getDate() + endOffset)
+      end.setHours(23, 59, 59)
       return { start, end }
     }
     case 'schedule': {
@@ -80,304 +92,6 @@ function navigateDate(
   }
 
   return d
-}
-
-function isToday(date: Date): boolean {
-  const today = new Date()
-  return (
-    date.getDate() === today.getDate() &&
-    date.getMonth() === today.getMonth() &&
-    date.getFullYear() === today.getFullYear()
-  )
-}
-
-function formatTime(date: Date): string {
-  return new Intl.DateTimeFormat('en-US', {
-    hour: 'numeric',
-    minute: '2-digit',
-  }).format(date)
-}
-
-function formatDayHeader(date: Date): string {
-  return new Intl.DateTimeFormat('en-US', {
-    weekday: 'short',
-    day: 'numeric',
-  }).format(date)
-}
-
-/* ── Day View ─────────────────────────────────────── */
-function DayView({
-  instances,
-  onEventClick,
-  onSlotClick,
-  currentDate,
-}: {
-  instances: EventInstance[]
-  onEventClick: (event: Event) => void
-  onSlotClick: (date: Date) => void
-  currentDate: Date
-}) {
-  const hours = Array.from({ length: 24 }, (_, i) => i)
-  const allDayEvents = instances.filter((inst) => inst.event.all_day)
-  const timedEvents = instances.filter((inst) => !inst.event.all_day)
-
-  return (
-    <div className="border rounded-lg overflow-hidden">
-      {/* All day section */}
-      {allDayEvents.length > 0 && (
-        <div className="border-b p-2 bg-muted/30">
-          <p className="text-xs text-muted-foreground mb-1">All day</p>
-          <div className="space-y-1">
-            {allDayEvents.map((inst, i) => (
-              <button
-                key={`${inst.event.id}-${i}`}
-                type="button"
-                onClick={() => onEventClick(inst.event)}
-                className="block w-full text-left px-2 py-1.5 rounded text-xs font-medium text-white truncate min-h-[32px]"
-                style={{
-                  backgroundColor:
-                    inst.event.color_override || '#3B82F6',
-                }}
-              >
-                {inst.event.title}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Time grid */}
-      <div className="relative">
-        {hours.map((hour) => {
-          const slotDate = new Date(currentDate)
-          slotDate.setHours(hour, 0, 0, 0)
-          const eventsInHour = timedEvents.filter((inst) => {
-            return inst.instanceStart.getHours() === hour
-          })
-
-          return (
-            <div
-              key={hour}
-              className="flex border-b last:border-b-0 min-h-[60px] cursor-pointer hover:bg-muted/30"
-              onClick={() => onSlotClick(slotDate)}
-            >
-              <div className="w-16 shrink-0 text-xs text-muted-foreground p-2 text-right border-r">
-                {hour === 0
-                  ? '12 AM'
-                  : hour < 12
-                    ? `${hour} AM`
-                    : hour === 12
-                      ? '12 PM'
-                      : `${hour - 12} PM`}
-              </div>
-              <div className="flex-1 p-1 space-y-1">
-                {eventsInHour.map((inst, i) => (
-                  <button
-                    key={`${inst.event.id}-${i}`}
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      onEventClick(inst.event)
-                    }}
-                    className="block w-full text-left px-2 py-1 rounded text-xs font-medium text-white truncate min-h-[28px]"
-                    style={{
-                      backgroundColor:
-                        inst.event.color_override || '#3B82F6',
-                    }}
-                  >
-                    {formatTime(inst.instanceStart)} {inst.event.title}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )
-        })}
-      </div>
-    </div>
-  )
-}
-
-/* ── Month View ───────────────────────────────────── */
-function MonthView({
-  instances,
-  onEventClick,
-  onSlotClick,
-  currentDate,
-}: {
-  instances: EventInstance[]
-  onEventClick: (event: Event) => void
-  onSlotClick: (date: Date) => void
-  currentDate: Date
-}) {
-  const year = currentDate.getFullYear()
-  const month = currentDate.getMonth()
-  const firstDay = new Date(year, month, 1)
-  const lastDay = new Date(year, month + 1, 0)
-  const startOffset = firstDay.getDay()
-  const totalDays = lastDay.getDate()
-
-  const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-  const cells: (Date | null)[] = []
-
-  for (let i = 0; i < startOffset; i++) cells.push(null)
-  for (let d = 1; d <= totalDays; d++) cells.push(new Date(year, month, d))
-  while (cells.length % 7 !== 0) cells.push(null)
-
-  return (
-    <div className="border rounded-lg overflow-hidden">
-      <div className="grid grid-cols-7 border-b">
-        {dayNames.map((name) => (
-          <div
-            key={name}
-            className="p-2 text-center text-xs font-medium text-muted-foreground bg-muted/30 border-r last:border-r-0"
-          >
-            {name}
-          </div>
-        ))}
-      </div>
-      <div className="grid grid-cols-7">
-        {cells.map((day, idx) => {
-          if (!day) {
-            return (
-              <div
-                key={`empty-${idx}`}
-                className="border-r border-b last:border-r-0 min-h-[80px] lg:min-h-[100px] bg-muted/10"
-              />
-            )
-          }
-
-          const dayInstances = instances.filter(
-            (inst) =>
-              inst.instanceStart.getDate() === day.getDate() &&
-              inst.instanceStart.getMonth() === day.getMonth() &&
-              inst.instanceStart.getFullYear() === day.getFullYear()
-          )
-
-          return (
-            <div
-              key={day.toISOString()}
-              className="border-r border-b last:border-r-0 min-h-[80px] lg:min-h-[100px] p-1 cursor-pointer hover:bg-muted/20"
-              onClick={() => onSlotClick(day)}
-            >
-              <p
-                className={`text-xs font-medium mb-1 w-6 h-6 flex items-center justify-center rounded-full ${
-                  isToday(day)
-                    ? 'bg-primary text-primary-foreground'
-                    : ''
-                }`}
-              >
-                {day.getDate()}
-              </p>
-              <div className="space-y-0.5">
-                {dayInstances.slice(0, 3).map((inst, i) => (
-                  <button
-                    key={`${inst.event.id}-${i}`}
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      onEventClick(inst.event)
-                    }}
-                    className="block w-full text-left px-1 py-0.5 rounded text-[10px] lg:text-xs font-medium text-white truncate min-h-[20px]"
-                    style={{
-                      backgroundColor:
-                        inst.event.color_override || '#3B82F6',
-                    }}
-                  >
-                    {inst.event.title}
-                  </button>
-                ))}
-                {dayInstances.length > 3 && (
-                  <p className="text-[10px] text-muted-foreground pl-1">
-                    +{dayInstances.length - 3} more
-                  </p>
-                )}
-              </div>
-            </div>
-          )
-        })}
-      </div>
-    </div>
-  )
-}
-
-/* ── Schedule View ────────────────────────────────── */
-function ScheduleView({
-  instances,
-  onEventClick,
-}: {
-  instances: EventInstance[]
-  onEventClick: (event: Event) => void
-}) {
-  if (instances.length === 0) {
-    return (
-      <div className="text-center py-12 text-muted-foreground">
-        <p>No events in this period.</p>
-      </div>
-    )
-  }
-
-  // Group by date
-  const groups: Map<string, EventInstance[]> = new Map()
-  for (const inst of instances) {
-    const key = inst.instanceStart.toDateString()
-    const arr = groups.get(key) ?? []
-    arr.push(inst)
-    groups.set(key, arr)
-  }
-
-  return (
-    <div className="space-y-4">
-      {Array.from(groups.entries()).map(([dateKey, dayInstances]) => (
-        <div key={dateKey}>
-          <h3 className="text-sm font-semibold text-muted-foreground mb-2">
-            {new Intl.DateTimeFormat('en-US', {
-              weekday: 'long',
-              month: 'long',
-              day: 'numeric',
-            }).format(dayInstances[0].instanceStart)}
-          </h3>
-          <div className="space-y-2">
-            {dayInstances.map((inst, i) => (
-              <button
-                key={`${inst.event.id}-${i}`}
-                type="button"
-                onClick={() => onEventClick(inst.event)}
-                className="flex items-center gap-3 w-full text-left p-3 rounded-lg border hover:bg-muted/50 transition-colors min-h-[56px]"
-              >
-                <span
-                  className="size-3 rounded-full shrink-0"
-                  style={{
-                    backgroundColor:
-                      inst.event.color_override || '#3B82F6',
-                  }}
-                />
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium truncate">
-                    {inst.event.title}
-                  </p>
-                  {!inst.event.all_day && (
-                    <p className="text-xs text-muted-foreground">
-                      {formatTime(inst.instanceStart)}
-                      {inst.instanceEnd &&
-                        ` - ${formatTime(inst.instanceEnd)}`}
-                    </p>
-                  )}
-                  {inst.event.all_day && (
-                    <p className="text-xs text-muted-foreground">All day</p>
-                  )}
-                </div>
-                {inst.event.location && (
-                  <span className="text-xs text-muted-foreground truncate max-w-[120px]">
-                    {inst.event.location}
-                  </span>
-                )}
-              </button>
-            ))}
-          </div>
-        </div>
-      ))}
-    </div>
-  )
 }
 
 /* ── Main CalendarView ────────────────────────────── */
@@ -450,6 +164,10 @@ export function CalendarView({
     setSelectedEvent(event)
   }
 
+  function handleEventInstanceClick(inst: EventInstance) {
+    setSelectedEvent(inst.event)
+  }
+
   function handleSlotClick(date: Date) {
     setDefaultSlotDate(date)
     setShowEventForm(true)
@@ -474,10 +192,12 @@ export function CalendarView({
       {/* Calendar body */}
       {view === 'day' && (
         <DayView
-          instances={instances}
-          onEventClick={handleEventClick}
-          onSlotClick={handleSlotClick}
+          events={instances}
           currentDate={currentDate}
+          members={members}
+          onEventClick={handleEventInstanceClick}
+          onSlotClick={handleSlotClick}
+          timezone={household.timezone}
         />
       )}
       {view === 'week' && (
@@ -492,16 +212,22 @@ export function CalendarView({
       )}
       {view === 'month' && (
         <MonthView
-          instances={instances}
-          onEventClick={handleEventClick}
-          onSlotClick={handleSlotClick}
+          events={instances}
           currentDate={currentDate}
+          members={members}
+          onEventClick={handleEventInstanceClick}
+          onSlotClick={handleSlotClick}
+          timezone={household.timezone}
         />
       )}
       {view === 'schedule' && (
         <ScheduleView
-          instances={instances}
-          onEventClick={handleEventClick}
+          events={instances}
+          currentDate={currentDate}
+          members={members}
+          onEventClick={handleEventInstanceClick}
+          onSlotClick={handleSlotClick}
+          timezone={household.timezone}
         />
       )}
 
