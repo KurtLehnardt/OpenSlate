@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/dialog'
 import { redeemReward } from '@/app/(dashboard)/rewards/actions'
 import { StarBalance } from '@/components/rewards/star-balance'
+import { TreasureAnimation } from '@/components/rewards/treasure-animation'
 import type { Reward } from '@/types/database'
 
 interface RedeemDialogProps {
@@ -34,6 +35,7 @@ export function RedeemDialog({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [showSuccess, setShowSuccess] = useState(false)
+  const [showTreasure, setShowTreasure] = useState(false)
 
   if (!reward) return null
 
@@ -51,27 +53,35 @@ export function RedeemDialog({
       setLoading(false)
     } else {
       setShowSuccess(true)
+      setShowTreasure(true)
       setLoading(false)
-      setTimeout(() => {
-        setShowSuccess(false)
-        onOpenChange(false)
-        onRedeemed()
-      }, 2000)
     }
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-sm">
-        {showSuccess ? (
-          <div className="flex flex-col items-center justify-center py-8 gap-4">
-            <div className="text-6xl animate-bounce">&#127873;</div>
-            <p className="text-xl font-bold text-center">Reward Requested!</p>
-            <p className="text-sm text-muted-foreground text-center">
-              Waiting for parent approval...
-            </p>
-          </div>
-        ) : (
+    <>
+      {showTreasure && reward && (
+        <TreasureAnimation
+          rewardTitle={reward.title}
+          onComplete={() => {
+            setShowTreasure(false)
+            setShowSuccess(false)
+            onOpenChange(false)
+            onRedeemed()
+          }}
+        />
+      )}
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="sm:max-w-sm">
+          {showSuccess ? (
+            <div className="flex flex-col items-center justify-center py-8 gap-4">
+              <div className="text-6xl animate-bounce">🎁</div>
+              <p className="text-xl font-bold text-center">Reward Requested!</p>
+              <p className="text-sm text-muted-foreground text-center">
+                Waiting for parent approval...
+              </p>
+            </div>
+          ) : (
           <>
             <DialogHeader>
               <DialogTitle className="text-center text-xl">
@@ -146,5 +156,6 @@ export function RedeemDialog({
         )}
       </DialogContent>
     </Dialog>
+    </>
   )
 }

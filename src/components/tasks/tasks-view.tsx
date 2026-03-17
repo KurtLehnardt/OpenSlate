@@ -10,6 +10,7 @@ import { getTasks, getCompletions, completeTask, uncompleteTask, deleteTask } fr
 import { TaskFormDialog } from '@/components/tasks/task-form'
 import { MemberProgress } from '@/components/tasks/member-progress'
 import { CompletionAnimation } from '@/components/tasks/completion-animation'
+import { StarAnimation } from '@/components/rewards/star-animation'
 import { TasksWallView } from '@/components/tasks/tasks-wall-view'
 import type { Task, TaskCompletion, Member } from '@/types/database'
 
@@ -50,6 +51,7 @@ export function TasksView({ initialTasks, initialCompletions }: TasksViewProps) 
   const [collapsedCategories, setCollapsedCategories] = useState<Set<string>>(new Set())
   const [animatingTaskId, setAnimatingTaskId] = useState<string | null>(null)
   const [animatingStarValue, setAnimatingStarValue] = useState(1)
+  const [starAnimTaskId, setStarAnimTaskId] = useState<string | null>(null)
   const [viewMode, setViewMode] = useState<'list' | 'wall'>('list')
   const [isPending, startTransition] = useTransition()
 
@@ -121,6 +123,7 @@ export function TasksView({ initialTasks, initialCompletions }: TasksViewProps) 
     } else {
       setAnimatingTaskId(task.id)
       setAnimatingStarValue(task.star_value)
+      setStarAnimTaskId(task.id)
       startTransition(async () => {
         const result = await completeTask(task.id, currentMember.id)
         if (result.error) toast.error(result.error)
@@ -384,6 +387,14 @@ export function TasksView({ initialTasks, initialCompletions }: TasksViewProps) 
                             <CompletionAnimation
                               starValue={animatingStarValue}
                               onComplete={() => setAnimatingTaskId(null)}
+                            />
+                          )}
+
+                          {/* Star float-up animation */}
+                          {starAnimTaskId === task.id && (
+                            <StarAnimation
+                              starValue={task.star_value}
+                              onComplete={() => setStarAnimTaskId(null)}
                             />
                           )}
                         </div>

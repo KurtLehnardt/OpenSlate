@@ -234,11 +234,11 @@ export function RewardsView({
       {/* Available rewards grid */}
       {rewards.length === 0 ? (
         <div className="text-center py-16 text-muted-foreground">
-          <div className="text-5xl mb-3">&#127873;</div>
-          <p className="text-lg font-medium">No rewards yet</p>
-          <p className="text-sm mt-1 mb-4">
+          <div className="text-7xl mb-4 animate-bounce">🎁</div>
+          <p className="text-2xl font-bold mb-2">No rewards yet!</p>
+          <p className="text-base mt-1 mb-6">
             {isAdmin
-              ? 'Create rewards for your family to redeem with stars.'
+              ? 'Create fun rewards for your family to earn with stars!'
               : 'Ask a parent to add some rewards!'}
           </p>
           {isAdmin && (
@@ -247,6 +247,7 @@ export function RewardsView({
                 setEditingReward(undefined)
                 setShowForm(true)
               }}
+              className="min-h-[52px] text-lg px-8 bg-gradient-to-r from-purple-500 to-pink-500 hover:from-purple-600 hover:to-pink-600 text-white rounded-2xl"
             >
               + Add First Reward
             </Button>
@@ -257,15 +258,24 @@ export function RewardsView({
           <h2 className="text-sm font-semibold text-muted-foreground mb-3 uppercase tracking-wide">
             Available Rewards
           </h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {rewards.map((reward) => {
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+            {rewards.map((reward, index) => {
               const myBalance = balances[currentMember.id] ?? 0
               const canAfford = myBalance >= reward.star_cost
+              const colorPairs = [
+                'from-purple-400/20 to-pink-400/20 border-purple-300 dark:border-purple-700',
+                'from-blue-400/20 to-cyan-400/20 border-blue-300 dark:border-blue-700',
+                'from-green-400/20 to-emerald-400/20 border-green-300 dark:border-green-700',
+                'from-orange-400/20 to-yellow-400/20 border-orange-300 dark:border-orange-700',
+                'from-rose-400/20 to-red-400/20 border-rose-300 dark:border-rose-700',
+                'from-indigo-400/20 to-violet-400/20 border-indigo-300 dark:border-indigo-700',
+              ]
+              const colorClass = colorPairs[index % colorPairs.length]
 
               return (
                 <div
                   key={reward.id}
-                  className="rounded-xl border bg-card overflow-hidden hover:shadow-md transition-shadow"
+                  className={`rounded-2xl border-2 bg-gradient-to-br ${colorClass} overflow-hidden hover:shadow-lg hover:scale-[1.02] transition-all duration-200`}
                 >
                   {/* Reward image/icon */}
                   {reward.image_url ? (
@@ -273,25 +283,29 @@ export function RewardsView({
                     <img
                       src={reward.image_url}
                       alt={reward.title}
-                      className="w-full h-32 object-cover"
+                      className="w-full h-36 object-cover"
                     />
                   ) : (
-                    <div className="w-full h-24 bg-gradient-to-br from-purple-100 to-pink-100 dark:from-purple-900/30 dark:to-pink-900/30 flex items-center justify-center text-4xl">
-                      &#127873;
+                    <div className="w-full h-28 bg-gradient-to-br from-yellow-100/50 to-amber-200/50 dark:from-yellow-900/20 dark:to-amber-900/20 flex items-center justify-center text-5xl">
+                      🎁
                     </div>
                   )}
 
                   <div className="p-4">
-                    <h3 className="font-bold text-base">{reward.title}</h3>
+                    <h3 className="font-bold text-lg">{reward.title}</h3>
                     {reward.description && (
                       <p className="text-sm text-muted-foreground mt-1 line-clamp-2">
                         {reward.description}
                       </p>
                     )}
 
-                    <div className="flex items-center justify-between mt-3">
-                      <StarBalance balance={reward.star_cost} size="md" />
-                      <div className="flex items-center gap-2">
+                    {/* Big star cost display */}
+                    <div className="mt-3 mb-3">
+                      <StarBalance balance={reward.star_cost} size="lg" />
+                    </div>
+
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-1">
                         {isAdmin && (
                           <>
                             <button
@@ -299,7 +313,7 @@ export function RewardsView({
                                 setEditingReward(reward)
                                 setShowForm(true)
                               }}
-                              className="size-8 flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                              className="size-9 flex items-center justify-center rounded-xl text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
                               title="Edit reward"
                             >
                               <svg
@@ -318,7 +332,7 @@ export function RewardsView({
                             </button>
                             <button
                               onClick={() => handleDeleteReward(reward.id)}
-                              className="size-8 flex items-center justify-center rounded-lg text-muted-foreground hover:text-destructive hover:bg-muted transition-colors"
+                              className="size-9 flex items-center justify-center rounded-xl text-muted-foreground hover:text-destructive hover:bg-muted transition-colors"
                               title="Delete reward"
                             >
                               <svg
@@ -337,19 +351,18 @@ export function RewardsView({
                             </button>
                           </>
                         )}
-                        <Button
-                          size="sm"
-                          disabled={!canAfford || isPending}
-                          onClick={() => setRedeemingReward(reward)}
-                          className={`min-h-[36px] ${
-                            canAfford
-                              ? 'bg-gradient-to-r from-yellow-500 to-amber-500 hover:from-yellow-600 hover:to-amber-600 text-white'
-                              : ''
-                          }`}
-                        >
-                          Redeem
-                        </Button>
                       </div>
+                      <Button
+                        disabled={!canAfford || isPending}
+                        onClick={() => setRedeemingReward(reward)}
+                        className={`min-h-[48px] min-w-[120px] text-base font-bold rounded-xl transition-transform active:scale-95 ${
+                          canAfford
+                            ? 'bg-gradient-to-r from-yellow-500 to-amber-500 hover:from-yellow-600 hover:to-amber-600 text-white shadow-md hover:shadow-lg'
+                            : ''
+                        }`}
+                      >
+                        Redeem ⭐
+                      </Button>
                     </div>
                   </div>
                 </div>

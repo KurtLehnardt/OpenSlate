@@ -10,10 +10,15 @@ interface StarBalanceProps {
 
 export function StarBalance({ balance, size = 'md', className = '' }: StarBalanceProps) {
   const [displayValue, setDisplayValue] = useState(balance)
+  const [isGlowing, setIsGlowing] = useState(false)
   const prevBalance = useRef(balance)
 
   useEffect(() => {
     if (prevBalance.current === balance) return
+
+    // Trigger glow/sparkle effect on change
+    setIsGlowing(true)
+    const glowTimer = setTimeout(() => setIsGlowing(false), 800)
 
     const start = prevBalance.current
     const end = balance
@@ -35,6 +40,8 @@ export function StarBalance({ balance, size = 'md', className = '' }: StarBalanc
 
     requestAnimationFrame(animate)
     prevBalance.current = balance
+
+    return () => clearTimeout(glowTimer)
   }, [balance])
 
   const sizeClasses = {
@@ -44,9 +51,52 @@ export function StarBalance({ balance, size = 'md', className = '' }: StarBalanc
   }
 
   return (
-    <span className={`inline-flex items-center ${sizeClasses[size]} ${className}`}>
-      <span className="text-yellow-500">&#11088;</span>
-      <span className="tabular-nums font-semibold">{displayValue}</span>
+    <span className={`inline-flex items-center ${sizeClasses[size]} ${className} relative`}>
+      <span
+        className={`text-yellow-500 transition-transform duration-300 ${
+          isGlowing ? 'star-balance-sparkle scale-125' : ''
+        }`}
+      >
+        &#11088;
+      </span>
+      <span
+        className={`tabular-nums font-semibold transition-all duration-300 ${
+          isGlowing ? 'text-yellow-500 star-balance-glow' : ''
+        }`}
+      >
+        {displayValue}
+      </span>
+
+      <style jsx>{`
+        @keyframes sparkle-pulse {
+          0% {
+            filter: drop-shadow(0 0 2px #fbbf24) drop-shadow(0 0 6px #f59e0b);
+          }
+          50% {
+            filter: drop-shadow(0 0 6px #fbbf24) drop-shadow(0 0 12px #f59e0b);
+          }
+          100% {
+            filter: drop-shadow(0 0 2px #fbbf24) drop-shadow(0 0 6px #f59e0b);
+          }
+        }
+        @keyframes glow-text {
+          0% {
+            text-shadow: 0 0 4px rgba(251, 191, 36, 0.6);
+          }
+          50% {
+            text-shadow: 0 0 12px rgba(251, 191, 36, 0.9), 0 0 20px rgba(245, 158, 11, 0.4);
+          }
+          100% {
+            text-shadow: 0 0 4px rgba(251, 191, 36, 0.6);
+          }
+        }
+        .star-balance-sparkle {
+          animation: sparkle-pulse 0.4s ease-in-out 2;
+        }
+        .star-balance-glow {
+          animation: glow-text 0.4s ease-in-out 2;
+        }
+      `}</style>
     </span>
   )
 }
