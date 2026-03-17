@@ -1,26 +1,19 @@
 'use server'
 
+import crypto from 'crypto'
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import type { Json } from '@/types/database'
 
 function generateCode(): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789' // no O/0/1/I for clarity
-  let code = ''
-  for (let i = 0; i < 6; i++) {
-    code += chars[Math.floor(Math.random() * chars.length)]
-  }
-  return code
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789' // no O/0/1/I/L for readability
+  const bytes = crypto.randomBytes(6)
+  return Array.from(bytes).map(b => chars[b % chars.length]).join('')
 }
 
 function generateToken(): string {
-  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789'
-  let token = 'dev_'
-  for (let i = 0; i < 48; i++) {
-    token += chars[Math.floor(Math.random() * chars.length)]
-  }
-  return token
+  return crypto.randomBytes(32).toString('hex')
 }
 
 export async function generatePairingCode(householdId: string) {
@@ -132,6 +125,18 @@ export async function getDevices(householdId: string) {
   }
 
   const admin = createAdminClient()
+
+  // Verify user is a member of this household
+  const { data: member } = await admin
+    .from('members')
+    .select('id')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!member) {
+    return { error: 'You are not a member of this household', devices: [] }
+  }
 
   const { data: devices, error } = await admin
     .from('device_links')

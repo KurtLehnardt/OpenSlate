@@ -241,12 +241,12 @@ export async function getStarBalance(memberId: string) {
 
   const totalEarned = (completions ?? []).reduce((sum, c) => sum + c.stars_earned, 0)
 
-  // Sum stars spent from approved redemptions
+  // Sum stars spent from pending and approved redemptions
   const { data: redemptions } = await admin
     .from('reward_redemptions')
     .select('stars_spent')
     .eq('member_id', memberId)
-    .eq('status', 'approved')
+    .in('status', ['pending', 'approved'])
 
   const totalSpent = (redemptions ?? []).reduce((sum, r) => sum + r.stars_spent, 0)
 
@@ -369,7 +369,7 @@ export async function redeemReward(rewardId: string, memberId: string) {
   return { success: true, redemption }
 }
 
-export async function approveRedemption(redemptionId: string, approverId: string) {
+export async function approveRedemption(redemptionId: string) {
   const supabase = await createClient()
 
   const {
@@ -396,6 +396,10 @@ export async function approveRedemption(redemptionId: string, approverId: string
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const reward = (redemption as any).reward
 
+  if (!reward) {
+    return { error: 'Associated reward not found' }
+  }
+
   // Check caller is admin in this household
   const { data: callerMember } = await admin
     .from('members')
@@ -408,11 +412,24 @@ export async function approveRedemption(redemptionId: string, approverId: string
     return { error: 'Only admins can approve redemptions' }
   }
 
+  // Re-check balance before approving to prevent race conditions
+  const { balance } = await getStarBalance(redemption.member_id)
+  if (balance < redemption.stars_spent) {
+    // Auto-reject if insufficient balance
+    await admin
+      .from('reward_redemptions')
+      .update({ status: 'rejected' })
+      .eq('id', redemptionId)
+
+    revalidatePath('/rewards')
+    return { error: `Insufficient stars. Need ${redemption.stars_spent}, have ${balance}. Redemption auto-rejected.` }
+  }
+
   const { error } = await admin
     .from('reward_redemptions')
     .update({
       status: 'approved',
-      approved_by: approverId,
+      approved_by: callerMember.id,
     })
     .eq('id', redemptionId)
 
@@ -450,6 +467,10 @@ export async function rejectRedemption(redemptionId: string) {
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const reward = (redemption as any).reward
+
+  if (!reward) {
+    return { error: 'Associated reward not found' }
+  }
 
   // Check caller is admin in this household
   const { data: callerMember } = await admin

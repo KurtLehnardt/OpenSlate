@@ -68,12 +68,10 @@ export function PairForm() {
         return
       }
 
-      // Store the device token in localStorage
-      localStorage.setItem('skylite-device-token', data.deviceToken)
+      // Store household info in localStorage so the client knows it's paired
+      // The device token cookie is set server-side with HttpOnly for security
+      localStorage.setItem('skylite-device-paired', 'true')
       localStorage.setItem('skylite-device-household', data.householdId)
-
-      // Also set a cookie for middleware to pick up
-      document.cookie = `skylite-device-token=${data.deviceToken}; path=/; max-age=${365 * 24 * 60 * 60}; samesite=lax`
 
       setSuccess(true)
       setTimeout(() => {

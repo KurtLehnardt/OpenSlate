@@ -106,7 +106,7 @@ export function RewardsView({
 
   async function handleApprove(redemptionId: string) {
     startTransition(async () => {
-      const result = await approveRedemption(redemptionId, currentMember.id)
+      const result = await approveRedemption(redemptionId)
       if (result.error) {
         toast.error(result.error)
       } else {
