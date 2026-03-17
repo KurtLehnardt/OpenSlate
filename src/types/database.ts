@@ -644,6 +644,133 @@ export interface Database {
           }
         ]
       }
+      imports: {
+        Row: {
+          id: string
+          household_id: string
+          uploaded_by: string | null
+          source: string
+          storage_path: string | null
+          original_filename: string | null
+          status: string
+          error_message: string | null
+          extracted_data: Json | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          uploaded_by?: string | null
+          source: string
+          storage_path?: string | null
+          original_filename?: string | null
+          status?: string
+          error_message?: string | null
+          extracted_data?: Json | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          household_id?: string
+          uploaded_by?: string | null
+          source?: string
+          storage_path?: string | null
+          original_filename?: string | null
+          status?: string
+          error_message?: string | null
+          extracted_data?: Json | null
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'imports_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: false
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'imports_uploaded_by_fkey'
+            columns: ['uploaded_by']
+            isOneToOne: false
+            referencedRelation: 'members'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      import_items: {
+        Row: {
+          id: string
+          import_id: string
+          item_type: string
+          data: Json
+          status: string
+          target_id: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          import_id: string
+          item_type: string
+          data: Json
+          status?: string
+          target_id?: string | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          import_id?: string
+          item_type?: string
+          data?: Json
+          status?: string
+          target_id?: string | null
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'import_items_import_id_fkey'
+            columns: ['import_id']
+            isOneToOne: false
+            referencedRelation: 'imports'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      email_forwarding: {
+        Row: {
+          id: string
+          household_id: string
+          forwarding_address: string
+          is_active: boolean
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          forwarding_address: string
+          is_active?: boolean
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          household_id?: string
+          forwarding_address?: string
+          is_active?: boolean
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'email_forwarding_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: true
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          }
+        ]
+      }
       notification_preferences: {
         Row: {
           id: string
@@ -774,3 +901,75 @@ export type RecipeSource = 'manual' | 'ai_generated' | 'imported'
 export interface RecipeIngredient { item: string; quantity: string; unit: string }
 export type Recipe = Tables<'recipes'>
 export type Meal = Tables<'meals'>
+
+export type Import = Tables<'imports'>
+export type ImportItem = Tables<'import_items'>
+export type EmailForwarding = Tables<'email_forwarding'>
+
+export type ImportSource = 'pdf' | 'photo' | 'email'
+export type ImportStatus = 'pending' | 'processing' | 'ready' | 'completed' | 'failed'
+export type ImportItemType = 'event' | 'task' | 'list_item'
+export type ImportItemStatus = 'pending' | 'accepted' | 'discarded' | 'edited'
+
+export interface ExtractedEvent {
+  title: string
+  date: string
+  start_time?: string
+  end_time?: string
+  location?: string
+  description?: string
+  all_day?: boolean
+}
+
+export interface ExtractedTask {
+  title: string
+  description?: string
+  category?: string
+  assigned_to?: string
+}
+
+export interface ExtractedListItem {
+  title: string
+  list_name?: string
+}
+
+export interface ExtractedItems {
+  items: Array<{
+    type: ImportItemType
+    confidence: number
+    data: ExtractedEvent | ExtractedTask | ExtractedListItem
+  }>
+}
+
+// AI-generated types
+export interface GeneratedRecipe {
+  title: string
+  description: string
+  ingredients: RecipeIngredient[]
+  instructions: string[]
+  tags: string[]
+}
+
+export interface MealPreferences {
+  dietary_restrictions: string[]
+  cuisine_preferences: string[]
+  family_size: number
+  budget: 'budget' | 'moderate' | 'premium'
+}
+
+export interface GeneratedMealSlot {
+  mealType: MealType
+  title: string
+  isExisting: boolean
+  recipeId?: string
+  recipe?: GeneratedRecipe
+}
+
+export interface GeneratedMealDay {
+  date: string
+  meals: GeneratedMealSlot[]
+}
+
+export interface GeneratedMealPlan {
+  days: GeneratedMealDay[]
+}
