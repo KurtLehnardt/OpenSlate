@@ -28,7 +28,6 @@ import {
 import type { NotificationPreferences } from '@/types/database'
 
 interface NotificationSettingsProps {
-  memberId: string
   householdId: string
   preferences: NotificationPreferences
 }
@@ -65,7 +64,6 @@ function Toggle({
 }
 
 export function NotificationSettings({
-  memberId,
   householdId,
   preferences,
 }: NotificationSettingsProps) {
@@ -91,7 +89,6 @@ export function NotificationSettings({
       formData.set('p256dh', json.keys?.p256dh ?? '')
       formData.set('auth', json.keys?.auth ?? '')
       formData.set('userAgent', navigator.userAgent)
-      formData.set('memberId', memberId)
       formData.set('householdId', householdId)
       const result = await savePushSubscription(formData)
       if (result.error) {
@@ -114,7 +111,7 @@ export function NotificationSettings({
     setSaving(true)
     try {
       const formData = new FormData()
-      formData.set('memberId', memberId)
+      formData.set('householdId', householdId)
       formData.set('event_reminders', String(eventReminders))
       formData.set('event_reminder_minutes', eventReminderMinutes)
       formData.set('task_digest', String(taskDigest))

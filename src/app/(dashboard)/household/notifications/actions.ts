@@ -162,7 +162,7 @@ export async function updateNotificationPreferences(formData: FormData) {
 
   const admin = createAdminClient()
 
-  const memberId = formData.get('memberId') as string
+  const householdId = formData.get('householdId') as string
   const eventReminders = formData.get('event_reminders') === 'true'
   const eventReminderMinutes = parseInt(
     formData.get('event_reminder_minutes') as string,
@@ -173,17 +173,19 @@ export async function updateNotificationPreferences(formData: FormData) {
   const quietHoursStart = (formData.get('quiet_hours_start') as string) || null
   const quietHoursEnd = (formData.get('quiet_hours_end') as string) || null
 
-  if (!memberId) return { error: 'Missing member ID' }
+  if (!householdId) return { error: 'Missing household ID' }
 
-  // Verify caller owns this member record
-  const { data: member } = await admin
+  // Derive member ID from auth — never trust a client-supplied memberId
+  const { data: callerMember } = await admin
     .from('members')
-    .select('id, household_id, user_id')
-    .eq('id', memberId)
+    .select('id')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
     .single()
 
-  if (!member) return { error: 'Member not found' }
-  if (member.user_id !== user.id) return { error: 'Not authorized' }
+  if (!callerMember) return { error: 'You are not a member of this household' }
+
+  const memberId = callerMember.id
 
   const { error } = await admin
     .from('notification_preferences')

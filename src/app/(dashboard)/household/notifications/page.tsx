@@ -60,7 +60,6 @@ export default async function NotificationsPage() {
         </p>
       </div>
       <NotificationSettings
-        memberId={currentMember.id}
         householdId={currentMember.household_id}
         preferences={preferences ?? defaultPreferences}
       />

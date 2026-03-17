@@ -105,22 +105,13 @@ export async function GET(request: NextRequest) {
 
         // Check quiet hours (using household timezone)
         if (prefs?.quiet_hours_start && prefs?.quiet_hours_end) {
-          // Fetch the household timezone for this member
-          const { data: memberRecord } = await admin
-            .from('members')
-            .select('household_id')
-            .eq('id', memberId)
-            .single()
-
           let timezone = 'America/Los_Angeles'
-          if (memberRecord) {
-            const { data: hhRecord } = await admin
-              .from('households')
-              .select('timezone')
-              .eq('id', memberRecord.household_id)
-              .single()
-            if (hhRecord?.timezone) timezone = hhRecord.timezone
-          }
+          const { data: hhRecord } = await admin
+            .from('households')
+            .select('timezone')
+            .eq('id', event.household_id)
+            .single()
+          if (hhRecord?.timezone) timezone = hhRecord.timezone
 
           const tz = getTimeInTimezone(now, timezone)
           const nowTimeStr = `${String(tz.hours).padStart(2, '0')}:${String(tz.minutes).padStart(2, '0')}`
