@@ -1,9 +1,10 @@
 'use client'
 
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback, useEffect, useRef } from 'react'
 import { Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useHousehold } from '@/lib/hooks/use-household'
+import { useRealtime } from '@/lib/hooks/use-realtime'
 import { getEvents } from '@/app/(dashboard)/calendar/actions'
 import { expandRecurringEvents, type EventInstance } from '@/lib/recurrence'
 import { CalendarHeader, type CalendarViewType } from './calendar-header'
@@ -127,6 +128,19 @@ export function CalendarView({
   useEffect(() => {
     fetchEvents()
   }, [fetchEvents])
+
+  // Realtime sync: re-fetch events on any change to keep member data intact
+  const fetchRef = useRef(fetchEvents)
+  fetchRef.current = fetchEvents
+
+  useRealtime({
+    table: 'events',
+    filter: `household_id=eq.${household.id}`,
+    onInsert: () => fetchRef.current(),
+    onUpdate: () => fetchRef.current(),
+    onDelete: () => fetchRef.current(),
+    enabled: !!household.id,
+  })
 
   // Filter and expand events
   const filteredEvents = events.filter(
