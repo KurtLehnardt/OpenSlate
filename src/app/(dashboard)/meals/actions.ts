@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { generateRecipe, generateMealPlan } from '@/lib/ai'
+import { generateRecipe, generateMealPlan, parseRecipeFromText } from '@/lib/ai'
 import type {
   RecipeIngredient,
   GeneratedRecipe,
@@ -756,6 +756,41 @@ async function checkAndIncrementAILimit(
   }
 
   return { error: 'Rate limit check failed due to contention, please try again' }
+}
+
+// ---------------------------------------------------------------------------
+// AI Recipe Parsing (Paste Recipe)
+// ---------------------------------------------------------------------------
+
+export async function parseRecipeText(formData: FormData) {
+  const user = await getAuthUser()
+  if (!user) return { error: 'Not authenticated' }
+
+  const admin = createAdminClient()
+
+  const householdId = formData.get('householdId') as string
+  const text = formData.get('text') as string
+
+  if (!text?.trim()) return { error: 'Recipe text is required' }
+
+  const { data: callerMember } = await admin
+    .from('members')
+    .select('id')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) return { error: 'You are not a member of this household' }
+
+  const limitResult = await checkAndIncrementAILimit(admin, householdId)
+  if (limitResult.error) return { error: limitResult.error }
+
+  try {
+    const recipe = await parseRecipeFromText(text.trim())
+    return { recipe, remaining: limitResult.remaining }
+  } catch (e) {
+    return { error: (e as Error).message }
+  }
 }
 
 // ---------------------------------------------------------------------------

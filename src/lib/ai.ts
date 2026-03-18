@@ -165,6 +165,34 @@ IMPORTANT RULES:
   return plan
 }
 
+/**
+ * Parse raw recipe text (from a blog, website, etc.) into a structured recipe.
+ */
+export async function parseRecipeFromText(text: string): Promise<GeneratedRecipe> {
+  const ai = getClient()
+
+  const response = await ai.messages.create({
+    model: MODEL,
+    max_tokens: 4096,
+    system: `You are a recipe parser. The user will paste raw text from a recipe blog or website. Extract and return ONLY a JSON object with: title, description (1 sentence), ingredients (array of {item, quantity, unit}), instructions (array of step strings), tags (array of relevant tags like 'vegetarian', 'quick', 'dessert', etc.). Parse ingredient quantities, units, and item names accurately. If the text includes a recipe title, use it. If not, infer one. Return raw JSON only, no markdown fences.`,
+    messages: [{ role: 'user', content: text }],
+  })
+
+  const responseText = response.content[0]
+  if (responseText.type !== 'text') {
+    throw new Error('Unexpected response type from AI')
+  }
+
+  const recipe = parseJsonResponse<GeneratedRecipe>(responseText.text)
+
+  // Validate required fields
+  if (!recipe.title || !recipe.description || !Array.isArray(recipe.ingredients) || !Array.isArray(recipe.instructions) || !Array.isArray(recipe.tags)) {
+    throw new Error('AI response missing required recipe fields')
+  }
+
+  return recipe
+}
+
 const EXTRACTION_SYSTEM_PROMPT =
   "Extract all events, tasks/chores, and list items from this image. Return ONLY a JSON object with an 'items' array. Each item has: type ('event'|'task'|'list_item'), confidence (0-1), and data object. Events: {title, date (YYYY-MM-DD), start_time (HH:MM), end_time (HH:MM), location, description, all_day}. Tasks: {title, description, category}. List items: {title, list_name}."
 
