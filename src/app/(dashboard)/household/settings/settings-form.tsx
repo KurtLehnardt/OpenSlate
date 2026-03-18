@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -35,6 +35,11 @@ import { useTheme } from '@/lib/hooks/use-theme'
 import type { ThemeMode } from '@/components/providers/theme-provider'
 import { SyncedCalendarsSection } from '@/components/settings/synced-calendars-section'
 import type { GroceryService } from '@/lib/grocery'
+import {
+  getHouseholdGroceryConnection,
+  connectGrocery,
+  disconnectGrocery,
+} from '@/app/(dashboard)/lists/grocery-actions'
 
 const THEME_OPTIONS: { value: ThemeMode; label: string }[] = [
   { value: 'light', label: 'Light' },
@@ -409,6 +414,50 @@ export function SettingsForm({
   const [preferredDeliveryService, setPreferredDeliveryService] = useState<string>(
     typeof ssSettings.preferred_delivery_service === 'string' ? ssSettings.preferred_delivery_service : 'walmart'
   )
+
+  // Grocery connection state
+  const [groceryConnected, setGroceryConnected] = useState<boolean | null>(null)
+  const [groceryConnecting, setGroceryConnecting] = useState(false)
+
+  useEffect(() => {
+    getHouseholdGroceryConnection(household.id).then((result) => {
+      setGroceryConnected(result.connected)
+    }).catch(() => {
+      setGroceryConnected(false)
+    })
+  }, [household.id])
+
+  async function handleGroceryConnect() {
+    setGroceryConnecting(true)
+    try {
+      const result = await connectGrocery(household.id, 'stub-oauth-code')
+      if (result.error) {
+        alert(result.error)
+      } else {
+        setGroceryConnected(true)
+      }
+    } catch {
+      alert('Failed to connect grocery service')
+    } finally {
+      setGroceryConnecting(false)
+    }
+  }
+
+  async function handleGroceryDisconnect() {
+    setGroceryConnecting(true)
+    try {
+      const result = await disconnectGrocery(household.id)
+      if (result.error) {
+        alert(result.error)
+      } else {
+        setGroceryConnected(false)
+      }
+    } catch {
+      alert('Failed to disconnect grocery service')
+    } finally {
+      setGroceryConnecting(false)
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -825,6 +874,33 @@ export function SettingsForm({
               </SelectContent>
             </Select>
           </div>
+          <div className="flex items-center gap-3">
+            <div
+              className={`h-2.5 w-2.5 rounded-full ${
+                groceryConnected ? 'bg-green-500' : 'bg-muted-foreground/40'
+              }`}
+            />
+            <span className="text-sm">
+              {groceryConnected === null
+                ? 'Checking connection...'
+                : groceryConnected
+                  ? 'Connected'
+                  : 'Not connected'}
+            </span>
+          </div>
+          <Button
+            type="button"
+            variant={groceryConnected ? 'outline' : 'default'}
+            className="min-h-[48px]"
+            disabled={groceryConnecting || groceryConnected === null}
+            onClick={groceryConnected ? handleGroceryDisconnect : handleGroceryConnect}
+          >
+            {groceryConnecting
+              ? 'Working...'
+              : groceryConnected
+                ? 'Disconnect'
+                : 'Connect'}
+          </Button>
           <p className="text-xs text-muted-foreground">
             This setting controls which service the &quot;Send to&quot; buttons use throughout the app.
           </p>

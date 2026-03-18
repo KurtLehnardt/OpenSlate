@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import { useRouter } from 'next/navigation'
 import { Loader2, ShoppingCart, ExternalLink, QrCode, Check, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -54,6 +55,7 @@ export function GroceryExportDialog({
   const [totalCents, setTotalCents] = useState<number>(0)
   const [showQr, setShowQr] = useState(false)
 
+  const router = useRouter()
   const config = getServiceConfig(serviceName)
   const displayName = config?.name ?? 'Grocery Service'
   const brandColor = config?.color ?? '#0071CE'
@@ -204,13 +206,24 @@ export function GroceryExportDialog({
             <div className="flex flex-col items-center justify-center py-12 gap-3">
               <X className="size-8 text-destructive" />
               <p className="text-sm text-destructive">{error}</p>
-              <Button
-                variant="outline"
-                className="min-h-[48px]"
-                onClick={() => onOpenChange(false)}
-              >
-                Close
-              </Button>
+              <div className="flex gap-2">
+                <Button
+                  variant="outline"
+                  className="min-h-[48px]"
+                  onClick={() => onOpenChange(false)}
+                >
+                  Close
+                </Button>
+                <Button
+                  className="min-h-[48px]"
+                  onClick={() => {
+                    onOpenChange(false)
+                    router.push('/household/settings')
+                  }}
+                >
+                  Go to Settings
+                </Button>
+              </div>
             </div>
           )}
 
