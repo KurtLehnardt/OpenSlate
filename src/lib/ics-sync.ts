@@ -1,4 +1,3 @@
-import * as ical from 'node-ical'
 import type { VEvent, ParameterValue } from 'node-ical'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database, SyncedCalendar } from '@/types/database'
@@ -31,6 +30,7 @@ export async function fetchAndParseICS(url: string): Promise<ParsedICSEvent[]> {
     throw new Error(urlCheck.error ?? 'Invalid URL')
   }
 
+  const ical = await import('node-ical')
   const data = await ical.async.fromURL(url)
   const events: ParsedICSEvent[] = []
 
