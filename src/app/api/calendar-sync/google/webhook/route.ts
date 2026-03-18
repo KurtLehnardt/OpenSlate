@@ -23,7 +23,7 @@ export async function POST(request: NextRequest) {
 
   // Verify the channel token against our stored secret
   const webhookSecret = process.env.GOOGLE_WEBHOOK_SECRET
-  if (webhookSecret && channelToken !== webhookSecret) {
+  if (!webhookSecret || channelToken !== webhookSecret) {
     // Token mismatch — reject but still return 200 to stop retries
     console.warn(`Webhook token mismatch for channel ${channelId}`)
     return NextResponse.json({ ok: true }, { status: 200 })

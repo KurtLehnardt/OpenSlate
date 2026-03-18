@@ -18,23 +18,34 @@ export async function POST(request: NextRequest) {
 
   const admin = createAdminClient()
 
+  let householdId: string | undefined
+  let calendarId: string | undefined
+  try {
+    const body = await request.json()
+    householdId = body.householdId
+    calendarId = body.calendarId
+  } catch {
+    // body parse failed
+  }
+
+  if (!householdId) {
+    return NextResponse.json({ error: 'householdId is required' }, { status: 400 })
+  }
+
+  // Find member scoped to household
   const { data: member } = await admin
     .from('members')
-    .select('id, household_id')
+    .select('id, household_id, role')
     .eq('user_id', user.id)
-    .limit(1)
+    .eq('household_id', householdId)
     .single()
 
   if (!member) {
     return NextResponse.json({ error: 'Member not found' }, { status: 404 })
   }
 
-  let calendarId: string | undefined
-  try {
-    const body = await request.json()
-    calendarId = body.calendarId
-  } catch {
-    // calendarId is optional — disconnect all if not provided
+  if (member.role !== 'admin') {
+    return NextResponse.json({ error: 'Only admins can disconnect calendars' }, { status: 403 })
   }
 
   // Build query to find synced calendars

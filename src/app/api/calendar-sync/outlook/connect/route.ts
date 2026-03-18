@@ -34,19 +34,23 @@ export async function GET(request: Request) {
 
   const admin = createAdminClient()
 
-  const memberQuery = admin
-    .from('members')
-    .select('id, household_id')
-    .eq('user_id', user.id)
-
-  if (householdId) {
-    memberQuery.eq('household_id', householdId)
+  if (!householdId) {
+    return NextResponse.json({ error: 'householdId query param is required' }, { status: 400 })
   }
 
-  const { data: member } = await memberQuery.limit(1).single()
+  const { data: member } = await admin
+    .from('members')
+    .select('id, household_id, role')
+    .eq('user_id', user.id)
+    .eq('household_id', householdId)
+    .single()
 
   if (!member) {
     return NextResponse.json({ error: 'Member not found' }, { status: 404 })
+  }
+
+  if (member.role !== 'admin') {
+    return NextResponse.json({ error: 'Only admins can connect calendars' }, { status: 403 })
   }
 
   const clientId = process.env.MICROSOFT_CLIENT_ID

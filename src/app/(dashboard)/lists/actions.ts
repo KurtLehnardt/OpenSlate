@@ -587,6 +587,26 @@ export async function reorderItems(items: { id: string; sort_order: number }[]) 
     return { error: 'You are not a member of this household' }
   }
 
+  // Validate all items belong to the same list
+  const itemIds = items.map((i) => i.id)
+  const { data: fetchedItems, error: fetchItemsError } = await admin
+    .from('list_items')
+    .select('id, list_id')
+    .in('id', itemIds)
+
+  if (fetchItemsError || !fetchedItems) {
+    return { error: 'Failed to verify items' }
+  }
+
+  if (fetchedItems.length !== itemIds.length) {
+    return { error: 'One or more items not found' }
+  }
+
+  const uniqueListIds = new Set(fetchedItems.map((i) => i.list_id))
+  if (uniqueListIds.size !== 1 || !uniqueListIds.has(firstItem.list_id)) {
+    return { error: 'All items must belong to the same list' }
+  }
+
   // Batch update sort orders
   const results = await Promise.all(
     items.map(({ id, sort_order }) =>
