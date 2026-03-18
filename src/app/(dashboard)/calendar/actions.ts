@@ -3,6 +3,33 @@
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
+import {
+  pushEventToGoogle,
+  updateEventOnGoogle,
+  deleteEventOnGoogle,
+} from '@/lib/google-calendar-write'
+import type { Event, SyncedCalendar } from '@/types/database'
+import type { SupabaseClient } from '@supabase/supabase-js'
+
+/**
+ * Find a write-back-enabled Google calendar for a household.
+ */
+async function findWriteBackCalendar(
+  householdId: string,
+  admin: SupabaseClient
+): Promise<SyncedCalendar | null> {
+  const { data } = await admin
+    .from('synced_calendars')
+    .select('*')
+    .eq('household_id', householdId)
+    .eq('provider', 'google')
+    .eq('write_back_enabled', true)
+    .eq('is_active', true)
+    .limit(1)
+    .single()
+
+  return data ?? null
+}
 
 export async function createEvent(formData: FormData) {
   const supabase = await createClient()
@@ -70,6 +97,16 @@ export async function createEvent(formData: FormData) {
 
   if (error) {
     return { error: error.message }
+  }
+
+  // Fire-and-forget: push to Google if write-back enabled
+  if (event) {
+    Promise.resolve().then(async () => {
+      const cal = await findWriteBackCalendar(householdId, admin)
+      if (cal) {
+        await pushEventToGoogle(event as Event, cal, admin)
+      }
+    }).catch(console.error)
   }
 
   revalidatePath('/calendar')
@@ -154,6 +191,17 @@ export async function updateEvent(formData: FormData) {
     return { error: error.message }
   }
 
+  // Fire-and-forget: update on Google if two-way linked
+  if (event && (event as Event).google_event_id) {
+    Promise.resolve().then(async () => {
+      const typedEvent = event as Event
+      const cal = await findWriteBackCalendar(existingEvent.household_id, admin)
+      if (cal && typedEvent.google_event_id) {
+        await updateEventOnGoogle(typedEvent, typedEvent.google_event_id, cal, admin)
+      }
+    }).catch(console.error)
+  }
+
   revalidatePath('/calendar')
   return { success: true, event }
 }
@@ -171,21 +219,21 @@ export async function deleteEvent(eventId: string) {
 
   const admin = createAdminClient()
 
-  // Verify the event exists and caller has access
-  const { data: existingEvent } = await admin
+  // Verify the event exists and caller has access — also read google_event_id for write-back
+  const { data: existingDeleteEvent } = await admin
     .from('events')
-    .select('household_id')
+    .select('household_id, google_event_id')
     .eq('id', eventId)
     .single()
 
-  if (!existingEvent) {
+  if (!existingDeleteEvent) {
     return { error: 'Event not found' }
   }
 
   const { data: callerMember } = await admin
     .from('members')
     .select('id, role')
-    .eq('household_id', existingEvent.household_id)
+    .eq('household_id', existingDeleteEvent.household_id)
     .eq('user_id', user.id)
     .single()
 
@@ -197,10 +245,23 @@ export async function deleteEvent(eventId: string) {
     return { error: 'Only admins can delete events' }
   }
 
+  const savedGoogleEventId = existingDeleteEvent.google_event_id
+  const savedHouseholdId = existingDeleteEvent.household_id
+
   const { error } = await admin.from('events').delete().eq('id', eventId)
 
   if (error) {
     return { error: error.message }
+  }
+
+  // Fire-and-forget: delete from Google if two-way linked
+  if (savedGoogleEventId) {
+    Promise.resolve().then(async () => {
+      const cal = await findWriteBackCalendar(savedHouseholdId, admin)
+      if (cal) {
+        await deleteEventOnGoogle(savedGoogleEventId, cal, admin)
+      }
+    }).catch(console.error)
   }
 
   revalidatePath('/calendar')

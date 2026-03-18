@@ -1,6 +1,7 @@
 import { randomUUID } from 'crypto'
 import { encrypt, decrypt } from '@/lib/crypto'
-import type { SyncedCalendar } from '@/types/database'
+import { updateEventOnGoogle } from '@/lib/google-calendar-write'
+import type { SyncedCalendar, Event } from '@/types/database'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 interface GoogleTokenRefreshResponse {
@@ -27,6 +28,7 @@ interface GoogleEvent {
   recurrence?: string[]
   colorId?: string
   status?: string
+  updated?: string
 }
 
 interface GoogleEventsListResponse {
@@ -230,6 +232,96 @@ export async function syncGoogleCalendar(
         error
       )
       throw error
+    }
+  }
+
+  // 3b. Two-way conflict resolution for events linked via google_event_id
+  if (events.length > 0) {
+    const googleEventIds = events.map((e) => e.id)
+
+    // Find local events that are two-way linked to any of the fetched Google events
+    const { data: linkedEvents } = await admin
+      .from('events')
+      .select('*')
+      .in('google_event_id', googleEventIds)
+      .eq('household_id', syncedCalendar.household_id)
+
+    if (linkedEvents && linkedEvents.length > 0) {
+      const googleEventMap = new Map(events.map((e) => [e.id, e]))
+
+      for (const localEvent of linkedEvents as Event[]) {
+        const googleEvent = googleEventMap.get(localEvent.google_event_id!)
+        if (!googleEvent || !googleEvent.updated) continue
+
+        const googleUpdated = new Date(googleEvent.updated).getTime()
+        const localUpdated = new Date(localEvent.updated_at).getTime()
+
+        const localData = {
+          title: localEvent.title,
+          description: localEvent.description,
+          location: localEvent.location,
+          start_time: localEvent.start_time,
+          end_time: localEvent.end_time,
+          all_day: localEvent.all_day,
+        }
+
+        const remoteData = {
+          title: googleEvent.summary || '(No title)',
+          description: googleEvent.description || null,
+          location: googleEvent.location || null,
+          start_time: googleEvent.start.dateTime || googleEvent.start.date || '',
+          end_time: googleEvent.end.dateTime || googleEvent.end.date || '',
+          all_day: !googleEvent.start.dateTime,
+        }
+
+        if (googleUpdated > localUpdated) {
+          // Remote wins — update local event
+          await admin
+            .from('events')
+            .update({
+              title: remoteData.title,
+              description: remoteData.description,
+              location: remoteData.location,
+              start_time: remoteData.start_time,
+              end_time: remoteData.end_time,
+              all_day: remoteData.all_day,
+              recurrence_rule: googleEvent.recurrence?.[0] || null,
+            })
+            .eq('id', localEvent.id)
+
+          await admin.from('sync_conflict_log').insert({
+            event_id: localEvent.id,
+            synced_calendar_id: syncedCalendar.id,
+            local_data: localData as unknown as Record<string, unknown>,
+            remote_data: remoteData as unknown as Record<string, unknown>,
+            winner: 'remote',
+          })
+        } else if (localUpdated > googleUpdated) {
+          // Local wins — push local version to Google
+          try {
+            await updateEventOnGoogle(
+              localEvent,
+              localEvent.google_event_id!,
+              syncedCalendar,
+              admin
+            )
+          } catch (err) {
+            console.error(
+              `Failed to push local event ${localEvent.id} to Google:`,
+              err
+            )
+          }
+
+          await admin.from('sync_conflict_log').insert({
+            event_id: localEvent.id,
+            synced_calendar_id: syncedCalendar.id,
+            local_data: localData as unknown as Record<string, unknown>,
+            remote_data: remoteData as unknown as Record<string, unknown>,
+            winner: 'local',
+          })
+        }
+        // If timestamps are equal, no conflict — skip
+      }
     }
   }
 
