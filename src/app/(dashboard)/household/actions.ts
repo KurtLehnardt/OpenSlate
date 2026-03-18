@@ -89,6 +89,9 @@ export async function updateHousehold(formData: FormData) {
   const ssCycleInterval = formData.get('screensaver_cycle_interval') as string | null
   const ssTransition = formData.get('screensaver_transition') as string | null
 
+  // Theme
+  const themeValue = formData.get('theme') as string | null
+
   // Meal preference settings
   const mealDietaryRaw = formData.get('meal_dietary_restrictions') as string | null
   const mealCuisineRaw = formData.get('meal_cuisine_preferences') as string | null
@@ -115,8 +118,9 @@ export async function updateHousehold(formData: FormData) {
   // Merge screensaver + meal settings into existing JSONB settings
   const hasScreensaverSettings = ssIdleTimeout !== null || ssCycleInterval !== null || ssTransition !== null
   const hasMealSettings = mealDietaryRaw !== null || mealCuisineRaw !== null || mealFamilySizeRaw !== null || mealBudget !== null || preferredDeliveryService !== null
+  const hasTheme = themeValue !== null
   let mergedSettings: Record<string, unknown> | undefined
-  if (hasScreensaverSettings || hasMealSettings) {
+  if (hasScreensaverSettings || hasMealSettings || hasTheme) {
     const { data: existing } = await admin
       .from('households')
       .select('settings')
@@ -142,6 +146,9 @@ export async function updateHousehold(formData: FormData) {
     if (mealFamilySizeRaw !== null) mergedSettings.meal_family_size = Math.min(20, Math.max(1, Number(mealFamilySizeRaw) || 4))
     if (mealBudget !== null) mergedSettings.meal_budget = mealBudget
     if (preferredDeliveryService !== null) mergedSettings.preferred_delivery_service = preferredDeliveryService
+
+    // Theme
+    if (themeValue !== null) mergedSettings.theme = themeValue
   }
 
   const updatePayload: Record<string, unknown> = {

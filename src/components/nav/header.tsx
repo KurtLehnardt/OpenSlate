@@ -2,14 +2,37 @@
 
 import { useHousehold } from '@/lib/hooks/use-household'
 import { useParentalLock } from '@/lib/hooks/use-parental-lock'
+import { useTheme } from '@/lib/hooks/use-theme'
 import { ConnectionStatus } from '@/components/ui/connection-status'
 import { OfflineIndicator } from '@/components/nav/offline-indicator'
 import { WeatherWidget } from '@/components/weather/weather-widget'
-import { LockKeyholeIcon, UnlockKeyholeIcon } from 'lucide-react'
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+} from '@/components/ui/dropdown-menu'
+import { LockKeyholeIcon, UnlockKeyholeIcon, Sun, Moon, Contrast, Palette, SunMoon } from 'lucide-react'
+import type { ThemeMode } from '@/components/providers/theme-provider'
+
+const THEME_MODES: { value: ThemeMode; label: string; icon: typeof Sun }[] = [
+  { value: 'light', label: 'Light', icon: Sun },
+  { value: 'dark', label: 'Dark', icon: Moon },
+  { value: 'high-contrast', label: 'High Contrast', icon: Contrast },
+  { value: 'sepia', label: 'Sepia', icon: Palette },
+  { value: 'auto', label: 'Auto', icon: SunMoon },
+]
+
+function getThemeIcon(mode: ThemeMode) {
+  const entry = THEME_MODES.find((t) => t.value === mode)
+  const Icon = entry?.icon ?? Sun
+  return <Icon className="h-4 w-4" />
+}
 
 export function Header() {
   const { household } = useHousehold()
   const { isEnabled, isLocked, unlock } = useParentalLock()
+  const { mode, setMode } = useTheme()
 
   return (
     <header className="flex items-center justify-between px-3 py-2 border-b bg-background lg:px-6 lg:py-3">
@@ -17,6 +40,34 @@ export function Header() {
         {household.name}
       </h2>
       <div className="flex items-center gap-2 lg:gap-3 text-sm text-muted-foreground">
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={
+              <button
+                type="button"
+                className="flex items-center justify-center rounded-md p-2 min-w-[40px] min-h-[40px] lg:min-w-[48px] lg:min-h-[48px] transition-colors hover:bg-muted"
+                aria-label="Change theme"
+              />
+            }
+          >
+            {getThemeIcon(mode)}
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" sideOffset={4}>
+            {THEME_MODES.map((t) => {
+              const Icon = t.icon
+              return (
+                <DropdownMenuItem
+                  key={t.value}
+                  onClick={() => setMode(t.value)}
+                  className={mode === t.value ? 'bg-accent text-accent-foreground' : ''}
+                >
+                  <Icon className="h-4 w-4" />
+                  {t.label}
+                </DropdownMenuItem>
+              )
+            })}
+          </DropdownMenuContent>
+        </DropdownMenu>
         {isEnabled && (
           <button
             type="button"
