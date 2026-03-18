@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useScreensaver, type TransitionStyle, type ScreensaverPhoto } from '@/lib/hooks/use-screensaver'
 import { useHousehold } from '@/lib/hooks/use-household'
+import { Volume2, VolumeX } from 'lucide-react'
 
 // ---------------------------------------------------------------------------
 // Clock overlay
@@ -112,6 +113,102 @@ function PhotoSlide({
 }
 
 // ---------------------------------------------------------------------------
+// Video slide
+// ---------------------------------------------------------------------------
+function VideoSlide({
+  photo,
+  state,
+  muted,
+  onEnded,
+  onToggleMute,
+}: {
+  photo: ScreensaverPhoto
+  state: 'current' | 'next' | 'hidden'
+  muted: boolean
+  onEnded: () => void
+  onToggleMute: (e: React.MouseEvent | React.TouchEvent) => void
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const isVisible = state === 'current'
+
+  useEffect(() => {
+    if (!videoRef.current) return
+    if (isVisible) {
+      videoRef.current.currentTime = 0
+      videoRef.current.play().catch(() => {
+        // Autoplay may be blocked; silently ignore
+      })
+    } else {
+      videoRef.current.pause()
+    }
+  }, [isVisible])
+
+  useEffect(() => {
+    if (videoRef.current) {
+      videoRef.current.muted = muted
+    }
+  }, [muted])
+
+  return (
+    <div
+      style={{
+        position: 'absolute',
+        inset: 0,
+        opacity: isVisible ? 1 : 0,
+        transition: 'opacity 1s ease-in-out',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: '#000',
+      }}
+    >
+      <video
+        ref={videoRef}
+        src={photo.url}
+        style={{
+          width: '100%',
+          height: '100%',
+          objectFit: 'contain',
+        }}
+        muted={muted}
+        playsInline
+        onEnded={onEnded}
+      />
+      {/* Mute/unmute indicator */}
+      {isVisible && (
+        <button
+          type="button"
+          onClick={onToggleMute}
+          onTouchStart={onToggleMute}
+          style={{
+            position: 'absolute',
+            bottom: '5rem',
+            left: '2rem',
+            background: 'rgba(0,0,0,0.5)',
+            border: 'none',
+            borderRadius: '50%',
+            width: '3rem',
+            height: '3rem',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            cursor: 'pointer',
+            zIndex: 3,
+          }}
+          aria-label={muted ? 'Unmute video' : 'Mute video'}
+        >
+          {muted ? (
+            <VolumeX style={{ width: '1.25rem', height: '1.25rem', color: 'rgba(255,255,255,0.7)' }} />
+          ) : (
+            <Volume2 style={{ width: '1.25rem', height: '1.25rem', color: 'rgba(255,255,255,0.7)' }} />
+          )}
+        </button>
+      )}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
 // Main screensaver component
 // ---------------------------------------------------------------------------
 export function Screensaver() {
@@ -121,35 +218,58 @@ export function Screensaver() {
   const [currentIndex, setCurrentIndex] = useState(0)
   const [nextIndex, setNextIndex] = useState(1)
   const [showNext, setShowNext] = useState(false)
+  const [videoMuted, setVideoMuted] = useState(true)
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
-  // Preload next image
+  const currentItem = photos[currentIndex] as ScreensaverPhoto | undefined
+  const nextItem = photos[nextIndex] as ScreensaverPhoto | undefined
+  const currentIsVideo = currentItem?.type === 'video'
+
+  // Advance to next item
+  const advanceToNext = useCallback(() => {
+    if (photos.length <= 1) return
+    setShowNext(true)
+    setNextIndex((prev) => (prev + 1) % photos.length)
+
+    // After transition completes, swap current to next
+    setTimeout(() => {
+      setCurrentIndex((prev) => (prev + 1) % photos.length)
+      setShowNext(false)
+    }, 1200)
+  }, [photos.length])
+
+  // Preload next image (only for photos)
   useEffect(() => {
     if (!isActive || photos.length === 0) return
     const idx = (currentIndex + 1) % photos.length
-    const img = new Image()
-    img.src = photos[idx].url
+    const nextPhoto = photos[idx]
+    if (nextPhoto?.type !== 'video') {
+      const img = new Image()
+      img.src = nextPhoto.url
+    }
   }, [isActive, currentIndex, photos])
 
-  // Photo cycling
+  // Photo cycling — only for photo items (videos advance on onEnded)
   useEffect(() => {
     if (!isActive || photos.length <= 1) return
 
-    intervalRef.current = setInterval(() => {
-      setShowNext(true)
-      setNextIndex((prev) => (prev + 1) % photos.length)
+    // If current item is a video, don't start interval — video ends via onEnded
+    if (currentIsVideo) {
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current)
+        intervalRef.current = null
+      }
+      return
+    }
 
-      // After transition completes, swap current to next
-      setTimeout(() => {
-        setCurrentIndex((prev) => (prev + 1) % photos.length)
-        setShowNext(false)
-      }, 1200)
+    intervalRef.current = setInterval(() => {
+      advanceToNext()
     }, interval)
 
     return () => {
       if (intervalRef.current) clearInterval(intervalRef.current)
     }
-  }, [isActive, photos.length, interval])
+  }, [isActive, photos.length, interval, currentIsVideo, advanceToNext])
 
   // Reset indices when becoming active
   useEffect(() => {
@@ -157,8 +277,25 @@ export function Screensaver() {
       setCurrentIndex(0)
       setNextIndex(1)
       setShowNext(false)
+      setVideoMuted(true)
     }
   }, [isActive])
+
+  // Handle video ended
+  const handleVideoEnded = useCallback(() => {
+    advanceToNext()
+  }, [advanceToNext])
+
+  // Handle mute toggle — stop event propagation so it doesn't dismiss screensaver
+  const handleToggleMute = useCallback((e: React.MouseEvent | React.TouchEvent) => {
+    e.stopPropagation()
+    setVideoMuted((prev) => !prev)
+  }, [])
+
+  // Dismiss handler that ignores clicks on the mute button
+  const handleDismiss = useCallback(() => {
+    dismiss()
+  }, [dismiss])
 
   if (!isActive) return null
 
@@ -167,12 +304,12 @@ export function Screensaver() {
   return (
     <>
       <div
-        onClick={dismiss}
-        onTouchStart={dismiss}
+        onClick={handleDismiss}
+        onTouchStart={handleDismiss}
         role="button"
         tabIndex={0}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') dismiss()
+          if (e.key === 'Enter' || e.key === ' ') handleDismiss()
         }}
         aria-label="Tap to dismiss screensaver"
         style={{
@@ -188,17 +325,41 @@ export function Screensaver() {
       >
         {hasPhotos ? (
           <>
-            <PhotoSlide
-              photo={photos[currentIndex]}
-              state="current"
-              transition={transition}
-            />
-            {showNext && photos.length > 1 && (
-              <PhotoSlide
-                photo={photos[nextIndex]}
-                state={showNext ? 'current' : 'next'}
-                transition={transition}
-              />
+            {/* Current item */}
+            {currentItem && (
+              currentItem.type === 'video' ? (
+                <VideoSlide
+                  photo={currentItem}
+                  state="current"
+                  muted={videoMuted}
+                  onEnded={handleVideoEnded}
+                  onToggleMute={handleToggleMute}
+                />
+              ) : (
+                <PhotoSlide
+                  photo={currentItem}
+                  state="current"
+                  transition={transition}
+                />
+              )
+            )}
+            {/* Next item (during transition) */}
+            {showNext && nextItem && photos.length > 1 && (
+              nextItem.type === 'video' ? (
+                <VideoSlide
+                  photo={nextItem}
+                  state={showNext ? 'current' : 'next'}
+                  muted={videoMuted}
+                  onEnded={handleVideoEnded}
+                  onToggleMute={handleToggleMute}
+                />
+              ) : (
+                <PhotoSlide
+                  photo={nextItem}
+                  state={showNext ? 'current' : 'next'}
+                  transition={transition}
+                />
+              )
             )}
           </>
         ) : (

@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { Trash2, FolderInput, X, Check } from 'lucide-react'
+import { Trash2, FolderInput, X, Check, Play } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -98,6 +98,8 @@ export function PhotoGrid({ media, albums, supabaseUrl, onChanged }: PhotoGridPr
     }
   }
 
+  const isVideo = (item: Media) => item.type === 'video'
+
   return (
     <div className="space-y-3">
       {/* Bulk action bar */}
@@ -176,6 +178,14 @@ export function PhotoGrid({ media, albums, supabaseUrl, onChanged }: PhotoGridPr
                 className="size-full object-cover"
                 loading="lazy"
               />
+              {/* Video play icon overlay */}
+              {isVideo(item) && (
+                <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                  <div className="size-8 rounded-full bg-black/50 flex items-center justify-center">
+                    <Play className="size-4 text-white ml-0.5" fill="white" />
+                  </div>
+                </div>
+              )}
               {isSelected && (
                 <div className="absolute top-1 right-1 size-5 rounded-full bg-primary text-primary-foreground flex items-center justify-center">
                   <Check className="size-3" />
@@ -196,12 +206,22 @@ export function PhotoGrid({ media, albums, supabaseUrl, onChanged }: PhotoGridPr
       <Dialog open={!!viewPhoto} onOpenChange={(open) => { if (!open) setViewPhoto(null) }}>
         <DialogContent className="sm:max-w-2xl p-0 overflow-hidden" showCloseButton>
           {viewPhoto && (
-            /* eslint-disable-next-line @next/next/no-img-element */
-            <img
-              src={getUrl(viewPhoto, false)}
-              alt=""
-              className="w-full max-h-[80vh] object-contain"
-            />
+            isVideo(viewPhoto) ? (
+              <video
+                src={getUrl(viewPhoto, false)}
+                className="w-full max-h-[80vh]"
+                controls
+                autoPlay
+                playsInline
+              />
+            ) : (
+              /* eslint-disable-next-line @next/next/no-img-element */
+              <img
+                src={getUrl(viewPhoto, false)}
+                alt=""
+                className="w-full max-h-[80vh] object-contain"
+              />
+            )
           )}
         </DialogContent>
       </Dialog>

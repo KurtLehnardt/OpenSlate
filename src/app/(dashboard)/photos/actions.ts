@@ -190,32 +190,53 @@ export async function uploadPhoto(formData: FormData) {
   const albumId = (formData.get('albumId') as string) || null
   const memberId = formData.get('memberId') as string
   const thumbnail = formData.get('thumbnail') as Blob | null
+  const mediaType = (formData.get('mediaType') as string) || 'photo'
+  const durationStr = formData.get('duration') as string | null
+  const duration = durationStr ? parseInt(durationStr, 10) : null
 
   if (!file) return { error: 'File is required' }
   if (!householdId) return { error: 'Household ID is required' }
 
-  // Server-side file size validation (5 MB limit)
-  if (file.size > 5 * 1024 * 1024) {
-    return { error: 'File too large. Maximum size is 5MB.' }
+  const isVideo = mediaType === 'video'
+
+  // Server-side file size validation
+  const maxSize = isVideo ? 50 * 1024 * 1024 : 5 * 1024 * 1024
+  if (file.size > maxSize) {
+    return { error: `File too large. Maximum size is ${isVideo ? '50MB' : '5MB'}.` }
   }
 
   // MIME type validation
-  const allowedTypes = ['image/webp', 'image/jpeg', 'image/png', 'image/gif', 'image/heic', 'image/heif']
-  if (!file.type?.startsWith('image/') || !allowedTypes.includes(file.type)) {
-    return { error: 'Invalid file type. Only images are allowed.' }
+  const allowedImageTypes = ['image/webp', 'image/jpeg', 'image/png', 'image/gif', 'image/heic', 'image/heif']
+  const allowedVideoTypes = ['video/mp4', 'video/webm', 'video/quicktime']
+
+  if (isVideo) {
+    if (!file.type?.startsWith('video/') || !allowedVideoTypes.includes(file.type)) {
+      return { error: 'Invalid video type. Allowed: MP4, WebM, QuickTime.' }
+    }
+  } else {
+    if (!file.type?.startsWith('image/') || !allowedImageTypes.includes(file.type)) {
+      return { error: 'Invalid file type. Only images are allowed.' }
+    }
   }
 
   const membership = await verifyMembership(admin, householdId, user.id)
   if ('error' in membership && !('member' in membership)) return { error: membership.error }
 
   const uuid = crypto.randomUUID()
-  const storagePath = `media/${householdId}/${uuid}.webp`
+
+  // Determine file extension and content type for storage
+  const ext = isVideo
+    ? (file.type === 'video/webm' ? 'webm' : 'mp4')
+    : 'webp'
+  const contentType = isVideo ? file.type : 'image/webp'
+
+  const storagePath = `media/${householdId}/${uuid}.${ext}`
   const thumbPath = `media/${householdId}/thumbs/${uuid}.webp`
 
-  // Upload full image
+  // Upload full file
   const { error: uploadError } = await admin.storage
     .from('media')
-    .upload(storagePath, file, { contentType: 'image/webp', upsert: false })
+    .upload(storagePath, file, { contentType, upsert: false })
 
   if (uploadError) return { error: uploadError.message }
 
@@ -236,10 +257,11 @@ export async function uploadPhoto(formData: FormData) {
     .from('media')
     .insert({
       household_id: householdId,
-      type: 'photo',
+      type: isVideo ? 'video' : 'photo',
       storage_path: storagePath,
       thumbnail_path: thumbnailPath,
       file_size_bytes: file.size,
+      duration_seconds: isVideo ? duration : null,
       album_id: albumId,
       uploaded_by: memberId || null,
     })
