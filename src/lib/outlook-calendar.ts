@@ -99,7 +99,7 @@ export async function fetchOutlookEvents(
   let nextLink: string | undefined
 
   // Build initial URL with $filter
-  const filter = `start/dateTime ge '${startDate}' and start/dateTime le '${endDate}'`
+  const filter = `start/dateTime ge ${startDate} and start/dateTime le ${endDate}`
   const params = new URLSearchParams({
     $filter: filter,
     $top: '250',

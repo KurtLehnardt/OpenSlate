@@ -99,14 +99,16 @@ export async function createEvent(formData: FormData) {
     return { error: error.message }
   }
 
-  // Fire-and-forget: push to Google if write-back enabled
+  // Write-back: push to Google if write-back enabled (awaited to survive serverless)
   if (event) {
-    Promise.resolve().then(async () => {
+    try {
       const cal = await findWriteBackCalendar(householdId, admin)
       if (cal) {
         await pushEventToGoogle(event as Event, cal, admin)
       }
-    }).catch(console.error)
+    } catch (err) {
+      console.error('Write-back to Google failed:', err)
+    }
   }
 
   revalidatePath('/calendar')
@@ -191,15 +193,17 @@ export async function updateEvent(formData: FormData) {
     return { error: error.message }
   }
 
-  // Fire-and-forget: update on Google if two-way linked
+  // Write-back: update on Google if two-way linked (awaited to survive serverless)
   if (event && (event as Event).google_event_id) {
-    Promise.resolve().then(async () => {
+    try {
       const typedEvent = event as Event
       const cal = await findWriteBackCalendar(existingEvent.household_id, admin)
       if (cal && typedEvent.google_event_id) {
         await updateEventOnGoogle(typedEvent, typedEvent.google_event_id, cal, admin)
       }
-    }).catch(console.error)
+    } catch (err) {
+      console.error('Write-back update to Google failed:', err)
+    }
   }
 
   revalidatePath('/calendar')
@@ -254,14 +258,16 @@ export async function deleteEvent(eventId: string) {
     return { error: error.message }
   }
 
-  // Fire-and-forget: delete from Google if two-way linked
+  // Write-back: delete from Google if two-way linked (awaited to survive serverless)
   if (savedGoogleEventId) {
-    Promise.resolve().then(async () => {
+    try {
       const cal = await findWriteBackCalendar(savedHouseholdId, admin)
       if (cal) {
         await deleteEventOnGoogle(savedGoogleEventId, cal, admin)
       }
-    }).catch(console.error)
+    } catch (err) {
+      console.error('Write-back delete from Google failed:', err)
+    }
   }
 
   revalidatePath('/calendar')

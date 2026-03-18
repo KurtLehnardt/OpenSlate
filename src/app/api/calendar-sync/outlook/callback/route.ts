@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { encrypt } from '@/lib/crypto'
-import { createHmac } from 'crypto'
+import crypto, { createHmac } from 'crypto'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -25,7 +25,11 @@ function verifyState(stateParam: string): { memberId: string; householdId: strin
     const receivedHmac = decoded.slice(dotIndex + 1)
 
     const expectedHmac = createHmac('sha256', getHmacKey()).update(json).digest('hex')
-    if (receivedHmac !== expectedHmac) return null
+    const isValid = crypto.timingSafeEqual(
+      Buffer.from(receivedHmac, 'hex'),
+      Buffer.from(expectedHmac, 'hex')
+    )
+    if (!isValid) return null
 
     const payload = JSON.parse(json)
 
