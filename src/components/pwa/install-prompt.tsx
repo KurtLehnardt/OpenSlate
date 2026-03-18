@@ -43,11 +43,11 @@ export function InstallPrompt() {
   if (!visible) return null
 
   return (
-    <div className="fixed bottom-4 left-4 right-4 z-50 mx-auto max-w-md rounded-xl border border-blue-200 bg-white p-4 shadow-lg">
-      <p className="text-sm font-medium text-gray-900">
+    <div className="fixed bottom-4 left-4 right-4 z-50 mx-auto max-w-md rounded-xl border border-border bg-background p-4 shadow-lg">
+      <p className="text-sm font-medium text-foreground">
         Add Skylite to your home screen
       </p>
-      <p className="mt-1 text-xs text-gray-500">
+      <p className="mt-1 text-xs text-muted-foreground">
         Quick access to your family calendar, even offline.
       </p>
       <div className="mt-3 flex gap-2">
@@ -59,7 +59,7 @@ export function InstallPrompt() {
         </button>
         <button
           onClick={handleDismiss}
-          className="rounded-lg px-4 py-1.5 text-sm font-medium text-gray-600 hover:bg-gray-100"
+          className="rounded-lg px-4 py-1.5 text-sm font-medium text-muted-foreground hover:bg-muted"
         >
           Dismiss
         </button>
