@@ -39,6 +39,7 @@ export default function RootLayout({
         <link rel="apple-touch-icon" href="/icons/icon-192.png" />
         <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
         <meta name="mobile-web-app-capable" content="yes" />
+        <link rel="stylesheet" href="/themes.css" />
       </head>
       <body
         className={`${geistSans.variable} ${geistMono.variable} antialiased`}
