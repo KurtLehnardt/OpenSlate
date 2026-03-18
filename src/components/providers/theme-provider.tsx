@@ -31,6 +31,8 @@ function applyThemeToDOM(theme: Theme) {
   if (theme !== 'light') {
     el.classList.add(theme)
   }
+  // Also set data-theme attribute as a fallback selector
+  el.setAttribute('data-theme', theme)
 
   // Update meta theme-color
   let meta = document.querySelector('meta[name="theme-color"]') as HTMLMetaElement | null

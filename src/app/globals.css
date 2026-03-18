@@ -129,7 +129,7 @@
   --sidebar-ring: oklch(0.556 0 0);
 }
 
-:root.high-contrast {
+[data-theme="high-contrast"], html.high-contrast, :root.high-contrast {
   --background: oklch(1 0 0);
   --foreground: oklch(0 0 0);
   --card: oklch(1 0 0);
@@ -164,7 +164,7 @@
   --sidebar-ring: oklch(0 0 0);
 }
 
-:root.sepia {
+[data-theme="sepia"], html.sepia, :root.sepia {
   --background: oklch(0.96 0.015 80);
   --foreground: oklch(0.25 0.03 50);
   --card: oklch(0.94 0.018 78);

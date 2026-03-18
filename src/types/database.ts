@@ -1033,7 +1033,7 @@ export interface Database {
           }
         ]
       }
-      instacart_connections: {
+      walmart_connections: {
         Row: {
           id: string
           household_id: string
@@ -1063,14 +1063,14 @@ export interface Database {
         }
         Relationships: [
           {
-            foreignKeyName: 'instacart_connections_household_id_fkey'
+            foreignKeyName: 'walmart_connections_household_id_fkey'
             columns: ['household_id']
             isOneToOne: false
             referencedRelation: 'households'
             referencedColumns: ['id']
           },
           {
-            foreignKeyName: 'instacart_connections_member_id_fkey'
+            foreignKeyName: 'walmart_connections_member_id_fkey'
             columns: ['member_id']
             isOneToOne: false
             referencedRelation: 'members'
@@ -1078,13 +1078,13 @@ export interface Database {
           }
         ]
       }
-      instacart_exports: {
+      walmart_exports: {
         Row: {
           id: string
           household_id: string
           list_id: string | null
           meal_plan_date: string | null
-          instacart_order_url: string | null
+          walmart_order_url: string | null
           status: string
           exported_by: string
           created_at: string
@@ -1094,7 +1094,7 @@ export interface Database {
           household_id: string
           list_id?: string | null
           meal_plan_date?: string | null
-          instacart_order_url?: string | null
+          walmart_order_url?: string | null
           status?: string
           exported_by: string
           created_at?: string
@@ -1104,28 +1104,28 @@ export interface Database {
           household_id?: string
           list_id?: string | null
           meal_plan_date?: string | null
-          instacart_order_url?: string | null
+          walmart_order_url?: string | null
           status?: string
           exported_by?: string
           created_at?: string
         }
         Relationships: [
           {
-            foreignKeyName: 'instacart_exports_household_id_fkey'
+            foreignKeyName: 'walmart_exports_household_id_fkey'
             columns: ['household_id']
             isOneToOne: false
             referencedRelation: 'households'
             referencedColumns: ['id']
           },
           {
-            foreignKeyName: 'instacart_exports_list_id_fkey'
+            foreignKeyName: 'walmart_exports_list_id_fkey'
             columns: ['list_id']
             isOneToOne: false
             referencedRelation: 'lists'
             referencedColumns: ['id']
           },
           {
-            foreignKeyName: 'instacart_exports_exported_by_fkey'
+            foreignKeyName: 'walmart_exports_exported_by_fkey'
             columns: ['exported_by']
             isOneToOne: false
             referencedRelation: 'members'
@@ -1229,9 +1229,9 @@ export type SyncedEvent = Tables<'synced_events'>
 export type CalendarProvider = 'google' | 'ics' | 'outlook'
 export type SyncConflictLog = Tables<'sync_conflict_log'>
 
-export type InstacartConnection = Tables<'instacart_connections'>
-export type InstacartExport = Tables<'instacart_exports'>
-export type InstacartExportStatus = 'pending' | 'exported' | 'ordered' | 'delivered'
+export type WalmartConnection = Tables<'walmart_connections'>
+export type WalmartExport = Tables<'walmart_exports'>
+export type WalmartExportStatus = 'pending' | 'exported' | 'ordered' | 'delivered'
 
 export type Import = Tables<'imports'>
 export type ImportItem = Tables<'import_items'>

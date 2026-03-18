@@ -50,7 +50,7 @@ export async function getGroceryConnection(householdId: string) {
   const { member, admin } = await requireHouseholdMember(householdId)
 
   const { data: connection } = await admin
-    .from('instacart_connections')
+    .from('walmart_connections')
     .select('*')
     .eq('household_id', householdId)
     .eq('member_id', member.id)
@@ -65,7 +65,7 @@ export async function getHouseholdGroceryConnection(householdId: string) {
   const { admin } = await requireHouseholdMember(householdId)
 
   const { data: connection } = await admin
-    .from('instacart_connections')
+    .from('walmart_connections')
     .select('*')
     .eq('household_id', householdId)
     .eq('is_active', true)
@@ -86,7 +86,7 @@ export async function connectGrocery(householdId: string, code: string) {
     const encryptedRefresh = encrypt(tokens.refresh_token)
 
     const { error } = await admin
-      .from('instacart_connections')
+      .from('walmart_connections')
       .upsert(
         {
           household_id: householdId,
@@ -113,7 +113,7 @@ export async function disconnectGrocery(householdId: string) {
   const { member, admin } = await requireHouseholdMember(householdId)
 
   const { error } = await admin
-    .from('instacart_connections')
+    .from('walmart_connections')
     .update({ is_active: false })
     .eq('household_id', householdId)
     .eq('member_id', member.id)
@@ -137,7 +137,7 @@ async function getDecryptedToken(householdId: string): Promise<{
   const admin = createAdminClient()
 
   const { data: connection } = await admin
-    .from('instacart_connections')
+    .from('walmart_connections')
     .select('id, oauth_token, oauth_refresh_token')
     .eq('household_id', householdId)
     .eq('is_active', true)
@@ -158,7 +158,7 @@ async function getDecryptedToken(householdId: string): Promise<{
         const newTokens = await refreshGroceryToken(refreshToken)
 
         await admin
-          .from('instacart_connections')
+          .from('walmart_connections')
           .update({
             oauth_token: encrypt(newTokens.access_token),
             oauth_refresh_token: encrypt(newTokens.refresh_token),
@@ -325,11 +325,11 @@ export async function exportListToGrocery(
     const cart = await createGroceryCart(accessToken, selectedItems, service)
 
     const { data: exportRecord, error } = await admin
-      .from('instacart_exports')
+      .from('walmart_exports')
       .insert({
         household_id: householdId,
         list_id: listId,
-        instacart_order_url: cart.checkout_url,
+        walmart_order_url: cart.checkout_url,
         status: 'exported',
         exported_by: member.id,
       })
@@ -375,11 +375,11 @@ export async function exportMealPlanToGrocery(
     const cart = await createGroceryCart(accessToken, selectedItems, service)
 
     const { data: exportRecord, error } = await admin
-      .from('instacart_exports')
+      .from('walmart_exports')
       .insert({
         household_id: householdId,
         meal_plan_date: mealPlanDate,
-        instacart_order_url: cart.checkout_url,
+        walmart_order_url: cart.checkout_url,
         status: 'exported',
         exported_by: member.id,
       })
@@ -407,7 +407,7 @@ export async function getGroceryExports(householdId: string) {
   const { admin } = await requireHouseholdMember(householdId)
 
   const { data: exports, error } = await admin
-    .from('instacart_exports')
+    .from('walmart_exports')
     .select('*')
     .eq('household_id', householdId)
     .order('created_at', { ascending: false })
@@ -433,7 +433,7 @@ export async function getGroceryExportStatus(exportId: string) {
   const admin = createAdminClient()
 
   const { data: exportRecord, error } = await admin
-    .from('instacart_exports')
+    .from('walmart_exports')
     .select('*')
     .eq('id', exportId)
     .single()
