@@ -1,5 +1,4 @@
 const CACHE_NAME = 'skylite-v2'
-const MAX_API_CACHE_ENTRIES = 100
 const MAX_CACHE_AGE_MS = 7 * 24 * 60 * 60 * 1000 // 7 days
 
 const STATIC_ASSETS = [
@@ -11,23 +10,6 @@ const STATIC_ASSETS = [
   '/manifest.json',
   '/icons/icon.svg',
 ]
-
-/**
- * After putting a response into the cache, trim API entries if over limit.
- * cache.keys() returns entries in insertion order, so we delete from the front.
- */
-async function trimCache(cache, maxEntries) {
-  const keys = await cache.keys()
-  // Only count API-route entries (non-static)
-  const apiKeys = keys.filter((req) => {
-    const url = new URL(req.url)
-    return isAPIRoute(url)
-  })
-  if (apiKeys.length > maxEntries) {
-    const toDelete = apiKeys.slice(0, apiKeys.length - maxEntries)
-    await Promise.all(toDelete.map((req) => cache.delete(req)))
-  }
-}
 
 /**
  * Remove cache entries older than MAX_CACHE_AGE_MS based on the Date header.
@@ -140,21 +122,9 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  // API / data routes: true stale-while-revalidate with cache size management
+  // API / cross-origin routes (Supabase, etc.): always go to network, never cache.
+  // Caching authenticated API responses could leak data between users on shared devices.
   if (isAPIRoute(url)) {
-    event.respondWith(
-      caches.open(CACHE_NAME).then(cache => {
-        return cache.match(event.request).then(cached => {
-          const fetchPromise = fetch(event.request).then(response => {
-            if (response.ok) {
-              cache.put(event.request, response.clone()).then(() => trimCache(cache, MAX_API_CACHE_ENTRIES))
-            }
-            return response
-          }).catch(() => cached) // if network fails and we have cache, return cache
-          return cached || fetchPromise // return cached immediately, update in background
-        })
-      })
-    )
     return
   }
 

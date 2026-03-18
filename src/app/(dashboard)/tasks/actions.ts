@@ -231,9 +231,7 @@ export async function deleteTask(taskId: string) {
     return { error: 'Only admins can delete tasks' }
   }
 
-  // Delete completions first
-  await admin.from('task_completions').delete().eq('task_id', taskId)
-
+  // task_completions FK has ON DELETE CASCADE — no manual delete needed
   const { error } = await admin.from('tasks').delete().eq('id', taskId)
 
   if (error) {
@@ -379,10 +377,32 @@ export async function getCompletions(householdId: string, date: string) {
     return { error: 'You are not a member of this household', completions: [] }
   }
 
-  // Get completions for the given date (start of day to end of day)
-  // Use a single JOINed query instead of two separate queries + JS filter
-  const startOfDay = `${date}T00:00:00.000Z`
-  const endOfDay = `${date}T23:59:59.999Z`
+  // Look up the household's timezone to compute correct UTC day boundaries
+  const { data: household } = await admin
+    .from('households')
+    .select('timezone')
+    .eq('id', householdId)
+    .single()
+
+  const timezone = household?.timezone || 'America/New_York'
+
+  // Compute UTC boundaries for the local day in the household's timezone.
+  // Create a Date at local midnight by formatting as an ISO string with the tz offset.
+  const localMidnight = new Date(
+    new Date(`${date}T00:00:00`).toLocaleString('en-US', { timeZone: timezone })
+  )
+  // Get the offset between UTC and the target timezone for this specific date
+  const utcDate = new Date(`${date}T12:00:00Z`) // noon UTC to avoid DST edge
+  const localStr = utcDate.toLocaleString('en-US', { timeZone: timezone })
+  const localParsed = new Date(localStr)
+  const offsetMs = utcDate.getTime() - localParsed.getTime()
+
+  // Local midnight in UTC = midnight + offset
+  const startUtc = new Date(new Date(`${date}T00:00:00`).getTime() + offsetMs)
+  const endUtc = new Date(new Date(`${date}T23:59:59.999`).getTime() + offsetMs)
+
+  const startOfDay = startUtc.toISOString()
+  const endOfDay = endUtc.toISOString()
 
   const { data: completions, error } = await admin
     .from('task_completions')
