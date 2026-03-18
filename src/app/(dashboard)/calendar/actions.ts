@@ -3,6 +3,33 @@
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
+import {
+  pushEventToGoogle,
+  updateEventOnGoogle,
+  deleteEventOnGoogle,
+} from '@/lib/google-calendar-write'
+import type { Event, SyncedCalendar } from '@/types/database'
+import type { SupabaseClient } from '@supabase/supabase-js'
+
+/**
+ * Find a write-back-enabled Google calendar for a household.
+ */
+async function findWriteBackCalendar(
+  householdId: string,
+  admin: SupabaseClient
+): Promise<SyncedCalendar | null> {
+  const { data } = await admin
+    .from('synced_calendars')
+    .select('*')
+    .eq('household_id', householdId)
+    .eq('provider', 'google')
+    .eq('write_back_enabled', true)
+    .eq('is_active', true)
+    .limit(1)
+    .single()
+
+  return data ?? null
+}
 
 export async function createEvent(formData: FormData) {
   const supabase = await createClient()
@@ -27,6 +54,8 @@ export async function createEvent(formData: FormData) {
   const location = formData.get('location') as string | null
   const colorOverride = formData.get('color_override') as string | null
   const recurrenceRule = formData.get('recurrence_rule') as string | null
+  const reminderMinutesRaw = formData.get('reminder_minutes') as string | null
+  const reminderMinutes = reminderMinutesRaw ? parseInt(reminderMinutesRaw, 10) : null
 
   if (!title?.trim()) {
     return { error: 'Title is required' }
@@ -61,12 +90,25 @@ export async function createEvent(formData: FormData) {
       location: location?.trim() || null,
       color_override: colorOverride || null,
       recurrence_rule: recurrenceRule || null,
+      reminder_minutes: Number.isFinite(reminderMinutes) ? reminderMinutes : null,
     })
     .select()
     .single()
 
   if (error) {
     return { error: error.message }
+  }
+
+  // Write-back: push to Google if write-back enabled (awaited to survive serverless)
+  if (event) {
+    try {
+      const cal = await findWriteBackCalendar(householdId, admin)
+      if (cal) {
+        await pushEventToGoogle(event as Event, cal, admin)
+      }
+    } catch (err) {
+      console.error('Write-back to Google failed:', err)
+    }
   }
 
   revalidatePath('/calendar')
@@ -96,6 +138,8 @@ export async function updateEvent(formData: FormData) {
   const location = formData.get('location') as string | null
   const colorOverride = formData.get('color_override') as string | null
   const recurrenceRule = formData.get('recurrence_rule') as string | null
+  const reminderMinutesRaw = formData.get('reminder_minutes') as string | null
+  const reminderMinutes = reminderMinutesRaw ? parseInt(reminderMinutesRaw, 10) : null
 
   if (!title?.trim()) {
     return { error: 'Title is required' }
@@ -139,6 +183,7 @@ export async function updateEvent(formData: FormData) {
       location: location?.trim() || null,
       color_override: colorOverride || null,
       recurrence_rule: recurrenceRule || null,
+      reminder_minutes: Number.isFinite(reminderMinutes) ? reminderMinutes : null,
     })
     .eq('id', eventId)
     .select()
@@ -146,6 +191,19 @@ export async function updateEvent(formData: FormData) {
 
   if (error) {
     return { error: error.message }
+  }
+
+  // Write-back: update on Google if two-way linked (awaited to survive serverless)
+  if (event && (event as Event).google_event_id) {
+    try {
+      const typedEvent = event as Event
+      const cal = await findWriteBackCalendar(existingEvent.household_id, admin)
+      if (cal && typedEvent.google_event_id) {
+        await updateEventOnGoogle(typedEvent, typedEvent.google_event_id, cal, admin)
+      }
+    } catch (err) {
+      console.error('Write-back update to Google failed:', err)
+    }
   }
 
   revalidatePath('/calendar')
@@ -165,21 +223,21 @@ export async function deleteEvent(eventId: string) {
 
   const admin = createAdminClient()
 
-  // Verify the event exists and caller has access
-  const { data: existingEvent } = await admin
+  // Verify the event exists and caller has access — also read google_event_id for write-back
+  const { data: existingDeleteEvent } = await admin
     .from('events')
-    .select('household_id')
+    .select('household_id, google_event_id')
     .eq('id', eventId)
     .single()
 
-  if (!existingEvent) {
+  if (!existingDeleteEvent) {
     return { error: 'Event not found' }
   }
 
   const { data: callerMember } = await admin
     .from('members')
-    .select('id')
-    .eq('household_id', existingEvent.household_id)
+    .select('id, role')
+    .eq('household_id', existingDeleteEvent.household_id)
     .eq('user_id', user.id)
     .single()
 
@@ -187,10 +245,29 @@ export async function deleteEvent(eventId: string) {
     return { error: 'You are not a member of this household' }
   }
 
+  if (callerMember.role !== 'admin') {
+    return { error: 'Only admins can delete events' }
+  }
+
+  const savedGoogleEventId = existingDeleteEvent.google_event_id
+  const savedHouseholdId = existingDeleteEvent.household_id
+
   const { error } = await admin.from('events').delete().eq('id', eventId)
 
   if (error) {
     return { error: error.message }
+  }
+
+  // Write-back: delete from Google if two-way linked (awaited to survive serverless)
+  if (savedGoogleEventId) {
+    try {
+      const cal = await findWriteBackCalendar(savedHouseholdId, admin)
+      if (cal) {
+        await deleteEventOnGoogle(savedGoogleEventId, cal, admin)
+      }
+    } catch (err) {
+      console.error('Write-back delete from Google failed:', err)
+    }
   }
 
   revalidatePath('/calendar')
@@ -226,14 +303,15 @@ export async function getEvents(
     return { error: 'You are not a member of this household', events: [] }
   }
 
-  // Fetch events in range, plus any recurring events that started before range
-  // (they might have occurrences within the range)
+  // Fetch events in range, plus recurring events whose start_time is within
+  // 1 year before the query range start (they might have occurrences within the range)
+  const recurringLowerBound = new Date(new Date(startDate).getTime() - 365 * 24 * 60 * 60 * 1000).toISOString()
   const { data: events, error } = await admin
     .from('events')
     .select('*, member:members!member_id(id, name, color)')
     .eq('household_id', householdId)
     .or(
-      `and(start_time.gte.${startDate},start_time.lte.${endDate}),recurrence_rule.not.is.null`
+      `and(start_time.gte.${startDate},start_time.lte.${endDate}),and(recurrence_rule.not.is.null,start_time.gte.${recurringLowerBound})`
     )
     .order('start_time', { ascending: true })
 
@@ -242,4 +320,53 @@ export async function getEvents(
   }
 
   return { events: events ?? [] }
+}
+
+export async function getSyncedEvents(
+  householdId: string,
+  startDate: string,
+  endDate: string
+) {
+  const supabase = await createClient()
+
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+
+  if (!user) {
+    return { error: 'Not authenticated', syncedEvents: [] }
+  }
+
+  const admin = createAdminClient()
+
+  // Verify caller belongs to household
+  const { data: callerMember } = await admin
+    .from('members')
+    .select('id')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household', syncedEvents: [] }
+  }
+
+  const { data: syncedEvents, error } = await admin
+    .from('synced_events')
+    .select('*, synced_calendar:synced_calendars!synced_calendar_id(id, provider, color, display_name, is_active)')
+    .eq('household_id', householdId)
+    .gte('start_time', startDate)
+    .lte('start_time', endDate)
+    .order('start_time', { ascending: true })
+
+  if (error) {
+    return { error: error.message, syncedEvents: [] }
+  }
+
+  // Filter out events from inactive calendars
+  const activeEvents = (syncedEvents ?? []).filter(
+    (e) => e.synced_calendar?.is_active !== false
+  )
+
+  return { syncedEvents: activeEvents }
 }

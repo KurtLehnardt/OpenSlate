@@ -231,9 +231,7 @@ export async function deleteTask(taskId: string) {
     return { error: 'Only admins can delete tasks' }
   }
 
-  // Delete completions first
-  await admin.from('task_completions').delete().eq('task_id', taskId)
-
+  // task_completions FK has ON DELETE CASCADE — no manual delete needed
   const { error } = await admin.from('tasks').delete().eq('id', taskId)
 
   if (error) {
@@ -279,6 +277,18 @@ export async function completeTask(taskId: string, memberId: string) {
     return { error: 'You are not a member of this household' }
   }
 
+  // Verify the supplied memberId belongs to the same household as the task
+  const { data: targetMember } = await admin
+    .from('members')
+    .select('id')
+    .eq('id', memberId)
+    .eq('household_id', task.household_id)
+    .single()
+
+  if (!targetMember) {
+    return { error: 'Invalid member for this household' }
+  }
+
   const { data: completion, error } = await admin
     .from('task_completions')
     .insert({
@@ -309,6 +319,38 @@ export async function uncompleteTask(completionId: string) {
   }
 
   const admin = createAdminClient()
+
+  // Fetch completion to get task_id, then verify household membership
+  const { data: completion } = await admin
+    .from('task_completions')
+    .select('id, task_id')
+    .eq('id', completionId)
+    .single()
+
+  if (!completion) {
+    return { error: 'Completion not found' }
+  }
+
+  const { data: task } = await admin
+    .from('tasks')
+    .select('household_id')
+    .eq('id', completion.task_id)
+    .single()
+
+  if (!task) {
+    return { error: 'Task not found' }
+  }
+
+  const { data: callerMember } = await admin
+    .from('members')
+    .select('id')
+    .eq('household_id', task.household_id)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household' }
+  }
 
   const { error } = await admin
     .from('task_completions')
@@ -347,13 +389,37 @@ export async function getCompletions(householdId: string, date: string) {
     return { error: 'You are not a member of this household', completions: [] }
   }
 
-  // Get completions for the given date (start of day to end of day)
-  const startOfDay = `${date}T00:00:00.000Z`
-  const endOfDay = `${date}T23:59:59.999Z`
+  // Look up the household's timezone to compute correct UTC day boundaries
+  const { data: household } = await admin
+    .from('households')
+    .select('timezone')
+    .eq('id', householdId)
+    .single()
+
+  const timezone = household?.timezone || 'America/New_York'
+
+  // Compute UTC boundaries for the local day in the household's timezone.
+  // Create a Date at local midnight by formatting as an ISO string with the tz offset.
+  const localMidnight = new Date(
+    new Date(`${date}T00:00:00`).toLocaleString('en-US', { timeZone: timezone })
+  )
+  // Get the offset between UTC and the target timezone for this specific date
+  const utcDate = new Date(`${date}T12:00:00Z`) // noon UTC to avoid DST edge
+  const localStr = utcDate.toLocaleString('en-US', { timeZone: timezone })
+  const localParsed = new Date(localStr)
+  const offsetMs = utcDate.getTime() - localParsed.getTime()
+
+  // Local midnight in UTC = midnight + offset
+  const startUtc = new Date(new Date(`${date}T00:00:00`).getTime() + offsetMs)
+  const endUtc = new Date(new Date(`${date}T23:59:59.999`).getTime() + offsetMs)
+
+  const startOfDay = startUtc.toISOString()
+  const endOfDay = endUtc.toISOString()
 
   const { data: completions, error } = await admin
     .from('task_completions')
-    .select('*')
+    .select('*, tasks!inner(household_id)')
+    .eq('tasks.household_id', householdId)
     .gte('completed_at', startOfDay)
     .lte('completed_at', endOfDay)
 
@@ -361,16 +427,7 @@ export async function getCompletions(householdId: string, date: string) {
     return { error: error.message, completions: [] }
   }
 
-  // Filter to only completions for tasks in this household
-  const { data: householdTasks } = await admin
-    .from('tasks')
-    .select('id')
-    .eq('household_id', householdId)
-
-  const taskIds = new Set((householdTasks ?? []).map((t) => t.id))
-  const filtered = (completions ?? []).filter((c) => taskIds.has(c.task_id))
-
-  return { completions: filtered }
+  return { completions: completions ?? [] }
 }
 
 export async function resetDailyTasks() {

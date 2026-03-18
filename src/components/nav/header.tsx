@@ -3,6 +3,7 @@
 import { useHousehold } from '@/lib/hooks/use-household'
 import { useParentalLock } from '@/lib/hooks/use-parental-lock'
 import { ConnectionStatus } from '@/components/ui/connection-status'
+import { OfflineIndicator } from '@/components/nav/offline-indicator'
 import { WeatherWidget } from '@/components/weather/weather-widget'
 import { LockKeyholeIcon, UnlockKeyholeIcon } from 'lucide-react'
 
@@ -30,6 +31,7 @@ export function Header() {
             )}
           </button>
         )}
+        <OfflineIndicator />
         <span className="hidden sm:block">
           <ConnectionStatus />
         </span>

@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { addItem, toggleItem, deleteItem, clearChecked, reorderItems } from '@/app/(dashboard)/lists/actions'
+import { SendToInstacartButton } from '@/components/instacart/send-to-instacart-button'
 import type { List, ListItem } from '@/types/database'
 
 interface ListItemsProps {
@@ -13,9 +14,10 @@ interface ListItemsProps {
   items: ListItem[]
   setItems: React.Dispatch<React.SetStateAction<ListItem[]>>
   onRefresh: () => void
+  householdId: string
 }
 
-export function ListItems({ list, items, setItems, onRefresh }: ListItemsProps) {
+export function ListItems({ list, items, setItems, onRefresh, householdId }: ListItemsProps) {
   const [newItemText, setNewItemText] = useState('')
   const [isPending, startTransition] = useTransition()
   const [draggedId, setDraggedId] = useState<string | null>(null)
@@ -280,12 +282,34 @@ export function ListItems({ list, items, setItems, onRefresh }: ListItemsProps) 
   return (
     <div className="rounded-xl border bg-card overflow-hidden">
       {/* List header */}
-      <div className="px-4 py-3 border-b hidden lg:block">
-        <h2 className="font-semibold text-lg">{list.name}</h2>
-        <p className="text-xs text-muted-foreground">
-          {uncheckedItems.length} item{uncheckedItems.length !== 1 ? 's' : ''} remaining
-        </p>
+      <div className="px-4 py-3 border-b hidden lg:flex lg:items-center lg:justify-between">
+        <div>
+          <h2 className="font-semibold text-lg">{list.name}</h2>
+          <p className="text-xs text-muted-foreground">
+            {uncheckedItems.length} item{uncheckedItems.length !== 1 ? 's' : ''} remaining
+          </p>
+        </div>
+        {uncheckedItems.length > 0 && (
+          <SendToInstacartButton
+            householdId={householdId}
+            listId={list.id}
+            listName={list.name}
+            variant="outline"
+          />
+        )}
       </div>
+      {/* Mobile Instacart button */}
+      {uncheckedItems.length > 0 && (
+        <div className="px-4 py-2 border-b lg:hidden">
+          <SendToInstacartButton
+            householdId={householdId}
+            listId={list.id}
+            listName={list.name}
+            variant="outline"
+            fullWidth
+          />
+        </div>
+      )}
 
       {/* Unchecked items */}
       <div className="divide-y">

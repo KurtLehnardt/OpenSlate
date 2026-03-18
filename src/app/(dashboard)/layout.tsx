@@ -8,6 +8,7 @@ import { Sidebar } from '@/components/nav/sidebar'
 import { MobileNav } from '@/components/nav/mobile-nav'
 import { Header } from '@/components/nav/header'
 import { SleepMode } from '@/components/sleep/sleep-mode'
+import { Screensaver } from '@/components/screensaver/screensaver'
 
 export default async function DashboardLayout({
   children,
@@ -91,6 +92,7 @@ export default async function DashboardLayout({
           </div>
           <MobileNav />
         </div>
+        <Screensaver />
         <SleepMode />
       </ParentalLockProvider>
     </HouseholdProvider>

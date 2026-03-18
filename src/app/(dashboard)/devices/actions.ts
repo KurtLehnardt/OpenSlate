@@ -8,7 +8,7 @@ import type { Json } from '@/types/database'
 
 function generateCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789' // no O/0/1/I/L for readability
-  const bytes = crypto.randomBytes(6)
+  const bytes = crypto.randomBytes(8)
   return Array.from(bytes).map(b => chars[b % chars.length]).join('')
 }
 
@@ -76,6 +76,19 @@ export async function pairDevice(
   deviceType: string
 ) {
   const admin = createAdminClient()
+
+  // Rate limit: max 5 failed attempts in 1 minute (across all sources)
+  const oneMinuteAgo = new Date(Date.now() - 60_000).toISOString()
+  const { count: recentFailures } = await admin
+    .from('device_links')
+    .select('id', { count: 'exact', head: true })
+    .lt('pairing_code_expires_at', new Date().toISOString())
+    .is('linked_at', null)
+    .gte('pairing_code_expires_at', oneMinuteAgo)
+
+  if ((recentFailures ?? 0) >= 5) {
+    return { error: 'Too many pairing attempts. Please try again later.' }
+  }
 
   // Find device link by pairing code
   const { data: deviceLink, error: findError } = await admin
@@ -202,6 +215,11 @@ export async function unlinkDevice(deviceId: string) {
 }
 
 export async function updateDeviceHeartbeat(deviceToken: string) {
+  // Validate token format: must be 64-char hex string (32 bytes)
+  if (!/^[a-f0-9]{64}$/.test(deviceToken)) {
+    return { error: 'Invalid device token format' }
+  }
+
   const admin = createAdminClient()
 
   const { data, error } = await admin
@@ -276,7 +294,7 @@ export async function getDeviceByToken(token: string) {
 
   const { data, error } = await admin
     .from('device_links')
-    .select('*')
+    .select('id, household_id, device_name, is_active, settings, last_seen_at')
     .eq('device_token', token)
     .eq('is_active', true)
     .single()

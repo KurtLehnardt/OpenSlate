@@ -228,6 +228,7 @@ export function ListsView({ initialLists, initialItems, initialSelectedListId }:
               items={items}
               setItems={setItems}
               onRefresh={refreshAll}
+              householdId={household.id}
             />
           ) : (
             <div className="text-center py-12 text-muted-foreground">

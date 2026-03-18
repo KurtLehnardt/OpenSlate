@@ -1,12 +1,19 @@
 'use client'
 
 import { useState, useCallback, useEffect, useRef } from 'react'
-import { Plus } from 'lucide-react'
+import { Plus, Calendar, Clock, MapPin, Globe } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { useHousehold } from '@/lib/hooks/use-household'
 import { useRealtime } from '@/lib/hooks/use-realtime'
 import { useSwipe } from '@/lib/hooks/use-swipe'
-import { getEvents } from '@/app/(dashboard)/calendar/actions'
+import { getEvents, getSyncedEvents } from '@/app/(dashboard)/calendar/actions'
 import { expandRecurringEvents, type EventInstance } from '@/lib/recurrence'
 import { CalendarHeader, type CalendarViewType } from './calendar-header'
 import { EventFormDialog } from './event-form'
@@ -15,9 +22,25 @@ import { DayView } from './day-view'
 import { WeekView as WeekViewGrid } from './week-view'
 import { MonthView } from './month-view'
 import { ScheduleView } from './schedule-view'
-import type { Event, Member } from '@/types/database'
+import type { Event, Member, SyncedEvent } from '@/types/database'
 
 type EventWithMember = Event & { member: Pick<Member, 'id' | 'name' | 'color'> | null }
+
+export type SyncedEventWithCalendar = SyncedEvent & {
+  synced_calendar: {
+    id: string
+    provider: string
+    color: string | null
+    display_name: string
+    is_active: boolean
+  } | null
+}
+
+export interface SyncedEventInstance {
+  syncedEvent: SyncedEventWithCalendar
+  instanceStart: Date
+  instanceEnd: Date | null
+}
 
 function getWeekStart(date: Date): Date {
   const d = new Date(date)
@@ -104,11 +127,113 @@ function getInitialView(): CalendarViewType {
   return 'week'
 }
 
+function formatSyncedDateTime(dateStr: string, allDay: boolean): string {
+  const d = new Date(dateStr)
+  const dateFormatted = new Intl.DateTimeFormat('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  }).format(d)
+
+  if (allDay) return dateFormatted
+
+  const timeFormatted = new Intl.DateTimeFormat('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(d)
+
+  return `${dateFormatted} at ${timeFormatted}`
+}
+
+function SyncedEventDetailDialog({
+  open,
+  onOpenChange,
+  syncedEvent,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  syncedEvent: SyncedEventWithCalendar
+}) {
+  const color = syncedEvent.synced_calendar?.color || syncedEvent.provider_color || '#6B7280'
+  const provider = syncedEvent.synced_calendar?.provider || 'ics'
+  const calendarName = syncedEvent.synced_calendar?.display_name || 'External Calendar'
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <div className="flex items-center gap-3">
+            <span
+              className="size-4 rounded-full shrink-0"
+              style={{ backgroundColor: color }}
+            />
+            <DialogTitle className="text-lg">{syncedEvent.title}</DialogTitle>
+          </div>
+          <DialogDescription className="sr-only">Synced event details</DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-4">
+          {/* Source badge */}
+          <div className="flex items-center gap-2">
+            <Globe className="size-4 text-muted-foreground" />
+            <span className="text-sm text-muted-foreground">
+              From {calendarName}
+              {provider === 'google' ? ' (Google)' : ' (ICS)'}
+            </span>
+            <span className="ml-auto text-[10px] rounded-full bg-muted px-2 py-0.5 text-muted-foreground font-medium">
+              Read-only
+            </span>
+          </div>
+
+          {/* Date/Time */}
+          <div className="flex items-start gap-3">
+            <Calendar className="size-5 text-muted-foreground mt-0.5 shrink-0" />
+            <div>
+              <p className="text-sm font-medium">
+                {formatSyncedDateTime(syncedEvent.start_time, syncedEvent.all_day)}
+              </p>
+              {syncedEvent.end_time && (
+                <p className="text-sm text-muted-foreground">
+                  to {formatSyncedDateTime(syncedEvent.end_time, syncedEvent.all_day)}
+                </p>
+              )}
+              {syncedEvent.all_day && (
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  <Clock className="size-3 inline mr-1" />
+                  All day
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* Location */}
+          {syncedEvent.location && (
+            <div className="flex items-center gap-3">
+              <MapPin className="size-5 text-muted-foreground shrink-0" />
+              <span className="text-sm">{syncedEvent.location}</span>
+            </div>
+          )}
+
+          {/* Description */}
+          {syncedEvent.description && (
+            <div className="rounded-lg bg-muted/50 p-3">
+              <p className="text-sm whitespace-pre-wrap">{syncedEvent.description}</p>
+            </div>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 /* -- Main CalendarView -- */
 export function CalendarView({
   initialEvents,
+  initialSyncedEvents = [],
 }: {
   initialEvents: EventWithMember[]
+  initialSyncedEvents?: SyncedEventWithCalendar[]
 }) {
   const { household, members } = useHousehold()
   const [view, setView] = useState<CalendarViewType>(getInitialView)
@@ -118,19 +243,24 @@ export function CalendarView({
     () => new Set(members.map((m) => m.id))
   )
 
+  const [syncedEvents, setSyncedEvents] = useState<SyncedEventWithCalendar[]>(initialSyncedEvents)
+
   const [showEventForm, setShowEventForm] = useState(false)
   const [selectedEvent, setSelectedEvent] = useState<Event | null>(null)
+  const [selectedSyncedEvent, setSelectedSyncedEvent] = useState<SyncedEventWithCalendar | null>(null)
   const [defaultSlotDate, setDefaultSlotDate] = useState<Date | undefined>()
 
   const fetchEvents = useCallback(async () => {
     const { start, end } = getDateRange(currentDate, view)
-    const result = await getEvents(
-      household.id,
-      start.toISOString(),
-      end.toISOString()
-    )
+    const [result, syncedResult] = await Promise.all([
+      getEvents(household.id, start.toISOString(), end.toISOString()),
+      getSyncedEvents(household.id, start.toISOString(), end.toISOString()),
+    ])
     if (!result.error) {
       setEvents(result.events as EventWithMember[])
+    }
+    if (!syncedResult.error) {
+      setSyncedEvents(syncedResult.syncedEvents as SyncedEventWithCalendar[])
     }
   }, [currentDate, view, household.id])
 
@@ -151,6 +281,15 @@ export function CalendarView({
     enabled: !!household.id,
   })
 
+  useRealtime({
+    table: 'synced_events',
+    filter: `household_id=eq.${household.id}`,
+    onInsert: () => fetchRef.current(),
+    onUpdate: () => fetchRef.current(),
+    onDelete: () => fetchRef.current(),
+    enabled: !!household.id,
+  })
+
   // Filter and expand events
   const filteredEvents = events.filter(
     (e) => !e.member_id || memberFilter.has(e.member_id)
@@ -161,6 +300,39 @@ export function CalendarView({
     filteredEvents,
     start,
     end
+  )
+
+  // Convert synced events to EventInstance format for merging
+  const syncedInstances: EventInstance[] = syncedEvents.map((se) => {
+    const syntheticEvent: Event = {
+      id: `synced-${se.id}`,
+      household_id: se.household_id,
+      member_id: null,
+      title: se.title,
+      description: se.description,
+      start_time: se.start_time,
+      end_time: se.end_time,
+      all_day: se.all_day,
+      location: se.location,
+      color_override: se.synced_calendar?.color || se.provider_color || '#6B7280',
+      recurrence_rule: null,
+      recurrence_parent_id: null,
+      reminder_minutes: null,
+      google_event_id: null,
+      synced_calendar_id: null,
+      created_at: se.last_updated,
+      updated_at: se.last_updated,
+    }
+    return {
+      event: syntheticEvent,
+      instanceStart: new Date(se.start_time),
+      instanceEnd: se.end_time ? new Date(se.end_time) : null,
+      isRecurrenceInstance: false,
+    }
+  })
+
+  const allInstances = [...instances, ...syncedInstances].sort(
+    (a, b) => a.instanceStart.getTime() - b.instanceStart.getTime()
   )
 
   function handleDateChange(direction: 'prev' | 'next') {
@@ -184,11 +356,19 @@ export function CalendarView({
   }
 
   function handleEventClick(event: Event) {
+    if (event.id.startsWith('synced-')) {
+      const seId = event.id.replace('synced-', '')
+      const se = syncedEvents.find((s) => s.id === seId)
+      if (se) {
+        setSelectedSyncedEvent(se)
+        return
+      }
+    }
     setSelectedEvent(event)
   }
 
   function handleEventInstanceClick(inst: EventInstance) {
-    setSelectedEvent(inst.event)
+    handleEventClick(inst.event)
   }
 
   function handleSlotClick(date: Date) {
@@ -222,7 +402,7 @@ export function CalendarView({
       {/* Calendar body */}
       {view === 'day' && (
         <DayView
-          events={instances}
+          events={allInstances}
           currentDate={currentDate}
           members={members}
           onEventClick={handleEventInstanceClick}
@@ -233,7 +413,7 @@ export function CalendarView({
       )}
       {view === 'week' && (
         <WeekViewGrid
-          events={instances}
+          events={allInstances}
           currentDate={currentDate}
           members={members}
           onEventClick={handleEventClick}
@@ -243,7 +423,7 @@ export function CalendarView({
       )}
       {view === 'month' && (
         <MonthView
-          events={instances}
+          events={allInstances}
           currentDate={currentDate}
           members={members}
           onEventClick={handleEventInstanceClick}
@@ -253,7 +433,7 @@ export function CalendarView({
       )}
       {view === 'schedule' && (
         <ScheduleView
-          events={instances}
+          events={allInstances}
           currentDate={currentDate}
           members={members}
           onEventClick={handleEventInstanceClick}
@@ -297,6 +477,17 @@ export function CalendarView({
           member={selectedMember}
           onDeleted={fetchEvents}
           onUpdated={fetchEvents}
+        />
+      )}
+
+      {/* Synced Event Detail Dialog (read-only) */}
+      {selectedSyncedEvent && (
+        <SyncedEventDetailDialog
+          open={!!selectedSyncedEvent}
+          onOpenChange={(isOpen) => {
+            if (!isOpen) setSelectedSyncedEvent(null)
+          }}
+          syncedEvent={selectedSyncedEvent}
         />
       )}
     </div>

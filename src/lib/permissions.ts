@@ -30,10 +30,8 @@ const PERMISSION_MATRIX: Record<MemberRole, Set<PermissionAction>> = {
   member: new Set([
     'create_event',
     'edit_event',
-    'delete_event',
     'create_task',
     'edit_task',
-    'delete_task',
     'complete_task',
     'create_list',
     'edit_list',

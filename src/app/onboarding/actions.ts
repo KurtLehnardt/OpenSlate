@@ -93,6 +93,22 @@ export async function addMemberOnboarding(data: {
 
   const adminClient = createAdminClient()
 
+  // Verify the caller is an admin of the target household
+  const { data: callerMember, error: memberCheckError } = await adminClient
+    .from('members')
+    .select('role')
+    .eq('household_id', data.householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (memberCheckError || !callerMember) {
+    return { error: 'You are not a member of this household' }
+  }
+
+  if (callerMember.role !== 'admin') {
+    return { error: 'Only admins can add members' }
+  }
+
   const { error } = await adminClient.from('members').insert({
     household_id: data.householdId,
     name: data.name.trim(),
@@ -124,6 +140,22 @@ export async function updateHouseholdSleep(data: {
   }
 
   const adminClient = createAdminClient()
+
+  // Verify caller is an admin of the target household
+  const { data: callerMember } = await adminClient
+    .from('members')
+    .select('role')
+    .eq('household_id', data.householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household' }
+  }
+
+  if (callerMember.role !== 'admin') {
+    return { error: 'Only admins can update household settings' }
+  }
 
   const { error } = await adminClient
     .from('households')

@@ -16,6 +16,7 @@ export function PinDialog({ onSuccess, onCancel }: PinDialogProps) {
   const [checking, setChecking] = useState(false)
 
   const pinHash = household.parental_lock_pin_hash
+  const pinSalt = household.parental_lock_pin_salt
 
   const handleDigit = useCallback(
     async (digit: string) => {
@@ -28,7 +29,7 @@ export function PinDialog({ onSuccess, onCancel }: PinDialogProps) {
       if (next.length === 4) {
         setChecking(true)
         const pin = next.join('')
-        const valid = pinHash ? await verifyPin(pin, pinHash) : false
+        const valid = pinHash && pinSalt ? await verifyPin(pin, pinHash, pinSalt) : false
 
         if (valid) {
           onSuccess()
@@ -42,7 +43,7 @@ export function PinDialog({ onSuccess, onCancel }: PinDialogProps) {
         }
       }
     },
-    [digits, checking, pinHash, onSuccess]
+    [digits, checking, pinHash, pinSalt, onSuccess]
   )
 
   const handleBackspace = useCallback(() => {

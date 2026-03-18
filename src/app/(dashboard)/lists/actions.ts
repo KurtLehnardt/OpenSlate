@@ -38,27 +38,33 @@ export async function getLists(householdId: string) {
     return { error: error.message, lists: [] }
   }
 
-  // Get item counts for each list
-  const listsWithCounts = await Promise.all(
-    (lists ?? []).map(async (list) => {
-      const { count: totalCount } = await admin
-        .from('list_items')
-        .select('*', { count: 'exact', head: true })
-        .eq('list_id', list.id)
+  if (!lists || lists.length === 0) {
+    return { lists: [] }
+  }
 
-      const { count: checkedCount } = await admin
-        .from('list_items')
-        .select('*', { count: 'exact', head: true })
-        .eq('list_id', list.id)
-        .eq('checked', true)
+  // Fetch all items for these lists in a single query instead of N*2 queries
+  const listIds = lists.map((l) => l.id)
+  const { data: allItems } = await admin
+    .from('list_items')
+    .select('list_id, checked')
+    .in('list_id', listIds)
 
-      return {
-        ...list,
-        item_count: totalCount ?? 0,
-        checked_count: checkedCount ?? 0,
-      }
-    })
-  )
+  const itemCountMap = new Map<string, { total: number; checked: number }>()
+  for (const item of allItems ?? []) {
+    const entry = itemCountMap.get(item.list_id) ?? { total: 0, checked: 0 }
+    entry.total++
+    if (item.checked) entry.checked++
+    itemCountMap.set(item.list_id, entry)
+  }
+
+  const listsWithCounts = lists.map((list) => {
+    const counts = itemCountMap.get(list.id) ?? { total: 0, checked: 0 }
+    return {
+      ...list,
+      item_count: counts.total,
+      checked_count: counts.checked,
+    }
+  })
 
   return { lists: listsWithCounts }
 }
@@ -267,9 +273,7 @@ export async function deleteList(listId: string) {
     return { error: 'Only admins can delete lists' }
   }
 
-  // Delete items first
-  await admin.from('list_items').delete().eq('list_id', listId)
-
+  // list_items FK has ON DELETE CASCADE — no manual delete needed
   const { error } = await admin.from('lists').delete().eq('id', listId)
 
   if (error) {
@@ -367,6 +371,38 @@ export async function updateItem(formData: FormData) {
   const text = formData.get('text') as string | null
   const checkedStr = formData.get('checked') as string | null
 
+  // Verify household membership
+  const { data: existingItem } = await admin
+    .from('list_items')
+    .select('list_id')
+    .eq('id', itemId)
+    .single()
+
+  if (!existingItem) {
+    return { error: 'Item not found' }
+  }
+
+  const { data: list } = await admin
+    .from('lists')
+    .select('household_id')
+    .eq('id', existingItem.list_id)
+    .single()
+
+  if (!list) {
+    return { error: 'List not found' }
+  }
+
+  const { data: callerMember } = await admin
+    .from('members')
+    .select('id')
+    .eq('household_id', list.household_id)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household' }
+  }
+
   const updateData: Record<string, unknown> = {}
   if (text !== null) updateData.text = text.trim()
   if (checkedStr !== null) updateData.checked = checkedStr === 'true'
@@ -399,6 +435,38 @@ export async function deleteItem(itemId: string) {
 
   const admin = createAdminClient()
 
+  // Verify household membership
+  const { data: existingItem } = await admin
+    .from('list_items')
+    .select('list_id')
+    .eq('id', itemId)
+    .single()
+
+  if (!existingItem) {
+    return { error: 'Item not found' }
+  }
+
+  const { data: list } = await admin
+    .from('lists')
+    .select('household_id')
+    .eq('id', existingItem.list_id)
+    .single()
+
+  if (!list) {
+    return { error: 'List not found' }
+  }
+
+  const { data: callerMember } = await admin
+    .from('members')
+    .select('id')
+    .eq('household_id', list.household_id)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household' }
+  }
+
   const { error } = await admin.from('list_items').delete().eq('id', itemId)
 
   if (error) {
@@ -425,12 +493,34 @@ export async function toggleItem(itemId: string) {
   // Get current state
   const { data: item } = await admin
     .from('list_items')
-    .select('checked')
+    .select('checked, list_id')
     .eq('id', itemId)
     .single()
 
   if (!item) {
     return { error: 'Item not found' }
+  }
+
+  // Verify household membership
+  const { data: list } = await admin
+    .from('lists')
+    .select('household_id')
+    .eq('id', item.list_id)
+    .single()
+
+  if (!list) {
+    return { error: 'List not found' }
+  }
+
+  const { data: callerMember } = await admin
+    .from('members')
+    .select('id')
+    .eq('household_id', list.household_id)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household' }
   }
 
   const { data: updated, error } = await admin
@@ -461,6 +551,42 @@ export async function reorderItems(items: { id: string; sort_order: number }[]) 
 
   const admin = createAdminClient()
 
+  if (items.length === 0) {
+    return { success: true }
+  }
+
+  // Verify household membership via first item
+  const { data: firstItem } = await admin
+    .from('list_items')
+    .select('list_id')
+    .eq('id', items[0].id)
+    .single()
+
+  if (!firstItem) {
+    return { error: 'Item not found' }
+  }
+
+  const { data: list } = await admin
+    .from('lists')
+    .select('household_id')
+    .eq('id', firstItem.list_id)
+    .single()
+
+  if (!list) {
+    return { error: 'List not found' }
+  }
+
+  const { data: callerMember } = await admin
+    .from('members')
+    .select('id')
+    .eq('household_id', list.household_id)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household' }
+  }
+
   // Batch update sort orders
   const results = await Promise.all(
     items.map(({ id, sort_order }) =>
@@ -490,6 +616,28 @@ export async function clearChecked(listId: string) {
 
   const admin = createAdminClient()
 
+  // Verify household membership
+  const { data: list } = await admin
+    .from('lists')
+    .select('household_id')
+    .eq('id', listId)
+    .single()
+
+  if (!list) {
+    return { error: 'List not found' }
+  }
+
+  const { data: callerMember } = await admin
+    .from('members')
+    .select('id')
+    .eq('household_id', list.household_id)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household' }
+  }
+
   const { error } = await admin
     .from('list_items')
     .delete()
@@ -516,6 +664,18 @@ export async function ensureDefaultList(householdId: string) {
   }
 
   const admin = createAdminClient()
+
+  // Verify membership for the supplied householdId
+  const { data: callerMember } = await admin
+    .from('members')
+    .select('id')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household' }
+  }
 
   // Check if any lists exist
   const { data: existing } = await admin

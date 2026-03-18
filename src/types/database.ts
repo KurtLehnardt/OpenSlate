@@ -15,6 +15,7 @@ export interface Database {
           sleep_start: string | null
           sleep_end: string | null
           parental_lock_pin_hash: string | null
+          parental_lock_pin_salt: string | null
           settings: Json
           created_at: string
           updated_at: string
@@ -28,6 +29,7 @@ export interface Database {
           sleep_start?: string | null
           sleep_end?: string | null
           parental_lock_pin_hash?: string | null
+          parental_lock_pin_salt?: string | null
           settings?: Json
           created_at?: string
           updated_at?: string
@@ -41,6 +43,7 @@ export interface Database {
           sleep_start?: string | null
           sleep_end?: string | null
           parental_lock_pin_hash?: string | null
+          parental_lock_pin_salt?: string | null
           settings?: Json
           created_at?: string
           updated_at?: string
@@ -100,6 +103,9 @@ export interface Database {
           color_override: string | null
           recurrence_rule: string | null
           recurrence_parent_id: string | null
+          reminder_minutes: number | null
+          google_event_id: string | null
+          synced_calendar_id: string | null
           created_at: string
           updated_at: string
         }
@@ -116,6 +122,9 @@ export interface Database {
           color_override?: string | null
           recurrence_rule?: string | null
           recurrence_parent_id?: string | null
+          reminder_minutes?: number | null
+          google_event_id?: string | null
+          synced_calendar_id?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -132,6 +141,9 @@ export interface Database {
           color_override?: string | null
           recurrence_rule?: string | null
           recurrence_parent_id?: string | null
+          reminder_minutes?: number | null
+          google_event_id?: string | null
+          synced_calendar_id?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -377,6 +389,81 @@ export interface Database {
         }
         Relationships: []
       }
+      recipes: {
+        Row: {
+          id: string
+          household_id: string
+          title: string
+          description: string | null
+          ingredients: Json
+          instructions: Json
+          image_url: string | null
+          source: string
+          tags: string[]
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          title: string
+          description?: string | null
+          ingredients?: Json
+          instructions?: Json
+          image_url?: string | null
+          source?: string
+          tags?: string[]
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          household_id?: string
+          title?: string
+          description?: string | null
+          ingredients?: Json
+          instructions?: Json
+          image_url?: string | null
+          source?: string
+          tags?: string[]
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      meals: {
+        Row: {
+          id: string
+          household_id: string
+          date: string
+          meal_type: string
+          title: string
+          recipe_id: string | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          date: string
+          meal_type: string
+          title: string
+          recipe_id?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          household_id?: string
+          date?: string
+          meal_type?: string
+          title?: string
+          recipe_id?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       device_links: {
         Row: {
           id: string
@@ -425,6 +512,672 @@ export interface Database {
         }
         Relationships: []
       }
+      albums: {
+        Row: {
+          id: string
+          household_id: string
+          title: string
+          is_screensaver: boolean
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          title: string
+          is_screensaver?: boolean
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          household_id?: string
+          title?: string
+          is_screensaver?: boolean
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'albums_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: false
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      media: {
+        Row: {
+          id: string
+          household_id: string
+          type: string
+          storage_path: string
+          thumbnail_path: string | null
+          duration_seconds: number | null
+          file_size_bytes: number
+          album_id: string | null
+          uploaded_by: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          type: string
+          storage_path: string
+          thumbnail_path?: string | null
+          duration_seconds?: number | null
+          file_size_bytes: number
+          album_id?: string | null
+          uploaded_by?: string | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          household_id?: string
+          type?: string
+          storage_path?: string
+          thumbnail_path?: string | null
+          duration_seconds?: number | null
+          file_size_bytes?: number
+          album_id?: string | null
+          uploaded_by?: string | null
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'media_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: false
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'media_album_id_fkey'
+            columns: ['album_id']
+            isOneToOne: false
+            referencedRelation: 'albums'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'media_uploaded_by_fkey'
+            columns: ['uploaded_by']
+            isOneToOne: false
+            referencedRelation: 'members'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      push_subscriptions: {
+        Row: {
+          id: string
+          member_id: string
+          household_id: string
+          endpoint: string
+          p256dh: string
+          auth: string
+          user_agent: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          member_id: string
+          household_id: string
+          endpoint: string
+          p256dh: string
+          auth: string
+          user_agent?: string | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          member_id?: string
+          household_id?: string
+          endpoint?: string
+          p256dh?: string
+          auth?: string
+          user_agent?: string | null
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'push_subscriptions_member_id_fkey'
+            columns: ['member_id']
+            isOneToOne: false
+            referencedRelation: 'members'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'push_subscriptions_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: false
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      imports: {
+        Row: {
+          id: string
+          household_id: string
+          uploaded_by: string | null
+          source: string
+          storage_path: string | null
+          original_filename: string | null
+          status: string
+          error_message: string | null
+          extracted_data: Json | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          uploaded_by?: string | null
+          source: string
+          storage_path?: string | null
+          original_filename?: string | null
+          status?: string
+          error_message?: string | null
+          extracted_data?: Json | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          household_id?: string
+          uploaded_by?: string | null
+          source?: string
+          storage_path?: string | null
+          original_filename?: string | null
+          status?: string
+          error_message?: string | null
+          extracted_data?: Json | null
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'imports_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: false
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'imports_uploaded_by_fkey'
+            columns: ['uploaded_by']
+            isOneToOne: false
+            referencedRelation: 'members'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      import_items: {
+        Row: {
+          id: string
+          import_id: string
+          item_type: string
+          data: Json
+          status: string
+          target_id: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          import_id: string
+          item_type: string
+          data: Json
+          status?: string
+          target_id?: string | null
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          import_id?: string
+          item_type?: string
+          data?: Json
+          status?: string
+          target_id?: string | null
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'import_items_import_id_fkey'
+            columns: ['import_id']
+            isOneToOne: false
+            referencedRelation: 'imports'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      email_forwarding: {
+        Row: {
+          id: string
+          household_id: string
+          forwarding_address: string
+          is_active: boolean
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          forwarding_address: string
+          is_active?: boolean
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          household_id?: string
+          forwarding_address?: string
+          is_active?: boolean
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'email_forwarding_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: true
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      synced_calendar_tokens: {
+        Row: {
+          synced_calendar_id: string
+          oauth_token: string | null
+          oauth_refresh_token: string | null
+          updated_at: string
+        }
+        Insert: {
+          synced_calendar_id: string
+          oauth_token?: string | null
+          oauth_refresh_token?: string | null
+          updated_at?: string
+        }
+        Update: {
+          synced_calendar_id?: string
+          oauth_token?: string | null
+          oauth_refresh_token?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'synced_calendar_tokens_synced_calendar_id_fkey'
+            columns: ['synced_calendar_id']
+            isOneToOne: true
+            referencedRelation: 'synced_calendars'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      synced_calendars: {
+        Row: {
+          id: string
+          household_id: string
+          member_id: string | null
+          provider: string
+          external_id: string | null
+          display_name: string
+          color: string | null
+          last_synced_at: string | null
+          sync_interval_minutes: number
+          is_active: boolean
+          write_back_enabled: boolean
+          push_channel_id: string | null
+          push_resource_id: string | null
+          push_channel_expiry: string | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          member_id?: string | null
+          provider: string
+          external_id?: string | null
+          display_name: string
+          color?: string | null
+          last_synced_at?: string | null
+          sync_interval_minutes?: number
+          is_active?: boolean
+          write_back_enabled?: boolean
+          push_channel_id?: string | null
+          push_resource_id?: string | null
+          push_channel_expiry?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          household_id?: string
+          member_id?: string | null
+          provider?: string
+          external_id?: string | null
+          display_name?: string
+          color?: string | null
+          last_synced_at?: string | null
+          sync_interval_minutes?: number
+          is_active?: boolean
+          write_back_enabled?: boolean
+          push_channel_id?: string | null
+          push_resource_id?: string | null
+          push_channel_expiry?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'synced_calendars_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: false
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'synced_calendars_member_id_fkey'
+            columns: ['member_id']
+            isOneToOne: false
+            referencedRelation: 'members'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      synced_events: {
+        Row: {
+          id: string
+          synced_calendar_id: string
+          external_event_id: string
+          household_id: string
+          title: string
+          description: string | null
+          location: string | null
+          start_time: string
+          end_time: string
+          all_day: boolean
+          recurrence_rule: string | null
+          provider_color: string | null
+          raw_data: Json | null
+          last_updated: string
+        }
+        Insert: {
+          id?: string
+          synced_calendar_id: string
+          external_event_id: string
+          household_id: string
+          title: string
+          description?: string | null
+          location?: string | null
+          start_time: string
+          end_time: string
+          all_day?: boolean
+          recurrence_rule?: string | null
+          provider_color?: string | null
+          raw_data?: Json | null
+          last_updated?: string
+        }
+        Update: {
+          id?: string
+          synced_calendar_id?: string
+          external_event_id?: string
+          household_id?: string
+          title?: string
+          description?: string | null
+          location?: string | null
+          start_time?: string
+          end_time?: string
+          all_day?: boolean
+          recurrence_rule?: string | null
+          provider_color?: string | null
+          raw_data?: Json | null
+          last_updated?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'synced_events_synced_calendar_id_fkey'
+            columns: ['synced_calendar_id']
+            isOneToOne: false
+            referencedRelation: 'synced_calendars'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'synced_events_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: false
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      notification_preferences: {
+        Row: {
+          id: string
+          member_id: string
+          event_reminders: boolean
+          event_reminder_minutes: number
+          task_digest: boolean
+          task_digest_time: string
+          quiet_hours_start: string | null
+          quiet_hours_end: string | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          member_id: string
+          event_reminders?: boolean
+          event_reminder_minutes?: number
+          task_digest?: boolean
+          task_digest_time?: string
+          quiet_hours_start?: string | null
+          quiet_hours_end?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          member_id?: string
+          event_reminders?: boolean
+          event_reminder_minutes?: number
+          task_digest?: boolean
+          task_digest_time?: string
+          quiet_hours_start?: string | null
+          quiet_hours_end?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'notification_preferences_member_id_fkey'
+            columns: ['member_id']
+            isOneToOne: true
+            referencedRelation: 'members'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      sent_notifications: {
+        Row: {
+          id: string
+          event_id: string | null
+          member_id: string
+          notification_type: string
+          sent_at: string
+        }
+        Insert: {
+          id?: string
+          event_id?: string | null
+          member_id: string
+          notification_type: string
+          sent_at?: string
+        }
+        Update: {
+          id?: string
+          event_id?: string | null
+          member_id?: string
+          notification_type?: string
+          sent_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'sent_notifications_event_id_fkey'
+            columns: ['event_id']
+            isOneToOne: false
+            referencedRelation: 'events'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'sent_notifications_member_id_fkey'
+            columns: ['member_id']
+            isOneToOne: false
+            referencedRelation: 'members'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      instacart_connections: {
+        Row: {
+          id: string
+          household_id: string
+          member_id: string
+          oauth_token: string | null
+          oauth_refresh_token: string | null
+          is_active: boolean
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          member_id: string
+          oauth_token?: string | null
+          oauth_refresh_token?: string | null
+          is_active?: boolean
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          household_id?: string
+          member_id?: string
+          oauth_token?: string | null
+          oauth_refresh_token?: string | null
+          is_active?: boolean
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'instacart_connections_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: false
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'instacart_connections_member_id_fkey'
+            columns: ['member_id']
+            isOneToOne: false
+            referencedRelation: 'members'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      instacart_exports: {
+        Row: {
+          id: string
+          household_id: string
+          list_id: string | null
+          meal_plan_date: string | null
+          instacart_order_url: string | null
+          status: string
+          exported_by: string
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          list_id?: string | null
+          meal_plan_date?: string | null
+          instacart_order_url?: string | null
+          status?: string
+          exported_by: string
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          household_id?: string
+          list_id?: string | null
+          meal_plan_date?: string | null
+          instacart_order_url?: string | null
+          status?: string
+          exported_by?: string
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'instacart_exports_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: false
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'instacart_exports_list_id_fkey'
+            columns: ['list_id']
+            isOneToOne: false
+            referencedRelation: 'lists'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'instacart_exports_exported_by_fkey'
+            columns: ['exported_by']
+            isOneToOne: false
+            referencedRelation: 'members'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      sync_conflict_log: {
+        Row: {
+          id: string
+          event_id: string | null
+          synced_calendar_id: string | null
+          local_data: Json | null
+          remote_data: Json | null
+          winner: string
+          resolved_at: string
+        }
+        Insert: {
+          id?: string
+          event_id?: string | null
+          synced_calendar_id?: string | null
+          local_data?: Json | null
+          remote_data?: Json | null
+          winner: string
+          resolved_at?: string
+        }
+        Update: {
+          id?: string
+          event_id?: string | null
+          synced_calendar_id?: string | null
+          local_data?: Json | null
+          remote_data?: Json | null
+          winner?: string
+          resolved_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'sync_conflict_log_event_id_fkey'
+            columns: ['event_id']
+            isOneToOne: false
+            referencedRelation: 'events'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'sync_conflict_log_synced_calendar_id_fkey'
+            columns: ['synced_calendar_id']
+            isOneToOne: false
+            referencedRelation: 'synced_calendars'
+            referencedColumns: ['id']
+          }
+        ]
+      }
     }
     Views: {
       [_ in never]: never
@@ -454,3 +1207,100 @@ export type HouseholdInvite = Tables<'household_invites'>
 export type Reward = Tables<'rewards'>
 export type RewardRedemption = Tables<'reward_redemptions'>
 export type DeviceLink = Tables<'device_links'>
+
+export type Album = Tables<'albums'>
+export type Media = Tables<'media'>
+export type MediaType = 'photo' | 'video'
+
+export type PushSubscription = Tables<'push_subscriptions'>
+export type NotificationPreferences = Tables<'notification_preferences'>
+export type SentNotification = Tables<'sent_notifications'>
+export type NotificationType = 'event_reminder' | 'task_digest'
+
+export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack'
+export type RecipeSource = 'manual' | 'ai_generated' | 'imported'
+export interface RecipeIngredient { item: string; quantity: string; unit: string }
+export type Recipe = Tables<'recipes'>
+export type Meal = Tables<'meals'>
+
+export type SyncedCalendar = Tables<'synced_calendars'>
+export type SyncedCalendarToken = Tables<'synced_calendar_tokens'>
+export type SyncedEvent = Tables<'synced_events'>
+export type CalendarProvider = 'google' | 'ics' | 'outlook'
+export type SyncConflictLog = Tables<'sync_conflict_log'>
+
+export type InstacartConnection = Tables<'instacart_connections'>
+export type InstacartExport = Tables<'instacart_exports'>
+export type InstacartExportStatus = 'pending' | 'exported' | 'ordered' | 'delivered'
+
+export type Import = Tables<'imports'>
+export type ImportItem = Tables<'import_items'>
+export type EmailForwarding = Tables<'email_forwarding'>
+
+export type ImportSource = 'pdf' | 'photo' | 'email'
+export type ImportStatus = 'pending' | 'processing' | 'ready' | 'completed' | 'failed'
+export type ImportItemType = 'event' | 'task' | 'list_item'
+export type ImportItemStatus = 'pending' | 'accepted' | 'discarded' | 'edited'
+
+export interface ExtractedEvent {
+  title: string
+  date: string
+  start_time?: string
+  end_time?: string
+  location?: string
+  description?: string
+  all_day?: boolean
+}
+
+export interface ExtractedTask {
+  title: string
+  description?: string
+  category?: string
+  assigned_to?: string
+}
+
+export interface ExtractedListItem {
+  title: string
+  list_name?: string
+}
+
+export interface ExtractedItems {
+  items: Array<{
+    type: ImportItemType
+    confidence: number
+    data: ExtractedEvent | ExtractedTask | ExtractedListItem
+  }>
+}
+
+// AI-generated types
+export interface GeneratedRecipe {
+  title: string
+  description: string
+  ingredients: RecipeIngredient[]
+  instructions: string[]
+  tags: string[]
+}
+
+export interface MealPreferences {
+  dietary_restrictions: string[]
+  cuisine_preferences: string[]
+  family_size: number
+  budget: 'budget' | 'moderate' | 'premium'
+}
+
+export interface GeneratedMealSlot {
+  mealType: MealType
+  title: string
+  isExisting: boolean
+  recipeId?: string
+  recipe?: GeneratedRecipe
+}
+
+export interface GeneratedMealDay {
+  date: string
+  meals: GeneratedMealSlot[]
+}
+
+export interface GeneratedMealPlan {
+  days: GeneratedMealDay[]
+}

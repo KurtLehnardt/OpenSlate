@@ -42,5 +42,17 @@ export default async function CalendarPage() {
     )
     .order('start_time', { ascending: true })
 
-  return <CalendarView initialEvents={events ?? []} />
+  const { data: syncedEvents } = await admin
+    .from('synced_events')
+    .select('*, synced_calendar:synced_calendars!synced_calendar_id(id, provider, color, display_name, is_active)')
+    .eq('household_id', member.household_id)
+    .gte('start_time', weekStart.toISOString())
+    .lte('start_time', weekEnd.toISOString())
+    .order('start_time', { ascending: true })
+
+  const activeSyncedEvents = (syncedEvents ?? []).filter(
+    (e) => e.synced_calendar?.is_active !== false
+  )
+
+  return <CalendarView initialEvents={events ?? []} initialSyncedEvents={activeSyncedEvents} />
 }

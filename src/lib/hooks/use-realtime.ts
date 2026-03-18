@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useMemo } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import type { RealtimeChannel } from '@supabase/supabase-js'
 
@@ -22,6 +22,15 @@ export function useRealtime({
   enabled = true,
 }: UseRealtimeOptions) {
   const channelRef = useRef<RealtimeChannel | null>(null)
+  const channelSuffix = useMemo(() => Math.random().toString(36).slice(2, 10), [])
+
+  // Store callbacks in refs to avoid stale closures
+  const onInsertRef = useRef(onInsert)
+  const onUpdateRef = useRef(onUpdate)
+  const onDeleteRef = useRef(onDelete)
+  useEffect(() => { onInsertRef.current = onInsert }, [onInsert])
+  useEffect(() => { onUpdateRef.current = onUpdate }, [onUpdate])
+  useEffect(() => { onDeleteRef.current = onDelete }, [onDelete])
 
   useEffect(() => {
     if (!enabled) return
@@ -38,17 +47,17 @@ export function useRealtime({
     }
 
     const channel = supabase
-      .channel(`${table}-changes`)
+      .channel(`${table}-${filter || 'all'}-${channelSuffix}`)
       .on('postgres_changes', channelConfig, (payload) => {
         switch (payload.eventType) {
           case 'INSERT':
-            onInsert?.(payload.new)
+            onInsertRef.current?.(payload.new)
             break
           case 'UPDATE':
-            onUpdate?.(payload.new)
+            onUpdateRef.current?.(payload.new)
             break
           case 'DELETE':
-            onDelete?.(payload.old)
+            onDeleteRef.current?.(payload.old)
             break
         }
       })
@@ -59,8 +68,7 @@ export function useRealtime({
     return () => {
       supabase.removeChannel(channel)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [table, filter, enabled]) // intentionally exclude callbacks to avoid re-subscribing
+  }, [table, filter, enabled, channelSuffix])
 
   return channelRef
 }

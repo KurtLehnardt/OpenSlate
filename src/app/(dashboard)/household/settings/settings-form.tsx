@@ -28,9 +28,11 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog'
-import type { Household } from '@/types/database'
+import type { Household, SyncedCalendar } from '@/types/database'
 import { updateHousehold, deleteHousehold, updateParentalLockPin } from '../actions'
 import { hashPin, verifyPin } from '@/lib/pin'
+import { SyncedCalendarsSection } from '@/components/settings/synced-calendars-section'
+import { InstacartConnectionCard } from '@/components/instacart/instacart-connection-card'
 
 const TIMEZONES = [
   { value: 'America/New_York', label: 'Eastern (ET)' },
@@ -39,6 +41,32 @@ const TIMEZONES = [
   { value: 'America/Los_Angeles', label: 'Pacific (PT)' },
   { value: 'America/Anchorage', label: 'Alaska (AKT)' },
   { value: 'Pacific/Honolulu', label: 'Hawaii (HT)' },
+]
+
+const DIETARY_OPTIONS = [
+  { value: 'vegetarian', label: 'Vegetarian' },
+  { value: 'vegan', label: 'Vegan' },
+  { value: 'gluten-free', label: 'Gluten-Free' },
+  { value: 'dairy-free', label: 'Dairy-Free' },
+  { value: 'nut-free', label: 'Nut-Free' },
+  { value: 'kosher', label: 'Kosher' },
+  { value: 'halal', label: 'Halal' },
+  { value: 'low-carb', label: 'Low-Carb' },
+  { value: 'keto', label: 'Keto' },
+  { value: 'paleo', label: 'Paleo' },
+]
+
+const CUISINE_OPTIONS = [
+  { value: 'italian', label: 'Italian' },
+  { value: 'mexican', label: 'Mexican' },
+  { value: 'asian', label: 'Asian' },
+  { value: 'american', label: 'American' },
+  { value: 'mediterranean', label: 'Mediterranean' },
+  { value: 'indian', label: 'Indian' },
+  { value: 'thai', label: 'Thai' },
+  { value: 'japanese', label: 'Japanese' },
+  { value: 'french', label: 'French' },
+  { value: 'middle-eastern', label: 'Middle Eastern' },
 ]
 
 function PinSetup({
@@ -76,7 +104,7 @@ function PinSetup({
       setError('PIN must be 4 digits')
       return
     }
-    const valid = await verifyPin(currentPin, household.parental_lock_pin_hash!)
+    const valid = await verifyPin(currentPin, household.parental_lock_pin_hash!, household.parental_lock_pin_salt!)
     if (!valid) {
       setError('Incorrect PIN')
       return
@@ -101,8 +129,8 @@ function PinSetup({
     }
     setSaving(true)
     try {
-      const hash = await hashPin(newPin)
-      const result = await updateParentalLockPin(household.id, hash)
+      const { hash, salt } = await hashPin(newPin)
+      const result = await updateParentalLockPin(household.id, hash, salt)
       if (result?.error) {
         setError(result.error)
       } else {
@@ -121,14 +149,14 @@ function PinSetup({
       setError('Enter current PIN to disable')
       return
     }
-    const valid = await verifyPin(currentPin, household.parental_lock_pin_hash!)
+    const valid = await verifyPin(currentPin, household.parental_lock_pin_hash!, household.parental_lock_pin_salt!)
     if (!valid) {
       setError('Incorrect PIN')
       return
     }
     setSaving(true)
     try {
-      const result = await updateParentalLockPin(household.id, null)
+      const result = await updateParentalLockPin(household.id, null, null)
       if (result?.error) {
         setError(result.error)
       } else {
@@ -303,7 +331,13 @@ function PinSetup({
   )
 }
 
-export function SettingsForm({ household }: { household: Household }) {
+export function SettingsForm({
+  household,
+  syncedCalendars,
+}: {
+  household: Household
+  syncedCalendars: SyncedCalendar[]
+}) {
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -316,6 +350,34 @@ export function SettingsForm({ household }: { household: Household }) {
   const [sleepStart, setSleepStart] = useState(household.sleep_start ?? '21:00')
   const [sleepEnd, setSleepEnd] = useState(household.sleep_end ?? '06:00')
   const [pinSavedMsg, setPinSavedMsg] = useState(false)
+
+  // Screensaver settings from JSONB
+  const ssSettings = (household.settings && typeof household.settings === 'object' && !Array.isArray(household.settings))
+    ? (household.settings as Record<string, unknown>)
+    : {}
+  const [ssIdleTimeout, setSsIdleTimeout] = useState<string>(
+    String(typeof ssSettings.screensaver_idle_timeout === 'number' ? ssSettings.screensaver_idle_timeout : 300000)
+  )
+  const [ssCycleInterval, setSsCycleInterval] = useState<string>(
+    String(typeof ssSettings.screensaver_cycle_interval === 'number' ? ssSettings.screensaver_cycle_interval : 10000)
+  )
+  const [ssTransition, setSsTransition] = useState<string>(
+    typeof ssSettings.screensaver_transition === 'string' ? ssSettings.screensaver_transition : 'fade'
+  )
+
+  // Meal preferences from JSONB
+  const [mealDietaryRestrictions, setMealDietaryRestrictions] = useState<string[]>(
+    Array.isArray(ssSettings.meal_dietary_restrictions) ? (ssSettings.meal_dietary_restrictions as string[]) : []
+  )
+  const [mealCuisinePreferences, setMealCuisinePreferences] = useState<string[]>(
+    Array.isArray(ssSettings.meal_cuisine_preferences) ? (ssSettings.meal_cuisine_preferences as string[]) : []
+  )
+  const [mealFamilySize, setMealFamilySize] = useState<string>(
+    String(typeof ssSettings.meal_family_size === 'number' ? ssSettings.meal_family_size : 4)
+  )
+  const [mealBudget, setMealBudget] = useState<string>(
+    typeof ssSettings.meal_budget === 'string' ? ssSettings.meal_budget : 'moderate'
+  )
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -333,6 +395,17 @@ export function SettingsForm({ household }: { household: Household }) {
       formData.set('sleep_start', '')
       formData.set('sleep_end', '')
     }
+
+    // Screensaver settings
+    formData.set('screensaver_idle_timeout', ssIdleTimeout)
+    formData.set('screensaver_cycle_interval', ssCycleInterval)
+    formData.set('screensaver_transition', ssTransition)
+
+    // Meal preferences
+    formData.set('meal_dietary_restrictions', JSON.stringify(mealDietaryRestrictions))
+    formData.set('meal_cuisine_preferences', JSON.stringify(mealCuisinePreferences))
+    formData.set('meal_family_size', mealFamilySize)
+    formData.set('meal_budget', mealBudget)
 
     const result = await updateHousehold(formData)
 
@@ -377,7 +450,7 @@ export function SettingsForm({ household }: { household: Household }) {
 
             <div className="space-y-2">
               <Label>Timezone</Label>
-              <Select value={timezone} onValueChange={(v) => setTimezone(v ?? 'America/New_York')}>
+              <Select value={timezone} onValueChange={(v: string | null) => setTimezone(v ?? 'America/New_York')}>
                 <SelectTrigger className="h-12 w-full">
                   <SelectValue placeholder="Select timezone" />
                 </SelectTrigger>
@@ -471,6 +544,153 @@ export function SettingsForm({ household }: { household: Household }) {
 
       <Card>
         <CardHeader>
+          <CardTitle>Screensaver</CardTitle>
+          <CardDescription>
+            Show a photo slideshow when the display is idle. Photos come from albums marked as screensaver.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="space-y-2">
+            <Label>Idle Timeout</Label>
+            <Select value={ssIdleTimeout} onValueChange={(v: string | null) => setSsIdleTimeout(v ?? '300000')}>
+              <SelectTrigger className="h-12 w-full">
+                <SelectValue placeholder="Select timeout" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="120000">2 minutes</SelectItem>
+                <SelectItem value="300000">5 minutes</SelectItem>
+                <SelectItem value="600000">10 minutes</SelectItem>
+                <SelectItem value="900000">15 minutes</SelectItem>
+                <SelectItem value="1800000">30 minutes</SelectItem>
+                <SelectItem value="0">Never</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-2">
+            <Label>Cycle Interval</Label>
+            <Select value={ssCycleInterval} onValueChange={(v: string | null) => setSsCycleInterval(v ?? '10000')}>
+              <SelectTrigger className="h-12 w-full">
+                <SelectValue placeholder="Select interval" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="5000">5 seconds</SelectItem>
+                <SelectItem value="10000">10 seconds</SelectItem>
+                <SelectItem value="15000">15 seconds</SelectItem>
+                <SelectItem value="30000">30 seconds</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-2">
+            <Label>Transition Style</Label>
+            <Select value={ssTransition} onValueChange={(v: string | null) => setSsTransition(v ?? 'fade')}>
+              <SelectTrigger className="h-12 w-full">
+                <SelectValue placeholder="Select transition" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="fade">Fade</SelectItem>
+                <SelectItem value="slide">Slide</SelectItem>
+                <SelectItem value="ken-burns">Ken Burns</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Meal Preferences</CardTitle>
+          <CardDescription>
+            Configure dietary restrictions, cuisine preferences, and budget for meal planning.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-6">
+          <div className="space-y-2">
+            <Label>Dietary Restrictions</Label>
+            <div className="flex flex-wrap gap-2">
+              {DIETARY_OPTIONS.map((opt) => {
+                const active = mealDietaryRestrictions.includes(opt.value)
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() =>
+                      setMealDietaryRestrictions((prev) =>
+                        active ? prev.filter((v) => v !== opt.value) : [...prev, opt.value]
+                      )
+                    }
+                    className={`min-h-[48px] rounded-full border px-4 py-2 text-sm font-medium transition-colors ${
+                      active
+                        ? 'border-primary bg-primary text-primary-foreground'
+                        : 'border-border bg-background text-foreground hover:bg-muted'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <Label>Cuisine Preferences</Label>
+            <div className="flex flex-wrap gap-2">
+              {CUISINE_OPTIONS.map((opt) => {
+                const active = mealCuisinePreferences.includes(opt.value)
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() =>
+                      setMealCuisinePreferences((prev) =>
+                        active ? prev.filter((v) => v !== opt.value) : [...prev, opt.value]
+                      )
+                    }
+                    className={`min-h-[48px] rounded-full border px-4 py-2 text-sm font-medium transition-colors ${
+                      active
+                        ? 'border-primary bg-primary text-primary-foreground'
+                        : 'border-border bg-background text-foreground hover:bg-muted'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="meal-family-size">Family Size</Label>
+            <Input
+              id="meal-family-size"
+              type="number"
+              min={1}
+              max={20}
+              value={mealFamilySize}
+              onChange={(e) => setMealFamilySize(e.target.value)}
+              className="h-12 w-32"
+            />
+          </div>
+
+          <div className="space-y-2">
+            <Label>Budget Level</Label>
+            <Select value={mealBudget} onValueChange={(v: string | null) => setMealBudget(v ?? 'moderate')}>
+              <SelectTrigger className="h-12 w-full">
+                <SelectValue placeholder="Select budget" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="budget">Budget</SelectItem>
+                <SelectItem value="moderate">Moderate</SelectItem>
+                <SelectItem value="premium">Premium</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
           <CardTitle>Parental Lock</CardTitle>
           <CardDescription>
             Require a 4-digit PIN to create, edit, or delete events, tasks, and lists.
@@ -508,6 +728,13 @@ export function SettingsForm({ household }: { household: Household }) {
           </Link>
         </CardContent>
       </Card>
+
+      <SyncedCalendarsSection
+        initialCalendars={syncedCalendars}
+        householdId={household.id}
+      />
+
+      <InstacartConnectionCard householdId={household.id} />
 
       <Card className="border-destructive/50">
         <CardHeader>
