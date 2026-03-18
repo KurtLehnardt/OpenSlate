@@ -257,7 +257,16 @@ export async function selectGoogleCalendars(formData: FormData) {
 
   const { admin } = await requireHouseholdMember(householdId)
 
-  const selectedIds: string[] = JSON.parse(selectedIdsRaw)
+  let selectedIds: string[]
+  try {
+    const parsed = JSON.parse(selectedIdsRaw)
+    if (!Array.isArray(parsed) || !parsed.every((id) => typeof id === 'string')) {
+      return { error: 'Invalid calendar IDs format' }
+    }
+    selectedIds = parsed
+  } catch {
+    return { error: 'Invalid calendar IDs format' }
+  }
 
   // Fetch all Google calendars for this household
   const { data: googleCalendars, error: fetchError } = await admin

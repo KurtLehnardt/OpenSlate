@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { extractFromText } from '@/lib/ai'
+import { timingSafeEqual } from 'crypto'
 import type { Json } from '@/types/database'
 
 export const runtime = 'nodejs'
@@ -19,8 +20,16 @@ export async function POST(request: NextRequest) {
 
   const paramSecret = request.nextUrl.searchParams.get('secret')
   const headerSecret = request.headers.get('x-webhook-secret')
+  const providedSecret = paramSecret || headerSecret || ''
 
-  if (paramSecret !== webhookSecret && headerSecret !== webhookSecret) {
+  // Use timing-safe comparison to prevent timing attacks
+  const secretBuffer = Buffer.from(webhookSecret, 'utf8')
+  const providedBuffer = Buffer.from(providedSecret, 'utf8')
+
+  if (
+    secretBuffer.length !== providedBuffer.length ||
+    !timingSafeEqual(secretBuffer, providedBuffer)
+  ) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 

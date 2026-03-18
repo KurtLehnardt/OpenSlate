@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { createClient } from '@/lib/supabase/client'
+import { acceptInvite as acceptInviteAction } from './actions'
 
 export function InviteForm({
   searchParamsPromise,
@@ -28,7 +29,7 @@ export function InviteForm({
     checkAuth()
   }, [supabase])
 
-  async function acceptInvite() {
+  async function handleAcceptInvite() {
     if (!token || !householdId) {
       setError('Invalid invite link')
       return
@@ -38,59 +39,13 @@ export function InviteForm({
     setError(null)
 
     try {
-      // Verify invite token
-      const { data: invite, error: inviteError } = await supabase
-        .from('household_invites')
-        .select('*')
-        .eq('token', token)
-        .eq('household_id', householdId)
-        .is('accepted_at', null)
-        .single()
+      const result = await acceptInviteAction(token, householdId)
 
-      if (inviteError || !invite) {
-        setError('Invalid or expired invite')
+      if (result.error) {
+        setError(result.error)
         setLoading(false)
         return
       }
-
-      // Check expiry
-      if (new Date(invite.expires_at) < new Date()) {
-        setError('This invite has expired')
-        setLoading(false)
-        return
-      }
-
-      // Get current user
-      const { data: { user } } = await supabase.auth.getUser()
-      if (!user) {
-        setError('Please sign up or log in first')
-        setLoading(false)
-        return
-      }
-
-      // Create member row
-      const { error: memberError } = await supabase
-        .from('members')
-        .insert({
-          household_id: householdId,
-          user_id: user.id,
-          name: user.user_metadata?.name || user.email?.split('@')[0] || 'New Member',
-          email: user.email,
-          role: invite.role,
-          color: '#3B82F6', // Default blue, can change later
-        })
-
-      if (memberError) {
-        setError(memberError.message)
-        setLoading(false)
-        return
-      }
-
-      // Mark invite as accepted
-      await supabase
-        .from('household_invites')
-        .update({ accepted_at: new Date().toISOString() })
-        .eq('id', invite.id)
 
       router.push('/dashboard')
     } catch {
@@ -119,7 +74,7 @@ export function InviteForm({
         {isAuthenticated ? (
           <>
             {error && <p className="text-sm text-destructive">{error}</p>}
-            <Button onClick={acceptInvite} className="w-full h-12" disabled={loading}>
+            <Button onClick={handleAcceptInvite} className="w-full h-12" disabled={loading}>
               {loading ? 'Joining...' : 'Accept Invite & Join Family'}
             </Button>
           </>

@@ -18,7 +18,10 @@ function signState(payload: object): string {
   return Buffer.from(`${json}.${hmac}`).toString('base64url')
 }
 
-export async function GET() {
+export async function GET(request: Request) {
+  const url = new URL(request.url)
+  const householdId = url.searchParams.get('householdId')
+
   const supabase = await createClient()
 
   const {
@@ -31,12 +34,16 @@ export async function GET() {
 
   const admin = createAdminClient()
 
-  const { data: member } = await admin
+  const memberQuery = admin
     .from('members')
     .select('id, household_id')
     .eq('user_id', user.id)
-    .limit(1)
-    .single()
+
+  if (householdId) {
+    memberQuery.eq('household_id', householdId)
+  }
+
+  const { data: member } = await memberQuery.limit(1).single()
 
   if (!member) {
     return NextResponse.json({ error: 'Member not found' }, { status: 404 })

@@ -346,13 +346,13 @@ export function SyncedCalendarsSection({
 
           {/* Action buttons */}
           <div className="flex flex-wrap gap-2">
-            <a href="/api/calendar-sync/google/connect">
+            <a href={`/api/calendar-sync/google/connect?householdId=${householdId}`}>
               <Button type="button" variant="outline" className="min-h-[48px]">
                 <GoogleIcon className="size-4 mr-2" />
                 Connect Google Calendar
               </Button>
             </a>
-            <a href="/api/calendar-sync/outlook/connect">
+            <a href={`/api/calendar-sync/outlook/connect?householdId=${householdId}`}>
               <Button type="button" variant="outline" className="min-h-[48px]">
                 <OutlookIcon className="size-4 mr-2" />
                 Connect Outlook Calendar

@@ -665,6 +665,18 @@ export async function ensureDefaultList(householdId: string) {
 
   const admin = createAdminClient()
 
+  // Verify membership for the supplied householdId
+  const { data: callerMember } = await admin
+    .from('members')
+    .select('id')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household' }
+  }
+
   // Check if any lists exist
   const { data: existing } = await admin
     .from('lists')

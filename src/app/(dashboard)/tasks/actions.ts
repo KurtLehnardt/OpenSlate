@@ -277,6 +277,18 @@ export async function completeTask(taskId: string, memberId: string) {
     return { error: 'You are not a member of this household' }
   }
 
+  // Verify the supplied memberId belongs to the same household as the task
+  const { data: targetMember } = await admin
+    .from('members')
+    .select('id')
+    .eq('id', memberId)
+    .eq('household_id', task.household_id)
+    .single()
+
+  if (!targetMember) {
+    return { error: 'Invalid member for this household' }
+  }
+
   const { data: completion, error } = await admin
     .from('task_completions')
     .insert({
