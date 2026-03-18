@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { toast } from 'sonner'
 import { Globe, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -27,6 +27,7 @@ import {
   removeSyncedCalendar,
   updateSyncedCalendarColor,
   toggleSyncedCalendar,
+  getAvailableCalendarProviders,
 } from '@/app/(dashboard)/household/settings/synced-calendar-actions'
 
 const CALENDAR_COLORS = [
@@ -118,6 +119,11 @@ export function SyncedCalendarsSection({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [togglingId, setTogglingId] = useState<string | null>(null)
+  const [providerAvailability, setProviderAvailability] = useState<{ google: boolean; outlook: boolean } | null>(null)
+
+  useEffect(() => {
+    getAvailableCalendarProviders().then(setProviderAvailability)
+  }, [])
 
   async function handleAddICS(e: React.FormEvent) {
     e.preventDefault()
@@ -346,18 +352,34 @@ export function SyncedCalendarsSection({
 
           {/* Action buttons */}
           <div className="flex flex-wrap gap-2">
-            <a href={`/api/calendar-sync/google/connect?householdId=${householdId}`}>
-              <Button type="button" variant="outline" className="min-h-[48px]">
-                <GoogleIcon className="size-4 mr-2" />
-                Connect Google Calendar
-              </Button>
-            </a>
-            <a href={`/api/calendar-sync/outlook/connect?householdId=${householdId}`}>
-              <Button type="button" variant="outline" className="min-h-[48px]">
-                <OutlookIcon className="size-4 mr-2" />
-                Connect Outlook Calendar
-              </Button>
-            </a>
+            <div>
+              <a
+                href={providerAvailability?.google !== false ? `/api/calendar-sync/google/connect?householdId=${householdId}` : undefined}
+                aria-disabled={providerAvailability?.google === false}
+              >
+                <Button type="button" variant="outline" className="min-h-[48px]" disabled={providerAvailability?.google === false}>
+                  <GoogleIcon className="size-4 mr-2" />
+                  Connect Google Calendar
+                </Button>
+              </a>
+              {providerAvailability?.google === false && (
+                <p className="text-xs text-muted-foreground mt-1">Requires API credentials to be configured by an administrator</p>
+              )}
+            </div>
+            <div>
+              <a
+                href={providerAvailability?.outlook !== false ? `/api/calendar-sync/outlook/connect?householdId=${householdId}` : undefined}
+                aria-disabled={providerAvailability?.outlook === false}
+              >
+                <Button type="button" variant="outline" className="min-h-[48px]" disabled={providerAvailability?.outlook === false}>
+                  <OutlookIcon className="size-4 mr-2" />
+                  Connect Outlook Calendar
+                </Button>
+              </a>
+              {providerAvailability?.outlook === false && (
+                <p className="text-xs text-muted-foreground mt-1">Requires API credentials to be configured by an administrator</p>
+              )}
+            </div>
             {!showICSForm && (
               <Button
                 type="button"

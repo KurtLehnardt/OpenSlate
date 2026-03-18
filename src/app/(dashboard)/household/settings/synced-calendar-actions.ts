@@ -247,6 +247,13 @@ export async function toggleSyncedCalendar(calendarId: string, isActive: boolean
   return { success: true }
 }
 
+export async function getAvailableCalendarProviders() {
+  return {
+    google: !!(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
+    outlook: !!(process.env.MICROSOFT_CLIENT_ID && process.env.MICROSOFT_CLIENT_SECRET),
+  }
+}
+
 export async function selectGoogleCalendars(formData: FormData) {
   const householdId = formData.get('householdId') as string
   const selectedIdsRaw = formData.get('selectedCalendarIds') as string
