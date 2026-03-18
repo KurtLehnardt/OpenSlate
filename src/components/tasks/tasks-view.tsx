@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useCallback, useTransition } from 'react'
-import { CheckSquare } from 'lucide-react'
+import { CheckSquare, Monitor } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { useHousehold } from '@/lib/hooks/use-household'
@@ -213,10 +213,7 @@ export function TasksView({ initialTasks, initialCompletions }: TasksViewProps) 
             className="min-h-[48px]"
             title="Wall Display"
           >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="3" y="3" width="7" height="18" rx="1" />
-              <rect x="14" y="3" width="7" height="18" rx="1" />
-            </svg>
+            <Monitor className="size-4" />
           </Button>
           <Button onClick={() => { setEditingTask(undefined); setShowForm(true) }} className="min-h-[48px]">
             + Add Task
