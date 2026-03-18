@@ -368,19 +368,25 @@ export async function getScreensaverPhotos(householdId: string) {
 
   if (error) return { error: error.message, photos: [] }
 
-  // Attach public URLs
-  const photosWithUrls = (media ?? []).map((m) => {
-    const { data: urlData } = admin.storage.from('media').getPublicUrl(m.storage_path)
-    const { data: thumbUrlData } = m.thumbnail_path
-      ? admin.storage.from('media').getPublicUrl(m.thumbnail_path)
-      : { data: null }
+  // Attach signed URLs (bucket is private)
+  const photosWithUrls = await Promise.all(
+    (media ?? []).map(async (m) => {
+      const { data: urlData } = await admin.storage
+        .from('media')
+        .createSignedUrl(m.storage_path, 3600)
+      const { data: thumbUrlData } = m.thumbnail_path
+        ? await admin.storage
+            .from('media')
+            .createSignedUrl(m.thumbnail_path, 3600)
+        : { data: null }
 
-    return {
-      ...m,
-      url: urlData.publicUrl,
-      thumbnail_url: thumbUrlData?.publicUrl ?? null,
-    }
-  })
+      return {
+        ...m,
+        url: urlData?.signedUrl ?? null,
+        thumbnail_url: thumbUrlData?.signedUrl ?? null,
+      }
+    })
+  )
 
   return { photos: photosWithUrls }
 }

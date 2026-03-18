@@ -214,6 +214,8 @@ export async function unlinkDevice(deviceId: string) {
   return { success: true }
 }
 
+// SECURITY: intentionally unauthenticated — device token is the bearer credential
+// Token is 64-char hex (256-bit entropy), validated below
 export async function updateDeviceHeartbeat(deviceToken: string) {
   // Validate token format: must be 64-char hex string (32 bytes)
   if (!/^[a-f0-9]{64}$/.test(deviceToken)) {
@@ -289,6 +291,8 @@ export async function updateDeviceSettings(
   return { success: true }
 }
 
+// SECURITY: intentionally unauthenticated — device token is the bearer credential
+// Token is 64-char hex (256-bit entropy), sufficient to prevent brute-force
 export async function getDeviceByToken(token: string) {
   const admin = createAdminClient()
 
