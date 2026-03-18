@@ -187,7 +187,7 @@ export function MealsView({
 
   if (showRecipeBrowser) {
     return (
-      <div className="space-y-4 max-w-4xl mx-auto">
+      <div className="space-y-4">
         <Button
           variant="outline"
           onClick={() => setShowRecipeBrowser(false)}
@@ -244,7 +244,7 @@ export function MealsView({
   }
 
   return (
-    <div className="space-y-4 max-w-4xl mx-auto">
+    <div className="space-y-4">
       {/* Header */}
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">Meals</h1>
@@ -302,7 +302,7 @@ export function MealsView({
       </div>
 
       {/* Desktop grid: 7 columns */}
-      <div className="hidden md:grid grid-cols-[auto_repeat(7,1fr)] gap-1">
+      <div className="hidden md:grid grid-cols-[auto_repeat(7,minmax(0,1fr))] gap-1 overflow-hidden">
         {/* Header row */}
         <div /> {/* empty corner */}
         {weekDays.map((day) => (
