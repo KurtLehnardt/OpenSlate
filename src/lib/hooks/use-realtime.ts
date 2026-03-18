@@ -24,6 +24,14 @@ export function useRealtime({
   const channelRef = useRef<RealtimeChannel | null>(null)
   const channelSuffix = useMemo(() => Math.random().toString(36).slice(2, 10), [])
 
+  // Store callbacks in refs to avoid stale closures
+  const onInsertRef = useRef(onInsert)
+  const onUpdateRef = useRef(onUpdate)
+  const onDeleteRef = useRef(onDelete)
+  useEffect(() => { onInsertRef.current = onInsert }, [onInsert])
+  useEffect(() => { onUpdateRef.current = onUpdate }, [onUpdate])
+  useEffect(() => { onDeleteRef.current = onDelete }, [onDelete])
+
   useEffect(() => {
     if (!enabled) return
 
@@ -43,13 +51,13 @@ export function useRealtime({
       .on('postgres_changes', channelConfig, (payload) => {
         switch (payload.eventType) {
           case 'INSERT':
-            onInsert?.(payload.new)
+            onInsertRef.current?.(payload.new)
             break
           case 'UPDATE':
-            onUpdate?.(payload.new)
+            onUpdateRef.current?.(payload.new)
             break
           case 'DELETE':
-            onDelete?.(payload.old)
+            onDeleteRef.current?.(payload.old)
             break
         }
       })
@@ -60,8 +68,7 @@ export function useRealtime({
     return () => {
       supabase.removeChannel(channel)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [table, filter, enabled, channelSuffix]) // intentionally exclude callbacks to avoid re-subscribing
+  }, [table, filter, enabled, channelSuffix])
 
   return channelRef
 }

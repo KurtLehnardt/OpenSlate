@@ -220,6 +220,7 @@ export function Screensaver() {
   const [showNext, setShowNext] = useState(false)
   const [videoMuted, setVideoMuted] = useState(true)
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const transitionTimeoutRef = useRef<NodeJS.Timeout | null>(null)
 
   const currentItem = photos[currentIndex] as ScreensaverPhoto | undefined
   const nextItem = photos[nextIndex] as ScreensaverPhoto | undefined
@@ -228,13 +229,15 @@ export function Screensaver() {
   // Advance to next item
   const advanceToNext = useCallback(() => {
     if (photos.length <= 1) return
+    if (transitionTimeoutRef.current) clearTimeout(transitionTimeoutRef.current)
     setShowNext(true)
     setNextIndex((prev) => (prev + 1) % photos.length)
 
     // After transition completes, swap current to next
-    setTimeout(() => {
+    transitionTimeoutRef.current = setTimeout(() => {
       setCurrentIndex((prev) => (prev + 1) % photos.length)
       setShowNext(false)
+      transitionTimeoutRef.current = null
     }, 1200)
   }, [photos.length])
 
@@ -268,6 +271,7 @@ export function Screensaver() {
 
     return () => {
       if (intervalRef.current) clearInterval(intervalRef.current)
+      if (transitionTimeoutRef.current) clearTimeout(transitionTimeoutRef.current)
     }
   }, [isActive, photos.length, interval, currentIsVideo, advanceToNext])
 
