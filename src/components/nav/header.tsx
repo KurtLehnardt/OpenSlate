@@ -3,6 +3,7 @@
 import { useHousehold } from '@/lib/hooks/use-household'
 import { useParentalLock } from '@/lib/hooks/use-parental-lock'
 import { useTheme } from '@/lib/hooks/use-theme'
+import { toast } from 'sonner'
 import { ConnectionStatus } from '@/components/ui/connection-status'
 import { OfflineIndicator } from '@/components/nav/offline-indicator'
 import { WeatherWidget } from '@/components/weather/weather-widget'
@@ -59,7 +60,7 @@ export function Header() {
               return (
                 <DropdownMenuItem
                   key={t.value}
-                  onClick={() => setMode(t.value)}
+                  onClick={() => { setMode(t.value); toast.success('Saved') }}
                   className={mode === t.value ? 'bg-accent text-accent-foreground' : ''}
                 >
                   <Icon className="h-4 w-4" />

@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import { toast } from 'sonner'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -589,6 +590,7 @@ export function SettingsForm({
                 const val = (v ?? 'light') as ThemeMode
                 setThemeValue(val)
                 setMode(val)
+                toast.success('Saved')
               }}
             >
               <SelectTrigger className="h-12 w-full">
