@@ -25,7 +25,11 @@ export function PhotoUpload({ householdId, memberId, albumId, onUploaded }: Phot
     const files = e.target.files
     if (!files || files.length === 0) return
 
-    const fileList = Array.from(files)
+    const MAX_FILES = 30
+    const fileList = Array.from(files).slice(0, MAX_FILES)
+    if (files.length > MAX_FILES) {
+      toast.error(`Maximum ${MAX_FILES} files at a time. Only the first ${MAX_FILES} will be uploaded.`)
+    }
     setSelectedCount(fileList.length)
     setIsUploading(true)
 

@@ -175,8 +175,12 @@ export async function parseRecipeFromText(text: string): Promise<GeneratedRecipe
     model: MODEL,
     max_tokens: 4096,
     system: `You are a recipe parser. The user will paste raw text from a recipe blog or website. Extract and return ONLY a JSON object with: title, description (1 sentence), ingredients (array of {item, quantity, unit}), instructions (array of step strings), tags (array of relevant tags like 'vegetarian', 'quick', 'dessert', etc.). Parse ingredient quantities, units, and item names accurately. If the text includes a recipe title, use it. If not, infer one. Return raw JSON only, no markdown fences.`,
-    messages: [{ role: 'user', content: text }],
+    messages: [{ role: 'user', content: `Parse the following recipe text:\n\n<recipe>\n${text}\n</recipe>` }],
   })
+
+  if (response.stop_reason === 'max_tokens') {
+    throw new Error('Recipe text was too long for AI to parse completely. Try pasting a shorter excerpt.')
+  }
 
   const responseText = response.content[0]
   if (responseText.type !== 'text') {

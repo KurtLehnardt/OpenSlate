@@ -772,6 +772,7 @@ export async function parseRecipeText(formData: FormData) {
   const text = formData.get('text') as string
 
   if (!text?.trim()) return { error: 'Recipe text is required' }
+  if (text.length > 50000) return { error: 'Recipe text is too long. Please paste a shorter excerpt (max 50,000 characters).' }
 
   const { data: callerMember } = await admin
     .from('members')
