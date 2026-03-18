@@ -56,7 +56,7 @@ export function RecipeForm({
     return ['']
   })
   const [tagsInput, setTagsInput] = useState(
-    recipe?.tags.join(', ') ?? initialData?.tags.join(', ') ?? ''
+    recipe?.tags?.join(', ') ?? initialData?.tags?.join(', ') ?? ''
   )
   const [isPending, startTransition] = useTransition()
 
