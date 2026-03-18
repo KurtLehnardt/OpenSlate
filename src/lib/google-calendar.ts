@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto'
 import { encrypt, decrypt } from '@/lib/crypto'
 import type { SyncedCalendar } from '@/types/database'
 import type { SupabaseClient } from '@supabase/supabase-js'
@@ -267,4 +268,144 @@ export async function syncGoogleCalendar(
     .from('synced_calendars')
     .update({ last_synced_at: new Date().toISOString() })
     .eq('id', syncedCalendar.id)
+}
+
+// ---------------------------------------------------------------------------
+// Push-notification (webhook) channel management
+// ---------------------------------------------------------------------------
+
+interface WatchResponse {
+  kind: string
+  id: string
+  resourceId: string
+  resourceUri: string
+  expiration: string
+}
+
+/**
+ * Register a push channel for a Google Calendar so that Google sends change
+ * notifications to our webhook endpoint.
+ */
+export async function registerPushChannel(
+  syncedCalendar: SyncedCalendar,
+  admin: SupabaseClient
+): Promise<void> {
+  // 1. Get a fresh access token
+  const { data: tokenRow } = await admin
+    .from('synced_calendar_tokens')
+    .select('oauth_refresh_token')
+    .eq('synced_calendar_id', syncedCalendar.id)
+    .single()
+
+  if (!tokenRow?.oauth_refresh_token) {
+    throw new Error(`No refresh token for synced calendar ${syncedCalendar.id}`)
+  }
+
+  const { accessToken } = await refreshAccessToken(tokenRow.oauth_refresh_token)
+
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL
+  if (!appUrl) {
+    throw new Error('NEXT_PUBLIC_APP_URL is not configured')
+  }
+
+  const calendarId = syncedCalendar.external_id || 'primary'
+  const channelId = randomUUID()
+  const sevenDaysMs = 7 * 24 * 60 * 60 * 1000
+  const expiration = Date.now() + sevenDaysMs
+
+  // 2. POST to Google watch endpoint
+  const res = await fetch(
+    `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/watch`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        id: channelId,
+        type: 'web_hook',
+        address: `${appUrl}/api/calendar-sync/google/webhook`,
+        expiration,
+      }),
+    }
+  )
+
+  if (!res.ok) {
+    const errBody = await res.text()
+    throw new Error(`Failed to register push channel for calendar ${syncedCalendar.id}: ${errBody}`)
+  }
+
+  const data: WatchResponse = await res.json()
+
+  // 3. Persist channel details on synced_calendars
+  await admin
+    .from('synced_calendars')
+    .update({
+      push_channel_id: data.id,
+      push_resource_id: data.resourceId,
+      push_channel_expiry: new Date(Number(data.expiration)).toISOString(),
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', syncedCalendar.id)
+}
+
+/**
+ * Stop (unsubscribe) an existing push channel.
+ */
+export async function stopPushChannel(
+  channelId: string,
+  resourceId: string,
+  accessToken: string
+): Promise<void> {
+  const res = await fetch(
+    'https://www.googleapis.com/calendar/v3/channels/stop',
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ id: channelId, resourceId }),
+    }
+  )
+
+  // 404 means channel already expired / gone — treat as success
+  if (!res.ok && res.status !== 404) {
+    const errBody = await res.text()
+    throw new Error(`Failed to stop push channel ${channelId}: ${errBody}`)
+  }
+}
+
+/**
+ * Renew a push channel: stop the old one and register a new one.
+ */
+export async function renewPushChannel(
+  syncedCalendar: SyncedCalendar,
+  admin: SupabaseClient
+): Promise<void> {
+  // Stop the old channel if we have the ids
+  if (syncedCalendar.push_channel_id && syncedCalendar.push_resource_id) {
+    const { data: tokenRow } = await admin
+      .from('synced_calendar_tokens')
+      .select('oauth_refresh_token')
+      .eq('synced_calendar_id', syncedCalendar.id)
+      .single()
+
+    if (tokenRow?.oauth_refresh_token) {
+      const { accessToken } = await refreshAccessToken(tokenRow.oauth_refresh_token)
+      try {
+        await stopPushChannel(
+          syncedCalendar.push_channel_id,
+          syncedCalendar.push_resource_id,
+          accessToken
+        )
+      } catch (err) {
+        console.warn(`Failed to stop old push channel for calendar ${syncedCalendar.id}:`, err)
+      }
+    }
+  }
+
+  // Register a new channel
+  await registerPushChannel(syncedCalendar, admin)
 }

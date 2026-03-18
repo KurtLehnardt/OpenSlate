@@ -63,7 +63,37 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    return NextResponse.json({ synced, failed })
+    // --- Push channel renewal ---
+    // Renew channels expiring within the next 24 hours
+    let renewed = 0
+    let renewFailed = 0
+    try {
+      const oneDayFromNow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+      const { data: expiring } = await admin
+        .from('synced_calendars')
+        .select('*')
+        .eq('is_active', true)
+        .eq('provider', 'google')
+        .not('push_channel_id', 'is', null)
+        .lt('push_channel_expiry', oneDayFromNow)
+
+      if (expiring && expiring.length > 0) {
+        const { renewPushChannel } = await import('@/lib/google-calendar')
+        for (const cal of expiring) {
+          try {
+            await renewPushChannel(cal, admin)
+            renewed++
+          } catch (err) {
+            console.error(`Failed to renew push channel for calendar ${cal.id}:`, err)
+            renewFailed++
+          }
+        }
+      }
+    } catch (err) {
+      console.error('Push channel renewal query failed:', err)
+    }
+
+    return NextResponse.json({ synced, failed, renewed, renewFailed })
   } catch (err) {
     console.error('Cron calendar-sync error:', err)
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 })
