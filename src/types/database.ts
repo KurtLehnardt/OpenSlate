@@ -1033,6 +1033,106 @@ export interface Database {
           }
         ]
       }
+      instacart_connections: {
+        Row: {
+          id: string
+          household_id: string
+          member_id: string
+          oauth_token: string | null
+          oauth_refresh_token: string | null
+          is_active: boolean
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          member_id: string
+          oauth_token?: string | null
+          oauth_refresh_token?: string | null
+          is_active?: boolean
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          household_id?: string
+          member_id?: string
+          oauth_token?: string | null
+          oauth_refresh_token?: string | null
+          is_active?: boolean
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'instacart_connections_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: false
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'instacart_connections_member_id_fkey'
+            columns: ['member_id']
+            isOneToOne: false
+            referencedRelation: 'members'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      instacart_exports: {
+        Row: {
+          id: string
+          household_id: string
+          list_id: string | null
+          meal_plan_date: string | null
+          instacart_order_url: string | null
+          status: string
+          exported_by: string
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          list_id?: string | null
+          meal_plan_date?: string | null
+          instacart_order_url?: string | null
+          status?: string
+          exported_by: string
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          household_id?: string
+          list_id?: string | null
+          meal_plan_date?: string | null
+          instacart_order_url?: string | null
+          status?: string
+          exported_by?: string
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'instacart_exports_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: false
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'instacart_exports_list_id_fkey'
+            columns: ['list_id']
+            isOneToOne: false
+            referencedRelation: 'lists'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'instacart_exports_exported_by_fkey'
+            columns: ['exported_by']
+            isOneToOne: false
+            referencedRelation: 'members'
+            referencedColumns: ['id']
+          }
+        ]
+      }
       sync_conflict_log: {
         Row: {
           id: string
@@ -1128,6 +1228,10 @@ export type SyncedCalendarToken = Tables<'synced_calendar_tokens'>
 export type SyncedEvent = Tables<'synced_events'>
 export type CalendarProvider = 'google' | 'ics' | 'outlook'
 export type SyncConflictLog = Tables<'sync_conflict_log'>
+
+export type InstacartConnection = Tables<'instacart_connections'>
+export type InstacartExport = Tables<'instacart_exports'>
+export type InstacartExportStatus = 'pending' | 'exported' | 'ordered' | 'delivered'
 
 export type Import = Tables<'imports'>
 export type ImportItem = Tables<'import_items'>

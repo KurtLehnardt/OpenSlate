@@ -32,6 +32,7 @@ import type { Household, SyncedCalendar } from '@/types/database'
 import { updateHousehold, deleteHousehold, updateParentalLockPin } from '../actions'
 import { hashPin, verifyPin } from '@/lib/pin'
 import { SyncedCalendarsSection } from '@/components/settings/synced-calendars-section'
+import { InstacartConnectionCard } from '@/components/instacart/instacart-connection-card'
 
 const TIMEZONES = [
   { value: 'America/New_York', label: 'Eastern (ET)' },
@@ -732,6 +733,8 @@ export function SettingsForm({
         initialCalendars={syncedCalendars}
         householdId={household.id}
       />
+
+      <InstacartConnectionCard householdId={household.id} />
 
       <Card className="border-destructive/50">
         <CardHeader>

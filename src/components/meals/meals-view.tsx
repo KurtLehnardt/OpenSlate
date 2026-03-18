@@ -11,6 +11,7 @@ import { RecipeBrowser } from '@/components/meals/recipe-browser'
 import { RecipeDetail } from '@/components/meals/recipe-detail'
 import { RecipeForm } from '@/components/meals/recipe-form'
 import { AddToGroceryButton } from '@/components/meals/add-to-grocery-button'
+import { SendToInstacartButton } from '@/components/instacart/send-to-instacart-button'
 import { AIRecipeGenerator } from '@/components/meals/ai-recipe-generator'
 import { AIMealPlanGenerator } from '@/components/meals/ai-meal-plan-generator'
 import type { Recipe, MealType, GeneratedRecipe } from '@/types/database'
@@ -268,6 +269,11 @@ export function MealsView({
             weekStart={weekStart}
             weekEnd={weekEnd}
             householdId={householdId}
+          />
+          <SendToInstacartButton
+            householdId={householdId}
+            weekStart={weekStart}
+            weekEnd={weekEnd}
           />
         </div>
       </div>
