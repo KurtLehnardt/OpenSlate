@@ -12,7 +12,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
 } from '@/components/ui/dropdown-menu'
-import { LockKeyholeIcon, UnlockKeyholeIcon, Sun, Moon, Contrast, Palette, SunMoon } from 'lucide-react'
+import { LockKeyholeIcon, UnlockKeyholeIcon, Sun, Moon, Contrast, Palette, SunMoon, Flower } from 'lucide-react'
 import type { ThemeMode } from '@/components/providers/theme-provider'
 
 const THEME_MODES: { value: ThemeMode; label: string; icon: typeof Sun }[] = [
@@ -20,6 +20,7 @@ const THEME_MODES: { value: ThemeMode; label: string; icon: typeof Sun }[] = [
   { value: 'dark', label: 'Dark', icon: Moon },
   { value: 'high-contrast', label: 'High Contrast', icon: Contrast },
   { value: 'sepia', label: 'Sepia', icon: Palette },
+  { value: 'pastel', label: 'Pastel', icon: Flower },
   { value: 'auto', label: 'Auto', icon: SunMoon },
 ]
 

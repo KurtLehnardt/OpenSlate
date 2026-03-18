@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Geist, Geist_Mono, Lora, DM_Sans } from "next/font/google";
 import "./globals.css";
 import { ServiceWorkerRegister } from "@/components/pwa/service-worker-register";
 import { InstallPrompt } from "@/components/pwa/install-prompt";
@@ -13,6 +13,18 @@ const geistSans = Geist({
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
+});
+
+const lora = Lora({
+  variable: "--font-heading",
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+});
+
+const dmSans = DM_Sans({
+  variable: "--font-body",
+  subsets: ["latin"],
+  weight: ["300", "400", "500", "600", "700"],
 });
 
 export const metadata: Metadata = {
@@ -42,13 +54,13 @@ export default function RootLayout({
         <link rel="stylesheet" href="/themes.css" />
       </head>
       <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased`}
+        className={`${geistSans.variable} ${geistMono.variable} ${lora.variable} ${dmSans.variable} antialiased`}
       >
         <script dangerouslySetInnerHTML={{ __html: `
   (function() {
     try {
       var mode = localStorage.getItem('skylite-theme-mode');
-      if (mode && mode !== 'light' && mode !== 'auto') {
+      if (mode && mode !== 'light' && mode !== 'auto' && ['dark','high-contrast','sepia','pastel'].indexOf(mode) !== -1) {
         document.documentElement.classList.add(mode);
       }
     } catch(e) {}

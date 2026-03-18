@@ -3,7 +3,7 @@
 import { createContext, useState, useEffect, useCallback, useRef } from 'react'
 import { useContext as useReactContext } from 'react'
 
-export type Theme = 'light' | 'dark' | 'high-contrast' | 'sepia'
+export type Theme = 'light' | 'dark' | 'high-contrast' | 'sepia' | 'pastel'
 export type ThemeMode = Theme | 'auto'
 
 export interface ThemeContextType {
@@ -14,13 +14,14 @@ export interface ThemeContextType {
 
 export const ThemeContext = createContext<ThemeContextType | null>(null)
 
-const THEME_CLASSES: Theme[] = ['light', 'dark', 'high-contrast', 'sepia']
+const THEME_CLASSES: Theme[] = ['light', 'dark', 'high-contrast', 'sepia', 'pastel']
 
 const THEME_COLORS: Record<Theme, string> = {
   light: '#3B82F6',
   dark: '#1a1a1a',
   sepia: '#d4a574',
   'high-contrast': '#000000',
+  pastel: '#2d8086',
 }
 
 const STORAGE_KEY = 'skylite-theme-mode'
@@ -103,7 +104,7 @@ export function ThemeProvider({
     if (typeof window === 'undefined') return initialMode ?? 'light'
     try {
       const stored = localStorage.getItem(STORAGE_KEY) as ThemeMode | null
-      if (stored && ['light', 'dark', 'high-contrast', 'sepia', 'auto'].includes(stored)) {
+      if (stored && ['light', 'dark', 'high-contrast', 'sepia', 'pastel', 'auto'].includes(stored)) {
         return stored
       }
     } catch {}

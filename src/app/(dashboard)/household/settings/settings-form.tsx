@@ -46,6 +46,7 @@ const THEME_OPTIONS: { value: ThemeMode; label: string }[] = [
   { value: 'dark', label: 'Dark' },
   { value: 'high-contrast', label: 'High Contrast' },
   { value: 'sepia', label: 'Sepia' },
+  { value: 'pastel', label: 'Pastel (Skylight)' },
   { value: 'auto', label: 'Auto (follows sleep schedule)' },
 ]
 
@@ -370,7 +371,7 @@ export function SettingsForm({
       const s = (household.settings && typeof household.settings === 'object' && !Array.isArray(household.settings))
         ? (household.settings as Record<string, unknown>).theme
         : undefined
-      return (typeof s === 'string' && ['light','dark','high-contrast','sepia','auto'].includes(s)) ? s as ThemeMode : 'light'
+      return (typeof s === 'string' && ['light','dark','high-contrast','sepia','pastel','auto'].includes(s)) ? s as ThemeMode : 'light'
     })()
   )
   const [deleteLoading, setDeleteLoading] = useState(false)
