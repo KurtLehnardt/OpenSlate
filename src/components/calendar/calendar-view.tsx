@@ -318,6 +318,8 @@ export function CalendarView({
       recurrence_rule: null,
       recurrence_parent_id: null,
       reminder_minutes: null,
+      google_event_id: null,
+      synced_calendar_id: null,
       created_at: se.last_updated,
       updated_at: se.last_updated,
     }

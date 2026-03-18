@@ -104,6 +104,8 @@ export interface Database {
           recurrence_rule: string | null
           recurrence_parent_id: string | null
           reminder_minutes: number | null
+          google_event_id: string | null
+          synced_calendar_id: string | null
           created_at: string
           updated_at: string
         }
@@ -121,6 +123,8 @@ export interface Database {
           recurrence_rule?: string | null
           recurrence_parent_id?: string | null
           reminder_minutes?: number | null
+          google_event_id?: string | null
+          synced_calendar_id?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -138,6 +142,8 @@ export interface Database {
           recurrence_rule?: string | null
           recurrence_parent_id?: string | null
           reminder_minutes?: number | null
+          google_event_id?: string | null
+          synced_calendar_id?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -815,6 +821,10 @@ export interface Database {
           last_synced_at: string | null
           sync_interval_minutes: number
           is_active: boolean
+          write_back_enabled: boolean
+          push_channel_id: string | null
+          push_resource_id: string | null
+          push_channel_expiry: string | null
           created_at: string
           updated_at: string
         }
@@ -829,6 +839,10 @@ export interface Database {
           last_synced_at?: string | null
           sync_interval_minutes?: number
           is_active?: boolean
+          write_back_enabled?: boolean
+          push_channel_id?: string | null
+          push_resource_id?: string | null
+          push_channel_expiry?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -843,6 +857,10 @@ export interface Database {
           last_synced_at?: string | null
           sync_interval_minutes?: number
           is_active?: boolean
+          write_back_enabled?: boolean
+          push_channel_id?: string | null
+          push_resource_id?: string | null
+          push_channel_expiry?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -1015,6 +1033,51 @@ export interface Database {
           }
         ]
       }
+      sync_conflict_log: {
+        Row: {
+          id: string
+          event_id: string | null
+          synced_calendar_id: string | null
+          local_data: Json | null
+          remote_data: Json | null
+          winner: string
+          resolved_at: string
+        }
+        Insert: {
+          id?: string
+          event_id?: string | null
+          synced_calendar_id?: string | null
+          local_data?: Json | null
+          remote_data?: Json | null
+          winner: string
+          resolved_at?: string
+        }
+        Update: {
+          id?: string
+          event_id?: string | null
+          synced_calendar_id?: string | null
+          local_data?: Json | null
+          remote_data?: Json | null
+          winner?: string
+          resolved_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'sync_conflict_log_event_id_fkey'
+            columns: ['event_id']
+            isOneToOne: false
+            referencedRelation: 'events'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'sync_conflict_log_synced_calendar_id_fkey'
+            columns: ['synced_calendar_id']
+            isOneToOne: false
+            referencedRelation: 'synced_calendars'
+            referencedColumns: ['id']
+          }
+        ]
+      }
     }
     Views: {
       [_ in never]: never
@@ -1063,7 +1126,8 @@ export type Meal = Tables<'meals'>
 export type SyncedCalendar = Tables<'synced_calendars'>
 export type SyncedCalendarToken = Tables<'synced_calendar_tokens'>
 export type SyncedEvent = Tables<'synced_events'>
-export type CalendarProvider = 'google' | 'ics'
+export type CalendarProvider = 'google' | 'ics' | 'outlook'
+export type SyncConflictLog = Tables<'sync_conflict_log'>
 
 export type Import = Tables<'imports'>
 export type ImportItem = Tables<'import_items'>
