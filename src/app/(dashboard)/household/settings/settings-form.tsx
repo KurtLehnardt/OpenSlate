@@ -32,7 +32,14 @@ import type { Household, SyncedCalendar } from '@/types/database'
 import { updateHousehold, deleteHousehold, updateParentalLockPin } from '../actions'
 import { hashPin, verifyPin } from '@/lib/pin'
 import { SyncedCalendarsSection } from '@/components/settings/synced-calendars-section'
-import { InstacartConnectionCard } from '@/components/instacart/instacart-connection-card'
+import type { GroceryService } from '@/lib/grocery'
+
+const DELIVERY_SERVICES: { value: GroceryService; label: string }[] = [
+  { value: 'walmart', label: 'Walmart' },
+  { value: 'instacart', label: 'Instacart' },
+  { value: 'amazon_fresh', label: 'Amazon Fresh' },
+  { value: 'none', label: 'None' },
+]
 
 const TIMEZONES = [
   { value: 'America/New_York', label: 'Eastern (ET)' },
@@ -379,6 +386,11 @@ export function SettingsForm({
     typeof ssSettings.meal_budget === 'string' ? ssSettings.meal_budget : 'moderate'
   )
 
+  // Grocery delivery preference
+  const [preferredDeliveryService, setPreferredDeliveryService] = useState<string>(
+    typeof ssSettings.preferred_delivery_service === 'string' ? ssSettings.preferred_delivery_service : 'walmart'
+  )
+
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
     setLoading(true)
@@ -406,6 +418,7 @@ export function SettingsForm({
     formData.set('meal_cuisine_preferences', JSON.stringify(mealCuisinePreferences))
     formData.set('meal_family_size', mealFamilySize)
     formData.set('meal_budget', mealBudget)
+    formData.set('preferred_delivery_service', preferredDeliveryService)
 
     const result = await updateHousehold(formData)
 
@@ -734,7 +747,34 @@ export function SettingsForm({
         householdId={household.id}
       />
 
-      <InstacartConnectionCard householdId={household.id} />
+      <Card>
+        <CardHeader>
+          <CardTitle>Grocery Delivery</CardTitle>
+          <CardDescription>
+            Choose your preferred grocery delivery service for sending lists and meal plan ingredients.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="space-y-2">
+            <Label>Preferred Service</Label>
+            <Select value={preferredDeliveryService} onValueChange={(v: string | null) => setPreferredDeliveryService(v ?? 'walmart')}>
+              <SelectTrigger className="h-12 w-full">
+                <SelectValue placeholder="Select delivery service" />
+              </SelectTrigger>
+              <SelectContent>
+                {DELIVERY_SERVICES.map((svc) => (
+                  <SelectItem key={svc.value} value={svc.value}>
+                    {svc.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            This setting controls which service the &quot;Send to&quot; buttons use throughout the app.
+          </p>
+        </CardContent>
+      </Card>
 
       <Card className="border-destructive/50">
         <CardHeader>

@@ -94,6 +94,7 @@ export async function updateHousehold(formData: FormData) {
   const mealCuisineRaw = formData.get('meal_cuisine_preferences') as string | null
   const mealFamilySizeRaw = formData.get('meal_family_size') as string | null
   const mealBudget = formData.get('meal_budget') as string | null
+  const preferredDeliveryService = formData.get('preferred_delivery_service') as string | null
 
   if (!name?.trim()) {
     return { error: 'Household name is required' }
@@ -113,7 +114,7 @@ export async function updateHousehold(formData: FormData) {
 
   // Merge screensaver + meal settings into existing JSONB settings
   const hasScreensaverSettings = ssIdleTimeout !== null || ssCycleInterval !== null || ssTransition !== null
-  const hasMealSettings = mealDietaryRaw !== null || mealCuisineRaw !== null || mealFamilySizeRaw !== null || mealBudget !== null
+  const hasMealSettings = mealDietaryRaw !== null || mealCuisineRaw !== null || mealFamilySizeRaw !== null || mealBudget !== null || preferredDeliveryService !== null
   let mergedSettings: Record<string, unknown> | undefined
   if (hasScreensaverSettings || hasMealSettings) {
     const { data: existing } = await admin
@@ -140,6 +141,7 @@ export async function updateHousehold(formData: FormData) {
     }
     if (mealFamilySizeRaw !== null) mergedSettings.meal_family_size = Math.min(20, Math.max(1, Number(mealFamilySizeRaw) || 4))
     if (mealBudget !== null) mergedSettings.meal_budget = mealBudget
+    if (preferredDeliveryService !== null) mergedSettings.preferred_delivery_service = preferredDeliveryService
   }
 
   const updatePayload: Record<string, unknown> = {

@@ -3,10 +3,12 @@
 import { useState } from 'react'
 import { ShoppingCart } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { InstacartExportDialog } from './instacart-export-dialog'
+import { GroceryExportDialog } from './grocery-export-dialog'
+import { getServiceConfig, type GroceryService } from '@/lib/grocery'
 
-interface SendToInstacartButtonProps {
+interface SendToGroceryButtonProps {
   householdId: string
+  preferredService?: GroceryService
   /** For grocery list exports */
   listId?: string
   listName?: string
@@ -19,16 +21,23 @@ interface SendToInstacartButtonProps {
   fullWidth?: boolean
 }
 
-export function SendToInstacartButton({
+export function SendToGroceryButton({
   householdId,
+  preferredService = 'walmart',
   listId,
   listName,
   weekStart,
   weekEnd,
   variant = 'outline',
   fullWidth = false,
-}: SendToInstacartButtonProps) {
+}: SendToGroceryButtonProps) {
   const [open, setOpen] = useState(false)
+
+  if (preferredService === 'none') return null
+
+  const config = getServiceConfig(preferredService)
+  const displayName = config?.name ?? 'Grocery'
+  const brandColor = config?.color ?? '#0071CE'
 
   return (
     <>
@@ -37,14 +46,15 @@ export function SendToInstacartButton({
         onClick={() => setOpen(true)}
         className={`min-h-[48px] gap-2 ${fullWidth ? 'w-full' : ''}`}
       >
-        <ShoppingCart className="size-4 text-orange-600" />
-        Send to Instacart
+        <ShoppingCart className="size-4" style={{ color: brandColor }} />
+        Send to {displayName}
       </Button>
 
-      <InstacartExportDialog
+      <GroceryExportDialog
         open={open}
         onOpenChange={setOpen}
         householdId={householdId}
+        serviceName={preferredService}
         listId={listId}
         listName={listName}
         weekStart={weekStart}

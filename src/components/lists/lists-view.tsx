@@ -10,6 +10,7 @@ import { getLists, getListWithItems, deleteList } from '@/app/(dashboard)/lists/
 import { ListItems } from '@/components/lists/list-items'
 import { ListFormDialog } from '@/components/lists/list-form'
 import type { List, ListItem } from '@/types/database'
+import type { GroceryService } from '@/lib/grocery'
 
 interface ListWithCounts extends List {
   item_count: number
@@ -24,6 +25,10 @@ interface ListsViewProps {
 
 export function ListsView({ initialLists, initialItems, initialSelectedListId }: ListsViewProps) {
   const { household, currentMember } = useHousehold()
+  const householdSettings = (household.settings && typeof household.settings === 'object' && !Array.isArray(household.settings))
+    ? (household.settings as Record<string, unknown>)
+    : {}
+  const preferredDeliveryService = (householdSettings.preferred_delivery_service as GroceryService) ?? 'walmart'
   const [lists, setLists] = useState<ListWithCounts[]>(initialLists)
   const [selectedListId, setSelectedListId] = useState<string | null>(initialSelectedListId)
   const [items, setItems] = useState<ListItem[]>(initialItems)
@@ -229,6 +234,7 @@ export function ListsView({ initialLists, initialItems, initialSelectedListId }:
               setItems={setItems}
               onRefresh={refreshAll}
               householdId={household.id}
+              preferredDeliveryService={preferredDeliveryService}
             />
           ) : (
             <div className="text-center py-12 text-muted-foreground">

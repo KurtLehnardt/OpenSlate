@@ -1,18 +1,58 @@
 /**
- * Instacart Connect API integration (stubbed).
+ * Grocery delivery service integration (stubbed).
  *
- * All API calls return mock data. Replace with real Instacart Connect API
- * calls once partnership access is granted.
- *
- * TODO: Replace stubs with real Instacart Connect API when available.
- * Docs: https://docs.instacart.com/connect/
+ * All API calls return mock data. Replace with real API
+ * calls once service partnerships are active.
  */
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
-export interface InstacartProduct {
+export type GroceryService = 'walmart' | 'instacart' | 'amazon_fresh' | 'none'
+
+export interface GroceryServiceConfig {
+  id: GroceryService
+  name: string
+  color: string
+  bgClass: string
+  hoverBgClass: string
+  checkoutBaseUrl: string
+}
+
+export const GROCERY_SERVICES: Record<Exclude<GroceryService, 'none'>, GroceryServiceConfig> = {
+  walmart: {
+    id: 'walmart',
+    name: 'Walmart',
+    color: '#0071CE',
+    bgClass: 'bg-[#0071CE]',
+    hoverBgClass: 'hover:bg-[#005EA6]',
+    checkoutBaseUrl: 'https://www.walmart.com/cart',
+  },
+  instacart: {
+    id: 'instacart',
+    name: 'Instacart',
+    color: '#43B02A',
+    bgClass: 'bg-[#43B02A]',
+    hoverBgClass: 'hover:bg-[#3a9a24]',
+    checkoutBaseUrl: 'https://www.instacart.com/store/checkout',
+  },
+  amazon_fresh: {
+    id: 'amazon_fresh',
+    name: 'Amazon Fresh',
+    color: '#FF9900',
+    bgClass: 'bg-[#FF9900]',
+    hoverBgClass: 'hover:bg-[#E68A00]',
+    checkoutBaseUrl: 'https://www.amazon.com/alm/storefront',
+  },
+}
+
+export function getServiceConfig(service: GroceryService): GroceryServiceConfig | null {
+  if (service === 'none') return null
+  return GROCERY_SERVICES[service] ?? null
+}
+
+export interface GroceryProduct {
   id: string
   name: string
   image_url: string
@@ -21,21 +61,21 @@ export interface InstacartProduct {
   in_stock: boolean
 }
 
-export interface InstacartCartItem {
-  product: InstacartProduct
+export interface GroceryCartItem {
+  product: GroceryProduct
   quantity: number
   original_item_text: string
 }
 
-export interface InstacartCart {
+export interface GroceryCart {
   id: string
-  items: InstacartCartItem[]
+  items: GroceryCartItem[]
   checkout_url: string
   estimated_delivery: string | null
   total_cents: number
 }
 
-export interface InstacartOAuthTokens {
+export interface GroceryOAuthTokens {
   access_token: string
   refresh_token: string
   expires_in: number
@@ -45,32 +85,23 @@ export interface InstacartOAuthTokens {
 // OAuth helpers (stubbed)
 // ---------------------------------------------------------------------------
 
-/**
- * Generate the OAuth authorization URL for Instacart Connect.
- * TODO: Replace with real client ID and redirect URI from Instacart dashboard.
- */
-export function getInstacartAuthUrl(redirectUri: string, state: string): string {
-  // TODO: Replace with real Instacart Connect OAuth URL
+export function getGroceryAuthUrl(service: GroceryService, redirectUri: string, state: string): string {
+  const config = getServiceConfig(service)
+  if (!config) return ''
   const params = new URLSearchParams({
-    client_id: 'INSTACART_CLIENT_ID_PLACEHOLDER',
+    client_id: `${service.toUpperCase()}_CLIENT_ID_PLACEHOLDER`,
     redirect_uri: redirectUri,
     response_type: 'code',
     scope: 'cart:write catalog:read',
     state,
   })
-  return `https://connect.instacart.com/oauth/authorize?${params.toString()}`
+  return `${config.checkoutBaseUrl}/oauth/authorize?${params.toString()}`
 }
 
-/**
- * Exchange an authorization code for tokens.
- * TODO: Replace with real API call to Instacart token endpoint.
- */
-export async function exchangeInstacartCode(
-  code: string,
+export async function exchangeGroceryCode(
+  _code: string,
   _redirectUri: string
-): Promise<InstacartOAuthTokens> {
-  // TODO: Replace with real Instacart Connect token exchange
-  console.log('[Instacart stub] Exchanging code:', code)
+): Promise<GroceryOAuthTokens> {
   return {
     access_token: `mock_access_token_${Date.now()}`,
     refresh_token: `mock_refresh_token_${Date.now()}`,
@@ -78,14 +109,9 @@ export async function exchangeInstacartCode(
   }
 }
 
-/**
- * Refresh an expired access token.
- * TODO: Replace with real API call to Instacart refresh endpoint.
- */
-export async function refreshInstacartToken(
+export async function refreshGroceryToken(
   _refreshToken: string
-): Promise<InstacartOAuthTokens> {
-  // TODO: Replace with real Instacart Connect token refresh
+): Promise<GroceryOAuthTokens> {
   return {
     access_token: `mock_access_token_${Date.now()}`,
     refresh_token: `mock_refresh_token_${Date.now()}`,
@@ -97,7 +123,7 @@ export async function refreshInstacartToken(
 // Catalog search (stubbed)
 // ---------------------------------------------------------------------------
 
-const MOCK_PRODUCTS: Record<string, InstacartProduct> = {
+const MOCK_PRODUCTS: Record<string, GroceryProduct> = {
   milk: {
     id: 'prod_milk_001',
     name: 'Organic Whole Milk, 1 gal',
@@ -140,18 +166,10 @@ const MOCK_PRODUCTS: Record<string, InstacartProduct> = {
   },
 }
 
-/**
- * Search the Instacart catalog for a product by query string.
- * TODO: Replace with real Instacart Connect catalog search API.
- */
-export async function searchInstacartCatalog(
+export async function searchGroceryCatalog(
   _accessToken: string,
   query: string
-): Promise<InstacartProduct[]> {
-  // TODO: Replace with real Instacart Connect API call
-  // POST https://connect.instacart.com/v2/catalog/search
-  console.log('[Instacart stub] Catalog search:', query)
-
+): Promise<GroceryProduct[]> {
   const lowerQuery = query.toLowerCase()
   const matched = Object.entries(MOCK_PRODUCTS).find(([key]) =>
     lowerQuery.includes(key)
@@ -161,7 +179,6 @@ export async function searchInstacartCatalog(
     return [matched[1]]
   }
 
-  // Return a generic mock product for any unmatched item
   return [
     {
       id: `prod_generic_${Date.now()}`,
@@ -178,20 +195,14 @@ export async function searchInstacartCatalog(
 // Cart creation (stubbed)
 // ---------------------------------------------------------------------------
 
-/**
- * Create an Instacart cart with the given items and return a checkout URL.
- * TODO: Replace with real Instacart Connect cart creation API.
- */
-export async function createInstacartCart(
+export async function createGroceryCart(
   _accessToken: string,
-  items: { product_id: string; quantity: number; original_text: string }[]
-): Promise<InstacartCart> {
-  // TODO: Replace with real Instacart Connect API call
-  // POST https://connect.instacart.com/v2/carts
-  console.log('[Instacart stub] Creating cart with', items.length, 'items')
-
+  items: { product_id: string; quantity: number; original_text: string }[],
+  service: GroceryService = 'walmart'
+): Promise<GroceryCart> {
+  const config = getServiceConfig(service)
   const cartId = `cart_${Date.now()}`
-  const cartItems: InstacartCartItem[] = items.map((item) => ({
+  const cartItems: GroceryCartItem[] = items.map((item) => ({
     product: {
       id: item.product_id,
       name: item.original_text,
@@ -209,14 +220,13 @@ export async function createInstacartCart(
     0
   )
 
-  // Simulated delivery ETA: 2 hours from now
   const eta = new Date()
   eta.setHours(eta.getHours() + 2)
 
   return {
     id: cartId,
     items: cartItems,
-    checkout_url: `https://www.instacart.com/store/checkout/${cartId}`,
+    checkout_url: `${config?.checkoutBaseUrl ?? 'https://www.walmart.com/cart'}/${cartId}`,
     estimated_delivery: eta.toISOString(),
     total_cents: totalCents,
   }
@@ -226,18 +236,14 @@ export async function createInstacartCart(
 // Helpers
 // ---------------------------------------------------------------------------
 
-/**
- * Match list items to Instacart products. Returns matched cart items.
- * TODO: Improve matching logic with real catalog data.
- */
 export async function matchListItemsToProducts(
   accessToken: string,
   items: { text: string }[]
-): Promise<InstacartCartItem[]> {
-  const results: InstacartCartItem[] = []
+): Promise<GroceryCartItem[]> {
+  const results: GroceryCartItem[] = []
 
   for (const item of items) {
-    const products = await searchInstacartCatalog(accessToken, item.text)
+    const products = await searchGroceryCatalog(accessToken, item.text)
     if (products.length > 0) {
       results.push({
         product: products[0],
@@ -250,9 +256,6 @@ export async function matchListItemsToProducts(
   return results
 }
 
-/**
- * Format cents as a dollar string.
- */
 export function formatPrice(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`
 }

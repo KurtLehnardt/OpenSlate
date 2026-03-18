@@ -6,7 +6,8 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { addItem, toggleItem, deleteItem, clearChecked, reorderItems } from '@/app/(dashboard)/lists/actions'
-import { SendToInstacartButton } from '@/components/instacart/send-to-instacart-button'
+import { SendToGroceryButton } from '@/components/grocery/send-to-grocery-button'
+import type { GroceryService } from '@/lib/grocery'
 import type { List, ListItem } from '@/types/database'
 
 interface ListItemsProps {
@@ -15,9 +16,10 @@ interface ListItemsProps {
   setItems: React.Dispatch<React.SetStateAction<ListItem[]>>
   onRefresh: () => void
   householdId: string
+  preferredDeliveryService?: GroceryService
 }
 
-export function ListItems({ list, items, setItems, onRefresh, householdId }: ListItemsProps) {
+export function ListItems({ list, items, setItems, onRefresh, householdId, preferredDeliveryService = 'walmart' }: ListItemsProps) {
   const [newItemText, setNewItemText] = useState('')
   const [isPending, startTransition] = useTransition()
   const [draggedId, setDraggedId] = useState<string | null>(null)
@@ -290,19 +292,21 @@ export function ListItems({ list, items, setItems, onRefresh, householdId }: Lis
           </p>
         </div>
         {uncheckedItems.length > 0 && (
-          <SendToInstacartButton
+          <SendToGroceryButton
             householdId={householdId}
+            preferredService={preferredDeliveryService}
             listId={list.id}
             listName={list.name}
             variant="outline"
           />
         )}
       </div>
-      {/* Mobile Instacart button */}
+      {/* Mobile grocery button */}
       {uncheckedItems.length > 0 && (
         <div className="px-4 py-2 border-b lg:hidden">
-          <SendToInstacartButton
+          <SendToGroceryButton
             householdId={householdId}
+            preferredService={preferredDeliveryService}
             listId={list.id}
             listName={list.name}
             variant="outline"

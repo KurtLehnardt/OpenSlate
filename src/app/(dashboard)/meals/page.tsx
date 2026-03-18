@@ -2,6 +2,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { redirect } from 'next/navigation'
 import { MealsView } from '@/components/meals/meals-view'
+import type { GroceryService } from '@/lib/grocery'
 
 export default async function MealsPage() {
   const supabase = await createClient()
@@ -37,6 +38,16 @@ export default async function MealsPage() {
   sunday.setDate(monday.getDate() + 6)
   const weekEnd = sunday.toISOString().split('T')[0]
 
+  // Get preferred delivery service from household settings
+  const { data: householdData } = await admin
+    .from('households')
+    .select('settings')
+    .eq('id', householdId)
+    .single()
+
+  const householdSettings = householdData?.settings as Record<string, unknown> | null
+  const preferredDeliveryService = (householdSettings?.preferred_delivery_service as GroceryService) ?? 'walmart'
+
   // Fetch meals for current week
   const { data: rawMeals } = await admin
     .from('meals')
@@ -67,6 +78,7 @@ export default async function MealsPage() {
       initialRecipes={recipes ?? []}
       householdId={householdId}
       initialWeekStart={weekStart}
+      preferredDeliveryService={preferredDeliveryService}
     />
   )
 }
