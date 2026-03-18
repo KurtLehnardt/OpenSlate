@@ -44,6 +44,12 @@ export function usePushSubscription(options: UsePushSubscriptionOptions = {}) {
   const subscribe = useCallback(async () => {
     if (!isSupported) return
 
+    const vapidKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY
+    if (!vapidKey) {
+      console.error('Push notifications not configured: NEXT_PUBLIC_VAPID_PUBLIC_KEY is missing')
+      return
+    }
+
     setLoading(true)
     try {
       const perm = await Notification.requestPermission()
@@ -56,9 +62,7 @@ export function usePushSubscription(options: UsePushSubscriptionOptions = {}) {
       const registration = await navigator.serviceWorker.ready
       const subscription = await registration.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(
-          process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY!
-        ),
+        applicationServerKey: urlBase64ToUint8Array(vapidKey),
       })
 
       if (options.onSubscribe) {
