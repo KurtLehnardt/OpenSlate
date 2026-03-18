@@ -53,12 +53,28 @@ function GoogleIcon({ className }: { className?: string }) {
   )
 }
 
+function OutlookIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="currentColor">
+      <path d="M24 7.387v10.478c0 .23-.08.424-.238.576-.158.154-.352.23-.58.23h-8.547v-6.959l1.6 1.229c.102.08.219.119.352.119.133 0 .25-.04.352-.12l6.824-5.21a.69.69 0 0 1 .236.18c.067.084.1.172.1.266zM24 5.26c0 .254-.12.508-.358.762l-.754.576-7.252 5.529-1.001-.762V5.012h8.547c.228 0 .422.08.58.234.158.155.238.348.238.576v-.563zM14.635 5.012v12.659H1.648c-.228 0-.422-.076-.58-.23-.158-.152-.238-.346-.238-.576V6.15c0-.229.08-.424.238-.576.158-.155.352-.234.58-.234h.99V16.11l10.13-11.098h1.867zM9.5 9.96c-.93-.58-2.06-.87-3.394-.87-1.412 0-2.585.388-3.52 1.163C1.65 11.03 1.18 12.06 1.18 13.35c0 1.198.42 2.16 1.26 2.886.838.726 1.93 1.09 3.273 1.09 1.297 0 2.392-.33 3.287-.99.895-.66 1.342-1.59 1.342-2.79 0-1.33-.614-2.4-1.842-3.213v-.002zM7.94 15.31c-.424.6-.99.9-1.7.9-.745 0-1.338-.32-1.78-.96-.442-.64-.663-1.47-.663-2.49 0-1.06.216-1.913.648-2.561.432-.648 1.01-.972 1.734-.972.71 0 1.28.31 1.71.93.43.62.646 1.46.646 2.52 0 1.1-.198 1.933-.594 2.5v.132z" fill="#0078D4"/>
+    </svg>
+  )
+}
+
 function ProviderBadge({ provider }: { provider: string }) {
   if (provider === 'google') {
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium">
         <GoogleIcon className="size-3" />
         Google
+      </span>
+    )
+  }
+  if (provider === 'outlook') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium">
+        <OutlookIcon className="size-3" />
+        Outlook
       </span>
     )
   }
@@ -179,7 +195,7 @@ export function SyncedCalendarsSection({
         <CardHeader>
           <CardTitle>Synced Calendars</CardTitle>
           <CardDescription>
-            Connect external calendars to see events from Google Calendar or ICS feeds.
+            Connect external calendars to see events from Google Calendar, Outlook, or ICS feeds.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -334,6 +350,12 @@ export function SyncedCalendarsSection({
               <Button type="button" variant="outline" className="min-h-[48px]">
                 <GoogleIcon className="size-4 mr-2" />
                 Connect Google Calendar
+              </Button>
+            </a>
+            <a href="/api/calendar-sync/outlook/connect">
+              <Button type="button" variant="outline" className="min-h-[48px]">
+                <OutlookIcon className="size-4 mr-2" />
+                Connect Outlook Calendar
               </Button>
             </a>
             {!showICSForm && (

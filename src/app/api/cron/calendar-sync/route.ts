@@ -49,6 +49,9 @@ export async function GET(request: NextRequest) {
         if (cal.provider === 'google') {
           const { syncGoogleCalendar } = await import('@/lib/google-calendar')
           await syncGoogleCalendar(cal, admin)
+        } else if (cal.provider === 'outlook') {
+          const { syncOutlookCalendar } = await import('@/lib/outlook-calendar')
+          await syncOutlookCalendar(cal, admin)
         } else if (cal.provider === 'ics') {
           const { syncICSCalendar } = await import('@/lib/ics-sync')
           await syncICSCalendar(cal, admin)
