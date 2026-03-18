@@ -17,90 +17,114 @@ interface PhotoUploadProps {
 
 export function PhotoUpload({ householdId, memberId, albumId, onUploaded }: PhotoUploadProps) {
   const [isUploading, setIsUploading] = useState(false)
-  const [preview, setPreview] = useState<string | null>(null)
-  const [previewIsVideo, setPreviewIsVideo] = useState(false)
+  const [progress, setProgress] = useState<{ current: number; total: number } | null>(null)
+  const [selectedCount, setSelectedCount] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
 
   async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0]
-    if (!file) return
+    const files = e.target.files
+    if (!files || files.length === 0) return
 
-    const isVideo = isVideoFile(file)
-
-    // Validate video type and size
-    if (isVideo) {
-      if (!isAllowedVideoType(file.type)) {
-        toast.error('Invalid video type. Allowed: MP4, WebM, QuickTime.')
-        return
-      }
-      const sizeCheck = validateVideoSize(file)
-      if (!sizeCheck.valid) {
-        toast.error(sizeCheck.error)
-        return
-      }
-    }
-
-    // Show preview
-    const previewUrl = URL.createObjectURL(file)
-    setPreview(previewUrl)
-    setPreviewIsVideo(isVideo)
+    const fileList = Array.from(files)
+    setSelectedCount(fileList.length)
     setIsUploading(true)
 
-    try {
-      let fileToUpload: Blob
-      let thumb: Blob
-      let duration: number | null = null
+    let successes = 0
+    let failures = 0
 
+    for (let i = 0; i < fileList.length; i++) {
+      const file = fileList[i]
+      setProgress({ current: i + 1, total: fileList.length })
+
+      const isVideo = isVideoFile(file)
+
+      // Validate video type and size
       if (isVideo) {
-        // For videos: upload original, extract thumbnail client-side, get duration
-        fileToUpload = file
-        const [thumbnail, dur] = await Promise.all([
-          extractVideoThumbnail(file),
-          getVideoDuration(file),
-        ])
-        thumb = thumbnail
-        duration = dur
-      } else {
-        // For images: compress and generate thumbnail
-        const [compressed, thumbnail] = await Promise.all([
-          compressToWebP(file),
-          generateThumbnail(file),
-        ])
-        fileToUpload = compressed
-        thumb = thumbnail
+        if (!isAllowedVideoType(file.type)) {
+          toast.error(`${file.name}: Invalid video type. Allowed: MP4, WebM, QuickTime.`)
+          failures++
+          continue
+        }
+        const sizeCheck = validateVideoSize(file)
+        if (!sizeCheck.valid) {
+          toast.error(`${file.name}: ${sizeCheck.error}`)
+          failures++
+          continue
+        }
       }
 
-      const formData = new FormData()
-      formData.append('file', fileToUpload)
-      formData.append('thumbnail', thumb)
-      formData.append('householdId', householdId)
-      formData.append('memberId', memberId)
-      if (albumId) formData.append('albumId', albumId)
+      try {
+        let fileToUpload: Blob
+        let thumb: Blob
+        let duration: number | null = null
 
-      if (isVideo) {
-        formData.append('mediaType', 'video')
-        if (duration !== null) formData.append('duration', String(duration))
+        if (isVideo) {
+          fileToUpload = file
+          const [thumbnail, dur] = await Promise.all([
+            extractVideoThumbnail(file),
+            getVideoDuration(file),
+          ])
+          thumb = thumbnail
+          duration = dur
+        } else {
+          const [compressed, thumbnail] = await Promise.all([
+            compressToWebP(file),
+            generateThumbnail(file),
+          ])
+          fileToUpload = compressed
+          thumb = thumbnail
+        }
+
+        const formData = new FormData()
+        formData.append('file', fileToUpload)
+        formData.append('thumbnail', thumb)
+        formData.append('householdId', householdId)
+        formData.append('memberId', memberId)
+        if (albumId) formData.append('albumId', albumId)
+
+        if (isVideo) {
+          formData.append('mediaType', 'video')
+          if (duration !== null) formData.append('duration', String(duration))
+        }
+
+        const result = await uploadPhoto(formData)
+
+        if (result.error) {
+          toast.error(`${file.name}: ${result.error}`)
+          failures++
+        } else {
+          successes++
+        }
+      } catch {
+        toast.error(`Failed to upload ${file.name}`)
+        failures++
       }
-
-      const result = await uploadPhoto(formData)
-
-      if (result.error) {
-        toast.error(result.error)
-      } else {
-        toast.success(isVideo ? 'Video uploaded' : 'Photo uploaded')
-        onUploaded?.()
-      }
-    } catch {
-      toast.error(isVideo ? 'Failed to upload video' : 'Failed to upload photo')
-    } finally {
-      setIsUploading(false)
-      setPreview(null)
-      setPreviewIsVideo(false)
-      URL.revokeObjectURL(previewUrl)
-      // Reset input so same file can be re-selected
-      if (inputRef.current) inputRef.current.value = ''
     }
+
+    // Summary toast
+    if (failures === 0) {
+      toast.success(`Uploaded ${successes} photo${successes !== 1 ? 's' : ''}`)
+    } else if (successes === 0) {
+      toast.error(`All ${failures} upload${failures !== 1 ? 's' : ''} failed`)
+    } else {
+      toast.warning(`Uploaded ${successes}, failed ${failures}`)
+    }
+
+    if (successes > 0) {
+      onUploaded?.()
+    }
+
+    setIsUploading(false)
+    setProgress(null)
+    setSelectedCount(0)
+    if (inputRef.current) inputRef.current.value = ''
   }
+
+  const buttonLabel = isUploading && progress
+    ? `Uploading ${progress.current} of ${progress.total}...`
+    : selectedCount > 0
+      ? `${selectedCount} files selected`
+      : 'Upload'
 
   return (
     <div className="inline-flex items-center gap-2">
@@ -108,6 +132,7 @@ export function PhotoUpload({ householdId, memberId, albumId, onUploaded }: Phot
         ref={inputRef}
         type="file"
         accept="image/*,video/mp4,video/webm,video/quicktime"
+        multiple
         className="hidden"
         onChange={handleFileChange}
         disabled={isUploading}
@@ -122,19 +147,8 @@ export function PhotoUpload({ householdId, memberId, albumId, onUploaded }: Phot
         ) : (
           <Upload className="size-4" />
         )}
-        {isUploading ? 'Uploading...' : 'Upload'}
+        {buttonLabel}
       </Button>
-
-      {preview && (
-        <div className="size-12 rounded-lg overflow-hidden border">
-          {previewIsVideo ? (
-            <video src={preview} className="size-full object-cover" muted />
-          ) : (
-            /* eslint-disable-next-line @next/next/no-img-element */
-            <img src={preview} alt="Preview" className="size-full object-cover" />
-          )}
-        </div>
-      )}
     </div>
   )
 }
