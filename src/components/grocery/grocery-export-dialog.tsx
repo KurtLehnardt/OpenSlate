@@ -13,17 +13,18 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import {
-  previewInstacartExport,
-  previewMealPlanInstacartExport,
-  exportListToInstacart,
-  exportMealPlanToInstacart,
-} from '@/app/(dashboard)/lists/instacart-actions'
-import { formatPrice, type InstacartCartItem } from '@/lib/instacart'
+  previewGroceryExport,
+  previewMealPlanGroceryExport,
+  exportListToGrocery,
+  exportMealPlanToGrocery,
+} from '@/app/(dashboard)/lists/grocery-actions'
+import { formatPrice, getServiceConfig, type GroceryCartItem, type GroceryService } from '@/lib/grocery'
 
-interface InstacartExportDialogProps {
+interface GroceryExportDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   householdId: string
+  serviceName: GroceryService
   /** For exporting a grocery list */
   listId?: string
   listName?: string
@@ -34,23 +35,30 @@ interface InstacartExportDialogProps {
 
 type Step = 'loading' | 'review' | 'exporting' | 'success' | 'error'
 
-export function InstacartExportDialog({
+export function GroceryExportDialog({
   open,
   onOpenChange,
   householdId,
+  serviceName,
   listId,
   listName,
   weekStart,
   weekEnd,
-}: InstacartExportDialogProps) {
+}: GroceryExportDialogProps) {
   const [step, setStep] = useState<Step>('loading')
-  const [items, setItems] = useState<InstacartCartItem[]>([])
+  const [items, setItems] = useState<GroceryCartItem[]>([])
   const [selectedItems, setSelectedItems] = useState<Set<number>>(new Set())
   const [error, setError] = useState<string | null>(null)
   const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null)
   const [estimatedDelivery, setEstimatedDelivery] = useState<string | null>(null)
   const [totalCents, setTotalCents] = useState<number>(0)
   const [showQr, setShowQr] = useState(false)
+
+  const config = getServiceConfig(serviceName)
+  const displayName = config?.name ?? 'Grocery Service'
+  const brandColor = config?.color ?? '#0071CE'
+  const bgClass = config?.bgClass ?? 'bg-[#0071CE]'
+  const hoverBgClass = config?.hoverBgClass ?? 'hover:bg-[#005EA6]'
 
   useEffect(() => {
     if (!open) return
@@ -61,12 +69,12 @@ export function InstacartExportDialog({
 
     async function loadPreview() {
       try {
-        let result: { items: InstacartCartItem[]; error?: string }
+        let result: { items: GroceryCartItem[]; error?: string }
 
         if (listId) {
-          result = await previewInstacartExport(householdId, listId)
+          result = await previewGroceryExport(householdId, listId)
         } else if (weekStart && weekEnd) {
-          result = await previewMealPlanInstacartExport(householdId, weekStart, weekEnd)
+          result = await previewMealPlanGroceryExport(householdId, weekStart, weekEnd)
         } else {
           setError('No list or meal plan specified.')
           setStep('error')
@@ -132,9 +140,9 @@ export function InstacartExportDialog({
       }
 
       if (listId) {
-        result = await exportListToInstacart(householdId, listId, toExport)
+        result = await exportListToGrocery(householdId, listId, toExport)
       } else if (weekStart) {
-        result = await exportMealPlanToInstacart(householdId, weekStart, toExport)
+        result = await exportMealPlanToGrocery(householdId, weekStart, toExport)
       } else {
         setError('No list or meal plan specified.')
         setStep('error')
@@ -151,9 +159,9 @@ export function InstacartExportDialog({
       setEstimatedDelivery(result.estimated_delivery ?? null)
       setTotalCents(result.total_cents ?? 0)
       setStep('success')
-      toast.success('Items sent to Instacart!')
+      toast.success(`Items sent to ${displayName}!`)
     } catch {
-      setError('Failed to export to Instacart.')
+      setError(`Failed to export to ${displayName}.`)
       setStep('error')
     }
   }
@@ -164,15 +172,15 @@ export function InstacartExportDialog({
     .reduce((sum, ci) => sum + ci.product.price_cents * ci.quantity, 0)
 
   const title = listId
-    ? `Send "${listName ?? 'List'}" to Instacart`
-    : 'Send Meal Plan to Instacart'
+    ? `Send "${listName ?? 'List'}" to ${displayName}`
+    : `Send Meal Plan to ${displayName}`
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg max-h-[85vh] flex flex-col">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <ShoppingCart className="size-5 text-orange-600" />
+            <ShoppingCart className="size-5" style={{ color: brandColor }} />
             {title}
           </DialogTitle>
           {step === 'review' && (
@@ -187,7 +195,7 @@ export function InstacartExportDialog({
           {step === 'loading' && (
             <div className="flex flex-col items-center justify-center py-12 gap-3">
               <Loader2 className="size-8 animate-spin text-muted-foreground" />
-              <p className="text-sm text-muted-foreground">Matching items to Instacart catalog...</p>
+              <p className="text-sm text-muted-foreground">Matching items to {displayName} catalog...</p>
             </div>
           )}
 
@@ -209,7 +217,6 @@ export function InstacartExportDialog({
           {/* Review matched products */}
           {step === 'review' && (
             <div className="space-y-2">
-              {/* Select all toggle */}
               <button
                 type="button"
                 onClick={toggleAll}
@@ -263,8 +270,8 @@ export function InstacartExportDialog({
           {/* Exporting */}
           {step === 'exporting' && (
             <div className="flex flex-col items-center justify-center py-12 gap-3">
-              <Loader2 className="size-8 animate-spin text-orange-600" />
-              <p className="text-sm text-muted-foreground">Creating your Instacart cart...</p>
+              <Loader2 className="size-8 animate-spin" style={{ color: brandColor }} />
+              <p className="text-sm text-muted-foreground">Creating your {displayName} cart...</p>
             </div>
           )}
 
@@ -299,10 +306,10 @@ export function InstacartExportDialog({
                     href={checkoutUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex items-center justify-center gap-2 w-full min-h-[48px] rounded-xl bg-[#43B02A] text-white font-medium hover:bg-[#3a9a24] transition-colors"
+                    className={`flex items-center justify-center gap-2 w-full min-h-[48px] rounded-xl ${bgClass} text-white font-medium ${hoverBgClass} transition-colors`}
                   >
                     <ExternalLink className="size-4" />
-                    Open in Instacart
+                    Open in {displayName}
                   </a>
 
                   <Button
@@ -316,19 +323,17 @@ export function InstacartExportDialog({
 
                   {showQr && (
                     <div className="flex flex-col items-center gap-2 p-4 bg-white rounded-xl border">
-                      {/* QR code using a simple URL-based QR generator */}
-                      {/* In production, use a local QR library like qrcode.react */}
                       <img
                         src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(
                           checkoutUrl
                         )}`}
-                        alt="QR code to Instacart cart"
+                        alt={`QR code to ${displayName} cart`}
                         width={200}
                         height={200}
                         className="rounded"
                       />
                       <p className="text-xs text-muted-foreground text-center">
-                        Scan with your phone to checkout on Instacart
+                        Scan with your phone to checkout on {displayName}
                       </p>
                     </div>
                   )}
@@ -354,12 +359,12 @@ export function InstacartExportDialog({
                 Cancel
               </Button>
               <Button
-                className="min-h-[48px] gap-2 bg-[#43B02A] hover:bg-[#3a9a24] text-white"
+                className={`min-h-[48px] gap-2 ${bgClass} ${hoverBgClass} text-white`}
                 onClick={handleExport}
                 disabled={selectedCount === 0}
               >
                 <ShoppingCart className="size-4" />
-                Send to Instacart
+                Send to {displayName}
               </Button>
             </div>
           </DialogFooter>

@@ -5,12 +5,13 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { encrypt, decrypt } from '@/lib/crypto'
 import {
-  exchangeInstacartCode,
-  refreshInstacartToken,
+  exchangeGroceryCode,
+  refreshGroceryToken,
   matchListItemsToProducts,
-  createInstacartCart,
-  type InstacartCartItem,
-} from '@/lib/instacart'
+  createGroceryCart,
+  type GroceryCartItem,
+  type GroceryService,
+} from '@/lib/grocery'
 
 // ---------------------------------------------------------------------------
 // Auth helper
@@ -45,10 +46,7 @@ async function requireHouseholdMember(householdId: string) {
 // Connection management
 // ---------------------------------------------------------------------------
 
-/**
- * Get the active Instacart connection for this household/member.
- */
-export async function getInstacartConnection(householdId: string) {
+export async function getGroceryConnection(householdId: string) {
   const { member, admin } = await requireHouseholdMember(householdId)
 
   const { data: connection } = await admin
@@ -63,10 +61,7 @@ export async function getInstacartConnection(householdId: string) {
   return { connection: connection ?? null }
 }
 
-/**
- * Check if anyone in the household has an active Instacart connection.
- */
-export async function getHouseholdInstacartConnection(householdId: string) {
+export async function getHouseholdGroceryConnection(householdId: string) {
   const { admin } = await requireHouseholdMember(householdId)
 
   const { data: connection } = await admin
@@ -80,22 +75,16 @@ export async function getHouseholdInstacartConnection(householdId: string) {
   return { connected: !!connection }
 }
 
-/**
- * Complete OAuth flow: exchange code for tokens and store connection.
- * TODO: Called from the OAuth callback route once Instacart partnership is active.
- */
-export async function connectInstacart(householdId: string, code: string) {
+export async function connectGrocery(householdId: string, code: string) {
   const { member, admin } = await requireHouseholdMember(householdId)
 
   try {
-    const redirectUri = `${process.env.NEXT_PUBLIC_APP_URL ?? ''}/api/instacart/callback`
-    const tokens = await exchangeInstacartCode(code, redirectUri)
+    const redirectUri = `${process.env.NEXT_PUBLIC_APP_URL ?? ''}/api/grocery/callback`
+    const tokens = await exchangeGroceryCode(code, redirectUri)
 
-    // Encrypt tokens before storage
     const encryptedAccess = encrypt(tokens.access_token)
     const encryptedRefresh = encrypt(tokens.refresh_token)
 
-    // Upsert connection
     const { error } = await admin
       .from('instacart_connections')
       .upsert(
@@ -116,14 +105,11 @@ export async function connectInstacart(householdId: string, code: string) {
     revalidatePath('/household/settings')
     return { success: true }
   } catch (err) {
-    return { error: err instanceof Error ? err.message : 'Failed to connect Instacart' }
+    return { error: err instanceof Error ? err.message : 'Failed to connect grocery service' }
   }
 }
 
-/**
- * Disconnect Instacart for the current member.
- */
-export async function disconnectInstacart(householdId: string) {
+export async function disconnectGrocery(householdId: string) {
   const { member, admin } = await requireHouseholdMember(householdId)
 
   const { error } = await admin
@@ -166,11 +152,10 @@ async function getDecryptedToken(householdId: string): Promise<{
     const accessToken = decrypt(connection.oauth_token)
     return { accessToken, connectionId: connection.id }
   } catch {
-    // Token may be expired — try refresh
     if (connection.oauth_refresh_token) {
       try {
         const refreshToken = decrypt(connection.oauth_refresh_token)
-        const newTokens = await refreshInstacartToken(refreshToken)
+        const newTokens = await refreshGroceryToken(refreshToken)
 
         await admin
           .from('instacart_connections')
@@ -190,29 +175,46 @@ async function getDecryptedToken(householdId: string): Promise<{
 }
 
 // ---------------------------------------------------------------------------
-// Export to Instacart
+// Get household's preferred delivery service
 // ---------------------------------------------------------------------------
 
-/**
- * Match list items to Instacart products (preview before export).
- */
-export async function previewInstacartExport(
+export async function getPreferredDeliveryService(householdId: string): Promise<GroceryService> {
+  const { admin } = await requireHouseholdMember(householdId)
+
+  const { data: household } = await admin
+    .from('households')
+    .select('settings')
+    .eq('id', householdId)
+    .single()
+
+  const settings = household?.settings as Record<string, unknown> | null
+  const service = settings?.preferred_delivery_service as string | undefined
+  if (service === 'walmart' || service === 'instacart' || service === 'amazon_fresh' || service === 'none') {
+    return service
+  }
+  return 'walmart'
+}
+
+// ---------------------------------------------------------------------------
+// Export to grocery service
+// ---------------------------------------------------------------------------
+
+export async function previewGroceryExport(
   householdId: string,
   listId: string
 ): Promise<{
-  items: InstacartCartItem[]
+  items: GroceryCartItem[]
   error?: string
 }> {
   await requireHouseholdMember(householdId)
 
   const { accessToken } = await getDecryptedToken(householdId)
   if (!accessToken) {
-    return { items: [], error: 'Instacart not connected. Please connect in Settings.' }
+    return { items: [], error: 'Grocery service not connected. Please connect in Settings.' }
   }
 
   const admin = createAdminClient()
 
-  // Get unchecked list items
   const { data: listItems } = await admin
     .from('list_items')
     .select('text')
@@ -232,27 +234,23 @@ export async function previewInstacartExport(
   return { items: matched }
 }
 
-/**
- * Preview export for a meal plan week's ingredients.
- */
-export async function previewMealPlanInstacartExport(
+export async function previewMealPlanGroceryExport(
   householdId: string,
   weekStart: string,
   weekEnd: string
 ): Promise<{
-  items: InstacartCartItem[]
+  items: GroceryCartItem[]
   error?: string
 }> {
   await requireHouseholdMember(householdId)
 
   const { accessToken } = await getDecryptedToken(householdId)
   if (!accessToken) {
-    return { items: [], error: 'Instacart not connected. Please connect in Settings.' }
+    return { items: [], error: 'Grocery service not connected. Please connect in Settings.' }
   }
 
   const admin = createAdminClient()
 
-  // Get meals for the week
   const { data: meals } = await admin
     .from('meals')
     .select('recipe_id')
@@ -281,7 +279,6 @@ export async function previewMealPlanInstacartExport(
     return { items: [], error: 'No recipe ingredients found.' }
   }
 
-  // Flatten ingredients from all recipes
   const allIngredients: { text: string }[] = []
   for (const recipe of recipes) {
     const ingredients = recipe.ingredients
@@ -306,10 +303,7 @@ export async function previewMealPlanInstacartExport(
   return { items: matched }
 }
 
-/**
- * Export a grocery list to Instacart — creates a cart and records the export.
- */
-export async function exportListToInstacart(
+export async function exportListToGrocery(
   householdId: string,
   listId: string,
   selectedItems: { product_id: string; quantity: number; original_text: string }[]
@@ -318,17 +312,18 @@ export async function exportListToInstacart(
 
   const { accessToken } = await getDecryptedToken(householdId)
   if (!accessToken) {
-    return { error: 'Instacart not connected.' }
+    return { error: 'Grocery service not connected.' }
   }
 
   if (selectedItems.length === 0) {
     return { error: 'No items selected.' }
   }
 
-  try {
-    const cart = await createInstacartCart(accessToken, selectedItems)
+  const service = await getPreferredDeliveryService(householdId)
 
-    // Record the export
+  try {
+    const cart = await createGroceryCart(accessToken, selectedItems, service)
+
     const { data: exportRecord, error } = await admin
       .from('instacart_exports')
       .insert({
@@ -354,14 +349,11 @@ export async function exportListToInstacart(
       total_cents: cart.total_cents,
     }
   } catch (err) {
-    return { error: err instanceof Error ? err.message : 'Failed to create Instacart cart' }
+    return { error: err instanceof Error ? err.message : 'Failed to create grocery cart' }
   }
 }
 
-/**
- * Export meal plan ingredients to Instacart.
- */
-export async function exportMealPlanToInstacart(
+export async function exportMealPlanToGrocery(
   householdId: string,
   mealPlanDate: string,
   selectedItems: { product_id: string; quantity: number; original_text: string }[]
@@ -370,15 +362,17 @@ export async function exportMealPlanToInstacart(
 
   const { accessToken } = await getDecryptedToken(householdId)
   if (!accessToken) {
-    return { error: 'Instacart not connected.' }
+    return { error: 'Grocery service not connected.' }
   }
 
   if (selectedItems.length === 0) {
     return { error: 'No items selected.' }
   }
 
+  const service = await getPreferredDeliveryService(householdId)
+
   try {
-    const cart = await createInstacartCart(accessToken, selectedItems)
+    const cart = await createGroceryCart(accessToken, selectedItems, service)
 
     const { data: exportRecord, error } = await admin
       .from('instacart_exports')
@@ -405,14 +399,11 @@ export async function exportMealPlanToInstacart(
       total_cents: cart.total_cents,
     }
   } catch (err) {
-    return { error: err instanceof Error ? err.message : 'Failed to create Instacart cart' }
+    return { error: err instanceof Error ? err.message : 'Failed to create grocery cart' }
   }
 }
 
-/**
- * Get export history for a household.
- */
-export async function getInstacartExports(householdId: string) {
+export async function getGroceryExports(householdId: string) {
   const { admin } = await requireHouseholdMember(householdId)
 
   const { data: exports, error } = await admin
@@ -429,10 +420,7 @@ export async function getInstacartExports(householdId: string) {
   return { exports: exports ?? [] }
 }
 
-/**
- * Get a single export's status.
- */
-export async function getInstacartExportStatus(exportId: string) {
+export async function getGroceryExportStatus(exportId: string) {
   const supabase = await createClient()
   const {
     data: { user },
@@ -454,7 +442,6 @@ export async function getInstacartExportStatus(exportId: string) {
     return { error: 'Export not found' }
   }
 
-  // Verify caller is a member of the export's household
   const { data: callerMember } = await admin
     .from('members')
     .select('id')

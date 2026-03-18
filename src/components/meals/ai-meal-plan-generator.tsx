@@ -186,8 +186,8 @@ export function AIMealPlanGenerator({
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) handleClose() }}>
-      <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
-        <DialogHeader>
+      <DialogContent className="sm:max-w-2xl max-h-[90vh] flex flex-col overflow-hidden">
+        <DialogHeader className="shrink-0">
           <DialogTitle className="flex items-center gap-2">
             <Sparkles className="size-5 text-amber-500" />
             AI Meal Plan Generator
@@ -195,7 +195,7 @@ export function AIMealPlanGenerator({
         </DialogHeader>
 
         {error && (
-          <div className="rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">
+          <div className="shrink-0 rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">
             {error}
           </div>
         )}
@@ -231,7 +231,9 @@ export function AIMealPlanGenerator({
             </Button>
           </div>
         ) : (
-          <div className="space-y-4">
+          <div className="flex flex-col min-h-0 flex-1">
+            {/* Scrollable plan area */}
+            <div className="flex-1 overflow-y-auto space-y-3 pr-1">
             {/* Desktop: grid layout */}
             <div className="hidden md:grid grid-cols-1 gap-3">
               {plan.days.map((day, dayIndex) => {
@@ -365,9 +367,10 @@ export function AIMealPlanGenerator({
                 {remaining} generation{remaining !== 1 ? 's' : ''} remaining today
               </p>
             )}
+            </div>{/* end scrollable area */}
 
-            {/* Bottom actions */}
-            <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t">
+            {/* Fixed bottom actions */}
+            <div className="shrink-0 flex flex-col sm:flex-row gap-2 pt-3 border-t mt-2">
               <Button
                 onClick={handleAccept}
                 disabled={isAccepting}

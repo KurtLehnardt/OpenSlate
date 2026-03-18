@@ -11,7 +11,8 @@ import { RecipeBrowser } from '@/components/meals/recipe-browser'
 import { RecipeDetail } from '@/components/meals/recipe-detail'
 import { RecipeForm } from '@/components/meals/recipe-form'
 import { AddToGroceryButton } from '@/components/meals/add-to-grocery-button'
-import { SendToInstacartButton } from '@/components/instacart/send-to-instacart-button'
+import { SendToGroceryButton } from '@/components/grocery/send-to-grocery-button'
+import type { GroceryService } from '@/lib/grocery'
 import { AIRecipeGenerator } from '@/components/meals/ai-recipe-generator'
 import { AIMealPlanGenerator } from '@/components/meals/ai-meal-plan-generator'
 import type { Recipe, MealType, GeneratedRecipe } from '@/types/database'
@@ -47,6 +48,7 @@ interface MealsViewProps {
   initialRecipes: Recipe[]
   householdId: string
   initialWeekStart: string
+  preferredDeliveryService?: GroceryService
 }
 
 function getWeekDays(weekStart: string): { date: string; dayName: string; dateLabel: string }[] {
@@ -82,6 +84,7 @@ export function MealsView({
   initialRecipes,
   householdId,
   initialWeekStart,
+  preferredDeliveryService = 'walmart',
 }: MealsViewProps) {
   const [meals, setMeals] = useState<MealWithRecipe[]>(initialMeals)
   const [recipes, setRecipes] = useState<Recipe[]>(initialRecipes)
@@ -187,7 +190,7 @@ export function MealsView({
 
   if (showRecipeBrowser) {
     return (
-      <div className="space-y-4 max-w-4xl mx-auto">
+      <div className="space-y-4">
         <Button
           variant="outline"
           onClick={() => setShowRecipeBrowser(false)}
@@ -244,7 +247,7 @@ export function MealsView({
   }
 
   return (
-    <div className="space-y-4 max-w-4xl mx-auto">
+    <div className="space-y-4">
       {/* Header */}
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">Meals</h1>
@@ -270,8 +273,9 @@ export function MealsView({
             weekEnd={weekEnd}
             householdId={householdId}
           />
-          <SendToInstacartButton
+          <SendToGroceryButton
             householdId={householdId}
+            preferredService={preferredDeliveryService}
             weekStart={weekStart}
             weekEnd={weekEnd}
           />
@@ -302,7 +306,7 @@ export function MealsView({
       </div>
 
       {/* Desktop grid: 7 columns */}
-      <div className="hidden md:grid grid-cols-[auto_repeat(7,1fr)] gap-1">
+      <div className="hidden md:grid grid-cols-[auto_repeat(7,minmax(0,1fr))] gap-1 overflow-hidden">
         {/* Header row */}
         <div /> {/* empty corner */}
         {weekDays.map((day) => (
