@@ -235,7 +235,7 @@ export function DeviceManagement({
                               ? online
                                 ? 'bg-green-500'
                                 : 'bg-yellow-500'
-                              : 'bg-gray-400'
+                              : 'bg-muted-foreground'
                           }`}
                         />
                       </div>

@@ -322,7 +322,7 @@ export function GroceryExportDialog({
                   </Button>
 
                   {showQr && (
-                    <div className="flex flex-col items-center gap-2 p-4 bg-white rounded-xl border">
+                    <div className="flex flex-col items-center gap-2 p-4 bg-background rounded-xl border">
                       <img
                         src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(
                           checkoutUrl

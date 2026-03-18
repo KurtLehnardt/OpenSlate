@@ -32,7 +32,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <head>
         <link rel="manifest" href="/manifest.json" />
         <meta name="theme-color" content="#3B82F6" />
@@ -43,6 +43,16 @@ export default function RootLayout({
       <body
         className={`${geistSans.variable} ${geistMono.variable} antialiased`}
       >
+        <script dangerouslySetInnerHTML={{ __html: `
+  (function() {
+    try {
+      var mode = localStorage.getItem('skylite-theme-mode');
+      if (mode && mode !== 'light' && mode !== 'auto') {
+        document.documentElement.classList.add(mode);
+      }
+    } catch(e) {}
+  })();
+`}} />
         {children}
         <Toaster position="top-center" />
         <ServiceWorkerRegister />

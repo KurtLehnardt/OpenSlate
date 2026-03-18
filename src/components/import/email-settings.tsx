@@ -162,7 +162,7 @@ export function EmailSettings({
                 <div className="flex items-center gap-2">
                   <div
                     className={`h-2 w-2 rounded-full ${
-                      forwarding.is_active ? 'bg-green-500' : 'bg-gray-400'
+                      forwarding.is_active ? 'bg-green-500' : 'bg-muted-foreground'
                     }`}
                   />
                   <span className="text-sm text-muted-foreground">

@@ -31,8 +31,18 @@ import {
 import type { Household, SyncedCalendar } from '@/types/database'
 import { updateHousehold, deleteHousehold, updateParentalLockPin } from '../actions'
 import { hashPin, verifyPin } from '@/lib/pin'
+import { useTheme } from '@/lib/hooks/use-theme'
+import type { ThemeMode } from '@/components/providers/theme-provider'
 import { SyncedCalendarsSection } from '@/components/settings/synced-calendars-section'
 import type { GroceryService } from '@/lib/grocery'
+
+const THEME_OPTIONS: { value: ThemeMode; label: string }[] = [
+  { value: 'light', label: 'Light' },
+  { value: 'dark', label: 'Dark' },
+  { value: 'high-contrast', label: 'High Contrast' },
+  { value: 'sepia', label: 'Sepia' },
+  { value: 'auto', label: 'Auto (follows sleep schedule)' },
+]
 
 const DELIVERY_SERVICES: { value: GroceryService; label: string }[] = [
   { value: 'walmart', label: 'Walmart' },
@@ -345,10 +355,19 @@ export function SettingsForm({
   household: Household
   syncedCalendars: SyncedCalendar[]
 }) {
+  const { setMode } = useTheme()
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState(false)
   const [loading, setLoading] = useState(false)
   const [timezone, setTimezone] = useState(household.timezone)
+  const [theme, setThemeValue] = useState<ThemeMode>(
+    (() => {
+      const s = (household.settings && typeof household.settings === 'object' && !Array.isArray(household.settings))
+        ? (household.settings as Record<string, unknown>).theme
+        : undefined
+      return (typeof s === 'string' && ['light','dark','high-contrast','sepia','auto'].includes(s)) ? s as ThemeMode : 'light'
+    })()
+  )
   const [deleteLoading, setDeleteLoading] = useState(false)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [sleepEnabled, setSleepEnabled] = useState(
@@ -407,6 +426,9 @@ export function SettingsForm({
       formData.set('sleep_start', '')
       formData.set('sleep_end', '')
     }
+
+    // Theme
+    formData.set('theme', theme)
 
     // Screensaver settings
     formData.set('screensaver_idle_timeout', ssIdleTimeout)
@@ -498,6 +520,39 @@ export function SettingsForm({
               {loading ? 'Saving...' : 'Save Changes'}
             </Button>
           </form>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Display Theme</CardTitle>
+          <CardDescription>
+            Choose a color theme for the dashboard display.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="space-y-2">
+            <Label>Theme</Label>
+            <Select
+              value={theme}
+              onValueChange={(v: string | null) => {
+                const val = (v ?? 'light') as ThemeMode
+                setThemeValue(val)
+                setMode(val)
+              }}
+            >
+              <SelectTrigger className="h-12 w-full">
+                <SelectValue placeholder="Select theme" />
+              </SelectTrigger>
+              <SelectContent>
+                {THEME_OPTIONS.map((opt) => (
+                  <SelectItem key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
         </CardContent>
       </Card>
 
