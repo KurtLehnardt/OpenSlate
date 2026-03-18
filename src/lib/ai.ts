@@ -106,7 +106,7 @@ ${existingList}`
 
   const response = await ai.messages.create({
     model: MODEL,
-    max_tokens: 8192,
+    max_tokens: 16384,
     system: `You are a meal planning assistant. Return ONLY a JSON object with no additional text. The JSON must have this structure:
 {
   "days": [
@@ -119,9 +119,9 @@ ${existingList}`
           "isExisting": true/false,
           "recipe": {
             "title": "...",
-            "description": "...",
+            "description": "One sentence description",
             "ingredients": [{"item": "...", "quantity": "...", "unit": "..."}],
-            "instructions": ["step 1", "step 2"],
+            "instructions": ["step 1", "step 2", "step 3"],
             "tags": ["tag1"]
           }
         }
@@ -130,12 +130,19 @@ ${existingList}`
   ]
 }
 
-Each day must have exactly 4 meals: breakfast, lunch, dinner, snack.
-Set "isExisting" to true and omit "recipe" when referencing an existing household recipe.
-Set "isExisting" to false and include "recipe" for new suggestions.
-Do not wrap the JSON in markdown code fences. Return raw JSON only.`,
+IMPORTANT RULES:
+- Each day must have exactly 4 meals: breakfast, lunch, dinner, snack.
+- Set "isExisting" to true and omit "recipe" when referencing an existing household recipe.
+- Set "isExisting" to false and include "recipe" for new suggestions.
+- Keep recipes CONCISE: max 8 ingredients, max 5 instruction steps, 1-sentence description.
+- For simple meals (e.g. cereal, toast, fruit), use just 2-3 ingredients and 1-2 steps.
+- Do not wrap the JSON in markdown code fences. Return raw JSON only.`,
     messages: [{ role: 'user', content: userMessage }],
   })
+
+  if (response.stop_reason === 'max_tokens') {
+    throw new Error('Meal plan generation was too long. Please try again — the AI will generate a more concise plan.')
+  }
 
   const text = response.content[0]
   if (text.type !== 'text') {
