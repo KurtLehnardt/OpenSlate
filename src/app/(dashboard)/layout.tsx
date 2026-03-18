@@ -4,6 +4,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { HouseholdProvider } from '@/components/providers/household-provider'
 import { ParentalLockProvider } from '@/components/providers/parental-lock-provider'
+import { ThemeProvider } from '@/components/providers/theme-provider'
 import { Sidebar } from '@/components/nav/sidebar'
 import { MobileNav } from '@/components/nav/mobile-nav'
 import { Header } from '@/components/nav/header'
@@ -83,18 +84,34 @@ export default async function DashboardLayout({
       members={members ?? []}
       allHouseholds={allHouseholds ?? []}
     >
-      <ParentalLockProvider>
-        <div className="flex min-h-screen">
-          <Sidebar />
-          <div className="flex-1 flex flex-col min-h-screen">
-            <Header />
-            <main className="flex-1 p-3 lg:p-6 pb-24 lg:pb-6 overflow-x-hidden">{children}</main>
+      <ThemeProvider
+        initialMode={
+          (household.settings &&
+            typeof household.settings === 'object' &&
+            !Array.isArray(household.settings) &&
+            (household.settings as Record<string, unknown>).theme as string | undefined) as
+            | 'light'
+            | 'dark'
+            | 'high-contrast'
+            | 'sepia'
+            | 'auto'
+            | undefined
+        }
+        household={household}
+      >
+        <ParentalLockProvider>
+          <div className="flex min-h-screen">
+            <Sidebar />
+            <div className="flex-1 flex flex-col min-h-screen">
+              <Header />
+              <main className="flex-1 p-3 lg:p-6 pb-24 lg:pb-6 overflow-x-hidden">{children}</main>
+            </div>
+            <MobileNav />
           </div>
-          <MobileNav />
-        </div>
-        <Screensaver />
-        <SleepMode />
-      </ParentalLockProvider>
+          <Screensaver />
+          <SleepMode />
+        </ParentalLockProvider>
+      </ThemeProvider>
     </HouseholdProvider>
   )
 }
