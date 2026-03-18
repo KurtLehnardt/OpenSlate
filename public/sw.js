@@ -102,8 +102,9 @@ function isNavigationOrPage(request) {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url)
 
-  // Only handle GET requests for caching
+  // Only handle GET requests for http/https schemes
   if (event.request.method !== 'GET') return
+  if (!url.protocol.startsWith('http')) return
 
   // Static assets: CacheFirst
   if (isStaticAsset(url)) {
