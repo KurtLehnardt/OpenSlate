@@ -273,9 +273,7 @@ export async function deleteList(listId: string) {
     return { error: 'Only admins can delete lists' }
   }
 
-  // Delete items first
-  await admin.from('list_items').delete().eq('list_id', listId)
-
+  // list_items FK has ON DELETE CASCADE — no manual delete needed
   const { error } = await admin.from('lists').delete().eq('id', listId)
 
   if (error) {

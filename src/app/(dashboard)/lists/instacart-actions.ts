@@ -454,5 +454,17 @@ export async function getInstacartExportStatus(exportId: string) {
     return { error: 'Export not found' }
   }
 
+  // Verify caller is a member of the export's household
+  const { data: callerMember } = await admin
+    .from('members')
+    .select('id')
+    .eq('household_id', exportRecord.household_id)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household' }
+  }
+
   return { export: exportRecord }
 }

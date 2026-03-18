@@ -231,17 +231,29 @@ export async function syncOutlookCalendar(
   // 5. Delete stale synced events no longer present in Outlook
   const fetchedIds = events.map((e) => e.id)
   if (fetchedIds.length > 0) {
-    const { error: deleteError } = await admin
+    // Fetch all synced event IDs for this calendar and compute stale set in JS
+    const { data: existingSyncedEvents } = await admin
       .from('synced_events')
-      .delete()
+      .select('id, external_event_id')
       .eq('synced_calendar_id', syncedCalendar.id)
-      .not('external_event_id', 'in', `(${fetchedIds.join(',')})`)
 
-    if (deleteError) {
-      console.error(
-        `Failed to delete stale events for Outlook calendar ${syncedCalendar.id}:`,
-        deleteError
-      )
+    const fetchedIdSet = new Set(fetchedIds)
+    const staleIds = (existingSyncedEvents ?? [])
+      .filter((e) => !fetchedIdSet.has(e.external_event_id))
+      .map((e) => e.id)
+
+    if (staleIds.length > 0) {
+      const { error: deleteError } = await admin
+        .from('synced_events')
+        .delete()
+        .in('id', staleIds)
+
+      if (deleteError) {
+        console.error(
+          `Failed to delete stale events for Outlook calendar ${syncedCalendar.id}:`,
+          deleteError
+        )
+      }
     }
   } else {
     const { error: deleteAllError } = await admin

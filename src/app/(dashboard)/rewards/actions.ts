@@ -233,6 +233,28 @@ export async function getStarBalance(memberId: string) {
 
   const admin = createAdminClient()
 
+  // Verify caller belongs to same household as the member
+  const { data: targetMember } = await admin
+    .from('members')
+    .select('household_id')
+    .eq('id', memberId)
+    .single()
+
+  if (!targetMember) {
+    return { error: 'Member not found', balance: 0 }
+  }
+
+  const { data: callerMember } = await admin
+    .from('members')
+    .select('id')
+    .eq('household_id', targetMember.household_id)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household', balance: 0 }
+  }
+
   // DB-level aggregation for stars earned
   const { data: earnedRows } = await admin
     .from('task_completions')
@@ -265,6 +287,18 @@ export async function getMemberBalances(householdId: string) {
   }
 
   const admin = createAdminClient()
+
+  // Verify caller is a member of the specified household
+  const { data: callerMember } = await admin
+    .from('members')
+    .select('id')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) {
+    return { error: 'You are not a member of this household', balances: {} }
+  }
 
   // Get all members in household
   const { data: members } = await admin
@@ -331,7 +365,7 @@ export async function redeemReward(rewardId: string, memberId: string) {
     return { error: 'Reward not found' }
   }
 
-  // Check caller is a member of this household
+  // Verify caller is a member of this household and matches the supplied memberId
   const { data: callerMember } = await admin
     .from('members')
     .select('id')
@@ -343,30 +377,28 @@ export async function redeemReward(rewardId: string, memberId: string) {
     return { error: 'You are not a member of this household' }
   }
 
-  // Check balance
-  const { balance } = await getStarBalance(memberId)
-  if (balance < reward.star_cost) {
-    return { error: `Not enough stars. Need ${reward.star_cost}, have ${balance}.` }
+  if (callerMember.id !== memberId) {
+    return { error: 'You can only redeem rewards for yourself' }
   }
 
-  // Create pending redemption
-  const { data: redemption, error } = await admin
-    .from('reward_redemptions')
-    .insert({
-      reward_id: rewardId,
-      member_id: memberId,
-      stars_spent: reward.star_cost,
-      status: 'pending',
-    })
-    .select()
-    .single()
+  // Atomic star deduction via RPC — checks balance and inserts redemption in one transaction
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data: success, error: rpcError } = await (admin as any).rpc('deduct_stars', {
+    p_member_id: memberId,
+    p_reward_id: rewardId,
+    p_stars_cost: reward.star_cost,
+  })
 
-  if (error) {
-    return { error: error.message }
+  if (rpcError) {
+    return { error: rpcError.message }
+  }
+
+  if (!success) {
+    return { error: `Not enough stars. Need ${reward.star_cost} stars.` }
   }
 
   revalidatePath('/rewards')
-  return { success: true, redemption }
+  return { success: true }
 }
 
 export async function approveRedemption(redemptionId: string) {

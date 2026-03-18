@@ -106,17 +106,29 @@ export async function syncICSCalendar(
   // Delete stale synced events no longer in the ICS feed
   const parsedUids = parsed.map((e) => e.uid)
   if (parsedUids.length > 0) {
-    const { error: deleteError } = await admin
+    // Fetch all synced event IDs for this calendar and compute stale set in JS
+    const { data: existingSyncedEvents } = await admin
       .from('synced_events')
-      .delete()
+      .select('id, external_event_id')
       .eq('synced_calendar_id', syncedCalendar.id)
-      .not('external_event_id', 'in', `(${parsedUids.join(',')})`)
 
-    if (deleteError) {
-      console.error(
-        `Failed to delete stale ICS events for calendar ${syncedCalendar.id}:`,
-        deleteError
-      )
+    const parsedUidSet = new Set(parsedUids)
+    const staleIds = (existingSyncedEvents ?? [])
+      .filter((e) => !parsedUidSet.has(e.external_event_id))
+      .map((e) => e.id)
+
+    if (staleIds.length > 0) {
+      const { error: deleteError } = await admin
+        .from('synced_events')
+        .delete()
+        .in('id', staleIds)
+
+      if (deleteError) {
+        console.error(
+          `Failed to delete stale ICS events for calendar ${syncedCalendar.id}:`,
+          deleteError
+        )
+      }
     }
   } else {
     // No events parsed — remove all synced events for this calendar
