@@ -201,7 +201,7 @@ export function SyncedCalendarsSection({
         <CardHeader>
           <CardTitle>Synced Calendars</CardTitle>
           <CardDescription>
-            Connect external calendars to see events from Google Calendar, Outlook, or ICS feeds.
+            Connect external calendars to see events from Google Calendar or ICS feeds.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -366,20 +366,7 @@ export function SyncedCalendarsSection({
                 <p className="text-xs text-muted-foreground mt-1">Requires API credentials to be configured by an administrator</p>
               )}
             </div>
-            <div>
-              <a
-                href={providerAvailability?.outlook !== false ? `/api/calendar-sync/outlook/connect?householdId=${householdId}` : undefined}
-                aria-disabled={providerAvailability?.outlook === false}
-              >
-                <Button type="button" variant="outline" className="min-h-[48px]" disabled={providerAvailability?.outlook === false}>
-                  <OutlookIcon className="size-4 mr-2" />
-                  Connect Outlook Calendar
-                </Button>
-              </a>
-              {providerAvailability?.outlook === false && (
-                <p className="text-xs text-muted-foreground mt-1">Requires API credentials to be configured by an administrator</p>
-              )}
-            </div>
+            {/* Outlook Calendar — hidden for now, may build later */}
             {!showICSForm && (
               <Button
                 type="button"
