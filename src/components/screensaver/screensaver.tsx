@@ -301,7 +301,7 @@ export function Screensaver() {
     dismiss()
   }, [dismiss])
 
-  if (!isActive) return null
+  if (!isActive) return <div style={{ display: 'none' }} aria-hidden />
 
   const hasPhotos = photos.length > 0
 
