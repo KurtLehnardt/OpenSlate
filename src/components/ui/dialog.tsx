@@ -54,7 +54,7 @@ function DialogContent({
         data-slot="dialog-content"
         className={cn(
           // Desktop: centered dialog
-          "fixed z-50 flex flex-col w-full gap-4 rounded-xl bg-background p-4 text-sm ring-1 ring-foreground/10 duration-100 outline-none",
+          "fixed z-50 grid w-full gap-4 rounded-xl bg-background p-4 text-sm ring-1 ring-foreground/10 duration-100 outline-none",
           // Mobile: bottom sheet style
           "bottom-0 left-0 right-0 max-h-[90vh] overflow-y-auto rounded-t-2xl rounded-b-none",
           "data-open:animate-in data-open:slide-in-from-bottom data-closed:animate-out data-closed:slide-out-to-bottom",
