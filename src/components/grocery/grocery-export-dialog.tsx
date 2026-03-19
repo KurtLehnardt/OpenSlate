@@ -266,7 +266,7 @@ export function GroceryExportDialog({
           )}
         </DialogHeader>
 
-        <div className="flex-1 min-h-0 overflow-y-auto">
+        <div className="overflow-y-auto" style={{ maxHeight: 'calc(85vh - 200px)' }}>
           {/* Loading */}
           {step === 'loading' && (
             <div className="flex flex-col items-center justify-center py-12 gap-3">
