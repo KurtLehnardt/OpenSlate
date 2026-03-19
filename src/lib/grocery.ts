@@ -5,6 +5,8 @@
  * calls once service partnerships are active.
  */
 
+import Anthropic from '@anthropic-ai/sdk'
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -79,6 +81,82 @@ export interface GroceryOAuthTokens {
   access_token: string
   refresh_token: string
   expires_in: number
+}
+
+export interface NormalizedItem {
+  originalItems: string[]  // which raw ingredients this covers
+  productName: string      // "Olive Oil, Extra Virgin, 16 oz"
+  estimatedPrice: number
+  quantity: number
+  unit: string
+  isPantryStaple: boolean
+}
+
+// ---------------------------------------------------------------------------
+// AI-powered grocery normalization
+// ---------------------------------------------------------------------------
+
+let aiClient: Anthropic | null = null
+
+function getAIClient(): Anthropic {
+  if (!aiClient) {
+    const apiKey = process.env.ANTHROPIC_API_KEY
+    if (!apiKey) throw new Error('ANTHROPIC_API_KEY not configured')
+    aiClient = new Anthropic({ apiKey })
+  }
+  return aiClient
+}
+
+const GROCERY_AI_MODEL = 'claude-sonnet-4-20250514'
+
+export async function normalizeGroceryItems(items: string[]): Promise<NormalizedItem[]> {
+  if (items.length === 0) return []
+
+  const ai = getAIClient()
+
+  const response = await ai.messages.create({
+    model: GROCERY_AI_MODEL,
+    max_tokens: 4096,
+    system: `You are a grocery shopping assistant. Convert recipe ingredients into real products you'd buy at a store. Combine duplicates. Use standard package sizes (1 lb chicken breast, 16 oz olive oil bottle, 18-count eggs, etc). Return JSON array of {originalItems: string[], productName: string, estimatedPrice: number, quantity: number, unit: string, isPantryStaple: boolean}. Mark common kitchen staples as isPantryStaple=true (salt, pepper, oil, butter, flour, sugar, baking powder, spices, vinegar, etc). Return raw JSON only, no markdown fences.`,
+    messages: [
+      {
+        role: 'user',
+        content: `Convert these recipe ingredients into purchasable grocery products:\n\n${items.map((item, i) => `${i + 1}. ${item}`).join('\n')}`,
+      },
+    ],
+  })
+
+  const text = response.content[0]
+  if (text.type !== 'text') {
+    throw new Error('Unexpected response type from AI')
+  }
+
+  let cleaned = text.text.trim()
+  if (cleaned.startsWith('```')) {
+    cleaned = cleaned.replace(/^```(?:json)?\s*\n?/, '').replace(/\n?```\s*$/, '')
+  }
+
+  const parsed = JSON.parse(cleaned) as NormalizedItem[]
+
+  if (!Array.isArray(parsed)) {
+    throw new Error('AI response is not an array')
+  }
+
+  // Validate each item
+  for (const item of parsed) {
+    if (
+      !Array.isArray(item.originalItems) ||
+      typeof item.productName !== 'string' ||
+      typeof item.estimatedPrice !== 'number' ||
+      typeof item.quantity !== 'number' ||
+      typeof item.unit !== 'string' ||
+      typeof item.isPantryStaple !== 'boolean'
+    ) {
+      throw new Error('AI response has invalid item structure')
+    }
+  }
+
+  return parsed
 }
 
 // ---------------------------------------------------------------------------
