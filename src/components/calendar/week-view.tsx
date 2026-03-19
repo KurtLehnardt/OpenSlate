@@ -149,13 +149,17 @@ function layoutOverlaps(
     const start = item.instance.instanceStart.getTime()
     const end = item.instance.instanceEnd?.getTime() ?? start + 3600000
 
+    // Ensure non-zero duration for overlap calculation
+    const effectiveEnd = end <= start ? start + 1800000 : end
+
     const overlapping = columns.filter((c) => {
       const cStart = c.instance.instanceStart.getTime()
       const cEnd = c.instance.instanceEnd?.getTime() ?? cStart + 3600000
-      return cStart < end && cEnd > start
+      const cEffectiveEnd = cEnd <= cStart ? cStart + 1800000 : cEnd
+      return cStart < effectiveEnd && cEffectiveEnd > start
     })
 
-    const totalCols = Math.max(...overlapping.map((c) => c.col)) + 1
+    const totalCols = Math.max(1, ...overlapping.map((c) => c.col + 1))
 
     result.push({
       instance: item.instance,
