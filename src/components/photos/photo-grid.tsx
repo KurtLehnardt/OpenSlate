@@ -18,27 +18,24 @@ import { deletePhoto, assignPhotoToAlbum } from '@/app/(dashboard)/photos/action
 import { toast } from 'sonner'
 import type { Album, Media } from '@/types/database'
 
+export interface MediaWithUrls extends Media {
+  url: string
+  thumbnailUrl: string
+}
+
 interface PhotoGridProps {
-  media: Media[]
+  media: MediaWithUrls[]
   albums: Album[]
-  supabaseUrl: string
   onChanged?: () => void
 }
 
-export function PhotoGrid({ media, albums, supabaseUrl, onChanged }: PhotoGridProps) {
+export function PhotoGrid({ media, albums, onChanged }: PhotoGridProps) {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
-  const [viewPhoto, setViewPhoto] = useState<Media | null>(null)
+  const [viewPhoto, setViewPhoto] = useState<MediaWithUrls | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
   const selectMode = selectedIds.size > 0
-
-  function getUrl(item: Media, thumbnail = false): string {
-    const path = thumbnail
-      ? (item.thumbnail_path ?? item.storage_path)
-      : item.storage_path
-    return `${supabaseUrl}/storage/v1/object/public/media/${path}`
-  }
 
   function toggleSelect(id: string) {
     setSelectedIds((prev) => {
@@ -173,7 +170,7 @@ export function PhotoGrid({ media, albums, supabaseUrl, onChanged }: PhotoGridPr
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={getUrl(item, true)}
+                src={item.thumbnailUrl || item.url}
                 alt=""
                 className="size-full object-cover"
                 loading="lazy"
@@ -208,7 +205,7 @@ export function PhotoGrid({ media, albums, supabaseUrl, onChanged }: PhotoGridPr
           {viewPhoto && (
             isVideo(viewPhoto) ? (
               <video
-                src={getUrl(viewPhoto, false)}
+                src={viewPhoto.url}
                 className="w-full max-h-[80vh]"
                 controls
                 autoPlay
@@ -217,7 +214,7 @@ export function PhotoGrid({ media, albums, supabaseUrl, onChanged }: PhotoGridPr
             ) : (
               /* eslint-disable-next-line @next/next/no-img-element */
               <img
-                src={getUrl(viewPhoto, false)}
+                src={viewPhoto.url}
                 alt=""
                 className="w-full max-h-[80vh] object-contain"
               />

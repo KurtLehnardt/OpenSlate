@@ -176,7 +176,24 @@ export async function getMedia(householdId: string, albumId?: string) {
 
   if (error) return { error: error.message, media: [] }
 
-  return { media: media ?? [] }
+  // Generate signed URLs (bucket is private)
+  const mediaWithUrls = await Promise.all(
+    (media ?? []).map(async (m) => {
+      const { data: urlData } = await admin.storage
+        .from('media')
+        .createSignedUrl(m.storage_path, 3600)
+      const { data: thumbData } = m.thumbnail_path
+        ? await admin.storage.from('media').createSignedUrl(m.thumbnail_path, 3600)
+        : { data: null }
+      return {
+        ...m,
+        url: urlData?.signedUrl ?? '',
+        thumbnailUrl: thumbData?.signedUrl ?? '',
+      }
+    })
+  )
+
+  return { media: mediaWithUrls }
 }
 
 export async function uploadPhoto(formData: FormData) {

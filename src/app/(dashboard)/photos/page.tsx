@@ -39,13 +39,29 @@ export default async function PhotosPage() {
       .order('created_at', { ascending: false }),
   ])
 
+  // Generate signed URLs for each media item (bucket is private)
+  const mediaWithUrls = await Promise.all(
+    (mediaResult.data ?? []).map(async (m) => {
+      const { data: urlData } = await admin.storage
+        .from('media')
+        .createSignedUrl(m.storage_path, 3600)
+      const { data: thumbData } = m.thumbnail_path
+        ? await admin.storage.from('media').createSignedUrl(m.thumbnail_path, 3600)
+        : { data: null }
+      return {
+        ...m,
+        url: urlData?.signedUrl ?? '',
+        thumbnailUrl: thumbData?.signedUrl ?? '',
+      }
+    })
+  )
+
   return (
     <PhotosView
-      initialMedia={mediaResult.data ?? []}
+      initialMedia={mediaWithUrls}
       initialAlbums={albumsResult.data ?? []}
       householdId={householdId}
       memberId={member.id}
-      supabaseUrl={process.env.NEXT_PUBLIC_SUPABASE_URL!}
     />
   )
 }

@@ -7,17 +7,16 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { useRealtime } from '@/lib/hooks/use-realtime'
 import { getMedia, getAlbums } from '@/app/(dashboard)/photos/actions'
 import { PhotoUpload } from '@/components/photos/photo-upload'
-import { PhotoGrid } from '@/components/photos/photo-grid'
+import { PhotoGrid, type MediaWithUrls } from '@/components/photos/photo-grid'
 import { AlbumList } from '@/components/photos/album-list'
 import { AlbumForm } from '@/components/photos/album-form'
-import type { Album, Media } from '@/types/database'
+import type { Album } from '@/types/database'
 
 interface PhotosViewProps {
-  initialMedia: Media[]
+  initialMedia: MediaWithUrls[]
   initialAlbums: Album[]
   householdId: string
   memberId: string
-  supabaseUrl: string
 }
 
 export function PhotosView({
@@ -25,9 +24,8 @@ export function PhotosView({
   initialAlbums,
   householdId,
   memberId,
-  supabaseUrl,
 }: PhotosViewProps) {
-  const [media, setMedia] = useState<Media[]>(initialMedia)
+  const [media, setMedia] = useState<MediaWithUrls[]>(initialMedia)
   const [albums, setAlbums] = useState<Album[]>(initialAlbums)
   const [selectedAlbum, setSelectedAlbum] = useState<Album | null>(null)
   const [editingAlbum, setEditingAlbum] = useState<Album | null>(null)
@@ -36,7 +34,7 @@ export function PhotosView({
   const refreshMedia = useCallback(() => {
     startTransition(async () => {
       const result = await getMedia(householdId)
-      if (result.media) setMedia(result.media)
+      if (result.media) setMedia(result.media as MediaWithUrls[])
     })
   }, [householdId])
 
@@ -103,7 +101,7 @@ export function PhotosView({
         <PhotoGrid
           media={albumMedia}
           albums={albums}
-          supabaseUrl={supabaseUrl}
+
           onChanged={refreshAll}
         />
         {editingAlbum && (
@@ -151,7 +149,7 @@ export function PhotosView({
           <PhotoGrid
             media={media}
             albums={albums}
-            supabaseUrl={supabaseUrl}
+  
             onChanged={refreshAll}
           />
         </TabsContent>
@@ -161,7 +159,7 @@ export function PhotosView({
             albums={albums}
             media={media}
             householdId={householdId}
-            supabaseUrl={supabaseUrl}
+  
             onSelectAlbum={setSelectedAlbum}
             onAlbumsChanged={refreshAlbums}
           />

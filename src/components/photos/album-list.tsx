@@ -5,13 +5,13 @@ import { Plus, Monitor } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { AlbumForm } from '@/components/photos/album-form'
-import type { Album, Media } from '@/types/database'
+import type { Album } from '@/types/database'
+import type { MediaWithUrls } from '@/components/photos/photo-grid'
 
 interface AlbumListProps {
   albums: Album[]
-  media: Media[]
+  media: MediaWithUrls[]
   householdId: string
-  supabaseUrl: string
   onSelectAlbum: (album: Album) => void
   onAlbumsChanged?: () => void
 }
@@ -20,7 +20,6 @@ export function AlbumList({
   albums,
   media,
   householdId,
-  supabaseUrl,
   onSelectAlbum,
   onAlbumsChanged,
 }: AlbumListProps) {
@@ -30,8 +29,7 @@ export function AlbumList({
     const albumMedia = media.filter((m) => m.album_id === album.id)
     if (albumMedia.length === 0) return null
     const first = albumMedia[0]
-    const path = first.thumbnail_path ?? first.storage_path
-    return `${supabaseUrl}/storage/v1/object/public/media/${path}`
+    return first.thumbnailUrl || first.url || null
   }
 
   function getPhotoCount(album: Album): number {
