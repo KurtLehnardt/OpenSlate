@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { Trash2, FolderInput, X, Check, Play } from 'lucide-react'
+import { Trash2, FolderInput, X, Check, Play, CheckSquare } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -34,8 +34,10 @@ export function PhotoGrid({ media, albums, onChanged }: PhotoGridProps) {
   const [viewPhoto, setViewPhoto] = useState<MediaWithUrls | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [selectMode, setSelectMode] = useState(false)
+  const [isAssigning, setIsAssigning] = useState(false)
 
-  const selectMode = selectedIds.size > 0
+  const hasSelection = selectedIds.size > 0
 
   function toggleSelect(id: string) {
     setSelectedIds((prev) => {
@@ -49,6 +51,15 @@ export function PhotoGrid({ media, albums, onChanged }: PhotoGridProps) {
   function clearSelection() {
     setSelectedIds(new Set())
     setConfirmDelete(false)
+    setSelectMode(false)
+  }
+
+  function toggleSelectMode() {
+    if (selectMode) {
+      clearSelection()
+    } else {
+      setSelectMode(true)
+    }
   }
 
   async function handleBulkDelete() {
@@ -95,12 +106,44 @@ export function PhotoGrid({ media, albums, onChanged }: PhotoGridProps) {
     }
   }
 
+  async function handleLightboxAssign(albumId: string | null) {
+    if (!viewPhoto || albumId === null) return
+    setIsAssigning(true)
+    const targetAlbumId = albumId === '__none__' ? null : albumId
+    try {
+      const result = await assignPhotoToAlbum(viewPhoto.id, targetAlbumId)
+      if (result.error) {
+        toast.error('Failed to assign to album')
+      } else {
+        toast.success(targetAlbumId ? 'Added to album' : 'Removed from album')
+        onChanged?.()
+      }
+    } catch {
+      toast.error('Failed to assign to album')
+    } finally {
+      setIsAssigning(false)
+    }
+  }
+
   const isVideo = (item: Media) => item.type === 'video'
 
   return (
     <div className="space-y-3">
+      {/* Toolbar */}
+      <div className="flex items-center justify-end gap-2">
+        <Button
+          variant={selectMode ? 'secondary' : 'outline'}
+          size="sm"
+          onClick={toggleSelectMode}
+          className="min-h-[48px] gap-1"
+        >
+          <CheckSquare className="size-4" />
+          {selectMode ? 'Cancel' : 'Select'}
+        </Button>
+      </div>
+
       {/* Bulk action bar */}
-      {selectMode && (
+      {hasSelection && (
         <div className="flex items-center gap-2 flex-wrap p-2 rounded-lg border bg-muted/50">
           <span className="text-sm font-medium mr-auto">
             {selectedIds.size} selected
@@ -162,6 +205,7 @@ export function PhotoGrid({ media, albums, onChanged }: PhotoGridProps) {
               }}
               onContextMenu={(e) => {
                 e.preventDefault()
+                if (!selectMode) setSelectMode(true)
                 toggleSelect(item.id)
               }}
               className={`relative aspect-square rounded-lg overflow-hidden bg-muted min-h-[48px] transition-all ${
@@ -183,9 +227,14 @@ export function PhotoGrid({ media, albums, onChanged }: PhotoGridProps) {
                   </div>
                 </div>
               )}
-              {isSelected && (
-                <div className="absolute top-1 right-1 size-5 rounded-full bg-primary text-primary-foreground flex items-center justify-center">
-                  <Check className="size-3" />
+              {/* Selection mode checkbox overlay */}
+              {selectMode && (
+                <div className={`absolute top-1 right-1 size-6 rounded-md border-2 flex items-center justify-center ${
+                  isSelected
+                    ? 'bg-primary border-primary text-primary-foreground'
+                    : 'bg-black/30 border-white/70'
+                }`}>
+                  {isSelected && <Check className="size-4" />}
                 </div>
               )}
             </button>
@@ -203,22 +252,47 @@ export function PhotoGrid({ media, albums, onChanged }: PhotoGridProps) {
       <Dialog open={!!viewPhoto} onOpenChange={(open) => { if (!open) setViewPhoto(null) }}>
         <DialogContent className="sm:max-w-2xl p-0 overflow-hidden" showCloseButton>
           {viewPhoto && (
-            isVideo(viewPhoto) ? (
-              <video
-                src={viewPhoto.url}
-                className="w-full max-h-[80vh]"
-                controls
-                autoPlay
-                playsInline
-              />
-            ) : (
-              /* eslint-disable-next-line @next/next/no-img-element */
-              <img
-                src={viewPhoto.url}
-                alt=""
-                className="w-full max-h-[80vh] object-contain"
-              />
-            )
+            <div className="flex flex-col">
+              {isVideo(viewPhoto) ? (
+                <video
+                  src={viewPhoto.url}
+                  className="w-full max-h-[70vh]"
+                  controls
+                  autoPlay
+                  playsInline
+                />
+              ) : (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={viewPhoto.url}
+                  alt=""
+                  className="w-full max-h-[70vh] object-contain"
+                />
+              )}
+              {/* Lightbox action bar */}
+              {albums.length > 0 && (
+                <div className="p-3 border-t flex items-center gap-2">
+                  <FolderInput className="size-4 text-muted-foreground shrink-0" />
+                  <Select
+                    value={viewPhoto.album_id ?? '__none__'}
+                    onValueChange={handleLightboxAssign}
+                    disabled={isAssigning}
+                  >
+                    <SelectTrigger className="min-h-[48px] w-full">
+                      <SelectValue placeholder="Add to album" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__none__">No album</SelectItem>
+                      {albums.map((a) => (
+                        <SelectItem key={a.id} value={a.id}>
+                          {a.title}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+            </div>
           )}
         </DialogContent>
       </Dialog>

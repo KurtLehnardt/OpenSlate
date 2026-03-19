@@ -1,15 +1,22 @@
 'use client'
 
 import { useState, useCallback, useTransition } from 'react'
-import { ChevronLeft } from 'lucide-react'
+import { ChevronLeft, Plus, Check, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { useRealtime } from '@/lib/hooks/use-realtime'
-import { getMedia, getAlbums } from '@/app/(dashboard)/photos/actions'
+import { getMedia, getAlbums, assignPhotoToAlbum } from '@/app/(dashboard)/photos/actions'
 import { PhotoUpload } from '@/components/photos/photo-upload'
 import { PhotoGrid, type MediaWithUrls } from '@/components/photos/photo-grid'
 import { AlbumList } from '@/components/photos/album-list'
 import { AlbumForm } from '@/components/photos/album-form'
+import { toast } from 'sonner'
 import type { Album } from '@/types/database'
 
 interface PhotosViewProps {
@@ -29,6 +36,9 @@ export function PhotosView({
   const [albums, setAlbums] = useState<Album[]>(initialAlbums)
   const [selectedAlbum, setSelectedAlbum] = useState<Album | null>(null)
   const [editingAlbum, setEditingAlbum] = useState<Album | null>(null)
+  const [showAddExisting, setShowAddExisting] = useState(false)
+  const [addExistingSelected, setAddExistingSelected] = useState<Set<string>>(new Set())
+  const [isAddingExisting, setIsAddingExisting] = useState(false)
   const [, startTransition] = useTransition()
 
   const refreshMedia = useCallback(() => {
@@ -66,6 +76,44 @@ export function PhotosView({
     onDelete: refreshAlbums,
   })
 
+  function toggleAddExistingSelect(id: string) {
+    setAddExistingSelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  async function handleAddExistingToAlbum() {
+    if (!selectedAlbum || addExistingSelected.size === 0) return
+    setIsAddingExisting(true)
+    try {
+      const ids = Array.from(addExistingSelected)
+      const results = await Promise.all(
+        ids.map((id) => assignPhotoToAlbum(id, selectedAlbum.id))
+      )
+      const errors = results.filter((r) => r.error)
+      if (errors.length > 0) {
+        toast.error(`Failed to add ${errors.length} photo(s)`)
+      } else {
+        toast.success(`Added ${ids.length} photo(s) to album`)
+      }
+      setShowAddExisting(false)
+      setAddExistingSelected(new Set())
+      refreshAll()
+    } catch {
+      toast.error('Failed to add photos to album')
+    } finally {
+      setIsAddingExisting(false)
+    }
+  }
+
+  // Photos not in the current album (for the "Add Existing" dialog)
+  const photosNotInAlbum = selectedAlbum
+    ? media.filter((m) => m.album_id !== selectedAlbum.id)
+    : []
+
   // Album detail view
   if (selectedAlbum) {
     const albumMedia = media.filter((m) => m.album_id === selectedAlbum.id)
@@ -81,6 +129,18 @@ export function PhotosView({
             Back
           </Button>
           <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setAddExistingSelected(new Set())
+                setShowAddExisting(true)
+              }}
+              className="min-h-[48px] gap-1"
+            >
+              <Plus className="size-4" />
+              Add Existing
+            </Button>
             <PhotoUpload
               householdId={householdId}
               memberId={memberId}
@@ -124,6 +184,87 @@ export function PhotosView({
             }}
           />
         )}
+
+        {/* Add Existing Photos Dialog */}
+        <Dialog open={showAddExisting} onOpenChange={setShowAddExisting}>
+          <DialogContent className="sm:max-w-3xl max-h-[85vh] flex flex-col">
+            <DialogHeader>
+              <DialogTitle>Add existing photos to &ldquo;{selectedAlbum.title}&rdquo;</DialogTitle>
+            </DialogHeader>
+            {photosNotInAlbum.length === 0 ? (
+              <p className="text-sm text-muted-foreground text-center py-8">
+                No other photos available to add.
+              </p>
+            ) : (
+              <>
+                {addExistingSelected.size > 0 && (
+                  <div className="flex items-center gap-2 p-2 rounded-lg border bg-muted/50">
+                    <span className="text-sm font-medium mr-auto">
+                      {addExistingSelected.size} selected
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setAddExistingSelected(new Set())}
+                      className="min-h-[48px]"
+                    >
+                      <X className="size-4" />
+                    </Button>
+                  </div>
+                )}
+                <div className="overflow-y-auto flex-1">
+                  <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-1.5">
+                    {photosNotInAlbum.map((item) => {
+                      const isSelected = addExistingSelected.has(item.id)
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => toggleAddExistingSelect(item.id)}
+                          className={`relative aspect-square rounded-lg overflow-hidden bg-muted min-h-[48px] transition-all ${
+                            isSelected ? 'ring-2 ring-primary ring-offset-2' : ''
+                          }`}
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={item.thumbnailUrl || item.url}
+                            alt=""
+                            className="size-full object-cover"
+                            loading="lazy"
+                          />
+                          <div className={`absolute top-1 right-1 size-6 rounded-md border-2 flex items-center justify-center ${
+                            isSelected
+                              ? 'bg-primary border-primary text-primary-foreground'
+                              : 'bg-black/30 border-white/70'
+                          }`}>
+                            {isSelected && <Check className="size-4" />}
+                          </div>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2 pt-2 border-t">
+                  <Button
+                    variant="outline"
+                    onClick={() => setShowAddExisting(false)}
+                    className="min-h-[48px]"
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    onClick={handleAddExistingToAlbum}
+                    disabled={addExistingSelected.size === 0 || isAddingExisting}
+                    className="min-h-[48px] gap-1"
+                  >
+                    <Plus className="size-4" />
+                    Add {addExistingSelected.size > 0 ? `${addExistingSelected.size} photo(s)` : 'to Album'}
+                  </Button>
+                </div>
+              </>
+            )}
+          </DialogContent>
+        </Dialog>
       </div>
     )
   }
@@ -149,7 +290,7 @@ export function PhotosView({
           <PhotoGrid
             media={media}
             albums={albums}
-  
+
             onChanged={refreshAll}
           />
         </TabsContent>
@@ -159,7 +300,7 @@ export function PhotosView({
             albums={albums}
             media={media}
             householdId={householdId}
-  
+
             onSelectAlbum={setSelectedAlbum}
             onAlbumsChanged={refreshAlbums}
           />
