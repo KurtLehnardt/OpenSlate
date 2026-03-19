@@ -33,6 +33,7 @@ import type { Household, SyncedCalendar } from '@/types/database'
 import { updateHousehold, deleteHousehold, updateParentalLockPin } from '../actions'
 import { hashPin, verifyPin } from '@/lib/pin'
 import { useTheme } from '@/lib/hooks/use-theme'
+import { useScreensaver } from '@/lib/hooks/use-screensaver'
 import type { ThemeMode } from '@/components/providers/theme-provider'
 import { SyncedCalendarsSection } from '@/components/settings/synced-calendars-section'
 import type { GroceryService } from '@/lib/grocery'
@@ -363,6 +364,7 @@ export function SettingsForm({
   syncedCalendars: SyncedCalendar[]
 }) {
   const { setMode } = useTheme()
+  const { preview: previewScreensaver } = useScreensaver()
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -715,6 +717,15 @@ export function SettingsForm({
               </SelectContent>
             </Select>
           </div>
+
+          <Button
+            type="button"
+            variant="outline"
+            className="min-h-[48px] w-full"
+            onClick={() => previewScreensaver()}
+          >
+            Preview Screensaver
+          </Button>
         </CardContent>
       </Card>
 

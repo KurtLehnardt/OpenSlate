@@ -50,6 +50,7 @@ function parseSettings(settings: unknown): ScreensaverSettings {
 export interface UseScreensaverReturn {
   isActive: boolean
   dismiss: () => void
+  preview: () => void
   photos: ScreensaverPhoto[]
   transition: TransitionStyle
   interval: number
@@ -74,6 +75,7 @@ export function useScreensaver(): UseScreensaverReturn {
 
   const [photos, setPhotos] = useState<ScreensaverPhoto[]>([])
   const [dismissed, setDismissed] = useState(false)
+  const [forceActive, setForceActive] = useState(false)
 
   // Fetch screensaver photos on mount
   useEffect(() => {
@@ -97,18 +99,26 @@ export function useScreensaver(): UseScreensaverReturn {
 
   const dismiss = useCallback(() => {
     setDismissed(true)
+    setForceActive(false)
     resetIdle()
   }, [resetIdle])
 
+  const preview = useCallback(() => {
+    setForceActive(true)
+    setDismissed(false)
+  }, [])
+
   const isActive =
-    isIdle &&
+    forceActive ||
+    (isIdle &&
     !dismissed &&
     !isSleepTime &&
-    timeoutMs !== Infinity
+    timeoutMs !== Infinity)
 
   return {
     isActive,
     dismiss,
+    preview,
     photos,
     transition: config.screensaver_transition,
     interval: config.screensaver_cycle_interval,
