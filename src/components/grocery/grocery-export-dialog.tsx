@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
 import { Loader2, ShoppingCart, ExternalLink, QrCode, Check, X } from 'lucide-react'
 import { toast } from 'sonner'
@@ -19,7 +19,7 @@ import {
   exportListToGrocery,
   exportMealPlanToGrocery,
 } from '@/app/(dashboard)/lists/grocery-actions'
-import { formatPrice, getServiceConfig, type GroceryCartItem, type GroceryService } from '@/lib/grocery'
+import { formatPrice, getServiceConfig, type GroceryCartItem, type GroceryService, type NormalizedItem } from '@/lib/grocery'
 
 interface GroceryExportDialogProps {
   open: boolean
@@ -48,6 +48,7 @@ export function GroceryExportDialog({
 }: GroceryExportDialogProps) {
   const [step, setStep] = useState<Step>('loading')
   const [items, setItems] = useState<GroceryCartItem[]>([])
+  const [normalizedItems, setNormalizedItems] = useState<NormalizedItem[] | null>(null)
   const [selectedItems, setSelectedItems] = useState<Set<number>>(new Set())
   const [error, setError] = useState<string | null>(null)
   const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null)
@@ -62,16 +63,35 @@ export function GroceryExportDialog({
   const bgClass = config?.bgClass ?? 'bg-[#0071CE]'
   const hoverBgClass = config?.hoverBgClass ?? 'hover:bg-[#005EA6]'
 
+  // Split items into pantry staples and regular items based on normalized data
+  const { pantryStapleIndices, regularIndices } = useMemo(() => {
+    const pantry: number[] = []
+    const regular: number[] = []
+    if (normalizedItems) {
+      normalizedItems.forEach((ni, i) => {
+        if (ni.isPantryStaple) {
+          pantry.push(i)
+        } else {
+          regular.push(i)
+        }
+      })
+    } else {
+      items.forEach((_, i) => regular.push(i))
+    }
+    return { pantryStapleIndices: pantry, regularIndices: regular }
+  }, [items, normalizedItems])
+
   useEffect(() => {
     if (!open) return
     setStep('loading')
     setError(null)
     setCheckoutUrl(null)
     setShowQr(false)
+    setNormalizedItems(null)
 
     async function loadPreview() {
       try {
-        let result: { items: GroceryCartItem[]; error?: string }
+        let result: { items: GroceryCartItem[]; normalizedItems?: NormalizedItem[]; error?: string }
 
         if (listId) {
           result = await previewGroceryExport(householdId, listId)
@@ -90,7 +110,20 @@ export function GroceryExportDialog({
         }
 
         setItems(result.items)
-        setSelectedItems(new Set(result.items.map((_, i) => i)))
+        if (result.normalizedItems) {
+          setNormalizedItems(result.normalizedItems)
+          // Regular items start checked, pantry staples start unchecked
+          const initialSelected = new Set<number>()
+          result.normalizedItems.forEach((ni, i) => {
+            if (!ni.isPantryStaple) {
+              initialSelected.add(i)
+            }
+          })
+          setSelectedItems(initialSelected)
+        } else {
+          // No AI normalization — select all
+          setSelectedItems(new Set(result.items.map((_, i) => i)))
+        }
         setStep('review')
       } catch {
         setError('Failed to load product matches.')
@@ -177,6 +210,47 @@ export function GroceryExportDialog({
     ? `Send "${listName ?? 'List'}" to ${displayName}`
     : `Send Meal Plan to ${displayName}`
 
+  function renderItemRow(ci: GroceryCartItem, index: number, showStapleBadge: boolean) {
+    return (
+      <button
+        key={index}
+        type="button"
+        onClick={() => toggleItem(index)}
+        className={`w-full flex items-center gap-3 p-3 rounded-xl border transition-colors text-left min-h-[48px] ${
+          selectedItems.has(index)
+            ? 'border-primary bg-primary/5'
+            : 'border-border opacity-60'
+        }`}
+      >
+        <div
+          className={`size-5 rounded border-2 flex items-center justify-center shrink-0 transition-colors ${
+            selectedItems.has(index)
+              ? 'border-primary bg-primary text-primary-foreground'
+              : 'border-muted-foreground'
+          }`}
+        >
+          {selectedItems.has(index) && <Check className="size-3" />}
+        </div>
+        <div className="flex-1 min-w-0">
+          <div className="font-medium text-sm truncate flex items-center gap-2">
+            {ci.product.name}
+            {showStapleBadge && (
+              <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400 shrink-0">
+                Usually on hand
+              </span>
+            )}
+          </div>
+          <div className="text-xs text-muted-foreground truncate">
+            from: {ci.original_item_text}
+          </div>
+        </div>
+        <div className="text-sm font-medium shrink-0">
+          {formatPrice(ci.product.price_cents)}
+        </div>
+      </button>
+    )
+  }
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg max-h-[85vh] sm:max-h-[85vh] flex flex-col overflow-hidden">
@@ -238,39 +312,35 @@ export function GroceryExportDialog({
                 {selectedItems.size === items.length ? 'Deselect all' : 'Select all'}
               </button>
 
-              {items.map((ci, index) => (
-                <button
-                  key={index}
-                  type="button"
-                  onClick={() => toggleItem(index)}
-                  className={`w-full flex items-center gap-3 p-3 rounded-xl border transition-colors text-left min-h-[48px] ${
-                    selectedItems.has(index)
-                      ? 'border-primary bg-primary/5'
-                      : 'border-border opacity-60'
-                  }`}
-                >
-                  <div
-                    className={`size-5 rounded border-2 flex items-center justify-center shrink-0 transition-colors ${
-                      selectedItems.has(index)
-                        ? 'border-primary bg-primary text-primary-foreground'
-                        : 'border-muted-foreground'
-                    }`}
-                  >
-                    {selectedItems.has(index) && <Check className="size-3" />}
+              {/* Pantry staples section */}
+              {pantryStapleIndices.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2 pt-2 pb-1">
+                    <h3 className="text-sm font-semibold text-muted-foreground">
+                      Do you have these at home?
+                    </h3>
                   </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="font-medium text-sm truncate">
-                      {ci.product.name}
+                  {pantryStapleIndices.map((index) =>
+                    renderItemRow(items[index], index, true)
+                  )}
+                </div>
+              )}
+
+              {/* Regular items section */}
+              {regularIndices.length > 0 && (
+                <div className="space-y-2">
+                  {pantryStapleIndices.length > 0 && (
+                    <div className="flex items-center gap-2 pt-3 pb-1">
+                      <h3 className="text-sm font-semibold text-muted-foreground">
+                        Items to buy
+                      </h3>
                     </div>
-                    <div className="text-xs text-muted-foreground truncate">
-                      from: {ci.original_item_text}
-                    </div>
-                  </div>
-                  <div className="text-sm font-medium shrink-0">
-                    {formatPrice(ci.product.price_cents)}
-                  </div>
-                </button>
-              ))}
+                  )}
+                  {regularIndices.map((index) =>
+                    renderItemRow(items[index], index, false)
+                  )}
+                </div>
+              )}
 
               {items.length === 0 && (
                 <p className="text-center text-sm text-muted-foreground py-8">
