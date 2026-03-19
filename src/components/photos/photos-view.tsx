@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useCallback, useTransition } from 'react'
-import { ChevronLeft, Plus, Check, X } from 'lucide-react'
+import { ChevronLeft, Plus, Check, X, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import {
@@ -11,7 +11,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { useRealtime } from '@/lib/hooks/use-realtime'
-import { getMedia, getAlbums, assignPhotoToAlbum } from '@/app/(dashboard)/photos/actions'
+import { getMedia, getAlbums, assignPhotosToAlbum } from '@/app/(dashboard)/photos/actions'
 import { PhotoUpload } from '@/components/photos/photo-upload'
 import { PhotoGrid, type MediaWithUrls } from '@/components/photos/photo-grid'
 import { AlbumList } from '@/components/photos/album-list'
@@ -90,14 +90,11 @@ export function PhotosView({
     setIsAddingExisting(true)
     try {
       const ids = Array.from(addExistingSelected)
-      const results = await Promise.all(
-        ids.map((id) => assignPhotoToAlbum(id, selectedAlbum.id))
-      )
-      const errors = results.filter((r) => r.error)
-      if (errors.length > 0) {
-        toast.error(`Failed to add ${errors.length} photo(s)`)
+      const result = await assignPhotosToAlbum(ids, selectedAlbum.id, householdId)
+      if (result.error) {
+        toast.error(`Failed to add photos: ${result.error}`)
       } else {
-        toast.success(`Added ${ids.length} photo(s) to album`)
+        toast.success(`Added ${result.count} photo(s) to album`)
       }
       setShowAddExisting(false)
       setAddExistingSelected(new Set())
@@ -161,7 +158,7 @@ export function PhotosView({
         <PhotoGrid
           media={albumMedia}
           albums={albums}
-
+          householdId={householdId}
           onChanged={refreshAll}
         />
         {editingAlbum && (
@@ -228,7 +225,7 @@ export function PhotosView({
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
                             src={item.thumbnailUrl || item.url}
-                            alt=""
+                            alt={`Photo from ${new Date(item.created_at).toLocaleDateString()}`}
                             className="size-full object-cover"
                             loading="lazy"
                           />
@@ -257,7 +254,7 @@ export function PhotosView({
                     disabled={addExistingSelected.size === 0 || isAddingExisting}
                     className="min-h-[48px] gap-1"
                   >
-                    <Plus className="size-4" />
+                    {isAddingExisting ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}
                     Add {addExistingSelected.size > 0 ? `${addExistingSelected.size} photo(s)` : 'to Album'}
                   </Button>
                 </div>
@@ -290,7 +287,7 @@ export function PhotosView({
           <PhotoGrid
             media={media}
             albums={albums}
-
+            householdId={householdId}
             onChanged={refreshAll}
           />
         </TabsContent>

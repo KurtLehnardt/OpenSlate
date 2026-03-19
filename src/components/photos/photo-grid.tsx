@@ -1,7 +1,7 @@
 'use client'
 
-import { useState } from 'react'
-import { Trash2, FolderInput, X, Check, Play, CheckSquare } from 'lucide-react'
+import { useState, useEffect } from 'react'
+import { Trash2, FolderInput, X, Check, Play, CheckSquare, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -14,7 +14,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { deletePhoto, assignPhotoToAlbum } from '@/app/(dashboard)/photos/actions'
+import { deletePhoto, assignPhotoToAlbum, assignPhotosToAlbum } from '@/app/(dashboard)/photos/actions'
 import { toast } from 'sonner'
 import type { Album, Media } from '@/types/database'
 
@@ -26,18 +26,25 @@ export interface MediaWithUrls extends Media {
 interface PhotoGridProps {
   media: MediaWithUrls[]
   albums: Album[]
+  householdId: string
   onChanged?: () => void
 }
 
-export function PhotoGrid({ media, albums, onChanged }: PhotoGridProps) {
+export function PhotoGrid({ media, albums, householdId, onChanged }: PhotoGridProps) {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [viewPhoto, setViewPhoto] = useState<MediaWithUrls | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [selectMode, setSelectMode] = useState(false)
   const [isAssigning, setIsAssigning] = useState(false)
+  const [isMoving, setIsMoving] = useState(false)
 
   const hasSelection = selectedIds.size > 0
+
+  // M3: Reset confirmDelete when selection changes
+  useEffect(() => {
+    setConfirmDelete(false)
+  }, [selectedIds])
 
   function toggleSelect(id: string) {
     setSelectedIds((prev) => {
@@ -72,13 +79,20 @@ export function PhotoGrid({ media, albums, onChanged }: PhotoGridProps) {
     try {
       const ids = Array.from(selectedIds)
       const results = await Promise.all(ids.map((id) => deletePhoto(id)))
-      const errors = results.filter((r) => r.error)
-      if (errors.length > 0) {
-        toast.error(`Failed to delete ${errors.length} photo(s)`)
+      const failedIds: string[] = []
+      const succeededIds: string[] = []
+      results.forEach((r, i) => {
+        if (r.error) failedIds.push(ids[i])
+        else succeededIds.push(ids[i])
+      })
+      if (failedIds.length > 0) {
+        toast.error(`Failed to delete ${failedIds.length} photo(s)`)
+        // Keep only failed items selected
+        setSelectedIds(new Set(failedIds))
       } else {
         toast.success(`Deleted ${ids.length} photo(s)`)
+        clearSelection()
       }
-      clearSelection()
       onChanged?.()
     } catch {
       toast.error('Failed to delete photos')
@@ -91,18 +105,21 @@ export function PhotoGrid({ media, albums, onChanged }: PhotoGridProps) {
     if (!albumId) return
     const ids = Array.from(selectedIds)
     const targetAlbumId = albumId === '__none__' ? null : albumId
+    setIsMoving(true)
     try {
-      const results = await Promise.all(ids.map((id) => assignPhotoToAlbum(id, targetAlbumId)))
-      const errors = results.filter((r) => r.error)
-      if (errors.length > 0) {
-        toast.error(`Failed to move ${errors.length} photo(s)`)
+      const result = await assignPhotosToAlbum(ids, targetAlbumId, householdId)
+      if (result.error) {
+        toast.error(`Failed to move photos: ${result.error}`)
+        // Keep all selected on full failure
       } else {
-        toast.success(`Moved ${ids.length} photo(s)`)
+        toast.success(`Moved ${result.count} photo(s)`)
+        clearSelection()
       }
-      clearSelection()
       onChanged?.()
     } catch {
       toast.error('Failed to move photos')
+    } finally {
+      setIsMoving(false)
     }
   }
 
@@ -116,6 +133,7 @@ export function PhotoGrid({ media, albums, onChanged }: PhotoGridProps) {
         toast.error('Failed to assign to album')
       } else {
         toast.success(targetAlbumId ? 'Added to album' : 'Removed from album')
+        setViewPhoto(prev => prev ? { ...prev, album_id: targetAlbumId } : prev)
         onChanged?.()
       }
     } catch {
@@ -150,9 +168,9 @@ export function PhotoGrid({ media, albums, onChanged }: PhotoGridProps) {
           </span>
 
           {albums.length > 0 && (
-            <Select onValueChange={handleBulkAssign}>
+            <Select onValueChange={handleBulkAssign} disabled={isMoving}>
               <SelectTrigger className="h-9 min-h-[48px] w-auto gap-1">
-                <FolderInput className="size-4" />
+                {isMoving ? <Loader2 className="size-4 animate-spin" /> : <FolderInput className="size-4" />}
                 <SelectValue placeholder="Move to album" />
               </SelectTrigger>
               <SelectContent>
@@ -215,7 +233,7 @@ export function PhotoGrid({ media, albums, onChanged }: PhotoGridProps) {
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={item.thumbnailUrl || item.url}
-                alt=""
+                alt={`Photo from ${new Date(item.created_at).toLocaleDateString()}`}
                 className="size-full object-cover"
                 loading="lazy"
               />
@@ -265,7 +283,7 @@ export function PhotoGrid({ media, albums, onChanged }: PhotoGridProps) {
                 /* eslint-disable-next-line @next/next/no-img-element */
                 <img
                   src={viewPhoto.url}
-                  alt=""
+                  alt={`Photo from ${new Date(viewPhoto.created_at).toLocaleDateString()}`}
                   className="w-full max-h-[70vh] object-contain"
                 />
               )}

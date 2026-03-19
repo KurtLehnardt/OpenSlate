@@ -176,22 +176,37 @@ export async function getMedia(householdId: string, albumId?: string) {
 
   if (error) return { error: error.message, media: [] }
 
-  // Generate signed URLs (bucket is private)
-  const mediaWithUrls = await Promise.all(
-    (media ?? []).map(async (m) => {
-      const { data: urlData } = await admin.storage
-        .from('media')
-        .createSignedUrl(m.storage_path, 3600)
-      const { data: thumbData } = m.thumbnail_path
-        ? await admin.storage.from('media').createSignedUrl(m.thumbnail_path, 3600)
-        : { data: null }
-      return {
-        ...m,
-        url: urlData?.signedUrl ?? '',
-        thumbnailUrl: thumbData?.signedUrl ?? '',
-      }
+  // Generate signed URLs in batch (bucket is private)
+  const items = media ?? []
+  const paths = items.map((m) => m.storage_path)
+  const thumbEntries = items
+    .map((m, i) => ({ index: i, path: m.thumbnail_path }))
+    .filter((e): e is { index: number; path: string } => !!e.path)
+  const thumbPaths = thumbEntries.map((e) => e.path)
+
+  const [{ data: signedUrls }, { data: thumbSignedUrls }] = await Promise.all([
+    paths.length > 0
+      ? admin.storage.from('media').createSignedUrls(paths, 3600)
+      : Promise.resolve({ data: [] as { signedUrl: string }[] }),
+    thumbPaths.length > 0
+      ? admin.storage.from('media').createSignedUrls(thumbPaths, 3600)
+      : Promise.resolve({ data: [] as { signedUrl: string }[] }),
+  ])
+
+  // Build a map from thumb path to signed URL
+  const thumbUrlMap = new Map<string, string>()
+  if (thumbSignedUrls) {
+    thumbEntries.forEach((entry, i) => {
+      const signed = thumbSignedUrls[i]
+      if (signed?.signedUrl) thumbUrlMap.set(entry.path, signed.signedUrl)
     })
-  )
+  }
+
+  const mediaWithUrls = items.map((m, i) => ({
+    ...m,
+    url: signedUrls?.[i]?.signedUrl ?? '',
+    thumbnailUrl: m.thumbnail_path ? (thumbUrlMap.get(m.thumbnail_path) ?? '') : '',
+  }))
 
   return { media: mediaWithUrls }
 }
@@ -353,6 +368,38 @@ export async function assignPhotoToAlbum(mediaId: string, albumId: string | null
 
   revalidatePath('/photos')
   return { success: true, media: updated }
+}
+
+export async function assignPhotosToAlbum(mediaIds: string[], albumId: string | null, householdId: string) {
+  const user = await getAuthUser()
+  if (!user) return { error: 'Not authenticated' }
+
+  const admin = createAdminClient()
+
+  const membership = await verifyMembership(admin, householdId, user.id)
+  if ('error' in membership && !('member' in membership)) return { error: membership.error }
+
+  // Verify all media belong to the same household
+  const { data: mediaRows, error: fetchError } = await admin
+    .from('media')
+    .select('id, household_id')
+    .in('id', mediaIds)
+
+  if (fetchError) return { error: fetchError.message }
+  if (!mediaRows || mediaRows.length === 0) return { error: 'No media found' }
+
+  const foreignRows = mediaRows.filter((m) => m.household_id !== householdId)
+  if (foreignRows.length > 0) return { error: 'Some media do not belong to this household' }
+
+  const { error } = await admin
+    .from('media')
+    .update({ album_id: albumId })
+    .in('id', mediaIds)
+
+  if (error) return { error: error.message }
+
+  revalidatePath('/photos')
+  return { success: true, count: mediaRows.length }
 }
 
 export async function getScreensaverPhotos(householdId: string) {
