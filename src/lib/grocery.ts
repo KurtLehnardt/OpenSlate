@@ -112,11 +112,16 @@ const GROCERY_AI_MODEL = 'claude-sonnet-4-20250514'
 export async function normalizeGroceryItems(items: string[]): Promise<NormalizedItem[]> {
   if (items.length === 0) return []
 
+  // Skip AI for very large lists — too slow and expensive
+  if (items.length > 40) {
+    throw new Error(`Too many items for AI normalization (${items.length}). Using fallback.`)
+  }
+
   const ai = getAIClient()
 
   const response = await ai.messages.create({
     model: GROCERY_AI_MODEL,
-    max_tokens: 4096,
+    max_tokens: 8192,
     system: `You are a grocery shopping assistant. Convert recipe ingredients into real products you'd buy at a store. Combine duplicates. Use standard package sizes (1 lb chicken breast, 16 oz olive oil bottle, 18-count eggs, etc). Return JSON array of {originalItems: string[], productName: string, estimatedPrice: number, quantity: number, unit: string, isPantryStaple: boolean}. Mark common kitchen staples as isPantryStaple=true (salt, pepper, oil, butter, flour, sugar, baking powder, spices, vinegar, etc). Return raw JSON only, no markdown fences.`,
     messages: [
       {
@@ -125,6 +130,10 @@ export async function normalizeGroceryItems(items: string[]): Promise<Normalized
       },
     ],
   })
+
+  if (response.stop_reason === 'max_tokens') {
+    throw new Error('AI response truncated — too many items')
+  }
 
   const text = response.content[0]
   if (text.type !== 'text') {
