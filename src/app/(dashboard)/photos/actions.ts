@@ -370,18 +370,20 @@ export async function getScreensaverPhotos(householdId: string) {
     .eq('household_id', householdId)
     .eq('is_screensaver', true)
 
-  if (!screensaverAlbums || screensaverAlbums.length === 0) {
-    return { photos: [] }
-  }
-
-  const albumIds = screensaverAlbums.map((a) => a.id)
-
-  const { data: media, error } = await admin
+  let mediaQuery = admin
     .from('media')
     .select('*')
     .eq('household_id', householdId)
-    .in('album_id', albumIds)
     .order('created_at', { ascending: false })
+
+  if (screensaverAlbums && screensaverAlbums.length > 0) {
+    // Show photos from screensaver-enabled albums
+    const albumIds = screensaverAlbums.map((a) => a.id)
+    mediaQuery = mediaQuery.in('album_id', albumIds)
+  }
+  // If no screensaver albums exist, show ALL household photos as fallback
+
+  const { data: media, error } = await mediaQuery
 
   if (error) return { error: error.message, photos: [] }
 
