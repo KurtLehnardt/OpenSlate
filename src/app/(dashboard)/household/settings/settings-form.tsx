@@ -700,6 +700,13 @@ export function SettingsForm({
                 <SelectItem value="10000">10 seconds</SelectItem>
                 <SelectItem value="15000">15 seconds</SelectItem>
                 <SelectItem value="30000">30 seconds</SelectItem>
+                <SelectItem value="60000">1 minute</SelectItem>
+                <SelectItem value="120000">2 minutes</SelectItem>
+                <SelectItem value="300000">5 minutes</SelectItem>
+                <SelectItem value="600000">10 minutes</SelectItem>
+                <SelectItem value="900000">15 minutes</SelectItem>
+                <SelectItem value="1800000">30 minutes</SelectItem>
+                <SelectItem value="3600000">1 hour</SelectItem>
               </SelectContent>
             </Select>
           </div>

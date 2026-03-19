@@ -248,7 +248,8 @@ export async function previewGroceryExport(
       original_item_text: ni.originalItems.join(', '),
     }))
     return { items: cartItems, normalizedItems: normalized }
-  } catch {
+  } catch (err) {
+    console.error('[grocery] AI normalization failed, falling back to naive matching:', err)
     // Fallback to naive matching
     const matched = await matchListItemsToProducts(
       accessToken,
@@ -342,7 +343,8 @@ export async function previewMealPlanGroceryExport(
       original_item_text: ni.originalItems.join(', '),
     }))
     return { items: cartItems, normalizedItems: normalized }
-  } catch {
+  } catch (err) {
+    console.error('[grocery] AI normalization failed for meal plan, falling back:', err)
     const matched = await matchListItemsToProducts(accessToken, allIngredients)
     return { items: matched }
   }
