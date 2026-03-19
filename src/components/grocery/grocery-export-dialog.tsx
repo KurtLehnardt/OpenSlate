@@ -253,7 +253,7 @@ export function GroceryExportDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="max-w-lg max-h-[85vh] flex flex-col">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <ShoppingCart className="size-5" style={{ color: brandColor }} />
@@ -266,7 +266,7 @@ export function GroceryExportDialog({
           )}
         </DialogHeader>
 
-        <div className="overflow-y-auto" style={{ maxHeight: 'calc(85vh - 200px)' }}>
+        <div className="flex-1 overflow-y-auto">
           {/* Loading */}
           {step === 'loading' && (
             <div className="flex flex-col items-center justify-center py-12 gap-3">

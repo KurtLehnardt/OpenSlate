@@ -59,7 +59,7 @@ function DialogContent({
           "bottom-0 left-0 right-0 max-h-[90vh] overflow-y-auto rounded-t-2xl rounded-b-none",
           "data-open:animate-in data-open:slide-in-from-bottom data-closed:animate-out data-closed:slide-out-to-bottom",
           // Desktop: centered overlay
-          "sm:bottom-auto sm:top-1/2 sm:left-1/2 sm:right-auto sm:max-w-sm sm:max-h-[85vh] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl sm:overflow-y-auto",
+          "sm:bottom-auto sm:top-1/2 sm:left-1/2 sm:right-auto sm:max-w-sm sm:max-h-none sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl",
           "sm:data-open:slide-in-from-bottom-0 sm:data-open:fade-in-0 sm:data-open:zoom-in-95 sm:data-closed:fade-out-0 sm:data-closed:zoom-out-95 sm:data-closed:slide-out-to-bottom-0",
           "max-w-full sm:max-w-sm",
           className
