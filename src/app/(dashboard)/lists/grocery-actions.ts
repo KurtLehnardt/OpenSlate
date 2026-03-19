@@ -8,9 +8,11 @@ import {
   exchangeGroceryCode,
   refreshGroceryToken,
   matchListItemsToProducts,
+  normalizeGroceryItems,
   createGroceryCart,
   type GroceryCartItem,
   type GroceryService,
+  type NormalizedItem,
 } from '@/lib/grocery'
 
 // ---------------------------------------------------------------------------
@@ -204,6 +206,7 @@ export async function previewGroceryExport(
   listId: string
 ): Promise<{
   items: GroceryCartItem[]
+  normalizedItems?: NormalizedItem[]
   error?: string
 }> {
   await requireHouseholdMember(householdId)
@@ -226,12 +229,33 @@ export async function previewGroceryExport(
     return { items: [], error: 'No unchecked items in this list.' }
   }
 
-  const matched = await matchListItemsToProducts(
-    accessToken,
-    listItems.map((i) => ({ text: i.text }))
-  )
+  const rawTexts = listItems.map((i) => i.text)
 
-  return { items: matched }
+  // Try AI normalization first, fall back to naive matching
+  try {
+    const normalized = await normalizeGroceryItems(rawTexts)
+    // Convert normalized items to GroceryCartItems for backward compat
+    const cartItems: GroceryCartItem[] = normalized.map((ni, idx) => ({
+      product: {
+        id: `ai_prod_${idx}`,
+        name: ni.productName,
+        image_url: '/placeholder-product.png',
+        price_cents: Math.round(ni.estimatedPrice * 100),
+        unit: ni.unit,
+        in_stock: true,
+      },
+      quantity: ni.quantity,
+      original_item_text: ni.originalItems.join(', '),
+    }))
+    return { items: cartItems, normalizedItems: normalized }
+  } catch {
+    // Fallback to naive matching
+    const matched = await matchListItemsToProducts(
+      accessToken,
+      listItems.map((i) => ({ text: i.text }))
+    )
+    return { items: matched }
+  }
 }
 
 export async function previewMealPlanGroceryExport(
@@ -240,6 +264,7 @@ export async function previewMealPlanGroceryExport(
   weekEnd: string
 ): Promise<{
   items: GroceryCartItem[]
+  normalizedItems?: NormalizedItem[]
   error?: string
 }> {
   await requireHouseholdMember(householdId)
@@ -299,8 +324,28 @@ export async function previewMealPlanGroceryExport(
     return { items: [], error: 'No ingredients found in recipes.' }
   }
 
-  const matched = await matchListItemsToProducts(accessToken, allIngredients)
-  return { items: matched }
+  const rawTexts = allIngredients.map((i) => i.text)
+
+  // Try AI normalization first, fall back to naive matching
+  try {
+    const normalized = await normalizeGroceryItems(rawTexts)
+    const cartItems: GroceryCartItem[] = normalized.map((ni, idx) => ({
+      product: {
+        id: `ai_prod_${idx}`,
+        name: ni.productName,
+        image_url: '/placeholder-product.png',
+        price_cents: Math.round(ni.estimatedPrice * 100),
+        unit: ni.unit,
+        in_stock: true,
+      },
+      quantity: ni.quantity,
+      original_item_text: ni.originalItems.join(', '),
+    }))
+    return { items: cartItems, normalizedItems: normalized }
+  } catch {
+    const matched = await matchListItemsToProducts(accessToken, allIngredients)
+    return { items: matched }
+  }
 }
 
 export async function exportListToGrocery(
