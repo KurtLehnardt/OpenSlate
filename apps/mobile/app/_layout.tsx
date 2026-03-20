@@ -9,6 +9,7 @@ import { AuthProvider } from '../contexts/AuthContext'
 import { HouseholdProvider } from '../contexts/HouseholdContext'
 import { ForceUpdateModal } from '../components/ForceUpdateModal'
 import { usePushRegistration } from '../hooks/usePushRegistration'
+import { useNetworkSync } from '../hooks/useNetworkSync'
 
 // Configure how notifications are presented when the app is in the foreground
 Notifications.setNotificationHandler({
@@ -50,6 +51,9 @@ function RootLayoutInner() {
 
   // Register push token with server after auth is established
   usePushRegistration()
+
+  // Flush offline queue when network is restored
+  useNetworkSync()
 
   useEffect(() => {
     // Listen for incoming notifications (foreground)
