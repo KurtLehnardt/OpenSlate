@@ -464,6 +464,7 @@ export function SettingsForm({
     if (searchParams?.success === 'kroger_connected') {
       toast.success('Kroger account connected successfully!')
       setGroceryConnected(true)
+      setPreferredDeliveryService('kroger')
     }
   }, [searchParams?.success])
 
