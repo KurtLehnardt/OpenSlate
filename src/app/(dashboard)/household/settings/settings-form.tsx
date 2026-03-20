@@ -406,6 +406,11 @@ export function SettingsForm({
     typeof ssSettings.screensaver_transition === 'string' ? ssSettings.screensaver_transition : 'fade'
   )
 
+  // Calendar settings from JSONB
+  const [defaultEventDuration, setDefaultEventDuration] = useState<string>(
+    String(typeof ssSettings.default_event_duration_minutes === 'number' ? ssSettings.default_event_duration_minutes : 60)
+  )
+
   // Meal preferences from JSONB
   const [mealDietaryRestrictions, setMealDietaryRestrictions] = useState<string[]>(
     Array.isArray(ssSettings.meal_dietary_restrictions) ? (ssSettings.meal_dietary_restrictions as string[]) : []
@@ -567,6 +572,9 @@ export function SettingsForm({
     formData.set('screensaver_idle_timeout', ssIdleTimeout)
     formData.set('screensaver_cycle_interval', ssCycleInterval)
     formData.set('screensaver_transition', ssTransition)
+
+    // Calendar settings
+    formData.set('default_event_duration_minutes', defaultEventDuration)
 
     // Meal preferences
     formData.set('meal_dietary_restrictions', JSON.stringify(mealDietaryRestrictions))
@@ -813,6 +821,36 @@ export function SettingsForm({
           >
             Preview Screensaver
           </Button>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Calendar</CardTitle>
+          <CardDescription>
+            Configure default settings for calendar events.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="space-y-2">
+            <Label>Default Event Duration</Label>
+            <Select value={defaultEventDuration} onValueChange={(v: string | null) => setDefaultEventDuration(v ?? '60')}>
+              <SelectTrigger className="h-12 w-full">
+                <SelectValue placeholder="Select duration" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="15">15 minutes</SelectItem>
+                <SelectItem value="30">30 minutes</SelectItem>
+                <SelectItem value="45">45 minutes</SelectItem>
+                <SelectItem value="60">1 hour</SelectItem>
+                <SelectItem value="90">1.5 hours</SelectItem>
+                <SelectItem value="120">2 hours</SelectItem>
+              </SelectContent>
+            </Select>
+            <p className="text-xs text-muted-foreground">
+              When creating a new event, the end time will automatically be set based on this duration.
+            </p>
+          </div>
         </CardContent>
       </Card>
 
