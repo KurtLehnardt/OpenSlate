@@ -14,7 +14,7 @@ import {
   type GroceryService,
   type NormalizedItem,
 } from '@/lib/grocery'
-import { searchLocations, addToCart } from '@/lib/kroger'
+import { searchLocations, addToCart, refreshKrogerToken } from '@/lib/kroger'
 
 // ---------------------------------------------------------------------------
 // Auth helper
@@ -52,14 +52,27 @@ async function requireHouseholdMember(householdId: string) {
 export async function getGroceryConnection(householdId: string) {
   const { member, admin } = await requireHouseholdMember(householdId)
 
-  const { data: connection } = await admin
+  // Read preferred service from household settings
+  const { data: household } = await admin
+    .from('households')
+    .select('settings')
+    .eq('id', householdId)
+    .single()
+  const settings = household?.settings as Record<string, unknown> | null
+  const preferredService = (settings?.preferred_delivery_service as string) ?? 'walmart'
+
+  let query = admin
     .from('walmart_connections')
     .select('*')
     .eq('household_id', householdId)
     .eq('member_id', member.id)
     .eq('is_active', true)
-    .limit(1)
-    .single()
+
+  if (preferredService && preferredService !== 'none') {
+    query = query.eq('service_type', preferredService)
+  }
+
+  const { data: connection } = await query.limit(1).single()
 
   return { connection: connection ?? null }
 }
@@ -67,13 +80,26 @@ export async function getGroceryConnection(householdId: string) {
 export async function getHouseholdGroceryConnection(householdId: string) {
   const { admin } = await requireHouseholdMember(householdId)
 
-  const { data: connection } = await admin
+  // Read preferred service from household settings
+  const { data: household } = await admin
+    .from('households')
+    .select('settings')
+    .eq('id', householdId)
+    .single()
+  const settings = household?.settings as Record<string, unknown> | null
+  const preferredService = (settings?.preferred_delivery_service as string) ?? 'walmart'
+
+  let query = admin
     .from('walmart_connections')
     .select('*')
     .eq('household_id', householdId)
     .eq('is_active', true)
-    .limit(1)
-    .single()
+
+  if (preferredService && preferredService !== 'none') {
+    query = query.eq('service_type', preferredService)
+  }
+
+  const { data: connection } = await query.limit(1).single()
 
   return { connected: !!connection }
 }
@@ -102,8 +128,9 @@ export async function connectGrocery(householdId: string, code: string, service?
           oauth_token: encryptedAccess,
           oauth_refresh_token: encryptedRefresh,
           is_active: true,
+          service_type: service ?? 'walmart',
         },
-        { onConflict: 'household_id,member_id' }
+        { onConflict: 'household_id,member_id,service_type' }
       )
 
     if (error) {
@@ -117,14 +144,26 @@ export async function connectGrocery(householdId: string, code: string, service?
   }
 }
 
-export async function disconnectGrocery(householdId: string) {
+export async function disconnectGrocery(householdId: string, service?: GroceryService) {
   const { member, admin } = await requireHouseholdMember(householdId)
+
+  // Determine which service to disconnect
+  if (!service) {
+    const { data: household } = await admin
+      .from('households')
+      .select('settings')
+      .eq('id', householdId)
+      .single()
+    const settings = household?.settings as Record<string, unknown> | null
+    service = (settings?.preferred_delivery_service as GroceryService) ?? 'walmart'
+  }
 
   const { error } = await admin
     .from('walmart_connections')
     .update({ is_active: false })
     .eq('household_id', householdId)
     .eq('member_id', member.id)
+    .eq('service_type', service === 'none' ? 'walmart' : service)
 
   if (error) {
     return { error: error.message }
@@ -156,7 +195,7 @@ async function getDecryptedToken(householdId: string): Promise<{
 
   let query = admin
     .from('walmart_connections')
-    .select('id, oauth_token, oauth_refresh_token')
+    .select('id, oauth_token, oauth_refresh_token, service_type')
     .eq('household_id', householdId)
     .eq('is_active', true)
 
@@ -180,13 +219,16 @@ async function getDecryptedToken(householdId: string): Promise<{
     if (connection.oauth_refresh_token) {
       try {
         const refreshToken = decrypt(connection.oauth_refresh_token)
-        const newTokens = await refreshGroceryToken(refreshToken)
+        const serviceType = (connection as Record<string, unknown>).service_type as string | undefined
+        const newTokens = serviceType === 'kroger'
+          ? await refreshKrogerToken(refreshToken)
+          : await refreshGroceryToken(refreshToken)
 
         await admin
           .from('walmart_connections')
           .update({
             oauth_token: encrypt(newTokens.access_token),
-            oauth_refresh_token: encrypt(newTokens.refresh_token),
+            oauth_refresh_token: encrypt(newTokens.refresh_token ?? refreshToken),
           })
           .eq('id', connection.id)
 
@@ -217,7 +259,7 @@ export async function getPreferredDeliveryService(householdId: string): Promise<
   if (service === 'walmart' || service === 'instacart' || service === 'amazon_fresh' || service === 'kroger' || service === 'none') {
     return service
   }
-  return 'kroger'
+  return 'walmart'
 }
 
 // ---------------------------------------------------------------------------
@@ -660,6 +702,8 @@ export async function searchKrogerStores(
   householdId: string,
   zipCode: string
 ): Promise<{ stores: { id: string; name: string; address: string }[] } | { error: string }> {
+  if (!/^\d{5}$/.test(zipCode)) return { error: 'Invalid zip code' }
+
   try {
     await requireHouseholdMember(householdId)
 
