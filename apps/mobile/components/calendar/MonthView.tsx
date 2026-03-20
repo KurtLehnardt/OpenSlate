@@ -6,10 +6,8 @@ import {
   StyleSheet,
   Animated,
   PanResponder,
-  Dimensions,
+  useWindowDimensions,
 } from 'react-native'
-
-const SCREEN_WIDTH = Dimensions.get('window').width
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const SWIPE_THRESHOLD = 50
 const MAX_DOTS = 3
@@ -117,6 +115,7 @@ export default function MonthView({
   currentMonth,
   onMonthChange,
 }: MonthViewProps) {
+  const { width: screenWidth } = useWindowDimensions()
   const translateX = useRef(new Animated.Value(0)).current
   const today = useMemo(() => new Date(), [])
 
@@ -125,7 +124,7 @@ export default function MonthView({
 
   const navigateMonth = useCallback(
     (delta: number) => {
-      const direction = delta > 0 ? -SCREEN_WIDTH : SCREEN_WIDTH
+      const direction = delta > 0 ? -screenWidth : screenWidth
       Animated.timing(translateX, {
         toValue: direction,
         duration: 200,
@@ -204,7 +203,7 @@ export default function MonthView({
   const renderMultiDayBars = useCallback(
     (row: Array<{ day: number | null; date: Date | null }>) => {
       const bars: React.ReactNode[] = []
-      const cellWidth = (SCREEN_WIDTH - 16) / 7
+      const cellWidth = (screenWidth - 16) / 7
 
       for (const event of multiDayEvents) {
         for (let col = 0; col < 7; col++) {

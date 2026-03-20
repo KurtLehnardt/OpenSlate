@@ -5,14 +5,12 @@ import {
   TouchableOpacity,
   ScrollView,
   StyleSheet,
-  Dimensions,
   PanResponder,
+  useWindowDimensions,
 } from 'react-native'
 
-const SCREEN_WIDTH = Dimensions.get('window').width
 const HOUR_HEIGHT = 60
 const TIME_GUTTER_WIDTH = 50
-const DAY_COL_WIDTH = (SCREEN_WIDTH - TIME_GUTTER_WIDTH) / 7
 const TOTAL_HEIGHT = HOUR_HEIGHT * 24
 const SWIPE_THRESHOLD = 50
 
@@ -127,6 +125,8 @@ export default function WeekView({
   currentWeekStart,
   onWeekChange,
 }: WeekViewProps) {
+  const { width: screenWidth } = useWindowDimensions()
+  const dayColWidth = useMemo(() => (screenWidth - TIME_GUTTER_WIDTH) / 7, [screenWidth])
   const scrollRef = useRef<ScrollView>(null)
   const [currentTime, setCurrentTime] = useState(new Date())
 
@@ -295,7 +295,7 @@ export default function WeekView({
           {/* Day columns with tap targets */}
           <View style={styles.dayColumnsContainer}>
             {weekDays.map((_, dayIndex) => (
-              <View key={dayIndex} style={[styles.dayColumn, { left: dayIndex * DAY_COL_WIDTH }]}>
+              <View key={dayIndex} style={[styles.dayColumn, { left: dayIndex * dayColWidth }]}>
                 {Array.from({ length: 24 }, (__, hour) => (
                   <TouchableOpacity
                     key={hour}
@@ -325,8 +325,8 @@ export default function WeekView({
             const layout = computeOverlapLayout(positioned)
 
             return layout.map(({ event, top, height, col, totalCols }) => {
-              const colWidth = DAY_COL_WIDTH / totalCols
-              const left = TIME_GUTTER_WIDTH + dayIndex * DAY_COL_WIDTH + col * colWidth
+              const colWidth = dayColWidth / totalCols
+              const left = TIME_GUTTER_WIDTH + dayIndex * dayColWidth + col * colWidth
               const start = new Date(event.start_time)
               const end = event.end_time ? new Date(event.end_time) : null
               const memberName = event.members?.name || ''
@@ -368,8 +368,8 @@ export default function WeekView({
                 styles.currentTimeLine,
                 {
                   top: currentTimeTop,
-                  left: TIME_GUTTER_WIDTH + todayIndex * DAY_COL_WIDTH,
-                  width: DAY_COL_WIDTH,
+                  left: TIME_GUTTER_WIDTH + todayIndex * dayColWidth,
+                  width: dayColWidth,
                 },
               ]}
               pointerEvents="none"
@@ -401,7 +401,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   dayHeader: {
-    width: DAY_COL_WIDTH,
+    width: dayColWidth,
     alignItems: 'center',
     paddingVertical: 8,
   },
@@ -429,7 +429,7 @@ const styles = StyleSheet.create({
     color: '#999',
   },
   allDayCol: {
-    width: DAY_COL_WIDTH,
+    width: dayColWidth,
     paddingHorizontal: 1,
   },
   allDayChip: {
@@ -484,7 +484,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 0,
     bottom: 0,
-    width: DAY_COL_WIDTH,
+    width: dayColWidth,
     borderLeftWidth: StyleSheet.hairlineWidth,
     borderLeftColor: '#F3F4F6',
   },

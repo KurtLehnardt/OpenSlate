@@ -5,14 +5,12 @@ import {
   TouchableOpacity,
   ScrollView,
   StyleSheet,
-  Dimensions,
   PanResponder,
+  useWindowDimensions,
 } from 'react-native'
 
-const SCREEN_WIDTH = Dimensions.get('window').width
 const HOUR_HEIGHT = 60
 const TIME_GUTTER_WIDTH = 56
-const EVENT_AREA_WIDTH = SCREEN_WIDTH - TIME_GUTTER_WIDTH - 16
 const TOTAL_HEIGHT = HOUR_HEIGHT * 24
 const SWIPE_THRESHOLD = 50
 
@@ -113,6 +111,8 @@ export default function DayView({
   onCreateAtTime,
   onDayChange,
 }: DayViewProps) {
+  const { width: screenWidth } = useWindowDimensions()
+  const eventAreaWidth = useMemo(() => screenWidth - TIME_GUTTER_WIDTH - 16, [screenWidth])
   const scrollRef = useRef<ScrollView>(null)
   const [currentTime, setCurrentTime] = useState(new Date())
 
@@ -253,7 +253,7 @@ export default function DayView({
 
           {/* Event blocks */}
           {layoutEvents.map(({ event, top, height, col, totalCols }) => {
-            const colWidth = EVENT_AREA_WIDTH / totalCols
+            const colWidth = eventAreaWidth / totalCols
             const left = TIME_GUTTER_WIDTH + col * colWidth
             const start = new Date(event.start_time)
             const end = event.end_time ? new Date(event.end_time) : null
