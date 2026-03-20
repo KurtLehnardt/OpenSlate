@@ -1,0 +1,412 @@
+import React, { useState } from 'react'
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  StyleSheet,
+  ScrollView,
+  Alert,
+  ActivityIndicator,
+  FlatList,
+} from 'react-native'
+import { supabase } from '../../lib/supabase'
+import { useHousehold, Member } from '../../contexts/HouseholdContext'
+import { ParentalLock } from '../../components/ParentalLock'
+import { queueMutation } from '../../lib/offline-queue'
+
+const TIMEZONE_OPTIONS = [
+  'America/New_York',
+  'America/Chicago',
+  'America/Denver',
+  'America/Los_Angeles',
+  'America/Phoenix',
+  'America/Anchorage',
+  'Pacific/Honolulu',
+  'Europe/London',
+  'Europe/Paris',
+  'Asia/Tokyo',
+]
+
+const DURATION_OPTIONS = [15, 30, 45, 60, 90, 120]
+
+export default function HouseholdSettingsScreen() {
+  const { household, members, currentMember, refresh } = useHousehold()
+  const [name, setName] = useState(household?.name ?? '')
+  const [timezone, setTimezone] = useState(household?.timezone ?? 'America/New_York')
+  const [defaultDuration, setDefaultDuration] = useState<number>(
+    (household?.settings as any)?.default_event_duration ?? 60
+  )
+  const [saving, setSaving] = useState(false)
+  const [showInviteLock, setShowInviteLock] = useState(false)
+
+  const isAdmin = currentMember?.role === 'admin'
+
+  const handleSave = async () => {
+    if (!household || !name.trim()) {
+      Alert.alert('Error', 'Household name is required.')
+      return
+    }
+
+    setSaving(true)
+
+    const payload = {
+      name: name.trim(),
+      timezone,
+      settings: {
+        ...((household.settings as Record<string, unknown>) ?? {}),
+        default_event_duration: defaultDuration,
+      },
+    }
+
+    await queueMutation('households', 'update', payload, { id: household.id })
+
+    const { error } = await supabase
+      .from('households')
+      .update(payload)
+      .eq('id', household.id)
+
+    if (error) {
+      Alert.alert('Error', 'Failed to save settings. Changes will sync when online.')
+    } else {
+      await refresh()
+      Alert.alert('Saved', 'Household settings updated.')
+    }
+
+    setSaving(false)
+  }
+
+  const roleLabel = (role: string) => {
+    switch (role) {
+      case 'admin':
+        return 'Admin'
+      case 'child':
+        return 'Child'
+      default:
+        return 'Member'
+    }
+  }
+
+  const roleColor = (role: string) => {
+    switch (role) {
+      case 'admin':
+        return '#4F46E5'
+      case 'child':
+        return '#F59E0B'
+      default:
+        return '#10B981'
+    }
+  }
+
+  const renderMember = ({ item }: { item: Member }) => (
+    <View
+      style={styles.memberRow}
+      accessibilityLabel={`${item.name}, ${roleLabel(item.role)}`}
+    >
+      <View style={[styles.memberAvatar, { backgroundColor: item.color }]}>
+        <Text style={styles.memberInitial}>{item.name[0].toUpperCase()}</Text>
+      </View>
+      <View style={styles.memberInfo}>
+        <Text style={styles.memberName}>
+          {item.name}
+          {item.id === currentMember?.id ? ' (You)' : ''}
+        </Text>
+        {item.email ? (
+          <Text style={styles.memberEmail} numberOfLines={1}>
+            {item.email}
+          </Text>
+        ) : null}
+      </View>
+      <View style={[styles.roleBadge, { backgroundColor: roleColor(item.role) + '20' }]}>
+        <Text style={[styles.roleText, { color: roleColor(item.role) }]}>
+          {roleLabel(item.role)}
+        </Text>
+      </View>
+    </View>
+  )
+
+  return (
+    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+      <Text style={styles.screenTitle}>Household Settings</Text>
+
+      {/* Household Name */}
+      <View style={styles.field}>
+        <Text style={styles.label}>Household Name</Text>
+        <TextInput
+          style={[styles.input, !isAdmin && styles.readOnly]}
+          value={name}
+          onChangeText={setName}
+          placeholder="Family name"
+          editable={isAdmin}
+          accessibilityLabel="Household name"
+        />
+      </View>
+
+      {/* Timezone */}
+      <View style={styles.field}>
+        <Text style={styles.label}>Timezone</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          <View style={styles.chipRow}>
+            {TIMEZONE_OPTIONS.map((tz) => {
+              const shortLabel = tz.split('/').pop()?.replace('_', ' ') ?? tz
+              return (
+                <TouchableOpacity
+                  key={tz}
+                  style={[
+                    styles.chip,
+                    timezone === tz && styles.chipActive,
+                    !isAdmin && styles.chipDisabled,
+                  ]}
+                  onPress={() => isAdmin && setTimezone(tz)}
+                  disabled={!isAdmin}
+                  accessibilityLabel={`Timezone: ${shortLabel}`}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: timezone === tz }}
+                >
+                  <Text
+                    style={[
+                      styles.chipText,
+                      timezone === tz && styles.chipTextActive,
+                    ]}
+                  >
+                    {shortLabel}
+                  </Text>
+                </TouchableOpacity>
+              )
+            })}
+          </View>
+        </ScrollView>
+      </View>
+
+      {/* Default Event Duration */}
+      <View style={styles.field}>
+        <Text style={styles.label}>Default Event Duration</Text>
+        <View style={styles.chipRow}>
+          {DURATION_OPTIONS.map((mins) => (
+            <TouchableOpacity
+              key={mins}
+              style={[
+                styles.chip,
+                defaultDuration === mins && styles.chipActive,
+                !isAdmin && styles.chipDisabled,
+              ]}
+              onPress={() => isAdmin && setDefaultDuration(mins)}
+              disabled={!isAdmin}
+              accessibilityLabel={`${mins} minutes`}
+              accessibilityRole="button"
+              accessibilityState={{ selected: defaultDuration === mins }}
+            >
+              <Text
+                style={[
+                  styles.chipText,
+                  defaultDuration === mins && styles.chipTextActive,
+                ]}
+              >
+                {mins < 60 ? `${mins}m` : `${mins / 60}h`}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </View>
+
+      {/* Save Button (admin only) */}
+      {isAdmin && (
+        <TouchableOpacity
+          style={[styles.saveButton, saving && styles.saveDisabled]}
+          onPress={handleSave}
+          disabled={saving}
+          accessibilityLabel="Save household settings"
+          accessibilityRole="button"
+        >
+          {saving ? (
+            <ActivityIndicator color="#fff" />
+          ) : (
+            <Text style={styles.saveButtonText}>Save Settings</Text>
+          )}
+        </TouchableOpacity>
+      )}
+
+      {/* Members Section */}
+      <View style={styles.membersSection}>
+        <View style={styles.membersHeader}>
+          <Text style={styles.sectionTitle}>Members ({members.length})</Text>
+          {isAdmin && (
+            <TouchableOpacity
+              style={styles.inviteButton}
+              onPress={() => setShowInviteLock(true)}
+              accessibilityLabel="Invite a new member"
+              accessibilityRole="button"
+            >
+              <Text style={styles.inviteButtonText}>+ Invite</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+
+        {members.map((m) => (
+          <View key={m.id}>{renderMember({ item: m })}</View>
+        ))}
+      </View>
+
+      <ParentalLock
+        visible={showInviteLock}
+        title="Invite Member"
+        onUnlock={() => {
+          setShowInviteLock(false)
+          Alert.alert('Invite', 'Member invitation flow coming soon.')
+        }}
+        onCancel={() => setShowInviteLock(false)}
+      />
+    </ScrollView>
+  )
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#f8f9fa',
+  },
+  content: {
+    padding: 20,
+    paddingBottom: 40,
+  },
+  screenTitle: {
+    fontSize: 28,
+    fontWeight: '700',
+    marginBottom: 24,
+  },
+  field: {
+    marginBottom: 20,
+  },
+  label: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#555',
+    marginBottom: 8,
+  },
+  input: {
+    backgroundColor: '#fff',
+    borderWidth: 1,
+    borderColor: '#ddd',
+    borderRadius: 12,
+    padding: 14,
+    fontSize: 16,
+    minHeight: 48,
+  },
+  readOnly: {
+    backgroundColor: '#f0f0f0',
+    color: '#888',
+  },
+  chipRow: {
+    flexDirection: 'row',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  chip: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 20,
+    backgroundColor: '#f0f0f0',
+    minHeight: 44,
+    justifyContent: 'center',
+  },
+  chipActive: {
+    backgroundColor: '#4F46E5',
+  },
+  chipDisabled: {
+    opacity: 0.6,
+  },
+  chipText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#666',
+  },
+  chipTextActive: {
+    color: '#fff',
+  },
+  saveButton: {
+    backgroundColor: '#4F46E5',
+    padding: 16,
+    borderRadius: 12,
+    alignItems: 'center',
+    marginBottom: 32,
+    minHeight: 52,
+    justifyContent: 'center',
+  },
+  saveDisabled: {
+    opacity: 0.5,
+  },
+  saveButtonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  membersSection: {
+    marginTop: 8,
+  },
+  membersHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  sectionTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+  },
+  inviteButton: {
+    backgroundColor: '#EEF2FF',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 20,
+    minHeight: 36,
+    justifyContent: 'center',
+  },
+  inviteButtonText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#4F46E5',
+  },
+  memberRow: {
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  memberAvatar: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginRight: 12,
+  },
+  memberInitial: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#fff',
+  },
+  memberInfo: {
+    flex: 1,
+  },
+  memberName: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: '#1a1a1a',
+  },
+  memberEmail: {
+    fontSize: 12,
+    color: '#888',
+    marginTop: 2,
+  },
+  roleBadge: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+  },
+  roleText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+})
