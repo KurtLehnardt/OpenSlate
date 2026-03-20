@@ -13,6 +13,7 @@ import {
 } from 'react-native'
 import { Link } from 'expo-router'
 import { supabase } from '../../lib/supabase'
+import { signInWithGoogle } from '../../lib/auth/google'
 
 export default function LoginScreen() {
   const [email, setEmail] = useState('')
@@ -33,42 +34,11 @@ export default function LoginScreen() {
   }
 
   const handleGoogleLogin = async () => {
-    try {
-      setLoading(true)
-      const { data, error } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo: 'skylite://auth/callback',
-          skipBrowserRedirect: true,
-        },
-      })
-      if (error) throw error
-      if (data?.url) {
-        // Dynamic import to avoid issues if module isn't available
-        const WebBrowser = await import('expo-web-browser')
-        const result = await WebBrowser.openAuthSessionAsync(
-          data.url,
-          'skylite://auth/callback'
-        )
-        if (result.type === 'success' && result.url) {
-          const url = new URL(result.url)
-          const fragment = url.hash.substring(1)
-          const params = new URLSearchParams(fragment)
-          const accessToken = params.get('access_token')
-          const refreshToken = params.get('refresh_token')
-          if (accessToken && refreshToken) {
-            await supabase.auth.setSession({
-              access_token: accessToken,
-              refresh_token: refreshToken,
-            })
-          }
-        }
-      }
-    } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : 'Failed to sign in with Google'
-      Alert.alert('Google Login Error', message)
-    } finally {
-      setLoading(false)
+    setLoading(true)
+    const { error } = await signInWithGoogle()
+    setLoading(false)
+    if (error && error !== 'Sign in cancelled') {
+      Alert.alert('Google Login Error', error)
     }
   }
 

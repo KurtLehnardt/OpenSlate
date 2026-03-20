@@ -181,6 +181,45 @@ export default function EventForm({
     []
   )
 
+  const handleSave = useCallback(
+    (editMode?: EditMode) => {
+      if (!title.trim()) {
+        Alert.alert('Title Required', 'Please enter an event title.')
+        return
+      }
+
+      const startISO = allDay
+        ? `${startDate}T00:00:00`
+        : `${startDate}T${startTime}:00`
+      const endISO = allDay
+        ? `${endDate || startDate}T23:59:59`
+        : `${endDate}T${endTime}:00`
+
+      onSave(
+        {
+          title: title.trim(),
+          start_time: startISO,
+          end_time: endISO,
+          all_day: allDay,
+          location: location.trim() || undefined,
+          description: description.trim() || undefined,
+          member_id: memberId,
+          recurrence_rule: recurrenceRule || undefined,
+          reminder_minutes: reminderMinutes || undefined,
+        },
+        editMode
+      )
+    },
+    [title, allDay, startDate, startTime, endDate, endTime, location, description, memberId, recurrenceRule, reminderMinutes, onSave]
+  )
+
+  const handleDelete = useCallback(
+    (editMode?: EditMode) => {
+      if (onDelete) onDelete(editMode)
+    },
+    [onDelete]
+  )
+
   const showEditModePrompt = useCallback(
     (action: 'save' | 'delete') => {
       if (!isRecurring) {
@@ -223,46 +262,7 @@ export default function EventForm({
         )
       }
     },
-    [isRecurring]
-  )
-
-  const handleSave = useCallback(
-    (editMode?: EditMode) => {
-      if (!title.trim()) {
-        Alert.alert('Title Required', 'Please enter an event title.')
-        return
-      }
-
-      const startISO = allDay
-        ? `${startDate}T00:00:00`
-        : `${startDate}T${startTime}:00`
-      const endISO = allDay
-        ? `${endDate || startDate}T23:59:59`
-        : `${endDate}T${endTime}:00`
-
-      onSave(
-        {
-          title: title.trim(),
-          start_time: startISO,
-          end_time: endISO,
-          all_day: allDay,
-          location: location.trim() || undefined,
-          description: description.trim() || undefined,
-          member_id: memberId,
-          recurrence_rule: recurrenceRule || undefined,
-          reminder_minutes: reminderMinutes || undefined,
-        },
-        editMode
-      )
-    },
-    [title, allDay, startDate, startTime, endDate, endTime, location, description, memberId, recurrenceRule, reminderMinutes, onSave]
-  )
-
-  const handleDelete = useCallback(
-    (editMode?: EditMode) => {
-      if (onDelete) onDelete(editMode)
-    },
-    [onDelete]
+    [isRecurring, handleSave, handleDelete]
   )
 
   const recurrenceLabel = useMemo(() => {

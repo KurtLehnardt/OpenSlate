@@ -14,7 +14,7 @@ import { supabase } from '../../lib/supabase';
 import { useDeleteRecipe } from '../../hooks/mutations/useMealMutations';
 import { useAddItem } from '../../hooks/mutations/useListMutations';
 import { useListsQuery } from '../../hooks/queries/useListsQuery';
-import type { Recipe, RecipeIngredient } from '../../../../src/types/database';
+import type { Recipe, RecipeIngredient } from '@skylite/shared';
 
 export default function RecipeDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();

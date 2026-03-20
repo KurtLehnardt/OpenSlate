@@ -2,7 +2,7 @@ import React from 'react';
 import { TouchableOpacity, Text, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import type { MealWithRecipe } from '../../hooks/queries/useMealsQuery';
-import type { MealType } from '../../../../src/types/database';
+import type { MealType } from '@skylite/shared';
 
 interface MealCellProps {
   meal?: MealWithRecipe;

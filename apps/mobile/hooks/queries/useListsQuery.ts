@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../../lib/supabase';
 import { useHousehold } from '../../contexts/HouseholdContext';
-import type { List, ListItem } from '../../../../src/types/database';
+import type { List, ListItem } from '@skylite/shared';
 
 export interface ListWithItems extends List {
   items: ListItem[];

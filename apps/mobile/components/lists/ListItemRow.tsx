@@ -2,7 +2,7 @@ import React, { useRef } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Swipeable } from 'react-native-gesture-handler';
 import { useToggleItem, useDeleteItem } from '../../hooks/mutations/useListMutations';
-import type { ListItem } from '../../../../src/types/database';
+import type { ListItem } from '@skylite/shared';
 
 interface ListItemRowProps {
   item: ListItem;

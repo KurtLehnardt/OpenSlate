@@ -16,7 +16,7 @@ import { useRecipesQuery } from '../../../hooks/queries/useRecipesQuery';
 import { usePlanMeal } from '../../../hooks/mutations/useMealMutations';
 import { MealCell } from '../../../components/meals/MealCell';
 import { RecipeCard } from '../../../components/meals/RecipeCard';
-import type { MealType, Recipe } from '../../../../../src/types/database';
+import type { MealType, Recipe } from '@skylite/shared';
 
 const MEAL_TYPES: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
 const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];

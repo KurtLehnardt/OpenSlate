@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../../lib/supabase';
 import { useHousehold } from '../../contexts/HouseholdContext';
-import type { Meal, Recipe } from '../../../../src/types/database';
+import type { Meal, Recipe } from '@skylite/shared';
 
 export interface MealWithRecipe extends Meal {
   recipe: Recipe | null;

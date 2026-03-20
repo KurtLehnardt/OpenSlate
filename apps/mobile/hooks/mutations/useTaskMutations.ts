@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { queueMutation } from '../../lib/offline-queue';
 import { useHousehold } from '../../contexts/HouseholdContext';
-import type { Task } from '../../../../src/types/database';
+import type { Task } from '@skylite/shared';
 
 type CreateTaskInput = {
   title: string;

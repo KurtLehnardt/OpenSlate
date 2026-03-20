@@ -1,7 +1,7 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
-import type { Recipe } from '../../../../src/types/database';
+import type { Recipe } from '@skylite/shared';
 
 interface RecipeCardProps {
   recipe: Recipe;

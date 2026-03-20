@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../../lib/supabase';
 import { useHousehold } from '../../contexts/HouseholdContext';
-import type { Task, TaskCompletion } from '../../../../src/types/database';
+import type { Task, TaskCompletion } from '@skylite/shared';
 
 export interface TaskWithCompletions extends Task {
   completions: TaskCompletion[];

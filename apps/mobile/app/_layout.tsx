@@ -10,6 +10,7 @@ import { HouseholdProvider } from '../contexts/HouseholdContext'
 import { ForceUpdateModal } from '../components/ForceUpdateModal'
 import { usePushRegistration } from '../hooks/usePushRegistration'
 import { useNetworkSync } from '../hooks/useNetworkSync'
+import { ErrorBoundary } from '../components/ErrorBoundary'
 
 // Configure how notifications are presented when the app is in the foreground
 Notifications.setNotificationHandler({
@@ -87,7 +88,7 @@ function RootLayoutInner() {
   }, [router])
 
   return (
-    <>
+    <ErrorBoundary>
       <Stack>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="(auth)" options={{ headerShown: false }} />
@@ -102,7 +103,7 @@ function RootLayoutInner() {
       </Stack>
       <StatusBar style="auto" />
       <ForceUpdateModal />
-    </>
+    </ErrorBoundary>
   )
 }
 

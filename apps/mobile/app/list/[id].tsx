@@ -19,7 +19,7 @@ import {
   useReorderItems,
 } from '../../hooks/mutations/useListMutations';
 import { ListItemRow } from '../../components/lists/ListItemRow';
-import type { ListItem } from '../../../../src/types/database';
+import type { ListItem } from '@skylite/shared';
 
 export default function ListDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();

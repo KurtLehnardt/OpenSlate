@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { useCreateTask, useUpdateTask } from '../../hooks/mutations/useTaskMutations';
-import type { Task } from '../../../../src/types/database';
+import type { Task } from '@skylite/shared';
 
 interface TaskFormProps {
   visible: boolean;

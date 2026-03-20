@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '../../lib/supabase';
 import { useHousehold } from '../../contexts/HouseholdContext';
-import type { Recipe } from '../../../../src/types/database';
+import type { Recipe } from '@skylite/shared';
 
 export function useRecipesQuery() {
   const { household } = useHousehold();

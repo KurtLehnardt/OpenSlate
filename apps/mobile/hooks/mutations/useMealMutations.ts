@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { queueMutation } from '../../lib/offline-queue';
 import { useHousehold } from '../../contexts/HouseholdContext';
-import type { MealType } from '../../../../src/types/database';
+import type { MealType } from '@skylite/shared';
 
 export function usePlanMeal() {
   const queryClient = useQueryClient();

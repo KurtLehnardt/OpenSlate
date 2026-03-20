@@ -13,7 +13,7 @@ import {
 import { useRouter, Stack } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { useCreateRecipe } from '../../hooks/mutations/useMealMutations';
-import type { GeneratedRecipe, RecipeIngredient } from '../../../../src/types/database';
+import type { GeneratedRecipe, RecipeIngredient } from '@skylite/shared';
 
 export default function GenerateRecipeScreen() {
   const router = useRouter();
