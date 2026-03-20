@@ -1,6 +1,14 @@
 import { getDatabase } from './sqlite'
 import { supabase } from './supabase'
 
+/** Whitelist of allowed columns per table to prevent SQL injection */
+const ALLOWED_COLUMNS: Record<string, string[]> = {
+  events: ['id', 'household_id', 'member_id', 'title', 'description', 'start_time', 'end_time', 'all_day', 'location', 'color_override', 'recurrence_rule', 'recurrence_parent_id', 'reminder_minutes', 'google_event_id', 'synced_calendar_id', 'created_at', 'updated_at'],
+  tasks: ['id', 'household_id', 'assigned_member_id', 'title', 'description', 'category', 'recurrence', 'star_value', 'created_at', 'updated_at'],
+  lists: ['id', 'household_id', 'name', 'is_default', 'sort_order', 'created_at', 'updated_at'],
+  list_items: ['id', 'list_id', 'text', 'checked', 'sort_order', 'created_at'],
+}
+
 interface QueueEntry {
   id: string
   table_name: string
@@ -89,12 +97,13 @@ async function applyToLocalCache(
         [payload.id, payload.household_id, payload.member_id, payload.title, payload.description, payload.start_time, payload.end_time, payload.all_day ? 1 : 0, payload.location, payload.color_override, payload.recurrence_rule, payload.reminder_minutes, payload.created_at || new Date().toISOString(), payload.updated_at || new Date().toISOString()]
       )
     } else if (operation === 'update' && payload.id) {
+      const allowedCols = ALLOWED_COLUMNS[tableName] || []
       const sets = Object.entries(payload)
-        .filter(([key]) => key !== 'id')
+        .filter(([key]) => key !== 'id' && allowedCols.includes(key))
         .map(([key]) => `${key} = ?`)
         .join(', ')
       const values = Object.entries(payload)
-        .filter(([key]) => key !== 'id')
+        .filter(([key]) => key !== 'id' && allowedCols.includes(key))
         .map(([, value]) => typeof value === 'boolean' ? (value ? 1 : 0) : value)
 
       if (sets) {
