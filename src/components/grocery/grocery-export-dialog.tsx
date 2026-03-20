@@ -36,7 +36,7 @@ interface GroceryExportDialogProps {
 
 type Step = 'loading' | 'review' | 'exporting' | 'success' | 'error'
 
-const ITEMS_PER_PAGE = 12
+const ITEMS_PER_PAGE = 8
 
 export function GroceryExportDialog({
   open,
