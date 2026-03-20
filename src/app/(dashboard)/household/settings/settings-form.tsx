@@ -422,7 +422,7 @@ export function SettingsForm({
 
   // Grocery delivery preference
   const [preferredDeliveryService, setPreferredDeliveryService] = useState<string>(
-    typeof ssSettings.preferred_delivery_service === 'string' ? ssSettings.preferred_delivery_service : 'kroger'
+    typeof ssSettings.preferred_delivery_service === 'string' ? ssSettings.preferred_delivery_service : 'walmart'
   )
 
   // Grocery connection state
