@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useMemo } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -48,6 +48,38 @@ function formatDateDefault(date: Date): string {
   const m = String(date.getMonth() + 1).padStart(2, '0')
   const d = String(date.getDate()).padStart(2, '0')
   return `${y}-${m}-${d}`
+}
+
+function generate5MinIntervals(): { value: string; label: string }[] {
+  const intervals = []
+  for (let h = 0; h < 24; h++) {
+    for (let m = 0; m < 60; m += 5) {
+      const value = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
+      const hour12 = h === 0 ? 12 : h > 12 ? h - 12 : h
+      const ampm = h < 12 ? 'AM' : 'PM'
+      const label = `${hour12}:${String(m).padStart(2, '0')} ${ampm}`
+      intervals.push({ value, label })
+    }
+  }
+  return intervals
+}
+
+function roundTo5Min(time: string): string {
+  const [h, m] = time.split(':').map(Number)
+  const rounded = Math.round(m / 5) * 5
+  if (rounded >= 60) {
+    const newH = (h + 1) % 24
+    return `${String(newH).padStart(2, '0')}:00`
+  }
+  return `${String(h).padStart(2, '0')}:${String(rounded).padStart(2, '0')}`
+}
+
+function addMinutesToTime(time: string, minutes: number): string {
+  const [h, m] = time.split(':').map(Number)
+  const totalMin = h * 60 + m + minutes
+  const newH = Math.floor(totalMin / 60) % 24
+  const newM = totalMin % 60
+  return `${String(newH).padStart(2, '0')}:${String(newM).padStart(2, '0')}`
 }
 
 function parseRecurrenceType(rule: string | null): RecurrenceType {
@@ -103,10 +135,31 @@ export function EventFormDialog({
     ? formatDateForInput(event.end_time)
     : defaultDateStr
 
-  const defaultStartTime = event ? formatTimeForInput(event.start_time) : '09:00'
-  const defaultEndTime = event?.end_time
-    ? formatTimeForInput(event.end_time)
-    : '10:00'
+  // Default event duration from household settings
+  const householdSettings = (household.settings && typeof household.settings === 'object' && !Array.isArray(household.settings))
+    ? (household.settings as Record<string, unknown>)
+    : {}
+  const defaultDurationMinutes = typeof householdSettings.default_event_duration_minutes === 'number'
+    ? householdSettings.default_event_duration_minutes
+    : 60
+
+  const timeIntervals = useMemo(() => generate5MinIntervals(), [])
+
+  const initialStartTime = event ? roundTo5Min(formatTimeForInput(event.start_time)) : '09:00'
+  const initialEndTime = event?.end_time
+    ? roundTo5Min(formatTimeForInput(event.end_time))
+    : addMinutesToTime('09:00', defaultDurationMinutes)
+
+  const [startTime, setStartTime] = useState(initialStartTime)
+  const [endTime, setEndTime] = useState(initialEndTime)
+
+  function handleStartTimeChange(newStart: string) {
+    setStartTime(newStart)
+    // Auto-set end time based on default duration (only if not editing)
+    if (!isEditing) {
+      setEndTime(addMinutesToTime(newStart, defaultDurationMinutes))
+    }
+  }
 
   function buildRecurrenceRule(): string | null {
     switch (recurrence) {
@@ -142,17 +195,15 @@ export function EventFormDialog({
     const startDate = (form.elements.namedItem('start_date') as HTMLInputElement).value
     const endDate = (form.elements.namedItem('end_date') as HTMLInputElement).value
 
-    let startTime: string
-    let endTime: string
+    let startTimeISO: string
+    let endTimeISO: string
 
     if (allDay) {
-      startTime = new Date(`${startDate}T00:00:00`).toISOString()
-      endTime = new Date(`${endDate}T23:59:59`).toISOString()
+      startTimeISO = new Date(`${startDate}T00:00:00`).toISOString()
+      endTimeISO = new Date(`${endDate}T23:59:59`).toISOString()
     } else {
-      const sTime = (form.elements.namedItem('start_time_input') as HTMLInputElement).value
-      const eTime = (form.elements.namedItem('end_time_input') as HTMLInputElement).value
-      startTime = new Date(`${startDate}T${sTime}:00`).toISOString()
-      endTime = new Date(`${endDate}T${eTime}:00`).toISOString()
+      startTimeISO = new Date(`${startDate}T${startTime}:00`).toISOString()
+      endTimeISO = new Date(`${endDate}T${endTime}:00`).toISOString()
     }
 
     formData.set('householdId', household.id)
@@ -161,8 +212,8 @@ export function EventFormDialog({
       'description',
       (form.elements.namedItem('description') as HTMLTextAreaElement).value
     )
-    formData.set('start_time', startTime)
-    formData.set('end_time', endTime)
+    formData.set('start_time', startTimeISO)
+    formData.set('end_time', endTimeISO)
     formData.set('all_day', String(allDay))
     formData.set('member_id', memberId || '')
     formData.set(
@@ -263,14 +314,17 @@ export function EventFormDialog({
             </div>
             {!allDay && (
               <div className="space-y-2">
-                <Label htmlFor="start-time">Start time</Label>
-                <Input
-                  id="start-time"
-                  name="start_time_input"
-                  type="time"
-                  defaultValue={defaultStartTime}
-                  className="h-12"
-                />
+                <Label>Start time</Label>
+                <Select value={startTime} onValueChange={(v: string | null) => handleStartTimeChange(v ?? startTime)}>
+                  <SelectTrigger className="h-12 w-full">
+                    <SelectValue placeholder="Start time" />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-60">
+                    {timeIntervals.map((t) => (
+                      <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
             )}
           </div>
@@ -289,14 +343,17 @@ export function EventFormDialog({
             </div>
             {!allDay && (
               <div className="space-y-2">
-                <Label htmlFor="end-time">End time</Label>
-                <Input
-                  id="end-time"
-                  name="end_time_input"
-                  type="time"
-                  defaultValue={defaultEndTime}
-                  className="h-12"
-                />
+                <Label>End time</Label>
+                <Select value={endTime} onValueChange={(v: string | null) => setEndTime(v ?? endTime)}>
+                  <SelectTrigger className="h-12 w-full">
+                    <SelectValue placeholder="End time" />
+                  </SelectTrigger>
+                  <SelectContent className="max-h-60">
+                    {timeIntervals.map((t) => (
+                      <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
             )}
           </div>
