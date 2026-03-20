@@ -142,6 +142,24 @@ export async function GET(request: NextRequest) {
     )
   }
 
+  // Also set preferred_delivery_service to 'kroger' in household settings
+  const { data: household } = await admin
+    .from('households')
+    .select('settings')
+    .eq('id', householdId)
+    .single()
+
+  const existingSettings = (household?.settings as Record<string, unknown>) ?? {}
+  await admin
+    .from('households')
+    .update({
+      settings: {
+        ...existingSettings,
+        preferred_delivery_service: 'kroger',
+      },
+    })
+    .eq('id', householdId)
+
   return NextResponse.redirect(
     `${appUrl}/household/settings?success=kroger_connected`
   )
