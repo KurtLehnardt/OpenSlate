@@ -1,16 +1,182 @@
-import { View, Text, StyleSheet } from 'react-native'
+import React, { useMemo, useState } from 'react';
+import { View, Text, FlatList, TouchableOpacity, StyleSheet, RefreshControl } from 'react-native';
+import { useTasksQuery } from '../../../hooks/queries/useTasksQuery';
+import { useHousehold } from '../../../contexts/HouseholdContext';
+import { TaskCard } from '../../../components/tasks/TaskCard';
+import { TaskForm } from '../../../components/tasks/TaskForm';
+import type { TaskWithCompletions } from '../../../hooks/queries/useTasksQuery';
+
+type Filter = 'mine' | 'all' | string;
 
 export default function TasksScreen() {
-  return (
-    <View style={styles.container} accessible accessibilityLabel="Tasks screen">
-      <Text style={styles.title}>Tasks</Text>
-      <Text style={styles.subtitle}>Your family tasks will appear here</Text>
+  const { data: tasks, isLoading, refetch } = useTasksQuery();
+  const { currentMember } = useHousehold();
+  const [filter, setFilter] = useState<Filter>('all');
+  const [showForm, setShowForm] = useState(false);
+
+  // Collect unique categories from tasks
+  const categories = useMemo(() => {
+    if (!tasks) return [];
+    const cats = new Set(tasks.map((t) => t.category).filter(Boolean));
+    return Array.from(cats) as string[];
+  }, [tasks]);
+
+  const filteredTasks = useMemo(() => {
+    if (!tasks) return [];
+    if (filter === 'mine') {
+      return tasks.filter((t) => t.assigned_member_id === currentMember?.id);
+    }
+    if (filter !== 'all') {
+      // Filter by category
+      return tasks.filter((t) => t.category === filter);
+    }
+    return tasks;
+  }, [tasks, filter, currentMember?.id]);
+
+  const renderItem = ({ item }: { item: TaskWithCompletions }) => <TaskCard task={item} />;
+
+  const renderEmpty = () => (
+    <View style={styles.empty}>
+      <Text style={styles.emptyText}>No tasks yet</Text>
+      <Text style={styles.emptySubtext}>Tap + to create your first task</Text>
     </View>
-  )
+  );
+
+  return (
+    <View style={styles.container}>
+      {/* Filter bar */}
+      <View style={styles.filterBar} accessibilityRole="tablist">
+        <TouchableOpacity
+          style={[styles.filterChip, filter === 'mine' && styles.filterChipActive]}
+          onPress={() => setFilter('mine')}
+          accessibilityRole="tab"
+          accessibilityLabel="My Tasks"
+          accessibilityState={{ selected: filter === 'mine' }}
+        >
+          <Text style={[styles.filterText, filter === 'mine' && styles.filterTextActive]}>My Tasks</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.filterChip, filter === 'all' && styles.filterChipActive]}
+          onPress={() => setFilter('all')}
+          accessibilityRole="tab"
+          accessibilityLabel="All tasks"
+          accessibilityState={{ selected: filter === 'all' }}
+        >
+          <Text style={[styles.filterText, filter === 'all' && styles.filterTextActive]}>All</Text>
+        </TouchableOpacity>
+        {categories.map((cat) => (
+          <TouchableOpacity
+            key={cat}
+            style={[styles.filterChip, filter === cat && styles.filterChipActive]}
+            onPress={() => setFilter(cat)}
+            accessibilityRole="tab"
+            accessibilityLabel={`Category: ${cat}`}
+            accessibilityState={{ selected: filter === cat }}
+          >
+            <Text style={[styles.filterText, filter === cat && styles.filterTextActive]}>{cat}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      <FlatList
+        data={filteredTasks}
+        renderItem={renderItem}
+        keyExtractor={(item) => item.id}
+        contentContainerStyle={filteredTasks.length === 0 ? styles.emptyContainer : styles.listContent}
+        ListEmptyComponent={isLoading ? null : renderEmpty}
+        refreshControl={<RefreshControl refreshing={isLoading} onRefresh={refetch} />}
+      />
+
+      {/* FAB */}
+      <TouchableOpacity
+        style={styles.fab}
+        onPress={() => setShowForm(true)}
+        accessibilityRole="button"
+        accessibilityLabel="Create new task"
+      >
+        <Text style={styles.fabText}>+</Text>
+      </TouchableOpacity>
+
+      <TaskForm visible={showForm} onClose={() => setShowForm(false)} />
+    </View>
+  );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 20 },
-  title: { fontSize: 24, fontWeight: 'bold', marginBottom: 8 },
-  subtitle: { fontSize: 16, color: '#666' },
-})
+  container: {
+    flex: 1,
+    backgroundColor: '#F8F9FA',
+  },
+  filterBar: {
+    flexDirection: 'row',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    gap: 8,
+    backgroundColor: '#FFF',
+    borderBottomWidth: 1,
+    borderBottomColor: '#E0E0E0',
+  },
+  filterChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 16,
+    backgroundColor: '#F0F0F0',
+    minHeight: 44,
+    justifyContent: 'center',
+  },
+  filterChipActive: {
+    backgroundColor: '#007AFF',
+  },
+  filterText: {
+    fontSize: 14,
+    color: '#666',
+  },
+  filterTextActive: {
+    color: '#FFF',
+    fontWeight: '600',
+  },
+  listContent: {
+    paddingVertical: 8,
+  },
+  emptyContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  empty: {
+    alignItems: 'center',
+    padding: 32,
+  },
+  emptyText: {
+    fontSize: 18,
+    fontWeight: '600',
+    color: '#999',
+  },
+  emptySubtext: {
+    fontSize: 14,
+    color: '#BBB',
+    marginTop: 4,
+  },
+  fab: {
+    position: 'absolute',
+    right: 20,
+    bottom: 24,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: '#007AFF',
+    justifyContent: 'center',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.25,
+    shadowRadius: 5,
+    elevation: 5,
+  },
+  fabText: {
+    fontSize: 28,
+    color: '#FFF',
+    fontWeight: '300',
+    marginTop: -2,
+  },
+});
