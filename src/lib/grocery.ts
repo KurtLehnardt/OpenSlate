@@ -346,22 +346,30 @@ export async function matchListItemsToProducts(
 
   // Use Kroger real API when service is kroger and locationId is available
   if (service === 'kroger' && locationId) {
-    for (const item of items) {
-      const krogerProducts = await krogerSearchProducts(item.text, locationId, accessToken)
-      if (krogerProducts.length > 0) {
-        const best = krogerProducts[0]
-        results.push({
-          product: {
-            id: best.productId,
-            name: best.description,
-            image_url: krogerGetProductImageUrl(best),
-            price_cents: krogerGetProductPriceCents(best),
-            unit: best.items[0]?.size ?? 'each',
-            in_stock: true,
-          },
-          quantity: 1,
-          original_item_text: item.text,
-        })
+    // Process in batches of 5 to avoid rate limits
+    const BATCH_SIZE = 5
+    for (let i = 0; i < items.length; i += BATCH_SIZE) {
+      const batch = items.slice(i, i + BATCH_SIZE)
+      const batchResults = await Promise.allSettled(
+        batch.map(item => krogerSearchProducts(item.text, locationId!, accessToken))
+      )
+      for (let j = 0; j < batchResults.length; j++) {
+        const result = batchResults[j]
+        if (result.status === 'fulfilled' && result.value.length > 0) {
+          const best = result.value[0]
+          results.push({
+            product: {
+              id: best.upc,
+              name: best.description,
+              image_url: krogerGetProductImageUrl(best),
+              price_cents: krogerGetProductPriceCents(best),
+              unit: best.items[0]?.size ?? 'each',
+              in_stock: true,
+            },
+            quantity: 1,
+            original_item_text: batch[j].text,
+          })
+        }
       }
     }
     return results
