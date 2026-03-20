@@ -3,14 +3,21 @@ import { View, ActivityIndicator, Text, StyleSheet } from 'react-native'
 import { colors } from '../../theme/colors'
 
 interface LoadingScreenProps {
+  /** Optional message below the spinner */
   message?: string
+  /** Spinner color — defaults to primary blue */
+  color?: string
 }
 
-export function LoadingScreen({ message }: LoadingScreenProps) {
+/**
+ * Full-screen centered loading spinner.
+ * Use as a placeholder while data loads.
+ */
+export function LoadingScreen({ message, color = colors.primary }: LoadingScreenProps) {
   return (
-    <View style={styles.container} accessibilityRole="progressbar" accessibilityLabel={message || 'Loading'}>
-      <ActivityIndicator size="large" color={colors.primary} />
-      {message && <Text style={styles.message}>{message}</Text>}
+    <View style={styles.container} accessible accessibilityLabel={message || 'Loading'}>
+      <ActivityIndicator size="large" color={color} />
+      {message ? <Text style={styles.message}>{message}</Text> : null}
     </View>
   )
 }
@@ -18,13 +25,13 @@ export function LoadingScreen({ message }: LoadingScreenProps) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.background,
+    alignItems: 'center',
+    backgroundColor: colors.surface,
   },
   message: {
     marginTop: 16,
-    fontSize: 16,
+    fontSize: 15,
     color: colors.textSecondary,
   },
 })
