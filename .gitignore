@@ -39,3 +39,11 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Monorepo
+.turbo/
+apps/*/.next/
+apps/*/.env
+apps/mobile/.expo/
+apps/mobile/android/
+apps/mobile/ios/
