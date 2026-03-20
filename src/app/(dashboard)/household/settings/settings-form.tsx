@@ -1000,7 +1000,21 @@ export function SettingsForm({
         <CardContent className="space-y-4">
           <div className="space-y-2">
             <Label>Preferred Service</Label>
-            <Select value={preferredDeliveryService} onValueChange={(v: string | null) => setPreferredDeliveryService(v ?? 'walmart')}>
+            <Select value={preferredDeliveryService} onValueChange={async (v: string | null) => {
+              const newService = v ?? 'walmart'
+              const oldService = preferredDeliveryService
+              setPreferredDeliveryService(newService)
+
+              // Auto-disconnect old service when switching
+              if (oldService !== newService && groceryConnected && oldService !== 'none') {
+                try {
+                  await disconnectGrocery(household.id)
+                  setGroceryConnected(false)
+                } catch {
+                  // ignore
+                }
+              }
+            }}>
               <SelectTrigger className="h-12 w-full">
                 <SelectValue placeholder="Select delivery service" />
               </SelectTrigger>
