@@ -14,6 +14,7 @@ import {
   type GroceryService,
   type NormalizedItem,
 } from '@/lib/grocery'
+import { searchLocations, addToCart } from '@/lib/kroger'
 
 // ---------------------------------------------------------------------------
 // Auth helper
@@ -77,8 +78,13 @@ export async function getHouseholdGroceryConnection(householdId: string) {
   return { connected: !!connection }
 }
 
-export async function connectGrocery(householdId: string, code: string) {
+export async function connectGrocery(householdId: string, code: string, service?: GroceryService) {
   const { member, admin } = await requireHouseholdMember(householdId)
+
+  // For Kroger, redirect to the dedicated OAuth flow instead of stub connect
+  if (service === 'kroger') {
+    return { redirect: `/api/grocery/kroger/connect?householdId=${householdId}` }
+  }
 
   try {
     const redirectUri = `${process.env.NEXT_PUBLIC_APP_URL ?? ''}/api/grocery/callback`
@@ -138,13 +144,30 @@ async function getDecryptedToken(householdId: string): Promise<{
 }> {
   const admin = createAdminClient()
 
-  const { data: connection } = await admin
+  // Read household settings to determine preferred service
+  const { data: household } = await admin
+    .from('households')
+    .select('settings')
+    .eq('id', householdId)
+    .single()
+
+  const settings = household?.settings as Record<string, unknown> | null
+  const preferredService = settings?.preferred_delivery_service as string | undefined
+
+  let query = admin
     .from('walmart_connections')
     .select('id, oauth_token, oauth_refresh_token')
     .eq('household_id', householdId)
     .eq('is_active', true)
-    .limit(1)
-    .single()
+
+  // Filter by service_type based on preferred service
+  if (preferredService === 'kroger') {
+    query = query.eq('service_type', 'kroger')
+  } else if (preferredService) {
+    query = query.eq('service_type', preferredService)
+  }
+
+  const { data: connection } = await query.limit(1).single()
 
   if (!connection?.oauth_token) {
     return { accessToken: null, connectionId: null }
@@ -191,7 +214,7 @@ export async function getPreferredDeliveryService(householdId: string): Promise<
 
   const settings = household?.settings as Record<string, unknown> | null
   const service = settings?.preferred_delivery_service as string | undefined
-  if (service === 'walmart' || service === 'instacart' || service === 'amazon_fresh' || service === 'none') {
+  if (service === 'walmart' || service === 'instacart' || service === 'amazon_fresh' || service === 'kroger' || service === 'none') {
     return service
   }
   return 'walmart'
@@ -209,7 +232,7 @@ export async function previewGroceryExport(
   normalizedItems?: NormalizedItem[]
   error?: string
 }> {
-  await requireHouseholdMember(householdId)
+  const { admin: memberAdmin } = await requireHouseholdMember(householdId)
 
   const { accessToken } = await getDecryptedToken(householdId)
   if (!accessToken) {
@@ -217,6 +240,17 @@ export async function previewGroceryExport(
   }
 
   const admin = createAdminClient()
+
+  // Read household settings for service preference and Kroger store
+  const { data: household } = await memberAdmin
+    .from('households')
+    .select('settings')
+    .eq('id', householdId)
+    .single()
+
+  const settings = household?.settings as Record<string, unknown> | null
+  const preferredService = settings?.preferred_delivery_service as string | undefined
+  const krogerStoreId = settings?.kroger_store_id as string | undefined
 
   const { data: listItems } = await admin
     .from('list_items')
@@ -227,6 +261,22 @@ export async function previewGroceryExport(
 
   if (!listItems || listItems.length === 0) {
     return { items: [], error: 'No unchecked items in this list.' }
+  }
+
+  // When Kroger is preferred and connected with a store, use real Kroger product search
+  if (preferredService === 'kroger' && krogerStoreId) {
+    try {
+      const matched = await matchListItemsToProducts(
+        accessToken,
+        listItems.map((i) => ({ text: i.text })),
+        'kroger',
+        krogerStoreId
+      )
+      return { items: matched }
+    } catch (err) {
+      console.error('[grocery] Kroger product matching failed:', err)
+      return { items: [], error: 'Failed to search Kroger products.' }
+    }
   }
 
   const rawTexts = listItems.map((i) => i.text)
@@ -268,7 +318,7 @@ export async function previewMealPlanGroceryExport(
   normalizedItems?: NormalizedItem[]
   error?: string
 }> {
-  await requireHouseholdMember(householdId)
+  const { admin: memberAdmin } = await requireHouseholdMember(householdId)
 
   const { accessToken } = await getDecryptedToken(householdId)
   if (!accessToken) {
@@ -276,6 +326,17 @@ export async function previewMealPlanGroceryExport(
   }
 
   const admin = createAdminClient()
+
+  // Read household settings for service preference and Kroger store
+  const { data: household } = await memberAdmin
+    .from('households')
+    .select('settings')
+    .eq('id', householdId)
+    .single()
+
+  const settings = household?.settings as Record<string, unknown> | null
+  const preferredService = settings?.preferred_delivery_service as string | undefined
+  const krogerStoreId = settings?.kroger_store_id as string | undefined
 
   const { data: meals } = await admin
     .from('meals')
@@ -325,6 +386,22 @@ export async function previewMealPlanGroceryExport(
     return { items: [], error: 'No ingredients found in recipes.' }
   }
 
+  // When Kroger is preferred and connected with a store, use real Kroger product search
+  if (preferredService === 'kroger' && krogerStoreId) {
+    try {
+      const matched = await matchListItemsToProducts(
+        accessToken,
+        allIngredients,
+        'kroger',
+        krogerStoreId
+      )
+      return { items: matched }
+    } catch (err) {
+      console.error('[grocery] Kroger product matching failed for meal plan:', err)
+      return { items: [], error: 'Failed to search Kroger products.' }
+    }
+  }
+
   const rawTexts = allIngredients.map((i) => i.text)
 
   // Try AI normalization first, fall back to naive matching
@@ -369,6 +446,42 @@ export async function exportListToGrocery(
   const service = await getPreferredDeliveryService(householdId)
 
   try {
+    // Kroger: add items directly to cart via API
+    if (service === 'kroger') {
+      const krogerItems = selectedItems.map((item) => ({
+        upc: item.product_id,
+        quantity: item.quantity,
+      }))
+      await addToCart(accessToken, krogerItems)
+
+      const checkoutUrl = 'https://www.kroger.com/cart'
+
+      const { data: exportRecord, error } = await admin
+        .from('walmart_exports')
+        .insert({
+          household_id: householdId,
+          list_id: listId,
+          walmart_order_url: checkoutUrl,
+          status: 'exported',
+          exported_by: member.id,
+        })
+        .select()
+        .single()
+
+      if (error) {
+        return { error: error.message }
+      }
+
+      revalidatePath('/lists')
+      return {
+        success: true,
+        export: exportRecord,
+        checkout_url: checkoutUrl,
+        estimated_delivery: null,
+        total_cents: 0,
+      }
+    }
+
     const cart = await createGroceryCart(accessToken, selectedItems, service)
 
     const { data: exportRecord, error } = await admin
@@ -419,6 +532,42 @@ export async function exportMealPlanToGrocery(
   const service = await getPreferredDeliveryService(householdId)
 
   try {
+    // Kroger: add items directly to cart via API
+    if (service === 'kroger') {
+      const krogerItems = selectedItems.map((item) => ({
+        upc: item.product_id,
+        quantity: item.quantity,
+      }))
+      await addToCart(accessToken, krogerItems)
+
+      const checkoutUrl = 'https://www.kroger.com/cart'
+
+      const { data: exportRecord, error } = await admin
+        .from('walmart_exports')
+        .insert({
+          household_id: householdId,
+          meal_plan_date: mealPlanDate,
+          walmart_order_url: checkoutUrl,
+          status: 'exported',
+          exported_by: member.id,
+        })
+        .select()
+        .single()
+
+      if (error) {
+        return { error: error.message }
+      }
+
+      revalidatePath('/meals')
+      return {
+        success: true,
+        export: exportRecord,
+        checkout_url: checkoutUrl,
+        estimated_delivery: null,
+        total_cents: 0,
+      }
+    }
+
     const cart = await createGroceryCart(accessToken, selectedItems, service)
 
     const { data: exportRecord, error } = await admin
@@ -501,4 +650,91 @@ export async function getGroceryExportStatus(exportId: string) {
   }
 
   return { export: exportRecord }
+}
+
+// ---------------------------------------------------------------------------
+// Kroger store location actions
+// ---------------------------------------------------------------------------
+
+export async function searchKrogerStores(
+  householdId: string,
+  zipCode: string
+): Promise<{ stores: { id: string; name: string; address: string }[] } | { error: string }> {
+  try {
+    await requireHouseholdMember(householdId)
+
+    const locations = await searchLocations(zipCode)
+
+    const stores = locations.map((loc) => ({
+      id: loc.locationId,
+      name: loc.name,
+      address: `${loc.address.addressLine1}, ${loc.address.city}, ${loc.address.state} ${loc.address.zipCode}`,
+    }))
+
+    return { stores }
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : 'Failed to search Kroger stores' }
+  }
+}
+
+export async function setKrogerStore(
+  householdId: string,
+  storeId: string,
+  storeName: string
+): Promise<{ success: true } | { error: string }> {
+  try {
+    const { member, admin } = await requireHouseholdMember(householdId)
+
+    if (member.role !== 'admin') {
+      return { error: 'Only household admins can set the Kroger store' }
+    }
+
+    // Read existing settings and merge
+    const { data: household } = await admin
+      .from('households')
+      .select('settings')
+      .eq('id', householdId)
+      .single()
+
+    const existingSettings = (household?.settings as Record<string, unknown>) ?? {}
+
+    const { error } = await admin
+      .from('households')
+      .update({
+        settings: {
+          ...existingSettings,
+          kroger_store_id: storeId,
+          kroger_store_name: storeName,
+        },
+      })
+      .eq('id', householdId)
+
+    if (error) {
+      return { error: error.message }
+    }
+
+    revalidatePath('/household/settings')
+    return { success: true }
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : 'Failed to set Kroger store' }
+  }
+}
+
+export async function getKrogerStore(
+  householdId: string
+): Promise<{ storeId: string | null; storeName: string | null }> {
+  const { admin } = await requireHouseholdMember(householdId)
+
+  const { data: household } = await admin
+    .from('households')
+    .select('settings')
+    .eq('id', householdId)
+    .single()
+
+  const settings = household?.settings as Record<string, unknown> | null
+
+  return {
+    storeId: (settings?.kroger_store_id as string) ?? null,
+    storeName: (settings?.kroger_store_name as string) ?? null,
+  }
 }
