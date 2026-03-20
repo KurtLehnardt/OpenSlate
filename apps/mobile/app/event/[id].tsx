@@ -1,17 +1,370 @@
-import { View, Text, StyleSheet } from 'react-native'
-import { useLocalSearchParams } from 'expo-router'
+import React, { useState, useCallback, useMemo } from 'react'
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  ScrollView,
+  StyleSheet,
+  ActivityIndicator,
+  Modal,
+  SafeAreaView,
+} from 'react-native'
+import { useLocalSearchParams, useRouter } from 'expo-router'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { supabase } from '../../lib/supabase'
+import { useHousehold } from '../../contexts/HouseholdContext'
+import { useUpdateEvent, useDeleteEvent } from '../../hooks/mutations/useEventMutations'
+import EventForm from '../../components/events/EventForm'
+
+function formatDate(iso: string): string {
+  const d = new Date(iso)
+  const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+  const months = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December',
+  ]
+  return `${days[d.getDay()]}, ${months[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`
+}
+
+function formatTime(iso: string): string {
+  const d = new Date(iso)
+  const h = d.getHours()
+  const m = d.getMinutes()
+  const ampm = h < 12 ? 'AM' : 'PM'
+  const hour12 = h === 0 ? 12 : h > 12 ? h - 12 : h
+  return `${hour12}:${m.toString().padStart(2, '0')} ${ampm}`
+}
+
+function formatTimeRange(start: string, end?: string, allDay?: boolean): string {
+  if (allDay) return 'All Day'
+  if (!end) return formatTime(start)
+  return `${formatTime(start)} - ${formatTime(end)}`
+}
+
+function describeRecurrence(rule: string): string {
+  if (rule.includes('DAILY')) return 'Repeats daily'
+  if (rule.includes('WEEKLY')) return 'Repeats weekly'
+  if (rule.includes('MONTHLY')) return 'Repeats monthly'
+  if (rule.includes('YEARLY')) return 'Repeats yearly'
+  return 'Repeats'
+}
 
 export default function EventDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
+  const router = useRouter()
+  const { members } = useHousehold()
+  const queryClient = useQueryClient()
+  const updateEvent = useUpdateEvent()
+  const deleteEvent = useDeleteEvent()
+
+  const [showEditForm, setShowEditForm] = useState(false)
+
+  const { data: event, isLoading } = useQuery({
+    queryKey: ['event', id],
+    queryFn: async () => {
+      const { data, error } = await supabase
+        .from('events')
+        .select('*, members(name, color)')
+        .eq('id', id!)
+        .single()
+      if (error) throw error
+      return data
+    },
+    enabled: !!id,
+  })
+
+  const isRecurring = useMemo(() => {
+    return !!event?.recurrence_rule
+  }, [event])
+
+  const memberInfo = useMemo(() => {
+    if (!event?.member_id) return null
+    return members.find((m) => m.id === event.member_id) || null
+  }, [event, members])
+
+  const eventColor = useMemo(() => {
+    return event?.color_override || event?.members?.color || memberInfo?.color || '#3B82F6'
+  }, [event, memberInfo])
+
+  const handleSaveEdit = useCallback(
+    async (values: any, editMode?: string) => {
+      if (!event) return
+      await updateEvent.mutateAsync({
+        id: event.id,
+        editMode: editMode as any,
+        ...values,
+      })
+      setShowEditForm(false)
+      queryClient.invalidateQueries({ queryKey: ['event', id] })
+    },
+    [event, updateEvent, queryClient, id]
+  )
+
+  const handleDelete = useCallback(
+    async (editMode?: string) => {
+      if (!event) return
+      await deleteEvent.mutateAsync({
+        id: event.id,
+        editMode: editMode as any,
+      })
+      router.back()
+    },
+    [event, deleteEvent, router]
+  )
+
+  if (isLoading) {
+    return (
+      <View style={styles.loadingContainer}>
+        <ActivityIndicator size="large" color="#3B82F6" />
+      </View>
+    )
+  }
+
+  if (!event) {
+    return (
+      <View style={styles.loadingContainer}>
+        <Text style={styles.errorText}>Event not found</Text>
+        <TouchableOpacity
+          style={styles.backButton}
+          onPress={() => router.back()}
+          accessibilityLabel="Go back"
+        >
+          <Text style={styles.backButtonText}>Go Back</Text>
+        </TouchableOpacity>
+      </View>
+    )
+  }
+
   return (
     <View style={styles.container}>
-      <Text style={styles.title}>Event Detail</Text>
-      <Text>Event ID: {id}</Text>
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+        {/* Color banner */}
+        <View style={[styles.banner, { backgroundColor: eventColor }]}>
+          <Text style={styles.bannerTitle} accessibilityRole="header">
+            {event.title}
+          </Text>
+        </View>
+
+        {/* Date & Time */}
+        <View style={styles.section}>
+          <Text style={styles.sectionLabel}>Date</Text>
+          <Text style={styles.sectionValue}>{formatDate(event.start_time)}</Text>
+        </View>
+        <View style={styles.section}>
+          <Text style={styles.sectionLabel}>Time</Text>
+          <Text style={styles.sectionValue}>
+            {formatTimeRange(event.start_time, event.end_time, event.all_day)}
+          </Text>
+        </View>
+
+        {/* Location */}
+        {event.location && (
+          <View style={styles.section}>
+            <Text style={styles.sectionLabel}>Location</Text>
+            <Text style={styles.sectionValue}>{event.location}</Text>
+          </View>
+        )}
+
+        {/* Assigned member */}
+        {memberInfo && (
+          <View style={styles.section}>
+            <Text style={styles.sectionLabel}>Assigned To</Text>
+            <View style={styles.memberRow}>
+              <View style={[styles.memberDot, { backgroundColor: memberInfo.color || '#3B82F6' }]} />
+              <Text style={styles.sectionValue}>{memberInfo.name}</Text>
+            </View>
+          </View>
+        )}
+
+        {/* Recurrence */}
+        {event.recurrence_rule && (
+          <View style={styles.section}>
+            <Text style={styles.sectionLabel}>Recurrence</Text>
+            <Text style={styles.sectionValue}>{describeRecurrence(event.recurrence_rule)}</Text>
+          </View>
+        )}
+
+        {/* Reminder */}
+        {event.reminder_minutes && (
+          <View style={styles.section}>
+            <Text style={styles.sectionLabel}>Reminder</Text>
+            <Text style={styles.sectionValue}>
+              {event.reminder_minutes >= 60
+                ? `${event.reminder_minutes / 60} hour${event.reminder_minutes > 60 ? 's' : ''} before`
+                : `${event.reminder_minutes} minutes before`}
+            </Text>
+          </View>
+        )}
+
+        {/* Description */}
+        {event.description && (
+          <View style={styles.section}>
+            <Text style={styles.sectionLabel}>Description</Text>
+            <Text style={styles.descriptionText}>{event.description}</Text>
+          </View>
+        )}
+
+        {/* Action Buttons */}
+        <View style={styles.actions}>
+          <TouchableOpacity
+            style={styles.editButton}
+            onPress={() => setShowEditForm(true)}
+            accessibilityLabel="Edit event"
+            accessibilityRole="button"
+          >
+            <Text style={styles.editButtonText}>Edit Event</Text>
+          </TouchableOpacity>
+        </View>
+      </ScrollView>
+
+      {/* Edit Modal */}
+      <Modal
+        visible={showEditForm}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setShowEditForm(false)}
+      >
+        <SafeAreaView style={styles.modalContainer}>
+          <View style={styles.modalHeader}>
+            <Text style={styles.modalTitle}>Edit Event</Text>
+          </View>
+          <EventForm
+            initialValues={{
+              id: event.id,
+              title: event.title,
+              start_time: event.start_time,
+              end_time: event.end_time,
+              all_day: event.all_day,
+              location: event.location,
+              description: event.description,
+              member_id: event.member_id,
+              color_override: event.color_override,
+              recurrence_rule: event.recurrence_rule,
+              reminder_minutes: event.reminder_minutes,
+            }}
+            members={members.map((m) => ({
+              id: m.id,
+              name: m.name,
+              color: m.color,
+            }))}
+            isRecurring={isRecurring}
+            onSave={handleSaveEdit}
+            onDelete={handleDelete}
+            onCancel={() => setShowEditForm(false)}
+          />
+        </SafeAreaView>
+      </Modal>
     </View>
   )
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 20 },
-  title: { fontSize: 24, fontWeight: 'bold', marginBottom: 8 },
+  container: {
+    flex: 1,
+    backgroundColor: '#fff',
+  },
+  loadingContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  errorText: {
+    fontSize: 16,
+    color: '#6B7280',
+    marginBottom: 16,
+  },
+  backButton: {
+    backgroundColor: '#3B82F6',
+    borderRadius: 8,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+    minHeight: 44,
+    justifyContent: 'center',
+  },
+  backButtonText: {
+    color: '#fff',
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  scroll: {
+    flex: 1,
+  },
+  scrollContent: {
+    paddingBottom: 40,
+  },
+  banner: {
+    paddingHorizontal: 20,
+    paddingVertical: 24,
+    paddingTop: 16,
+  },
+  bannerTitle: {
+    fontSize: 24,
+    fontWeight: '700',
+    color: '#fff',
+  },
+  section: {
+    paddingHorizontal: 20,
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#F3F4F6',
+  },
+  sectionLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#9CA3AF',
+    marginBottom: 4,
+    textTransform: 'uppercase',
+  },
+  sectionValue: {
+    fontSize: 16,
+    color: '#111',
+  },
+  memberRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  memberDot: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+  },
+  descriptionText: {
+    fontSize: 15,
+    color: '#374151',
+    lineHeight: 22,
+  },
+  actions: {
+    padding: 20,
+    gap: 12,
+  },
+  editButton: {
+    backgroundColor: '#3B82F6',
+    borderRadius: 10,
+    paddingVertical: 14,
+    alignItems: 'center',
+    minHeight: 48,
+    justifyContent: 'center',
+  },
+  editButtonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  modalContainer: {
+    flex: 1,
+    backgroundColor: '#fff',
+  },
+  modalHeader: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E5E7EB',
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#111',
+  },
 })
