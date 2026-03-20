@@ -1,0 +1,422 @@
+import React, { useCallback, useEffect, useState } from 'react'
+import {
+  View,
+  Text,
+  Switch,
+  TouchableOpacity,
+  StyleSheet,
+  ScrollView,
+  ActivityIndicator,
+} from 'react-native'
+import { supabase } from '../../lib/supabase'
+import { useAuth } from '../../contexts/AuthContext'
+import { useHousehold } from '../../contexts/HouseholdContext'
+import { queueMutation } from '../../lib/offline-queue'
+
+const REMINDER_OPTIONS = [5, 10, 15, 30, 60]
+
+interface NotificationPrefs {
+  event_reminders: boolean
+  event_reminder_minutes: number
+  task_digest: boolean
+  task_digest_time: string
+  quiet_hours_start: string | null
+  quiet_hours_end: string | null
+}
+
+const DEFAULT_PREFS: NotificationPrefs = {
+  event_reminders: true,
+  event_reminder_minutes: 15,
+  task_digest: true,
+  task_digest_time: '08:00',
+  quiet_hours_start: null,
+  quiet_hours_end: null,
+}
+
+const HOUR_OPTIONS = Array.from({ length: 24 }, (_, i) => {
+  const h = i.toString().padStart(2, '0')
+  return `${h}:00`
+})
+
+export default function NotificationPreferencesScreen() {
+  const { user } = useAuth()
+  const { currentMember } = useHousehold()
+  const [prefs, setPrefs] = useState<NotificationPrefs>(DEFAULT_PREFS)
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [quietHoursEnabled, setQuietHoursEnabled] = useState(false)
+
+  const fetchPrefs = useCallback(async () => {
+    if (!currentMember) return
+
+    const { data } = await supabase
+      .from('notification_preferences')
+      .select('*')
+      .eq('member_id', currentMember.id)
+      .single()
+
+    if (data) {
+      setPrefs({
+        event_reminders: data.event_reminders,
+        event_reminder_minutes: data.event_reminder_minutes,
+        task_digest: data.task_digest,
+        task_digest_time: data.task_digest_time,
+        quiet_hours_start: data.quiet_hours_start,
+        quiet_hours_end: data.quiet_hours_end,
+      })
+      setQuietHoursEnabled(!!data.quiet_hours_start && !!data.quiet_hours_end)
+    }
+    setLoading(false)
+  }, [currentMember])
+
+  useEffect(() => {
+    fetchPrefs()
+  }, [fetchPrefs])
+
+  const savePrefs = async (updated: NotificationPrefs) => {
+    if (!currentMember) return
+
+    setSaving(true)
+    setPrefs(updated)
+
+    const payload = {
+      member_id: currentMember.id,
+      ...updated,
+    }
+
+    await queueMutation('notification_preferences', 'upsert', payload)
+
+    const { error } = await supabase
+      .from('notification_preferences')
+      .upsert(payload, { onConflict: 'member_id' })
+
+    if (error) {
+      console.error('Failed to save notification preferences:', error.message)
+    }
+    setSaving(false)
+  }
+
+  const updatePref = <K extends keyof NotificationPrefs>(
+    key: K,
+    value: NotificationPrefs[K]
+  ) => {
+    const updated = { ...prefs, [key]: value }
+    savePrefs(updated)
+  }
+
+  const toggleQuietHours = (enabled: boolean) => {
+    setQuietHoursEnabled(enabled)
+    if (enabled) {
+      savePrefs({
+        ...prefs,
+        quiet_hours_start: prefs.quiet_hours_start || '22:00',
+        quiet_hours_end: prefs.quiet_hours_end || '07:00',
+      })
+    } else {
+      savePrefs({
+        ...prefs,
+        quiet_hours_start: null,
+        quiet_hours_end: null,
+      })
+    }
+  }
+
+  if (loading) {
+    return (
+      <View style={styles.centered}>
+        <ActivityIndicator size="large" color="#4F46E5" />
+      </View>
+    )
+  }
+
+  return (
+    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+      <Text style={styles.screenTitle}>Notification Preferences</Text>
+
+      {saving && (
+        <View style={styles.savingBanner}>
+          <ActivityIndicator size="small" color="#4F46E5" />
+          <Text style={styles.savingText}>Saving...</Text>
+        </View>
+      )}
+
+      {/* Event Reminders */}
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Event Reminders</Text>
+
+        <View style={styles.row}>
+          <Text style={styles.label}>Enable event reminders</Text>
+          <Switch
+            value={prefs.event_reminders}
+            onValueChange={(v) => updatePref('event_reminders', v)}
+            accessibilityLabel="Toggle event reminders"
+          />
+        </View>
+
+        {prefs.event_reminders && (
+          <View style={styles.optionGroup}>
+            <Text style={styles.subLabel}>Remind me before event</Text>
+            <View style={styles.chipRow}>
+              {REMINDER_OPTIONS.map((mins) => (
+                <TouchableOpacity
+                  key={mins}
+                  style={[
+                    styles.chip,
+                    prefs.event_reminder_minutes === mins && styles.chipActive,
+                  ]}
+                  onPress={() => updatePref('event_reminder_minutes', mins)}
+                  accessibilityLabel={`${mins} minutes before`}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: prefs.event_reminder_minutes === mins }}
+                >
+                  <Text
+                    style={[
+                      styles.chipText,
+                      prefs.event_reminder_minutes === mins && styles.chipTextActive,
+                    ]}
+                  >
+                    {mins < 60 ? `${mins}m` : '1hr'}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          </View>
+        )}
+      </View>
+
+      {/* Task Digest */}
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Task Digest</Text>
+
+        <View style={styles.row}>
+          <Text style={styles.label}>Daily task digest</Text>
+          <Switch
+            value={prefs.task_digest}
+            onValueChange={(v) => updatePref('task_digest', v)}
+            accessibilityLabel="Toggle daily task digest"
+          />
+        </View>
+
+        {prefs.task_digest && (
+          <View style={styles.optionGroup}>
+            <Text style={styles.subLabel}>Digest time</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+              <View style={styles.chipRow}>
+                {['07:00', '08:00', '09:00', '10:00', '18:00', '20:00'].map((time) => (
+                  <TouchableOpacity
+                    key={time}
+                    style={[
+                      styles.chip,
+                      prefs.task_digest_time === time && styles.chipActive,
+                    ]}
+                    onPress={() => updatePref('task_digest_time', time)}
+                    accessibilityLabel={`Digest at ${time}`}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: prefs.task_digest_time === time }}
+                  >
+                    <Text
+                      style={[
+                        styles.chipText,
+                        prefs.task_digest_time === time && styles.chipTextActive,
+                      ]}
+                    >
+                      {time}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </ScrollView>
+          </View>
+        )}
+      </View>
+
+      {/* Quiet Hours */}
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>Quiet Hours</Text>
+
+        <View style={styles.row}>
+          <Text style={styles.label}>Enable quiet hours</Text>
+          <Switch
+            value={quietHoursEnabled}
+            onValueChange={toggleQuietHours}
+            accessibilityLabel="Toggle quiet hours"
+          />
+        </View>
+
+        {quietHoursEnabled && (
+          <View style={styles.optionGroup}>
+            <View style={styles.timeRow}>
+              <View style={styles.timeBlock}>
+                <Text style={styles.subLabel}>Start</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                  <View style={styles.chipRow}>
+                    {HOUR_OPTIONS.filter((h) => parseInt(h) >= 20 || parseInt(h) <= 2).map(
+                      (time) => (
+                        <TouchableOpacity
+                          key={`start-${time}`}
+                          style={[
+                            styles.chipSmall,
+                            prefs.quiet_hours_start === time && styles.chipActive,
+                          ]}
+                          onPress={() => updatePref('quiet_hours_start', time)}
+                          accessibilityLabel={`Quiet hours start at ${time}`}
+                          accessibilityRole="button"
+                        >
+                          <Text
+                            style={[
+                              styles.chipText,
+                              prefs.quiet_hours_start === time && styles.chipTextActive,
+                            ]}
+                          >
+                            {time}
+                          </Text>
+                        </TouchableOpacity>
+                      )
+                    )}
+                  </View>
+                </ScrollView>
+              </View>
+
+              <View style={styles.timeBlock}>
+                <Text style={styles.subLabel}>End</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                  <View style={styles.chipRow}>
+                    {HOUR_OPTIONS.filter((h) => parseInt(h) >= 5 && parseInt(h) <= 10).map(
+                      (time) => (
+                        <TouchableOpacity
+                          key={`end-${time}`}
+                          style={[
+                            styles.chipSmall,
+                            prefs.quiet_hours_end === time && styles.chipActive,
+                          ]}
+                          onPress={() => updatePref('quiet_hours_end', time)}
+                          accessibilityLabel={`Quiet hours end at ${time}`}
+                          accessibilityRole="button"
+                        >
+                          <Text
+                            style={[
+                              styles.chipText,
+                              prefs.quiet_hours_end === time && styles.chipTextActive,
+                            ]}
+                          >
+                            {time}
+                          </Text>
+                        </TouchableOpacity>
+                      )
+                    )}
+                  </View>
+                </ScrollView>
+              </View>
+            </View>
+          </View>
+        )}
+      </View>
+    </ScrollView>
+  )
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#f8f9fa',
+  },
+  content: {
+    padding: 20,
+    paddingBottom: 40,
+  },
+  centered: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  screenTitle: {
+    fontSize: 28,
+    fontWeight: '700',
+    marginBottom: 20,
+  },
+  savingBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 12,
+  },
+  savingText: {
+    fontSize: 13,
+    color: '#4F46E5',
+  },
+  section: {
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 16,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  sectionTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    marginBottom: 12,
+  },
+  row: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    minHeight: 44,
+  },
+  label: {
+    fontSize: 15,
+    color: '#333',
+  },
+  subLabel: {
+    fontSize: 13,
+    color: '#888',
+    marginBottom: 8,
+  },
+  optionGroup: {
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#f0f0f0',
+  },
+  chipRow: {
+    flexDirection: 'row',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  chip: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 20,
+    backgroundColor: '#f0f0f0',
+    minHeight: 44,
+    justifyContent: 'center',
+  },
+  chipSmall: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 16,
+    backgroundColor: '#f0f0f0',
+    minHeight: 44,
+    justifyContent: 'center',
+  },
+  chipActive: {
+    backgroundColor: '#4F46E5',
+  },
+  chipText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#666',
+  },
+  chipTextActive: {
+    color: '#fff',
+  },
+  timeRow: {
+    gap: 16,
+  },
+  timeBlock: {
+    marginBottom: 8,
+  },
+})
