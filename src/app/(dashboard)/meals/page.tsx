@@ -46,7 +46,7 @@ export default async function MealsPage() {
     .single()
 
   const householdSettings = householdData?.settings as Record<string, unknown> | null
-  const preferredDeliveryService = (householdSettings?.preferred_delivery_service as GroceryService) ?? 'walmart'
+  const preferredDeliveryService = (householdSettings?.preferred_delivery_service as GroceryService) ?? 'kroger'
 
   // Fetch meals for current week
   const { data: rawMeals } = await admin
