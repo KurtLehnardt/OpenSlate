@@ -1041,6 +1041,7 @@ export interface Database {
           oauth_token: string | null
           oauth_refresh_token: string | null
           is_active: boolean
+          service_type: string
           created_at: string
         }
         Insert: {
@@ -1050,6 +1051,7 @@ export interface Database {
           oauth_token?: string | null
           oauth_refresh_token?: string | null
           is_active?: boolean
+          service_type?: string
           created_at?: string
         }
         Update: {
@@ -1059,6 +1061,7 @@ export interface Database {
           oauth_token?: string | null
           oauth_refresh_token?: string | null
           is_active?: boolean
+          service_type?: string
           created_at?: string
         }
         Relationships: [

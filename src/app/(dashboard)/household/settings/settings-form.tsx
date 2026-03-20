@@ -41,6 +41,9 @@ import {
   getHouseholdGroceryConnection,
   connectGrocery,
   disconnectGrocery,
+  searchKrogerStores,
+  setKrogerStore,
+  getKrogerStore,
 } from '@/app/(dashboard)/lists/grocery-actions'
 
 const THEME_OPTIONS: { value: ThemeMode; label: string }[] = [
@@ -56,6 +59,7 @@ const DELIVERY_SERVICES: { value: GroceryService; label: string }[] = [
   { value: 'walmart', label: 'Walmart' },
   { value: 'instacart', label: 'Instacart' },
   { value: 'amazon_fresh', label: 'Amazon Fresh' },
+  { value: 'kroger', label: 'Kroger' },
   { value: 'none', label: 'None' },
 ]
 
@@ -359,9 +363,11 @@ function PinSetup({
 export function SettingsForm({
   household,
   syncedCalendars,
+  searchParams,
 }: {
   household: Household
   syncedCalendars: SyncedCalendar[]
+  searchParams?: { [key: string]: string | string[] | undefined }
 }) {
   const { setMode } = useTheme()
   const { preview: previewScreensaver } = useScreensaver()
@@ -423,19 +429,48 @@ export function SettingsForm({
   const [groceryConnected, setGroceryConnected] = useState<boolean | null>(null)
   const [groceryConnecting, setGroceryConnecting] = useState(false)
 
+  // Kroger store selection state
+  const [krogerZip, setKrogerZip] = useState('')
+  const [krogerStores, setKrogerStores] = useState<{ id: string; name: string; address: string }[]>([])
+  const [krogerStoreSearching, setKrogerStoreSearching] = useState(false)
+  const [krogerSelectedStoreId, setKrogerSelectedStoreId] = useState<string>('')
+  const [krogerCurrentStoreName, setKrogerCurrentStoreName] = useState<string | null>(null)
+  const [krogerCurrentStoreId, setKrogerCurrentStoreId] = useState<string | null>(null)
+  const [krogerStoreSaving, setKrogerStoreSaving] = useState(false)
+
   useEffect(() => {
     getHouseholdGroceryConnection(household.id).then((result) => {
       setGroceryConnected(result.connected)
     }).catch(() => {
       setGroceryConnected(false)
     })
+
+    // Load current Kroger store
+    getKrogerStore(household.id).then((result) => {
+      setKrogerCurrentStoreId(result.storeId)
+      setKrogerCurrentStoreName(result.storeName)
+    }).catch(() => {
+      // ignore
+    })
   }, [household.id])
+
+  // Show toast after Kroger OAuth callback
+  useEffect(() => {
+    if (searchParams?.success === 'kroger_connected') {
+      toast.success('Kroger account connected successfully!')
+      setGroceryConnected(true)
+    }
+  }, [searchParams?.success])
 
   async function handleGroceryConnect() {
     setGroceryConnecting(true)
     try {
-      const result = await connectGrocery(household.id, 'stub-oauth-code')
-      if (result.error) {
+      const result = await connectGrocery(household.id, 'stub-oauth-code', preferredDeliveryService as GroceryService)
+      if ('redirect' in result && result.redirect) {
+        window.location.href = result.redirect
+        return
+      }
+      if ('error' in result && result.error) {
         alert(result.error)
       } else {
         setGroceryConnected(true)
@@ -444,6 +479,51 @@ export function SettingsForm({
       alert('Failed to connect grocery service')
     } finally {
       setGroceryConnecting(false)
+    }
+  }
+
+  async function handleKrogerStoreSearch() {
+    if (!krogerZip || krogerZip.length < 5) {
+      toast.error('Please enter a valid zip code')
+      return
+    }
+    setKrogerStoreSearching(true)
+    try {
+      const result = await searchKrogerStores(household.id, krogerZip)
+      if ('error' in result) {
+        toast.error(result.error)
+      } else {
+        setKrogerStores(result.stores)
+        if (result.stores.length === 0) {
+          toast.info('No Kroger stores found near that zip code')
+        }
+      }
+    } catch {
+      toast.error('Failed to search for stores')
+    } finally {
+      setKrogerStoreSearching(false)
+    }
+  }
+
+  async function handleSetKrogerStore() {
+    if (!krogerSelectedStoreId) return
+    const store = krogerStores.find((s) => s.id === krogerSelectedStoreId)
+    if (!store) return
+
+    setKrogerStoreSaving(true)
+    try {
+      const result = await setKrogerStore(household.id, store.id, store.name)
+      if ('error' in result) {
+        toast.error(result.error)
+      } else {
+        setKrogerCurrentStoreId(store.id)
+        setKrogerCurrentStoreName(store.name)
+        toast.success(`Store set to ${store.name}`)
+      }
+    } catch {
+      toast.error('Failed to set store')
+    } finally {
+      setKrogerStoreSaving(false)
     }
   }
 
@@ -922,6 +1002,74 @@ export function SettingsForm({
                 ? 'Disconnect'
                 : 'Connect'}
           </Button>
+          {/* Kroger-specific settings */}
+          {preferredDeliveryService === 'kroger' && (
+            <div className="space-y-4 rounded-lg border p-4">
+              <h4 className="text-sm font-semibold">Kroger Settings</h4>
+
+              {/* Store selection */}
+              <div className="space-y-3">
+                {krogerCurrentStoreName && (
+                  <div className="flex items-center gap-2 text-sm">
+                    <div className="h-2 w-2 rounded-full bg-green-500" />
+                    <span>Current store: <strong>{krogerCurrentStoreName}</strong></span>
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  <Label htmlFor="kroger-zip">Find a Kroger Store</Label>
+                  <div className="flex gap-2">
+                    <Input
+                      id="kroger-zip"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={5}
+                      placeholder="Zip code"
+                      value={krogerZip}
+                      onChange={(e) => setKrogerZip(e.target.value.replace(/\D/g, '').slice(0, 5))}
+                      className="h-12 w-32"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="min-h-[48px]"
+                      disabled={krogerStoreSearching || krogerZip.length < 5}
+                      onClick={handleKrogerStoreSearch}
+                    >
+                      {krogerStoreSearching ? 'Searching...' : 'Find Stores'}
+                    </Button>
+                  </div>
+                </div>
+
+                {krogerStores.length > 0 && (
+                  <div className="space-y-2">
+                    <Label>Select a Store</Label>
+                    <Select value={krogerSelectedStoreId} onValueChange={(v: string | null) => setKrogerSelectedStoreId(v ?? '')}>
+                      <SelectTrigger className="h-12 w-full">
+                        <SelectValue placeholder="Choose a store" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {krogerStores.map((store) => (
+                          <SelectItem key={store.id} value={store.id}>
+                            {store.name} - {store.address}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      type="button"
+                      className="min-h-[48px]"
+                      disabled={!krogerSelectedStoreId || krogerStoreSaving}
+                      onClick={handleSetKrogerStore}
+                    >
+                      {krogerStoreSaving ? 'Saving...' : 'Set Store'}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           <p className="text-xs text-muted-foreground">
             This setting controls which service the &quot;Send to&quot; buttons use throughout the app.
           </p>

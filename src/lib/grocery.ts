@@ -6,12 +6,17 @@
  */
 
 import Anthropic from '@anthropic-ai/sdk'
+import {
+  searchProducts as krogerSearchProducts,
+  getProductImageUrl as krogerGetProductImageUrl,
+  getProductPriceCents as krogerGetProductPriceCents,
+} from '@/lib/kroger'
 
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
 
-export type GroceryService = 'walmart' | 'instacart' | 'amazon_fresh' | 'none'
+export type GroceryService = 'walmart' | 'instacart' | 'amazon_fresh' | 'kroger' | 'none'
 
 export interface GroceryServiceConfig {
   id: GroceryService
@@ -46,6 +51,14 @@ export const GROCERY_SERVICES: Record<Exclude<GroceryService, 'none'>, GrocerySe
     bgClass: 'bg-[#FF9900]',
     hoverBgClass: 'hover:bg-[#E68A00]',
     checkoutBaseUrl: 'https://www.amazon.com/alm/storefront',
+  },
+  kroger: {
+    id: 'kroger',
+    name: 'Kroger',
+    color: '#1952A2',
+    bgClass: 'bg-[#1952A2]',
+    hoverBgClass: 'hover:bg-[#143D7A]',
+    checkoutBaseUrl: 'https://www.kroger.com/cart',
   },
 }
 
@@ -325,10 +338,36 @@ export async function createGroceryCart(
 
 export async function matchListItemsToProducts(
   accessToken: string,
-  items: { text: string }[]
+  items: { text: string }[],
+  service?: GroceryService,
+  locationId?: string
 ): Promise<GroceryCartItem[]> {
   const results: GroceryCartItem[] = []
 
+  // Use Kroger real API when service is kroger and locationId is available
+  if (service === 'kroger' && locationId) {
+    for (const item of items) {
+      const krogerProducts = await krogerSearchProducts(item.text, locationId, accessToken)
+      if (krogerProducts.length > 0) {
+        const best = krogerProducts[0]
+        results.push({
+          product: {
+            id: best.productId,
+            name: best.description,
+            image_url: krogerGetProductImageUrl(best),
+            price_cents: krogerGetProductPriceCents(best),
+            unit: best.items[0]?.size ?? 'each',
+            in_stock: true,
+          },
+          quantity: 1,
+          original_item_text: item.text,
+        })
+      }
+    }
+    return results
+  }
+
+  // Default: use stubbed catalog search
   for (const item of items) {
     const products = await searchGroceryCatalog(accessToken, item.text)
     if (products.length > 0) {

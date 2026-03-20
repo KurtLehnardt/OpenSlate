@@ -3,7 +3,11 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { redirect } from 'next/navigation'
 import { SettingsForm } from './settings-form'
 
-export default async function SettingsPage() {
+export default async function SettingsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>
+}) {
   const supabase = await createClient()
 
   const {
@@ -49,7 +53,7 @@ export default async function SettingsPage() {
           Manage your household configuration
         </p>
       </div>
-      <SettingsForm household={household} syncedCalendars={syncedCalendars ?? []} />
+      <SettingsForm household={household} syncedCalendars={syncedCalendars ?? []} searchParams={await searchParams} />
     </div>
   )
 }
