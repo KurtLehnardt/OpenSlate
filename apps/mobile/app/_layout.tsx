@@ -1,7 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { Stack, useRouter } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
-import { Platform } from 'react-native'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { StyleSheet } from 'react-native'
@@ -9,6 +8,7 @@ import * as Notifications from 'expo-notifications'
 import { AuthProvider } from '../contexts/AuthContext'
 import { HouseholdProvider } from '../contexts/HouseholdContext'
 import { ForceUpdateModal } from '../components/ForceUpdateModal'
+import { usePushRegistration } from '../hooks/usePushRegistration'
 
 // Configure how notifications are presented when the app is in the foreground
 Notifications.setNotificationHandler({
@@ -29,13 +29,29 @@ const queryClient = new QueryClient({
 })
 
 export default function RootLayout() {
+  return (
+    <GestureHandlerRootView style={styles.container}>
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <HouseholdProvider>
+            <RootLayoutInner />
+          </HouseholdProvider>
+        </AuthProvider>
+      </QueryClientProvider>
+    </GestureHandlerRootView>
+  )
+}
+
+/** Inner component so hooks can access Auth/Household providers */
+function RootLayoutInner() {
+  const router = useRouter()
   const notificationListener = useRef<Notifications.Subscription | null>(null)
   const responseListener = useRef<Notifications.Subscription | null>(null)
 
-  useEffect(() => {
-    // Register for push notifications
-    registerForPushNotifications()
+  // Register push token with server after auth is established
+  usePushRegistration()
 
+  useEffect(() => {
     // Listen for incoming notifications (foreground)
     notificationListener.current = Notifications.addNotificationReceivedListener(
       (_notification) => {
@@ -48,9 +64,10 @@ export default function RootLayout() {
     responseListener.current = Notifications.addNotificationResponseReceivedListener(
       (response) => {
         const data = response.notification.request.content.data as Record<string, string> | undefined
-        if (data?.eventId) {
-          // Deep-link to event detail
-          // The router may not be ready immediately, but Expo Router handles queuing
+        if (data?.url) {
+          router.push(data.url as any)
+        } else if (data?.eventId) {
+          router.push(`/event/${data.eventId}` as any)
         }
       }
     )
@@ -63,60 +80,26 @@ export default function RootLayout() {
         Notifications.removeNotificationSubscription(responseListener.current)
       }
     }
-  }, [])
+  }, [router])
 
   return (
-    <GestureHandlerRootView style={styles.container}>
-      <QueryClientProvider client={queryClient}>
-        <AuthProvider>
-          <HouseholdProvider>
-            <Stack>
-              <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-              <Stack.Screen name="(auth)" options={{ headerShown: false }} />
-              <Stack.Screen
-                name="event/[id]"
-                options={{ presentation: 'modal', title: 'Event' }}
-              />
-              <Stack.Screen
-                name="task/[id]"
-                options={{ presentation: 'modal', title: 'Task' }}
-              />
-            </Stack>
-            <StatusBar style="auto" />
-            <ForceUpdateModal />
-          </HouseholdProvider>
-        </AuthProvider>
-      </QueryClientProvider>
-    </GestureHandlerRootView>
+    <>
+      <Stack>
+        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <Stack.Screen name="(auth)" options={{ headerShown: false }} />
+        <Stack.Screen
+          name="event/[id]"
+          options={{ presentation: 'modal', title: 'Event' }}
+        />
+        <Stack.Screen
+          name="task/[id]"
+          options={{ presentation: 'modal', title: 'Task' }}
+        />
+      </Stack>
+      <StatusBar style="auto" />
+      <ForceUpdateModal />
+    </>
   )
-}
-
-/**
- * Request push notification permissions and get the Expo push token.
- * In production, send this token to the server for targeted notifications.
- */
-async function registerForPushNotifications(): Promise<string | null> {
-  if (Platform.OS === 'web') return null
-
-  const { status: existingStatus } = await Notifications.getPermissionsAsync()
-  let finalStatus = existingStatus
-
-  if (existingStatus !== 'granted') {
-    const { status } = await Notifications.requestPermissionsAsync()
-    finalStatus = status
-  }
-
-  if (finalStatus !== 'granted') {
-    return null
-  }
-
-  try {
-    const tokenData = await Notifications.getExpoPushTokenAsync()
-    return tokenData.data
-  } catch {
-    // Token retrieval can fail in simulators / dev builds
-    return null
-  }
 }
 
 const styles = StyleSheet.create({
