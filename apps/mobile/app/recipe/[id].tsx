@@ -274,7 +274,7 @@ const styles = StyleSheet.create({
   stepNumber: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#007AFF',
+    color: '#3B82F6',
     marginRight: 8,
     width: 24,
   },
@@ -296,7 +296,7 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   addToListButton: {
-    backgroundColor: '#007AFF',
+    backgroundColor: '#3B82F6',
     marginHorizontal: 16,
     marginBottom: 24,
     borderRadius: 12,

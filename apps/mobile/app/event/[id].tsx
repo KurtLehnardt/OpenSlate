@@ -87,7 +87,7 @@ export default function EventDetailScreen() {
   }, [event, memberInfo])
 
   const handleSaveEdit = useCallback(
-    async (values: any, editMode?: string) => {
+    async (values: Record<string, unknown>, editMode?: string) => {
       if (!event) return
       await updateEvent.mutateAsync({
         id: event.id,
@@ -128,6 +128,7 @@ export default function EventDetailScreen() {
           style={styles.backButton}
           onPress={() => router.back()}
           accessibilityLabel="Go back"
+          accessibilityRole="button"
         >
           <Text style={styles.backButtonText}>Go Back</Text>
         </TouchableOpacity>

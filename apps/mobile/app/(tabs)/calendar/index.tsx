@@ -56,7 +56,10 @@ export default function CalendarScreen() {
   const [currentMonth, setCurrentMonth] = useState(new Date())
   const [currentWeekStart, setCurrentWeekStart] = useState(getWeekStart(new Date()))
   const [showEventForm, setShowEventForm] = useState(false)
-  const [newEventDefaults, setNewEventDefaults] = useState<any>(null)
+  const [newEventDefaults, setNewEventDefaults] = useState<{
+    start_time: string
+    end_time: string
+  } | null>(null)
 
   // Compute date range for query based on view
   const dateRange = useMemo(() => {
@@ -110,7 +113,7 @@ export default function CalendarScreen() {
   }, [])
 
   const handleSelectEvent = useCallback(
-    (event: any) => {
+    (event: { id: string; isSynced?: boolean }) => {
       if (event.isSynced) return // Can't edit synced events
       router.push(`/event/${event.id}`)
     },
@@ -118,7 +121,7 @@ export default function CalendarScreen() {
   )
 
   const handleSaveNewEvent = useCallback(
-    async (values: any) => {
+    async (values: Record<string, unknown>) => {
       await createEvent.mutateAsync(values)
       setShowEventForm(false)
       setNewEventDefaults(null)
@@ -279,7 +282,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     alignItems: 'center',
     backgroundColor: '#F3F4F6',
-    minHeight: 36,
+    minHeight: 44,
     justifyContent: 'center',
   },
   viewTabActive: {
@@ -307,7 +310,7 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     paddingHorizontal: 16,
     paddingVertical: 8,
-    minHeight: 36,
+    minHeight: 44,
     justifyContent: 'center',
     elevation: 4,
     shadowColor: '#000',

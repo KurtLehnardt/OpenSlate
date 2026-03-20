@@ -43,7 +43,7 @@ export function useUpdateEvent() {
     mutationFn: async ({ id, editMode, ...updates }: {
       id: string
       editMode?: 'this' | 'thisAndFollowing' | 'all'
-      [key: string]: any
+      [key: string]: unknown
     }) => {
       // For 'all' mode or non-recurring: update the event directly
       if (!editMode || editMode === 'all') {

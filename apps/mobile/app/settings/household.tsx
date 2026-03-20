@@ -35,7 +35,7 @@ export default function HouseholdSettingsScreen() {
   const [name, setName] = useState(household?.name ?? '')
   const [timezone, setTimezone] = useState(household?.timezone ?? 'America/New_York')
   const [defaultDuration, setDefaultDuration] = useState<number>(
-    (household?.settings as any)?.default_event_duration ?? 60
+    (household?.settings as Record<string, unknown> | null)?.default_event_duration as number ?? 60
   )
   const [saving, setSaving] = useState(false)
   const [showInviteLock, setShowInviteLock] = useState(false)

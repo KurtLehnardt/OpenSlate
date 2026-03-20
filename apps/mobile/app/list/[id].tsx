@@ -190,7 +190,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#1A1A1A',
     borderBottomWidth: 1,
-    borderBottomColor: '#007AFF',
+    borderBottomColor: '#3B82F6',
     paddingVertical: 2,
     minWidth: 150,
     textAlign: 'center',
@@ -244,7 +244,7 @@ const styles = StyleSheet.create({
     marginRight: 8,
   },
   addButton: {
-    backgroundColor: '#007AFF',
+    backgroundColor: '#3B82F6',
     borderRadius: 10,
     paddingHorizontal: 20,
     justifyContent: 'center',

@@ -8,6 +8,8 @@ import { useHousehold } from '../contexts/HouseholdContext'
 
 interface ParentalLockProps {
   visible: boolean
+  /** Modal title — defaults to "Parental Lock" */
+  title?: string
   onUnlock: () => void
   onCancel: () => void
 }
@@ -16,7 +18,7 @@ interface ParentalLockProps {
  * PIN entry modal for child-restricted actions.
  * Verifies against the household's parental_lock_pin_hash.
  */
-export function ParentalLock({ visible, onUnlock, onCancel }: ParentalLockProps) {
+export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onUnlock, onCancel }: ParentalLockProps) {
   const { household } = useHousehold()
   const [pin, setPin] = useState('')
   const [loading, setLoading] = useState(false)
@@ -57,7 +59,7 @@ export function ParentalLock({ visible, onUnlock, onCancel }: ParentalLockProps)
     <Modal visible={visible} transparent animationType="fade">
       <View style={styles.overlay}>
         <View style={styles.modal}>
-          <Text style={styles.title} accessibilityRole="header">Parental Lock</Text>
+          <Text style={styles.title} accessibilityRole="header">{modalTitle}</Text>
           <Text style={styles.subtitle}>Enter PIN to continue</Text>
 
           <TextInput
@@ -79,6 +81,7 @@ export function ParentalLock({ visible, onUnlock, onCancel }: ParentalLockProps)
               onPress={() => { setPin(''); onCancel() }}
               disabled={loading}
               accessibilityRole="button"
+              accessibilityLabel="Cancel"
             >
               <Text style={styles.cancelText}>Cancel</Text>
             </TouchableOpacity>
@@ -88,6 +91,7 @@ export function ParentalLock({ visible, onUnlock, onCancel }: ParentalLockProps)
               onPress={handleSubmit}
               disabled={loading}
               accessibilityRole="button"
+              accessibilityLabel="Unlock"
             >
               {loading ? (
                 <ActivityIndicator color="#fff" />

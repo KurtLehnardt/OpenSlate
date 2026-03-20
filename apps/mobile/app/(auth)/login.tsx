@@ -64,8 +64,9 @@ export default function LoginScreen() {
           }
         }
       }
-    } catch (error: any) {
-      Alert.alert('Google Login Error', error.message || 'Failed to sign in with Google')
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : 'Failed to sign in with Google'
+      Alert.alert('Google Login Error', message)
     } finally {
       setLoading(false)
     }
@@ -88,9 +89,11 @@ export default function LoginScreen() {
         })
         if (error) throw error
       }
-    } catch (error: any) {
-      if (error.code !== 'ERR_REQUEST_CANCELED') {
-        Alert.alert('Apple Login Error', error.message || 'Failed to sign in with Apple')
+    } catch (error: unknown) {
+      const isCancel = error instanceof Error && 'code' in error && (error as { code: string }).code === 'ERR_REQUEST_CANCELED'
+      if (!isCancel) {
+        const message = error instanceof Error ? error.message : 'Failed to sign in with Apple'
+        Alert.alert('Apple Login Error', message)
       }
     } finally {
       setLoading(false)

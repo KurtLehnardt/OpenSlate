@@ -7,6 +7,7 @@ import {
   StyleSheet,
   ScrollView,
   ActivityIndicator,
+  Alert,
 } from 'react-native'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
@@ -91,7 +92,7 @@ export default function NotificationPreferencesScreen() {
       .upsert(payload, { onConflict: 'member_id' })
 
     if (error) {
-      console.error('Failed to save notification preferences:', error.message)
+      Alert.alert('Save Error', 'Failed to save notification preferences. Changes will sync when online.')
     }
     setSaving(false)
   }

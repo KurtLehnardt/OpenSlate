@@ -7,7 +7,13 @@ export default function JoinHouseholdScreen() {
   const { token } = useLocalSearchParams<{ token: string }>()
   const router = useRouter()
   const [loading, setLoading] = useState(true)
-  const [invite, setInvite] = useState<any>(null)
+  interface HouseholdInvite {
+    id: string
+    household_id: string
+    role: string | null
+    households?: { name: string } | null
+  }
+  const [invite, setInvite] = useState<HouseholdInvite | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -85,7 +91,12 @@ export default function JoinHouseholdScreen() {
       <View style={styles.container}>
         <Text style={styles.errorTitle}>Invalid Invite</Text>
         <Text style={styles.errorText}>{error}</Text>
-        <TouchableOpacity style={styles.button} onPress={() => router.replace('/(auth)/login')}>
+        <TouchableOpacity
+          style={styles.button}
+          onPress={() => router.replace('/(auth)/login')}
+          accessibilityRole="button"
+          accessibilityLabel="Go to Login"
+        >
           <Text style={styles.buttonText}>Go to Login</Text>
         </TouchableOpacity>
       </View>

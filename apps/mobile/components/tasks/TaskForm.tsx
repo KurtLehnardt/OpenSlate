@@ -252,7 +252,7 @@ const styles = StyleSheet.create({
   saveText: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#007AFF',
+    color: '#3B82F6',
   },
   saveTextDisabled: {
     color: '#CCC',
@@ -298,8 +298,8 @@ const styles = StyleSheet.create({
     minHeight: 44,
   },
   memberChipSelected: {
-    backgroundColor: '#007AFF',
-    borderColor: '#007AFF',
+    backgroundColor: '#3B82F6',
+    borderColor: '#3B82F6',
   },
   memberChipText: {
     fontSize: 14,
@@ -332,7 +332,7 @@ const styles = StyleSheet.create({
   stepperButtonText: {
     fontSize: 20,
     fontWeight: '600',
-    color: '#007AFF',
+    color: '#3B82F6',
   },
   stepperValue: {
     fontSize: 16,
@@ -354,8 +354,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   recurrenceChipSelected: {
-    backgroundColor: '#007AFF',
-    borderColor: '#007AFF',
+    backgroundColor: '#3B82F6',
+    borderColor: '#3B82F6',
   },
   recurrenceChipText: {
     fontSize: 14,

@@ -48,7 +48,7 @@ export default function RewardsScreen() {
           text: 'Redeem',
           onPress: async () => {
             setRedeeming(reward.id)
-            const { data, error } = await (supabase as any).rpc('deduct_stars', {
+            const { data, error } = await supabase.rpc('deduct_stars', {
               p_member_id: currentMember.id,
               p_reward_id: reward.id,
               p_stars_cost: reward.star_cost,

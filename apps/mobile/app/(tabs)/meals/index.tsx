@@ -253,7 +253,7 @@ const styles = StyleSheet.create({
   },
   weekNavArrow: {
     fontSize: 20,
-    color: '#007AFF',
+    color: '#3B82F6',
     fontWeight: '600',
   },
   weekLabel: {
@@ -294,7 +294,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
   },
   dayLabelToday: {
-    backgroundColor: '#007AFF',
+    backgroundColor: '#3B82F6',
     borderRadius: 8,
   },
   dayName: {
@@ -372,7 +372,7 @@ const styles = StyleSheet.create({
     minHeight: 44,
   },
   customMealButton: {
-    backgroundColor: '#007AFF',
+    backgroundColor: '#3B82F6',
     borderRadius: 10,
     paddingHorizontal: 20,
     justifyContent: 'center',

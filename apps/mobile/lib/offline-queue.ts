@@ -10,30 +10,61 @@ interface QueueEntry {
   status: 'pending' | 'synced' | 'failed'
 }
 
+interface QueueMutationArgs {
+  table: string
+  operation: 'insert' | 'update' | 'delete' | 'upsert'
+  data: Record<string, unknown>
+  match?: Record<string, unknown>
+}
+
 /**
  * Add a mutation to the offline queue.
  * This is the single source of truth for pending mutations.
  * TanStack Query reads from SQLite — it does NOT manage independent optimistic state.
+ *
+ * Supports two call signatures:
+ *   queueMutation({ table, operation, data, match })   -- object form
+ *   queueMutation(tableName, operation, payload)        -- positional form
  */
 export async function queueMutation(
-  tableName: string,
-  operation: 'insert' | 'update' | 'delete',
-  payload: Record<string, any>
+  tableOrArgs: string | QueueMutationArgs,
+  operationArg?: 'insert' | 'update' | 'delete' | 'upsert',
+  payloadArg?: Record<string, unknown>,
+  matchArg?: Record<string, unknown>
 ): Promise<string> {
+  let tableName: string
+  let operation: string
+  let payload: Record<string, unknown>
+
+  if (typeof tableOrArgs === 'object') {
+    tableName = tableOrArgs.table
+    operation = tableOrArgs.operation
+    payload = tableOrArgs.match
+      ? { ...tableOrArgs.data, ...tableOrArgs.match }
+      : tableOrArgs.data
+  } else {
+    tableName = tableOrArgs
+    operation = operationArg!
+    payload = matchArg ? { ...payloadArg, ...matchArg } : (payloadArg ?? {})
+  }
+
+  // Treat upsert as insert for local queue purposes
+  const normalizedOp = operation === 'upsert' ? 'insert' : operation
+
   const db = await getDatabase()
   const id = crypto.randomUUID()
 
   await db.runAsync(
     `INSERT INTO offline_queue (id, table_name, operation, payload, status) VALUES (?, ?, ?, ?, 'pending')`,
-    [id, tableName, operation, JSON.stringify(payload)]
+    [id, tableName, normalizedOp, JSON.stringify(payload)]
   )
 
   // Also update local SQLite cache for immediate optimistic display
-  if (operation === 'insert') {
+  if (normalizedOp === 'insert') {
     await applyToLocalCache(tableName, 'insert', payload)
-  } else if (operation === 'update') {
+  } else if (normalizedOp === 'update') {
     await applyToLocalCache(tableName, 'update', payload)
-  } else if (operation === 'delete') {
+  } else if (normalizedOp === 'delete') {
     await applyToLocalCache(tableName, 'delete', payload)
   }
 
@@ -46,7 +77,7 @@ export async function queueMutation(
 async function applyToLocalCache(
   tableName: string,
   operation: string,
-  payload: Record<string, any>
+  payload: Record<string, unknown>
 ) {
   const db = await getDatabase()
 
@@ -94,22 +125,22 @@ export async function flushOfflineQueue(): Promise<{ synced: number; failed: num
 
   for (const entry of pending) {
     try {
-      const payload = JSON.parse(entry.payload)
-      let error: any = null
+      const payload = JSON.parse(entry.payload) as Record<string, unknown>
+      let syncError: { message: string } | null = null
 
       if (entry.operation === 'insert') {
         const result = await supabase.from(entry.table_name).insert(payload)
-        error = result.error
+        syncError = result.error
       } else if (entry.operation === 'update') {
         const { id, ...updates } = payload
-        const result = await supabase.from(entry.table_name).update(updates).eq('id', id)
-        error = result.error
+        const result = await supabase.from(entry.table_name).update(updates).eq('id', id as string)
+        syncError = result.error
       } else if (entry.operation === 'delete') {
-        const result = await supabase.from(entry.table_name).delete().eq('id', payload.id)
-        error = result.error
+        const result = await supabase.from(entry.table_name).delete().eq('id', payload.id as string)
+        syncError = result.error
       }
 
-      if (error) {
+      if (syncError) {
         await db.runAsync(
           `UPDATE offline_queue SET status = 'failed' WHERE id = ?`,
           [entry.id]

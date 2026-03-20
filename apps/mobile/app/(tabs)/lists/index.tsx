@@ -133,7 +133,7 @@ const styles = StyleSheet.create({
     width: 56,
     height: 56,
     borderRadius: 28,
-    backgroundColor: '#007AFF',
+    backgroundColor: '#3B82F6',
     justifyContent: 'center',
     alignItems: 'center',
     shadowColor: '#000',
@@ -195,7 +195,7 @@ const styles = StyleSheet.create({
     color: '#666',
   },
   modalButtonPrimary: {
-    backgroundColor: '#007AFF',
+    backgroundColor: '#3B82F6',
   },
   modalButtonPrimaryText: {
     fontSize: 16,

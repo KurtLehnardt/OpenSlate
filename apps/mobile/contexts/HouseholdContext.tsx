@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from './AuthContext'
 
-interface Member {
+export interface Member {
   id: string
   name: string
   email: string | null
@@ -11,13 +11,13 @@ interface Member {
   avatar_url: string | null
 }
 
-interface Household {
+export interface Household {
   id: string
   name: string
   timezone: string
   location_zip: string | null
   location_name: string | null
-  settings: Record<string, any> | null
+  settings: Record<string, unknown> | null
 }
 
 interface HouseholdContextType {
@@ -25,15 +25,19 @@ interface HouseholdContextType {
   members: Member[]
   currentMember: Member | null
   isLoading: boolean
+  /** Alias: both `refetch` and `refresh` work. */
   refetch: () => Promise<void>
+  refresh: () => Promise<void>
 }
 
+const noop = async () => {}
 const HouseholdContext = createContext<HouseholdContextType>({
   household: null,
   members: [],
   currentMember: null,
   isLoading: true,
-  refetch: async () => {},
+  refetch: noop,
+  refresh: noop,
 })
 
 export function HouseholdProvider({ children }: { children: React.ReactNode }) {
@@ -85,8 +89,9 @@ export function HouseholdProvider({ children }: { children: React.ReactNode }) {
         .is('deleted_at', null)
 
       setMembers(allMembers || [])
-    } catch (err) {
-      console.error('Failed to fetch household:', err)
+    } catch (_err) {
+      // Household fetch failed — user may be offline or not yet in a household.
+      // Silently handle; the UI shows the onboarding flow when household is null.
     } finally {
       setIsLoading(false)
     }
@@ -104,6 +109,7 @@ export function HouseholdProvider({ children }: { children: React.ReactNode }) {
         currentMember,
         isLoading,
         refetch: fetchHousehold,
+        refresh: fetchHousehold,
       }}
     >
       {children}

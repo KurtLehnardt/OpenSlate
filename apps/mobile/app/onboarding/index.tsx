@@ -71,6 +71,7 @@ export default function OnboardingScreen() {
           style={[styles.button, styles.primaryButton]}
           onPress={() => setMode('create')}
           accessibilityRole="button"
+          accessibilityLabel="Create a Household"
         >
           <Text style={styles.primaryButtonText}>Create a Household</Text>
         </TouchableOpacity>
@@ -79,6 +80,7 @@ export default function OnboardingScreen() {
           style={[styles.button, styles.outlineButton]}
           onPress={() => setMode('join')}
           accessibilityRole="button"
+          accessibilityLabel="Join with Invite Code"
         >
           <Text style={styles.outlineButtonText}>Join with Invite Code</Text>
         </TouchableOpacity>
@@ -109,6 +111,8 @@ export default function OnboardingScreen() {
             style={[styles.button, styles.primaryButton]}
             onPress={handleCreate}
             disabled={loading}
+            accessibilityRole="button"
+            accessibilityLabel="Create household"
           >
             {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>Create</Text>}
           </TouchableOpacity>
@@ -128,6 +132,8 @@ export default function OnboardingScreen() {
             style={[styles.button, styles.primaryButton]}
             onPress={handleJoin}
             disabled={loading}
+            accessibilityRole="button"
+            accessibilityLabel="Join household"
           >
             <Text style={styles.primaryButtonText}>Join</Text>
           </TouchableOpacity>
@@ -137,6 +143,8 @@ export default function OnboardingScreen() {
       <TouchableOpacity
         style={styles.backButton}
         onPress={() => setMode('choose')}
+        accessibilityRole="button"
+        accessibilityLabel="Go back"
       >
         <Text style={styles.backText}>Back</Text>
       </TouchableOpacity>
@@ -154,6 +162,6 @@ const styles = StyleSheet.create({
   primaryButtonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
   outlineButton: { borderWidth: 1, borderColor: '#3B82F6' },
   outlineButtonText: { color: '#3B82F6', fontSize: 16, fontWeight: '600' },
-  backButton: { marginTop: 24, padding: 8 },
+  backButton: { marginTop: 24, padding: 8, minHeight: 44, justifyContent: 'center' as const },
   backText: { color: '#999', fontSize: 14 },
 })
