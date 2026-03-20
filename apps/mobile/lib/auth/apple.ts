@@ -32,10 +32,11 @@ export async function signInWithApple(): Promise<{ error?: string }> {
 
     if (error) return { error: error.message }
     return {}
-  } catch (err: any) {
-    if (err.code === 'ERR_REQUEST_CANCELED') {
+  } catch (err: unknown) {
+    const isCancel = err instanceof Error && 'code' in err && (err as { code: string }).code === 'ERR_REQUEST_CANCELED'
+    if (isCancel) {
       return { error: 'Sign in cancelled' }
     }
-    return { error: err.message || 'Apple sign in failed' }
+    return { error: err instanceof Error ? err.message : 'Apple sign in failed' }
   }
 }

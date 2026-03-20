@@ -44,7 +44,7 @@ interface EventFormProps {
   }
   members: Member[]
   isRecurring?: boolean
-  onSave: (values: any, editMode?: EditMode) => void
+  onSave: (values: Record<string, unknown>, editMode?: EditMode) => void
   onDelete?: (editMode?: EditMode) => void
   onCancel: () => void
 }
@@ -198,7 +198,7 @@ export default function EventForm({
         ActionSheetIOS.showActionSheetWithOptions(
           {
             options,
-            destructiveButtonIndex: action === 'delete' ? [0, 1, 2] as any : undefined,
+            destructiveButtonIndex: action === 'delete' ? 0 : undefined,
             cancelButtonIndex: 3,
           },
           (buttonIndex) => {

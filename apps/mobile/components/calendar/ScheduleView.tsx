@@ -110,7 +110,7 @@ export default function ScheduleView({
       result.push({
         title: formatSectionDate(key),
         dateKey: key,
-        data: dayEvents.length > 0 ? dayEvents : [{ id: `empty-${key}`, title: '', start_time: key, _empty: true } as any],
+        data: dayEvents.length > 0 ? dayEvents : [{ id: `empty-${key}`, title: '', start_time: key, _empty: true } as CalendarEvent & { _empty: boolean }],
       })
       cursor.setDate(cursor.getDate() + 1)
     }
@@ -145,7 +145,7 @@ export default function ScheduleView({
   )
 
   const renderItem = useCallback(
-    ({ item }: { item: any }) => {
+    ({ item }: { item: CalendarEvent & { _empty?: boolean } }) => {
       if (item._empty) {
         return (
           <View style={styles.emptyItem}>
@@ -154,7 +154,7 @@ export default function ScheduleView({
         )
       }
 
-      const event = item as CalendarEvent
+      const event = item
       return (
         <TouchableOpacity
           style={styles.eventItem}

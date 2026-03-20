@@ -110,7 +110,27 @@ async function migrateV1(database: SQLite.SQLiteDatabase) {
 /**
  * Write events to local SQLite cache
  */
-export async function cacheEvents(events: any[]) {
+interface CachedEvent {
+  id: string
+  household_id: string
+  member_id?: string | null
+  title: string
+  description?: string | null
+  start_time: string
+  end_time?: string | null
+  all_day?: boolean
+  location?: string | null
+  color_override?: string | null
+  recurrence_rule?: string | null
+  recurrence_parent_id?: string | null
+  reminder_minutes?: number | null
+  google_event_id?: string | null
+  synced_calendar_id?: string | null
+  created_at: string
+  updated_at: string
+}
+
+export async function cacheEvents(events: CachedEvent[]) {
   const db = await getDatabase()
   for (const event of events) {
     await db.runAsync(
@@ -127,7 +147,7 @@ export async function cacheEvents(events: any[]) {
  */
 export async function getCachedEvents(householdId: string, startDate: string, endDate: string) {
   const db = await getDatabase()
-  return db.getAllAsync<any>(
+  return db.getAllAsync<CachedEvent>(
     `SELECT * FROM events WHERE household_id = ? AND start_time >= ? AND start_time <= ? ORDER BY start_time`,
     [householdId, startDate, endDate]
   )

@@ -91,7 +91,7 @@ export default function EventDetailScreen() {
       if (!event) return
       await updateEvent.mutateAsync({
         id: event.id,
-        editMode: editMode as any,
+        editMode: editMode as 'this' | 'thisAndFollowing' | 'all' | undefined,
         ...values,
       })
       setShowEditForm(false)
@@ -105,7 +105,7 @@ export default function EventDetailScreen() {
       if (!event) return
       await deleteEvent.mutateAsync({
         id: event.id,
-        editMode: editMode as any,
+        editMode: editMode as 'this' | 'thisAndFollowing' | 'all' | undefined,
       })
       router.back()
     },

@@ -47,7 +47,7 @@ export async function signInWithGoogle(): Promise<{ error?: string }> {
     }
 
     return {}
-  } catch (err: any) {
-    return { error: err.message || 'Google sign in failed' }
+  } catch (err: unknown) {
+    return { error: err instanceof Error ? err.message : 'Google sign in failed' }
   }
 }
