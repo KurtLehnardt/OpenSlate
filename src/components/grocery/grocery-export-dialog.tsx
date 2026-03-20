@@ -349,11 +349,8 @@ export function GroceryExportDialog({
 
             {/* Current page items */}
             <div className="space-y-2">
-              {currentPageIndices.map((index) => {
+              {currentPageIndices.map((index, posInPage) => {
                 const isPantryStaple = pantryStapleIndices.includes(index)
-
-                // Show section headers at boundaries
-                const posInPage = currentPageIndices.indexOf(index)
                 const isFirstPantryOnPage = isPantryStaple && (posInPage === 0 || !pantryStapleIndices.includes(currentPageIndices[posInPage - 1]))
                 const isFirstRegularOnPage = !isPantryStaple && (posInPage === 0 || pantryStapleIndices.includes(currentPageIndices[posInPage - 1]))
 
