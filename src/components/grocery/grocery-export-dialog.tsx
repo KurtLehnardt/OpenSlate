@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
-import { Loader2, ShoppingCart, ExternalLink, QrCode, Check, X } from 'lucide-react'
+import { Loader2, ShoppingCart, ExternalLink, QrCode, Check, X, ChevronLeft, ChevronRight } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
@@ -36,6 +36,8 @@ interface GroceryExportDialogProps {
 
 type Step = 'loading' | 'review' | 'exporting' | 'success' | 'error'
 
+const ITEMS_PER_PAGE = 8
+
 export function GroceryExportDialog({
   open,
   onOpenChange,
@@ -55,6 +57,7 @@ export function GroceryExportDialog({
   const [estimatedDelivery, setEstimatedDelivery] = useState<string | null>(null)
   const [totalCents, setTotalCents] = useState<number>(0)
   const [showQr, setShowQr] = useState(false)
+  const [currentPage, setCurrentPage] = useState(0)
 
   const router = useRouter()
   const config = getServiceConfig(serviceName)
@@ -81,6 +84,32 @@ export function GroceryExportDialog({
     return { pantryStapleIndices: pantry, regularIndices: regular }
   }, [items, normalizedItems])
 
+  // Combine all indices for pagination: pantry staples first, then regular
+  const allOrderedIndices = useMemo(() => {
+    return [...pantryStapleIndices, ...regularIndices]
+  }, [pantryStapleIndices, regularIndices])
+
+  const totalPages = Math.max(1, Math.ceil(allOrderedIndices.length / ITEMS_PER_PAGE))
+
+  const currentPageIndices = useMemo(() => {
+    const start = currentPage * ITEMS_PER_PAGE
+    return allOrderedIndices.slice(start, start + ITEMS_PER_PAGE)
+  }, [allOrderedIndices, currentPage])
+
+  // Determine which section labels to show on the current page
+  const pageContext = useMemo(() => {
+    const start = currentPage * ITEMS_PER_PAGE
+    const end = start + ITEMS_PER_PAGE
+    const pantryCount = pantryStapleIndices.length
+
+    const showPantryHeader = start < pantryCount
+    const showRegularHeader = end > pantryCount && regularIndices.length > 0
+    // Index within allOrderedIndices where regular items start
+    const regularStartInPage = Math.max(0, pantryCount - start)
+
+    return { showPantryHeader, showRegularHeader, regularStartInPage, pantryCount }
+  }, [currentPage, pantryStapleIndices.length, regularIndices.length])
+
   useEffect(() => {
     if (!open) return
     setStep('loading')
@@ -88,6 +117,7 @@ export function GroceryExportDialog({
     setCheckoutUrl(null)
     setShowQr(false)
     setNormalizedItems(null)
+    setCurrentPage(0)
 
     async function loadPreview() {
       try {
@@ -112,7 +142,6 @@ export function GroceryExportDialog({
         setItems(result.items)
         if (result.normalizedItems) {
           setNormalizedItems(result.normalizedItems)
-          // Regular items start checked, pantry staples start unchecked
           const initialSelected = new Set<number>()
           result.normalizedItems.forEach((ni, i) => {
             if (!ni.isPantryStaple) {
@@ -121,7 +150,6 @@ export function GroceryExportDialog({
           })
           setSelectedItems(initialSelected)
         } else {
-          // No AI normalization — select all
           setSelectedItems(new Set(result.items.map((_, i) => i)))
         }
         setStep('review')
@@ -251,9 +279,12 @@ export function GroceryExportDialog({
     )
   }
 
+  const pageStart = currentPage * ITEMS_PER_PAGE
+  const pageEnd = Math.min(pageStart + ITEMS_PER_PAGE, allOrderedIndices.length)
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg max-h-[85vh] sm:!max-h-[85vh] grid grid-rows-[auto_minmax(0,1fr)_auto] gap-4">
+      <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <ShoppingCart className="size-5" style={{ color: brandColor }} />
@@ -266,165 +297,196 @@ export function GroceryExportDialog({
           )}
         </DialogHeader>
 
-        <div className="overflow-y-auto -mr-4 pr-4">
-          {/* Loading */}
-          {step === 'loading' && (
-            <div className="flex flex-col items-center justify-center py-12 gap-3">
-              <Loader2 className="size-8 animate-spin text-muted-foreground" />
-              <p className="text-sm text-muted-foreground">Matching items to {displayName} catalog...</p>
-            </div>
-          )}
+        {/* Loading */}
+        {step === 'loading' && (
+          <div className="flex flex-col items-center justify-center py-12 gap-3">
+            <Loader2 className="size-8 animate-spin text-muted-foreground" />
+            <p className="text-sm text-muted-foreground">Matching items to {displayName} catalog...</p>
+          </div>
+        )}
 
-          {/* Error */}
-          {step === 'error' && (
-            <div className="flex flex-col items-center justify-center py-12 gap-3">
-              <X className="size-8 text-destructive" />
-              <p className="text-sm text-destructive">{error}</p>
-              <div className="flex gap-2">
-                <Button
-                  variant="outline"
-                  className="min-h-[48px]"
-                  onClick={() => onOpenChange(false)}
-                >
-                  Close
-                </Button>
-                <Button
-                  className="min-h-[48px]"
-                  onClick={() => {
-                    onOpenChange(false)
-                    router.push('/household/settings')
-                  }}
-                >
-                  Go to Settings
-                </Button>
-              </div>
+        {/* Error */}
+        {step === 'error' && (
+          <div className="flex flex-col items-center justify-center py-12 gap-3">
+            <X className="size-8 text-destructive" />
+            <p className="text-sm text-destructive">{error}</p>
+            <div className="flex gap-2">
+              <Button
+                variant="outline"
+                className="min-h-[48px]"
+                onClick={() => onOpenChange(false)}
+              >
+                Close
+              </Button>
+              <Button
+                className="min-h-[48px]"
+                onClick={() => {
+                  onOpenChange(false)
+                  router.push('/household/settings')
+                }}
+              >
+                Go to Settings
+              </Button>
             </div>
-          )}
+          </div>
+        )}
 
-          {/* Review matched products */}
-          {step === 'review' && (
-            <div className="space-y-2">
+        {/* Review matched products — PAGINATED */}
+        {step === 'review' && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
               <button
                 type="button"
                 onClick={toggleAll}
-                className="text-sm text-primary hover:underline mb-2"
+                className="text-sm text-primary hover:underline"
               >
                 {selectedItems.size === items.length ? 'Deselect all' : 'Select all'}
               </button>
+              <span className="text-xs text-muted-foreground">
+                {pageStart + 1}–{pageEnd} of {allOrderedIndices.length} items
+              </span>
+            </div>
 
-              {/* Pantry staples section */}
-              {pantryStapleIndices.length > 0 && (
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2 pt-2 pb-1">
-                    <h3 className="text-sm font-semibold text-muted-foreground">
-                      Do you have these at home?
-                    </h3>
+            {/* Current page items */}
+            <div className="space-y-2">
+              {currentPageIndices.map((index, posInPage) => {
+                const isPantryStaple = pantryStapleIndices.includes(index)
+                const isFirstPantryOnPage = isPantryStaple && (posInPage === 0 || !pantryStapleIndices.includes(currentPageIndices[posInPage - 1]))
+                const isFirstRegularOnPage = !isPantryStaple && (posInPage === 0 || pantryStapleIndices.includes(currentPageIndices[posInPage - 1]))
+
+                return (
+                  <div key={index}>
+                    {isFirstPantryOnPage && pageContext.showPantryHeader && (
+                      <div className="flex items-center gap-2 pt-1 pb-2">
+                        <h3 className="text-sm font-semibold text-muted-foreground">
+                          Do you have these at home?
+                        </h3>
+                      </div>
+                    )}
+                    {isFirstRegularOnPage && pageContext.showRegularHeader && pantryStapleIndices.length > 0 && (
+                      <div className="flex items-center gap-2 pt-2 pb-2">
+                        <h3 className="text-sm font-semibold text-muted-foreground">
+                          Items to buy
+                        </h3>
+                      </div>
+                    )}
+                    {renderItemRow(items[index], index, isPantryStaple)}
                   </div>
-                  {pantryStapleIndices.map((index) =>
-                    renderItemRow(items[index], index, true)
-                  )}
-                </div>
-              )}
+                )
+              })}
+            </div>
 
-              {/* Regular items section */}
-              {regularIndices.length > 0 && (
-                <div className="space-y-2">
-                  {pantryStapleIndices.length > 0 && (
-                    <div className="flex items-center gap-2 pt-3 pb-1">
-                      <h3 className="text-sm font-semibold text-muted-foreground">
-                        Items to buy
-                      </h3>
-                    </div>
-                  )}
-                  {regularIndices.map((index) =>
-                    renderItemRow(items[index], index, false)
-                  )}
-                </div>
-              )}
+            {items.length === 0 && (
+              <p className="text-center text-sm text-muted-foreground py-8">
+                No matching products found.
+              </p>
+            )}
 
-              {items.length === 0 && (
-                <p className="text-center text-sm text-muted-foreground py-8">
-                  No matching products found.
+            {/* Pagination controls */}
+            {totalPages > 1 && (
+              <div className="flex items-center justify-between pt-2 border-t">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="min-h-[40px] gap-1"
+                  onClick={() => setCurrentPage((p) => Math.max(0, p - 1))}
+                  disabled={currentPage === 0}
+                >
+                  <ChevronLeft className="size-4" />
+                  Previous
+                </Button>
+                <span className="text-sm text-muted-foreground">
+                  Page {currentPage + 1} of {totalPages}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="min-h-[40px] gap-1"
+                  onClick={() => setCurrentPage((p) => Math.min(totalPages - 1, p + 1))}
+                  disabled={currentPage === totalPages - 1}
+                >
+                  Next
+                  <ChevronRight className="size-4" />
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Exporting */}
+        {step === 'exporting' && (
+          <div className="flex flex-col items-center justify-center py-12 gap-3">
+            <Loader2 className="size-8 animate-spin" style={{ color: brandColor }} />
+            <p className="text-sm text-muted-foreground">Creating your {displayName} cart...</p>
+          </div>
+        )}
+
+        {/* Success */}
+        {step === 'success' && (
+          <div className="space-y-6 py-4">
+            <div className="flex flex-col items-center gap-3">
+              <div className="size-12 rounded-full bg-green-100 dark:bg-green-900/30 flex items-center justify-center">
+                <Check className="size-6 text-green-600" />
+              </div>
+              <p className="font-medium text-lg">Cart Ready!</p>
+              {totalCents > 0 && (
+                <p className="text-sm text-muted-foreground">
+                  Estimated total: {formatPrice(totalCents)}
+                </p>
+              )}
+              {estimatedDelivery && (
+                <p className="text-sm text-muted-foreground">
+                  Estimated delivery:{' '}
+                  {new Date(estimatedDelivery).toLocaleString('en-US', {
+                    hour: 'numeric',
+                    minute: '2-digit',
+                    hour12: true,
+                  })}
                 </p>
               )}
             </div>
-          )}
 
-          {/* Exporting */}
-          {step === 'exporting' && (
-            <div className="flex flex-col items-center justify-center py-12 gap-3">
-              <Loader2 className="size-8 animate-spin" style={{ color: brandColor }} />
-              <p className="text-sm text-muted-foreground">Creating your {displayName} cart...</p>
-            </div>
-          )}
+            {checkoutUrl && (
+              <div className="space-y-3">
+                <a
+                  href={checkoutUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`flex items-center justify-center gap-2 w-full min-h-[48px] rounded-xl ${bgClass} text-white font-medium ${hoverBgClass} transition-colors`}
+                >
+                  <ExternalLink className="size-4" />
+                  Open in {displayName}
+                </a>
 
-          {/* Success */}
-          {step === 'success' && (
-            <div className="space-y-6 py-4">
-              <div className="flex flex-col items-center gap-3">
-                <div className="size-12 rounded-full bg-green-100 dark:bg-green-900/30 flex items-center justify-center">
-                  <Check className="size-6 text-green-600" />
-                </div>
-                <p className="font-medium text-lg">Cart Ready!</p>
-                {totalCents > 0 && (
-                  <p className="text-sm text-muted-foreground">
-                    Estimated total: {formatPrice(totalCents)}
-                  </p>
-                )}
-                {estimatedDelivery && (
-                  <p className="text-sm text-muted-foreground">
-                    Estimated delivery:{' '}
-                    {new Date(estimatedDelivery).toLocaleString('en-US', {
-                      hour: 'numeric',
-                      minute: '2-digit',
-                      hour12: true,
-                    })}
-                  </p>
+                <Button
+                  variant="outline"
+                  className="w-full min-h-[48px] gap-2"
+                  onClick={() => setShowQr(!showQr)}
+                >
+                  <QrCode className="size-4" />
+                  {showQr ? 'Hide' : 'Show'} QR Code
+                </Button>
+
+                {showQr && (
+                  <div className="flex flex-col items-center gap-2 p-4 bg-background rounded-xl border">
+                    <img
+                      src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(
+                        checkoutUrl
+                      )}`}
+                      alt={`QR code to ${displayName} cart`}
+                      width={200}
+                      height={200}
+                      className="rounded"
+                    />
+                    <p className="text-xs text-muted-foreground text-center">
+                      Scan with your phone to checkout on {displayName}
+                    </p>
+                  </div>
                 )}
               </div>
-
-              {checkoutUrl && (
-                <div className="space-y-3">
-                  <a
-                    href={checkoutUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className={`flex items-center justify-center gap-2 w-full min-h-[48px] rounded-xl ${bgClass} text-white font-medium ${hoverBgClass} transition-colors`}
-                  >
-                    <ExternalLink className="size-4" />
-                    Open in {displayName}
-                  </a>
-
-                  <Button
-                    variant="outline"
-                    className="w-full min-h-[48px] gap-2"
-                    onClick={() => setShowQr(!showQr)}
-                  >
-                    <QrCode className="size-4" />
-                    {showQr ? 'Hide' : 'Show'} QR Code
-                  </Button>
-
-                  {showQr && (
-                    <div className="flex flex-col items-center gap-2 p-4 bg-background rounded-xl border">
-                      <img
-                        src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(
-                          checkoutUrl
-                        )}`}
-                        alt={`QR code to ${displayName} cart`}
-                        width={200}
-                        height={200}
-                        className="rounded"
-                      />
-                      <p className="text-xs text-muted-foreground text-center">
-                        Scan with your phone to checkout on {displayName}
-                      </p>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
+            )}
+          </div>
+        )}
 
         {/* Footer */}
         {step === 'review' && (
