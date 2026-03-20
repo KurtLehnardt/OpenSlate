@@ -217,7 +217,7 @@ export async function getPreferredDeliveryService(householdId: string): Promise<
   if (service === 'walmart' || service === 'instacart' || service === 'amazon_fresh' || service === 'kroger' || service === 'none') {
     return service
   }
-  return 'walmart'
+  return 'kroger'
 }
 
 // ---------------------------------------------------------------------------

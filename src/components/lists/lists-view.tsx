@@ -28,7 +28,7 @@ export function ListsView({ initialLists, initialItems, initialSelectedListId }:
   const householdSettings = (household.settings && typeof household.settings === 'object' && !Array.isArray(household.settings))
     ? (household.settings as Record<string, unknown>)
     : {}
-  const preferredDeliveryService = (householdSettings.preferred_delivery_service as GroceryService) ?? 'walmart'
+  const preferredDeliveryService = (householdSettings.preferred_delivery_service as GroceryService) ?? 'kroger'
   const [lists, setLists] = useState<ListWithCounts[]>(initialLists)
   const [selectedListId, setSelectedListId] = useState<string | null>(initialSelectedListId)
   const [items, setItems] = useState<ListItem[]>(initialItems)
