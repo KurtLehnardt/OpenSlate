@@ -74,12 +74,16 @@ function roundTo5Min(time: string): string {
   return `${String(h).padStart(2, '0')}:${String(rounded).padStart(2, '0')}`
 }
 
-function addMinutesToTime(time: string, minutes: number): string {
+function addMinutesToTime(time: string, minutes: number): { time: string; crossesMidnight: boolean } {
   const [h, m] = time.split(':').map(Number)
   const totalMin = h * 60 + m + minutes
+  const crossesMidnight = totalMin >= 24 * 60
   const newH = Math.floor(totalMin / 60) % 24
   const newM = totalMin % 60
-  return `${String(newH).padStart(2, '0')}:${String(newM).padStart(2, '0')}`
+  return {
+    time: `${String(newH).padStart(2, '0')}:${String(newM).padStart(2, '0')}`,
+    crossesMidnight,
+  }
 }
 
 function parseRecurrenceType(rule: string | null): RecurrenceType {
@@ -148,7 +152,7 @@ export function EventFormDialog({
   const initialStartTime = event ? roundTo5Min(formatTimeForInput(event.start_time)) : '09:00'
   const initialEndTime = event?.end_time
     ? roundTo5Min(formatTimeForInput(event.end_time))
-    : addMinutesToTime('09:00', defaultDurationMinutes)
+    : addMinutesToTime('09:00', defaultDurationMinutes).time
 
   const [startTime, setStartTime] = useState(initialStartTime)
   const [endTime, setEndTime] = useState(initialEndTime)
@@ -157,7 +161,18 @@ export function EventFormDialog({
     setStartTime(newStart)
     // Auto-set end time based on default duration (only if not editing)
     if (!isEditing) {
-      setEndTime(addMinutesToTime(newStart, defaultDurationMinutes))
+      const result = addMinutesToTime(newStart, defaultDurationMinutes)
+      setEndTime(result.time)
+      // If end time crosses midnight, bump end date to next day
+      if (result.crossesMidnight) {
+        const startDateInput = document.querySelector<HTMLInputElement>('input[name="start_date"]')
+        const endDateInput = document.querySelector<HTMLInputElement>('input[name="end_date"]')
+        if (startDateInput?.value && endDateInput) {
+          const nextDay = new Date(startDateInput.value + 'T12:00:00')
+          nextDay.setDate(nextDay.getDate() + 1)
+          endDateInput.value = nextDay.toISOString().split('T')[0]
+        }
+      }
     }
   }
 
