@@ -229,13 +229,23 @@ export function Screensaver() {
   // Advance to next item
   const advanceToNext = useCallback(() => {
     if (photos.length <= 1) return
-    if (transitionTimeoutRef.current) clearTimeout(transitionTimeoutRef.current)
-    setShowNext(true)
-    setNextIndex((prev) => (prev + 1) % photos.length)
+    if (transitionTimeoutRef.current) return // transition already in progress
 
-    // After transition completes, swap current to next
+    // Clear the cycling interval — it will be restarted after the transition
+    if (intervalRef.current) {
+      clearInterval(intervalRef.current)
+      intervalRef.current = null
+    }
+
+    setShowNext(true)
+
+    // After transition completes, swap current to next and restart interval
     transitionTimeoutRef.current = setTimeout(() => {
-      setCurrentIndex((prev) => (prev + 1) % photos.length)
+      setCurrentIndex((prev) => {
+        const next = (prev + 1) % photos.length
+        setNextIndex((next + 1) % photos.length)
+        return next
+      })
       setShowNext(false)
       transitionTimeoutRef.current = null
     }, 1200)
@@ -253,6 +263,7 @@ export function Screensaver() {
   }, [isActive, currentIndex, photos])
 
   // Photo cycling — only for photo items (videos advance on onEnded)
+  // Depends on currentIndex so the interval restarts after each transition completes
   useEffect(() => {
     if (!isActive || photos.length <= 1) return
 
@@ -273,7 +284,7 @@ export function Screensaver() {
       if (intervalRef.current) clearInterval(intervalRef.current)
       if (transitionTimeoutRef.current) clearTimeout(transitionTimeoutRef.current)
     }
-  }, [isActive, photos.length, interval, currentIsVideo, advanceToNext])
+  }, [isActive, photos.length, interval, currentIsVideo, currentIndex, advanceToNext])
 
   // Reset indices when becoming active
   useEffect(() => {
