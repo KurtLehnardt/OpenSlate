@@ -1,0 +1,11 @@
+appId: com.skylite.app
+---
+- tapOn:
+    id: "More options tab"
+- tapOn:
+    text: "Sign Out"
+- tapOn:
+    text: "Sign Out"
+- assertVisible:
+    text: "Sign in with email"
+    timeout: 10000

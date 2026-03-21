@@ -1,0 +1,11 @@
+appId: com.skylite.app
+name: Full User Journey
+---
+- runFlow: 01_tab_navigation.yaml
+- runFlow: 02_calendar_crud.yaml
+- runFlow: 03_tasks_crud.yaml
+- runFlow: 04_lists_crud.yaml
+- runFlow: 05_meals_crud.yaml
+- runFlow: 06_settings_navigation.yaml
+- runFlow: 07_theme_color.yaml
+- runFlow: 08_sign_out.yaml

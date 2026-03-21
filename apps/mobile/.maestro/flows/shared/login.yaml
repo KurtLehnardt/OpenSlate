@@ -1,0 +1,16 @@
+appId: com.skylite.app
+---
+- launchApp
+- assertVisible:
+    text: "Sign in with email"
+- tapOn:
+    id: "Email input"
+- inputText: ${TEST_EMAIL}
+- tapOn:
+    id: "Password input"
+- inputText: ${TEST_PASSWORD}
+- tapOn:
+    text: "Sign in with email"
+- assertVisible:
+    id: "Calendar tab"
+    timeout: 10000
