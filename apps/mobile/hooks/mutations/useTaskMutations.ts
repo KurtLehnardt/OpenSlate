@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { queueMutation } from '../../lib/offline-queue';
 import { useHousehold } from '../../contexts/HouseholdContext';
+import { generateId } from '../../lib/utils';
 import type { Task } from '@skylite/shared';
 
 type CreateTaskInput = {
@@ -27,6 +28,7 @@ export function useCreateTask() {
         table: 'tasks',
         operation: 'insert',
         data: {
+          id: generateId(),
           household_id: household.id,
           title: input.title,
           description: input.description ?? null,
@@ -93,6 +95,7 @@ export function useCompleteTask() {
         table: 'task_completions',
         operation: 'insert',
         data: {
+          id: generateId(),
           task_id: task.id,
           member_id: currentMember.id,
           stars_earned: task.star_value,

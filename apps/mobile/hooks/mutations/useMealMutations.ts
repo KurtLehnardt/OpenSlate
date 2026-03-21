@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { queueMutation } from '../../lib/offline-queue';
 import { useHousehold } from '../../contexts/HouseholdContext';
+import { generateId } from '../../lib/utils';
 import type { MealType } from '@skylite/shared';
 
 export function usePlanMeal() {
@@ -24,6 +25,7 @@ export function usePlanMeal() {
         table: 'meals',
         operation: 'upsert',
         data: {
+          id: generateId(),
           household_id: household.id,
           date,
           meal_type: mealType,
@@ -82,6 +84,7 @@ export function useCreateRecipe() {
         table: 'recipes',
         operation: 'insert',
         data: {
+          id: generateId(),
           household_id: household.id,
           title,
           description: description ?? null,

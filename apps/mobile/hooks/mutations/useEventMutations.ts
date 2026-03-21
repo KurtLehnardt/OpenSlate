@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { queueMutation } from '../../lib/offline-queue'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useAuth } from '../../contexts/AuthContext'
+import { generateId } from '../../lib/utils'
 
 export function useCreateEvent() {
   const queryClient = useQueryClient()
@@ -20,10 +21,11 @@ export function useCreateEvent() {
       recurrence_rule?: string
       reminder_minutes?: number
     }) => {
-      const id = crypto.randomUUID()
+      if (!household?.id) throw new Error('No household')
+      const id = generateId()
       await queueMutation('events', 'insert', {
         id,
-        household_id: household?.id,
+        household_id: household.id,
         ...event,
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
@@ -55,7 +57,7 @@ export function useUpdateEvent() {
       }
       // For 'this' mode: create an exception instance
       else if (editMode === 'this') {
-        const exceptionId = crypto.randomUUID()
+        const exceptionId = generateId()
         await queueMutation('events', 'insert', {
           id: exceptionId,
           ...updates,
@@ -74,7 +76,7 @@ export function useUpdateEvent() {
           updated_at: new Date().toISOString(),
         })
         // Create new series from this date forward
-        const newId = crypto.randomUUID()
+        const newId = generateId()
         await queueMutation('events', 'insert', {
           id: newId,
           ...updates,

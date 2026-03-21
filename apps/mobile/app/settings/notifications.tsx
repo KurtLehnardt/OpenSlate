@@ -85,15 +85,9 @@ export default function NotificationPreferencesScreen() {
       ...updated,
     }
 
+    // Queue for offline support — the offline queue flushes when online
     await queueMutation('notification_preferences', 'upsert', payload)
 
-    const { error } = await supabase
-      .from('notification_preferences')
-      .upsert(payload, { onConflict: 'member_id' })
-
-    if (error) {
-      Alert.alert('Save Error', 'Failed to save notification preferences. Changes will sync when online.')
-    }
     setSaving(false)
   }
 

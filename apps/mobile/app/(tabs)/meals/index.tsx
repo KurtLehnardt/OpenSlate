@@ -11,6 +11,7 @@ import {
   FlatList,
   ActivityIndicator,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useHousehold } from '../../../contexts/HouseholdContext';
 import { useTheme } from '../../../contexts/ThemeContext';
@@ -127,6 +128,7 @@ export default function MealsScreen() {
   }
 
   return (
+    <SafeAreaView style={{flex: 1}} edges={['top']}>
     <View style={styles.container}>
       {/* Week navigation */}
       <View style={styles.weekNav}>
@@ -260,6 +262,7 @@ export default function MealsScreen() {
         </View>
       </Modal>
     </View>
+    </SafeAreaView>
   );
 }
 

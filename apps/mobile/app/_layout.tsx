@@ -10,6 +10,7 @@ import { ThemeProvider } from '../contexts/ThemeContext'
 import { ForceUpdateModal } from '../components/ForceUpdateModal'
 import { usePushRegistration } from '../hooks/usePushRegistration'
 import { useNetworkSync } from '../hooks/useNetworkSync'
+import { useRealtime } from '../hooks/useRealtime'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 
 // Lazy-load notifications to avoid crash in Expo Go on Android (SDK 53+)
@@ -63,6 +64,9 @@ function RootLayoutInner() {
 
   // Flush offline queue when network is restored
   useNetworkSync()
+
+  // Subscribe to Supabase Realtime for household data changes
+  useRealtime()
 
   useEffect(() => {
     if (!Notifications) return

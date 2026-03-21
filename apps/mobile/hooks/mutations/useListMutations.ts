@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { queueMutation } from '../../lib/offline-queue';
 import { useHousehold } from '../../contexts/HouseholdContext';
+import { generateId } from '../../lib/utils';
 
 export function useCreateList() {
   const queryClient = useQueryClient();
@@ -12,7 +13,7 @@ export function useCreateList() {
       await queueMutation({
         table: 'lists',
         operation: 'insert',
-        data: { household_id: household.id, name },
+        data: { id: generateId(), household_id: household.id, name },
       });
     },
     onSuccess: () => {
@@ -69,6 +70,7 @@ export function useAddItem() {
         table: 'list_items',
         operation: 'insert',
         data: {
+          id: generateId(),
           list_id: listId,
           text,
           sort_order: sortOrder ?? 0,

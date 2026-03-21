@@ -96,6 +96,7 @@ export default function LoginScreen() {
             autoComplete="email"
             textContentType="emailAddress"
             accessibilityLabelledBy="emailLabel"
+            accessibilityLabel="Email input"
             editable={!loading}
           />
 
@@ -109,6 +110,7 @@ export default function LoginScreen() {
             autoComplete="password"
             textContentType="password"
             accessibilityLabelledBy="passwordLabel"
+            accessibilityLabel="Password input"
             editable={!loading}
           />
 

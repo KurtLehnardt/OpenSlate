@@ -7,6 +7,7 @@ import {
   ScrollView,
   Alert,
 } from 'react-native'
+import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
 import Constants from 'expo-constants'
 import { useAuth } from '../../../contexts/AuthContext'
@@ -172,6 +173,7 @@ export default function MoreScreen() {
   ]
 
   return (
+    <SafeAreaView style={{flex: 1}} edges={['top']}>
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <Text style={styles.screenTitle}>More</Text>
 
@@ -223,6 +225,7 @@ export default function MoreScreen() {
         </View>
       ))}
     </ScrollView>
+    </SafeAreaView>
   )
 }
 

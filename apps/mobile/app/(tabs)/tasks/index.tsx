@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { View, Text, FlatList, TouchableOpacity, StyleSheet, RefreshControl } from 'react-native';
+import { View, Text, FlatList, TouchableOpacity, StyleSheet, RefreshControl, Platform } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTasksQuery } from '../../../hooks/queries/useTasksQuery';
 import { useHousehold } from '../../../contexts/HouseholdContext';
 import { useTheme } from '../../../contexts/ThemeContext';
@@ -9,10 +10,14 @@ import type { TaskWithCompletions } from '../../../hooks/queries/useTasksQuery';
 
 type Filter = 'mine' | 'all' | string;
 
+const TAB_BAR_HEIGHT = 49;
+
 export default function TasksScreen() {
   const { data: tasks, isLoading, refetch } = useTasksQuery();
   const { currentMember } = useHousehold();
   const { accent } = useTheme();
+  const insets = useSafeAreaInsets();
+  const fabBottom = Platform.OS === 'ios' ? TAB_BAR_HEIGHT + insets.bottom + 16 : 24;
   const [filter, setFilter] = useState<Filter>('all');
   const [showForm, setShowForm] = useState(false);
   const [editingTask, setEditingTask] = useState<TaskWithCompletions | null>(null);
@@ -58,6 +63,7 @@ export default function TasksScreen() {
   );
 
   return (
+    <SafeAreaView style={{flex: 1}} edges={['top']}>
     <View style={styles.container}>
       {/* Filter bar */}
       <View style={styles.filterBar} accessibilityRole="tablist">
@@ -104,7 +110,7 @@ export default function TasksScreen() {
 
       {/* FAB */}
       <TouchableOpacity
-        style={[styles.fab, { backgroundColor: accent }]}
+        style={[styles.fab, { backgroundColor: accent, bottom: fabBottom }]}
         onPress={() => { setEditingTask(null); setShowForm(true); }}
         accessibilityRole="button"
         accessibilityLabel="Create new task"
@@ -114,6 +120,7 @@ export default function TasksScreen() {
 
       <TaskForm visible={showForm} onClose={handleCloseForm} editTask={editingTask} />
     </View>
+    </SafeAreaView>
   );
 }
 

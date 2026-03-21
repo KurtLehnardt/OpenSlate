@@ -9,7 +9,6 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native'
-import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { queueMutation } from '../../lib/offline-queue'
@@ -43,20 +42,11 @@ export default function ProfileScreen() {
       color,
     }
 
-    // Queue for offline support
+    // Queue for offline support — the offline queue flushes when online
     await queueMutation('members', 'update', payload, { id: currentMember.id })
 
-    const { error } = await supabase
-      .from('members')
-      .update(payload)
-      .eq('id', currentMember.id)
-
-    if (error) {
-      Alert.alert('Error', 'Failed to update profile. Changes will sync when online.')
-    } else {
-      await refresh()
-      Alert.alert('Saved', 'Profile updated successfully.')
-    }
+    await refresh()
+    Alert.alert('Saved', 'Profile updated. Changes will sync when online if needed.')
 
     setSaving(false)
   }

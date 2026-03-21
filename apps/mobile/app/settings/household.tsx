@@ -10,7 +10,6 @@ import {
   ActivityIndicator,
   FlatList,
 } from 'react-native'
-import { supabase } from '../../lib/supabase'
 import { useHousehold, Member } from '../../contexts/HouseholdContext'
 import { ParentalLock } from '../../components/ParentalLock'
 import { queueMutation } from '../../lib/offline-queue'
@@ -59,19 +58,11 @@ export default function HouseholdSettingsScreen() {
       },
     }
 
+    // Queue for offline support — the offline queue flushes when online
     await queueMutation('households', 'update', payload, { id: household.id })
 
-    const { error } = await supabase
-      .from('households')
-      .update(payload)
-      .eq('id', household.id)
-
-    if (error) {
-      Alert.alert('Error', 'Failed to save settings. Changes will sync when online.')
-    } else {
-      await refresh()
-      Alert.alert('Saved', 'Household settings updated.')
-    }
+    await refresh()
+    Alert.alert('Saved', 'Household settings updated. Changes will sync when online if needed.')
 
     setSaving(false)
   }

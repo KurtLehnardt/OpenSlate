@@ -10,7 +10,7 @@ import {
   Modal,
   Platform,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useListsQuery, type ListWithItems } from '../../../hooks/queries/useListsQuery';
 import { useCreateList } from '../../../hooks/mutations/useListMutations';
 import { ListCard } from '../../../components/lists/ListCard';
@@ -45,6 +45,7 @@ export default function ListsScreen() {
   );
 
   return (
+    <SafeAreaView style={{flex: 1}} edges={['top']}>
     <View style={styles.container}>
       <FlatList
         data={lists ?? []}
@@ -105,6 +106,7 @@ export default function ListsScreen() {
         </View>
       </Modal>
     </View>
+    </SafeAreaView>
   );
 }
 

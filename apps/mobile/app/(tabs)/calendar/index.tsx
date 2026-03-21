@@ -6,7 +6,9 @@ import {
   StyleSheet,
   Modal,
   SafeAreaView,
+  Platform,
 } from 'react-native'
+import { SafeAreaView as SAView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
 import { formatDateForInput } from '@skylite/shared'
 import { useHousehold } from '../../../contexts/HouseholdContext'
@@ -48,10 +50,14 @@ function getMonthRange(date: Date): { start: string; end: string } {
   }
 }
 
+const TAB_BAR_HEIGHT = 49
+
 export default function CalendarScreen() {
   const router = useRouter()
   const { household, members } = useHousehold()
   const { accent } = useTheme()
+  const insets = useSafeAreaInsets()
+  const fabBottom = Platform.OS === 'ios' ? TAB_BAR_HEIGHT + insets.bottom + 16 : 24
 
   const [viewType, setViewType] = useState<CalendarViewType>('month')
   const [selectedDate, setSelectedDate] = useState(new Date())
@@ -151,6 +157,7 @@ export default function CalendarScreen() {
   }, [])
 
   return (
+    <SAView style={{flex: 1}} edges={['top']}>
     <View style={styles.container} accessible accessibilityLabel="Calendar screen">
       {/* View Switcher */}
       <View style={styles.viewSwitcher}>
@@ -214,7 +221,7 @@ export default function CalendarScreen() {
 
       {/* Today Button */}
       <TouchableOpacity
-        style={[styles.todayButton, { borderColor: accent }]}
+        style={[styles.todayButton, { borderColor: accent, bottom: fabBottom }]}
         onPress={handleJumpToToday}
         accessibilityLabel="Jump to today"
         accessibilityRole="button"
@@ -224,7 +231,7 @@ export default function CalendarScreen() {
 
       {/* FAB - Create Event */}
       <TouchableOpacity
-        style={[styles.fab, { backgroundColor: accent }]}
+        style={[styles.fab, { backgroundColor: accent, bottom: fabBottom }]}
         onPress={() => {
           setNewEventDefaults(null)
           setShowEventForm(true)
@@ -262,6 +269,7 @@ export default function CalendarScreen() {
         </SafeAreaView>
       </Modal>
     </View>
+    </SAView>
   )
 }
 
