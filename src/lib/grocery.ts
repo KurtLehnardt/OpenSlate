@@ -353,6 +353,17 @@ export async function matchListItemsToProducts(
       const batchResults = await Promise.allSettled(
         batch.map(item => krogerSearchProducts(item.text, locationId!, accessToken))
       )
+
+      // Check if any request failed with an auth error (expired token).
+      // If so, the caller should catch the thrown error, refresh the token,
+      // and retry the entire call.
+      const authFailed = batchResults.some(
+        r => r.status === 'rejected' && r.reason instanceof Error && r.reason.message.includes('authentication')
+      )
+      if (authFailed) {
+        throw new Error('Kroger authentication failed')
+      }
+
       for (let j = 0; j < batchResults.length; j++) {
         const result = batchResults[j]
         if (result.status === 'fulfilled' && result.value.length > 0) {

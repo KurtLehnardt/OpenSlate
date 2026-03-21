@@ -214,6 +214,31 @@ async function getDecryptedToken(householdId: string): Promise<{
 
   try {
     const accessToken = decrypt(connection.oauth_token)
+    const serviceType = (connection as Record<string, unknown>).service_type as string | undefined
+
+    // Kroger access tokens expire after 30 minutes. Proactively refresh
+    // on every use so we never hand an expired token to the API.
+    if (serviceType === 'kroger' && connection.oauth_refresh_token) {
+      try {
+        const refreshToken = decrypt(connection.oauth_refresh_token)
+        const newTokens = await refreshKrogerToken(refreshToken)
+
+        await admin
+          .from('walmart_connections')
+          .update({
+            oauth_token: encrypt(newTokens.access_token),
+            oauth_refresh_token: encrypt(newTokens.refresh_token ?? refreshToken),
+          })
+          .eq('id', connection.id)
+
+        return { accessToken: newTokens.access_token, connectionId: connection.id }
+      } catch {
+        // Refresh failed — fall through and return the existing token
+        // (it might still be valid if <30 min old)
+        return { accessToken, connectionId: connection.id }
+      }
+    }
+
     return { accessToken, connectionId: connection.id }
   } catch {
     if (connection.oauth_refresh_token) {
