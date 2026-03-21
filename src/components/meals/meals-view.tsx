@@ -190,7 +190,7 @@ export function MealsView({
 
   if (showRecipeBrowser) {
     return (
-      <div className="space-y-4 max-w-4xl ml-0">
+      <div className="space-y-4 w-full">
         <Button
           variant="outline"
           onClick={() => setShowRecipeBrowser(false)}
@@ -247,7 +247,7 @@ export function MealsView({
   }
 
   return (
-    <div className="space-y-4 max-w-4xl ml-0">
+    <div className="space-y-4 w-full">
       {/* Header */}
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">Meals</h1>
