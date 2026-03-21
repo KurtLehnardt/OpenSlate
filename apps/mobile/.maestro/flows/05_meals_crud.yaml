@@ -16,11 +16,12 @@ name: Meals CRUD
 # ADD a meal
 - tapOn:
     text: "+ Add"
+    index: 0
 - tapOn:
     id: "Custom meal name"
 - inputText: "Test Pasta"
 - tapOn:
-    text: "Add custom meal"
+    id: "Add custom meal"
 
 # Verify meal appears
 - assertVisible:

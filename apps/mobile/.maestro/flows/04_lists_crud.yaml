@@ -27,10 +27,12 @@ name: Lists CRUD
 
 # ADD items
 - tapOn:
-    id: "Add item"
+    id: "Add item to list"
 - inputText: "Milk"
 - tapOn:
     id: "Add item"
+- tapOn:
+    id: "Add item to list"
 - inputText: "Eggs"
 - tapOn:
     id: "Add item"

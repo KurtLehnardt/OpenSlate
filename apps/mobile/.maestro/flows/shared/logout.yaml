@@ -4,6 +4,9 @@ appId: com.skylite.app
     id: "More options tab"
 - tapOn:
     text: "Sign Out"
+- assertVisible:
+    text: "Sign Out"
+    timeout: 3000
 - tapOn:
     text: "Sign Out"
 - assertVisible:

@@ -11,7 +11,7 @@ name: Tasks CRUD
 - tapOn:
     text: "My Tasks"
 - tapOn:
-    text: "All tasks"
+    id: "All tasks"
 
 # CREATE task
 - tapOn:
