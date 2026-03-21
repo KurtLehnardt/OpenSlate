@@ -122,7 +122,7 @@ export default function CalendarScreen() {
 
   const handleSaveNewEvent = useCallback(
     async (values: Record<string, unknown>) => {
-      await createEvent.mutateAsync(values)
+      await createEvent.mutateAsync(values as Parameters<typeof createEvent.mutateAsync>[0])
       setShowEventForm(false)
       setNewEventDefaults(null)
     },

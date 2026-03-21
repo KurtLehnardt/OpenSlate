@@ -295,7 +295,7 @@ export default function WeekView({
           {/* Day columns with tap targets */}
           <View style={styles.dayColumnsContainer}>
             {weekDays.map((_, dayIndex) => (
-              <View key={dayIndex} style={[styles.dayColumn, { left: dayIndex * dayColWidth }]}>
+              <View key={dayIndex} style={[styles.dayColumn, { left: dayIndex * dayColWidth, width: dayColWidth }]}>
                 {Array.from({ length: 24 }, (__, hour) => (
                   <TouchableOpacity
                     key={hour}
@@ -401,7 +401,7 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   dayHeader: {
-    width: dayColWidth,
+    flex: 1,
     alignItems: 'center',
     paddingVertical: 8,
   },
@@ -429,7 +429,7 @@ const styles = StyleSheet.create({
     color: '#999',
   },
   allDayCol: {
-    width: dayColWidth,
+    flex: 1,
     paddingHorizontal: 1,
   },
   allDayChip: {
@@ -484,7 +484,6 @@ const styles = StyleSheet.create({
     position: 'absolute',
     top: 0,
     bottom: 0,
-    width: dayColWidth,
     borderLeftWidth: StyleSheet.hairlineWidth,
     borderLeftColor: '#F3F4F6',
   },

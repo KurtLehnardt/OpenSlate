@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react'
 import { Session, User, AuthChangeEvent } from '@supabase/supabase-js'
+import { useRouter, useSegments } from 'expo-router'
 import { supabase } from '../lib/supabase'
 
 interface AuthContextType {
@@ -19,6 +20,8 @@ const AuthContext = createContext<AuthContextType>({
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null)
   const [isLoading, setIsLoading] = useState(true)
+  const router = useRouter()
+  const segments = useSegments()
 
   useEffect(() => {
     // Get initial session
@@ -41,6 +44,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     return () => subscription.unsubscribe()
   }, [])
+
+  // Redirect based on auth state
+  useEffect(() => {
+    if (isLoading) return
+
+    const inAuthGroup = segments[0] === '(auth)'
+
+    if (!session && !inAuthGroup) {
+      // Not signed in and not on an auth screen — redirect to login
+      router.replace('/(auth)/login')
+    } else if (session && inAuthGroup) {
+      // Signed in but still on auth screen — redirect to main app
+      router.replace('/(tabs)/calendar')
+    }
+  }, [session, isLoading, segments])
 
   const signOut = useCallback(async () => {
     await supabase.auth.signOut()

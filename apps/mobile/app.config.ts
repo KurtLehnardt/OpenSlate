@@ -5,11 +5,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   name: 'Skylite',
   slug: 'skylite',
   version: '1.0.0',
-  orientation: 'portrait',
+  orientation: 'default',
   icon: './assets/images/icon.png',
   scheme: 'skylite',
   userInterfaceStyle: 'automatic',
-  newArchEnabled: true,
   splash: {
     image: './assets/images/splash-icon.png',
     resizeMode: 'contain',
@@ -45,6 +44,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-secure-store',
     'expo-apple-authentication',
     'expo-tracking-transparency',
+    'expo-font',
+    'expo-web-browser',
     [
       'expo-notifications',
       {

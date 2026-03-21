@@ -150,7 +150,7 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
                 accessibilityLabel={member.name}
                 accessibilityState={{ selected: assignedMemberId === member.id }}
               >
-                <View style={[styles.chipDot, { backgroundColor: member.color }]} />
+                <View style={[styles.chipDot, { backgroundColor: member.color ?? '#999' }]} />
                 <Text
                   style={[
                     styles.memberChipText,

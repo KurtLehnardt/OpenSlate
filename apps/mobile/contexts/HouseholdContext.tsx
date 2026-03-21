@@ -62,7 +62,6 @@ export function HouseholdProvider({ children }: { children: React.ReactNode }) {
         .from('members')
         .select('id, name, email, role, color, avatar_url, household_id')
         .eq('user_id', user.id)
-        .is('deleted_at', null)
         .single()
 
       if (!member) {
@@ -86,7 +85,6 @@ export function HouseholdProvider({ children }: { children: React.ReactNode }) {
         .from('members')
         .select('id, name, email, role, color, avatar_url')
         .eq('household_id', member.household_id)
-        .is('deleted_at', null)
 
       setMembers(allMembers || [])
     } catch (_err) {

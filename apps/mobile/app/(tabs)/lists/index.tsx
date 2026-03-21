@@ -8,16 +8,23 @@ import {
   RefreshControl,
   TextInput,
   Modal,
+  Platform,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useListsQuery, type ListWithItems } from '../../../hooks/queries/useListsQuery';
 import { useCreateList } from '../../../hooks/mutations/useListMutations';
 import { ListCard } from '../../../components/lists/ListCard';
+
+const TAB_BAR_HEIGHT = 49;
 
 export default function ListsScreen() {
   const { data: lists, isLoading, refetch } = useListsQuery();
   const createList = useCreateList();
   const [showNewList, setShowNewList] = useState(false);
   const [newListName, setNewListName] = useState('');
+  const insets = useSafeAreaInsets();
+  // On iOS the tab bar is absolutely positioned, so FAB must sit above it
+  const fabBottom = Platform.OS === 'ios' ? TAB_BAR_HEIGHT + insets.bottom + 16 : 24;
 
   const handleCreateList = async () => {
     if (!newListName.trim()) return;
@@ -48,7 +55,7 @@ export default function ListsScreen() {
 
       {/* FAB */}
       <TouchableOpacity
-        style={styles.fab}
+        style={[styles.fab, { bottom: fabBottom }]}
         onPress={() => setShowNewList(true)}
         accessibilityRole="button"
         accessibilityLabel="Create new list"
@@ -129,7 +136,7 @@ const styles = StyleSheet.create({
   fab: {
     position: 'absolute',
     right: 20,
-    bottom: 24,
+    bottom: 24, // overridden inline with fabBottom
     width: 56,
     height: 56,
     borderRadius: 28,
@@ -140,7 +147,8 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.25,
     shadowRadius: 5,
-    elevation: 5,
+    elevation: 6,
+    zIndex: 10,
   },
   fabText: {
     fontSize: 28,

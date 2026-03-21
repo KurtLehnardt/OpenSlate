@@ -4,7 +4,6 @@ import { StatusBar } from 'expo-status-bar'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { StyleSheet } from 'react-native'
-import * as Notifications from 'expo-notifications'
 import { AuthProvider } from '../contexts/AuthContext'
 import { HouseholdProvider } from '../contexts/HouseholdContext'
 import { ForceUpdateModal } from '../components/ForceUpdateModal'
@@ -12,14 +11,20 @@ import { usePushRegistration } from '../hooks/usePushRegistration'
 import { useNetworkSync } from '../hooks/useNetworkSync'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 
-// Configure how notifications are presented when the app is in the foreground
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowAlert: true,
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-  }),
-})
+// Lazy-load notifications to avoid crash in Expo Go on Android (SDK 53+)
+let Notifications: typeof import('expo-notifications') | null = null
+try {
+  Notifications = require('expo-notifications')
+  Notifications?.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldShowAlert: true,
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+    }),
+  })
+} catch {
+  // expo-notifications unavailable (Expo Go on Android)
+}
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -47,8 +52,8 @@ export default function RootLayout() {
 /** Inner component so hooks can access Auth/Household providers */
 function RootLayoutInner() {
   const router = useRouter()
-  const notificationListener = useRef<Notifications.Subscription | null>(null)
-  const responseListener = useRef<Notifications.Subscription | null>(null)
+  const notificationListener = useRef<{ remove(): void } | null>(null)
+  const responseListener = useRef<{ remove(): void } | null>(null)
 
   // Register push token with server after auth is established
   usePushRegistration()
@@ -57,6 +62,8 @@ function RootLayoutInner() {
   useNetworkSync()
 
   useEffect(() => {
+    if (!Notifications) return
+
     // Listen for incoming notifications (foreground)
     notificationListener.current = Notifications.addNotificationReceivedListener(
       (_notification) => {
@@ -78,12 +85,8 @@ function RootLayoutInner() {
     )
 
     return () => {
-      if (notificationListener.current) {
-        Notifications.removeNotificationSubscription(notificationListener.current)
-      }
-      if (responseListener.current) {
-        Notifications.removeNotificationSubscription(responseListener.current)
-      }
+      notificationListener.current?.remove()
+      responseListener.current?.remove()
     }
   }, [router])
 

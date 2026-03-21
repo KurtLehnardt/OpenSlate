@@ -94,7 +94,7 @@ async function applyToLocalCache(
       await db.runAsync(
         `INSERT OR REPLACE INTO events (id, household_id, member_id, title, description, start_time, end_time, all_day, location, color_override, recurrence_rule, reminder_minutes, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [payload.id, payload.household_id, payload.member_id, payload.title, payload.description, payload.start_time, payload.end_time, payload.all_day ? 1 : 0, payload.location, payload.color_override, payload.recurrence_rule, payload.reminder_minutes, payload.created_at || new Date().toISOString(), payload.updated_at || new Date().toISOString()]
+        [payload.id, payload.household_id, payload.member_id, payload.title, payload.description, payload.start_time, payload.end_time, payload.all_day ? 1 : 0, payload.location, payload.color_override, payload.recurrence_rule, payload.reminder_minutes, payload.created_at || new Date().toISOString(), payload.updated_at || new Date().toISOString()] as (string | number | null)[]
       )
     } else if (operation === 'update' && payload.id) {
       const allowedCols = ALLOWED_COLUMNS[tableName] || []
@@ -104,16 +104,16 @@ async function applyToLocalCache(
         .join(', ')
       const values = Object.entries(payload)
         .filter(([key]) => key !== 'id' && allowedCols.includes(key))
-        .map(([, value]) => typeof value === 'boolean' ? (value ? 1 : 0) : value)
+        .map(([, value]) => typeof value === 'boolean' ? (value ? 1 : 0) : value) as (string | number | null)[]
 
       if (sets) {
         await db.runAsync(
           `UPDATE events SET ${sets} WHERE id = ?`,
-          [...values, payload.id]
+          [...values, payload.id as string | number | null] as (string | number | null)[]
         )
       }
     } else if (operation === 'delete' && payload.id) {
-      await db.runAsync('DELETE FROM events WHERE id = ?', [payload.id])
+      await db.runAsync('DELETE FROM events WHERE id = ?', [payload.id as string])
     }
   }
   // Add similar handlers for tasks, lists, list_items as needed

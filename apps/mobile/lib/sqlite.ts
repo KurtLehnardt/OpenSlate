@@ -137,7 +137,7 @@ export async function cacheEvents(events: CachedEvent[]) {
       `INSERT OR REPLACE INTO events
        (id, household_id, member_id, title, description, start_time, end_time, all_day, location, color_override, recurrence_rule, recurrence_parent_id, reminder_minutes, google_event_id, synced_calendar_id, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [event.id, event.household_id, event.member_id, event.title, event.description, event.start_time, event.end_time, event.all_day ? 1 : 0, event.location, event.color_override, event.recurrence_rule, event.recurrence_parent_id, event.reminder_minutes, event.google_event_id, event.synced_calendar_id, event.created_at, event.updated_at]
+      [event.id, event.household_id, event.member_id ?? null, event.title, event.description ?? null, event.start_time, event.end_time ?? null, event.all_day ? 1 : 0, event.location ?? null, event.color_override ?? null, event.recurrence_rule ?? null, event.recurrence_parent_id ?? null, event.reminder_minutes ?? null, event.google_event_id ?? null, event.synced_calendar_id ?? null, event.created_at, event.updated_at]
     )
   }
 }

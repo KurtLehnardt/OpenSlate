@@ -180,7 +180,7 @@ export default function MoreScreen() {
                   item.onPress
                     ? item.onPress
                     : item.route
-                    ? () => router.push(item.route as `/${string}`)
+                    ? () => router.push(item.route as any)
                     : undefined
                 }
                 accessibilityLabel={item.label}

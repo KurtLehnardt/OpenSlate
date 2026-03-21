@@ -9,8 +9,10 @@ import {
   Modal,
   TextInput,
   FlatList,
+  ActivityIndicator,
 } from 'react-native';
 import { useRouter } from 'expo-router';
+import { useHousehold } from '../../../contexts/HouseholdContext';
 import { useMealsQuery, type MealWithRecipe } from '../../../hooks/queries/useMealsQuery';
 import { useRecipesQuery } from '../../../hooks/queries/useRecipesQuery';
 import { usePlanMeal } from '../../../hooks/mutations/useMealMutations';
@@ -44,6 +46,7 @@ function getWeekDates(offset: number): { dates: string[]; label: string } {
 
 export default function MealsScreen() {
   const router = useRouter();
+  const { household, isLoading: householdLoading } = useHousehold();
   const [weekOffset, setWeekOffset] = useState(0);
   const { dates, label: weekLabel } = useMemo(() => getWeekDates(weekOffset), [weekOffset]);
 
@@ -93,6 +96,34 @@ export default function MealsScreen() {
     setCustomTitle('');
   };
 
+
+  if (householdLoading) {
+    return (
+      <View style={styles.noHouseholdContainer}>
+        <ActivityIndicator size="large" color="#3B82F6" />
+      </View>
+    );
+  }
+
+  if (!household) {
+    return (
+      <View style={styles.noHouseholdContainer}>
+        <Text style={styles.noHouseholdTitle}>No Household</Text>
+        <Text style={styles.noHouseholdText}>
+          You need to join or create a household before you can plan meals.
+        </Text>
+        <TouchableOpacity
+          style={styles.noHouseholdButton}
+          onPress={() => router.push('/settings/household' as any)}
+          accessibilityRole="button"
+          accessibilityLabel="Go to household settings"
+        >
+          <Text style={styles.noHouseholdButtonText}>Set Up Household</Text>
+        </TouchableOpacity>
+      </View>
+    );
+  }
+
   return (
     <View style={styles.container}>
       {/* Week navigation */}
@@ -118,42 +149,52 @@ export default function MealsScreen() {
         </TouchableOpacity>
       </View>
 
-      {/* Meal grid */}
+      {/* Meal grid — single horizontal ScrollView wraps the whole grid */}
       <ScrollView
-        refreshControl={<RefreshControl refreshing={isLoading} onRefresh={refetch} />}
+        horizontal
+        showsHorizontalScrollIndicator={false}
         style={styles.grid}
+        contentContainerStyle={styles.gridContent}
       >
-        {/* Column headers */}
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.headerRow}>
-          <View style={styles.dayLabel} />
-          {MEAL_TYPES.map((type) => (
-            <View key={type} style={styles.mealTypeHeader}>
-              <Text style={styles.mealTypeText}>{type.charAt(0).toUpperCase() + type.slice(1)}</Text>
-            </View>
-          ))}
-        </ScrollView>
-
-        {/* Day rows */}
-        {dates.map((date, idx) => {
-          const isToday = date === new Date().toISOString().split('T')[0];
-          return (
-            <ScrollView key={date} horizontal showsHorizontalScrollIndicator={false} style={styles.dayRow}>
-              <View style={[styles.dayLabel, isToday && styles.dayLabelToday]}>
-                <Text style={[styles.dayName, isToday && styles.dayNameToday]}>{DAY_NAMES[idx]}</Text>
-                <Text style={[styles.dayDate, isToday && styles.dayDateToday]}>{date.split('-')[2]}</Text>
+        {/* Fixed day labels column + scrollable meal columns */}
+        <View>
+          {/* Column headers */}
+          <View style={styles.headerRow}>
+            <View style={styles.dayLabel} />
+            {MEAL_TYPES.map((type) => (
+              <View key={type} style={styles.mealTypeHeader}>
+                <Text style={styles.mealTypeText}>{type.charAt(0).toUpperCase() + type.slice(1)}</Text>
               </View>
-              {MEAL_TYPES.map((type) => (
-                <MealCell
-                  key={`${date}-${type}`}
-                  meal={getMeal(date, type)}
-                  date={date}
-                  mealType={type}
-                  onAddMeal={handleAddMeal}
-                />
-              ))}
-            </ScrollView>
-          );
-        })}
+            ))}
+          </View>
+
+          {/* Vertical scroll for day rows inside the horizontal scroll */}
+          <ScrollView
+            refreshControl={<RefreshControl refreshing={isLoading} onRefresh={refetch} />}
+            showsVerticalScrollIndicator={false}
+          >
+            {dates.map((date, idx) => {
+              const isToday = date === new Date().toISOString().split('T')[0];
+              return (
+                <View key={date} style={styles.dayRow}>
+                  <View style={[styles.dayLabel, isToday && styles.dayLabelToday]}>
+                    <Text style={[styles.dayName, isToday && styles.dayNameToday]}>{DAY_NAMES[idx]}</Text>
+                    <Text style={[styles.dayDate, isToday && styles.dayDateToday]}>{date.split('-')[2]}</Text>
+                  </View>
+                  {MEAL_TYPES.map((type) => (
+                    <MealCell
+                      key={`${date}-${type}`}
+                      meal={getMeal(date, type)}
+                      date={date}
+                      mealType={type}
+                      onAddMeal={handleAddMeal}
+                    />
+                  ))}
+                </View>
+              );
+            })}
+          </ScrollView>
+        </View>
       </ScrollView>
 
       {/* Generate recipe button */}
@@ -264,8 +305,12 @@ const styles = StyleSheet.create({
   grid: {
     flex: 1,
   },
+  gridContent: {
+    flexGrow: 1,
+  },
   headerRow: {
     flexDirection: 'row',
+    alignItems: 'center',
     paddingVertical: 8,
     backgroundColor: '#FFF',
     borderBottomWidth: 1,
@@ -401,5 +446,39 @@ const styles = StyleSheet.create({
   emptyText: {
     fontSize: 16,
     color: '#999',
+  },
+  noHouseholdContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 32,
+    backgroundColor: '#F8F9FA',
+  },
+  noHouseholdTitle: {
+    fontSize: 22,
+    fontWeight: '700',
+    color: '#1A1A1A',
+    marginBottom: 12,
+  },
+  noHouseholdText: {
+    fontSize: 16,
+    color: '#666',
+    textAlign: 'center',
+    lineHeight: 22,
+    marginBottom: 24,
+  },
+  noHouseholdButton: {
+    backgroundColor: '#3B82F6',
+    borderRadius: 12,
+    paddingHorizontal: 24,
+    paddingVertical: 14,
+    minHeight: 48,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  noHouseholdButtonText: {
+    color: '#FFF',
+    fontSize: 16,
+    fontWeight: '600',
   },
 });

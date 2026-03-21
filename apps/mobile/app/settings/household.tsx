@@ -103,7 +103,7 @@ export default function HouseholdSettingsScreen() {
       style={styles.memberRow}
       accessibilityLabel={`${item.name}, ${roleLabel(item.role)}`}
     >
-      <View style={[styles.memberAvatar, { backgroundColor: item.color }]}>
+      <View style={[styles.memberAvatar, { backgroundColor: item.color ?? '#999' }]}>
         <Text style={styles.memberInitial}>{item.name[0].toUpperCase()}</Text>
       </View>
       <View style={styles.memberInfo}>

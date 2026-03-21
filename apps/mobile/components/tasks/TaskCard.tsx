@@ -67,7 +67,7 @@ export function TaskCard({ task }: TaskCardProps) {
           <View style={styles.titleRow}>
             {assignedMember && (
               <View
-                style={[styles.colorDot, { backgroundColor: assignedMember.color }]}
+                style={[styles.colorDot, { backgroundColor: assignedMember.color ?? '#999' }]}
                 accessibilityLabel={`Color: ${assignedMember.color}`}
               />
             )}

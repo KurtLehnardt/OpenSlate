@@ -57,7 +57,12 @@ export default function DeviceListScreen() {
   const [refreshing, setRefreshing] = useState(false)
 
   const fetchDevices = useCallback(async () => {
-    if (!household) return
+    if (!household) {
+      setDevices([])
+      setLoading(false)
+      setRefreshing(false)
+      return
+    }
 
     const { data, error } = await supabase
       .from('device_links')

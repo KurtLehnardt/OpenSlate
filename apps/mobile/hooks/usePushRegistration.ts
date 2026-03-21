@@ -1,9 +1,15 @@
 import { useEffect } from 'react'
 import { Platform } from 'react-native'
-import * as Notifications from 'expo-notifications'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import { useHousehold } from '../contexts/HouseholdContext'
+
+let Notifications: typeof import('expo-notifications') | null = null
+try {
+  Notifications = require('expo-notifications')
+} catch {
+  // expo-notifications unavailable (Expo Go on Android)
+}
 
 /**
  * Registers for push notifications and upserts the Expo push token
@@ -21,7 +27,7 @@ export function usePushRegistration() {
 }
 
 async function registerAndSave(memberId: string, householdId: string) {
-  if (Platform.OS === 'web') return
+  if (Platform.OS === 'web' || !Notifications) return
 
   const { status: existingStatus } = await Notifications.getPermissionsAsync()
   let finalStatus = existingStatus

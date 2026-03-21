@@ -52,6 +52,12 @@ export default function JoinHouseholdScreen() {
       return
     }
 
+    if (!invite) {
+      Alert.alert('Error', 'No invite data available')
+      setLoading(false)
+      return
+    }
+
     // Create member record
     const { error: memberError } = await supabase.from('members').insert({
       household_id: invite.household_id,
@@ -107,9 +113,9 @@ export default function JoinHouseholdScreen() {
     <View style={styles.container}>
       <Text style={styles.title} accessibilityRole="header">You're Invited!</Text>
       <Text style={styles.subtitle}>
-        Join <Text style={styles.bold}>{invite.households?.name}</Text> on Skylite
+        Join <Text style={styles.bold}>{invite?.households?.name}</Text> on Skylite
       </Text>
-      <Text style={styles.roleText}>Role: {invite.role || 'member'}</Text>
+      <Text style={styles.roleText}>Role: {invite?.role || 'member'}</Text>
 
       <TouchableOpacity
         style={[styles.button, styles.primaryButton]}
