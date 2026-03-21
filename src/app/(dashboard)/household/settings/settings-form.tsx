@@ -430,8 +430,11 @@ export function SettingsForm({
     typeof ssSettings.preferred_delivery_service === 'string' ? ssSettings.preferred_delivery_service : 'walmart'
   )
 
-  // Grocery connection state
-  const [groceryConnected, setGroceryConnected] = useState<boolean | null>(null)
+  // Grocery connection state — read cached value from household settings for instant display
+  const cachedGroceryConnected = typeof ssSettings.grocery_connected === 'boolean'
+    ? ssSettings.grocery_connected
+    : null
+  const [groceryConnected, setGroceryConnected] = useState<boolean | null>(cachedGroceryConnected)
   const [groceryConnecting, setGroceryConnecting] = useState(false)
 
   // Kroger store selection state
@@ -444,10 +447,11 @@ export function SettingsForm({
   const [krogerStoreSaving, setKrogerStoreSaving] = useState(false)
 
   useEffect(() => {
+    // Background-verify the actual connection status (updates cached value if stale)
     getHouseholdGroceryConnection(household.id).then((result) => {
       setGroceryConnected(result.connected)
     }).catch(() => {
-      setGroceryConnected(false)
+      if (cachedGroceryConnected === null) setGroceryConnected(false)
     })
 
     // Load current Kroger store
@@ -457,7 +461,7 @@ export function SettingsForm({
     }).catch(() => {
       // ignore
     })
-  }, [household.id])
+  }, [household.id, cachedGroceryConnected])
 
   // Show toast after Kroger OAuth callback
   useEffect(() => {

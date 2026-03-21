@@ -137,6 +137,20 @@ export async function connectGrocery(householdId: string, code: string, service?
       return { error: error.message }
     }
 
+    // Update cached grocery_connected in household settings
+    const { data: household } = await admin
+      .from('households')
+      .select('settings')
+      .eq('id', householdId)
+      .single()
+    const existingSettings = (household?.settings as Record<string, unknown>) ?? {}
+    await admin
+      .from('households')
+      .update({
+        settings: { ...existingSettings, grocery_connected: true },
+      })
+      .eq('id', householdId)
+
     revalidatePath('/household/settings')
     return { success: true }
   } catch (err) {
@@ -168,6 +182,20 @@ export async function disconnectGrocery(householdId: string, service?: GrocerySe
   if (error) {
     return { error: error.message }
   }
+
+  // Update cached grocery_connected in household settings
+  const { data: household } = await admin
+    .from('households')
+    .select('settings')
+    .eq('id', householdId)
+    .single()
+  const existingSettings = (household?.settings as Record<string, unknown>) ?? {}
+  await admin
+    .from('households')
+    .update({
+      settings: { ...existingSettings, grocery_connected: false },
+    })
+    .eq('id', householdId)
 
   revalidatePath('/household/settings')
   return { success: true }

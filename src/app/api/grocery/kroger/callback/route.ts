@@ -156,6 +156,7 @@ export async function GET(request: NextRequest) {
       settings: {
         ...existingSettings,
         preferred_delivery_service: 'kroger',
+        grocery_connected: true,
       },
     })
     .eq('id', householdId)
