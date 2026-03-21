@@ -6,6 +6,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { StyleSheet } from 'react-native'
 import { AuthProvider } from '../contexts/AuthContext'
 import { HouseholdProvider } from '../contexts/HouseholdContext'
+import { ThemeProvider } from '../contexts/ThemeContext'
 import { ForceUpdateModal } from '../components/ForceUpdateModal'
 import { usePushRegistration } from '../hooks/usePushRegistration'
 import { useNetworkSync } from '../hooks/useNetworkSync'
@@ -20,7 +21,7 @@ try {
       shouldShowAlert: true,
       shouldPlaySound: true,
       shouldSetBadge: false,
-    }),
+    } as any),
   })
 } catch {
   // expo-notifications unavailable (Expo Go on Android)
@@ -41,7 +42,9 @@ export default function RootLayout() {
       <QueryClientProvider client={queryClient}>
         <AuthProvider>
           <HouseholdProvider>
-            <RootLayoutInner />
+            <ThemeProvider>
+              <RootLayoutInner />
+            </ThemeProvider>
           </HouseholdProvider>
         </AuthProvider>
       </QueryClientProvider>

@@ -10,6 +10,7 @@ import {
 import { useRouter } from 'expo-router'
 import { formatDateForInput } from '@skylite/shared'
 import { useHousehold } from '../../../contexts/HouseholdContext'
+import { useTheme } from '../../../contexts/ThemeContext'
 import { useEventsQuery } from '../../../hooks/queries/useEventsQuery'
 import { useCreateEvent } from '../../../hooks/mutations/useEventMutations'
 import MonthView from '../../../components/calendar/MonthView'
@@ -50,6 +51,7 @@ function getMonthRange(date: Date): { start: string; end: string } {
 export default function CalendarScreen() {
   const router = useRouter()
   const { household, members } = useHousehold()
+  const { accent } = useTheme()
 
   const [viewType, setViewType] = useState<CalendarViewType>('month')
   const [selectedDate, setSelectedDate] = useState(new Date())
@@ -155,7 +157,7 @@ export default function CalendarScreen() {
         {VIEW_TABS.map((tab) => (
           <TouchableOpacity
             key={tab.key}
-            style={[styles.viewTab, viewType === tab.key && styles.viewTabActive]}
+            style={[styles.viewTab, viewType === tab.key && [styles.viewTabActive, { backgroundColor: accent }]]}
             onPress={() => setViewType(tab.key)}
             accessibilityLabel={`${tab.label} view`}
             accessibilityRole="button"
@@ -212,17 +214,17 @@ export default function CalendarScreen() {
 
       {/* Today Button */}
       <TouchableOpacity
-        style={styles.todayButton}
+        style={[styles.todayButton, { borderColor: accent }]}
         onPress={handleJumpToToday}
         accessibilityLabel="Jump to today"
         accessibilityRole="button"
       >
-        <Text style={styles.todayButtonText}>Today</Text>
+        <Text style={[styles.todayButtonText, { color: accent }]}>Today</Text>
       </TouchableOpacity>
 
       {/* FAB - Create Event */}
       <TouchableOpacity
-        style={styles.fab}
+        style={[styles.fab, { backgroundColor: accent }]}
         onPress={() => {
           setNewEventDefaults(null)
           setShowEventForm(true)

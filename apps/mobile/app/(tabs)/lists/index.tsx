@@ -14,12 +14,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useListsQuery, type ListWithItems } from '../../../hooks/queries/useListsQuery';
 import { useCreateList } from '../../../hooks/mutations/useListMutations';
 import { ListCard } from '../../../components/lists/ListCard';
+import { useTheme } from '../../../contexts/ThemeContext';
 
 const TAB_BAR_HEIGHT = 49;
 
 export default function ListsScreen() {
   const { data: lists, isLoading, refetch } = useListsQuery();
   const createList = useCreateList();
+  const { accent } = useTheme();
   const [showNewList, setShowNewList] = useState(false);
   const [newListName, setNewListName] = useState('');
   const insets = useSafeAreaInsets();
@@ -55,7 +57,7 @@ export default function ListsScreen() {
 
       {/* FAB */}
       <TouchableOpacity
-        style={[styles.fab, { bottom: fabBottom }]}
+        style={[styles.fab, { bottom: fabBottom, backgroundColor: accent }]}
         onPress={() => setShowNewList(true)}
         accessibilityRole="button"
         accessibilityLabel="Create new list"
@@ -90,7 +92,7 @@ export default function ListsScreen() {
                 <Text style={styles.modalButtonCancel}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.modalButton, styles.modalButtonPrimary]}
+                style={[styles.modalButton, styles.modalButtonPrimary, { backgroundColor: accent }]}
                 onPress={handleCreateList}
                 accessibilityRole="button"
                 accessibilityLabel="Create list"

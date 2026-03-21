@@ -26,12 +26,24 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
   const createTask = useCreateTask();
   const updateTask = useUpdateTask();
 
-  const [title, setTitle] = useState(editTask?.title ?? '');
-  const [description, setDescription] = useState(editTask?.description ?? '');
-  const [category, setCategory] = useState(editTask?.category ?? '');
-  const [assignedMemberId, setAssignedMemberId] = useState(editTask?.assigned_member_id ?? '');
-  const [starValue, setStarValue] = useState(editTask?.star_value ?? 1);
-  const [recurrence, setRecurrence] = useState<string>(editTask?.recurrence ?? 'none');
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [category, setCategory] = useState('');
+  const [assignedMemberId, setAssignedMemberId] = useState('');
+  const [starValue, setStarValue] = useState(1);
+  const [recurrence, setRecurrence] = useState<string>('none');
+
+  // Reset form when editTask changes (opening for edit vs create)
+  React.useEffect(() => {
+    if (visible) {
+      setTitle(editTask?.title ?? '');
+      setDescription(editTask?.description ?? '');
+      setCategory(editTask?.category ?? '');
+      setAssignedMemberId(editTask?.assigned_member_id ?? '');
+      setStarValue(editTask?.star_value ?? 1);
+      setRecurrence(editTask?.recurrence ?? 'none');
+    }
+  }, [visible, editTask]);
 
   const handleSave = async () => {
     if (!title.trim()) return;

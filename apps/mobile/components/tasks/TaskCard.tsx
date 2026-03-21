@@ -1,18 +1,20 @@
 import React, { useRef } from 'react';
-import { View, Text, StyleSheet, Animated, AccessibilityInfo } from 'react-native';
+import { View, Text, StyleSheet, Animated, AccessibilityInfo, TouchableOpacity, ActionSheetIOS, Platform, Alert } from 'react-native';
 import { Swipeable } from 'react-native-gesture-handler';
 import * as Haptics from 'expo-haptics';
 import type { TaskWithCompletions } from '../../hooks/queries/useTasksQuery';
 import { useHousehold } from '../../contexts/HouseholdContext';
-import { useCompleteTask } from '../../hooks/mutations/useTaskMutations';
+import { useCompleteTask, useDeleteTask } from '../../hooks/mutations/useTaskMutations';
 
 interface TaskCardProps {
   task: TaskWithCompletions;
+  onEdit?: (task: TaskWithCompletions) => void;
 }
 
-export function TaskCard({ task }: TaskCardProps) {
+export function TaskCard({ task, onEdit }: TaskCardProps) {
   const { members } = useHousehold();
   const completeTask = useCompleteTask();
+  const deleteTask = useDeleteTask();
   const swipeableRef = useRef<Swipeable>(null);
   const starAnim = useRef(new Animated.Value(0)).current;
 
@@ -31,10 +33,53 @@ export function TaskCard({ task }: TaskCardProps) {
     swipeableRef.current?.close();
   };
 
+  const handleDelete = () => {
+    Alert.alert('Delete Task', `Are you sure you want to delete "${task.title}"?`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => deleteTask.mutate(task.id) },
+    ]);
+  };
+
+  const handlePress = () => {
+    const options = task.isCompletedToday
+      ? ['Edit', 'Delete', 'Cancel']
+      : ['Mark Done', 'Edit', 'Delete', 'Cancel'];
+    const cancelIndex = options.length - 1;
+    const destructiveIndex = options.indexOf('Delete');
+
+    if (Platform.OS === 'ios') {
+      ActionSheetIOS.showActionSheetWithOptions(
+        { options, cancelButtonIndex: cancelIndex, destructiveButtonIndex: destructiveIndex },
+        (buttonIndex) => {
+          const selected = options[buttonIndex];
+          if (selected === 'Mark Done') handleComplete();
+          else if (selected === 'Edit') onEdit?.(task);
+          else if (selected === 'Delete') handleDelete();
+        }
+      );
+    } else {
+      // Android: use Alert as a simple action menu
+      const buttons = [];
+      if (!task.isCompletedToday) {
+        buttons.push({ text: 'Mark Done', onPress: handleComplete });
+      }
+      buttons.push({ text: 'Edit', onPress: () => onEdit?.(task) });
+      buttons.push({ text: 'Delete', style: 'destructive' as const, onPress: handleDelete });
+      buttons.push({ text: 'Cancel', style: 'cancel' as const });
+      Alert.alert(task.title, undefined, buttons);
+    }
+  };
+
   const renderRightActions = () => (
-    <View style={styles.completeAction} accessible accessibilityLabel="Complete task">
+    <TouchableOpacity
+      style={styles.completeAction}
+      onPress={handleComplete}
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel="Complete task"
+    >
       <Text style={styles.completeActionText}>Done</Text>
-    </View>
+    </TouchableOpacity>
   );
 
   const starScale = starAnim.interpolate({
@@ -53,12 +98,15 @@ export function TaskCard({ task }: TaskCardProps) {
     <Swipeable
       ref={swipeableRef}
       renderRightActions={task.isCompletedToday ? undefined : renderRightActions}
+      overshootRight={false}
       onSwipeableOpen={(direction) => {
         if (direction === 'right') handleComplete();
       }}
     >
-      <View
+      <TouchableOpacity
         style={[styles.card, task.isCompletedToday && styles.cardCompleted]}
+        onPress={handlePress}
+        activeOpacity={0.7}
         accessible
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel}
@@ -100,7 +148,7 @@ export function TaskCard({ task }: TaskCardProps) {
             </View>
           )}
         </View>
-      </View>
+      </TouchableOpacity>
     </Swipeable>
   );
 }

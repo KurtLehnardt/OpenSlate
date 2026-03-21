@@ -120,11 +120,21 @@ export default function MoreScreen() {
       ],
     },
     {
+      title: 'Preferences',
+      items: [
+        {
+          label: 'Appearance',
+          subtitle: 'Accent color',
+          route: '/settings/appearance',
+        },
+      ],
+    },
+    {
       title: 'Devices',
       items: [
         {
-          label: 'Paired Devices',
-          subtitle: 'Manage wall displays and tablets',
+          label: 'Wall Display',
+          subtitle: 'View your household display URL',
           route: '/devices',
         },
       ],

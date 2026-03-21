@@ -3,7 +3,8 @@
  * All screens should reference these instead of inline hex values.
  */
 export const colors = {
-  /** Primary brand blue — buttons, links, FABs, active tabs */
+  /** Primary brand blue — buttons, links, FABs, active tabs.
+   *  Runtime accent is provided by ThemeContext; this constant is the default. */
   primary: '#3B82F6',
   /** Darker primary for pressed / header text */
   primaryDark: '#1D4ED8',

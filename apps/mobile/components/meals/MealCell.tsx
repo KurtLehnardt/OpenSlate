@@ -51,7 +51,7 @@ export function MealCell({ meal, date, mealType, onAddMeal }: MealCellProps) {
 
 const styles = StyleSheet.create({
   cell: {
-    width: 120,
+    flex: 1,
     minHeight: 56,
     borderRadius: 8,
     padding: 8,

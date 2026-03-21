@@ -19,7 +19,6 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     bundleIdentifier: 'com.skylite.app',
     usesAppleSignIn: true,
     infoPlist: {
-      NSCameraUsageDescription: 'Camera is used to scan QR codes for device pairing',
       NSUserTrackingUsageDescription: 'This identifier will be used to improve your app experience',
     },
   },
@@ -29,7 +28,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       backgroundColor: '#ffffff',
     },
     package: 'com.skylite.app',
-    permissions: ['CAMERA', 'NOTIFICATIONS'],
+    permissions: ['NOTIFICATIONS'],
     intentFilters: [
       {
         action: 'VIEW',
@@ -51,12 +50,6 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       {
         icon: './assets/images/notification-icon.png',
         color: '#3B82F6',
-      },
-    ],
-    [
-      'expo-camera',
-      {
-        cameraPermission: 'Allow Skylite to use the camera for QR code scanning',
       },
     ],
   ],

@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useHousehold } from '../../../contexts/HouseholdContext';
+import { useTheme } from '../../../contexts/ThemeContext';
 import { useMealsQuery, type MealWithRecipe } from '../../../hooks/queries/useMealsQuery';
 import { useRecipesQuery } from '../../../hooks/queries/useRecipesQuery';
 import { usePlanMeal } from '../../../hooks/mutations/useMealMutations';
@@ -47,6 +48,7 @@ function getWeekDates(offset: number): { dates: string[]; label: string } {
 export default function MealsScreen() {
   const router = useRouter();
   const { household, isLoading: householdLoading } = useHousehold();
+  const { accent } = useTheme();
   const [weekOffset, setWeekOffset] = useState(0);
   const { dates, label: weekLabel } = useMemo(() => getWeekDates(weekOffset), [weekOffset]);
 
@@ -100,7 +102,7 @@ export default function MealsScreen() {
   if (householdLoading) {
     return (
       <View style={styles.noHouseholdContainer}>
-        <ActivityIndicator size="large" color="#3B82F6" />
+        <ActivityIndicator size="large" color={accent} />
       </View>
     );
   }
@@ -113,7 +115,7 @@ export default function MealsScreen() {
           You need to join or create a household before you can plan meals.
         </Text>
         <TouchableOpacity
-          style={styles.noHouseholdButton}
+          style={[styles.noHouseholdButton, { backgroundColor: accent }]}
           onPress={() => router.push('/settings/household' as any)}
           accessibilityRole="button"
           accessibilityLabel="Go to household settings"
@@ -134,7 +136,7 @@ export default function MealsScreen() {
           accessibilityRole="button"
           accessibilityLabel="Previous week"
         >
-          <Text style={styles.weekNavArrow}>{'<'}</Text>
+          <Text style={[styles.weekNavArrow, { color: accent }]}>{'<'}</Text>
         </TouchableOpacity>
         <Text style={styles.weekLabel} accessibilityRole="header">
           {weekLabel}
@@ -145,56 +147,46 @@ export default function MealsScreen() {
           accessibilityRole="button"
           accessibilityLabel="Next week"
         >
-          <Text style={styles.weekNavArrow}>{'>'}</Text>
+          <Text style={[styles.weekNavArrow, { color: accent }]}>{'>'}</Text>
         </TouchableOpacity>
       </View>
 
-      {/* Meal grid — single horizontal ScrollView wraps the whole grid */}
+      {/* Meal grid */}
       <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
+        refreshControl={<RefreshControl refreshing={isLoading} onRefresh={refetch} />}
         style={styles.grid}
-        contentContainerStyle={styles.gridContent}
       >
-        {/* Fixed day labels column + scrollable meal columns */}
-        <View>
-          {/* Column headers */}
-          <View style={styles.headerRow}>
-            <View style={styles.dayLabel} />
-            {MEAL_TYPES.map((type) => (
-              <View key={type} style={styles.mealTypeHeader}>
-                <Text style={styles.mealTypeText}>{type.charAt(0).toUpperCase() + type.slice(1)}</Text>
-              </View>
-            ))}
-          </View>
-
-          {/* Vertical scroll for day rows inside the horizontal scroll */}
-          <ScrollView
-            refreshControl={<RefreshControl refreshing={isLoading} onRefresh={refetch} />}
-            showsVerticalScrollIndicator={false}
-          >
-            {dates.map((date, idx) => {
-              const isToday = date === new Date().toISOString().split('T')[0];
-              return (
-                <View key={date} style={styles.dayRow}>
-                  <View style={[styles.dayLabel, isToday && styles.dayLabelToday]}>
-                    <Text style={[styles.dayName, isToday && styles.dayNameToday]}>{DAY_NAMES[idx]}</Text>
-                    <Text style={[styles.dayDate, isToday && styles.dayDateToday]}>{date.split('-')[2]}</Text>
-                  </View>
-                  {MEAL_TYPES.map((type) => (
-                    <MealCell
-                      key={`${date}-${type}`}
-                      meal={getMeal(date, type)}
-                      date={date}
-                      mealType={type}
-                      onAddMeal={handleAddMeal}
-                    />
-                  ))}
-                </View>
-              );
-            })}
-          </ScrollView>
+        {/* Column headers */}
+        <View style={styles.headerRow}>
+          <View style={styles.dayLabel} />
+          {MEAL_TYPES.map((type) => (
+            <View key={type} style={styles.mealTypeHeader}>
+              <Text style={styles.mealTypeText}>{type.charAt(0).toUpperCase() + type.slice(1)}</Text>
+            </View>
+          ))}
         </View>
+
+        {/* Day rows */}
+        {dates.map((date, idx) => {
+          const isToday = date === new Date().toISOString().split('T')[0];
+          return (
+            <View key={date} style={styles.dayRow}>
+              <View style={[styles.dayLabel, isToday && [styles.dayLabelToday, { backgroundColor: accent }]]}>
+                <Text style={[styles.dayName, isToday && styles.dayNameToday]}>{DAY_NAMES[idx]}</Text>
+                <Text style={[styles.dayDate, isToday && styles.dayDateToday]}>{date.split('-')[2]}</Text>
+              </View>
+              {MEAL_TYPES.map((type) => (
+                <MealCell
+                  key={`${date}-${type}`}
+                  meal={getMeal(date, type)}
+                  date={date}
+                  mealType={type}
+                  onAddMeal={handleAddMeal}
+                />
+              ))}
+            </View>
+          );
+        })}
       </ScrollView>
 
       {/* Generate recipe button */}
@@ -236,7 +228,7 @@ export default function MealsScreen() {
               onSubmitEditing={handleCustomMeal}
             />
             <TouchableOpacity
-              style={[styles.customMealButton, !customTitle.trim() && styles.customMealButtonDisabled]}
+              style={[styles.customMealButton, { backgroundColor: accent }, !customTitle.trim() && styles.customMealButtonDisabled]}
               onPress={handleCustomMeal}
               accessibilityRole="button"
               accessibilityLabel="Add custom meal"
@@ -305,9 +297,6 @@ const styles = StyleSheet.create({
   grid: {
     flex: 1,
   },
-  gridContent: {
-    flexGrow: 1,
-  },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -317,7 +306,7 @@ const styles = StyleSheet.create({
     borderBottomColor: '#E0E0E0',
   },
   mealTypeHeader: {
-    width: 120,
+    flex: 1,
     marginHorizontal: 4,
     alignItems: 'center',
   },

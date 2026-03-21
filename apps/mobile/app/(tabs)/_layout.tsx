@@ -1,13 +1,16 @@
 import { Tabs } from 'expo-router'
 import { Platform } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
+import { useTheme } from '../../contexts/ThemeContext'
 
 export default function TabLayout() {
+  const { accent } = useTheme()
+
   return (
     <Tabs
       screenOptions={{
-        tabBarActiveTintColor: '#3B82F6',
-        headerShown: true,
+        tabBarActiveTintColor: accent,
+        headerShown: false,
         tabBarStyle: Platform.select({
           ios: { position: 'absolute' },
           default: {},
@@ -20,7 +23,7 @@ export default function TabLayout() {
           title: 'Calendar',
           tabBarAccessibilityLabel: 'Calendar tab',
           tabBarIcon: ({ color, size }) => (
-            <Ionicons name="calendar-outline" size={size} color={color} />
+            <Ionicons name="calendar" size={size} color={color} />
           ),
         }}
       />
@@ -30,7 +33,7 @@ export default function TabLayout() {
           title: 'Tasks',
           tabBarAccessibilityLabel: 'Tasks tab',
           tabBarIcon: ({ color, size }) => (
-            <Ionicons name="checkmark-circle-outline" size={size} color={color} />
+            <Ionicons name="checkbox-outline" size={size} color={color} />
           ),
         }}
       />
@@ -40,7 +43,7 @@ export default function TabLayout() {
           title: 'Lists',
           tabBarAccessibilityLabel: 'Lists tab',
           tabBarIcon: ({ color, size }) => (
-            <Ionicons name="list-outline" size={size} color={color} />
+            <Ionicons name="document-text-outline" size={size} color={color} />
           ),
         }}
       />
@@ -50,7 +53,7 @@ export default function TabLayout() {
           title: 'Meals',
           tabBarAccessibilityLabel: 'Meals tab',
           tabBarIcon: ({ color, size }) => (
-            <Ionicons name="restaurant-outline" size={size} color={color} />
+            <Ionicons name="restaurant" size={size} color={color} />
           ),
         }}
       />
@@ -60,7 +63,7 @@ export default function TabLayout() {
           title: 'More',
           tabBarAccessibilityLabel: 'More options tab',
           tabBarIcon: ({ color, size }) => (
-            <Ionicons name="ellipsis-horizontal" size={size} color={color} />
+            <Ionicons name="menu-outline" size={size} color={color} />
           ),
         }}
       />

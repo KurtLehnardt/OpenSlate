@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { View, Text, FlatList, TouchableOpacity, StyleSheet, RefreshControl } from 'react-native';
 import { useTasksQuery } from '../../../hooks/queries/useTasksQuery';
 import { useHousehold } from '../../../contexts/HouseholdContext';
+import { useTheme } from '../../../contexts/ThemeContext';
 import { TaskCard } from '../../../components/tasks/TaskCard';
 import { TaskForm } from '../../../components/tasks/TaskForm';
 import type { TaskWithCompletions } from '../../../hooks/queries/useTasksQuery';
@@ -11,8 +12,10 @@ type Filter = 'mine' | 'all' | string;
 export default function TasksScreen() {
   const { data: tasks, isLoading, refetch } = useTasksQuery();
   const { currentMember } = useHousehold();
+  const { accent } = useTheme();
   const [filter, setFilter] = useState<Filter>('all');
   const [showForm, setShowForm] = useState(false);
+  const [editingTask, setEditingTask] = useState<TaskWithCompletions | null>(null);
 
   // Collect unique categories from tasks
   const categories = useMemo(() => {
@@ -33,7 +36,19 @@ export default function TasksScreen() {
     return tasks;
   }, [tasks, filter, currentMember?.id]);
 
-  const renderItem = ({ item }: { item: TaskWithCompletions }) => <TaskCard task={item} />;
+  const handleEdit = (task: TaskWithCompletions) => {
+    setEditingTask(task);
+    setShowForm(true);
+  };
+
+  const handleCloseForm = () => {
+    setShowForm(false);
+    setEditingTask(null);
+  };
+
+  const renderItem = ({ item }: { item: TaskWithCompletions }) => (
+    <TaskCard task={item} onEdit={handleEdit} />
+  );
 
   const renderEmpty = () => (
     <View style={styles.empty}>
@@ -47,7 +62,7 @@ export default function TasksScreen() {
       {/* Filter bar */}
       <View style={styles.filterBar} accessibilityRole="tablist">
         <TouchableOpacity
-          style={[styles.filterChip, filter === 'mine' && styles.filterChipActive]}
+          style={[styles.filterChip, filter === 'mine' && [styles.filterChipActive, { backgroundColor: accent }]]}
           onPress={() => setFilter('mine')}
           accessibilityRole="tab"
           accessibilityLabel="My Tasks"
@@ -56,7 +71,7 @@ export default function TasksScreen() {
           <Text style={[styles.filterText, filter === 'mine' && styles.filterTextActive]}>My Tasks</Text>
         </TouchableOpacity>
         <TouchableOpacity
-          style={[styles.filterChip, filter === 'all' && styles.filterChipActive]}
+          style={[styles.filterChip, filter === 'all' && [styles.filterChipActive, { backgroundColor: accent }]]}
           onPress={() => setFilter('all')}
           accessibilityRole="tab"
           accessibilityLabel="All tasks"
@@ -67,7 +82,7 @@ export default function TasksScreen() {
         {categories.map((cat) => (
           <TouchableOpacity
             key={cat}
-            style={[styles.filterChip, filter === cat && styles.filterChipActive]}
+            style={[styles.filterChip, filter === cat && [styles.filterChipActive, { backgroundColor: accent }]]}
             onPress={() => setFilter(cat)}
             accessibilityRole="tab"
             accessibilityLabel={`Category: ${cat}`}
@@ -89,15 +104,15 @@ export default function TasksScreen() {
 
       {/* FAB */}
       <TouchableOpacity
-        style={styles.fab}
-        onPress={() => setShowForm(true)}
+        style={[styles.fab, { backgroundColor: accent }]}
+        onPress={() => { setEditingTask(null); setShowForm(true); }}
         accessibilityRole="button"
         accessibilityLabel="Create new task"
       >
         <Text style={styles.fabText}>+</Text>
       </TouchableOpacity>
 
-      <TaskForm visible={showForm} onClose={() => setShowForm(false)} />
+      <TaskForm visible={showForm} onClose={handleCloseForm} editTask={editingTask} />
     </View>
   );
 }
