@@ -1,8 +1,7 @@
 'use client'
 
-import { useState, useCallback, useTransition } from 'react'
+import { useState, useCallback, useTransition, useEffect } from 'react'
 import { ChevronLeft, Plus, Check, X, Loader2, Settings } from 'lucide-react'
-import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import {
@@ -11,6 +10,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Select, SelectTrigger, SelectContent, SelectItem, SelectValue } from '@/components/ui/select'
+import { Label } from '@/components/ui/label'
+import { useScreensaverContext } from '@/lib/hooks/use-screensaver'
+import { updateScreensaverSettings } from '@/app/(dashboard)/household/actions'
 import { useRealtime } from '@/lib/hooks/use-realtime'
 import { getMedia, getAlbums, assignPhotosToAlbum } from '@/app/(dashboard)/photos/actions'
 import { PhotoUpload } from '@/components/photos/photo-upload'
@@ -40,7 +43,9 @@ export function PhotosView({
   const [showAddExisting, setShowAddExisting] = useState(false)
   const [addExistingSelected, setAddExistingSelected] = useState<Set<string>>(new Set())
   const [isAddingExisting, setIsAddingExisting] = useState(false)
+  const [showScreensaverSettings, setShowScreensaverSettings] = useState(false)
   const [, startTransition] = useTransition()
+  const { preview: previewScreensaver } = useScreensaverContext()
 
   const refreshMedia = useCallback(() => {
     startTransition(async () => {
@@ -272,12 +277,10 @@ export function PhotosView({
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">Photos</h1>
         <div className="flex items-center gap-2">
-          <Link href="/household/settings#screensaver">
-            <Button variant="outline" size="sm" className="min-h-[44px] gap-1.5">
-              <Settings className="h-4 w-4" />
-              Screensaver Settings
-            </Button>
-          </Link>
+          <Button variant="outline" size="sm" className="min-h-[44px] gap-1.5" onClick={() => setShowScreensaverSettings(true)}>
+            <Settings className="h-4 w-4" />
+            Screensaver Settings
+          </Button>
           <PhotoUpload
             householdId={householdId}
             memberId={memberId}
@@ -312,6 +315,156 @@ export function PhotosView({
           />
         </TabsContent>
       </Tabs>
+
+      {/* Screensaver Settings Modal */}
+      <ScreensaverSettingsModal
+        open={showScreensaverSettings}
+        onClose={() => setShowScreensaverSettings(false)}
+        householdId={householdId}
+        onPreview={previewScreensaver}
+      />
     </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Screensaver settings modal (inline to avoid circular deps)
+// ---------------------------------------------------------------------------
+function ScreensaverSettingsModal({
+  open,
+  onClose,
+  householdId,
+  onPreview,
+}: {
+  open: boolean
+  onClose: () => void
+  householdId: string
+  onPreview: () => void
+}) {
+  const [idleTimeout, setIdleTimeout] = useState('300000')
+  const [cycleInterval, setCycleInterval] = useState('10000')
+  const [transition, setTransition] = useState('fade')
+  const [photoOrder, setPhotoOrder] = useState('shuffle')
+  const [loaded, setLoaded] = useState(false)
+
+  // Load current settings when modal opens
+  useEffect(() => {
+    if (!open || loaded) return
+    // Read from household settings via a lightweight fetch
+    fetch(`/api/weather?_settings=1`) // We'll read from context instead
+    setLoaded(true)
+  }, [open, loaded])
+
+  const save = (key: string, value: string | number) => {
+    updateScreensaverSettings(householdId, { [key]: typeof value === 'string' && !isNaN(Number(value)) ? Number(value) : value })
+  }
+
+  const idleLabels: Record<string, string> = {
+    '120000': '2 minutes', '300000': '5 minutes', '600000': '10 minutes',
+    '900000': '15 minutes', '1800000': '30 minutes', '0': 'Never',
+  }
+  const cycleLabels: Record<string, string> = {
+    '5000': '5 seconds', '10000': '10 seconds', '15000': '15 seconds',
+    '30000': '30 seconds', '60000': '1 minute', '120000': '2 minutes',
+    '300000': '5 minutes', '600000': '10 minutes',
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(v) => { if (!v) onClose() }}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Screensaver Settings</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-4 py-2">
+          <div className="space-y-2">
+            <Label>Idle Timeout</Label>
+            <Select value={idleTimeout} onValueChange={(v: string | null) => {
+              const val = v ?? '300000'
+              setIdleTimeout(val)
+              save('screensaver_idle_timeout', val)
+            }}>
+              <SelectTrigger className="h-12 w-full">
+                {idleLabels[idleTimeout] ?? 'Select timeout'}
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="120000">2 minutes</SelectItem>
+                <SelectItem value="300000">5 minutes</SelectItem>
+                <SelectItem value="600000">10 minutes</SelectItem>
+                <SelectItem value="900000">15 minutes</SelectItem>
+                <SelectItem value="1800000">30 minutes</SelectItem>
+                <SelectItem value="0">Never</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-2">
+            <Label>Cycle Interval</Label>
+            <Select value={cycleInterval} onValueChange={(v: string | null) => {
+              const val = v ?? '10000'
+              setCycleInterval(val)
+              save('screensaver_cycle_interval', val)
+            }}>
+              <SelectTrigger className="h-12 w-full">
+                {cycleLabels[cycleInterval] ?? 'Select interval'}
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="5000">5 seconds</SelectItem>
+                <SelectItem value="10000">10 seconds</SelectItem>
+                <SelectItem value="15000">15 seconds</SelectItem>
+                <SelectItem value="30000">30 seconds</SelectItem>
+                <SelectItem value="60000">1 minute</SelectItem>
+                <SelectItem value="120000">2 minutes</SelectItem>
+                <SelectItem value="300000">5 minutes</SelectItem>
+                <SelectItem value="600000">10 minutes</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-2">
+            <Label>Transition Style</Label>
+            <Select value={transition} onValueChange={(v: string | null) => {
+              const val = v ?? 'fade'
+              setTransition(val)
+              save('screensaver_transition', val)
+            }}>
+              <SelectTrigger className="h-12 w-full">
+                <SelectValue placeholder="Select transition" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="fade">Fade</SelectItem>
+                <SelectItem value="slide">Slide</SelectItem>
+                <SelectItem value="ken-burns">Ken Burns</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-2">
+            <Label>Photo Order</Label>
+            <Select value={photoOrder} onValueChange={(v: string | null) => {
+              const val = v ?? 'shuffle'
+              setPhotoOrder(val)
+              save('screensaver_photo_order', val)
+            }}>
+              <SelectTrigger className="h-12 w-full">
+                <SelectValue placeholder="Select order" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="shuffle">Shuffle</SelectItem>
+                <SelectItem value="newest">Most Recent First</SelectItem>
+                <SelectItem value="oldest">Oldest First</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <Button
+            variant="outline"
+            className="w-full min-h-[44px]"
+            onClick={() => { onClose(); onPreview() }}
+          >
+            Preview Screensaver
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   )
 }

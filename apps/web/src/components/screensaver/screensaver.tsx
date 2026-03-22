@@ -215,113 +215,98 @@ export function Screensaver() {
   const { isActive, dismiss, photos, transition, interval } = useScreensaverContext()
   const { household } = useHousehold()
 
-  const [photoIndex, setPhotoIndex] = useState(0)
   const [activeSlot, setActiveSlot] = useState<'a' | 'b'>('a')
   const [slotAIndex, setSlotAIndex] = useState(0)
   const [slotBIndex, setSlotBIndex] = useState(1)
   const [videoMuted, setVideoMuted] = useState(true)
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
-  const isTransitioning = useRef(false)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  // Use refs for values that the interval callback needs,
-  // so the interval closure never goes stale
-  const photoIndexRef = useRef(photoIndex)
-  const activeSlotRef = useRef(activeSlot)
-  photoIndexRef.current = photoIndex
-  activeSlotRef.current = activeSlot
+  // Mutable index ref — the single source of truth for which photo is current.
+  // State is only for triggering re-renders; the timer reads from this ref.
+  const idxRef = useRef(0)
+  const slotRef = useRef<'a' | 'b'>('a')
 
   const currentIndex = activeSlot === 'a' ? slotAIndex : slotBIndex
   const currentItem = photos[currentIndex] as ScreensaverPhoto | undefined
   const currentIsVideo = currentItem?.type === 'video'
 
-  // Advance to the next photo — reads from refs to avoid stale closures
-  const advanceToNext = useCallback(() => {
-    if (photos.length <= 1) return
-    if (isTransitioning.current) return
+  // Schedule the next advance. Called once after reset, then chains itself.
+  const scheduleNext = useCallback(() => {
+    if (timerRef.current) clearTimeout(timerRef.current)
+    timerRef.current = setTimeout(() => {
+      if (photos.length <= 1) return
 
-    isTransitioning.current = true
+      const nextIdx = (idxRef.current + 1) % photos.length
+      idxRef.current = nextIdx
 
-    const nextIdx = (photoIndexRef.current + 1) % photos.length
-    const currentSlot = activeSlotRef.current
+      // Swap slot
+      if (slotRef.current === 'a') {
+        setSlotBIndex(nextIdx)
+        requestAnimationFrame(() => {
+          slotRef.current = 'b'
+          setActiveSlot('b')
+        })
+      } else {
+        setSlotAIndex(nextIdx)
+        requestAnimationFrame(() => {
+          slotRef.current = 'a'
+          setActiveSlot('a')
+        })
+      }
 
-    // Load the next photo into the inactive slot, then make it active
-    if (currentSlot === 'a') {
-      setSlotBIndex(nextIdx)
-      requestAnimationFrame(() => setActiveSlot('b'))
-    } else {
-      setSlotAIndex(nextIdx)
-      requestAnimationFrame(() => setActiveSlot('a'))
-    }
-
-    setPhotoIndex(nextIdx)
-
-    // Allow next transition after animation completes
-    setTimeout(() => {
-      isTransitioning.current = false
-    }, 1400)
-  }, [photos.length])
-
-  // Preload next 2 images ahead for smoother transitions
-  useEffect(() => {
-    if (!isActive || photos.length === 0) return
-    for (let offset = 1; offset <= Math.min(2, photos.length - 1); offset++) {
-      const idx = (photoIndex + offset) % photos.length
-      const nextPhoto = photos[idx]
-      if (nextPhoto?.type !== 'video') {
+      // Preload the one after next
+      const preloadIdx = (nextIdx + 1) % photos.length
+      if (photos[preloadIdx]?.type !== 'video') {
         const img = new Image()
-        img.src = nextPhoto.url
+        img.src = photos[preloadIdx].url
       }
-    }
-  }, [isActive, photoIndex, photos])
 
-  // Photo cycling — single stable interval (advanceToNext reads from refs)
+      // Chain: schedule the next advance after this one completes
+      scheduleNext()
+    }, interval)
+  }, [photos, interval])
+
+  // Start/stop the cycling based on active state
   useEffect(() => {
-    if (!isActive || photos.length <= 1) return
-
-    if (currentIsVideo) {
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current)
-        intervalRef.current = null
-      }
+    if (!isActive || photos.length <= 1 || currentIsVideo) {
+      if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null }
       return
     }
 
-    if (!intervalRef.current) {
-      intervalRef.current = setInterval(() => {
-        advanceToNext()
-      }, interval)
-    }
+    scheduleNext()
 
     return () => {
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current)
-        intervalRef.current = null
-      }
+      if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null }
     }
-  }, [isActive, photos.length, interval, currentIsVideo, advanceToNext])
+  }, [isActive, photos.length, currentIsVideo, scheduleNext])
 
   // Reset when becoming active
   useEffect(() => {
     if (isActive) {
-      setPhotoIndex(0)
+      idxRef.current = 0
+      slotRef.current = 'a'
       setActiveSlot('a')
       setSlotAIndex(0)
       setSlotBIndex(photos.length > 1 ? 1 : 0)
       setVideoMuted(true)
-      isTransitioning.current = false
-      photoIndexRef.current = 0
-      activeSlotRef.current = 'a'
-      // Clear any lingering interval from previous session
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current)
-        intervalRef.current = null
-      }
+      if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null }
     }
   }, [isActive, photos.length])
 
   const handleVideoEnded = useCallback(() => {
-    advanceToNext()
-  }, [advanceToNext])
+    // Manually advance and restart the timer chain
+    if (photos.length <= 1) return
+    const nextIdx = (idxRef.current + 1) % photos.length
+    idxRef.current = nextIdx
+    if (slotRef.current === 'a') {
+      setSlotBIndex(nextIdx)
+      requestAnimationFrame(() => { slotRef.current = 'b'; setActiveSlot('b') })
+    } else {
+      setSlotAIndex(nextIdx)
+      requestAnimationFrame(() => { slotRef.current = 'a'; setActiveSlot('a') })
+    }
+    scheduleNext()
+  }, [photos.length, scheduleNext])
 
   const handleToggleMute = useCallback((e: React.MouseEvent | React.TouchEvent) => {
     e.stopPropagation()
