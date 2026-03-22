@@ -1,0 +1,25 @@
+appId: com.skylite.app
+name: Theme Color
+---
+- runFlow: shared/login.yaml
+
+# Navigate to Appearance
+- tapOn:
+    id: "More options tab"
+- tapOn:
+    text: "Appearance"
+
+# Select purple accent
+- tapOn:
+    id: "Purple accent color"
+- assertVisible:
+    id: "Purple accent color"
+
+# Restore blue (default)
+- tapOn:
+    id: "Blue accent color"
+- assertVisible:
+    id: "Blue accent color"
+
+# Go back
+- back

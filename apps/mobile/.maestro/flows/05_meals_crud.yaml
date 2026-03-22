@@ -1,0 +1,32 @@
+appId: com.skylite.app
+name: Meals CRUD
+---
+- runFlow: shared/login.yaml
+
+# Navigate to Meals
+- tapOn:
+    id: "Meals tab"
+
+# Navigate weeks
+- tapOn:
+    id: "Next week"
+- tapOn:
+    id: "Previous week"
+
+# ADD a meal
+- tapOn:
+    text: "+ Add"
+    index: 0
+- tapOn:
+    id: "Custom meal name"
+- inputText: "Test Pasta"
+- tapOn:
+    id: "Add custom meal"
+
+# Verify meal appears
+- assertVisible:
+    text: "Test Pasta"
+    timeout: 5000
+
+# Close modal if open
+- back

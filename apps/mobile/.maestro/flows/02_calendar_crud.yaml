@@ -1,0 +1,40 @@
+appId: com.skylite.app
+name: Calendar CRUD
+---
+- runFlow: shared/login.yaml
+
+# Navigate to Calendar
+- tapOn:
+    id: "Calendar tab"
+
+# Switch views
+- tapOn:
+    id: "Month view"
+- tapOn:
+    id: "Week view"
+- tapOn:
+    id: "Day view"
+- tapOn:
+    id: "Schedule view"
+
+# Jump to today
+- tapOn:
+    id: "Jump to today"
+
+# CREATE event
+- tapOn:
+    id: "Create new event"
+- tapOn:
+    id: "Event title"
+- inputText: "E2E Test Event"
+- tapOn:
+    id: "Save event"
+
+# Verify event appears
+- assertVisible:
+    text: "E2E Test Event"
+    timeout: 5000
+
+# NOTE: Edit/Delete operations require tapping on the specific event,
+# which has dynamic accessibility labels. Best tested with a known
+# event ID or immediately after CREATE when the event is visible.

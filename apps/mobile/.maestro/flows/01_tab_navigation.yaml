@@ -1,0 +1,34 @@
+appId: com.skylite.app
+name: Tab Navigation
+---
+- runFlow: shared/login.yaml
+
+# Calendar tab (already on it after login)
+- tapOn:
+    id: "Calendar tab"
+- assertVisible:
+    id: "Create new event"
+
+# Tasks tab
+- tapOn:
+    id: "Tasks tab"
+- assertVisible:
+    id: "Create new task"
+
+# Lists tab
+- tapOn:
+    id: "Lists tab"
+- assertVisible:
+    id: "Create new list"
+
+# Meals tab
+- tapOn:
+    id: "Meals tab"
+- assertVisible:
+    id: "Previous week"
+
+# More tab
+- tapOn:
+    id: "More options tab"
+- assertVisible:
+    text: "Profile"

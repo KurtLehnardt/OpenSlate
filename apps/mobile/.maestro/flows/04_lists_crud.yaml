@@ -1,0 +1,49 @@
+appId: com.skylite.app
+name: Lists CRUD
+---
+- runFlow: shared/login.yaml
+
+# Navigate to Lists
+- tapOn:
+    id: "Lists tab"
+
+# CREATE list
+- tapOn:
+    id: "Create new list"
+- tapOn:
+    id: "List name"
+- inputText: "E2E Grocery List"
+- tapOn:
+    text: "Create list"
+
+# Verify list appears
+- assertVisible:
+    text: "E2E Grocery List"
+    timeout: 5000
+
+# OPEN list
+- tapOn:
+    text: "E2E Grocery List"
+
+# ADD items
+- tapOn:
+    id: "Add item to list"
+- inputText: "Milk"
+- tapOn:
+    id: "Add item"
+- tapOn:
+    id: "Add item to list"
+- inputText: "Eggs"
+- tapOn:
+    id: "Add item"
+
+# CHECK item
+- tapOn:
+    text: "Milk"
+
+# Go back to lists
+- back
+
+# DELETE list (long press if supported)
+# NOTE: Delete behavior depends on UI — may require long press or
+# swipe-to-delete gesture which varies by implementation.

@@ -1,0 +1,47 @@
+appId: com.skylite.app
+name: Tasks CRUD
+---
+- runFlow: shared/login.yaml
+
+# Navigate to Tasks
+- tapOn:
+    id: "Tasks tab"
+
+# Filter tasks
+- tapOn:
+    text: "My Tasks"
+- tapOn:
+    id: "All tasks"
+
+# CREATE task
+- tapOn:
+    id: "Create new task"
+- tapOn:
+    id: "Task title"
+- inputText: "E2E Test Task"
+- tapOn:
+    id: "Task category"
+- inputText: "E2E"
+- tapOn:
+    id: "Increase star value"
+- tapOn:
+    id: "Save task"
+
+# Verify task appears
+- assertVisible:
+    text: "E2E Test Task"
+    timeout: 5000
+
+# COMPLETE task
+- tapOn:
+    text: "E2E Test Task"
+- tapOn:
+    text: "Mark Done"
+
+# DELETE task
+- tapOn:
+    text: "E2E Test Task"
+- tapOn:
+    text: "Delete"
+- tapOn:
+    text: "Delete"

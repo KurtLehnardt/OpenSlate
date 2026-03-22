@@ -1,0 +1,50 @@
+appId: com.skylite.app
+name: Settings Navigation
+---
+- runFlow: shared/login.yaml
+
+# Navigate to More tab
+- tapOn:
+    id: "More options tab"
+
+# Profile
+- tapOn:
+    text: "Profile"
+- assertVisible:
+    text: "Profile"
+- back
+
+# Household Settings
+- tapOn:
+    text: "Household Settings"
+- assertVisible:
+    text: "Household"
+- back
+
+# Notification Preferences
+- tapOn:
+    text: "Notification Preferences"
+- assertVisible:
+    text: "Notification"
+- back
+
+# Appearance
+- tapOn:
+    text: "Appearance"
+- assertVisible:
+    text: "Appearance"
+- back
+
+# Wall Display
+- tapOn:
+    text: "Wall Display"
+- assertVisible:
+    text: "Wall Display"
+- back
+
+# About
+- tapOn:
+    text: "About"
+- assertVisible:
+    text: "About"
+- back
