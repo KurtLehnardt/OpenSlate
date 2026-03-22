@@ -75,7 +75,7 @@ export function TreasureAnimation({ rewardTitle, onComplete }: TreasureAnimation
         Tap anywhere to dismiss
       </div>
 
-      <style jsx>{`
+      <style dangerouslySetInnerHTML={{ __html: `
         @keyframes chest-appear {
           0% {
             transform: scale(0) rotate(-10deg);
@@ -152,7 +152,7 @@ export function TreasureAnimation({ rewardTitle, onComplete }: TreasureAnimation
           animation: hint-fade 0.5s ease-out 1.5s forwards;
           opacity: 0;
         }
-      `}</style>
+      ` }} />
     </div>
   )
 }

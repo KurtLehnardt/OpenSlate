@@ -151,7 +151,7 @@ export function PinDialog({ onSuccess, onCancel }: PinDialogProps) {
         </button>
       </div>
 
-      <style jsx>{`
+      <style dangerouslySetInnerHTML={{ __html: `
         @keyframes shake {
           0%, 100% { transform: translateX(0); }
           20% { transform: translateX(-8px); }
@@ -162,7 +162,7 @@ export function PinDialog({ onSuccess, onCancel }: PinDialogProps) {
         .animate-shake {
           animation: shake 0.4s ease-in-out;
         }
-      `}</style>
+      ` }} />
     </div>
   )
 }

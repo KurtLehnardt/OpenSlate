@@ -50,7 +50,7 @@ export function CompletionAnimation({ starValue, onComplete }: CompletionAnimati
         />
       ))}
 
-      <style jsx>{`
+      <style dangerouslySetInnerHTML={{ __html: `
         @keyframes task-check {
           0% { transform: scale(0); opacity: 0; }
           50% { transform: scale(1.3); opacity: 1; }
@@ -75,7 +75,7 @@ export function CompletionAnimation({ starValue, onComplete }: CompletionAnimati
         .animate-confetti {
           animation: confetti 0.6s ease-out forwards;
         }
-      `}</style>
+      ` }} />
     </div>
   )
 }

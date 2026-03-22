@@ -49,7 +49,7 @@ export function StarAnimation({ starValue, onComplete }: StarAnimationProps) {
         </div>
       ))}
 
-      <style jsx>{`
+      <style dangerouslySetInnerHTML={{ __html: `
         @keyframes star-float-up {
           0% {
             transform: translateY(0) scale(0.5);
@@ -93,7 +93,7 @@ export function StarAnimation({ starValue, onComplete }: StarAnimationProps) {
           animation: star-sparkle 0.8s ease-out forwards;
           opacity: 0;
         }
-      `}</style>
+      ` }} />
     </div>
   )
 }
