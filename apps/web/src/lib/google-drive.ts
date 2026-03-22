@@ -1,0 +1,82 @@
+import { createAdminClient } from '@/lib/supabase/admin'
+import { encrypt, decrypt } from '@/lib/crypto'
+
+const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
+
+export async function getActiveDriveToken(memberId: string): Promise<string | null> {
+  const admin = createAdminClient()
+  const { data: conn } = await admin
+    .from('google_drive_connections')
+    .select('id, oauth_token, oauth_refresh_token')
+    .eq('member_id', memberId)
+    .single()
+
+  if (!conn) return null
+
+  // Try decrypting existing token
+  try {
+    const token = decrypt(conn.oauth_token)
+    // Validate token by making a simple API call
+    const res = await fetch('https://www.googleapis.com/drive/v3/about?fields=user', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    if (res.ok) return token
+  } catch {
+    // Token decryption or validation failed, proceed to refresh
+  }
+
+  // Token expired, refresh it
+  try {
+    const refreshToken = decrypt(conn.oauth_refresh_token)
+    const res = await fetch(GOOGLE_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: process.env.GOOGLE_CLIENT_ID!,
+        client_secret: process.env.GOOGLE_CLIENT_SECRET!,
+        refresh_token: refreshToken,
+        grant_type: 'refresh_token',
+      }),
+    })
+    if (!res.ok) return null
+    const data = await res.json()
+
+    // Store refreshed token
+    await admin
+      .from('google_drive_connections')
+      .update({ oauth_token: encrypt(data.access_token) })
+      .eq('id', conn.id)
+
+    return data.access_token
+  } catch {
+    return null
+  }
+}
+
+export async function listGoogleDocs(accessToken: string, pageToken?: string) {
+  const params = new URLSearchParams({
+    q: "mimeType='application/vnd.google-apps.document'",
+    fields: 'files(id,name,modifiedTime,iconLink),nextPageToken',
+    orderBy: 'modifiedTime desc',
+    pageSize: '20',
+  })
+  if (pageToken) params.set('pageToken', pageToken)
+
+  const res = await fetch(`https://www.googleapis.com/drive/v3/files?${params}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  })
+  if (!res.ok) throw new Error('Failed to list Google Docs')
+  return res.json() as Promise<{
+    files: Array<{ id: string; name: string; modifiedTime: string; iconLink?: string }>
+    nextPageToken?: string
+  }>
+}
+
+export async function exportGoogleDocAsText(accessToken: string, docId: string): Promise<string> {
+  const res = await fetch(
+    `https://www.googleapis.com/drive/v3/files/${docId}/export?mimeType=text/plain`,
+    { headers: { Authorization: `Bearer ${accessToken}` } }
+  )
+  if (!res.ok) throw new Error('Failed to export Google Doc')
+  return res.text()
+}
