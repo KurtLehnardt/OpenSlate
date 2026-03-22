@@ -60,6 +60,7 @@ export interface Database {
           role: MemberRole
           color: string
           avatar_url: string | null
+          deleted_at: string | null
           created_at: string
           updated_at: string
         }
@@ -72,6 +73,7 @@ export interface Database {
           role?: MemberRole
           color: string
           avatar_url?: string | null
+          deleted_at?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -84,6 +86,7 @@ export interface Database {
           role?: MemberRole
           color?: string
           avatar_url?: string | null
+          deleted_at?: string | null
           created_at?: string
           updated_at?: string
         }
@@ -610,30 +613,39 @@ export interface Database {
           id: string
           member_id: string
           household_id: string
-          endpoint: string
+          endpoint: string | null
           p256dh: string
           auth: string
           user_agent: string | null
+          platform: string
+          expo_push_token: string | null
+          device_id: string | null
           created_at: string
         }
         Insert: {
           id?: string
           member_id: string
           household_id: string
-          endpoint: string
+          endpoint?: string | null
           p256dh: string
           auth: string
           user_agent?: string | null
+          platform?: string
+          expo_push_token?: string | null
+          device_id?: string | null
           created_at?: string
         }
         Update: {
           id?: string
           member_id?: string
           household_id?: string
-          endpoint?: string
+          endpoint?: string | null
           p256dh?: string
           auth?: string
           user_agent?: string | null
+          platform?: string
+          expo_push_token?: string | null
+          device_id?: string | null
           created_at?: string
         }
         Relationships: [
@@ -1181,6 +1193,24 @@ export interface Database {
           }
         ]
       }
+      app_config: {
+        Row: {
+          key: string
+          value: Json
+          updated_at: string
+        }
+        Insert: {
+          key: string
+          value: Json
+          updated_at?: string
+        }
+        Update: {
+          key?: string
+          value?: Json
+          updated_at?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
@@ -1216,9 +1246,11 @@ export type Media = Tables<'media'>
 export type MediaType = 'photo' | 'video'
 
 export type PushSubscription = Tables<'push_subscriptions'>
+export type PushPlatform = 'web' | 'ios' | 'android'
 export type NotificationPreferences = Tables<'notification_preferences'>
 export type SentNotification = Tables<'sent_notifications'>
 export type NotificationType = 'event_reminder' | 'task_digest'
+export type AppConfig = Tables<'app_config'>
 
 export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack'
 export type RecipeSource = 'manual' | 'ai_generated' | 'imported'
