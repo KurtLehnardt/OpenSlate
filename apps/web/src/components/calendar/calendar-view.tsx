@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useCallback, useEffect, useRef } from 'react'
+import { useState, useCallback, useEffect, useRef, useMemo } from 'react'
 import { Plus, Calendar, Clock, MapPin, Globe } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -290,60 +290,73 @@ export function CalendarView({
     enabled: !!household.id,
   })
 
-  // Filter and expand events
-  const filteredEvents = events.filter(
-    (e) => !e.member_id || memberFilter.has(e.member_id)
+  // Memoize filtered events to avoid re-filtering on unrelated state changes
+  const filteredEvents = useMemo(
+    () => events.filter((e) => !e.member_id || memberFilter.has(e.member_id)),
+    [events, memberFilter]
   )
 
-  const { start, end } = getDateRange(currentDate, view)
-  const instances = expandRecurringEvents(
-    filteredEvents,
-    start,
-    end
+  const dateRange = useMemo(() => getDateRange(currentDate, view), [currentDate, view])
+
+  // Memoize recurring event expansion (expensive for large event sets)
+  const instances = useMemo(
+    () => expandRecurringEvents(filteredEvents, dateRange.start, dateRange.end),
+    [filteredEvents, dateRange]
   )
 
-  // Convert synced events to EventInstance format for merging
-  const syncedInstances: EventInstance[] = syncedEvents.map((se) => {
-    const syntheticEvent: Event = {
-      id: `synced-${se.id}`,
-      household_id: se.household_id,
-      member_id: null,
-      title: se.title,
-      description: se.description,
-      start_time: se.start_time,
-      end_time: se.end_time,
-      all_day: se.all_day,
-      location: se.location,
-      color_override: se.synced_calendar?.color || se.provider_color || '#6B7280',
-      recurrence_rule: null,
-      recurrence_parent_id: null,
-      reminder_minutes: null,
-      google_event_id: null,
-      synced_calendar_id: null,
-      created_at: se.last_updated,
-      updated_at: se.last_updated,
-    }
-    return {
-      event: syntheticEvent,
-      instanceStart: new Date(se.start_time),
-      instanceEnd: se.end_time ? new Date(se.end_time) : null,
-      isRecurrenceInstance: false,
-    }
-  })
-
-  const allInstances = [...instances, ...syncedInstances].sort(
-    (a, b) => a.instanceStart.getTime() - b.instanceStart.getTime()
+  // Memoize synced event conversion
+  const syncedInstances = useMemo<EventInstance[]>(
+    () =>
+      syncedEvents.map((se) => {
+        const syntheticEvent: Event = {
+          id: `synced-${se.id}`,
+          household_id: se.household_id,
+          member_id: null,
+          title: se.title,
+          description: se.description,
+          start_time: se.start_time,
+          end_time: se.end_time,
+          all_day: se.all_day,
+          location: se.location,
+          color_override: se.synced_calendar?.color || se.provider_color || '#6B7280',
+          recurrence_rule: null,
+          recurrence_parent_id: null,
+          reminder_minutes: null,
+          google_event_id: null,
+          synced_calendar_id: null,
+          created_at: se.last_updated,
+          updated_at: se.last_updated,
+        }
+        return {
+          event: syntheticEvent,
+          instanceStart: new Date(se.start_time),
+          instanceEnd: se.end_time ? new Date(se.end_time) : null,
+          isRecurrenceInstance: false,
+        }
+      }),
+    [syncedEvents]
   )
 
-  function handleDateChange(direction: 'prev' | 'next') {
-    setCurrentDate(navigateDate(currentDate, view, direction))
-  }
+  const allInstances = useMemo(
+    () =>
+      [...instances, ...syncedInstances].sort(
+        (a, b) => a.instanceStart.getTime() - b.instanceStart.getTime()
+      ),
+    [instances, syncedInstances]
+  )
 
-  function handleToday() {
+  const handleDateChange = useCallback(
+    (direction: 'prev' | 'next') => {
+      setCurrentDate((prev) => navigateDate(prev, view, direction))
+    },
+    [view]
+  )
+
+  const handleToday = useCallback(() => {
     setCurrentDate(new Date())
-  }
+  }, [])
 
-  function handleMemberFilterChange(memberId: string) {
+  const handleMemberFilterChange = useCallback((memberId: string) => {
     setMemberFilter((prev) => {
       const next = new Set(prev)
       if (next.has(memberId)) {
@@ -353,28 +366,34 @@ export function CalendarView({
       }
       return next
     })
-  }
+  }, [])
 
-  function handleEventClick(event: Event) {
-    if (event.id.startsWith('synced-')) {
-      const seId = event.id.replace('synced-', '')
-      const se = syncedEvents.find((s) => s.id === seId)
-      if (se) {
-        setSelectedSyncedEvent(se)
-        return
+  const handleEventClick = useCallback(
+    (event: Event) => {
+      if (event.id.startsWith('synced-')) {
+        const seId = event.id.replace('synced-', '')
+        const se = syncedEvents.find((s) => s.id === seId)
+        if (se) {
+          setSelectedSyncedEvent(se)
+          return
+        }
       }
-    }
-    setSelectedEvent(event)
-  }
+      setSelectedEvent(event)
+    },
+    [syncedEvents]
+  )
 
-  function handleEventInstanceClick(inst: EventInstance) {
-    handleEventClick(inst.event)
-  }
+  const handleEventInstanceClick = useCallback(
+    (inst: EventInstance) => {
+      handleEventClick(inst.event)
+    },
+    [handleEventClick]
+  )
 
-  function handleSlotClick(date: Date) {
+  const handleSlotClick = useCallback((date: Date) => {
     setDefaultSlotDate(date)
     setShowEventForm(true)
-  }
+  }, [])
 
   // Swipe navigation for calendar
   const swipeHandlers = useSwipe({

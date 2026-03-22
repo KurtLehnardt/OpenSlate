@@ -2,8 +2,6 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getWeatherData } from '@/lib/weather'
 import { createClient } from '@/lib/supabase/server'
 
-export const dynamic = 'force-dynamic'
-
 // In-memory cache: weather data doesn't change frequently (15-min TTL)
 const weatherCache = new Map<string, { data: unknown; expiresAt: number }>()
 const CACHE_TTL_MS = 15 * 60 * 1000 // 15 minutes

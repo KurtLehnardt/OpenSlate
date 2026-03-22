@@ -17,7 +17,7 @@ export default async function MealsPage() {
 
   const { data: member } = await admin
     .from('members')
-    .select('*')
+    .select('id, household_id')
     .eq('user_id', user.id)
     .limit(1)
     .single()

@@ -291,29 +291,28 @@ export async function getEvents(
 
   const admin = createAdminClient()
 
-  // Verify caller belongs to household
-  const { data: callerMember } = await admin
-    .from('members')
-    .select('id')
-    .eq('household_id', householdId)
-    .eq('user_id', user.id)
-    .single()
+  // Parallelize: verify membership while fetching events
+  const recurringLowerBound = new Date(new Date(startDate).getTime() - 365 * 24 * 60 * 60 * 1000).toISOString()
+  const [{ data: callerMember }, { data: events, error }] = await Promise.all([
+    admin
+      .from('members')
+      .select('id')
+      .eq('household_id', householdId)
+      .eq('user_id', user.id)
+      .single(),
+    admin
+      .from('events')
+      .select('*, member:members!member_id(id, name, color)')
+      .eq('household_id', householdId)
+      .or(
+        `and(start_time.gte.${startDate},start_time.lte.${endDate}),and(recurrence_rule.not.is.null,start_time.gte.${recurringLowerBound})`
+      )
+      .order('start_time', { ascending: true }),
+  ])
 
   if (!callerMember) {
     return { error: 'You are not a member of this household', events: [] }
   }
-
-  // Fetch events in range, plus recurring events whose start_time is within
-  // 1 year before the query range start (they might have occurrences within the range)
-  const recurringLowerBound = new Date(new Date(startDate).getTime() - 365 * 24 * 60 * 60 * 1000).toISOString()
-  const { data: events, error } = await admin
-    .from('events')
-    .select('*, member:members!member_id(id, name, color)')
-    .eq('household_id', householdId)
-    .or(
-      `and(start_time.gte.${startDate},start_time.lte.${endDate}),and(recurrence_rule.not.is.null,start_time.gte.${recurringLowerBound})`
-    )
-    .order('start_time', { ascending: true })
 
   if (error) {
     return { error: error.message, events: [] }
@@ -339,25 +338,26 @@ export async function getSyncedEvents(
 
   const admin = createAdminClient()
 
-  // Verify caller belongs to household
-  const { data: callerMember } = await admin
-    .from('members')
-    .select('id')
-    .eq('household_id', householdId)
-    .eq('user_id', user.id)
-    .single()
+  // Parallelize: verify membership while fetching synced events
+  const [{ data: callerMember }, { data: syncedEvents, error }] = await Promise.all([
+    admin
+      .from('members')
+      .select('id')
+      .eq('household_id', householdId)
+      .eq('user_id', user.id)
+      .single(),
+    admin
+      .from('synced_events')
+      .select('*, synced_calendar:synced_calendars!synced_calendar_id(id, provider, color, display_name, is_active)')
+      .eq('household_id', householdId)
+      .gte('start_time', startDate)
+      .lte('start_time', endDate)
+      .order('start_time', { ascending: true }),
+  ])
 
   if (!callerMember) {
     return { error: 'You are not a member of this household', syncedEvents: [] }
   }
-
-  const { data: syncedEvents, error } = await admin
-    .from('synced_events')
-    .select('*, synced_calendar:synced_calendars!synced_calendar_id(id, provider, color, display_name, is_active)')
-    .eq('household_id', householdId)
-    .gte('start_time', startDate)
-    .lte('start_time', endDate)
-    .order('start_time', { ascending: true })
 
   if (error) {
     return { error: error.message, syncedEvents: [] }
