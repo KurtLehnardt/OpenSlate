@@ -218,7 +218,9 @@ export async function updateScreensaverSettings(
 
   if (error) return { error: error.message }
 
-  revalidatePath('/', 'layout')
+  // Don't revalidatePath here — screensaver settings are read client-side
+  // from the household context. A full layout revalidation would reset the
+  // settings form state, causing dropdowns to flash/disappear.
   return { success: true }
 }
 
