@@ -5,6 +5,39 @@ export type Json = string | number | boolean | null | { [key: string]: Json | un
 export interface Database {
   public: {
     Tables: {
+      google_drive_connections: {
+        Row: {
+          id: string
+          household_id: string
+          member_id: string
+          google_email: string | null
+          oauth_token: string
+          oauth_refresh_token: string
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          member_id: string
+          google_email?: string | null
+          oauth_token: string
+          oauth_refresh_token: string
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          household_id?: string
+          member_id?: string
+          google_email?: string | null
+          oauth_token?: string
+          oauth_refresh_token?: string
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       households: {
         Row: {
           id: string
