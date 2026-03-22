@@ -13,6 +13,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
 } from '@/components/ui/dropdown-menu'
+import { useState, useEffect } from 'react'
 import { LockKeyholeIcon, UnlockKeyholeIcon, Sun, Moon, Contrast, Palette, SunMoon, Flower } from 'lucide-react'
 import type { ThemeMode } from '@/components/providers/theme-provider'
 
@@ -35,6 +36,8 @@ export function Header() {
   const { household } = useHousehold()
   const { isEnabled, isLocked, unlock } = useParentalLock()
   const { mode, setMode } = useTheme()
+  const [mounted, setMounted] = useState(false)
+  useEffect(() => setMounted(true), [])
 
   return (
     <header className="flex items-center justify-between px-3 py-2 border-b bg-background lg:px-6 lg:py-3">
@@ -52,7 +55,7 @@ export function Header() {
               />
             }
           >
-            {getThemeIcon(mode)}
+            {mounted ? getThemeIcon(mode) : <SunMoon className="h-4 w-4" />}
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" sideOffset={4}>
             {THEME_MODES.map((t) => {

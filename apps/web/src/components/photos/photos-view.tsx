@@ -1,7 +1,8 @@
 'use client'
 
 import { useState, useCallback, useTransition } from 'react'
-import { ChevronLeft, Plus, Check, X, Loader2 } from 'lucide-react'
+import { ChevronLeft, Plus, Check, X, Loader2, Settings } from 'lucide-react'
+import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import {
@@ -270,11 +271,19 @@ export function PhotosView({
     <div className="space-y-4 max-w-4xl mx-auto">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">Photos</h1>
-        <PhotoUpload
-          householdId={householdId}
-          memberId={memberId}
-          onUploaded={refreshMedia}
-        />
+        <div className="flex items-center gap-2">
+          <Link href="/household/settings#screensaver">
+            <Button variant="outline" size="sm" className="min-h-[44px] gap-1.5">
+              <Settings className="h-4 w-4" />
+              Screensaver Settings
+            </Button>
+          </Link>
+          <PhotoUpload
+            householdId={householdId}
+            memberId={memberId}
+            onUploaded={refreshMedia}
+          />
+        </div>
       </div>
 
       <Tabs defaultValue="all">

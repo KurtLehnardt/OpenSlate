@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { toast } from 'sonner'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
@@ -30,10 +30,10 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog'
 import type { Household, SyncedCalendar } from '@/types/database'
-import { updateHousehold, deleteHousehold, updateParentalLockPin } from '../actions'
+import { updateHousehold, deleteHousehold, updateParentalLockPin, updateScreensaverSettings } from '../actions'
 import { hashPin, verifyPin } from '@/lib/pin'
 import { useTheme } from '@/lib/hooks/use-theme'
-import { useScreensaver } from '@/lib/hooks/use-screensaver'
+import { useScreensaverContext } from '@/lib/hooks/use-screensaver'
 import type { ThemeMode } from '@/components/providers/theme-provider'
 import { SyncedCalendarsSection } from '@/components/settings/synced-calendars-section'
 import type { GroceryService } from '@/lib/grocery'
@@ -370,7 +370,7 @@ export function SettingsForm({
   searchParams?: { [key: string]: string | string[] | undefined }
 }) {
   const { setMode } = useTheme()
-  const { preview: previewScreensaver } = useScreensaver()
+  const { preview: previewScreensaver } = useScreensaverContext()
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -396,6 +396,17 @@ export function SettingsForm({
   const ssSettings = (household.settings && typeof household.settings === 'object' && !Array.isArray(household.settings))
     ? (household.settings as Record<string, unknown>)
     : {}
+  // Store as millisecond strings internally (matches DB), but use a helper to
+  // map to human-readable Select values so the trigger always shows "5 minutes" etc.
+  const msToIdleLabel: Record<string, string> = {
+    '120000': '2 min', '300000': '5 min', '600000': '10 min',
+    '900000': '15 min', '1800000': '30 min', '0': 'Never',
+  }
+  const msToCycleLabel: Record<string, string> = {
+    '5000': '5 sec', '10000': '10 sec', '15000': '15 sec', '30000': '30 sec',
+    '60000': '1 min', '120000': '2 min', '300000': '5 min', '600000': '10 min',
+    '900000': '15 min', '1800000': '30 min', '3600000': '1 hr',
+  }
   const [ssIdleTimeout, setSsIdleTimeout] = useState<string>(
     String(typeof ssSettings.screensaver_idle_timeout === 'number' ? ssSettings.screensaver_idle_timeout : 300000)
   )
@@ -405,6 +416,24 @@ export function SettingsForm({
   const [ssTransition, setSsTransition] = useState<string>(
     typeof ssSettings.screensaver_transition === 'string' ? ssSettings.screensaver_transition : 'fade'
   )
+  const [ssPhotoOrder, setSsPhotoOrder] = useState<string>(
+    typeof ssSettings.screensaver_photo_order === 'string' ? ssSettings.screensaver_photo_order : 'shuffle'
+  )
+
+  // Autosave screensaver settings on user change (skip initial mount)
+  const ssHasMounted = useRef(false)
+  useEffect(() => { ssHasMounted.current = true }, [])
+  const autoSaveScreensaver = useCallback((updates: Record<string, unknown>) => {
+    if (!ssHasMounted.current) return // skip initial Select onValueChange fires
+    updateScreensaverSettings(household.id, updates as {
+      screensaver_idle_timeout?: number
+      screensaver_cycle_interval?: number
+      screensaver_transition?: string
+      screensaver_photo_order?: string
+    }).then((result) => {
+      if (result.error) toast.error('Failed to save screensaver settings')
+    })
+  }, [household.id])
 
   // Calendar settings from JSONB
   const [defaultEventDuration, setDefaultEventDuration] = useState<string>(
@@ -430,8 +459,11 @@ export function SettingsForm({
     typeof ssSettings.preferred_delivery_service === 'string' ? ssSettings.preferred_delivery_service : 'walmart'
   )
 
-  // Grocery connection state
-  const [groceryConnected, setGroceryConnected] = useState<boolean | null>(null)
+  // Grocery connection state — read cached value from household settings for instant display
+  const cachedGroceryConnected = typeof ssSettings.grocery_connected === 'boolean'
+    ? ssSettings.grocery_connected
+    : null
+  const [groceryConnected, setGroceryConnected] = useState<boolean | null>(cachedGroceryConnected)
   const [groceryConnecting, setGroceryConnecting] = useState(false)
 
   // Kroger store selection state
@@ -444,10 +476,11 @@ export function SettingsForm({
   const [krogerStoreSaving, setKrogerStoreSaving] = useState(false)
 
   useEffect(() => {
+    // Background-verify the actual connection status (updates cached value if stale)
     getHouseholdGroceryConnection(household.id).then((result) => {
       setGroceryConnected(result.connected)
     }).catch(() => {
-      setGroceryConnected(false)
+      if (cachedGroceryConnected === null) setGroceryConnected(false)
     })
 
     // Load current Kroger store
@@ -457,7 +490,7 @@ export function SettingsForm({
     }).catch(() => {
       // ignore
     })
-  }, [household.id])
+  }, [household.id, cachedGroceryConnected])
 
   // Show toast after Kroger OAuth callback
   useEffect(() => {
@@ -573,6 +606,7 @@ export function SettingsForm({
     formData.set('screensaver_idle_timeout', ssIdleTimeout)
     formData.set('screensaver_cycle_interval', ssCycleInterval)
     formData.set('screensaver_transition', ssTransition)
+    formData.set('screensaver_photo_order', ssPhotoOrder)
 
     // Calendar settings
     formData.set('default_event_duration_minutes', defaultEventDuration)
@@ -763,9 +797,13 @@ export function SettingsForm({
         <CardContent className="space-y-4">
           <div className="space-y-2">
             <Label>Idle Timeout</Label>
-            <Select value={ssIdleTimeout} onValueChange={(v: string | null) => setSsIdleTimeout(v ?? '300000')}>
+            <Select value={ssIdleTimeout} onValueChange={(v: string | null) => {
+              const val = v ?? '300000'
+              setSsIdleTimeout(val)
+              autoSaveScreensaver({ screensaver_idle_timeout: Number(val) })
+            }}>
               <SelectTrigger className="h-12 w-full">
-                <SelectValue placeholder="Select timeout" />
+                {msToIdleLabel[ssIdleTimeout] ?? 'Select timeout'}
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="120000">2 minutes</SelectItem>
@@ -780,9 +818,13 @@ export function SettingsForm({
 
           <div className="space-y-2">
             <Label>Cycle Interval</Label>
-            <Select value={ssCycleInterval} onValueChange={(v: string | null) => setSsCycleInterval(v ?? '10000')}>
+            <Select value={ssCycleInterval} onValueChange={(v: string | null) => {
+              const val = v ?? '10000'
+              setSsCycleInterval(val)
+              autoSaveScreensaver({ screensaver_cycle_interval: Number(val) })
+            }}>
               <SelectTrigger className="h-12 w-full">
-                <SelectValue placeholder="Select interval" />
+                {msToCycleLabel[ssCycleInterval] ?? 'Select interval'}
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="5000">5 seconds</SelectItem>
@@ -802,7 +844,11 @@ export function SettingsForm({
 
           <div className="space-y-2">
             <Label>Transition Style</Label>
-            <Select value={ssTransition} onValueChange={(v: string | null) => setSsTransition(v ?? 'fade')}>
+            <Select value={ssTransition} onValueChange={(v: string | null) => {
+              const val = v ?? 'fade'
+              setSsTransition(val)
+              autoSaveScreensaver({ screensaver_transition: val })
+            }}>
               <SelectTrigger className="h-12 w-full">
                 <SelectValue placeholder="Select transition" />
               </SelectTrigger>
@@ -810,6 +856,24 @@ export function SettingsForm({
                 <SelectItem value="fade">Fade</SelectItem>
                 <SelectItem value="slide">Slide</SelectItem>
                 <SelectItem value="ken-burns">Ken Burns</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-2">
+            <Label>Photo Order</Label>
+            <Select value={ssPhotoOrder} onValueChange={(v: string | null) => {
+              const val = v ?? 'shuffle'
+              setSsPhotoOrder(val)
+              autoSaveScreensaver({ screensaver_photo_order: val })
+            }}>
+              <SelectTrigger className="h-12 w-full">
+                <SelectValue placeholder="Select order" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="shuffle">Shuffle</SelectItem>
+                <SelectItem value="newest">Most Recent First</SelectItem>
+                <SelectItem value="oldest">Oldest First</SelectItem>
               </SelectContent>
             </Select>
           </div>
