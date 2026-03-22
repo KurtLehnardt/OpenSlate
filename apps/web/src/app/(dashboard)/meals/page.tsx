@@ -38,31 +38,29 @@ export default async function MealsPage() {
   sunday.setDate(monday.getDate() + 6)
   const weekEnd = sunday.toISOString().split('T')[0]
 
-  // Get preferred delivery service from household settings
-  const { data: householdData } = await admin
-    .from('households')
-    .select('settings')
-    .eq('id', householdId)
-    .single()
+  // Parallelize independent DB queries
+  const [{ data: householdData }, { data: rawMeals }, { data: recipes }] = await Promise.all([
+    admin
+      .from('households')
+      .select('settings')
+      .eq('id', householdId)
+      .single(),
+    admin
+      .from('meals')
+      .select('*')
+      .eq('household_id', householdId)
+      .gte('date', weekStart)
+      .lte('date', weekEnd)
+      .order('date', { ascending: true }),
+    admin
+      .from('recipes')
+      .select('*')
+      .eq('household_id', householdId)
+      .order('created_at', { ascending: false }),
+  ])
 
   const householdSettings = householdData?.settings as Record<string, unknown> | null
   const preferredDeliveryService = (householdSettings?.preferred_delivery_service as GroceryService) ?? 'walmart'
-
-  // Fetch meals for current week
-  const { data: rawMeals } = await admin
-    .from('meals')
-    .select('*')
-    .eq('household_id', householdId)
-    .gte('date', weekStart)
-    .lte('date', weekEnd)
-    .order('date', { ascending: true })
-
-  // Fetch all recipes
-  const { data: recipes } = await admin
-    .from('recipes')
-    .select('*')
-    .eq('household_id', householdId)
-    .order('created_at', { ascending: false })
 
   // Build recipe lookup for meal display
   const recipeMap = new Map((recipes ?? []).map((r) => [r.id, { id: r.id, title: r.title }]))
