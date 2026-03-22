@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { toast } from 'sonner'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
@@ -420,8 +420,11 @@ export function SettingsForm({
     typeof ssSettings.screensaver_photo_order === 'string' ? ssSettings.screensaver_photo_order : 'shuffle'
   )
 
-  // Autosave screensaver settings on any change
+  // Autosave screensaver settings on user change (skip initial mount)
+  const ssHasMounted = useRef(false)
+  useEffect(() => { ssHasMounted.current = true }, [])
   const autoSaveScreensaver = useCallback((updates: Record<string, unknown>) => {
+    if (!ssHasMounted.current) return // skip initial Select onValueChange fires
     updateScreensaverSettings(household.id, updates as {
       screensaver_idle_timeout?: number
       screensaver_cycle_interval?: number
