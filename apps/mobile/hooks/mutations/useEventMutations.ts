@@ -1,7 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { queueMutation } from '../../lib/offline-queue'
 import { useHousehold } from '../../contexts/HouseholdContext'
-import { useAuth } from '../../contexts/AuthContext'
 import { generateId } from '../../lib/utils'
 
 export function useCreateEvent() {
@@ -33,13 +32,14 @@ export function useCreateEvent() {
       return id
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['events'] })
+      queryClient.invalidateQueries({ queryKey: ['events', household?.id] })
     },
   })
 }
 
 export function useUpdateEvent() {
   const queryClient = useQueryClient()
+  const { household } = useHousehold()
 
   return useMutation({
     mutationFn: async ({ id, editMode, ...updates }: {
@@ -86,13 +86,14 @@ export function useUpdateEvent() {
       }
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['events'] })
+      queryClient.invalidateQueries({ queryKey: ['events', household?.id] })
     },
   })
 }
 
 export function useDeleteEvent() {
   const queryClient = useQueryClient()
+  const { household } = useHousehold()
 
   return useMutation({
     mutationFn: async ({ id, editMode }: {
@@ -110,7 +111,7 @@ export function useDeleteEvent() {
       }
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['events'] })
+      queryClient.invalidateQueries({ queryKey: ['events', household?.id] })
     },
   })
 }
