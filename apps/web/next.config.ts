@@ -1,7 +1,11 @@
 import type { NextConfig } from "next";
 
+const isVercel = process.env.VERCEL === '1'
+
 const nextConfig: NextConfig = {
-  distDir: '../../.next', // Output to repo root so Vercel can find it
+  // On Vercel, output to repo root so the platform can find .next/
+  // Locally, use default (apps/web/.next/) so CSS hot reload works
+  ...(isVercel ? { distDir: '../../.next' } : {}),
   experimental: {
     serverActions: {
       bodySizeLimit: '10mb',
