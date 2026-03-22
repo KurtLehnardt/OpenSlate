@@ -1,5 +1,6 @@
 'use client'
 
+import { useMemo } from 'react'
 import type { EventInstance } from '@/lib/recurrence'
 import type { Event, Member } from '@/types/database'
 
@@ -78,7 +79,21 @@ export function MonthView({
 }: MonthViewProps) {
   const year = currentDate.getFullYear()
   const month = currentDate.getMonth()
-  const cells = getMonthGrid(year, month)
+  const cells = useMemo(() => getMonthGrid(year, month), [year, month])
+
+  // Pre-compute events by day index to avoid O(events*cells) filtering per render
+  const eventsByDayIndex = useMemo(() => {
+    const map = new Map<number, EventInstance[]>()
+    for (let idx = 0; idx < cells.length; idx++) {
+      const day = cells[idx]
+      if (!day) continue
+      const dayEvents = events.filter((inst) => isSameDay(inst.instanceStart, day))
+      if (dayEvents.length > 0) {
+        map.set(idx, dayEvents)
+      }
+    }
+    return map
+  }, [events, cells])
 
   return (
     <div className="border rounded-lg overflow-hidden">
@@ -109,7 +124,7 @@ export function MonthView({
           const isCurrentMonth = day.getMonth() === month
           const dayIsToday = isToday(day)
 
-          const dayEvents = events.filter((inst) => isSameDay(inst.instanceStart, day))
+          const dayEvents = eventsByDayIndex.get(idx) ?? []
           const visibleEvents = dayEvents.slice(0, MAX_VISIBLE_EVENTS)
           const overflowCount = dayEvents.length - MAX_VISIBLE_EVENTS
 

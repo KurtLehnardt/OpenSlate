@@ -4,6 +4,32 @@ import { createClient } from '@/lib/supabase/server'
 
 export const dynamic = 'force-dynamic'
 
+// In-memory cache: weather data doesn't change frequently (15-min TTL)
+const weatherCache = new Map<string, { data: unknown; expiresAt: number }>()
+const CACHE_TTL_MS = 15 * 60 * 1000 // 15 minutes
+
+function getCachedWeather(location: string): unknown | null {
+  const entry = weatherCache.get(location)
+  if (entry && Date.now() < entry.expiresAt) {
+    return entry.data
+  }
+  if (entry) {
+    weatherCache.delete(location)
+  }
+  return null
+}
+
+function setCachedWeather(location: string, data: unknown): void {
+  // Evict stale entries if cache grows too large
+  if (weatherCache.size > 100) {
+    const now = Date.now()
+    for (const [key, entry] of weatherCache) {
+      if (now >= entry.expiresAt) weatherCache.delete(key)
+    }
+  }
+  weatherCache.set(location, { data, expiresAt: Date.now() + CACHE_TTL_MS })
+}
+
 export async function GET(request: NextRequest) {
   // Auth check
   const supabase = await createClient()
@@ -23,10 +49,24 @@ export async function GET(request: NextRequest) {
   }
 
   try {
+    // Check in-memory cache first
+    const cached = getCachedWeather(location)
+    if (cached) {
+      return NextResponse.json(cached, {
+        headers: {
+          'Cache-Control': 'public, s-maxage=900, stale-while-revalidate=1800',
+          'X-Cache': 'HIT',
+        },
+      })
+    }
+
     const data = await getWeatherData(location)
+    setCachedWeather(location, data)
+
     return NextResponse.json(data, {
       headers: {
         'Cache-Control': 'public, s-maxage=900, stale-while-revalidate=1800',
+        'X-Cache': 'MISS',
       },
     })
   } catch (error) {
