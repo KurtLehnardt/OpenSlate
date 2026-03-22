@@ -60,8 +60,10 @@ export default function RootLayout({
   (function() {
     try {
       var mode = localStorage.getItem('skylite-theme-mode');
-      if (mode && mode !== 'light' && mode !== 'auto' && ['dark','high-contrast','sepia','pastel'].indexOf(mode) !== -1) {
+      if (mode && mode !== 'auto' && ['dark','high-contrast','sepia','pastel'].indexOf(mode) !== -1) {
         document.documentElement.classList.add(mode);
+      } else if (!mode) {
+        document.documentElement.classList.add('pastel');
       }
     } catch(e) {}
   })();

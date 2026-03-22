@@ -162,3 +162,11 @@
     overflow-x: hidden;
   }
 }
+
+/* Ensure photos/videos render with true colors regardless of theme.
+   Sepia and other warm themes use colored backgrounds that can bleed
+   through image padding/borders, making photos appear tinted. */
+img, video {
+  color-scheme: light;
+  background-color: transparent;
+}

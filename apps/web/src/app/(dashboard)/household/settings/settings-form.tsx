@@ -380,7 +380,7 @@ export function SettingsForm({
       const s = (household.settings && typeof household.settings === 'object' && !Array.isArray(household.settings))
         ? (household.settings as Record<string, unknown>).theme
         : undefined
-      return (typeof s === 'string' && ['light','dark','high-contrast','sepia','pastel','auto'].includes(s)) ? s as ThemeMode : 'light'
+      return (typeof s === 'string' && ['light','dark','high-contrast','sepia','pastel','auto'].includes(s)) ? s as ThemeMode : 'pastel'
     })()
   )
   const [deleteLoading, setDeleteLoading] = useState(false)

@@ -101,14 +101,14 @@ export function ThemeProvider({
   household?: HouseholdSleepInfo | null
 }) {
   const [mode, setModeState] = useState<ThemeMode>(() => {
-    if (typeof window === 'undefined') return initialMode ?? 'light'
+    if (typeof window === 'undefined') return initialMode ?? 'pastel'
     try {
       const stored = localStorage.getItem(STORAGE_KEY) as ThemeMode | null
       if (stored && ['light', 'dark', 'high-contrast', 'sepia', 'pastel', 'auto'].includes(stored)) {
         return stored
       }
     } catch {}
-    return initialMode ?? 'light'
+    return initialMode ?? 'pastel'
   })
 
   const [theme, setTheme] = useState<Theme>(() => {
