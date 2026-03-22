@@ -221,46 +221,45 @@ export function Screensaver() {
   const [slotBIndex, setSlotBIndex] = useState(1)
   const [videoMuted, setVideoMuted] = useState(true)
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
-  const transitionTimeoutRef = useRef<NodeJS.Timeout | null>(null)
+  const isTransitioning = useRef(false)
+
+  // Use refs for values that the interval callback needs,
+  // so the interval closure never goes stale
+  const photoIndexRef = useRef(photoIndex)
+  const activeSlotRef = useRef(activeSlot)
+  photoIndexRef.current = photoIndex
+  activeSlotRef.current = activeSlot
 
   const currentIndex = activeSlot === 'a' ? slotAIndex : slotBIndex
   const currentItem = photos[currentIndex] as ScreensaverPhoto | undefined
   const currentIsVideo = currentItem?.type === 'video'
 
-  // Advance to the next photo
+  // Advance to the next photo — reads from refs to avoid stale closures
   const advanceToNext = useCallback(() => {
     if (photos.length <= 1) return
-    if (transitionTimeoutRef.current) return // transition in progress
+    if (isTransitioning.current) return
 
-    // Clear interval — will restart after transition
-    if (intervalRef.current) {
-      clearInterval(intervalRef.current)
-      intervalRef.current = null
-    }
+    isTransitioning.current = true
 
-    const nextIdx = (photoIndex + 1) % photos.length
+    const nextIdx = (photoIndexRef.current + 1) % photos.length
+    const currentSlot = activeSlotRef.current
 
     // Load the next photo into the inactive slot, then make it active
-    if (activeSlot === 'a') {
+    if (currentSlot === 'a') {
       setSlotBIndex(nextIdx)
-      // Small delay to ensure the new image is in the DOM before transitioning
-      requestAnimationFrame(() => {
-        setActiveSlot('b')
-      })
+      requestAnimationFrame(() => setActiveSlot('b'))
     } else {
       setSlotAIndex(nextIdx)
-      requestAnimationFrame(() => {
-        setActiveSlot('a')
-      })
+      requestAnimationFrame(() => setActiveSlot('a'))
     }
 
     setPhotoIndex(nextIdx)
 
-    // After transition completes, clear the ref
-    transitionTimeoutRef.current = setTimeout(() => {
-      transitionTimeoutRef.current = null
+    // Allow next transition after animation completes
+    setTimeout(() => {
+      isTransitioning.current = false
     }, 1400)
-  }, [photos.length, photoIndex, activeSlot])
+  }, [photos.length])
 
   // Preload next image
   useEffect(() => {
@@ -273,7 +272,7 @@ export function Screensaver() {
     }
   }, [isActive, photoIndex, photos])
 
-  // Photo cycling interval — restarts after each advance via photoIndex dep
+  // Photo cycling — single stable interval (advanceToNext reads from refs)
   useEffect(() => {
     if (!isActive || photos.length <= 1) return
 
@@ -285,15 +284,19 @@ export function Screensaver() {
       return
     }
 
-    intervalRef.current = setInterval(() => {
-      advanceToNext()
-    }, interval)
+    if (!intervalRef.current) {
+      intervalRef.current = setInterval(() => {
+        advanceToNext()
+      }, interval)
+    }
 
     return () => {
-      if (intervalRef.current) clearInterval(intervalRef.current)
-      if (transitionTimeoutRef.current) clearTimeout(transitionTimeoutRef.current)
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current)
+        intervalRef.current = null
+      }
     }
-  }, [isActive, photos.length, interval, currentIsVideo, photoIndex, advanceToNext])
+  }, [isActive, photos.length, interval, currentIsVideo, advanceToNext])
 
   // Reset when becoming active
   useEffect(() => {
