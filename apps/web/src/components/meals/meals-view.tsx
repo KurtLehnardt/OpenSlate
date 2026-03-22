@@ -1,7 +1,6 @@
 'use client'
 
 import { useState, useCallback, useTransition } from 'react'
-import dynamic from 'next/dynamic'
 import { ChevronLeft, ChevronRight, ShoppingCart, BookOpen, Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useRealtime } from '@/lib/hooks/use-realtime'
@@ -14,17 +13,9 @@ import { RecipeForm } from '@/components/meals/recipe-form'
 import { AddToGroceryButton } from '@/components/meals/add-to-grocery-button'
 import { SendToGroceryButton } from '@/components/grocery/send-to-grocery-button'
 import type { GroceryService } from '@/lib/grocery'
+import { AIRecipeGenerator } from '@/components/meals/ai-recipe-generator'
+import { AIMealPlanGenerator } from '@/components/meals/ai-meal-plan-generator'
 import type { Recipe, MealType, GeneratedRecipe } from '@/types/database'
-
-// Lazy-load heavy AI components — only fetched when the user opens the dialog
-const AIRecipeGenerator = dynamic(
-  () => import('@/components/meals/ai-recipe-generator').then((m) => ({ default: m.AIRecipeGenerator })),
-  { ssr: false }
-)
-const AIMealPlanGenerator = dynamic(
-  () => import('@/components/meals/ai-meal-plan-generator').then((m) => ({ default: m.AIMealPlanGenerator })),
-  { ssr: false }
-)
 
 const MEAL_TYPES: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack']
 const MEAL_TYPE_LABELS: Record<MealType, string> = {
