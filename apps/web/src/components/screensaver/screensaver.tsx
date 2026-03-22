@@ -261,14 +261,16 @@ export function Screensaver() {
     }, 1400)
   }, [photos.length])
 
-  // Preload next image
+  // Preload next 2 images ahead for smoother transitions
   useEffect(() => {
     if (!isActive || photos.length === 0) return
-    const idx = (photoIndex + 1) % photos.length
-    const nextPhoto = photos[idx]
-    if (nextPhoto?.type !== 'video') {
-      const img = new Image()
-      img.src = nextPhoto.url
+    for (let offset = 1; offset <= Math.min(2, photos.length - 1); offset++) {
+      const idx = (photoIndex + offset) % photos.length
+      const nextPhoto = photos[idx]
+      if (nextPhoto?.type !== 'video') {
+        const img = new Image()
+        img.src = nextPhoto.url
+      }
     }
   }, [isActive, photoIndex, photos])
 

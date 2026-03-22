@@ -16,78 +16,70 @@ export default async function ListsPage() {
 
   const { data: member } = await admin
     .from('members')
-    .select('*')
+    .select('id, household_id')
     .eq('user_id', user.id)
     .limit(1)
     .single()
 
   if (!member) redirect('/household/create')
 
-  // Check if any lists exist, create default if not
-  const { data: existingLists } = await admin
-    .from('lists')
-    .select('id')
-    .eq('household_id', member.household_id)
-    .limit(1)
-
-  if (!existingLists || existingLists.length === 0) {
-    await admin.from('lists').insert({
-      household_id: member.household_id,
-      name: 'Grocery List',
-      is_default: true,
-      sort_order: 0,
-    })
-  }
-
-  // Fetch all lists
+  // Fetch lists — also check if any exist
   const { data: lists } = await admin
     .from('lists')
     .select('*')
     .eq('household_id', member.household_id)
     .order('sort_order', { ascending: true })
 
-  // Get item counts
-  const listsWithCounts = await Promise.all(
-    (lists ?? []).map(async (list) => {
-      const { count: totalCount } = await admin
-        .from('list_items')
-        .select('*', { count: 'exact', head: true })
-        .eq('list_id', list.id)
-
-      const { count: checkedCount } = await admin
-        .from('list_items')
-        .select('*', { count: 'exact', head: true })
-        .eq('list_id', list.id)
-        .eq('checked', true)
-
-      return {
-        ...list,
-        item_count: totalCount ?? 0,
-        checked_count: checkedCount ?? 0,
-      }
+  if (!lists || lists.length === 0) {
+    await admin.from('lists').insert({
+      household_id: member.household_id,
+      name: 'Grocery List',
+      is_default: true,
+      sort_order: 0,
     })
-  )
-
-  // Fetch items for the first list
-  const firstList = listsWithCounts[0]
-  let initialItems: Array<{
-    id: string
-    list_id: string
-    text: string
-    checked: boolean
-    sort_order: number
-    created_at: string
-  }> = []
-
-  if (firstList) {
-    const { data: items } = await admin
-      .from('list_items')
+    // Re-fetch after insert
+    const { data: newLists } = await admin
+      .from('lists')
       .select('*')
-      .eq('list_id', firstList.id)
+      .eq('household_id', member.household_id)
       .order('sort_order', { ascending: true })
 
-    initialItems = items ?? []
+    const firstList = newLists?.[0]
+    return (
+      <ListsView
+        initialLists={(newLists ?? []).map((l) => ({ ...l, item_count: 0, checked_count: 0 }))}
+        initialItems={[]}
+        initialSelectedListId={firstList?.id ?? null}
+      />
+    )
   }
+
+  // Fetch ALL list items in a single query instead of N+1 per-list queries
+  const listIds = lists.map((l) => l.id)
+  const { data: allItems } = await admin
+    .from('list_items')
+    .select('*')
+    .in('list_id', listIds)
+    .order('sort_order', { ascending: true })
+
+  const itemsByList = new Map<string, typeof allItems>()
+  for (const item of allItems ?? []) {
+    const existing = itemsByList.get(item.list_id) ?? []
+    existing.push(item)
+    itemsByList.set(item.list_id, existing)
+  }
+
+  const listsWithCounts = lists.map((list) => {
+    const items = itemsByList.get(list.id) ?? []
+    return {
+      ...list,
+      item_count: items.length,
+      checked_count: items.filter((i) => i.checked).length,
+    }
+  })
+
+  const firstList = listsWithCounts[0]
+  const initialItems = firstList ? (itemsByList.get(firstList.id) ?? []) : []
 
   return (
     <ListsView

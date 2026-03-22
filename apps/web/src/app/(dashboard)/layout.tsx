@@ -52,31 +52,29 @@ export default async function DashboardLayout({
     member = allMemberships[0]
   }
 
-  // Fetch household
-  const { data: household } = await admin
-    .from('households')
-    .select('*')
-    .eq('id', member.household_id)
-    .single()
+  // Fetch household, members, and all households in parallel
+  const householdIds = allMemberships.map((m) => m.household_id)
+  const [{ data: household }, { data: members }, { data: allHouseholds }] = await Promise.all([
+    admin
+      .from('households')
+      .select('*')
+      .eq('id', member.household_id)
+      .single(),
+    admin
+      .from('members')
+      .select('*')
+      .eq('household_id', member.household_id)
+      .order('created_at', { ascending: true }),
+    admin
+      .from('households')
+      .select('*')
+      .in('id', householdIds)
+      .order('created_at', { ascending: true }),
+  ])
 
   if (!household) {
     redirect('/household/create')
   }
-
-  // Fetch all household members
-  const { data: members } = await admin
-    .from('members')
-    .select('*')
-    .eq('household_id', household.id)
-    .order('created_at', { ascending: true })
-
-  // Fetch all households the user belongs to (for switcher)
-  const householdIds = allMemberships.map((m) => m.household_id)
-  const { data: allHouseholds } = await admin
-    .from('households')
-    .select('*')
-    .in('id', householdIds)
-    .order('created_at', { ascending: true })
 
   return (
     <HouseholdProvider
