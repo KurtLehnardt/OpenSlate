@@ -33,7 +33,7 @@ import type { Household, SyncedCalendar } from '@/types/database'
 import { updateHousehold, deleteHousehold, updateParentalLockPin } from '../actions'
 import { hashPin, verifyPin } from '@/lib/pin'
 import { useTheme } from '@/lib/hooks/use-theme'
-import { useScreensaver } from '@/lib/hooks/use-screensaver'
+import { useScreensaverContext } from '@/lib/hooks/use-screensaver'
 import type { ThemeMode } from '@/components/providers/theme-provider'
 import { SyncedCalendarsSection } from '@/components/settings/synced-calendars-section'
 import type { GroceryService } from '@/lib/grocery'
@@ -370,7 +370,7 @@ export function SettingsForm({
   searchParams?: { [key: string]: string | string[] | undefined }
 }) {
   const { setMode } = useTheme()
-  const { preview: previewScreensaver } = useScreensaver()
+  const { preview: previewScreensaver } = useScreensaverContext()
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -396,6 +396,17 @@ export function SettingsForm({
   const ssSettings = (household.settings && typeof household.settings === 'object' && !Array.isArray(household.settings))
     ? (household.settings as Record<string, unknown>)
     : {}
+  // Store as millisecond strings internally (matches DB), but use a helper to
+  // map to human-readable Select values so the trigger always shows "5 minutes" etc.
+  const msToIdleLabel: Record<string, string> = {
+    '120000': '2 min', '300000': '5 min', '600000': '10 min',
+    '900000': '15 min', '1800000': '30 min', '0': 'Never',
+  }
+  const msToCycleLabel: Record<string, string> = {
+    '5000': '5 sec', '10000': '10 sec', '15000': '15 sec', '30000': '30 sec',
+    '60000': '1 min', '120000': '2 min', '300000': '5 min', '600000': '10 min',
+    '900000': '15 min', '1800000': '30 min', '3600000': '1 hr',
+  }
   const [ssIdleTimeout, setSsIdleTimeout] = useState<string>(
     String(typeof ssSettings.screensaver_idle_timeout === 'number' ? ssSettings.screensaver_idle_timeout : 300000)
   )
@@ -769,7 +780,7 @@ export function SettingsForm({
             <Label>Idle Timeout</Label>
             <Select value={ssIdleTimeout} onValueChange={(v: string | null) => setSsIdleTimeout(v ?? '300000')}>
               <SelectTrigger className="h-12 w-full">
-                <SelectValue placeholder="Select timeout" />
+                {msToIdleLabel[ssIdleTimeout] ?? 'Select timeout'}
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="120000">2 minutes</SelectItem>
@@ -786,7 +797,7 @@ export function SettingsForm({
             <Label>Cycle Interval</Label>
             <Select value={ssCycleInterval} onValueChange={(v: string | null) => setSsCycleInterval(v ?? '10000')}>
               <SelectTrigger className="h-12 w-full">
-                <SelectValue placeholder="Select interval" />
+                {msToCycleLabel[ssCycleInterval] ?? 'Select interval'}
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="5000">5 seconds</SelectItem>

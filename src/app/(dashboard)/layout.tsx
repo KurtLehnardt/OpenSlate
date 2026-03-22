@@ -10,6 +10,7 @@ import { MobileNav } from '@/components/nav/mobile-nav'
 import { Header } from '@/components/nav/header'
 import { SleepMode } from '@/components/sleep/sleep-mode'
 import { Screensaver } from '@/components/screensaver/screensaver'
+import { ScreensaverProvider } from '@/lib/hooks/use-screensaver'
 
 export default async function DashboardLayout({
   children,
@@ -100,16 +101,18 @@ export default async function DashboardLayout({
         household={household}
       >
         <ParentalLockProvider>
-          <div className="flex min-h-screen">
-            <Sidebar />
-            <div className="flex-1 flex flex-col min-h-screen">
-              <Header />
-              <main className="flex-1 p-3 lg:p-6 pb-24 lg:pb-6 overflow-x-hidden">{children}</main>
+          <ScreensaverProvider>
+            <div className="flex min-h-screen">
+              <Sidebar />
+              <div className="flex-1 flex flex-col min-h-screen">
+                <Header />
+                <main className="flex-1 p-3 lg:p-6 pb-24 lg:pb-6 overflow-x-hidden">{children}</main>
+              </div>
+              <MobileNav />
             </div>
-            <MobileNav />
-          </div>
-          <Screensaver />
-          <SleepMode />
+            <Screensaver />
+            <SleepMode />
+          </ScreensaverProvider>
         </ParentalLockProvider>
       </ThemeProvider>
     </HouseholdProvider>

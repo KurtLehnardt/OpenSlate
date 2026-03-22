@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, createContext, useContext } from 'react'
 import { useIdle } from './use-idle'
 import { useHousehold } from './use-household'
 import { useSleepMode } from './use-sleep-mode'
@@ -56,7 +56,34 @@ export interface UseScreensaverReturn {
   interval: number
 }
 
-export function useScreensaver(): UseScreensaverReturn {
+// ---------------------------------------------------------------------------
+// Context — shared between Screensaver component and any preview buttons
+// ---------------------------------------------------------------------------
+const ScreensaverContext = createContext<UseScreensaverReturn | null>(null)
+
+export function useScreensaverContext(): UseScreensaverReturn {
+  const ctx = useContext(ScreensaverContext)
+  if (!ctx) throw new Error('useScreensaverContext must be used within ScreensaverProvider')
+  return ctx
+}
+
+/**
+ * Provider that manages screensaver state. Mount once in the dashboard layout.
+ * Both the Screensaver component and settings preview button read from this.
+ */
+export function ScreensaverProvider({ children }: { children: React.ReactNode }) {
+  const value = useScreensaverInternal()
+  return (
+    <ScreensaverContext.Provider value={value}>
+      {children}
+    </ScreensaverContext.Provider>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Internal hook (only used by the provider)
+// ---------------------------------------------------------------------------
+function useScreensaverInternal(): UseScreensaverReturn {
   const { household } = useHousehold()
   const config = parseSettings(household.settings)
 
@@ -123,4 +150,11 @@ export function useScreensaver(): UseScreensaverReturn {
     transition: config.screensaver_transition,
     interval: config.screensaver_cycle_interval,
   }
+}
+
+/**
+ * @deprecated Use useScreensaverContext() instead. This hook creates isolated state.
+ */
+export function useScreensaver(): UseScreensaverReturn {
+  return useScreensaverInternal()
 }

@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { useScreensaver, type TransitionStyle, type ScreensaverPhoto } from '@/lib/hooks/use-screensaver'
+import { useScreensaverContext, type TransitionStyle, type ScreensaverPhoto } from '@/lib/hooks/use-screensaver'
 import { useHousehold } from '@/lib/hooks/use-household'
 import { Volume2, VolumeX } from 'lucide-react'
 
@@ -48,16 +48,18 @@ function ClockOverlay({ timezone }: { timezone: string }) {
 }
 
 // ---------------------------------------------------------------------------
-// Photo slide
+// Photo slide — uses z-index layering for transitions
 // ---------------------------------------------------------------------------
 function PhotoSlide({
   photo,
-  state,
+  visible,
   transition,
+  zIndex,
 }: {
   photo: ScreensaverPhoto
-  state: 'current' | 'next' | 'hidden'
+  visible: boolean
   transition: TransitionStyle
+  zIndex: number
 }) {
   const baseStyle: React.CSSProperties = {
     position: 'absolute',
@@ -66,6 +68,7 @@ function PhotoSlide({
     backgroundSize: 'cover',
     backgroundPosition: 'center',
     backgroundRepeat: 'no-repeat',
+    zIndex,
   }
 
   if (transition === 'fade') {
@@ -73,40 +76,33 @@ function PhotoSlide({
       <div
         style={{
           ...baseStyle,
-          opacity: state === 'current' ? 1 : 0,
-          transition: 'opacity 1s ease-in-out',
+          opacity: visible ? 1 : 0,
+          transition: 'opacity 1.2s ease-in-out',
         }}
       />
     )
   }
 
   if (transition === 'slide') {
-    const transform =
-      state === 'current'
-        ? 'translateX(0)'
-        : state === 'next'
-          ? 'translateX(100%)'
-          : 'translateX(-100%)'
     return (
       <div
         style={{
           ...baseStyle,
-          transform,
-          transition: 'transform 1s ease-in-out',
+          transform: visible ? 'translateX(0)' : 'translateX(100%)',
+          transition: 'transform 1.2s ease-in-out',
         }}
       />
     )
   }
 
   // ken-burns
-  const isVisible = state === 'current'
   return (
     <div
       style={{
         ...baseStyle,
-        opacity: isVisible ? 1 : 0,
+        opacity: visible ? 1 : 0,
         transition: 'opacity 1.5s ease-in-out',
-        animation: isVisible ? 'kenBurns 12s ease-in-out infinite alternate' : 'none',
+        animation: visible ? 'kenBurns 12s ease-in-out infinite alternate' : 'none',
       }}
     />
   )
@@ -117,23 +113,24 @@ function PhotoSlide({
 // ---------------------------------------------------------------------------
 function VideoSlide({
   photo,
-  state,
+  visible,
   muted,
+  zIndex,
   onEnded,
   onToggleMute,
 }: {
   photo: ScreensaverPhoto
-  state: 'current' | 'next' | 'hidden'
+  visible: boolean
   muted: boolean
+  zIndex: number
   onEnded: () => void
   onToggleMute: (e: React.MouseEvent | React.TouchEvent) => void
 }) {
   const videoRef = useRef<HTMLVideoElement>(null)
-  const isVisible = state === 'current'
 
   useEffect(() => {
     if (!videoRef.current) return
-    if (isVisible) {
+    if (visible) {
       videoRef.current.currentTime = 0
       videoRef.current.play().catch(() => {
         // Autoplay may be blocked; silently ignore
@@ -141,7 +138,7 @@ function VideoSlide({
     } else {
       videoRef.current.pause()
     }
-  }, [isVisible])
+  }, [visible])
 
   useEffect(() => {
     if (videoRef.current) {
@@ -154,12 +151,13 @@ function VideoSlide({
       style={{
         position: 'absolute',
         inset: 0,
-        opacity: isVisible ? 1 : 0,
+        opacity: visible ? 1 : 0,
         transition: 'opacity 1s ease-in-out',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
         backgroundColor: '#000',
+        zIndex,
       }}
     >
       <video
@@ -175,7 +173,7 @@ function VideoSlide({
         onEnded={onEnded}
       />
       {/* Mute/unmute indicator */}
-      {isVisible && (
+      {visible && (
         <button
           type="button"
           onClick={onToggleMute}
@@ -210,64 +208,75 @@ function VideoSlide({
 
 // ---------------------------------------------------------------------------
 // Main screensaver component
+// Uses a two-slot approach: slotA and slotB alternate being visible.
+// The "active" slot fades in on top while the other fades out underneath.
 // ---------------------------------------------------------------------------
 export function Screensaver() {
-  const { isActive, dismiss, photos, transition, interval } = useScreensaver()
+  const { isActive, dismiss, photos, transition, interval } = useScreensaverContext()
   const { household } = useHousehold()
 
-  const [currentIndex, setCurrentIndex] = useState(0)
-  const [nextIndex, setNextIndex] = useState(1)
-  const [showNext, setShowNext] = useState(false)
+  const [photoIndex, setPhotoIndex] = useState(0)
+  const [activeSlot, setActiveSlot] = useState<'a' | 'b'>('a')
+  const [slotAIndex, setSlotAIndex] = useState(0)
+  const [slotBIndex, setSlotBIndex] = useState(1)
   const [videoMuted, setVideoMuted] = useState(true)
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const transitionTimeoutRef = useRef<NodeJS.Timeout | null>(null)
 
+  const currentIndex = activeSlot === 'a' ? slotAIndex : slotBIndex
   const currentItem = photos[currentIndex] as ScreensaverPhoto | undefined
-  const nextItem = photos[nextIndex] as ScreensaverPhoto | undefined
   const currentIsVideo = currentItem?.type === 'video'
 
-  // Advance to next item
+  // Advance to the next photo
   const advanceToNext = useCallback(() => {
     if (photos.length <= 1) return
-    if (transitionTimeoutRef.current) return // transition already in progress
+    if (transitionTimeoutRef.current) return // transition in progress
 
-    // Clear the cycling interval — it will be restarted after the transition
+    // Clear interval — will restart after transition
     if (intervalRef.current) {
       clearInterval(intervalRef.current)
       intervalRef.current = null
     }
 
-    setShowNext(true)
+    const nextIdx = (photoIndex + 1) % photos.length
 
-    // After transition completes, swap current to next and restart interval
-    transitionTimeoutRef.current = setTimeout(() => {
-      setCurrentIndex((prev) => {
-        const next = (prev + 1) % photos.length
-        setNextIndex((next + 1) % photos.length)
-        return next
+    // Load the next photo into the inactive slot, then make it active
+    if (activeSlot === 'a') {
+      setSlotBIndex(nextIdx)
+      // Small delay to ensure the new image is in the DOM before transitioning
+      requestAnimationFrame(() => {
+        setActiveSlot('b')
       })
-      setShowNext(false)
-      transitionTimeoutRef.current = null
-    }, 1200)
-  }, [photos.length])
+    } else {
+      setSlotAIndex(nextIdx)
+      requestAnimationFrame(() => {
+        setActiveSlot('a')
+      })
+    }
 
-  // Preload next image (only for photos)
+    setPhotoIndex(nextIdx)
+
+    // After transition completes, clear the ref
+    transitionTimeoutRef.current = setTimeout(() => {
+      transitionTimeoutRef.current = null
+    }, 1400)
+  }, [photos.length, photoIndex, activeSlot])
+
+  // Preload next image
   useEffect(() => {
     if (!isActive || photos.length === 0) return
-    const idx = (currentIndex + 1) % photos.length
+    const idx = (photoIndex + 1) % photos.length
     const nextPhoto = photos[idx]
     if (nextPhoto?.type !== 'video') {
       const img = new Image()
       img.src = nextPhoto.url
     }
-  }, [isActive, currentIndex, photos])
+  }, [isActive, photoIndex, photos])
 
-  // Photo cycling — only for photo items (videos advance on onEnded)
-  // Depends on currentIndex so the interval restarts after each transition completes
+  // Photo cycling interval — restarts after each advance via photoIndex dep
   useEffect(() => {
     if (!isActive || photos.length <= 1) return
 
-    // If current item is a video, don't start interval — video ends via onEnded
     if (currentIsVideo) {
       if (intervalRef.current) {
         clearInterval(intervalRef.current)
@@ -284,30 +293,28 @@ export function Screensaver() {
       if (intervalRef.current) clearInterval(intervalRef.current)
       if (transitionTimeoutRef.current) clearTimeout(transitionTimeoutRef.current)
     }
-  }, [isActive, photos.length, interval, currentIsVideo, currentIndex, advanceToNext])
+  }, [isActive, photos.length, interval, currentIsVideo, photoIndex, advanceToNext])
 
-  // Reset indices when becoming active
+  // Reset when becoming active
   useEffect(() => {
     if (isActive) {
-      setCurrentIndex(0)
-      setNextIndex(1)
-      setShowNext(false)
+      setPhotoIndex(0)
+      setActiveSlot('a')
+      setSlotAIndex(0)
+      setSlotBIndex(photos.length > 1 ? 1 : 0)
       setVideoMuted(true)
     }
-  }, [isActive])
+  }, [isActive, photos.length])
 
-  // Handle video ended
   const handleVideoEnded = useCallback(() => {
     advanceToNext()
   }, [advanceToNext])
 
-  // Handle mute toggle — stop event propagation so it doesn't dismiss screensaver
   const handleToggleMute = useCallback((e: React.MouseEvent | React.TouchEvent) => {
     e.stopPropagation()
     setVideoMuted((prev) => !prev)
   }, [])
 
-  // Dismiss handler that ignores clicks on the mute button
   const handleDismiss = useCallback(() => {
     dismiss()
   }, [dismiss])
@@ -315,6 +322,8 @@ export function Screensaver() {
   if (!isActive) return <div style={{ display: 'none' }} aria-hidden />
 
   const hasPhotos = photos.length > 0
+  const photoA = photos[slotAIndex] as ScreensaverPhoto | undefined
+  const photoB = photos[slotBIndex] as ScreensaverPhoto | undefined
 
   return (
     <>
@@ -340,39 +349,43 @@ export function Screensaver() {
       >
         {hasPhotos ? (
           <>
-            {/* Current item */}
-            {currentItem && (
-              currentItem.type === 'video' ? (
+            {/* Slot A */}
+            {photoA && (
+              photoA.type === 'video' ? (
                 <VideoSlide
-                  photo={currentItem}
-                  state="current"
+                  photo={photoA}
+                  visible={activeSlot === 'a'}
                   muted={videoMuted}
+                  zIndex={activeSlot === 'a' ? 1 : 0}
                   onEnded={handleVideoEnded}
                   onToggleMute={handleToggleMute}
                 />
               ) : (
                 <PhotoSlide
-                  photo={currentItem}
-                  state="current"
+                  photo={photoA}
+                  visible={activeSlot === 'a'}
                   transition={transition}
+                  zIndex={activeSlot === 'a' ? 1 : 0}
                 />
               )
             )}
-            {/* Next item (during transition) */}
-            {showNext && nextItem && photos.length > 1 && (
-              nextItem.type === 'video' ? (
+            {/* Slot B */}
+            {photoB && (
+              photoB.type === 'video' ? (
                 <VideoSlide
-                  photo={nextItem}
-                  state={showNext ? 'current' : 'next'}
+                  photo={photoB}
+                  visible={activeSlot === 'b'}
                   muted={videoMuted}
+                  zIndex={activeSlot === 'b' ? 1 : 0}
                   onEnded={handleVideoEnded}
                   onToggleMute={handleToggleMute}
                 />
               ) : (
                 <PhotoSlide
-                  photo={nextItem}
-                  state={showNext ? 'current' : 'next'}
+                  photo={photoB}
+                  visible={activeSlot === 'b'}
                   transition={transition}
+                  zIndex={activeSlot === 'b' ? 1 : 0}
                 />
               )
             )}
