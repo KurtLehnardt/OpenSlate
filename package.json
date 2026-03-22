@@ -3,9 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev --webpack",
-    "build": "next build",
-    "start": "next start",
+    "dev": "cd apps/web && next dev --webpack",
+    "build": "cd apps/web && next build",
+    "start": "cd apps/web && next start",
     "lint": "eslint"
   },
   "dependencies": {
