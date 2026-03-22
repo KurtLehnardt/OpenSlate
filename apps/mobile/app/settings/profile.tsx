@@ -1,0 +1,236 @@
+import React, { useState } from 'react'
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  StyleSheet,
+  ScrollView,
+  Alert,
+  ActivityIndicator,
+} from 'react-native'
+import { useAuth } from '../../contexts/AuthContext'
+import { useHousehold } from '../../contexts/HouseholdContext'
+import { queueMutation } from '../../lib/offline-queue'
+
+const MEMBER_COLORS = [
+  '#4F46E5', '#7C3AED', '#EC4899', '#EF4444',
+  '#F59E0B', '#10B981', '#06B6D4', '#8B5CF6',
+  '#F97316', '#14B8A6', '#6366F1', '#D946EF',
+]
+
+export default function ProfileScreen() {
+  const { user } = useAuth()
+  const { currentMember, refresh } = useHousehold()
+  const [name, setName] = useState(currentMember?.name ?? '')
+  const [color, setColor] = useState(currentMember?.color ?? MEMBER_COLORS[0])
+  const [saving, setSaving] = useState(false)
+
+  const hasChanges =
+    name !== (currentMember?.name ?? '') || color !== (currentMember?.color ?? '')
+
+  const handleSave = async () => {
+    if (!currentMember || !name.trim()) {
+      Alert.alert('Error', 'Name is required.')
+      return
+    }
+
+    setSaving(true)
+
+    const payload = {
+      name: name.trim(),
+      color,
+    }
+
+    // Queue for offline support — the offline queue flushes when online
+    await queueMutation('members', 'update', payload, { id: currentMember.id })
+
+    await refresh()
+    Alert.alert('Saved', 'Profile updated. Changes will sync when online if needed.')
+
+    setSaving(false)
+  }
+
+  return (
+    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+      <Text style={styles.screenTitle}>Profile</Text>
+
+      {/* Avatar placeholder */}
+      <View style={styles.avatarSection}>
+        <View style={[styles.avatar, { backgroundColor: color }]}>
+          <Text style={styles.avatarInitial}>
+            {(name || currentMember?.name || '?')[0].toUpperCase()}
+          </Text>
+        </View>
+        <TouchableOpacity
+          style={styles.changeAvatarButton}
+          onPress={() => Alert.alert('Coming Soon', 'Image picker will be available in a future update.')}
+          accessibilityLabel="Change avatar"
+          accessibilityRole="button"
+        >
+          <Text style={styles.changeAvatarText}>Change Avatar</Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Name */}
+      <View style={styles.field}>
+        <Text style={styles.label}>Name</Text>
+        <TextInput
+          style={styles.input}
+          value={name}
+          onChangeText={setName}
+          placeholder="Your name"
+          autoCapitalize="words"
+          accessibilityLabel="Your name"
+        />
+      </View>
+
+      {/* Email (read-only) */}
+      <View style={styles.field}>
+        <Text style={styles.label}>Email</Text>
+        <View style={styles.readOnlyField}>
+          <Text style={styles.readOnlyText}>{user?.email ?? 'Not set'}</Text>
+        </View>
+      </View>
+
+      {/* Color Picker */}
+      <View style={styles.field}>
+        <Text style={styles.label}>Calendar Color</Text>
+        <View style={styles.colorGrid}>
+          {MEMBER_COLORS.map((c) => (
+            <TouchableOpacity
+              key={c}
+              style={[
+                styles.colorSwatch,
+                { backgroundColor: c },
+                color === c && styles.colorSwatchSelected,
+              ]}
+              onPress={() => setColor(c)}
+              accessibilityLabel={`Color ${c}`}
+              accessibilityRole="button"
+              accessibilityState={{ selected: color === c }}
+            />
+          ))}
+        </View>
+      </View>
+
+      {/* Save Button */}
+      <TouchableOpacity
+        style={[styles.saveButton, (!hasChanges || saving) && styles.saveDisabled]}
+        onPress={handleSave}
+        disabled={!hasChanges || saving}
+        accessibilityLabel="Save profile changes"
+        accessibilityRole="button"
+      >
+        {saving ? (
+          <ActivityIndicator color="#fff" />
+        ) : (
+          <Text style={styles.saveButtonText}>Save Changes</Text>
+        )}
+      </TouchableOpacity>
+    </ScrollView>
+  )
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#f8f9fa',
+  },
+  content: {
+    padding: 20,
+    paddingBottom: 40,
+  },
+  screenTitle: {
+    fontSize: 28,
+    fontWeight: '700',
+    marginBottom: 24,
+  },
+  avatarSection: {
+    alignItems: 'center',
+    marginBottom: 32,
+  },
+  avatar: {
+    width: 88,
+    height: 88,
+    borderRadius: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  avatarInitial: {
+    fontSize: 36,
+    fontWeight: '700',
+    color: '#fff',
+  },
+  changeAvatarButton: {
+    marginTop: 12,
+    padding: 8,
+    minHeight: 44,
+    justifyContent: 'center',
+  },
+  changeAvatarText: {
+    fontSize: 14,
+    color: '#4F46E5',
+    fontWeight: '600',
+  },
+  field: {
+    marginBottom: 20,
+  },
+  label: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#555',
+    marginBottom: 8,
+  },
+  input: {
+    backgroundColor: '#fff',
+    borderWidth: 1,
+    borderColor: '#ddd',
+    borderRadius: 12,
+    padding: 14,
+    fontSize: 16,
+    minHeight: 48,
+  },
+  readOnlyField: {
+    backgroundColor: '#f0f0f0',
+    borderRadius: 12,
+    padding: 14,
+    minHeight: 48,
+    justifyContent: 'center',
+  },
+  readOnlyText: {
+    fontSize: 16,
+    color: '#888',
+  },
+  colorGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
+  },
+  colorSwatch: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+  },
+  colorSwatchSelected: {
+    borderWidth: 3,
+    borderColor: '#1a1a1a',
+  },
+  saveButton: {
+    backgroundColor: '#4F46E5',
+    padding: 16,
+    borderRadius: 12,
+    alignItems: 'center',
+    marginTop: 12,
+    minHeight: 52,
+    justifyContent: 'center',
+  },
+  saveDisabled: {
+    opacity: 0.5,
+  },
+  saveButtonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+})

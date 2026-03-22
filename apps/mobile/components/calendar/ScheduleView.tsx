@@ -1,0 +1,311 @@
+import React, { useMemo, useCallback } from 'react'
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  SectionList,
+  StyleSheet,
+  ActivityIndicator,
+} from 'react-native'
+
+interface CalendarEvent {
+  id: string
+  title: string
+  start_time: string
+  end_time?: string
+  all_day?: boolean
+  location?: string
+  color_override?: string
+  members?: { name: string; color: string } | null
+  isSynced?: boolean
+}
+
+interface ScheduleViewProps {
+  events: CalendarEvent[]
+  selectedDate: Date
+  onSelectEvent: (event: CalendarEvent) => void
+  onLoadMore?: () => void
+  isLoadingMore?: boolean
+}
+
+function getEventColor(event: CalendarEvent): string {
+  return event.color_override || event.members?.color || '#3B82F6'
+}
+
+function formatSectionDate(dateStr: string): string {
+  const date = new Date(dateStr + 'T00:00:00')
+  const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+  const months = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December',
+  ]
+  return `${days[date.getDay()]}, ${months[date.getMonth()]} ${date.getDate()}`
+}
+
+function formatTime(dateStr: string): string {
+  const d = new Date(dateStr)
+  const h = d.getHours()
+  const m = d.getMinutes()
+  const ampm = h < 12 ? 'AM' : 'PM'
+  const hour12 = h === 0 ? 12 : h > 12 ? h - 12 : h
+  return `${hour12}:${m.toString().padStart(2, '0')} ${ampm}`
+}
+
+function formatTimeRange(event: CalendarEvent): string {
+  if (event.all_day) return 'All day'
+  const start = formatTime(event.start_time)
+  if (!event.end_time) return start
+  const end = formatTime(event.end_time)
+  return `${start} - ${end}`
+}
+
+function isSameDay(a: Date, b: Date): boolean {
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  )
+}
+
+function isToday(dateStr: string): boolean {
+  const date = new Date(dateStr + 'T00:00:00')
+  return isSameDay(date, new Date())
+}
+
+interface Section {
+  title: string
+  dateKey: string
+  data: CalendarEvent[]
+}
+
+export default function ScheduleView({
+  events,
+  selectedDate,
+  onSelectEvent,
+  onLoadMore,
+  isLoadingMore,
+}: ScheduleViewProps) {
+  const sections: Section[] = useMemo(() => {
+    // Group events by date
+    const grouped: Record<string, CalendarEvent[]> = {}
+
+    for (const event of events) {
+      const date = event.start_time.slice(0, 10) // YYYY-MM-DD
+      if (!grouped[date]) grouped[date] = []
+      grouped[date].push(event)
+    }
+
+    // Build sections with dates over a range, showing empty days too
+    const startDate = new Date(selectedDate)
+    startDate.setDate(startDate.getDate() - 1)
+    const endDate = new Date(selectedDate)
+    endDate.setDate(endDate.getDate() + 30)
+
+    const result: Section[] = []
+    const cursor = new Date(startDate)
+
+    while (cursor <= endDate) {
+      const key = `${cursor.getFullYear()}-${(cursor.getMonth() + 1).toString().padStart(2, '0')}-${cursor.getDate().toString().padStart(2, '0')}`
+      const dayEvents = grouped[key] || []
+      result.push({
+        title: formatSectionDate(key),
+        dateKey: key,
+        data: dayEvents.length > 0 ? dayEvents : [{ id: `empty-${key}`, title: '', start_time: key, _empty: true } as CalendarEvent & { _empty: boolean }],
+      })
+      cursor.setDate(cursor.getDate() + 1)
+    }
+
+    return result
+  }, [events, selectedDate])
+
+  const renderSectionHeader = useCallback(
+    ({ section }: { section: Section }) => (
+      <View
+        style={[
+          styles.sectionHeader,
+          isToday(section.dateKey) && styles.todaySectionHeader,
+        ]}
+      >
+        <Text
+          style={[
+            styles.sectionHeaderText,
+            isToday(section.dateKey) && styles.todaySectionHeaderText,
+          ]}
+        >
+          {section.title}
+        </Text>
+        {isToday(section.dateKey) && (
+          <View style={styles.todayBadge}>
+            <Text style={styles.todayBadgeText}>Today</Text>
+          </View>
+        )}
+      </View>
+    ),
+    []
+  )
+
+  const renderItem = useCallback(
+    ({ item }: { item: CalendarEvent & { _empty?: boolean } }) => {
+      if (item._empty) {
+        return (
+          <View style={styles.emptyItem}>
+            <Text style={styles.emptyText}>No events</Text>
+          </View>
+        )
+      }
+
+      const event = item
+      return (
+        <TouchableOpacity
+          style={styles.eventItem}
+          onPress={() => onSelectEvent(event)}
+          accessibilityLabel={`${event.title}, ${formatTimeRange(event)}${event.location ? `, at ${event.location}` : ''}`}
+          accessibilityRole="button"
+        >
+          <View style={[styles.colorDot, { backgroundColor: getEventColor(event) }]} />
+          <View style={styles.eventContent}>
+            <Text style={styles.eventTime}>{formatTimeRange(event)}</Text>
+            <Text style={styles.eventTitle} numberOfLines={1}>{event.title}</Text>
+            {event.location && (
+              <Text style={styles.eventLocation} numberOfLines={1}>{event.location}</Text>
+            )}
+          </View>
+          {event.members?.name && (
+            <View style={[styles.memberAvatar, { backgroundColor: event.members.color || '#3B82F6' }]}>
+              <Text style={styles.memberInitial}>
+                {event.members.name.charAt(0).toUpperCase()}
+              </Text>
+            </View>
+          )}
+        </TouchableOpacity>
+      )
+    },
+    [onSelectEvent]
+  )
+
+  const renderFooter = useCallback(() => {
+    if (!isLoadingMore) return null
+    return (
+      <View style={styles.loadingFooter}>
+        <ActivityIndicator size="small" color="#3B82F6" />
+      </View>
+    )
+  }, [isLoadingMore])
+
+  return (
+    <SectionList
+      sections={sections}
+      renderSectionHeader={renderSectionHeader}
+      renderItem={renderItem}
+      keyExtractor={(item) => item.id}
+      stickySectionHeadersEnabled
+      onEndReached={onLoadMore}
+      onEndReachedThreshold={0.5}
+      ListFooterComponent={renderFooter}
+      style={styles.container}
+      contentContainerStyle={styles.contentContainer}
+    />
+  )
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#fff',
+  },
+  contentContainer: {
+    paddingBottom: 80,
+  },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    backgroundColor: '#F9FAFB',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#E5E7EB',
+  },
+  todaySectionHeader: {
+    backgroundColor: '#EFF6FF',
+  },
+  sectionHeaderText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#374151',
+  },
+  todaySectionHeaderText: {
+    color: '#3B82F6',
+  },
+  todayBadge: {
+    marginLeft: 8,
+    backgroundColor: '#3B82F6',
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  todayBadgeText: {
+    fontSize: 10,
+    color: '#fff',
+    fontWeight: '700',
+  },
+  eventItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#F3F4F6',
+    minHeight: 56,
+  },
+  colorDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    marginRight: 12,
+  },
+  eventContent: {
+    flex: 1,
+  },
+  eventTime: {
+    fontSize: 12,
+    color: '#6B7280',
+    marginBottom: 2,
+  },
+  eventTitle: {
+    fontSize: 15,
+    fontWeight: '500',
+    color: '#111',
+  },
+  eventLocation: {
+    fontSize: 12,
+    color: '#9CA3AF',
+    marginTop: 2,
+  },
+  memberAvatar: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 12,
+  },
+  memberInitial: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#fff',
+  },
+  emptyItem: {
+    paddingHorizontal: 16,
+    paddingVertical: 16,
+    alignItems: 'center',
+  },
+  emptyText: {
+    fontSize: 13,
+    color: '#D1D5DB',
+    fontStyle: 'italic',
+  },
+  loadingFooter: {
+    paddingVertical: 20,
+    alignItems: 'center',
+  },
+})

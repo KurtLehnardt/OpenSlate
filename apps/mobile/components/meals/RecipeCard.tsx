@@ -1,0 +1,85 @@
+import React from 'react';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { useRouter } from 'expo-router';
+import type { Recipe } from '@skylite/shared';
+
+interface RecipeCardProps {
+  recipe: Recipe;
+}
+
+export function RecipeCard({ recipe }: RecipeCardProps) {
+  const router = useRouter();
+
+  const handlePress = () => {
+    router.push(`/recipe/${recipe.id}`);
+  };
+
+  return (
+    <TouchableOpacity
+      style={styles.card}
+      onPress={handlePress}
+      accessibilityRole="button"
+      accessibilityLabel={`Recipe: ${recipe.title}`}
+      activeOpacity={0.7}
+    >
+      <Text style={styles.title} numberOfLines={1}>
+        {recipe.title}
+      </Text>
+      {recipe.description && (
+        <Text style={styles.description} numberOfLines={2}>
+          {recipe.description}
+        </Text>
+      )}
+      {recipe.tags && recipe.tags.length > 0 && (
+        <View style={styles.tagsRow}>
+          {recipe.tags.slice(0, 3).map((tag) => (
+            <View key={tag} style={styles.tag}>
+              <Text style={styles.tagText}>{tag}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+    </TouchableOpacity>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    padding: 16,
+    marginHorizontal: 16,
+    marginVertical: 6,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.1,
+    shadowRadius: 3,
+    elevation: 2,
+    minHeight: 56,
+  },
+  title: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: '#1A1A1A',
+  },
+  description: {
+    fontSize: 14,
+    color: '#666',
+    marginTop: 4,
+  },
+  tagsRow: {
+    flexDirection: 'row',
+    marginTop: 8,
+    gap: 6,
+  },
+  tag: {
+    backgroundColor: '#F3E5F5',
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  tagText: {
+    fontSize: 12,
+    color: '#7B1FA2',
+  },
+});
