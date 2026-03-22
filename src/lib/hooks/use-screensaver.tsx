@@ -70,10 +70,18 @@ export interface UseScreensaverReturn {
 // ---------------------------------------------------------------------------
 const ScreensaverContext = createContext<UseScreensaverReturn | null>(null)
 
+const FALLBACK: UseScreensaverReturn = {
+  isActive: false,
+  dismiss: () => {},
+  preview: () => {},
+  photos: [],
+  transition: 'fade',
+  interval: 10000,
+}
+
 export function useScreensaverContext(): UseScreensaverReturn {
   const ctx = useContext(ScreensaverContext)
-  if (!ctx) throw new Error('useScreensaverContext must be used within ScreensaverProvider')
-  return ctx
+  return ctx ?? FALLBACK
 }
 
 /**
