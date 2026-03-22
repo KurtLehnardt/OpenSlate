@@ -67,7 +67,7 @@ export function StarBalance({ balance, size = 'md', className = '' }: StarBalanc
         {displayValue}
       </span>
 
-      <style jsx>{`
+      <style dangerouslySetInnerHTML={{ __html: `
         @keyframes sparkle-pulse {
           0% {
             filter: drop-shadow(0 0 2px #fbbf24) drop-shadow(0 0 6px #f59e0b);
@@ -96,7 +96,7 @@ export function StarBalance({ balance, size = 'md', className = '' }: StarBalanc
         .star-balance-glow {
           animation: glow-text 0.4s ease-in-out 2;
         }
-      `}</style>
+      ` }} />
     </span>
   )
 }
