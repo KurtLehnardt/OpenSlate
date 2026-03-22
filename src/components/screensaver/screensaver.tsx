@@ -306,6 +306,14 @@ export function Screensaver() {
       setSlotAIndex(0)
       setSlotBIndex(photos.length > 1 ? 1 : 0)
       setVideoMuted(true)
+      isTransitioning.current = false
+      photoIndexRef.current = 0
+      activeSlotRef.current = 'a'
+      // Clear any lingering interval from previous session
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current)
+        intervalRef.current = null
+      }
     }
   }, [isActive, photos.length])
 
@@ -406,7 +414,7 @@ export function Screensaver() {
               fontWeight: 300,
             }}
           >
-            No photos for screensaver
+            No photos for screensaver. Add photos to a screensaver album in Photos.
           </div>
         )}
 
