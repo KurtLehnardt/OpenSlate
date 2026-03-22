@@ -613,11 +613,11 @@ export interface Database {
           id: string
           member_id: string
           household_id: string
-          endpoint: string | null
+          endpoint: string
           p256dh: string
           auth: string
           user_agent: string | null
-          platform: string
+          platform: string | null
           expo_push_token: string | null
           device_id: string | null
           created_at: string
@@ -626,11 +626,11 @@ export interface Database {
           id?: string
           member_id: string
           household_id: string
-          endpoint?: string | null
+          endpoint: string
           p256dh: string
           auth: string
           user_agent?: string | null
-          platform?: string
+          platform?: string | null
           expo_push_token?: string | null
           device_id?: string | null
           created_at?: string
@@ -639,11 +639,11 @@ export interface Database {
           id?: string
           member_id?: string
           household_id?: string
-          endpoint?: string | null
+          endpoint?: string
           p256dh?: string
           auth?: string
           user_agent?: string | null
-          platform?: string
+          platform?: string | null
           expo_push_token?: string | null
           device_id?: string | null
           created_at?: string
@@ -1148,6 +1148,24 @@ export interface Database {
           }
         ]
       }
+      app_config: {
+        Row: {
+          key: string
+          value: Json
+          updated_at: string
+        }
+        Insert: {
+          key: string
+          value: Json
+          updated_at?: string
+        }
+        Update: {
+          key?: string
+          value?: Json
+          updated_at?: string
+        }
+        Relationships: []
+      }
       sync_conflict_log: {
         Row: {
           id: string
@@ -1193,24 +1211,6 @@ export interface Database {
           }
         ]
       }
-      app_config: {
-        Row: {
-          key: string
-          value: Json
-          updated_at: string
-        }
-        Insert: {
-          key: string
-          value: Json
-          updated_at?: string
-        }
-        Update: {
-          key?: string
-          value?: Json
-          updated_at?: string
-        }
-        Relationships: []
-      }
     }
     Views: {
       [_ in never]: never
@@ -1246,11 +1246,9 @@ export type Media = Tables<'media'>
 export type MediaType = 'photo' | 'video'
 
 export type PushSubscription = Tables<'push_subscriptions'>
-export type PushPlatform = 'web' | 'ios' | 'android'
 export type NotificationPreferences = Tables<'notification_preferences'>
 export type SentNotification = Tables<'sent_notifications'>
 export type NotificationType = 'event_reminder' | 'task_digest'
-export type AppConfig = Tables<'app_config'>
 
 export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack'
 export type RecipeSource = 'manual' | 'ai_generated' | 'imported'
@@ -1264,6 +1262,7 @@ export type SyncedEvent = Tables<'synced_events'>
 export type CalendarProvider = 'google' | 'ics' | 'outlook'
 export type SyncConflictLog = Tables<'sync_conflict_log'>
 
+export type AppConfig = Tables<'app_config'>
 export type WalmartConnection = Tables<'walmart_connections'>
 export type WalmartExport = Tables<'walmart_exports'>
 export type WalmartExportStatus = 'pending' | 'exported' | 'ordered' | 'delivered'
