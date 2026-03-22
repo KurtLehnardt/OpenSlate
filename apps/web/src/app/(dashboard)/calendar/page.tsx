@@ -38,7 +38,7 @@ export default async function CalendarPage() {
     .select('*, member:members!member_id(id, name, color)')
     .eq('household_id', member.household_id)
     .or(
-      `and(start_time.gte.${weekStart.toISOString()},start_time.lte.${weekEnd.toISOString()}),recurrence_rule.not.is.null`
+      `and(start_time.gte.${weekStart.toISOString()},start_time.lte.${weekEnd.toISOString()}),and(recurrence_rule.not.is.null,start_time.gte.${new Date(weekStart.getTime() - 365 * 24 * 60 * 60 * 1000).toISOString()})`
     )
     .order('start_time', { ascending: true })
 
