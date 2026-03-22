@@ -1,24 +1,11 @@
 import React, { createContext, useContext, useEffect, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from './AuthContext'
+import type { Member as SharedMember, Household as SharedHousehold } from '@skylite/shared'
 
-export interface Member {
-  id: string
-  name: string
-  email: string | null
-  role: string
-  color: string | null
-  avatar_url: string | null
-}
-
-export interface Household {
-  id: string
-  name: string
-  timezone: string
-  location_zip: string | null
-  location_name: string | null
-  settings: Record<string, unknown> | null
-}
+// Use shared types but allow for the context-specific subset of fields
+export type Member = Pick<SharedMember, 'id' | 'name' | 'email' | 'role' | 'color' | 'avatar_url'>
+export type Household = Pick<SharedHousehold, 'id' | 'name' | 'timezone' | 'location_zip' | 'location_name' | 'settings'>
 
 interface HouseholdContextType {
   household: Household | null
