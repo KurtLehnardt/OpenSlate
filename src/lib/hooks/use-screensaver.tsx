@@ -8,6 +8,7 @@ import { getScreensaverPhotos } from '@/app/(dashboard)/photos/actions'
 import type { Media } from '@/types/database'
 
 export type TransitionStyle = 'fade' | 'slide' | 'ken-burns'
+export type PhotoOrder = 'shuffle' | 'newest' | 'oldest'
 
 export interface ScreensaverPhoto extends Media {
   url: string
@@ -18,12 +19,14 @@ export interface ScreensaverSettings {
   screensaver_idle_timeout: number
   screensaver_cycle_interval: number
   screensaver_transition: TransitionStyle
+  screensaver_photo_order: PhotoOrder
 }
 
 const DEFAULTS: ScreensaverSettings = {
   screensaver_idle_timeout: 300000, // 5 min
   screensaver_cycle_interval: 10000, // 10 sec
   screensaver_transition: 'fade',
+  screensaver_photo_order: 'shuffle',
 }
 
 function parseSettings(settings: unknown): ScreensaverSettings {
@@ -44,6 +47,12 @@ function parseSettings(settings: unknown): ScreensaverSettings {
       s.screensaver_transition === 'ken-burns'
         ? s.screensaver_transition
         : DEFAULTS.screensaver_transition,
+    screensaver_photo_order:
+      s.screensaver_photo_order === 'shuffle' ||
+      s.screensaver_photo_order === 'newest' ||
+      s.screensaver_photo_order === 'oldest'
+        ? s.screensaver_photo_order
+        : DEFAULTS.screensaver_photo_order,
   }
 }
 
@@ -104,12 +113,29 @@ function useScreensaverInternal(): UseScreensaverReturn {
   const [dismissed, setDismissed] = useState(false)
   const [forceActive, setForceActive] = useState(false)
 
-  // Fetch screensaver photos on mount
+  // Fetch screensaver photos on mount, apply ordering
   useEffect(() => {
     let cancelled = false
     getScreensaverPhotos(household.id).then((result) => {
       if (!cancelled && result.photos) {
-        setPhotos(result.photos as ScreensaverPhoto[])
+        let ordered = result.photos as ScreensaverPhoto[]
+        if (config.screensaver_photo_order === 'shuffle') {
+          // Fisher-Yates shuffle
+          ordered = [...ordered]
+          for (let i = ordered.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1))
+            ;[ordered[i], ordered[j]] = [ordered[j], ordered[i]]
+          }
+        } else if (config.screensaver_photo_order === 'newest') {
+          ordered = [...ordered].sort((a, b) =>
+            new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+          )
+        } else if (config.screensaver_photo_order === 'oldest') {
+          ordered = [...ordered].sort((a, b) =>
+            new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+          )
+        }
+        setPhotos(ordered)
       }
     })
     return () => {

@@ -88,6 +88,7 @@ export async function updateHousehold(formData: FormData) {
   const ssIdleTimeout = formData.get('screensaver_idle_timeout') as string | null
   const ssCycleInterval = formData.get('screensaver_cycle_interval') as string | null
   const ssTransition = formData.get('screensaver_transition') as string | null
+  const ssPhotoOrder = formData.get('screensaver_photo_order') as string | null
 
   // Theme
   const themeValue = formData.get('theme') as string | null
@@ -119,7 +120,7 @@ export async function updateHousehold(formData: FormData) {
   }
 
   // Merge screensaver + meal settings into existing JSONB settings
-  const hasScreensaverSettings = ssIdleTimeout !== null || ssCycleInterval !== null || ssTransition !== null
+  const hasScreensaverSettings = ssIdleTimeout !== null || ssCycleInterval !== null || ssTransition !== null || ssPhotoOrder !== null
   const hasMealSettings = mealDietaryRaw !== null || mealCuisineRaw !== null || mealFamilySizeRaw !== null || mealBudget !== null || preferredDeliveryService !== null
   const hasCalendarSettings = defaultEventDurationRaw !== null
   const hasTheme = themeValue !== null
@@ -139,6 +140,7 @@ export async function updateHousehold(formData: FormData) {
     if (ssIdleTimeout !== null) mergedSettings.screensaver_idle_timeout = Number(ssIdleTimeout)
     if (ssCycleInterval !== null) mergedSettings.screensaver_cycle_interval = Number(ssCycleInterval)
     if (ssTransition !== null) mergedSettings.screensaver_transition = ssTransition
+    if (ssPhotoOrder !== null) mergedSettings.screensaver_photo_order = ssPhotoOrder
 
     // Meal preferences
     if (mealDietaryRaw !== null) {
@@ -177,6 +179,44 @@ export async function updateHousehold(formData: FormData) {
   if (error) {
     return { error: error.message }
   }
+
+  revalidatePath('/', 'layout')
+  return { success: true }
+}
+
+export async function updateScreensaverSettings(
+  householdId: string,
+  settings: {
+    screensaver_idle_timeout?: number
+    screensaver_cycle_interval?: number
+    screensaver_transition?: string
+    screensaver_photo_order?: string
+  }
+) {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'Not authenticated' }
+
+  const admin = createAdminClient()
+
+  const { data: existing } = await admin
+    .from('households')
+    .select('settings')
+    .eq('id', householdId)
+    .single()
+
+  const prev = (existing?.settings && typeof existing.settings === 'object' && !Array.isArray(existing.settings))
+    ? (existing.settings as Record<string, unknown>)
+    : {}
+
+  const merged = { ...prev, ...settings }
+
+  const { error } = await admin
+    .from('households')
+    .update({ settings: merged })
+    .eq('id', householdId)
+
+  if (error) return { error: error.message }
 
   revalidatePath('/', 'layout')
   return { success: true }
