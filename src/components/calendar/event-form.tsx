@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useRef } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -156,11 +156,12 @@ export function EventFormDialog({
 
   const [startTime, setStartTime] = useState(initialStartTime)
   const [endTime, setEndTime] = useState(initialEndTime)
+  const endTimeManuallySet = useRef(false)
 
   function handleStartTimeChange(newStart: string) {
     setStartTime(newStart)
-    // Auto-set end time based on default duration (only if not editing)
-    if (!isEditing) {
+    // Auto-set end time based on default duration (only if user hasn't manually changed end time)
+    if (!endTimeManuallySet.current) {
       const result = addMinutesToTime(newStart, defaultDurationMinutes)
       setEndTime(result.time)
       // If end time crosses midnight, bump end date to next day
@@ -359,7 +360,7 @@ export function EventFormDialog({
             {!allDay && (
               <div className="space-y-2">
                 <Label>End time</Label>
-                <Select value={endTime} onValueChange={(v: string | null) => setEndTime(v ?? endTime)}>
+                <Select value={endTime} onValueChange={(v: string | null) => { endTimeManuallySet.current = true; setEndTime(v ?? endTime) }}>
                   <SelectTrigger className="h-12 w-full">
                     <SelectValue placeholder="End time" />
                   </SelectTrigger>
