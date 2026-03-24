@@ -116,6 +116,9 @@ export function EventFormDialog({
   const [loading, setLoading] = useState(false)
   const [allDay, setAllDay] = useState(event?.all_day ?? false)
   const [memberId, setMemberId] = useState(event?.member_id ?? '')
+  const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>(
+    event?.member_id ? [event.member_id] : []
+  )
   const [colorOverride, setColorOverride] = useState(event?.color_override ?? '')
   const [useCustomColor, setUseCustomColor] = useState(!!event?.color_override)
   const [recurrence, setRecurrence] = useState<RecurrenceType>(
@@ -232,6 +235,7 @@ export function EventFormDialog({
     formData.set('end_time', endTimeISO)
     formData.set('all_day', String(allDay))
     formData.set('member_id', memberId || '')
+    formData.set('member_ids', JSON.stringify(selectedMemberIds))
     formData.set(
       'location',
       (form.elements.namedItem('location') as HTMLInputElement).value
@@ -374,28 +378,45 @@ export function EventFormDialog({
             )}
           </div>
 
-          {/* Assigned Member */}
+          {/* Assigned Members (multi-select) */}
           <div className="space-y-2">
-            <Label>Assigned member</Label>
-            <Select value={memberId} onValueChange={(v) => setMemberId(v ?? '')}>
-              <SelectTrigger className="h-12 w-full">
-                <SelectValue placeholder="Unassigned" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="unassigned">Unassigned</SelectItem>
-                {members.map((m) => (
-                  <SelectItem key={m.id} value={m.id}>
-                    <span className="flex items-center gap-2">
-                      <span
-                        className="inline-block size-3 rounded-full shrink-0"
-                        style={{ backgroundColor: m.color }}
-                      />
-                      {m.name}
-                    </span>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <Label>Assigned members</Label>
+            <div className="flex flex-wrap gap-2">
+              {members.map((m) => {
+                const isSelected = selectedMemberIds.includes(m.id)
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedMemberIds((prev) => {
+                        const next = isSelected
+                          ? prev.filter((id) => id !== m.id)
+                          : [...prev, m.id]
+                        // Keep memberId in sync (first selected = primary for backward compat)
+                        setMemberId(next.length > 0 ? next[0] : '')
+                        return next
+                      })
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-medium transition-all border ${
+                      isSelected
+                        ? 'text-white border-transparent shadow-sm'
+                        : 'bg-background text-foreground border-border hover:bg-muted'
+                    }`}
+                    style={isSelected ? { backgroundColor: m.color } : undefined}
+                  >
+                    <span
+                      className={`inline-block size-3 rounded-full shrink-0 ${isSelected ? 'bg-white/30' : ''}`}
+                      style={!isSelected ? { backgroundColor: m.color } : undefined}
+                    />
+                    {m.name}
+                  </button>
+                )
+              })}
+            </div>
+            {selectedMemberIds.length === 0 && (
+              <p className="text-xs text-muted-foreground">No members assigned</p>
+            )}
           </div>
 
           {/* Location */}

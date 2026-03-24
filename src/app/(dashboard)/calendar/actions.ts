@@ -56,6 +56,8 @@ export async function createEvent(formData: FormData) {
   const recurrenceRule = formData.get('recurrence_rule') as string | null
   const reminderMinutesRaw = formData.get('reminder_minutes') as string | null
   const reminderMinutes = reminderMinutesRaw ? parseInt(reminderMinutesRaw, 10) : null
+  const memberIdsRaw = formData.get('member_ids') as string | null
+  const memberIds: string[] = memberIdsRaw ? JSON.parse(memberIdsRaw) : []
 
   if (!title?.trim()) {
     return { error: 'Title is required' }
@@ -99,6 +101,15 @@ export async function createEvent(formData: FormData) {
     return { error: error.message }
   }
 
+  // Insert into event_members junction table for multi-member assignment
+  if (event && memberIds.length > 0) {
+    const eventMemberRows = memberIds.map((mid: string) => ({
+      event_id: event.id,
+      member_id: mid,
+    }))
+    await admin.from('event_members').insert(eventMemberRows)
+  }
+
   // Write-back: push to Google if write-back enabled (awaited to survive serverless)
   if (event) {
     try {
@@ -140,6 +151,8 @@ export async function updateEvent(formData: FormData) {
   const recurrenceRule = formData.get('recurrence_rule') as string | null
   const reminderMinutesRaw = formData.get('reminder_minutes') as string | null
   const reminderMinutes = reminderMinutesRaw ? parseInt(reminderMinutesRaw, 10) : null
+  const memberIdsRaw = formData.get('member_ids') as string | null
+  const memberIds: string[] = memberIdsRaw ? JSON.parse(memberIdsRaw) : []
 
   if (!title?.trim()) {
     return { error: 'Title is required' }
@@ -191,6 +204,18 @@ export async function updateEvent(formData: FormData) {
 
   if (error) {
     return { error: error.message }
+  }
+
+  // Sync event_members junction table: delete old, insert new
+  if (event) {
+    await admin.from('event_members').delete().eq('event_id', eventId)
+    if (memberIds.length > 0) {
+      const eventMemberRows = memberIds.map((mid: string) => ({
+        event_id: eventId,
+        member_id: mid,
+      }))
+      await admin.from('event_members').insert(eventMemberRows)
+    }
   }
 
   // Write-back: update on Google if two-way linked (awaited to survive serverless)
@@ -308,7 +333,7 @@ export async function getEvents(
   const recurringLowerBound = new Date(new Date(startDate).getTime() - 365 * 24 * 60 * 60 * 1000).toISOString()
   const { data: events, error } = await admin
     .from('events')
-    .select('*, member:members!member_id(id, name, color)')
+    .select('*, member:members!member_id(id, name, color), event_members(member_id, member:members!member_id(id, name, color))')
     .eq('household_id', householdId)
     .or(
       `and(start_time.gte.${startDate},start_time.lte.${endDate}),and(recurrence_rule.not.is.null,start_time.gte.${recurringLowerBound})`
