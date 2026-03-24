@@ -10,6 +10,7 @@ export default function TabLayout() {
     <Tabs
       screenOptions={{
         tabBarActiveTintColor: accent,
+        tabBarInactiveTintColor: '#9CA3AF',
         headerShown: false,
         tabBarStyle: Platform.select({
           ios: { position: 'absolute' },
@@ -23,7 +24,7 @@ export default function TabLayout() {
           title: 'Calendar',
           tabBarAccessibilityLabel: 'Calendar tab',
           tabBarIcon: ({ color, size }) => (
-            <Ionicons name="calendar" size={size} color={color} />
+            <Ionicons name="calendar-outline" size={size} color={color} />
           ),
         }}
       />
@@ -53,7 +54,7 @@ export default function TabLayout() {
           title: 'Meals',
           tabBarAccessibilityLabel: 'Meals tab',
           tabBarIcon: ({ color, size }) => (
-            <Ionicons name="restaurant" size={size} color={color} />
+            <Ionicons name="restaurant-outline" size={size} color={color} />
           ),
         }}
       />
