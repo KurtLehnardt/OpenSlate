@@ -58,7 +58,7 @@ export default async function CalendarPage() {
   ])
 
   const activeSyncedEvents = (syncedEvents ?? []).filter(
-    (e) => e.synced_calendar?.is_active !== false
+    (e: any) => e.synced_calendar?.is_active !== false
   )
 
   return <CalendarView initialEvents={events ?? []} initialSyncedEvents={activeSyncedEvents} />
