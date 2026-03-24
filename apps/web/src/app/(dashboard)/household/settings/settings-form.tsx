@@ -439,6 +439,9 @@ export function SettingsForm({
   const [defaultEventDuration, setDefaultEventDuration] = useState<string>(
     String(typeof ssSettings.default_event_duration_minutes === 'number' ? ssSettings.default_event_duration_minutes : 60)
   )
+  const [timeFormat, setTimeFormat] = useState<string>(
+    typeof ssSettings.time_format === 'string' ? ssSettings.time_format : '12h'
+  )
 
   // Meal preferences from JSONB
   const [mealDietaryRestrictions, setMealDietaryRestrictions] = useState<string[]>(
@@ -610,6 +613,7 @@ export function SettingsForm({
 
     // Calendar settings
     formData.set('default_event_duration_minutes', defaultEventDuration)
+    formData.set('time_format', timeFormat)
 
     // Meal preferences
     formData.set('meal_dietary_restrictions', JSON.stringify(mealDietaryRestrictions))
@@ -915,6 +919,18 @@ export function SettingsForm({
             <p className="text-xs text-muted-foreground">
               When creating a new event, the end time will automatically be set based on this duration.
             </p>
+          </div>
+          <div className="space-y-2">
+            <Label>Time Format</Label>
+            <Select value={timeFormat} onValueChange={(v: string | null) => setTimeFormat(v ?? '12h')}>
+              <SelectTrigger className="h-12 w-full">
+                <SelectValue placeholder="Select format" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="12h">12-hour (3:00 PM)</SelectItem>
+                <SelectItem value="24h">24-hour (15:00)</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
         </CardContent>
       </Card>

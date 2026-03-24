@@ -2,6 +2,7 @@
 
 import { useState, useMemo, useRef } from 'react'
 import { toast } from 'sonner'
+import { generate5MinIntervals, getTimeFormat } from '@/lib/time-format'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -50,19 +51,7 @@ function formatDateDefault(date: Date): string {
   return `${y}-${m}-${d}`
 }
 
-function generate5MinIntervals(): { value: string; label: string }[] {
-  const intervals = []
-  for (let h = 0; h < 24; h++) {
-    for (let m = 0; m < 60; m += 5) {
-      const value = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
-      const hour12 = h === 0 ? 12 : h > 12 ? h - 12 : h
-      const ampm = h < 12 ? 'AM' : 'PM'
-      const label = `${hour12}:${String(m).padStart(2, '0')} ${ampm}`
-      intervals.push({ value, label })
-    }
-  }
-  return intervals
-}
+// generate5MinIntervals imported from @/lib/time-format
 
 function roundTo5Min(time: string): string {
   const [h, m] = time.split(':').map(Number)
@@ -154,7 +143,8 @@ export function EventFormDialog({
     ? householdSettings.default_event_duration_minutes
     : 60
 
-  const timeIntervals = useMemo(() => generate5MinIntervals(), [])
+  const tf = getTimeFormat(household.settings)
+  const timeIntervals = useMemo(() => generate5MinIntervals(tf), [tf])
 
   const initialStartTime = event ? roundTo5Min(formatTimeForInput(event.start_time)) : '09:00'
   const initialEndTime = event?.end_time

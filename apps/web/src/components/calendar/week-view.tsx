@@ -3,6 +3,8 @@
 import { useEffect, useRef, useMemo, useState } from 'react'
 import type { EventInstance } from '@/lib/recurrence'
 import type { Event, Member } from '@/types/database'
+import { useHousehold } from '@/lib/hooks/use-household'
+import { formatHourLabel as fmtHour, formatHourLabelShort as fmtHourShort, formatTime as fmtTime, getTimeFormat } from '@/lib/time-format'
 
 /* -- Constants -- */
 const HOUR_HEIGHT = 80
@@ -45,28 +47,6 @@ function formatDayHeaderMobile(date: Date, tz: string): string {
     day: 'numeric',
     timeZone: tz,
   }).format(date)
-}
-
-function formatTime(date: Date, tz: string): string {
-  return new Intl.DateTimeFormat('en-US', {
-    hour: 'numeric',
-    minute: '2-digit',
-    timeZone: tz,
-  }).format(date)
-}
-
-function formatHourLabel(hour: number): string {
-  if (hour === 0) return '12 AM'
-  if (hour < 12) return `${hour} AM`
-  if (hour === 12) return '12 PM'
-  return `${hour - 12} PM`
-}
-
-function formatHourLabelShort(hour: number): string {
-  if (hour === 0) return '12a'
-  if (hour < 12) return `${hour}a`
-  if (hour === 12) return '12p'
-  return `${hour - 12}p`
 }
 
 function clamp(val: number, min: number, max: number): number {
@@ -225,6 +205,13 @@ export function WeekView({
   const scrollRef = useRef<HTMLDivElement>(null)
   const [now, setNow] = useState(new Date())
   const [isMobile, setIsMobile] = useState(false)
+  const { household } = useHousehold()
+  const tf = getTimeFormat(household.settings)
+
+  // Time formatting using household preference
+  const formatHourLabel = (hour: number) => fmtHour(hour, tf)
+  const formatHourLabelShort = (hour: number) => fmtHourShort(hour, tf)
+  const formatTime = (date: Date, tz: string) => fmtTime(date, tf, tz)
 
   // Detect mobile
   useEffect(() => {

@@ -102,6 +102,7 @@ export async function updateHousehold(formData: FormData) {
 
   // Calendar settings
   const defaultEventDurationRaw = formData.get('default_event_duration_minutes') as string | null
+  const timeFormatRaw = formData.get('time_format') as string | null
 
   if (!name?.trim()) {
     return { error: 'Household name is required' }
@@ -155,6 +156,7 @@ export async function updateHousehold(formData: FormData) {
 
     // Calendar settings
     if (defaultEventDurationRaw !== null) mergedSettings.default_event_duration_minutes = Math.min(480, Math.max(5, Number(defaultEventDurationRaw) || 60))
+    if (timeFormatRaw !== null && (timeFormatRaw === '12h' || timeFormatRaw === '24h')) mergedSettings.time_format = timeFormatRaw
 
     // Theme
     if (themeValue !== null) mergedSettings.theme = themeValue

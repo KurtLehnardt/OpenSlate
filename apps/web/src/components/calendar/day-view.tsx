@@ -4,6 +4,8 @@ import { useEffect, useRef, useState, useCallback } from 'react'
 import type { EventInstance } from '@/lib/recurrence'
 import type { Event, Member } from '@/types/database'
 import type { HourlyForecast } from '@/lib/weather'
+import { useHousehold } from '@/lib/hooks/use-household'
+import { formatHourLabel as fmtHour, formatTime as fmtTime, getTimeFormat } from '@/lib/time-format'
 
 interface DayViewProps {
   events: EventInstance[]
@@ -20,19 +22,8 @@ const START_HOUR = 6
 const END_HOUR = 22 // 10 PM
 const TOTAL_HOURS = END_HOUR - START_HOUR
 
-function formatTime(date: Date): string {
-  return new Intl.DateTimeFormat('en-US', {
-    hour: 'numeric',
-    minute: '2-digit',
-  }).format(date)
-}
-
-function formatHourLabel(hour: number): string {
-  if (hour === 0) return '12 AM'
-  if (hour < 12) return `${hour} AM`
-  if (hour === 12) return '12 PM'
-  return `${hour - 12} PM`
-}
+// formatTime and formatHourLabel are now defined inside the component
+// to read the household time format preference
 
 function isToday(date: Date): boolean {
   const now = new Date()
@@ -85,6 +76,11 @@ export function DayView({
   location,
 }: DayViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
+  const { household } = useHousehold()
+  const tf = getTimeFormat(household.settings)
+  const formatHourLabel = (hour: number) => fmtHour(hour, tf)
+  const formatTime = (date: Date) => fmtTime(date, tf)
+
   const allDayEvents = events.filter((inst) => inst.event.all_day)
   const timedEvents = events.filter((inst) => !inst.event.all_day)
   const today = isToday(currentDate)
