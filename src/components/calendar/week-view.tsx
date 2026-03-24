@@ -220,13 +220,21 @@ export function WeekView({
     return () => clearInterval(interval)
   }, [])
 
-  // Scroll to default hour on mount
+  // Scroll to current time on mount (centered in viewport)
   useEffect(() => {
     if (scrollRef.current) {
-      const scrollTop = (DEFAULT_SCROLL_HOUR - START_HOUR) * HOUR_HEIGHT
-      scrollRef.current.scrollTop = scrollTop
+      const now = new Date()
+      const currentHour = now.getHours() + now.getMinutes() / 60
+      if (currentHour >= START_HOUR && currentHour <= END_HOUR) {
+        // Center current time in the viewport
+        const viewportHeight = scrollRef.current.clientHeight
+        const scrollTo = (currentHour - START_HOUR) * HOUR_HEIGHT - viewportHeight / 2
+        scrollRef.current.scrollTop = Math.max(0, scrollTo)
+      } else {
+        scrollRef.current.scrollTop = (DEFAULT_SCROLL_HOUR - START_HOUR) * HOUR_HEIGHT
+      }
     }
-  }, [])
+  }, []) // Only on mount
 
   const weekStart = useMemo(() => getWeekStart(currentDate), [currentDate])
   const allDays = useMemo(() => {
