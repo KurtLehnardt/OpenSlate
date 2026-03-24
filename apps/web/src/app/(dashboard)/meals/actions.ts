@@ -950,8 +950,8 @@ export async function generateAIMealPlan(formData: FormData) {
     const plan = await generateMealPlan(preferences, recipesForContext, weekStart)
 
     // Match generated meals against existing recipes by title
-    const recipeTitleMap = new Map(
-      (existingRecipes ?? []).map((r) => [r.title.toLowerCase(), r.id])
+    const recipeTitleMap = new Map<string, string>(
+      (existingRecipes ?? []).map((r) => [r.title.toLowerCase(), r.id as string])
     )
 
     for (const day of plan.days) {
