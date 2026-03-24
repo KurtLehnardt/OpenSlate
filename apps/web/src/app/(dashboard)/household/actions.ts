@@ -303,11 +303,11 @@ export async function updateHouseholdSettings(
     ? (existing.settings as Record<string, unknown>)
     : {}
 
-  const merged = { ...prev, ...updates }
+  const merged = { ...prev, ...updates } as Record<string, unknown>
 
   const { error } = await admin
     .from('households')
-    .update({ settings: merged })
+    .update({ settings: merged as any })
     .eq('id', householdId)
 
   if (error) return { error: error.message }
