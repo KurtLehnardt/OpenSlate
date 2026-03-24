@@ -226,6 +226,95 @@ export async function updateScreensaverSettings(
   return { success: true }
 }
 
+export async function updateHouseholdBasics(
+  householdId: string,
+  updates: {
+    name?: string
+    timezone?: string
+    sleep_start?: string | null
+    sleep_end?: string | null
+    location_name?: string | null
+  }
+) {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'Not authenticated' }
+
+  const admin = createAdminClient()
+
+  const { data: member } = await admin
+    .from('members')
+    .select('role')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (member?.role !== 'admin') {
+    return { error: 'Only admins can update household settings' }
+  }
+
+  const payload: Record<string, unknown> = {}
+  if (updates.name !== undefined) payload.name = updates.name.trim() || undefined
+  if (updates.timezone !== undefined) payload.timezone = updates.timezone || 'America/New_York'
+  if (updates.sleep_start !== undefined) payload.sleep_start = updates.sleep_start || null
+  if (updates.sleep_end !== undefined) payload.sleep_end = updates.sleep_end || null
+  if (updates.location_name !== undefined) payload.location_name = updates.location_name?.trim() || null
+
+  if (Object.keys(payload).length === 0) return { success: true }
+
+  const { error } = await admin
+    .from('households')
+    .update(payload)
+    .eq('id', householdId)
+
+  if (error) return { error: error.message }
+
+  return { success: true }
+}
+
+export async function updateHouseholdSettings(
+  householdId: string,
+  updates: Record<string, unknown>
+) {
+  const supabase = await createClient()
+  const { data: { user } } = await supabase.auth.getUser()
+  if (!user) return { error: 'Not authenticated' }
+
+  const admin = createAdminClient()
+
+  const { data: member } = await admin
+    .from('members')
+    .select('role')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (member?.role !== 'admin') {
+    return { error: 'Only admins can update household settings' }
+  }
+
+  const { data: existing } = await admin
+    .from('households')
+    .select('settings')
+    .eq('id', householdId)
+    .single()
+
+  const prev = (existing?.settings && typeof existing.settings === 'object' && !Array.isArray(existing.settings))
+    ? (existing.settings as Record<string, unknown>)
+    : {}
+
+  const merged = { ...prev, ...updates }
+
+  const { error } = await admin
+    .from('households')
+    .update({ settings: merged })
+    .eq('id', householdId)
+
+  if (error) return { error: error.message }
+
+  return { success: true }
+}
+
 export async function deleteHousehold(householdId: string) {
   const supabase = await createClient()
 
