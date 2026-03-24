@@ -30,7 +30,7 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog'
 import type { Household, SyncedCalendar } from '@/types/database'
-import { updateHousehold, deleteHousehold, updateParentalLockPin, updateScreensaverSettings } from '../actions'
+import { updateHousehold, deleteHousehold, updateParentalLockPin, updateScreensaverSettings, updateHouseholdBasics, updateHouseholdSettings } from '../actions'
 import { hashPin, verifyPin } from '@/lib/pin'
 import { useTheme } from '@/lib/hooks/use-theme'
 import { useScreensaverContext } from '@/lib/hooks/use-screensaver'
@@ -431,8 +431,33 @@ export function SettingsForm({
       screensaver_transition?: string
       screensaver_photo_order?: string
     }).then((result) => {
-      if (result.error) toast.error('Failed to save screensaver settings')
+      if (result.error) toast.error('Failed to save')
+      else toast.success('Saved')
     })
+  }, [household.id])
+
+  // Generic debounced autosave helpers
+  const basicsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const settingsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const autoSaveBasics = useCallback((updates: Parameters<typeof updateHouseholdBasics>[1]) => {
+    if (!ssHasMounted.current) return
+    if (basicsTimerRef.current) clearTimeout(basicsTimerRef.current)
+    basicsTimerRef.current = setTimeout(async () => {
+      const result = await updateHouseholdBasics(household.id, updates)
+      if (result.error) toast.error('Failed to save')
+      else toast.success('Saved')
+    }, 300)
+  }, [household.id])
+
+  const autoSaveSettings = useCallback((updates: Record<string, unknown>) => {
+    if (!ssHasMounted.current) return
+    if (settingsTimerRef.current) clearTimeout(settingsTimerRef.current)
+    settingsTimerRef.current = setTimeout(async () => {
+      const result = await updateHouseholdSettings(household.id, updates)
+      if (result.error) toast.error('Failed to save')
+      else toast.success('Saved')
+    }, 300)
   }, [household.id])
 
   // Calendar settings from JSONB
@@ -660,12 +685,22 @@ export function SettingsForm({
                 defaultValue={household.name}
                 required
                 className="h-12"
+                onBlur={(e) => {
+                  const val = e.target.value.trim()
+                  if (val && val !== household.name) {
+                    autoSaveBasics({ name: val })
+                  }
+                }}
               />
             </div>
 
             <div className="space-y-2">
               <Label>Timezone</Label>
-              <Select value={timezone} onValueChange={(v: string | null) => setTimezone(v ?? 'America/New_York')}>
+              <Select value={timezone} onValueChange={(v: string | null) => {
+                const val = v ?? 'America/New_York'
+                setTimezone(val)
+                autoSaveBasics({ timezone: val })
+              }}>
                 <SelectTrigger className="h-12 w-full">
                   <SelectValue placeholder="Select timezone" />
                 </SelectTrigger>
@@ -688,17 +723,18 @@ export function SettingsForm({
                 defaultValue={household.location_name ?? ''}
                 placeholder="Zip code or city name"
                 className="h-12"
+                onBlur={(e) => {
+                  const val = e.target.value.trim()
+                  if (val !== (household.location_name ?? '')) {
+                    autoSaveBasics({ location_name: val || null })
+                  }
+                }}
               />
             </div>
 
             {error && <p className="text-sm text-destructive">{error}</p>}
-            {success && (
-              <p className="text-sm text-green-600">Settings saved successfully.</p>
-            )}
 
-            <Button type="submit" className="min-h-[48px]" disabled={loading}>
-              {loading ? 'Saving...' : 'Save Changes'}
-            </Button>
+            <p className="text-xs text-muted-foreground">Changes are saved automatically.</p>
           </form>
         </CardContent>
       </Card>
@@ -719,7 +755,7 @@ export function SettingsForm({
                 const val = (v ?? 'light') as ThemeMode
                 setThemeValue(val)
                 setMode(val)
-                toast.success('Saved')
+                autoSaveSettings({ theme: val })
               }}
             >
               <SelectTrigger className="h-12 w-full">
@@ -750,7 +786,15 @@ export function SettingsForm({
               type="button"
               role="switch"
               aria-checked={sleepEnabled}
-              onClick={() => setSleepEnabled(!sleepEnabled)}
+              onClick={() => {
+                const next = !sleepEnabled
+                setSleepEnabled(next)
+                if (!next) {
+                  autoSaveBasics({ sleep_start: null, sleep_end: null })
+                } else {
+                  autoSaveBasics({ sleep_start: sleepStart, sleep_end: sleepEnd })
+                }
+              }}
               className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${
                 sleepEnabled ? 'bg-primary' : 'bg-muted'
               }`}
@@ -772,7 +816,10 @@ export function SettingsForm({
                   id="sleep-start"
                   type="time"
                   value={sleepStart}
-                  onChange={(e) => setSleepStart(e.target.value)}
+                  onChange={(e) => {
+                    setSleepStart(e.target.value)
+                    autoSaveBasics({ sleep_start: e.target.value })
+                  }}
                   className="h-12"
                 />
               </div>
@@ -782,7 +829,10 @@ export function SettingsForm({
                   id="sleep-end"
                   type="time"
                   value={sleepEnd}
-                  onChange={(e) => setSleepEnd(e.target.value)}
+                  onChange={(e) => {
+                    setSleepEnd(e.target.value)
+                    autoSaveBasics({ sleep_end: e.target.value })
+                  }}
                   className="h-12"
                 />
               </div>
@@ -903,7 +953,11 @@ export function SettingsForm({
         <CardContent className="space-y-4">
           <div className="space-y-2">
             <Label>Default Event Duration</Label>
-            <Select value={defaultEventDuration} onValueChange={(v: string | null) => setDefaultEventDuration(v ?? '60')}>
+            <Select value={defaultEventDuration} onValueChange={(v: string | null) => {
+              const val = v ?? '60'
+              setDefaultEventDuration(val)
+              autoSaveSettings({ default_event_duration_minutes: Math.min(480, Math.max(5, Number(val) || 60)) })
+            }}>
               <SelectTrigger className="h-12 w-full">
                 <SelectValue placeholder="Select duration" />
               </SelectTrigger>
@@ -922,7 +976,11 @@ export function SettingsForm({
           </div>
           <div className="space-y-2">
             <Label>Time Format</Label>
-            <Select value={timeFormat} onValueChange={(v: string | null) => setTimeFormat(v ?? '12h')}>
+            <Select value={timeFormat} onValueChange={(v: string | null) => {
+              const val = v ?? '12h'
+              setTimeFormat(val)
+              autoSaveSettings({ time_format: val })
+            }}>
               <SelectTrigger className="h-12 w-full">
                 <SelectValue placeholder="Select format" />
               </SelectTrigger>
@@ -952,11 +1010,13 @@ export function SettingsForm({
                   <button
                     key={opt.value}
                     type="button"
-                    onClick={() =>
-                      setMealDietaryRestrictions((prev) =>
-                        active ? prev.filter((v) => v !== opt.value) : [...prev, opt.value]
-                      )
-                    }
+                    onClick={() => {
+                      setMealDietaryRestrictions((prev) => {
+                        const next = active ? prev.filter((v) => v !== opt.value) : [...prev, opt.value]
+                        autoSaveSettings({ meal_dietary_restrictions: next })
+                        return next
+                      })
+                    }}
                     className={`min-h-[48px] rounded-full border px-4 py-2 text-sm font-medium transition-colors ${
                       active
                         ? 'border-primary bg-primary text-primary-foreground'
@@ -979,11 +1039,13 @@ export function SettingsForm({
                   <button
                     key={opt.value}
                     type="button"
-                    onClick={() =>
-                      setMealCuisinePreferences((prev) =>
-                        active ? prev.filter((v) => v !== opt.value) : [...prev, opt.value]
-                      )
-                    }
+                    onClick={() => {
+                      setMealCuisinePreferences((prev) => {
+                        const next = active ? prev.filter((v) => v !== opt.value) : [...prev, opt.value]
+                        autoSaveSettings({ meal_cuisine_preferences: next })
+                        return next
+                      })
+                    }}
                     className={`min-h-[48px] rounded-full border px-4 py-2 text-sm font-medium transition-colors ${
                       active
                         ? 'border-primary bg-primary text-primary-foreground'
@@ -1005,14 +1067,21 @@ export function SettingsForm({
               min={1}
               max={20}
               value={mealFamilySize}
-              onChange={(e) => setMealFamilySize(e.target.value)}
+              onChange={(e) => {
+                setMealFamilySize(e.target.value)
+                autoSaveSettings({ meal_family_size: Math.min(20, Math.max(1, Number(e.target.value) || 4)) })
+              }}
               className="h-12 w-32"
             />
           </div>
 
           <div className="space-y-2">
             <Label>Budget Level</Label>
-            <Select value={mealBudget} onValueChange={(v: string | null) => setMealBudget(v ?? 'moderate')}>
+            <Select value={mealBudget} onValueChange={(v: string | null) => {
+              const val = v ?? 'moderate'
+              setMealBudget(val)
+              autoSaveSettings({ meal_budget: val })
+            }}>
               <SelectTrigger className="h-12 w-full">
                 <SelectValue placeholder="Select budget" />
               </SelectTrigger>
@@ -1085,6 +1154,7 @@ export function SettingsForm({
               const newService = v ?? 'walmart'
               const oldService = preferredDeliveryService
               setPreferredDeliveryService(newService)
+              autoSaveSettings({ preferred_delivery_service: newService })
 
               // Auto-disconnect old service when switching
               if (oldService !== newService && groceryConnected && oldService !== 'none') {

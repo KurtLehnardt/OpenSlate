@@ -14,8 +14,14 @@ import { StarAnimation } from '@/components/rewards/star-animation'
 import { TasksWallView } from '@/components/tasks/tasks-wall-view'
 import type { Task, TaskCompletion, Member } from '@/types/database'
 
+interface TaskMemberJoin {
+  member_id: string
+  member: { id: string; name: string; color: string } | null
+}
+
 interface TaskWithMember extends Task {
   assigned_member: { id: string; name: string; color: string } | null
+  task_members?: TaskMemberJoin[]
 }
 
 const CATEGORY_LABELS: Record<string, string> = {
@@ -86,7 +92,15 @@ export function TasksView({ initialTasks, initialCompletions }: TasksViewProps) 
   })
 
   const filteredTasks = filterMemberId
-    ? tasks.filter((t) => t.assigned_member_id === filterMemberId || !t.assigned_member_id)
+    ? tasks.filter((t) => {
+        // Check task_members junction first
+        const taskMemberIds = (t.task_members ?? []).map((tm) => tm.member_id)
+        if (taskMemberIds.length > 0) {
+          return taskMemberIds.includes(filterMemberId)
+        }
+        // Fallback to assigned_member_id (backward compat) or unassigned = everyone
+        return t.assigned_member_id === filterMemberId || !t.assigned_member_id
+      })
     : tasks
 
   const tasksByCategory = CATEGORY_ORDER.reduce<Record<string, TaskWithMember[]>>((acc, cat) => {
@@ -334,17 +348,45 @@ export function TasksView({ initialTasks, initialCompletions }: TasksViewProps) 
                             <div className={`font-medium ${isCompleted ? 'line-through text-muted-foreground' : ''}`}>
                               {task.title}
                             </div>
-                            {task.assigned_member && (
-                              <div className="flex items-center gap-1.5 mt-0.5">
-                                <span
-                                  className="size-2 rounded-full shrink-0"
-                                  style={{ backgroundColor: task.assigned_member.color }}
-                                />
-                                <span className="text-xs text-muted-foreground">
-                                  {task.assigned_member.name}
-                                </span>
-                              </div>
-                            )}
+                            {(() => {
+                              // Show multi-member dots from task_members, falling back to assigned_member
+                              const assignedMembers = (task.task_members ?? [])
+                                .map((tm) => tm.member)
+                                .filter((m): m is { id: string; name: string; color: string } => m !== null)
+                              if (assignedMembers.length > 0) {
+                                return (
+                                  <div className="flex items-center gap-1.5 mt-0.5">
+                                    <div className="flex -space-x-1">
+                                      {assignedMembers.map((m) => (
+                                        <span
+                                          key={m.id}
+                                          className="size-2.5 rounded-full shrink-0 ring-1 ring-background"
+                                          style={{ backgroundColor: m.color }}
+                                          title={m.name}
+                                        />
+                                      ))}
+                                    </div>
+                                    <span className="text-xs text-muted-foreground">
+                                      {assignedMembers.map((m) => m.name).join(', ')}
+                                    </span>
+                                  </div>
+                                )
+                              }
+                              if (task.assigned_member) {
+                                return (
+                                  <div className="flex items-center gap-1.5 mt-0.5">
+                                    <span
+                                      className="size-2 rounded-full shrink-0"
+                                      style={{ backgroundColor: task.assigned_member.color }}
+                                    />
+                                    <span className="text-xs text-muted-foreground">
+                                      {task.assigned_member.name}
+                                    </span>
+                                  </div>
+                                )
+                              }
+                              return null
+                            })()}
                           </div>
 
                           {/* Star value */}
