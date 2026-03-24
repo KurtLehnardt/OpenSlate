@@ -390,7 +390,7 @@ export async function getSyncedEvents(
 
   // Filter out events from inactive calendars
   const activeEvents = (syncedEvents ?? []).filter(
-    (e) => e.synced_calendar?.is_active !== false
+    (e: any) => e.synced_calendar?.is_active !== false
   )
 
   return { syncedEvents: activeEvents }
