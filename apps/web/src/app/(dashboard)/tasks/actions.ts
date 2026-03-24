@@ -30,7 +30,7 @@ export async function getTasks(householdId: string) {
 
   const { data: tasks, error } = await admin
     .from('tasks')
-    .select('*, assigned_member:members!tasks_assigned_member_id_fkey(id, name, color)')
+    .select('*, assigned_member:members!tasks_assigned_member_id_fkey(id, name, color), task_members(member_id, member:members!member_id(id, name, color))')
     .eq('household_id', householdId)
     .order('category', { ascending: true })
     .order('title', { ascending: true })
@@ -39,25 +39,49 @@ export async function getTasks(householdId: string) {
     // Fallback: try without the foreign key hint
     const { data: tasksPlain, error: error2 } = await admin
       .from('tasks')
-      .select('*')
+      .select('*, task_members(member_id, member:members!member_id(id, name, color))')
       .eq('household_id', householdId)
       .order('category', { ascending: true })
       .order('title', { ascending: true })
 
     if (error2) {
-      return { error: error2.message, tasks: [] }
+      // Final fallback without task_members join
+      const { data: tasksBasic, error: error3 } = await admin
+        .from('tasks')
+        .select('*')
+        .eq('household_id', householdId)
+        .order('category', { ascending: true })
+        .order('title', { ascending: true })
+
+      if (error3) {
+        return { error: error3.message, tasks: [] }
+      }
+
+      const { data: members } = await admin
+        .from('members')
+        .select('id, name, color')
+        .eq('household_id', householdId)
+
+      const memberMap = new Map((members ?? []).map((m) => [m.id, m]))
+      const enriched = (tasksBasic ?? []).map((t) => ({
+        ...t,
+        assigned_member: t.assigned_member_id ? memberMap.get(t.assigned_member_id) ?? null : null,
+        task_members: [],
+      }))
+
+      return { tasks: enriched }
     }
 
-    // Manually attach member info
+    // Manually attach assigned_member info from task_members or assigned_member_id
     const { data: members } = await admin
       .from('members')
       .select('id, name, color')
       .eq('household_id', householdId)
 
     const memberMap = new Map((members ?? []).map((m) => [m.id, m]))
-    const enriched = (tasksPlain ?? []).map((t) => ({
+    const enriched = (tasksPlain ?? []).map((t: Record<string, unknown>) => ({
       ...t,
-      assigned_member: t.assigned_member_id ? memberMap.get(t.assigned_member_id) ?? null : null,
+      assigned_member: (t as { assigned_member_id?: string }).assigned_member_id ? memberMap.get((t as { assigned_member_id: string }).assigned_member_id) ?? null : null,
     }))
 
     return { tasks: enriched }
@@ -84,6 +108,8 @@ export async function createTask(formData: FormData) {
   const description = formData.get('description') as string | null
   const category = formData.get('category') as string | null
   const assignedMemberId = formData.get('assigned_member_id') as string | null
+  const assignedMemberIdsRaw = formData.get('assigned_member_ids') as string | null
+  const assignedMemberIds: string[] = assignedMemberIdsRaw ? JSON.parse(assignedMemberIdsRaw) : []
   const recurrence = formData.get('recurrence') as string | null
   const starValue = parseInt(formData.get('star_value') as string) || 1
 
@@ -120,6 +146,15 @@ export async function createTask(formData: FormData) {
     return { error: error.message }
   }
 
+  // Insert into task_members junction table for multi-member assignment
+  if (task && assignedMemberIds.length > 0) {
+    const taskMemberRows = assignedMemberIds.map((mid: string) => ({
+      task_id: task.id,
+      member_id: mid,
+    }))
+    await admin.from('task_members').insert(taskMemberRows)
+  }
+
   revalidatePath('/tasks')
   return { success: true, task }
 }
@@ -142,6 +177,8 @@ export async function updateTask(formData: FormData) {
   const description = formData.get('description') as string | null
   const category = formData.get('category') as string | null
   const assignedMemberId = formData.get('assigned_member_id') as string | null
+  const assignedMemberIdsRaw = formData.get('assigned_member_ids') as string | null
+  const assignedMemberIds: string[] = assignedMemberIdsRaw ? JSON.parse(assignedMemberIdsRaw) : []
   const recurrence = formData.get('recurrence') as string | null
   const starValue = parseInt(formData.get('star_value') as string) || 1
 
@@ -186,6 +223,18 @@ export async function updateTask(formData: FormData) {
 
   if (error) {
     return { error: error.message }
+  }
+
+  // Sync task_members junction table: delete old, insert new
+  if (task) {
+    await admin.from('task_members').delete().eq('task_id', taskId)
+    if (assignedMemberIds.length > 0) {
+      const taskMemberRows = assignedMemberIds.map((mid: string) => ({
+        task_id: taskId,
+        member_id: mid,
+      }))
+      await admin.from('task_members').insert(taskMemberRows)
+    }
   }
 
   revalidatePath('/tasks')

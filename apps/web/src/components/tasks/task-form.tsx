@@ -23,6 +23,10 @@ import { useHousehold } from '@/lib/hooks/use-household'
 import { createTask, updateTask } from '@/app/(dashboard)/tasks/actions'
 import type { Task } from '@/types/database'
 
+interface TaskWithMembers extends Task {
+  task_members?: { member_id: string }[]
+}
+
 const CATEGORIES = [
   { value: 'morning_routine', label: 'Morning Routine' },
   { value: 'after_school', label: 'After School' },
@@ -52,10 +56,18 @@ export function TaskFormDialog({
   const { household, members } = useHousehold()
   const isEditing = !!task
 
+  // Derive initial selected member IDs from task_members junction or fallback to assigned_member_id
+  const taskWithMembers = task as TaskWithMembers | undefined
+  const initialMemberIds = taskWithMembers?.task_members?.length
+    ? taskWithMembers.task_members.map((tm) => tm.member_id)
+    : task?.assigned_member_id
+      ? [task.assigned_member_id]
+      : []
+
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
   const [category, setCategory] = useState(task?.category ?? 'chores')
-  const [assignedMemberId, setAssignedMemberId] = useState(task?.assigned_member_id ?? '')
+  const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>(initialMemberIds)
   const [recurrence, setRecurrence] = useState(task?.recurrence ?? 'none')
   const [starValue, setStarValue] = useState(task?.star_value ?? 1)
 
@@ -74,7 +86,8 @@ export function TaskFormDialog({
       (form.elements.namedItem('description') as HTMLTextAreaElement).value
     )
     formData.set('category', category)
-    formData.set('assigned_member_id', assignedMemberId || '')
+    formData.set('assigned_member_id', selectedMemberIds.length > 0 ? selectedMemberIds[0] : '')
+    formData.set('assigned_member_ids', JSON.stringify(selectedMemberIds))
     formData.set('recurrence', recurrence)
     formData.set('star_value', String(starValue))
 
@@ -148,28 +161,42 @@ export function TaskFormDialog({
             </Select>
           </div>
 
-          {/* Assigned Member */}
+          {/* Assigned Members (multi-select) */}
           <div className="space-y-2">
             <Label>Assigned to</Label>
-            <Select value={assignedMemberId} onValueChange={(v) => setAssignedMemberId(v ?? '')}>
-              <SelectTrigger className="h-12 w-full">
-                <SelectValue placeholder="Everyone" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="unassigned">Everyone</SelectItem>
-                {members.map((m) => (
-                  <SelectItem key={m.id} value={m.id}>
-                    <span className="flex items-center gap-2">
-                      <span
-                        className="inline-block size-3 rounded-full shrink-0"
-                        style={{ backgroundColor: m.color }}
-                      />
-                      {m.name}
-                    </span>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <div className="flex flex-wrap gap-2">
+              {members.map((m) => {
+                const isSelected = selectedMemberIds.includes(m.id)
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedMemberIds((prev) =>
+                        isSelected
+                          ? prev.filter((id) => id !== m.id)
+                          : [...prev, m.id]
+                      )
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-medium transition-all border ${
+                      isSelected
+                        ? 'text-white border-transparent shadow-sm'
+                        : 'bg-background text-foreground border-border hover:bg-muted'
+                    }`}
+                    style={isSelected ? { backgroundColor: m.color } : undefined}
+                  >
+                    <span
+                      className={`inline-block size-3 rounded-full shrink-0 ${isSelected ? 'bg-white/30' : ''}`}
+                      style={!isSelected ? { backgroundColor: m.color } : undefined}
+                    />
+                    {m.name}
+                  </button>
+                )
+              })}
+            </div>
+            {selectedMemberIds.length === 0 && (
+              <p className="text-xs text-muted-foreground">No one selected = assigned to everyone</p>
+            )}
           </div>
 
           {/* Recurrence */}
