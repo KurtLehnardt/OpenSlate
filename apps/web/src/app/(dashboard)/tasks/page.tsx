@@ -2,8 +2,13 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { redirect } from 'next/navigation'
 import { TasksView } from '@/components/tasks/tasks-view'
+import { isE2ETestMode } from '@/lib/e2e-helpers'
 
 export default async function TasksPage() {
+  if (isE2ETestMode()) {
+    return <TasksView initialTasks={[]} initialCompletions={[]} />
+  }
+
   const supabase = await createClient()
 
   const {

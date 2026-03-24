@@ -3,8 +3,26 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { redirect } from 'next/navigation'
 import { MealsView } from '@/components/meals/meals-view'
 import type { GroceryService } from '@/lib/grocery'
+import { isE2ETestMode } from '@/lib/e2e-helpers'
 
 export default async function MealsPage() {
+  if (isE2ETestMode()) {
+    const now = new Date()
+    const dayOfWeek = now.getDay()
+    const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek
+    const monday = new Date(now)
+    monday.setDate(now.getDate() + mondayOffset)
+    const weekStart = monday.toISOString().split('T')[0]
+    return (
+      <MealsView
+        initialMeals={[]}
+        initialRecipes={[]}
+        householdId="e2e-household-001"
+        initialWeekStart={weekStart}
+      />
+    )
+  }
+
   const supabase = await createClient()
 
   const {

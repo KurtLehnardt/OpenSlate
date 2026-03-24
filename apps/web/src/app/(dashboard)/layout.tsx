@@ -11,12 +11,47 @@ import { Header } from '@/components/nav/header'
 import { SleepMode } from '@/components/sleep/sleep-mode'
 import { Screensaver } from '@/components/screensaver/screensaver'
 import { ScreensaverProvider } from '@/lib/hooks/use-screensaver'
+import { isE2ETestMode, E2E_MOCK_HOUSEHOLD, E2E_MOCK_MEMBER } from '@/lib/e2e-helpers'
 
 export default async function DashboardLayout({
   children,
 }: {
   children: React.ReactNode
 }) {
+  // E2E test mode: use mock data instead of real database queries
+  if (isE2ETestMode()) {
+    const household = E2E_MOCK_HOUSEHOLD as any
+    const member = E2E_MOCK_MEMBER as any
+    const members = [member]
+    const allHouseholds = [household]
+
+    return (
+      <HouseholdProvider
+        household={household}
+        currentMember={member}
+        members={members}
+        allHouseholds={allHouseholds}
+      >
+        <ThemeProvider initialMode="light" household={household}>
+          <ParentalLockProvider>
+            <ScreensaverProvider>
+              <div className="flex min-h-screen">
+                <Sidebar />
+                <div className="flex-1 flex flex-col min-h-screen">
+                  <Header />
+                  <main className="flex-1 p-3 lg:p-6 pb-24 lg:pb-6 overflow-x-hidden">{children}</main>
+                </div>
+                <MobileNav />
+              </div>
+              <Screensaver />
+              <SleepMode />
+            </ScreensaverProvider>
+          </ParentalLockProvider>
+        </ThemeProvider>
+      </HouseholdProvider>
+    )
+  }
+
   const supabase = await createClient()
 
   const {
