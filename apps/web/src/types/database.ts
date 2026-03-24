@@ -1181,6 +1181,78 @@ export interface Database {
           }
         ]
       }
+      event_members: {
+        Row: {
+          id: string
+          event_id: string
+          member_id: string
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          event_id: string
+          member_id: string
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          event_id?: string
+          member_id?: string
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'event_members_event_id_fkey'
+            columns: ['event_id']
+            isOneToOne: false
+            referencedRelation: 'events'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'event_members_member_id_fkey'
+            columns: ['member_id']
+            isOneToOne: false
+            referencedRelation: 'members'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      task_members: {
+        Row: {
+          id: string
+          task_id: string
+          member_id: string
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          task_id: string
+          member_id: string
+          created_at?: string
+        }
+        Update: {
+          id?: string
+          task_id?: string
+          member_id?: string
+          created_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'task_members_task_id_fkey'
+            columns: ['task_id']
+            isOneToOne: false
+            referencedRelation: 'tasks'
+            referencedColumns: ['id']
+          },
+          {
+            foreignKeyName: 'task_members_member_id_fkey'
+            columns: ['member_id']
+            isOneToOne: false
+            referencedRelation: 'members'
+            referencedColumns: ['id']
+          }
+        ]
+      }
       app_config: {
         Row: {
           key: string
@@ -1299,6 +1371,9 @@ export type AppConfig = Tables<'app_config'>
 export type WalmartConnection = Tables<'walmart_connections'>
 export type WalmartExport = Tables<'walmart_exports'>
 export type WalmartExportStatus = 'pending' | 'exported' | 'ordered' | 'delivered'
+
+export type EventMember = Tables<'event_members'>
+export type TaskMember = Tables<'task_members'>
 
 export type Import = Tables<'imports'>
 export type ImportItem = Tables<'import_items'>

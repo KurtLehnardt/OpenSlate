@@ -183,6 +183,26 @@ function getMemberColor(members: Member[], memberId: string | null): string {
   return m?.color ?? '#3B82F6'
 }
 
+/** Get all assigned member colors for an event (from event_members junction or fallback to member_id). */
+function getEventMemberColors(event: Event, members: Member[]): string[] {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const em = (event as any).event_members as Array<{ member_id: string; member?: { color: string } }> | undefined
+  if (em && em.length > 0) {
+    return em.map((e) => e.member?.color ?? getMemberColor(members, e.member_id))
+  }
+  // Fallback to single member_id
+  return [getMemberColor(members, event.member_id)]
+}
+
+function getEventMemberInitials(event: Event, members: Member[]): string[] {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const em = (event as any).event_members as Array<{ member_id: string; member?: { name: string } }> | undefined
+  if (em && em.length > 0) {
+    return em.map((e) => e.member?.name?.charAt(0).toUpperCase() ?? getMemberInitial(members, e.member_id))
+  }
+  return [getMemberInitial(members, event.member_id)]
+}
+
 /* -- Props -- */
 export interface WeekViewProps {
   events: EventInstance[]
@@ -220,13 +240,21 @@ export function WeekView({
     return () => clearInterval(interval)
   }, [])
 
-  // Scroll to default hour on mount
+  // Scroll to current time on mount (centered in viewport)
   useEffect(() => {
     if (scrollRef.current) {
-      const scrollTop = (DEFAULT_SCROLL_HOUR - START_HOUR) * HOUR_HEIGHT
-      scrollRef.current.scrollTop = scrollTop
+      const now = new Date()
+      const currentHour = now.getHours() + now.getMinutes() / 60
+      if (currentHour >= START_HOUR && currentHour <= END_HOUR) {
+        // Center current time in the viewport
+        const viewportHeight = scrollRef.current.clientHeight
+        const scrollTo = (currentHour - START_HOUR) * HOUR_HEIGHT - viewportHeight / 2
+        scrollRef.current.scrollTop = Math.max(0, scrollTo)
+      } else {
+        scrollRef.current.scrollTop = (DEFAULT_SCROLL_HOUR - START_HOUR) * HOUR_HEIGHT
+      }
     }
-  }, [])
+  }, []) // Only on mount
 
   const weekStart = useMemo(() => getWeekStart(currentDate), [currentDate])
   const allDays = useMemo(() => {
@@ -435,10 +463,10 @@ export function WeekView({
                     inst.instanceEnd,
                     day
                   )
+                  const memberColors = getEventMemberColors(inst.event, members)
+                  const memberInitials = getEventMemberInitials(inst.event, members)
                   const color =
-                    inst.event.color_override ||
-                    getMemberColor(members, inst.event.member_id)
-                  const initial = getMemberInitial(members, inst.event.member_id)
+                    inst.event.color_override || memberColors[0]
 
                   const widthPercent = 100 / totalCols
                   const leftPercent = col * widthPercent
@@ -461,12 +489,23 @@ export function WeekView({
                       }}
                     >
                       <div className="flex items-start gap-0.5 lg:gap-1 h-full">
-                        {/* Member avatar circle - hide on very small mobile */}
-                        <span
-                          className="shrink-0 size-4 lg:size-5 rounded-full bg-white/30 hidden sm:flex items-center justify-center text-[8px] lg:text-[10px] font-bold wall:size-6 wall:text-xs"
-                        >
-                          {initial}
-                        </span>
+                        {/* Member avatar circles */}
+                        <div className="shrink-0 hidden sm:flex items-center -space-x-1">
+                          {memberInitials.slice(0, 3).map((initial, i) => (
+                            <span
+                              key={i}
+                              className="size-4 lg:size-5 rounded-full flex items-center justify-center text-[8px] lg:text-[10px] font-bold wall:size-6 wall:text-xs border border-white/40"
+                              style={{ backgroundColor: memberColors[i] ?? color, zIndex: 3 - i }}
+                            >
+                              {initial}
+                            </span>
+                          ))}
+                          {memberInitials.length > 3 && (
+                            <span className="size-4 lg:size-5 rounded-full bg-white/30 flex items-center justify-center text-[7px] lg:text-[9px] font-bold">
+                              +{memberInitials.length - 3}
+                            </span>
+                          )}
+                        </div>
                         <div className="min-w-0 flex-1 overflow-hidden">
                           <p className="text-[10px] lg:text-xs font-semibold truncate wall:text-sm leading-tight">
                             {inst.event.title}
