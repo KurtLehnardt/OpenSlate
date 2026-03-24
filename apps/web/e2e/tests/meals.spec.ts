@@ -22,6 +22,7 @@ test.describe('Meals — Page structure', () => {
     await meals.goto()
 
     await expect(meals.weekLabel).toBeVisible({ timeout: 10000 })
+    // Should contain "Week of" text
     await expect(meals.weekLabel).toContainText('Week of')
   })
 
@@ -43,6 +44,7 @@ test.describe('Meals — Week navigation', () => {
 
     await meals.navigateWeek('next')
 
+    // After navigation, the label should change
     await expect(meals.weekLabel).not.toHaveText(initialLabel!)
   })
 
@@ -64,6 +66,7 @@ test.describe('Meals — Grid display', () => {
     const meals = new MealsPage(page)
     await meals.goto()
 
+    // On desktop viewport, meal type labels should be visible
     await expect(meals.breakfastLabel.first()).toBeVisible({ timeout: 10000 })
     await expect(meals.lunchLabel.first()).toBeVisible()
     await expect(meals.dinnerLabel.first()).toBeVisible()
@@ -74,6 +77,7 @@ test.describe('Meals — Grid display', () => {
     const meals = new MealsPage(page)
     await meals.goto()
 
+    // Day headers show weekday abbreviations
     const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
     for (const day of dayNames) {
       await expect(page.getByText(day).first()).toBeVisible({ timeout: 10000 })

@@ -40,6 +40,7 @@ test.describe('Lists — Create list', () => {
     await lists.newListButton.click()
     await page.waitForSelector('[role="dialog"]')
 
+    // The form should have an input for the list name
     const nameInput = page.locator('[role="dialog"] input').first()
     await expect(nameInput).toBeVisible()
   })
@@ -106,6 +107,7 @@ test.describe('Lists — With existing lists', () => {
     const lists = new ListsPage(page)
     await lists.goto()
 
+    // On desktop, the right panel shows "Select a list"
     const prompt = page.getByText('Select a list')
     if (await prompt.isVisible({ timeout: 3000 }).catch(() => false)) {
       await expect(prompt).toBeVisible()
@@ -179,7 +181,9 @@ test.describe('Lists — Delete list', () => {
 
     await expect(page.getByText('Custom List')).toBeVisible({ timeout: 10000 })
 
+    // Delete button has title="Delete list"
     const deleteBtn = page.locator('button[title="Delete list"]')
+    // It's hidden until hover, so we just verify the element exists in DOM
     await expect(deleteBtn).toHaveCount(1)
   })
 })

@@ -110,6 +110,7 @@ test.describe('Tasks — Create task', () => {
 
 test.describe('Tasks — With existing tasks', () => {
   test.beforeEach(async ({ authenticatedPage: page }) => {
+    // Mock tasks data
     await page.route('**/rest/v1/tasks**', async (route) => {
       await route.fulfill({
         json: [
@@ -166,6 +167,7 @@ test.describe('Tasks — With existing tasks', () => {
     const tasks = new TasksPage(page)
     await tasks.goto()
 
+    // Star values appear as text (1, 3)
     await expect(page.getByText('1').first()).toBeVisible({ timeout: 10000 })
     await expect(page.getByText('3').first()).toBeVisible()
   })
@@ -211,6 +213,7 @@ test.describe('Tasks — Complete task', () => {
     const tasks = new TasksPage(page)
     await tasks.goto()
 
+    // Checkbox buttons in task rows are size-12 rounded-xl elements
     const checkbox = page.locator('.rounded-xl.border-2').first()
     await expect(checkbox).toBeVisible({ timeout: 10000 })
   })
