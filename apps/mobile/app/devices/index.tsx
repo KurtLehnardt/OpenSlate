@@ -8,7 +8,7 @@ import {
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 
-const DISPLAY_URL = 'https://skylite.vercel.app'
+const DISPLAY_URL = 'https://skylite-delta.vercel.app'
 
 export default function WallDisplayScreen() {
   const handleShare = async () => {
