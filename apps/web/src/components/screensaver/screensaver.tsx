@@ -219,66 +219,72 @@ export function Screensaver() {
   const [slotAIndex, setSlotAIndex] = useState(0)
   const [slotBIndex, setSlotBIndex] = useState(1)
   const [videoMuted, setVideoMuted] = useState(true)
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  // Mutable index ref — the single source of truth for which photo is current.
-  // State is only for triggering re-renders; the timer reads from this ref.
+  // ALL mutable state for the interval — refs only, zero closures over React state.
   const idxRef = useRef(0)
   const slotRef = useRef<'a' | 'b'>('a')
+  const photosRef = useRef(photos)
+  const intervalMsRef = useRef(interval)
+  const intervalIdRef = useRef<ReturnType<typeof setInterval> | null>(null)
+
+  // Keep refs in sync with props (no re-renders, no effect re-runs)
+  photosRef.current = photos
+  intervalMsRef.current = interval
 
   const currentIndex = activeSlot === 'a' ? slotAIndex : slotBIndex
   const currentItem = photos[currentIndex] as ScreensaverPhoto | undefined
   const currentIsVideo = currentItem?.type === 'video'
 
-  // Schedule the next advance. Called once after reset, then chains itself.
-  const scheduleNext = useCallback(() => {
-    if (timerRef.current) clearTimeout(timerRef.current)
-    timerRef.current = setTimeout(() => {
-      if (photos.length <= 1) return
+  // The advance function — reads ONLY from refs, never stale
+  function advance() {
+    const p = photosRef.current
+    if (p.length <= 1) return
 
-      const nextIdx = (idxRef.current + 1) % photos.length
-      idxRef.current = nextIdx
+    const nextIdx = (idxRef.current + 1) % p.length
+    idxRef.current = nextIdx
 
-      // Swap slot
-      if (slotRef.current === 'a') {
-        setSlotBIndex(nextIdx)
-        requestAnimationFrame(() => {
-          slotRef.current = 'b'
-          setActiveSlot('b')
-        })
-      } else {
-        setSlotAIndex(nextIdx)
-        requestAnimationFrame(() => {
-          slotRef.current = 'a'
-          setActiveSlot('a')
-        })
-      }
+    if (slotRef.current === 'a') {
+      setSlotBIndex(nextIdx)
+      slotRef.current = 'b'
+      setActiveSlot('b')
+    } else {
+      setSlotAIndex(nextIdx)
+      slotRef.current = 'a'
+      setActiveSlot('a')
+    }
 
-      // Preload the one after next
-      const preloadIdx = (nextIdx + 1) % photos.length
-      if (photos[preloadIdx]?.type !== 'video') {
-        const img = new Image()
-        img.src = photos[preloadIdx].url
-      }
+    // Preload next
+    const preloadIdx = (nextIdx + 1) % p.length
+    if (p[preloadIdx]?.type !== 'video') {
+      const img = new Image()
+      img.src = p[preloadIdx].url
+    }
+  }
 
-      // Chain: schedule the next advance after this one completes
-      scheduleNext()
-    }, interval)
-  }, [photos, interval])
-
-  // Start/stop the cycling based on active state
+  // Single interval — created once when screensaver activates, destroyed when it deactivates.
+  // The interval callback calls advance() which reads from refs. Never goes stale.
   useEffect(() => {
-    if (!isActive || photos.length <= 1 || currentIsVideo) {
-      if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null }
+    if (!isActive || photos.length <= 1) {
+      if (intervalIdRef.current) { clearInterval(intervalIdRef.current); intervalIdRef.current = null }
       return
     }
 
-    scheduleNext()
+    // Create one interval. It lives for the entire screensaver session.
+    intervalIdRef.current = setInterval(() => {
+      // Skip if current item is a video (videos advance via onEnded)
+      const currentIdx = idxRef.current
+      const item = photosRef.current[currentIdx]
+      if (item?.type === 'video') return
+
+      advance()
+    }, interval)
 
     return () => {
-      if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null }
+      if (intervalIdRef.current) { clearInterval(intervalIdRef.current); intervalIdRef.current = null }
     }
-  }, [isActive, photos.length, currentIsVideo, scheduleNext])
+  // Only re-create interval when screensaver activates/deactivates or interval changes
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isActive, photos.length, interval])
 
   // Reset when becoming active
   useEffect(() => {
@@ -289,24 +295,13 @@ export function Screensaver() {
       setSlotAIndex(0)
       setSlotBIndex(photos.length > 1 ? 1 : 0)
       setVideoMuted(true)
-      if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null }
     }
   }, [isActive, photos.length])
 
   const handleVideoEnded = useCallback(() => {
-    // Manually advance and restart the timer chain
-    if (photos.length <= 1) return
-    const nextIdx = (idxRef.current + 1) % photos.length
-    idxRef.current = nextIdx
-    if (slotRef.current === 'a') {
-      setSlotBIndex(nextIdx)
-      requestAnimationFrame(() => { slotRef.current = 'b'; setActiveSlot('b') })
-    } else {
-      setSlotAIndex(nextIdx)
-      requestAnimationFrame(() => { slotRef.current = 'a'; setActiveSlot('a') })
-    }
-    scheduleNext()
-  }, [photos.length, scheduleNext])
+    advance()
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const handleToggleMute = useCallback((e: React.MouseEvent | React.TouchEvent) => {
     e.stopPropagation()
