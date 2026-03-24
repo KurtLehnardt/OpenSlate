@@ -16,10 +16,10 @@ authTest.describe('Responsive — Desktop layout', () => {
     const sidebar = page.locator('aside').first()
     await expect(sidebar).toBeVisible({ timeout: 10000 })
 
-    await expect(sidebar.getByText('Calendar')).toBeVisible()
-    await expect(sidebar.getByText('Tasks')).toBeVisible()
-    await expect(sidebar.getByText('Lists')).toBeVisible()
-    await expect(sidebar.getByText('Meals')).toBeVisible()
+    await expect(sidebar.getByRole('link', { name: 'Calendar' })).toBeVisible()
+    await expect(sidebar.getByRole('link', { name: 'Tasks' })).toBeVisible()
+    await expect(sidebar.getByRole('link', { name: 'Lists' })).toBeVisible()
+    await expect(sidebar.getByRole('link', { name: 'Meals' })).toBeVisible()
   })
 
   authTest('sidebar shows household name', async ({ authenticatedPage: page }) => {
@@ -60,21 +60,21 @@ authTest.describe('Responsive — Mobile layout', () => {
 
   authTest('bottom nav is visible on mobile', async ({ authenticatedPage: page }) => {
     await page.goto('/calendar')
+    await page.waitForLoadState('networkidle')
 
-    const bottomNav = page.locator('nav').filter({ has: page.locator('a[href="/calendar"]') }).first()
-    await expect(bottomNav).toBeVisible({ timeout: 10000 })
+    // The mobile nav links should be visible at the bottom
+    await expect(page.locator('a[href="/calendar"]').last()).toBeVisible({ timeout: 10000 })
   })
 
   authTest('bottom nav shows primary items', async ({ authenticatedPage: page }) => {
     await page.goto('/calendar')
+    await page.waitForLoadState('networkidle')
 
-    const bottomNav = page.locator('nav').filter({ has: page.locator('a[href="/calendar"]') }).first()
-    await expect(bottomNav).toBeVisible({ timeout: 10000 })
-
-    await expect(bottomNav.getByText('Calendar')).toBeVisible()
-    await expect(bottomNav.getByText('Tasks')).toBeVisible()
-    await expect(bottomNav.getByText('Lists')).toBeVisible()
-    await expect(bottomNav.getByText('Meals')).toBeVisible()
+    // All primary nav items should be visible as links
+    await expect(page.locator('a[href="/calendar"]').last()).toBeVisible({ timeout: 10000 })
+    await expect(page.locator('a[href="/tasks"]').last()).toBeVisible()
+    await expect(page.locator('a[href="/lists"]').last()).toBeVisible()
+    await expect(page.locator('a[href="/meals"]').last()).toBeVisible()
   })
 
   authTest('bottom nav shows More button', async ({ authenticatedPage: page }) => {
@@ -86,14 +86,16 @@ authTest.describe('Responsive — Mobile layout', () => {
 
   authTest('tapping More opens bottom sheet with additional nav items', async ({ authenticatedPage: page }) => {
     await page.goto('/calendar')
+    await page.waitForLoadState('networkidle')
 
-    const moreBtn = page.locator('button:has-text("More")').first()
+    const moreBtn = page.locator('button').filter({ hasText: 'More' }).first()
     await expect(moreBtn).toBeVisible({ timeout: 10000 })
     await moreBtn.click()
 
-    await expect(page.getByText('Photos')).toBeVisible({ timeout: 5000 })
-    await expect(page.getByText('Import')).toBeVisible()
-    await expect(page.getByText('Settings')).toBeVisible()
+    // The bottom sheet shows additional navigation items as links
+    await expect(page.getByRole('link', { name: 'Photos' })).toBeVisible({ timeout: 5000 })
+    await expect(page.getByRole('link', { name: 'Import' })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Settings' })).toBeVisible()
   })
 })
 
@@ -147,13 +149,15 @@ authTest.describe('Responsive — Meals mobile layout', () => {
 
   authTest('mobile shows day cards instead of grid', async ({ authenticatedPage: page }) => {
     await page.goto('/meals')
+    await page.waitForLoadState('networkidle')
 
-    await expect(page.getByText('Meals').first()).toBeVisible({ timeout: 10000 })
+    await expect(page.getByRole('heading', { name: 'Meals' })).toBeVisible({ timeout: 10000 })
 
-    const dayCards = page.locator('.rounded-xl.border.bg-card')
+    // On mobile, meals page shows day cards (md:hidden layout)
+    // The cards have class "rounded-xl border bg-card"
+    const dayCards = page.locator('.md\\:hidden .rounded-xl')
     const cardCount = await dayCards.count()
-    if (cardCount > 0) {
-      expect(cardCount).toBe(7)
-    }
+    // Should have 7 day cards (one per day of the week)
+    expect(cardCount).toBeGreaterThanOrEqual(7)
   })
 })

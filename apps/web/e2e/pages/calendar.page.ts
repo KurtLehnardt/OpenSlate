@@ -7,7 +7,7 @@ export class CalendarPage {
 
   // --- Locators ---
   get prevButton() { return this.page.getByRole('button', { name: 'Previous' }) }
-  get nextButton() { return this.page.getByRole('button', { name: 'Next' }) }
+  get nextButton() { return this.page.getByRole('button', { name: 'Next', exact: true }).first() }
   get todayButton() { return this.page.getByRole('button', { name: 'Today' }) }
   get newEventButton() { return this.page.getByRole('button', { name: /New Event/ }) }
   get newEventFAB() { return this.page.locator('.fixed button').first() }
@@ -62,13 +62,13 @@ export class CalendarPage {
   }
 
   async openNewEventForm() {
-    // On desktop, look for the button with "New Event" text; on mobile it's a FAB
-    const desktopBtn = this.page.getByRole('button', { name: /New Event/ })
-    if (await desktopBtn.isVisible()) {
-      await desktopBtn.click()
-    } else {
-      await this.newEventFAB.click()
-    }
+    // The "New Event" button is a fixed FAB that shows text on desktop
+    const btn = this.page.getByRole('button', { name: /New Event/ })
+      .or(this.page.locator('.fixed button').first())
+    await btn.first().waitFor({ state: 'visible', timeout: 10000 })
+    await btn.first().click()
+    // Wait for the dialog to appear
+    await this.page.waitForSelector('[role="dialog"]', { timeout: 10000 })
   }
 
   async createEvent(title: string, options?: {

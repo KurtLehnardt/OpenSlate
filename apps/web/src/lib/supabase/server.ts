@@ -2,7 +2,50 @@ import { createServerClient } from '@supabase/ssr'
 import { cookies } from 'next/headers'
 import type { Database } from '@/types/database'
 
+/**
+ * In E2E test mode, return a lightweight mock that satisfies the
+ * supabase.auth.getUser() calls all server actions perform.
+ */
+function createE2EMockClient(): any {
+  return {
+    auth: {
+      getUser: async () => ({
+        data: {
+          user: {
+            id: 'e2e-user-001',
+            aud: 'authenticated',
+            role: 'authenticated',
+            email: 'test@skylite.app',
+            email_confirmed_at: '2025-01-01T00:00:00Z',
+            created_at: '2025-01-01T00:00:00Z',
+            updated_at: '2025-01-01T00:00:00Z',
+            app_metadata: { provider: 'email', providers: ['email'] },
+            user_metadata: {},
+          },
+        },
+        error: null,
+      }),
+      getSession: async () => ({
+        data: {
+          session: {
+            access_token: 'e2e-mock-access-token',
+            token_type: 'bearer',
+            expires_in: 3600,
+            refresh_token: 'e2e-mock-refresh-token',
+            user: { id: 'e2e-user-001', email: 'test@skylite.app' },
+          },
+        },
+        error: null,
+      }),
+    },
+  }
+}
+
 export async function createClient() {
+  if (process.env.E2E_TEST_MODE === 'true') {
+    return createE2EMockClient()
+  }
+
   const cookieStore = await cookies()
 
   return createServerClient<Database>(

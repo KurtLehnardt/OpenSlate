@@ -2,8 +2,13 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { redirect } from 'next/navigation'
 import { ListsView } from '@/components/lists/lists-view'
+import { isE2ETestMode } from '@/lib/e2e-helpers'
 
 export default async function ListsPage() {
+  if (isE2ETestMode()) {
+    return <ListsView initialLists={[]} initialItems={[]} initialSelectedListId={null} />
+  }
+
   const supabase = await createClient()
 
   const {

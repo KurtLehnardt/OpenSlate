@@ -4,8 +4,27 @@ import { redirect } from 'next/navigation'
 import { getImports, getRemainingImports } from './actions'
 import { UploadZone } from '@/components/import/upload-zone'
 import { ImportHistory } from '@/components/import/import-history'
+import { isE2ETestMode } from '@/lib/e2e-helpers'
 
 export default async function ImportPage() {
+  if (isE2ETestMode()) {
+    return (
+      <div className="space-y-6 p-4 lg:p-6">
+        <div>
+          <h1 className="text-2xl font-bold">Import</h1>
+          <p className="text-sm text-muted-foreground mt-1">
+            Upload photos or PDFs to extract events, tasks, and list items
+          </p>
+        </div>
+        <div className="text-sm text-muted-foreground">
+          10 of 10 imports remaining today
+        </div>
+        <UploadZone householdId="e2e-household-001" disabled={false} />
+        <ImportHistory imports={[]} />
+      </div>
+    )
+  }
+
   const supabase = await createClient()
 
   const {

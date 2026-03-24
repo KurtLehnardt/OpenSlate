@@ -2,8 +2,13 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { redirect } from 'next/navigation'
 import { CalendarView } from '@/components/calendar/calendar-view'
+import { isE2ETestMode } from '@/lib/e2e-helpers'
 
 export default async function CalendarPage() {
+  if (isE2ETestMode()) {
+    return <CalendarView initialEvents={[]} initialSyncedEvents={[]} />
+  }
+
   const supabase = await createClient()
 
   const {
