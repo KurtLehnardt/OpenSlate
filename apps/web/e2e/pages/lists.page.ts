@@ -5,7 +5,7 @@ export class ListsPage {
 
   // --- Locators ---
   get heading() { return this.page.getByRole('heading', { name: 'Lists' }) }
-  get newListButton() { return this.page.getByRole('button', { name: /New List/ }) }
+  get newListButton() { return this.page.getByRole('button', { name: /New List/ }).first() }
   get emptyState() { return this.page.getByText('No lists yet') }
   get selectListPrompt() { return this.page.getByText('Select a list') }
 
