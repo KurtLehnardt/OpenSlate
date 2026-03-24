@@ -132,15 +132,19 @@ export function EventFormDialog({
     event?.reminder_minutes != null ? String(event.reminder_minutes) : 'none'
   )
 
-  const defaultDateStr = event
+  const initialDateStr = event
     ? formatDateForInput(event.start_time)
     : defaultDate
       ? formatDateDefault(defaultDate)
       : formatDateDefault(new Date())
 
-  const defaultEndDateStr = event?.end_time
+  const initialEndDateStr = event?.end_time
     ? formatDateForInput(event.end_time)
-    : defaultDateStr
+    : initialDateStr
+
+  const [startDate, setStartDate] = useState(initialDateStr)
+  const [endDate, setEndDate] = useState(initialEndDateStr)
+  const endDateManuallySet = useRef(false)
 
   // Default event duration from household settings
   const householdSettings = (household.settings && typeof household.settings === 'object' && !Array.isArray(household.settings))
@@ -169,13 +173,9 @@ export function EventFormDialog({
       setEndTime(result.time)
       // If end time crosses midnight, bump end date to next day
       if (result.crossesMidnight) {
-        const startDateInput = document.querySelector<HTMLInputElement>('input[name="start_date"]')
-        const endDateInput = document.querySelector<HTMLInputElement>('input[name="end_date"]')
-        if (startDateInput?.value && endDateInput) {
-          const nextDay = new Date(startDateInput.value + 'T12:00:00')
-          nextDay.setDate(nextDay.getDate() + 1)
-          endDateInput.value = nextDay.toISOString().split('T')[0]
-        }
+        const nextDay = new Date(startDate + 'T12:00:00')
+        nextDay.setDate(nextDay.getDate() + 1)
+        setEndDate(nextDay.toISOString().split('T')[0])
       }
     }
   }
@@ -211,8 +211,7 @@ export function EventFormDialog({
     const form = e.currentTarget
     const formData = new FormData()
 
-    const startDate = (form.elements.namedItem('start_date') as HTMLInputElement).value
-    const endDate = (form.elements.namedItem('end_date') as HTMLInputElement).value
+    // startDate and endDate come from controlled state
 
     let startTimeISO: string
     let endTimeISO: string
@@ -327,7 +326,15 @@ export function EventFormDialog({
                 id="start-date"
                 name="start_date"
                 type="date"
-                defaultValue={defaultDateStr}
+                value={startDate}
+                onChange={(e) => {
+                  const newDate = e.target.value
+                  setStartDate(newDate)
+                  // Auto-sync end date unless user manually changed it
+                  if (!endDateManuallySet.current) {
+                    setEndDate(newDate)
+                  }
+                }}
                 required
                 className="h-12"
               />
@@ -357,7 +364,11 @@ export function EventFormDialog({
                 id="end-date"
                 name="end_date"
                 type="date"
-                defaultValue={defaultEndDateStr}
+                value={endDate}
+                onChange={(e) => {
+                  endDateManuallySet.current = true
+                  setEndDate(e.target.value)
+                }}
                 className="h-12"
               />
             </div>

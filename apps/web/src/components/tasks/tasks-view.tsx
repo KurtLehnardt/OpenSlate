@@ -161,12 +161,12 @@ export function TasksView({ initialTasks, initialCompletions }: TasksViewProps) 
     return (
       <div>
         {/* Floating toggle to switch back to list */}
-        <div className="fixed top-4 right-4 z-50">
+        <div className="fixed top-20 right-4 z-[9999]">
           <Button
-            variant="outline"
+            variant="default"
             size="sm"
             onClick={() => setViewMode('list')}
-            className="min-h-[40px] bg-background/80 backdrop-blur-sm"
+            className="min-h-[44px] shadow-lg"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-2">
               <line x1="8" y1="6" x2="21" y2="6" />
@@ -176,7 +176,7 @@ export function TasksView({ initialTasks, initialCompletions }: TasksViewProps) 
               <line x1="3" y1="12" x2="3.01" y2="12" />
               <line x1="3" y1="18" x2="3.01" y2="18" />
             </svg>
-            List View
+            Exit Wall Display
           </Button>
         </div>
         <TasksWallView
