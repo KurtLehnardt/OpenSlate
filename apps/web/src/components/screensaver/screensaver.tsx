@@ -33,11 +33,12 @@ function ClockOverlay({ timezone }: { timezone: string }) {
         position: 'absolute',
         bottom: '2rem',
         right: '2rem',
-        color: 'rgba(255,255,255,0.35)',
+        color: 'rgba(255,255,255,0.9)',
         fontSize: 'clamp(4rem, 12vw, 6rem)',
         fontWeight: 300,
         fontVariantNumeric: 'tabular-nums',
         letterSpacing: '0.05em',
+        textShadow: '0 2px 8px rgba(0,0,0,0.7), 0 0 30px rgba(0,0,0,0.5), 0 0 2px rgba(0,0,0,0.9)',
         pointerEvents: 'none',
         zIndex: 2,
       }}
