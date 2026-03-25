@@ -72,8 +72,14 @@ export async function pollPickerSession(token: string, sessionId: string): Promi
   const res = await fetch(`https://photospicker.googleapis.com/v1/sessions/${sessionId}`, {
     headers: { Authorization: `Bearer ${token}` },
   })
-  if (!res.ok) throw new Error('Failed to poll picker session')
-  return res.json()
+  if (!res.ok) {
+    const body = await res.text().catch(() => '')
+    console.error(`Picker poll API ${res.status}:`, body)
+    throw new Error('Failed to poll picker session')
+  }
+  const data = await res.json()
+  console.log('[Picker Poll] Full response:', JSON.stringify(data))
+  return data
 }
 
 export async function getPickerMediaItems(token: string, sessionId: string): Promise<{
@@ -91,7 +97,11 @@ export async function getPickerMediaItems(token: string, sessionId: string): Pro
   const res = await fetch(`https://photospicker.googleapis.com/v1/sessions/${sessionId}/mediaItems`, {
     headers: { Authorization: `Bearer ${token}` },
   })
-  if (!res.ok) throw new Error('Failed to get picker media items')
+  if (!res.ok) {
+    const body = await res.text().catch(() => '')
+    console.error(`Picker mediaItems API ${res.status}:`, body)
+    throw new Error(`Failed to get picker media items: ${res.status}`)
+  }
   return res.json()
 }
 
