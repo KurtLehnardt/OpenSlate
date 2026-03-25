@@ -180,21 +180,45 @@ export async function GET(request: NextRequest) {
     console.error('Failed to fetch Google user info:', err)
   }
 
-  // Upsert into google_drive_connections with photos columns
-  const { error: upsertError } = await admin.from('google_drive_connections').upsert(
-    {
+  // Update or insert photos tokens into google_drive_connections
+  // Try update first (row may already exist from Drive connection)
+  const { data: existingConn } = await admin
+    .from('google_drive_connections')
+    .select('id')
+    .eq('household_id', householdId)
+    .eq('member_id', memberId)
+    .single()
+
+  let upsertError: any = null
+  if (existingConn) {
+    // Row exists — just update the photos columns
+    const { error } = await admin
+      .from('google_drive_connections')
+      .update({
+        google_email: googleEmail || undefined,
+        photos_oauth_token: encryptedAccessToken,
+        photos_oauth_refresh_token: encryptedRefreshToken,
+        photos_connected: true,
+      } as any)
+      .eq('id', existingConn.id)
+    upsertError = error
+  } else {
+    // No row — create with dummy Drive tokens (NOT NULL constraint)
+    const { error } = await admin.from('google_drive_connections').insert({
       household_id: householdId,
       member_id: memberId,
       google_email: googleEmail,
+      oauth_token: 'placeholder', // Drive token — will be set when Drive is connected
+      oauth_refresh_token: 'placeholder',
       photos_oauth_token: encryptedAccessToken,
       photos_oauth_refresh_token: encryptedRefreshToken,
       photos_connected: true,
-    },
-    { onConflict: 'household_id,member_id' }
-  )
+    } as any)
+    upsertError = error
+  }
 
   if (upsertError) {
-    console.error('Failed to upsert google_drive_connections (photos):', upsertError)
+    console.error('Failed to save google_drive_connections (photos):', upsertError)
     return NextResponse.redirect(
       `${appUrl}/photos?error=google_photos_save_failed`
     )
