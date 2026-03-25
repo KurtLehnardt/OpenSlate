@@ -393,7 +393,10 @@ export async function completeTask(taskId: string, memberId: string) {
     return { error: error.message }
   }
 
-  revalidatePath('/tasks')
+  // Don't revalidatePath here — the client manages its own state via
+  // optimistic updates + refreshData(). revalidatePath would re-render
+  // the server component, resetting all client state including the
+  // optimistic completion, causing the checkbox to flash back to unchecked.
   return { success: true, completion }
 }
 
@@ -451,7 +454,7 @@ export async function uncompleteTask(completionId: string) {
     return { error: error.message }
   }
 
-  revalidatePath('/tasks')
+  // Don't revalidatePath — client manages state via optimistic updates
   return { success: true }
 }
 
