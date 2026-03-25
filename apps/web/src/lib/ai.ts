@@ -4,6 +4,7 @@ import type {
   GeneratedMealPlan,
   MealPreferences,
   ExtractedItems,
+  ExtractedRecipe,
 } from '@/types/database'
 
 let client: Anthropic | null = null
@@ -335,4 +336,56 @@ export async function extractFromText(
 
   const parsed = parseJsonResponse<unknown>(responseText.text)
   return validateExtractedItems(parsed)
+}
+
+/**
+ * Extract a recipe from a photo of a recipe card, book page, or handwritten recipe.
+ */
+export async function extractRecipeFromImage(
+  base64: string,
+  mimeType: string
+): Promise<ExtractedRecipe> {
+  const ai = getClient()
+
+  const response = await ai.messages.create({
+    model: MODEL,
+    max_tokens: 2000,
+    messages: [
+      {
+        role: 'user',
+        content: [
+          {
+            type: 'image',
+            source: {
+              type: 'base64',
+              media_type: mimeType as 'image/jpeg' | 'image/png' | 'image/gif' | 'image/webp',
+              data: base64,
+            },
+          },
+          {
+            type: 'text',
+            text: `Extract the recipe from this image. Return ONLY valid JSON with no markdown fences:
+{
+  "title": "Recipe Name",
+  "description": "Brief description",
+  "ingredients": [{"item": "flour", "quantity": "2", "unit": "cups"}],
+  "instructions": ["Step 1...", "Step 2..."],
+  "tags": ["cuisine-type", "dietary-info"],
+  "prepTime": 15,
+  "cookTime": 30,
+  "servings": 4
+}
+If the image doesn't contain a recipe, return {"error": "No recipe found in image"}.`,
+          },
+        ],
+      },
+    ],
+  })
+
+  const text = response.content[0]
+  if (text.type !== 'text') {
+    throw new Error('Unexpected response type from AI')
+  }
+
+  return parseJsonResponse<ExtractedRecipe>(text.text)
 }
