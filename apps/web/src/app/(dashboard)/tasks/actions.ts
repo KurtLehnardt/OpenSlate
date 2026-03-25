@@ -304,15 +304,56 @@ export async function completeTask(taskId: string, memberId: string) {
 
   const admin = createAdminClient()
 
-  // Get the task to find its star_value
+  // Get the task to find its star_value and recurrence
   const { data: task } = await admin
     .from('tasks')
-    .select('star_value, household_id')
+    .select('star_value, household_id, recurrence')
     .eq('id', taskId)
     .single()
 
   if (!task) {
     return { error: 'Task not found' }
+  }
+
+  // Check if already completed (prevent duplicate stars)
+  const now = new Date()
+  let duplicateQuery = admin
+    .from('task_completions')
+    .select('id')
+    .eq('task_id', taskId)
+    .eq('member_id', memberId)
+
+  if (!task.recurrence || task.recurrence === 'none') {
+    // Non-recurring: any completion at all means it's done
+    const { data: existing } = await duplicateQuery.limit(1).single()
+    if (existing) {
+      return { error: 'Task already completed' }
+    }
+  } else {
+    // Recurring: check if completed in the current cycle
+    let cycleStart: Date
+    if (task.recurrence === 'daily') {
+      cycleStart = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+    } else if (task.recurrence === 'weekdays') {
+      // Current day start (weekday tasks reset daily)
+      cycleStart = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+    } else if (task.recurrence === 'weekly') {
+      // Start of current week (Sunday)
+      const dayOfWeek = now.getDay()
+      cycleStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - dayOfWeek)
+    } else {
+      // Monthly or unknown: start of current month
+      cycleStart = new Date(now.getFullYear(), now.getMonth(), 1)
+    }
+
+    const { data: existingInCycle } = await duplicateQuery
+      .gte('completed_at', cycleStart.toISOString())
+      .limit(1)
+      .single()
+
+    if (existingInCycle) {
+      return { error: 'Task already completed this cycle' }
+    }
   }
 
   const { data: callerMember } = await admin
