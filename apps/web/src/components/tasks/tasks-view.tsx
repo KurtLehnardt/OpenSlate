@@ -129,18 +129,37 @@ export function TasksView({ initialTasks, initialCompletions }: TasksViewProps) 
   async function handleToggleComplete(task: TaskWithMember) {
     const existing = getCompletionForTask(task.id)
     if (existing) {
+      // Optimistic: remove completion immediately
+      setCompletions((prev) => prev.filter((c) => c.id !== existing.id))
       startTransition(async () => {
         const result = await uncompleteTask(existing.id)
-        if (result.error) toast.error(result.error)
-        refreshData()
+        if (result.error) {
+          toast.error(result.error)
+          refreshData() // revert on error
+        } else {
+          refreshData()
+        }
       })
     } else {
+      // Optimistic: add completion immediately
+      const optimisticCompletion: TaskCompletion = {
+        id: `optimistic-${task.id}`,
+        task_id: task.id,
+        member_id: currentMember.id,
+        completed_at: new Date().toISOString(),
+        stars_earned: task.star_value,
+      }
+      setCompletions((prev) => [...prev, optimisticCompletion])
       setAnimatingTaskId(task.id)
       setAnimatingStarValue(task.star_value)
       setStarAnimTaskId(task.id)
       startTransition(async () => {
         const result = await completeTask(task.id, currentMember.id)
-        if (result.error) toast.error(result.error)
+        if (result.error) {
+          toast.error(result.error)
+          // Revert optimistic update
+          setCompletions((prev) => prev.filter((c) => c.id !== optimisticCompletion.id))
+        }
         refreshData()
       })
     }
