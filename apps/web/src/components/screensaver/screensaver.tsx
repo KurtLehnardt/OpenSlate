@@ -34,7 +34,7 @@ function ClockOverlay({ timezone }: { timezone: string }) {
         bottom: '2rem',
         right: '2rem',
         color: 'rgba(255,255,255,0.35)',
-        fontSize: 'clamp(1rem, 3vw, 1.5rem)',
+        fontSize: 'clamp(4rem, 12vw, 6rem)',
         fontWeight: 300,
         fontVariantNumeric: 'tabular-nums',
         letterSpacing: '0.05em',
