@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useCallback, useTransition, useEffect } from 'react'
-import { ChevronLeft, Plus, Check, X, Loader2, Settings } from 'lucide-react'
+import { ChevronLeft, Plus, Check, X, Loader2, Settings, Cloud } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import {
@@ -17,6 +17,7 @@ import { updateScreensaverSettings } from '@/app/(dashboard)/household/actions'
 import { useRealtime } from '@/lib/hooks/use-realtime'
 import { getMedia, getAlbums, assignPhotosToAlbum } from '@/app/(dashboard)/photos/actions'
 import { PhotoUpload } from '@/components/photos/photo-upload'
+import { CloudPhotoPicker, ApplePhotosHint } from '@/components/photos/cloud-photo-picker'
 import { PhotoGrid, type MediaWithUrls } from '@/components/photos/photo-grid'
 import { AlbumList } from '@/components/photos/album-list'
 import { AlbumForm } from '@/components/photos/album-form'
@@ -28,6 +29,8 @@ interface PhotosViewProps {
   initialAlbums: Album[]
   householdId: string
   memberId: string
+  driveConnected: boolean
+  photosConnected: boolean
 }
 
 export function PhotosView({
@@ -35,6 +38,8 @@ export function PhotosView({
   initialAlbums,
   householdId,
   memberId,
+  driveConnected,
+  photosConnected,
 }: PhotosViewProps) {
   const [media, setMedia] = useState<MediaWithUrls[]>(initialMedia)
   const [albums, setAlbums] = useState<Album[]>(initialAlbums)
@@ -44,8 +49,21 @@ export function PhotosView({
   const [addExistingSelected, setAddExistingSelected] = useState<Set<string>>(new Set())
   const [isAddingExisting, setIsAddingExisting] = useState(false)
   const [showScreensaverSettings, setShowScreensaverSettings] = useState(false)
+  const [showCloudPicker, setShowCloudPicker] = useState(false)
   const [, startTransition] = useTransition()
   const { preview: previewScreensaver } = useScreensaverContext()
+
+  // Handle ?success=google_photos_connected search param toast
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('success') === 'google_photos_connected') {
+      toast.success('Google Photos connected successfully!')
+      // Clean up the URL param
+      const url = new URL(window.location.href)
+      url.searchParams.delete('success')
+      window.history.replaceState({}, '', url.pathname)
+    }
+  }, [])
 
   const refreshMedia = useCallback(() => {
     startTransition(async () => {
@@ -281,6 +299,10 @@ export function PhotosView({
             <Settings className="h-4 w-4" />
             Screensaver Settings
           </Button>
+          <Button variant="outline" size="sm" className="min-h-[44px] gap-1.5" onClick={() => setShowCloudPicker(true)}>
+            <Cloud className="h-4 w-4" />
+            Import from Cloud
+          </Button>
           <PhotoUpload
             householdId={householdId}
             memberId={memberId}
@@ -315,6 +337,29 @@ export function PhotosView({
           />
         </TabsContent>
       </Tabs>
+
+      <ApplePhotosHint />
+
+      {/* Cloud Photo Picker Dialog */}
+      <Dialog open={showCloudPicker} onOpenChange={setShowCloudPicker}>
+        <DialogContent className="sm:max-w-2xl max-h-[85vh] flex flex-col">
+          <DialogHeader>
+            <DialogTitle>Import from Cloud</DialogTitle>
+          </DialogHeader>
+          <div className="overflow-y-auto flex-1">
+            <CloudPhotoPicker
+              householdId={householdId}
+              memberId={memberId}
+              driveConnected={driveConnected}
+              photosConnected={photosConnected}
+              onImported={() => {
+                refreshMedia()
+                setShowCloudPicker(false)
+              }}
+            />
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* Screensaver Settings Modal */}
       <ScreensaverSettingsModal

@@ -25,8 +25,8 @@ export default async function PhotosPage() {
 
   const householdId = member.household_id
 
-  // Fetch albums and media in parallel
-  const [albumsResult, mediaResult] = await Promise.all([
+  // Fetch albums, media, and connection status in parallel
+  const [albumsResult, mediaResult, driveConnResult] = await Promise.all([
     admin
       .from('albums')
       .select('*')
@@ -37,7 +37,16 @@ export default async function PhotosPage() {
       .select('*')
       .eq('household_id', householdId)
       .order('created_at', { ascending: false }),
+    admin
+      .from('google_drive_connections')
+      .select('id')
+      .eq('member_id', member.id)
+      .limit(1),
   ])
+
+  const driveConnected = (driveConnResult.data?.length ?? 0) > 0
+  // Google Photos uses the same OAuth connection for now (scope dependent)
+  const photosConnected = driveConnected
 
   // Generate signed URLs for each media item (bucket is private)
   const mediaWithUrls = await Promise.all(
@@ -62,6 +71,8 @@ export default async function PhotosPage() {
       initialAlbums={albumsResult.data ?? []}
       householdId={householdId}
       memberId={member.id}
+      driveConnected={driveConnected}
+      photosConnected={photosConnected}
     />
   )
 }
