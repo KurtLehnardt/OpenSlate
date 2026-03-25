@@ -253,7 +253,7 @@ function DriveImagePicker({
               {file.thumbnailLink ? (
                 /* eslint-disable-next-line @next/next/no-img-element */
                 <img
-                  src={file.thumbnailLink}
+                  src={`/api/import/google-docs/thumbnail?url=${encodeURIComponent(file.thumbnailLink)}`}
                   alt={file.name}
                   className="size-full object-cover"
                   loading="lazy"

@@ -47,14 +47,13 @@ export default async function PhotosPage() {
       .order('created_at', { ascending: false }),
     admin
       .from('google_drive_connections')
-      .select('id')
+      .select('id, photos_connected')
       .eq('member_id', member.id)
       .limit(1),
   ])
 
   const driveConnected = (driveConnResult.data?.length ?? 0) > 0
-  // Google Photos uses the same OAuth connection for now (scope dependent)
-  const photosConnected = driveConnected
+  const photosConnected = driveConnResult.data?.some((c: any) => c.photos_connected) ?? false
 
   // Generate signed URLs for each media item (bucket is private)
   const mediaWithUrls = await Promise.all(
