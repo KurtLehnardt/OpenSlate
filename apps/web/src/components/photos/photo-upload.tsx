@@ -59,6 +59,15 @@ export function PhotoUpload({ householdId, memberId, albumId, isPremium = false,
       }
 
       try {
+        // HEIC/HEIF files can't be rendered by Chrome/Firefox — reject with helpful message
+        const isHeif = file.type === 'image/heic' || file.type === 'image/heif' ||
+          file.name.toLowerCase().endsWith('.heic') || file.name.toLowerCase().endsWith('.heif')
+        if (isHeif) {
+          toast.error(`${file.name}: HEIC/HEIF format not supported by browsers. On iPhone, go to Settings → Camera → Formats → Most Compatible to use JPEG instead.`)
+          failures++
+          continue
+        }
+
         let fileToUpload: Blob
         let thumb: Blob
         let duration: number | null = null
