@@ -118,21 +118,37 @@ export function RecipeBrowser({
               <button
                 key={recipe.id}
                 onClick={() => onSelectRecipe(recipe)}
-                className="text-left rounded-xl border bg-card p-3 hover:bg-muted/50 transition-colors"
+                className="text-left rounded-xl border bg-card p-3 hover:bg-muted/50 transition-colors flex gap-3"
               >
-                <h3 className="font-medium text-sm truncate">{recipe.title}</h3>
-                {recipe.tags.length > 0 && (
-                  <div className="flex flex-wrap gap-1 mt-1.5">
-                    {recipe.tags.slice(0, 3).map((tag) => (
-                      <Badge key={tag} variant="secondary" className="text-[10px]">
-                        {tag}
-                      </Badge>
-                    ))}
+                {/* Thumbnail */}
+                {recipe.image_url ? (
+                  <img
+                    src={recipe.image_url}
+                    alt={recipe.title}
+                    className="size-12 rounded-lg object-cover shrink-0"
+                  />
+                ) : (
+                  <div className="size-12 rounded-lg bg-muted flex items-center justify-center shrink-0">
+                    <span className="text-lg font-semibold text-muted-foreground">
+                      {recipe.title.charAt(0).toUpperCase()}
+                    </span>
                   </div>
                 )}
-                <p className="text-xs text-muted-foreground mt-1.5">
-                  {ingredients.length} ingredient{ingredients.length !== 1 ? 's' : ''}
-                </p>
+                <div className="min-w-0 flex-1">
+                  <h3 className="font-medium text-sm truncate">{recipe.title}</h3>
+                  {recipe.tags.length > 0 && (
+                    <div className="flex flex-wrap gap-1 mt-1.5">
+                      {recipe.tags.slice(0, 3).map((tag) => (
+                        <Badge key={tag} variant="secondary" className="text-[10px]">
+                          {tag}
+                        </Badge>
+                      ))}
+                    </div>
+                  )}
+                  <p className="text-xs text-muted-foreground mt-1.5">
+                    {ingredients.length} ingredient{ingredients.length !== 1 ? 's' : ''}
+                  </p>
+                </div>
               </button>
             )
           })}

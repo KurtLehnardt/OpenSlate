@@ -3,13 +3,14 @@
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { generateRecipe, generateMealPlan, parseRecipeFromText } from '@/lib/ai'
+import { generateRecipe, generateMealPlan, parseRecipeFromText, extractRecipeFromImage } from '@/lib/ai'
 import type {
   RecipeIngredient,
   GeneratedRecipe,
   GeneratedMealPlan,
   GeneratedMealSlot,
   MealPreferences,
+  ExtractedRecipe,
   Json,
 } from '@/types/database'
 
@@ -756,6 +757,106 @@ async function checkAndIncrementAILimit(
   }
 
   return { error: 'Rate limit check failed due to contention, please try again' }
+}
+
+// ---------------------------------------------------------------------------
+// Recipe Photo Extraction
+// ---------------------------------------------------------------------------
+
+export async function extractRecipeFromPhoto(
+  base64: string,
+  mimeType: string,
+  householdId: string
+): Promise<{ recipe?: ExtractedRecipe; error?: string }> {
+  const user = await getAuthUser()
+  if (!user) return { error: 'Not authenticated' }
+
+  const admin = createAdminClient()
+
+  const { data: callerMember } = await admin
+    .from('members')
+    .select('id')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) return { error: 'You are not a member of this household' }
+
+  const limitResult = await checkAndIncrementAILimit(admin, householdId)
+  if (limitResult.error) return { error: limitResult.error }
+
+  try {
+    const recipe = await extractRecipeFromImage(base64, mimeType)
+    if (recipe.error) return { error: recipe.error }
+    return { recipe }
+  } catch (e) {
+    return { error: (e as Error).message }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Recipe Image Upload
+// ---------------------------------------------------------------------------
+
+export async function uploadRecipeImage(
+  householdId: string,
+  recipeId: string,
+  base64: string,
+  mimeType: string
+): Promise<{ imageUrl?: string; error?: string }> {
+  const user = await getAuthUser()
+  if (!user) return { error: 'Not authenticated' }
+
+  const admin = createAdminClient()
+
+  const { data: callerMember } = await admin
+    .from('members')
+    .select('id')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (!callerMember) return { error: 'You are not a member of this household' }
+
+  // Determine file extension from mime type
+  const extMap: Record<string, string> = {
+    'image/jpeg': 'jpg',
+    'image/png': 'png',
+    'image/webp': 'webp',
+  }
+  const ext = extMap[mimeType] || 'jpg'
+  const filePath = `recipes/${householdId}/${recipeId}.${ext}`
+
+  // Decode base64 to buffer
+  const buffer = Buffer.from(base64, 'base64')
+
+  // Upload to Supabase Storage
+  const { error: uploadError } = await admin.storage
+    .from('media')
+    .upload(filePath, buffer, {
+      contentType: mimeType,
+      upsert: true,
+    })
+
+  if (uploadError) return { error: uploadError.message }
+
+  // Get public URL
+  const { data: urlData } = admin.storage
+    .from('media')
+    .getPublicUrl(filePath)
+
+  const imageUrl = urlData.publicUrl
+
+  // Update recipe record
+  const { error: updateError } = await admin
+    .from('recipes')
+    .update({ image_url: imageUrl })
+    .eq('id', recipeId)
+
+  if (updateError) return { error: updateError.message }
+
+  revalidatePath('/meals')
+  return { imageUrl }
 }
 
 // ---------------------------------------------------------------------------

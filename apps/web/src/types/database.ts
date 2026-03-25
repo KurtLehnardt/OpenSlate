@@ -1423,6 +1423,18 @@ export interface GeneratedRecipe {
   tags: string[]
 }
 
+export interface ExtractedRecipe {
+  title: string
+  description: string
+  ingredients: { item: string; quantity: string; unit: string }[]
+  instructions: string[]
+  tags: string[]
+  prepTime?: number
+  cookTime?: number
+  servings?: number
+  error?: string
+}
+
 export interface MealPreferences {
   dietary_restrictions: string[]
   cuisine_preferences: string[]
