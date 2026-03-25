@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getActiveDriveToken } from '@/lib/google-drive'
+import { getActivePhotosToken } from '@/lib/google-photos'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -35,16 +36,30 @@ export async function GET(request: NextRequest) {
     return new NextResponse('Forbidden', { status: 403 })
   }
 
-  // Get Drive token to authenticate the thumbnail request
-  const token = await getActiveDriveToken(member.id)
-  if (!token) {
-    return new NextResponse('Google Drive not connected', { status: 401 })
+  // Try Drive token first, then Photos token (different scopes for different URLs)
+  const driveToken = await getActiveDriveToken(member.id)
+  const photosToken = await getActivePhotosToken(member.id)
+
+  if (!driveToken && !photosToken) {
+    return new NextResponse('No Google connection found', { status: 401 })
   }
 
   try {
-    const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
+    // Try with Drive token first
+    let res: Response | null = null
+    if (driveToken) {
+      res = await fetch(url, { headers: { Authorization: `Bearer ${driveToken}` } })
+    }
+
+    // If Drive token failed or missing, try Photos token
+    if ((!res || !res.ok) && photosToken) {
+      res = await fetch(url, { headers: { Authorization: `Bearer ${photosToken}` } })
+    }
+
+    // Last resort: try without auth (some Google URLs are public)
+    if (!res || !res.ok) {
+      res = await fetch(url)
+    }
 
     if (!res.ok) {
       return new NextResponse('Failed to fetch thumbnail', { status: res.status })
