@@ -1,7 +1,7 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
-import { Loader2, Check, Cloud, ImageIcon, FolderOpen, ChevronLeft, Info } from 'lucide-react'
+import { useState, useEffect, useCallback, useRef } from 'react'
+import { Loader2, Check, Cloud, ImageIcon, FolderOpen, Info } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
@@ -16,22 +16,14 @@ interface DriveFile {
   mimeType?: string
 }
 
-interface GooglePhotosAlbum {
+interface PickerMediaItem {
   id: string
-  title: string
-  mediaItemsCount: string
-  coverPhotoBaseUrl?: string
-}
-
-interface GooglePhotosMediaItem {
-  id: string
-  baseUrl: string
-  filename: string
-  mimeType: string
-  mediaMetadata?: {
-    width: string
-    height: string
-    creationTime: string
+  type: string
+  createTime: string
+  mediaFile: {
+    baseUrl: string
+    mimeType: string
+    filename: string
   }
 }
 
@@ -312,7 +304,7 @@ function DriveImagePicker({
 }
 
 // ---------------------------------------------------------------------------
-// Google Photos picker (album browser + photo grid)
+// Google Photos Picker (popup-based flow using Picker API)
 // ---------------------------------------------------------------------------
 
 function GooglePhotosPickerView({
@@ -324,102 +316,86 @@ function GooglePhotosPickerView({
   memberId: string
   onImported: () => void
 }) {
-  const [view, setView] = useState<'albums' | 'album-detail' | 'recent'>('albums')
-  const [albums, setAlbums] = useState<GooglePhotosAlbum[]>([])
-  const [selectedAlbum, setSelectedAlbum] = useState<GooglePhotosAlbum | null>(null)
-  const [mediaItems, setMediaItems] = useState<GooglePhotosMediaItem[]>([])
-  const [loading, setLoading] = useState(true)
+  const [phase, setPhase] = useState<'idle' | 'picking' | 'selected'>('idle')
+  const [mediaItems, setMediaItems] = useState<PickerMediaItem[]>([])
+  const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [importing, setImporting] = useState(false)
-  const [nextPageToken, setNextPageToken] = useState<string | undefined>()
+  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
-  // Load albums on mount
+  // Cleanup polling on unmount
   useEffect(() => {
-    async function loadAlbums() {
-      setLoading(true)
-      setError(null)
-      try {
-        const res = await fetch(`/api/photos/google-photos/list?householdId=${householdId}&mode=albums`)
-        if (!res.ok) throw new Error('Failed to load albums')
-        const data = await res.json()
-        setAlbums(data.albums ?? [])
-      } catch {
-        setError('Failed to load Google Photos albums. You may need to reconnect.')
-      } finally {
-        setLoading(false)
-      }
-    }
-    loadAlbums()
-  }, [householdId])
-
-  const loadAlbumPhotos = useCallback(async (albumId: string, pageToken?: string) => {
-    setLoading(true)
-    setError(null)
-    try {
-      const params = new URLSearchParams({ householdId, albumId })
-      if (pageToken) params.set('pageToken', pageToken)
-      const res = await fetch(`/api/photos/google-photos/list?${params}`)
-      if (!res.ok) throw new Error('Failed to load photos')
-      const data = await res.json()
-      if (pageToken) {
-        setMediaItems((prev) => [...prev, ...(data.mediaItems ?? [])])
-      } else {
-        setMediaItems(data.mediaItems ?? [])
-      }
-      setNextPageToken(data.nextPageToken)
-    } catch {
-      setError('Failed to load photos from album')
-    } finally {
-      setLoading(false)
+    return () => {
+      if (pollRef.current) clearInterval(pollRef.current)
     }
   }, [])
 
-  const loadRecentPhotos = useCallback(async (pageToken?: string) => {
-    setLoading(true)
+  async function openPicker() {
     setError(null)
+    setLoading(true)
+    setMediaItems([])
+    setSelected(new Set())
+
     try {
-      const params = new URLSearchParams({ householdId, recent: 'true' })
-      if (pageToken) params.set('pageToken', pageToken)
-      const res = await fetch(`/api/photos/google-photos/list?${params}`)
-      if (!res.ok) throw new Error('Failed to load photos')
-      const data = await res.json()
-      if (pageToken) {
-        setMediaItems((prev) => [...prev, ...(data.mediaItems ?? [])])
-      } else {
-        setMediaItems(data.mediaItems ?? [])
-      }
-      setNextPageToken(data.nextPageToken)
-    } catch {
-      setError('Failed to load recent photos')
-    } finally {
+      // 1. Create a picker session
+      const res = await fetch(`/api/photos/google-photos/list?householdId=${householdId}&mode=create-session`)
+      if (!res.ok) throw new Error('Failed to create picker session')
+      const { sessionId, pickerUri } = await res.json()
+
+      // 2. Open Google's picker UI in a popup
+      const popup = window.open(pickerUri, 'google-photos-picker', 'width=900,height=700')
+      setPhase('picking')
+      setLoading(false)
+
+      // 3. Poll session every 2s until mediaItemsSet = true or popup closes
+      pollRef.current = setInterval(async () => {
+        try {
+          const pollRes = await fetch(
+            `/api/photos/google-photos/list?householdId=${householdId}&mode=poll&sessionId=${sessionId}`
+          )
+          if (!pollRes.ok) return
+          const pollData = await pollRes.json()
+
+          if (pollData.mediaItemsSet) {
+            // Stop polling
+            if (pollRef.current) clearInterval(pollRef.current)
+            pollRef.current = null
+
+            // Close popup if still open
+            if (popup && !popup.closed) popup.close()
+
+            // 4. Fetch selected media items
+            setLoading(true)
+            const itemsRes = await fetch(
+              `/api/photos/google-photos/list?householdId=${householdId}&mode=items&sessionId=${sessionId}`
+            )
+            if (!itemsRes.ok) throw new Error('Failed to get selected photos')
+            const itemsData = await itemsRes.json()
+            const items: PickerMediaItem[] = itemsData.mediaItems ?? []
+            setMediaItems(items)
+            // Auto-select all items
+            setSelected(new Set(items.map((i) => i.id)))
+            setPhase('selected')
+            setLoading(false)
+          }
+
+          // If popup closed without selecting, stop polling
+          if (popup?.closed && !pollData.mediaItemsSet) {
+            if (pollRef.current) clearInterval(pollRef.current)
+            pollRef.current = null
+            setPhase('idle')
+          }
+        } catch {
+          // Silently retry on poll errors
+        }
+      }, 2000)
+    } catch (err) {
+      console.error('Picker error:', err)
+      setError('Failed to open Google Photos picker. Please try again.')
+      setPhase('idle')
       setLoading(false)
     }
-  }, [])
-
-  function openAlbum(album: GooglePhotosAlbum) {
-    setSelectedAlbum(album)
-    setView('album-detail')
-    setSelected(new Set())
-    setMediaItems([])
-    setNextPageToken(undefined)
-    loadAlbumPhotos(album.id)
-  }
-
-  function openRecent() {
-    setView('recent')
-    setSelected(new Set())
-    setMediaItems([])
-    setNextPageToken(undefined)
-    loadRecentPhotos()
-  }
-
-  function backToAlbums() {
-    setView('albums')
-    setSelectedAlbum(null)
-    setMediaItems([])
-    setSelected(new Set())
-    setNextPageToken(undefined)
   }
 
   function toggleSelect(id: string) {
@@ -439,9 +415,9 @@ function GooglePhotosPickerView({
         .filter((m) => selected.has(m.id))
         .map((m) => ({
           id: m.id,
-          baseUrl: m.baseUrl,
-          filename: m.filename,
-          mimeType: m.mimeType,
+          baseUrl: m.mediaFile.baseUrl,
+          filename: m.mediaFile.filename,
+          mimeType: m.mediaFile.mimeType,
         }))
       const result = await importFromGooglePhotos(householdId, memberId, items)
       if (result.error) {
@@ -449,6 +425,8 @@ function GooglePhotosPickerView({
       } else {
         toast.success(`Imported ${result.imported} photo${result.imported !== 1 ? 's' : ''}`)
         setSelected(new Set())
+        setMediaItems([])
+        setPhase('idle')
         onImported()
       }
     } catch {
@@ -458,120 +436,91 @@ function GooglePhotosPickerView({
     }
   }
 
-  // Album list view
-  if (view === 'albums') {
-    if (loading) {
-      return (
-        <div className="flex items-center justify-center py-12">
-          <Loader2 className="size-6 animate-spin text-muted-foreground" />
-        </div>
-      )
-    }
-
-    if (error) {
-      return (
-        <Card className="flex flex-col items-center py-12 px-6 text-center">
-          <p className="text-sm text-destructive mb-4">{error}</p>
-        </Card>
-      )
-    }
-
+  // Idle state — show the pick button
+  if (phase === 'idle') {
     return (
       <div className="space-y-3">
-        {/* Recent photos shortcut */}
-        <button
-          type="button"
-          onClick={openRecent}
-          className="w-full flex items-center gap-3 p-3 rounded-lg border hover:bg-muted/50 transition-colors min-h-[48px]"
-        >
-          <div className="size-12 rounded-md bg-muted flex items-center justify-center shrink-0">
-            <ImageIcon className="size-6 text-muted-foreground" />
-          </div>
-          <div className="text-left">
-            <p className="text-sm font-medium">All Photos</p>
-            <p className="text-xs text-muted-foreground">Browse recent photos</p>
-          </div>
-        </button>
-
-        {albums.length === 0 ? (
-          <p className="text-sm text-muted-foreground text-center py-4">
-            No albums found. Try &quot;All Photos&quot; above.
-          </p>
-        ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-            {albums.map((album) => (
-              <button
-                key={album.id}
-                type="button"
-                onClick={() => openAlbum(album)}
-                className="relative aspect-square rounded-lg overflow-hidden bg-muted min-h-[48px] hover:ring-2 hover:ring-primary/50 transition-all"
-              >
-                {album.coverPhotoBaseUrl ? (
-                  /* eslint-disable-next-line @next/next/no-img-element */
-                  <img
-                    src={`${album.coverPhotoBaseUrl}=w300-h300-c`}
-                    alt={album.title}
-                    className="size-full object-cover"
-                    loading="lazy"
-                  />
-                ) : (
-                  <div className="size-full flex items-center justify-center">
-                    <FolderOpen className="size-8 text-muted-foreground" />
-                  </div>
-                )}
-                <div className="absolute bottom-0 inset-x-0 bg-black/60 px-2 py-1.5">
-                  <p className="text-xs text-white font-medium truncate">{album.title}</p>
-                  <p className="text-[10px] text-white/70">{album.mediaItemsCount} items</p>
-                </div>
-              </button>
-            ))}
-          </div>
+        {error && (
+          <Card className="flex flex-col items-center py-6 px-6 text-center">
+            <p className="text-sm text-destructive">{error}</p>
+          </Card>
         )}
+        <Card className="flex flex-col items-center justify-center py-12 px-6 text-center">
+          <ImageIcon className="size-12 text-muted-foreground mb-4" />
+          <h3 className="text-lg font-semibold mb-2">Pick from Google Photos</h3>
+          <p className="text-sm text-muted-foreground mb-6 max-w-sm">
+            Select photos using Google&apos;s photo picker. A popup will open where you can browse and choose photos.
+          </p>
+          <Button onClick={openPicker} disabled={loading} className="min-h-[48px] gap-2">
+            {loading ? <Loader2 className="size-4 animate-spin" /> : <ImageIcon className="size-4" />}
+            Pick Photos
+          </Button>
+        </Card>
       </div>
     )
   }
 
-  // Photo grid view (album detail or recent)
+  // Picking state — waiting for user to finish in popup
+  if (phase === 'picking') {
+    return (
+      <Card className="flex flex-col items-center justify-center py-12 px-6 text-center">
+        <Loader2 className="size-8 animate-spin text-muted-foreground mb-4" />
+        <h3 className="text-lg font-semibold mb-2">Waiting for selection...</h3>
+        <p className="text-sm text-muted-foreground mb-4">
+          Choose your photos in the Google Photos popup, then click &quot;Done&quot;.
+        </p>
+        <Button
+          variant="outline"
+          onClick={() => {
+            if (pollRef.current) clearInterval(pollRef.current)
+            pollRef.current = null
+            setPhase('idle')
+          }}
+          className="min-h-[44px]"
+        >
+          Cancel
+        </Button>
+      </Card>
+    )
+  }
+
+  // Selected state — show thumbnails and import button
   return (
     <div className="space-y-3">
-      <div className="flex items-center gap-2">
-        <Button variant="outline" size="sm" onClick={backToAlbums} className="min-h-[44px] gap-1">
-          <ChevronLeft className="size-4" />
-          Back
-        </Button>
-        <span className="text-sm font-medium truncate">
-          {view === 'album-detail' ? selectedAlbum?.title : 'All Photos'}
-        </span>
-      </div>
-
-      {selected.size > 0 && (
-        <div className="flex items-center justify-between p-2 rounded-lg border bg-muted/50">
-          <span className="text-sm font-medium">{selected.size} selected</span>
-          <Button
-            onClick={handleImport}
-            disabled={importing}
-            className="min-h-[44px] gap-1.5"
-          >
-            {importing ? <Loader2 className="size-4 animate-spin" /> : <Cloud className="size-4" />}
-            Import Selected
-          </Button>
-        </div>
-      )}
-
-      {loading && mediaItems.length === 0 ? (
+      {loading ? (
         <div className="flex items-center justify-center py-12">
           <Loader2 className="size-6 animate-spin text-muted-foreground" />
         </div>
-      ) : error ? (
-        <Card className="flex flex-col items-center py-12 px-6 text-center">
-          <p className="text-sm text-destructive">{error}</p>
-        </Card>
       ) : mediaItems.length === 0 ? (
         <Card className="flex flex-col items-center py-12 px-6 text-center">
-          <p className="text-sm text-muted-foreground">No photos found.</p>
+          <p className="text-sm text-muted-foreground">No photos were selected.</p>
+          <Button variant="outline" onClick={() => setPhase('idle')} className="mt-4 min-h-[44px]">
+            Try Again
+          </Button>
         </Card>
       ) : (
         <>
+          <div className="flex items-center justify-between p-2 rounded-lg border bg-muted/50">
+            <span className="text-sm font-medium">{selected.size} of {mediaItems.length} selected</span>
+            <div className="flex gap-2">
+              <Button
+                variant="outline"
+                onClick={openPicker}
+                className="min-h-[44px]"
+              >
+                Pick More
+              </Button>
+              <Button
+                onClick={handleImport}
+                disabled={importing || selected.size === 0}
+                className="min-h-[44px] gap-1.5"
+              >
+                {importing ? <Loader2 className="size-4 animate-spin" /> : <Cloud className="size-4" />}
+                Import {selected.size} Photo{selected.size !== 1 ? 's' : ''}
+              </Button>
+            </div>
+          </div>
+
           <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5 max-h-[50vh] overflow-y-auto">
             {mediaItems.map((item) => {
               const isSelected = selected.has(item.id)
@@ -586,8 +535,8 @@ function GooglePhotosPickerView({
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src={`${item.baseUrl}=w200-h200-c`}
-                    alt={item.filename}
+                    src={`${item.mediaFile.baseUrl}=w200-h200-c`}
+                    alt={item.mediaFile.filename}
                     className="size-full object-cover"
                     loading="lazy"
                   />
@@ -604,26 +553,6 @@ function GooglePhotosPickerView({
               )
             })}
           </div>
-
-          {nextPageToken && (
-            <div className="flex justify-center pt-2">
-              <Button
-                variant="outline"
-                onClick={() => {
-                  if (view === 'album-detail' && selectedAlbum) {
-                    loadAlbumPhotos(selectedAlbum.id, nextPageToken)
-                  } else {
-                    loadRecentPhotos(nextPageToken)
-                  }
-                }}
-                disabled={loading}
-                className="min-h-[44px]"
-              >
-                {loading ? <Loader2 className="size-4 animate-spin mr-2" /> : null}
-                Load More
-              </Button>
-            </div>
-          )}
         </>
       )}
     </div>
