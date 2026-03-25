@@ -323,6 +323,7 @@ function GooglePhotosPickerView({
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [importing, setImporting] = useState(false)
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const popupClosedAt = useRef<number | null>(null)
 
   // Cleanup polling on unmount
   useEffect(() => {
@@ -336,6 +337,7 @@ function GooglePhotosPickerView({
     setLoading(true)
     setMediaItems([])
     setSelected(new Set())
+    popupClosedAt.current = null
 
     try {
       // 1. Create a picker session
@@ -380,11 +382,19 @@ function GooglePhotosPickerView({
             setLoading(false)
           }
 
-          // If popup closed without selecting, stop polling
+          // If popup closed, keep polling for up to 15 more seconds
+          // (Google may take a moment to mark mediaItemsSet after user clicks Done)
           if (popup?.closed && !pollData.mediaItemsSet) {
-            if (pollRef.current) clearInterval(pollRef.current)
-            pollRef.current = null
-            setPhase('idle')
+            if (!popupClosedAt.current) {
+              popupClosedAt.current = Date.now()
+            }
+            if (Date.now() - popupClosedAt.current > 15000) {
+              // Gave up waiting — user likely cancelled
+              if (pollRef.current) clearInterval(pollRef.current)
+              pollRef.current = null
+              popupClosedAt.current = null
+              setPhase('idle')
+            }
           }
         } catch {
           // Silently retry on poll errors
