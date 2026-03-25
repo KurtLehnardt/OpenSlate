@@ -66,6 +66,7 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: 'sessionId is required for items mode' }, { status: 400 })
       }
       const data = await getPickerMediaItems(token, sessionId)
+      console.log('[Picker Items] Response:', JSON.stringify(data).slice(0, 500))
       return NextResponse.json(data)
     } else {
       return NextResponse.json({ error: `Unknown mode: ${mode}` }, { status: 400 })

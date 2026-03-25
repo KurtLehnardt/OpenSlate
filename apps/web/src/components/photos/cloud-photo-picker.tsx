@@ -545,7 +545,7 @@ function GooglePhotosPickerView({
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src={`${item.mediaFile.baseUrl}=w200-h200-c`}
+                    src={`/api/import/google-docs/thumbnail?url=${encodeURIComponent(item.mediaFile.baseUrl + '=w200-h200-c')}`}
                     alt={item.mediaFile.filename}
                     className="size-full object-cover"
                     loading="lazy"
