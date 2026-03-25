@@ -231,6 +231,16 @@ export async function uploadPhoto(formData: FormData) {
   if (!file) return { error: 'File is required' }
   if (!householdId) return { error: 'Household ID is required' }
 
+  // Photo uploads require premium — Google Photos references are free
+  const { data: household } = await admin
+    .from('households')
+    .select('is_premium')
+    .eq('id', householdId)
+    .single()
+  if (!household?.is_premium) {
+    return { error: 'Photo uploads require a premium subscription. Connect Google Photos to import for free.' }
+  }
+
   const isVideo = mediaType === 'video'
 
   // Server-side file size validation
@@ -484,6 +494,12 @@ export async function importFromGoogleDrive(
   const admin = createAdminClient()
   const membership = await verifyMembership(admin, householdId, user.id)
   if ('error' in membership && !('member' in membership)) return { imported: 0, error: membership.error }
+
+  // Drive imports copy files to storage — requires premium
+  const { data: hh } = await admin.from('households').select('is_premium').eq('id', householdId).single()
+  if (!hh?.is_premium) {
+    return { imported: 0, error: 'Photo uploads require premium. Use Google Photos import instead (free).' }
+  }
 
   const accessToken = await getActiveDriveToken(memberId)
   if (!accessToken) return { imported: 0, error: 'Google Drive not connected' }

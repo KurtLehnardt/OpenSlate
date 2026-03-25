@@ -12,10 +12,11 @@ interface PhotoUploadProps {
   householdId: string
   memberId: string
   albumId?: string | null
+  isPremium?: boolean
   onUploaded?: () => void
 }
 
-export function PhotoUpload({ householdId, memberId, albumId, onUploaded }: PhotoUploadProps) {
+export function PhotoUpload({ householdId, memberId, albumId, isPremium = false, onUploaded }: PhotoUploadProps) {
   const [isUploading, setIsUploading] = useState(false)
   const [progress, setProgress] = useState<{ current: number; total: number } | null>(null)
   const [selectedCount, setSelectedCount] = useState(0)
@@ -129,6 +130,22 @@ export function PhotoUpload({ householdId, memberId, albumId, onUploaded }: Phot
     : selectedCount > 0
       ? `${selectedCount} files selected`
       : 'Upload'
+
+  if (!isPremium) {
+    return (
+      <div className="inline-flex items-center gap-2">
+        <Button
+          variant="outline"
+          disabled
+          className="min-h-[48px] gap-2 opacity-60"
+          title="Photo uploads require a premium subscription"
+        >
+          <Upload className="size-4" />
+          Upload (Premium)
+        </Button>
+      </div>
+    )
+  }
 
   return (
     <div className="inline-flex items-center gap-2">

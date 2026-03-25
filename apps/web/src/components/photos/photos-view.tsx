@@ -31,6 +31,7 @@ interface PhotosViewProps {
   memberId: string
   driveConnected: boolean
   photosConnected: boolean
+  isPremium?: boolean
 }
 
 export function PhotosView({
@@ -40,6 +41,7 @@ export function PhotosView({
   memberId,
   driveConnected,
   photosConnected,
+  isPremium = false,
 }: PhotosViewProps) {
   const [media, setMedia] = useState<MediaWithUrls[]>(initialMedia)
   const [albums, setAlbums] = useState<Album[]>(initialAlbums)
@@ -163,6 +165,7 @@ export function PhotosView({
               Add Existing
             </Button>
             <PhotoUpload
+              isPremium={isPremium}
               householdId={householdId}
               memberId={memberId}
               albumId={selectedAlbum.id}
@@ -304,6 +307,7 @@ export function PhotosView({
             Import from Cloud
           </Button>
           <PhotoUpload
+            isPremium={isPremium}
             householdId={householdId}
             memberId={memberId}
             onUploaded={refreshMedia}

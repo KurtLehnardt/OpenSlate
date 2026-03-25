@@ -25,6 +25,14 @@ export default async function PhotosPage() {
 
   const householdId = member.household_id
 
+  // Check premium status
+  const { data: household } = await admin
+    .from('households')
+    .select('is_premium')
+    .eq('id', householdId)
+    .single()
+  const isPremium = !!household?.is_premium
+
   // Fetch albums, media, and connection status in parallel
   const [albumsResult, mediaResult, driveConnResult] = await Promise.all([
     admin
@@ -73,6 +81,7 @@ export default async function PhotosPage() {
       memberId={member.id}
       driveConnected={driveConnected}
       photosConnected={photosConnected}
+      isPremium={isPremium}
     />
   )
 }
