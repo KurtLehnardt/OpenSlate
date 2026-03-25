@@ -3,6 +3,8 @@
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { getActiveDriveToken } from '@/lib/google-drive'
+import { decrypt } from '@/lib/crypto'
 import type { Media } from '@/types/database'
 
 // ---------------------------------------------------------------------------
@@ -455,4 +457,168 @@ export async function getScreensaverPhotos(householdId: string) {
   )
 
   return { photos: photosWithUrls }
+}
+
+// ---------------------------------------------------------------------------
+// Cloud Import: Google Drive
+// ---------------------------------------------------------------------------
+
+export async function importFromGoogleDrive(
+  householdId: string,
+  memberId: string,
+  fileIds: string[]
+): Promise<{ imported: number; error?: string }> {
+  const user = await getAuthUser()
+  if (!user) return { imported: 0, error: 'Not authenticated' }
+
+  const admin = createAdminClient()
+  const membership = await verifyMembership(admin, householdId, user.id)
+  if ('error' in membership && !('member' in membership)) return { imported: 0, error: membership.error }
+
+  const accessToken = await getActiveDriveToken(memberId)
+  if (!accessToken) return { imported: 0, error: 'Google Drive not connected' }
+
+  let imported = 0
+
+  for (const fileId of fileIds) {
+    try {
+      // Get file metadata to determine mime type
+      const metaRes = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${fileId}?fields=name,mimeType,size`,
+        { headers: { Authorization: `Bearer ${accessToken}` } }
+      )
+      if (!metaRes.ok) continue
+      const meta = await metaRes.json()
+
+      // Download file content
+      const dlRes = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`,
+        { headers: { Authorization: `Bearer ${accessToken}` } }
+      )
+      if (!dlRes.ok) continue
+
+      const blob = await dlRes.blob()
+      const uuid = crypto.randomUUID()
+
+      // Determine extension from mime type
+      const extMap: Record<string, string> = {
+        'image/jpeg': 'jpg',
+        'image/png': 'png',
+        'image/webp': 'webp',
+        'image/gif': 'gif',
+        'image/heic': 'heic',
+        'image/heif': 'heif',
+      }
+      const ext = extMap[meta.mimeType] || 'jpg'
+      const storagePath = `media/${householdId}/${uuid}.${ext}`
+
+      // Upload to Supabase Storage
+      const { error: uploadError } = await admin.storage
+        .from('media')
+        .upload(storagePath, blob, {
+          contentType: meta.mimeType || 'image/jpeg',
+          upsert: false,
+        })
+      if (uploadError) continue
+
+      // Insert media record
+      const { error: insertError } = await admin
+        .from('media')
+        .insert({
+          household_id: householdId,
+          type: 'photo' as const,
+          storage_path: storagePath,
+          thumbnail_path: null,
+          file_size_bytes: blob.size,
+          uploaded_by: memberId,
+        })
+
+      if (!insertError) imported++
+    } catch (err) {
+      console.error(`Failed to import Drive file ${fileId}:`, err)
+    }
+  }
+
+  revalidatePath('/photos')
+  return { imported }
+}
+
+// ---------------------------------------------------------------------------
+// Cloud Import: Google Photos
+// ---------------------------------------------------------------------------
+
+export async function importFromGooglePhotos(
+  householdId: string,
+  memberId: string,
+  mediaItems: { id: string; baseUrl: string; filename: string; mimeType: string }[]
+): Promise<{ imported: number; error?: string }> {
+  const user = await getAuthUser()
+  if (!user) return { imported: 0, error: 'Not authenticated' }
+
+  const admin = createAdminClient()
+  const membership = await verifyMembership(admin, householdId, user.id)
+  if ('error' in membership && !('member' in membership)) return { imported: 0, error: membership.error }
+
+  // Google Photos uses a separate connection or the same drive connection
+  // For now, use the drive connection token (scope may need to include photos)
+  const { data: conn } = await admin
+    .from('google_drive_connections')
+    .select('id, oauth_token, oauth_refresh_token')
+    .eq('member_id', memberId)
+    .single()
+
+  if (!conn) return { imported: 0, error: 'Google Photos not connected' }
+
+  let imported = 0
+
+  for (const item of mediaItems) {
+    try {
+      // Google Photos baseUrl requires size parameter to download
+      // =d for original, =w{width}-h{height} for sized
+      const downloadUrl = `${item.baseUrl}=d`
+
+      const dlRes = await fetch(downloadUrl)
+      if (!dlRes.ok) continue
+
+      const blob = await dlRes.blob()
+      const uuid = crypto.randomUUID()
+
+      const extMap: Record<string, string> = {
+        'image/jpeg': 'jpg',
+        'image/png': 'png',
+        'image/webp': 'webp',
+        'image/gif': 'gif',
+        'image/heic': 'heic',
+        'image/heif': 'heif',
+      }
+      const ext = extMap[item.mimeType] || 'jpg'
+      const storagePath = `media/${householdId}/${uuid}.${ext}`
+
+      const { error: uploadError } = await admin.storage
+        .from('media')
+        .upload(storagePath, blob, {
+          contentType: item.mimeType || 'image/jpeg',
+          upsert: false,
+        })
+      if (uploadError) continue
+
+      const { error: insertError } = await admin
+        .from('media')
+        .insert({
+          household_id: householdId,
+          type: 'photo' as const,
+          storage_path: storagePath,
+          thumbnail_path: null,
+          file_size_bytes: blob.size,
+          uploaded_by: memberId,
+        })
+
+      if (!insertError) imported++
+    } catch (err) {
+      console.error(`Failed to import Google Photos item ${item.id}:`, err)
+    }
+  }
+
+  revalidatePath('/photos')
+  return { imported }
 }
