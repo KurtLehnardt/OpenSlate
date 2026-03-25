@@ -65,11 +65,18 @@ export function CloudPhotoPicker({
 
       <TabsContent value="drive" className="mt-4">
         {driveConnected ? (
-          <DriveImagePicker
-            householdId={householdId}
-            memberId={memberId}
-            onImported={onImported}
-          />
+          <div>
+            <div className="flex justify-end mb-2">
+              <a href="/api/import/google-docs/disconnect" className="text-xs text-muted-foreground hover:text-destructive transition-colors">
+                Disconnect Google Drive
+              </a>
+            </div>
+            <DriveImagePicker
+              householdId={householdId}
+              memberId={memberId}
+              onImported={onImported}
+            />
+          </div>
         ) : (
           <ConnectPrompt
             service="Google Drive"
@@ -80,11 +87,18 @@ export function CloudPhotoPicker({
 
       <TabsContent value="photos" className="mt-4">
         {photosConnected ? (
-          <GooglePhotosPickerView
-            householdId={householdId}
-            memberId={memberId}
-            onImported={onImported}
-          />
+          <div>
+            <div className="flex justify-end mb-2">
+              <a href="/api/photos/google-photos/disconnect" className="text-xs text-muted-foreground hover:text-destructive transition-colors">
+                Disconnect & Reconnect Google Photos
+              </a>
+            </div>
+            <GooglePhotosPickerView
+              householdId={householdId}
+              memberId={memberId}
+              onImported={onImported}
+            />
+          </div>
         ) : (
           <ConnectPrompt
             service="Google Photos"
@@ -331,7 +345,7 @@ function GooglePhotosPickerView({
         const data = await res.json()
         setAlbums(data.albums ?? [])
       } catch {
-        setError('Failed to load Google Photos albums')
+        setError('Failed to load Google Photos albums. You may need to reconnect.')
       } finally {
         setLoading(false)
       }
