@@ -151,28 +151,6 @@ function useScreensaverInternal(): UseScreensaverReturn {
     }
   }, [household.id])
 
-  // Refresh Google Photos URLs every 30 minutes while screensaver is active
-  // baseUrls expire after ~1 hour, so we refresh at 30min to stay ahead
-  useEffect(() => {
-    if (!isActive || photos.length === 0) return
-    const hasGooglePhotos = photos.some((p: any) => p.google_photos_id)
-    if (!hasGooglePhotos) return
-
-    const interval = setInterval(() => {
-      getScreensaverPhotos(household.id).then((result) => {
-        if (result.photos) {
-          // Update URLs in place without reordering
-          setPhotos((prev) => prev.map((p) => {
-            const fresh = (result.photos as ScreensaverPhoto[]).find((f) => f.id === p.id)
-            return fresh ? { ...p, url: fresh.url, thumbnail_url: fresh.thumbnail_url } : p
-          }))
-        }
-      })
-    }, 30 * 60 * 1000) // 30 minutes
-
-    return () => clearInterval(interval)
-  }, [isActive, photos.length, household.id])
-
   // Reset dismissed state when user becomes active again
   useEffect(() => {
     if (!isIdle) {
@@ -197,6 +175,27 @@ function useScreensaverInternal(): UseScreensaverReturn {
     !dismissed &&
     !isSleepTime &&
     timeoutMs !== Infinity)
+
+  // Refresh Google Photos URLs every 30 minutes while screensaver is active
+  // baseUrls expire after ~1 hour, so we refresh at 30min to stay ahead
+  useEffect(() => {
+    if (!isActive || photos.length === 0) return
+    const hasGooglePhotos = photos.some((p: any) => p.google_photos_id)
+    if (!hasGooglePhotos) return
+
+    const interval = setInterval(() => {
+      getScreensaverPhotos(household.id).then((result) => {
+        if (result.photos) {
+          setPhotos((prev) => prev.map((p) => {
+            const fresh = (result.photos as ScreensaverPhoto[]).find((f) => f.id === p.id)
+            return fresh ? { ...p, url: fresh.url, thumbnail_url: fresh.thumbnail_url } : p
+          }))
+        }
+      })
+    }, 30 * 60 * 1000)
+
+    return () => clearInterval(interval)
+  }, [isActive, photos.length, household.id])
 
   return {
     isActive,
