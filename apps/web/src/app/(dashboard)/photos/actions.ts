@@ -436,9 +436,19 @@ export async function getScreensaverPhotos(householdId: string) {
 
   if (error) return { error: error.message, photos: [] }
 
-  // Attach signed URLs (bucket is private)
+  // Attach URLs — use Google Photos baseUrl for references, Supabase signed URLs for uploads
   const photosWithUrls = await Promise.all(
-    (media ?? []).map(async (m) => {
+    (media ?? []).map(async (m: any) => {
+      // Google Photos reference — use baseUrl with size param
+      if (m.google_photos_id && m.google_photos_base_url) {
+        return {
+          ...m,
+          url: `${m.google_photos_base_url}=w2048-h2048`,
+          thumbnail_url: `${m.google_photos_base_url}=w400-h400-c`, // cropped thumbnail
+        }
+      }
+
+      // Regular Supabase storage file
       const { data: urlData } = await admin.storage
         .from('media')
         .createSignedUrl(m.storage_path, 3600)
@@ -559,66 +569,95 @@ export async function importFromGooglePhotos(
   const membership = await verifyMembership(admin, householdId, user.id)
   if ('error' in membership && !('member' in membership)) return { imported: 0, error: membership.error }
 
-  // Google Photos uses a separate connection or the same drive connection
-  // For now, use the drive connection token (scope may need to include photos)
-  const { data: conn } = await admin
-    .from('google_drive_connections')
-    .select('id, oauth_token, oauth_refresh_token')
-    .eq('member_id', memberId)
-    .single()
-
-  if (!conn) return { imported: 0, error: 'Google Photos not connected' }
-
   let imported = 0
 
+  // Store references instead of copying files — saves storage costs.
+  // Google Photos baseUrls expire after ~1 hour, so we store the
+  // permanent mediaItemId and refresh the URL on demand.
   for (const item of mediaItems) {
     try {
-      // Google Photos baseUrl requires size parameter to download
-      // =d for original, =w{width}-h{height} for sized
-      const downloadUrl = `${item.baseUrl}=d`
-
-      const dlRes = await fetch(downloadUrl)
-      if (!dlRes.ok) continue
-
-      const blob = await dlRes.blob()
-      const uuid = crypto.randomUUID()
-
-      const extMap: Record<string, string> = {
-        'image/jpeg': 'jpg',
-        'image/png': 'png',
-        'image/webp': 'webp',
-        'image/gif': 'gif',
-        'image/heic': 'heic',
-        'image/heif': 'heif',
-      }
-      const ext = extMap[item.mimeType] || 'jpg'
-      const storagePath = `media/${householdId}/${uuid}.${ext}`
-
-      const { error: uploadError } = await admin.storage
-        .from('media')
-        .upload(storagePath, blob, {
-          contentType: item.mimeType || 'image/jpeg',
-          upsert: false,
-        })
-      if (uploadError) continue
+      const expiresAt = new Date(Date.now() + 55 * 60 * 1000).toISOString() // 55 min from now
 
       const { error: insertError } = await admin
         .from('media')
         .insert({
           household_id: householdId,
           type: 'photo' as const,
-          storage_path: storagePath,
+          storage_path: `google-photos-ref:${item.id}`, // not a real path — marker for reference
           thumbnail_path: null,
-          file_size_bytes: blob.size,
+          file_size_bytes: 0,
           uploaded_by: memberId,
-        })
+          google_photos_id: item.id,
+          google_photos_base_url: item.baseUrl,
+          google_photos_url_expires_at: expiresAt,
+        } as any)
 
       if (!insertError) imported++
     } catch (err) {
-      console.error(`Failed to import Google Photos item ${item.id}:`, err)
+      console.error(`Failed to import Google Photos ref ${item.id}:`, err)
     }
   }
 
   revalidatePath('/photos')
   return { imported }
+}
+
+/**
+ * Refresh expired Google Photos URLs for a household.
+ * Called before rendering the screensaver or photo grid.
+ * Batches up to 50 IDs per Google Photos API call.
+ */
+export async function refreshGooglePhotosUrls(
+  householdId: string,
+  memberId: string
+): Promise<{ refreshed: number }> {
+  const admin = createAdminClient()
+
+  // Find media with expired or missing Google Photos URLs
+  const { data: expired } = await admin
+    .from('media')
+    .select('id, google_photos_id')
+    .eq('household_id', householdId)
+    .not('google_photos_id', 'is', null)
+    .or(`google_photos_url_expires_at.is.null,google_photos_url_expires_at.lt.${new Date().toISOString()}`)
+    .limit(50)
+
+  if (!expired || expired.length === 0) return { refreshed: 0 }
+
+  // Get active Photos token
+  const { getActivePhotosToken } = await import('@/lib/google-photos')
+  const token = await getActivePhotosToken(memberId)
+  if (!token) return { refreshed: 0 }
+
+  // Batch fetch fresh URLs from Google Photos API
+  const ids = expired.map((m: any) => m.google_photos_id).filter(Boolean)
+  const res = await fetch('https://photoslibrary.googleapis.com/v1/mediaItems:batchGet?' +
+    ids.map((id: string) => `mediaItemIds=${id}`).join('&'), {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+
+  if (!res.ok) return { refreshed: 0 }
+
+  const data = await res.json()
+  const results = data.mediaItemResults ?? []
+  let refreshed = 0
+  const expiresAt = new Date(Date.now() + 55 * 60 * 1000).toISOString()
+
+  for (const result of results) {
+    if (result.mediaItem?.baseUrl) {
+      const mediaRow = expired.find((m: any) => m.google_photos_id === result.mediaItem.id)
+      if (mediaRow) {
+        await admin
+          .from('media')
+          .update({
+            google_photos_base_url: result.mediaItem.baseUrl,
+            google_photos_url_expires_at: expiresAt,
+          } as any)
+          .eq('id', mediaRow.id)
+        refreshed++
+      }
+    }
+  }
+
+  return { refreshed }
 }
