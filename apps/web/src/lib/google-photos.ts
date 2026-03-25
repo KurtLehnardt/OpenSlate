@@ -54,7 +54,11 @@ export async function listGooglePhotosAlbums(token: string, pageToken?: string) 
   const res = await fetch(`${PHOTOS_API}/albums?${params}`, {
     headers: { Authorization: `Bearer ${token}` },
   })
-  if (!res.ok) throw new Error('Failed to list albums')
+  if (!res.ok) {
+    const body = await res.text().catch(() => '')
+    console.error(`Google Photos albums API ${res.status}:`, body)
+    throw new Error(`Failed to list albums: ${res.status}`)
+  }
   return res.json() as Promise<{
     albums?: Array<{ id: string; title: string; mediaItemsCount: string; coverPhotoBaseUrl: string }>
     nextPageToken?: string
