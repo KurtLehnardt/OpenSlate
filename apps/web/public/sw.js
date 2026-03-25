@@ -106,6 +106,11 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return
   if (!url.protocol.startsWith('http')) return
 
+  // Never intercept Next.js dev server or webpack chunks — they break caching
+  if (url.pathname.startsWith('/_next/')) return
+  if (url.pathname.startsWith('/__nextjs')) return
+  if (url.searchParams.has('v')) return // versioned dev assets
+
   // Static assets: CacheFirst
   if (isStaticAsset(url)) {
     event.respondWith(
