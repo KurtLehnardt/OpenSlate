@@ -17,11 +17,23 @@ export async function getActivePhotosToken(memberId: string): Promise<string | n
   // Try existing token
   try {
     const token = decrypt(conn.photos_oauth_token)
+    // Check what scopes this token actually has
+    const tokenInfo = await fetch(`https://oauth2.googleapis.com/tokeninfo?access_token=${token}`)
+    if (tokenInfo.ok) {
+      const info = await tokenInfo.json()
+      console.log('[Google Photos] Token scopes:', info.scope)
+      console.log('[Google Photos] Token expires in:', info.expires_in, 'seconds')
+    } else {
+      console.log('[Google Photos] Token info check failed:', tokenInfo.status)
+    }
     const res = await fetch(`${PHOTOS_API}/albums?pageSize=1`, {
       headers: { Authorization: `Bearer ${token}` },
     })
     if (res.ok) return token
-  } catch {}
+    console.log('[Google Photos] Token validation failed:', res.status)
+  } catch (e) {
+    console.log('[Google Photos] Token decrypt/validation error:', e)
+  }
 
   // Refresh
   try {
