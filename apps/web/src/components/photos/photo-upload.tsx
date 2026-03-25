@@ -59,13 +59,30 @@ export function PhotoUpload({ householdId, memberId, albumId, isPremium = false,
       }
 
       try {
-        // HEIC/HEIF files can't be rendered by Chrome/Firefox — reject with helpful message
+        // Convert HEIC/HEIF to JPEG — browsers can't render HEIF natively
         const isHeif = file.type === 'image/heic' || file.type === 'image/heif' ||
           file.name.toLowerCase().endsWith('.heic') || file.name.toLowerCase().endsWith('.heif')
+        let processableFile: File = file
         if (isHeif) {
-          toast.error(`${file.name}: HEIC/HEIF format not supported by browsers. On iPhone, go to Settings → Camera → Formats → Most Compatible to use JPEG instead.`)
-          failures++
-          continue
+          try {
+            toast.info(`Converting ${file.name} to JPEG...`)
+            const heic2any = (await import('heic2any')).default
+            const converted = await heic2any({
+              blob: file,
+              toType: 'image/jpeg',
+              quality: 0.85,
+            })
+            const jpegBlob = Array.isArray(converted) ? converted[0] : converted
+            processableFile = new File(
+              [jpegBlob],
+              file.name.replace(/\.heic$/i, '.jpg').replace(/\.heif$/i, '.jpg'),
+              { type: 'image/jpeg' }
+            )
+          } catch (convErr) {
+            toast.error(`${file.name}: Failed to convert HEIC to JPEG. Try uploading a JPEG instead.`)
+            failures++
+            continue
+          }
         }
 
         let fileToUpload: Blob
@@ -82,8 +99,8 @@ export function PhotoUpload({ householdId, memberId, albumId, isPremium = false,
           duration = dur
         } else {
           const [compressed, thumbnail] = await Promise.all([
-            compressToWebP(file),
-            generateThumbnail(file),
+            compressToWebP(processableFile),
+            generateThumbnail(processableFile),
           ])
           fileToUpload = compressed
           thumb = thumbnail
