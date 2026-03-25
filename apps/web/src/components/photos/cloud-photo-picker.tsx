@@ -67,7 +67,7 @@ export function CloudPhotoPicker({
         {driveConnected ? (
           <div>
             <div className="flex justify-end mb-2">
-              <a href="/api/import/google-docs/disconnect" className="text-xs text-muted-foreground hover:text-destructive transition-colors">
+              <a href={`/api/import/google-docs/disconnect?householdId=${householdId}`} className="text-xs text-muted-foreground hover:text-destructive transition-colors">
                 Disconnect Google Drive
               </a>
             </div>
@@ -89,7 +89,7 @@ export function CloudPhotoPicker({
         {photosConnected ? (
           <div>
             <div className="flex justify-end mb-2">
-              <a href="/api/photos/google-photos/disconnect" className="text-xs text-muted-foreground hover:text-destructive transition-colors">
+              <a href={`/api/photos/google-photos/disconnect?householdId=${householdId}`} className="text-xs text-muted-foreground hover:text-destructive transition-colors">
                 Disconnect & Reconnect Google Photos
               </a>
             </div>
