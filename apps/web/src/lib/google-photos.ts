@@ -94,7 +94,8 @@ export async function getPickerMediaItems(token: string, sessionId: string): Pro
     }
   }>
 }> {
-  const res = await fetch(`https://photospicker.googleapis.com/v1/sessions/${sessionId}/mediaItems`, {
+  // The Picker API media items endpoint uses dot notation, not slash
+  const res = await fetch(`https://photospicker.googleapis.com/v1/mediaItems?sessionId=${sessionId}&pageSize=100`, {
     headers: { Authorization: `Bearer ${token}` },
   })
   if (!res.ok) {
