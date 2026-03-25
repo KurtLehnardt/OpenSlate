@@ -2,7 +2,6 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { encrypt, decrypt } from '@/lib/crypto'
 
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
-const PHOTOS_API = 'https://photoslibrary.googleapis.com/v1'
 
 export async function getActivePhotosToken(memberId: string): Promise<string | null> {
   const admin = createAdminClient()
@@ -17,22 +16,10 @@ export async function getActivePhotosToken(memberId: string): Promise<string | n
   // Try existing token
   try {
     const token = decrypt(conn.photos_oauth_token)
-    // Check what scopes this token actually has
     const tokenInfo = await fetch(`https://oauth2.googleapis.com/tokeninfo?access_token=${token}`)
-    if (tokenInfo.ok) {
-      const info = await tokenInfo.json()
-      console.log('[Google Photos] Token scopes:', info.scope)
-      console.log('[Google Photos] Token expires in:', info.expires_in, 'seconds')
-    } else {
-      console.log('[Google Photos] Token info check failed:', tokenInfo.status)
-    }
-    const res = await fetch(`${PHOTOS_API}/albums?pageSize=1`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-    if (res.ok) return token
-    console.log('[Google Photos] Token validation failed:', res.status)
-  } catch (e) {
-    console.log('[Google Photos] Token decrypt/validation error:', e)
+    if (tokenInfo.ok) return token
+  } catch {
+    // Token invalid or expired — fall through to refresh
   }
 
   // Refresh
@@ -60,45 +47,52 @@ export async function getActivePhotosToken(memberId: string): Promise<string | n
   }
 }
 
-export async function listGooglePhotosAlbums(token: string, pageToken?: string) {
-  const params = new URLSearchParams({ pageSize: '20' })
-  if (pageToken) params.set('pageToken', pageToken)
-  const res = await fetch(`${PHOTOS_API}/albums?${params}`, {
-    headers: { Authorization: `Bearer ${token}` },
+export async function createPickerSession(token: string): Promise<{
+  id: string
+  pickerUri: string
+  expireTime: string
+}> {
+  const res = await fetch('https://photospicker.googleapis.com/v1/sessions', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({}),
   })
   if (!res.ok) {
     const body = await res.text().catch(() => '')
-    console.error(`Google Photos albums API ${res.status}:`, body)
-    throw new Error(`Failed to list albums: ${res.status}`)
+    console.error('Picker session creation failed:', res.status, body)
+    throw new Error(`Failed to create picker session: ${res.status}`)
   }
-  return res.json() as Promise<{
-    albums?: Array<{ id: string; title: string; mediaItemsCount: string; coverPhotoBaseUrl: string }>
-    nextPageToken?: string
-  }>
+  return res.json()
 }
 
-export async function listGooglePhotos(token: string, albumId?: string, pageToken?: string) {
-  if (albumId) {
-    // Search within album
-    const body: Record<string, unknown> = { albumId, pageSize: 25 }
-    if (pageToken) body.pageToken = pageToken
-    const res = await fetch(`${PHOTOS_API}/mediaItems:search`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    })
-    if (!res.ok) throw new Error('Failed to search photos')
-    return res.json()
-  } else {
-    // List all
-    const params = new URLSearchParams({ pageSize: '25' })
-    if (pageToken) params.set('pageToken', pageToken)
-    const res = await fetch(`${PHOTOS_API}/mediaItems?${params}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    })
-    if (!res.ok) throw new Error('Failed to list photos')
-    return res.json()
-  }
+export async function pollPickerSession(token: string, sessionId: string): Promise<{
+  id: string
+  mediaItemsSet: boolean
+}> {
+  const res = await fetch(`https://photospicker.googleapis.com/v1/sessions/${sessionId}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (!res.ok) throw new Error('Failed to poll picker session')
+  return res.json()
+}
+
+export async function getPickerMediaItems(token: string, sessionId: string): Promise<{
+  mediaItems: Array<{
+    id: string
+    type: string
+    createTime: string
+    mediaFile: {
+      baseUrl: string
+      mimeType: string
+      filename: string
+    }
+  }>
+}> {
+  const res = await fetch(`https://photospicker.googleapis.com/v1/sessions/${sessionId}/mediaItems`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (!res.ok) throw new Error('Failed to get picker media items')
+  return res.json()
 }
 
 export async function downloadGooglePhoto(token: string, baseUrl: string, width = 2048, height = 2048): Promise<ArrayBuffer> {

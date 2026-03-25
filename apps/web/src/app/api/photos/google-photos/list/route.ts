@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { getActivePhotosToken, listGooglePhotosAlbums, listGooglePhotos } from '@/lib/google-photos'
+import { getActivePhotosToken, createPickerSession, pollPickerSession, getPickerMediaItems } from '@/lib/google-photos'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -9,9 +9,8 @@ export const dynamic = 'force-dynamic'
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url)
   const householdId = searchParams.get('householdId')
-  const albumId = searchParams.get('albumId') || undefined
-  const pageToken = searchParams.get('pageToken') || undefined
-  const mode = searchParams.get('mode') || 'photos' // 'photos' | 'albums'
+  const mode = searchParams.get('mode') || 'create-session'
+  const sessionId = searchParams.get('sessionId') || undefined
 
   if (!householdId) {
     return NextResponse.json({ error: 'householdId is required' }, { status: 400 })
@@ -45,15 +44,33 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    if (mode === 'albums') {
-      const data = await listGooglePhotosAlbums(token, pageToken)
+    if (mode === 'create-session') {
+      const session = await createPickerSession(token)
+      return NextResponse.json({
+        sessionId: session.id,
+        pickerUri: session.pickerUri,
+        expireTime: session.expireTime,
+      })
+    } else if (mode === 'poll') {
+      if (!sessionId) {
+        return NextResponse.json({ error: 'sessionId is required for poll mode' }, { status: 400 })
+      }
+      const session = await pollPickerSession(token, sessionId)
+      return NextResponse.json({
+        sessionId: session.id,
+        mediaItemsSet: session.mediaItemsSet,
+      })
+    } else if (mode === 'items') {
+      if (!sessionId) {
+        return NextResponse.json({ error: 'sessionId is required for items mode' }, { status: 400 })
+      }
+      const data = await getPickerMediaItems(token, sessionId)
       return NextResponse.json(data)
     } else {
-      const data = await listGooglePhotos(token, albumId, pageToken)
-      return NextResponse.json(data)
+      return NextResponse.json({ error: `Unknown mode: ${mode}` }, { status: 400 })
     }
   } catch (err) {
-    console.error('Google Photos API error:', err)
-    return NextResponse.json({ error: 'Failed to fetch from Google Photos' }, { status: 500 })
+    console.error('Google Photos Picker API error:', err)
+    return NextResponse.json({ error: 'Failed to communicate with Google Photos Picker' }, { status: 500 })
   }
 }
