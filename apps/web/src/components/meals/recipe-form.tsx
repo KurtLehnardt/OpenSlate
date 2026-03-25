@@ -1,8 +1,8 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useState, useTransition, useRef, useCallback } from 'react'
 import { toast } from 'sonner'
-import { Plus, X, Loader2, Sparkles, ClipboardPaste } from 'lucide-react'
+import { Plus, X, Loader2, Sparkles, ClipboardPaste, Camera, Upload, ImageIcon } from 'lucide-react'
 import {
   Dialog,
   DialogContent,
@@ -14,7 +14,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
-import { createRecipe, updateRecipe, parseRecipeText } from '@/app/(dashboard)/meals/actions'
+import { createRecipe, updateRecipe, parseRecipeText, extractRecipeFromPhoto, uploadRecipeImage } from '@/app/(dashboard)/meals/actions'
 import type { Recipe, RecipeIngredient, GeneratedRecipe } from '@/types/database'
 
 const UNITS = [
@@ -22,12 +22,28 @@ const UNITS = [
   'cloves', 'cans', 'ml', 'liters', 'grams', 'kg', 'slices', 'pinch',
 ]
 
+const ACCEPTED_IMAGE_TYPES = 'image/jpeg,image/png,image/webp'
+
 interface RecipeFormProps {
   recipe?: Recipe
   initialData?: GeneratedRecipe
   householdId: string
   onSaved: () => void
   onCancel: () => void
+}
+
+function fileToBase64(file: File): Promise<{ base64: string; mimeType: string }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      const result = reader.result as string
+      // Strip data URL prefix: "data:image/jpeg;base64,..."
+      const base64 = result.split(',')[1]
+      resolve({ base64, mimeType: file.type })
+    }
+    reader.onerror = reject
+    reader.readAsDataURL(file)
+  })
 }
 
 export function RecipeForm({
@@ -61,14 +77,25 @@ export function RecipeForm({
   const [isPending, startTransition] = useTransition()
 
   // Paste recipe state
-  const [mode, setMode] = useState<'paste' | 'manual'>(
-    recipe || initialData ? 'manual' : 'paste'
+  const [mode, setMode] = useState<'scan' | 'paste' | 'manual'>(
+    recipe || initialData ? 'manual' : 'scan'
   )
   const [pasteText, setPasteText] = useState('')
   const [isParsing, startParsing] = useTransition()
   const [parsedByAI, setParsedByAI] = useState(!!initialData)
   const [pasteError, setPasteError] = useState<string | null>(null)
   const [source, setSource] = useState<string>(initialData ? 'ai_generated' : 'manual')
+
+  // Photo scan state
+  const [isScanning, startScanning] = useTransition()
+  const scanInputRef = useRef<HTMLInputElement>(null)
+
+  // Thumbnail state
+  const [thumbnailPreview, setThumbnailPreview] = useState<string | null>(
+    recipe?.image_url ?? null
+  )
+  const [thumbnailFile, setThumbnailFile] = useState<File | null>(null)
+  const thumbnailInputRef = useRef<HTMLInputElement>(null)
 
   function addIngredient() {
     setIngredients((prev) => [...prev, { item: '', quantity: '', unit: '' }])
@@ -94,6 +121,66 @@ export function RecipeForm({
 
   function updateInstruction(index: number, value: string) {
     setInstructions((prev) => prev.map((s, i) => (i === index ? value : s)))
+  }
+
+  // Handle photo scan
+  const handleScanFile = useCallback(async (file: File) => {
+    if (!file.type.match(/^image\/(jpeg|png|webp)$/)) {
+      toast.error('Please select a JPEG, PNG, or WebP image')
+      return
+    }
+
+    startScanning(async () => {
+      try {
+        const { base64, mimeType } = await fileToBase64(file)
+        const result = await extractRecipeFromPhoto(base64, mimeType, householdId)
+
+        if (result.error) {
+          if (result.error.includes('limit')) {
+            setPasteError(result.error)
+          } else {
+            toast.error(result.error)
+          }
+          return
+        }
+
+        if (result.recipe) {
+          setTitle(result.recipe.title)
+          setDescription(result.recipe.description ?? '')
+          setIngredients(
+            result.recipe.ingredients.length > 0
+              ? (result.recipe.ingredients as unknown as RecipeIngredient[])
+              : [{ item: '', quantity: '', unit: '' }]
+          )
+          setInstructions(
+            result.recipe.instructions.length > 0
+              ? result.recipe.instructions
+              : ['']
+          )
+          setTagsInput(result.recipe.tags.join(', '))
+          setParsedByAI(true)
+          setSource('photo_scan')
+          setMode('manual')
+          toast.success('Recipe scanned successfully — review and save')
+        }
+      } catch {
+        toast.error('Failed to scan recipe from photo')
+      }
+    })
+  }, [householdId])
+
+  // Handle thumbnail selection
+  function handleThumbnailSelect(file: File) {
+    if (!file.type.match(/^image\/(jpeg|png|webp)$/)) {
+      toast.error('Please select a JPEG, PNG, or WebP image')
+      return
+    }
+
+    setThumbnailFile(file)
+    // Show preview
+    const reader = new FileReader()
+    reader.onload = () => setThumbnailPreview(reader.result as string)
+    reader.readAsDataURL(file)
   }
 
   function handleParse() {
@@ -170,20 +257,60 @@ export function RecipeForm({
         const result = await updateRecipe(fd)
         if (result.error) {
           toast.error(result.error)
-        } else {
-          toast.success('Recipe updated')
-          onSaved()
+          return
         }
+
+        // Upload thumbnail if a new file was selected
+        if (thumbnailFile) {
+          const { base64, mimeType } = await fileToBase64(thumbnailFile)
+          const uploadResult = await uploadRecipeImage(householdId, recipe.id, base64, mimeType)
+          if (uploadResult.error) {
+            toast.error(`Recipe saved but image upload failed: ${uploadResult.error}`)
+          }
+        }
+
+        toast.success('Recipe updated')
+        onSaved()
       } else {
         const result = await createRecipe(fd)
         if (result.error) {
           toast.error(result.error)
-        } else {
-          toast.success('Recipe created')
-          onSaved()
+          return
         }
+
+        // Upload thumbnail if a file was selected and we got a recipe ID back
+        if (thumbnailFile && result.recipe) {
+          const { base64, mimeType } = await fileToBase64(thumbnailFile)
+          const uploadResult = await uploadRecipeImage(householdId, result.recipe.id, base64, mimeType)
+          if (uploadResult.error) {
+            toast.error(`Recipe created but image upload failed: ${uploadResult.error}`)
+          }
+        }
+
+        toast.success('Recipe created')
+        onSaved()
       }
     })
+  }
+
+  // Drag-and-drop handlers for scan mode
+  const [isDragOver, setIsDragOver] = useState(false)
+
+  function handleDragOver(e: React.DragEvent) {
+    e.preventDefault()
+    setIsDragOver(true)
+  }
+
+  function handleDragLeave(e: React.DragEvent) {
+    e.preventDefault()
+    setIsDragOver(false)
+  }
+
+  function handleDrop(e: React.DragEvent) {
+    e.preventDefault()
+    setIsDragOver(false)
+    const file = e.dataTransfer.files[0]
+    if (file) handleScanFile(file)
   }
 
   return (
@@ -195,7 +322,7 @@ export function RecipeForm({
             {parsedByAI && (
               <Badge variant="secondary" className="text-xs gap-1">
                 <Sparkles className="size-3" />
-                Parsed by AI
+                {source === 'photo_scan' ? 'Scanned by AI' : 'Parsed by AI'}
               </Badge>
             )}
           </DialogTitle>
@@ -206,6 +333,18 @@ export function RecipeForm({
           <div className="flex rounded-lg border border-input overflow-hidden">
             <button
               type="button"
+              onClick={() => setMode('scan')}
+              className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-medium transition-colors ${
+                mode === 'scan'
+                  ? 'bg-primary text-primary-foreground'
+                  : 'bg-transparent text-muted-foreground hover:bg-muted'
+              }`}
+            >
+              <Camera className="size-4" />
+              Scan Photo
+            </button>
+            <button
+              type="button"
               onClick={() => setMode('paste')}
               className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-medium transition-colors ${
                 mode === 'paste'
@@ -214,7 +353,7 @@ export function RecipeForm({
               }`}
             >
               <ClipboardPaste className="size-4" />
-              Paste Recipe
+              Paste Text
             </button>
             <button
               type="button"
@@ -226,8 +365,67 @@ export function RecipeForm({
               }`}
             >
               <Plus className="size-4" />
-              Manual Entry
+              Manual
             </button>
+          </div>
+        )}
+
+        {/* Scan mode — photo upload */}
+        {mode === 'scan' && !recipe && (
+          <div className="space-y-4">
+            {pasteError && (
+              <div className="rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">
+                {pasteError}
+              </div>
+            )}
+
+            <div
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+              onClick={() => scanInputRef.current?.click()}
+              className={`flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed p-8 cursor-pointer transition-colors ${
+                isDragOver
+                  ? 'border-primary bg-primary/5'
+                  : 'border-muted-foreground/25 hover:border-primary/50 hover:bg-muted/50'
+              }`}
+            >
+              {isScanning ? (
+                <>
+                  <Loader2 className="size-8 animate-spin text-primary" />
+                  <div className="text-center">
+                    <p className="text-sm font-medium">Scanning recipe...</p>
+                    <p className="text-xs text-muted-foreground mt-1">AI is reading your recipe photo</p>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="flex items-center gap-2 text-muted-foreground">
+                    <Camera className="size-6" />
+                    <Upload className="size-6" />
+                  </div>
+                  <div className="text-center">
+                    <p className="text-sm font-medium">Scan a recipe card or photo</p>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      Drop an image here or tap to upload
+                    </p>
+                    <p className="text-xs text-muted-foreground">JPEG, PNG, or WebP</p>
+                  </div>
+                </>
+              )}
+              <input
+                ref={scanInputRef}
+                type="file"
+                accept={ACCEPTED_IMAGE_TYPES}
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0]
+                  if (file) handleScanFile(file)
+                  // Reset so the same file can be re-selected
+                  e.target.value = ''
+                }}
+              />
+            </div>
           </div>
         )}
 
@@ -298,6 +496,63 @@ export function RecipeForm({
                   className="flex min-h-[60px] w-full rounded-lg border border-input bg-transparent px-3 py-2 text-sm placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   rows={2}
                 />
+              </div>
+
+              {/* Recipe Image / Thumbnail */}
+              <div>
+                <Label>Recipe Image</Label>
+                <div className="mt-1 flex items-center gap-3">
+                  {thumbnailPreview ? (
+                    <div className="relative">
+                      <img
+                        src={thumbnailPreview}
+                        alt="Recipe thumbnail"
+                        className="size-20 rounded-lg object-cover border"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setThumbnailPreview(null)
+                          setThumbnailFile(null)
+                        }}
+                        className="absolute -top-1.5 -right-1.5 size-5 rounded-full bg-destructive text-destructive-foreground flex items-center justify-center"
+                      >
+                        <X className="size-3" />
+                      </button>
+                    </div>
+                  ) : (
+                    <div
+                      onClick={() => thumbnailInputRef.current?.click()}
+                      className="size-20 rounded-lg border-2 border-dashed border-muted-foreground/25 flex items-center justify-center cursor-pointer hover:border-primary/50 hover:bg-muted/50 transition-colors"
+                    >
+                      <ImageIcon className="size-6 text-muted-foreground" />
+                    </div>
+                  )}
+                  <div className="flex-1">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => thumbnailInputRef.current?.click()}
+                      className="gap-1"
+                    >
+                      <Upload className="size-3" />
+                      {thumbnailPreview ? 'Change Image' : 'Upload Image'}
+                    </Button>
+                    <p className="text-xs text-muted-foreground mt-1">JPEG, PNG, or WebP</p>
+                  </div>
+                  <input
+                    ref={thumbnailInputRef}
+                    type="file"
+                    accept={ACCEPTED_IMAGE_TYPES}
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0]
+                      if (file) handleThumbnailSelect(file)
+                      e.target.value = ''
+                    }}
+                  />
+                </div>
               </div>
 
               {/* Ingredients */}
@@ -391,7 +646,14 @@ export function RecipeForm({
                 Cancel
               </Button>
               <Button onClick={handleSubmit} disabled={isPending} className="min-h-[44px]">
-                {recipe ? 'Update Recipe' : 'Create Recipe'}
+                {isPending ? (
+                  <>
+                    <Loader2 className="size-4 animate-spin mr-1" />
+                    Saving...
+                  </>
+                ) : (
+                  recipe ? 'Update Recipe' : 'Create Recipe'
+                )}
               </Button>
             </DialogFooter>
           </>
