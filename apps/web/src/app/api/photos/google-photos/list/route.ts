@@ -56,6 +56,7 @@ export async function GET(request: NextRequest) {
         return NextResponse.json({ error: 'sessionId is required for poll mode' }, { status: 400 })
       }
       const session = await pollPickerSession(token, sessionId)
+      console.log('[Photos Picker] Poll result:', JSON.stringify(session))
       return NextResponse.json({
         sessionId: session.id,
         mediaItemsSet: session.mediaItemsSet,

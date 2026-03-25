@@ -477,7 +477,7 @@ function GooglePhotosPickerView({
         <Loader2 className="size-8 animate-spin text-muted-foreground mb-4" />
         <h3 className="text-lg font-semibold mb-2">Waiting for selection...</h3>
         <p className="text-sm text-muted-foreground mb-4">
-          Choose your photos in the Google Photos popup, then click &quot;Done&quot;.
+          Select your photos in the Google Photos popup, then close it to continue.
         </p>
         <Button
           variant="outline"
