@@ -43,7 +43,7 @@ export function CloudPhotoPicker({
   onImported,
 }: CloudPhotoPickerProps) {
   return (
-    <Tabs defaultValue="drive" className="w-full">
+    <Tabs defaultValue="photos" className="w-full">
       <TabsList className="w-full">
         <TabsTrigger value="drive" className="flex-1 gap-1.5">
           <FolderOpen className="size-4" />
