@@ -326,7 +326,7 @@ function GooglePhotosPickerView({
       setLoading(true)
       setError(null)
       try {
-        const res = await fetch('/api/photos/google-photos/list')
+        const res = await fetch(`/api/photos/google-photos/list?householdId=${householdId}&mode=albums`)
         if (!res.ok) throw new Error('Failed to load albums')
         const data = await res.json()
         setAlbums(data.albums ?? [])
@@ -337,13 +337,13 @@ function GooglePhotosPickerView({
       }
     }
     loadAlbums()
-  }, [])
+  }, [householdId])
 
   const loadAlbumPhotos = useCallback(async (albumId: string, pageToken?: string) => {
     setLoading(true)
     setError(null)
     try {
-      const params = new URLSearchParams({ albumId })
+      const params = new URLSearchParams({ householdId, albumId })
       if (pageToken) params.set('pageToken', pageToken)
       const res = await fetch(`/api/photos/google-photos/list?${params}`)
       if (!res.ok) throw new Error('Failed to load photos')
@@ -365,7 +365,7 @@ function GooglePhotosPickerView({
     setLoading(true)
     setError(null)
     try {
-      const params = new URLSearchParams({ recent: 'true' })
+      const params = new URLSearchParams({ householdId, recent: 'true' })
       if (pageToken) params.set('pageToken', pageToken)
       const res = await fetch(`/api/photos/google-photos/list?${params}`)
       if (!res.ok) throw new Error('Failed to load photos')
