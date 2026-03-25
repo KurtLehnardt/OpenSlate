@@ -204,11 +204,22 @@ export async function getMedia(householdId: string, albumId?: string) {
     })
   }
 
-  const mediaWithUrls = items.map((m, i) => ({
-    ...m,
-    url: signedUrls?.[i]?.signedUrl ?? '',
-    thumbnailUrl: m.thumbnail_path ? (thumbUrlMap.get(m.thumbnail_path) ?? '') : '',
-  }))
+  const mediaWithUrls = items.map((m: any, i: number) => {
+    // Google Photos reference — proxy through our thumbnail endpoint
+    if (m.google_photos_id && m.google_photos_base_url) {
+      return {
+        ...m,
+        url: `/api/import/google-docs/thumbnail?url=${encodeURIComponent(m.google_photos_base_url + '=w2048-h2048')}`,
+        thumbnailUrl: `/api/import/google-docs/thumbnail?url=${encodeURIComponent(m.google_photos_base_url + '=w400-h400-c')}`,
+      }
+    }
+    // Regular Supabase storage file
+    return {
+      ...m,
+      url: signedUrls?.[i]?.signedUrl ?? '',
+      thumbnailUrl: m.thumbnail_path ? (thumbUrlMap.get(m.thumbnail_path) ?? '') : '',
+    }
+  })
 
   return { media: mediaWithUrls }
 }

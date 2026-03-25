@@ -57,7 +57,16 @@ export default async function PhotosPage() {
 
   // Generate signed URLs for each media item (bucket is private)
   const mediaWithUrls = await Promise.all(
-    (mediaResult.data ?? []).map(async (m) => {
+    (mediaResult.data ?? []).map(async (m: any) => {
+      // Google Photos reference — proxy through thumbnail endpoint
+      if (m.google_photos_id && m.google_photos_base_url) {
+        return {
+          ...m,
+          url: `/api/import/google-docs/thumbnail?url=${encodeURIComponent(m.google_photos_base_url + '=w2048-h2048')}`,
+          thumbnailUrl: `/api/import/google-docs/thumbnail?url=${encodeURIComponent(m.google_photos_base_url + '=w400-h400-c')}`,
+        }
+      }
+      // Regular Supabase storage file
       const { data: urlData } = await admin.storage
         .from('media')
         .createSignedUrl(m.storage_path, 3600)
