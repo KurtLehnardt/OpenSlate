@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useCallback, useTransition } from 'react'
+import { useState, useCallback, useTransition, useRef } from 'react'
 import { CheckSquare, Monitor } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -126,19 +126,34 @@ export function TasksView({ initialTasks, initialCompletions }: TasksViewProps) 
     return completions.some((c) => c.task_id === taskId)
   }
 
+  // Track in-flight toggles to prevent rapid double-clicks
+  const pendingToggles = useRef(new Set<string>())
+
   async function handleToggleComplete(task: TaskWithMember) {
+    // Block rapid clicks on the same task
+    if (pendingToggles.current.has(task.id)) return
+    pendingToggles.current.add(task.id)
+
     const existing = getCompletionForTask(task.id)
     if (existing) {
+      // Skip if it's an optimistic entry (server doesn't know about it yet)
+      if (existing.id.startsWith('optimistic-')) {
+        pendingToggles.current.delete(task.id)
+        return
+      }
       // Optimistic: remove completion immediately
       setCompletions((prev) => prev.filter((c) => c.id !== existing.id))
       startTransition(async () => {
         const result = await uncompleteTask(existing.id)
-        if (result.error) {
-          toast.error(result.error)
-          refreshData() // revert on error
-        } else {
-          refreshData()
-        }
+        if (result.error) toast.error(result.error)
+        // Always refresh to get true state from server
+        const [tasksResult, completionsResult] = await Promise.all([
+          getTasks(household.id),
+          getCompletions(household.id, today),
+        ])
+        if (tasksResult.tasks) setTasks(tasksResult.tasks as TaskWithMember[])
+        if (completionsResult.completions) setCompletions(completionsResult.completions)
+        pendingToggles.current.delete(task.id)
       })
     } else {
       // Optimistic: add completion immediately
@@ -156,11 +171,20 @@ export function TasksView({ initialTasks, initialCompletions }: TasksViewProps) 
       startTransition(async () => {
         const result = await completeTask(task.id, currentMember.id)
         if (result.error) {
-          toast.error(result.error)
-          // Revert optimistic update
+          // Revert optimistic — but don't toast for "already completed" (race condition)
+          if (!result.error.includes('already completed')) {
+            toast.error(result.error)
+          }
           setCompletions((prev) => prev.filter((c) => c.id !== optimisticCompletion.id))
         }
-        refreshData()
+        // Always refresh to get true state (replaces optimistic with real completion)
+        const [tasksResult, completionsResult] = await Promise.all([
+          getTasks(household.id),
+          getCompletions(household.id, today),
+        ])
+        if (tasksResult.tasks) setTasks(tasksResult.tasks as TaskWithMember[])
+        if (completionsResult.completions) setCompletions(completionsResult.completions)
+        pendingToggles.current.delete(task.id)
       })
     }
   }
