@@ -60,6 +60,7 @@ export interface UseScreensaverReturn {
   isActive: boolean
   dismiss: () => void
   preview: () => void
+  refreshPhotos: () => void
   photos: ScreensaverPhoto[]
   transition: TransitionStyle
   interval: number
@@ -72,6 +73,7 @@ const ScreensaverContext = createContext<UseScreensaverReturn | null>(null)
 
 const FALLBACK: UseScreensaverReturn = {
   isActive: false,
+  refreshPhotos: () => {},
   dismiss: () => {},
   preview: () => {},
   photos: [],
@@ -121,35 +123,42 @@ function useScreensaverInternal(): UseScreensaverReturn {
   const [dismissed, setDismissed] = useState(false)
   const [forceActive, setForceActive] = useState(false)
 
-  // Fetch screensaver photos on mount, apply ordering
-  useEffect(() => {
-    let cancelled = false
+  // Apply ordering to photos
+  function applyOrder(items: ScreensaverPhoto[], order: string): ScreensaverPhoto[] {
+    if (order === 'shuffle') {
+      const shuffled = [...items]
+      for (let i = shuffled.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1))
+        ;[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]
+      }
+      return shuffled
+    }
+    if (order === 'newest') {
+      return [...items].sort((a, b) =>
+        new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+      )
+    }
+    if (order === 'oldest') {
+      return [...items].sort((a, b) =>
+        new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
+      )
+    }
+    return items
+  }
+
+  // Fetch and order photos — callable from outside via refreshPhotos
+  const fetchPhotos = useCallback(() => {
     getScreensaverPhotos(household.id).then((result) => {
-      if (!cancelled && result.photos) {
-        let ordered = result.photos as ScreensaverPhoto[]
-        if (config.screensaver_photo_order === 'shuffle') {
-          // Fisher-Yates shuffle
-          ordered = [...ordered]
-          for (let i = ordered.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1))
-            ;[ordered[i], ordered[j]] = [ordered[j], ordered[i]]
-          }
-        } else if (config.screensaver_photo_order === 'newest') {
-          ordered = [...ordered].sort((a, b) =>
-            new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-          )
-        } else if (config.screensaver_photo_order === 'oldest') {
-          ordered = [...ordered].sort((a, b) =>
-            new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-          )
-        }
-        setPhotos(ordered)
+      if (result.photos) {
+        setPhotos(applyOrder(result.photos as ScreensaverPhoto[], config.screensaver_photo_order))
       }
     })
-    return () => {
-      cancelled = true
-    }
-  }, [household.id])
+  }, [household.id, config.screensaver_photo_order])
+
+  // Fetch on mount and when order setting changes
+  useEffect(() => {
+    fetchPhotos()
+  }, [fetchPhotos])
 
   // Reset dismissed state when user becomes active again
   useEffect(() => {
@@ -201,6 +210,7 @@ function useScreensaverInternal(): UseScreensaverReturn {
     isActive,
     dismiss,
     preview,
+    refreshPhotos: fetchPhotos,
     photos,
     transition: config.screensaver_transition,
     interval: config.screensaver_cycle_interval,

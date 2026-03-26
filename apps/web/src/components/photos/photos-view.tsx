@@ -53,7 +53,7 @@ export function PhotosView({
   const [showScreensaverSettings, setShowScreensaverSettings] = useState(false)
   const [showCloudPicker, setShowCloudPicker] = useState(false)
   const [, startTransition] = useTransition()
-  const { preview: previewScreensaver } = useScreensaverContext()
+  const { preview: previewScreensaver, refreshPhotos: refreshScreensaverPhotos } = useScreensaverContext()
 
   // Handle ?success=google_photos_connected search param toast
   useEffect(() => {
@@ -169,7 +169,7 @@ export function PhotosView({
               householdId={householdId}
               memberId={memberId}
               albumId={selectedAlbum.id}
-              onUploaded={refreshMedia}
+              onUploaded={() => { refreshMedia(); refreshScreensaverPhotos() }}
             />
             <Button
               variant="outline"
@@ -310,7 +310,7 @@ export function PhotosView({
             isPremium={isPremium}
             householdId={householdId}
             memberId={memberId}
-            onUploaded={refreshMedia}
+            onUploaded={() => { refreshMedia(); refreshScreensaverPhotos() }}
           />
         </div>
       </div>
@@ -358,6 +358,7 @@ export function PhotosView({
               photosConnected={photosConnected}
               onImported={() => {
                 refreshMedia()
+                refreshScreensaverPhotos()
                 setShowCloudPicker(false)
               }}
             />
