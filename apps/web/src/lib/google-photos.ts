@@ -77,9 +77,7 @@ export async function pollPickerSession(token: string, sessionId: string): Promi
     console.error(`Picker poll API ${res.status}:`, body)
     throw new Error('Failed to poll picker session')
   }
-  const data = await res.json()
-  console.log('[Picker Poll] Full response:', JSON.stringify(data))
-  return data
+  return res.json()
 }
 
 export async function getPickerMediaItems(token: string, sessionId: string): Promise<{
