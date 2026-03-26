@@ -174,7 +174,7 @@ export function PhotoGrid({ media, albums, householdId, onChanged }: PhotoGridPr
                 <SelectValue placeholder="Move to album" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="__none__">No album</SelectItem>
+                <SelectItem value="__none__">Remove from album</SelectItem>
                 {albums.map((a) => (
                   <SelectItem key={a.id} value={a.id}>
                     {a.title}
@@ -294,10 +294,13 @@ export function PhotoGrid({ media, albums, householdId, onChanged }: PhotoGridPr
                     disabled={isAssigning}
                   >
                     <SelectTrigger className="min-h-[48px] w-full">
-                      <SelectValue placeholder="Add to album" />
+                      {viewPhoto.album_id
+                        ? albums.find(a => a.id === viewPhoto.album_id)?.title ?? 'Choose album'
+                        : 'Choose album'
+                      }
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="__none__">No album</SelectItem>
+                      <SelectItem value="__none__">Remove from album</SelectItem>
                       {albums.map((a) => (
                         <SelectItem key={a.id} value={a.id}>
                           {a.title}
