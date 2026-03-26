@@ -157,22 +157,6 @@ export function PhotoUpload({ householdId, memberId, albumId, isPremium = false,
       ? `${selectedCount} files selected`
       : 'Upload'
 
-  if (!isPremium) {
-    return (
-      <div className="inline-flex items-center gap-2">
-        <Button
-          variant="outline"
-          disabled
-          className="min-h-[48px] gap-2 opacity-60"
-          title="Photo uploads require a premium subscription"
-        >
-          <Upload className="size-4" />
-          Upload (Premium)
-        </Button>
-      </div>
-    )
-  }
-
   return (
     <div className="inline-flex items-center gap-2">
       <input

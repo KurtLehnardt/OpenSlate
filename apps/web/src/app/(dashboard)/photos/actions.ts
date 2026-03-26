@@ -242,22 +242,35 @@ export async function uploadPhoto(formData: FormData) {
   if (!file) return { error: 'File is required' }
   if (!householdId) return { error: 'Household ID is required' }
 
-  // Photo uploads require premium — Google Photos references are free
+  // Check tier limits
   const { data: household } = await admin
     .from('households')
     .select('is_premium')
     .eq('id', householdId)
     .single()
-  if (!household?.is_premium) {
-    return { error: 'Photo uploads require a premium subscription. Connect Google Photos to import for free.' }
+  const isPremium = !!household?.is_premium
+
+  const { getTier, getMaxFileSize } = await import('@/lib/photo-limits')
+  const tier = getTier(isPremium)
+
+  // Check photo count limit (free tier)
+  if (tier.maxPhotos !== Infinity) {
+    const { count } = await admin
+      .from('media')
+      .select('id', { count: 'exact', head: true })
+      .eq('household_id', householdId)
+    if ((count ?? 0) >= tier.maxPhotos) {
+      return { error: `Free tier limit: ${tier.maxPhotos} photos. Upgrade to Premium for unlimited uploads.` }
+    }
   }
 
   const isVideo = mediaType === 'video'
 
   // Server-side file size validation
-  const maxSize = isVideo ? 50 * 1024 * 1024 : 5 * 1024 * 1024
+  const maxSize = getMaxFileSize(isPremium, isVideo)
   if (file.size > maxSize) {
-    return { error: `File too large. Maximum size is ${isVideo ? '50MB' : '5MB'}.` }
+    const maxMB = maxSize / (1024 * 1024)
+    return { error: `File too large. Maximum size is ${maxMB}MB${!isPremium ? ' (free tier)' : ''}.` }
   }
 
   // MIME type validation
@@ -506,10 +519,24 @@ export async function importFromGoogleDrive(
   const membership = await verifyMembership(admin, householdId, user.id)
   if ('error' in membership && !('member' in membership)) return { imported: 0, error: membership.error }
 
-  // Drive imports copy files to storage — requires premium
+  // Check tier limits
   const { data: hh } = await admin.from('households').select('is_premium').eq('id', householdId).single()
-  if (!hh?.is_premium) {
-    return { imported: 0, error: 'Photo uploads require premium. Use Google Photos import instead (free).' }
+  const isPremiumDrive = !!hh?.is_premium
+  const { getTier: getTierDrive } = await import('@/lib/photo-limits')
+  const tierDrive = getTierDrive(isPremiumDrive)
+
+  if (tierDrive.maxPhotos !== Infinity) {
+    const { count } = await admin
+      .from('media')
+      .select('id', { count: 'exact', head: true })
+      .eq('household_id', householdId)
+    const remaining = tierDrive.maxPhotos - (count ?? 0)
+    if (remaining <= 0) {
+      return { imported: 0, error: `Free tier limit: ${tierDrive.maxPhotos} photos. Upgrade to Premium for unlimited.` }
+    }
+    if (fileIds.length > remaining) {
+      return { imported: 0, error: `Only ${remaining} photo slots remaining on free tier. Select fewer photos or upgrade.` }
+    }
   }
 
   const accessToken = await getActiveDriveToken(memberId)
@@ -595,6 +622,26 @@ export async function importFromGooglePhotos(
   const admin = createAdminClient()
   const membership = await verifyMembership(admin, householdId, user.id)
   if ('error' in membership && !('member' in membership)) return { imported: 0, error: membership.error }
+
+  // Check tier limits
+  const { data: hhPhotos } = await admin.from('households').select('is_premium').eq('id', householdId).single()
+  const isPremiumPhotos = !!hhPhotos?.is_premium
+  const { getTier: getTierPhotos } = await import('@/lib/photo-limits')
+  const tierPhotos = getTierPhotos(isPremiumPhotos)
+
+  if (tierPhotos.maxPhotos !== Infinity) {
+    const { count } = await admin
+      .from('media')
+      .select('id', { count: 'exact', head: true })
+      .eq('household_id', householdId)
+    const remaining = tierPhotos.maxPhotos - (count ?? 0)
+    if (remaining <= 0) {
+      return { imported: 0, error: `Free tier limit: ${tierPhotos.maxPhotos} photos reached. Upgrade to Premium for unlimited.` }
+    }
+    if (mediaItems.length > remaining) {
+      mediaItems = mediaItems.slice(0, remaining) // import what we can
+    }
+  }
 
   let imported = 0
 

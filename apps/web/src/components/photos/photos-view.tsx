@@ -295,8 +295,13 @@ export function PhotosView({
 
   return (
     <div className="space-y-4 max-w-4xl mx-auto">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Photos</h1>
+      <div className="flex items-center justify-between flex-wrap gap-2">
+        <div className="flex items-center gap-3">
+          <h1 className="text-2xl font-bold">Photos</h1>
+          <span className="text-xs text-muted-foreground px-2 py-1 rounded-full bg-muted">
+            {media.length}{!isPremium ? ' / 30' : ''} {isPremium ? '(Premium)' : '(Free)'}
+          </span>
+        </div>
         <div className="flex items-center gap-2">
           <Button variant="outline" size="sm" className="min-h-[44px] gap-1.5" onClick={() => setShowScreensaverSettings(true)}>
             <Settings className="h-4 w-4" />
