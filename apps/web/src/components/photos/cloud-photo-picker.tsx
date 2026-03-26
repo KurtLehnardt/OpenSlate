@@ -350,7 +350,7 @@ function GooglePhotosPickerView({
       setPhase('picking')
       setLoading(false)
 
-      // 3. Poll session every 2s until mediaItemsSet = true or popup closes
+      // 3. Poll session every 5s (Google's recommended interval) until mediaItemsSet = true
       pollRef.current = setInterval(async () => {
         try {
           const pollRes = await fetch(
@@ -369,37 +369,55 @@ function GooglePhotosPickerView({
 
             // 4. Fetch selected media items
             setLoading(true)
-            const itemsRes = await fetch(
-              `/api/photos/google-photos/list?householdId=${householdId}&mode=items&sessionId=${sessionId}`
-            )
-            if (!itemsRes.ok) throw new Error('Failed to get selected photos')
-            const itemsData = await itemsRes.json()
-            const items: PickerMediaItem[] = itemsData.mediaItems ?? []
-            setMediaItems(items)
-            // Auto-select all items
-            setSelected(new Set(items.map((i) => i.id)))
             setPhase('selected')
-            setLoading(false)
+            try {
+              const itemsRes = await fetch(
+                `/api/photos/google-photos/list?householdId=${householdId}&mode=items&sessionId=${sessionId}`
+              )
+              if (!itemsRes.ok) {
+                toast.error('Failed to retrieve selected photos from Google')
+                setPhase('idle')
+                setLoading(false)
+                return
+              }
+              const itemsData = await itemsRes.json()
+              const items: PickerMediaItem[] = itemsData.mediaItems ?? []
+              if (items.length === 0) {
+                toast.info('No photos were returned by Google')
+                setPhase('idle')
+                setLoading(false)
+                return
+              }
+              setMediaItems(items)
+              setSelected(new Set(items.map((i) => i.id)))
+              setLoading(false)
+              toast.success(`${items.length} photo${items.length !== 1 ? 's' : ''} ready to import`)
+            } catch (fetchErr) {
+              console.error('Failed to fetch picker items:', fetchErr)
+              toast.error('Failed to load selected photos')
+              setPhase('idle')
+              setLoading(false)
+            }
+            return
           }
 
           // If popup closed, keep polling for up to 15 more seconds
-          // (Google may take a moment to mark mediaItemsSet after user clicks Done)
           if (popup?.closed && !pollData.mediaItemsSet) {
             if (!popupClosedAt.current) {
               popupClosedAt.current = Date.now()
             }
             if (Date.now() - popupClosedAt.current > 15000) {
-              // Gave up waiting — user likely cancelled
               if (pollRef.current) clearInterval(pollRef.current)
               pollRef.current = null
               popupClosedAt.current = null
+              toast.info('No photos selected')
               setPhase('idle')
             }
           }
-        } catch {
-          // Silently retry on poll errors
+        } catch (pollErr) {
+          console.error('Poll error:', pollErr)
         }
-      }, 2000)
+      }, 5000)
     } catch (err) {
       console.error('Picker error:', err)
       setError('Failed to open Google Photos picker. Please try again.')
