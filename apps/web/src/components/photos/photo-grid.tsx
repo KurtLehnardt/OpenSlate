@@ -1,7 +1,7 @@
 'use client'
 
-import { useState, useEffect } from 'react'
-import { Trash2, FolderInput, X, Check, Play, CheckSquare, Loader2 } from 'lucide-react'
+import { useState, useEffect, useCallback } from 'react'
+import { Trash2, FolderInput, X, Check, Play, CheckSquare, Loader2, ImageIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -230,12 +230,10 @@ export function PhotoGrid({ media, albums, householdId, onChanged }: PhotoGridPr
                 isSelected ? 'ring-2 ring-primary ring-offset-2' : ''
               }`}
             >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
+              <LoadingImage
                 src={item.thumbnailUrl || item.url}
                 alt={`Photo from ${new Date(item.created_at).toLocaleDateString()}`}
                 className="size-full object-cover"
-                loading="lazy"
               />
               {/* Video play icon overlay */}
               {isVideo(item) && (
@@ -280,8 +278,7 @@ export function PhotoGrid({ media, albums, householdId, onChanged }: PhotoGridPr
                   playsInline
                 />
               ) : (
-                /* eslint-disable-next-line @next/next/no-img-element */
-                <img
+                <LoadingImage
                   src={viewPhoto.url}
                   alt={`Photo from ${new Date(viewPhoto.created_at).toLocaleDateString()}`}
                   className="w-full max-h-[70vh] object-contain"
@@ -314,6 +311,62 @@ export function PhotoGrid({ media, albums, householdId, onChanged }: PhotoGridPr
           )}
         </DialogContent>
       </Dialog>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Image with loading spinner — shows spinner until image fully loads
+// ---------------------------------------------------------------------------
+function LoadingImage({
+  src,
+  alt,
+  className,
+}: {
+  src: string
+  alt: string
+  className?: string
+}) {
+  const [loaded, setLoaded] = useState(false)
+  const [error, setError] = useState(false)
+
+  // Reset state when src changes
+  useEffect(() => {
+    setLoaded(false)
+    setError(false)
+  }, [src])
+
+  if (!src) {
+    return (
+      <div className={`flex items-center justify-center bg-muted ${className || ''}`}>
+        <ImageIcon className="size-8 text-muted-foreground/50" />
+      </div>
+    )
+  }
+
+  return (
+    <div className={`relative ${className || ''}`}>
+      {/* Spinner overlay — shown while loading */}
+      {!loaded && !error && (
+        <div className="absolute inset-0 flex items-center justify-center bg-muted z-10">
+          <Loader2 className="size-6 animate-spin text-muted-foreground" />
+        </div>
+      )}
+      {/* Error state */}
+      {error && (
+        <div className="absolute inset-0 flex items-center justify-center bg-muted z-10">
+          <ImageIcon className="size-6 text-muted-foreground/50" />
+        </div>
+      )}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={src}
+        alt={alt}
+        className={`${className || ''} ${loaded ? 'opacity-100' : 'opacity-0'} transition-opacity duration-300`}
+        loading="lazy"
+        onLoad={() => setLoaded(true)}
+        onError={() => setError(true)}
+      />
     </div>
   )
 }
