@@ -257,12 +257,9 @@ function DriveImagePicker({
               }`}
             >
               {file.thumbnailLink ? (
-                /* eslint-disable-next-line @next/next/no-img-element */
-                <img
+                <PickerImage
                   src={`/api/import/google-docs/thumbnail?url=${encodeURIComponent(file.thumbnailLink)}`}
                   alt={file.name}
-                  className="size-full object-cover"
-                  loading="lazy"
                 />
               ) : (
                 <div className="size-full flex items-center justify-center">
@@ -561,12 +558,9 @@ function GooglePhotosPickerView({
                     isSelected ? 'ring-2 ring-primary ring-offset-2' : ''
                   }`}
                 >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
+                  <PickerImage
                     src={`/api/import/google-docs/thumbnail?url=${encodeURIComponent(item.mediaFile.baseUrl + '=w200-h200-c')}`}
                     alt={item.mediaFile.filename}
-                    className="size-full object-cover"
-                    loading="lazy"
                   />
                   <div
                     className={`absolute top-1 right-1 size-6 rounded-md border-2 flex items-center justify-center ${
@@ -596,6 +590,43 @@ export function ApplePhotosHint() {
     <div className="flex items-start gap-2 p-3 rounded-lg bg-muted/50 text-xs text-muted-foreground">
       <Info className="size-4 shrink-0 mt-0.5" />
       <span>On iPhone or Mac, tap &quot;Upload&quot; to access your Photos library directly.</span>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Thumbnail with loading spinner for cloud picker
+// ---------------------------------------------------------------------------
+function PickerImage({ src, alt }: { src: string; alt: string }) {
+  const [loaded, setLoaded] = useState(false)
+  const [error, setError] = useState(false)
+
+  useEffect(() => {
+    setLoaded(false)
+    setError(false)
+  }, [src])
+
+  return (
+    <div className="relative size-full">
+      {!loaded && !error && (
+        <div className="absolute inset-0 flex items-center justify-center bg-muted z-10">
+          <Loader2 className="size-5 animate-spin text-muted-foreground" />
+        </div>
+      )}
+      {error && (
+        <div className="absolute inset-0 flex items-center justify-center bg-muted z-10">
+          <ImageIcon className="size-5 text-muted-foreground/50" />
+        </div>
+      )}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={src}
+        alt={alt}
+        className={`size-full object-cover transition-opacity duration-300 ${loaded ? 'opacity-100' : 'opacity-0'}`}
+        loading="lazy"
+        onLoad={() => setLoaded(true)}
+        onError={() => { setError(true); setLoaded(true) }}
+      />
     </div>
   )
 }
