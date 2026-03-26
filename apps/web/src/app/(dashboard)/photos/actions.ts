@@ -598,30 +598,62 @@ export async function importFromGooglePhotos(
 
   let imported = 0
 
-  // Store references instead of copying files — saves storage costs.
-  // Google Photos baseUrls expire after ~1 hour, so we store the
-  // permanent mediaItemId and refresh the URL on demand.
+  // Download photos NOW while the Picker session baseUrls are still valid.
+  // Picker API baseUrls are short-lived (~30 min) and can't be refreshed,
+  // so we must download and store them at import time.
+  // Get the Photos token for authenticated download
+  const { getActivePhotosToken } = await import('@/lib/google-photos')
+  const token = await getActivePhotosToken(memberId)
+
   for (const item of mediaItems) {
     try {
-      const expiresAt = new Date(Date.now() + 55 * 60 * 1000).toISOString() // 55 min from now
+      // Download the photo using the baseUrl (add size param for reasonable quality)
+      const downloadUrl = `${item.baseUrl}=d` // =d for original, =w2048-h2048 for sized
+      const headers: Record<string, string> = {}
+      if (token) headers['Authorization'] = `Bearer ${token}`
+
+      const dlRes = await fetch(downloadUrl, { headers })
+      if (!dlRes.ok) {
+        // Try without auth (some URLs are semi-public during session)
+        const retryRes = await fetch(downloadUrl)
+        if (!retryRes.ok) {
+          console.error(`Failed to download Google Photos item ${item.id}: ${dlRes.status}`)
+          continue
+        }
+        var blob = await retryRes.blob()
+      } else {
+        var blob = await dlRes.blob()
+      }
+
+      const uuid = crypto.randomUUID()
+      const ext = item.mimeType?.includes('png') ? 'png' : 'jpg'
+      const storagePath = `media/${householdId}/${uuid}.${ext}`
+
+      const { error: uploadError } = await admin.storage
+        .from('media')
+        .upload(storagePath, blob, {
+          contentType: item.mimeType || 'image/jpeg',
+          upsert: false,
+        })
+      if (uploadError) {
+        console.error(`Failed to upload Google Photos item ${item.id}:`, uploadError)
+        continue
+      }
 
       const { error: insertError } = await admin
         .from('media')
         .insert({
           household_id: householdId,
           type: 'photo' as const,
-          storage_path: `google-photos-ref:${item.id}`, // not a real path — marker for reference
+          storage_path: storagePath,
           thumbnail_path: null,
-          file_size_bytes: 0,
+          file_size_bytes: blob.size,
           uploaded_by: memberId,
-          google_photos_id: item.id,
-          google_photos_base_url: item.baseUrl,
-          google_photos_url_expires_at: expiresAt,
-        } as any)
+        })
 
       if (!insertError) imported++
     } catch (err) {
-      console.error(`Failed to import Google Photos ref ${item.id}:`, err)
+      console.error(`Failed to import Google Photos item ${item.id}:`, err)
     }
   }
 
