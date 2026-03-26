@@ -40,7 +40,7 @@ export function Header() {
   useEffect(() => setMounted(true), [])
 
   return (
-    <header className="flex items-center justify-end px-3 py-2 border-b bg-background lg:px-6 lg:py-3">
+    <header className="flex items-center justify-end px-3 py-2 border-b bg-background lg:px-6 lg:py-2.5 min-h-[49px]">
       <div className="flex items-center gap-2 lg:gap-3 text-sm text-muted-foreground">
         <DropdownMenu>
           <DropdownMenuTrigger

@@ -36,7 +36,7 @@ export function Sidebar() {
 
   return (
     <aside className="hidden lg:flex flex-col w-64 border-r bg-sidebar text-sidebar-foreground h-screen sticky top-0">
-      <div className="p-4 border-b">
+      <div className="px-4 py-2.5 border-b flex flex-col justify-center min-h-[49px]">
         {allHouseholds.length > 1 ? (
           <HouseholdSwitcher
             households={allHouseholds}
