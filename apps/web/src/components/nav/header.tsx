@@ -40,10 +40,7 @@ export function Header() {
   useEffect(() => setMounted(true), [])
 
   return (
-    <header className="flex items-center justify-between px-3 py-2 border-b bg-background lg:px-6 lg:py-3">
-      <h2 className="text-base font-semibold lg:text-xl truncate max-w-[50vw] lg:max-w-none">
-        {household.name}
-      </h2>
+    <header className="flex items-center justify-end px-3 py-2 border-b bg-background lg:px-6 lg:py-3">
       <div className="flex items-center gap-2 lg:gap-3 text-sm text-muted-foreground">
         <DropdownMenu>
           <DropdownMenuTrigger
