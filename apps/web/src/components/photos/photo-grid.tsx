@@ -330,10 +330,13 @@ function LoadingImage({
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState(false)
 
-  // Reset state when src changes
+  // Reset state when src changes + timeout fallback
   useEffect(() => {
     setLoaded(false)
     setError(false)
+    // Fallback: if image hasn't loaded after 8s, show it anyway
+    const timer = setTimeout(() => setLoaded(true), 8000)
+    return () => clearTimeout(timer)
   }, [src])
 
   if (!src) {
@@ -352,8 +355,8 @@ function LoadingImage({
           <Loader2 className="size-6 animate-spin text-muted-foreground" />
         </div>
       )}
-      {/* Error state */}
-      {error && (
+      {/* Error state — show broken placeholder */}
+      {error && !loaded && (
         <div className="absolute inset-0 flex items-center justify-center bg-muted z-10">
           <ImageIcon className="size-6 text-muted-foreground/50" />
         </div>
@@ -365,7 +368,7 @@ function LoadingImage({
         className={`${className || ''} ${loaded ? 'opacity-100' : 'opacity-0'} transition-opacity duration-300`}
         loading="lazy"
         onLoad={() => setLoaded(true)}
-        onError={() => setError(true)}
+        onError={() => { setError(true); setLoaded(true) }}
       />
     </div>
   )
