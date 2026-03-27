@@ -127,13 +127,23 @@ export default function EventForm({
     initialValues?.reminder_minutes ?? null
   )
 
-  // Time picker state
+  // Picker state — only one open at a time to prevent overlap on small screens
   const [showStartTimePicker, setShowStartTimePicker] = useState(false)
   const [showEndTimePicker, setShowEndTimePicker] = useState(false)
   const [showStartDatePicker, setShowStartDatePicker] = useState(false)
   const [showEndDatePicker, setShowEndDatePicker] = useState(false)
   const [showRecurrencePicker, setShowRecurrencePicker] = useState(false)
   const [showReminderPicker, setShowReminderPicker] = useState(false)
+
+  // Close all pickers except the one being toggled
+  const togglePicker = useCallback((picker: string, currentValue: boolean) => {
+    setShowStartTimePicker(picker === 'startTime' ? !currentValue : false)
+    setShowEndTimePicker(picker === 'endTime' ? !currentValue : false)
+    setShowStartDatePicker(picker === 'startDate' ? !currentValue : false)
+    setShowEndDatePicker(picker === 'endDate' ? !currentValue : false)
+    setShowRecurrencePicker(picker === 'recurrence' ? !currentValue : false)
+    setShowReminderPicker(picker === 'reminder' ? !currentValue : false)
+  }, [])
 
   const timeIntervals = useMemo(() => generate5MinIntervals(), [])
 
@@ -310,7 +320,7 @@ export default function EventForm({
           <Text style={styles.label}>Start Date</Text>
           <TouchableOpacity
             style={styles.pickerButton}
-            onPress={() => setShowStartDatePicker(!showStartDatePicker)}
+            onPress={() => togglePicker('startDate', showStartDatePicker)}
             accessibilityLabel={`Start date: ${formatDisplayDate(new Date(startDate + 'T00:00:00'))}`}
           >
             <Text style={styles.pickerButtonText}>
@@ -345,7 +355,7 @@ export default function EventForm({
             <Text style={styles.label}>Start Time</Text>
             <TouchableOpacity
               style={styles.pickerButton}
-              onPress={() => setShowStartTimePicker(!showStartTimePicker)}
+              onPress={() => togglePicker('startTime', showStartTimePicker)}
               accessibilityLabel={`Start time: ${formatDisplayTime(startTime)}`}
             >
               <Text style={styles.pickerButtonText}>{formatDisplayTime(startTime)}</Text>
@@ -382,7 +392,7 @@ export default function EventForm({
             <Text style={styles.label}>End Time</Text>
             <TouchableOpacity
               style={styles.pickerButton}
-              onPress={() => setShowEndTimePicker(!showEndTimePicker)}
+              onPress={() => togglePicker('endTime', showEndTimePicker)}
               accessibilityLabel={`End time: ${formatDisplayTime(endTime)}`}
             >
               <Text style={styles.pickerButtonText}>{formatDisplayTime(endTime)}</Text>
@@ -487,7 +497,7 @@ export default function EventForm({
           <Text style={styles.label}>Repeat</Text>
           <TouchableOpacity
             style={styles.pickerButton}
-            onPress={() => setShowRecurrencePicker(!showRecurrencePicker)}
+            onPress={() => togglePicker('recurrence', showRecurrencePicker)}
             accessibilityLabel={`Repeat: ${recurrenceLabel}`}
           >
             <Text style={styles.pickerButtonText}>{recurrenceLabel}</Text>
@@ -525,7 +535,7 @@ export default function EventForm({
           <Text style={styles.label}>Reminder</Text>
           <TouchableOpacity
             style={styles.pickerButton}
-            onPress={() => setShowReminderPicker(!showReminderPicker)}
+            onPress={() => togglePicker('reminder', showReminderPicker)}
             accessibilityLabel={`Reminder: ${reminderLabel}`}
           >
             <Text style={styles.pickerButtonText}>{reminderLabel}</Text>
@@ -702,7 +712,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   timePickerScroll: {
-    maxHeight: 200,
+    maxHeight: 160,
     marginTop: 8,
     borderWidth: 1,
     borderColor: '#E5E7EB',
