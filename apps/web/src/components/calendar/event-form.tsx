@@ -309,7 +309,7 @@ export function EventFormDialog({
           </div>
 
           {/* Start Date/Time */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-2">
               <Label htmlFor="start-date">Start date</Label>
               <Input
@@ -347,7 +347,7 @@ export function EventFormDialog({
           </div>
 
           {/* End Date/Time */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="space-y-2">
               <Label htmlFor="end-date">End date</Label>
               <Input
