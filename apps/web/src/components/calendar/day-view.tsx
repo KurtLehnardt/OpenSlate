@@ -18,8 +18,8 @@ interface DayViewProps {
 }
 
 const HOUR_HEIGHT = 80
-const START_HOUR = 6
-const END_HOUR = 22 // 10 PM
+const START_HOUR = 0
+const END_HOUR = 24
 const TOTAL_HOURS = END_HOUR - START_HOUR
 
 // formatTime and formatHourLabel are now defined inside the component
