@@ -77,9 +77,9 @@ export function WeatherWidget({ location }: WeatherWidgetProps) {
     return () => clearInterval(interval)
   }, [fetchWeather, location])
 
-  if (!location) return <span className="text-muted-foreground text-sm">No location set</span>
-  if (loading) return <span className="text-muted-foreground text-sm animate-pulse" aria-label="Loading weather">-- &deg;F</span>
-  if (error || !weather) return <span className="text-muted-foreground text-sm" aria-label="Weather unavailable">&#9728;&#65039; --&deg;</span>
+  if (!location) return <button className="text-muted-foreground text-sm" disabled>No location set</button>
+  if (loading) return <button className="text-muted-foreground text-sm animate-pulse" disabled aria-label="Loading weather">-- &deg;F</button>
+  if (error || !weather) return <button className="text-muted-foreground text-sm" disabled aria-label="Weather unavailable">&#9728;&#65039; --&deg;</button>
 
   // Only show H/L if they differ from current temp
   const showHL = weather.current.temp_max !== weather.current.temp || weather.current.temp_min !== weather.current.temp
