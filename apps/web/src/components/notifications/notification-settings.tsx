@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -80,6 +80,15 @@ export function NotificationSettings({
     preferences.quiet_hours_end ?? ''
   )
   const [saving, setSaving] = useState(false)
+  const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  // Autosave: debounce preference changes
+  function autosave() {
+    if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current)
+    saveTimeoutRef.current = setTimeout(() => {
+      handleSave()
+    }, 600)
+  }
 
   const pushSubscription = usePushSubscription({
     onSubscribe: async (subscription) => {
@@ -184,7 +193,7 @@ export function NotificationSettings({
         <CardContent className="space-y-4">
           <Toggle
             checked={eventReminders}
-            onChange={setEventReminders}
+            onChange={(v) => { setEventReminders(v); autosave() }}
             label="Enable event reminders"
           />
           {eventReminders && (
@@ -192,9 +201,9 @@ export function NotificationSettings({
               <Label>Reminder time</Label>
               <Select
                 value={eventReminderMinutes}
-                onValueChange={(v: string | null) =>
-                  setEventReminderMinutes(v ?? '15')
-                }
+                onValueChange={(v: string | null) => {
+                  setEventReminderMinutes(v ?? '15'); autosave()
+                }}
               >
                 <SelectTrigger className="h-12 w-full min-h-[48px]">
                   <SelectValue placeholder="Select time" />
@@ -222,7 +231,7 @@ export function NotificationSettings({
         <CardContent className="space-y-4">
           <Toggle
             checked={taskDigest}
-            onChange={setTaskDigest}
+            onChange={(v) => { setTaskDigest(v); autosave() }}
             label="Enable daily task digest"
           />
           {taskDigest && (
@@ -232,7 +241,7 @@ export function NotificationSettings({
                 id="digest-time"
                 type="time"
                 value={taskDigestTime}
-                onChange={(e) => setTaskDigestTime(e.target.value)}
+                onChange={(e) => { setTaskDigestTime(e.target.value); autosave() }}
                 className="h-12 min-h-[48px]"
               />
             </div>
@@ -258,6 +267,7 @@ export function NotificationSettings({
                 setQuietHoursStart('')
                 setQuietHoursEnd('')
               }
+              autosave()
             }}
             label="Enable quiet hours"
           />
@@ -269,7 +279,7 @@ export function NotificationSettings({
                   id="quiet-start"
                   type="time"
                   value={quietHoursStart}
-                  onChange={(e) => setQuietHoursStart(e.target.value)}
+                  onChange={(e) => { setQuietHoursStart(e.target.value); autosave() }}
                   className="h-12 min-h-[48px]"
                 />
               </div>
@@ -279,7 +289,7 @@ export function NotificationSettings({
                   id="quiet-end"
                   type="time"
                   value={quietHoursEnd}
-                  onChange={(e) => setQuietHoursEnd(e.target.value)}
+                  onChange={(e) => { setQuietHoursEnd(e.target.value); autosave() }}
                   className="h-12 min-h-[48px]"
                 />
               </div>
@@ -288,13 +298,6 @@ export function NotificationSettings({
         </CardContent>
       </Card>
 
-      <Button
-        onClick={handleSave}
-        disabled={saving}
-        className="min-h-[48px]"
-      >
-        {saving ? 'Saving...' : 'Save Preferences'}
-      </Button>
     </div>
   )
 }
