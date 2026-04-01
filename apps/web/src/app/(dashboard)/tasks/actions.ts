@@ -463,7 +463,7 @@ function getTimezoneOffsetMs(date: Date, timezone: string): number {
     timeZone: timezone,
     year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', second: '2-digit',
-    hour12: false,
+    hourCycle: 'h23',
   })
   const parts = formatter.formatToParts(date)
   const get = (type: string) => parts.find(p => p.type === type)?.value || '0'

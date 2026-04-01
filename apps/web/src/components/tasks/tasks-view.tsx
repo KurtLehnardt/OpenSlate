@@ -132,15 +132,16 @@ export function TasksView({ initialTasks, initialCompletions }: TasksViewProps) 
   async function handleToggleComplete(task: TaskWithMember, forMemberId?: string) {
     const memberId = forMemberId ?? currentMember.id
 
-    // Block rapid clicks on the same task
-    if (pendingToggles.current.has(task.id)) return
-    pendingToggles.current.add(task.id)
+    // Block rapid clicks on the same task+member combo
+    const toggleKey = `${task.id}:${memberId}`
+    if (pendingToggles.current.has(toggleKey)) return
+    pendingToggles.current.add(toggleKey)
 
     const existing = completions.find((c) => c.task_id === task.id && c.member_id === memberId)
     if (existing) {
       // Skip if it's an optimistic entry (server doesn't know about it yet)
       if (existing.id.startsWith('optimistic-')) {
-        pendingToggles.current.delete(task.id)
+        pendingToggles.current.delete(toggleKey)
         return
       }
       // Optimistic: remove completion immediately
@@ -155,7 +156,7 @@ export function TasksView({ initialTasks, initialCompletions }: TasksViewProps) 
         ])
         if (tasksResult.tasks) setTasks(tasksResult.tasks as TaskWithMember[])
         if (completionsResult.completions) setCompletions(completionsResult.completions)
-        pendingToggles.current.delete(task.id)
+        pendingToggles.current.delete(toggleKey)
       })
     } else {
       // Optimistic: add completion immediately
@@ -186,7 +187,7 @@ export function TasksView({ initialTasks, initialCompletions }: TasksViewProps) 
         ])
         if (tasksResult.tasks) setTasks(tasksResult.tasks as TaskWithMember[])
         if (completionsResult.completions) setCompletions(completionsResult.completions)
-        pendingToggles.current.delete(task.id)
+        pendingToggles.current.delete(toggleKey)
       })
     }
   }
