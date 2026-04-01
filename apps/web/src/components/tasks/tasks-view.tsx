@@ -129,16 +129,19 @@ export function TasksView({ initialTasks, initialCompletions }: TasksViewProps) 
   // Track in-flight toggles to prevent rapid double-clicks
   const pendingToggles = useRef(new Set<string>())
 
-  async function handleToggleComplete(task: TaskWithMember) {
-    // Block rapid clicks on the same task
-    if (pendingToggles.current.has(task.id)) return
-    pendingToggles.current.add(task.id)
+  async function handleToggleComplete(task: TaskWithMember, forMemberId?: string) {
+    const memberId = forMemberId ?? currentMember.id
 
-    const existing = getCompletionForTask(task.id)
+    // Block rapid clicks on the same task+member combo
+    const toggleKey = `${task.id}:${memberId}`
+    if (pendingToggles.current.has(toggleKey)) return
+    pendingToggles.current.add(toggleKey)
+
+    const existing = completions.find((c) => c.task_id === task.id && c.member_id === memberId)
     if (existing) {
       // Skip if it's an optimistic entry (server doesn't know about it yet)
       if (existing.id.startsWith('optimistic-')) {
-        pendingToggles.current.delete(task.id)
+        pendingToggles.current.delete(toggleKey)
         return
       }
       // Optimistic: remove completion immediately
@@ -153,14 +156,14 @@ export function TasksView({ initialTasks, initialCompletions }: TasksViewProps) 
         ])
         if (tasksResult.tasks) setTasks(tasksResult.tasks as TaskWithMember[])
         if (completionsResult.completions) setCompletions(completionsResult.completions)
-        pendingToggles.current.delete(task.id)
+        pendingToggles.current.delete(toggleKey)
       })
     } else {
       // Optimistic: add completion immediately
       const optimisticCompletion: TaskCompletion = {
         id: `optimistic-${task.id}`,
         task_id: task.id,
-        member_id: currentMember.id,
+        member_id: memberId,
         completed_at: new Date().toISOString(),
         stars_earned: task.star_value,
       }
@@ -169,7 +172,7 @@ export function TasksView({ initialTasks, initialCompletions }: TasksViewProps) 
       setAnimatingStarValue(task.star_value)
       setStarAnimTaskId(task.id)
       startTransition(async () => {
-        const result = await completeTask(task.id, currentMember.id)
+        const result = await completeTask(task.id, memberId)
         if (result.error) {
           // Revert optimistic — but don't toast for "already completed" (race condition)
           if (!result.error.includes('already completed')) {
@@ -184,7 +187,7 @@ export function TasksView({ initialTasks, initialCompletions }: TasksViewProps) 
         ])
         if (tasksResult.tasks) setTasks(tasksResult.tasks as TaskWithMember[])
         if (completionsResult.completions) setCompletions(completionsResult.completions)
-        pendingToggles.current.delete(task.id)
+        pendingToggles.current.delete(toggleKey)
       })
     }
   }
