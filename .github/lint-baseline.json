@@ -1,11 +1,11 @@
 {
   "@skylite/web": {
-    "errors": 65,
-    "warnings": 38
+    "errors": 64,
+    "warnings": 39
   },
   "@skylite/mobile": {
     "errors": 0,
-    "warnings": 19
+    "warnings": 0
   },
   "@skylite/shared": {
     "errors": 0,

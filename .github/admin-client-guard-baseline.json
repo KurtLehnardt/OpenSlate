@@ -1,25 +1,91 @@
 {
-  "total": 58,
+  "_README": [
+    "Baseline for .github/scripts/check-admin-client-guards.mjs. Only `total` and",
+    "`byFile` are read by the script; `_README` and `_exemptions` are notes for",
+    "humans and are IGNORED at runtime.",
+    "",
+    "WARNING: running the script with --update rewrites this file as {total, byFile}",
+    "and DROPS these notes. Re-add them by hand after any --update.",
+    "",
+    "`_exemptions` records why the entries added on 2026-09-15 are counted rather",
+    "than fixed: each was read in full and found to be genuinely guarded, by a",
+    "mechanism the script's heuristic cannot see. They are baseline entries, not",
+    "known vulnerabilities. Entries predating that date were never individually",
+    "assessed -- absence from `_exemptions` means unreviewed, not unsafe."
+  ],
+
+  "total": 66,
   "byFile": {
     "apps/web/src/app/(auth)/invite/accept/actions.ts": 1,
     "apps/web/src/app/(dashboard)/calendar/actions.ts": 3,
     "apps/web/src/app/(dashboard)/devices/actions.ts": 5,
-    "apps/web/src/app/(dashboard)/household/actions.ts": 3,
+    "apps/web/src/app/(dashboard)/household/actions.ts": 2,
     "apps/web/src/app/(dashboard)/household/members/actions.ts": 3,
     "apps/web/src/app/(dashboard)/household/notifications/actions.ts": 3,
     "apps/web/src/app/(dashboard)/household/settings/synced-calendar-actions.ts": 3,
     "apps/web/src/app/(dashboard)/lists/actions.ts": 9,
     "apps/web/src/app/(dashboard)/lists/grocery-actions.ts": 4,
     "apps/web/src/app/(dashboard)/meals/actions.ts": 2,
-    "apps/web/src/app/(dashboard)/photos/actions.ts": 2,
+    "apps/web/src/app/(dashboard)/photos/actions.ts": 1,
     "apps/web/src/app/(dashboard)/rewards/actions.ts": 7,
     "apps/web/src/app/(dashboard)/tasks/actions.ts": 5,
     "apps/web/src/app/api/calendar-sync/google/disconnect/route.ts": 1,
     "apps/web/src/app/api/calendar-sync/outlook/disconnect/route.ts": 1,
+    "apps/web/src/app/api/cron/calendar-sync/route.ts": 1,
+    "apps/web/src/app/api/cron/notifications/route.ts": 1,
+    "apps/web/src/app/api/cron/task-digest/route.ts": 1,
     "apps/web/src/app/api/import/email/route.ts": 1,
     "apps/web/src/app/onboarding/actions.ts": 1,
+    "apps/web/src/lib/billing/webhook-store.ts": 1,
+    "apps/web/src/lib/entitlements.ts": 1,
+    "apps/web/src/lib/google-drive.ts": 1,
     "apps/web/src/lib/google-photos.ts": 1,
+    "apps/web/src/lib/grocery.ts": 1,
     "apps/web/src/lib/invites.ts": 1,
-    "apps/web/src/lib/push.ts": 2
+    "apps/web/src/lib/push.ts": 2,
+    "apps/web/src/lib/usage.ts": 3
+  },
+
+  "_exemptions": {
+    "apps/web/src/app/api/cron/calendar-sync/route.ts:31": {
+      "verdict": "guarded -- machine-to-machine, not user-facing",
+      "why": "GET() requires CRON_SECRET and compares `Bearer <secret>` with crypto.timingSafeEqual over byte-length-matched Buffers, returning 401 before createAdminClient() is reached. There is no user session on this route, so a membership check has nothing to check.",
+      "why_the_script_misses_it": "WINDOW is 15 lines. The literal CRON_SECRET sits at lines 13 and 15, just outside the line 16-46 window. The fallback /authorization...Bearer/ regex allows only 80 characters between the two words; a three-line explanatory comment about UTF-16 byte lengths sits between them."
+    },
+    "apps/web/src/app/api/cron/notifications/route.ts:50": {
+      "verdict": "guarded -- machine-to-machine, not user-facing",
+      "why": "Identical CRON_SECRET + timingSafeEqual gate, 401 before the admin client is created.",
+      "why_the_script_misses_it": "Same two causes: CRON_SECRET at lines 32/34 falls outside the 35-65 window, and the same comment separates `authorization` from `Bearer` by more than 80 characters."
+    },
+    "apps/web/src/app/api/cron/task-digest/route.ts:50": {
+      "verdict": "guarded -- machine-to-machine, not user-facing",
+      "why": "Identical CRON_SECRET + timingSafeEqual gate, 401 before the admin client is created.",
+      "why_the_script_misses_it": "Same as the other two cron routes."
+    },
+    "apps/web/src/lib/google-drive.ts:18": {
+      "verdict": "guarded -- the check is present, keyed on a column the script does not look for",
+      "why": "getActiveDriveToken(memberId, householdId) reads members, then returns null unless tokenOwner.household_id === householdId. This is the defense-in-depth check PR #20 pushed into the helper, on top of the caller's own authorization.",
+      "why_the_script_misses_it": "KEYED_ON_USER requires `.eq('user_id', ...)`. The lookup here is `.eq('id', memberId)` followed by an explicit household_id comparison, so MEMBERS_TABLE matches but KEYED_ON_USER does not."
+    },
+    "apps/web/src/lib/grocery.ts:289": {
+      "verdict": "guarded by callers -- library helper, no session of its own",
+      "why": "normalizeGroceryItems(items, householdId) is a pure helper. Both call sites (previewGroceryExport, previewMealPlanGroceryExport in lists/grocery-actions.ts) open with `await requireHouseholdMember(householdId)`, which does auth.getUser() then a members lookup on household_id + user_id and throws when no row comes back.",
+      "why_the_script_misses_it": "The helper has no session to check, so the guard lives one frame up the stack -- outside any +/-15-line window."
+    },
+    "apps/web/src/lib/billing/webhook-store.ts:21": {
+      "verdict": "guarded -- Stripe signature, and service-role by necessity",
+      "why": "The sole caller is POST /api/webhooks/stripe, which calls verifyStripeSignature() over the raw body and returns 400 before createWebhookStore() runs. A webhook carries a Stripe signature, not a cookie, so no RLS-scoped client can exist. Migration 00033 revokes anon/authenticated writes on subscriptions and usage_counters and 00030 revoked UPDATE on households.is_premium, making this module their only writer -- deliberately, since before 00030 any household admin could self-grant premium from the browser console.",
+      "why_the_script_misses_it": "M2M_GATE matches the identifier `verifySignature`; this codebase's function is named `verifyStripeSignature`, and it is called from the route rather than this module."
+    },
+    "apps/web/src/lib/entitlements.ts:68": {
+      "verdict": "guarded by callers -- library helper, no session of its own",
+      "why": "getEntitlementUncached(householdId) reads one subscriptions row for an already-authorized household and returns a fail-closed free-tier entitlement on error. Callers (photos/actions.ts, photos/page.tsx) authorize first.",
+      "why_the_script_misses_it": "Same shape as grocery.ts -- the guard is in the caller, outside the window."
+    },
+    "apps/web/src/lib/usage.ts:98,211,321": {
+      "verdict": "guarded by callers -- library helpers, no session of their own",
+      "why": "reserveUsage, recordUsage and getUsageSummary all take an already-authorized householdId and touch only usage_counters / usage_events for that household. Callers authorize first -- e.g. import/actions.ts getRemainingImports() runs verifyMembership(admin, householdId, user.id) before getUsageSummary(), and meteredAiCall sites in meals/actions.ts pass a callerMember resolved by the action's own membership check.",
+      "why_the_script_misses_it": "Same shape -- the guard is in the caller. Note the script DOES recognise `verifyMembership` via NAMED_GUARD, which is why the call sites themselves are not flagged; only these helpers are."
+    }
   }
 }
