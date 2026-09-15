@@ -8,11 +8,16 @@ import {
   PanResponder,
   useWindowDimensions,
 } from 'react-native'
+import { Ionicons } from '@expo/vector-icons'
+import { useAppTheme } from '../../theme'
 
 const HOUR_HEIGHT = 60
 const TIME_GUTTER_WIDTH = 56
 const TOTAL_HEIGHT = HOUR_HEIGHT * 24
 const SWIPE_THRESHOLD = 50
+const MINUTES_PER_DAY = 24 * 60
+const MIN_BLOCK_HEIGHT = 24
+const CHIP_HIT_SLOP = { top: 10, bottom: 10, left: 6, right: 6 }
 
 interface CalendarEvent {
   id: string
@@ -33,6 +38,15 @@ interface DayViewProps {
   onDayChange: (date: Date) => void
 }
 
+/** An event clipped to the rendered day. See WeekView for the same shape. */
+interface DaySegment {
+  event: CalendarEvent
+  top: number
+  height: number
+  continuesBefore: boolean
+  continuesAfter: boolean
+}
+
 function isSameDay(a: Date, b: Date): boolean {
   return (
     a.getFullYear() === b.getFullYear() &&
@@ -41,8 +55,8 @@ function isSameDay(a: Date, b: Date): boolean {
   )
 }
 
-function getEventColor(event: CalendarEvent): string {
-  return event.color_override || event.members?.color || '#3B82F6'
+function getEventColor(event: CalendarEvent, fallback: string): string {
+  return event.color_override || event.members?.color || fallback
 }
 
 function formatHour(hour: number): string {
@@ -72,14 +86,21 @@ function formatDayHeader(date: Date): string {
   return `${days[date.getDay()]}, ${months[date.getMonth()]} ${date.getDate()}`
 }
 
+/** Resolve an event's end. Falls back to +1h, and never lets end precede start. */
+function resolveEnd(event: CalendarEvent, start: Date): Date {
+  const end = event.end_time ? new Date(event.end_time) : new Date(start.getTime() + 3600000)
+  if (Number.isNaN(end.getTime()) || end.getTime() <= start.getTime()) {
+    return new Date(start.getTime() + 3600000)
+  }
+  return end
+}
+
 function computeOverlapLayout(
-  items: Array<{ event: CalendarEvent; top: number; height: number }>
-): Array<{ event: CalendarEvent; top: number; height: number; col: number; totalCols: number }> {
+  items: DaySegment[]
+): Array<DaySegment & { col: number; totalCols: number }> {
   if (items.length === 0) return []
   const sorted = [...items].sort((a, b) => a.top - b.top)
-  const result: Array<{
-    event: CalendarEvent; top: number; height: number; col: number; totalCols: number
-  }> = []
+  const result: Array<DaySegment & { col: number; totalCols: number }> = []
 
   const groups: Array<typeof sorted> = []
   let currentGroup = [sorted[0]]
@@ -112,6 +133,7 @@ export default function DayView({
   onDayChange,
 }: DayViewProps) {
   const { width: screenWidth } = useWindowDimensions()
+  const { accent, colors } = useAppTheme()
   const eventAreaWidth = useMemo(() => screenWidth - TIME_GUTTER_WIDTH - 16, [screenWidth])
   const scrollRef = useRef<ScrollView>(null)
   const [currentTime, setCurrentTime] = useState(new Date())
@@ -150,39 +172,68 @@ export default function DayView({
     [navigateDay]
   )
 
-  const { allDayEvents, timedEvents } = useMemo(() => {
-    const dayStart = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), selectedDate.getDate())
-    const dayEnd = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), selectedDate.getDate(), 23, 59, 59)
+  /**
+   * Split events into all-day chips and timed segments clipped to this day.
+   *
+   * Clipping before measuring is what keeps an overnight event honest: a
+   * 23:00 -> 01:00 event measured from its own start hour would yield
+   * `endMinutes - startMinutes = 60 - 1380 = -1320`, which the old
+   * `Math.max(..., 24)` silently turned into a 24px sliver. Measured from the
+   * rendered day's midnight it is a real 23:00-24:00 block on the start day and
+   * a real 00:00-01:00 block on the next.
+   */
+  const { allDayEvents, layoutEvents } = useMemo(() => {
+    const dayStart = new Date(
+      selectedDate.getFullYear(),
+      selectedDate.getMonth(),
+      selectedDate.getDate()
+    )
+    // Exclusive: an event ending exactly at midnight belongs to the day ending.
+    const dayEnd = new Date(
+      selectedDate.getFullYear(),
+      selectedDate.getMonth(),
+      selectedDate.getDate() + 1
+    )
 
     const allDay: CalendarEvent[] = []
-    const timed: CalendarEvent[] = []
+    const segments: DaySegment[] = []
 
     for (const event of events) {
       const start = new Date(event.start_time)
-      const end = event.end_time ? new Date(event.end_time) : start
-      if (start <= dayEnd && end >= dayStart) {
-        if (event.all_day) {
-          allDay.push(event)
-        } else {
-          timed.push(event)
-        }
-      }
-    }
-    return { allDayEvents: allDay, timedEvents: timed }
-  }, [events, selectedDate])
+      if (Number.isNaN(start.getTime())) continue
 
-  const layoutEvents = useMemo(() => {
-    const positioned = timedEvents.map((event) => {
-      const start = new Date(event.start_time)
-      const end = event.end_time ? new Date(event.end_time) : new Date(start.getTime() + 3600000)
-      const startMinutes = start.getHours() * 60 + start.getMinutes()
-      const endMinutes = end.getHours() * 60 + end.getMinutes()
-      const top = (startMinutes / 60) * HOUR_HEIGHT
-      const height = Math.max(((endMinutes - startMinutes) / 60) * HOUR_HEIGHT, 24)
-      return { event, top, height }
-    })
-    return computeOverlapLayout(positioned)
-  }, [timedEvents])
+      if (event.all_day) {
+        const allDayEnd = event.end_time ? new Date(event.end_time) : start
+        if (start < dayEnd && allDayEnd >= dayStart) allDay.push(event)
+        continue
+      }
+
+      const end = resolveEnd(event, start)
+      if (!(start < dayEnd && end > dayStart)) continue
+
+      const segStart = start > dayStart ? start : dayStart
+      const segEnd = end < dayEnd ? end : dayEnd
+
+      const startMinutes = Math.min(
+        MINUTES_PER_DAY,
+        Math.max(0, (segStart.getTime() - dayStart.getTime()) / 60000)
+      )
+      const endMinutes = Math.min(
+        MINUTES_PER_DAY,
+        Math.max(startMinutes, (segEnd.getTime() - dayStart.getTime()) / 60000)
+      )
+
+      segments.push({
+        event,
+        top: (startMinutes / 60) * HOUR_HEIGHT,
+        height: Math.max(((endMinutes - startMinutes) / 60) * HOUR_HEIGHT, MIN_BLOCK_HEIGHT),
+        continuesBefore: start < dayStart,
+        continuesAfter: end > dayEnd,
+      })
+    }
+
+    return { allDayEvents: allDay, layoutEvents: computeOverlapLayout(segments) }
+  }, [events, selectedDate])
 
   const isToday = isSameDay(selectedDate, new Date())
   const currentTimeTop = useMemo(() => {
@@ -199,9 +250,9 @@ export default function DayView({
           accessibilityLabel="Previous day"
           accessibilityRole="button"
         >
-          <Text style={styles.navText}>{'<'}</Text>
+          <Ionicons name="chevron-back" size={22} color={accent} />
         </TouchableOpacity>
-        <Text style={[styles.headerText, isToday && styles.todayHeaderText]}>
+        <Text style={[styles.headerText, isToday && { color: accent }]}>
           {formatDayHeader(selectedDate)}
         </Text>
         <TouchableOpacity
@@ -210,7 +261,7 @@ export default function DayView({
           accessibilityLabel="Next day"
           accessibilityRole="button"
         >
-          <Text style={styles.navText}>{'>'}</Text>
+          <Ionicons name="chevron-forward" size={22} color={accent} />
         </TouchableOpacity>
       </View>
 
@@ -221,8 +272,9 @@ export default function DayView({
           {allDayEvents.map((event) => (
             <TouchableOpacity
               key={event.id}
-              style={[styles.allDayChip, { backgroundColor: getEventColor(event) }]}
+              style={[styles.allDayChip, { backgroundColor: getEventColor(event, accent) }]}
               onPress={() => onSelectEvent(event)}
+              hitSlop={CHIP_HIT_SLOP}
               accessibilityLabel={`${event.title}, all day`}
               accessibilityRole="button"
             >
@@ -252,12 +304,17 @@ export default function DayView({
           ))}
 
           {/* Event blocks */}
-          {layoutEvents.map(({ event, top, height, col, totalCols }) => {
+          {layoutEvents.map(({ event, top, height, col, totalCols, continuesBefore, continuesAfter }) => {
             const colWidth = eventAreaWidth / totalCols
             const left = TIME_GUTTER_WIDTH + col * colWidth
             const start = new Date(event.start_time)
             const end = event.end_time ? new Date(event.end_time) : null
             const memberName = event.members?.name || ''
+            const continuation = continuesBefore
+              ? ', continued from previous day'
+              : continuesAfter
+              ? ', continues next day'
+              : ''
 
             return (
               <TouchableOpacity
@@ -269,14 +326,18 @@ export default function DayView({
                     left,
                     width: colWidth - 4,
                     height,
-                    backgroundColor: getEventColor(event),
+                    backgroundColor: getEventColor(event, accent),
                   },
+                  continuesBefore && styles.continuesBefore,
+                  continuesAfter && styles.continuesAfter,
                 ]}
                 onPress={() => onSelectEvent(event)}
-                accessibilityLabel={`${event.title}, ${formatTimeRange(start, end)}${memberName ? `, ${memberName}` : ''}`}
+                accessibilityLabel={`${event.title}, ${formatTimeRange(start, end)}${memberName ? `, ${memberName}` : ''}${continuation}`}
                 accessibilityRole="button"
               >
-                <Text style={styles.eventTitle} numberOfLines={1}>{event.title}</Text>
+                <Text style={styles.eventTitle} numberOfLines={1}>
+                  {continuesBefore ? `… ${event.title}` : event.title}
+                </Text>
                 {height > 36 && (
                   <Text style={styles.eventTime} numberOfLines={1}>
                     {formatTimeRange(start, end)}
@@ -297,8 +358,8 @@ export default function DayView({
               style={[styles.currentTimeLine, { top: currentTimeTop }]}
               pointerEvents="none"
             >
-              <View style={styles.currentTimeDot} />
-              <View style={styles.currentTimeBar} />
+              <View style={[styles.currentTimeDot, { backgroundColor: colors.currentTime }]} />
+              <View style={[styles.currentTimeBar, { backgroundColor: colors.currentTime }]} />
             </View>
           )}
         </View>
@@ -327,18 +388,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  navText: {
-    fontSize: 20,
-    fontWeight: '600',
-    color: '#3B82F6',
-  },
   headerText: {
     fontSize: 16,
     fontWeight: '600',
     color: '#111',
-  },
-  todayHeaderText: {
-    color: '#3B82F6',
   },
   allDaySection: {
     flexDirection: 'row',
@@ -403,6 +456,14 @@ const styles = StyleSheet.create({
     borderLeftWidth: 4,
     borderLeftColor: 'rgba(0,0,0,0.15)',
   },
+  continuesBefore: {
+    borderTopLeftRadius: 0,
+    borderTopRightRadius: 0,
+  },
+  continuesAfter: {
+    borderBottomLeftRadius: 0,
+    borderBottomRightRadius: 0,
+  },
   eventTitle: {
     fontSize: 13,
     fontWeight: '600',
@@ -430,11 +491,9 @@ const styles = StyleSheet.create({
     width: 10,
     height: 10,
     borderRadius: 5,
-    backgroundColor: '#EF4444',
   },
   currentTimeBar: {
     flex: 1,
     height: 2,
-    backgroundColor: '#EF4444',
   },
 })

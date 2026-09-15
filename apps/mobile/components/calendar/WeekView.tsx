@@ -8,11 +8,15 @@ import {
   PanResponder,
   useWindowDimensions,
 } from 'react-native'
+import { useAppTheme } from '../../theme'
 
 const HOUR_HEIGHT = 60
 const TIME_GUTTER_WIDTH = 50
 const TOTAL_HEIGHT = HOUR_HEIGHT * 24
 const SWIPE_THRESHOLD = 50
+const MINUTES_PER_DAY = 24 * 60
+const MIN_BLOCK_HEIGHT = 20
+const CHIP_HIT_SLOP = { top: 12, bottom: 12, left: 6, right: 6 }
 
 interface CalendarEvent {
   id: string
@@ -28,18 +32,26 @@ interface CalendarEvent {
 
 interface WeekViewProps {
   events: CalendarEvent[]
-  selectedDate: Date
   onSelectEvent: (event: CalendarEvent) => void
   onCreateAtTime: (date: Date, hour: number, minute: number) => void
   currentWeekStart: Date
   onWeekChange: (date: Date) => void
 }
 
-function getWeekStart(date: Date): Date {
-  const d = new Date(date)
-  d.setDate(d.getDate() - d.getDay())
-  d.setHours(0, 0, 0, 0)
-  return d
+/**
+ * One event clipped to a single rendered day. A multi-day or overnight event
+ * produces one segment per day it covers, each positioned from that day's
+ * midnight rather than from the event's original start hour.
+ */
+interface DaySegment {
+  event: CalendarEvent
+  /** Offset from the rendered day's midnight, in pixels. */
+  top: number
+  height: number
+  /** True when the event started before this day (render as a continuation). */
+  continuesBefore: boolean
+  /** True when the event runs past this day's end. */
+  continuesAfter: boolean
 }
 
 function isSameDay(a: Date, b: Date): boolean {
@@ -50,8 +62,8 @@ function isSameDay(a: Date, b: Date): boolean {
   )
 }
 
-function getEventColor(event: CalendarEvent): string {
-  return event.color_override || event.members?.color || '#3B82F6'
+function getEventColor(event: CalendarEvent, fallback: string): string {
+  return event.color_override || event.members?.color || fallback
 }
 
 function formatShortDay(date: Date): string {
@@ -77,20 +89,23 @@ function formatTimeRange(start: Date, end: Date | null): string {
   return `${fmt(start)} to ${fmt(end)}`
 }
 
+/** Resolve an event's end. Falls back to +1h, and never lets end precede start. */
+function resolveEnd(event: CalendarEvent, start: Date): Date {
+  const end = event.end_time ? new Date(event.end_time) : new Date(start.getTime() + 3600000)
+  if (Number.isNaN(end.getTime()) || end.getTime() <= start.getTime()) {
+    return new Date(start.getTime() + 3600000)
+  }
+  return end
+}
+
 /** Compute overlap groups for events on a given day */
 function computeOverlapLayout(
-  dayEvents: Array<{ event: CalendarEvent; top: number; height: number }>
-): Array<{ event: CalendarEvent; top: number; height: number; col: number; totalCols: number }> {
+  dayEvents: DaySegment[]
+): Array<DaySegment & { col: number; totalCols: number }> {
   if (dayEvents.length === 0) return []
 
   const sorted = [...dayEvents].sort((a, b) => a.top - b.top)
-  const result: Array<{
-    event: CalendarEvent
-    top: number
-    height: number
-    col: number
-    totalCols: number
-  }> = []
+  const result: Array<DaySegment & { col: number; totalCols: number }> = []
 
   // Group overlapping events
   const groups: Array<typeof sorted> = []
@@ -119,13 +134,13 @@ function computeOverlapLayout(
 
 export default function WeekView({
   events,
-  selectedDate,
   onSelectEvent,
   onCreateAtTime,
   currentWeekStart,
   onWeekChange,
 }: WeekViewProps) {
   const { width: screenWidth } = useWindowDimensions()
+  const { accent, colors } = useAppTheme()
   const dayColWidth = useMemo(() => (screenWidth - TIME_GUTTER_WIDTH) / 7, [screenWidth])
   const scrollRef = useRef<ScrollView>(null)
   const [currentTime, setCurrentTime] = useState(new Date())
@@ -176,29 +191,62 @@ export default function WeekView({
     [navigateWeek]
   )
 
-  // Separate all-day and timed events per day
+  /**
+   * Bucket events per day, clipping each timed event to that day's bounds.
+   *
+   * A 23:00 -> 01:00 event yields two segments: 23:00-24:00 on the start day
+   * and 00:00-01:00 on the next. A 3-day event yields a full-height segment on
+   * each interior day. Neither can produce a negative height, because the
+   * segment is always measured from the *rendered* day's midnight.
+   */
   const { allDayByDay, timedByDay } = useMemo(() => {
     const allDay: Record<number, CalendarEvent[]> = {}
-    const timed: Record<number, CalendarEvent[]> = {}
+    const timed: Record<number, DaySegment[]> = {}
     for (let i = 0; i < 7; i++) {
       allDay[i] = []
       timed[i] = []
     }
+
     for (const event of events) {
       const start = new Date(event.start_time)
+      if (Number.isNaN(start.getTime())) continue
+
       for (let i = 0; i < 7; i++) {
         const day = weekDays[i]
         if (!day) continue
-        const end = event.end_time ? new Date(event.end_time) : start
         const dayStart = new Date(day.getFullYear(), day.getMonth(), day.getDate())
-        const dayEnd = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 23, 59, 59)
-        if (start <= dayEnd && end >= dayStart) {
-          if (event.all_day) {
-            allDay[i].push(event)
-          } else {
-            timed[i].push(event)
-          }
+        // Exclusive upper bound: an event ending exactly at midnight belongs to
+        // the day that is ending, not the one that is starting.
+        const dayEnd = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1)
+
+        if (event.all_day) {
+          const allDayEnd = event.end_time ? new Date(event.end_time) : start
+          if (start < dayEnd && allDayEnd >= dayStart) allDay[i].push(event)
+          continue
         }
+
+        const end = resolveEnd(event, start)
+        if (!(start < dayEnd && end > dayStart)) continue
+
+        const segStart = start > dayStart ? start : dayStart
+        const segEnd = end < dayEnd ? end : dayEnd
+
+        const startMinutes = Math.min(
+          MINUTES_PER_DAY,
+          Math.max(0, (segStart.getTime() - dayStart.getTime()) / 60000)
+        )
+        const endMinutes = Math.min(
+          MINUTES_PER_DAY,
+          Math.max(startMinutes, (segEnd.getTime() - dayStart.getTime()) / 60000)
+        )
+
+        timed[i].push({
+          event,
+          top: (startMinutes / 60) * HOUR_HEIGHT,
+          height: Math.max(((endMinutes - startMinutes) / 60) * HOUR_HEIGHT, MIN_BLOCK_HEIGHT),
+          continuesBefore: start < dayStart,
+          continuesAfter: end > dayEnd,
+        })
       }
     }
     return { allDayByDay: allDay, timedByDay: timed }
@@ -230,24 +278,19 @@ export default function WeekView({
       {/* Day column headers */}
       <View style={styles.headerRow}>
         <View style={styles.timeGutterHeader} />
-        {weekDays.map((day, i) => (
-          <View
-            key={i}
-            style={[
-              styles.dayHeader,
-              isSameDay(day, new Date()) && styles.todayHeader,
-            ]}
-          >
-            <Text
-              style={[
-                styles.dayHeaderText,
-                isSameDay(day, new Date()) && styles.todayHeaderText,
-              ]}
+        {weekDays.map((day, i) => {
+          const today = isSameDay(day, new Date())
+          return (
+            <View
+              key={i}
+              style={[styles.dayHeader, today && { backgroundColor: colors.primaryLight }]}
             >
-              {formatShortDay(day)}
-            </Text>
-          </View>
-        ))}
+              <Text style={[styles.dayHeaderText, today && { color: accent, fontWeight: '700' }]}>
+                {formatShortDay(day)}
+              </Text>
+            </View>
+          )
+        })}
       </View>
 
       {/* All-day events row */}
@@ -262,9 +305,10 @@ export default function WeekView({
                 <TouchableOpacity
                   key={event.id}
                   onPress={() => onSelectEvent(event)}
+                  hitSlop={CHIP_HIT_SLOP}
                   style={[
                     styles.allDayChip,
-                    { backgroundColor: getEventColor(event) },
+                    { backgroundColor: getEventColor(event, accent) },
                   ]}
                   accessibilityLabel={`${event.title}, all day`}
                   accessibilityRole="button"
@@ -309,27 +353,21 @@ export default function WeekView({
             ))}
           </View>
 
-          {/* Event blocks */}
-          {weekDays.map((day, dayIndex) => {
-            const dayTimed = timedByDay[dayIndex] || []
-            const positioned = dayTimed.map((event) => {
-              const start = new Date(event.start_time)
-              const end = event.end_time ? new Date(event.end_time) : new Date(start.getTime() + 3600000)
-              const startMinutes = start.getHours() * 60 + start.getMinutes()
-              const endMinutes = end.getHours() * 60 + end.getMinutes()
-              const top = (startMinutes / 60) * HOUR_HEIGHT
-              const height = Math.max(((endMinutes - startMinutes) / 60) * HOUR_HEIGHT, 20)
-              return { event, top, height }
-            })
+          {/* Event blocks — one per (event, day) segment */}
+          {weekDays.map((_, dayIndex) => {
+            const layout = computeOverlapLayout(timedByDay[dayIndex] || [])
 
-            const layout = computeOverlapLayout(positioned)
-
-            return layout.map(({ event, top, height, col, totalCols }) => {
+            return layout.map(({ event, top, height, col, totalCols, continuesBefore, continuesAfter }) => {
               const colWidth = dayColWidth / totalCols
               const left = TIME_GUTTER_WIDTH + dayIndex * dayColWidth + col * colWidth
               const start = new Date(event.start_time)
               const end = event.end_time ? new Date(event.end_time) : null
               const memberName = event.members?.name || ''
+              const continuation = continuesBefore
+                ? ', continued from previous day'
+                : continuesAfter
+                ? ', continues next day'
+                : ''
 
               return (
                 <TouchableOpacity
@@ -341,15 +379,19 @@ export default function WeekView({
                       left,
                       width: colWidth - 2,
                       height,
-                      backgroundColor: getEventColor(event),
+                      backgroundColor: getEventColor(event, accent),
                     },
+                    // Square off the edge that runs into the day boundary so the
+                    // block reads as continuing rather than ending there.
+                    continuesBefore && styles.continuesBefore,
+                    continuesAfter && styles.continuesAfter,
                   ]}
                   onPress={() => onSelectEvent(event)}
-                  accessibilityLabel={`${event.title}, ${formatTimeRange(start, end)}${memberName ? `, ${memberName}` : ''}`}
+                  accessibilityLabel={`${event.title}, ${formatTimeRange(start, end)}${memberName ? `, ${memberName}` : ''}${continuation}`}
                   accessibilityRole="button"
                 >
                   <Text style={styles.eventBlockTitle} numberOfLines={1}>
-                    {event.title}
+                    {continuesBefore ? `… ${event.title}` : event.title}
                   </Text>
                   {height > 30 && (
                     <Text style={styles.eventBlockTime} numberOfLines={1}>
@@ -405,17 +447,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 8,
   },
-  todayHeader: {
-    backgroundColor: '#EFF6FF',
-  },
   dayHeaderText: {
     fontSize: 12,
     fontWeight: '600',
     color: '#666',
-  },
-  todayHeaderText: {
-    color: '#3B82F6',
-    fontWeight: '700',
   },
   allDayRow: {
     flexDirection: 'row',
@@ -500,6 +535,14 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderLeftWidth: 3,
     borderLeftColor: 'rgba(0,0,0,0.15)',
+  },
+  continuesBefore: {
+    borderTopLeftRadius: 0,
+    borderTopRightRadius: 0,
+  },
+  continuesAfter: {
+    borderBottomLeftRadius: 0,
+    borderBottomRightRadius: 0,
   },
   eventBlockTitle: {
     fontSize: 11,

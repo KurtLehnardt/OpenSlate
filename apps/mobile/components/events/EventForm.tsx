@@ -12,6 +12,8 @@ import {
   Alert,
   ActionSheetIOS,
 } from 'react-native'
+import { Ionicons } from '@expo/vector-icons'
+import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
 import {
   generate5MinIntervals,
   addMinutesToTime,
@@ -94,6 +96,7 @@ export default function EventForm({
   onDelete,
   onCancel,
 }: EventFormProps) {
+  const { accent, colors } = useAppTheme()
   const isEditing = !!initialValues?.id
 
   const now = new Date()
@@ -187,8 +190,23 @@ export default function EventForm({
     (time: string) => {
       setEndTime(time)
       setShowEndTimePicker(false)
+
+      // Picking an end time at or before the start time on the same day means
+      // the user wants an overnight event — roll the end date forward rather
+      // than leaving a range that ends before it begins.
+      if (endDate === startDate) {
+        const toMins = (t: string) => {
+          const [h, m] = t.split(':').map(Number)
+          return h * 60 + m
+        }
+        if (toMins(time) <= toMins(startTime)) {
+          const sd = new Date(startDate + 'T00:00:00')
+          sd.setDate(sd.getDate() + 1)
+          setEndDate(formatDateForInput(sd))
+        }
+      }
     },
-    []
+    [startDate, startTime, endDate]
   )
 
   const handleSave = useCallback(
@@ -203,7 +221,24 @@ export default function EventForm({
         : `${startDate}T${startTime}:00`
       const endISO = allDay
         ? `${endDate || startDate}T23:59:59`
-        : `${endDate}T${endTime}:00`
+        : `${endDate || startDate}T${endTime}:00`
+
+      // Backstop: never let an event be saved that ends before it begins.
+      // Downstream the calendar measures blocks from these two values, so a
+      // reversed range renders as a negative-height sliver rather than an error.
+      const startAt = new Date(startISO)
+      const endAt = new Date(endISO)
+      if (Number.isNaN(startAt.getTime()) || Number.isNaN(endAt.getTime())) {
+        Alert.alert('Invalid Date', 'Please check the start and end date and time.')
+        return
+      }
+      if (endAt.getTime() <= startAt.getTime()) {
+        Alert.alert(
+          'Invalid Time Range',
+          'The event must end after it starts. Move the end date to the next day for an overnight event.'
+        )
+        return
+      }
 
       onSave(
         {
@@ -322,6 +357,8 @@ export default function EventForm({
             style={styles.pickerButton}
             onPress={() => togglePicker('startDate', showStartDatePicker)}
             accessibilityLabel={`Start date: ${formatDisplayDate(new Date(startDate + 'T00:00:00'))}`}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showStartDatePicker }}
           >
             <Text style={styles.pickerButtonText}>
               {formatDisplayDate(new Date(startDate + 'T00:00:00'))}
@@ -333,13 +370,17 @@ export default function EventForm({
                 const d = new Date()
                 d.setDate(d.getDate() + i - 7)
                 const val = formatDateForInput(d)
+                const selected = val === startDate
                 return (
                   <TouchableOpacity
                     key={val}
-                    style={[styles.dateChip, val === startDate && styles.dateChipActive]}
+                    style={[styles.dateChip, selected && { backgroundColor: accent }]}
                     onPress={() => { setStartDate(val); setShowStartDatePicker(false) }}
+                    accessibilityRole="button"
+                    accessibilityLabel={formatDisplayDate(d)}
+                    accessibilityState={{ selected }}
                   >
-                    <Text style={[styles.dateChipText, val === startDate && styles.dateChipTextActive]}>
+                    <Text style={[styles.dateChipText, selected && styles.dateChipTextActive]}>
                       {formatDisplayDate(d)}
                     </Text>
                   </TouchableOpacity>
@@ -357,34 +398,79 @@ export default function EventForm({
               style={styles.pickerButton}
               onPress={() => togglePicker('startTime', showStartTimePicker)}
               accessibilityLabel={`Start time: ${formatDisplayTime(startTime)}`}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: showStartTimePicker }}
             >
               <Text style={styles.pickerButtonText}>{formatDisplayTime(startTime)}</Text>
             </TouchableOpacity>
             {showStartTimePicker && (
               <ScrollView style={styles.timePickerScroll} nestedScrollEnabled>
-                {timeIntervals.map((interval) => (
-                  <TouchableOpacity
-                    key={interval.value}
-                    style={[
-                      styles.timeOption,
-                      interval.value === startTime && styles.timeOptionActive,
-                    ]}
-                    onPress={() => handleStartTimeSelect(interval.value)}
-                  >
-                    <Text
+                {timeIntervals.map((interval) => {
+                  const selected = interval.value === startTime
+                  return (
+                    <TouchableOpacity
+                      key={interval.value}
                       style={[
-                        styles.timeOptionText,
-                        interval.value === startTime && styles.timeOptionTextActive,
+                        styles.timeOption,
+                        selected && { backgroundColor: colors.primaryLight },
                       ]}
+                      onPress={() => handleStartTimeSelect(interval.value)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Start at ${interval.label}`}
+                      accessibilityState={{ selected }}
                     >
-                      {interval.label}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
+                      <Text style={[styles.timeOptionText, selected && { color: accent, fontWeight: '600' }]}>
+                        {interval.label}
+                      </Text>
+                    </TouchableOpacity>
+                  )
+                })}
               </ScrollView>
             )}
           </View>
         )}
+
+        {/* End Date — previously unreachable: the picker state existed but no
+            control ever opened it, so overnight and multi-day events could not
+            be expressed at all. */}
+        <View style={styles.field}>
+          <Text style={styles.label}>End Date</Text>
+          <TouchableOpacity
+            style={styles.pickerButton}
+            onPress={() => togglePicker('endDate', showEndDatePicker)}
+            accessibilityLabel={`End date: ${formatDisplayDate(new Date((endDate || startDate) + 'T00:00:00'))}`}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showEndDatePicker }}
+          >
+            <Text style={styles.pickerButtonText}>
+              {formatDisplayDate(new Date((endDate || startDate) + 'T00:00:00'))}
+            </Text>
+          </TouchableOpacity>
+          {showEndDatePicker && (
+            <ScrollView horizontal style={styles.datePickerScroll} showsHorizontalScrollIndicator={false}>
+              {Array.from({ length: 60 }, (_, i) => {
+                const d = new Date(startDate + 'T00:00:00')
+                d.setDate(d.getDate() + i)
+                const val = formatDateForInput(d)
+                const selected = val === endDate
+                return (
+                  <TouchableOpacity
+                    key={val}
+                    style={[styles.dateChip, selected && { backgroundColor: accent }]}
+                    onPress={() => { setEndDate(val); setShowEndDatePicker(false) }}
+                    accessibilityRole="button"
+                    accessibilityLabel={formatDisplayDate(d)}
+                    accessibilityState={{ selected }}
+                  >
+                    <Text style={[styles.dateChipText, selected && styles.dateChipTextActive]}>
+                      {formatDisplayDate(d)}
+                    </Text>
+                  </TouchableOpacity>
+                )
+              })}
+            </ScrollView>
+          )}
+        </View>
 
         {/* End Time (if not all-day) */}
         {!allDay && (
@@ -394,30 +480,33 @@ export default function EventForm({
               style={styles.pickerButton}
               onPress={() => togglePicker('endTime', showEndTimePicker)}
               accessibilityLabel={`End time: ${formatDisplayTime(endTime)}`}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: showEndTimePicker }}
             >
               <Text style={styles.pickerButtonText}>{formatDisplayTime(endTime)}</Text>
             </TouchableOpacity>
             {showEndTimePicker && (
               <ScrollView style={styles.timePickerScroll} nestedScrollEnabled>
-                {timeIntervals.map((interval) => (
-                  <TouchableOpacity
-                    key={interval.value}
-                    style={[
-                      styles.timeOption,
-                      interval.value === endTime && styles.timeOptionActive,
-                    ]}
-                    onPress={() => handleEndTimeSelect(interval.value)}
-                  >
-                    <Text
+                {timeIntervals.map((interval) => {
+                  const selected = interval.value === endTime
+                  return (
+                    <TouchableOpacity
+                      key={interval.value}
                       style={[
-                        styles.timeOptionText,
-                        interval.value === endTime && styles.timeOptionTextActive,
+                        styles.timeOption,
+                        selected && { backgroundColor: colors.primaryLight },
                       ]}
+                      onPress={() => handleEndTimeSelect(interval.value)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`End at ${interval.label}`}
+                      accessibilityState={{ selected }}
                     >
-                      {interval.label}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
+                      <Text style={[styles.timeOptionText, selected && { color: accent, fontWeight: '600' }]}>
+                        {interval.label}
+                      </Text>
+                    </TouchableOpacity>
+                  )
+                })}
               </ScrollView>
             )}
           </View>
@@ -434,9 +523,11 @@ export default function EventForm({
                 return (
                   <TouchableOpacity
                     key={opt.minutes}
-                    style={[styles.durationChip, isActive && styles.durationChipActive]}
+                    style={[styles.durationChip, isActive && { backgroundColor: accent }]}
                     onPress={() => handleDurationSelect(opt.minutes)}
                     accessibilityLabel={`Set duration to ${opt.label}`}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isActive }}
                   >
                     <Text style={[styles.durationChipText, isActive && styles.durationChipTextActive]}>
                       {opt.label}
@@ -466,22 +557,29 @@ export default function EventForm({
             <Text style={styles.label}>Assign To</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.memberRow}>
               <TouchableOpacity
-                style={[styles.memberAvatar, !memberId && styles.memberAvatarActive]}
+                style={[
+                  styles.memberAvatar,
+                  !memberId && [styles.memberAvatarActive, { borderColor: accent }],
+                ]}
                 onPress={() => setMemberId(undefined)}
                 accessibilityLabel="Unassigned"
+                accessibilityRole="button"
+                accessibilityState={{ selected: !memberId }}
               >
-                <Text style={styles.memberInitialText}>-</Text>
+                <Ionicons name="person-outline" size={20} color={colors.textSecondary} />
               </TouchableOpacity>
               {members.map((member) => (
                 <TouchableOpacity
                   key={member.id}
                   style={[
                     styles.memberAvatar,
-                    { backgroundColor: member.color || '#3B82F6' },
-                    memberId === member.id && styles.memberAvatarActive,
+                    { backgroundColor: member.color || accent },
+                    memberId === member.id && [styles.memberAvatarActive, { borderColor: accent }],
                   ]}
                   onPress={() => setMemberId(member.id)}
                   accessibilityLabel={`Assign to ${member.name}`}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: memberId === member.id }}
                 >
                   <Text style={styles.memberInitialText}>
                     {member.name.charAt(0).toUpperCase()}
@@ -499,33 +597,33 @@ export default function EventForm({
             style={styles.pickerButton}
             onPress={() => togglePicker('recurrence', showRecurrencePicker)}
             accessibilityLabel={`Repeat: ${recurrenceLabel}`}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showRecurrencePicker }}
           >
             <Text style={styles.pickerButtonText}>{recurrenceLabel}</Text>
           </TouchableOpacity>
           {showRecurrencePicker && (
             <View style={styles.optionsList}>
-              {RECURRENCE_OPTIONS.map((opt) => (
-                <TouchableOpacity
-                  key={opt.label}
-                  style={[
-                    styles.optionItem,
-                    recurrenceRule === opt.value && styles.optionItemActive,
-                  ]}
-                  onPress={() => {
-                    setRecurrenceRule(opt.value)
-                    setShowRecurrencePicker(false)
-                  }}
-                >
-                  <Text
-                    style={[
-                      styles.optionItemText,
-                      recurrenceRule === opt.value && styles.optionItemTextActive,
-                    ]}
+              {RECURRENCE_OPTIONS.map((opt) => {
+                const selected = recurrenceRule === opt.value
+                return (
+                  <TouchableOpacity
+                    key={opt.label}
+                    style={[styles.optionItem, selected && { backgroundColor: colors.primaryLight }]}
+                    onPress={() => {
+                      setRecurrenceRule(opt.value)
+                      setShowRecurrencePicker(false)
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Repeat ${opt.label}`}
+                    accessibilityState={{ selected }}
                   >
-                    {opt.label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
+                    <Text style={[styles.optionItemText, selected && { color: accent, fontWeight: '600' }]}>
+                      {opt.label}
+                    </Text>
+                  </TouchableOpacity>
+                )
+              })}
             </View>
           )}
         </View>
@@ -537,33 +635,33 @@ export default function EventForm({
             style={styles.pickerButton}
             onPress={() => togglePicker('reminder', showReminderPicker)}
             accessibilityLabel={`Reminder: ${reminderLabel}`}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showReminderPicker }}
           >
             <Text style={styles.pickerButtonText}>{reminderLabel}</Text>
           </TouchableOpacity>
           {showReminderPicker && (
             <View style={styles.optionsList}>
-              {REMINDER_OPTIONS.map((opt) => (
-                <TouchableOpacity
-                  key={opt.label}
-                  style={[
-                    styles.optionItem,
-                    reminderMinutes === opt.value && styles.optionItemActive,
-                  ]}
-                  onPress={() => {
-                    setReminderMinutes(opt.value)
-                    setShowReminderPicker(false)
-                  }}
-                >
-                  <Text
-                    style={[
-                      styles.optionItemText,
-                      reminderMinutes === opt.value && styles.optionItemTextActive,
-                    ]}
+              {REMINDER_OPTIONS.map((opt) => {
+                const selected = reminderMinutes === opt.value
+                return (
+                  <TouchableOpacity
+                    key={opt.label}
+                    style={[styles.optionItem, selected && { backgroundColor: colors.primaryLight }]}
+                    onPress={() => {
+                      setReminderMinutes(opt.value)
+                      setShowReminderPicker(false)
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Reminder ${opt.label}`}
+                    accessibilityState={{ selected }}
                   >
-                    {opt.label}
-                  </Text>
-                </TouchableOpacity>
-              ))}
+                    <Text style={[styles.optionItemText, selected && { color: accent, fontWeight: '600' }]}>
+                      {opt.label}
+                    </Text>
+                  </TouchableOpacity>
+                )
+              })}
             </View>
           )}
         </View>
@@ -585,7 +683,7 @@ export default function EventForm({
         {/* Action Buttons */}
         <View style={styles.actions}>
           <TouchableOpacity
-            style={styles.saveButton}
+            style={[styles.saveButton, { backgroundColor: accent }]}
             onPress={() => isRecurring ? showEditModePrompt('save') : handleSave(undefined)}
             accessibilityLabel="Save event"
             accessibilityRole="button"
@@ -697,11 +795,8 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     backgroundColor: '#F3F4F6',
     marginRight: 6,
-    minHeight: 36,
+    minHeight: MIN_TAP_TARGET,
     justifyContent: 'center',
-  },
-  dateChipActive: {
-    backgroundColor: '#3B82F6',
   },
   dateChipText: {
     fontSize: 13,
@@ -726,16 +821,9 @@ const styles = StyleSheet.create({
     minHeight: 44,
     justifyContent: 'center',
   },
-  timeOptionActive: {
-    backgroundColor: '#EFF6FF',
-  },
   timeOptionText: {
     fontSize: 15,
     color: '#374151',
-  },
-  timeOptionTextActive: {
-    color: '#3B82F6',
-    fontWeight: '600',
   },
   durationRow: {
     flexDirection: 'row',
@@ -746,11 +834,8 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     backgroundColor: '#F3F4F6',
     marginRight: 8,
-    minHeight: 36,
+    minHeight: MIN_TAP_TARGET,
     justifyContent: 'center',
-  },
-  durationChipActive: {
-    backgroundColor: '#3B82F6',
   },
   durationChipText: {
     fontSize: 13,
@@ -776,7 +861,6 @@ const styles = StyleSheet.create({
     borderColor: 'transparent',
   },
   memberAvatarActive: {
-    borderColor: '#3B82F6',
     borderWidth: 3,
   },
   memberInitialText: {
@@ -799,23 +883,15 @@ const styles = StyleSheet.create({
     minHeight: 44,
     justifyContent: 'center',
   },
-  optionItemActive: {
-    backgroundColor: '#EFF6FF',
-  },
   optionItemText: {
     fontSize: 15,
     color: '#374151',
-  },
-  optionItemTextActive: {
-    color: '#3B82F6',
-    fontWeight: '600',
   },
   actions: {
     marginTop: 24,
     gap: 12,
   },
   saveButton: {
-    backgroundColor: '#3B82F6',
     borderRadius: 10,
     paddingVertical: 14,
     alignItems: 'center',

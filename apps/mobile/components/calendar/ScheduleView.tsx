@@ -7,6 +7,7 @@ import {
   StyleSheet,
   ActivityIndicator,
 } from 'react-native'
+import { useAppTheme } from '../../theme'
 
 interface CalendarEvent {
   id: string
@@ -28,8 +29,24 @@ interface ScheduleViewProps {
   isLoadingMore?: boolean
 }
 
-function getEventColor(event: CalendarEvent): string {
-  return event.color_override || event.members?.color || '#3B82F6'
+function getEventColor(event: CalendarEvent, fallback: string): string {
+  return event.color_override || event.members?.color || fallback
+}
+
+/**
+ * Local YYYY-MM-DD key for a Date.
+ *
+ * Section keys, `isToday` and the grouping key must all be derived the same
+ * way. `start_time.slice(0, 10)` reads the *UTC* date out of the stored ISO
+ * string, so at UTC-8 an event at 2026-01-15T03:30:00Z (local Jan 14, 7:30 PM)
+ * grouped under "2026-01-15" while its section key was "2026-01-14" — every
+ * evening event landed in tomorrow's section.
+ */
+function toLocalDateKey(date: Date): string {
+  const y = date.getFullYear()
+  const m = (date.getMonth() + 1).toString().padStart(2, '0')
+  const d = date.getDate().toString().padStart(2, '0')
+  return `${y}-${m}-${d}`
 }
 
 function formatSectionDate(dateStr: string): string {
@@ -85,12 +102,18 @@ export default function ScheduleView({
   onLoadMore,
   isLoadingMore,
 }: ScheduleViewProps) {
+  const { accent, colors } = useAppTheme()
+
   const sections: Section[] = useMemo(() => {
     // Group events by date
     const grouped: Record<string, CalendarEvent[]> = {}
 
     for (const event of events) {
-      const date = event.start_time.slice(0, 10) // YYYY-MM-DD
+      const start = new Date(event.start_time)
+      if (Number.isNaN(start.getTime())) continue
+      // All-day events are stored at local midnight; timed events need the
+      // local calendar day, not the UTC one.
+      const date = toLocalDateKey(start)
       if (!grouped[date]) grouped[date] = []
       grouped[date].push(event)
     }
@@ -105,7 +128,7 @@ export default function ScheduleView({
     const cursor = new Date(startDate)
 
     while (cursor <= endDate) {
-      const key = `${cursor.getFullYear()}-${(cursor.getMonth() + 1).toString().padStart(2, '0')}-${cursor.getDate().toString().padStart(2, '0')}`
+      const key = toLocalDateKey(cursor)
       const dayEvents = grouped[key] || []
       result.push({
         title: formatSectionDate(key),
@@ -119,29 +142,24 @@ export default function ScheduleView({
   }, [events, selectedDate])
 
   const renderSectionHeader = useCallback(
-    ({ section }: { section: Section }) => (
-      <View
-        style={[
-          styles.sectionHeader,
-          isToday(section.dateKey) && styles.todaySectionHeader,
-        ]}
-      >
-        <Text
-          style={[
-            styles.sectionHeaderText,
-            isToday(section.dateKey) && styles.todaySectionHeaderText,
-          ]}
+    ({ section }: { section: Section }) => {
+      const today = isToday(section.dateKey)
+      return (
+        <View
+          style={[styles.sectionHeader, today && { backgroundColor: colors.primaryLight }]}
         >
-          {section.title}
-        </Text>
-        {isToday(section.dateKey) && (
-          <View style={styles.todayBadge}>
-            <Text style={styles.todayBadgeText}>Today</Text>
-          </View>
-        )}
-      </View>
-    ),
-    []
+          <Text style={[styles.sectionHeaderText, today && { color: accent }]}>
+            {section.title}
+          </Text>
+          {today && (
+            <View style={[styles.todayBadge, { backgroundColor: accent }]}>
+              <Text style={styles.todayBadgeText}>Today</Text>
+            </View>
+          )}
+        </View>
+      )
+    },
+    [accent, colors.primaryLight]
   )
 
   const renderItem = useCallback(
@@ -162,7 +180,7 @@ export default function ScheduleView({
           accessibilityLabel={`${event.title}, ${formatTimeRange(event)}${event.location ? `, at ${event.location}` : ''}`}
           accessibilityRole="button"
         >
-          <View style={[styles.colorDot, { backgroundColor: getEventColor(event) }]} />
+          <View style={[styles.colorDot, { backgroundColor: getEventColor(event, accent) }]} />
           <View style={styles.eventContent}>
             <Text style={styles.eventTime}>{formatTimeRange(event)}</Text>
             <Text style={styles.eventTitle} numberOfLines={1}>{event.title}</Text>
@@ -171,7 +189,7 @@ export default function ScheduleView({
             )}
           </View>
           {event.members?.name && (
-            <View style={[styles.memberAvatar, { backgroundColor: event.members.color || '#3B82F6' }]}>
+            <View style={[styles.memberAvatar, { backgroundColor: event.members.color || accent }]}>
               <Text style={styles.memberInitial}>
                 {event.members.name.charAt(0).toUpperCase()}
               </Text>
@@ -180,17 +198,17 @@ export default function ScheduleView({
         </TouchableOpacity>
       )
     },
-    [onSelectEvent]
+    [onSelectEvent, accent]
   )
 
   const renderFooter = useCallback(() => {
     if (!isLoadingMore) return null
     return (
       <View style={styles.loadingFooter}>
-        <ActivityIndicator size="small" color="#3B82F6" />
+        <ActivityIndicator size="small" color={accent} />
       </View>
     )
-  }, [isLoadingMore])
+  }, [isLoadingMore, accent])
 
   return (
     <SectionList
@@ -225,20 +243,13 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: '#E5E7EB',
   },
-  todaySectionHeader: {
-    backgroundColor: '#EFF6FF',
-  },
   sectionHeaderText: {
     fontSize: 14,
     fontWeight: '600',
     color: '#374151',
   },
-  todaySectionHeaderText: {
-    color: '#3B82F6',
-  },
   todayBadge: {
     marginLeft: 8,
-    backgroundColor: '#3B82F6',
     borderRadius: 10,
     paddingHorizontal: 8,
     paddingVertical: 2,

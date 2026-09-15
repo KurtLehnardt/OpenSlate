@@ -194,7 +194,6 @@ export default function CalendarScreen() {
         {viewType === 'week' && (
           <WeekView
             events={events}
-            selectedDate={selectedDate}
             onSelectEvent={handleSelectEvent}
             onCreateAtTime={handleCreateAtTime}
             currentWeekStart={currentWeekStart}
