@@ -1,6 +1,6 @@
 'use client'
 import { HouseholdContext } from '@/lib/hooks/use-household'
-import type { Household, Member } from '@/types/database'
+import type { PublicHousehold, Member } from '@/types/database'
 
 export function HouseholdProvider({
   household,
@@ -9,10 +9,10 @@ export function HouseholdProvider({
   allHouseholds = [],
   children,
 }: {
-  household: Household
+  household: PublicHousehold
   currentMember: Member
   members: Member[]
-  allHouseholds?: Household[]
+  allHouseholds?: PublicHousehold[]
   children: React.ReactNode
 }) {
   return (

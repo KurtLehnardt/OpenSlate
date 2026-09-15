@@ -49,8 +49,9 @@ export const E2E_MOCK_HOUSEHOLD = {
   location_name: 'New York',
   sleep_start: '21:00',
   sleep_end: '06:00',
-  parental_lock_pin_hash: null,
-  parental_lock_pin_salt: null,
+  // Mirrors PublicHousehold: the E2E dashboard renders through the same client
+  // providers as production, and those no longer receive the PIN digest at all.
+  parental_lock_enabled: false,
   settings: {
     theme: 'light',
     time_format: '12h',

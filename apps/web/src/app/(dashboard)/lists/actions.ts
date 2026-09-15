@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { assertParentalUnlocked } from '@/lib/parental-lock'
 
 export async function getLists(householdId: string) {
   const supabase = await createClient()
@@ -147,6 +148,14 @@ export async function createList(formData: FormData) {
     return { error: 'You are not a member of this household' }
   }
 
+  // PARENTAL LOCK. Enforced here, in the server action, because this is the
+  // only place it cannot be stepped over: the client provider's `withPinCheck`
+  // decides what gets rendered, not what the database accepts. Returns an error
+  // when the household has a PIN set and this session holds no valid unlock
+  // cookie, and falls through after one indexed lookup when no PIN is set.
+  const locked = await assertParentalUnlocked(householdId, user.id)
+  if (locked) return locked
+
   // Get max sort_order
   const { data: existing } = await admin
     .from('lists')
@@ -216,6 +225,14 @@ export async function updateList(formData: FormData) {
     return { error: 'You are not a member of this household' }
   }
 
+  // PARENTAL LOCK. Enforced here, in the server action, because this is the
+  // only place it cannot be stepped over: the client provider's `withPinCheck`
+  // decides what gets rendered, not what the database accepts. Returns an error
+  // when the household has a PIN set and this session holds no valid unlock
+  // cookie, and falls through after one indexed lookup when no PIN is set.
+  const locked = await assertParentalUnlocked(existingList.household_id, user.id)
+  if (locked) return locked
+
   const { data: list, error } = await admin
     .from('lists')
     .update({ name: name.trim() })
@@ -273,6 +290,14 @@ export async function deleteList(listId: string) {
     return { error: 'Only admins can delete lists' }
   }
 
+  // PARENTAL LOCK. Enforced here, in the server action, because this is the
+  // only place it cannot be stepped over: the client provider's `withPinCheck`
+  // decides what gets rendered, not what the database accepts. Returns an error
+  // when the household has a PIN set and this session holds no valid unlock
+  // cookie, and falls through after one indexed lookup when no PIN is set.
+  const locked = await assertParentalUnlocked(existingList.household_id, user.id)
+  if (locked) return locked
+
   // list_items FK has ON DELETE CASCADE — no manual delete needed
   const { error } = await admin.from('lists').delete().eq('id', listId)
 
@@ -324,6 +349,14 @@ export async function addItem(formData: FormData) {
   if (!callerMember) {
     return { error: 'You are not a member of this household' }
   }
+
+  // PARENTAL LOCK. Enforced here, in the server action, because this is the
+  // only place it cannot be stepped over: the client provider's `withPinCheck`
+  // decides what gets rendered, not what the database accepts. Returns an error
+  // when the household has a PIN set and this session holds no valid unlock
+  // cookie, and falls through after one indexed lookup when no PIN is set.
+  const locked = await assertParentalUnlocked(list.household_id, user.id)
+  if (locked) return locked
 
   // Get max sort_order for unchecked items
   const { data: existing } = await admin
@@ -403,6 +436,14 @@ export async function updateItem(formData: FormData) {
     return { error: 'You are not a member of this household' }
   }
 
+  // PARENTAL LOCK. Enforced here, in the server action, because this is the
+  // only place it cannot be stepped over: the client provider's `withPinCheck`
+  // decides what gets rendered, not what the database accepts. Returns an error
+  // when the household has a PIN set and this session holds no valid unlock
+  // cookie, and falls through after one indexed lookup when no PIN is set.
+  const locked = await assertParentalUnlocked(list.household_id, user.id)
+  if (locked) return locked
+
   const updateData: Record<string, unknown> = {}
   if (text !== null) updateData.text = text.trim()
   if (checkedStr !== null) updateData.checked = checkedStr === 'true'
@@ -466,6 +507,14 @@ export async function deleteItem(itemId: string) {
   if (!callerMember) {
     return { error: 'You are not a member of this household' }
   }
+
+  // PARENTAL LOCK. Enforced here, in the server action, because this is the
+  // only place it cannot be stepped over: the client provider's `withPinCheck`
+  // decides what gets rendered, not what the database accepts. Returns an error
+  // when the household has a PIN set and this session holds no valid unlock
+  // cookie, and falls through after one indexed lookup when no PIN is set.
+  const locked = await assertParentalUnlocked(list.household_id, user.id)
+  if (locked) return locked
 
   const { error } = await admin.from('list_items').delete().eq('id', itemId)
 
@@ -587,6 +636,14 @@ export async function reorderItems(items: { id: string; sort_order: number }[]) 
     return { error: 'You are not a member of this household' }
   }
 
+  // PARENTAL LOCK. Enforced here, in the server action, because this is the
+  // only place it cannot be stepped over: the client provider's `withPinCheck`
+  // decides what gets rendered, not what the database accepts. Returns an error
+  // when the household has a PIN set and this session holds no valid unlock
+  // cookie, and falls through after one indexed lookup when no PIN is set.
+  const locked = await assertParentalUnlocked(list.household_id, user.id)
+  if (locked) return locked
+
   // Validate all items belong to the same list
   const itemIds = items.map((i) => i.id)
   const { data: fetchedItems, error: fetchItemsError } = await admin
@@ -657,6 +714,14 @@ export async function clearChecked(listId: string) {
   if (!callerMember) {
     return { error: 'You are not a member of this household' }
   }
+
+  // PARENTAL LOCK. Enforced here, in the server action, because this is the
+  // only place it cannot be stepped over: the client provider's `withPinCheck`
+  // decides what gets rendered, not what the database accepts. Returns an error
+  // when the household has a PIN set and this session holds no valid unlock
+  // cookie, and falls through after one indexed lookup when no PIN is set.
+  const locked = await assertParentalUnlocked(list.household_id, user.id)
+  if (locked) return locked
 
   const { error } = await admin
     .from('list_items')

@@ -1585,6 +1585,35 @@ export interface Database {
         }
         Returns: boolean
       }
+      /**
+       * Compares a parental-lock PIN against the stored bcrypt digest INSIDE
+       * the database (00032). The digest never crosses the wire, and repeated
+       * wrong guesses are throttled per (household, caller). Must be called
+       * with the end user's own client — the function scopes itself off
+       * `auth.uid()`, so a service-role call has no caller identity and always
+       * returns false.
+       */
+      verify_parental_pin: {
+        Args: {
+          p_household_id: string
+          p_pin: string
+        }
+        Returns: boolean
+      }
+      /**
+       * Hashes and stores a parental-lock PIN (bcrypt, cost 10). Admin-only,
+       * enforced in-function via `is_household_admin`. Pass `p_pin: null` to
+       * clear the PIN and disable the lock. This is the ONLY writer of
+       * `households.parental_lock_pin_hash`: 00037 revokes column-level UPDATE
+       * from anon/authenticated and CHECKs the column for bcrypt shape.
+       */
+      set_parental_pin: {
+        Args: {
+          p_household_id: string
+          p_pin: string | null
+        }
+        Returns: boolean
+      }
     }
     Enums: {
       [_ in never]: never
@@ -1598,6 +1627,30 @@ export type UpdateTables<T extends keyof Database['public']['Tables']> = Databas
 
 // Convenience types
 export type Household = Tables<'households'>
+
+/**
+ * A household as it is allowed to reach the browser.
+ *
+ * The parental-lock PIN digest and its legacy salt are structurally REMOVED
+ * rather than merely left unset, so that any client component reading them is a
+ * compile error and not a silent regression. That is the whole reason this type
+ * exists: the original defect was a server component passing `select('*')`
+ * output into a client provider, which no amount of care at the call site
+ * prevents from happening again.
+ *
+ * `parental_lock_enabled` replaces the `!!household.parental_lock_pin_hash`
+ * test the UI used to perform. It carries the one bit the client legitimately
+ * needs — is the lock on? — and none of the material needed to attack it.
+ *
+ * Produced by `toPublicHousehold` in lib/household-public.ts. Server code that
+ * genuinely needs the digest (only lib/parental-lock.ts, and only as a NULL
+ * test) keeps using `Household`.
+ */
+export type PublicHousehold = Omit<
+  Household,
+  'parental_lock_pin_hash' | 'parental_lock_pin_salt'
+> & { parental_lock_enabled: boolean }
+
 export type Member = Tables<'members'>
 export type Event = Tables<'events'>
 export type Task = Tables<'tasks'>

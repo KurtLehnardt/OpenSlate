@@ -69,7 +69,28 @@ export function HouseholdProvider({ children }: { children: React.ReactNode }) {
       setCurrentMember(member)
 
       const [householdRes, membersRes] = await Promise.all([
-        db.from('households').select('*').eq('id', member.household_id).maybeSingle(),
+        // Explicit column list, NOT `select('*')`.
+        //
+        // Migration 00037 revokes column-level SELECT on
+        // parental_lock_pin_hash / parental_lock_pin_salt from `authenticated`,
+        // so the PIN digest can no longer be read out of PostgREST by any
+        // household member — including the child the lock exists to restrict.
+        // Postgres expands `*` at parse time to every column, revoked ones
+        // included, so a star select here would now fail the whole query with
+        // 42501 and leave the app looking like the user has no household.
+        //
+        // Nothing on this screen ever used the digest: PIN checks go through
+        // the verify_parental_pin RPC (components/ParentalLock.tsx).
+        db
+          .from('households')
+          .select(
+            // `is_premium` is omitted because @skylite/shared's generated
+            // households row predates 00029 and does not declare it; nothing on
+            // this screen reads it.
+            'id, name, timezone, location_zip, location_name, sleep_start, sleep_end, settings, created_at, updated_at'
+          )
+          .eq('id', member.household_id)
+          .maybeSingle(),
         db
           .from('members')
           .select('id, name, email, role, color, avatar_url')

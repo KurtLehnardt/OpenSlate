@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { assertParentalUnlocked } from '@/lib/parental-lock'
 
 export async function getTasks(householdId: string) {
   const supabase = await createClient()
@@ -128,6 +129,14 @@ export async function createTask(formData: FormData) {
     return { error: 'You are not a member of this household' }
   }
 
+  // PARENTAL LOCK. Enforced here, in the server action, because this is the
+  // only place it cannot be stepped over: the client provider's `withPinCheck`
+  // decides what gets rendered, not what the database accepts. Returns an error
+  // when the household has a PIN set and this session holds no valid unlock
+  // cookie, and falls through after one indexed lookup when no PIN is set.
+  const locked = await assertParentalUnlocked(householdId, user.id)
+  if (locked) return locked
+
   const { data: task, error } = await admin
     .from('tasks')
     .insert({
@@ -207,6 +216,14 @@ export async function updateTask(formData: FormData) {
     return { error: 'You are not a member of this household' }
   }
 
+  // PARENTAL LOCK. Enforced here, in the server action, because this is the
+  // only place it cannot be stepped over: the client provider's `withPinCheck`
+  // decides what gets rendered, not what the database accepts. Returns an error
+  // when the household has a PIN set and this session holds no valid unlock
+  // cookie, and falls through after one indexed lookup when no PIN is set.
+  const locked = await assertParentalUnlocked(existingTask.household_id, user.id)
+  if (locked) return locked
+
   const { data: task, error } = await admin
     .from('tasks')
     .update({
@@ -279,6 +296,14 @@ export async function deleteTask(taskId: string) {
   if (callerMember.role !== 'admin') {
     return { error: 'Only admins can delete tasks' }
   }
+
+  // PARENTAL LOCK. Enforced here, in the server action, because this is the
+  // only place it cannot be stepped over: the client provider's `withPinCheck`
+  // decides what gets rendered, not what the database accepts. Returns an error
+  // when the household has a PIN set and this session holds no valid unlock
+  // cookie, and falls through after one indexed lookup when no PIN is set.
+  const locked = await assertParentalUnlocked(existingTask.household_id, user.id)
+  if (locked) return locked
 
   // task_completions FK has ON DELETE CASCADE — no manual delete needed
   const { error } = await admin.from('tasks').delete().eq('id', taskId)

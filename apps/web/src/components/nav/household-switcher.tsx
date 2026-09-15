@@ -7,12 +7,12 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import type { Household } from '@/types/database'
+import type { PublicHousehold } from '@/types/database'
 
 const SELECTED_HOUSEHOLD_KEY = 'skylite-selected-household'
 
 interface HouseholdSwitcherProps {
-  households: Household[]
+  households: PublicHousehold[]
   currentHouseholdId: string
 }
 

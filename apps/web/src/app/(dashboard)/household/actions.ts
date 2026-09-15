@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { assertParentalUnlocked } from '@/lib/parental-lock'
 
 export async function createHousehold(formData: FormData) {
   const supabase = await createClient()
@@ -354,6 +355,16 @@ export async function deleteHousehold(householdId: string) {
     return { error: 'Only admins can delete a household' }
   }
 
+  // PARENTAL LOCK. Included beyond the "events, tasks and lists" scope the
+  // settings copy advertises, because the role check above is no defence in the
+  // threat model this lock exists for: the wall display is signed in as the
+  // parent, so a child standing at it already IS an admin as far as the server
+  // can tell. Deleting the household is the single most destructive thing that
+  // session can do, and a PIN is the only thing that distinguishes who is
+  // typing.
+  const locked = await assertParentalUnlocked(householdId, user.id)
+  if (locked) return locked
+
   // Delete household (members cascade via ON DELETE CASCADE)
   const { error } = await admin
     .from('households')
@@ -368,44 +379,16 @@ export async function deleteHousehold(householdId: string) {
   redirect('/household/create')
 }
 
-export async function updateParentalLockPin(
-  householdId: string,
-  pinHash: string | null,
-  pinSalt: string | null
-) {
-  const supabase = await createClient()
+/**
+ * REMOVED: `updateParentalLockPin(householdId, pinHash, pinSalt)`.
+ *
+ * It accepted a hash and a salt computed in the BROWSER by lib/pin.ts and wrote
+ * them straight into the column, which is why the digest and its salt had to be
+ * shipped to the client in the first place. PIN changes now go through
+ * `setParentalPin` in ./parental-actions.ts, which takes the PIN itself, checks
+ * the current one against the throttled `verify_parental_pin` RPC, and lets
+ * `set_parental_pin` do the bcrypt inside Postgres. Migration 00037 also
+ * revokes column-level UPDATE and CHECKs the column for bcrypt shape, so the
+ * old shape of this function can no longer be reconstructed by accident.
+ */
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-
-  if (!user) {
-    return { error: 'Not authenticated' }
-  }
-
-  const admin = createAdminClient()
-
-  // Verify user is admin
-  const { data: member } = await admin
-    .from('members')
-    .select('role')
-    .eq('household_id', householdId)
-    .eq('user_id', user.id)
-    .single()
-
-  if (member?.role !== 'admin') {
-    return { error: 'Only admins can manage parental lock' }
-  }
-
-  const { error } = await admin
-    .from('households')
-    .update({ parental_lock_pin_hash: pinHash, parental_lock_pin_salt: pinSalt })
-    .eq('id', householdId)
-
-  if (error) {
-    return { error: error.message }
-  }
-
-  revalidatePath('/', 'layout')
-  return { success: true }
-}

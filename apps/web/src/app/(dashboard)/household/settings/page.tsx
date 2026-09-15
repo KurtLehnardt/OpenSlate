@@ -4,6 +4,7 @@ import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { SettingsForm } from './settings-form'
 import { isE2ETestMode, E2E_MOCK_HOUSEHOLD } from '@/lib/e2e-helpers'
+import { toPublicHousehold } from '@/lib/household-public'
 
 export default async function SettingsPage({
   searchParams,
@@ -80,7 +81,7 @@ export default async function SettingsPage({
           Manage your household configuration
         </p>
       </div>
-      <SettingsForm household={household} syncedCalendars={syncedCalendars ?? []} searchParams={await searchParams} />
+      <SettingsForm household={toPublicHousehold(household)} syncedCalendars={syncedCalendars ?? []} searchParams={await searchParams} />
     </div>
   )
 }

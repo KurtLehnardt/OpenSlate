@@ -16,6 +16,14 @@ const mockLte = vi.fn().mockReturnThis()
 const mockOrder = vi.fn().mockReturnThis()
 const mockLimit = vi.fn(() => ({ single: mockSingle }))
 
+/**
+ * `maybeSingle` is separate from `single` because the parental-lock check
+ * (lib/parental-lock.ts) resolves through it, and `mockMaybeSingle` defaults to
+ * "no PIN configured" so the lock is transparent to every pre-existing test.
+ * Tests that want the lock ON override it.
+ */
+const mockMaybeSingle = vi.fn()
+
 function createChainMock() {
   const chain: any = {
     select: vi.fn().mockReturnThis(),
@@ -28,15 +36,20 @@ function createChainMock() {
     lte: mockLte,
     order: mockOrder,
     limit: mockLimit,
+    // `.not('parental_lock_pin_hash', 'is', null)` — the filter the gate uses so
+    // the digest is never selected into a variable.
+    not: vi.fn().mockReturnThis(),
     single: mockSingle,
+    maybeSingle: mockMaybeSingle,
   }
   // Make all chainable methods return the chain
   for (const key of Object.keys(chain)) {
-    if (typeof chain[key] === 'function' && key !== 'single') {
+    if (typeof chain[key] === 'function' && key !== 'single' && key !== 'maybeSingle') {
       chain[key] = vi.fn().mockReturnValue(chain)
     }
   }
   chain.single = mockSingle
+  chain.maybeSingle = mockMaybeSingle
   return chain
 }
 
@@ -65,6 +78,22 @@ vi.mock('next/cache', () => ({
   revalidatePath: vi.fn(),
 }))
 
+/** Cookie jar for the parental-lock unlock token. Empty = locked. */
+const testCookies = new Map<string, string>()
+
+vi.mock('next/headers', () => ({
+  cookies: async () => ({
+    get: (name: string) =>
+      testCookies.has(name) ? { name, value: testCookies.get(name) } : undefined,
+    set: (name: string, value: string) => {
+      testCookies.set(name, value)
+    },
+    delete: (name: string) => {
+      testCookies.delete(name)
+    },
+  }),
+}))
+
 vi.mock('@/lib/google-calendar-write', () => ({
   pushEventToGoogle: vi.fn(),
   updateEventOnGoogle: vi.fn(),
@@ -75,6 +104,7 @@ vi.mock('@/lib/google-calendar-write', () => ({
 // Import the actions under test (after mocks are set up)
 // ---------------------------------------------------------------------------
 import { createEvent, updateEvent, deleteEvent, getEvents } from '@/app/(dashboard)/calendar/actions'
+import { signUnlockToken, UNLOCK_COOKIE_NAME, UNLOCK_DURATION_MS } from '@/lib/parental-lock-token'
 
 function makeFormData(fields: Record<string, string>): FormData {
   const fd = new FormData()
@@ -93,6 +123,10 @@ describe('calendar actions', () => {
     })
     // Default: caller is a member
     mockSingle.mockResolvedValue({ data: { id: 'member-1' } })
+    // Default: household has no parental PIN, so the lock is inert
+    mockMaybeSingle.mockResolvedValue({ data: null, error: null })
+    testCookies.clear()
+    process.env.ENCRYPTION_KEY = 'a'.repeat(64)
   })
 
   describe('createEvent', () => {
@@ -152,6 +186,91 @@ describe('calendar actions', () => {
       expect(result.error).toBeUndefined()
       expect(result.event).toBeDefined()
       expect(mockAdminFrom).toHaveBeenCalledWith('events')
+    })
+  })
+
+  /**
+   * PARENTAL LOCK, enforced in the server action rather than in the UI.
+   *
+   * These are the tests the feature never had: before this, `isLocked` gated
+   * nothing and `createEvent` accepted every request regardless of lock state.
+   *
+   * MUTATION CHECK: delete the `assertParentalUnlocked` call from `createEvent`
+   * and "refuses to create an event while locked" fails. Remove the expiry
+   * check in `verifyUnlockToken` and "an expired unlock does not count" fails.
+   * Remove the signature check and "a forged unlock cookie does not count"
+   * fails.
+   */
+  describe('createEvent under a parental lock', () => {
+    const LOCKED = { error: 'Parental lock is on. Tap the lock icon in the header to enter your PIN.' }
+
+    function enableLock() {
+      // The lock-enabled probe selects `id` filtered on a non-null hash.
+      mockMaybeSingle.mockResolvedValue({ data: { id: 'hh-1' }, error: null })
+    }
+
+    function goodFormData() {
+      return makeFormData({
+        title: 'Dinner',
+        start_time: '2025-03-15T18:00:00Z',
+        householdId: 'hh-1',
+      })
+    }
+
+    it('refuses to create an event while locked', async () => {
+      enableLock()
+      expect(await createEvent(goodFormData())).toEqual(LOCKED)
+      expect(mockInsert).not.toHaveBeenCalled()
+    })
+
+    it('allows the create once a valid unlock cookie is held', async () => {
+      enableLock()
+      testCookies.set(UNLOCK_COOKIE_NAME, signUnlockToken('hh-1', 'user-1'))
+
+      const memberChain = createChainMock()
+      const eventChain = createChainMock()
+      eventChain.single = vi.fn().mockResolvedValue({
+        data: { id: 'evt-1', household_id: 'hh-1', title: 'Dinner', google_event_id: null },
+        error: null,
+      })
+      const syncedChain = createChainMock()
+      syncedChain.single = vi.fn().mockResolvedValue({ data: null })
+      mockAdminFrom.mockImplementation((table: string) => {
+        if (table === 'members') return memberChain
+        if (table === 'synced_calendars') return syncedChain
+        if (table === 'households') return memberChain
+        return eventChain
+      })
+
+      const result = await createEvent(goodFormData())
+      expect(result.error).toBeUndefined()
+    })
+
+    it('an expired unlock does not count', async () => {
+      enableLock()
+      testCookies.set(
+        UNLOCK_COOKIE_NAME,
+        signUnlockToken('hh-1', 'user-1', Date.now() - (UNLOCK_DURATION_MS + 1000))
+      )
+
+      expect(await createEvent(goodFormData())).toEqual(LOCKED)
+    })
+
+    it('a forged unlock cookie does not count', async () => {
+      enableLock()
+      process.env.ENCRYPTION_KEY = 'b'.repeat(64)
+      const forged = signUnlockToken('hh-1', 'user-1')
+      process.env.ENCRYPTION_KEY = 'a'.repeat(64)
+      testCookies.set(UNLOCK_COOKIE_NAME, forged)
+
+      expect(await createEvent(goodFormData())).toEqual(LOCKED)
+    })
+
+    it("another household's unlock does not count", async () => {
+      enableLock()
+      testCookies.set(UNLOCK_COOKIE_NAME, signUnlockToken('hh-OTHER', 'user-1'))
+
+      expect(await createEvent(goodFormData())).toEqual(LOCKED)
     })
   })
 
