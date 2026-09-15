@@ -44,8 +44,16 @@ export async function updateSession(request: NextRequest) {
   // enforces CRON_SECRET itself with a constant-time compare and fails closed
   // (500 if the secret is unset, 401 if the header is wrong), so that check --
   // not the session cookie -- is the correct gate for these routes.
-  const publicPaths = ['/login', '/signup', '/invite', '/auth/callback', '/pair', '/api/devices/pair', '/api/devices/heartbeat', '/api/cron']
-  const isPublicPath = publicPaths.some(path => request.nextUrl.pathname.startsWith(path))
+  const publicPaths = ['/login', '/signup', '/invite', '/auth/callback', '/pair', '/api/devices/pair', '/api/devices/heartbeat']
+
+  // `/api/cron` is matched on a path BOUNDARY, not as a bare prefix. A plain
+  // startsWith() would also make a future `/api/cronjobs` or `/api/cronReports`
+  // route public by accident -- no such route exists today, which is exactly why
+  // this is cheap to tighten now rather than after one is added.
+  const pathname = request.nextUrl.pathname
+  const isCronPath = pathname === '/api/cron' || pathname.startsWith('/api/cron/')
+
+  const isPublicPath = isCronPath || publicPaths.some(path => pathname.startsWith(path))
 
   // Check for device token (paired devices can access read-only views)
   const deviceToken = request.cookies.get('skylite-device-token')?.value
