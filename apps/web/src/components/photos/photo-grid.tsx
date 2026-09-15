@@ -231,8 +231,19 @@ export function PhotoGrid({ media, albums, householdId, onChanged }: PhotoGridPr
                 isSelected ? 'ring-2 ring-primary ring-offset-2' : ''
               }`}
             >
+              {/*
+                getMedia() now signs a 400px transformed rendition for any
+                photo with no stored thumbnail, so `thumbnailUrl` is populated
+                for every image and the `|| item.url` branch is a safety net
+                rather than the common path.
+
+                It is skipped for videos on purpose: there is nothing to
+                transform, and `<img src={videoUrl}>` downloads the whole video
+                only to fail and render the same placeholder an empty src
+                gives for free.
+              */}
               <LoadingImage
-                src={item.thumbnailUrl || item.url}
+                src={item.thumbnailUrl || (isVideo(item) ? '' : item.url)}
                 alt={`Photo from ${new Date(item.created_at).toLocaleDateString()}`}
                 className="size-full object-cover"
                 optimizedWidth={384}
