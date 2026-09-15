@@ -40,8 +40,9 @@ test.describe('Lists -- Create list', () => {
     await lists.newListButton.click()
     await page.waitForSelector('[role="dialog"]')
 
-    // The form should have an input for the list name
-    const nameInput = page.locator('[role="dialog"] input').first()
+    // The form should have an input for the list name. It is associated with
+    // <Label htmlFor="list-name">Name</Label>, so no index is needed.
+    const nameInput = page.getByRole('dialog').getByLabel('Name', { exact: true })
     await expect(nameInput).toBeVisible()
   })
 
@@ -52,9 +53,11 @@ test.describe('Lists -- Create list', () => {
     await lists.newListButton.click()
     await page.waitForSelector('[role="dialog"]')
 
-    const submitBtn = page.locator('[role="dialog"] button[type="submit"]')
-      .or(page.getByRole('button', { name: /Create|Save/i }))
-    await expect(submitBtn.first()).toBeVisible()
+    // The dialog's submit button reads "Create List" when creating (and "Save"
+    // when renaming). Scoping to the dialog and naming it exactly removes both
+    // the OR-fallback and the index.
+    const submitBtn = page.getByRole('dialog').getByRole('button', { name: 'Create List', exact: true })
+    await expect(submitBtn).toBeVisible()
   })
 })
 
