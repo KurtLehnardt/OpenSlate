@@ -1,4 +1,12 @@
 import Anthropic from '@anthropic-ai/sdk'
+
+// Token metering hook. One line after every messages.create, and no signature
+// changes anywhere — the counts travel out through an AsyncLocalStorage side
+// channel (see lib/billing/ai-usage.ts) so the metering layer can charge real
+// tokens instead of guessing from call counts. Placed BEFORE the stop_reason
+// checks below, because a response truncated at max_tokens was billed in full
+// and must still be metered.
+import { recordAiTokenUsage } from '@/lib/billing/ai-usage'
 import type {
   GeneratedRecipe,
   GeneratedMealPlan,
@@ -66,6 +74,8 @@ export async function generateRecipe(
 Do not wrap the JSON in markdown code fences. Return raw JSON only.`,
     messages: [{ role: 'user', content: userMessage }],
   })
+
+  recordAiTokenUsage('generateRecipe', MODEL, response.usage)
 
   const text = response.content[0]
   if (text.type !== 'text') {
@@ -141,6 +151,8 @@ IMPORTANT RULES:
     messages: [{ role: 'user', content: userMessage }],
   })
 
+  recordAiTokenUsage('generateMealPlan', MODEL, response.usage)
+
   if (response.stop_reason === 'max_tokens') {
     throw new Error('Meal plan generation was too long. Please try again — the AI will generate a more concise plan.')
   }
@@ -178,6 +190,8 @@ export async function parseRecipeFromText(text: string): Promise<GeneratedRecipe
     system: `You are a recipe parser. The user will paste raw text from a recipe blog or website. Extract and return ONLY a JSON object with: title, description (1 sentence), ingredients (array of {item, quantity, unit}), instructions (array of step strings), tags (array of relevant tags like 'vegetarian', 'quick', 'dessert', etc.). Parse ingredient quantities, units, and item names accurately. If the text includes a recipe title, use it. If not, infer one. Return raw JSON only, no markdown fences.`,
     messages: [{ role: 'user', content: `Parse the following recipe text:\n\n<recipe>\n${text}\n</recipe>` }],
   })
+
+  recordAiTokenUsage('parseRecipeFromText', MODEL, response.usage)
 
   if (response.stop_reason === 'max_tokens') {
     throw new Error('Recipe text was too long for AI to parse completely. Try pasting a shorter excerpt.')
@@ -255,6 +269,8 @@ export async function extractFromImage(
     ],
   })
 
+  recordAiTokenUsage('extractFromImage', MODEL, response.usage)
+
   const text = response.content[0]
   if (text.type !== 'text') {
     throw new Error('Unexpected response type from AI')
@@ -295,6 +311,8 @@ export async function extractFromPdf(base64: string): Promise<ExtractedItems> {
     ],
   })
 
+  recordAiTokenUsage('extractFromPdf', MODEL, response.usage)
+
   const text = response.content[0]
   if (text.type !== 'text') {
     throw new Error('Unexpected response type from AI')
@@ -328,6 +346,8 @@ export async function extractFromText(
       },
     ],
   })
+
+  recordAiTokenUsage('extractFromText', MODEL, response.usage)
 
   const responseText = response.content[0]
   if (responseText.type !== 'text') {
@@ -381,6 +401,8 @@ If the image doesn't contain a recipe, return {"error": "No recipe found in imag
       },
     ],
   })
+
+  recordAiTokenUsage('extractRecipeFromImage', MODEL, response.usage)
 
   const text = response.content[0]
   if (text.type !== 'text') {

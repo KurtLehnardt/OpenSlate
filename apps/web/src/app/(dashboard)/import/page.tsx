@@ -17,7 +17,7 @@ export default async function ImportPage() {
           </p>
         </div>
         <div className="text-sm text-muted-foreground">
-          10 of 10 imports remaining today
+          5 of 5 imports remaining this month
         </div>
         <UploadZone householdId="e2e-household-001" disabled={false} />
         <ImportHistory imports={[]} />
@@ -65,7 +65,7 @@ export default async function ImportPage() {
       </div>
 
       <div className="text-sm text-muted-foreground">
-        {remaining} of {limit} imports remaining today
+        {remaining} of {limit} imports remaining this month
       </div>
 
       <UploadZone householdId={householdId} disabled={used >= limit} />
