@@ -24,7 +24,7 @@ paste. This file is about getting from here to a build in review.
 | 6 | Privacy policy text, derived from the code | [`store/privacy-policy.md`](./store/privacy-policy.md) |
 | 7 | Play Data Safety + Apple Privacy Nutrition Label answers, with evidence | [`store/data-safety.md`](./store/data-safety.md) |
 | 8 | Icon and screenshot specifications, and an audit of current assets | [`store/assets-spec.md`](./store/assets-spec.md) |
-| 9 | Apple IAP / Guideline 3.1.1 risk analysis | [`store/IAP-ASSESSMENT.md`](./store/IAP-ASSESSMENT.md) |
+| 9 | Apple IAP / Guideline 3.1.1 risk analysis and decision — **v1 ships ungated, no purchase surface** | [`store/IAP-ASSESSMENT.md`](./store/IAP-ASSESSMENT.md) |
 | 10 | Age-rating questionnaire answers, including the new compulsory social-media questions | [`store/app-store-listing.md`](./store/app-store-listing.md) |
 
 ### Requires a human — nothing below can be automated away

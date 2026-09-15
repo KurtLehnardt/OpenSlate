@@ -1,11 +1,25 @@
-# Apple IAP risk assessment for the Skylite monetization layer
+# Apple IAP risk assessment and decision for the Skylite monetization layer
 
-**Analysis only. Nothing here has been implemented, and this does not make the
-decision.** A monetization layer built on Stripe is being developed
-concurrently (`docs/monetization-plan.md`); this document sets out what App
-Store Review Guideline 3.1.1 permits, what it costs to comply, and what each
-option would take, so that the choice can be made deliberately rather than
-discovered at the first rejection.
+> ## Decision: iOS v1 ships with no premium gating and no purchase surface
+>
+> **Status: decided.** This is Option D in section 3. The iOS app carries no
+> paywall, no tier check, no entitlement read, no price, no upgrade prompt and
+> no link-out. Households that subscribe on the web receive their benefits on
+> the web. Guideline 3.1.3(f), companion app.
+>
+> Explicitly **not** Option E — reading the web entitlement to unlock premium
+> UI with no purchase surface. That is the one path that is both a 3.1.1
+> violation on the text and demonstrably rejected in practice, and it is the
+> pattern the app must keep not having.
+>
+> The reasoning is in section 5. The conditions that would reopen this are in
+> "What would reopen this decision".
+
+A monetization layer built on Stripe is being developed concurrently
+(`docs/monetization-plan.md`); this document sets out what App Store Review
+Guideline 3.1.1 permits, what it costs to comply, and what each option would
+take. The analysis below is kept in full, because the decision is only as
+durable as the conditions it was made under.
 
 Researched against live sources in **September 2026**. This area moved
 substantially in 2025–26 and most published guidance — including a lot of the
@@ -20,14 +34,16 @@ Not legal advice.
 
 | Fact | Evidence |
 |---|---|
-| The mobile app contains **no monetization code at all** — no paywall, no tier check, no `is_premium` read, no IAP library, no Stripe | Grep for `premium`, `subscription`, `paywall`, `tier`, `purchase`, `RevenueCat`, `StoreKit` across `apps/mobile` returns nothing |
+| The mobile app contains **no monetization code at all** — no paywall, no tier check, no `is_premium` read, no IAP library, no Stripe | Grep for `is_premium`, `isPremium`, `entitlement`, `premium`, `paywall`, `tier`, `upgrade`, `purchase`, `RevenueCat`, `StoreKit`, `react-native-iap`, `expo-in-app-purchases` across `apps/mobile/**/*.{ts,tsx}` returns **zero** matches; no dependency in `package.json` is an IAP or billing SDK. Re-verified when this decision was recorded. |
 | `households.is_premium` exists but is read only by **web photo upload** | `supabase/migrations/00029_premium_tier.sql`; consumed in `apps/web` only |
 | In-app purchases are an explicit **v1 non-goal** | `docs/mobile-roadmap.md` lists "In-app purchases or subscription billing" under non-goals |
 | Planned pricing | Skylite+ **$7.99/mo or $69.99/yr**; Family Pro $14.99/mo or $129.99/yr (`docs/monetization-plan.md` §2) |
 
 **This matters more than any of the legal analysis below.** Today the iOS app
 is fully compliant because there is nothing to gate. The risk only appears the
-moment a premium tier becomes visible on the phone.
+moment a premium tier becomes visible on the phone — which is precisely why
+the decision above is a decision about what *not* to build, and why it has to
+be re-checked whenever a premium surface is proposed for mobile.
 
 ### And most of the paid value is not on the phone
 
@@ -36,7 +52,7 @@ do:
 
 | Planned premium feature | Lives where |
 |---|---|
-| Unlimited calendar sync | **Web** — the app has no sync setup UI |
+| Unlimited calendar sync (fair use) | **Web** — the app has no sync setup UI |
 | Magic Import quota | **Web** |
 | Grocery integrations (Kroger, Walmart, Instacart) | **Web** |
 | Photo storage quota | **Web** |
@@ -244,26 +260,59 @@ explicitly permitted. **Do not assume the two stores need the same answer.**
 
 ---
 
-## 5. Recommendation
+## 5. Decision and its reasoning
 
-**Ship iOS v1 with no premium gating and no purchase surface (Option D), and
-revisit once you have data — because only three of the twelve planned premium
-differentiators are even reachable from a phone, and two of those three are
-quota limits on features that mostly run on the web, so the iOS conversion
-you would be buying with 2–4 days of StoreKit work is probably close to
-zero today.** If iOS-originated subscriptions later turn out to matter, move to
-**A + C** — RevenueCat for the StoreKit purchase that 3.1.1 requires, plus a
-US-storefront-gated Stripe link-out that currently costs 0% — and never to
-Option E, which is the one path that is both non-compliant on the text of
-3.1.1 and demonstrably rejected in practice.
+**Decided: iOS v1 ships with no premium gating and no purchase surface —
+Option D.**
 
-### What to decide, and when
+The reasoning, in the order it actually carries weight:
+
+1. **There is almost nothing on the phone worth gating.** Of the twelve
+   planned premium differentiators in section 1, only three are reachable from
+   a phone at all, and two of those three are quota limits on features that
+   mostly run on the web. The iOS conversion that 2–4 days of StoreKit work
+   would buy is close to zero today.
+2. **It is the cheapest compliant answer.** $0 to Apple, no SDK, no receipt
+   validation, no restore-purchases flow, no second entitlement source of
+   truth to keep in sync with Stripe. The alternative is a permanent
+   engineering surface.
+3. **It removes the rejection risk rather than managing it.** An app with
+   nothing to gate cannot violate 3.1.1. Every other option trades a known
+   engineering cost for a residual review risk.
+4. **It is reversible.** Nothing about shipping ungated forecloses adding IAP
+   later; the reverse is not true, since a shipped purchase surface is
+   difficult to withdraw without disrupting existing subscribers.
+
+**Accepted trade-off:** iOS-originated conversions are forgone entirely, and
+Option D carries moderate residual risk of its own — reviewers have rejected
+companion apps before. If review challenges the companion-app posture, the
+answer is that the app sells nothing, mentions no price, and unlocks nothing
+based on a subscription, which is the 3.1.3(f) reading.
+
+**Ruled out, and to stay ruled out: Option E.** Reading the web entitlement to
+unlock premium UI with no purchase surface is exactly the 811018 pattern and a
+3.1.1 violation on the text. It is the one option that looks free and is not.
+
+### What would reopen this decision
+
+Any one of these is a trigger to re-read this document, not to quietly add a
+paywall:
+
+| Trigger | Response |
+|---|---|
+| A premium differentiator becomes genuinely mobile-first — mobile AI recipe generation converting, or advanced rewards shipping on the phone | Re-run the section 3 comparison; the "nothing to gate" premise has expired |
+| iOS-originated demand shows up as measurable intent (support requests, web signups attributed to mobile) | Move to **A + C**: RevenueCat for the StoreKit purchase 3.1.1 requires, plus a US-storefront-gated Stripe link-out — never to E |
+| App Review rejects the build on companion-app grounds | Escalate on 3.1.3(f); fall back to A if the rejection stands |
+| Anyone proposes reading `is_premium`, an entitlement, or a tier in `apps/mobile` | Stop — that is Option E arriving by accident. It requires a purchase surface to be compliant |
+| The remand sets a commission rate, or SCOTUS rules | Re-cost the table in section 3; the link-out's 0% is a litigation artefact |
+
+### Still open, and deliberately separate
 
 | Question | Who decides | When |
 |---|---|---|
-| Does the iOS app show *any* premium surface in v1? | Product | Before the first build is submitted — it changes the App Review answers |
-| Is there an Android-specific answer? | Product | Can wait; Play's rules are looser and its fees lower |
-| If IAP later: RevenueCat or direct? | Engineering | When the answer to row 1 becomes "yes" |
+| ~~Does the iOS app show *any* premium surface in v1?~~ | ~~Product~~ | **Decided: no.** See above |
+| Is there an Android-specific answer? | Product | Can wait; Play's rules are looser and its fees lower (section 4) |
+| If IAP later: RevenueCat or direct? | Engineering | When a trigger above fires |
 | Is a US link-out worth the storefront-gating complexity? | Product | After the remand sets a commission rate |
 
 ### Things to watch

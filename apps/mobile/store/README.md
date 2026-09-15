@@ -11,7 +11,7 @@ hand, filling in the two store listings is transcription rather than authorship.
 | [`assets-spec.md`](./assets-spec.md) | Exact icon and screenshot requirements, an audit of what is in `assets/images/` today, and the spec for the art that must be supplied |
 | [`privacy-policy.md`](./privacy-policy.md) | The privacy policy text, derived from what the code actually does |
 | [`data-safety.md`](./data-safety.md) | Filled-in Play Data Safety form answers and Apple Privacy Nutrition Label answers |
-| [`IAP-ASSESSMENT.md`](./IAP-ASSESSMENT.md) | Apple Guideline 3.1.1 risk analysis for the planned Stripe monetization layer |
+| [`IAP-ASSESSMENT.md`](./IAP-ASSESSMENT.md) | Apple Guideline 3.1.1 risk analysis for the planned Stripe monetization layer, and the recorded decision: iOS v1 ships with no premium gating and no purchase surface |
 
 The ordered zero-to-submitted runbook is one level up:
 [`../SUBMIT.md`](../SUBMIT.md).
