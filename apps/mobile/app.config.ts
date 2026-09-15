@@ -48,9 +48,25 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     supportsTablet: true,
     bundleIdentifier: 'com.skylite.app',
     usesAppleSignIn: true,
-    infoPlist: {
-      NSUserTrackingUsageDescription: 'This identifier will be used to improve your app experience',
+    config: {
+      /**
+       * Skylite uses only the platform's standard HTTPS/TLS, which is exempt
+       * from US export regulation. Declaring it here answers the export
+       * compliance question up front instead of blocking every single build in
+       * App Store Connect waiting for a manual answer.
+       *
+       * This must be revisited if the app ever ships its own cryptography.
+       */
+      usesNonExemptEncryption: false,
     },
+    /**
+     * `NSUserTrackingUsageDescription` was removed along with the
+     * `expo-tracking-transparency` plugin — see the note on `plugins` below.
+     *
+     * If biometric unlock is ever wired up (`lib/auth/biometric.ts` exists but
+     * has no callers), `NSFaceIDUsageDescription` must be added here *at the
+     * same time*: iOS terminates an app that invokes Face ID without it.
+     */
   },
   android: {
     adaptiveIcon: {
@@ -58,11 +74,40 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       backgroundColor: '#ffffff',
     },
     package: 'com.skylite.app',
-    permissions: ['NOTIFICATIONS'],
+    /**
+     * No `permissions` array on purpose.
+     *
+     * It used to read `['NOTIFICATIONS']`, which is not an Android permission —
+     * the constant is `android.permission.POST_NOTIFICATIONS`. Expo writes
+     * unrecognised entries into the manifest verbatim, so the build declared a
+     * permission that does not exist while the one it needed came from
+     * somewhere else entirely: the `expo-notifications` config plugin adds
+     * `POST_NOTIFICATIONS` itself.
+     *
+     * Leaving the key out means the manifest contains exactly the permissions
+     * the installed plugins require, which is what Play's permissions
+     * disclosure is checked against. Add `blockedPermissions` if a dependency
+     * ever drags in something unwanted.
+     */
     intentFilters: [
       {
         action: 'VIEW',
-        autoVerify: true,
+        /**
+         * `autoVerify` is deliberately absent.
+         *
+         * It only means anything for `http`/`https` App Links, where Android
+         * fetches `/.well-known/assetlinks.json` from the host to verify the
+         * claim. On a custom scheme there is no host and nothing to verify, so
+         * it was inert — and it had no iOS counterpart (`ios.associatedDomains`
+         * is unset), so the two platforms were not even claiming to do the same
+         * thing.
+         *
+         * Skylite has no https App Links today. Note that invite emails send an
+         * https URL (apps/web/src/lib/invites.ts builds
+         * `${NEXT_PUBLIC_APP_URL}/invite/accept?token=...`), so an invite link
+         * opens the website, never this app — see SUBMIT.md for what universal
+         * links would require.
+         */
         data: [{ scheme: 'skylite' }],
         category: ['BROWSABLE', 'DEFAULT'],
       },
@@ -72,7 +117,23 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-router',
     'expo-secure-store',
     'expo-apple-authentication',
-    'expo-tracking-transparency',
+    /**
+     * `expo-tracking-transparency` was removed, together with its
+     * `NSUserTrackingUsageDescription` string.
+     *
+     * Nothing in the app ever called `requestTrackingPermissionsAsync`, and no
+     * analytics or advertising SDK is initialised (`posthog-react-native` is a
+     * declared dependency but is imported nowhere — see lib/logger.ts). Shipping
+     * the ATT framework and a tracking usage string for an app that does no
+     * tracking is an App Review privacy-questionnaire mismatch: the binary
+     * links AppTrackingTransparency while the Privacy Nutrition Label truthfully
+     * declares no tracking.
+     *
+     * Add it back — plugin, dependency, usage string, and an actual
+     * `requestTrackingPermissionsAsync()` call before any tracking begins — only
+     * if the app ever collects data used to track users across other companies'
+     * apps or websites.
+     */
     'expo-font',
     'expo-web-browser',
     [

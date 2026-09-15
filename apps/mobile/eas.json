@@ -1,6 +1,23 @@
 {
+  // Validated with `npx eas-cli config --profile production --platform ios`.
+  // Run that after any edit here: an invalid eas.json fails before a build even
+  // starts, and the previous version of this file did exactly that — it carried
+  // `build.*.ios.buildNumber` and `build.*.android.versionCode`, neither of
+  // which is a legal build-profile key:
+  //
+  //   eas.json is not valid.
+  //   - "build.preview.android.versionCode" is not allowed
+  //   - "build.preview.ios.buildNumber" is not allowed
+  //   - "build.production.android.versionCode" is not allowed
+  //   - "build.production.ios.buildNumber" is not allowed
+  //
+  // Build numbers are not set by hand. `autoIncrement` below owns them, and
+  // `cli.appVersionSource: "remote"` tells EAS to keep the counter on the EAS
+  // servers rather than in the repo — the right choice here because
+  // `app.config.ts` is a dynamic config, which EAS cannot write back to.
   "cli": {
-    "version": ">= 12.0.0"
+    "version": ">= 12.0.0",
+    "appVersionSource": "remote"
   },
   "build": {
     "development": {
@@ -12,22 +29,13 @@
     },
     "preview": {
       "distribution": "internal",
-      "autoIncrement": true,
-      "ios": {
-        "buildNumber": "1"
-      },
-      "android": {
-        "versionCode": 1
-      }
+      // Bumps iOS buildNumber / Android versionCode on the EAS server.
+      "autoIncrement": true
     },
     "production": {
-      "autoIncrement": true,
-      "ios": {
-        "buildNumber": "1"
-      },
-      "android": {
-        "versionCode": 1
-      }
+      // Every store upload needs a build number strictly greater than the last
+      // one accepted; App Store Connect rejects a duplicate outright.
+      "autoIncrement": true
     },
     "detox": {
       "developmentClient": true,
@@ -42,11 +50,23 @@
   },
   "submit": {
     "production": {
+      // Every REPLACE_ME below needs a real value before `eas submit` can run.
+      // apps/mobile/SUBMIT.md says exactly where each one comes from; the short
+      // version:
+      //   appleId     — the Apple ID email of the Apple Developer Program
+      //                 account (Step 4 of SUBMIT.md).
+      //   ascAppId    — App Store Connect > your app > App Information >
+      //                 "Apple ID" (a ~10-digit number, not the email).
+      //   appleTeamId — developer.apple.com/account > Membership details >
+      //                 Team ID (10 alphanumeric characters).
       "ios": {
         "appleId": "REPLACE_ME__APPLE_ID_EMAIL",
         "ascAppId": "REPLACE_ME__APP_STORE_CONNECT_APP_ID",
         "appleTeamId": "REPLACE_ME__APPLE_TEAM_ID"
       },
+      // The service-account JSON is downloaded from Google Cloud Console and is
+      // a credential: keep it out of git. `apps/mobile/credentials/` is
+      // gitignored for this purpose.
       "android": {
         "serviceAccountKeyPath": "./credentials/google-play-service-account.json",
         "track": "internal"
