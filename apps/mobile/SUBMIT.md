@@ -82,12 +82,30 @@ Note that **nothing in this repository schedules `send-push`**. Until a cron or
 a pg_cron job invokes it, reminders and the daily digest will never fire. That
 is why neither listing claims them.
 
-Finally, put the project details in `apps/mobile/.env` (gitignored):
+Finally, copy [`.env.example`](./.env.example) to `apps/mobile/.env`
+(gitignored) and fill it in:
 
 ```
 EXPO_PUBLIC_SUPABASE_URL=https://<ref>.supabase.co
 EXPO_PUBLIC_SUPABASE_ANON_KEY=<anon key>
+EXPO_PUBLIC_APP_URL=https://<your web deployment>
 ```
+
+`EXPO_PUBLIC_APP_URL` is the public origin of the **web** app, with no trailing
+slash — the same value the web deployment uses for `NEXT_PUBLIC_APP_URL`
+(`https://skylite-delta.vercel.app` today). Household invites are built from
+it:
+
+```
+<EXPO_PUBLIC_APP_URL>/invite/accept?token=<token>&household=<household id>
+```
+
+which is the identical format `apps/web/src/lib/invites.ts` produces, so web
+and mobile mint the same link. `app.config.ts` **throws** when it is unset, for
+the same reason it throws on `EXPO_PUBLIC_EAS_PROJECT_ID`: there is no correct
+default. The only alternative is the `skylite://` deep link, which does nothing
+on a phone that does not already have Skylite installed — exactly the person an
+invite is sent to.
 
 ### 0.3 Seed a demo household
 
@@ -163,24 +181,64 @@ The second command must print a config, not a validation error.
 
 **This will otherwise fail your first build.** `.env` is gitignored, so it is
 not uploaded, so `app.config.ts` runs on EAS's builder with
-`EXPO_PUBLIC_EAS_PROJECT_ID` unset — and throws.
+`EXPO_PUBLIC_EAS_PROJECT_ID` and `EXPO_PUBLIC_APP_URL` unset — and throws on
+the first of them.
 
-Register the three variables with EAS so they are injected at build time:
+Register the four variables with EAS so they are injected at build time:
 
 ```bash
 cd apps/mobile
 npx eas-cli@latest env:create --name EXPO_PUBLIC_EAS_PROJECT_ID   --value "<uuid>"          --environment production --visibility plaintext
 npx eas-cli@latest env:create --name EXPO_PUBLIC_SUPABASE_URL     --value "<url>"           --environment production --visibility plaintext
 npx eas-cli@latest env:create --name EXPO_PUBLIC_SUPABASE_ANON_KEY --value "<anon key>"     --environment production --visibility plaintext
+npx eas-cli@latest env:create --name EXPO_PUBLIC_APP_URL          --value "<web origin>"    --environment production --visibility plaintext
 
 npx eas-cli@latest env:list --environment production
 ```
 
-Repeat for `--environment preview` if you build preview artefacts. All three
+`EXPO_PUBLIC_APP_URL` is the easiest of these to forget and the most
+embarrassing to get wrong: without it the build simply does not start, and
+before it existed the app fell back to a `skylite://` link, so **every invite
+sent from a production build was dead on arrival** for the one audience an
+invite has — people who do not have the app.
+
+Repeat for `--environment preview` if you build preview artefacts. All four
 are `EXPO_PUBLIC_*` and end up in the client bundle regardless, so plaintext
 visibility is correct; the Supabase **anon** key is designed to be public and
 is protected by row-level security, not by secrecy. Never put the
 **service-role** key here — the mobile app neither has nor needs one.
+
+### 1.4 Universal links — optional, and not wired up
+
+`app.config.ts` references this section. Skylite claims **no https links**
+today: `android.intentFilters` declares only the `skylite` custom scheme, and
+`ios.associatedDomains` is unset.
+
+That is fine for invites. A `<EXPO_PUBLIC_APP_URL>/invite/accept?...` link
+opens the web accept page, which completes the join for a recipient with no
+app — the normal case. The cost is that a recipient who *does* have Skylite
+installed still lands in a browser rather than in the app.
+
+Closing that needs all four of the following, and a domain you control (the
+`https://skylite.app` URLs elsewhere in this document are aspirational —
+production is `https://skylite-delta.vercel.app` today):
+
+1. `ios.associatedDomains: ['applinks:<domain>']`, plus the Associated Domains
+   capability on the App ID in the Apple Developer portal.
+2. `https://<domain>/.well-known/apple-app-site-association` — JSON, served as
+   `application/json`, **no** `.json` extension, no redirects, listing
+   `<teamId>.com.skylite.app` and the `/invite/accept` path.
+3. An `https` entry in `android.intentFilters` with `autoVerify: true`, plus
+   `https://<domain>/.well-known/assetlinks.json` carrying the SHA-256
+   fingerprint of the **Play upload/signing key** — which EAS generates, so
+   this cannot be written until after the first Android build.
+4. A handler for `/invite/accept` in the app. `app/(auth)/join/[token].tsx`
+   exists but reads a path segment, not the `?token=`/`?household=` query pair
+   the web link carries, so it would need a route that accepts both shapes.
+
+Until all four land, leave the invite link exactly as it is. A half-configured
+App Link is worse than none: iOS silently falls back to Safari while Android
+may hand the URL to an app that then cannot parse it.
 
 ---
 
@@ -454,6 +512,7 @@ They are documented here so the decision to ship anyway is a decision.
 | `EXPO_PUBLIC_EAS_PROJECT_ID` | `.env` + EAS env vars | `eas init` / `eas project:info` |
 | `EXPO_PUBLIC_SUPABASE_URL` | `.env` + EAS env vars | Supabase dashboard → Project Settings → API |
 | `EXPO_PUBLIC_SUPABASE_ANON_KEY` | `.env` + EAS env vars | same page, **anon/public** key |
+| `EXPO_PUBLIC_APP_URL` | `.env` + EAS env vars | public origin of the web deployment; same value as its `NEXT_PUBLIC_APP_URL` |
 | `appleId` | `eas.json` | Apple Developer account email |
 | `ascAppId` | `eas.json` | App Store Connect → App Information → "Apple ID" (numeric) |
 | `appleTeamId` | `eas.json` | developer.apple.com/account → Membership details → Team ID |
