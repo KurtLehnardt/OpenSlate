@@ -3,23 +3,43 @@ name: Theme Color
 ---
 - runFlow: shared/login.yaml
 
-# Navigate to Appearance
 - tapOn:
     id: "More options tab"
 - tapOn:
     text: "Appearance"
+- assertVisible:
+    id: "Blue accent color"
+    timeout: 5000
 
-# Select purple accent
+# shared/login.yaml clears app state, so the stored accent is back to the
+# default before this flow starts.
+- assertVisible:
+    id: "Blue accent color"
+    selected: true
+
+# Each swatch carries accessibilityState.selected. Asserting that -- rather
+# than asserting the swatch is still on screen, which it always is whether or
+# not the tap registered -- is what makes this a real check. Asserting Blue is
+# now deselected catches a tap that lands on nothing.
 - tapOn:
     id: "Purple accent color"
 - assertVisible:
     id: "Purple accent color"
+    selected: true
+- assertVisible:
+    id: "Blue accent color"
+    selected: false
 
-# Restore blue (default)
+# Restore the default so the flow leaves no state behind.
 - tapOn:
     id: "Blue accent color"
 - assertVisible:
     id: "Blue accent color"
+    selected: true
+- assertVisible:
+    id: "Purple accent color"
+    selected: false
 
-# Go back
 - back
+- assertVisible:
+    text: "Appearance"

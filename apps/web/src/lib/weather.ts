@@ -66,7 +66,7 @@ const cache = new Map<string, { data: WeatherData; expiresAt: number }>()
  * at roughly 5 locations. A TTL of 2x the poll interval guarantees that every
  * other poll is served from memory.
  */
-const CACHE_TTL_MS = 30 * 60 * 1000 // 30 minutes
+export const CACHE_TTL_MS = 30 * 60 * 1000 // 30 minutes
 
 function getCached(key: string): WeatherData | null {
   const entry = cache.get(key)

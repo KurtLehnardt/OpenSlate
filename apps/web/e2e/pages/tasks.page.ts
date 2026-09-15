@@ -1,4 +1,5 @@
 import type { Page, Locator } from '@playwright/test'
+import { TESTID } from '../selectors'
 
 export class TasksPage {
   constructor(private page: Page) {}
@@ -43,21 +44,29 @@ export class TasksPage {
     await this.createTaskButton.click()
   }
 
+  // TODO(testid): needs data-testid="task-card" (TESTID.taskCard) on the task row
+  // in src/components/tasks/tasks-view.tsx. `div:has-text(...)` matches the row
+  // *and* every ancestor div up to <body>, so .first() here means "outermost
+  // match", i.e. almost certainly the wrong element.
   getTaskByTitle(title: string): Locator {
-    return this.page.locator(`div:has-text("${title}")`).first()
+    return this.page.getByTestId(TESTID.taskCard).filter({ hasText: title })
   }
 
+  // TODO(testid): needs data-testid="task-checkbox" (TESTID.taskCheckbox) on the
+  // completion button in src/components/tasks/tasks-view.tsx. It is an unlabelled
+  // icon button, so it has no accessible name to match on.
   getTaskCheckbox(title: string): Locator {
-    // The checkbox is a button sibling of the title text
-    return this.page.locator(`div:has(> div .font-medium:text-is("${title}")) button`).first()
+    return this.getTaskByTitle(title).getByTestId(TESTID.taskCheckbox)
   }
 
   async completeTask(title: string) {
     await this.getTaskCheckbox(title).click()
   }
 
+  // Member filter chips are plain text buttons, so the exact accessible name is
+  // enough — no substring matching, no index.
   getFilterChip(name: string): Locator {
-    return this.page.locator(`button:has-text("${name}")`).first()
+    return this.page.getByRole('button', { name, exact: true })
   }
 
   async filterBy(name: string) {

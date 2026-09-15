@@ -3,8 +3,8 @@ import {
   expandRecurringEvents,
   buildRRule,
   describeRecurrence,
-} from '@/lib/recurrence'
-import type { Event } from '@/types/database'
+} from '../utils/recurrence'
+import type { Event } from '../types/database'
 
 function makeEvent(overrides: Partial<Event> = {}): Event {
   return {

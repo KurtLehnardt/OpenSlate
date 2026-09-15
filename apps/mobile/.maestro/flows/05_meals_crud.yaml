@@ -3,30 +3,71 @@ name: Meals CRUD
 ---
 - runFlow: shared/login.yaml
 
-# Navigate to Meals
 - tapOn:
     id: "Meals tab"
-
-# Navigate weeks
-- tapOn:
-    id: "Next week"
-- tapOn:
+- assertVisible:
     id: "Previous week"
 
-# ADD a meal
-- tapOn:
-    text: "+ Add"
-    index: 0
-- tapOn:
-    id: "Custom meal name"
-- inputText: "Test Pasta"
-- tapOn:
-    id: "Add custom meal"
+# The grid keys every cell by an ISO date. Reproduce the screen's own week
+# calculation (meals/index.tsx getWeekDates) so the flow can address one fixed
+# cell instead of relying on "+ Add" ordering, which shifts as cells fill.
+- evalScript: |
+    ${
+      const now = new Date();
+      const dayOfWeek = now.getDay();
+      const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+      const monday = new Date(now);
+      monday.setDate(now.getDate() + mondayOffset);
+      output.monday = monday.toISOString().split('T')[0];
+    }
 
-# Verify meal appears
+# --- ADD A MEAL -----------------------------------------------------------
+# There is no way to remove a planned meal from the UI: useRemoveMeal() exists
+# in hooks/mutations/useMealMutations.ts but nothing imports it, and MealCell
+# has no long-press or swipe handler. So this flow cannot tear down after
+# itself the way the calendar, tasks and lists flows now do.
+#
+# Instead it stays idempotent: always the same cell, and the add is skipped
+# when a previous run already filled it. The assertion after the block runs
+# either way, so a broken "add" still fails the flow.
+#
+# TODO: wire useRemoveMeal into MealCell, then replace this with a real
+# create-and-delete cycle.
+- runFlow:
+    when:
+      visible:
+        id: "Add dinner for ${output.monday}"
+    commands:
+      - tapOn:
+          id: "Add dinner for ${output.monday}"
+      - tapOn:
+          id: "Custom meal name"
+      - inputText: "Test Pasta"
+      - tapOn:
+          id: "Add custom meal"
+
+# A filled cell is labelled "<mealType>: <title>"; an empty one is labelled
+# "Add <mealType> for <date>". Matching the filled form proves the meal was
+# planned, which the bare "Test Pasta" text assertion could not distinguish
+# from the text still sitting in the input.
 - assertVisible:
-    text: "Test Pasta"
-    timeout: 5000
+    id: "dinner: Test Pasta"
+    timeout: 10000
 
-# Close modal if open
-- back
+# --- WEEK NAVIGATION ------------------------------------------------------
+# The week range label has no accessibilityLabel and renders a computed date
+# range, so there is nothing stable to assert on it directly. Assert on data
+# instead: the meal above belongs to this week and must leave the grid when
+# the grid moves off it, and come back when it returns. Previously these two
+# taps had no assertion at all and passed whether or not the week changed.
+- tapOn:
+    id: "Next week"
+- assertNotVisible:
+    text: "Test Pasta"
+    timeout: 10000
+
+- tapOn:
+    id: "Previous week"
+- assertVisible:
+    id: "dinner: Test Pasta"
+    timeout: 10000

@@ -1,4 +1,5 @@
 import type { Page, Locator } from '@playwright/test'
+import { TESTID } from '../selectors'
 
 export type CalendarViewType = 'day' | 'week' | 'month' | 'schedule'
 
@@ -7,9 +8,14 @@ export class CalendarPage {
 
   // --- Locators ---
   get prevButton() { return this.page.getByRole('button', { name: 'Previous' }) }
-  get nextButton() { return this.page.getByRole('button', { name: 'Next', exact: true }).first() }
+  get nextButton() { return this.page.getByRole('button', { name: 'Next', exact: true }) }
   get todayButton() { return this.page.getByRole('button', { name: 'Today' }) }
   get newEventButton() { return this.page.getByRole('button', { name: /New Event/ }) }
+  // TODO(testid): needs data-testid="calendar-new-event-fab" (TESTID.calendarNewEventFab)
+  // on the FAB in src/components/calendar/calendar-view.tsx. Below `lg` the
+  // "New Event" label span is display:none, leaving an icon-only button with no
+  // accessible name, and `.fixed` also matches the mobile bottom nav (which
+  // contains the "More" button), so document order is the only discriminator today.
   get newEventFAB() { return this.page.locator('.fixed button').first() }
 
   // Event form dialog locators
@@ -18,7 +24,12 @@ export class CalendarPage {
   get startDateInput() { return this.page.getByLabel('Start date') }
   get endDateInput() { return this.page.getByLabel('End date') }
   get eventLocationInput() { return this.page.getByLabel('Location') }
-  get allDayToggle() { return this.page.getByRole('switch', { name: /All day/i }).or(this.page.locator('button[role="switch"]').first()) }
+  // TODO(testid): needs data-testid="event-all-day-toggle" (TESTID.eventAllDayToggle)
+  // in src/components/calendar/event-form.tsx. The switch is a bare
+  // <button role="switch"> whose <Label> is not associated with it, so it has no
+  // accessible name, and the same dialog renders a second unnamed switch for
+  // "Custom color". Scoping to the dialog at least bounds the ambiguity.
+  get allDayToggle() { return this.page.getByRole('dialog').getByRole('switch').first() }
   get createEventButton() { return this.page.getByRole('button', { name: 'Create Event' }) }
   get saveChangesButton() { return this.page.getByRole('button', { name: 'Save Changes' }) }
   get dialogTitle() { return this.page.getByRole('heading', { name: /New Event|Edit Event/ }) }
@@ -29,6 +40,17 @@ export class CalendarPage {
     await this.page.goto('/calendar')
   }
 
+  /**
+   * The view toggle renders both labels at once — <span class="hidden sm:inline">Day</span>
+   * and <span class="sm:hidden">D</span> — and hides one with CSS. Accessible-name
+   * matching ignores the display:none span, so exactly one of the two branches
+   * below resolves at any viewport and the union stays strict-mode-safe.
+   *
+   * This must not be written as `button:has-text("D")`: Playwright's text engine
+   * reads textContent including display:none nodes, so that selector also matches
+   * "Today" (and "S" matches the "Test User" member chip), which is why this used
+   * to need .first() and silently asserted against the wrong button.
+   */
   viewButton(view: CalendarViewType): Locator {
     const labels: Record<CalendarViewType, string> = {
       day: 'Day',
@@ -36,17 +58,18 @@ export class CalendarPage {
       month: 'Month',
       schedule: 'Schedule',
     }
+    const shortLabels: Record<CalendarViewType, string> = {
+      day: 'D',
+      week: 'W',
+      month: 'M',
+      schedule: 'S',
+    }
     return this.page.getByRole('button', { name: labels[view], exact: true })
-      .or(this.page.locator(`button:has-text("${labels[view]}")`))
+      .or(this.page.getByRole('button', { name: shortLabels[view], exact: true }))
   }
 
   async switchView(view: CalendarViewType) {
-    // The view toggle buttons show short labels on mobile (D/W/M/S) and full on desktop
-    const label = { day: 'Day', week: 'Week', month: 'Month', schedule: 'Schedule' }[view]
-    const shortLabel = { day: 'D', week: 'W', month: 'M', schedule: 'S' }[view]
-    // Try the full label first, then the short label
-    const btn = this.page.locator(`button:has-text("${label}"), button:has-text("${shortLabel}")`).first()
-    await btn.click()
+    await this.viewButton(view).click()
   }
 
   async navigateForward() {
@@ -62,11 +85,11 @@ export class CalendarPage {
   }
 
   async openNewEventForm() {
-    // The "New Event" button is a fixed FAB that shows text on desktop
-    const btn = this.page.getByRole('button', { name: /New Event/ })
-      .or(this.page.locator('.fixed button').first())
-    await btn.first().waitFor({ state: 'visible', timeout: 10000 })
-    await btn.first().click()
+    // The "New Event" button is a fixed FAB that shows its text label only on
+    // desktop; below `lg` it degrades to the unnamed icon-only FAB.
+    const btn = this.newEventButton.or(this.newEventFAB)
+    await btn.waitFor({ state: 'visible', timeout: 10000 })
+    await btn.click()
     // Wait for the dialog to appear
     await this.page.waitForSelector('[role="dialog"]', { timeout: 10000 })
   }
@@ -99,8 +122,12 @@ export class CalendarPage {
     await this.createEventButton.click()
   }
 
+  // TODO(testid): needs data-testid="event-card" (TESTID.eventCard) on the event
+  // cards in src/components/calendar/{day,week,month,schedule}-view.tsx. The
+  // attribute does not exist yet, so this locator matches nothing today — that is
+  // deliberate: the previous `[data-event-id], .event-card, [class*="event"]`
+  // guess matched nothing either, but looked as though it did.
   getEventCards(): Locator {
-    // Event cards in the calendar views
-    return this.page.locator('[data-event-id], .event-card, [class*="event"]')
+    return this.page.getByTestId(TESTID.eventCard)
   }
 }

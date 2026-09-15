@@ -3,19 +3,36 @@ name: Tasks CRUD
 ---
 - runFlow: shared/login.yaml
 
-# Navigate to Tasks
 - tapOn:
     id: "Tasks tab"
+- assertVisible:
+    id: "Create new task"
 
-# Filter tasks
+# --- Filter chips ---------------------------------------------------------
+# The chips carry accessibilityState.selected and the visible label of the
+# second one is "All", not "All tasks" -- so assert on the id plus selected
+# state rather than on text. Asserting the *other* chip is deselected is what
+# makes this a real check: it fails if the tap missed.
 - tapOn:
     text: "My Tasks"
+- assertVisible:
+    id: "My Tasks"
+    selected: true
+
 - tapOn:
     id: "All tasks"
+- assertVisible:
+    id: "All tasks"
+    selected: true
+- assertVisible:
+    id: "My Tasks"
+    selected: false
 
-# CREATE task
+# --- CREATE ---------------------------------------------------------------
 - tapOn:
     id: "Create new task"
+- assertVisible:
+    text: "New Task"
 - tapOn:
     id: "Task title"
 - inputText: "E2E Test Task"
@@ -27,21 +44,45 @@ name: Tasks CRUD
 - tapOn:
     id: "Save task"
 
-# Verify task appears
+# TaskCard's accessibilityLabel is
+# "<title>, <assignment>, <n> star(s), <completed today|not completed>".
+# Matching it proves the card rendered in the incomplete state, which the bare
+# title assertion could not distinguish.
 - assertVisible:
-    text: "E2E Test Task"
+    id: "E2E Test Task.*not completed"
     timeout: 5000
 
-# COMPLETE task
+# --- COMPLETE -------------------------------------------------------------
 - tapOn:
     text: "E2E Test Task"
+- assertVisible:
+    text: "Mark Done"
+    timeout: 5000
 - tapOn:
     text: "Mark Done"
 
-# DELETE task
+# The card label flips to "completed today". Previously nothing was asserted
+# here at all, so a Mark Done that did nothing still passed.
+- assertVisible:
+    id: "E2E Test Task.*completed today"
+    timeout: 10000
+
+# --- DELETE (teardown) ----------------------------------------------------
 - tapOn:
     text: "E2E Test Task"
+# The action sheet drops "Mark Done" once the task is complete -- a second,
+# independent confirmation that the completion above actually took effect.
+- assertNotVisible:
+    text: "Mark Done"
 - tapOn:
-    text: "Delete"
+    text: "^Delete$"
+# Confirmation dialog: 'Are you sure you want to delete "E2E Test Task"?'
+- assertVisible:
+    text: 'Are you sure you want to delete "E2E Test Task"?'
+    timeout: 5000
 - tapOn:
-    text: "Delete"
+    text: "^Delete$"
+
+- assertNotVisible:
+    text: "E2E Test Task"
+    timeout: 10000

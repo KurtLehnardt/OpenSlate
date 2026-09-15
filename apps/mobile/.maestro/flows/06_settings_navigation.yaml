@@ -3,48 +3,77 @@ name: Settings Navigation
 ---
 - runFlow: shared/login.yaml
 
-# Navigate to More tab
 - tapOn:
     id: "More options tab"
+- assertVisible:
+    text: "Profile"
+
+# Every assertion below names something that exists ONLY on the destination
+# screen.
+#
+# The previous version asserted the same text it had just tapped -- "Profile",
+# "Appearance", "About" -- and each of those strings is the More menu row that
+# triggered the navigation. The row stays on screen when navigation fails, so
+# all six assertions passed whether or not anything happened. Each screen's own
+# title is the same string as its menu row, which is why these use a button or
+# control from inside the screen instead.
 
 # Profile
 - tapOn:
     text: "Profile"
 - assertVisible:
-    text: "Profile"
+    id: "Save profile changes"
+    timeout: 5000
 - back
+- assertVisible:
+    text: "Household Settings"
 
 # Household Settings
 - tapOn:
     text: "Household Settings"
 - assertVisible:
-    text: "Household"
+    id: "Save household settings"
+    timeout: 5000
 - back
+- assertVisible:
+    text: "Notification Preferences"
 
 # Notification Preferences
 - tapOn:
     text: "Notification Preferences"
 - assertVisible:
-    text: "Notification"
+    id: "Toggle event reminders"
+    timeout: 5000
 - back
+- assertVisible:
+    text: "Appearance"
 
 # Appearance
 - tapOn:
     text: "Appearance"
 - assertVisible:
-    text: "Appearance"
+    id: "Blue accent color"
+    timeout: 5000
 - back
+- assertVisible:
+    text: "Wall Display"
 
 # Wall Display
 - tapOn:
     text: "Wall Display"
 - assertVisible:
-    text: "Wall Display"
+    id: "Share display URL"
+    timeout: 5000
 - back
+- assertVisible:
+    text: "About"
 
 # About
 - tapOn:
     text: "About"
 - assertVisible:
-    text: "About"
+    id: "Check for updates"
+    timeout: 5000
 - back
+- assertVisible:
+    text: "Profile"

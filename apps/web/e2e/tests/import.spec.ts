@@ -29,7 +29,12 @@ test.describe('Import — Upload zone', () => {
     const importPage = new ImportPage(page)
     await importPage.goto()
 
-    const uploadArea = page.locator('[class*="upload"], [class*="dropzone"], [class*="border-dashed"], input[type="file"]').first()
+    // TODO(testid): needs data-testid="import-upload-zone" (TESTID.importUploadZone)
+    // in src/components/import/upload-zone.tsx. Until then the drop target has no
+    // role, accessible name or stable attribute, and the class-fragment probe
+    // below matches several elements (the hidden file input among them), so the
+    // index is unavoidable.
+    const uploadArea = page.locator('[class*="border-dashed"]').first()
     await expect(uploadArea).toBeVisible({ timeout: 10000 })
   })
 })
