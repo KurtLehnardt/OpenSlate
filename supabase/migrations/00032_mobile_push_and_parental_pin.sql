@@ -59,11 +59,48 @@ CREATE POLICY "Members can delete push subscriptions in their households"
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
 
+-- Per-caller failed-attempt ledger for the parental PIN.
+--
+-- The membership guard on `verify_parental_pin` is not a brute-force boundary:
+-- the adversary a parental lock defends against *is* a household member, so
+-- unlike `deduct_stars` (which guards across households) the guard grants no
+-- protection here. Unthrottled, `authenticated` can call the RPC in a loop and
+-- a 4-digit PIN at bcrypt cost 10 falls in roughly 17 minutes.
+--
+-- Keyed by (household, caller) rather than by household alone so that one
+-- member cannot lock the rest of the family out by failing on purpose. The
+-- caller identity is `auth.uid()`, which a client cannot forge.
+CREATE TABLE IF NOT EXISTS public.parental_pin_attempts (
+  household_id uuid NOT NULL REFERENCES public.households(id) ON DELETE CASCADE,
+  user_id uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
+  failed_attempts integer NOT NULL DEFAULT 0,
+  last_failure_at timestamptz,
+  locked_until timestamptz,
+  PRIMARY KEY (household_id, user_id)
+);
+
+-- Reachable only through the SECURITY DEFINER function below: RLS with no
+-- policies denies every direct read/write, and the grants are revoked so the
+-- table is not even visible to PostgREST.
+ALTER TABLE public.parental_pin_attempts ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.parental_pin_attempts FROM PUBLIC, anon, authenticated;
+
+COMMENT ON TABLE public.parental_pin_attempts IS
+  'Failed parental-PIN attempts per (household, caller), with a lockout window. '
+  'Written only by public.verify_parental_pin.';
+
 -- Verify a PIN for a household the caller belongs to.
 --
 -- Returns true when the household has no PIN configured, matching the web
 -- app's "lock is enabled only when a hash exists" semantics
 -- (parental-lock-provider.tsx: `const isEnabled = !!household.parental_lock_pin_hash`).
+--
+-- Throttling: five consecutive wrong PINs lock this caller out of this
+-- household's lock for 15 minutes, doubling per further failure up to 24
+-- hours. The counter is cleared by a correct PIN, and decays after a day with
+-- no failures, so a parent who fumbles once a month never accumulates. A
+-- locked-out caller is rejected before the bcrypt compare runs, which caps an
+-- exhaustive search of a 4-digit PIN at years rather than minutes.
 CREATE OR REPLACE FUNCTION public.verify_parental_pin(
   p_household_id uuid,
   p_pin text
@@ -73,9 +110,26 @@ SECURITY DEFINER
 SET search_path = public, pg_temp
 AS $$
 DECLARE
-  v_hash text;
+  -- Wrong PINs tolerated before the first lockout.
+  c_max_attempts    constant integer  := 5;
+  -- Lockout applied at c_max_attempts, doubled for each failure after that.
+  c_base_lockout    constant interval := interval '15 minutes';
+  c_max_lockout     constant interval := interval '24 hours';
+  -- A caller with no failure in this long starts counting again from zero.
+  c_attempt_window  constant interval := interval '24 hours';
+
+  v_hash            text;
+  v_user            uuid;
+  v_attempts        integer;
+  v_last_failure_at timestamptz;
+  v_locked_until    timestamptz;
 BEGIN
   IF p_household_id IS NULL OR p_pin IS NULL OR length(p_pin) = 0 THEN
+    RETURN false;
+  END IF;
+
+  v_user := auth.uid();
+  IF v_user IS NULL THEN
     RETURN false;
   END IF;
 
@@ -84,7 +138,7 @@ BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM public.members
     WHERE household_id = p_household_id
-      AND user_id = auth.uid()
+      AND user_id = v_user
   ) THEN
     RETURN false;
   END IF;
@@ -93,7 +147,7 @@ BEGIN
   FROM public.households
   WHERE id = p_household_id;
 
-  -- No PIN configured: the lock is off.
+  -- No PIN configured: the lock is off. Nothing to guess, nothing to throttle.
   IF v_hash IS NULL OR length(v_hash) = 0 THEN
     RETURN true;
   END IF;
@@ -105,7 +159,76 @@ BEGIN
       USING ERRCODE = '22023';
   END IF;
 
-  RETURN extensions.crypt(p_pin, v_hash) = v_hash;
+  -- Take this caller's ledger row and hold it for the rest of the statement so
+  -- parallel guesses cannot each read the same pre-increment count.
+  INSERT INTO public.parental_pin_attempts (household_id, user_id)
+  VALUES (p_household_id, v_user)
+  ON CONFLICT (household_id, user_id) DO NOTHING;
+
+  SELECT failed_attempts, last_failure_at, locked_until
+    INTO v_attempts, v_last_failure_at, v_locked_until
+  FROM public.parental_pin_attempts
+  WHERE household_id = p_household_id
+    AND user_id = v_user
+  FOR UPDATE;
+
+  IF v_locked_until IS NOT NULL AND v_locked_until > now() THEN
+    -- Raising rolls this transaction back, which is why nothing above this
+    -- point needs to persist: the lockout itself was recorded by the call that
+    -- triggered it. PostgREST maps a PTnnn SQLSTATE to that HTTP status.
+    RAISE EXCEPTION
+      'Too many incorrect PIN attempts. Try again in % minute(s).',
+      GREATEST(1, ceil(extract(epoch FROM (v_locked_until - now())) / 60))::integer
+      USING ERRCODE = 'PT429';
+  END IF;
+
+  IF extensions.crypt(p_pin, v_hash) = v_hash THEN
+    INSERT INTO public.parental_pin_attempts (
+      household_id, user_id, failed_attempts, last_failure_at, locked_until
+    )
+    VALUES (p_household_id, v_user, 0, NULL, NULL)
+    ON CONFLICT (household_id, user_id) DO UPDATE
+    SET failed_attempts = 0,
+        last_failure_at = NULL,
+        locked_until = NULL;
+    RETURN true;
+  END IF;
+
+  -- Wrong PIN. Failures older than the window do not count toward the lockout.
+  IF v_last_failure_at IS NULL OR v_last_failure_at < now() - c_attempt_window THEN
+    v_attempts := 1;
+  ELSE
+    v_attempts := COALESCE(v_attempts, 0) + 1;
+  END IF;
+
+  IF v_attempts >= c_max_attempts THEN
+    v_locked_until := now() + LEAST(
+      -- The exponent is clamped so a caller who keeps guessing cannot push
+      -- `power` to infinity and error the interval multiplication.
+      c_base_lockout * power(
+        2::double precision,
+        LEAST(v_attempts - c_max_attempts, 10)::double precision
+      ),
+      c_max_lockout
+    );
+  ELSE
+    v_locked_until := NULL;
+  END IF;
+
+  -- Upsert rather than update: the row may not exist yet if a concurrent call
+  -- inserted it and has not committed, and a no-op UPDATE would silently drop
+  -- the failure from the count.
+  INSERT INTO public.parental_pin_attempts (
+    household_id, user_id, failed_attempts, last_failure_at, locked_until
+  )
+  VALUES (p_household_id, v_user, v_attempts, now(), v_locked_until)
+  ON CONFLICT (household_id, user_id) DO UPDATE
+  SET failed_attempts = EXCLUDED.failed_attempts,
+      last_failure_at = EXCLUDED.last_failure_at,
+      locked_until = EXCLUDED.locked_until;
+
+  -- Returning (rather than raising) is what commits the increment above.
+  RETURN false;
 END;
 $$;
 
@@ -160,7 +283,9 @@ GRANT EXECUTE ON FUNCTION public.set_parental_pin(uuid, text) TO authenticated;
 
 COMMENT ON FUNCTION public.verify_parental_pin(uuid, text) IS
   'Server-side parental PIN check. The hash never leaves the database. '
-  'Caller must be a member of p_household_id. Returns true when no PIN is set.';
+  'Caller must be a member of p_household_id. Returns true when no PIN is set. '
+  'Throttled per (household, caller) via public.parental_pin_attempts: five '
+  'wrong PINs lock out for 15 minutes, doubling up to 24 hours.';
 COMMENT ON FUNCTION public.set_parental_pin(uuid, text) IS
   'Stores a bcrypt digest of the household parental PIN. Admin-only. '
   'Pass NULL to disable the lock.';

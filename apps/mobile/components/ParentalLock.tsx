@@ -53,6 +53,14 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
       })
 
       if (error) {
+        // 'PT429' is raised by `verify_parental_pin` once this caller has been
+        // locked out for too many wrong PINs; its message carries the wait, so
+        // pass it through rather than telling them to "try again" immediately.
+        if (error.code === 'PT429') {
+          Alert.alert('Too many attempts', error.message)
+          setPin('')
+          return
+        }
         // Distinguish "wrong PIN" from "verification is broken" — the previous
         // version reported a missing RPC as an incorrect PIN, which is how a
         // never-created function stayed invisible.
