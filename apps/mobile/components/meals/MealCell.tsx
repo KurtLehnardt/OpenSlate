@@ -11,7 +11,7 @@ interface MealCellProps {
   onAddMeal: (date: string, mealType: MealType) => void;
 }
 
-export function MealCell({ meal, date, mealType, onAddMeal }: MealCellProps) {
+function MealCellComponent({ meal, date, mealType, onAddMeal }: MealCellProps) {
   const router = useRouter();
 
   const handlePress = () => {
@@ -48,6 +48,10 @@ export function MealCell({ meal, date, mealType, onAddMeal }: MealCellProps) {
     </TouchableOpacity>
   );
 }
+
+/** Memoised — the meal grid renders 28 cells and the parent re-renders on every
+ *  week change, picker toggle and keystroke in the custom-meal field. */
+export const MealCell = React.memo(MealCellComponent);
 
 const styles = StyleSheet.create({
   cell: {

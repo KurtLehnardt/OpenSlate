@@ -38,7 +38,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   orientation: 'default',
   icon: './assets/images/icon.png',
   scheme: 'skylite',
-  userInterfaceStyle: 'automatic',
+  // Pinned light rather than 'automatic': dark mode is built in the token layer
+  // but gated off by DARK_MODE_ENABLED in theme/useAppTheme.ts, and every screen
+  // paints an opaque light background. Letting the OS report dark makes native
+  // chrome and useColorScheme() disagree with the palette the app actually renders.
+  // REVERT TO 'automatic' WHEN DARK_MODE_ENABLED FLIPS TO TRUE.
+  userInterfaceStyle: 'light',
   splash: {
     image: './assets/images/splash-icon.png',
     resizeMode: 'contain',

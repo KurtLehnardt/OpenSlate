@@ -1,12 +1,14 @@
 import React, { useState } from 'react'
 import {
-  View, Text, TextInput, TouchableOpacity, StyleSheet,
+  Text, TextInput, TouchableOpacity, StyleSheet,
   KeyboardAvoidingView, Platform, ScrollView, Alert, ActivityIndicator,
 } from 'react-native'
 import { useRouter } from 'expo-router'
 import { supabase } from '../../lib/supabase'
+import { useAppTheme } from '../../theme'
 
 export default function SignupScreen() {
+  const { accent } = useAppTheme()
   const router = useRouter()
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -70,7 +72,7 @@ export default function SignupScreen() {
         />
 
         <TouchableOpacity
-          style={[styles.button, styles.primaryButton]}
+          style={[styles.button, styles.primaryButton, { backgroundColor: accent }]}
           onPress={handleSignup} disabled={loading}
           accessibilityRole="button" accessibilityLabel="Create account"
         >
@@ -88,6 +90,6 @@ const styles = StyleSheet.create({
   label: { fontSize: 14, fontWeight: '600', color: '#333', marginBottom: 4, marginTop: 12 },
   input: { borderWidth: 1, borderColor: '#ddd', borderRadius: 8, padding: 12, fontSize: 16, backgroundColor: '#fafafa' },
   button: { borderRadius: 8, padding: 14, alignItems: 'center', marginTop: 20, minHeight: 48, justifyContent: 'center' },
-  primaryButton: { backgroundColor: '#3B82F6' },
+  primaryButton: {},
   buttonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
 })

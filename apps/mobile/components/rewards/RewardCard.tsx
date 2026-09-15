@@ -1,5 +1,7 @@
 import React from 'react'
 import { View, Text, TouchableOpacity, Image, StyleSheet } from 'react-native'
+import { Ionicons } from '@expo/vector-icons'
+import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
 
 interface RewardCardProps {
   title: string
@@ -11,7 +13,7 @@ interface RewardCardProps {
   redeemDisabled?: boolean
 }
 
-export function RewardCard({
+function RewardCardComponent({
   title,
   description,
   starCost,
@@ -20,12 +22,17 @@ export function RewardCard({
   onRedeem,
   redeemDisabled = false,
 }: RewardCardProps) {
+  const { accent, colors } = useAppTheme()
   const canAfford = currentBalance >= starCost
   const disabled = redeemDisabled || !canAfford
 
   return (
+    // `accessible` is required for the label to be announced — a bare View with
+    // only an accessibilityLabel is invisible to screen readers.
     <View
       style={styles.card}
+      accessible
+      accessibilityRole="summary"
       accessibilityLabel={`Reward: ${title}, costs ${starCost} stars${!canAfford ? ', insufficient stars' : ''}`}
     >
       {imageUrl ? (
@@ -36,7 +43,7 @@ export function RewardCard({
         />
       ) : (
         <View style={styles.imagePlaceholder}>
-          <Text style={styles.placeholderIcon}>*</Text>
+          <Ionicons name="gift" size={28} color={colors.warning} />
         </View>
       )}
 
@@ -52,12 +59,16 @@ export function RewardCard({
 
         <View style={styles.footer}>
           <View style={styles.costBadge}>
-            <Text style={styles.starIcon}>*</Text>
+            <Ionicons name="star" size={14} color={colors.warning} />
             <Text style={styles.costText}>{starCost}</Text>
           </View>
 
           <TouchableOpacity
-            style={[styles.redeemButton, disabled && styles.redeemDisabled]}
+            style={[
+              styles.redeemButton,
+              { backgroundColor: accent },
+              disabled && styles.redeemDisabled,
+            ]}
             onPress={onRedeem}
             disabled={disabled}
             accessibilityLabel={`Redeem ${title} for ${starCost} stars`}
@@ -73,6 +84,9 @@ export function RewardCard({
     </View>
   )
 }
+
+/** Memoised — the rewards list re-renders on every balance refresh. */
+export const RewardCard = React.memo(RewardCardComponent)
 
 const styles = StyleSheet.create({
   card: {
@@ -101,10 +115,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#FEF3C7',
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  placeholderIcon: {
-    fontSize: 28,
-    color: '#F59E0B',
   },
   info: {
     flex: 1,
@@ -137,21 +147,16 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     gap: 4,
   },
-  starIcon: {
-    fontSize: 14,
-    color: '#F59E0B',
-  },
   costText: {
     fontSize: 14,
     fontWeight: '700',
     color: '#92400E',
   },
   redeemButton: {
-    backgroundColor: '#4F46E5',
     paddingHorizontal: 16,
     paddingVertical: 8,
     borderRadius: 8,
-    minHeight: 36,
+    minHeight: MIN_TAP_TARGET,
     justifyContent: 'center',
   },
   redeemDisabled: {

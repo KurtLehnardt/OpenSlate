@@ -5,8 +5,10 @@ import {
 } from 'react-native'
 import { useRouter } from 'expo-router'
 import { supabase } from '../../lib/supabase'
+import { useAppTheme } from '../../theme'
 
 export default function ForgotPasswordScreen() {
+  const { accent } = useAppTheme()
   const router = useRouter()
   const [email, setEmail] = useState('')
   const [loading, setLoading] = useState(false)
@@ -50,7 +52,7 @@ export default function ForgotPasswordScreen() {
         />
 
         <TouchableOpacity
-          style={[styles.button, styles.primaryButton]}
+          style={[styles.button, styles.primaryButton, { backgroundColor: accent }]}
           onPress={handleReset} disabled={loading}
           accessibilityRole="button" accessibilityLabel="Send reset link"
         >
@@ -69,6 +71,6 @@ const styles = StyleSheet.create({
   label: { fontSize: 14, fontWeight: '600', color: '#333', marginBottom: 4 },
   input: { borderWidth: 1, borderColor: '#ddd', borderRadius: 8, padding: 12, fontSize: 16, backgroundColor: '#fafafa' },
   button: { borderRadius: 8, padding: 14, alignItems: 'center', marginTop: 20, minHeight: 48, justifyContent: 'center' },
-  primaryButton: { backgroundColor: '#3B82F6' },
+  primaryButton: {},
   buttonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
 })

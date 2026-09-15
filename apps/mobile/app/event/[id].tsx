@@ -11,7 +11,7 @@ import {
 } from 'react-native'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { supabase } from '../../lib/supabase'
+import { db } from '../../lib/supabase'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useUpdateEvent, useDeleteEvent } from '../../hooks/mutations/useEventMutations'
 import EventForm from '../../components/events/EventForm'
@@ -35,7 +35,7 @@ function formatTime(iso: string): string {
   return `${hour12}:${m.toString().padStart(2, '0')} ${ampm}`
 }
 
-function formatTimeRange(start: string, end?: string, allDay?: boolean): string {
+function formatTimeRange(start: string, end?: string | null, allDay?: boolean | null): string {
   if (allDay) return 'All Day'
   if (!end) return formatTime(start)
   return `${formatTime(start)} - ${formatTime(end)}`
@@ -62,7 +62,7 @@ export default function EventDetailScreen() {
   const { data: event, isLoading } = useQuery({
     queryKey: ['event', id],
     queryFn: async () => {
-      const { data, error } = await supabase
+      const { data, error } = await db
         .from('events')
         .select('*, members(name, color)')
         .eq('id', id!)

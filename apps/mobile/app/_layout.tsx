@@ -148,7 +148,15 @@ function RootLayoutInner() {
         <Stack.Screen name="settings/appearance" options={{ title: 'Appearance' }} />
         <Stack.Screen name="settings/about" options={{ title: 'About' }} />
       </Stack>
-      <StatusBar style="auto" />
+      {/*
+        Pinned dark (dark glyphs) rather than "auto": every screen paints an
+        opaque light background while DARK_MODE_ENABLED is false in
+        theme/useAppTheme.ts. "auto" reads the *OS* color scheme, not the JS
+        palette, so on a dark-mode device it paints white glyphs onto a light
+        page and the status bar becomes unreadable.
+        REVERT TO style="auto" WHEN DARK_MODE_ENABLED FLIPS TO TRUE.
+      */}
+      <StatusBar style="dark" />
       <ForceUpdateModal />
     </ErrorBoundary>
   )
