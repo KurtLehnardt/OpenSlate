@@ -40,11 +40,16 @@ interface HouseholdProbeClient {
         column: string,
         value: string
       ): {
+        eq(
+          column: string,
+          value: string
+        ): { maybeSingle(): Promise<{ data: { id: string } | null }> }
         not(
           column: string,
           operator: string,
           value: null
         ): { maybeSingle(): Promise<{ data: { id: string } | null }> }
+        maybeSingle(): Promise<{ data: { id: string } | null }>
       }
     }
   }
@@ -171,9 +176,34 @@ export async function assertParentalUnlocked(
   householdId: string,
   userId: string
 ): Promise<{ error: string } | null> {
+  // MEMBERSHIP FIRST, before this function will say anything at all about the
+  // household — including whether a lock exists.
+  //
+  // The service-role client below bypasses RLS, and this function is named
+  // `assert*`: a security boundary should hold on its own terms, not on the
+  // discipline of its callers. Every current caller checks membership
+  // immediately before calling, so this is redundant today; the point is that
+  // it stays correct when someone later calls it from a path that forgot.
+  //
+  // Ordering is deliberate. Checking "is the lock enabled?" first would be one
+  // query cheaper for the common no-PIN household, but it would answer that
+  // question for a household the caller may not belong to — the same one-bit
+  // service-role leak `getParentalLockState` had. A non-member now gets the
+  // ordinary locked error, indistinguishable from a member who has not entered
+  // the PIN, so there is nothing to probe with.
   const { createAdminClient } = await import('@/lib/supabase/admin')
   const admin = createAdminClient()
 
+  const { data: callerMember } = await admin
+    .from('members')
+    .select('id')
+    .eq('household_id', householdId)
+    .eq('user_id', userId)
+    .maybeSingle()
+
+  if (!callerMember) return { error: LOCKED_MESSAGE }
+
+  // A household with no PIN configured: the lock is off, nothing to check.
   if (!(await isParentalLockEnabled(householdId, admin))) return null
 
   const status = await readUnlockStatus(householdId, userId)

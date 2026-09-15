@@ -135,11 +135,23 @@ COMMENT ON COLUMN public.households.parental_lock_pin_hash IS
 -- minus the two PIN columns.
 --
 -- CONSEQUENCE FOR CALLERS: `select('*')` on households now fails for
--- anon/authenticated with 42501, because Postgres expands `*` at parse time to
+-- authenticated with 42501, because Postgres expands `*` at parse time to
 -- every column including the revoked ones. There was exactly one such caller,
 -- apps/mobile/contexts/HouseholdContext.tsx, and this PR changes it to an
 -- explicit column list. Everything else reads households either through the
 -- service-role client (unaffected by grants) or with a named column list.
+--
+-- `anon` IS NAMED IN THE REVOKE AND ABSENT FROM THE GRANT, ON PURPOSE.
+-- 00036(c) revoked SELECT and DELETE on this table from `anon` outright, having
+-- verified that no pre-session surface reads households: device pairing runs
+-- entirely through the service-role client, and invite preview/acceptance go
+-- through SECURITY DEFINER functions granted TO authenticated. Re-granting
+-- `anon` eleven columns here — which an earlier draft of this migration did,
+-- and which was caught by replaying against 00036 rather than by the clean
+-- textual merge — would have quietly restored exactly the read 00036 removed.
+-- A column grant does not show up in `information_schema.role_table_grants`,
+-- so it would not even have been visible in the ACL 00036's own assertion
+-- inspects.
 REVOKE SELECT ON TABLE public.households FROM PUBLIC, anon, authenticated;
 
 GRANT SELECT (
@@ -154,7 +166,7 @@ GRANT SELECT (
   created_at,
   updated_at,
   is_premium
-) ON TABLE public.households TO anon, authenticated;
+) ON TABLE public.households TO authenticated;
 
 -- 00030 revoked table-level UPDATE and re-granted a column list that included
 -- both PIN columns. Same list, minus those two, so the only writer left is
@@ -184,3 +196,72 @@ COMMENT ON TABLE public.households IS
   'Household root. is_premium is billing-authoritative and service-role-write-only '
   '(00030). parental_lock_pin_hash/_salt are invisible to anon and authenticated '
   'at the column level and writable only via public.set_parental_pin (00037).';
+
+
+-- ---------------------------------------------------------------------------
+-- Assertions — the end state, re-read from the catalogue
+-- ---------------------------------------------------------------------------
+--
+-- Same rationale as 00036's assertion block: these run as the migration role
+-- and check catalogue contents, which is meaningful precisely because it does
+-- not depend on RLS being enforced for the reading role. The behavioural
+-- checks (SET ROLE authenticated, forged request.jwt.claims, the full
+-- verify/throttle/set matrix) were run separately; see the PR body.
+--
+-- NOTE ON 00036's OWN ASSERTION. 00036 ends with
+--     IF NOT has_table_privilege('authenticated', 'public.households', 'SELECT')
+-- which passes when 00036 runs, because at that point `authenticated` still
+-- holds table-level SELECT. This migration deliberately replaces that
+-- table-level grant with a column-level one, after which
+-- `has_table_privilege(...)` is FALSE and `has_any_column_privilege(...)` is
+-- TRUE — verified against the live catalogue, not assumed. In numeric order
+-- (00036 then 00037) that is fine and the intent of 00036(c) is preserved:
+-- `authenticated` can still read a household, just not two columns of it.
+-- But RE-RUNNING 00036 AFTER 00037 WILL FAIL THAT ASSERTION. It is a
+-- forward-only migration chain, so that is correct behaviour rather than a
+-- latent break; it is recorded here so the failure is self-explanatory if
+-- anyone replays out of order.
+DO $$
+DECLARE
+  v_anon_cols text;
+BEGIN
+  -- The PIN columns are unreadable and unwritable by both browser roles. This
+  -- is the whole point of the migration.
+  IF has_column_privilege('authenticated', 'public.households', 'parental_lock_pin_hash', 'SELECT')
+     OR has_column_privilege('anon', 'public.households', 'parental_lock_pin_hash', 'SELECT') THEN
+    RAISE EXCEPTION '00037: the parental PIN digest is still readable from PostgREST';
+  END IF;
+
+  IF has_column_privilege('authenticated', 'public.households', 'parental_lock_pin_hash', 'UPDATE')
+     OR has_column_privilege('anon', 'public.households', 'parental_lock_pin_hash', 'UPDATE') THEN
+    RAISE EXCEPTION '00037: the parental PIN digest is still directly writable — the reset bypass is open';
+  END IF;
+
+  -- 00036(c)'s invariant, restated at the column level, because a column grant
+  -- is invisible to the table-grant view 00036 checks.
+  SELECT string_agg(DISTINCT privilege_type, ',' ORDER BY privilege_type)
+    INTO v_anon_cols
+  FROM information_schema.column_privileges
+  WHERE table_schema = 'public' AND table_name = 'households' AND grantee = 'anon'
+    AND privilege_type IN ('SELECT', 'DELETE');
+
+  IF v_anon_cols IS NOT NULL THEN
+    RAISE EXCEPTION '00037: anon regained % on households columns, undoing 00036(c)', v_anon_cols;
+  END IF;
+
+  -- ...while authenticated must still be able to read a household at all.
+  IF NOT has_any_column_privilege('authenticated', 'public.households', 'SELECT') THEN
+    RAISE EXCEPTION '00037: authenticated cannot read households at all';
+  END IF;
+
+  IF NOT has_column_privilege('authenticated', 'public.households', 'name', 'SELECT') THEN
+    RAISE EXCEPTION '00037: authenticated lost SELECT on households.name';
+  END IF;
+
+  IF NOT has_column_privilege('authenticated', 'public.households', 'settings', 'UPDATE') THEN
+    RAISE EXCEPTION '00037: authenticated lost UPDATE on households.settings';
+  END IF;
+
+  RAISE NOTICE '00037: all assertions passed';
+END
+$$;

@@ -17,14 +17,27 @@ const mockOrder = vi.fn().mockReturnThis()
 const mockLimit = vi.fn(() => ({ single: mockSingle }))
 
 /**
- * `maybeSingle` is separate from `single` because the parental-lock check
- * (lib/parental-lock.ts) resolves through it, and `mockMaybeSingle` defaults to
- * "no PIN configured" so the lock is transparent to every pre-existing test.
- * Tests that want the lock ON override it.
+ * The parental-lock gate (lib/parental-lock.ts) resolves through `maybeSingle`,
+ * and it asks TWO different questions of TWO different tables:
+ *
+ *   members    -- "is this caller a member of the household?"  (must be yes, or
+ *                 the gate refuses before it looks at the lock at all)
+ *   households -- "does this household have a PIN configured?" (the filtered
+ *                 `.not(hash,'is',null)` probe)
+ *
+ * One shared `maybeSingle` cannot answer both, so the mock routes by table.
+ * Defaults are "caller is a member" + "no PIN configured", which makes the lock
+ * transparent to every pre-existing test. Tests that want the lock ON override
+ * `mockHouseholdMaybeSingle`.
  */
-const mockMaybeSingle = vi.fn()
+const mockMemberMaybeSingle = vi.fn()
+const mockHouseholdMaybeSingle = vi.fn()
 
-function createChainMock() {
+function maybeSingleFor(table: string) {
+  return table === 'members' ? mockMemberMaybeSingle : mockHouseholdMaybeSingle
+}
+
+function createChainMock(table = 'events') {
   const chain: any = {
     select: vi.fn().mockReturnThis(),
     insert: mockInsert,
@@ -40,7 +53,7 @@ function createChainMock() {
     // the digest is never selected into a variable.
     not: vi.fn().mockReturnThis(),
     single: mockSingle,
-    maybeSingle: mockMaybeSingle,
+    maybeSingle: maybeSingleFor(table),
   }
   // Make all chainable methods return the chain
   for (const key of Object.keys(chain)) {
@@ -49,14 +62,19 @@ function createChainMock() {
     }
   }
   chain.single = mockSingle
-  chain.maybeSingle = mockMaybeSingle
+  chain.maybeSingle = maybeSingleFor(table)
   return chain
 }
 
-const adminChain = createChainMock()
-// Typed with the `table` argument so per-table `mockImplementation` overrides
-// below type-check; the default implementation ignores it.
-const mockAdminFrom = vi.fn((_table: string) => adminChain)
+const chainsByTable: Record<string, ReturnType<typeof createChainMock>> = {
+  members: createChainMock('members'),
+  households: createChainMock('households'),
+  events: createChainMock('events'),
+}
+
+const mockAdminFrom = vi.fn(
+  (table: string) => chainsByTable[table] ?? chainsByTable.events
+)
 
 const mockAuthGetUser = vi.fn()
 
@@ -123,8 +141,10 @@ describe('calendar actions', () => {
     })
     // Default: caller is a member
     mockSingle.mockResolvedValue({ data: { id: 'member-1' } })
-    // Default: household has no parental PIN, so the lock is inert
-    mockMaybeSingle.mockResolvedValue({ data: null, error: null })
+    // Default: the caller is a member, and the household has no parental PIN,
+    // so the lock is inert for every test that does not opt in.
+    mockMemberMaybeSingle.mockResolvedValue({ data: { id: 'member-1' }, error: null })
+    mockHouseholdMaybeSingle.mockResolvedValue({ data: null, error: null })
     testCookies.clear()
     process.env.ENCRYPTION_KEY = 'a'.repeat(64)
   })
@@ -156,20 +176,21 @@ describe('calendar actions', () => {
         .mockResolvedValueOnce({ data: { id: 'evt-1', household_id: 'hh-1', title: 'Dinner', google_event_id: null }, error: null }) // insert
 
       // Override from to handle both 'members' and 'events' tables
-      const memberChain = createChainMock()
+      const memberChain = createChainMock('members')
       memberChain.single = vi.fn().mockResolvedValue({ data: { id: 'member-1' } })
 
-      const eventChain = createChainMock()
+      const eventChain = createChainMock('events')
       eventChain.single = vi.fn().mockResolvedValue({
         data: { id: 'evt-1', household_id: 'hh-1', title: 'Dinner', google_event_id: null },
         error: null,
       })
 
-      const syncedChain = createChainMock()
+      const syncedChain = createChainMock('events')
       syncedChain.single = vi.fn().mockResolvedValue({ data: null })
 
       mockAdminFrom.mockImplementation((table: string) => {
         if (table === 'members') return memberChain
+        if (table === 'households') return chainsByTable.households
         if (table === 'synced_calendars') return syncedChain
         return eventChain
       })
@@ -205,8 +226,10 @@ describe('calendar actions', () => {
     const LOCKED = { error: 'Parental lock is on. Tap the lock icon in the header to enter your PIN.' }
 
     function enableLock() {
-      // The lock-enabled probe selects `id` filtered on a non-null hash.
-      mockMaybeSingle.mockResolvedValue({ data: { id: 'hh-1' }, error: null })
+      // The lock-enabled probe selects `id` from households filtered on a
+      // non-null hash. Membership keeps its default of "yes", so these tests
+      // exercise the lock and not the membership guard in front of it.
+      mockHouseholdMaybeSingle.mockResolvedValue({ data: { id: 'hh-1' }, error: null })
     }
 
     function goodFormData() {
@@ -227,18 +250,17 @@ describe('calendar actions', () => {
       enableLock()
       testCookies.set(UNLOCK_COOKIE_NAME, signUnlockToken('hh-1', 'user-1'))
 
-      const memberChain = createChainMock()
-      const eventChain = createChainMock()
+      const eventChain = createChainMock('events')
       eventChain.single = vi.fn().mockResolvedValue({
         data: { id: 'evt-1', household_id: 'hh-1', title: 'Dinner', google_event_id: null },
         error: null,
       })
-      const syncedChain = createChainMock()
+      const syncedChain = createChainMock('events')
       syncedChain.single = vi.fn().mockResolvedValue({ data: null })
       mockAdminFrom.mockImplementation((table: string) => {
-        if (table === 'members') return memberChain
+        if (table === 'members') return chainsByTable.members
+        if (table === 'households') return chainsByTable.households
         if (table === 'synced_calendars') return syncedChain
-        if (table === 'households') return memberChain
         return eventChain
       })
 

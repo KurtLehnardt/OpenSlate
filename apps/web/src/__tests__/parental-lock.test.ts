@@ -14,6 +14,8 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { join as joinPath, resolve as resolvePath } from 'node:path'
 
 // The signing key is read lazily inside the module, so setting it here — before
 // any test runs, after the imports are hoisted — is sufficient.
@@ -132,6 +134,10 @@ beforeEach(() => {
   cookieJar.clear()
   householdsWithPin.clear()
   memberRoles.clear()
+  // Default: the caller belongs to both households. Tests that exercise the
+  // non-member paths clear this explicitly.
+  memberRoles.set(`${HOUSEHOLD}:${USER}`, 'member')
+  memberRoles.set(`${OTHER_HOUSEHOLD}:${USER}`, 'member')
   currentUserId = USER
   process.env.ENCRYPTION_KEY = TEST_KEY
   rpcHandler = () => ({ data: true, error: null })
@@ -368,6 +374,26 @@ describe('assertParentalUnlocked', () => {
     expect(await assertParentalUnlocked(HOUSEHOLD, USER)).toEqual({ error: LOCKED_MESSAGE })
   })
 
+  /**
+   * MUTATION CHECK: delete the membership lookup in `assertParentalUnlocked`
+   * and this passes a service-role probe of a household the caller has no
+   * relationship to.
+   */
+  it('blocks a caller who is not a member of the household at all', async () => {
+    memberRoles.clear()
+    householdsWithPin.add(HOUSEHOLD)
+    cookieJar.set(UNLOCK_COOKIE_NAME, signUnlockToken(HOUSEHOLD, USER))
+
+    expect(await assertParentalUnlocked(HOUSEHOLD, USER)).toEqual({ error: LOCKED_MESSAGE })
+  })
+
+  it('refuses a non-member even when the household has no PIN, revealing nothing', async () => {
+    memberRoles.clear()
+    // No PIN set. A member would be allowed through; a non-member must not be
+    // able to tell that apart from a locked household.
+    expect(await assertParentalUnlocked(HOUSEHOLD, USER)).toEqual({ error: LOCKED_MESSAGE })
+  })
+
   it('blocks a household switch carrying the previous household’s cookie', async () => {
     householdsWithPin.add(HOUSEHOLD)
     householdsWithPin.add(OTHER_HOUSEHOLD)
@@ -497,6 +523,22 @@ describe('getParentalLockState', () => {
     householdsWithPin.add(HOUSEHOLD)
     expect(await getParentalLockState(HOUSEHOLD)).toEqual({
       enabled: true,
+      unlocked: false,
+      expiresAt: null,
+    })
+  })
+
+  /**
+   * MUTATION CHECK: delete the membership lookup in `getParentalLockState` and
+   * this reports `enabled: true` for a household the caller does not belong to
+   * — a one-bit service-role leak about another family.
+   */
+  it('tells a non-member nothing about another household', async () => {
+    memberRoles.clear()
+    householdsWithPin.add(HOUSEHOLD)
+
+    expect(await getParentalLockState(HOUSEHOLD)).toEqual({
+      enabled: false,
       unlocked: false,
       expiresAt: null,
     })
@@ -665,5 +707,153 @@ describe('toPublicHousehold', () => {
     expect(publicRow.timezone).toBe('America/Chicago')
     expect(publicRow.sleep_start).toBe('21:00')
     expect(publicRow.is_premium).toBe(false)
+  })
+})
+
+
+// ---------------------------------------------------------------------------
+
+/**
+ * REPO INVARIANT: no browser-reachable `select('*')` on `households`.
+ *
+ * Migration 00037 revokes column-level SELECT on the two PIN columns from
+ * `anon` and `authenticated`. Postgres expands `*` at PARSE time to every
+ * column, revoked ones included, so a star select on households from a client
+ * carrying the anon key now fails the whole query with 42501 — the screen does
+ * not lose two fields, it loses the household entirely and looks to the user
+ * like "you have no household".
+ *
+ * A type check cannot see this: `select('*')` is perfectly well-typed. The only
+ * thing between a future edit and a hard failure for every user of that screen
+ * is this test.
+ *
+ * `service_role` is deliberately exempt — 00037 names only PUBLIC/anon/
+ * authenticated in its REVOKE, and service_role retains table-level SELECT
+ * (verified against the live catalogue). Star selects through the admin client
+ * are therefore safe and are left alone.
+ */
+describe('no browser-reachable select(*) on households', () => {
+  /** Identifiers that hold a service-role client in this codebase. */
+  const SERVICE_ROLE_CLIENTS = new Set(['admin', 'adminClient', 'supabaseAdmin'])
+
+  interface Site {
+    file: string
+    line: number
+    client: string
+    columns: string
+  }
+
+  function collectHouseholdSelects(root: string): Site[] {
+    const sites: Site[] = []
+
+    function walk(dir: string) {
+      for (const entry of readdirSync(dir)) {
+        if (entry === 'node_modules' || entry.startsWith('.')) continue
+        const full = joinPath(dir, entry)
+        if (statSync(full).isDirectory()) walk(full)
+        else if (/\.(ts|tsx)$/.test(full)) inspect(full)
+      }
+    }
+
+    function inspect(file: string) {
+      const lines = readFileSync(file, 'utf8').split('\n')
+      lines.forEach((line, i) => {
+        if (!/\.from\(\s*['"`]households['"`]\s*\)/.test(line)) return
+
+        // The client the chain hangs off. Three shapes occur in this codebase:
+        //   await admin.from('households')          -- inline
+        //   await admin\n  .from('households')      -- awaited, broken line
+        //   admin\n  .from('households')            -- inside Promise.all([...])
+        // The third has no `await` at all, which an earlier version of this
+        // scanner required; it reported `<unknown>` for both layout.tsx sites
+        // and failed rather than passing vacuously, which is how it should
+        // behave when it cannot tell.
+        let client = '<unknown>'
+        for (let b = i; b >= Math.max(0, i - 4); b--) {
+          // `await admin.from(` / `admin.from(` on one line.
+          const inline = lines[b].match(/([A-Za-z_$][\w$]*)\s*\.from\(/)
+          if (inline) {
+            client = inline[1]
+            break
+          }
+          // `const { data } = await admin` with `.from(` on the next line.
+          const awaited = lines[b].match(/await\s+([A-Za-z_$][\w$]*)\s*$/)
+          if (awaited) {
+            client = awaited[1]
+            break
+          }
+          // A bare receiver on its own line, as inside `Promise.all([ ... ])`.
+          const bare = lines[b].match(/^\s*([A-Za-z_$][\w$]*)\s*,?\s*$/)
+          if (bare) {
+            client = bare[1]
+            break
+          }
+        }
+
+        // The select argument, on this line or shortly after.
+        let columns = '<none>'
+        for (let f = i; f <= Math.min(lines.length - 1, i + 8); f++) {
+          const m = lines[f].match(/\.select\(\s*(['"`])([\s\S]*?)\1/)
+          if (m) {
+            columns = m[2]
+            break
+          }
+          if (/\.select\(\s*$/.test(lines[f])) {
+            // Multi-line `.select(` — read the first quoted chunk after it,
+            // skipping comment lines.
+            const next = lines
+              .slice(f + 1, f + 8)
+              .find((l) => l.trim().length > 0 && !l.trim().startsWith('//'))
+            const q = next?.match(/(['"`])([\s\S]*?)\1/)
+            columns = q ? q[2] : '<multiline>'
+            break
+          }
+        }
+
+        sites.push({ file, line: i + 1, client, columns })
+      })
+    }
+
+    walk(root)
+    return sites
+  }
+
+  const WEB_SRC = resolvePath(__dirname, '..')
+  const MOBILE_SRC = resolvePath(__dirname, '../../../mobile')
+
+  it('finds household queries to check (guards against a broken scanner)', () => {
+    // A scanner that silently matched nothing would make every assertion below
+    // vacuously true.
+    expect(collectHouseholdSelects(WEB_SRC).length).toBeGreaterThan(5)
+    expect(collectHouseholdSelects(MOBILE_SRC).length).toBeGreaterThan(0)
+  })
+
+  it('apps/web: every select(*) on households goes through the service role', () => {
+    // `<unknown>` counts as an offender: if the scanner cannot prove the query
+    // runs as service_role, it must not be assumed safe.
+    const offenders = collectHouseholdSelects(WEB_SRC)
+      .filter((s) => s.columns === '*')
+      .filter((s) => !SERVICE_ROLE_CLIENTS.has(s.client))
+      .map((s) => `${s.file.replace(WEB_SRC, 'apps/web/src')}:${s.line} (client: ${s.client})`)
+
+    expect(offenders).toEqual([])
+  })
+
+  it('apps/mobile: no select(*) on households at all', () => {
+    // Mobile has no service-role client — every query runs with the anon key
+    // and the user's session, so a star select is always fatal there.
+    const offenders = collectHouseholdSelects(MOBILE_SRC)
+      .filter((s) => s.columns === '*')
+      .map((s) => `${s.file.replace(MOBILE_SRC, 'apps/mobile')}:${s.line} (client: ${s.client})`)
+
+    expect(offenders).toEqual([])
+  })
+
+  it('apps/mobile: named household columns never include the PIN columns', () => {
+    const leaks = collectHouseholdSelects(MOBILE_SRC)
+      .filter((s) => /parental_lock_pin/.test(s.columns))
+      .map((s) => `${s.file.replace(MOBILE_SRC, 'apps/mobile')}:${s.line}`)
+
+    expect(leaks).toEqual([])
   })
 })

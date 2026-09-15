@@ -121,8 +121,8 @@ export interface ParentalLockState {
  * does not re-prompt for a PIN that is still within its window — the unlock
  * lives in an httpOnly cookie the client cannot read for itself.
  *
- * This is the authoritative answer, and it is safe to expose: it reveals only
- * whether a lock exists and whether this session already satisfied it.
+ * Reveals only whether a lock exists and whether this session already
+ * satisfied it — but only for a household the caller actually belongs to.
  */
 export async function getParentalLockState(
   householdId: string
@@ -137,6 +137,27 @@ export async function getParentalLockState(
   }
 
   const admin = createAdminClient()
+
+  // MEMBERSHIP CHECK. `householdId` is a server-action argument, so it is
+  // attacker-controlled, and `createAdminClient()` bypasses RLS — without this,
+  // any signed-in user who knows (or guesses) another household's UUID could
+  // call this action and learn whether that family has a parental lock
+  // configured. One bit, but it is one bit of someone else's household read
+  // with a service-role key, which is exactly the class of mistake this PR is
+  // about. An earlier revision of this file asserted in its own docstring that
+  // the action was "safe to expose"; the CI guard ratchet disagreed and was
+  // right.
+  const { data: callerMember } = await admin
+    .from('members')
+    .select('id')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
+    .maybeSingle()
+
+  if (!callerMember) {
+    return { enabled: false, unlocked: false, expiresAt: null }
+  }
+
   const enabled = await isParentalLockEnabled(householdId, admin)
   if (!enabled) return { enabled: false, unlocked: false, expiresAt: null }
 
