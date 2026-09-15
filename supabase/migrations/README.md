@@ -1,0 +1,185 @@
+# Skylite database migrations
+
+Plain `.sql` files, applied in ascending filename order. There is no migration
+tracking table: the chain is designed to be replayed from `00001` against an empty
+database, and every file from `00014` onward is written to be re-runnable.
+
+## The chain
+
+| File | What it does |
+| --- | --- |
+| `00001_core_schema.sql` | `households`, `members`, `events`, `tasks`, `task_completions`, `lists`, `list_items`, `household_invites`; `handle_updated_at()` |
+| `00002_rls_policies.sql` | Enables RLS on the core tables; defines `get_user_household_ids()` and `is_household_admin()`; the base policy set |
+| `00004_rewards.sql` | `rewards`, `reward_redemptions` + policies |
+| `00005_device_links.sql` | `device_links` (wall-display pairing) + policies |
+| `00006_meals_recipes.sql` | `recipes`, `meals` + policies |
+| `00007_media_albums.sql` | `albums`, `media` + policies |
+| `00008_push_notifications.sql` | `push_subscriptions`, `notification_preferences`, `sent_notifications`; `events.reminder_minutes` |
+| `00009_magic_import.sql` | `imports`, `import_items`, `email_forwarding` + policies |
+| `00010_synced_calendars.sql` | `synced_calendars`, `synced_events` + policies |
+| `00010b_synced_calendars_unique.sql` | Unique constraint the Google callback upsert needs |
+| `00011_security_fixes.sql` | Moves OAuth tokens to `synced_calendar_tokens` (RLS, no policies); drops the open invite-by-token policy; adds `households.parental_lock_pin_salt`; adds `deduct_stars()` |
+| `00012_two_way_sync.sql` | Write-back columns, `outlook` provider, `sync_conflict_log` |
+| `00012b_conflict_log_rls.sql` | SELECT policy for `sync_conflict_log` |
+| `00013_instacart_integration.sql` | `instacart_connections`, `instacart_exports`, enum `instacart_export_status` |
+| `00014_walmart_rebrand.sql` | **Renames `instacart_*` to `walmart_*`.** See "Chain repair" below |
+| `00015_storage_buckets.sql` | Creates the `media` and `imports` storage buckets + first-cut policies |
+| `00016_media_bucket_private.sql` | Makes `media` private |
+| `00017_kroger_service_type.sql` | `walmart_connections.service_type` + unique index for the 3-column upsert |
+| `00018_drop_old_connection_unique.sql` | Drops the superseded 2-column unique index |
+| `00021_mobile_push.sql` | Expo/mobile columns on `push_subscriptions` |
+| `00022_account_deletion.sql` | `members.deleted_at`; `get_user_household_ids()` learns to skip soft-deleted members |
+| `00023_app_config.sql` | `app_config` (min app version, feature flags); readable by everyone, service-role writes |
+| `00024_performance_indexes.sql` | Bulk index pass |
+| `00025_google_drive_import.sql` | `google_drive_connections`; `google_doc` import source |
+| `00026_multi_member_events.sql` | `event_members`, `task_members` junction tables |
+| `00027_google_photos.sql` | Google Photos token columns on `google_drive_connections` |
+| `00028_google_photos_references.sql` | Google Photos reference columns on `media` |
+| `00029_premium_tier.sql` | `households.is_premium` |
+| `00030_rls_privilege_hardening.sql` | **Security.** Four critical fixes + `SECURITY DEFINER` hardening. See below |
+| `00031_rls_integrity_and_indexes.sql` | **Security + perf.** Cross-household injection fixes, index hygiene, policy rewrite |
+
+## Chain repair — `00014_walmart_rebrand.sql`
+
+`00014` originally landed only on the branch `fix/push-notifications-and-meal-plan`
+(commit `95bca54`) and was never merged to `main`, while `00017`, `00018` and all
+application code (`lists/grocery-actions.ts`, `api/grocery/kroger/callback/route.ts`,
+`supabase/functions/kroger-proxy/index.ts`, `packages/shared/src/types/database.ts`)
+went to `main` referring to `walmart_connections` / `walmart_exports`.
+
+A fresh replay of `main` therefore failed at `00017` with
+`42P01: relation "public.walmart_connections" does not exist`. The file has been
+recovered from `95bca54` into the free `00014` slot, with guards added so it can be
+re-run. The enum type is deliberately still named `instacart_export_status` —
+the original migration did not rename it and the generated TypeScript types still
+spell it that way.
+
+## Numbering gaps — all benign
+
+| Gap | Why |
+| --- | --- |
+| `00003` | Never existed. `00002` and `00004` were authored back to back and the number was simply skipped. |
+| `00019`, `00020` | Briefly existed as `00019_account_deletion.sql` and `00020_app_config.sql` (commit `fdaae75`). Commit `b6da6a0` — *"renumber mobile migrations to avoid 00018 collision"* — renamed `00018_mobile_push` → `00021`, `00019_account_deletion` → `00022`, `00020_app_config` → `00023` (and a later `00021_performance_indexes` → `00024`). The old numbers are retired, not missing. |
+
+`00010b` and `00012b` are intentional in-place follow-ups to their base migration and
+sort correctly after it.
+
+Do not reuse `00003`, `00019` or `00020`. New migrations continue from `00032`.
+
+## What `00030` and `00031` fix
+
+`00030_rls_privilege_hardening.sql` — CRITICAL:
+
+- **`google_drive_connections` was world-readable.** `00025` created a
+  `FOR ALL USING (true) WITH CHECK (true)` policy with no `TO` clause, so it applied
+  to `PUBLIC`. Any holder of the publishable anon key could read every household's
+  Google `oauth_token`, `oauth_refresh_token` and `photos_oauth_token`. Now RLS with
+  no policies at all, plus revoked table privileges — service role only, matching the
+  `synced_calendar_tokens` pattern from `00011`.
+- **Storage buckets were not household-scoped.** `00015`/`00016` checked only
+  `bucket_id`, so any authenticated user could list, download and delete any other
+  household's photos and imported documents. Policies are now scoped on
+  `(storage.foldername(name))[2]` — **index 2, not 1**: the app writes keys like
+  `media/<householdId>/<uuid>.webp` and `imports/<householdId>/<uuid>.pdf`, so
+  index 1 is the literal prefix (`media` / `recipes` / `imports`) and index 2 is the
+  household UUID.
+- **`deduct_stars()` was an unauthenticated privilege escalation.** `SECURITY DEFINER`
+  with no `auth.uid()` check, no household match, no validation of the caller-supplied
+  cost, and no `REVOKE`, so it was callable as `POST /rest/v1/rpc/deduct_stars` by
+  anonymous users. Now guarded, cost-validated, row-locked, and revoked from `anon`.
+- **`households.is_premium` was self-grantable.** RLS cannot restrict columns, so the
+  column is now protected by column-level `GRANT UPDATE (...)`, which is checked
+  before RLS.
+
+`00031_rls_integrity_and_indexes.sql` — HIGH/MEDIUM: cross-household injection through
+unvalidated `member_id` / `household_id` / `list_id` in `WITH CHECK` clauses
+(`walmart_connections`, `walmart_exports`, `event_members`, `task_members`,
+`task_completions`, `reward_redemptions`); a fix for the self-referential (and, at
+runtime, infinitely recursive) bootstrap branch of the `members` INSERT policy;
+missing indexes on RLS and RPC hot paths; and the mechanical
+`(select public.is_household_admin(...))` rewrite.
+
+## Standing up a fresh project from scratch
+
+1. Create the Supabase project and note its region, project ref and database password.
+   The pooler host is `aws-0-<region>.pooler.supabase.com:5432` and the user is
+   `postgres.<project-ref>`.
+
+2. Export a connection string:
+
+   ```bash
+   export PSQL=/opt/homebrew/opt/libpq/bin/psql
+   export DB_URL="postgresql://postgres.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres"
+   ```
+
+3. Apply the whole chain in filename order. Stop on the first error:
+
+   ```bash
+   for f in $(ls supabase/migrations/*.sql | sort); do
+     echo "== $f"
+     "$PSQL" "$DB_URL" -v ON_ERROR_STOP=1 -f "$f" || break
+   done
+   ```
+
+4. Verify the result:
+
+   ```bash
+   # walmart_* present, instacart_* absent
+   "$PSQL" "$DB_URL" -c "SELECT table_name FROM information_schema.tables
+                         WHERE table_schema='public' ORDER BY table_name;"
+
+   # token tables must have RLS on and ZERO policies
+   "$PSQL" "$DB_URL" -c "SELECT tablename, count(*) FROM pg_policies
+                         WHERE schemaname='public'
+                           AND tablename IN ('google_drive_connections','synced_calendar_tokens')
+                         GROUP BY 1;"
+
+   # is_premium must NOT appear in this list
+   "$PSQL" "$DB_URL" -c "SELECT column_name FROM information_schema.column_privileges
+                         WHERE table_name='households' AND grantee='authenticated'
+                           AND privilege_type='UPDATE' ORDER BY 1;"
+
+   # deduct_stars must not be executable by anon
+   "$PSQL" "$DB_URL" -c "SELECT proacl FROM pg_proc WHERE proname='deduct_stars';"
+   ```
+
+5. Optionally load `supabase/seed.sql` (development only — it inserts a demo
+   household with no linked `auth.users` rows).
+
+6. Storage buckets are created by `00015`/`00016`; confirm both `media` and `imports`
+   show `public = false` in the dashboard.
+
+7. Set the app's environment variables (`.env` at the repo root):
+   `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`,
+   `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_DB_PASSWORD`.
+
+### Replaying locally before touching a real project
+
+The chain can be rehearsed against a throwaway Postgres container. Supabase supplies
+`auth.uid()`, `auth.role()`, the `storage` schema and the `anon` / `authenticated` /
+`service_role` roles; a local replay needs shims for those before `00001` runs. This
+is how `00014`, `00030` and `00031` were validated — the production project was gone
+by the time they were written, so every assertion in them was checked against a local
+Postgres 15 instead.
+
+## Conventions for new migrations
+
+- `NNNNN_short_description.sql`, zero-padded to five digits, continuing from `00032`.
+- Idempotent wherever practical: `DROP POLICY IF EXISTS` before `CREATE POLICY`,
+  `CREATE INDEX IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS`, `CREATE OR REPLACE
+  FUNCTION`.
+- Every policy and grant gets a comment above it saying which behaviour it enables or
+  which vulnerability it closes.
+- Every `SECURITY DEFINER` function must pin `SET search_path = public, pg_temp` and
+  must check `auth.uid()` itself — a `SECURITY DEFINER` function bypasses RLS, and
+  PostgREST exposes it as an RPC to `anon` unless EXECUTE is explicitly revoked.
+- Policies should name their roles (`TO authenticated`). A policy with no `TO` clause
+  applies to `PUBLIC`, which includes anonymous callers — that is exactly how the
+  `google_drive_connections` token leak happened.
+- RLS cannot express column-level restrictions. Protect billing- or
+  security-authoritative columns with `REVOKE UPDATE` + `GRANT UPDATE (col, ...)`.
+- A subquery inside a policy expression is itself subject to the referenced table's
+  RLS. If the check needs to see rows the caller cannot, put it behind a
+  `SECURITY DEFINER` helper (see `get_user_household_ids()` and
+  `household_has_members()`) — otherwise the check silently means something else, or
+  recurses.
