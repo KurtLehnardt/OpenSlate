@@ -77,8 +77,11 @@ CREATE TABLE IF NOT EXISTS public.subscriptions (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 
--- One subscription per household. The webhook upserts on this constraint, so it
--- must be a real UNIQUE constraint and not merely a unique index.
+-- One subscription per household. A unique INDEX, not a unique CONSTRAINT: an
+-- earlier revision of this comment claimed a constraint was required and then
+-- created an index anyway. Both are fine here -- ON CONFLICT (household_id)
+-- infers its arbiter from any unique index on that column, constraint-backed or
+-- not -- so the index stands and only the comment was wrong.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_subscriptions_household
   ON public.subscriptions (household_id);
 
@@ -174,7 +177,14 @@ BEGIN
 END;
 $$;
 
+-- Revoking from PUBLIC alone is a NO-OP here (found in review): Supabase's
+-- default privileges GRANT EXECUTE directly to `anon` and `authenticated`, and a
+-- direct grant is not removed by revoking the PUBLIC pseudo-role. Both must be
+-- named explicitly. This function is a trigger body and is never called
+-- directly; the trigger fires as the table owner regardless of the caller's
+-- EXECUTE privilege, so household creation is unaffected.
 REVOKE ALL ON FUNCTION public.ensure_household_subscription() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.ensure_household_subscription() FROM anon, authenticated;
 
 DROP TRIGGER IF EXISTS create_subscription_for_household ON public.households;
 CREATE TRIGGER create_subscription_for_household
@@ -310,7 +320,11 @@ COMMENT ON TABLE public.usage_counters IS
 --   * a duplicate delivery of an already-completed event does no work;
 --   * a delivery racing an in-flight one does no work;
 --   * an event whose handler crashed is left `failed` and may be re-claimed,
---     so a transient DB error does not silently drop a subscription change.
+--     so a transient DB error does not silently drop a subscription change;
+--   * an event whose WORKER died outright -- crash, timeout, SIGTERM mid-deploy --
+--     never reaches markEventFailed() and is stranded in `processing`. Such a row
+--     becomes re-claimable after 15 minutes (see the reaper in the ON CONFLICT
+--     clause below), so a dead process cannot permanently swallow a billing event.
 --
 -- Claiming is done by claim_stripe_webhook_event() below, in ONE statement, so
 -- there is no window between the check and the claim.
@@ -344,13 +358,33 @@ COMMENT ON TABLE public.stripe_webhook_events IS
 
 -- Atomically claim an event for processing.
 --
--- Returns true  -> caller owns this event and must process it.
--- Returns false -> already completed, or another worker is processing it now.
+-- Returns true -> caller owns this event and must process it.
+-- Returns NULL -> already completed, or another worker is processing it now.
+--
+-- NOTE THE RETURN TYPE HONESTLY: when the ON CONFLICT ... WHERE clause matches
+-- no row, the statement returns ZERO ROWS, and a zero-row SQL function declared
+-- RETURNS boolean yields NULL -- not false. Callers must therefore test
+-- `= true` / `IS TRUE` (or, over PostgREST, `data === true`, which is what
+-- lib/billing/webhook-store.ts does). A `=== false` / `= false` test would be
+-- NULL, i.e. never true, and would silently process every duplicate.
+-- COALESCE-ing to false here would change the PostgREST payload the shipped
+-- caller already handles correctly, so the contract is documented rather than
+-- changed.
 --
 -- The single INSERT ... ON CONFLICT DO UPDATE takes a row lock on conflict, so
 -- two concurrent deliveries of the same event id serialise and exactly one sees
--- a returned row. The DO UPDATE branch is gated on status = 'failed', which is
--- why a completed or in-flight event yields nothing.
+-- a returned row.
+--
+-- STALE-CLAIM REAPER (found in review): the DO UPDATE branch used to be gated on
+-- status = 'failed' alone. But 'failed' is written by markEventFailed(), which
+-- runs in the very process that may die -- so a crash, a function timeout, or a
+-- mid-deploy SIGTERM between the claim and the completion strands the row in
+-- 'processing' FOREVER. Every subsequent Stripe retry then gets `duplicate` plus
+-- a 200, and the subscription change is lost silently. For a billing system that
+-- is a paid plan that never activates. A 'processing' row older than 15 minutes
+-- is therefore re-claimable: far longer than any real handler run (the Vercel
+-- function ceiling is minutes, not tens of minutes), and well inside Stripe's
+-- 3-day retry schedule, so a genuinely in-flight event is never stolen.
 --
 -- NOT SECURITY DEFINER: the only caller is the webhook route's service-role
 -- client, which already bypasses RLS. EXECUTE is revoked from the PostgREST
@@ -372,6 +406,8 @@ AS $$
         last_error = NULL,
         received_at = now()
     WHERE public.stripe_webhook_events.status = 'failed'
+       OR (public.stripe_webhook_events.status = 'processing'
+           AND public.stripe_webhook_events.received_at < now() - interval '15 minutes')
   RETURNING true;
 $$;
 
@@ -383,9 +419,11 @@ GRANT EXECUTE ON FUNCTION public.claim_stripe_webhook_event(text, text, timestam
   TO service_role;
 
 COMMENT ON FUNCTION public.claim_stripe_webhook_event(text, text, timestamptz) IS
-  'Atomically claims a Stripe event for processing. Returns true only to the one '
-  'caller that owns it; false if it is already completed or in flight. A failed '
-  'event may be re-claimed so Stripe''s retry is not wasted.';
+  'Atomically claims a Stripe event for processing. Returns true ONLY to the one '
+  'caller that owns it, and NULL (not false -- a zero-row SQL function yields '
+  'NULL) if it is already completed or in flight. Callers must test `= true`. A '
+  'failed event, or one stranded in `processing` for more than 15 minutes by a '
+  'crashed or killed worker, may be re-claimed so Stripe''s retry is not wasted.';
 
 -- ===========================================================================
 -- referrals — FR-16..18
