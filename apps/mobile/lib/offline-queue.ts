@@ -27,11 +27,17 @@ const ALLOWED_COLUMNS: Record<string, string[]> = {
  * not the primary key. `meals` is unique on (household_id, date, meal_type)
  * and `notification_preferences` is unique on member_id, so without these a
  * re-plan / re-save raises 23505.
+ *
+ * `push_subscriptions` deliberately has no entry: 00032 backs it with a
+ * *partial* unique index (`WHERE platform IN ('ios','android')`), and
+ * PostgREST cannot infer a partial index, so any upsert naming
+ * `member_id,platform` fails with 42P10 and parks a permanently-failed row in
+ * the queue. `hooks/usePushRegistration.ts` does an explicit
+ * update-then-insert instead.
  */
 const DEFAULT_CONFLICT_TARGETS: Partial<Record<TableName, string>> = {
   meals: 'household_id,date,meal_type',
   notification_preferences: 'member_id',
-  push_subscriptions: 'member_id,platform',
 }
 
 const MAX_ATTEMPTS = 8
