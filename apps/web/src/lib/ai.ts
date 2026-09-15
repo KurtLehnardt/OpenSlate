@@ -47,7 +47,7 @@ const OUTPUT_COST_PER_MTOK = 15
 
 /**
  * Log actual token spend. Cost must be metered on tokens consumed, not on call
- * count: `max_tokens` is only a ceiling, and the 16k ceiling on meal planning
+ * count: `max_tokens` is only a ceiling, and the 14k ceiling on meal planning
  * is far above typical billed output.
  */
 function reportUsage(fn: string, usage: Anthropic.Usage | undefined): void {
@@ -231,7 +231,17 @@ ${existingList}`
 
   const response = await ai.messages.create({
     model: MODEL,
-    max_tokens: 16384,
+    // Ceiling, not a budget: a response that stops naturally bills only the
+    // tokens it emitted, so lowering this does not lower typical spend — it
+    // only truncates. A full 7-day x 4-meal plan with every meal new and at
+    // the prompt's stated caps (8 ingredients, 5 steps) measures ~12.5k output
+    // tokens pretty-printed, which is what the model emits given the
+    // pretty-printed schema above. 14336 keeps headroom over that worst case;
+    // anything near 6k truncates a routine week. Truncation is NOT survivable
+    // here: salvageTruncatedJson recovers fewer than 7 days and the
+    // days.length !== 7 check below then throws, so the household is billed
+    // for a call that returns an error.
+    max_tokens: 14336,
     thinking: THINKING_OFF,
     system: `You are a meal planning assistant. Return ONLY a JSON object with no additional text. The JSON must have this structure:
 {
