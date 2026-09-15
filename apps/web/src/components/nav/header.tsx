@@ -34,7 +34,7 @@ function getThemeIcon(mode: ThemeMode) {
 
 export function Header() {
   const { household } = useHousehold()
-  const { isEnabled, isLocked, unlock } = useParentalLock()
+  const { isEnabled, isLocked, unlock, lock } = useParentalLock()
   const { mode, setMode } = useTheme()
   const [mounted, setMounted] = useState(false)
   useEffect(() => setMounted(true), [])
@@ -73,9 +73,14 @@ export function Header() {
         {isEnabled && (
           <button
             type="button"
-            onClick={unlock}
+            // Now a real toggle. Re-locking used to be impossible from the UI:
+            // the button no-opped while unlocked and the 5-minute window simply
+            // had to run out. `lock` drops the httpOnly unlock cookie server-
+            // side, so a parent who has finished editing can hand the display
+            // back to the room immediately.
+            onClick={isLocked ? unlock : lock}
             className="flex items-center justify-center rounded-md p-2 min-w-[40px] min-h-[40px] transition-colors hover:bg-muted"
-            aria-label={isLocked ? 'Unlock parental lock' : 'Parental lock unlocked'}
+            aria-label={isLocked ? 'Unlock parental lock' : 'Lock now'}
           >
             {isLocked ? (
               <LockKeyholeIcon className="h-4 w-4" />

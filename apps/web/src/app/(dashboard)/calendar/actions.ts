@@ -10,6 +10,7 @@ import {
 } from '@/lib/google-calendar-write'
 import type { Event, SyncedCalendar } from '@/types/database'
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { assertParentalUnlocked } from '@/lib/parental-lock'
 
 /**
  * Find a write-back-enabled Google calendar for a household.
@@ -78,6 +79,14 @@ export async function createEvent(formData: FormData) {
   if (!callerMember) {
     return { error: 'You are not a member of this household' }
   }
+
+  // PARENTAL LOCK. Enforced here, in the server action, because this is the
+  // only place it cannot be stepped over: the client provider's `withPinCheck`
+  // decides what gets rendered, not what the database accepts. Returns an error
+  // when the household has a PIN set and this session holds no valid unlock
+  // cookie, and falls through after one indexed lookup when no PIN is set.
+  const locked = await assertParentalUnlocked(householdId, user.id)
+  if (locked) return locked
 
   const { data: event, error } = await admin
     .from('events')
@@ -184,6 +193,14 @@ export async function updateEvent(formData: FormData) {
     return { error: 'You are not a member of this household' }
   }
 
+  // PARENTAL LOCK. Enforced here, in the server action, because this is the
+  // only place it cannot be stepped over: the client provider's `withPinCheck`
+  // decides what gets rendered, not what the database accepts. Returns an error
+  // when the household has a PIN set and this session holds no valid unlock
+  // cookie, and falls through after one indexed lookup when no PIN is set.
+  const locked = await assertParentalUnlocked(existingEvent.household_id, user.id)
+  if (locked) return locked
+
   const { data: event, error } = await admin
     .from('events')
     .update({
@@ -273,6 +290,14 @@ export async function deleteEvent(eventId: string) {
   if (callerMember.role !== 'admin') {
     return { error: 'Only admins can delete events' }
   }
+
+  // PARENTAL LOCK. Enforced here, in the server action, because this is the
+  // only place it cannot be stepped over: the client provider's `withPinCheck`
+  // decides what gets rendered, not what the database accepts. Returns an error
+  // when the household has a PIN set and this session holds no valid unlock
+  // cookie, and falls through after one indexed lookup when no PIN is set.
+  const locked = await assertParentalUnlocked(existingDeleteEvent.household_id, user.id)
+  if (locked) return locked
 
   const savedGoogleEventId = existingDeleteEvent.google_event_id
   const savedHouseholdId = existingDeleteEvent.household_id

@@ -39,6 +39,7 @@ database, and every file from `00014` onward is written to be re-runnable.
 | `00030_rls_privilege_hardening.sql` | **Security.** Four critical fixes + `SECURITY DEFINER` hardening. See below |
 | `00031_rls_integrity_and_indexes.sql` | **Security + perf.** Cross-household injection fixes, index hygiene, policy rewrite |
 | `00036_policy_role_scoping.sql` | **Security (defence in depth).** Scopes 65 `TO PUBLIC` policies to `authenticated`; direct cost-sign check in `deduct_stars`; revokes `anon`'s SELECT/DELETE on `households`. See below |
+| `00037_parental_lock_web.sql` | **Security (exploited).** The web parental lock shipped `households.parental_lock_pin_hash` + `_salt` to the browser and compared the PIN client-side. Revokes both columns from `anon`/`authenticated` at the column level, CHECKs the digest bcrypt-or-null, and clears legacy PBKDF2 rows. See below |
 | `00038_star_economy_integrity.sql` | **Security (exploited).** Star amounts were client-supplied on both balance tables. Derives `task_completions.stars_earned` from `tasks.star_value` and `reward_redemptions.stars_spent` from `rewards.star_cost`; makes recorded redemption amounts immutable; bounds `tasks.star_value`. See below |
 
 ## Chain repair — `00014_walmart_rebrand.sql`
@@ -134,6 +135,70 @@ Two, and an audit that flags "policies with no `TO` clause" must not scope them:
 
 The two `"Service role full access to ..."` policies on `synced_calendars` /
 `synced_events` were scoped `TO service_role` rather than `TO authenticated`.
+
+## What `00037` fixes
+
+The web parental lock was decorative, in two independent ways.
+
+1. **The PIN digest was shipped to the browser.** `app/(dashboard)/layout.tsx`
+   selected the household with `select('*')` and passed the row to a client
+   component, so `parental_lock_pin_hash` and `parental_lock_pin_salt` were
+   serialised into the RSC payload on every dashboard load, and `pin-dialog.tsx`
+   compared the PIN with PBKDF2 in the browser. Any household member — including
+   the child the feature restricts — could brute-force a 4-digit PIN offline in
+   10,000 guesses.
+2. **Nothing was gated.** `isLocked` / `requirePin` / `withPinCheck` had no
+   server-side counterpart; every mutation server action accepted every request.
+
+Verification now runs through the RPCs `00032` already added for mobile
+(`verify_parental_pin`, `set_parental_pin`) — bcrypt inside the database,
+throttled per `(household, caller)`. No new functions are defined here.
+
+What this migration adds is the storage layer `00032` did not cover:
+
+1. **`authenticated` held table-level SELECT on `households`**, which implies
+   every column. Removing the digest from the server-rendered payload fixes
+   nothing while that stands: a child could read it straight from PostgREST with
+   the anon key that ships in the browser bundle, with no RPC call to throttle.
+   Now revoked at table level and re-granted column by column, minus the two PIN
+   columns.
+2. **`authenticated` held column-level UPDATE on the hash** (granted by `00030`),
+   so a member could overwrite the household PIN *without knowing the current
+   one* — a complete bypass in one call. Same remedy.
+3. **A CHECK constraint** makes the column bcrypt-or-null, so a client-computed
+   digest cannot be stored even through the service-role client, which holds
+   every column privilege and is what the web writes households with.
+4. **Legacy PBKDF2 rows are cleared.** `verify_parental_pin` raises `22023` on
+   them and pgcrypto has no PBKDF2, so they cannot be migrated in place without
+   re-reading hash *and* salt in JavaScript — the exact primitive whose exposure
+   is the bug. Scoped to non-bcrypt digests, so it is a no-op against anything
+   mobile wrote.
+
+### Interaction with `00036`
+
+`00036(c)` revoked `anon`'s SELECT on `households`. A column `GRANT` here naming
+`anon` would silently restore it, and would *not* show up in
+`information_schema.role_table_grants` — the view `00036`'s own assertion reads.
+The grant is `authenticated`-only for that reason, and `00037` ends with an
+assertion block restating the invariant at the column level.
+
+Note that `00036` asserts
+`has_table_privilege('authenticated', 'public.households', 'SELECT')`, which is
+true when `00036` runs and **false** afterwards, because `00037` replaces that
+table-level grant with a column-level one (`has_any_column_privilege` is the
+honest check once it has). Forward replay is correct; re-running `00036` after
+`00037` will fail that assertion.
+
+### Consequence for callers
+
+`select('*')` on `households` now fails for `anon`/`authenticated` with `42501`,
+because Postgres expands `*` at parse time to every column including the revoked
+ones — the query dies entirely rather than returning two fewer fields. There was
+exactly one such caller, `apps/mobile/contexts/HouseholdContext.tsx`, changed to
+an explicit column list in the same PR. `service_role` is unaffected and keeps
+table-level SELECT, so the web's admin-client reads are untouched. A repo-invariant
+test (`apps/web/src/__tests__/parental-lock.test.ts`) fails the build if a
+browser-reachable star select on `households` reappears in either app.
 
 ## What `00038` fixes
 

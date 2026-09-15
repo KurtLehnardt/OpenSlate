@@ -1,12 +1,12 @@
 'use client'
 import { createContext, useContext } from 'react'
-import type { Household, Member } from '@/types/database'
+import type { PublicHousehold, Member } from '@/types/database'
 
 export interface HouseholdContextType {
-  household: Household
+  household: PublicHousehold
   currentMember: Member
   members: Member[]
-  allHouseholds: Household[]
+  allHouseholds: PublicHousehold[]
 }
 
 export const HouseholdContext = createContext<HouseholdContextType | null>(null)

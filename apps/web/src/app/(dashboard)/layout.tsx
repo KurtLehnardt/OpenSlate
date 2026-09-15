@@ -12,6 +12,7 @@ import { SleepMode } from '@/components/sleep/sleep-mode'
 import { Screensaver } from '@/components/screensaver/screensaver'
 import { ScreensaverProvider } from '@/lib/hooks/use-screensaver'
 import { isE2ETestMode, E2E_MOCK_HOUSEHOLD, E2E_MOCK_MEMBER } from '@/lib/e2e-helpers'
+import { toPublicHousehold, toPublicHouseholds } from '@/lib/household-public'
 
 export default async function DashboardLayout({
   children,
@@ -111,12 +112,18 @@ export default async function DashboardLayout({
     redirect('/household/create')
   }
 
+  // The PIN digest and salt are stripped HERE, at the last server-only
+  // moment, before the row becomes a client-component prop and therefore part
+  // of the RSC payload the browser receives. This one call is the difference
+  // between the parental lock's secret being on the wall display and not.
+  const publicHousehold = toPublicHousehold(household)
+
   return (
     <HouseholdProvider
-      household={household}
+      household={publicHousehold}
       currentMember={member}
       members={members ?? []}
-      allHouseholds={allHouseholds ?? []}
+      allHouseholds={toPublicHouseholds(allHouseholds ?? [])}
     >
       <ThemeProvider
         initialMode={
@@ -131,7 +138,7 @@ export default async function DashboardLayout({
             | 'auto'
             | undefined
         }
-        household={household}
+        household={publicHousehold}
       >
         <ParentalLockProvider>
           <ScreensaverProvider>

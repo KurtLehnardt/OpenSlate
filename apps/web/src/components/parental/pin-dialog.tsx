@@ -1,56 +1,87 @@
 'use client'
 
 import { useState, useCallback, useEffect } from 'react'
-import { verifyPin } from '@/lib/pin'
-import { useHousehold } from '@/lib/hooks/use-household'
+import { unlockParentalLock } from '@/app/(dashboard)/household/parental-actions'
 
 interface PinDialogProps {
-  onSuccess: () => void
+  householdId: string
+  /** Receives the server-issued expiry (epoch ms) for this unlock. */
+  onSuccess: (expiresAt: number) => void
   onCancel: () => void
 }
 
-export function PinDialog({ onSuccess, onCancel }: PinDialogProps) {
-  const { household } = useHousehold()
+/**
+ * PIN keypad.
+ *
+ * The digits typed here are sent to a server action and compared inside
+ * Postgres by `verify_parental_pin`. This component has no hash, no salt, and
+ * no way to decide the answer for itself — which is the entire fix. Previously
+ * it received `household.parental_lock_pin_hash` and
+ * `household.parental_lock_pin_salt` as props and ran PBKDF2 in the browser,
+ * so the material needed to crack a 4-digit PIN offline was sitting in React
+ * state on the family wall display.
+ */
+export function PinDialog({ householdId, onSuccess, onCancel }: PinDialogProps) {
   const [digits, setDigits] = useState<string[]>([])
   const [error, setError] = useState(false)
+  const [message, setMessage] = useState<string | null>(null)
   const [checking, setChecking] = useState(false)
-
-  const pinHash = household.parental_lock_pin_hash
-  const pinSalt = household.parental_lock_pin_salt
+  /**
+   * Set when the server reports a lockout (five wrong PINs). The keypad is
+   * retired rather than shaken: the throttle is enforced in the database, so
+   * further taps would only extend the lockout while looking like ordinary
+   * failures.
+   */
+  const [throttled, setThrottled] = useState(false)
 
   const handleDigit = useCallback(
     async (digit: string) => {
-      if (checking) return
+      if (checking || throttled) return
       setError(false)
+      setMessage(null)
 
       const next = [...digits, digit]
       setDigits(next)
 
       if (next.length === 4) {
         setChecking(true)
-        const pin = next.join('')
-        const valid = pinHash && pinSalt ? await verifyPin(pin, pinHash, pinSalt) : false
+        try {
+          const result = await unlockParentalLock(householdId, next.join(''))
 
-        if (valid) {
-          onSuccess()
-        } else {
+          if (result.success && result.expiresAt) {
+            onSuccess(result.expiresAt)
+            return
+          }
+
           setError(true)
-          setTimeout(() => {
+          setMessage(result.error ?? 'Incorrect PIN')
+          if (result.throttled) {
+            setThrottled(true)
             setDigits([])
-            setError(false)
             setChecking(false)
-          }, 600)
+            return
+          }
+        } catch {
+          setError(true)
+          setMessage('Could not reach the server. Try again.')
         }
+
+        setTimeout(() => {
+          setDigits([])
+          setError(false)
+          setChecking(false)
+        }, 600)
       }
     },
-    [digits, checking, pinHash, pinSalt, onSuccess]
+    [digits, checking, throttled, householdId, onSuccess]
   )
 
   const handleBackspace = useCallback(() => {
-    if (checking) return
+    if (checking || throttled) return
     setDigits((prev) => prev.slice(0, -1))
     setError(false)
-  }, [checking])
+    setMessage(null)
+  }, [checking, throttled])
 
   // Keyboard support
   useEffect(() => {
@@ -97,57 +128,73 @@ export function PinDialog({ onSuccess, onCancel }: PinDialogProps) {
           ))}
         </div>
 
-        {/* Keypad */}
-        <div className="grid grid-cols-3 gap-3">
-          {keys.map((key, i) => {
-            if (key === '') {
-              return <div key={i} />
-            }
-            if (key === 'del') {
+        {message && (
+          <p
+            role="alert"
+            aria-live="assertive"
+            className="mb-4 text-center text-sm text-destructive"
+          >
+            {message}
+          </p>
+        )}
+
+        {/* Keypad — withdrawn entirely while locked out, since every further
+            attempt is rejected before the PIN is even compared. */}
+        {!throttled && (
+          <div className="grid grid-cols-3 gap-3">
+            {keys.map((key, i) => {
+              if (key === '') {
+                return <div key={i} />
+              }
+              if (key === 'del') {
+                return (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={handleBackspace}
+                    aria-label="Delete last digit"
+                    className="flex h-16 items-center justify-center rounded-lg text-sm font-medium text-muted-foreground transition-colors hover:bg-muted active:bg-muted/80"
+                  >
+                    <svg
+                      xmlns="http://www.w3.org/2000/svg"
+                      width="24"
+                      height="24"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2Z" />
+                      <line x1="18" x2="12" y1="9" y2="15" />
+                      <line x1="12" x2="18" y1="9" y2="15" />
+                    </svg>
+                  </button>
+                )
+              }
               return (
                 <button
                   key={i}
                   type="button"
-                  onClick={handleBackspace}
-                  className="flex h-16 items-center justify-center rounded-lg text-sm font-medium text-muted-foreground transition-colors hover:bg-muted active:bg-muted/80"
+                  disabled={checking}
+                  onClick={() => handleDigit(key)}
+                  className="flex h-16 items-center justify-center rounded-lg bg-muted text-xl font-semibold transition-colors hover:bg-muted/80 active:bg-muted/60 disabled:opacity-60"
                 >
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    width="24"
-                    height="24"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    <path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2Z" />
-                    <line x1="18" x2="12" y1="9" y2="15" />
-                    <line x1="12" x2="18" y1="9" y2="15" />
-                  </svg>
+                  {key}
                 </button>
               )
-            }
-            return (
-              <button
-                key={i}
-                type="button"
-                onClick={() => handleDigit(key)}
-                className="flex h-16 items-center justify-center rounded-lg bg-muted text-xl font-semibold transition-colors hover:bg-muted/80 active:bg-muted/60"
-              >
-                {key}
-              </button>
-            )
-          })}
-        </div>
+            })}
+          </div>
+        )}
 
         <button
           type="button"
           onClick={onCancel}
           className="mt-4 w-full rounded-lg py-3 text-sm text-muted-foreground transition-colors hover:bg-muted"
         >
-          Cancel
+          {throttled ? 'Close' : 'Cancel'}
         </button>
       </div>
 

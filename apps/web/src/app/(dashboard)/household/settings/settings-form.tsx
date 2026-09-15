@@ -29,9 +29,9 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog'
-import type { Household, SyncedCalendar } from '@/types/database'
-import { updateHousehold, deleteHousehold, updateParentalLockPin, updateScreensaverSettings, updateHouseholdBasics, updateHouseholdSettings } from '../actions'
-import { hashPin, verifyPin } from '@/lib/pin'
+import type { PublicHousehold, SyncedCalendar } from '@/types/database'
+import { updateHousehold, deleteHousehold, updateScreensaverSettings, updateHouseholdBasics, updateHouseholdSettings } from '../actions'
+import { setParentalPin, unlockParentalLock } from '../parental-actions'
 import { useTheme } from '@/lib/hooks/use-theme'
 import { useScreensaverContext } from '@/lib/hooks/use-screensaver'
 import type { ThemeMode } from '@/components/providers/theme-provider'
@@ -98,14 +98,25 @@ const CUISINE_OPTIONS = [
   { value: 'middle-eastern', label: 'Middle Eastern' },
 ]
 
+/**
+ * Set / change / disable the household PIN.
+ *
+ * Every branch below routes through `setParentalPin`, which verifies the
+ * CURRENT PIN with the same throttled database RPC the unlock keypad uses and
+ * then hashes the new one with bcrypt inside Postgres. This component no longer
+ * hashes anything, no longer compares anything, and no longer has access to the
+ * stored digest — previously it ran PBKDF2 in the browser against
+ * `household.parental_lock_pin_hash`, which meant the settings page handed a
+ * child everything needed to crack the PIN offline.
+ */
 function PinSetup({
   household,
   onSaved,
 }: {
-  household: Household
+  household: PublicHousehold
   onSaved: () => void
 }) {
-  const isEnabled = !!household.parental_lock_pin_hash
+  const isEnabled = household.parental_lock_enabled
   const [step, setStep] = useState<'idle' | 'verify-current' | 'enter' | 'confirm'>(
     'idle'
   )
@@ -127,18 +138,30 @@ function PinSetup({
     }
   }
 
+  /**
+   * Checks the current PIN against the server before letting the admin pick a
+   * new one. This deliberately uses the ordinary unlock RPC rather than a
+   * separate check, so a wrong guess here counts against the same lockout
+   * counter as a wrong guess at the keypad — otherwise "Change PIN" would be an
+   * unthrottled brute-force oracle sitting next to a throttled one.
+   */
   async function handleVerifyCurrent() {
     setError(null)
     if (currentPin.length !== 4) {
       setError('PIN must be 4 digits')
       return
     }
-    const valid = await verifyPin(currentPin, household.parental_lock_pin_hash!, household.parental_lock_pin_salt!)
-    if (!valid) {
-      setError('Incorrect PIN')
-      return
+    setSaving(true)
+    try {
+      const result = await unlockParentalLock(household.id, currentPin)
+      if (result.error) {
+        setError(result.error)
+        return
+      }
+      setStep('enter')
+    } finally {
+      setSaving(false)
     }
-    setStep('enter')
   }
 
   function handleEnterNew() {
@@ -158,8 +181,10 @@ function PinSetup({
     }
     setSaving(true)
     try {
-      const { hash, salt } = await hashPin(newPin)
-      const result = await updateParentalLockPin(household.id, hash, salt)
+      // `currentPin` is re-sent and re-verified server-side. The earlier
+      // `handleVerifyCurrent` call is a UX affordance only; skipping straight
+      // to this action from devtools still has to present the current PIN.
+      const result = await setParentalPin(household.id, currentPin || null, newPin)
       if (result?.error) {
         setError(result.error)
       } else {
@@ -178,14 +203,9 @@ function PinSetup({
       setError('Enter current PIN to disable')
       return
     }
-    const valid = await verifyPin(currentPin, household.parental_lock_pin_hash!, household.parental_lock_pin_salt!)
-    if (!valid) {
-      setError('Incorrect PIN')
-      return
-    }
     setSaving(true)
     try {
-      const result = await updateParentalLockPin(household.id, null, null)
+      const result = await setParentalPin(household.id, currentPin, null)
       if (result?.error) {
         setError(result.error)
       } else {
@@ -365,7 +385,7 @@ export function SettingsForm({
   syncedCalendars,
   searchParams,
 }: {
-  household: Household
+  household: PublicHousehold
   syncedCalendars: SyncedCalendar[]
   searchParams?: { [key: string]: string | string[] | undefined }
 }) {
