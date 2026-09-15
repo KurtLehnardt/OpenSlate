@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useRef, useTransition, type KeyboardEvent } from 'react'
+import { useMemo, useState, useRef, useTransition, type KeyboardEvent } from 'react'
 import { ClipboardList } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -26,8 +26,18 @@ export function ListItems({ list, items, setItems, onRefresh, householdId, prefe
   const [dragOverId, setDragOverId] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  const uncheckedItems = items.filter((i) => !i.checked).sort((a, b) => a.sort_order - b.sort_order)
-  const checkedItems = items.filter((i) => i.checked).sort((a, b) => a.sort_order - b.sort_order)
+  // Previously recomputed on every render — i.e. on every keystroke in the
+  // "new item" input, which has nothing to do with the sorted list.
+  const { uncheckedItems, checkedItems } = useMemo(() => {
+    const unchecked: ListItem[] = []
+    const checked: ListItem[] = []
+    for (const i of items) (i.checked ? checked : unchecked).push(i)
+    const bySortOrder = (a: ListItem, b: ListItem) => a.sort_order - b.sort_order
+    unchecked.sort(bySortOrder)
+    checked.sort(bySortOrder)
+    return { uncheckedItems: unchecked, checkedItems: checked }
+  }, [items])
+
   const hasChecked = checkedItems.length > 0
 
   function handleAddItem() {

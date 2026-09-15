@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useCallback, useTransition } from 'react'
+import dynamic from 'next/dynamic'
 import { ChevronLeft, ChevronRight, ShoppingCart, BookOpen, Sparkles } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useRealtime } from '@/lib/hooks/use-realtime'
@@ -13,8 +14,18 @@ import { RecipeForm } from '@/components/meals/recipe-form'
 import { AddToGroceryButton } from '@/components/meals/add-to-grocery-button'
 import { SendToGroceryButton } from '@/components/grocery/send-to-grocery-button'
 import type { GroceryService } from '@/lib/grocery-config'
-import { AIRecipeGenerator } from '@/components/meals/ai-recipe-generator'
-import { AIMealPlanGenerator } from '@/components/meals/ai-meal-plan-generator'
+// Both generators are heavy leaves that only matter once a user opens them.
+// Statically imported AND always mounted (only `open={false}`), they sat in
+// first-load JS on every visit to /meals. There were zero next/dynamic uses
+// anywhere in the repo before this.
+const AIRecipeGenerator = dynamic(
+  () => import('@/components/meals/ai-recipe-generator').then((m) => m.AIRecipeGenerator),
+  { ssr: false }
+)
+const AIMealPlanGenerator = dynamic(
+  () => import('@/components/meals/ai-meal-plan-generator').then((m) => m.AIMealPlanGenerator),
+  { ssr: false }
+)
 import type { Recipe, MealType, GeneratedRecipe } from '@/types/database'
 
 const MEAL_TYPES: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack']
@@ -235,13 +246,15 @@ export function MealsView({
             }}
           />
         )}
-        <AIRecipeGenerator
-          open={showAIRecipeGenerator}
-          onOpenChange={setShowAIRecipeGenerator}
-          householdId={householdId}
-          onRecipeSaved={refreshRecipes}
-          onEditAndSave={handleAIEditAndSave}
-        />
+        {showAIRecipeGenerator && (
+          <AIRecipeGenerator
+            open={showAIRecipeGenerator}
+            onOpenChange={setShowAIRecipeGenerator}
+            householdId={householdId}
+            onRecipeSaved={refreshRecipes}
+            onEditAndSave={handleAIEditAndSave}
+          />
+        )}
       </div>
     )
   }
@@ -400,23 +413,27 @@ export function MealsView({
       )}
 
       {/* AI Recipe Generator */}
-      <AIRecipeGenerator
-        open={showAIRecipeGenerator}
-        onOpenChange={setShowAIRecipeGenerator}
-        householdId={householdId}
-        onRecipeSaved={refreshRecipes}
-        onEditAndSave={handleAIEditAndSave}
-      />
+      {showAIRecipeGenerator && (
+        <AIRecipeGenerator
+          open={showAIRecipeGenerator}
+          onOpenChange={setShowAIRecipeGenerator}
+          householdId={householdId}
+          onRecipeSaved={refreshRecipes}
+          onEditAndSave={handleAIEditAndSave}
+        />
+      )}
 
       {/* AI Meal Plan Generator */}
-      <AIMealPlanGenerator
-        open={showAIMealPlanGenerator}
-        onOpenChange={setShowAIMealPlanGenerator}
-        householdId={householdId}
-        weekStart={weekStart}
-        existingMeals={meals}
-        onPlanAccepted={refreshAll}
-      />
+      {showAIMealPlanGenerator && (
+        <AIMealPlanGenerator
+          open={showAIMealPlanGenerator}
+          onOpenChange={setShowAIMealPlanGenerator}
+          householdId={householdId}
+          weekStart={weekStart}
+          existingMeals={meals}
+          onPlanAccepted={refreshAll}
+        />
+      )}
     </div>
   )
 }
