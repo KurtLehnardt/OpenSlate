@@ -39,6 +39,7 @@ database, and every file from `00014` onward is written to be re-runnable.
 | `00030_rls_privilege_hardening.sql` | **Security.** Four critical fixes + `SECURITY DEFINER` hardening. See below |
 | `00031_rls_integrity_and_indexes.sql` | **Security + perf.** Cross-household injection fixes, index hygiene, policy rewrite |
 | `00036_policy_role_scoping.sql` | **Security (defence in depth).** Scopes 65 `TO PUBLIC` policies to `authenticated`; direct cost-sign check in `deduct_stars`; revokes `anon`'s SELECT/DELETE on `households`. See below |
+| `00038_star_economy_integrity.sql` | **Security (exploited).** Star amounts were client-supplied on both balance tables. Derives `task_completions.stars_earned` from `tasks.star_value` and `reward_redemptions.stars_spent` from `rewards.star_cost`; makes recorded redemption amounts immutable; bounds `tasks.star_value`. See below |
 
 ## Chain repair — `00014_walmart_rebrand.sql`
 
@@ -133,6 +134,49 @@ Two, and an audit that flags "policies with no `TO` clause" must not scope them:
 
 The two `"Service role full access to ..."` policies on `synced_calendars` /
 `synced_events` were scoped `TO service_role` rather than `TO authenticated`.
+
+## What `00038` fixes
+
+The first *exploited* hole in the star economy, as opposed to `00030`/`00031`/`00036`'s
+defence in depth. `deduct_stars()` is hardened, but it is not the only way to move a
+balance: the balance is `SUM(task_completions.stars_earned) -
+SUM(reward_redemptions.stars_spent)`, both tables were directly INSERTable by
+`authenticated` over PostgREST, and neither had any constraint on its amount column.
+Reproduced live under `SET ROLE authenticated` with a spoofed `request.jwt.claims`,
+from a balance of 3: a forged `stars_earned: 99999` took it to 100002, and a
+`stars_spent: -500` took it to 100502.
+
+1. **Amounts are now derived, not supplied.** A `BEFORE INSERT` trigger on each table
+   overwrites the amount from the parent row (`tasks.star_value`,
+   `rewards.star_cost`) — the same invariant `deduct_stars` has enforced on its own
+   path since `00030`, now on every path including `service_role`, which has
+   `rolbypassrls = t` and never evaluates a policy. The RLS `WITH CHECK` asserts the
+   same relationship independently, and a `CHECK` constraint bounds the raw domain.
+   Derives rather than rejects because the mobile client replays completions from an
+   offline queue; a rejection would strand a finished chore.
+2. **Recorded redemptions are immutable except for the approval workflow.** `00031`'s
+   admin UPDATE policy had no `WITH CHECK`, so `stars_spent` and `member_id` were
+   rewritable in place. Only `status` and `approved_by` may change now.
+3. **`tasks.star_value` is bounded to 0..100.** Deriving from it is only worth as much
+   as it is trustworthy, and task authoring is gated on household membership, not the
+   admin role — so it is attacker-influenced input.
+
+### Known remaining paths (not closed by `00038`)
+
+- **Nothing limits how many completions a member inserts.** The once-per-cycle rule
+  lives in the web server action, not the database, so direct PostgREST inserts can
+  repeat a completion. Still the main way to inflate a balance, now at the task's real
+  star value per row rather than an arbitrary amount.
+- **Any member can author or re-price a task**, so a child can mint up to 100 stars a
+  completion within the bound above. Making `star_value` admin-only is a product
+  decision.
+- **A direct redemption INSERT skips `deduct_stars`' affordability check** and can push
+  a balance negative. Self-limiting (it spends, it does not mint) and caught by
+  `approveRedemption`'s balance re-check + auto-reject. The clean fix is to drop the
+  INSERT policy entirely and make the RPC the only spend path; no client inserts
+  directly today.
+- **`ON DELETE CASCADE` from `rewards` refunds** every past redemption of a deleted
+  reward. Admin-only; `rewards.is_active` already exists as the soft alternative.
 
 ## Standing up a fresh project from scratch
 
