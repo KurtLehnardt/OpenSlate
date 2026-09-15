@@ -457,3 +457,66 @@ COMMENT ON COLUMN public.households.is_premium IS
   'Billing-authoritative. Service-role writes only — UPDATE is revoked from anon '
   'and authenticated at the column level (00030). Treat as a read-through cache of '
   'the subscription provider''s state.';
+
+-- ---------------------------------------------------------------------------
+-- (d) continued — the INSERT half of the same defect (found in review)
+-- ---------------------------------------------------------------------------
+-- The REVOKE above closes UPDATE only. Column-level INSERT was left untouched,
+-- and the 00002 INSERT policy is merely `auth.uid() IS NOT NULL`, so any signed-in
+-- user could still mint a premium household outright rather than upgrading one:
+--     INSERT INTO households (id, name, is_premium) VALUES (gen_random_uuid(), 'x', true)
+-- and then self-insert as admin through 00031's household-bootstrap branch — a
+-- free premium household in two statements, straight from the browser. Confirmed
+-- by replaying 00001..00031 into a throwaway Postgres 15 container with the
+-- Supabase role/grant shims: the INSERT succeeded and the resulting row read back
+-- `role = admin, is_premium = true`. photos/actions.ts:523,627 read the raw column,
+-- so the premium gate really was bypassed.
+--
+-- Same remedy as UPDATE: column-level privileges, which are checked before RLS and
+-- cannot be policy-bypassed.
+--
+-- COLUMN LIST — re-verified against the live post-chain catalogue, not just the
+-- migration text. households has exactly 13 columns (00001: id, name, timezone,
+-- location_zip, location_name, sleep_start, sleep_end, parental_lock_pin_hash,
+-- settings, created_at, updated_at; 00011: parental_lock_pin_salt; 00029:
+-- is_premium). Four are deliberately withheld and every one of them has a DEFAULT,
+-- so omitting a column from the grant cannot break an INSERT that does not name it:
+--   id          DEFAULT gen_random_uuid()  — no code path supplies it
+--   created_at  DEFAULT now()              — no code path supplies it
+--   updated_at  DEFAULT now()              — set by handle_updated_at() on UPDATE
+--   is_premium  DEFAULT false              — billing-authoritative, service role only
+--
+-- Every column the app actually inserts is granted. Verified call sites:
+--   apps/web/src/app/(dashboard)/household/actions.ts:32   name, timezone, location_name
+--   apps/web/src/app/onboarding/actions.ts:32              name, timezone, location_name
+--   apps/mobile/app/onboarding/index.tsx:28                name
+-- All three continue to work under the grant below.
+
+REVOKE INSERT ON TABLE public.households FROM PUBLIC, anon, authenticated;
+
+GRANT INSERT (
+  name,
+  timezone,
+  location_zip,
+  location_name,
+  sleep_start,
+  sleep_end,
+  parental_lock_pin_hash,
+  parental_lock_pin_salt,
+  settings
+) ON TABLE public.households TO authenticated;
+
+-- NOTE — the companion `REVOKE EXECUTE ON FUNCTION public.household_has_members`
+-- that review asked for lives at the END OF 00031, not here. That function is
+-- CREATEd by 00031, which runs after this file, so a REVOKE in 00030 aborts the
+-- whole chain on any fresh database with
+--     ERROR: function public.household_has_members(uuid) does not exist
+-- (reproduced in a throwaway Postgres 15 container by replaying 00001..00030 into
+-- an empty database). It is applied immediately after the function's definition
+-- instead, which is also the only place it survives 00031's CREATE OR REPLACE.
+
+COMMENT ON TABLE public.households IS
+  'Household root record. is_premium is billing-authoritative: both INSERT and '
+  'UPDATE on that column are revoked from anon/authenticated at the column level '
+  '(00030), so it can only ever be written by the service role. Client INSERTs may '
+  'name only the profile/settings columns explicitly granted above.';

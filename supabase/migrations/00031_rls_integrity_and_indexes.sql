@@ -442,3 +442,21 @@ DROP POLICY IF EXISTS "Admins can delete media" ON public.media;
 CREATE POLICY "Admins can delete media"
   ON public.media FOR DELETE TO authenticated
   USING ((select public.is_household_admin(household_id)));
+
+-- ---------------------------------------------------------------------------
+-- household_has_members() — close the anon existence oracle (found in review)
+-- ---------------------------------------------------------------------------
+-- The function above is SECURITY DEFINER and reads public.members with RLS
+-- bypassed, and Supabase's default grants hand EXECUTE to `anon` the moment it is
+-- created. That turns it into a free existence oracle over arbitrary household
+-- UUIDs for an unauthenticated caller holding only the publishable anon key:
+--     POST /rest/v1/rpc/household_has_members {"h_id": "<any uuid>"}
+-- Its sole legitimate caller is the members INSERT bootstrap policy above, which
+-- is `TO authenticated`, so `anon` never needs it. PUBLIC is revoked as well so a
+-- future role cannot inherit it.
+--
+-- This must live here rather than in 00030: 00030 runs first, when the function
+-- does not exist yet, and a REVOKE on a missing function aborts the migration.
+-- It must also come after the CREATE OR REPLACE above, because a re-run of this
+-- file would otherwise restore the default grant.
+REVOKE EXECUTE ON FUNCTION public.household_has_members(uuid) FROM PUBLIC, anon;
