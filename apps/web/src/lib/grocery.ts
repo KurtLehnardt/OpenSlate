@@ -11,7 +11,12 @@
 
 import 'server-only'
 
-import type Anthropic from '@anthropic-ai/sdk'
+import {
+  getAiProvider,
+  type AiContentBlock,
+  type AiProvider,
+} from '@/lib/ai-provider'
+import { NORMALIZED_GROCERY_ITEMS_SCHEMA } from '@/lib/ai-schemas'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { recordAiTokenUsage, withAiUsage } from '@/lib/billing/ai-usage'
 import { recordUsage } from '@/lib/usage'
@@ -56,26 +61,25 @@ const GROCERY_MAX_TOKENS = 8192
  */
 const MAX_DAILY_AI_CALLS = 20
 
-let aiClient: Anthropic | null = null
-
 /**
- * Lazily construct the SDK client. The import is dynamic so that even an
- * accidental client-side import of this module cannot statically pull the
- * ~616 KB Anthropic SDK into a browser bundle.
+ * Resolve the configured provider — Anthropic by default, or an
+ * OpenAI-compatible local runtime when `AI_PROVIDER` says so. See
+ * lib/ai-provider.ts.
+ *
+ * The SDK import stays DYNAMIC inside the provider factory, which is the
+ * property this function used to hold locally and must not lose: an accidental
+ * client-side import of this module still cannot statically pull the ~616 KB
+ * Anthropic SDK into a browser bundle. A deployment running entirely on a local
+ * model never loads it at all.
  */
-async function getAIClient(): Promise<Anthropic> {
-  if (!aiClient) {
-    const apiKey = process.env.ANTHROPIC_API_KEY
-    if (!apiKey) throw new Error('ANTHROPIC_API_KEY not configured')
-    const { default: AnthropicSDK } = await import('@anthropic-ai/sdk')
-    aiClient = new AnthropicSDK({
-      apiKey,
-      // The SDK default is 2, meaning one user click could bill three times
-      // while consuming a single quota slot. Retries are the caller's choice.
-      maxRetries: 0,
-    })
-  }
-  return aiClient
+function aiProvider(): Promise<AiProvider> {
+  return getAiProvider({
+    anthropicModel: GROCERY_AI_MODEL,
+    // The SDK default is 2, meaning one user click could bill three times
+    // while consuming a single quota slot. Retries are the caller's choice.
+    // The OpenAI-compatible adapter honours the same number.
+    maxRetries: 0,
+  })
 }
 
 function utcToday(): string {
@@ -197,16 +201,24 @@ async function refundAISlot(
  * gate was added to close. `recordAiTokenUsage` emits the same structured
  * `[ai-usage]` line AND pushes the call into the active `withAiUsage` scope,
  * pricing it from lib/billing/model-pricing.ts rather than a hardcoded rate.
+ *
+ * The model comes from the provider, not from `GROCERY_AI_MODEL`, so tokens
+ * produced by a locally-hosted model are recorded as `local/<model>` and priced
+ * at zero instead of being billed at the Sonnet rate. The quota slot claimed by
+ * `claimAISlot` above is unaffected — local inference is free, not unlimited.
  */
-function reportGroceryUsage(usage: { input_tokens: number; output_tokens: number } | undefined) {
-  recordAiTokenUsage('normalizeGroceryItems', GROCERY_AI_MODEL, usage)
+function reportGroceryUsage(
+  ai: AiProvider,
+  usage: { input_tokens?: number | null; output_tokens?: number | null } | undefined
+) {
+  recordAiTokenUsage('normalizeGroceryItems', ai.meteredModel, usage)
 }
 
 /** Concatenate every text block; tolerates leading thinking blocks. */
-function joinTextBlocks(content: Anthropic.ContentBlock[]): string {
+function joinTextBlocks(content: AiContentBlock[]): string {
   return content
-    .filter((b): b is Anthropic.TextBlock => b.type === 'text')
-    .map((b) => b.text)
+    .filter((b) => b.type === 'text')
+    .map((b) => b.text ?? '')
     .join('')
 }
 
@@ -298,15 +310,21 @@ export async function normalizeGroceryItems(
     // scope around the call and settle the spend against that household.
     const { result } = await withAiUsage(
       async () => {
-        const ai = await getAIClient()
+        const ai = await aiProvider()
 
-        const response = await ai.messages.create({
-          model: GROCERY_AI_MODEL,
+        const response = await ai.createMessage({
           max_tokens: GROCERY_MAX_TOKENS,
           // Sonnet 5 runs adaptive thinking when `thinking` is omitted. These are
           // mechanical extraction calls: thinking tokens would be billed at output
-          // rates and eat into max_tokens for no quality gain.
-          thinking: { type: 'disabled' },
+          // rates and eat into max_tokens for no quality gain. The Anthropic
+          // adapter now sends `thinking: { type: 'disabled' }` on every call, so
+          // this no longer depends on the constant being repeated here.
+          //
+          // The schema mirrors `isValidNormalizedItem` below. That predicate
+          // silently FILTERS non-conforming entries and only throws when none
+          // survive, so an unconstrained model dropping half a shopping list is
+          // a quiet failure; constrained decoding removes the possibility.
+          jsonSchema: NORMALIZED_GROCERY_ITEMS_SCHEMA,
           system: `You are a grocery shopping assistant. Convert recipe ingredients into real products you'd buy at a store. Combine duplicates. Use standard package sizes (1 lb chicken breast, 16 oz olive oil bottle, 18-count eggs, etc). Return JSON array of {originalItems: string[], productName: string, estimatedPrice: number, quantity: number, unit: string, isPantryStaple: boolean}. Mark common kitchen staples as isPantryStaple=true (salt, pepper, oil, butter, flour, sugar, baking powder, spices, vinegar, etc). Return raw JSON only, no markdown fences.`,
           messages: [
             {
@@ -317,7 +335,7 @@ export async function normalizeGroceryItems(
         })
 
         billed = true
-        reportGroceryUsage(response.usage)
+        reportGroceryUsage(ai, response.usage)
 
         const cleaned = stripFences(joinTextBlocks(response.content))
 
