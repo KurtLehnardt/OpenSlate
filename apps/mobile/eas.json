@@ -11,10 +11,23 @@
       }
     },
     "preview": {
-      "distribution": "internal"
+      "distribution": "internal",
+      "autoIncrement": true,
+      "ios": {
+        "buildNumber": "1"
+      },
+      "android": {
+        "versionCode": 1
+      }
     },
     "production": {
-      "autoIncrement": true
+      "autoIncrement": true,
+      "ios": {
+        "buildNumber": "1"
+      },
+      "android": {
+        "versionCode": 1
+      }
     },
     "detox": {
       "developmentClient": true,
@@ -30,11 +43,13 @@
   "submit": {
     "production": {
       "ios": {
-        "appleId": "your-apple-id@example.com",
-        "ascAppId": "your-asc-app-id"
+        "appleId": "REPLACE_ME__APPLE_ID_EMAIL",
+        "ascAppId": "REPLACE_ME__APP_STORE_CONNECT_APP_ID",
+        "appleTeamId": "REPLACE_ME__APPLE_TEAM_ID"
       },
       "android": {
-        "serviceAccountKeyPath": "./google-services.json"
+        "serviceAccountKeyPath": "./credentials/google-play-service-account.json",
+        "track": "internal"
       }
     }
   }
