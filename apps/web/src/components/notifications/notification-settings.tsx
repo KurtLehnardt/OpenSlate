@@ -1,7 +1,6 @@
 'use client'
 
-import { useState, useRef } from 'react'
-import { Button } from '@/components/ui/button'
+import { useState, useRef, useEffect } from 'react'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -79,16 +78,6 @@ export function NotificationSettings({
   const [quietHoursEnd, setQuietHoursEnd] = useState(
     preferences.quiet_hours_end ?? ''
   )
-  const [saving, setSaving] = useState(false)
-  const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  // Autosave: debounce preference changes
-  function autosave() {
-    if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current)
-    saveTimeoutRef.current = setTimeout(() => {
-      handleSave()
-    }, 600)
-  }
 
   const pushSubscription = usePushSubscription({
     onSubscribe: async (subscription) => {
@@ -117,27 +106,46 @@ export function NotificationSettings({
   })
 
   async function handleSave() {
-    setSaving(true)
-    try {
-      const formData = new FormData()
-      formData.set('householdId', householdId)
-      formData.set('event_reminders', String(eventReminders))
-      formData.set('event_reminder_minutes', eventReminderMinutes)
-      formData.set('task_digest', String(taskDigest))
-      formData.set('task_digest_time', taskDigestTime)
-      formData.set('quiet_hours_start', quietHoursStart)
-      formData.set('quiet_hours_end', quietHoursEnd)
+    const formData = new FormData()
+    formData.set('householdId', householdId)
+    formData.set('event_reminders', String(eventReminders))
+    formData.set('event_reminder_minutes', eventReminderMinutes)
+    formData.set('task_digest', String(taskDigest))
+    formData.set('task_digest_time', taskDigestTime)
+    formData.set('quiet_hours_start', quietHoursStart)
+    formData.set('quiet_hours_end', quietHoursEnd)
 
-      const result = await updateNotificationPreferences(formData)
-      if (result.error) {
-        toast.error(result.error)
-      } else {
-        toast.success('Notification preferences saved')
-      }
-    } finally {
-      setSaving(false)
+    const result = await updateNotificationPreferences(formData)
+    if (result.error) {
+      toast.error(result.error)
+    } else {
+      toast.success('Notification preferences saved')
     }
   }
+
+  // Autosave: debounce preference changes. This effect runs *after* the state
+  // commit, so handleSave closes over the new values. Calling handleSave from
+  // the onChange handler instead would capture the pre-update render's state
+  // and persist the previous value on every change.
+  const isFirstRender = useRef(true)
+  useEffect(() => {
+    if (isFirstRender.current) {
+      // Skip mount: otherwise we'd immediately save the defaults over whatever
+      // the user already had stored.
+      isFirstRender.current = false
+      return
+    }
+    const timeout = setTimeout(handleSave, 600)
+    return () => clearTimeout(timeout)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    eventReminders,
+    eventReminderMinutes,
+    taskDigest,
+    taskDigestTime,
+    quietHoursStart,
+    quietHoursEnd,
+  ])
 
   return (
     <div className="space-y-6 max-w-xl">
@@ -193,7 +201,7 @@ export function NotificationSettings({
         <CardContent className="space-y-4">
           <Toggle
             checked={eventReminders}
-            onChange={(v) => { setEventReminders(v); autosave() }}
+            onChange={setEventReminders}
             label="Enable event reminders"
           />
           {eventReminders && (
@@ -201,9 +209,9 @@ export function NotificationSettings({
               <Label>Reminder time</Label>
               <Select
                 value={eventReminderMinutes}
-                onValueChange={(v: string | null) => {
-                  setEventReminderMinutes(v ?? '15'); autosave()
-                }}
+                onValueChange={(v: string | null) =>
+                  setEventReminderMinutes(v ?? '15')
+                }
               >
                 <SelectTrigger className="h-12 w-full min-h-[48px]">
                   <SelectValue placeholder="Select time" />
@@ -231,7 +239,7 @@ export function NotificationSettings({
         <CardContent className="space-y-4">
           <Toggle
             checked={taskDigest}
-            onChange={(v) => { setTaskDigest(v); autosave() }}
+            onChange={setTaskDigest}
             label="Enable daily task digest"
           />
           {taskDigest && (
@@ -241,7 +249,7 @@ export function NotificationSettings({
                 id="digest-time"
                 type="time"
                 value={taskDigestTime}
-                onChange={(e) => { setTaskDigestTime(e.target.value); autosave() }}
+                onChange={(e) => setTaskDigestTime(e.target.value)}
                 className="h-12 min-h-[48px]"
               />
             </div>
@@ -267,7 +275,6 @@ export function NotificationSettings({
                 setQuietHoursStart('')
                 setQuietHoursEnd('')
               }
-              autosave()
             }}
             label="Enable quiet hours"
           />
@@ -279,7 +286,7 @@ export function NotificationSettings({
                   id="quiet-start"
                   type="time"
                   value={quietHoursStart}
-                  onChange={(e) => { setQuietHoursStart(e.target.value); autosave() }}
+                  onChange={(e) => setQuietHoursStart(e.target.value)}
                   className="h-12 min-h-[48px]"
                 />
               </div>
@@ -289,7 +296,7 @@ export function NotificationSettings({
                   id="quiet-end"
                   type="time"
                   value={quietHoursEnd}
-                  onChange={(e) => { setQuietHoursEnd(e.target.value); autosave() }}
+                  onChange={(e) => setQuietHoursEnd(e.target.value)}
                   className="h-12 min-h-[48px]"
                 />
               </div>
