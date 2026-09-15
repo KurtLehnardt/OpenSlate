@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { supabase } from '../../lib/supabase';
+import { db } from '../../lib/supabase';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import type { Meal, Recipe } from '@skylite/shared';
 
@@ -15,7 +15,7 @@ export function useMealsQuery(startDate: string, endDate: string) {
     queryFn: async (): Promise<MealWithRecipe[]> => {
       if (!household?.id) return [];
 
-      const { data: meals, error: mealsError } = await supabase
+      const { data: meals, error: mealsError } = await db
         .from('meals')
         .select('*')
         .eq('household_id', household.id)
@@ -30,7 +30,7 @@ export function useMealsQuery(startDate: string, endDate: string) {
       const recipeIds = meals.map((m) => m.recipe_id).filter(Boolean) as string[];
       let recipes: Recipe[] = [];
       if (recipeIds.length > 0) {
-        const { data, error } = await supabase
+        const { data, error } = await db
           .from('recipes')
           .select('*')
           .in('id', recipeIds);
