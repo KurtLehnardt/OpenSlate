@@ -1,5 +1,6 @@
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { cookies } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { SettingsForm } from './settings-form'
 import { isE2ETestMode, E2E_MOCK_HOUSEHOLD } from '@/lib/e2e-helpers'
@@ -31,12 +32,25 @@ export default async function SettingsPage({
 
   const admin = createAdminClient()
 
-  const { data: currentMember } = await admin
+  // Mirror the household selection in (dashboard)/layout.tsx. Picking an
+  // arbitrary membership here meant a user in more than one household could be
+  // shown -- and could edit -- a different household's settings than the one
+  // the rest of the UI is displaying.
+  const { data: allMemberships } = await admin
     .from('members')
     .select('*')
     .eq('user_id', user.id)
-    .limit(1)
-    .single()
+    .order('created_at', { ascending: true })
+
+  if (!allMemberships || allMemberships.length === 0) redirect('/household/create')
+
+  const cookieStore = await cookies()
+  const selectedHouseholdId = cookieStore.get('skylite-selected-household')?.value
+
+  const currentMember =
+    (selectedHouseholdId
+      ? allMemberships.find((m) => m.household_id === selectedHouseholdId)
+      : undefined) ?? allMemberships[0]
 
   if (!currentMember) redirect('/household/create')
 

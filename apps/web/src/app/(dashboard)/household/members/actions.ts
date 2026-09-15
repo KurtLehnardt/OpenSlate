@@ -74,7 +74,6 @@ export async function updateMember(formData: FormData) {
   const admin = createAdminClient()
 
   const memberId = formData.get('memberId') as string
-  const householdId = formData.get('householdId') as string
   const name = formData.get('name') as string
   const email = formData.get('email') as string
   const role = formData.get('role') as string
@@ -84,11 +83,24 @@ export async function updateMember(formData: FormData) {
     return { error: 'Name is required' }
   }
 
-  // Verify caller is admin or editing self
+  // Derive the household from the TARGET row rather than trusting the
+  // client-supplied householdId. Otherwise an admin of household A could
+  // pass a memberId from household B and grant themselves admin there.
+  const { data: targetMember } = await admin
+    .from('members')
+    .select('household_id')
+    .eq('id', memberId)
+    .single()
+
+  if (!targetMember) {
+    return { error: 'Member not found' }
+  }
+
+  // Verify caller is admin of the target's household, or editing self
   const { data: callerMember } = await admin
     .from('members')
     .select('id, role')
-    .eq('household_id', householdId)
+    .eq('household_id', targetMember.household_id)
     .eq('user_id', user.id)
     .single()
 
@@ -111,6 +123,7 @@ export async function updateMember(formData: FormData) {
     .from('members')
     .update(updateData)
     .eq('id', memberId)
+    .eq('household_id', targetMember.household_id)
 
   if (error) {
     return { error: error.message }

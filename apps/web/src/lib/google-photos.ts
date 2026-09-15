@@ -3,8 +3,30 @@ import { encrypt, decrypt } from '@/lib/crypto'
 
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
 
-export async function getActivePhotosToken(memberId: string): Promise<string | null> {
+/**
+ * Decrypts and returns a member's Google Photos OAuth token.
+ *
+ * `householdId` MUST be a household the caller has already been authorized
+ * against. It is re-checked here so that a caller who is authorized for one
+ * household can never obtain a token belonging to a member of another. This is
+ * defense in depth -- call sites are still responsible for their own authz.
+ */
+export async function getActivePhotosToken(
+  memberId: string,
+  householdId: string
+): Promise<string | null> {
   const admin = createAdminClient()
+
+  if (!memberId || !householdId) return null
+
+  const { data: tokenOwner } = await admin
+    .from('members')
+    .select('household_id')
+    .eq('id', memberId)
+    .single()
+
+  if (!tokenOwner || tokenOwner.household_id !== householdId) return null
+
   const { data: conn } = await admin
     .from('google_drive_connections')
     .select('id, photos_oauth_token, photos_oauth_refresh_token, photos_connected')
