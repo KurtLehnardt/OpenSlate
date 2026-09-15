@@ -7,7 +7,7 @@ interface RecipeCardProps {
   recipe: Recipe;
 }
 
-export function RecipeCard({ recipe }: RecipeCardProps) {
+function RecipeCardComponent({ recipe }: RecipeCardProps) {
   const router = useRouter();
 
   const handlePress = () => {
@@ -42,6 +42,9 @@ export function RecipeCard({ recipe }: RecipeCardProps) {
     </TouchableOpacity>
   );
 }
+
+/** Memoised — rendered inside the recipe picker list. */
+export const RecipeCard = React.memo(RecipeCardComponent);
 
 const styles = StyleSheet.create({
   card: {

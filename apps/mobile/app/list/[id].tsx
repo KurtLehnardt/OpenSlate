@@ -83,15 +83,17 @@ export default function ListDetailScreen() {
     [list, id, reorderItems]
   );
 
+  // `onMove` must stay referentially stable or React.memo on ListItemRow is a
+  // no-op — the previous inline `onMoveUp`/`onMoveDown` arrows changed every render.
   const renderItem = useCallback(
     ({ item, index }: { item: ListItem; index: number }) => (
       <ListItemRow
         item={item}
         listId={id!}
+        index={index}
         isFirst={index === 0}
         isLast={index === (list?.items.length ?? 0) - 1}
-        onMoveUp={() => handleMoveItem(index, 'up')}
-        onMoveDown={() => handleMoveItem(index, 'down')}
+        onMove={handleMoveItem}
       />
     ),
     [id, list?.items.length, handleMoveItem]

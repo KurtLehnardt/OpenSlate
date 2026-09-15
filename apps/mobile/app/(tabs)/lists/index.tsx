@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import {
   View,
   Text,
@@ -35,7 +35,10 @@ export default function ListsScreen() {
     setShowNewList(false);
   };
 
-  const renderItem = ({ item }: { item: ListWithItems }) => <ListCard list={item} />;
+  const renderItem = useCallback(
+    ({ item }: { item: ListWithItems }) => <ListCard list={item} />,
+    []
+  );
 
   const renderEmpty = () => (
     <View style={styles.empty}>

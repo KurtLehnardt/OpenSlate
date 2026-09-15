@@ -71,12 +71,13 @@ export default function MealsScreen() {
     [meals]
   );
 
-  const handleAddMeal = (date: string, mealType: MealType) => {
+  // Stable: MealCell is memoised and the grid renders 28 of them.
+  const handleAddMeal = useCallback((date: string, mealType: MealType) => {
     setPickerDate(date);
     setPickerMealType(mealType);
     setCustomTitle('');
     setShowPicker(true);
-  };
+  }, []);
 
   const handleSelectRecipe = async (recipe: Recipe) => {
     await planMeal.mutateAsync({

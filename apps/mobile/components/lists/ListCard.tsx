@@ -1,13 +1,14 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import type { ListWithItems } from '../../hooks/queries/useListsQuery';
 
 interface ListCardProps {
   list: ListWithItems;
 }
 
-export function ListCard({ list }: ListCardProps) {
+function ListCardComponent({ list }: ListCardProps) {
   const router = useRouter();
 
   const handlePress = () => {
@@ -33,12 +34,13 @@ export function ListCard({ list }: ListCardProps) {
         </Text>
         <Text style={styles.progress}>{progressText}</Text>
       </View>
-      <Text style={styles.chevron} accessibilityElementsHidden>
-        {'>'}
-      </Text>
+      <Ionicons name="chevron-forward" size={18} color="#CCC" />
     </TouchableOpacity>
   );
 }
+
+/** Memoised — the lists screen re-renders whenever the new-list modal state changes. */
+export const ListCard = React.memo(ListCardComponent);
 
 const styles = StyleSheet.create({
   card: {
@@ -69,10 +71,5 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#888',
     marginTop: 2,
-  },
-  chevron: {
-    fontSize: 18,
-    color: '#CCC',
-    marginLeft: 8,
   },
 });
