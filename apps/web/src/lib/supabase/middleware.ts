@@ -1,9 +1,11 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
+import { isE2ETestMode } from '@/lib/e2e-helpers'
 
 export async function updateSession(request: NextRequest) {
-  // E2E test mode: skip auth entirely so Playwright tests can access all routes
-  if (process.env.E2E_TEST_MODE === 'true') {
+  // E2E test mode: skip auth entirely so Playwright tests can access all routes.
+  // isE2ETestMode() is inert in production builds -- see lib/e2e-helpers.
+  if (isE2ETestMode()) {
     return NextResponse.next({ request })
   }
 
