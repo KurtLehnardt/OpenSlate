@@ -38,7 +38,13 @@ export async function updateSession(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser()
 
-  const publicPaths = ['/login', '/signup', '/invite', '/auth/callback', '/pair', '/api/devices/pair', '/api/devices/heartbeat']
+  // `/api/cron` is cookie-less by nature: Vercel cron invocations send only an
+  // `Authorization: Bearer $CRON_SECRET` header, so the redirect below bounced
+  // every invocation to /login and the handlers never ran. Each cron route
+  // enforces CRON_SECRET itself with a constant-time compare and fails closed
+  // (500 if the secret is unset, 401 if the header is wrong), so that check --
+  // not the session cookie -- is the correct gate for these routes.
+  const publicPaths = ['/login', '/signup', '/invite', '/auth/callback', '/pair', '/api/devices/pair', '/api/devices/heartbeat', '/api/cron']
   const isPublicPath = publicPaths.some(path => request.nextUrl.pathname.startsWith(path))
 
   // Check for device token (paired devices can access read-only views)
