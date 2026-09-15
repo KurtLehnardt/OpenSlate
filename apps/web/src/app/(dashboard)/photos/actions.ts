@@ -717,7 +717,22 @@ export async function refreshGooglePhotosUrls(
   householdId: string,
   memberId: string
 ): Promise<{ refreshed: number }> {
+  // This is an exported server action and therefore a live HTTP endpoint --
+  // it must authenticate and authorize like every other action in this file.
+  const user = await getAuthUser()
+  if (!user) return { refreshed: 0 }
+
   const admin = createAdminClient()
+
+  const membership = await verifyMembership(admin, householdId, user.id)
+  if ('error' in membership && !('member' in membership)) return { refreshed: 0 }
+
+  // Never use a member id the client supplied for another household's member:
+  // it selects whose stored Google OAuth token gets decrypted below.
+  const actingMemberId: string | undefined = membership.member?.id
+  if (!actingMemberId || (memberId && memberId !== actingMemberId)) {
+    return { refreshed: 0 }
+  }
 
   // Find media with expired or missing Google Photos URLs
   const { data: expired } = await admin
@@ -732,7 +747,7 @@ export async function refreshGooglePhotosUrls(
 
   // Get active Photos token
   const { getActivePhotosToken } = await import('@/lib/google-photos')
-  const token = await getActivePhotosToken(memberId)
+  const token = await getActivePhotosToken(actingMemberId)
   if (!token) return { refreshed: 0 }
 
   // Batch fetch fresh URLs from Google Photos API
