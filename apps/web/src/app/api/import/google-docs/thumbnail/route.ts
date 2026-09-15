@@ -36,7 +36,7 @@ export async function GET(request: NextRequest) {
   const admin = createAdminClient()
   const { data: member } = await admin
     .from('members')
-    .select('id')
+    .select('id, household_id')
     .eq('user_id', user.id)
     .limit(1)
     .single()
@@ -44,9 +44,10 @@ export async function GET(request: NextRequest) {
     return new NextResponse('Forbidden', { status: 403 })
   }
 
-  // Try Drive token first, then Photos token (different scopes for different URLs)
-  const driveToken = await getActiveDriveToken(member.id)
-  const photosToken = await getActivePhotosToken(member.id)
+  // Try Drive token first, then Photos token (different scopes for different URLs).
+  // Only ever the caller's own member record, in its own household.
+  const driveToken = await getActiveDriveToken(member.id, member.household_id)
+  const photosToken = await getActivePhotosToken(member.id, member.household_id)
 
   if (!driveToken && !photosToken) {
     return new NextResponse('No Google connection found', { status: 401 })

@@ -547,7 +547,7 @@ export async function importFromGoogleDrive(
     }
   }
 
-  const accessToken = await getActiveDriveToken(actingMemberId)
+  const accessToken = await getActiveDriveToken(actingMemberId, householdId)
   if (!accessToken) return { imported: 0, error: 'Google Drive not connected' }
 
   let imported = 0
@@ -666,7 +666,7 @@ export async function importFromGooglePhotos(
   // so we must download and store them at import time.
   // Get the Photos token for authenticated download
   const { getActivePhotosToken } = await import('@/lib/google-photos')
-  const token = await getActivePhotosToken(actingMemberId)
+  const token = await getActivePhotosToken(actingMemberId, householdId)
 
   for (const item of mediaItems) {
     try {
@@ -763,7 +763,7 @@ export async function refreshGooglePhotosUrls(
 
   // Get active Photos token
   const { getActivePhotosToken } = await import('@/lib/google-photos')
-  const token = await getActivePhotosToken(actingMemberId)
+  const token = await getActivePhotosToken(actingMemberId, householdId)
   if (!token) return { refreshed: 0 }
 
   // Batch fetch fresh URLs from Google Photos API
