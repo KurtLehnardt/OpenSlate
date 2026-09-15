@@ -1,3 +1,5 @@
+import 'server-only'
+
 import Anthropic from '@anthropic-ai/sdk'
 import type {
   GeneratedRecipe,
@@ -13,12 +15,136 @@ function getClient(): Anthropic {
   if (!client) {
     const apiKey = process.env.ANTHROPIC_API_KEY
     if (!apiKey) throw new Error('ANTHROPIC_API_KEY not configured')
-    client = new Anthropic({ apiKey })
+    client = new Anthropic({
+      apiKey,
+      // The SDK default is 2. A single user click could therefore bill three
+      // full requests while consuming only one quota slot. Retry policy belongs
+      // to the caller, which owns the quota accounting.
+      maxRetries: 0,
+    })
   }
   return client
 }
 
-const MODEL = 'claude-sonnet-4-20250514'
+/**
+ * `claude-sonnet-4-20250514` was two generations stale. `claude-sonnet-5` is
+ * identically priced ($3/MTok in, $15/MTok out) and strictly better.
+ */
+const MODEL = 'claude-sonnet-5'
+
+/**
+ * Sonnet 5 runs ADAPTIVE THINKING when `thinking` is omitted. Every function
+ * here does mechanical structured extraction and then reads the response
+ * expecting text — adaptive thinking would bill thinking tokens at output
+ * rates AND emit a `thinking` block first. Disabling it keeps these calls
+ * cheap and the response shape predictable.
+ */
+const THINKING_OFF = { type: 'disabled' } as const
+
+/** Per-MTok pricing for MODEL, used to log real spend per call. */
+const INPUT_COST_PER_MTOK = 3
+const OUTPUT_COST_PER_MTOK = 15
+
+/**
+ * Log actual token spend. Cost must be metered on tokens consumed, not on call
+ * count: `max_tokens` is only a ceiling, and the 16k ceiling on meal planning
+ * is far above typical billed output.
+ */
+function reportUsage(fn: string, usage: Anthropic.Usage | undefined): void {
+  if (!usage) return
+  const costUsd =
+    (usage.input_tokens * INPUT_COST_PER_MTOK +
+      usage.output_tokens * OUTPUT_COST_PER_MTOK) /
+    1_000_000
+  console.info(
+    `[ai-usage] ${JSON.stringify({
+      fn,
+      model: MODEL,
+      input_tokens: usage.input_tokens,
+      output_tokens: usage.output_tokens,
+      cost_usd: Number(costUsd.toFixed(5)),
+    })}`
+  )
+}
+
+/**
+ * Concatenate every text block in a response.
+ *
+ * Reading `content[0]` and asserting `.type === 'text'` is fragile: any
+ * non-text leading block turns a perfectly good, fully-billed response into a
+ * thrown error.
+ */
+function extractText(content: Anthropic.ContentBlock[]): string {
+  const text = content
+    .filter((b): b is Anthropic.TextBlock => b.type === 'text')
+    .map((b) => b.text)
+    .join('')
+  if (!text) throw new Error('Unexpected response type from AI')
+  return text
+}
+
+/**
+ * Close the still-open JSON containers of a response truncated by
+ * `max_tokens`, so it can be parsed. The tokens have already been billed and
+ * the quota slot already consumed; discarding the payload charges the
+ * household for nothing.
+ *
+ * Returns null when nothing salvageable is present.
+ */
+function salvageTruncatedJson(raw: string): string | null {
+  let cleaned = raw.trim()
+  if (cleaned.startsWith('```')) {
+    cleaned = cleaned.replace(/^```(?:json)?\s*\n?/, '')
+  }
+  const start = cleaned.search(/[[{]/)
+  if (start === -1) return null
+
+  // Walk the document tracking container depth, remembering the last index at
+  // which a container closed — that is the last structurally safe cut point.
+  let depth = 0
+  let inString = false
+  let escaped = false
+  let cut = -1
+
+  for (let i = start; i < cleaned.length; i++) {
+    const ch = cleaned[i]
+    if (escaped) { escaped = false; continue }
+    if (ch === '\\') { escaped = true; continue }
+    if (ch === '"') { inString = !inString; continue }
+    if (inString) continue
+
+    if (ch === '{' || ch === '[') depth++
+    else if (ch === '}' || ch === ']') {
+      depth--
+      if (depth >= 1) cut = i
+    }
+  }
+
+  if (cut === -1) return null
+
+  // Re-walk to the cut point to learn which containers are still open there.
+  const prefix = cleaned.slice(start, cut + 1)
+  const closing: string[] = []
+  let s2 = false
+  let e2 = false
+  for (const ch of prefix) {
+    if (e2) { e2 = false; continue }
+    if (ch === '\\') { e2 = true; continue }
+    if (ch === '"') { s2 = !s2; continue }
+    if (s2) continue
+    if (ch === '{') closing.push('}')
+    else if (ch === '[') closing.push(']')
+    else if (ch === '}' || ch === ']') closing.pop()
+  }
+
+  const candidate = prefix + closing.reverse().join('')
+  try {
+    JSON.parse(candidate)
+    return candidate
+  } catch {
+    return null
+  }
+}
 
 /**
  * Strip markdown code fences and parse JSON from a response string.
@@ -56,6 +182,7 @@ export async function generateRecipe(
   const response = await ai.messages.create({
     model: MODEL,
     max_tokens: 4096,
+    thinking: THINKING_OFF,
     system: `You are a recipe assistant. Return ONLY a JSON object with no additional text. The JSON must have these fields:
 - "title": string (recipe name)
 - "description": string (1-2 sentence description)
@@ -67,12 +194,9 @@ Do not wrap the JSON in markdown code fences. Return raw JSON only.`,
     messages: [{ role: 'user', content: userMessage }],
   })
 
-  const text = response.content[0]
-  if (text.type !== 'text') {
-    throw new Error('Unexpected response type from AI')
-  }
+  reportUsage('generateRecipe', response.usage)
 
-  const recipe = parseJsonResponse<GeneratedRecipe>(text.text)
+  const recipe = parseJsonResponse<GeneratedRecipe>(extractText(response.content))
 
   // Validate required fields
   if (!recipe.title || !recipe.description || !Array.isArray(recipe.ingredients) || !Array.isArray(recipe.instructions) || !Array.isArray(recipe.tags)) {
@@ -108,6 +232,7 @@ ${existingList}`
   const response = await ai.messages.create({
     model: MODEL,
     max_tokens: 16384,
+    thinking: THINKING_OFF,
     system: `You are a meal planning assistant. Return ONLY a JSON object with no additional text. The JSON must have this structure:
 {
   "days": [
@@ -141,16 +266,25 @@ IMPORTANT RULES:
     messages: [{ role: 'user', content: userMessage }],
   })
 
+  reportUsage('generateMealPlan', response.usage)
+
+  const rawPlanText = extractText(response.content)
+
+  // A truncated response has already been billed in full and has already
+  // consumed the caller's quota slot. Salvage it rather than discarding it.
+  let plan: GeneratedMealPlan
   if (response.stop_reason === 'max_tokens') {
-    throw new Error('Meal plan generation was too long. Please try again — the AI will generate a more concise plan.')
+    const salvaged = salvageTruncatedJson(rawPlanText)
+    if (!salvaged) {
+      throw new Error('Meal plan generation was too long. Please try again — the AI will generate a more concise plan.')
+    }
+    plan = JSON.parse(salvaged) as GeneratedMealPlan
+    console.warn(
+      `[ai] generateMealPlan truncated at max_tokens; salvaged ${plan.days?.length ?? 0} day(s)`
+    )
+  } else {
+    plan = parseJsonResponse<GeneratedMealPlan>(rawPlanText)
   }
-
-  const text = response.content[0]
-  if (text.type !== 'text') {
-    throw new Error('Unexpected response type from AI')
-  }
-
-  const plan = parseJsonResponse<GeneratedMealPlan>(text.text)
 
   // Validate structure
   if (!Array.isArray(plan.days) || plan.days.length !== 7) {
@@ -175,20 +309,26 @@ export async function parseRecipeFromText(text: string): Promise<GeneratedRecipe
   const response = await ai.messages.create({
     model: MODEL,
     max_tokens: 4096,
+    thinking: THINKING_OFF,
     system: `You are a recipe parser. The user will paste raw text from a recipe blog or website. Extract and return ONLY a JSON object with: title, description (1 sentence), ingredients (array of {item, quantity, unit}), instructions (array of step strings), tags (array of relevant tags like 'vegetarian', 'quick', 'dessert', etc.). Parse ingredient quantities, units, and item names accurately. If the text includes a recipe title, use it. If not, infer one. Return raw JSON only, no markdown fences.`,
     messages: [{ role: 'user', content: `Parse the following recipe text:\n\n<recipe>\n${text}\n</recipe>` }],
   })
 
+  reportUsage('parseRecipeFromText', response.usage)
+
+  const rawRecipeText = extractText(response.content)
+
+  let recipe: GeneratedRecipe
   if (response.stop_reason === 'max_tokens') {
-    throw new Error('Recipe text was too long for AI to parse completely. Try pasting a shorter excerpt.')
+    const salvaged = salvageTruncatedJson(rawRecipeText)
+    if (!salvaged) {
+      throw new Error('Recipe text was too long for AI to parse completely. Try pasting a shorter excerpt.')
+    }
+    recipe = JSON.parse(salvaged) as GeneratedRecipe
+    console.warn('[ai] parseRecipeFromText truncated at max_tokens; salvaged partial recipe')
+  } else {
+    recipe = parseJsonResponse<GeneratedRecipe>(rawRecipeText)
   }
-
-  const responseText = response.content[0]
-  if (responseText.type !== 'text') {
-    throw new Error('Unexpected response type from AI')
-  }
-
-  const recipe = parseJsonResponse<GeneratedRecipe>(responseText.text)
 
   // Validate required fields
   if (!recipe.title || !recipe.description || !Array.isArray(recipe.ingredients) || !Array.isArray(recipe.instructions) || !Array.isArray(recipe.tags)) {
@@ -233,6 +373,7 @@ export async function extractFromImage(
   const response = await ai.messages.create({
     model: MODEL,
     max_tokens: 4096,
+    thinking: THINKING_OFF,
     system: EXTRACTION_SYSTEM_PROMPT,
     messages: [
       {
@@ -255,12 +396,9 @@ export async function extractFromImage(
     ],
   })
 
-  const text = response.content[0]
-  if (text.type !== 'text') {
-    throw new Error('Unexpected response type from AI')
-  }
+  reportUsage('extractFromImage', response.usage)
 
-  const parsed = parseJsonResponse<unknown>(text.text)
+  const parsed = parseJsonResponse<unknown>(extractText(response.content))
   return validateExtractedItems(parsed)
 }
 
@@ -273,6 +411,7 @@ export async function extractFromPdf(base64: string): Promise<ExtractedItems> {
   const response = await ai.messages.create({
     model: MODEL,
     max_tokens: 4096,
+    thinking: THINKING_OFF,
     system: EXTRACTION_SYSTEM_PROMPT,
     messages: [
       {
@@ -295,12 +434,9 @@ export async function extractFromPdf(base64: string): Promise<ExtractedItems> {
     ],
   })
 
-  const text = response.content[0]
-  if (text.type !== 'text') {
-    throw new Error('Unexpected response type from AI')
-  }
+  reportUsage('extractFromPdf', response.usage)
 
-  const parsed = parseJsonResponse<unknown>(text.text)
+  const parsed = parseJsonResponse<unknown>(extractText(response.content))
   return validateExtractedItems(parsed)
 }
 
@@ -320,6 +456,7 @@ export async function extractFromText(
   const response = await ai.messages.create({
     model: MODEL,
     max_tokens: 4096,
+    thinking: THINKING_OFF,
     system: systemPrompt,
     messages: [
       {
@@ -329,12 +466,9 @@ export async function extractFromText(
     ],
   })
 
-  const responseText = response.content[0]
-  if (responseText.type !== 'text') {
-    throw new Error('Unexpected response type from AI')
-  }
+  reportUsage('extractFromText', response.usage)
 
-  const parsed = parseJsonResponse<unknown>(responseText.text)
+  const parsed = parseJsonResponse<unknown>(extractText(response.content))
   return validateExtractedItems(parsed)
 }
 
@@ -350,6 +484,7 @@ export async function extractRecipeFromImage(
   const response = await ai.messages.create({
     model: MODEL,
     max_tokens: 2000,
+    thinking: THINKING_OFF,
     messages: [
       {
         role: 'user',
@@ -382,10 +517,7 @@ If the image doesn't contain a recipe, return {"error": "No recipe found in imag
     ],
   })
 
-  const text = response.content[0]
-  if (text.type !== 'text') {
-    throw new Error('Unexpected response type from AI')
-  }
+  reportUsage('extractRecipeFromImage', response.usage)
 
-  return parseJsonResponse<ExtractedRecipe>(text.text)
+  return parseJsonResponse<ExtractedRecipe>(extractText(response.content))
 }
