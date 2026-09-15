@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getActiveDriveToken } from '@/lib/google-drive'
 import { getActivePhotosToken } from '@/lib/google-photos'
+import { isAllowedGoogleMediaUrl } from '@/lib/url-validation'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -16,6 +17,13 @@ export async function GET(request: NextRequest) {
   const url = request.nextUrl.searchParams.get('url')
   if (!url) {
     return new NextResponse('Missing url parameter', { status: 400 })
+  }
+
+  // The caller's decrypted Google OAuth token is attached to the outbound
+  // request below, so the destination MUST be on the Google host allowlist.
+  // Without this, `?url=https://attacker.example/` exfiltrates a live token.
+  if (!isAllowedGoogleMediaUrl(url)) {
+    return new NextResponse('URL host is not allowed', { status: 400 })
   }
 
   // Auth check
@@ -65,12 +73,19 @@ export async function GET(request: NextRequest) {
       return new NextResponse('Failed to fetch thumbnail', { status: res.status })
     }
 
-    const contentType = res.headers.get('content-type') || 'image/jpeg'
+    // Clamp the relayed content type: this response is served from our own
+    // origin, so never echo back an attacker-influenced type such as text/html.
+    const upstreamType = res.headers.get('content-type') || ''
+    const contentType =
+      upstreamType.startsWith('image/') || upstreamType.startsWith('video/')
+        ? upstreamType
+        : 'image/jpeg'
     const buffer = await res.arrayBuffer()
 
     return new NextResponse(buffer, {
       headers: {
         'Content-Type': contentType,
+        'X-Content-Type-Options': 'nosniff',
         'Cache-Control': 'public, max-age=3600', // cache 1 hour
       },
     })

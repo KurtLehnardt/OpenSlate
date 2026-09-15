@@ -10,3 +10,28 @@ export function validateUrl(url: string): { valid: boolean; error?: string } {
     return { valid: true }
   } catch { return { valid: false, error: 'Invalid URL' } }
 }
+
+/**
+ * Hosts that may receive an outbound request carrying a caller's Google OAuth
+ * bearer token. Suffix match only -- the leading dot means `evilgoogleapis.com`
+ * and `googleusercontent.com.attacker.example` are both rejected.
+ */
+const GOOGLE_MEDIA_HOST_SUFFIXES = ['.googleusercontent.com', '.googleapis.com']
+
+/**
+ * Strict allowlist check for the thumbnail proxy. Returns true only for HTTPS
+ * URLs on a Google-owned media/API host. Never forward an OAuth token to a URL
+ * this rejects.
+ */
+export function isAllowedGoogleMediaUrl(url: string): boolean {
+  if (!validateUrl(url).valid) return false
+  let hostname: string
+  try {
+    hostname = new URL(url).hostname.toLowerCase()
+  } catch {
+    return false
+  }
+  return GOOGLE_MEDIA_HOST_SUFFIXES.some(
+    (suffix) => hostname.length > suffix.length && hostname.endsWith(suffix)
+  )
+}
