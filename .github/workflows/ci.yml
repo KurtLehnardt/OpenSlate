@@ -111,8 +111,10 @@ jobs:
         run: node .github/scripts/check-e2e-test-mode.mjs
 
       # createAdminClient() bypasses row-level security. Stop the population of
-      # unguarded call sites from growing.
-      - name: No new unguarded createAdminClient() call sites
+      # unguarded call sites from growing. This is a heuristic grep with known
+      # blind spots -- it under-reports, never over-reports. See the script
+      # header for the exact gaps before trusting a green result.
+      - name: "Advisory ratchet: unguarded createAdminClient() call sites (see script header for known gaps)"
         run: node .github/scripts/check-admin-client-guards.mjs
 
   # Single required status check, so branch protection does not need updating

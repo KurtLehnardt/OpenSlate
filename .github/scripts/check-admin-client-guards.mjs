@@ -27,6 +27,29 @@
  * ignores its own result. It is a tripwire for the obvious omission, not an
  * authorisation audit -- treat a pass as "nothing blatant", not "safe".
  *
+ * KNOWN GAPS -- read before trusting a green run. All three cause this check to
+ * report FEWER problems than exist; none of them can invent a problem that is
+ * not there. That is why it still works as a ratchet, and why the CI step is
+ * named "advisory". Fixing them is deliberately left to a follow-up change, so
+ * that the baseline churn is separate from the introduction of the check.
+ *
+ *   1. `export` lines are skipped entirely. The filter that drops the import of
+ *      `createAdminClient` also drops any line beginning with `export`, so a
+ *      module-level `export const admin = createAdminClient()` is never counted,
+ *      guarded or not. Anything reached through that export is invisible here.
+ *
+ *   2. The pass/fail gate is the GLOBAL total, not the per-file baseline it
+ *      prints. A new unguarded site in one file is cancelled out by a fixed one
+ *      anywhere else and the run stays green -- the per-file "files that grew"
+ *      breakdown is only rendered once the total has already risen. Per-file
+ *      enforcement would catch the swap; the total does not.
+ *
+ *   3. `isGuarded()` matches raw source text, comments included. The +/-WINDOW
+ *      line slice is joined and regex-tested as-is, with no attempt to strip
+ *      comments or string literals, so a comment that merely mentions
+ *      CRON_SECRET -- or a commented-out members lookup -- is enough to mark a
+ *      genuinely unguarded call site as guarded.
+ *
  * The baseline records per-file counts rather than line numbers, so ordinary
  * edits do not churn it.
  *
