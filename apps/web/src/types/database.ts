@@ -50,6 +50,14 @@ export interface Database {
           parental_lock_pin_hash: string | null
           parental_lock_pin_salt: string | null
           settings: Json
+          /**
+           * Denormalised cache of subscriptions.tier != 'free' (PRD FR-8).
+           * Billing-authoritative and SERVICE-ROLE WRITABLE ONLY: migration
+           * 00030 revokes column-level UPDATE from anon/authenticated, so the
+           * Stripe webhook is the sole writer. Read `subscriptions` — or better,
+           * lib/entitlements.ts — for the real answer.
+           */
+          is_premium: boolean | null
           created_at: string
           updated_at: string
         }
@@ -64,6 +72,7 @@ export interface Database {
           parental_lock_pin_hash?: string | null
           parental_lock_pin_salt?: string | null
           settings?: Json
+          is_premium?: boolean | null
           created_at?: string
           updated_at?: string
         }
@@ -78,6 +87,7 @@ export interface Database {
           parental_lock_pin_hash?: string | null
           parental_lock_pin_salt?: string | null
           settings?: Json
+          is_premium?: boolean | null
           created_at?: string
           updated_at?: string
         }
@@ -1316,12 +1326,265 @@ export interface Database {
           }
         ]
       }
+      // ---------------------------------------------------------------
+      // Monetization (migration 00033). Every one of these is written by
+      // the service-role client only: `anon` and `authenticated` hold
+      // SELECT and nothing else, so an Insert/Update shape here describes
+      // what the webhook and the metering layer write, not what a browser
+      // can attempt.
+      // ---------------------------------------------------------------
+      subscriptions: {
+        Row: {
+          id: string
+          household_id: string
+          stripe_customer_id: string | null
+          stripe_subscription_id: string | null
+          stripe_price_id: string | null
+          tier: string
+          status: string
+          billing_interval: string | null
+          current_period_start: string | null
+          current_period_end: string | null
+          trial_end: string | null
+          cancel_at_period_end: boolean
+          last_stripe_event_at: string | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          stripe_customer_id?: string | null
+          stripe_subscription_id?: string | null
+          stripe_price_id?: string | null
+          tier?: string
+          status?: string
+          billing_interval?: string | null
+          current_period_start?: string | null
+          current_period_end?: string | null
+          trial_end?: string | null
+          cancel_at_period_end?: boolean
+          last_stripe_event_at?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Update: {
+          id?: string
+          household_id?: string
+          stripe_customer_id?: string | null
+          stripe_subscription_id?: string | null
+          stripe_price_id?: string | null
+          tier?: string
+          status?: string
+          billing_interval?: string | null
+          current_period_start?: string | null
+          current_period_end?: string | null
+          trial_end?: string | null
+          cancel_at_period_end?: boolean
+          last_stripe_event_at?: string | null
+          created_at?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'subscriptions_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: true
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      usage_events: {
+        Row: {
+          id: string
+          household_id: string
+          member_id: string | null
+          event_type: string
+          category: string
+          model: string | null
+          input_tokens: number
+          output_tokens: number
+          cost_usd: number
+          metadata: Json
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          member_id?: string | null
+          event_type: string
+          category: string
+          model?: string | null
+          input_tokens?: number
+          output_tokens?: number
+          cost_usd?: number
+          metadata?: Json
+          created_at?: string
+        }
+        Update: never
+        Relationships: [
+          {
+            foreignKeyName: 'usage_events_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: false
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      usage_counters: {
+        Row: {
+          household_id: string
+          period_start: string
+          category: string
+          call_count: number
+          cost_usd: number
+          version: number
+          updated_at: string
+        }
+        Insert: {
+          household_id: string
+          period_start: string
+          category: string
+          call_count?: number
+          cost_usd?: number
+          version?: number
+          updated_at?: string
+        }
+        Update: {
+          call_count?: number
+          cost_usd?: number
+          version?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'usage_counters_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: false
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      stripe_webhook_events: {
+        Row: {
+          id: string
+          event_type: string
+          status: string
+          attempts: number
+          last_error: string | null
+          stripe_created_at: string | null
+          received_at: string
+          processed_at: string | null
+        }
+        Insert: {
+          id: string
+          event_type: string
+          status?: string
+          attempts?: number
+          last_error?: string | null
+          stripe_created_at?: string | null
+          received_at?: string
+          processed_at?: string | null
+        }
+        Update: {
+          status?: string
+          attempts?: number
+          last_error?: string | null
+          processed_at?: string | null
+        }
+        Relationships: []
+      }
+      referrals: {
+        Row: {
+          id: string
+          referrer_household_id: string
+          referral_code: string
+          referred_household_id: string | null
+          referred_at: string | null
+          converted_at: string | null
+          credit_applied: boolean
+          credit_applied_at: string | null
+          stripe_credit_note_id: string | null
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          referrer_household_id: string
+          referral_code: string
+          referred_household_id?: string | null
+          referred_at?: string | null
+          converted_at?: string | null
+          credit_applied?: boolean
+          credit_applied_at?: string | null
+          stripe_credit_note_id?: string | null
+          created_at?: string
+        }
+        Update: {
+          referred_household_id?: string | null
+          referred_at?: string | null
+          converted_at?: string | null
+          credit_applied?: boolean
+          credit_applied_at?: string | null
+          stripe_credit_note_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: 'referrals_referrer_household_id_fkey'
+            columns: ['referrer_household_id']
+            isOneToOne: false
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          }
+        ]
+      }
+      grocery_affiliate_events: {
+        Row: {
+          id: string
+          household_id: string
+          member_id: string | null
+          provider: string
+          action: string
+          product_ids: Json
+          metadata: Json
+          created_at: string
+        }
+        Insert: {
+          id?: string
+          household_id: string
+          member_id?: string | null
+          provider: string
+          action: string
+          product_ids?: Json
+          metadata?: Json
+          created_at?: string
+        }
+        Update: never
+        Relationships: [
+          {
+            foreignKeyName: 'grocery_affiliate_events_household_id_fkey'
+            columns: ['household_id']
+            isOneToOne: false
+            referencedRelation: 'households'
+            referencedColumns: ['id']
+          }
+        ]
+      }
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      claim_stripe_webhook_event: {
+        Args: {
+          p_event_id: string
+          p_event_type: string
+          p_stripe_created_at?: string | null
+        }
+        Returns: boolean
+      }
     }
     Enums: {
       [_ in never]: never

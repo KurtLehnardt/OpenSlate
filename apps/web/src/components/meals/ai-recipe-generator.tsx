@@ -219,7 +219,7 @@ export function AIRecipeGenerator({
 
             {remaining !== null && (
               <p className="text-xs text-muted-foreground">
-                {remaining} generation{remaining !== 1 ? 's' : ''} remaining today
+                {remaining} generation{remaining !== 1 ? 's' : ''} remaining this month
               </p>
             )}
 
@@ -289,7 +289,7 @@ export function AIRecipeGenerator({
 
             {remaining !== null && (
               <p className="text-xs text-muted-foreground">
-                {remaining} generation{remaining !== 1 ? 's' : ''} remaining today
+                {remaining} generation{remaining !== 1 ? 's' : ''} remaining this month
               </p>
             )}
 

@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { generateRecipe, generateMealPlan, parseRecipeFromText, extractRecipeFromImage } from '@/lib/ai'
+import { meteredAiCall } from '@/lib/usage'
 import type {
   RecipeIngredient,
   GeneratedRecipe,
@@ -678,86 +679,21 @@ export async function addWeekToGroceryList(householdId: string, startDate: strin
 }
 
 // ---------------------------------------------------------------------------
-// AI Rate Limiting Helper
+// AI Rate Limiting
 // ---------------------------------------------------------------------------
-
-async function checkAndIncrementAILimit(
-  admin: ReturnType<typeof createAdminClient>,
-  householdId: string
-): Promise<{ error?: string; remaining?: number }> {
-  const MAX_DAILY = 20
-  const MAX_RETRIES = 3
-  const today = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'UTC',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date()) // YYYY-MM-DD
-
-  for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
-    // 1. Read current state
-    const { data: household, error: fetchError } = await admin
-      .from('households')
-      .select('settings')
-      .eq('id', householdId)
-      .single()
-
-    if (fetchError || !household) {
-      return { error: 'Failed to fetch household settings' }
-    }
-
-    const settings = (household.settings ?? {}) as Record<string, unknown>
-    const storedDate = settings.ai_generation_date as string | undefined
-    const currentCount = storedDate === today
-      ? ((settings.ai_generation_count as number) ?? 0)
-      : 0
-
-    if (currentCount >= MAX_DAILY) {
-      return { error: `Daily AI generation limit reached (${MAX_DAILY}/day)` }
-    }
-
-    const newCount = currentCount + 1
-
-    // 2. Conditional update using optimistic locking — the WHERE clause
-    //    ensures another concurrent request hasn't changed the count since
-    //    we read it. If it has, the update returns 0 rows and we retry.
-    // Build the updated settings payload
-    const updatedSettings = {
-      ...settings,
-      ai_generation_count: newCount,
-      ai_generation_date: today,
-    }
-
-    let query = admin
-      .from('households')
-      .update({ settings: updatedSettings as unknown as Json })
-      .eq('id', householdId)
-
-    // Apply optimistic lock filter on the settings JSONB field
-    if (storedDate === today) {
-      query = query
-        .eq('settings->>ai_generation_date', today)
-        .eq('settings->>ai_generation_count', String(currentCount))
-    } else if (storedDate) {
-      query = query.eq('settings->>ai_generation_date', storedDate)
-    }
-
-    const { data: updated, error: updateError } = await query.select('id')
-
-    if (updateError) {
-      return { error: 'Failed to update rate limit counter' }
-    }
-
-    // If the update matched a row, we succeeded atomically
-    if (updated && updated.length > 0) {
-      return { remaining: MAX_DAILY - newCount }
-    }
-
-    // No row matched — another request changed the value. Retry.
-  }
-
-  return { error: 'Rate limit check failed due to contention, please try again' }
-}
+//
+// The household-scoped daily counter that used to live here (20 AI calls/day,
+// compare-and-swapped into households.settings) has moved to lib/usage.ts and
+// become tier-aware. The compare-and-swap is the same idea — read, then UPDATE
+// with a guard on what was read, retry on a zero-row result — generalised to
+// per-category monthly windows and given an explicit `version` column, because
+// matching on the counted value breaks once a row carries more than one counter.
+//
+// Two things changed in substance, both deliberate:
+//   * The window is a calendar month per limit category, not one shared day.
+//   * The binding limit is a DOLLAR BUDGET, not a call count. A 16k-token meal
+//     plan bills up to ~$0.25, so 20 calls/day was worth up to ~$150/month of
+//     provider spend against a $7.99 plan. See lib/billing/tiers.ts.
 
 // ---------------------------------------------------------------------------
 // Recipe Photo Extraction
@@ -782,11 +718,16 @@ export async function extractRecipeFromPhoto(
 
   if (!callerMember) return { error: 'You are not a member of this household' }
 
-  const limitResult = await checkAndIncrementAILimit(admin, householdId)
-  if (limitResult.error) return { error: limitResult.error }
-
   try {
-    const recipe = await extractRecipeFromImage(base64, mimeType)
+    const metered = await meteredAiCall(
+      householdId,
+      'ai_recipe_image',
+      callerMember.id,
+      () => extractRecipeFromImage(base64, mimeType)
+    )
+    if ('error' in metered) return { error: metered.error.message }
+
+    const recipe = metered.value
     if (recipe.error) return { error: recipe.error }
     return { recipe }
   } catch (e) {
@@ -884,12 +825,13 @@ export async function parseRecipeText(formData: FormData) {
 
   if (!callerMember) return { error: 'You are not a member of this household' }
 
-  const limitResult = await checkAndIncrementAILimit(admin, householdId)
-  if (limitResult.error) return { error: limitResult.error }
-
   try {
-    const recipe = await parseRecipeFromText(text.trim())
-    return { recipe, remaining: limitResult.remaining }
+    const metered = await meteredAiCall(householdId, 'ai_recipe', callerMember.id, () =>
+      parseRecipeFromText(text.trim())
+    )
+    if ('error' in metered) return { error: metered.error.message }
+    const recipe = metered.value
+    return { recipe, remaining: metered.remaining }
   } catch (e) {
     return { error: (e as Error).message }
   }
@@ -921,20 +863,20 @@ export async function generateAIRecipe(formData: FormData) {
 
   if (!callerMember) return { error: 'You are not a member of this household' }
 
-  const limitResult = await checkAndIncrementAILimit(admin, householdId)
-  if (limitResult.error) return { error: limitResult.error }
-
   try {
     const dietaryRestrictions = dietaryRestrictionsRaw
       ? dietaryRestrictionsRaw.split(',').map((s) => s.trim()).filter(Boolean)
       : undefined
 
-    const recipe = await generateRecipe(prompt.trim(), {
-      cuisine: cuisine?.trim() || undefined,
-      dietaryRestrictions,
-    })
+    const metered = await meteredAiCall(householdId, 'ai_recipe', callerMember.id, () =>
+      generateRecipe(prompt.trim(), {
+        cuisine: cuisine?.trim() || undefined,
+        dietaryRestrictions,
+      })
+    )
+    if ('error' in metered) return { error: metered.error.message }
 
-    return { recipe, remaining: limitResult.remaining }
+    return { recipe: metered.value, remaining: metered.remaining }
   } catch (e) {
     return { error: (e as Error).message }
   }
@@ -1018,9 +960,6 @@ export async function generateAIMealPlan(formData: FormData) {
 
   if (!callerMember) return { error: 'You are not a member of this household' }
 
-  const limitResult = await checkAndIncrementAILimit(admin, householdId)
-  if (limitResult.error) return { error: limitResult.error }
-
   // Fetch household settings for meal preferences
   const { data: household } = await admin
     .from('households')
@@ -1048,7 +987,11 @@ export async function generateAIMealPlan(formData: FormData) {
   }))
 
   try {
-    const plan = await generateMealPlan(preferences, recipesForContext, weekStart)
+    const metered = await meteredAiCall(householdId, 'ai_meal_plan', callerMember.id, () =>
+      generateMealPlan(preferences, recipesForContext, weekStart)
+    )
+    if ('error' in metered) return { error: metered.error.message }
+    const plan = metered.value
 
     // Match generated meals against existing recipes by title
     const recipeTitleMap = new Map<string, string>(
@@ -1066,7 +1009,7 @@ export async function generateAIMealPlan(formData: FormData) {
       }
     }
 
-    return { plan, remaining: limitResult.remaining }
+    return { plan, remaining: metered.remaining }
   } catch (e) {
     return { error: (e as Error).message }
   }
@@ -1194,12 +1137,13 @@ export async function regenerateMealSlot(formData: FormData) {
 
   if (!callerMember) return { error: 'You are not a member of this household' }
 
-  const limitResult = await checkAndIncrementAILimit(admin, householdId)
-  if (limitResult.error) return { error: limitResult.error }
-
   try {
     const prompt = `Generate a ${mealType} recipe for ${date}.${context ? ` Context: ${context}` : ''}`
-    const recipe = await generateRecipe(prompt)
+    const metered = await meteredAiCall(householdId, 'ai_recipe', callerMember.id, () =>
+      generateRecipe(prompt)
+    )
+    if ('error' in metered) return { error: metered.error.message }
+    const recipe = metered.value
 
     const slot: GeneratedMealSlot = {
       mealType: mealType as GeneratedMealSlot['mealType'],
@@ -1208,7 +1152,7 @@ export async function regenerateMealSlot(formData: FormData) {
       recipe,
     }
 
-    return { slot, remaining: limitResult.remaining }
+    return { slot, remaining: metered.remaining }
   } catch (e) {
     return { error: (e as Error).message }
   }

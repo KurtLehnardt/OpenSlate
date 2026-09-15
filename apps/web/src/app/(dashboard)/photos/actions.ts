@@ -5,6 +5,12 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getActiveDriveToken } from '@/lib/google-drive'
 import { decrypt } from '@/lib/crypto'
+import {
+  checkPhotoCount,
+  checkUploadSize,
+  getEntitlement,
+  photoQuota,
+} from '@/lib/entitlements'
 import type { Media } from '@/types/database'
 
 // ---------------------------------------------------------------------------
@@ -242,36 +248,22 @@ export async function uploadPhoto(formData: FormData) {
   if (!file) return { error: 'File is required' }
   if (!householdId) return { error: 'Household ID is required' }
 
-  // Check tier limits
-  const { data: household } = await admin
-    .from('households')
-    .select('is_premium')
-    .eq('id', householdId)
-    .single()
-  const isPremium = !!household?.is_premium
+  // Tier limits, from the one place they are defined.
+  const { effectiveTier: tier } = await getEntitlement(householdId)
+  const isVideo = mediaType === 'video'
 
-  const { getTier, getMaxFileSize } = await import('@/lib/photo-limits')
-  const tier = getTier(isPremium)
-
-  // Check photo count limit (free tier)
-  if (tier.maxPhotos !== Infinity) {
+  if (!photoQuota(tier).unlimited) {
     const { count } = await admin
       .from('media')
       .select('id', { count: 'exact', head: true })
       .eq('household_id', householdId)
-    if ((count ?? 0) >= tier.maxPhotos) {
-      return { error: `Free tier limit: ${tier.maxPhotos} photos. Upgrade to Premium for unlimited uploads.` }
-    }
+
+    const check = checkPhotoCount(tier, count ?? 0, 1)
+    if (!check.allowed) return { error: check.error.message }
   }
 
-  const isVideo = mediaType === 'video'
-
-  // Server-side file size validation
-  const maxSize = getMaxFileSize(isPremium, isVideo)
-  if (file.size > maxSize) {
-    const maxMB = maxSize / (1024 * 1024)
-    return { error: `File too large. Maximum size is ${maxMB}MB${!isPremium ? ' (free tier)' : ''}.` }
-  }
+  const sizeCheck = checkUploadSize(tier, file.size, isVideo)
+  if (!sizeCheck.allowed) return { error: sizeCheck.error.message }
 
   // MIME type validation
   const allowedImageTypes = ['image/webp', 'image/jpeg', 'image/png', 'image/gif', 'image/heic', 'image/heif']
@@ -527,24 +519,17 @@ export async function importFromGoogleDrive(
     return { imported: 0, error: 'You are not a member of this household' }
   }
 
-  // Check tier limits
-  const { data: hh } = await admin.from('households').select('is_premium').eq('id', householdId).single()
-  const isPremiumDrive = !!hh?.is_premium
-  const { getTier: getTierDrive } = await import('@/lib/photo-limits')
-  const tierDrive = getTierDrive(isPremiumDrive)
+  // Tier limits, from the one place they are defined.
+  const { effectiveTier: driveTier } = await getEntitlement(householdId)
 
-  if (tierDrive.maxPhotos !== Infinity) {
+  if (!photoQuota(driveTier).unlimited) {
     const { count } = await admin
       .from('media')
       .select('id', { count: 'exact', head: true })
       .eq('household_id', householdId)
-    const remaining = tierDrive.maxPhotos - (count ?? 0)
-    if (remaining <= 0) {
-      return { imported: 0, error: `Free tier limit: ${tierDrive.maxPhotos} photos. Upgrade to Premium for unlimited.` }
-    }
-    if (fileIds.length > remaining) {
-      return { imported: 0, error: `Only ${remaining} photo slots remaining on free tier. Select fewer photos or upgrade.` }
-    }
+
+    const check = checkPhotoCount(driveTier, count ?? 0, fileIds.length)
+    if (!check.allowed) return { imported: 0, error: check.error.message }
   }
 
   const accessToken = await getActiveDriveToken(actingMemberId, householdId)
@@ -639,23 +624,21 @@ export async function importFromGooglePhotos(
     return { imported: 0, error: 'You are not a member of this household' }
   }
 
-  // Check tier limits
-  const { data: hhPhotos } = await admin.from('households').select('is_premium').eq('id', householdId).single()
-  const isPremiumPhotos = !!hhPhotos?.is_premium
-  const { getTier: getTierPhotos } = await import('@/lib/photo-limits')
-  const tierPhotos = getTierPhotos(isPremiumPhotos)
+  // Tier limits, from the one place they are defined.
+  const { effectiveTier: photosTier } = await getEntitlement(householdId)
 
-  if (tierPhotos.maxPhotos !== Infinity) {
+  if (!photoQuota(photosTier).unlimited) {
     const { count } = await admin
       .from('media')
       .select('id', { count: 'exact', head: true })
       .eq('household_id', householdId)
-    const remaining = tierPhotos.maxPhotos - (count ?? 0)
-    if (remaining <= 0) {
-      return { imported: 0, error: `Free tier limit: ${tierPhotos.maxPhotos} photos reached. Upgrade to Premium for unlimited.` }
-    }
-    if (mediaItems.length > remaining) {
-      mediaItems = mediaItems.slice(0, remaining) // import what we can
+
+    const check = checkPhotoCount(photosTier, count ?? 0, mediaItems.length)
+    if (!check.allowed) {
+      if (check.remaining <= 0) return { imported: 0, error: check.error.message }
+      // Partial win: import what fits rather than failing the whole picker
+      // selection. This is what the previous inline copy of the arithmetic did.
+      mediaItems = mediaItems.slice(0, check.remaining)
     }
   }
 

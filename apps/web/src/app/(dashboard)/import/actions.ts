@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { extractFromImage, extractFromPdf } from '@/lib/ai'
+import { getUsageSummary, meteredAiCall } from '@/lib/usage'
 import type { Json, ExtractedItems } from '@/types/database'
 
 // ---------------------------------------------------------------------------
@@ -248,23 +249,10 @@ export async function uploadAndProcessImport(formData: FormData) {
   const membership = await verifyMembership(admin, householdId, user.id)
   if ('error' in membership && !('member' in membership)) return { error: membership.error }
 
-  // Rate limit: max 10 imports per household per day
-  const today = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'UTC',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date())
-
-  const { count: todayCount } = await admin
-    .from('imports')
-    .select('id', { count: 'exact', head: true })
-    .eq('household_id', householdId)
-    .gte('created_at', `${today}T00:00:00Z`)
-
-  if ((todayCount ?? 0) >= 10) {
-    return { error: 'Daily import limit reached (10/day)' }
-  }
+  // The quota is claimed below, immediately around the AI call, rather than
+  // here: this used to be a flat 10-imports-per-household-per-day count of
+  // `imports` rows, which was both tier-blind and read-then-write racy. See
+  // lib/usage.ts.
 
   // Validate file type
   const mimeType = file.type
@@ -316,13 +304,24 @@ export async function uploadAndProcessImport(formData: FormData) {
     const arrayBuffer = await file.arrayBuffer()
     const base64 = Buffer.from(arrayBuffer).toString('base64')
 
-    let extracted: ExtractedItems
+    const metered = await meteredAiCall(
+      householdId,
+      isImage ? 'magic_import_image' : 'magic_import_pdf',
+      'member' in membership ? membership.member.id : null,
+      () => (isImage ? extractFromImage(base64, mimeType) : extractFromPdf(base64))
+    )
 
-    if (isImage) {
-      extracted = await extractFromImage(base64, mimeType)
-    } else {
-      extracted = await extractFromPdf(base64)
+    if ('error' in metered) {
+      // Mark the import row failed rather than leaving it stuck in
+      // 'processing' — the row was created before the gate ran.
+      await admin
+        .from('imports')
+        .update({ status: 'failed', error_message: metered.error.message })
+        .eq('id', importRow.id)
+      return { error: metered.error.message }
     }
+
+    const extracted: ExtractedItems = metered.value
 
     // Insert import_items rows
     if (extracted.items.length > 0) {
@@ -528,21 +527,13 @@ export async function getRemainingImports(householdId: string) {
   const membership = await verifyMembership(admin, householdId, user.id)
   if ('error' in membership && !('member' in membership)) return { error: membership.error }
 
-  const today = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'UTC',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date())
-
-  const { count } = await admin
-    .from('imports')
-    .select('id', { count: 'exact', head: true })
-    .eq('household_id', householdId)
-    .gte('created_at', `${today}T00:00:00Z`)
-
-  const used = count ?? 0
-  const limit = 10
-
-  return { used, limit, remaining: limit - used }
+  // Counting `imports` rows answered a different question from the one the gate
+  // asks — it counted uploads, including ones whose AI call never ran. Report
+  // the meter the gate actually consults.
+  const summary = await getUsageSummary(householdId)
+  return {
+    used: summary.magic_imports.used,
+    limit: summary.magic_imports.limit,
+    remaining: summary.magic_imports.remaining,
+  }
 }

@@ -13,6 +13,8 @@ import 'server-only'
 
 import type Anthropic from '@anthropic-ai/sdk'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { recordAiTokenUsage, withAiUsage } from '@/lib/billing/ai-usage'
+import { recordUsage } from '@/lib/usage'
 import type { Json } from '@/types/database'
 import {
   searchProducts as krogerSearchProducts,
@@ -186,20 +188,18 @@ async function refundAISlot(
   }
 }
 
-/** Log real token spend so cost can be metered per call rather than guessed. */
+/**
+ * Report real token spend so cost is metered per call rather than guessed.
+ *
+ * This used to be a local `console.info` with its own copy of the Sonnet
+ * price, which left this call site — the eighth and last Anthropic call in the
+ * app — logged but never billed: the exact uncapped-cost path the daily slot
+ * gate was added to close. `recordAiTokenUsage` emits the same structured
+ * `[ai-usage]` line AND pushes the call into the active `withAiUsage` scope,
+ * pricing it from lib/billing/model-pricing.ts rather than a hardcoded rate.
+ */
 function reportGroceryUsage(usage: { input_tokens: number; output_tokens: number } | undefined) {
-  if (!usage) return
-  // claude-sonnet-5: $3 / MTok input, $15 / MTok output.
-  const costUsd = (usage.input_tokens * 3 + usage.output_tokens * 15) / 1_000_000
-  console.info(
-    `[ai-usage] ${JSON.stringify({
-      fn: 'normalizeGroceryItems',
-      model: GROCERY_AI_MODEL,
-      input_tokens: usage.input_tokens,
-      output_tokens: usage.output_tokens,
-      cost_usd: Number(costUsd.toFixed(5)),
-    })}`
-  )
+  recordAiTokenUsage('normalizeGroceryItems', GROCERY_AI_MODEL, usage)
 }
 
 /** Concatenate every text block; tolerates leading thinking blocks. */
@@ -292,55 +292,71 @@ export async function normalizeGroceryItems(
 
   let billed = false
   try {
-    const ai = await getAIClient()
+    // `recordAiTokenUsage` only reaches the database from inside a capture
+    // scope; without one this call's tokens fall into the unattributed
+    // 'orphan' bucket. `householdId` is right here as a parameter, so open the
+    // scope around the call and settle the spend against that household.
+    const { result } = await withAiUsage(
+      async () => {
+        const ai = await getAIClient()
 
-    const response = await ai.messages.create({
-      model: GROCERY_AI_MODEL,
-      max_tokens: GROCERY_MAX_TOKENS,
-      // Sonnet 5 runs adaptive thinking when `thinking` is omitted. These are
-      // mechanical extraction calls: thinking tokens would be billed at output
-      // rates and eat into max_tokens for no quality gain.
-      thinking: { type: 'disabled' },
-      system: `You are a grocery shopping assistant. Convert recipe ingredients into real products you'd buy at a store. Combine duplicates. Use standard package sizes (1 lb chicken breast, 16 oz olive oil bottle, 18-count eggs, etc). Return JSON array of {originalItems: string[], productName: string, estimatedPrice: number, quantity: number, unit: string, isPantryStaple: boolean}. Mark common kitchen staples as isPantryStaple=true (salt, pepper, oil, butter, flour, sugar, baking powder, spices, vinegar, etc). Return raw JSON only, no markdown fences.`,
-      messages: [
-        {
-          role: 'user',
-          content: `Convert these recipe ingredients into purchasable grocery products:\n\n${items.map((item, i) => `${i + 1}. ${item}`).join('\n')}`,
-        },
-      ],
-    })
+        const response = await ai.messages.create({
+          model: GROCERY_AI_MODEL,
+          max_tokens: GROCERY_MAX_TOKENS,
+          // Sonnet 5 runs adaptive thinking when `thinking` is omitted. These are
+          // mechanical extraction calls: thinking tokens would be billed at output
+          // rates and eat into max_tokens for no quality gain.
+          thinking: { type: 'disabled' },
+          system: `You are a grocery shopping assistant. Convert recipe ingredients into real products you'd buy at a store. Combine duplicates. Use standard package sizes (1 lb chicken breast, 16 oz olive oil bottle, 18-count eggs, etc). Return JSON array of {originalItems: string[], productName: string, estimatedPrice: number, quantity: number, unit: string, isPantryStaple: boolean}. Mark common kitchen staples as isPantryStaple=true (salt, pepper, oil, butter, flour, sugar, baking powder, spices, vinegar, etc). Return raw JSON only, no markdown fences.`,
+          messages: [
+            {
+              role: 'user',
+              content: `Convert these recipe ingredients into purchasable grocery products:\n\n${items.map((item, i) => `${i + 1}. ${item}`).join('\n')}`,
+            },
+          ],
+        })
 
-    billed = true
-    reportGroceryUsage(response.usage)
+        billed = true
+        reportGroceryUsage(response.usage)
 
-    const cleaned = stripFences(joinTextBlocks(response.content))
+        const cleaned = stripFences(joinTextBlocks(response.content))
 
-    let parsed: unknown
-    if (response.stop_reason === 'max_tokens') {
-      // The response was fully billed; salvage the complete entries rather
-      // than discarding it and charging the household for nothing.
-      const salvaged = salvageTruncatedArray(cleaned)
-      if (!salvaged || salvaged.length === 0) {
-        throw new Error('AI response truncated — too many items')
+        let parsed: unknown
+        if (response.stop_reason === 'max_tokens') {
+          // The response was fully billed; salvage the complete entries rather
+          // than discarding it and charging the household for nothing.
+          const salvaged = salvageTruncatedArray(cleaned)
+          if (!salvaged || salvaged.length === 0) {
+            throw new Error('AI response truncated — too many items')
+          }
+          console.warn(
+            `[grocery] normalizeGroceryItems truncated; salvaged ${salvaged.length} item(s)`
+          )
+          parsed = salvaged
+        } else {
+          parsed = JSON.parse(cleaned)
+        }
+
+        if (!Array.isArray(parsed)) {
+          throw new Error('AI response is not an array')
+        }
+
+        const valid = parsed.filter(isValidNormalizedItem)
+        if (valid.length === 0) {
+          throw new Error('AI response has invalid item structure')
+        }
+
+        return valid
+      },
+      async (usage) => {
+        // Never throws; a metering failure must not fail an already-billed call.
+        await recordUsage(householdId, 'grocery_normalize', usage, {
+          items: items.length,
+        })
       }
-      console.warn(
-        `[grocery] normalizeGroceryItems truncated; salvaged ${salvaged.length} item(s)`
-      )
-      parsed = salvaged
-    } else {
-      parsed = JSON.parse(cleaned)
-    }
+    )
 
-    if (!Array.isArray(parsed)) {
-      throw new Error('AI response is not an array')
-    }
-
-    const valid = parsed.filter(isValidNormalizedItem)
-    if (valid.length === 0) {
-      throw new Error('AI response has invalid item structure')
-    }
-
-    return valid
+    return result
   } catch (err) {
     // Only refund when nothing billable was produced.
     if (!billed) await refundAISlot(admin, householdId)

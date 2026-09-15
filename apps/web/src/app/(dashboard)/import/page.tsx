@@ -18,7 +18,7 @@ export default async function ImportPage() {
         </div>
         <div>
           <span className="px-2 py-1 rounded-full bg-muted text-sm font-medium">
-            10 of 10 imports remaining today
+            5 of 5 imports remaining this month
           </span>
         </div>
         <UploadZone householdId="e2e-household-001" disabled={false} />
@@ -68,7 +68,7 @@ export default async function ImportPage() {
 
       <div>
         <span className="px-2 py-1 rounded-full bg-muted text-sm font-medium">
-          {remaining} of {limit} imports remaining today
+          {remaining} of {limit} imports remaining this month
         </span>
       </div>
 

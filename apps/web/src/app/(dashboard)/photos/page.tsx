@@ -2,6 +2,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { redirect } from 'next/navigation'
 import { PhotosView } from '@/components/photos/photos-view'
+import { getEntitlement } from '@/lib/entitlements'
 
 export default async function PhotosPage() {
   const supabase = await createClient()
@@ -25,13 +26,11 @@ export default async function PhotosPage() {
 
   const householdId = member.household_id
 
-  // Check premium status
-  const { data: household } = await admin
-    .from('households')
-    .select('is_premium')
-    .eq('id', householdId)
-    .single()
-  const isPremium = !!household?.is_premium
+  // Tier, from `subscriptions` rather than the is_premium cache (PRD FR-8).
+  // getEntitlement is per-request memoised, so the server actions this page's
+  // components call re-use this same lookup rather than issuing their own.
+  const { effectiveTier } = await getEntitlement(householdId)
+  const isPremium = effectiveTier !== 'free'
 
   // Fetch albums, media, and connection status in parallel
   const [albumsResult, mediaResult, driveConnResult] = await Promise.all([

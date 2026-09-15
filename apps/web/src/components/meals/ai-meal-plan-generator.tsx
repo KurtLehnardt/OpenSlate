@@ -208,7 +208,7 @@ export function AIMealPlanGenerator({
 
             {remaining !== null && (
               <p className="text-xs text-muted-foreground">
-                {remaining} generation{remaining !== 1 ? 's' : ''} remaining today
+                {remaining} generation{remaining !== 1 ? 's' : ''} remaining this month
               </p>
             )}
 
@@ -364,7 +364,7 @@ export function AIMealPlanGenerator({
 
             {remaining !== null && (
               <p className="text-xs text-muted-foreground">
-                {remaining} generation{remaining !== 1 ? 's' : ''} remaining today
+                {remaining} generation{remaining !== 1 ? 's' : ''} remaining this month
               </p>
             )}
             </div>{/* end scrollable area */}

@@ -1,6 +1,15 @@
 import 'server-only'
 
 import Anthropic from '@anthropic-ai/sdk'
+
+// Token metering sink. The counts travel out through an AsyncLocalStorage side
+// channel (see lib/billing/ai-usage.ts) so the metering layer can charge real
+// tokens instead of guessing from call counts, with no signature changes here.
+// Reached via reportUsage() below, which every messages.create call site
+// already calls immediately after the response and BEFORE the stop_reason
+// checks — a response truncated at max_tokens was billed in full and must
+// still be metered.
+import { recordAiTokenUsage } from '@/lib/billing/ai-usage'
 import type {
   GeneratedRecipe,
   GeneratedMealPlan,
@@ -41,7 +50,24 @@ function getClient(): Anthropic {
  * `claude-sonnet-4-20250514` was two generations stale. `claude-sonnet-5` is
  * identically priced ($3/MTok in, $15/MTok out) and strictly better.
  */
-const MODEL = 'claude-sonnet-5'
+export const MODEL = 'claude-sonnet-5'
+
+/**
+ * `max_tokens` ceilings, by call shape.
+ *
+ * Exported because these are the numbers the cost model is built on: worst-case
+ * spend per call is `max_tokens * $15/MTok`, and every tier limit in
+ * lib/billing/tiers.ts is sized against it. A test or a budget that keeps its
+ * own copy of a ceiling silently stops describing production the moment one is
+ * tuned — which is exactly what happened when the meal-plan ceiling came down
+ * from 16384 to 14336.
+ */
+export const MAX_OUTPUT_TOKENS = {
+  recipe: 4096,
+  mealPlan: 14336,
+  extraction: 4096,
+  recipeImage: 2000,
+} as const
 
 /**
  * Sonnet 5 runs ADAPTIVE THINKING when `thinking` is omitted. Every function
@@ -52,30 +78,19 @@ const MODEL = 'claude-sonnet-5'
  */
 const THINKING_OFF = { type: 'disabled' } as const
 
-/** Per-MTok pricing for MODEL, used to log real spend per call. */
-const INPUT_COST_PER_MTOK = 3
-const OUTPUT_COST_PER_MTOK = 15
-
 /**
- * Log actual token spend. Cost must be metered on tokens consumed, not on call
- * count: `max_tokens` is only a ceiling, and the 14k ceiling on meal planning
- * is far above typical billed output.
+ * Report actual token spend. Cost must be metered on tokens consumed, not on
+ * call count: `max_tokens` is only a ceiling, and the 14k ceiling on meal
+ * planning is far above typical billed output.
+ *
+ * This is a thin alias for `recordAiTokenUsage`, which both emits the
+ * structured `[ai-usage]` log line this used to write itself AND pushes the
+ * call into the active `withAiUsage` scope so it lands in `usage_events`.
+ * Pricing lives in lib/billing/model-pricing.ts — one table, not a copy per
+ * module, so the rates cannot drift apart.
  */
 function reportUsage(fn: string, usage: Anthropic.Usage | undefined): void {
-  if (!usage) return
-  const costUsd =
-    (usage.input_tokens * INPUT_COST_PER_MTOK +
-      usage.output_tokens * OUTPUT_COST_PER_MTOK) /
-    1_000_000
-  console.info(
-    `[ai-usage] ${JSON.stringify({
-      fn,
-      model: MODEL,
-      input_tokens: usage.input_tokens,
-      output_tokens: usage.output_tokens,
-      cost_usd: Number(costUsd.toFixed(5)),
-    })}`
-  )
+  recordAiTokenUsage(fn, MODEL, usage)
 }
 
 /**
@@ -192,7 +207,7 @@ export async function generateRecipe(
 
   const response = await ai.messages.create({
     model: MODEL,
-    max_tokens: 4096,
+    max_tokens: MAX_OUTPUT_TOKENS.recipe,
     thinking: THINKING_OFF,
     system: `You are a recipe assistant. Return ONLY a JSON object with no additional text. The JSON must have these fields:
 - "title": string (recipe name)
@@ -252,7 +267,7 @@ ${existingList}`
     // here: salvageTruncatedJson recovers fewer than 7 days and the
     // days.length !== 7 check below then throws, so the household is billed
     // for a call that returns an error.
-    max_tokens: 14336,
+    max_tokens: MAX_OUTPUT_TOKENS.mealPlan,
     thinking: THINKING_OFF,
     system: `You are a meal planning assistant. Return ONLY a JSON object with no additional text. The JSON must have this structure:
 {
@@ -329,7 +344,7 @@ export async function parseRecipeFromText(text: string): Promise<GeneratedRecipe
 
   const response = await ai.messages.create({
     model: MODEL,
-    max_tokens: 4096,
+    max_tokens: MAX_OUTPUT_TOKENS.recipe,
     thinking: THINKING_OFF,
     system: `You are a recipe parser. The user will paste raw text from a recipe blog or website. Extract and return ONLY a JSON object with: title, description (1 sentence), ingredients (array of {item, quantity, unit}), instructions (array of step strings), tags (array of relevant tags like 'vegetarian', 'quick', 'dessert', etc.). Parse ingredient quantities, units, and item names accurately. If the text includes a recipe title, use it. If not, infer one. Return raw JSON only, no markdown fences.`,
     messages: [{ role: 'user', content: `Parse the following recipe text:\n\n<recipe>\n${text}\n</recipe>` }],
@@ -393,7 +408,7 @@ export async function extractFromImage(
 
   const response = await ai.messages.create({
     model: MODEL,
-    max_tokens: 4096,
+    max_tokens: MAX_OUTPUT_TOKENS.extraction,
     thinking: THINKING_OFF,
     system: EXTRACTION_SYSTEM_PROMPT,
     messages: [
@@ -431,7 +446,7 @@ export async function extractFromPdf(base64: string): Promise<ExtractedItems> {
 
   const response = await ai.messages.create({
     model: MODEL,
-    max_tokens: 4096,
+    max_tokens: MAX_OUTPUT_TOKENS.extraction,
     thinking: THINKING_OFF,
     system: EXTRACTION_SYSTEM_PROMPT,
     messages: [
@@ -476,7 +491,7 @@ export async function extractFromText(
 
   const response = await ai.messages.create({
     model: MODEL,
-    max_tokens: 4096,
+    max_tokens: MAX_OUTPUT_TOKENS.extraction,
     thinking: THINKING_OFF,
     system: systemPrompt,
     messages: [
@@ -504,7 +519,7 @@ export async function extractRecipeFromImage(
 
   const response = await ai.messages.create({
     model: MODEL,
-    max_tokens: 2000,
+    max_tokens: MAX_OUTPUT_TOKENS.recipeImage,
     thinking: THINKING_OFF,
     messages: [
       {
