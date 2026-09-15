@@ -32,6 +32,11 @@ interface PhotosViewProps {
   driveConnected: boolean
   photosConnected: boolean
   isPremium?: boolean
+  /**
+   * The viewing member's role. updateScreensaverSettings() is admin-only on the
+   * server, so a non-admin must never be shown the settings entry point.
+   */
+  role?: string
 }
 
 export function PhotosView({
@@ -42,7 +47,9 @@ export function PhotosView({
   driveConnected,
   photosConnected,
   isPremium = false,
+  role,
 }: PhotosViewProps) {
+  const isAdmin = role === 'admin'
   const [media, setMedia] = useState<MediaWithUrls[]>(initialMedia)
   const [albums, setAlbums] = useState<Album[]>(initialAlbums)
   const [selectedAlbum, setSelectedAlbum] = useState<Album | null>(null)
@@ -303,10 +310,14 @@ export function PhotosView({
           </span>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" className="min-h-[44px] gap-1.5" onClick={() => setShowScreensaverSettings(true)}>
-            <Settings className="h-4 w-4" />
-            Screensaver Settings
-          </Button>
+          {/* Admin-only: updateScreensaverSettings() rejects non-admins server-side,
+              so showing this to a `member` offers a control that can only fail. */}
+          {isAdmin && (
+            <Button variant="outline" size="sm" className="min-h-[44px] gap-1.5" onClick={() => setShowScreensaverSettings(true)}>
+              <Settings className="h-4 w-4" />
+              Screensaver Settings
+            </Button>
+          )}
           <Button variant="outline" size="sm" className="min-h-[44px] gap-1.5" onClick={() => setShowCloudPicker(true)}>
             <Cloud className="h-4 w-4" />
             Import from Cloud
@@ -410,8 +421,20 @@ function ScreensaverSettingsModal({
     setLoaded(true)
   }, [open, loaded])
 
+  // The result must be inspected, not discarded. updateScreensaverSettings() is
+  // admin-only and returns { error } rather than throwing, so a floating promise
+  // here meant a rejected write looked identical to a successful one: the Select
+  // had already moved to the new value and nothing ever told the user it did not
+  // stick. Same pattern as household/settings/settings-form.tsx.
   const save = (key: string, value: string | number) => {
-    updateScreensaverSettings(householdId, { [key]: typeof value === 'string' && !isNaN(Number(value)) ? Number(value) : value })
+    updateScreensaverSettings(householdId, {
+      [key]: typeof value === 'string' && !isNaN(Number(value)) ? Number(value) : value,
+    })
+      .then((result) => {
+        if (result?.error) toast.error('Failed to save')
+        else toast.success('Saved')
+      })
+      .catch(() => toast.error('Failed to save'))
   }
 
   const idleLabels: Record<string, string> = {

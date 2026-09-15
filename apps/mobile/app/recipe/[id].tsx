@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
@@ -9,19 +9,24 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../../lib/supabase';
 import { useDeleteRecipe } from '../../hooks/mutations/useMealMutations';
-import { useAddItem } from '../../hooks/mutations/useListMutations';
 import { useListsQuery } from '../../hooks/queries/useListsQuery';
+import { useHousehold } from '../../contexts/HouseholdContext';
+import { generateId } from '../../lib/utils';
+import { useAppTheme, colors as palette } from '../../theme';
 import type { Recipe, RecipeIngredient } from '@skylite/shared';
 
 export default function RecipeDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
+  const queryClient = useQueryClient();
+  const { household } = useHousehold();
+  const { accent } = useAppTheme();
   const deleteRecipe = useDeleteRecipe();
-  const addItem = useAddItem();
   const { data: lists } = useListsQuery();
+  const [addingToList, setAddingToList] = useState(false);
 
   const { data: recipe, isLoading } = useQuery({
     queryKey: ['recipe', id],
@@ -45,9 +50,15 @@ export default function RecipeDetailScreen() {
         text: 'Delete',
         style: 'destructive',
         onPress: async () => {
-          if (id) {
+          if (!id) return;
+          try {
             await deleteRecipe.mutateAsync(id);
             router.back();
+          } catch (err) {
+            Alert.alert(
+              'Could not delete recipe',
+              err instanceof Error ? err.message : 'Please try again.'
+            );
           }
         },
       },
@@ -62,6 +73,11 @@ export default function RecipeDetailScreen() {
     }
 
     const ingredients = parseIngredients(recipe?.ingredients);
+    if (ingredients.length === 0) {
+      Alert.alert('No Ingredients', 'This recipe has no ingredients to add.');
+      return;
+    }
+
     Alert.alert(
       'Add to List',
       `Add ${ingredients.length} ingredients to "${defaultList.name}"?`,
@@ -70,11 +86,35 @@ export default function RecipeDetailScreen() {
         {
           text: 'Add',
           onPress: async () => {
-            for (const ingredient of ingredients) {
-              const text = [ingredient.quantity, ingredient.unit, ingredient.item]
-                .filter(Boolean)
-                .join(' ');
-              await addItem.mutateAsync({ listId: defaultList.id, text });
+            if (addingToList) return;
+            setAddingToList(true);
+            try {
+              // One statement instead of N sequential mutations. The old loop
+              // awaited each insert in turn, so a failure part-way through left
+              // the list half-populated and the callback never returned to the
+              // caller with any indication of what happened.
+              const rows = ingredients.map((ingredient, index) => ({
+                id: generateId(),
+                list_id: defaultList.id,
+                text: [ingredient.quantity, ingredient.unit, ingredient.item]
+                  .filter(Boolean)
+                  .join(' '),
+                sort_order: (defaultList.items?.length ?? 0) + index,
+              }));
+
+              const { error } = await supabase.from('list_items').insert(rows);
+              if (error) throw error;
+
+              queryClient.invalidateQueries({ queryKey: ['lists', household?.id] });
+              queryClient.invalidateQueries({ queryKey: ['list-detail', defaultList.id] });
+              Alert.alert('Added', `${rows.length} ingredients added to "${defaultList.name}".`);
+            } catch (err) {
+              Alert.alert(
+                'Could not add ingredients',
+                err instanceof Error ? err.message : 'Please try again.'
+              );
+            } finally {
+              setAddingToList(false);
             }
           },
         },
@@ -85,7 +125,7 @@ export default function RecipeDetailScreen() {
   if (isLoading) {
     return (
       <View style={styles.loading}>
-        <ActivityIndicator size="large" />
+        <ActivityIndicator size="large" color={accent} />
       </View>
     );
   }
@@ -120,10 +160,6 @@ export default function RecipeDetailScreen() {
       />
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
-        <Text style={styles.title} accessibilityRole="header">
-          {recipe.title}
-        </Text>
-
         {recipe.description && <Text style={styles.description}>{recipe.description}</Text>}
 
         {recipe.tags && recipe.tags.length > 0 && (
@@ -163,12 +199,18 @@ export default function RecipeDetailScreen() {
 
       {/* Bottom action */}
       <TouchableOpacity
-        style={styles.addToListButton}
+        style={[styles.addToListButton, { backgroundColor: accent }, addingToList && styles.addToListDisabled]}
         onPress={handleAddIngredientsToList}
+        disabled={addingToList}
         accessibilityRole="button"
         accessibilityLabel="Add ingredients to shopping list"
+        accessibilityState={{ disabled: addingToList, busy: addingToList }}
       >
-        <Text style={styles.addToListText}>Add Ingredients to List</Text>
+        {addingToList ? (
+          <ActivityIndicator size="small" color="#FFF" />
+        ) : (
+          <Text style={styles.addToListText}>Add Ingredients to List</Text>
+        )}
       </TouchableOpacity>
     </View>
   );
@@ -217,12 +259,6 @@ const styles = StyleSheet.create({
     padding: 16,
     paddingBottom: 32,
   },
-  title: {
-    fontSize: 24,
-    fontWeight: '700',
-    color: '#1A1A1A',
-    marginBottom: 8,
-  },
   description: {
     fontSize: 16,
     color: '#666',
@@ -243,7 +279,7 @@ const styles = StyleSheet.create({
   },
   tagText: {
     fontSize: 12,
-    color: '#7B1FA2',
+    color: palette.purple,
   },
   sectionTitle: {
     fontSize: 18,
@@ -274,7 +310,7 @@ const styles = StyleSheet.create({
   stepNumber: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#3B82F6',
+    color: '#6B7280',
     marginRight: 8,
     width: 24,
   },
@@ -296,13 +332,16 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   addToListButton: {
-    backgroundColor: '#3B82F6',
     marginHorizontal: 16,
     marginBottom: 24,
     borderRadius: 12,
     paddingVertical: 14,
     alignItems: 'center',
+    justifyContent: 'center',
     minHeight: 48,
+  },
+  addToListDisabled: {
+    opacity: 0.6,
   },
   addToListText: {
     color: '#FFF',

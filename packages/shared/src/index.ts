@@ -6,6 +6,7 @@ export * from './types/events'
 export * from './utils/time'
 export * from './utils/timezone'
 export * from './utils/recurrence'
+export * from './utils/version'
 
 // Constants
 export {

@@ -1,7 +1,5 @@
 import * as SQLite from 'expo-sqlite'
 
-const SCHEMA_VERSION = 1
-
 let db: SQLite.SQLiteDatabase | null = null
 
 export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
@@ -29,8 +27,12 @@ async function runMigrations(database: SQLite.SQLiteDatabase) {
     await migrateV1(database)
   }
 
+  if (currentVersion < 2) {
+    await migrateV2(database)
+  }
+
   // Add future migrations here:
-  // if (currentVersion < 2) { await migrateV2(database) }
+  // if (currentVersion < 3) { await migrateV3(database) }
 }
 
 async function migrateV1(database: SQLite.SQLiteDatabase) {
@@ -104,6 +106,51 @@ async function migrateV1(database: SQLite.SQLiteDatabase) {
     CREATE INDEX IF NOT EXISTS idx_offline_queue_status ON offline_queue(status);
 
     INSERT OR IGNORE INTO schema_version (version) VALUES (1);
+  `)
+}
+
+/**
+ * v2:
+ *  - `offline_queue.operation` accepts 'upsert'. v1's CHECK constraint only
+ *    allowed insert/update/delete, which forced upserts to be downgraded to
+ *    inserts and made them fail with 23505 against the unique constraints on
+ *    `meals (household_id, date, meal_type)` and `notification_preferences
+ *    (member_id)`.
+ *  - retry bookkeeping (`attempts`, `last_error`, `next_attempt_at`) so a
+ *    failed flush can back off and retry instead of being abandoned.
+ *  - `on_conflict` carries the upsert conflict target through the queue.
+ *
+ * SQLite cannot alter a CHECK constraint in place, so the table is rebuilt.
+ */
+async function migrateV2(database: SQLite.SQLiteDatabase) {
+  await database.execAsync(`
+    PRAGMA foreign_keys=off;
+
+    CREATE TABLE IF NOT EXISTS offline_queue_v2 (
+      id TEXT PRIMARY KEY,
+      table_name TEXT NOT NULL,
+      operation TEXT NOT NULL CHECK (operation IN ('insert', 'update', 'delete', 'upsert')),
+      payload TEXT NOT NULL,
+      on_conflict TEXT,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT,
+      next_attempt_at TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'synced', 'failed'))
+    );
+
+    INSERT OR IGNORE INTO offline_queue_v2 (id, table_name, operation, payload, created_at, status)
+      SELECT id, table_name, operation, payload, created_at, status FROM offline_queue;
+
+    DROP TABLE IF EXISTS offline_queue;
+    ALTER TABLE offline_queue_v2 RENAME TO offline_queue;
+
+    CREATE INDEX IF NOT EXISTS idx_offline_queue_status ON offline_queue(status);
+    CREATE INDEX IF NOT EXISTS idx_offline_queue_retry ON offline_queue(status, next_attempt_at);
+
+    PRAGMA foreign_keys=on;
+
+    INSERT OR IGNORE INTO schema_version (version) VALUES (2);
   `)
 }
 

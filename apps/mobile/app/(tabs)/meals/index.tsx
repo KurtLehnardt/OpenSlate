@@ -13,8 +13,9 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { useHousehold } from '../../../contexts/HouseholdContext';
-import { useTheme } from '../../../contexts/ThemeContext';
+import { useAppTheme } from '../../../theme';
 import { useMealsQuery, type MealWithRecipe } from '../../../hooks/queries/useMealsQuery';
 import { useRecipesQuery } from '../../../hooks/queries/useRecipesQuery';
 import { usePlanMeal } from '../../../hooks/mutations/useMealMutations';
@@ -49,7 +50,7 @@ function getWeekDates(offset: number): { dates: string[]; label: string } {
 export default function MealsScreen() {
   const router = useRouter();
   const { household, isLoading: householdLoading } = useHousehold();
-  const { accent } = useTheme();
+  const { accent, colors } = useAppTheme();
   const [weekOffset, setWeekOffset] = useState(0);
   const { dates, label: weekLabel } = useMemo(() => getWeekDates(weekOffset), [weekOffset]);
 
@@ -71,12 +72,13 @@ export default function MealsScreen() {
     [meals]
   );
 
-  const handleAddMeal = (date: string, mealType: MealType) => {
+  // Stable: MealCell is memoised and the grid renders 28 of them.
+  const handleAddMeal = useCallback((date: string, mealType: MealType) => {
     setPickerDate(date);
     setPickerMealType(mealType);
     setCustomTitle('');
     setShowPicker(true);
-  };
+  }, []);
 
   const handleSelectRecipe = async (recipe: Recipe) => {
     await planMeal.mutateAsync({
@@ -138,7 +140,7 @@ export default function MealsScreen() {
           accessibilityRole="button"
           accessibilityLabel="Previous week"
         >
-          <Text style={[styles.weekNavArrow, { color: accent }]}>{'<'}</Text>
+          <Ionicons name="chevron-back" size={22} color={accent} />
         </TouchableOpacity>
         <Text style={styles.weekLabel} accessibilityRole="header">
           {weekLabel}
@@ -149,7 +151,7 @@ export default function MealsScreen() {
           accessibilityRole="button"
           accessibilityLabel="Next week"
         >
-          <Text style={[styles.weekNavArrow, { color: accent }]}>{'>'}</Text>
+          <Ionicons name="chevron-forward" size={22} color={accent} />
         </TouchableOpacity>
       </View>
 
@@ -193,7 +195,7 @@ export default function MealsScreen() {
 
       {/* Generate recipe button */}
       <TouchableOpacity
-        style={styles.generateButton}
+        style={[styles.generateButton, { backgroundColor: colors.purple }]}
         onPress={() => router.push('/recipe/generate')}
         accessibilityRole="button"
         accessibilityLabel="Generate AI recipe"
@@ -287,11 +289,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  weekNavArrow: {
-    fontSize: 20,
-    color: '#3B82F6',
-    fontWeight: '600',
-  },
   weekLabel: {
     fontSize: 16,
     fontWeight: '600',
@@ -331,7 +328,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
   },
   dayLabelToday: {
-    backgroundColor: '#3B82F6',
     borderRadius: 8,
   },
   dayName: {
@@ -351,7 +347,6 @@ const styles = StyleSheet.create({
     color: '#FFF',
   },
   generateButton: {
-    backgroundColor: '#7B1FA2',
     marginHorizontal: 16,
     marginVertical: 12,
     borderRadius: 12,
@@ -409,7 +404,6 @@ const styles = StyleSheet.create({
     minHeight: 44,
   },
   customMealButton: {
-    backgroundColor: '#3B82F6',
     borderRadius: 10,
     paddingHorizontal: 20,
     justifyContent: 'center',
@@ -460,7 +454,6 @@ const styles = StyleSheet.create({
     marginBottom: 24,
   },
   noHouseholdButton: {
-    backgroundColor: '#3B82F6',
     borderRadius: 12,
     paddingHorizontal: 24,
     paddingVertical: 14,

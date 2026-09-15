@@ -347,7 +347,7 @@ export function ListItems({ list, items, setItems, onRefresh, householdId, prefe
             } ${draggedId === item.id ? 'opacity-50' : ''}`}
           >
             {/* Drag handle */}
-            <div className="shrink-0 text-muted-foreground/40 touch-none">
+            <div className="shrink-0 text-muted-foreground/60 touch-none">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
                 <circle cx="9" cy="6" r="1.5" />
                 <circle cx="15" cy="6" r="1.5" />

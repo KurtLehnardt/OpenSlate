@@ -201,6 +201,20 @@ export async function updateScreensaverSettings(
 
   const admin = createAdminClient()
 
+  // Authenticated is not authorized: without this, any signed-in user could
+  // rewrite any household's settings by passing its id. Same check every other
+  // household mutation in this file performs.
+  const { data: member } = await admin
+    .from('members')
+    .select('role')
+    .eq('household_id', householdId)
+    .eq('user_id', user.id)
+    .single()
+
+  if (member?.role !== 'admin') {
+    return { error: 'Only admins can update household settings' }
+  }
+
   const { data: existing } = await admin
     .from('households')
     .select('settings')

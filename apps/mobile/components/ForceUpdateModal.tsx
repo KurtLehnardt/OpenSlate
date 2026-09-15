@@ -1,25 +1,27 @@
 import React, { useEffect, useState } from 'react'
-import {
-  Modal,
-  View,
-  Text,
-  TouchableOpacity,
-  StyleSheet,
-  Platform,
-  Linking,
-  ActivityIndicator,
-} from 'react-native'
+import { Modal, View, Text, TouchableOpacity, StyleSheet } from 'react-native'
+import { Ionicons } from '@expo/vector-icons'
 import Constants from 'expo-constants'
+import { compareVersions } from '@skylite/shared'
 import { supabase } from '../lib/supabase'
+import { openAppStore } from './store-link'
+import { useAppTheme } from '../theme'
 
 /**
- * Non-dismissible modal that blocks app usage when the installed
- * version is below the minimum required version stored in app_config.
+ * Blocks app usage when the installed version is below the minimum required
+ * version stored in app_config.
+ *
+ * Deliberately NOT a hard lock. It previously had no `onRequestClose` and no
+ * way out, so an iOS user who tripped the gate was stranded on a modal whose
+ * only button led to a placeholder store URL that 404s. Until real store
+ * listings exist, the gate stays insistent but escapable.
  */
 export function ForceUpdateModal() {
   const [forceUpdate, setForceUpdate] = useState(false)
   const [minVersion, setMinVersion] = useState<string | null>(null)
   const [checking, setChecking] = useState(true)
+  const [dismissed, setDismissed] = useState(false)
+  const { accent, colors } = useAppTheme()
 
   const appVersion =
     Constants.expoConfig?.version ??
@@ -51,22 +53,19 @@ export function ForceUpdateModal() {
     }
   }
 
-  const openStore = () => {
-    const storeUrl =
-      Platform.OS === 'ios'
-        ? 'https://apps.apple.com/app/skylite/id000000000'
-        : 'https://play.google.com/store/apps/details?id=com.skylite.app'
-    Linking.openURL(storeUrl)
-  }
-
-  if (checking || !forceUpdate) return null
+  if (checking || !forceUpdate || dismissed) return null
 
   return (
-    <Modal visible transparent animationType="fade">
+    <Modal
+      visible
+      transparent
+      animationType="fade"
+      onRequestClose={() => setDismissed(true)}
+    >
       <View style={styles.overlay}>
         <View style={styles.container}>
           <View style={styles.iconContainer}>
-            <Text style={styles.icon}>!</Text>
+            <Ionicons name="warning" size={32} color={colors.warning} />
           </View>
 
           <Text style={styles.title}>Update Required</Text>
@@ -79,31 +78,27 @@ export function ForceUpdateModal() {
           </Text>
 
           <TouchableOpacity
-            style={styles.updateButton}
-            onPress={openStore}
+            style={[styles.updateButton, { backgroundColor: accent }]}
+            onPress={openAppStore}
             accessibilityLabel="Update now"
             accessibilityRole="button"
           >
             <Text style={styles.updateButtonText}>Update Now</Text>
           </TouchableOpacity>
+
+          {/* Escape hatch — see the note on the component. */}
+          <TouchableOpacity
+            style={styles.dismissButton}
+            onPress={() => setDismissed(true)}
+            accessibilityLabel="Continue without updating"
+            accessibilityRole="button"
+          >
+            <Text style={styles.dismissButtonText}>Continue Anyway</Text>
+          </TouchableOpacity>
         </View>
       </View>
     </Modal>
   )
-}
-
-function compareVersions(a: string, b: string): number {
-  const pa = a.split('.').map(Number)
-  const pb = b.split('.').map(Number)
-  const len = Math.max(pa.length, pb.length)
-
-  for (let i = 0; i < len; i++) {
-    const va = pa[i] ?? 0
-    const vb = pb[i] ?? 0
-    if (va < vb) return -1
-    if (va > vb) return 1
-  }
-  return 0
 }
 
 const styles = StyleSheet.create({
@@ -130,11 +125,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 20,
   },
-  icon: {
-    fontSize: 32,
-    color: '#F59E0B',
-    fontWeight: '700',
-  },
   title: {
     fontSize: 22,
     fontWeight: '700',
@@ -154,7 +144,6 @@ const styles = StyleSheet.create({
     marginBottom: 24,
   },
   updateButton: {
-    backgroundColor: '#4F46E5',
     paddingHorizontal: 48,
     paddingVertical: 16,
     borderRadius: 12,
@@ -167,5 +156,16 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 16,
     fontWeight: '700',
+  },
+  dismissButton: {
+    marginTop: 12,
+    paddingHorizontal: 24,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dismissButtonText: {
+    color: '#6B7280',
+    fontSize: 15,
   },
 })

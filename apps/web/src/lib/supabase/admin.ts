@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import type { Database } from '@/types/database'
+import { isE2ETestMode } from '@/lib/e2e-helpers'
 
 /**
  * In E2E test mode, returns a chainable mock that resolves every query
@@ -78,7 +79,7 @@ function createE2EMockAdminClient(): any {
  * Bypasses RLS -- use only in server actions after verifying auth.
  */
 export function createAdminClient() {
-  if (process.env.E2E_TEST_MODE === 'true') {
+  if (isE2ETestMode()) {
     return createE2EMockAdminClient()
   }
 

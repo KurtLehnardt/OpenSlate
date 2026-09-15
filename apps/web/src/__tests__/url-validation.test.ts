@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { validateUrl } from '@/lib/url-validation'
+import { validateUrl, isAllowedGoogleMediaUrl } from '@/lib/url-validation'
 
 describe('validateUrl', () => {
   it('accepts valid HTTPS URLs', () => {
@@ -73,5 +73,32 @@ describe('validateUrl', () => {
 
   it('rejects FTP protocol', () => {
     expect(validateUrl('ftp://files.example.com').valid).toBe(false)
+  })
+})
+
+describe('isAllowedGoogleMediaUrl', () => {
+  it('accepts Google user content hosts', () => {
+    expect(isAllowedGoogleMediaUrl('https://lh3.googleusercontent.com/abc=w400-h400-c')).toBe(true)
+    expect(isAllowedGoogleMediaUrl('https://www.googleapis.com/drive/v3/files/x')).toBe(true)
+  })
+
+  it('rejects arbitrary attacker hosts (token exfiltration)', () => {
+    expect(isAllowedGoogleMediaUrl('https://attacker.example/collect')).toBe(false)
+  })
+
+  it('rejects lookalike hosts', () => {
+    expect(isAllowedGoogleMediaUrl('https://evilgoogleusercontent.com/x')).toBe(false)
+    expect(isAllowedGoogleMediaUrl('https://googleapis.com.attacker.example/x')).toBe(false)
+    expect(isAllowedGoogleMediaUrl('https://googleusercontent.com.evil.test/x')).toBe(false)
+  })
+
+  it('rejects userinfo smuggling', () => {
+    expect(isAllowedGoogleMediaUrl('https://lh3.googleusercontent.com@attacker.example/x')).toBe(false)
+  })
+
+  it('rejects non-HTTPS and internal targets', () => {
+    expect(isAllowedGoogleMediaUrl('http://lh3.googleusercontent.com/x')).toBe(false)
+    expect(isAllowedGoogleMediaUrl('https://169.254.169.254/latest/meta-data')).toBe(false)
+    expect(isAllowedGoogleMediaUrl('')).toBe(false)
   })
 })

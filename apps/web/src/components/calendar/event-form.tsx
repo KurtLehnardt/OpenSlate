@@ -401,8 +401,8 @@ export function EventFormDialog({
                     }}
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-medium transition-all border ${
                       isSelected
-                        ? 'text-white border-transparent shadow-sm'
-                        : 'bg-background text-foreground border-border hover:bg-muted'
+                        ? 'text-white border-transparent shadow-md'
+                        : 'bg-muted/40 text-muted-foreground border-border/50 hover:bg-muted'
                     }`}
                     style={isSelected ? { backgroundColor: m.color } : undefined}
                   >

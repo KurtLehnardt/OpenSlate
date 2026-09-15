@@ -1,13 +1,14 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
+import { colors } from '../../theme';
 import type { Recipe } from '@skylite/shared';
 
 interface RecipeCardProps {
   recipe: Recipe;
 }
 
-export function RecipeCard({ recipe }: RecipeCardProps) {
+function RecipeCardComponent({ recipe }: RecipeCardProps) {
   const router = useRouter();
 
   const handlePress = () => {
@@ -42,6 +43,9 @@ export function RecipeCard({ recipe }: RecipeCardProps) {
     </TouchableOpacity>
   );
 }
+
+/** Memoised — rendered inside the recipe picker list. */
+export const RecipeCard = React.memo(RecipeCardComponent);
 
 const styles = StyleSheet.create({
   card: {
@@ -80,6 +84,6 @@ const styles = StyleSheet.create({
   },
   tagText: {
     fontSize: 12,
-    color: '#7B1FA2',
+    color: colors.purple,
   },
 });

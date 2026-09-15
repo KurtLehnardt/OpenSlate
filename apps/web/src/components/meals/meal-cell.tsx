@@ -36,9 +36,11 @@ export function MealCell({ meal, mealType, onEdit }: MealCellProps) {
     return (
       <button
         onClick={onEdit}
-        className={`flex items-center justify-center rounded-lg border border-dashed border-muted-foreground/25 min-h-[48px] w-full transition-colors hover:bg-muted/50 ${bgColor}`}
+        className={`flex items-center justify-center rounded-lg border-2 border-dashed border-muted-foreground/40 min-h-[48px] w-full transition-colors hover:bg-muted/50 hover:border-primary/50 ${bgColor}`}
       >
-        <Plus className="size-5 text-muted-foreground/50" />
+        <div className="size-8 rounded-full border-2 border-muted-foreground/40 flex items-center justify-center">
+          <Plus className="size-5 text-muted-foreground/70" />
+        </div>
       </button>
     )
   }

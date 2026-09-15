@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { supabase } from '../../lib/supabase';
+import { db } from '../../lib/supabase';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import type { List, ListItem } from '@skylite/shared';
 
@@ -17,7 +17,7 @@ export function useListsQuery() {
     queryFn: async (): Promise<ListWithItems[]> => {
       if (!household?.id) return [];
 
-      const { data: lists, error: listsError } = await supabase
+      const { data: lists, error: listsError } = await db
         .from('lists')
         .select('*')
         .eq('household_id', household.id)
@@ -27,7 +27,7 @@ export function useListsQuery() {
       if (!lists || lists.length === 0) return [];
 
       const listIds = lists.map((l) => l.id);
-      const { data: items, error: itemsError } = await supabase
+      const { data: items, error: itemsError } = await db
         .from('list_items')
         .select('*')
         .in('list_id', listIds)
@@ -55,7 +55,7 @@ export function useListDetailQuery(listId: string | undefined) {
     queryFn: async (): Promise<ListWithItems | null> => {
       if (!listId) return null;
 
-      const { data: list, error: listError } = await supabase
+      const { data: list, error: listError } = await db
         .from('lists')
         .select('*')
         .eq('id', listId)
@@ -63,7 +63,7 @@ export function useListDetailQuery(listId: string | undefined) {
 
       if (listError) throw listError;
 
-      const { data: items, error: itemsError } = await supabase
+      const { data: items, error: itemsError } = await db
         .from('list_items')
         .select('*')
         .eq('list_id', listId)

@@ -1,9 +1,11 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
+import { isE2ETestMode } from '@/lib/e2e-helpers'
 
 export async function updateSession(request: NextRequest) {
-  // E2E test mode: skip auth entirely so Playwright tests can access all routes
-  if (process.env.E2E_TEST_MODE === 'true') {
+  // E2E test mode: skip auth entirely so Playwright tests can access all routes.
+  // isE2ETestMode() is inert in production builds -- see lib/e2e-helpers.
+  if (isE2ETestMode()) {
     return NextResponse.next({ request })
   }
 
@@ -36,8 +38,22 @@ export async function updateSession(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser()
 
+  // `/api/cron` is cookie-less by nature: Vercel cron invocations send only an
+  // `Authorization: Bearer $CRON_SECRET` header, so the redirect below bounced
+  // every invocation to /login and the handlers never ran. Each cron route
+  // enforces CRON_SECRET itself with a constant-time compare and fails closed
+  // (500 if the secret is unset, 401 if the header is wrong), so that check --
+  // not the session cookie -- is the correct gate for these routes.
   const publicPaths = ['/login', '/signup', '/invite', '/auth/callback', '/pair', '/api/devices/pair', '/api/devices/heartbeat']
-  const isPublicPath = publicPaths.some(path => request.nextUrl.pathname.startsWith(path))
+
+  // `/api/cron` is matched on a path BOUNDARY, not as a bare prefix. A plain
+  // startsWith() would also make a future `/api/cronjobs` or `/api/cronReports`
+  // route public by accident -- no such route exists today, which is exactly why
+  // this is cheap to tighten now rather than after one is added.
+  const pathname = request.nextUrl.pathname
+  const isCronPath = pathname === '/api/cron' || pathname.startsWith('/api/cron/')
+
+  const isPublicPath = isCronPath || publicPaths.some(path => pathname.startsWith(path))
 
   // Check for device token (paired devices can access read-only views)
   const deviceToken = request.cookies.get('skylite-device-token')?.value

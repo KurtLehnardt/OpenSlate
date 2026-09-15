@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { supabase } from '../../lib/supabase';
+import { db } from '../../lib/supabase';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import type { Task, TaskCompletion } from '@skylite/shared';
 
@@ -23,7 +23,7 @@ export function useTasksQuery() {
     queryFn: async (): Promise<TaskWithCompletions[]> => {
       if (!household?.id) return [];
 
-      const { data: tasks, error: tasksError } = await supabase
+      const { data: tasks, error: tasksError } = await db
         .from('tasks')
         .select('*')
         .eq('household_id', household.id)
@@ -33,7 +33,7 @@ export function useTasksQuery() {
       if (!tasks || tasks.length === 0) return [];
 
       const taskIds = tasks.map((t) => t.id);
-      const { data: completions, error: compError } = await supabase
+      const { data: completions, error: compError } = await db
         .from('task_completions')
         .select('*')
         .in('task_id', taskIds);
@@ -62,17 +62,17 @@ export function useStarBalances() {
     queryFn: async (): Promise<StarBalance[]> => {
       if (!household?.id) return [];
 
-      const { data: completions, error: compError } = await supabase
+      const { data: completions, error: compError } = await db
         .from('task_completions')
         .select('member_id, stars_earned')
         .in(
           'task_id',
-          (await supabase.from('tasks').select('id').eq('household_id', household.id)).data?.map((t) => t.id) ?? []
+          (await db.from('tasks').select('id').eq('household_id', household.id)).data?.map((t) => t.id) ?? []
         );
 
       if (compError) throw compError;
 
-      const { data: redemptions, error: redError } = await supabase
+      const { data: redemptions, error: redError } = await db
         .from('reward_redemptions')
         .select('member_id, stars_spent')
         .in('member_id', members.map((m) => m.id))

@@ -1,46 +1,70 @@
-import React, { useRef } from 'react';
-import { View, Text, StyleSheet, Animated, AccessibilityInfo, TouchableOpacity, ActionSheetIOS, Platform, Alert } from 'react-native';
+import React, { useRef, useCallback } from 'react';
+import { View, Text, StyleSheet, Animated, TouchableOpacity, ActionSheetIOS, Platform, Alert } from 'react-native';
 import { Swipeable } from 'react-native-gesture-handler';
+import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import type { TaskWithCompletions } from '../../hooks/queries/useTasksQuery';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { useCompleteTask, useDeleteTask } from '../../hooks/mutations/useTaskMutations';
+import { useAppTheme } from '../../theme';
+
+/** Stars rendered as icons before falling back to a "xN" multiplier. */
+const MAX_STAR_ICONS = 5;
 
 interface TaskCardProps {
   task: TaskWithCompletions;
   onEdit?: (task: TaskWithCompletions) => void;
 }
 
-export function TaskCard({ task, onEdit }: TaskCardProps) {
+function TaskCardComponent({ task, onEdit }: TaskCardProps) {
   const { members } = useHousehold();
+  const { colors } = useAppTheme();
   const completeTask = useCompleteTask();
   const deleteTask = useDeleteTask();
   const swipeableRef = useRef<Swipeable>(null);
   const starAnim = useRef(new Animated.Value(0)).current;
+  // Guards the window between the tap and the mutation settling. `isPending`
+  // alone is not enough: it is still false on the synchronous second call.
+  const isCompleting = useRef(false);
 
   const assignedMember = members.find((m) => m.id === task.assigned_member_id);
 
-  const handleComplete = async () => {
-    await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+  /**
+   * Idempotent. Both the swipe gesture (`onSwipeableOpen`) and the revealed
+   * "Done" button route here, and previously each fired its own mutation —
+   * swiping open then tapping awarded the stars twice.
+   */
+  const handleComplete = useCallback(() => {
+    if (isCompleting.current || completeTask.isPending || task.isCompletedToday) return;
+    isCompleting.current = true;
 
-    // Star animation
+    // Fire-and-forget: a rejected haptic must never block the mutation.
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+
     Animated.sequence([
       Animated.timing(starAnim, { toValue: 1, duration: 300, useNativeDriver: true }),
       Animated.timing(starAnim, { toValue: 0, duration: 300, useNativeDriver: true }),
     ]).start();
 
-    completeTask.mutate(task);
+    completeTask.mutate(task, {
+      onError: (error) => {
+        Alert.alert('Could not complete task', error instanceof Error ? error.message : 'Please try again.');
+      },
+      onSettled: () => {
+        isCompleting.current = false;
+      },
+    });
     swipeableRef.current?.close();
-  };
+  }, [completeTask, task, starAnim]);
 
-  const handleDelete = () => {
+  const handleDelete = useCallback(() => {
     Alert.alert('Delete Task', `Are you sure you want to delete "${task.title}"?`, [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Delete', style: 'destructive', onPress: () => deleteTask.mutate(task.id) },
     ]);
-  };
+  }, [deleteTask, task.id, task.title]);
 
-  const handlePress = () => {
+  const handlePress = useCallback(() => {
     const options = task.isCompletedToday
       ? ['Edit', 'Delete', 'Cancel']
       : ['Mark Done', 'Edit', 'Delete', 'Cancel'];
@@ -68,18 +92,21 @@ export function TaskCard({ task, onEdit }: TaskCardProps) {
       buttons.push({ text: 'Cancel', style: 'cancel' as const });
       Alert.alert(task.title, undefined, buttons);
     }
-  };
+  }, [task, onEdit, handleComplete, handleDelete]);
 
-  const renderRightActions = () => (
-    <TouchableOpacity
-      style={styles.completeAction}
-      onPress={handleComplete}
-      accessible
-      accessibilityRole="button"
-      accessibilityLabel="Complete task"
-    >
-      <Text style={styles.completeActionText}>Done</Text>
-    </TouchableOpacity>
+  const renderRightActions = useCallback(
+    () => (
+      <TouchableOpacity
+        style={[styles.completeAction, { backgroundColor: colors.taskComplete }]}
+        onPress={handleComplete}
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel="Complete task"
+      >
+        <Text style={styles.completeActionText}>Done</Text>
+      </TouchableOpacity>
+    ),
+    [handleComplete, colors.taskComplete]
   );
 
   const starScale = starAnim.interpolate({
@@ -87,10 +114,15 @@ export function TaskCard({ task, onEdit }: TaskCardProps) {
     outputRange: [1, 1.5],
   });
 
+  // `'*'.repeat(n)` throws RangeError for any negative value, so a bad row of
+  // data used to crash the whole list rather than render a zero-star task.
+  const starValue = Math.max(0, Math.floor(task.star_value ?? 0));
+  const starIcons = Math.min(starValue, MAX_STAR_ICONS);
+
   const accessibilityLabel = [
     task.title,
     assignedMember ? `assigned to ${assignedMember.name}` : 'unassigned',
-    `${task.star_value} star${task.star_value !== 1 ? 's' : ''}`,
+    `${starValue} star${starValue !== 1 ? 's' : ''}`,
     task.isCompletedToday ? 'completed today' : 'not completed',
   ].join(', ');
 
@@ -115,20 +147,25 @@ export function TaskCard({ task, onEdit }: TaskCardProps) {
           <View style={styles.titleRow}>
             {assignedMember && (
               <View
-                style={[styles.colorDot, { backgroundColor: assignedMember.color ?? '#999' }]}
-                accessibilityLabel={`Color: ${assignedMember.color}`}
+                style={[styles.colorDot, { backgroundColor: assignedMember.color ?? colors.textTertiary }]}
               />
             )}
             <Text style={[styles.title, task.isCompletedToday && styles.titleCompleted]} numberOfLines={1}>
               {task.title}
             </Text>
           </View>
-          <Animated.Text
+          <Animated.View
             style={[styles.stars, { transform: [{ scale: starScale }] }]}
-            accessibilityLabel={`${task.star_value} stars`}
+            accessible
+            accessibilityLabel={`${starValue} star${starValue !== 1 ? 's' : ''}`}
           >
-            {'*'.repeat(task.star_value)}
-          </Animated.Text>
+            {Array.from({ length: starIcons }, (_, i) => (
+              <Ionicons key={i} name="star" size={14} color={colors.warning} />
+            ))}
+            {starValue > MAX_STAR_ICONS && (
+              <Text style={[styles.starOverflow, { color: colors.warning }]}>x{starValue}</Text>
+            )}
+          </Animated.View>
         </View>
 
         <View style={styles.footer}>
@@ -152,6 +189,13 @@ export function TaskCard({ task, onEdit }: TaskCardProps) {
     </Swipeable>
   );
 }
+
+/**
+ * Memoised: the tasks list re-renders on every parent state change (filter
+ * chips, form open/close) and each row otherwise re-runs its swipe/animation
+ * setup. Callers must pass a stable `onEdit`.
+ */
+export const TaskCard = React.memo(TaskCardComponent);
 
 const styles = StyleSheet.create({
   card: {
@@ -196,9 +240,15 @@ const styles = StyleSheet.create({
     color: '#999',
   },
   stars: {
-    fontSize: 16,
-    color: '#F5A623',
+    flexDirection: 'row',
+    alignItems: 'center',
     marginLeft: 8,
+    gap: 1,
+  },
+  starOverflow: {
+    fontSize: 12,
+    fontWeight: '700',
+    marginLeft: 2,
   },
   footer: {
     flexDirection: 'row',
@@ -231,7 +281,6 @@ const styles = StyleSheet.create({
     color: '#E65100',
   },
   completeAction: {
-    backgroundColor: '#34C759',
     justifyContent: 'center',
     alignItems: 'center',
     width: 80,

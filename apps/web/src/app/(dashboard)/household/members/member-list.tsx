@@ -83,7 +83,7 @@ export function MemberList({
         {members.map((member) => (
           <Link key={member.id} href={`/household/members/${member.id}`}>
             <Card className="hover:ring-2 hover:ring-primary/20 transition-all">
-              <CardContent className="flex items-center gap-4">
+              <CardContent className="flex items-center gap-4 min-h-[72px]">
                 <div
                   className="size-12 rounded-full flex items-center justify-center text-white font-semibold text-sm shrink-0"
                   style={{ backgroundColor: member.color }}
