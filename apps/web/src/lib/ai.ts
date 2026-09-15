@@ -1,15 +1,29 @@
 import 'server-only'
 
-import Anthropic from '@anthropic-ai/sdk'
+// Provider abstraction. `AI_PROVIDER` selects the Anthropic Messages API
+// (the default, and byte-for-byte what this file sent before) or any
+// OpenAI-compatible `/v1/chat/completions` — Ollama, llama.cpp's server, LM
+// Studio, vLLM. See lib/ai-provider.ts and docs/local-inference.md.
+import {
+  getAiProvider,
+  type AiContentBlock,
+  type AiProvider,
+} from '@/lib/ai-provider'
+import {
+  EXTRACTED_ITEMS_SCHEMA,
+  EXTRACTED_RECIPE_SCHEMA,
+  GENERATED_MEAL_PLAN_SCHEMA,
+  GENERATED_RECIPE_SCHEMA,
+} from '@/lib/ai-schemas'
 
 // Token metering sink. The counts travel out through an AsyncLocalStorage side
 // channel (see lib/billing/ai-usage.ts) so the metering layer can charge real
 // tokens instead of guessing from call counts, with no signature changes here.
-// Reached via reportUsage() below, which every messages.create call site
+// Reached via reportUsage() below, which every createMessage() call site
 // already calls immediately after the response and BEFORE the stop_reason
 // checks — a response truncated at max_tokens was billed in full and must
 // still be metered.
-import { recordAiTokenUsage } from '@/lib/billing/ai-usage'
+import { recordAiTokenUsage, type RawUsage } from '@/lib/billing/ai-usage'
 import type {
   GeneratedRecipe,
   GeneratedMealPlan,
@@ -18,32 +32,37 @@ import type {
   ExtractedRecipe,
 } from '@/types/database'
 
-let client: Anthropic | null = null
-
-function getClient(): Anthropic {
-  if (!client) {
-    const apiKey = process.env.ANTHROPIC_API_KEY
-    if (!apiKey) throw new Error('ANTHROPIC_API_KEY not configured')
-    client = new Anthropic({
-      apiKey,
-      // This was 0, on the rationale that SDK retries cause "3x billing per
-      // click". That rationale was wrong. The SDK retries ONLY 408, 409, 429,
-      // 5xx and connection errors -- a request that fails with any of those
-      // returned no completion, so none of them is billable. Setting 0 bought
-      // exactly nothing and removed all error recovery, turning a transient
-      // 429 (rate limit) or 529 (overloaded) into a hard user-visible failure
-      // for meal planning, recipe generation and magic import.
-      //
-      // 1 rather than the SDK default of 2: one retry recovers essentially all
-      // transient blips, while capping a single user click at two attempts.
-      // That bounds the worst-case wall clock, which matters because these are
-      // non-streaming calls with max_tokens up to 14336 -- the SDK stretches
-      // its own timeout for large non-streaming requests, and a retried
-      // timeout would stack on top of it.
-      maxRetries: 1,
-    })
-  }
-  return client
+/**
+ * Resolve the configured provider.
+ *
+ * Replaces the module-level Anthropic client this file used to build directly.
+ * Nothing observable about the Anthropic path changed: the same lazily
+ * constructed singleton (now memoised inside the factory), the same
+ * `ANTHROPIC_API_KEY not configured` error when the key is missing, the same
+ * `maxRetries`, and an outgoing request with the same keys and values.
+ */
+function provider(): Promise<AiProvider> {
+  return getAiProvider({
+    anthropicModel: MODEL,
+    // This was 0, on the rationale that SDK retries cause "3x billing per
+    // click". That rationale was wrong. The SDK retries ONLY 408, 409, 429,
+    // 5xx and connection errors -- a request that fails with any of those
+    // returned no completion, so none of them is billable. Setting 0 bought
+    // exactly nothing and removed all error recovery, turning a transient
+    // 429 (rate limit) or 529 (overloaded) into a hard user-visible failure
+    // for meal planning, recipe generation and magic import.
+    //
+    // 1 rather than the SDK default of 2: one retry recovers essentially all
+    // transient blips, while capping a single user click at two attempts.
+    // That bounds the worst-case wall clock, which matters because these are
+    // non-streaming calls with max_tokens up to 14336 -- the SDK stretches
+    // its own timeout for large non-streaming requests, and a retried
+    // timeout would stack on top of it.
+    //
+    // The OpenAI-compatible adapter honours the same number, so a call site
+    // that chose its retry budget for a reason keeps it on both providers.
+    maxRetries: 1,
+  })
 }
 
 /**
@@ -75,8 +94,18 @@ export const MAX_OUTPUT_TOKENS = {
  * expecting text — adaptive thinking would bill thinking tokens at output
  * rates AND emit a `thinking` block first. Disabling it keeps these calls
  * cheap and the response shape predictable.
+ *
+ * `thinking: { type: 'disabled' }` now ships from the Anthropic adapter in
+ * lib/ai-provider.ts, which sends it on EVERY call unconditionally. That is a
+ * strengthening, not a relaxation: the invariant used to depend on seven call
+ * sites each remembering to pass the constant, and an eighth site in
+ * lib/grocery.ts had to grow its own copy for the same reason. It can no
+ * longer be forgotten at a call site.
+ *
+ * The same hazard exists on the local path in a different costume — many
+ * open-weight models emit `<think>...</think>` inline in the content string,
+ * ahead of the JSON. `stripInlineReasoning` in the adapter handles it there.
  */
-const THINKING_OFF = { type: 'disabled' } as const
 
 /**
  * Report actual token spend. Cost must be metered on tokens consumed, not on
@@ -88,9 +117,21 @@ const THINKING_OFF = { type: 'disabled' } as const
  * call into the active `withAiUsage` scope so it lands in `usage_events`.
  * Pricing lives in lib/billing/model-pricing.ts — one table, not a copy per
  * module, so the rates cannot drift apart.
+ *
+ * The model id now comes from the provider rather than the `MODEL` constant,
+ * because under `AI_PROVIDER=openai-compatible` the tokens were not produced by
+ * `MODEL` and pricing them as though they were would bill a household for
+ * compute it hosted itself. The provider reports `local/<model>`, which
+ * `costUsd` prices at zero.
+ *
+ * Nothing else about attribution moves: `recordAiTokenUsage` still pushes the
+ * call into whatever `withAiUsage` scope the caller opened, which is what lands
+ * it in `usage_events` against the right household, and `reserveUsage` still
+ * claims a call slot BEFORE the call regardless of price — so per-call quotas
+ * bind identically on both providers. Only the dollar budget is exempt.
  */
-function reportUsage(fn: string, usage: Anthropic.Usage | undefined): void {
-  recordAiTokenUsage(fn, MODEL, usage)
+function reportUsage(fn: string, ai: AiProvider, usage: RawUsage | undefined): void {
+  recordAiTokenUsage(fn, ai.meteredModel, usage)
 }
 
 /**
@@ -100,10 +141,10 @@ function reportUsage(fn: string, usage: Anthropic.Usage | undefined): void {
  * non-text leading block turns a perfectly good, fully-billed response into a
  * thrown error.
  */
-function extractText(content: Anthropic.ContentBlock[]): string {
+function extractText(content: AiContentBlock[]): string {
   const text = content
-    .filter((b): b is Anthropic.TextBlock => b.type === 'text')
-    .map((b) => b.text)
+    .filter((b) => b.type === 'text')
+    .map((b) => b.text ?? '')
     .join('')
   if (!text) throw new Error('Unexpected response type from AI')
   return text
@@ -195,7 +236,7 @@ export async function generateRecipe(
   prompt: string,
   options?: { cuisine?: string; dietaryRestrictions?: string[] }
 ): Promise<GeneratedRecipe> {
-  const ai = getClient()
+  const ai = await provider()
 
   let userMessage = prompt
   if (options?.cuisine) {
@@ -205,10 +246,9 @@ export async function generateRecipe(
     userMessage += `\nDietary restrictions: ${options.dietaryRestrictions.join(', ')}`
   }
 
-  const response = await ai.messages.create({
-    model: MODEL,
+  const response = await ai.createMessage({
     max_tokens: MAX_OUTPUT_TOKENS.recipe,
-    thinking: THINKING_OFF,
+    jsonSchema: GENERATED_RECIPE_SCHEMA,
     system: `You are a recipe assistant. Return ONLY a JSON object with no additional text. The JSON must have these fields:
 - "title": string (recipe name)
 - "description": string (1-2 sentence description)
@@ -220,7 +260,7 @@ Do not wrap the JSON in markdown code fences. Return raw JSON only.`,
     messages: [{ role: 'user', content: userMessage }],
   })
 
-  reportUsage('generateRecipe', response.usage)
+  reportUsage('generateRecipe', ai, response.usage)
 
   const recipe = parseJsonResponse<GeneratedRecipe>(extractText(response.content))
 
@@ -240,7 +280,7 @@ export async function generateMealPlan(
   existingRecipes: { title: string; tags: string[] }[],
   weekStart: string
 ): Promise<GeneratedMealPlan> {
-  const ai = getClient()
+  const ai = await provider()
 
   const existingList = existingRecipes.length > 0
     ? `\nExisting recipes in the household (reference these when appropriate):\n${existingRecipes.map(r => `- ${r.title} [${r.tags.join(', ')}]`).join('\n')}`
@@ -255,8 +295,7 @@ Preferences:
 - Cuisine preferences: ${preferences.cuisine_preferences.length > 0 ? preferences.cuisine_preferences.join(', ') : 'any'}
 ${existingList}`
 
-  const response = await ai.messages.create({
-    model: MODEL,
+  const response = await ai.createMessage({
     // Ceiling, not a budget: a response that stops naturally bills only the
     // tokens it emitted, so lowering this does not lower typical spend — it
     // only truncates. A full 7-day x 4-meal plan with every meal new and at
@@ -268,7 +307,13 @@ ${existingList}`
     // days.length !== 7 check below then throws, so the household is billed
     // for a call that returns an error.
     max_tokens: MAX_OUTPUT_TOKENS.mealPlan,
-    thinking: THINKING_OFF,
+    // The schema pins `days` to exactly 7 and each day's `meals` to exactly 4
+    // — the same contract the prose below states and the validation below
+    // enforces, except a constrained sampler cannot violate it. Without it a
+    // local model can bill a full 14k-token plan and still fail the
+    // `days.length !== 7` check, which is the one truncation this file calls
+    // out as unsurvivable.
+    jsonSchema: GENERATED_MEAL_PLAN_SCHEMA,
     system: `You are a meal planning assistant. Return ONLY a JSON object with no additional text. The JSON must have this structure:
 {
   "days": [
@@ -302,7 +347,7 @@ IMPORTANT RULES:
     messages: [{ role: 'user', content: userMessage }],
   })
 
-  reportUsage('generateMealPlan', response.usage)
+  reportUsage('generateMealPlan', ai, response.usage)
 
   const rawPlanText = extractText(response.content)
 
@@ -340,17 +385,16 @@ IMPORTANT RULES:
  * Parse raw recipe text (from a blog, website, etc.) into a structured recipe.
  */
 export async function parseRecipeFromText(text: string): Promise<GeneratedRecipe> {
-  const ai = getClient()
+  const ai = await provider()
 
-  const response = await ai.messages.create({
-    model: MODEL,
+  const response = await ai.createMessage({
     max_tokens: MAX_OUTPUT_TOKENS.recipe,
-    thinking: THINKING_OFF,
+    jsonSchema: GENERATED_RECIPE_SCHEMA,
     system: `You are a recipe parser. The user will paste raw text from a recipe blog or website. Extract and return ONLY a JSON object with: title, description (1 sentence), ingredients (array of {item, quantity, unit}), instructions (array of step strings), tags (array of relevant tags like 'vegetarian', 'quick', 'dessert', etc.). Parse ingredient quantities, units, and item names accurately. If the text includes a recipe title, use it. If not, infer one. Return raw JSON only, no markdown fences.`,
     messages: [{ role: 'user', content: `Parse the following recipe text:\n\n<recipe>\n${text}\n</recipe>` }],
   })
 
-  reportUsage('parseRecipeFromText', response.usage)
+  reportUsage('parseRecipeFromText', ai, response.usage)
 
   const rawRecipeText = extractText(response.content)
 
@@ -404,12 +448,11 @@ export async function extractFromImage(
   base64: string,
   mimeType: string
 ): Promise<ExtractedItems> {
-  const ai = getClient()
+  const ai = await provider()
 
-  const response = await ai.messages.create({
-    model: MODEL,
+  const response = await ai.createMessage({
     max_tokens: MAX_OUTPUT_TOKENS.extraction,
-    thinking: THINKING_OFF,
+    jsonSchema: EXTRACTED_ITEMS_SCHEMA,
     system: EXTRACTION_SYSTEM_PROMPT,
     messages: [
       {
@@ -432,7 +475,7 @@ export async function extractFromImage(
     ],
   })
 
-  reportUsage('extractFromImage', response.usage)
+  reportUsage('extractFromImage', ai, response.usage)
 
   const parsed = parseJsonResponse<unknown>(extractText(response.content))
   return validateExtractedItems(parsed)
@@ -442,12 +485,11 @@ export async function extractFromImage(
  * Extract events, tasks, and list items from a PDF using the document content block approach.
  */
 export async function extractFromPdf(base64: string): Promise<ExtractedItems> {
-  const ai = getClient()
+  const ai = await provider()
 
-  const response = await ai.messages.create({
-    model: MODEL,
+  const response = await ai.createMessage({
     max_tokens: MAX_OUTPUT_TOKENS.extraction,
-    thinking: THINKING_OFF,
+    jsonSchema: EXTRACTED_ITEMS_SCHEMA,
     system: EXTRACTION_SYSTEM_PROMPT,
     messages: [
       {
@@ -470,7 +512,7 @@ export async function extractFromPdf(base64: string): Promise<ExtractedItems> {
     ],
   })
 
-  reportUsage('extractFromPdf', response.usage)
+  reportUsage('extractFromPdf', ai, response.usage)
 
   const parsed = parseJsonResponse<unknown>(extractText(response.content))
   return validateExtractedItems(parsed)
@@ -483,16 +525,15 @@ export async function extractFromText(
   text: string,
   subject?: string
 ): Promise<ExtractedItems> {
-  const ai = getClient()
+  const ai = await provider()
 
   const systemPrompt = subject
     ? `${EXTRACTION_SYSTEM_PROMPT}\n\nThe email subject is: "${subject}". Use it for additional context.`
     : EXTRACTION_SYSTEM_PROMPT
 
-  const response = await ai.messages.create({
-    model: MODEL,
+  const response = await ai.createMessage({
     max_tokens: MAX_OUTPUT_TOKENS.extraction,
-    thinking: THINKING_OFF,
+    jsonSchema: EXTRACTED_ITEMS_SCHEMA,
     system: systemPrompt,
     messages: [
       {
@@ -502,7 +543,7 @@ export async function extractFromText(
     ],
   })
 
-  reportUsage('extractFromText', response.usage)
+  reportUsage('extractFromText', ai, response.usage)
 
   const parsed = parseJsonResponse<unknown>(extractText(response.content))
   return validateExtractedItems(parsed)
@@ -515,12 +556,11 @@ export async function extractRecipeFromImage(
   base64: string,
   mimeType: string
 ): Promise<ExtractedRecipe> {
-  const ai = getClient()
+  const ai = await provider()
 
-  const response = await ai.messages.create({
-    model: MODEL,
+  const response = await ai.createMessage({
     max_tokens: MAX_OUTPUT_TOKENS.recipeImage,
-    thinking: THINKING_OFF,
+    jsonSchema: EXTRACTED_RECIPE_SCHEMA,
     messages: [
       {
         role: 'user',
@@ -553,7 +593,7 @@ If the image doesn't contain a recipe, return {"error": "No recipe found in imag
     ],
   })
 
-  reportUsage('extractRecipeFromImage', response.usage)
+  reportUsage('extractRecipeFromImage', ai, response.usage)
 
   return parseJsonResponse<ExtractedRecipe>(extractText(response.content))
 }

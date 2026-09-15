@@ -48,6 +48,26 @@ export const MODEL_PRICES: Readonly<Record<string, ModelPrice>> = {
  */
 export const FALLBACK_PRICE: ModelPrice = { inputPerMTok: 3, outputPerMTok: 15 }
 
+/**
+ * Marks a model served by hardware the operator runs themselves — Ollama,
+ * llama.cpp, LM Studio, vLLM — reached via `AI_PROVIDER=openai-compatible`.
+ * Applied by lib/ai-provider.ts, which records `local/<model>` rather than the
+ * bare model id.
+ *
+ * The prefix exists because local model ids are unbounded: `gemma4:e4b`,
+ * `qwen3.5:14b-q8_0`, a path to a GGUF file. They cannot be enumerated in
+ * MODEL_PRICES, so without a marker every one of them would miss the table and
+ * fall through to FALLBACK_PRICE — charging a household the Sonnet rate for
+ * tokens produced on its own GPU, and eventually refusing service when that
+ * imaginary spend exhausted a cost budget.
+ */
+export const LOCAL_MODEL_PREFIX = 'local/'
+
+/** Whether `model` names a locally-hosted model, and therefore costs nothing. */
+export function isLocallyHostedModel(model: string | null | undefined): boolean {
+  return typeof model === 'string' && model.startsWith(LOCAL_MODEL_PREFIX)
+}
+
 export interface TokenUsage {
   readonly inputTokens: number
   readonly outputTokens: number
@@ -61,6 +81,16 @@ export interface TokenUsage {
  * compares against is the value that was stored.
  */
 export function costUsd(model: string | null | undefined, usage: TokenUsage): number {
+  // Locally-hosted inference has no per-token price. The household already paid
+  // for the compute; metering it at any positive rate would consume a cost
+  // budget twice over. Checked BEFORE the table lookup so it never warns —
+  // `local/...` missing from MODEL_PRICES is the design, not a gap.
+  //
+  // Note what this does NOT do: `reserveUsage` still increments `call_count`
+  // before the call, so per-call quotas apply to local inference exactly as
+  // they do to Anthropic. Only the dollar budget is exempt.
+  if (isLocallyHostedModel(model)) return 0
+
   const price = (model && MODEL_PRICES[model]) || FALLBACK_PRICE
   if (model && !MODEL_PRICES[model]) {
     console.warn(
