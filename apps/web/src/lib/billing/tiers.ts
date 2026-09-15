@@ -116,6 +116,13 @@ export interface TierLimits {
  * Supabase, Vercel and support. At the ceiling it is $12.70. The PRD's
  * "unlimited" Family Pro is unbounded by construction.
  *
+ * Meal planning is the single line that does this, at roughly 2x the cost of
+ * every other call combined, so the Skylite+ meal-plan allowance is advertised
+ * at 15 rather than the PRD's 30 — the number a household can actually reach
+ * inside the $2.50 budget instead of one the budget revokes two thirds of the
+ * way through. Advertising a number the budget will not honour is the thing
+ * that generates the support ticket.
+ *
  * So the advertised call allowances are kept, and a cost budget is layered
  * under them as the real guard:
  *
@@ -123,9 +130,10 @@ export interface TierLimits {
  *   plus  $2.50 budget   ~31% of revenue, ~66% gross margin after Stripe
  *   pro   $6.00 budget   ~40% of revenue, ~57% gross margin after Stripe
  *
- * A Plus household that only ever generates meal plans will hit the $2.50
- * budget at roughly 20 plans rather than the advertised 30. That gap is a
- * product decision the PRD has to make — see the PR body. It is surfaced
+ * A Plus household that only ever generates meal plans now reaches its
+ * advertised 15 inside the $2.50 budget at typical cost, which is the point of
+ * advertising 15. Family Pro still advertises 100 against a $6.00 budget that
+ * binds nearer 40, so the same gap remains open one tier up; it is surfaced
  * honestly through getUsageSummary() rather than hidden.
  *
  * Note also: `pro` is a high fair-use cap, not Infinity. Shipping a literal
@@ -156,7 +164,10 @@ export const TIER_LIMITS: Readonly<Record<Tier, TierLimits>> = {
   plus: {
     monthlyCalls: {
       ai_recipes: 30,
-      ai_meal_plans: 30,
+      // 15, not the PRD's 30: at ~$0.145 of typical provider spend per plan,
+      // 30 plans is $4.35 against a $2.50 budget that would cut the household
+      // off at roughly 17. 15 is what the budget actually honours.
+      ai_meal_plans: 15,
       magic_imports: 50,
       grocery: 200,
     },

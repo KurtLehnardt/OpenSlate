@@ -219,7 +219,7 @@ export function checkPhotoCount(
       requiredTier: requiredTierFor((l) => l.maxPhotos, existing + count),
       message:
         remaining === 0
-          ? `${TIER_LIMITS[tier].label} plan limit: ${max} photos. Upgrade for unlimited uploads.`
+          ? `${TIER_LIMITS[tier].label} plan limit: ${max} photos. Upgrade for unlimited uploads, subject to fair use.`
           : `Only ${remaining} photo slot${remaining === 1 ? '' : 's'} remaining on the ${TIER_LIMITS[tier].label} plan. Select fewer photos or upgrade.`,
     },
   }

@@ -124,7 +124,9 @@ describe('unit economics', () => {
   })
 
   it("the PRD's Skylite+ allowance costs more than Skylite+ earns", () => {
-    // 30 meal plans + 30 recipes + 50 imports, each at its max_tokens ceiling.
+    // The PRD's allowance -- 30 meal plans + 30 recipes + 50 imports -- each at
+    // its max_tokens ceiling. TIER_LIMITS now advertises 15 meal plans rather
+    // than the PRD's 30, and the allowance is still underwater at that.
     const mealPlan = worstCaseCostUsd(SONNET, 16_384, 2_000)
     const recipe = worstCaseCostUsd(SONNET, 4_096, 500)
     const magicImport = worstCaseCostUsd(SONNET, 4_096, 1_500)
