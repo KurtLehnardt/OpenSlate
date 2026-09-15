@@ -24,8 +24,9 @@ The ordered zero-to-submitted runbook is one level up:
 
 **Skylite** is one letter from **Skylight**, an existing commercial product in
 exactly this category — a wall-mounted touchscreen family calendar sold by
-Skylight Frame, Inc. This repository contains a file named
-`skylight-clone.md`, so the resemblance is not coincidental.
+Skylight Frame, Inc. This repository contains a competitive teardown of that
+product (`docs/competitive-analysis.md`), so the resemblance is not
+coincidental.
 
 App Store Review Guideline 5.2.1 and Play's Impersonation / Intellectual
 Property policies both cover this, and both stores act on trademark complaints
