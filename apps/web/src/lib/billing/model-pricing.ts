@@ -5,9 +5,9 @@
  * roughly an order of magnitude for the calls this app makes, and every tier
  * limit in the PRD is derived from it, so the number matters:
  *
- *   generateMealPlan runs at max_tokens: 16384. Against Sonnet's $15/MTok
- *   output price that single call can bill $0.246 of output plus input, i.e.
- *   about $0.25 — five to twenty-five times the PRD's assumption.
+ *   generateMealPlan runs at max_tokens: 14336. Against Sonnet's $15/MTok
+ *   output price that single call can bill $0.215 of output plus input, i.e.
+ *   about $0.22 — four to twenty times the PRD's assumption.
  *
  * So cost is metered on tokens consumed, never on calls made. `max_tokens` is
  * only a ceiling; a typical meal plan comes back well under it, and charging a

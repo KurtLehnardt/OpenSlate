@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useMemo, useState } from 'react'
+import { memo, useEffect, useRef, useMemo, useState } from 'react'
 import type { EventInstance } from '@/lib/recurrence'
 import type { Event, Member } from '@/types/database'
 import { useHousehold } from '@/lib/hooks/use-household'
@@ -183,6 +183,43 @@ function getEventMemberInitials(event: Event, members: Member[]): string[] {
   return [getMemberInitial(members, event.member_id)]
 }
 
+/**
+ * Owns the once-a-minute clock so that moving a 2px line does not re-render the
+ * entire week grid (~460 nodes, 168 Date objects and 14 Intl formatters).
+ */
+function CurrentTimeLine({ gutterWidth }: { gutterWidth: number }) {
+  const [top, setTop] = useState<number | null>(null)
+
+  useEffect(() => {
+    function tick() {
+      const now = new Date()
+      const hours = now.getHours() + now.getMinutes() / 60
+      setTop(
+        hours < START_HOUR || hours > END_HOUR
+          ? null
+          : (hours - START_HOUR) * HOUR_HEIGHT
+      )
+    }
+    tick()
+    const interval = setInterval(tick, 60_000)
+    return () => clearInterval(interval)
+  }, [])
+
+  if (top === null) return null
+
+  return (
+    <div
+      className="absolute pointer-events-none z-20"
+      style={{ top, left: gutterWidth, right: 0 }}
+    >
+      <div className="relative w-full">
+        <div className="absolute -left-1.5 -top-1.5 size-3 rounded-full bg-red-500" />
+        <div className="w-full h-0.5 bg-red-500" />
+      </div>
+    </div>
+  )
+}
+
 /* -- Props -- */
 export interface WeekViewProps {
   events: EventInstance[]
@@ -194,7 +231,12 @@ export interface WeekViewProps {
 }
 
 /* -- Component -- */
-export function WeekView({
+/**
+ * Memoised at the boundary. calendar-view.tsx already wraps the props it
+ * passes down in useMemo/useCallback, but without React.memo here every one of
+ * those hooks was wasted: the child re-rendered on each parent render anyway.
+ */
+export const WeekView = memo(function WeekView({
   events,
   currentDate,
   members,
@@ -203,7 +245,6 @@ export function WeekView({
   timezone,
 }: WeekViewProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
-  const [now, setNow] = useState(new Date())
   const [isMobile, setIsMobile] = useState(false)
   const { household } = useHousehold()
   const tf = getTimeFormat(household.settings)
@@ -219,12 +260,6 @@ export function WeekView({
     check()
     window.addEventListener('resize', check)
     return () => window.removeEventListener('resize', check)
-  }, [])
-
-  // Update current time every minute
-  useEffect(() => {
-    const interval = setInterval(() => setNow(new Date()), 60_000)
-    return () => clearInterval(interval)
   }, [])
 
   // Scroll to current time on mount (centered in viewport)
@@ -297,16 +332,20 @@ export function WeekView({
     return false
   }, [allDayByDay])
 
-  // Current time indicator position
-  const currentTimeTop = useMemo(() => {
-    const hours = now.getHours() + now.getMinutes() / 60
-    if (hours < START_HOUR || hours > END_HOUR) return null
-    return (hours - START_HOUR) * HOUR_HEIGHT
-  }, [now])
-
   const todayIndex = useMemo(() => {
     return days.findIndex((d) => isToday(d))
   }, [days])
+
+  // Overlap layout is O(n^2) per day. It used to be called inline in the JSX,
+  // once per day column on EVERY render — ~1,400 comparisons a render, and the
+  // 60s clock tick made that ~84,000 comparisons an hour while sitting idle.
+  const laidByDay = useMemo(() => {
+    const out = new Map<number, ReturnType<typeof layoutOverlaps>>()
+    for (let i = 0; i < dayCount; i++) {
+      out.set(i, layoutOverlaps(timedByDay.get(i) ?? []))
+    }
+    return out
+  }, [timedByDay, dayCount])
 
   // Hours array for time labels
   const hours = useMemo(
@@ -410,8 +449,7 @@ export function WeekView({
 
           {/* Day columns */}
           {days.map((day, dayIndex) => {
-            const dayTimed = timedByDay.get(dayIndex) ?? []
-            const laid = layoutOverlaps(dayTimed)
+            const laid = laidByDay.get(dayIndex) ?? []
 
             return (
               <div
@@ -514,23 +552,9 @@ export function WeekView({
           })}
 
           {/* Current time indicator -- red line */}
-          {currentTimeTop !== null && todayIndex >= 0 && (
-            <div
-              className="absolute pointer-events-none z-20"
-              style={{
-                top: currentTimeTop,
-                left: gutterWidth,
-                right: 0,
-              }}
-            >
-              <div className="relative w-full">
-                <div className="absolute -left-1.5 -top-1.5 size-3 rounded-full bg-red-500" />
-                <div className="w-full h-0.5 bg-red-500" />
-              </div>
-            </div>
-          )}
+          {todayIndex >= 0 && <CurrentTimeLine gutterWidth={gutterWidth} />}
         </div>
       </div>
     </div>
   )
-}
+})

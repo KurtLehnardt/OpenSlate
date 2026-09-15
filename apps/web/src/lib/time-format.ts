@@ -88,3 +88,70 @@ export function generate5MinIntervals(format: TimeFormat): { value: string; labe
   }
   return intervals
 }
+
+/**
+ * Format an ISO timestamp as the `YYYY-MM-DD` value an `<input type="date">`
+ * expects, in the viewer's local timezone.
+ */
+export function formatDateForInput(dateStr: string): string {
+  const d = new Date(dateStr)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+/**
+ * Format an ISO timestamp as the `HH:MM` value a time picker expects, in the
+ * viewer's local timezone. Always 24-hour: this is a form value, not a label.
+ */
+export function formatTimeForInput(dateStr: string): string {
+  const d = new Date(dateStr)
+  const h = String(d.getHours()).padStart(2, '0')
+  const min = String(d.getMinutes()).padStart(2, '0')
+  return `${h}:${min}`
+}
+
+/**
+ * Format a Date as the `YYYY-MM-DD` value an `<input type="date">` expects, in
+ * the viewer's local timezone.
+ */
+export function formatDateDefault(date: Date): string {
+  const y = date.getFullYear()
+  const m = String(date.getMonth() + 1).padStart(2, '0')
+  const d = String(date.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+/**
+ * Snap an `HH:MM` time to the nearest 5-minute mark so it lines up with the
+ * options `generate5MinIntervals` produces. Wraps past midnight.
+ */
+export function roundTo5Min(time: string): string {
+  const [h, m] = time.split(':').map(Number)
+  const rounded = Math.round(m / 5) * 5
+  if (rounded >= 60) {
+    const newH = (h + 1) % 24
+    return `${String(newH).padStart(2, '0')}:00`
+  }
+  return `${String(h).padStart(2, '0')}:${String(rounded).padStart(2, '0')}`
+}
+
+/**
+ * Add minutes to an `HH:MM` time, wrapping past midnight and reporting whether
+ * it wrapped so callers can roll the date forward.
+ */
+export function addMinutesToTime(
+  time: string,
+  minutes: number
+): { time: string; crossesMidnight: boolean } {
+  const [h, m] = time.split(':').map(Number)
+  const totalMin = h * 60 + m + minutes
+  const crossesMidnight = totalMin >= 24 * 60
+  const newH = Math.floor(totalMin / 60) % 24
+  const newM = totalMin % 60
+  return {
+    time: `${String(newH).padStart(2, '0')}:${String(newM).padStart(2, '0')}`,
+    crossesMidnight,
+  }
+}

@@ -1,11 +1,14 @@
+import 'server-only'
+
 import Anthropic from '@anthropic-ai/sdk'
 
-// Token metering hook. One line after every messages.create, and no signature
-// changes anywhere — the counts travel out through an AsyncLocalStorage side
+// Token metering sink. The counts travel out through an AsyncLocalStorage side
 // channel (see lib/billing/ai-usage.ts) so the metering layer can charge real
-// tokens instead of guessing from call counts. Placed BEFORE the stop_reason
-// checks below, because a response truncated at max_tokens was billed in full
-// and must still be metered.
+// tokens instead of guessing from call counts, with no signature changes here.
+// Reached via reportUsage() below, which every messages.create call site
+// already calls immediately after the response and BEFORE the stop_reason
+// checks — a response truncated at max_tokens was billed in full and must
+// still be metered.
 import { recordAiTokenUsage } from '@/lib/billing/ai-usage'
 import type {
   GeneratedRecipe,
@@ -21,12 +24,153 @@ function getClient(): Anthropic {
   if (!client) {
     const apiKey = process.env.ANTHROPIC_API_KEY
     if (!apiKey) throw new Error('ANTHROPIC_API_KEY not configured')
-    client = new Anthropic({ apiKey })
+    client = new Anthropic({
+      apiKey,
+      // This was 0, on the rationale that SDK retries cause "3x billing per
+      // click". That rationale was wrong. The SDK retries ONLY 408, 409, 429,
+      // 5xx and connection errors -- a request that fails with any of those
+      // returned no completion, so none of them is billable. Setting 0 bought
+      // exactly nothing and removed all error recovery, turning a transient
+      // 429 (rate limit) or 529 (overloaded) into a hard user-visible failure
+      // for meal planning, recipe generation and magic import.
+      //
+      // 1 rather than the SDK default of 2: one retry recovers essentially all
+      // transient blips, while capping a single user click at two attempts.
+      // That bounds the worst-case wall clock, which matters because these are
+      // non-streaming calls with max_tokens up to 14336 -- the SDK stretches
+      // its own timeout for large non-streaming requests, and a retried
+      // timeout would stack on top of it.
+      maxRetries: 1,
+    })
   }
   return client
 }
 
-const MODEL = 'claude-sonnet-4-20250514'
+/**
+ * `claude-sonnet-4-20250514` was two generations stale. `claude-sonnet-5` is
+ * identically priced ($3/MTok in, $15/MTok out) and strictly better.
+ */
+export const MODEL = 'claude-sonnet-5'
+
+/**
+ * `max_tokens` ceilings, by call shape.
+ *
+ * Exported because these are the numbers the cost model is built on: worst-case
+ * spend per call is `max_tokens * $15/MTok`, and every tier limit in
+ * lib/billing/tiers.ts is sized against it. A test or a budget that keeps its
+ * own copy of a ceiling silently stops describing production the moment one is
+ * tuned — which is exactly what happened when the meal-plan ceiling came down
+ * from 16384 to 14336.
+ */
+export const MAX_OUTPUT_TOKENS = {
+  recipe: 4096,
+  mealPlan: 14336,
+  extraction: 4096,
+  recipeImage: 2000,
+} as const
+
+/**
+ * Sonnet 5 runs ADAPTIVE THINKING when `thinking` is omitted. Every function
+ * here does mechanical structured extraction and then reads the response
+ * expecting text — adaptive thinking would bill thinking tokens at output
+ * rates AND emit a `thinking` block first. Disabling it keeps these calls
+ * cheap and the response shape predictable.
+ */
+const THINKING_OFF = { type: 'disabled' } as const
+
+/**
+ * Report actual token spend. Cost must be metered on tokens consumed, not on
+ * call count: `max_tokens` is only a ceiling, and the 14k ceiling on meal
+ * planning is far above typical billed output.
+ *
+ * This is a thin alias for `recordAiTokenUsage`, which both emits the
+ * structured `[ai-usage]` log line this used to write itself AND pushes the
+ * call into the active `withAiUsage` scope so it lands in `usage_events`.
+ * Pricing lives in lib/billing/model-pricing.ts — one table, not a copy per
+ * module, so the rates cannot drift apart.
+ */
+function reportUsage(fn: string, usage: Anthropic.Usage | undefined): void {
+  recordAiTokenUsage(fn, MODEL, usage)
+}
+
+/**
+ * Concatenate every text block in a response.
+ *
+ * Reading `content[0]` and asserting `.type === 'text'` is fragile: any
+ * non-text leading block turns a perfectly good, fully-billed response into a
+ * thrown error.
+ */
+function extractText(content: Anthropic.ContentBlock[]): string {
+  const text = content
+    .filter((b): b is Anthropic.TextBlock => b.type === 'text')
+    .map((b) => b.text)
+    .join('')
+  if (!text) throw new Error('Unexpected response type from AI')
+  return text
+}
+
+/**
+ * Close the still-open JSON containers of a response truncated by
+ * `max_tokens`, so it can be parsed. The tokens have already been billed and
+ * the quota slot already consumed; discarding the payload charges the
+ * household for nothing.
+ *
+ * Returns null when nothing salvageable is present.
+ */
+function salvageTruncatedJson(raw: string): string | null {
+  let cleaned = raw.trim()
+  if (cleaned.startsWith('```')) {
+    cleaned = cleaned.replace(/^```(?:json)?\s*\n?/, '')
+  }
+  const start = cleaned.search(/[[{]/)
+  if (start === -1) return null
+
+  // Walk the document tracking container depth, remembering the last index at
+  // which a container closed — that is the last structurally safe cut point.
+  let depth = 0
+  let inString = false
+  let escaped = false
+  let cut = -1
+
+  for (let i = start; i < cleaned.length; i++) {
+    const ch = cleaned[i]
+    if (escaped) { escaped = false; continue }
+    if (ch === '\\') { escaped = true; continue }
+    if (ch === '"') { inString = !inString; continue }
+    if (inString) continue
+
+    if (ch === '{' || ch === '[') depth++
+    else if (ch === '}' || ch === ']') {
+      depth--
+      if (depth >= 1) cut = i
+    }
+  }
+
+  if (cut === -1) return null
+
+  // Re-walk to the cut point to learn which containers are still open there.
+  const prefix = cleaned.slice(start, cut + 1)
+  const closing: string[] = []
+  let s2 = false
+  let e2 = false
+  for (const ch of prefix) {
+    if (e2) { e2 = false; continue }
+    if (ch === '\\') { e2 = true; continue }
+    if (ch === '"') { s2 = !s2; continue }
+    if (s2) continue
+    if (ch === '{') closing.push('}')
+    else if (ch === '[') closing.push(']')
+    else if (ch === '}' || ch === ']') closing.pop()
+  }
+
+  const candidate = prefix + closing.reverse().join('')
+  try {
+    JSON.parse(candidate)
+    return candidate
+  } catch {
+    return null
+  }
+}
 
 /**
  * Strip markdown code fences and parse JSON from a response string.
@@ -63,7 +207,8 @@ export async function generateRecipe(
 
   const response = await ai.messages.create({
     model: MODEL,
-    max_tokens: 4096,
+    max_tokens: MAX_OUTPUT_TOKENS.recipe,
+    thinking: THINKING_OFF,
     system: `You are a recipe assistant. Return ONLY a JSON object with no additional text. The JSON must have these fields:
 - "title": string (recipe name)
 - "description": string (1-2 sentence description)
@@ -75,14 +220,9 @@ Do not wrap the JSON in markdown code fences. Return raw JSON only.`,
     messages: [{ role: 'user', content: userMessage }],
   })
 
-  recordAiTokenUsage('generateRecipe', MODEL, response.usage)
+  reportUsage('generateRecipe', response.usage)
 
-  const text = response.content[0]
-  if (text.type !== 'text') {
-    throw new Error('Unexpected response type from AI')
-  }
-
-  const recipe = parseJsonResponse<GeneratedRecipe>(text.text)
+  const recipe = parseJsonResponse<GeneratedRecipe>(extractText(response.content))
 
   // Validate required fields
   if (!recipe.title || !recipe.description || !Array.isArray(recipe.ingredients) || !Array.isArray(recipe.instructions) || !Array.isArray(recipe.tags)) {
@@ -117,7 +257,18 @@ ${existingList}`
 
   const response = await ai.messages.create({
     model: MODEL,
-    max_tokens: 16384,
+    // Ceiling, not a budget: a response that stops naturally bills only the
+    // tokens it emitted, so lowering this does not lower typical spend — it
+    // only truncates. A full 7-day x 4-meal plan with every meal new and at
+    // the prompt's stated caps (8 ingredients, 5 steps) measures ~12.5k output
+    // tokens pretty-printed, which is what the model emits given the
+    // pretty-printed schema above. 14336 keeps headroom over that worst case;
+    // anything near 6k truncates a routine week. Truncation is NOT survivable
+    // here: salvageTruncatedJson recovers fewer than 7 days and the
+    // days.length !== 7 check below then throws, so the household is billed
+    // for a call that returns an error.
+    max_tokens: MAX_OUTPUT_TOKENS.mealPlan,
+    thinking: THINKING_OFF,
     system: `You are a meal planning assistant. Return ONLY a JSON object with no additional text. The JSON must have this structure:
 {
   "days": [
@@ -151,18 +302,25 @@ IMPORTANT RULES:
     messages: [{ role: 'user', content: userMessage }],
   })
 
-  recordAiTokenUsage('generateMealPlan', MODEL, response.usage)
+  reportUsage('generateMealPlan', response.usage)
 
+  const rawPlanText = extractText(response.content)
+
+  // A truncated response has already been billed in full and has already
+  // consumed the caller's quota slot. Salvage it rather than discarding it.
+  let plan: GeneratedMealPlan
   if (response.stop_reason === 'max_tokens') {
-    throw new Error('Meal plan generation was too long. Please try again — the AI will generate a more concise plan.')
+    const salvaged = salvageTruncatedJson(rawPlanText)
+    if (!salvaged) {
+      throw new Error('Meal plan generation was too long. Please try again — the AI will generate a more concise plan.')
+    }
+    plan = JSON.parse(salvaged) as GeneratedMealPlan
+    console.warn(
+      `[ai] generateMealPlan truncated at max_tokens; salvaged ${plan.days?.length ?? 0} day(s)`
+    )
+  } else {
+    plan = parseJsonResponse<GeneratedMealPlan>(rawPlanText)
   }
-
-  const text = response.content[0]
-  if (text.type !== 'text') {
-    throw new Error('Unexpected response type from AI')
-  }
-
-  const plan = parseJsonResponse<GeneratedMealPlan>(text.text)
 
   // Validate structure
   if (!Array.isArray(plan.days) || plan.days.length !== 7) {
@@ -186,23 +344,27 @@ export async function parseRecipeFromText(text: string): Promise<GeneratedRecipe
 
   const response = await ai.messages.create({
     model: MODEL,
-    max_tokens: 4096,
+    max_tokens: MAX_OUTPUT_TOKENS.recipe,
+    thinking: THINKING_OFF,
     system: `You are a recipe parser. The user will paste raw text from a recipe blog or website. Extract and return ONLY a JSON object with: title, description (1 sentence), ingredients (array of {item, quantity, unit}), instructions (array of step strings), tags (array of relevant tags like 'vegetarian', 'quick', 'dessert', etc.). Parse ingredient quantities, units, and item names accurately. If the text includes a recipe title, use it. If not, infer one. Return raw JSON only, no markdown fences.`,
     messages: [{ role: 'user', content: `Parse the following recipe text:\n\n<recipe>\n${text}\n</recipe>` }],
   })
 
-  recordAiTokenUsage('parseRecipeFromText', MODEL, response.usage)
+  reportUsage('parseRecipeFromText', response.usage)
 
+  const rawRecipeText = extractText(response.content)
+
+  let recipe: GeneratedRecipe
   if (response.stop_reason === 'max_tokens') {
-    throw new Error('Recipe text was too long for AI to parse completely. Try pasting a shorter excerpt.')
+    const salvaged = salvageTruncatedJson(rawRecipeText)
+    if (!salvaged) {
+      throw new Error('Recipe text was too long for AI to parse completely. Try pasting a shorter excerpt.')
+    }
+    recipe = JSON.parse(salvaged) as GeneratedRecipe
+    console.warn('[ai] parseRecipeFromText truncated at max_tokens; salvaged partial recipe')
+  } else {
+    recipe = parseJsonResponse<GeneratedRecipe>(rawRecipeText)
   }
-
-  const responseText = response.content[0]
-  if (responseText.type !== 'text') {
-    throw new Error('Unexpected response type from AI')
-  }
-
-  const recipe = parseJsonResponse<GeneratedRecipe>(responseText.text)
 
   // Validate required fields
   if (!recipe.title || !recipe.description || !Array.isArray(recipe.ingredients) || !Array.isArray(recipe.instructions) || !Array.isArray(recipe.tags)) {
@@ -246,7 +408,8 @@ export async function extractFromImage(
 
   const response = await ai.messages.create({
     model: MODEL,
-    max_tokens: 4096,
+    max_tokens: MAX_OUTPUT_TOKENS.extraction,
+    thinking: THINKING_OFF,
     system: EXTRACTION_SYSTEM_PROMPT,
     messages: [
       {
@@ -269,14 +432,9 @@ export async function extractFromImage(
     ],
   })
 
-  recordAiTokenUsage('extractFromImage', MODEL, response.usage)
+  reportUsage('extractFromImage', response.usage)
 
-  const text = response.content[0]
-  if (text.type !== 'text') {
-    throw new Error('Unexpected response type from AI')
-  }
-
-  const parsed = parseJsonResponse<unknown>(text.text)
+  const parsed = parseJsonResponse<unknown>(extractText(response.content))
   return validateExtractedItems(parsed)
 }
 
@@ -288,7 +446,8 @@ export async function extractFromPdf(base64: string): Promise<ExtractedItems> {
 
   const response = await ai.messages.create({
     model: MODEL,
-    max_tokens: 4096,
+    max_tokens: MAX_OUTPUT_TOKENS.extraction,
+    thinking: THINKING_OFF,
     system: EXTRACTION_SYSTEM_PROMPT,
     messages: [
       {
@@ -311,14 +470,9 @@ export async function extractFromPdf(base64: string): Promise<ExtractedItems> {
     ],
   })
 
-  recordAiTokenUsage('extractFromPdf', MODEL, response.usage)
+  reportUsage('extractFromPdf', response.usage)
 
-  const text = response.content[0]
-  if (text.type !== 'text') {
-    throw new Error('Unexpected response type from AI')
-  }
-
-  const parsed = parseJsonResponse<unknown>(text.text)
+  const parsed = parseJsonResponse<unknown>(extractText(response.content))
   return validateExtractedItems(parsed)
 }
 
@@ -337,7 +491,8 @@ export async function extractFromText(
 
   const response = await ai.messages.create({
     model: MODEL,
-    max_tokens: 4096,
+    max_tokens: MAX_OUTPUT_TOKENS.extraction,
+    thinking: THINKING_OFF,
     system: systemPrompt,
     messages: [
       {
@@ -347,14 +502,9 @@ export async function extractFromText(
     ],
   })
 
-  recordAiTokenUsage('extractFromText', MODEL, response.usage)
+  reportUsage('extractFromText', response.usage)
 
-  const responseText = response.content[0]
-  if (responseText.type !== 'text') {
-    throw new Error('Unexpected response type from AI')
-  }
-
-  const parsed = parseJsonResponse<unknown>(responseText.text)
+  const parsed = parseJsonResponse<unknown>(extractText(response.content))
   return validateExtractedItems(parsed)
 }
 
@@ -369,7 +519,8 @@ export async function extractRecipeFromImage(
 
   const response = await ai.messages.create({
     model: MODEL,
-    max_tokens: 2000,
+    max_tokens: MAX_OUTPUT_TOKENS.recipeImage,
+    thinking: THINKING_OFF,
     messages: [
       {
         role: 'user',
@@ -402,12 +553,7 @@ If the image doesn't contain a recipe, return {"error": "No recipe found in imag
     ],
   })
 
-  recordAiTokenUsage('extractRecipeFromImage', MODEL, response.usage)
+  reportUsage('extractRecipeFromImage', response.usage)
 
-  const text = response.content[0]
-  if (text.type !== 'text') {
-    throw new Error('Unexpected response type from AI')
-  }
-
-  return parseJsonResponse<ExtractedRecipe>(text.text)
+  return parseJsonResponse<ExtractedRecipe>(extractText(response.content))
 }

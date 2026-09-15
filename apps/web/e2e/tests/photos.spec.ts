@@ -4,7 +4,9 @@ test.describe('Photos — Page structure', () => {
   test('photos page loads', async ({ authenticatedPage: page }) => {
     await page.goto('/photos')
 
-    await expect(page.getByText(/Photos|Gallery|Albums/i).first()).toBeVisible({ timeout: 10000 })
+    // The page renders <h1>Photos</h1>; matching the heading role keeps this from
+    // also hitting the "Photos" nav link and the "All Photos" tab.
+    await expect(page.getByRole('heading', { name: 'Photos', exact: true })).toBeVisible({ timeout: 10000 })
   })
 
   test('page shows upload or empty state', async ({ authenticatedPage: page }) => {

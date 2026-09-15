@@ -1040,12 +1040,38 @@ export async function acceptMealPlan(planJson: string, householdId: string) {
   let mealsCreated = 0
   let recipesCreated = 0
 
+  // `meal.recipeId` arrives inside the client-supplied plan JSON. Writing it
+  // into meals.recipe_id unchecked lets a caller point at another household's
+  // recipe and read its contents back through the meals -> recipes join.
+  // Resolve the referenced ids against this household's recipes up front.
+  const referencedRecipeIds = Array.from(
+    new Set(
+      (plan.days ?? []).flatMap((day) =>
+        (day.meals ?? [])
+          .filter((m) => m.isExisting && m.recipeId)
+          .map((m) => m.recipeId as string)
+      )
+    )
+  )
+
+  const allowedRecipeIds = new Set<string>()
+  if (referencedRecipeIds.length > 0) {
+    const { data: ownRecipes } = await admin
+      .from('recipes')
+      .select('id')
+      .eq('household_id', householdId)
+      .in('id', referencedRecipeIds)
+    for (const r of ownRecipes ?? []) allowedRecipeIds.add(r.id as string)
+  }
+
   for (const day of plan.days) {
     for (const meal of day.meals) {
       let recipeId: string | null = null
 
       if (meal.isExisting && meal.recipeId) {
-        recipeId = meal.recipeId
+        // Foreign or stale id: keep the meal (it still has a title) but drop
+        // the link rather than persisting a cross-household reference.
+        recipeId = allowedRecipeIds.has(meal.recipeId) ? meal.recipeId : null
       } else if (!meal.isExisting && meal.recipe) {
         // Insert new recipe
         const { data: newRecipe, error: recipeError } = await admin

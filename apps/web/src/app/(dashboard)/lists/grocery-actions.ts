@@ -378,7 +378,7 @@ export async function previewGroceryExport(
 
   // Try AI normalization first, fall back to naive matching
   try {
-    const normalized = await normalizeGroceryItems(rawTexts)
+    const normalized = await normalizeGroceryItems(rawTexts, householdId)
     // Convert normalized items to GroceryCartItems for backward compat
     const cartItems: GroceryCartItem[] = normalized.map((ni, idx) => ({
       product: {
@@ -501,7 +501,7 @@ export async function previewMealPlanGroceryExport(
 
   // Try AI normalization first, fall back to naive matching
   try {
-    const normalized = await normalizeGroceryItems(rawTexts)
+    const normalized = await normalizeGroceryItems(rawTexts, householdId)
     const cartItems: GroceryCartItem[] = normalized.map((ni, idx) => ({
       product: {
         id: `ai_prod_${idx}`,

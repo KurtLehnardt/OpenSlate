@@ -458,6 +458,20 @@ export async function uncompleteTask(completionId: string) {
   return { success: true }
 }
 
+function getTimezoneOffsetMs(date: Date, timezone: string): number {
+  const formatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: timezone,
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+    hourCycle: 'h23',
+  })
+  const parts = formatter.formatToParts(date)
+  const get = (type: string) => parts.find(p => p.type === type)?.value || '0'
+  const localStr = `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}:${get('second')}`
+  const localMs = new Date(localStr + 'Z').getTime()
+  return date.getTime() - localMs
+}
+
 export async function getCompletions(householdId: string, date: string) {
   const supabase = await createClient()
 
@@ -491,20 +505,11 @@ export async function getCompletions(householdId: string, date: string) {
 
   const timezone = household?.timezone || 'America/New_York'
 
-  // Compute UTC boundaries for the local day in the household's timezone.
-  // Create a Date at local midnight by formatting as an ISO string with the tz offset.
-  const localMidnight = new Date(
-    new Date(`${date}T00:00:00`).toLocaleString('en-US', { timeZone: timezone })
-  )
-  // Get the offset between UTC and the target timezone for this specific date
-  const utcDate = new Date(`${date}T12:00:00Z`) // noon UTC to avoid DST edge
-  const localStr = utcDate.toLocaleString('en-US', { timeZone: timezone })
-  const localParsed = new Date(localStr)
-  const offsetMs = utcDate.getTime() - localParsed.getTime()
-
-  // Local midnight in UTC = midnight + offset
-  const startUtc = new Date(new Date(`${date}T00:00:00`).getTime() + offsetMs)
-  const endUtc = new Date(new Date(`${date}T23:59:59.999`).getTime() + offsetMs)
+  // Compute UTC boundaries for the local day using Intl.DateTimeFormat parts
+  // extraction (reliable across all runtimes, unlike toLocaleString → new Date).
+  const offsetMs = getTimezoneOffsetMs(new Date(`${date}T12:00:00Z`), timezone)
+  const startUtc = new Date(new Date(`${date}T00:00:00Z`).getTime() - offsetMs)
+  const endUtc = new Date(new Date(`${date}T23:59:59.999Z`).getTime() - offsetMs)
 
   const startOfDay = startUtc.toISOString()
   const endOfDay = endUtc.toISOString()

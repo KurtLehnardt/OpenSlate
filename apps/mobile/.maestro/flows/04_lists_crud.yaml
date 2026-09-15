@@ -3,11 +3,12 @@ name: Lists CRUD
 ---
 - runFlow: shared/login.yaml
 
-# Navigate to Lists
 - tapOn:
     id: "Lists tab"
+- assertVisible:
+    id: "Create new list"
 
-# CREATE list
+# --- CREATE ---------------------------------------------------------------
 - tapOn:
     id: "Create new list"
 - tapOn:
@@ -16,34 +17,76 @@ name: Lists CRUD
 - tapOn:
     text: "Create list"
 
-# Verify list appears
+# ListCard's label is "<name>, <progress>", where progress is "No items" until
+# the list has any. Asserting the card label rather than the bare name proves
+# the list was created empty, which is where the item assertions below start.
 - assertVisible:
-    text: "E2E Grocery List"
+    id: "E2E Grocery List, No items"
     timeout: 5000
 
-# OPEN list
+# --- ADD ITEMS ------------------------------------------------------------
 - tapOn:
     text: "E2E Grocery List"
+- assertVisible:
+    id: "Add item to list"
+    timeout: 5000
 
-# ADD items
 - tapOn:
     id: "Add item to list"
 - inputText: "Milk"
 - tapOn:
     id: "Add item"
+- assertVisible:
+    id: "Milk, unchecked"
+    timeout: 5000
+
 - tapOn:
     id: "Add item to list"
 - inputText: "Eggs"
 - tapOn:
     id: "Add item"
+- assertVisible:
+    id: "Eggs, unchecked"
+    timeout: 5000
 
-# CHECK item
+# --- CHECK AN ITEM --------------------------------------------------------
+# The item text is a plain Text with no touch handler (ListItemRow); only the
+# checkbox toggles. `tapOn: text: "Milk"` was a no-op, and nothing was asserted
+# afterwards, so the step passed without ever checking anything.
 - tapOn:
-    text: "Milk"
+    id: "Milk, unchecked"
+- assertVisible:
+    id: "Milk, checked"
+    timeout: 5000
+- assertVisible:
+    id: "Eggs, unchecked"
 
-# Go back to lists
+# The list index card recomputes its progress from the same data, so this
+# confirms the check reached the backend rather than only the local row.
 - back
+- assertVisible:
+    text: "1/2 done"
+    timeout: 10000
 
-# DELETE list (long press if supported)
-# NOTE: Delete behavior depends on UI — may require long press or
-# swipe-to-delete gesture which varies by implementation.
+# --- DELETE (teardown) ----------------------------------------------------
+# Delete is a header button on the list detail screen -- not a long press and
+# not a swipe. Without this the list is permanent, and every run used to add
+# another "E2E Grocery List" until `tapOn: text:` became ambiguous.
+- tapOn:
+    text: "E2E Grocery List"
+- assertVisible:
+    id: "Delete list"
+    timeout: 5000
+- tapOn:
+    id: "Delete list"
+# Confirmation dialog. Anchored below so "Delete" cannot match the header
+# button behind the dialog.
+- assertVisible:
+    text: 'Are you sure you want to delete "E2E Grocery List"?'
+    timeout: 5000
+- tapOn:
+    text: "^Delete$"
+
+- assertNotVisible:
+    text: "E2E Grocery List"
+    timeout: 10000

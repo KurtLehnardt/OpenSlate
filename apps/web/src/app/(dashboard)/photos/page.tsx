@@ -89,6 +89,7 @@ export default async function PhotosPage() {
       driveConnected={driveConnected}
       photosConnected={photosConnected}
       isPremium={isPremium}
+      role={member.role}
     />
   )
 }

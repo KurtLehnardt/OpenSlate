@@ -13,7 +13,7 @@ interface TasksWallViewProps {
   tasks: TaskWithMember[]
   completions: TaskCompletion[]
   currentMemberId: string
-  onToggleComplete: (task: TaskWithMember) => void
+  onToggleComplete: (task: TaskWithMember, memberId: string) => void
   animatingTaskId: string | null
   animatingStarValue: number
   onAnimationComplete: () => void
@@ -120,7 +120,7 @@ export function TasksWallView({
                       >
                         {/* Large checkbox */}
                         <button
-                          onClick={() => onToggleComplete(task)}
+                          onClick={() => onToggleComplete(task, member.id)}
                           disabled={isPending}
                           className={`flex items-center justify-center shrink-0 rounded-xl border-2 transition-all ${
                             isCompleted
@@ -147,7 +147,7 @@ export function TasksWallView({
 
                         {/* Task title */}
                         <span
-                          className={`text-lg font-medium flex-1 min-w-0 truncate ${
+                          className={`text-lg font-medium flex-1 min-w-0 line-clamp-2 ${
                             isCompleted ? 'line-through text-muted-foreground' : ''
                           }`}
                           style={{ fontSize: '18px' }}

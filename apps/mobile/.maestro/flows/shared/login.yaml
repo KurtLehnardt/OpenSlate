@@ -1,6 +1,18 @@
 appId: com.skylite.app
 ---
-- launchApp
+# `clearState: true` is what makes this suite re-runnable.
+#
+# The app persists its Supabase session to SecureStore (lib/supabase.ts), so a
+# bare `launchApp` reuses whatever session is already on the device. After the
+# first successful run the login screen never appears again, and the
+# `assertVisible: "Sign in with email"` below fails on every subsequent run --
+# taking 00_full_journey.yaml down at flow 01.
+#
+# Clearing state also wipes the stored accent colour (ThemeContext), which is
+# why 07_theme_color.yaml can assume Blue is selected when it starts.
+- launchApp:
+    clearState: true
+
 - assertVisible:
     id: "Sign in with email"
 - tapOn:

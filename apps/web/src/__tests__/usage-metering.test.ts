@@ -21,8 +21,23 @@ import {
   type UsageEventType,
 } from '@/lib/billing/tiers'
 import { recordAiTokenUsage, totalsOf, withAiUsage } from '@/lib/billing/ai-usage'
+import { MAX_OUTPUT_TOKENS, MODEL } from '@/lib/ai'
 
-const SONNET = 'claude-sonnet-4-20250514'
+/**
+ * Sourced from production, never re-declared here.
+ *
+ * Both of these used to be literals in this file: the model was pinned to
+ * `claude-sonnet-4-20250514` after production had moved to Sonnet 5, and the
+ * meal-plan ceiling was still 16_384 after it was lowered to 14336. Neither
+ * drift could fail a test, because the test was asserting against its own copy
+ * -- the same defect that took the weather suite offline.
+ */
+const SONNET = MODEL
+const MEAL_PLAN_MAX_TOKENS = MAX_OUTPUT_TOKENS.mealPlan
+const RECIPE_MAX_TOKENS = MAX_OUTPUT_TOKENS.recipe
+
+/** 2,000 input + a ceiling-length meal plan, at $3/$15 per MTok. */
+const MEAL_PLAN_CEILING_COST = (2_000 * 3 + MEAL_PLAN_MAX_TOKENS * 15) / 1_000_000
 
 // ===========================================================================
 // Cost computation
@@ -46,8 +61,9 @@ describe('costUsd', () => {
   })
 
   it('computes a realistic meal-plan call', () => {
-    // 2,000 in / 16,384 out:  2000*3/1e6 + 16384*15/1e6
-    expect(costUsd(SONNET, { inputTokens: 2_000, outputTokens: 16_384 })).toBeCloseTo(0.25176, 5)
+    expect(
+      costUsd(SONNET, { inputTokens: 2_000, outputTokens: MEAL_PLAN_MAX_TOKENS })
+    ).toBeCloseTo(MEAL_PLAN_CEILING_COST, 5)
   })
 
   it('is zero for a call that billed nothing', () => {
@@ -118,7 +134,7 @@ describe('unit economics', () => {
    */
 
   it('a max-length meal plan costs far more than the PRD assumed', () => {
-    const worstCase = worstCaseCostUsd(SONNET, 16_384, 2_000)
+    const worstCase = worstCaseCostUsd(SONNET, MEAL_PLAN_MAX_TOKENS, 2_000)
     expect(worstCase).toBeGreaterThan(0.05)
     expect(worstCase).toBeGreaterThan(0.2)
   })
@@ -127,9 +143,9 @@ describe('unit economics', () => {
     // The PRD's allowance -- 30 meal plans + 30 recipes + 50 imports -- each at
     // its max_tokens ceiling. TIER_LIMITS now advertises 15 meal plans rather
     // than the PRD's 30, and the allowance is still underwater at that.
-    const mealPlan = worstCaseCostUsd(SONNET, 16_384, 2_000)
-    const recipe = worstCaseCostUsd(SONNET, 4_096, 500)
-    const magicImport = worstCaseCostUsd(SONNET, 4_096, 1_500)
+    const mealPlan = worstCaseCostUsd(SONNET, MEAL_PLAN_MAX_TOKENS, 2_000)
+    const recipe = worstCaseCostUsd(SONNET, RECIPE_MAX_TOKENS, 500)
+    const magicImport = worstCaseCostUsd(SONNET, MAX_OUTPUT_TOKENS.extraction, 1_500)
 
     const allowanceCost =
       TIER_LIMITS.plus.monthlyCalls.ai_meal_plans * mealPlan +
@@ -290,6 +306,7 @@ describe('categoryForEventType', () => {
     expect(categoryForEventType('magic_import_image')).toBe('magic_imports')
     expect(categoryForEventType('magic_import_pdf')).toBe('magic_imports')
     expect(categoryForEventType('magic_import_text')).toBe('magic_imports')
+    expect(categoryForEventType('grocery_normalize')).toBe('grocery')
   })
 
   it('leaves no event type unmapped', () => {
@@ -384,15 +401,15 @@ describe('withAiUsage / recordAiTokenUsage', () => {
     const { result, usage } = await withAiUsage(async () => {
       recordAiTokenUsage('generateMealPlan', SONNET, {
         input_tokens: 2_000,
-        output_tokens: 16_384,
+        output_tokens: MEAL_PLAN_MAX_TOKENS,
       })
       return 'the plan'
     })
 
     expect(result).toBe('the plan')
     expect(usage.inputTokens).toBe(2_000)
-    expect(usage.outputTokens).toBe(16_384)
-    expect(usage.costUsd).toBeCloseTo(0.25176, 5)
+    expect(usage.outputTokens).toBe(MEAL_PLAN_MAX_TOKENS)
+    expect(usage.costUsd).toBeCloseTo(MEAL_PLAN_CEILING_COST, 5)
     expect(usage.model).toBe(SONNET)
     expect(usage.calls).toHaveLength(1)
   })
@@ -445,7 +462,7 @@ describe('withAiUsage / recordAiTokenUsage', () => {
         async () => {
           recordAiTokenUsage('generateMealPlan', SONNET, {
             input_tokens: 2_000,
-            output_tokens: 16_384,
+            output_tokens: MEAL_PLAN_MAX_TOKENS,
           })
           throw new Error('failed to parse AI response as JSON')
         },

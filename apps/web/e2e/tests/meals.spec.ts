@@ -62,25 +62,33 @@ test.describe('Meals — Week navigation', () => {
 })
 
 test.describe('Meals — Grid display', () => {
+  // Both assertions in this block are about the `hidden md:grid` desktop grid,
+  // which is display:none below the `md` breakpoint. Pin a desktop viewport so
+  // the block means the same thing in the `chromium` and `mobile` projects.
+  test.use({ viewport: { width: 1280, height: 720 } })
+
   test('desktop grid shows meal type labels', async ({ authenticatedPage: page }) => {
     const meals = new MealsPage(page)
     await meals.goto()
 
-    // On desktop viewport, meal type labels should be visible
-    await expect(meals.breakfastLabel.first()).toBeVisible({ timeout: 10000 })
-    await expect(meals.lunchLabel.first()).toBeVisible()
-    await expect(meals.dinnerLabel.first()).toBeVisible()
-    await expect(meals.snackLabel.first()).toBeVisible()
+    // Locators are scoped to the desktop grid (see MealsPage), so each label is a
+    // single match and no index is needed.
+    await expect(meals.breakfastLabel).toBeVisible({ timeout: 10000 })
+    await expect(meals.lunchLabel).toBeVisible()
+    await expect(meals.dinnerLabel).toBeVisible()
+    await expect(meals.snackLabel).toBeVisible()
   })
 
   test('grid shows 7 day columns', async ({ authenticatedPage: page }) => {
     const meals = new MealsPage(page)
     await meals.goto()
 
-    // Day headers show weekday abbreviations
+    // Day headers show weekday abbreviations. Scoped to the desktop grid: the
+    // mobile day cards render the same abbreviations inside a longer heading
+    // ("Sun, Mar 1"), which is why this used to need .first().
     const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
     for (const day of dayNames) {
-      await expect(page.getByText(day).first()).toBeVisible({ timeout: 10000 })
+      await expect(meals.dayHeader(day)).toBeVisible({ timeout: 10000 })
     }
   })
 })

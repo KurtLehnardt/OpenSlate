@@ -16,8 +16,10 @@ export default async function ImportPage() {
             Upload photos or PDFs to extract events, tasks, and list items
           </p>
         </div>
-        <div className="text-sm text-muted-foreground">
-          5 of 5 imports remaining this month
+        <div>
+          <span className="px-2 py-1 rounded-full bg-muted text-sm font-medium">
+            5 of 5 imports remaining this month
+          </span>
         </div>
         <UploadZone householdId="e2e-household-001" disabled={false} />
         <ImportHistory imports={[]} />
@@ -64,8 +66,10 @@ export default async function ImportPage() {
         </p>
       </div>
 
-      <div className="text-sm text-muted-foreground">
-        {remaining} of {limit} imports remaining this month
+      <div>
+        <span className="px-2 py-1 rounded-full bg-muted text-sm font-medium">
+          {remaining} of {limit} imports remaining this month
+        </span>
       </div>
 
       <UploadZone householdId={householdId} disabled={used >= limit} />

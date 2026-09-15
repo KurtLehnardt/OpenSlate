@@ -1,17 +1,473 @@
-import { View, Text, StyleSheet } from 'react-native'
-import { useLocalSearchParams } from 'expo-router'
+import React, { useCallback, useMemo, useState } from 'react'
+import {
+  View,
+  Text,
+  ScrollView,
+  TouchableOpacity,
+  StyleSheet,
+  ActivityIndicator,
+  Alert,
+} from 'react-native'
+import { useLocalSearchParams, useRouter } from 'expo-router'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Ionicons } from '@expo/vector-icons'
+import type { Task, TaskCompletion } from '@skylite/shared'
+import { supabase } from '../../lib/supabase'
+import { useHousehold } from '../../contexts/HouseholdContext'
+import { isCompletedOnHouseholdToday } from '../../lib/dates'
+import { useCompleteTask, useDeleteTask } from '../../hooks/mutations/useTaskMutations'
+import { TaskForm } from '../../components/tasks/TaskForm'
+import { useAppTheme } from '../../theme'
+
+const MAX_STAR_ICONS = 5
+const HISTORY_LIMIT = 20
+
+function formatCompletedAt(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return 'Unknown date'
+  return `${d.toLocaleDateString()} at ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+}
 
 export default function TaskDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
+  const router = useRouter()
+  const queryClient = useQueryClient()
+  const { household, members } = useHousehold()
+  const householdTimezone = household?.timezone
+  const { accent, colors } = useAppTheme()
+  const completeTask = useCompleteTask()
+  const deleteTask = useDeleteTask()
+  const [showEdit, setShowEdit] = useState(false)
+
+  const { data: task, isLoading } = useQuery({
+    queryKey: ['task', id],
+    queryFn: async (): Promise<Task | null> => {
+      if (!id) return null
+      const { data, error } = await supabase.from('tasks').select('*').eq('id', id).single()
+      if (error) throw error
+      return data as Task
+    },
+    enabled: !!id,
+  })
+
+  const { data: completions = [] } = useQuery({
+    queryKey: ['task-completions', id],
+    queryFn: async (): Promise<TaskCompletion[]> => {
+      if (!id) return []
+      const { data, error } = await supabase
+        .from('task_completions')
+        .select('*')
+        .eq('task_id', id)
+        .order('completed_at', { ascending: false })
+        .limit(HISTORY_LIMIT)
+      if (error) throw error
+      return (data ?? []) as TaskCompletion[]
+    },
+    enabled: !!id,
+  })
+
+  const assignedMember = useMemo(
+    () => members.find((m) => m.id === task?.assigned_member_id),
+    [members, task?.assigned_member_id]
+  )
+
+  const taskColor = assignedMember?.color || accent
+
+  const starValue = Math.max(0, Math.floor(task?.star_value ?? 0))
+  const starIcons = Math.min(starValue, MAX_STAR_ICONS)
+
+  // Same day boundary the tasks list uses (lib/dates.ts). This screen used to
+  // resolve "today" against the device zone while `useTasksQuery` used UTC, so
+  // near UTC midnight the list said done and this screen said not done.
+  const completedToday = useMemo(
+    () =>
+      isCompletedOnHouseholdToday(
+        completions.map((c) => c.completed_at),
+        householdTimezone
+      ),
+    [completions, householdTimezone]
+  )
+
+  const memberName = useCallback(
+    (memberId: string) => members.find((m) => m.id === memberId)?.name ?? 'Someone',
+    [members]
+  )
+
+  const handleComplete = useCallback(() => {
+    if (!task || completeTask.isPending || completedToday) return
+    completeTask.mutate(task, {
+      onSuccess: () => {
+        queryClient.invalidateQueries({ queryKey: ['task-completions', id] })
+      },
+      onError: (error) => {
+        Alert.alert(
+          'Could not complete task',
+          error instanceof Error ? error.message : 'Please try again.'
+        )
+      },
+    })
+  }, [task, completeTask, completedToday, queryClient, id])
+
+  const handleDelete = useCallback(() => {
+    if (!task) return
+    Alert.alert('Delete Task', `Are you sure you want to delete "${task.title}"?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: () => {
+          deleteTask.mutate(task.id, {
+            onSuccess: () => router.back(),
+            onError: (error) => {
+              Alert.alert(
+                'Could not delete task',
+                error instanceof Error ? error.message : 'Please try again.'
+              )
+            },
+          })
+        },
+      },
+    ])
+  }, [task, deleteTask, router])
+
+  const handleCloseEdit = useCallback(() => {
+    setShowEdit(false)
+    queryClient.invalidateQueries({ queryKey: ['task', id] })
+  }, [queryClient, id])
+
+  if (isLoading) {
+    return (
+      <View style={styles.loadingContainer}>
+        <ActivityIndicator size="large" color={accent} />
+      </View>
+    )
+  }
+
+  if (!task) {
+    return (
+      <View style={styles.loadingContainer}>
+        <Text style={styles.errorText}>Task not found</Text>
+        <TouchableOpacity
+          style={styles.backButton}
+          onPress={() => router.back()}
+          accessibilityLabel="Go back"
+          accessibilityRole="button"
+        >
+          <Text style={[styles.backButtonText, { color: accent }]}>Go Back</Text>
+        </TouchableOpacity>
+      </View>
+    )
+  }
+
   return (
     <View style={styles.container}>
-      <Text style={styles.title}>Task Detail</Text>
-      <Text>Task ID: {id}</Text>
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+        {/* Banner */}
+        <View style={[styles.banner, { backgroundColor: taskColor }]}>
+          <Text style={styles.bannerTitle} accessibilityRole="header">
+            {task.title}
+          </Text>
+          <View
+            style={styles.bannerStars}
+            accessible
+            accessibilityLabel={`Worth ${starValue} star${starValue !== 1 ? 's' : ''}`}
+          >
+            {Array.from({ length: starIcons }, (_, i) => (
+              <Ionicons key={i} name="star" size={16} color={colors.gold} />
+            ))}
+            {starValue > MAX_STAR_ICONS && (
+              <Text style={styles.bannerStarOverflow}>x{starValue}</Text>
+            )}
+          </View>
+        </View>
+
+        {/* Status */}
+        <View style={styles.section}>
+          <Text style={styles.sectionLabel}>STATUS</Text>
+          <View style={styles.statusRow}>
+            <Ionicons
+              name={completedToday ? 'checkmark-circle' : 'ellipse-outline'}
+              size={20}
+              color={completedToday ? colors.success : colors.textTertiary}
+            />
+            <Text
+              style={[
+                styles.sectionValue,
+                styles.statusText,
+                completedToday && { color: colors.success },
+              ]}
+            >
+              {completedToday ? 'Completed today' : 'Not completed today'}
+            </Text>
+          </View>
+        </View>
+
+        {task.description ? (
+          <View style={styles.section}>
+            <Text style={styles.sectionLabel}>DESCRIPTION</Text>
+            <Text style={styles.sectionBody}>{task.description}</Text>
+          </View>
+        ) : null}
+
+        <View style={styles.section}>
+          <Text style={styles.sectionLabel}>ASSIGNED TO</Text>
+          {assignedMember ? (
+            <View style={styles.memberRow}>
+              <View
+                style={[
+                  styles.memberDot,
+                  { backgroundColor: assignedMember.color ?? colors.textTertiary },
+                ]}
+              />
+              <Text style={styles.sectionValue}>{assignedMember.name}</Text>
+            </View>
+          ) : (
+            <Text style={styles.sectionValue}>Anyone</Text>
+          )}
+        </View>
+
+        {task.category ? (
+          <View style={styles.section}>
+            <Text style={styles.sectionLabel}>CATEGORY</Text>
+            <Text style={styles.sectionValue}>{task.category}</Text>
+          </View>
+        ) : null}
+
+        {/*
+          There is no due-date column on `tasks` (see packages/shared types and
+          00001_core_schema.sql) — recurrence is how this product expresses when
+          a task is due, so that is what is surfaced here.
+        */}
+        <View style={styles.section}>
+          <Text style={styles.sectionLabel}>REPEATS</Text>
+          <Text style={styles.sectionValue}>
+            {task.recurrence
+              ? task.recurrence.charAt(0).toUpperCase() + task.recurrence.slice(1)
+              : 'Does not repeat'}
+          </Text>
+        </View>
+
+        <View style={styles.section}>
+          <Text style={styles.sectionLabel}>REWARD</Text>
+          <Text style={styles.sectionValue}>
+            {starValue} star{starValue !== 1 ? 's' : ''} per completion
+          </Text>
+        </View>
+
+        {/* Completion history */}
+        <View style={styles.section}>
+          <Text style={styles.sectionLabel}>HISTORY</Text>
+          {completions.length === 0 ? (
+            <Text style={styles.emptyHistory}>Not completed yet.</Text>
+          ) : (
+            completions.map((completion) => (
+              <View key={completion.id} style={styles.historyRow}>
+                <Ionicons name="checkmark-circle" size={16} color={colors.success} />
+                <View style={styles.historyContent}>
+                  <Text style={styles.historyWho}>{memberName(completion.member_id)}</Text>
+                  <Text style={styles.historyWhen}>
+                    {formatCompletedAt(completion.completed_at)}
+                  </Text>
+                </View>
+                <Text style={[styles.historyStars, { color: colors.goldText }]}>
+                  +{completion.stars_earned}
+                </Text>
+              </View>
+            ))
+          )}
+        </View>
+
+        {/* Actions */}
+        <View style={styles.actions}>
+          <TouchableOpacity
+            style={[
+              styles.primaryButton,
+              { backgroundColor: completedToday ? colors.borderInput : colors.taskComplete },
+            ]}
+            onPress={handleComplete}
+            disabled={completedToday || completeTask.isPending}
+            accessibilityLabel={completedToday ? 'Already completed today' : 'Mark task done'}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: completedToday || completeTask.isPending }}
+          >
+            <Text style={styles.primaryButtonText}>
+              {completedToday ? 'Completed Today' : 'Mark Done'}
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.primaryButton, { backgroundColor: accent }]}
+            onPress={() => setShowEdit(true)}
+            accessibilityLabel="Edit task"
+            accessibilityRole="button"
+          >
+            <Text style={styles.primaryButtonText}>Edit Task</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.deleteButton}
+            onPress={handleDelete}
+            accessibilityLabel="Delete task"
+            accessibilityRole="button"
+          >
+            <Text style={styles.deleteButtonText}>Delete Task</Text>
+          </TouchableOpacity>
+        </View>
+      </ScrollView>
+
+      {/* Reuses the same form the tasks tab uses, so create and edit stay in sync. */}
+      <TaskForm visible={showEdit} onClose={handleCloseEdit} editTask={task} />
     </View>
   )
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 20 },
-  title: { fontSize: 24, fontWeight: 'bold', marginBottom: 8 },
+  container: {
+    flex: 1,
+    backgroundColor: '#fff',
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: '#fff',
+  },
+  errorText: {
+    fontSize: 16,
+    color: '#6B7280',
+    marginBottom: 16,
+  },
+  backButton: {
+    paddingHorizontal: 20,
+    minHeight: 44,
+    justifyContent: 'center',
+  },
+  backButtonText: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  scroll: {
+    flex: 1,
+  },
+  scrollContent: {
+    paddingBottom: 40,
+  },
+  banner: {
+    paddingHorizontal: 20,
+    paddingTop: 16,
+    paddingVertical: 24,
+  },
+  bannerTitle: {
+    fontSize: 24,
+    fontWeight: '700',
+    color: '#fff',
+  },
+  bannerStars: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 8,
+    gap: 2,
+  },
+  bannerStarOverflow: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#fff',
+    marginLeft: 4,
+  },
+  section: {
+    paddingHorizontal: 20,
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#F3F4F6',
+  },
+  sectionLabel: {
+    fontSize: 12,
+    color: '#9CA3AF',
+    marginBottom: 4,
+    letterSpacing: 0.5,
+  },
+  sectionValue: {
+    fontSize: 16,
+    color: '#111',
+  },
+  sectionBody: {
+    fontSize: 15,
+    color: '#374151',
+    lineHeight: 22,
+  },
+  statusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  statusText: {
+    color: '#6B7280',
+  },
+  memberRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  memberDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+  },
+  emptyHistory: {
+    fontSize: 15,
+    color: '#9CA3AF',
+  },
+  historyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingVertical: 8,
+  },
+  historyContent: {
+    flex: 1,
+  },
+  historyWho: {
+    fontSize: 15,
+    color: '#111',
+    fontWeight: '500',
+  },
+  historyWhen: {
+    fontSize: 13,
+    color: '#6B7280',
+    marginTop: 1,
+  },
+  historyStars: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  actions: {
+    paddingHorizontal: 20,
+    paddingTop: 24,
+    gap: 12,
+  },
+  primaryButton: {
+    borderRadius: 10,
+    paddingVertical: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 48,
+  },
+  primaryButtonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  deleteButton: {
+    backgroundColor: '#FEE2E2',
+    borderRadius: 10,
+    paddingVertical: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 48,
+  },
+  deleteButtonText: {
+    color: '#DC2626',
+    fontSize: 16,
+    fontWeight: '600',
+  },
 })

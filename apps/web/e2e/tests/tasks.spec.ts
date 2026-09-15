@@ -125,8 +125,11 @@ test.describe('Tasks — With existing tasks', () => {
     const tasks = new TasksPage(page)
     await tasks.goto()
 
-    // The "All" filter chip is always visible (it's rendered from the members array in HouseholdProvider)
-    const allButton = page.locator('button').filter({ hasText: 'All' }).first()
+    // The "All" filter chip is always visible (it's rendered from the members array
+    // in HouseholdProvider). Matching the exact accessible name matters: the old
+    // `hasText: 'All'` was a case-insensitive substring, so it also matched the
+    // "Wall Display" button, and .first() picked that one instead.
+    const allButton = page.getByRole('button', { name: 'All', exact: true })
     await expect(allButton).toBeVisible({ timeout: 10000 })
   })
 })

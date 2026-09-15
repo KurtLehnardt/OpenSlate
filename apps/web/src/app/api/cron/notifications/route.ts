@@ -5,6 +5,9 @@ import { createAdminClient } from '@/lib/supabase/admin'
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
+/** Max concurrent push sends per batch. */
+const SEND_CONCURRENCY = 20
+
 function getTimeInTimezone(date: Date, timeZone: string): { hours: number; minutes: number; dateStr: string } {
   const formatter = new Intl.DateTimeFormat('en-CA', {
     timeZone,
@@ -31,9 +34,15 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'CRON_SECRET not configured' }, { status: 500 })
   }
   const authHeader = request.headers.get('authorization')
-  const expected = `Bearer ${cronSecret}`
-  const isValid = authHeader && authHeader.length === expected.length &&
-    crypto.timingSafeEqual(Buffer.from(authHeader), Buffer.from(expected))
+  // Compare BYTE lengths, not string lengths: `String.length` counts UTF-16
+  // code units, so a multibyte header would pass the guard and then make
+  // timingSafeEqual throw a RangeError outside the try block below.
+  const expectedBuf = Buffer.from(`Bearer ${cronSecret}`)
+  const authBuf = authHeader ? Buffer.from(authHeader) : null
+  const isValid =
+    authBuf !== null &&
+    authBuf.length === expectedBuf.length &&
+    crypto.timingSafeEqual(authBuf, expectedBuf)
   if (!isValid) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
@@ -154,20 +163,17 @@ export async function GET(request: NextRequest) {
       prefsMap.set(p.member_id, p)
     }
 
-    // Process each pair using lookup maps
-    for (const { event, memberId } of pairs) {
-      // Check if already sent
-      if (sentSet.has(`${event.id}:${memberId}`)) {
-        continue
-      }
+    // Decide who should actually be notified before touching the network, so
+    // the send phase is a single parallel batch rather than a serial walk.
+    const toSend = pairs.filter(({ event, memberId }) => {
+      // Already sent
+      if (sentSet.has(`${event.id}:${memberId}`)) return false
 
-      // Check member notification preferences
+      // Member notification preferences
       const prefs = prefsMap.get(memberId)
-      if (prefs && prefs.event_reminders === false) {
-        continue
-      }
+      if (prefs && prefs.event_reminders === false) return false
 
-      // Check quiet hours (using household timezone)
+      // Quiet hours (using household timezone)
       if (prefs?.quiet_hours_start && prefs?.quiet_hours_end) {
         const timezone = householdTimezoneMap.get(event.household_id) ?? 'America/Los_Angeles'
         const tz = getTimeInTimezone(now, timezone)
@@ -176,33 +182,65 @@ export async function GET(request: NextRequest) {
         const qEnd = prefs.quiet_hours_end
 
         if (qStart <= qEnd) {
-          if (nowTimeStr >= qStart && nowTimeStr < qEnd) continue
+          if (nowTimeStr >= qStart && nowTimeStr < qEnd) return false
         } else {
-          if (nowTimeStr >= qStart || nowTimeStr < qEnd) continue
+          if (nowTimeStr >= qStart || nowTimeStr < qEnd) return false
         }
       }
 
-      // Send the notification
-      try {
-        const { sendToMember } = await import('@/lib/push')
-        await sendToMember(memberId, {
-          title: 'Upcoming Event',
-          body: `${event.title} in ${event.reminder_minutes} minutes`,
-          url: '/calendar',
-          tag: `event-${event.id}`,
-        })
+      return true
+    })
 
-        // Record sent notification
-        await admin.from('sent_notifications').insert({
-          event_id: event.id,
-          member_id: memberId,
-          notification_type: 'event_reminder',
-        })
+    if (toSend.length === 0) {
+      return NextResponse.json({ sent: 0 })
+    }
 
-        sentCount++
-      } catch (err) {
-        console.error(`Failed to send reminder for event ${event.id} to member ${memberId}:`, err)
+    // Hoisted out of the loop: this ran once per notification, inside the
+    // serial send path, on a cron that fires every minute.
+    const { sendToMember } = await import('@/lib/push')
+
+    // Chunked so a large fan-out cannot open unbounded sockets at once.
+    const receipts: { event_id: string; member_id: string; notification_type: string }[] = []
+
+    for (let i = 0; i < toSend.length; i += SEND_CONCURRENCY) {
+      const chunk = toSend.slice(i, i + SEND_CONCURRENCY)
+      const results = await Promise.allSettled(
+        chunk.map(({ event, memberId }) =>
+          sendToMember(memberId, {
+            title: 'Upcoming Event',
+            body: `${event.title} in ${event.reminder_minutes} minutes`,
+            url: '/calendar',
+            tag: `event-${event.id}`,
+          })
+        )
+      )
+
+      results.forEach((result, idx) => {
+        const { event, memberId } = chunk[idx]
+        if (result.status === 'fulfilled') {
+          receipts.push({
+            event_id: event.id,
+            member_id: memberId,
+            notification_type: 'event_reminder',
+          })
+        } else {
+          console.error(
+            `Failed to send reminder for event ${event.id} to member ${memberId}:`,
+            result.reason
+          )
+        }
+      })
+    }
+
+    // One insert instead of one per notification.
+    if (receipts.length > 0) {
+      const { error: receiptError } = await admin.from('sent_notifications').insert(receipts)
+      if (receiptError) {
+        // The pushes already went out. Log loudly: without receipts the next
+        // run will re-send them.
+        console.error('Failed to record sent_notifications receipts:', receiptError)
       }
+      sentCount = receipts.length
     }
 
     return NextResponse.json({ sent: sentCount })

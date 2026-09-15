@@ -3,8 +3,9 @@ import {
   View, Text, TextInput, TouchableOpacity, Modal,
   StyleSheet, Alert, ActivityIndicator,
 } from 'react-native'
-import { supabase } from '../lib/supabase'
+import { db } from '../lib/supabase'
 import { useHousehold } from '../contexts/HouseholdContext'
+import { logError } from '../lib/logger'
 
 interface ParentalLockProps {
   visible: boolean
@@ -29,26 +30,56 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
       return
     }
 
+    if (!household?.id) {
+      // Without a household there is nothing to verify against; the RPC would
+      // be called with a null id and always report "Incorrect PIN".
+      Alert.alert('Error', 'No household loaded. Try again in a moment.')
+      return
+    }
+
     setLoading(true)
 
-    // In a real implementation, you'd hash the PIN client-side
-    // and compare with the stored hash. For now, we call an RPC.
-    // This is a simplified version.
+    /*
+     * The PIN is checked entirely server-side by `verify_parental_pin`
+     * (SECURITY DEFINER, added in 00032). The hash and salt are never sent to
+     * the device — the web app's client-side PBKDF2 comparison ships both to
+     * the client, which a security audit flagged, and is deliberately not
+     * replicated here.
+     */
     try {
-      // Compare PIN hash (simplified — in production, hash client-side with salt)
-      const { data, error } = await supabase.rpc('verify_parental_pin', {
-        p_household_id: household?.id,
+      const { data, error } = await db.rpc('verify_parental_pin', {
+        p_household_id: household.id,
         p_pin: pin,
       })
 
-      if (error || !data) {
+      if (error) {
+        // 'PT429' is raised by `verify_parental_pin` once this caller has been
+        // locked out for too many wrong PINs; its message carries the wait, so
+        // pass it through rather than telling them to "try again" immediately.
+        if (error.code === 'PT429') {
+          Alert.alert('Too many attempts', error.message)
+          setPin('')
+          return
+        }
+        // Distinguish "wrong PIN" from "verification is broken" — the previous
+        // version reported a missing RPC as an incorrect PIN, which is how a
+        // never-created function stayed invisible.
+        logError('parental-lock', error, { householdId: household.id })
+        Alert.alert('Error', 'Could not verify your PIN. Please try again.')
+        setPin('')
+        return
+      }
+
+      if (!data) {
         Alert.alert('Incorrect PIN', 'Please try again')
         setPin('')
-      } else {
-        onUnlock()
-        setPin('')
+        return
       }
-    } catch {
+
+      setPin('')
+      onUnlock()
+    } catch (err) {
+      logError('parental-lock', err, { householdId: household.id })
       Alert.alert('Error', 'Failed to verify PIN')
     } finally {
       setLoading(false)

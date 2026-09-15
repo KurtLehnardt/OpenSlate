@@ -6,33 +6,32 @@ test.describe('Calendar — View switching', () => {
     const calendar = new CalendarPage(page)
     await calendar.goto()
 
-    // The view toggle buttons should be present
-    const dayBtn = page.locator('button:has-text("Day"), button:has-text("D")').first()
-    await expect(dayBtn).toBeVisible({ timeout: 10000 })
+    // CalendarPage.viewButton() matches the toggle by accessible name, which is
+    // "Day" on desktop and "D" below the `sm` breakpoint. The old
+    // `button:has-text("D")` also matched the "Today" button, and .first()
+    // silently picked it.
+    await expect(calendar.viewButton('day')).toBeVisible({ timeout: 10000 })
   })
 
   test('week view button is clickable', async ({ authenticatedPage: page }) => {
     const calendar = new CalendarPage(page)
     await calendar.goto()
 
-    const weekBtn = page.locator('button:has-text("Week"), button:has-text("W")').first()
-    await expect(weekBtn).toBeVisible({ timeout: 10000 })
+    await expect(calendar.viewButton('week')).toBeVisible({ timeout: 10000 })
   })
 
   test('month view button is clickable', async ({ authenticatedPage: page }) => {
     const calendar = new CalendarPage(page)
     await calendar.goto()
 
-    const monthBtn = page.locator('button:has-text("Month"), button:has-text("M")').first()
-    await expect(monthBtn).toBeVisible({ timeout: 10000 })
+    await expect(calendar.viewButton('month')).toBeVisible({ timeout: 10000 })
   })
 
   test('schedule view button is clickable', async ({ authenticatedPage: page }) => {
     const calendar = new CalendarPage(page)
     await calendar.goto()
 
-    const scheduleBtn = page.locator('button:has-text("Schedule"), button:has-text("S")').first()
-    await expect(scheduleBtn).toBeVisible({ timeout: 10000 })
+    await expect(calendar.viewButton('schedule')).toBeVisible({ timeout: 10000 })
   })
 })
 
@@ -67,10 +66,9 @@ test.describe('Calendar — Event creation', () => {
     const calendar = new CalendarPage(page)
     await calendar.goto()
 
-    // Click the new event button (desktop) or FAB (mobile)
-    const newEventBtn = page.getByRole('button', { name: /New Event/ }).or(
-      page.locator('.fixed button').first()
-    )
+    // Click the new event button (desktop) or FAB (mobile). See the TODO(testid)
+    // on CalendarPage.newEventFAB for why the mobile branch is still positional.
+    const newEventBtn = calendar.newEventButton.or(calendar.newEventFAB)
     await expect(newEventBtn).toBeVisible({ timeout: 10000 })
     await newEventBtn.click()
 
@@ -107,9 +105,12 @@ test.describe('Calendar — Event creation', () => {
     await calendar.openNewEventForm()
     await page.waitForSelector('[role="dialog"]')
 
-    // All-day toggle is a button[role="switch"]
-    const allDaySwitch = page.locator('button[role="switch"]').first()
-    await expect(allDaySwitch).toBeVisible()
+    // All-day toggle is a button[role="switch"].
+    // TODO(testid): needs data-testid="event-all-day-toggle" (TESTID.eventAllDayToggle)
+    // in src/components/calendar/event-form.tsx — the switch has no accessible name
+    // and the dialog renders a second unnamed switch for "Custom color", so
+    // document order inside the dialog is the only discriminator today.
+    await expect(calendar.allDayToggle).toBeVisible()
   })
 
   test('event form has create button', async ({ authenticatedPage: page }) => {
@@ -157,9 +158,10 @@ test.describe('Calendar — Event creation', () => {
     await calendar.openNewEventForm()
     await page.waitForSelector('[role="dialog"]')
 
-    // Recurrence select trigger
-    const recurrenceText = page.getByText('Recurrence').first()
-    await expect(recurrenceText).toBeVisible()
+    // Recurrence select trigger. Playwright's text engine returns only the
+    // innermost element whose text matches, so the <Label> is a single match and
+    // .first() is unnecessary.
+    await expect(page.getByText('Recurrence', { exact: true })).toBeVisible()
   })
 
   test('reminder select is present', async ({ authenticatedPage: page }) => {
@@ -169,8 +171,7 @@ test.describe('Calendar — Event creation', () => {
     await calendar.openNewEventForm()
     await page.waitForSelector('[role="dialog"]')
 
-    const reminderText = page.getByText('Reminder').first()
-    await expect(reminderText).toBeVisible()
+    await expect(page.getByText('Reminder', { exact: true })).toBeVisible()
   })
 
   test('assigned members section is present', async ({ authenticatedPage: page }) => {
@@ -180,13 +181,31 @@ test.describe('Calendar — Event creation', () => {
     await calendar.openNewEventForm()
     await page.waitForSelector('[role="dialog"]')
 
-    const membersText = page.getByText('Assigned members').first()
-    await expect(membersText).toBeVisible()
+    await expect(page.getByText('Assigned members', { exact: true })).toBeVisible()
   })
 })
 
 test.describe('Calendar — Event editing', () => {
-  test('edit dialog shows Save Changes button', async ({ authenticatedPage: page }) => {
+  // This test cannot pass today, and the `if (await eventCard.isVisible())` guard
+  // it used to carry hid that: the body never ran, so it reported green while
+  // asserting nothing.
+  //
+  // Two things block it, both of which need a change outside e2e/:
+  //   1. The calendar loads events through the `getEvents` server action
+  //      (src/app/(dashboard)/calendar/actions.ts), which runs on the server.
+  //      `page.route()` only intercepts browser-side requests, so the fulfilled
+  //      route below never applies. Under E2E_TEST_MODE the server action goes
+  //      through createE2EMockAdminClient(), which always returns [] — there is
+  //      no seam for seeding an event. Seeding needs an E2E hook in
+  //      src/lib/supabase/admin.ts.
+  //   2. TODO(testid): even with an event on screen, the card needs
+  //      data-testid="event-card" (TESTID.eventCard) in
+  //      src/components/calendar/{day,week,month,schedule}-view.tsx. Matching on
+  //      the event's own title text cannot distinguish the card from its
+  //      containers.
+  //
+  // Marked fixme rather than deleted so the gap stays visible in the report.
+  test.fixme('edit dialog shows Save Changes button', async ({ authenticatedPage: page }) => {
     // Mock an existing event
     await page.route('**/rest/v1/events**', async (route) => {
       await route.fulfill({
@@ -216,13 +235,15 @@ test.describe('Calendar — Event editing', () => {
     const calendar = new CalendarPage(page)
     await calendar.goto()
 
-    // If an event card is visible, clicking it should open the detail/edit dialog
-    const eventCard = page.locator('text=Test Event').first()
-    if (await eventCard.isVisible({ timeout: 3000 }).catch(() => false)) {
-      await eventCard.click()
-      // Detail dialog should appear
-      await expect(page.locator('[role="dialog"]')).toBeVisible({ timeout: 5000 })
-    }
+    // Clicking an event card opens the detail/edit dialog. Unconditional: if the
+    // card is not there, this test fails instead of quietly passing.
+    const eventCard = calendar.getEventCards().filter({ hasText: 'Test Event' })
+    await expect(eventCard).toBeVisible({ timeout: 5000 })
+    await eventCard.click()
+
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toBeVisible({ timeout: 5000 })
+    await expect(calendar.saveChangesButton).toBeVisible()
   })
 })
 

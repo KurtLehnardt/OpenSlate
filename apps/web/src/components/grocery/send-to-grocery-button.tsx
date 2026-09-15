@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { ShoppingCart } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { GroceryExportDialog } from './grocery-export-dialog'
-import { getServiceConfig, type GroceryService } from '@/lib/grocery'
+import { getServiceConfig, type GroceryService } from '@/lib/grocery-config'
 
 interface SendToGroceryButtonProps {
   householdId: string

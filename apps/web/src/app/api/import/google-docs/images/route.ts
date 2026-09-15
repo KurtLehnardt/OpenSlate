@@ -20,7 +20,7 @@ export async function GET(request: NextRequest) {
 
   const { data: member } = await admin
     .from('members')
-    .select('id')
+    .select('id, household_id')
     .eq('user_id', user.id)
     .limit(1)
     .single()
@@ -29,7 +29,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Member not found' }, { status: 404 })
   }
 
-  const accessToken = await getActiveDriveToken(member.id)
+  const accessToken = await getActiveDriveToken(member.id, member.household_id)
   if (!accessToken) {
     return NextResponse.json({ error: 'Google Drive not connected' }, { status: 401 })
   }

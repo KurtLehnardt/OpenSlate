@@ -1,38 +1,63 @@
 import { useEffect } from 'react'
 import { View, ActivityIndicator, StyleSheet } from 'react-native'
 import { useRouter, useLocalSearchParams } from 'expo-router'
-import { supabase } from '../../lib/supabase'
+import { db } from '../../lib/supabase'
+import { useHousehold } from '../../contexts/HouseholdContext'
+import { logError } from '../../lib/logger'
 
 /**
  * Handles deep link callbacks from OAuth flows.
  * URL: skylite://auth/callback
+ *
+ * `useAuthRedirect` deliberately leaves this route alone (its first segment is
+ * `auth`, not `(auth)`), so this screen is the only thing that navigates away
+ * from it.
  */
 export default function AuthCallbackScreen() {
   const router = useRouter()
   const params = useLocalSearchParams()
+  const { refetch } = useHousehold()
 
   useEffect(() => {
-    handleCallback()
-  }, [])
+    let cancelled = false
 
-  const handleCallback = async () => {
-    // Check if this is a password recovery callback
-    if (params.type === 'recovery') {
-      // Navigate to password reset screen
-      router.replace('/(auth)/forgot-password')
-      return
+    const handleCallback = async () => {
+      // Check if this is a password recovery callback
+      if (params.type === 'recovery') {
+        router.replace('/(auth)/forgot-password')
+        return
+      }
+
+      // For OAuth callbacks, the session should already be set
+      // by the openAuthSessionAsync handler in the login screen
+      const { data, error } = await db.auth.getSession()
+      if (cancelled) return
+
+      if (error) {
+        logError('auth-callback', error)
+        router.replace('/(auth)/login')
+        return
+      }
+
+      if (!data.session) {
+        router.replace('/(auth)/login')
+        return
+      }
+
+      // A first-time OAuth user has no member row yet. Refresh the household
+      // lookup and hand off to `/`, which routes to onboarding or the calendar.
+      await refetch()
+      if (cancelled) return
+      router.replace('/')
     }
 
-    // For OAuth callbacks, the session should already be set
-    // by the openAuthSessionAsync handler in the login screen
-    const { data: { session } } = await supabase.auth.getSession()
+    void handleCallback()
 
-    if (session) {
-      router.replace('/(tabs)/calendar')
-    } else {
-      router.replace('/(auth)/login')
+    return () => {
+      cancelled = true
     }
-  }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params.type])
 
   return (
     <View style={styles.container}>

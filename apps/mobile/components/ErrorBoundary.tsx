@@ -1,5 +1,6 @@
 import React, { Component, ErrorInfo } from 'react'
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native'
+import { colors } from '../theme'
 
 interface Props { children: React.ReactNode }
 interface State { hasError: boolean; error: Error | null }
@@ -40,6 +41,6 @@ const styles = StyleSheet.create({
   container: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: '#fff' },
   title: { fontSize: 20, fontWeight: 'bold', marginBottom: 8 },
   message: { fontSize: 14, color: '#666', textAlign: 'center', marginBottom: 24 },
-  button: { backgroundColor: '#3B82F6', borderRadius: 8, padding: 14, minWidth: 160, alignItems: 'center' },
+  button: { backgroundColor: colors.primary, borderRadius: 8, padding: 14, minWidth: 160, alignItems: 'center' },
   buttonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
 })

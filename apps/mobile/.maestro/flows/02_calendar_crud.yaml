@@ -3,38 +3,125 @@ name: Calendar CRUD
 ---
 - runFlow: shared/login.yaml
 
-# Navigate to Calendar
 - tapOn:
     id: "Calendar tab"
+- assertVisible:
+    id: "Calendar screen"
 
-# Switch views
+# --- View switching -------------------------------------------------------
+# Each view tab carries accessibilityState.selected, and each view mounts
+# controls the others do not. Asserting both means a tap that lands but fails
+# to switch views cannot pass silently.
+
 - tapOn:
     id: "Month view"
-- tapOn:
-    id: "Week view"
+- assertVisible:
+    id: "Month view"
+    selected: true
+- assertVisible:
+    id: "Previous month"
+
 - tapOn:
     id: "Day view"
+- assertVisible:
+    id: "Day view"
+    selected: true
+- assertVisible:
+    id: "Previous day"
+- assertNotVisible:
+    id: "Previous month"
+
+- tapOn:
+    id: "Week view"
+- assertVisible:
+    id: "Week view"
+    selected: true
+- assertNotVisible:
+    id: "Previous day"
+
 - tapOn:
     id: "Schedule view"
+- assertVisible:
+    id: "Schedule view"
+    selected: true
+- assertVisible:
+    id: "Week view"
+    selected: false
 
-# Jump to today
+# --- Jump to today --------------------------------------------------------
+# The Today button has no dedicated state of its own, so drive it through the
+# month header -- the one thing on screen that visibly changes. handleJumpToToday
+# resets currentMonth, currentWeekStart and selectedDate together.
+#
+# MonthView's formatMonthYear renders the header as "<Month> <Year>" from a
+# hardcoded month-name array. Reproduced here the same way rather than via
+# toLocaleDateString, whose output depends on the locale data available to
+# whichever JS engine Maestro is running.
+- evalScript: |
+    ${
+      const months = [
+        'January', 'February', 'March', 'April', 'May', 'June',
+        'July', 'August', 'September', 'October', 'November', 'December'
+      ];
+      const now = new Date();
+      output.thisMonth = months[now.getMonth()] + ' ' + now.getFullYear();
+    }
+
+- tapOn:
+    id: "Month view"
+- assertVisible:
+    text: "${output.thisMonth}"
+- tapOn:
+    id: "Next month"
+- assertNotVisible:
+    text: "${output.thisMonth}"
 - tapOn:
     id: "Jump to today"
+- assertVisible:
+    text: "${output.thisMonth}"
 
-# CREATE event
+# --- CREATE ---------------------------------------------------------------
 - tapOn:
     id: "Create new event"
+- assertVisible:
+    text: "New Event"
 - tapOn:
     id: "Event title"
 - inputText: "E2E Test Event"
 - tapOn:
     id: "Save event"
 
-# Verify event appears
 - assertVisible:
     text: "E2E Test Event"
     timeout: 5000
 
-# NOTE: Edit/Delete operations require tapping on the specific event,
-# which has dynamic accessibility labels. Best tested with a known
-# event ID or immediately after CREATE when the event is visible.
+# --- DELETE (teardown) ----------------------------------------------------
+# Without this the event is permanent: every run used to leave another "E2E
+# Test Event" behind until `tapOn: text:` became ambiguous and the suite broke
+# by accretion.
+#
+# Delete lives on the edit form, not the detail screen: tap the event, open
+# Edit, then Delete, then confirm.
+- tapOn:
+    text: "E2E Test Event"
+- assertVisible:
+    id: "Edit event"
+    timeout: 5000
+- tapOn:
+    id: "Edit event"
+- assertVisible:
+    text: "Update Event"
+    timeout: 5000
+- tapOn:
+    id: "Delete event"
+# Confirmation dialog: "Are you sure you want to delete this event?"
+# Anchored so it cannot match the "Delete Event" button behind the dialog.
+- assertVisible:
+    text: "Are you sure you want to delete this event?"
+    timeout: 5000
+- tapOn:
+    text: "^Delete$"
+
+- assertNotVisible:
+    text: "E2E Test Event"
+    timeout: 10000

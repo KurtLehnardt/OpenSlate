@@ -32,8 +32,9 @@ export default async function TasksPage() {
   const startOfDay = `${today}T00:00:00.000Z`
   const endOfDay = `${today}T23:59:59.999Z`
 
-  // Run all three queries in parallel instead of sequentially
-  const [{ data: tasks }, { data: members }, { data: allCompletions }] = await Promise.all([
+  // Members must be resolved before completions can be scoped to this
+  // household. Tasks are independent, so it still costs only two round trips.
+  const [{ data: tasks }, { data: members }] = await Promise.all([
     admin
       .from('tasks')
       .select('*')
@@ -44,11 +45,6 @@ export default async function TasksPage() {
       .from('members')
       .select('id, name, color')
       .eq('household_id', member.household_id),
-    admin
-      .from('task_completions')
-      .select('*')
-      .gte('completed_at', startOfDay)
-      .lte('completed_at', endOfDay),
   ])
 
   const memberMap = new Map((members ?? []).map((m) => [m.id, m]))
@@ -56,6 +52,22 @@ export default async function TasksPage() {
     ...t,
     assigned_member: t.assigned_member_id ? memberMap.get(t.assigned_member_id) ?? null : null,
   }))
+
+  // This query previously had NO household filter and ran through the
+  // service-role client, which bypasses RLS: it read every household's
+  // completion rows on every page load and scaled with total app users.
+  // The JS-side task_id filter that followed hid the over-fetch but did not
+  // prevent it. Scope it in SQL instead.
+  const memberIds = (members ?? []).map((m) => m.id)
+
+  const { data: allCompletions } = memberIds.length
+    ? await admin
+        .from('task_completions')
+        .select('*')
+        .in('member_id', memberIds)
+        .gte('completed_at', startOfDay)
+        .lte('completed_at', endOfDay)
+    : { data: [] }
 
   const taskIds = new Set((tasks ?? []).map((t) => t.id))
   const completions = (allCompletions ?? []).filter((c) => taskIds.has(c.task_id))

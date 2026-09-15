@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { supabase } from '../../lib/supabase';
+import { db } from '../../lib/supabase';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import type { Recipe } from '@skylite/shared';
 
@@ -11,7 +11,7 @@ export function useRecipesQuery() {
     queryFn: async (): Promise<Recipe[]> => {
       if (!household?.id) return [];
 
-      const { data, error } = await supabase
+      const { data, error } = await db
         .from('recipes')
         .select('*')
         .eq('household_id', household.id)

@@ -1,0 +1,25 @@
+{
+  "total": 58,
+  "byFile": {
+    "apps/web/src/app/(auth)/invite/accept/actions.ts": 1,
+    "apps/web/src/app/(dashboard)/calendar/actions.ts": 3,
+    "apps/web/src/app/(dashboard)/devices/actions.ts": 5,
+    "apps/web/src/app/(dashboard)/household/actions.ts": 3,
+    "apps/web/src/app/(dashboard)/household/members/actions.ts": 3,
+    "apps/web/src/app/(dashboard)/household/notifications/actions.ts": 3,
+    "apps/web/src/app/(dashboard)/household/settings/synced-calendar-actions.ts": 3,
+    "apps/web/src/app/(dashboard)/lists/actions.ts": 9,
+    "apps/web/src/app/(dashboard)/lists/grocery-actions.ts": 4,
+    "apps/web/src/app/(dashboard)/meals/actions.ts": 2,
+    "apps/web/src/app/(dashboard)/photos/actions.ts": 2,
+    "apps/web/src/app/(dashboard)/rewards/actions.ts": 7,
+    "apps/web/src/app/(dashboard)/tasks/actions.ts": 5,
+    "apps/web/src/app/api/calendar-sync/google/disconnect/route.ts": 1,
+    "apps/web/src/app/api/calendar-sync/outlook/disconnect/route.ts": 1,
+    "apps/web/src/app/api/import/email/route.ts": 1,
+    "apps/web/src/app/onboarding/actions.ts": 1,
+    "apps/web/src/lib/google-photos.ts": 1,
+    "apps/web/src/lib/invites.ts": 1,
+    "apps/web/src/lib/push.ts": 2
+  }
+}

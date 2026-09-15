@@ -106,7 +106,7 @@ export interface TierLimits {
  *
  * At Sonnet's $3/$15 per MTok, and metering real tokens rather than ceilings:
  *
- *   meal plan     max_tokens 16384   ~$0.12 typical   ~$0.25 at the ceiling
+ *   meal plan     max_tokens 14336   ~$0.12 typical   ~$0.22 at the ceiling
  *   recipe        max_tokens  4096   ~$0.06 typical   ~$0.07 at the ceiling
  *   magic import  max_tokens  4096   ~$0.05 typical   ~$0.07 at the ceiling
  *

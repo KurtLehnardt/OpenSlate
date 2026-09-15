@@ -1,7 +1,13 @@
 /**
  * Centralized color constants for the Skylite mobile app.
  * All screens should reference these instead of inline hex values.
+ *
+ * Two complete palettes are defined with identical keys. Pick one at runtime
+ * through `useAppTheme()` (see ./useAppTheme) rather than importing `darkColors`
+ * directly — that hook owns the light/dark decision for the whole app.
  */
+
+/** Light palette — the app's current default. */
 export const colors = {
   /** Primary brand blue — buttons, links, FABs, active tabs.
    *  Runtime accent is provided by ThemeContext; this constant is the default. */
@@ -38,6 +44,8 @@ export const colors = {
   textSecondary: '#6B7280',
   textTertiary: '#9CA3AF',
   textDisabled: '#D1D5DB',
+  /** Text drawn on top of an accent-filled surface */
+  textOnAccent: '#FFFFFF',
 
   /** Background colors */
   background: '#F8F9FA',
@@ -70,3 +78,61 @@ export const colors = {
 } as const
 
 export type ColorKey = keyof typeof colors
+export type Palette = { [K in ColorKey]: string }
+
+/**
+ * Dark palette. Every key in `colors` has a counterpart here so a component can
+ * swap palettes wholesale without branching on individual colors.
+ *
+ * NOT yet wired up app-wide — see `useAppTheme()` for why.
+ */
+export const darkColors: Palette = {
+  primary: '#60A5FA',
+  primaryDark: '#93C5FD',
+  primaryLight: '#1E3A5F',
+  primarySelected: '#1E40AF',
+
+  accent: '#818CF8',
+  accentLight: '#312E81',
+
+  success: '#34D399',
+  successLight: '#064E3B',
+
+  warning: '#FBBF24',
+  warningLight: '#451A03',
+
+  danger: '#F87171',
+  dangerLight: '#450A0A',
+
+  purple: '#C084FC',
+  purpleLight: '#3B0764',
+
+  textPrimary: '#F9FAFB',
+  textSecondary: '#9CA3AF',
+  textTertiary: '#6B7280',
+  textDisabled: '#4B5563',
+  textOnAccent: '#0B0F19',
+
+  background: '#0B0F19',
+  surface: '#151A24',
+  surfaceSecondary: '#1F2532',
+
+  border: '#2A3040',
+  borderLight: '#1F2532',
+  borderInput: '#3A4150',
+
+  overlay: 'rgba(0,0,0,0.6)',
+  overlayDark: 'rgba(0,0,0,0.85)',
+
+  taskComplete: '#30D158',
+
+  gold: '#FCD34D',
+  goldText: '#FDE68A',
+
+  currentTime: '#F87171',
+
+  white: '#FFFFFF',
+  black: '#000000',
+}
+
+export const lightColors: Palette = colors

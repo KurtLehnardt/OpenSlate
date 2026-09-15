@@ -1,34 +1,64 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
+import { AppState, AppStateStatus } from 'react-native'
 import NetInfo from '@react-native-community/netinfo'
 import { useQueryClient } from '@tanstack/react-query'
-import { flushOfflineQueue } from '../lib/offline-queue'
+import { flushOfflineQueue, getQueueStatus, refreshQueueStatus } from '../lib/offline-queue'
+
+/** How often to retry deferred writes while the app is in the foreground. */
+const RETRY_INTERVAL_MS = 60_000
 
 /**
- * Listens for network connectivity changes.
- * When connection is restored, flushes the offline mutation queue.
+ * Keeps the offline queue draining.
+ *
+ * The queue only ever holds writes that failed to reach Supabase, so it is
+ * usually empty. It is drained on:
+ *  - app start,
+ *  - any NetInfo event that reports connectivity (not just an offline->online
+ *    transition — the previous version listened for the transition only, so a
+ *    device that was already online when a write failed never retried),
+ *  - return to foreground,
+ *  - a timer, so backoff windows expire while the user keeps the app open.
  */
 export function useNetworkSync() {
   const queryClient = useQueryClient()
+  const isConnectedRef = useRef(true)
 
   useEffect(() => {
-    let wasOffline = false
+    let cancelled = false
 
-    const unsubscribe = NetInfo.addEventListener(state => {
-      const isConnected = state.isConnected && state.isInternetReachable
-
-      if (isConnected && wasOffline) {
-        // Connection restored — flush pending mutations
-        flushOfflineQueue().then(({ synced }) => {
-          if (synced > 0) {
-            // Invalidate all queries to refresh from server
-            queryClient.invalidateQueries()
-          }
-        })
+    const drain = async () => {
+      if (cancelled) return
+      if (getQueueStatus().pending === 0) return
+      const { synced } = await flushOfflineQueue()
+      if (!cancelled && synced > 0) {
+        // Pull the authoritative rows back down now that writes landed.
+        queryClient.invalidateQueries()
       }
+    }
 
-      wasOffline = !isConnected
+    // Publish the initial counts and attempt a drain on cold start.
+    void refreshQueueStatus().then(drain)
+
+    const unsubscribeNetInfo = NetInfo.addEventListener((state) => {
+      const isConnected = !!state.isConnected && state.isInternetReachable !== false
+      isConnectedRef.current = isConnected
+      if (isConnected) void drain()
     })
 
-    return () => unsubscribe()
+    const handleAppStateChange = (state: AppStateStatus) => {
+      if (state === 'active' && isConnectedRef.current) void drain()
+    }
+    const appStateSubscription = AppState.addEventListener('change', handleAppStateChange)
+
+    const interval = setInterval(() => {
+      if (isConnectedRef.current) void drain()
+    }, RETRY_INTERVAL_MS)
+
+    return () => {
+      cancelled = true
+      unsubscribeNetInfo()
+      appStateSubscription.remove()
+      clearInterval(interval)
+    }
   }, [queryClient])
 }

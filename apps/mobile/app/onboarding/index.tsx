@@ -4,11 +4,15 @@ import {
   KeyboardAvoidingView, Platform, Alert, ActivityIndicator,
 } from 'react-native'
 import { useRouter } from 'expo-router'
-import { supabase } from '../../lib/supabase'
+import { db } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
+import { useHousehold } from '../../contexts/HouseholdContext'
+import { generateId } from '../../lib/utils'
+import { logError } from '../../lib/logger'
 
 export default function OnboardingScreen() {
   const { user } = useAuth()
+  const { refetch } = useHousehold()
   const router = useRouter()
   const [householdName, setHouseholdName] = useState('')
   const [inviteCode, setInviteCode] = useState('')
@@ -20,37 +24,52 @@ export default function OnboardingScreen() {
       Alert.alert('Error', 'Please enter a household name')
       return
     }
+    if (!user) {
+      Alert.alert('Error', 'You need to be signed in to create a household')
+      return
+    }
     setLoading(true)
 
-    // Create household
-    const { data: household, error: hhError } = await supabase
-      .from('households')
-      .insert({ name: householdName.trim() })
-      .select()
-      .single()
+    // The id is generated client-side rather than read back from the insert:
+    // the households SELECT policy is `id in (get_user_household_ids())`, and
+    // the creator is not a member yet, so `.select().single()` would come back
+    // empty and fail with PGRST116.
+    const householdId = generateId()
 
-    if (hhError || !household) {
-      Alert.alert('Error', hhError?.message || 'Failed to create household')
+    const { error: hhError } = await db
+      .from('households')
+      .insert({ id: householdId, name: householdName.trim() })
+
+    if (hhError) {
+      logError('onboarding', hhError, { phase: 'create-household' })
+      Alert.alert('Error', hhError.message || 'Failed to create household')
       setLoading(false)
       return
     }
 
-    // Create member
-    const { error: memberError } = await supabase.from('members').insert({
-      household_id: household.id,
-      user_id: user?.id,
-      name: user?.user_metadata?.name || user?.email?.split('@')[0] || 'Admin',
-      email: user?.email,
+    // Create member (the RLS self-insert branch covers the first member of a
+    // brand-new household).
+    const { error: memberError } = await db.from('members').insert({
+      household_id: householdId,
+      user_id: user.id,
+      name: user.user_metadata?.name || user.email?.split('@')[0] || 'Admin',
+      email: user.email,
       role: 'admin',
       color: '#3B82F6',
     })
 
-    setLoading(false)
     if (memberError) {
+      logError('onboarding', memberError, { phase: 'create-member', householdId })
       Alert.alert('Error', memberError.message)
-    } else {
-      router.replace('/(tabs)/calendar')
+      setLoading(false)
+      return
     }
+
+    // Without this the context still reports `household === null`, and
+    // `useAuthRedirect` would bounce straight back to onboarding.
+    await refetch()
+    setLoading(false)
+    router.replace('/(tabs)/calendar')
   }
 
   const handleJoin = async () => {

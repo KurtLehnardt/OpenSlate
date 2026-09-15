@@ -2,9 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getWeatherData } from '@/lib/weather'
 import { createClient } from '@/lib/supabase/server'
 
-// In-memory cache: weather data doesn't change frequently (15-min TTL)
+// In-memory cache: weather data doesn't change frequently (30-min TTL)
 const weatherCache = new Map<string, { data: unknown; expiresAt: number }>()
-const CACHE_TTL_MS = 15 * 60 * 1000 // 15 minutes
+const CACHE_TTL_MS = 30 * 60 * 1000 // 30 minutes — matches lib/weather.ts
 
 function getCachedWeather(location: string): unknown | null {
   const entry = weatherCache.get(location)
@@ -28,17 +28,15 @@ function setCachedWeather(location: string, data: unknown): void {
   weatherCache.set(location, { data, expiresAt: Date.now() + CACHE_TTL_MS })
 }
 
+/**
+ * Matches the 30-minute server-side TTL in lib/weather.ts. The previous
+ * s-maxage=900 was moot anyway: calling supabase.auth.getUser() first attaches
+ * a Set-Cookie to the response, and a response carrying Set-Cookie is never
+ * stored by a shared cache — so the CDN hit rate was 0%.
+ */
+const CDN_CACHE_CONTROL = 'public, s-maxage=1800, stale-while-revalidate=3600'
+
 export async function GET(request: NextRequest) {
-  // Auth check
-  const supabase = await createClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-
-  if (!user) {
-    return NextResponse.json({ error: 'Not authenticated' }, { status: 401 })
-  }
-
   const { searchParams } = request.nextUrl
   const location = searchParams.get('location')
 
@@ -47,15 +45,29 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    // Check in-memory cache first
+    // Serve from the in-memory cache BEFORE authenticating. Weather for a
+    // place is not private data, the location is supplied by the caller, and
+    // touching Supabase first both cost a round trip per request and poisoned
+    // the CDN with a Set-Cookie header.
     const cached = getCachedWeather(location)
     if (cached) {
       return NextResponse.json(cached, {
         headers: {
-          'Cache-Control': 'public, s-maxage=900, stale-while-revalidate=1800',
+          'Cache-Control': CDN_CACHE_CONTROL,
           'X-Cache': 'HIT',
         },
       })
+    }
+
+    // Only an actual upstream fetch needs to be gated — that is the call that
+    // consumes OpenWeatherMap quota.
+    const supabase = await createClient()
+    const {
+      data: { user },
+    } = await supabase.auth.getUser()
+
+    if (!user) {
+      return NextResponse.json({ error: 'Not authenticated' }, { status: 401 })
     }
 
     const data = await getWeatherData(location)
@@ -63,7 +75,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json(data, {
       headers: {
-        'Cache-Control': 'public, s-maxage=900, stale-while-revalidate=1800',
+        'Cache-Control': CDN_CACHE_CONTROL,
         'X-Cache': 'MISS',
       },
     })

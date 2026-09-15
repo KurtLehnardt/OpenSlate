@@ -38,7 +38,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Member not found' }, { status: 404 })
   }
 
-  const token = await getActivePhotosToken(member.id)
+  const token = await getActivePhotosToken(member.id, householdId)
   if (!token) {
     return NextResponse.json({ error: 'Google Photos not connected' }, { status: 401 })
   }

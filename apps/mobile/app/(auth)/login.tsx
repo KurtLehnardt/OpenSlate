@@ -11,14 +11,27 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native'
-import { Link } from 'expo-router'
+import { Link, useLocalSearchParams, useRouter } from 'expo-router'
 import { supabase } from '../../lib/supabase'
 import { signInWithGoogle } from '../../lib/auth/google'
+import { useAppTheme } from '../../theme'
 
 export default function LoginScreen() {
+  const { accent } = useAppTheme()
+  const router = useRouter()
+  // Set by flows that need to resume after sign-in — e.g. opening an invite
+  // link while signed out, which previously dropped the token on the floor.
+  const { redirect } = useLocalSearchParams<{ redirect?: string }>()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
+
+  const resumeAfterLogin = () => {
+    // Only follow in-app paths, never an arbitrary URL from a deep link.
+    if (redirect && redirect.startsWith('/')) {
+      router.replace(redirect as never)
+    }
+  }
 
   const handleEmailLogin = async () => {
     if (!email || !password) {
@@ -30,7 +43,9 @@ export default function LoginScreen() {
     setLoading(false)
     if (error) {
       Alert.alert('Login Error', error.message)
+      return
     }
+    resumeAfterLogin()
   }
 
   const handleGoogleLogin = async () => {
@@ -39,7 +54,9 @@ export default function LoginScreen() {
     setLoading(false)
     if (error && error !== 'Sign in cancelled') {
       Alert.alert('Google Login Error', error)
+      return
     }
+    if (!error) resumeAfterLogin()
   }
 
   const handleAppleLogin = async () => {
@@ -58,6 +75,7 @@ export default function LoginScreen() {
           token: credential.identityToken,
         })
         if (error) throw error
+        resumeAfterLogin()
       }
     } catch (error: unknown) {
       const isCancel = error instanceof Error && 'code' in error && (error as { code: string }).code === 'ERR_REQUEST_CANCELED'
@@ -80,7 +98,7 @@ export default function LoginScreen() {
         keyboardShouldPersistTaps="handled"
       >
         <View style={styles.header}>
-          <Text style={styles.logo} accessibilityRole="header">Skylite</Text>
+          <Text style={[styles.logo, { color: accent }]} accessibilityRole="header">Skylite</Text>
           <Text style={styles.subtitle}>Your family calendar</Text>
         </View>
 
@@ -115,7 +133,7 @@ export default function LoginScreen() {
           />
 
           <TouchableOpacity
-            style={[styles.button, styles.primaryButton]}
+            style={[styles.button, styles.primaryButton, { backgroundColor: accent }]}
             onPress={handleEmailLogin}
             disabled={loading}
             accessibilityRole="button"
@@ -134,7 +152,7 @@ export default function LoginScreen() {
               accessibilityRole="link"
               accessibilityLabel="Forgot password"
             >
-              <Text style={styles.linkText}>Forgot password?</Text>
+              <Text style={[styles.linkText, { color: accent }]}>Forgot password?</Text>
             </TouchableOpacity>
           </Link>
 
@@ -170,7 +188,7 @@ export default function LoginScreen() {
             <Text style={styles.signupText}>Don't have an account? </Text>
             <Link href="/(auth)/signup" asChild>
               <TouchableOpacity accessibilityRole="link">
-                <Text style={styles.signupLink}>Sign up</Text>
+                <Text style={[styles.signupLink, { color: accent }]}>Sign up</Text>
               </TouchableOpacity>
             </Link>
           </View>
@@ -184,7 +202,7 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#fff' },
   scrollContent: { flexGrow: 1, justifyContent: 'center', padding: 24 },
   header: { alignItems: 'center', marginBottom: 40 },
-  logo: { fontSize: 36, fontWeight: 'bold', color: '#3B82F6' },
+  logo: { fontSize: 36, fontWeight: 'bold' },
   subtitle: { fontSize: 16, color: '#666', marginTop: 4 },
   form: { width: '100%', maxWidth: 400, alignSelf: 'center' },
   label: { fontSize: 14, fontWeight: '600', color: '#333', marginBottom: 4, marginTop: 12 },
@@ -196,18 +214,18 @@ const styles = StyleSheet.create({
     borderRadius: 8, padding: 14, alignItems: 'center', marginTop: 12,
     minHeight: 48, justifyContent: 'center',
   },
-  primaryButton: { backgroundColor: '#3B82F6' },
+  primaryButton: {},
   primaryButtonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
   googleButton: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#ddd' },
   googleButtonText: { color: '#333', fontSize: 16, fontWeight: '600' },
   appleButton: { backgroundColor: '#000' },
   appleButtonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
   linkButton: { alignItems: 'center', marginTop: 12, padding: 8 },
-  linkText: { color: '#3B82F6', fontSize: 14 },
+  linkText: { fontSize: 14 },
   divider: { flexDirection: 'row', alignItems: 'center', marginVertical: 20 },
   dividerLine: { flex: 1, height: 1, backgroundColor: '#ddd' },
   dividerText: { marginHorizontal: 12, color: '#999', fontSize: 14 },
   signupRow: { flexDirection: 'row', justifyContent: 'center', marginTop: 24 },
   signupText: { color: '#666', fontSize: 14 },
-  signupLink: { color: '#3B82F6', fontSize: 14, fontWeight: '600' },
+  signupLink: { fontSize: 14, fontWeight: '600' },
 })

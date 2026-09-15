@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useCallback, useTransition, useRef } from 'react'
+import { useState, useCallback, useMemo, useTransition, useRef } from 'react'
 import { CheckSquare, Monitor } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -91,54 +91,79 @@ export function TasksView({ initialTasks, initialCompletions }: TasksViewProps) 
     onDelete: refreshData,
   })
 
-  const filteredTasks = filterMemberId
-    ? tasks.filter((t) => {
-        // Check task_members junction first
-        const taskMemberIds = (t.task_members ?? []).map((tm) => tm.member_id)
-        if (taskMemberIds.length > 0) {
-          return taskMemberIds.includes(filterMemberId)
-        }
-        // Fallback to assigned_member_id (backward compat) or unassigned = everyone
-        return t.assigned_member_id === filterMemberId || !t.assigned_member_id
-      })
-    : tasks
+  const filteredTasks = useMemo(() => {
+    if (!filterMemberId) return tasks
+    return tasks.filter((t) => {
+      // Check task_members junction first
+      const taskMemberIds = (t.task_members ?? []).map((tm) => tm.member_id)
+      if (taskMemberIds.length > 0) {
+        return taskMemberIds.includes(filterMemberId)
+      }
+      // Fallback to assigned_member_id (backward compat) or unassigned = everyone
+      return t.assigned_member_id === filterMemberId || !t.assigned_member_id
+    })
+  }, [tasks, filterMemberId])
 
-  const tasksByCategory = CATEGORY_ORDER.reduce<Record<string, TaskWithMember[]>>((acc, cat) => {
-    const catTasks = filteredTasks.filter((t) => (t.category || 'custom') === cat)
-    if (catTasks.length > 0) {
-      acc[cat] = catTasks
+  // One pass over filteredTasks instead of one full scan per category (plus
+  // another for the unknown-category bucket), recomputed on every render.
+  const tasksByCategory = useMemo(() => {
+    const knownCats = new Set<string>(CATEGORY_ORDER)
+    const buckets = new Map<string, TaskWithMember[]>()
+
+    for (const t of filteredTasks) {
+      const rawCat = t.category || 'custom'
+      const key = knownCats.has(rawCat) ? rawCat : t.category ? 'other' : 'custom'
+      const existing = buckets.get(key)
+      if (existing) existing.push(t)
+      else buckets.set(key, [t])
     }
-    return acc
-  }, {})
 
-  // Also include any tasks with categories not in CATEGORY_ORDER
-  const knownCats = new Set(CATEGORY_ORDER)
-  const unknownCatTasks = filteredTasks.filter((t) => t.category && !knownCats.has(t.category))
-  if (unknownCatTasks.length > 0) {
-    tasksByCategory['other'] = unknownCatTasks
-  }
+    // Preserve the original key ordering: CATEGORY_ORDER first, 'other' last.
+    const out: Record<string, TaskWithMember[]> = {}
+    for (const cat of CATEGORY_ORDER) {
+      const b = buckets.get(cat)
+      if (b && b.length > 0) out[cat] = b
+    }
+    const other = buckets.get('other')
+    if (other && other.length > 0) out['other'] = other
+    return out
+  }, [filteredTasks])
+
+  // `.find` / `.some` per task per render was O(tasks x completions). Index once.
+  const { myCompletionByTask, completedTaskIds } = useMemo(() => {
+    const mine = new Map<string, TaskCompletion>()
+    const anyone = new Set<string>()
+    for (const c of completions) {
+      anyone.add(c.task_id)
+      if (c.member_id === currentMember.id) mine.set(c.task_id, c)
+    }
+    return { myCompletionByTask: mine, completedTaskIds: anyone }
+  }, [completions, currentMember.id])
 
   function getCompletionForTask(taskId: string): TaskCompletion | undefined {
-    return completions.find((c) => c.task_id === taskId && c.member_id === currentMember.id)
+    return myCompletionByTask.get(taskId)
   }
 
   function isTaskCompletedByAnyone(taskId: string): boolean {
-    return completions.some((c) => c.task_id === taskId)
+    return completedTaskIds.has(taskId)
   }
 
   // Track in-flight toggles to prevent rapid double-clicks
   const pendingToggles = useRef(new Set<string>())
 
-  async function handleToggleComplete(task: TaskWithMember) {
-    // Block rapid clicks on the same task
-    if (pendingToggles.current.has(task.id)) return
-    pendingToggles.current.add(task.id)
+  async function handleToggleComplete(task: TaskWithMember, forMemberId?: string) {
+    const memberId = forMemberId ?? currentMember.id
 
-    const existing = getCompletionForTask(task.id)
+    // Block rapid clicks on the same task+member combo
+    const toggleKey = `${task.id}:${memberId}`
+    if (pendingToggles.current.has(toggleKey)) return
+    pendingToggles.current.add(toggleKey)
+
+    const existing = completions.find((c) => c.task_id === task.id && c.member_id === memberId)
     if (existing) {
       // Skip if it's an optimistic entry (server doesn't know about it yet)
       if (existing.id.startsWith('optimistic-')) {
-        pendingToggles.current.delete(task.id)
+        pendingToggles.current.delete(toggleKey)
         return
       }
       // Optimistic: remove completion immediately
@@ -153,14 +178,14 @@ export function TasksView({ initialTasks, initialCompletions }: TasksViewProps) 
         ])
         if (tasksResult.tasks) setTasks(tasksResult.tasks as TaskWithMember[])
         if (completionsResult.completions) setCompletions(completionsResult.completions)
-        pendingToggles.current.delete(task.id)
+        pendingToggles.current.delete(toggleKey)
       })
     } else {
       // Optimistic: add completion immediately
       const optimisticCompletion: TaskCompletion = {
         id: `optimistic-${task.id}`,
         task_id: task.id,
-        member_id: currentMember.id,
+        member_id: memberId,
         completed_at: new Date().toISOString(),
         stars_earned: task.star_value,
       }
@@ -169,7 +194,7 @@ export function TasksView({ initialTasks, initialCompletions }: TasksViewProps) 
       setAnimatingStarValue(task.star_value)
       setStarAnimTaskId(task.id)
       startTransition(async () => {
-        const result = await completeTask(task.id, currentMember.id)
+        const result = await completeTask(task.id, memberId)
         if (result.error) {
           // Revert optimistic — but don't toast for "already completed" (race condition)
           if (!result.error.includes('already completed')) {
@@ -184,7 +209,7 @@ export function TasksView({ initialTasks, initialCompletions }: TasksViewProps) 
         ])
         if (tasksResult.tasks) setTasks(tasksResult.tasks as TaskWithMember[])
         if (completionsResult.completions) setCompletions(completionsResult.completions)
-        pendingToggles.current.delete(task.id)
+        pendingToggles.current.delete(toggleKey)
       })
     }
   }

@@ -1,0 +1,138 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# A new push to a PR makes the in-flight run obsolete. Don't pay for it.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  # Turbo's own telemetry prompt breaks non-interactive runs.
+  TURBO_TELEMETRY_DISABLED: 1
+  DO_NOT_TRACK: 1
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+
+      # A ratchet, not a clean sweep: apps/web carries a lint backlog that no
+      # single change owns. The check fails when the count grows, so new code
+      # is held to zero new problems while the backlog is paid down separately.
+      - name: ESLint (web, mobile, shared)
+        run: node .github/scripts/check-lint-baseline.mjs
+
+  typecheck:
+    name: Typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+
+      # Invoked through `exec` rather than a package script: apps/web has no
+      # `typecheck` script yet, and this job should not wait for one.
+      - name: Typecheck web
+        run: pnpm --filter @skylite/web exec tsc --noEmit
+
+      - name: Typecheck mobile
+        run: pnpm --filter @skylite/mobile exec tsc --noEmit
+
+      - name: Typecheck shared
+        run: pnpm --filter @skylite/shared exec tsc --noEmit
+
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+
+      - name: Vitest (web)
+        run: pnpm --filter @skylite/web exec vitest run
+
+      - name: Vitest (shared)
+        run: pnpm --filter @skylite/shared exec vitest run
+
+  build-web:
+    name: Build web
+    runs-on: ubuntu-latest
+    env:
+      # Dummy values. Every process.env read in the web app happens inside a
+      # function, so the build never dereferences these -- it only needs them
+      # to exist. Real values live in the deployment environment.
+      NEXT_PUBLIC_SUPABASE_URL: https://ci.example.supabase.co
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-dummy-anon-key
+      SUPABASE_SERVICE_ROLE_KEY: ci-dummy-service-role-key
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+
+      - name: next build
+        run: pnpm --filter @skylite/web build
+
+  build-mobile:
+    name: Build mobile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+
+      # Generates the native projects from app.config.ts. It compiles nothing,
+      # so it needs no Android SDK or Xcode -- but it does catch a malformed
+      # config, a plugin that no longer resolves, and a missing asset, which is
+      # most of what breaks a mobile build.
+      #
+      # `prebuild` rewrites apps/mobile/package.json as a side effect. Harmless
+      # on an ephemeral runner; do not run it casually on a working tree.
+      - name: expo prebuild
+        working-directory: apps/mobile
+        run: npx expo prebuild --no-install
+
+  guardrails:
+    name: Guardrails
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+
+      # E2E_TEST_MODE disables the auth middleware and stubs both Supabase
+      # clients. It must never be set outside a throwaway preview.
+      - name: E2E_TEST_MODE is not set outside previews
+        run: node .github/scripts/check-e2e-test-mode.mjs
+
+      # createAdminClient() bypasses row-level security. Stop the population of
+      # unguarded call sites from growing. This is a heuristic grep with known
+      # blind spots -- it under-reports, never over-reports. See the script
+      # header for the exact gaps before trusting a green result.
+      - name: "Advisory ratchet: unguarded createAdminClient() call sites (see script header for known gaps)"
+        run: node .github/scripts/check-admin-client-guards.mjs
+
+  # Single required status check, so branch protection does not need updating
+  # every time a job is added or renamed.
+  ci:
+    name: CI
+    runs-on: ubuntu-latest
+    if: always()
+    needs: [lint, typecheck, unit, build-web, build-mobile, guardrails]
+    steps:
+      - name: Report
+        run: |
+          echo "lint:         ${{ needs.lint.result }}"
+          echo "typecheck:    ${{ needs.typecheck.result }}"
+          echo "unit:         ${{ needs.unit.result }}"
+          echo "build-web:    ${{ needs.build-web.result }}"
+          echo "build-mobile: ${{ needs.build-mobile.result }}"
+          echo "guardrails:   ${{ needs.guardrails.result }}"
+      - name: Fail if any job did not succeed
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1

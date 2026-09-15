@@ -87,29 +87,18 @@ test.describe('Auth -- Login page', () => {
   })
 })
 
-test.describe('Auth -- Unauthenticated redirect', () => {
-  // NOTE: These tests verify redirect behavior when NOT in E2E test mode.
-  // When running with E2E_TEST_MODE=true, the middleware skips auth checks,
-  // so these tests are skipped to avoid false failures.
-  // To test auth redirects, run the dev server without E2E_TEST_MODE.
-
-  test.skip(!!process.env.E2E_TEST_MODE, 'Skipped in E2E test mode -- middleware bypass is active')
-
-  test('visiting /calendar without auth redirects to /login', async ({ page }) => {
-    await page.goto('/calendar')
-    await expect(page).toHaveURL(/\/login/)
-  })
-
-  test('visiting /tasks without auth redirects to /login', async ({ page }) => {
-    await page.goto('/tasks')
-    await expect(page).toHaveURL(/\/login/)
-  })
-
-  test('visiting /lists without auth redirects to /login', async ({ page }) => {
-    await page.goto('/lists')
-    await expect(page).toHaveURL(/\/login/)
-  })
-})
+// The unauthenticated-redirect tests have moved to auth-gate.spec.ts.
+//
+// They used to live here behind
+// `test.skip(!!process.env.E2E_TEST_MODE, ...)` -- against a playwright.config
+// that always set E2E_TEST_MODE. So the only tests covering the auth gate, the
+// mechanism every other spec in this suite deliberately bypasses, were skipped
+// on every single run.
+//
+// They now run against a server started without the bypass, in the dedicated
+// `auth-gate` project:
+//
+//   PLAYWRIGHT_AUTH_GATE=1 npx playwright test
 
 test.describe('Auth -- Signup flow', () => {
   test('signup page loads', async ({ page }) => {
@@ -120,14 +109,18 @@ test.describe('Auth -- Signup flow', () => {
 })
 
 authTest.describe('Auth -- Logout', () => {
+  // The logout button lives in the sidebar, which is `hidden lg:flex` — it only
+  // renders at the `lg` breakpoint (1024px+). Pinning a desktop viewport for this
+  // block makes the expectation unconditional in both the `chromium` and `mobile`
+  // Playwright projects, instead of a runtime `isVisible()` check that let the
+  // test pass when the button was never rendered at all.
+  authTest.use({ viewport: { width: 1280, height: 720 } })
+
   authTest('logout button is visible in sidebar', async ({ authenticatedPage: page }) => {
     await page.goto('/calendar')
-    await page.waitForLoadState('networkidle')
-    // The sidebar may have a logout/sign-out button
-    const logoutButton = page.getByRole('button', { name: /Logout|Sign out/i })
-    // Only visible on desktop viewports
-    if (await logoutButton.isVisible().catch(() => false)) {
-      await expect(logoutButton).toBeVisible()
-    }
+
+    const sidebar = page.locator('aside')
+    await expect(sidebar).toBeVisible({ timeout: 10000 })
+    await expect(sidebar.getByRole('button', { name: 'Logout', exact: true })).toBeVisible()
   })
 })

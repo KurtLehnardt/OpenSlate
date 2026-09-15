@@ -30,6 +30,25 @@ Deno.serve(async (req) => {
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({
+        // DELIBERATELY still on Sonnet 4 while apps/web/src/lib/ai.ts moved to
+        // claude-sonnet-5. Do not bump this line on its own -- it will break
+        // the mobile recipe generator (apps/mobile/app/recipe/generate.tsx).
+        //
+        // The extraction below is `content[0].text`, which assumes the first
+        // content block is text. Sonnet 5 runs ADAPTIVE THINKING whenever the
+        // `thinking` parameter is omitted, as it is here, and then emits a
+        // `thinking` block FIRST. content[0] would have no `.text`, recipeText
+        // would fall back to '', the regex would not match, and every call
+        // would return "Failed to generate recipe" (500). Sonnet 4 does not
+        // think by default, so content[0] is the text block and this works.
+        //
+        // To migrate safely, both of these, together:
+        //   1. take the first TEXT block rather than the first block:
+        //        aiResult.content?.find((b) => b.type === 'text')?.text ?? ''
+        //   2. send `thinking: { type: 'disabled' }`, matching the
+        //      THINKING_OFF constant in apps/web/src/lib/ai.ts -- this is
+        //      mechanical JSON extraction, so thinking is billed output
+        //      tokens for no benefit.
         model: 'claude-sonnet-4-20250514',
         max_tokens: 2000,
         messages: [{

@@ -13,7 +13,9 @@ test.describe('Settings — Page structure', () => {
     const settings = new SettingsPage(page)
     await settings.goto()
 
-    const nameInput = page.getByLabel(/Household name|Name/i).first()
+    // The input is associated with <Label htmlFor="household-name">Household Name</Label>,
+    // so it can be addressed by its exact label instead of by index.
+    const nameInput = page.getByLabel('Household Name', { exact: true })
     await expect(nameInput).toBeVisible({ timeout: 10000 })
     await expect(nameInput).toBeEditable()
   })
@@ -24,21 +26,33 @@ test.describe('Settings — Theme', () => {
     const settings = new SettingsPage(page)
     await settings.goto()
 
-    await expect(page.getByText('Theme').first()).toBeVisible({ timeout: 10000 })
+    // exact: true is what removes the need for .first(): a substring match on
+    // "Theme" also hits the "Display Theme" card title.
+    await expect(page.getByText('Theme', { exact: true })).toBeVisible({ timeout: 10000 })
   })
 
   test('theme options include Light, Dark, High Contrast, Sepia, Pastel', async ({ authenticatedPage: page }) => {
     const settings = new SettingsPage(page)
     await settings.goto()
 
-    const themeSection = page.getByText('Theme').first()
-    await expect(themeSection).toBeVisible({ timeout: 10000 })
+    await expect(page.getByText('Theme', { exact: true })).toBeVisible({ timeout: 10000 })
 
-    const themeTrigger = page.locator('button[role="combobox"]').filter({ hasText: /Light|Dark|High Contrast|Sepia|Pastel|Auto/ }).first()
-    if (await themeTrigger.isVisible({ timeout: 3000 }).catch(() => false)) {
-      await themeTrigger.click()
-      await expect(page.getByRole('option', { name: /Light/i }).or(page.getByText('Light'))).toBeVisible({ timeout: 3000 })
-    }
+    // Scope the trigger to the card that owns it rather than indexing into the
+    // dozen select triggers this page renders.
+    const themeCard = page.locator('[data-slot="card"]').filter({ hasText: 'Display Theme' })
+    const themeTrigger = themeCard.locator('[data-slot="select-trigger"]')
+    await expect(themeTrigger).toBeVisible({ timeout: 10000 })
+
+    await themeTrigger.click()
+
+    // Base UI renders select items as role="option" in a portal. exact: true is
+    // load-bearing here: a substring match on "Light" also matches the
+    // "Pastel (Skylight)" option, which would be a strict-mode violation.
+    await expect(page.getByRole('option', { name: 'Light', exact: true })).toBeVisible({ timeout: 3000 })
+    await expect(page.getByRole('option', { name: 'Dark', exact: true })).toBeVisible()
+    await expect(page.getByRole('option', { name: 'High Contrast', exact: true })).toBeVisible()
+    await expect(page.getByRole('option', { name: 'Sepia', exact: true })).toBeVisible()
+    await expect(page.getByRole('option', { name: 'Pastel (Skylight)', exact: true })).toBeVisible()
   })
 })
 
@@ -47,7 +61,7 @@ test.describe('Settings — Timezone', () => {
     const settings = new SettingsPage(page)
     await settings.goto()
 
-    await expect(page.getByText('Timezone').first()).toBeVisible({ timeout: 10000 })
+    await expect(page.getByText('Timezone', { exact: true })).toBeVisible({ timeout: 10000 })
   })
 })
 
@@ -56,7 +70,8 @@ test.describe('Settings — Time format', () => {
     const settings = new SettingsPage(page)
     await settings.goto()
 
-    await expect(page.getByText(/Time format/i).first()).toBeVisible({ timeout: 10000 })
+    // The field's label is exactly "Time Format".
+    await expect(page.getByText('Time Format', { exact: true })).toBeVisible({ timeout: 10000 })
   })
 })
 
@@ -65,7 +80,7 @@ test.describe('Settings — Default event duration', () => {
     const settings = new SettingsPage(page)
     await settings.goto()
 
-    await expect(page.getByText(/Default event duration|Event duration/i).first()).toBeVisible({ timeout: 10000 })
+    await expect(page.getByText('Default Event Duration', { exact: true })).toBeVisible({ timeout: 10000 })
   })
 })
 
@@ -74,21 +89,23 @@ test.describe('Settings — Screensaver', () => {
     const settings = new SettingsPage(page)
     await settings.goto()
 
-    await expect(page.getByText(/Screensaver/i).first()).toBeVisible({ timeout: 10000 })
+    // "Screensaver" is the card title; exact matching keeps it from also picking
+    // up the card description and the labels beneath it.
+    await expect(page.getByText('Screensaver', { exact: true })).toBeVisible({ timeout: 10000 })
   })
 
   test('screensaver idle timeout setting is present', async ({ authenticatedPage: page }) => {
     const settings = new SettingsPage(page)
     await settings.goto()
 
-    await expect(page.getByText(/Idle timeout|idle/i).first()).toBeVisible({ timeout: 10000 })
+    await expect(page.getByText('Idle Timeout', { exact: true })).toBeVisible({ timeout: 10000 })
   })
 
   test('screensaver transition setting is present', async ({ authenticatedPage: page }) => {
     const settings = new SettingsPage(page)
     await settings.goto()
 
-    await expect(page.getByText(/Transition/i).first()).toBeVisible({ timeout: 10000 })
+    await expect(page.getByText('Transition Style', { exact: true })).toBeVisible({ timeout: 10000 })
   })
 })
 
@@ -97,7 +114,7 @@ test.describe('Settings — Parental lock PIN', () => {
     const settings = new SettingsPage(page)
     await settings.goto()
 
-    await expect(page.getByText(/Parental lock|Parental Lock/i).first()).toBeVisible({ timeout: 10000 })
+    await expect(page.getByText('Parental Lock', { exact: true })).toBeVisible({ timeout: 10000 })
   })
 
   test('set PIN button is visible when no PIN is set', async ({ authenticatedPage: page }) => {
@@ -112,7 +129,9 @@ test.describe('Settings — Parental lock PIN', () => {
     const settings = new SettingsPage(page)
     await settings.goto()
 
-    await expect(page.getByText(/lock is disabled|lock is enabled/i).first()).toBeVisible({ timeout: 10000 })
+    // One status line renders either wording; anchoring the whole phrase makes
+    // this a single match, so .first() is no longer needed to disambiguate.
+    await expect(page.getByText(/^Parental lock is (enabled|disabled)$/)).toBeVisible({ timeout: 10000 })
   })
 })
 
@@ -121,7 +140,11 @@ test.describe('Settings — Save', () => {
     const settings = new SettingsPage(page)
     await settings.goto()
 
-    const saveBtn = page.getByRole('button', { name: /Save/i }).first()
+    // NOTE: the settings form auto-saves — the only /Save/ button in this tree is
+    // "Save PIN", which renders solely inside the PIN dialog. Dropping .first()
+    // does not change the outcome (the match set is the same), but it stops the
+    // selector from pretending to pick between candidates.
+    const saveBtn = page.getByRole('button', { name: /Save/i })
     await expect(saveBtn).toBeVisible({ timeout: 10000 })
   })
 })
@@ -131,7 +154,7 @@ test.describe('Settings — Sleep schedule', () => {
     const settings = new SettingsPage(page)
     await settings.goto()
 
-    await expect(page.getByText(/Sleep schedule|Sleep mode/i).first()).toBeVisible({ timeout: 10000 })
+    await expect(page.getByText('Sleep Mode', { exact: true })).toBeVisible({ timeout: 10000 })
   })
 })
 
@@ -140,6 +163,6 @@ test.describe('Settings — Delivery service', () => {
     const settings = new SettingsPage(page)
     await settings.goto()
 
-    await expect(page.getByText(/Delivery service|Grocery/i).first()).toBeVisible({ timeout: 10000 })
+    await expect(page.getByText('Grocery Delivery', { exact: true })).toBeVisible({ timeout: 10000 })
   })
 })

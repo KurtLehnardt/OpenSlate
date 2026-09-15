@@ -8,9 +8,20 @@ import {
   PanResponder,
   useWindowDimensions,
 } from 'react-native'
+import { Ionicons } from '@expo/vector-icons'
+import { toHouseholdTime } from '@skylite/shared'
+import { useAppTheme } from '../../theme'
+
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const SWIPE_THRESHOLD = 50
 const MAX_DOTS = 3
+
+/** Multi-day bar geometry. Bars stack in lanes so they never overlap. */
+const BAR_HEIGHT = 14
+const BAR_GAP = 2
+const BAR_LANE_HEIGHT = BAR_HEIGHT + BAR_GAP
+const BAR_TOP_OFFSET = 22
+const MAX_BAR_LANES = 2
 
 interface CalendarEvent {
   id: string
@@ -32,6 +43,21 @@ interface MonthViewProps {
   householdTimezone?: string
   currentMonth: Date
   onMonthChange: (date: Date) => void
+}
+
+interface Cell {
+  day: number | null
+  date: Date | null
+}
+
+/** A multi-day event clipped to one week row, placed in a non-overlapping lane. */
+interface RowBar {
+  event: CalendarEvent
+  startCol: number
+  span: number
+  lane: number
+  continuesBefore: boolean
+  continuesAfter: boolean
 }
 
 function getDaysInMonth(year: number, month: number): number {
@@ -67,42 +93,8 @@ function formatDateLabel(date: Date, eventCount: number): string {
   return `${months[date.getMonth()]} ${date.getDate()}, ${eventCount} ${suffix}`
 }
 
-function getEventColor(event: CalendarEvent): string {
-  return event.color_override || event.members?.color || '#3B82F6'
-}
-
-/** Check if an event spans the given date (multi-day) */
-function eventSpansDate(event: CalendarEvent, date: Date): boolean {
-  const start = new Date(event.start_time)
-  const end = event.end_time ? new Date(event.end_time) : start
-  const dayStart = new Date(date.getFullYear(), date.getMonth(), date.getDate())
-  const dayEnd = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 23, 59, 59)
-  return start <= dayEnd && end >= dayStart
-}
-
-/** Check if this date is the start of a multi-day event */
-function isMultiDayEventStart(event: CalendarEvent, date: Date): boolean {
-  if (!event.end_time) return false
-  const start = new Date(event.start_time)
-  const end = new Date(event.end_time)
-  if (isSameDay(start, end)) return false
-  return isSameDay(start, date)
-}
-
-/** Get the number of days a multi-day event spans from this date */
-function getMultiDaySpan(event: CalendarEvent, date: Date, maxCols: number): number {
-  if (!event.end_time) return 1
-  const end = new Date(event.end_time)
-  const dayOfWeek = date.getDay()
-  const remainingInRow = 7 - dayOfWeek
-  let span = 1
-  const cursor = new Date(date)
-  while (span < remainingInRow && span < maxCols) {
-    cursor.setDate(cursor.getDate() + 1)
-    if (cursor > end) break
-    span++
-  }
-  return span
+function getEventColor(event: CalendarEvent, fallback: string): string {
+  return event.color_override || event.members?.color || fallback
 }
 
 export default function MonthView({
@@ -116,11 +108,38 @@ export default function MonthView({
   onMonthChange,
 }: MonthViewProps) {
   const { width: screenWidth } = useWindowDimensions()
+  const { accent, colors } = useAppTheme()
   const translateX = useRef(new Animated.Value(0)).current
-  const today = useMemo(() => new Date(), [])
 
   const year = currentMonth.getFullYear()
   const month = currentMonth.getMonth()
+
+  /**
+   * Re-express a UTC instant as wall-clock time in the household's timezone.
+   *
+   * Without this, two members in different zones disagree about which calendar
+   * day an event lands on: an 8 PM Pacific event is already "tomorrow" for a
+   * member whose device is in London. The returned Date carries the household's
+   * wall-clock fields in local slots, so it can be compared against the
+   * device-local midnights used to build the grid.
+   */
+  const toHouseholdDate = useCallback(
+    (iso: string): Date => {
+      const d = new Date(iso)
+      if (!householdTimezone || Number.isNaN(d.getTime())) return d
+      try {
+        return toHouseholdTime(d, householdTimezone)
+      } catch {
+        return d
+      }
+    },
+    [householdTimezone]
+  )
+
+  const today = useMemo(
+    () => toHouseholdDate(new Date().toISOString()),
+    [toHouseholdDate]
+  )
 
   const navigateMonth = useCallback(
     (delta: number) => {
@@ -135,7 +154,7 @@ export default function MonthView({
         translateX.setValue(0)
       })
     },
-    [year, month, onMonthChange, translateX]
+    [year, month, onMonthChange, translateX, screenWidth]
   )
 
   const panResponder = useMemo(
@@ -153,33 +172,54 @@ export default function MonthView({
     [navigateMonth]
   )
 
+  /** Events with household-local start/end resolved once. */
+  const resolved = useMemo(
+    () =>
+      events.map((event) => {
+        const start = toHouseholdDate(event.start_time)
+        const end = event.end_time ? toHouseholdDate(event.end_time) : start
+        return {
+          event,
+          start,
+          end: end < start ? start : end,
+          isMultiDay: !!event.end_time && !isSameDay(start, end),
+        }
+      }),
+    [events, toHouseholdDate]
+  )
+
   // Build events-by-date lookup
   const eventsByDate = useMemo(() => {
     const map: Record<string, CalendarEvent[]> = {}
     const daysInMonth = getDaysInMonth(year, month)
     for (let d = 1; d <= daysInMonth; d++) {
-      const date = new Date(year, month, d)
-      const key = `${year}-${month}-${d}`
-      map[key] = events.filter((e) => eventSpansDate(e, date))
+      const dayStart = new Date(year, month, d)
+      const dayEnd = new Date(year, month, d, 23, 59, 59)
+      map[`${year}-${month}-${d}`] = resolved
+        .filter((r) => r.start <= dayEnd && r.end >= dayStart)
+        .map((r) => r.event)
     }
     return map
-  }, [events, year, month])
+  }, [resolved, year, month])
 
-  // Multi-day events for bar rendering
-  const multiDayEvents = useMemo(() => {
-    return events.filter((e) => {
-      if (!e.end_time) return false
-      const start = new Date(e.start_time)
-      const end = new Date(e.end_time)
-      return !isSameDay(start, end)
-    })
-  }, [events])
+  const singleDayByDate = useMemo(() => {
+    const map: Record<string, CalendarEvent[]> = {}
+    const daysInMonth = getDaysInMonth(year, month)
+    for (let d = 1; d <= daysInMonth; d++) {
+      const dayStart = new Date(year, month, d)
+      const dayEnd = new Date(year, month, d, 23, 59, 59)
+      map[`${year}-${month}-${d}`] = resolved
+        .filter((r) => !r.isMultiDay && r.start <= dayEnd && r.end >= dayStart)
+        .map((r) => r.event)
+    }
+    return map
+  }, [resolved, year, month])
 
   // Build grid rows
   const rows = useMemo(() => {
     const daysInMonth = getDaysInMonth(year, month)
     const firstDay = getFirstDayOfWeek(year, month)
-    const cells: Array<{ day: number | null; date: Date | null }> = []
+    const cells: Cell[] = []
 
     // Leading blanks
     for (let i = 0; i < firstDay; i++) {
@@ -193,48 +233,106 @@ export default function MonthView({
       cells.push({ day: null, date: null })
     }
 
-    const result: Array<Array<{ day: number | null; date: Date | null }>> = []
+    const result: Cell[][] = []
     for (let i = 0; i < cells.length; i += 7) {
       result.push(cells.slice(i, i + 7))
     }
     return result
   }, [year, month])
 
-  const renderMultiDayBars = useCallback(
-    (row: Array<{ day: number | null; date: Date | null }>) => {
-      const bars: React.ReactNode[] = []
-      const cellWidth = (screenWidth - 16) / 7
+  /**
+   * Lay out multi-day bars per week row.
+   *
+   * Two things the old version got wrong: every bar was absolutely positioned
+   * with no `top`, so overlapping bars rendered exactly on top of one another;
+   * and a bar was only emitted on the event's true start day, so an event
+   * crossing a week boundary vanished from the second week. Here each row gets
+   * its own clipped segment, and segments are packed into lanes so they stack.
+   */
+  const barsByRow = useMemo(() => {
+    const multiDay = resolved.filter((r) => r.isMultiDay)
 
-      for (const event of multiDayEvents) {
-        for (let col = 0; col < 7; col++) {
-          const cell = row[col]
-          if (!cell.date) continue
-          if (isMultiDayEventStart(event, cell.date)) {
-            const span = getMultiDaySpan(event, cell.date, 7 - col)
-            bars.push(
-              <View
-                key={`bar-${event.id}-${cell.day}`}
-                style={[
-                  styles.multiDayBar,
-                  {
-                    left: col * cellWidth + 2,
-                    width: span * cellWidth - 4,
-                    backgroundColor: getEventColor(event),
-                  },
-                ]}
-              >
-                <Text style={styles.multiDayBarText} numberOfLines={1}>
-                  {event.title}
-                </Text>
-              </View>
-            )
+    return rows.map((row) => {
+      const firstCell = row.find((c) => c.date)
+      const lastCell = [...row].reverse().find((c) => c.date)
+      if (!firstCell?.date || !lastCell?.date) return [] as RowBar[]
+
+      const rowStart = new Date(
+        firstCell.date.getFullYear(),
+        firstCell.date.getMonth(),
+        firstCell.date.getDate()
+      )
+      const rowEnd = new Date(
+        lastCell.date.getFullYear(),
+        lastCell.date.getMonth(),
+        lastCell.date.getDate(),
+        23, 59, 59
+      )
+
+      const segments: Omit<RowBar, 'lane'>[] = []
+
+      for (const { event, start, end } of multiDay) {
+        if (start > rowEnd || end < rowStart) continue
+
+        // Clip the event to this row, then translate to column indices.
+        let startCol = -1
+        let endCol = -1
+        row.forEach((cell, col) => {
+          if (!cell.date) return
+          const cellStart = new Date(
+            cell.date.getFullYear(),
+            cell.date.getMonth(),
+            cell.date.getDate()
+          )
+          const cellEnd = new Date(
+            cell.date.getFullYear(),
+            cell.date.getMonth(),
+            cell.date.getDate(),
+            23, 59, 59
+          )
+          if (start <= cellEnd && end >= cellStart) {
+            if (startCol === -1) startCol = col
+            endCol = col
           }
-        }
+        })
+        if (startCol === -1) continue
+
+        segments.push({
+          event,
+          startCol,
+          span: endCol - startCol + 1,
+          continuesBefore: start < rowStart,
+          continuesAfter: end > rowEnd,
+        })
       }
-      return bars
-    },
-    [multiDayEvents]
-  )
+
+      // Longest-first within a start column keeps the layout stable.
+      segments.sort((a, b) => a.startCol - b.startCol || b.span - a.span)
+
+      const laneFreeFrom: number[] = []
+      const placed: RowBar[] = []
+      for (const seg of segments) {
+        let lane = 0
+        while (lane < laneFreeFrom.length && laneFreeFrom[lane] > seg.startCol) lane++
+        if (lane >= MAX_BAR_LANES) continue // overflow is surfaced by the "+N" dot count
+        laneFreeFrom[lane] = seg.startCol + seg.span
+        placed.push({ ...seg, lane })
+      }
+      return placed
+    })
+  }, [resolved, rows])
+
+  /** Tallest lane stack in the month — drives how much headroom cells reserve. */
+  const laneCount = useMemo(() => {
+    let max = 0
+    for (const bars of barsByRow) {
+      for (const bar of bars) max = Math.max(max, bar.lane + 1)
+    }
+    return max
+  }, [barsByRow])
+
+  const barAreaHeight = laneCount * BAR_LANE_HEIGHT
+  const cellWidth = (screenWidth - 16) / 7
 
   return (
     <View style={styles.container}>
@@ -246,7 +344,7 @@ export default function MonthView({
           accessibilityLabel="Previous month"
           accessibilityRole="button"
         >
-          <Text style={styles.navButtonText}>{'<'}</Text>
+          <Ionicons name="chevron-back" size={22} color={accent} />
         </TouchableOpacity>
         <Text style={styles.monthTitle} accessibilityRole="header">
           {formatMonthYear(currentMonth)}
@@ -257,7 +355,7 @@ export default function MonthView({
           accessibilityLabel="Next month"
           accessibilityRole="button"
         >
-          <Text style={styles.navButtonText}>{'>'}</Text>
+          <Ionicons name="chevron-forward" size={22} color={accent} />
         </TouchableOpacity>
       </View>
 
@@ -277,22 +375,54 @@ export default function MonthView({
       >
         {rows.map((row, rowIndex) => (
           <View key={rowIndex} style={styles.weekRow}>
-            {/* Multi-day bars */}
-            <View style={styles.multiDayBarContainer}>
-              {renderMultiDayBars(row)}
-            </View>
+            {/* Multi-day bars, one lane per overlapping event */}
+            {barAreaHeight > 0 && (
+              <View
+                style={[styles.multiDayBarContainer, { height: barAreaHeight }]}
+                pointerEvents="box-none"
+              >
+                {barsByRow[rowIndex].map((bar) => (
+                  <TouchableOpacity
+                    key={`bar-${bar.event.id}-${rowIndex}-${bar.startCol}`}
+                    style={[
+                      styles.multiDayBar,
+                      {
+                        top: bar.lane * BAR_LANE_HEIGHT,
+                        left: bar.startCol * cellWidth + 2,
+                        width: bar.span * cellWidth - 4,
+                        backgroundColor: getEventColor(bar.event, accent),
+                      },
+                      bar.continuesBefore && styles.barContinuesBefore,
+                      bar.continuesAfter && styles.barContinuesAfter,
+                    ]}
+                    onPress={() => onSelectEvent?.(bar.event)}
+                    disabled={!onSelectEvent}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${bar.event.title}, multi-day event${
+                      bar.continuesBefore ? ', continued from previous week' : ''
+                    }${bar.continuesAfter ? ', continues next week' : ''}`}
+                  >
+                    <Text style={styles.multiDayBarText} numberOfLines={1}>
+                      {bar.continuesBefore ? `… ${bar.event.title}` : bar.event.title}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
 
             {row.map((cell, colIndex) => {
               if (!cell.date || cell.day === null) {
-                return <View key={colIndex} style={styles.dayCell} />
+                return (
+                  <View
+                    key={colIndex}
+                    style={[styles.dayCell, { minHeight: 56 + barAreaHeight }]}
+                  />
+                )
               }
 
               const key = `${year}-${month}-${cell.day}`
               const dayEvents = eventsByDate[key] || []
-              const singleDayEvents = dayEvents.filter((e) => {
-                if (!e.end_time) return true
-                return isSameDay(new Date(e.start_time), new Date(e.end_time))
-              })
+              const singleDayEvents = singleDayByDate[key] || []
               const isToday = isSameDay(cell.date, today)
               const isSelected = isSameDay(cell.date, selectedDate)
               const eventCount = dayEvents.length
@@ -302,8 +432,9 @@ export default function MonthView({
                   key={colIndex}
                   style={[
                     styles.dayCell,
-                    isToday && styles.todayCell,
-                    isSelected && styles.selectedCell,
+                    { minHeight: 56 + barAreaHeight },
+                    isToday && [styles.roundedCell, { backgroundColor: colors.primaryLight }],
+                    isSelected && [styles.roundedCell, { backgroundColor: colors.primarySelected }],
                   ]}
                   onPress={() => onSelectDate(cell.date!)}
                   onLongPress={() => onQuickCreate(cell.date!)}
@@ -314,19 +445,20 @@ export default function MonthView({
                   <Text
                     style={[
                       styles.dayNumber,
-                      isToday && styles.todayNumber,
-                      isSelected && styles.selectedNumber,
+                      isToday && { color: accent, fontWeight: '700' },
+                      isSelected && { color: accent, fontWeight: '700' },
                     ]}
                   >
                     {cell.day}
                   </Text>
-                  <View style={styles.dotContainer}>
+                  {/* Push dots clear of the bar lanes above them */}
+                  <View style={[styles.dotContainer, { marginTop: 2 + barAreaHeight }]}>
                     {singleDayEvents.slice(0, MAX_DOTS).map((event) => (
                       <View
                         key={event.id}
                         style={[
                           styles.eventDot,
-                          { backgroundColor: getEventColor(event) },
+                          { backgroundColor: getEventColor(event, accent) },
                         ]}
                       />
                     ))}
@@ -362,11 +494,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  navButtonText: {
-    fontSize: 20,
-    fontWeight: '600',
-    color: '#3B82F6',
-  },
   monthTitle: {
     fontSize: 18,
     fontWeight: '700',
@@ -393,18 +520,25 @@ const styles = StyleSheet.create({
   },
   multiDayBarContainer: {
     position: 'absolute',
-    top: 22,
+    top: BAR_TOP_OFFSET,
     left: 8,
     right: 8,
-    height: 16,
     zIndex: 1,
   },
   multiDayBar: {
     position: 'absolute',
-    height: 14,
+    height: BAR_HEIGHT,
     borderRadius: 3,
     paddingHorizontal: 4,
     justifyContent: 'center',
+  },
+  barContinuesBefore: {
+    borderTopLeftRadius: 0,
+    borderBottomLeftRadius: 0,
+  },
+  barContinuesAfter: {
+    borderTopRightRadius: 0,
+    borderBottomRightRadius: 0,
   },
   multiDayBarText: {
     fontSize: 9,
@@ -413,17 +547,11 @@ const styles = StyleSheet.create({
   },
   dayCell: {
     flex: 1,
-    minHeight: 56,
     alignItems: 'center',
     paddingTop: 4,
     paddingBottom: 2,
   },
-  todayCell: {
-    backgroundColor: '#EFF6FF',
-    borderRadius: 8,
-  },
-  selectedCell: {
-    backgroundColor: '#DBEAFE',
+  roundedCell: {
     borderRadius: 8,
   },
   dayNumber: {
@@ -431,17 +559,8 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     color: '#333',
   },
-  todayNumber: {
-    color: '#3B82F6',
-    fontWeight: '700',
-  },
-  selectedNumber: {
-    color: '#1D4ED8',
-    fontWeight: '700',
-  },
   dotContainer: {
     flexDirection: 'row',
-    marginTop: 2,
     gap: 2,
   },
   eventDot: {
