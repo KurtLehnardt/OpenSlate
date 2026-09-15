@@ -17,10 +17,21 @@ function getClient(): Anthropic {
     if (!apiKey) throw new Error('ANTHROPIC_API_KEY not configured')
     client = new Anthropic({
       apiKey,
-      // The SDK default is 2. A single user click could therefore bill three
-      // full requests while consuming only one quota slot. Retry policy belongs
-      // to the caller, which owns the quota accounting.
-      maxRetries: 0,
+      // This was 0, on the rationale that SDK retries cause "3x billing per
+      // click". That rationale was wrong. The SDK retries ONLY 408, 409, 429,
+      // 5xx and connection errors -- a request that fails with any of those
+      // returned no completion, so none of them is billable. Setting 0 bought
+      // exactly nothing and removed all error recovery, turning a transient
+      // 429 (rate limit) or 529 (overloaded) into a hard user-visible failure
+      // for meal planning, recipe generation and magic import.
+      //
+      // 1 rather than the SDK default of 2: one retry recovers essentially all
+      // transient blips, while capping a single user click at two attempts.
+      // That bounds the worst-case wall clock, which matters because these are
+      // non-streaming calls with max_tokens up to 14336 -- the SDK stretches
+      // its own timeout for large non-streaming requests, and a retried
+      // timeout would stack on top of it.
+      maxRetries: 1,
     })
   }
   return client
