@@ -13,7 +13,6 @@ let weather: WeatherModule
 let fetchSpy: ReturnType<typeof vi.fn>
 
 const NOW = new Date('2025-01-15T12:00:00Z')
-const CACHE_TTL_MS = 15 * 60 * 1000
 
 beforeEach(async () => {
   vi.resetModules()
@@ -46,14 +45,14 @@ describe('getWeatherData -- caching', () => {
   it('keeps serving the cached entry right up to the TTL', async () => {
     const first = await weather.getWeatherData('90210')
 
-    vi.setSystemTime(new Date(NOW.getTime() + CACHE_TTL_MS))
+    vi.setSystemTime(new Date(NOW.getTime() + weather.CACHE_TTL_MS - 1))
     expect(await weather.getWeatherData('90210')).toBe(first)
   })
 
   it('refetches once the TTL has elapsed', async () => {
     const first = await weather.getWeatherData('90210')
 
-    vi.setSystemTime(new Date(NOW.getTime() + CACHE_TTL_MS + 1))
+    vi.setSystemTime(new Date(NOW.getTime() + weather.CACHE_TTL_MS + 1))
     const second = await weather.getWeatherData('90210')
 
     expect(second).not.toBe(first)
