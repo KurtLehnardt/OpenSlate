@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect, useCallback } from 'react'
+import Image from 'next/image'
 import { Trash2, FolderInput, X, Check, Play, CheckSquare, Loader2, ImageIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
@@ -234,6 +235,7 @@ export function PhotoGrid({ media, albums, householdId, onChanged }: PhotoGridPr
                 src={item.thumbnailUrl || item.url}
                 alt={`Photo from ${new Date(item.created_at).toLocaleDateString()}`}
                 className="size-full object-cover"
+                optimizedWidth={384}
               />
               {/* Video play icon overlay */}
               {isVideo(item) && (
@@ -321,14 +323,46 @@ export function PhotoGrid({ media, albums, householdId, onChanged }: PhotoGridPr
 // ---------------------------------------------------------------------------
 // Image with loading spinner — shows spinner until image fully loads
 // ---------------------------------------------------------------------------
+/**
+ * Hosts next/image is configured to optimise (see next.config.ts
+ * images.remotePatterns). Anything else falls back to a plain <img>, so a
+ * misconfigured or missing remotePattern degrades to today's behaviour instead
+ * of throwing on every tile.
+ */
+const OPTIMISABLE_HOSTS: string[] = (() => {
+  const hosts = ['lh3.googleusercontent.com']
+  try {
+    const raw = process.env.NEXT_PUBLIC_SUPABASE_URL
+    if (raw) hosts.push(new URL(raw).hostname)
+  } catch {
+    // Leave the Supabase host out; those tiles use the plain <img> path.
+  }
+  return hosts
+})()
+
+function canOptimise(src: string): boolean {
+  try {
+    return OPTIMISABLE_HOSTS.includes(new URL(src).hostname)
+  } catch {
+    return false
+  }
+}
+
 function LoadingImage({
   src,
   alt,
   className,
+  /**
+   * Rendered width hint for the optimizer. Grid tiles are small; without this
+   * a missing thumbnail_path meant downloading the full-size original (~2 MB)
+   * for a ~160px square — a 200-photo grid pulled ~400 MB instead of ~7 MB.
+   */
+  optimizedWidth,
 }: {
   src: string
   alt: string
   className?: string
+  optimizedWidth?: number
 }) {
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState(false)
@@ -364,15 +398,29 @@ function LoadingImage({
           <ImageIcon className="size-6 text-muted-foreground/50" />
         </div>
       )}
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src={src}
-        alt={alt}
-        className={`${className || ''} ${loaded ? 'opacity-100' : 'opacity-0'} transition-opacity duration-300`}
-        loading="lazy"
-        onLoad={() => setLoaded(true)}
-        onError={() => { setError(true); setLoaded(true) }}
-      />
+      {optimizedWidth && canOptimise(src) ? (
+        <Image
+          src={src}
+          alt={alt}
+          width={optimizedWidth}
+          height={optimizedWidth}
+          sizes={`${optimizedWidth}px`}
+          className={`${className || ''} ${loaded ? 'opacity-100' : 'opacity-0'} transition-opacity duration-300`}
+          loading="lazy"
+          onLoad={() => setLoaded(true)}
+          onError={() => { setError(true); setLoaded(true) }}
+        />
+      ) : (
+        /* eslint-disable-next-line @next/next/no-img-element */
+        <img
+          src={src}
+          alt={alt}
+          className={`${className || ''} ${loaded ? 'opacity-100' : 'opacity-0'} transition-opacity duration-300`}
+          loading="lazy"
+          onLoad={() => setLoaded(true)}
+          onError={() => { setError(true); setLoaded(true) }}
+        />
+      )}
     </div>
   )
 }
