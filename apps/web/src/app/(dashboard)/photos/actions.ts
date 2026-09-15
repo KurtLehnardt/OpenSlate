@@ -512,9 +512,13 @@ export async function getScreensaverPhotos(householdId: string) {
     (media ?? []).map(async (m: any) => {
       // Google Photos reference — use baseUrl with size param
       if (m.google_photos_id && m.google_photos_base_url) {
+        const googleUrl = `${m.google_photos_base_url}=w2048-h2048`
         return {
           ...m,
-          url: `${m.google_photos_base_url}=w2048-h2048`,
+          url: googleUrl,
+          // Google does its own sizing; no Supabase transform, nothing to fall
+          // back from. Same URL so the client's fallback is a no-op.
+          original_url: googleUrl,
           thumbnail_url: `${m.google_photos_base_url}=w400-h400-c`, // cropped thumbnail
         }
       }
@@ -541,22 +545,48 @@ export async function getScreensaverPhotos(householdId: string) {
        */
       const isVideo = m.type === 'video'
 
-      const [{ data: urlData }, { data: thumbUrlData }] = await Promise.all([
-        admin.storage
-          .from('media')
-          .createSignedUrl(
-            m.storage_path,
-            3600,
-            isVideo ? undefined : { transform: { width: SCREENSAVER_WIDTH } }
-          ),
-        m.thumbnail_path
-          ? admin.storage.from('media').createSignedUrl(m.thumbnail_path, 3600)
-          : Promise.resolve({ data: null }),
-      ])
+      /**
+       * Both URLs are signed, not just the transformed one.
+       *
+       * Supabase Storage image transformations are a **paid feature** — Pro
+       * plan and above. On Free the `/render/image/` endpoint rejects, and
+       * since signing is a local-ish operation that succeeds either way, the
+       * server cannot tell which case it is in without making a real request.
+       * Shipping only the transformed URL would therefore trade a cost problem
+       * for a blank wall display on a Free project, which is strictly worse.
+       *
+       * So the client gets both and swaps to `original_url` if the transformed
+       * one fails to load (see PhotoSlide in components/screensaver). That
+       * makes the change a pure win on Pro and an exact no-op on Free.
+       *
+       * Signing costs no egress — it is the fetch that costs — so the second
+       * signature is close to free.
+       */
+      const [{ data: urlData }, { data: originalUrlData }, { data: thumbUrlData }] =
+        await Promise.all([
+          admin.storage
+            .from('media')
+            .createSignedUrl(
+              m.storage_path,
+              3600,
+              isVideo ? undefined : { transform: { width: SCREENSAVER_WIDTH } }
+            ),
+          // Untransformed fallback. Skipped for videos, whose primary URL is
+          // already untransformed — nothing to fall back from.
+          isVideo
+            ? Promise.resolve({ data: null })
+            : admin.storage.from('media').createSignedUrl(m.storage_path, 3600),
+          m.thumbnail_path
+            ? admin.storage.from('media').createSignedUrl(m.thumbnail_path, 3600)
+            : Promise.resolve({ data: null }),
+        ])
+
+      const url = urlData?.signedUrl ?? null
 
       return {
         ...m,
-        url: urlData?.signedUrl ?? null,
+        url,
+        original_url: originalUrlData?.signedUrl ?? url,
         thumbnail_url: thumbUrlData?.signedUrl ?? null,
       }
     })

@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useScreensaverContext, type TransitionStyle, type ScreensaverPhoto } from '@/lib/hooks/use-screensaver'
 import { useHousehold } from '@/lib/hooks/use-household'
+import { warnTransformFallback } from '@/lib/image-transform'
 import { Volume2, VolumeX } from 'lucide-react'
 
 // ---------------------------------------------------------------------------
@@ -62,10 +63,43 @@ function PhotoSlide({
   transition: TransitionStyle
   zIndex: number
 }) {
+  /**
+   * The URL whose transformed rendition failed, if any.
+   *
+   * Compared against the *current* `photo.url` rather than held as a boolean:
+   * the two slots are long-lived component instances whose `photo` prop
+   * changes on every advance, so a boolean would leak one photo's failure onto
+   * the next. Comparing URLs makes the reset automatic and needs no `key` and
+   * no state update inside an effect.
+   */
+  const [failedUrl, setFailedUrl] = useState<string | null>(null)
+
+  const fallbackUrl = photo.original_url
+  const hasFallback = !!fallbackUrl && fallbackUrl !== photo.url
+  const src = hasFallback && failedUrl === photo.url ? fallbackUrl : photo.url
+
+  /**
+   * A CSS `background-image` reports no load or error events, so probe the URL
+   * with an Image first. The browser serves both from the same cache entry, so
+   * this is not a second download.
+   */
+  useEffect(() => {
+    if (!hasFallback) return
+    const probe = new Image()
+    probe.onerror = () => {
+      warnTransformFallback('screensaver')
+      setFailedUrl(photo.url)
+    }
+    probe.src = photo.url
+    return () => {
+      probe.onerror = null
+    }
+  }, [photo.url, hasFallback])
+
   const baseStyle: React.CSSProperties = {
     position: 'absolute',
     inset: 0,
-    backgroundImage: `url(${photo.url})`,
+    backgroundImage: `url(${src})`,
     backgroundSize: 'cover',
     backgroundPosition: 'center',
     backgroundRepeat: 'no-repeat',
