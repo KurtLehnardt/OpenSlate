@@ -8,11 +8,12 @@ import {
   ScrollView,
   Alert,
   ActivityIndicator,
-  FlatList,
 } from 'react-native'
 import { useHousehold, Member } from '../../contexts/HouseholdContext'
 import { ParentalLock } from '../../components/ParentalLock'
+import { InviteMemberModal } from '../../components/household/InviteMemberModal'
 import { queueMutation } from '../../lib/offline-queue'
+import { useAppTheme } from '../../theme'
 
 const TIMEZONE_OPTIONS = [
   'America/New_York',
@@ -31,6 +32,7 @@ const DURATION_OPTIONS = [15, 30, 45, 60, 90, 120]
 
 export default function HouseholdSettingsScreen() {
   const { household, members, currentMember, refresh } = useHousehold()
+  const { accent, colors } = useAppTheme()
   const [name, setName] = useState(household?.name ?? '')
   const [timezone, setTimezone] = useState(household?.timezone ?? 'America/New_York')
   const [defaultDuration, setDefaultDuration] = useState<number>(
@@ -38,6 +40,7 @@ export default function HouseholdSettingsScreen() {
   )
   const [saving, setSaving] = useState(false)
   const [showInviteLock, setShowInviteLock] = useState(false)
+  const [showInviteForm, setShowInviteForm] = useState(false)
 
   const isAdmin = currentMember?.role === 'admin'
 
@@ -81,20 +84,21 @@ export default function HouseholdSettingsScreen() {
   const roleColor = (role: string) => {
     switch (role) {
       case 'admin':
-        return '#4F46E5'
+        return accent
       case 'child':
-        return '#F59E0B'
+        return colors.warning
       default:
-        return '#10B981'
+        return colors.success
     }
   }
 
   const renderMember = ({ item }: { item: Member }) => (
     <View
       style={styles.memberRow}
+      accessible
       accessibilityLabel={`${item.name}, ${roleLabel(item.role)}`}
     >
-      <View style={[styles.memberAvatar, { backgroundColor: item.color ?? '#999' }]}>
+      <View style={[styles.memberAvatar, { backgroundColor: item.color ?? colors.textTertiary }]}>
         <Text style={styles.memberInitial}>{item.name[0].toUpperCase()}</Text>
       </View>
       <View style={styles.memberInfo}>
@@ -118,8 +122,6 @@ export default function HouseholdSettingsScreen() {
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      <Text style={styles.screenTitle}>Household Settings</Text>
-
       {/* Household Name */}
       <View style={styles.field}>
         <Text style={styles.label}>Household Name</Text>
@@ -145,7 +147,7 @@ export default function HouseholdSettingsScreen() {
                   key={tz}
                   style={[
                     styles.chip,
-                    timezone === tz && styles.chipActive,
+                    timezone === tz && { backgroundColor: accent },
                     !isAdmin && styles.chipDisabled,
                   ]}
                   onPress={() => isAdmin && setTimezone(tz)}
@@ -178,7 +180,7 @@ export default function HouseholdSettingsScreen() {
               key={mins}
               style={[
                 styles.chip,
-                defaultDuration === mins && styles.chipActive,
+                defaultDuration === mins && { backgroundColor: accent },
                 !isAdmin && styles.chipDisabled,
               ]}
               onPress={() => isAdmin && setDefaultDuration(mins)}
@@ -203,7 +205,7 @@ export default function HouseholdSettingsScreen() {
       {/* Save Button (admin only) */}
       {isAdmin && (
         <TouchableOpacity
-          style={[styles.saveButton, saving && styles.saveDisabled]}
+          style={[styles.saveButton, { backgroundColor: accent }, saving && styles.saveDisabled]}
           onPress={handleSave}
           disabled={saving}
           accessibilityLabel="Save household settings"
@@ -223,12 +225,12 @@ export default function HouseholdSettingsScreen() {
           <Text style={styles.sectionTitle}>Members ({members.length})</Text>
           {isAdmin && (
             <TouchableOpacity
-              style={styles.inviteButton}
+              style={[styles.inviteButton, { backgroundColor: colors.primaryLight }]}
               onPress={() => setShowInviteLock(true)}
               accessibilityLabel="Invite a new member"
               accessibilityRole="button"
             >
-              <Text style={styles.inviteButtonText}>+ Invite</Text>
+              <Text style={[styles.inviteButtonText, { color: accent }]}>+ Invite</Text>
             </TouchableOpacity>
           )}
         </View>
@@ -243,9 +245,14 @@ export default function HouseholdSettingsScreen() {
         title="Invite Member"
         onUnlock={() => {
           setShowInviteLock(false)
-          Alert.alert('Invite', 'Member invitation flow coming soon.')
+          setShowInviteForm(true)
         }}
         onCancel={() => setShowInviteLock(false)}
+      />
+
+      <InviteMemberModal
+        visible={showInviteForm}
+        onClose={() => setShowInviteForm(false)}
       />
     </ScrollView>
   )
@@ -259,11 +266,6 @@ const styles = StyleSheet.create({
   content: {
     padding: 20,
     paddingBottom: 40,
-  },
-  screenTitle: {
-    fontSize: 28,
-    fontWeight: '700',
-    marginBottom: 24,
   },
   field: {
     marginBottom: 20,
@@ -300,9 +302,6 @@ const styles = StyleSheet.create({
     minHeight: 44,
     justifyContent: 'center',
   },
-  chipActive: {
-    backgroundColor: '#4F46E5',
-  },
   chipDisabled: {
     opacity: 0.6,
   },
@@ -315,7 +314,6 @@ const styles = StyleSheet.create({
     color: '#fff',
   },
   saveButton: {
-    backgroundColor: '#4F46E5',
     padding: 16,
     borderRadius: 12,
     alignItems: 'center',
@@ -345,17 +343,15 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   inviteButton: {
-    backgroundColor: '#EEF2FF',
     paddingHorizontal: 16,
     paddingVertical: 8,
     borderRadius: 20,
-    minHeight: 36,
+    minHeight: 44,
     justifyContent: 'center',
   },
   inviteButtonText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#4F46E5',
   },
   memberRow: {
     backgroundColor: '#fff',
