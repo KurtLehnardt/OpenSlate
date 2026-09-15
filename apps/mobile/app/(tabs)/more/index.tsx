@@ -6,13 +6,22 @@ import {
   StyleSheet,
   ScrollView,
   Alert,
+  Platform,
+  Modal,
+  TextInput,
+  ActivityIndicator,
 } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
 import Constants from 'expo-constants'
+import { Ionicons } from '@expo/vector-icons'
 import { useAuth } from '../../../contexts/AuthContext'
 import { useHousehold } from '../../../contexts/HouseholdContext'
 import { supabase } from '../../../lib/supabase'
+import { useAppTheme } from '../../../theme'
+
+/** The word the user has to type out before the account is destroyed. */
+const DELETE_CONFIRMATION = 'DELETE'
 
 interface MenuItem {
   label: string
@@ -31,7 +40,10 @@ export default function MoreScreen() {
   const router = useRouter()
   const { user, signOut } = useAuth()
   const { currentMember, household } = useHousehold()
-  const [signingOut, setSigningOut] = useState(false)
+  const { accent, colors } = useAppTheme()
+  const [showDeleteModal, setShowDeleteModal] = useState(false)
+  const [deleteConfirmText, setDeleteConfirmText] = useState('')
+  const [deleting, setDeleting] = useState(false)
 
   const appVersion =
     Constants.expoConfig?.version ?? Constants.manifest2?.extra?.expoClient?.version ?? '1.0.0'
@@ -42,47 +54,67 @@ export default function MoreScreen() {
       {
         text: 'Sign Out',
         style: 'destructive',
-        onPress: async () => {
-          setSigningOut(true)
-          await signOut()
+        onPress: () => {
+          signOut()
         },
       },
     ])
   }
 
+  const performDelete = async () => {
+    if (deleting) return
+    setDeleting(true)
+    try {
+      const { error } = await supabase.functions.invoke('delete-account')
+      if (error) throw error
+      setShowDeleteModal(false)
+      setDeleteConfirmText('')
+      await signOut()
+    } catch {
+      Alert.alert('Error', 'Failed to delete account. Please try again.')
+    } finally {
+      setDeleting(false)
+    }
+  }
+
+  /**
+   * The second dialog used to say `Type "DELETE" to confirm` while offering
+   * nothing to type into — it was just another button, so the confirmation was
+   * theatre. iOS gets a real Alert.prompt; Android has no prompt API, so it
+   * gets a modal with an actual text field.
+   */
   const handleDeleteAccount = () => {
-    Alert.alert(
-      'Delete Account',
-      'This action is permanent and cannot be undone. All your data will be deleted.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete Account',
-          style: 'destructive',
-          onPress: () => {
-            Alert.alert(
-              'Are you sure?',
-              'Type "DELETE" to confirm (this is irreversible).',
-              [
-                { text: 'Cancel', style: 'cancel' },
-                {
-                  text: 'Confirm Delete',
-                  style: 'destructive',
-                  onPress: async () => {
-                    const { error } = await supabase.functions.invoke('delete-account')
-                    if (error) {
-                      Alert.alert('Error', 'Failed to delete account. Please try again.')
-                    } else {
-                      await signOut()
-                    }
-                  },
-                },
-              ]
-            )
+    const title = 'Delete Account'
+    const message = `This is permanent and cannot be undone. All your data will be deleted.\n\nType ${DELETE_CONFIRMATION} to confirm.`
+
+    if (Platform.OS === 'ios') {
+      Alert.prompt(
+        title,
+        message,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Delete Account',
+            style: 'destructive',
+            onPress: (value?: string) => {
+              if (value?.trim().toUpperCase() !== DELETE_CONFIRMATION) {
+                Alert.alert(
+                  'Account not deleted',
+                  `You need to type ${DELETE_CONFIRMATION} exactly to confirm.`
+                )
+                return
+              }
+              performDelete()
+            },
           },
-        },
-      ]
-    )
+        ],
+        'plain-text'
+      )
+      return
+    }
+
+    setDeleteConfirmText('')
+    setShowDeleteModal(true)
   }
 
   const sections: MenuSection[] = [
@@ -215,15 +247,84 @@ export default function MoreScreen() {
                   ) : null}
                 </View>
                 {item.route && (
-                  <Text style={styles.chevron} accessibilityElementsHidden>
-                    {'>'}
-                  </Text>
+                  <Ionicons
+                    name="chevron-forward"
+                    size={16}
+                    color={colors.textDisabled}
+                    accessibilityElementsHidden
+                  />
                 )}
               </TouchableOpacity>
             ))}
           </View>
         </View>
       ))}
+
+      {/* Android delete-account confirmation (iOS uses Alert.prompt above). */}
+      <Modal
+        visible={showDeleteModal}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setShowDeleteModal(false)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Delete Account</Text>
+            <Text style={styles.modalMessage}>
+              This is permanent and cannot be undone. All your data will be deleted.
+            </Text>
+            <Text style={styles.modalMessage}>
+              Type <Text style={styles.modalEmphasis}>{DELETE_CONFIRMATION}</Text> to confirm.
+            </Text>
+            <TextInput
+              style={styles.modalInput}
+              value={deleteConfirmText}
+              onChangeText={setDeleteConfirmText}
+              placeholder={DELETE_CONFIRMATION}
+              autoCapitalize="characters"
+              autoCorrect={false}
+              accessibilityLabel={`Type ${DELETE_CONFIRMATION} to confirm account deletion`}
+            />
+            <View style={styles.modalButtons}>
+              <TouchableOpacity
+                style={styles.modalButton}
+                onPress={() => setShowDeleteModal(false)}
+                disabled={deleting}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel"
+              >
+                <Text style={[styles.modalCancelText, { color: accent }]}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.modalButton,
+                  styles.modalDeleteButton,
+                  { backgroundColor: colors.danger },
+                  deleteConfirmText.trim().toUpperCase() !== DELETE_CONFIRMATION &&
+                    styles.modalDeleteDisabled,
+                ]}
+                onPress={performDelete}
+                disabled={
+                  deleting || deleteConfirmText.trim().toUpperCase() !== DELETE_CONFIRMATION
+                }
+                accessibilityRole="button"
+                accessibilityLabel="Permanently delete account"
+                accessibilityState={{
+                  disabled:
+                    deleting || deleteConfirmText.trim().toUpperCase() !== DELETE_CONFIRMATION,
+                  busy: deleting,
+                }}
+              >
+                {deleting ? (
+                  <ActivityIndicator size="small" color="#fff" />
+                ) : (
+                  <Text style={styles.modalDeleteText}>Delete</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </ScrollView>
     </SafeAreaView>
   )
@@ -293,9 +394,73 @@ const styles = StyleSheet.create({
     color: '#888',
     marginTop: 2,
   },
-  chevron: {
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.4)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  modalCard: {
+    backgroundColor: '#fff',
+    borderRadius: 16,
+    padding: 24,
+    width: '100%',
+    maxWidth: 400,
+  },
+  modalTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#1a1a1a',
+    marginBottom: 12,
+  },
+  modalMessage: {
+    fontSize: 14,
+    color: '#555',
+    lineHeight: 20,
+    marginBottom: 8,
+  },
+  modalEmphasis: {
+    fontWeight: '700',
+    color: '#1a1a1a',
+  },
+  modalInput: {
+    marginTop: 8,
+    backgroundColor: '#f8f9fa',
+    borderWidth: 1,
+    borderColor: '#E0E0E0',
+    borderRadius: 10,
+    paddingHorizontal: 14,
     fontSize: 16,
-    color: '#ccc',
-    marginLeft: 8,
+    minHeight: 44,
+  },
+  modalButtons: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    gap: 12,
+    marginTop: 20,
+  },
+  modalButton: {
+    paddingHorizontal: 20,
+    minHeight: 44,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalCancelText: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  modalDeleteButton: {
+    minWidth: 100,
+  },
+  modalDeleteDisabled: {
+    opacity: 0.5,
+  },
+  modalDeleteText: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#fff',
   },
 })

@@ -11,14 +11,25 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native'
-import { Link } from 'expo-router'
+import { Link, useLocalSearchParams, useRouter } from 'expo-router'
 import { supabase } from '../../lib/supabase'
 import { signInWithGoogle } from '../../lib/auth/google'
 
 export default function LoginScreen() {
+  const router = useRouter()
+  // Set by flows that need to resume after sign-in — e.g. opening an invite
+  // link while signed out, which previously dropped the token on the floor.
+  const { redirect } = useLocalSearchParams<{ redirect?: string }>()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
+
+  const resumeAfterLogin = () => {
+    // Only follow in-app paths, never an arbitrary URL from a deep link.
+    if (redirect && redirect.startsWith('/')) {
+      router.replace(redirect as never)
+    }
+  }
 
   const handleEmailLogin = async () => {
     if (!email || !password) {
@@ -30,7 +41,9 @@ export default function LoginScreen() {
     setLoading(false)
     if (error) {
       Alert.alert('Login Error', error.message)
+      return
     }
+    resumeAfterLogin()
   }
 
   const handleGoogleLogin = async () => {
@@ -39,7 +52,9 @@ export default function LoginScreen() {
     setLoading(false)
     if (error && error !== 'Sign in cancelled') {
       Alert.alert('Google Login Error', error)
+      return
     }
+    if (!error) resumeAfterLogin()
   }
 
   const handleAppleLogin = async () => {
@@ -58,6 +73,7 @@ export default function LoginScreen() {
           token: credential.identityToken,
         })
         if (error) throw error
+        resumeAfterLogin()
       }
     } catch (error: unknown) {
       const isCancel = error instanceof Error && 'code' in error && (error as { code: string }).code === 'ERR_REQUEST_CANCELED'
