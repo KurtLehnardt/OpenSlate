@@ -152,10 +152,12 @@ export function RewardsView({
           Star Balances
         </h2>
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-          {members.map((m) => (
+          {members.map((m) => {
+            const memberBalance = balances[m.id] ?? 0
+            return (
             <div
               key={m.id}
-              className="flex items-center gap-3 rounded-lg bg-muted/50 p-3"
+              className={`flex items-center gap-3 rounded-lg bg-muted/50 p-3 ${memberBalance === 0 ? 'opacity-50' : ''}`}
             >
               <div
                 className="size-10 rounded-full flex items-center justify-center text-white font-semibold text-sm shrink-0"
@@ -170,10 +172,11 @@ export function RewardsView({
               </div>
               <div className="min-w-0">
                 <p className="text-sm font-medium truncate">{m.name}</p>
-                <StarBalance balance={balances[m.id] ?? 0} size="sm" />
+                <StarBalance balance={memberBalance} size="sm" />
               </div>
             </div>
-          ))}
+            )
+          })}
         </div>
       </div>
 
