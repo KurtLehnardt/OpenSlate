@@ -41,7 +41,9 @@ function createChainMock() {
 }
 
 const adminChain = createChainMock()
-const mockAdminFrom = vi.fn(() => adminChain)
+// Typed with the table argument the mockImplementation calls below actually
+// take; a bare `vi.fn(() => ...)` infers a zero-arg signature and rejects them.
+const mockAdminFrom = vi.fn<(table: string) => typeof adminChain>(() => adminChain)
 
 const mockAuthGetUser = vi.fn()
 

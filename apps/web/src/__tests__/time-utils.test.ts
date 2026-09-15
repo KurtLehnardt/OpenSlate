@@ -22,7 +22,7 @@ function formatTimeForInput(dateStr: string): string {
 }
 
 function generate5MinIntervals(): { value: string; label: string }[] {
-  const intervals = []
+  const intervals: { value: string; label: string }[] = []
   for (let h = 0; h < 24; h++) {
     for (let m = 0; m < 60; m += 5) {
       const value = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
