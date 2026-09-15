@@ -12,6 +12,16 @@ export type PhotoOrder = 'shuffle' | 'newest' | 'oldest'
 
 export interface ScreensaverPhoto extends Media {
   url: string
+  /**
+   * Untransformed signed URL for the same object.
+   *
+   * `url` is downscaled by Supabase Storage's image transformer, which is a
+   * Pro-plan feature; on Free the render endpoint rejects and `url` will not
+   * load. PhotoSlide falls back to this so the screensaver degrades to
+   * full-size originals rather than to a blank screen. Equal to `url` when
+   * there is nothing to fall back from (videos, Google Photos references).
+   */
+  original_url: string | null
   thumbnail_url: string | null
 }
 
@@ -197,7 +207,17 @@ function useScreensaverInternal(): UseScreensaverReturn {
         if (result.photos) {
           setPhotos((prev) => prev.map((p) => {
             const fresh = (result.photos as ScreensaverPhoto[]).find((f) => f.id === p.id)
-            return fresh ? { ...p, url: fresh.url, thumbnail_url: fresh.thumbnail_url } : p
+            return fresh
+              ? {
+                  ...p,
+                  url: fresh.url,
+                  // Must be refreshed too: it is a signed URL with the same
+                  // 1h expiry, so keeping the stale one would leave the
+                  // fallback broken exactly when it is needed.
+                  original_url: fresh.original_url,
+                  thumbnail_url: fresh.thumbnail_url,
+                }
+              : p
           }))
         }
       })

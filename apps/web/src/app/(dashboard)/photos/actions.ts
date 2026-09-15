@@ -162,6 +162,24 @@ export async function deleteAlbum(albumId: string) {
 // Media
 // ---------------------------------------------------------------------------
 
+/**
+ * Renditions requested from Supabase Storage's image transformer.
+ *
+ * `createSignedUrl(path, expiresIn, { transform })` signs a URL against the
+ * `/render/image/sign/` endpoint instead of `/object/sign/`, so Storage does
+ * the resize and re-encode (WebP, quality 80 by default) and only the small
+ * result crosses the wire. The transform parameters are covered by the
+ * signature, which is why this cannot be bolted on client-side — the URL has
+ * to be signed with the size baked in.
+ *
+ * Note the plural `createSignedUrls()` accepts only `{ download }` — no
+ * transform option exists on it (see @supabase/storage-js `StorageFileApi`).
+ * Batching and downscaling are therefore mutually exclusive, and downscaling
+ * is worth roughly an order of magnitude more than the saved round trips.
+ */
+const SCREENSAVER_WIDTH = 1920
+const GRID_THUMB_WIDTH = 400
+
 export async function getMedia(householdId: string, albumId?: string) {
   const user = await getAuthUser()
   if (!user) return { error: 'Not authenticated', media: [] }
@@ -210,6 +228,31 @@ export async function getMedia(householdId: string, albumId?: string) {
     })
   }
 
+  /**
+   * Rows with no stored `thumbnail_path` used to leave `thumbnailUrl` empty,
+   * and the grid fell back to `url` — the full-size original — for a ~160px
+   * tile. A 200-photo grid pulled roughly 400 MB instead of roughly 7 MB.
+   *
+   * Sign a transformed rendition for those instead. Only images: the render
+   * endpoint cannot transform a video, and a video without a thumbnail is left
+   * with an empty `thumbnailUrl` so the grid draws its placeholder rather than
+   * downloading the video file into an <img>.
+   */
+  const needsDerivedThumb = items.filter(
+    (m) => !m.thumbnail_path && !m.google_photos_id && m.type !== 'video'
+  )
+  const derivedThumbMap = new Map<string, string>()
+  await Promise.all(
+    needsDerivedThumb.map(async (m) => {
+      const { data } = await admin.storage
+        .from('media')
+        .createSignedUrl(m.storage_path, 3600, {
+          transform: { width: GRID_THUMB_WIDTH },
+        })
+      if (data?.signedUrl) derivedThumbMap.set(m.id, data.signedUrl)
+    })
+  )
+
   const mediaWithUrls = items.map((m: any, i: number) => {
     // Google Photos reference — proxy through our thumbnail endpoint
     if (m.google_photos_id && m.google_photos_base_url) {
@@ -223,7 +266,9 @@ export async function getMedia(householdId: string, albumId?: string) {
     return {
       ...m,
       url: signedUrls?.[i]?.signedUrl ?? '',
-      thumbnailUrl: m.thumbnail_path ? (thumbUrlMap.get(m.thumbnail_path) ?? '') : '',
+      thumbnailUrl: m.thumbnail_path
+        ? (thumbUrlMap.get(m.thumbnail_path) ?? '')
+        : (derivedThumbMap.get(m.id) ?? ''),
     }
   })
 
@@ -467,26 +512,81 @@ export async function getScreensaverPhotos(householdId: string) {
     (media ?? []).map(async (m: any) => {
       // Google Photos reference — use baseUrl with size param
       if (m.google_photos_id && m.google_photos_base_url) {
+        const googleUrl = `${m.google_photos_base_url}=w2048-h2048`
         return {
           ...m,
-          url: `${m.google_photos_base_url}=w2048-h2048`,
+          url: googleUrl,
+          // Google does its own sizing; no Supabase transform, nothing to fall
+          // back from. Same URL so the client's fallback is a no-op.
+          original_url: googleUrl,
           thumbnail_url: `${m.google_photos_base_url}=w400-h400-c`, // cropped thumbnail
         }
       }
 
-      // Regular Supabase storage file
-      const { data: urlData } = await admin.storage
-        .from('media')
-        .createSignedUrl(m.storage_path, 3600)
-      const { data: thumbUrlData } = m.thumbnail_path
-        ? await admin.storage
+      /**
+       * Regular Supabase storage file.
+       *
+       * The screensaver paints `photo.url` as a full-bleed background, so it
+       * was streaming the untouched original — a ~2 MB camera JPEG — every
+       * time a slide advanced. On a wall display cycling every 30s that is
+       * ~17 GB/day, ~518 GB/month, per display: the largest single line in the
+       * product's infrastructure cost, against a $7.99/mo plan.
+       *
+       * `transform: { width: 1920 }` makes Storage serve a WebP downscaled to
+       * display width instead, around 200 KB — roughly a tenth of the bytes
+       * with no visible difference at viewing distance. `thumbnail_url` is
+       * still signed because callers read it, but the screensaver does not
+       * render it; a 400px thumbnail stretched across a TV would look awful,
+       * so the fix is to shrink the main URL rather than switch to the thumb.
+       *
+       * Videos are deliberately excluded: `/render/image/` only handles
+       * images, and screensaver.tsx feeds `photo.url` straight into a
+       * `<video src>`, so transforming it would break playback outright.
+       */
+      const isVideo = m.type === 'video'
+
+      /**
+       * Both URLs are signed, not just the transformed one.
+       *
+       * Supabase Storage image transformations are a **paid feature** — Pro
+       * plan and above. On Free the `/render/image/` endpoint rejects, and
+       * since signing is a local-ish operation that succeeds either way, the
+       * server cannot tell which case it is in without making a real request.
+       * Shipping only the transformed URL would therefore trade a cost problem
+       * for a blank wall display on a Free project, which is strictly worse.
+       *
+       * So the client gets both and swaps to `original_url` if the transformed
+       * one fails to load (see PhotoSlide in components/screensaver). That
+       * makes the change a pure win on Pro and an exact no-op on Free.
+       *
+       * Signing costs no egress — it is the fetch that costs — so the second
+       * signature is close to free.
+       */
+      const [{ data: urlData }, { data: originalUrlData }, { data: thumbUrlData }] =
+        await Promise.all([
+          admin.storage
             .from('media')
-            .createSignedUrl(m.thumbnail_path, 3600)
-        : { data: null }
+            .createSignedUrl(
+              m.storage_path,
+              3600,
+              isVideo ? undefined : { transform: { width: SCREENSAVER_WIDTH } }
+            ),
+          // Untransformed fallback. Skipped for videos, whose primary URL is
+          // already untransformed — nothing to fall back from.
+          isVideo
+            ? Promise.resolve({ data: null })
+            : admin.storage.from('media').createSignedUrl(m.storage_path, 3600),
+          m.thumbnail_path
+            ? admin.storage.from('media').createSignedUrl(m.thumbnail_path, 3600)
+            : Promise.resolve({ data: null }),
+        ])
+
+      const url = urlData?.signedUrl ?? null
 
       return {
         ...m,
-        url: urlData?.signedUrl ?? null,
+        url,
+        original_url: originalUrlData?.signedUrl ?? url,
         thumbnail_url: thumbUrlData?.signedUrl ?? null,
       }
     })

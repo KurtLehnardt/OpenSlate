@@ -17,6 +17,7 @@ import {
   Share,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
+import Constants from 'expo-constants'
 import * as Linking from 'expo-linking'
 import { supabase } from '../../lib/supabase'
 import { useHousehold } from '../../contexts/HouseholdContext'
@@ -54,13 +55,37 @@ function generateInviteToken(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
 }
 
-function buildInviteUrl(token: string): string {
-  // EXPO_PUBLIC_* vars are inlined at build time, so this needs no app.config change.
-  const webOrigin = process.env.EXPO_PUBLIC_APP_URL
+/**
+ * Build the invite link in the *same* shape the web app uses, so there is one
+ * invite URL format and not two:
+ *
+ *   apps/web/src/lib/invites.ts
+ *     `${NEXT_PUBLIC_APP_URL}/invite/accept?token=<token>&household=<id>`
+ *
+ * The `household` parameter is not optional. `(auth)/invite/accept/page.tsx`
+ * reads both `token` and `household`, and both `InviteForm` and the
+ * `acceptInvite` server action bail with "Invalid invite link" when either is
+ * missing — so the old single-parameter URL was a dead link even with an
+ * origin configured.
+ *
+ * `EXPO_PUBLIC_APP_URL` is validated in app.config.ts, which throws when it is
+ * unset, so a current build always has an origin here. The env/extra read and
+ * the deep-link fallback are kept for the one case the throw cannot cover: a
+ * dev client built before the variable existed. Same defensive shape as
+ * `resolveProjectId()` in hooks/usePushRegistration.ts.
+ */
+function buildInviteUrl(token: string, householdId: string): string {
+  const extra = Constants.expoConfig?.extra as { appUrl?: string } | undefined
+  const webOrigin =
+    (typeof extra?.appUrl === 'string' && extra.appUrl) || process.env.EXPO_PUBLIC_APP_URL
+
   if (webOrigin) {
-    return `${webOrigin.replace(/\/$/, '')}/invite/accept?token=${token}`
+    return `${webOrigin.replace(/\/+$/, '')}/invite/accept?token=${token}&household=${householdId}`
   }
-  // Fall back to the app's own deep link (scheme `skylite`, route (auth)/join/[token]).
+
+  // Custom scheme — only resolves on a device that already has Skylite, which
+  // is not who an invite is for. Unreachable in any build made after
+  // EXPO_PUBLIC_APP_URL became mandatory.
   return Linking.createURL(`/join/${token}`)
 }
 
@@ -122,7 +147,7 @@ export function InviteMemberModal({ visible, onClose }: InviteMemberModalProps) 
       })
       if (error) throw error
 
-      setInviteUrl(buildInviteUrl(token))
+      setInviteUrl(buildInviteUrl(token, household.id))
     } catch (err) {
       Alert.alert(
         'Could not create invite',

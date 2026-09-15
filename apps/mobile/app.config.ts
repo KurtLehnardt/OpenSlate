@@ -30,6 +30,53 @@ function easProjectId(): string {
   return projectId
 }
 
+/**
+ * Public https origin of the Skylite web app, no trailing slash — the same
+ * value the web app reads as `NEXT_PUBLIC_APP_URL`.
+ *
+ * Household invites need it. An invite is shared with someone who does *not*
+ * have the app yet, so the link has to be an https URL that opens the web
+ * accept page (`apps/web/src/app/(auth)/invite/accept`). `Linking.createURL()`
+ * produces `skylite://join/<token>`, which does nothing at all on a device
+ * where Skylite is not installed — i.e. exactly the audience an invite is for.
+ *
+ * This throws rather than defaulting, the same way `easProjectId()` does,
+ * because there is no correct default:
+ *   - a hardcoded origin is wrong for every deployment but one (SUBMIT.md
+ *     already lists the hardcoded `https://skylite-delta.vercel.app` on the
+ *     Devices screen among the known defects), and
+ *   - `http://localhost:3000`, the web app's fallback, is unreachable from a
+ *     phone.
+ * Failing at config time is loud; silently minting dead invite links is not.
+ *
+ * Put it in `apps/mobile/.env` (see `.env.example`) and register it with
+ * `eas env:create` so EAS's builders have it too — SUBMIT.md §1.3.
+ */
+function appUrl(): string {
+  const raw = process.env.EXPO_PUBLIC_APP_URL
+
+  if (!raw) {
+    throw new Error(
+      'EXPO_PUBLIC_APP_URL is not set. Add the public origin of the Skylite ' +
+        'web deployment (e.g. EXPO_PUBLIC_APP_URL=https://skylite.app) to ' +
+        'apps/mobile/.env, and register it with `eas env:create` for builds. ' +
+        'Household invite links are dead without it — see SUBMIT.md §1.3.'
+    )
+  }
+
+  const trimmed = raw.replace(/\/+$/, '')
+
+  if (!/^https?:\/\//.test(trimmed)) {
+    throw new Error(
+      `EXPO_PUBLIC_APP_URL must be an absolute http(s) origin, got "${raw}". ` +
+        'Invite links are built by string concatenation, so a bare hostname ' +
+        'produces a URL nothing can open.'
+    )
+  }
+
+  return trimmed
+}
+
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: 'Skylite',
@@ -107,11 +154,17 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
          * is unset), so the two platforms were not even claiming to do the same
          * thing.
          *
-         * Skylite has no https App Links today. Note that invite emails send an
-         * https URL (apps/web/src/lib/invites.ts builds
-         * `${NEXT_PUBLIC_APP_URL}/invite/accept?token=...`), so an invite link
-         * opens the website, never this app — see SUBMIT.md for what universal
-         * links would require.
+         * Skylite has no https App Links today. Invites are https URLs
+         * (`${EXPO_PUBLIC_APP_URL}/invite/accept?token=...&household=...`,
+         * matching apps/web/src/lib/invites.ts), so an invite link opens the
+         * website and the web flow completes the join. That is correct for the
+         * recipient an invite targets — someone who does not have the app —
+         * but it means a recipient who *does* have Skylite installed still
+         * lands in a browser. Making the same link open the app requires
+         * universal links: see SUBMIT.md "Universal links".
+         *
+         * The `skylite://join/<token>` route still exists and still works
+         * (app/(auth)/join/[token].tsx); nothing routes users to it today.
          */
         data: [{ scheme: 'skylite' }],
         category: ['BROWSABLE', 'DEFAULT'],
@@ -161,5 +214,6 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     },
     supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL,
     supabaseAnonKey: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY,
+    appUrl: appUrl(),
   },
 })

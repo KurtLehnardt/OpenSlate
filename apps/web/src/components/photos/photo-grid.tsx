@@ -16,6 +16,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { deletePhoto, assignPhotoToAlbum, assignPhotosToAlbum } from '@/app/(dashboard)/photos/actions'
+import { warnTransformFallback } from '@/lib/image-transform'
 import { toast } from 'sonner'
 import type { Album, Media } from '@/types/database'
 
@@ -231,8 +232,27 @@ export function PhotoGrid({ media, albums, householdId, onChanged }: PhotoGridPr
                 isSelected ? 'ring-2 ring-primary ring-offset-2' : ''
               }`}
             >
+              {/*
+                getMedia() now signs a 400px transformed rendition for any
+                photo with no stored thumbnail, so `thumbnailUrl` is populated
+                for every image and the `|| item.url` branch is a safety net
+                rather than the common path.
+
+                It is skipped for videos on purpose: there is nothing to
+                transform, and `<img src={videoUrl}>` downloads the whole video
+                only to fail and render the same placeholder an empty src
+                gives for free.
+              */}
               <LoadingImage
-                src={item.thumbnailUrl || item.url}
+                src={item.thumbnailUrl || (isVideo(item) ? '' : item.url)}
+                /*
+                  When thumbnailUrl is a transformed rendition it depends on
+                  Supabase image transformations, which are Pro-only. Fall back
+                  to the untransformed original rather than a broken tile, so a
+                  Free project sees today's behaviour instead of a regression.
+                  Not offered for videos: there is nothing to render.
+                */
+                fallbackSrc={isVideo(item) ? undefined : item.url}
                 alt={`Photo from ${new Date(item.created_at).toLocaleDateString()}`}
                 className="size-full object-cover"
                 optimizedWidth={384}
@@ -358,23 +378,52 @@ function LoadingImage({
    * for a ~160px square — a 200-photo grid pulled ~400 MB instead of ~7 MB.
    */
   optimizedWidth,
+  /**
+   * Swapped in when `src` fails to load, before giving up and showing the
+   * broken placeholder. Used for transformed renditions, which depend on
+   * Supabase image transformations being enabled (Pro plan and above).
+   */
+  fallbackSrc,
 }: {
   src: string
   alt: string
   className?: string
   optimizedWidth?: number
+  fallbackSrc?: string
 }) {
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState(false)
+  /**
+   * The src that failed, compared against the current `src` rather than held
+   * as a boolean so that a new `src` prop resets it without an extra effect.
+   */
+  const [failedSrc, setFailedSrc] = useState<string | null>(null)
 
-  // Reset state when src changes + timeout fallback
+  const hasFallback = !!fallbackSrc && fallbackSrc !== src
+  const activeSrc = hasFallback && failedSrc === src ? fallbackSrc : src
+
+  function handleError() {
+    if (hasFallback && failedSrc !== src) {
+      // Retry once with the untransformed original instead of showing the
+      // broken placeholder.
+      warnTransformFallback('photo-grid')
+      setFailedSrc(src)
+      return
+    }
+    setError(true)
+    setLoaded(true)
+  }
+
+  // Reset state when the rendered src changes + timeout fallback.
+  // Keyed on activeSrc, not src, so swapping to the fallback restarts the
+  // spinner and the 8s timeout rather than leaving a stale error showing.
   useEffect(() => {
     setLoaded(false)
     setError(false)
     // Fallback: if image hasn't loaded after 8s, show it anyway
     const timer = setTimeout(() => setLoaded(true), 8000)
     return () => clearTimeout(timer)
-  }, [src])
+  }, [activeSrc])
 
   if (!src) {
     return (
@@ -398,9 +447,9 @@ function LoadingImage({
           <ImageIcon className="size-6 text-muted-foreground/50" />
         </div>
       )}
-      {optimizedWidth && canOptimise(src) ? (
+      {optimizedWidth && canOptimise(activeSrc) ? (
         <Image
-          src={src}
+          src={activeSrc}
           alt={alt}
           width={optimizedWidth}
           height={optimizedWidth}
@@ -408,17 +457,17 @@ function LoadingImage({
           className={`${className || ''} ${loaded ? 'opacity-100' : 'opacity-0'} transition-opacity duration-300`}
           loading="lazy"
           onLoad={() => setLoaded(true)}
-          onError={() => { setError(true); setLoaded(true) }}
+          onError={handleError}
         />
       ) : (
         /* eslint-disable-next-line @next/next/no-img-element */
         <img
-          src={src}
+          src={activeSrc}
           alt={alt}
           className={`${className || ''} ${loaded ? 'opacity-100' : 'opacity-0'} transition-opacity duration-300`}
           loading="lazy"
           onLoad={() => setLoaded(true)}
-          onError={() => { setError(true); setLoaded(true) }}
+          onError={handleError}
         />
       )}
     </div>
