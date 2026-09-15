@@ -38,19 +38,30 @@ export default async function CalendarPage() {
   weekEnd.setDate(weekEnd.getDate() + 6)
   weekEnd.setHours(23, 59, 59, 999)
 
+  // `raw_data` is a JSONB blob written by the calendar sync jobs and read by
+  // nothing in the UI. Selecting `*` shipped ~100-300 KB of it per page load.
+  const SYNCED_EVENT_COLUMNS =
+    'id, synced_calendar_id, external_event_id, household_id, title, description, location, start_time, end_time, all_day, recurrence_rule, provider_color, last_updated'
+
   // Parallelize independent DB queries
   const [{ data: events }, { data: syncedEvents }] = await Promise.all([
     admin
       .from('events')
       .select('*, member:members!member_id(id, name, color)')
       .eq('household_id', member.household_id)
+      // The recurrence branch used to be an unbounded `recurrence_rule.not.is.null`,
+      // which ignored the date window entirely and pulled every recurring event
+      // ever created by the household. A series cannot produce an occurrence
+      // inside this week if it starts after the week ends, so bound it by
+      // weekEnd; expansion of occurrences happens client-side.
       .or(
-        `and(start_time.gte.${weekStart.toISOString()},start_time.lte.${weekEnd.toISOString()}),recurrence_rule.not.is.null`
+        `and(start_time.gte.${weekStart.toISOString()},start_time.lte.${weekEnd.toISOString()}),` +
+        `and(recurrence_rule.not.is.null,start_time.lte.${weekEnd.toISOString()})`
       )
       .order('start_time', { ascending: true }),
     admin
       .from('synced_events')
-      .select('*, synced_calendar:synced_calendars!synced_calendar_id(id, provider, color, display_name, is_active)')
+      .select(`${SYNCED_EVENT_COLUMNS}, synced_calendar:synced_calendars!synced_calendar_id(id, provider, color, display_name, is_active)`)
       .eq('household_id', member.household_id)
       .gte('start_time', weekStart.toISOString())
       .lte('start_time', weekEnd.toISOString())

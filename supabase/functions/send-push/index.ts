@@ -40,13 +40,18 @@ Deno.serve(async (req) => {
     const webSubs = subscriptions.filter(s => s.platform === 'web')
     const mobileSubs = subscriptions.filter(s => s.platform !== 'web')
 
-    let webSent = 0
     let mobileSent = 0
+    let mobileFailed = 0
 
-    // Send web push notifications
-    // Note: web-push library not available in Deno, skip for now
-    // Web push will continue to be sent by the existing Node.js cron routes
-    webSent = webSubs.length // placeholder
+    // Web push is NOT sent from here: the web-push library is unavailable in
+    // Deno, and the Node.js cron routes remain the delivery path for it.
+    // This used to report `webSent = webSubs.length` as a placeholder, i.e. it
+    // claimed successes for notifications it had never attempted. Report the
+    // number of subscriptions it deliberately skipped instead.
+    const webSkipped = webSubs.length
+
+    // Expo tokens that the push service says are permanently dead.
+    const deadTokens: string[] = []
 
     // Send mobile push via Expo Push API
     if (mobileSubs.length > 0) {
@@ -72,13 +77,64 @@ Deno.serve(async (req) => {
           body: JSON.stringify(messages),
         })
 
-        if (response.ok) {
-          mobileSent += batch.length
+        if (!response.ok) {
+          mobileFailed += batch.length
+          console.error(`Expo push batch failed: HTTP ${response.status}`)
+          continue
+        }
+
+        // A 200 from Expo does NOT mean the messages were delivered. The body
+        // carries a per-message ticket, and this code previously never parsed
+        // it — so failures were counted as successes and tokens that Expo had
+        // already reported as dead were retried 1,440x/day forever.
+        const payload = await response.json().catch(() => null)
+        const tickets = Array.isArray(payload?.data) ? payload.data : []
+
+        tickets.forEach((ticket: any, idx: number) => {
+          if (ticket?.status === 'ok') {
+            mobileSent++
+            return
+          }
+
+          mobileFailed++
+          const errorCode = ticket?.details?.error
+          console.error(
+            `Expo push ticket error for token ${batch[idx]}: ${ticket?.message ?? 'unknown'} (${errorCode ?? 'no code'})`
+          )
+          // DeviceNotRegistered is permanent — the app was uninstalled or the
+          // token was revoked. Prune it so we stop paying to retry it.
+          if (errorCode === 'DeviceNotRegistered') {
+            deadTokens.push(batch[idx])
+          }
+        })
+
+        // Expo returned fewer tickets than messages — count the shortfall.
+        if (tickets.length < batch.length) {
+          mobileFailed += batch.length - tickets.length
         }
       }
     }
 
-    return jsonResponse({ sent: webSent + mobileSent, web: webSent, mobile: mobileSent })
+    if (deadTokens.length > 0) {
+      const { error: pruneError } = await supabase
+        .from('push_subscriptions')
+        .delete()
+        .in('expo_push_token', deadTokens)
+
+      if (pruneError) {
+        console.error('Failed to prune dead Expo tokens:', pruneError)
+      } else {
+        console.info(`Pruned ${deadTokens.length} unregistered Expo token(s)`)
+      }
+    }
+
+    return jsonResponse({
+      sent: mobileSent,
+      mobile: mobileSent,
+      failed: mobileFailed,
+      pruned: deadTokens.length,
+      webSkipped,
+    })
   } catch (error) {
     return errorResponse(error.message || 'Internal error', 500)
   }
