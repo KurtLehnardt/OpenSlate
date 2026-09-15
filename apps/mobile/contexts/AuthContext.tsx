@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react'
 import { Session, User, AuthChangeEvent } from '@supabase/supabase-js'
-import { useRouter, useSegments } from 'expo-router'
-import { supabase } from '../lib/supabase'
+import { db } from '../lib/supabase'
+import { logError } from '../lib/logger'
 
 interface AuthContextType {
   session: Session | null
@@ -17,51 +17,51 @@ const AuthContext = createContext<AuthContextType>({
   signOut: async () => {},
 })
 
+/**
+ * Owns the Supabase session only.
+ *
+ * Routing used to live here, but the "where should this user go?" decision
+ * depends on whether they belong to a household — and `HouseholdProvider` is
+ * mounted *below* this provider, so it was unreachable from here. It now lives
+ * in `hooks/useAuthRedirect.ts`, which runs inside both providers.
+ */
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null)
   const [isLoading, setIsLoading] = useState(true)
-  const router = useRouter()
-  const segments = useSegments()
 
   useEffect(() => {
     // Get initial session
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session)
-      setIsLoading(false)
-    })
+    db.auth
+      .getSession()
+      .then(({ data: { session: initialSession }, error }) => {
+        if (error) logError('auth', error, { phase: 'getSession' })
+        setSession(initialSession)
+      })
+      .catch((err) => {
+        logError('auth', err, { phase: 'getSession' })
+      })
+      .finally(() => {
+        setIsLoading(false)
+      })
 
     // Listen for auth changes
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (event: AuthChangeEvent, session: Session | null) => {
-        setSession(session)
-
-        if (event === 'SIGNED_OUT' || (event === 'TOKEN_REFRESHED' && !session)) {
+    const { data: { subscription } } = db.auth.onAuthStateChange(
+      (event: AuthChangeEvent, nextSession: Session | null) => {
+        if (event === 'SIGNED_OUT' || (event === 'TOKEN_REFRESHED' && !nextSession)) {
           // Session expired or user signed out
           setSession(null)
+          return
         }
+        setSession(nextSession)
       }
     )
 
     return () => subscription.unsubscribe()
   }, [])
 
-  // Redirect based on auth state
-  useEffect(() => {
-    if (isLoading) return
-
-    const inAuthGroup = segments[0] === '(auth)'
-
-    if (!session && !inAuthGroup) {
-      // Not signed in and not on an auth screen — redirect to login
-      router.replace('/(auth)/login')
-    } else if (session && inAuthGroup) {
-      // Signed in but still on auth screen — redirect to main app
-      router.replace('/(tabs)/calendar')
-    }
-  }, [session, isLoading, segments])
-
   const signOut = useCallback(async () => {
-    await supabase.auth.signOut()
+    const { error } = await db.auth.signOut()
+    if (error) logError('auth', error, { phase: 'signOut' })
     setSession(null)
   }, [])
 

@@ -1,6 +1,7 @@
-import React, { createContext, useContext, useEffect, useState } from 'react'
-import { supabase } from '../lib/supabase'
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import { db } from '../lib/supabase'
 import { useAuth } from './AuthContext'
+import { logError } from '../lib/logger'
 import type { Member as SharedMember, Household as SharedHousehold } from '@skylite/shared'
 
 // Use shared types but allow for the context-specific subset of fields
@@ -28,63 +29,71 @@ const HouseholdContext = createContext<HouseholdContextType>({
 })
 
 export function HouseholdProvider({ children }: { children: React.ReactNode }) {
-  const { user } = useAuth()
+  const { user, isLoading: authLoading } = useAuth()
   const [household, setHousehold] = useState<Household | null>(null)
   const [members, setMembers] = useState<Member[]>([])
   const [currentMember, setCurrentMember] = useState<Member | null>(null)
   const [isLoading, setIsLoading] = useState(true)
 
-  const fetchHousehold = async () => {
+  const fetchHousehold = useCallback(async () => {
     if (!user) {
       setHousehold(null)
       setMembers([])
       setCurrentMember(null)
-      setIsLoading(false)
+      // Still loading while auth resolves; otherwise the redirect logic would
+      // treat "auth not ready" as "user has no household".
+      setIsLoading(authLoading)
       return
     }
 
+    setIsLoading(true)
     try {
-      // Get current member's household
-      const { data: member } = await supabase
+      // Get current member's household. `maybeSingle` because a freshly signed
+      // up user legitimately has no member row yet — that is the signal that
+      // onboarding is required, not an error.
+      const { data: member, error: memberError } = await db
         .from('members')
         .select('id, name, email, role, color, avatar_url, household_id')
         .eq('user_id', user.id)
-        .single()
+        .maybeSingle()
+
+      if (memberError) throw memberError
 
       if (!member) {
-        setIsLoading(false)
+        setCurrentMember(null)
+        setHousehold(null)
+        setMembers([])
         return
       }
 
       setCurrentMember(member)
 
-      // Get household
-      const { data: hh } = await supabase
-        .from('households')
-        .select('*')
-        .eq('id', member.household_id)
-        .single()
+      const [householdRes, membersRes] = await Promise.all([
+        db.from('households').select('*').eq('id', member.household_id).maybeSingle(),
+        db
+          .from('members')
+          .select('id, name, email, role, color, avatar_url')
+          .eq('household_id', member.household_id),
+      ])
 
-      setHousehold(hh)
+      if (householdRes.error) throw householdRes.error
+      if (membersRes.error) throw membersRes.error
 
-      // Get all members
-      const { data: allMembers } = await supabase
-        .from('members')
-        .select('id, name, email, role, color, avatar_url')
-        .eq('household_id', member.household_id)
-
-      setMembers(allMembers || [])
-    } catch (_err) {
-      // Household fetch failed — user may be offline or not yet in a household.
-      // Silently handle; the UI shows the onboarding flow when household is null.
+      setHousehold(householdRes.data)
+      setMembers(membersRes.data ?? [])
+    } catch (err) {
+      // The user may be offline, or RLS may have rejected the read. Either way
+      // this used to be swallowed entirely, so failures looked identical to
+      // "not in a household".
+      logError('household', err, { userId: user.id })
     } finally {
       setIsLoading(false)
     }
-  }
+  }, [user, authLoading])
 
   useEffect(() => {
-    fetchHousehold()
-  }, [user])
+    void fetchHousehold()
+  }, [fetchHousehold])
 
   return (
     <HouseholdContext.Provider

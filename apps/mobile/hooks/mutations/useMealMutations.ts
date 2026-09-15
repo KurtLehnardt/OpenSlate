@@ -24,14 +24,17 @@ export function usePlanMeal() {
       await queueMutation({
         table: 'meals',
         operation: 'upsert',
+        // No client-side `id`: the conflict target is the
+        // (household_id, date, meal_type) unique constraint, so sending an id
+        // would rewrite the primary key every time a slot is re-planned.
         data: {
-          id: generateId(),
           household_id: household.id,
           date,
           meal_type: mealType,
           title,
           recipe_id: recipeId ?? null,
         },
+        onConflict: 'household_id,date,meal_type',
       });
     },
     onSuccess: () => {
@@ -88,8 +91,11 @@ export function useCreateRecipe() {
           household_id: household.id,
           title,
           description: description ?? null,
-          ingredients: JSON.stringify(ingredients),
-          instructions: JSON.stringify(instructions),
+          // `ingredients`/`instructions` are jsonb columns. JSON.stringify-ing
+          // them stored a JSON *string* rather than an array, so every reader
+          // (recipe detail, meal cell) rendered nothing.
+          ingredients,
+          instructions,
           tags: tags ?? [],
           source: source ?? 'manual',
         },
