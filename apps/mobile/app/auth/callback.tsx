@@ -56,7 +56,14 @@ export default function AuthCallbackScreen() {
     return () => {
       cancelled = true
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Deliberately keyed on `params.type` alone. `router` and `refetch` are
+    // stable for the life of the screen, and re-running this effect would fire
+    // a second navigation at a screen whose whole job is to navigate once.
+    //
+    // No `eslint-disable` for react-hooks/exhaustive-deps here: apps/mobile's
+    // flat config does not register eslint-plugin-react-hooks, so a disable
+    // directive naming that rule is itself an error ("Definition for rule ...
+    // was not found"). Restore the directive if the plugin is ever added.
   }, [params.type])
 
   return (
