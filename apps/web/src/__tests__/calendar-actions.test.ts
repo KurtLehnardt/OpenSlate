@@ -41,7 +41,9 @@ function createChainMock() {
 }
 
 const adminChain = createChainMock()
-const mockAdminFrom = vi.fn(() => adminChain)
+// Typed with the `table` argument so per-table `mockImplementation` overrides
+// below type-check; the default implementation ignores it.
+const mockAdminFrom = vi.fn((_table: string) => adminChain)
 
 const mockAuthGetUser = vi.fn()
 
