@@ -69,6 +69,8 @@ interface QueueEntry {
   next_attempt_at: string | null
   created_at: string
   status: 'pending' | 'synced' | 'failed'
+  /** Supabase user whose session created the entry; null for pre-v3 rows. */
+  user_id: string | null
 }
 
 export interface FailedMutation {
@@ -86,6 +88,57 @@ export interface FailedMutation {
  * `TableName` union above and from the typed hooks in `hooks/mutations/*`.
  */
 const dynamicDb = db as unknown as SupabaseClient
+
+// ---------------------------------------------------------------------------
+// Queue ownership
+// ---------------------------------------------------------------------------
+
+/**
+ * `offline_queue` is one device-local table shared by every account that signs
+ * in on that device, so each entry records the user whose session created it
+ * and the flush only ever replays entries belonging to the signed-in user.
+ *
+ * Without that, user A could sign out with writes still pending and user B's
+ * session would flush them: in the same household — the norm for a family
+ * product — the write lands silently under B; in a different household RLS
+ * rejects it and the write is lost.
+ *
+ * Clearing the queue on sign-out would close the same hole, but it destroys
+ * legitimate unsynced work, which is the one thing the queue exists to
+ * prevent. A stamped entry simply waits until its owner signs back in.
+ */
+let ownerUserId: string | null = null
+/**
+ * Whether `ownerUserId` reflects a real answer yet. Tracked separately from
+ * `ownerUserId === null` so that "signed out" is never mistaken for "not asked
+ * yet": `getSession()` must not be called from inside the auth callback below
+ * (it contends for the same auth lock), and once the listener has fired once
+ * there is no reason to ask again.
+ */
+let ownerKnown = false
+
+db.auth.onAuthStateChange((_event, session) => {
+  const nextOwnerId = session?.user?.id ?? null
+  const changed = !ownerKnown || nextOwnerId !== ownerUserId
+  ownerUserId = nextOwnerId
+  ownerKnown = true
+  // Every count below is per-user, so they have to be recomputed whenever the
+  // session changes — otherwise the previous user's badge carries over.
+  if (changed) void refreshQueueStatus()
+})
+
+async function currentOwnerId(): Promise<string | null> {
+  if (ownerKnown) return ownerUserId
+  try {
+    const { data } = await db.auth.getSession()
+    ownerUserId = data.session?.user?.id ?? null
+    ownerKnown = true
+  } catch (err) {
+    logError('offline-queue', err, { phase: 'currentOwnerId' })
+    return null
+  }
+  return ownerUserId
+}
 
 // ---------------------------------------------------------------------------
 // Observable status (consumed by hooks/useOfflineQueue.ts)
@@ -134,12 +187,19 @@ function setStatus(next: Partial<QueueStatus>) {
 /** Recount pending/failed from SQLite and publish to subscribers. */
 export async function refreshQueueStatus(): Promise<QueueStatus> {
   try {
+    const userId = await currentOwnerId()
+    if (!userId) {
+      // Signed out: nothing in the queue belongs to the current session.
+      setStatus({ pending: 0, failed: 0 })
+      return status
+    }
     const database = await getDatabase()
     const row = await database.getFirstAsync<{ pending: number; failed: number }>(
       `SELECT
-         SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending,
-         SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failed
-       FROM offline_queue`
+         SUM(CASE WHEN status = 'pending' AND user_id = ? THEN 1 ELSE 0 END) AS pending,
+         SUM(CASE WHEN status = 'failed' AND (user_id = ? OR user_id IS NULL) THEN 1 ELSE 0 END) AS failed
+       FROM offline_queue`,
+      [userId, userId]
     )
     setStatus({ pending: row?.pending ?? 0, failed: row?.failed ?? 0 })
   } catch (err) {
@@ -344,9 +404,18 @@ async function enqueue(
 ): Promise<string> {
   const database = await getDatabase()
   const id = generateQueueId()
+  const userId = await currentOwnerId()
+  if (!userId) {
+    // A write without a session cannot be attributed, and an unowned row is
+    // skipped by the flush — log it rather than let it vanish quietly.
+    logWarn('offline-queue', 'Queued a mutation with no signed-in user', {
+      table: mutation.table,
+      operation: mutation.operation,
+    })
+  }
   await database.runAsync(
-    `INSERT INTO offline_queue (id, table_name, operation, payload, on_conflict, attempts, last_error, next_attempt_at, status)
-     VALUES (?, ?, ?, ?, ?, 0, ?, NULL, 'pending')`,
+    `INSERT INTO offline_queue (id, table_name, operation, payload, on_conflict, attempts, last_error, next_attempt_at, status, user_id)
+     VALUES (?, ?, ?, ?, ?, 0, ?, NULL, 'pending', ?)`,
     [
       id,
       mutation.table,
@@ -354,6 +423,7 @@ async function enqueue(
       JSON.stringify(mutation.payload),
       mutation.onConflict ?? null,
       lastError ?? null,
+      userId,
     ]
   )
   return id
@@ -469,14 +539,23 @@ async function runFlush(): Promise<{ synced: number; failed: number; deferred: n
   setStatus({ syncing: true })
 
   try {
+    const userId = await currentOwnerId()
+    if (!userId) {
+      // Nobody is signed in, so every pending entry belongs to a session that
+      // is not active. Replaying one here is exactly the cross-user write this
+      // ownership stamp exists to prevent.
+      return { synced, failed, deferred }
+    }
+
     const database = await getDatabase()
     const now = new Date().toISOString()
 
     const due = await database.getAllAsync<QueueEntry>(
       `SELECT * FROM offline_queue
-       WHERE status = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
+       WHERE status = 'pending' AND user_id = ?
+         AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
        ORDER BY created_at ASC`,
-      [now]
+      [userId, now]
     )
 
     for (const entry of due) {
@@ -577,25 +656,43 @@ async function markFailed(entryId: string, message: string, attempts?: number) {
 // ---------------------------------------------------------------------------
 
 export async function getPendingCount(): Promise<number> {
+  const userId = await currentOwnerId()
+  if (!userId) return 0
   const database = await getDatabase()
   const result = await database.getFirstAsync<{ count: number }>(
-    `SELECT COUNT(*) as count FROM offline_queue WHERE status = 'pending'`
+    `SELECT COUNT(*) as count FROM offline_queue WHERE status = 'pending' AND user_id = ?`,
+    [userId]
   )
   return result?.count ?? 0
 }
 
 export async function getFailedCount(): Promise<number> {
+  const userId = await currentOwnerId()
+  if (!userId) return 0
   const database = await getDatabase()
   const result = await database.getFirstAsync<{ count: number }>(
-    `SELECT COUNT(*) as count FROM offline_queue WHERE status = 'failed'`
+    `SELECT COUNT(*) as count FROM offline_queue
+     WHERE status = 'failed' AND (user_id = ? OR user_id IS NULL)`,
+    [userId]
   )
   return result?.count ?? 0
 }
 
+/**
+ * Failed entries the signed-in user may act on: their own, plus rows carried
+ * over from before v3 that have no recorded owner. Unowned rows are shown so
+ * the work is recoverable, but they are never replayed automatically — only
+ * `retryFailedMutations` claims them, and that is user-initiated.
+ */
 export async function getFailedMutations(): Promise<FailedMutation[]> {
+  const userId = await currentOwnerId()
+  if (!userId) return []
   const database = await getDatabase()
   const rows = await database.getAllAsync<QueueEntry>(
-    `SELECT * FROM offline_queue WHERE status = 'failed' ORDER BY created_at DESC`
+    `SELECT * FROM offline_queue
+     WHERE status = 'failed' AND (user_id = ? OR user_id IS NULL)
+     ORDER BY created_at DESC`,
+    [userId]
   )
   return rows.map((row) => ({
     id: row.id,
@@ -613,9 +710,16 @@ export async function retryFailedMutations(): Promise<{
   failed: number
   deferred: number
 }> {
+  const userId = await currentOwnerId()
+  if (!userId) return { synced: 0, failed: 0, deferred: 0 }
   const database = await getDatabase()
+  // Retrying an unowned (pre-v3) row claims it for the signed-in user, which
+  // is the only path by which one is ever sent, and it is deliberate.
   await database.runAsync(
-    `UPDATE offline_queue SET status = 'pending', attempts = 0, next_attempt_at = NULL WHERE status = 'failed'`
+    `UPDATE offline_queue
+        SET status = 'pending', attempts = 0, next_attempt_at = NULL, user_id = ?
+      WHERE status = 'failed' AND (user_id = ? OR user_id IS NULL)`,
+    [userId, userId]
   )
   await refreshQueueStatus()
   return flushOfflineQueue()
@@ -623,7 +727,12 @@ export async function retryFailedMutations(): Promise<{
 
 /** Permanently drop failed entries (user-initiated "discard changes"). */
 export async function discardFailedMutations(): Promise<void> {
+  const userId = await currentOwnerId()
+  if (!userId) return
   const database = await getDatabase()
-  await database.runAsync(`DELETE FROM offline_queue WHERE status = 'failed'`)
+  await database.runAsync(
+    `DELETE FROM offline_queue WHERE status = 'failed' AND (user_id = ? OR user_id IS NULL)`,
+    [userId]
+  )
   await refreshQueueStatus()
 }

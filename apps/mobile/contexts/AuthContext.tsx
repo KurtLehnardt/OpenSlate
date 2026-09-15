@@ -59,6 +59,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => subscription.unsubscribe()
   }, [])
 
+  /*
+   * The offline queue is deliberately *not* cleared here. Entries are stamped
+   * with their owning user (`lib/offline-queue.ts`) and the flush is scoped to
+   * the signed-in user, so another account signing in on this device can never
+   * replay them — while this user's unsynced writes survive until they sign
+   * back in. Clearing would close the same hole by destroying that work.
+   */
   const signOut = useCallback(async () => {
     const { error } = await db.auth.signOut()
     if (error) logError('auth', error, { phase: 'signOut' })
