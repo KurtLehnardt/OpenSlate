@@ -7,15 +7,21 @@ import { lightColors, darkColors, type Palette } from './colors'
  * Dark mode is implemented in the token layer (`darkColors`) but is pinned OFF
  * until the whole surface area can be converted in one pass.
  *
- * Why pinned: `app.config.ts` declares `userInterfaceStyle: 'automatic'` and
- * `app/_layout.tsx` renders `<StatusBar style="auto" />`, but every screen paints
- * an opaque `#fff` background. On a dark-mode device that yields white status-bar
- * glyphs on a white page. Turning dark tokens on for only *some* screens trades
- * that bug for a worse one — a half-dark app.
+ * Why pinned: every screen paints an opaque light background. Turning dark
+ * tokens on for only *some* screens trades that bug for a worse one — a
+ * half-dark app.
+ *
+ * Because the palette is pinned light, the OS-level knobs must be pinned to
+ * match it. `style="auto"` and `userInterfaceStyle: 'automatic'` follow the
+ * *device* color scheme, not this palette, so on a dark-mode device they paint
+ * white status-bar glyphs over the light screens — the unreadable status bar
+ * this flag exists to avoid. They are therefore pinned to light/dark-glyphs and
+ * must be reverted to 'automatic'/"auto" in the same change that flips this flag.
  *
  * To finish the job (one-line flip here, plus the three items below):
  *   1. flip DARK_MODE_ENABLED to true
- *   2. app.config.ts / app/_layout.tsx keep `automatic` + `style="auto"` (already correct)
+ *   2. revert app.config.ts to `userInterfaceStyle: 'automatic'` and
+ *      app/_layout.tsx to `<StatusBar style="auto" />`
  *   3. convert the screens outside this module's ownership: app/event/[id].tsx,
  *      app/index.tsx, app/onboarding/**, components/ParentalLock.tsx
  */

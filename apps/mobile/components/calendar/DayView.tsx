@@ -214,13 +214,25 @@ export default function DayView({
       const segStart = start > dayStart ? start : dayStart
       const segEnd = end < dayEnd ? end : dayEnd
 
+      // Wall-clock offsets, not elapsed milliseconds: the grid is a fixed
+      // 24x{HOUR_HEIGHT}px of wall-clock hours, so a DST day (23 or 25 real hours)
+      // would shift every block by an hour if we subtracted timestamps. A
+      // wall-clock 23:00 event on a fall-back day computed top === TOTAL_HEIGHT
+      // and rendered off the bottom of the grid. This also matches how
+      // currentTimeTop is computed below.
       const startMinutes = Math.min(
         MINUTES_PER_DAY,
-        Math.max(0, (segStart.getTime() - dayStart.getTime()) / 60000)
+        Math.max(
+          0,
+          segStart <= dayStart ? 0 : segStart.getHours() * 60 + segStart.getMinutes()
+        )
       )
       const endMinutes = Math.min(
         MINUTES_PER_DAY,
-        Math.max(startMinutes, (segEnd.getTime() - dayStart.getTime()) / 60000)
+        Math.max(
+          startMinutes,
+          segEnd >= dayEnd ? MINUTES_PER_DAY : segEnd.getHours() * 60 + segEnd.getMinutes()
+        )
       )
 
       segments.push({
