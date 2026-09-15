@@ -38,6 +38,7 @@ database, and every file from `00014` onward is written to be re-runnable.
 | `00029_premium_tier.sql` | `households.is_premium` |
 | `00030_rls_privilege_hardening.sql` | **Security.** Four critical fixes + `SECURITY DEFINER` hardening. See below |
 | `00031_rls_integrity_and_indexes.sql` | **Security + perf.** Cross-household injection fixes, index hygiene, policy rewrite |
+| `00036_policy_role_scoping.sql` | **Security (defence in depth).** Scopes 65 `TO PUBLIC` policies to `authenticated`; direct cost-sign check in `deduct_stars`; revokes `anon`'s SELECT/DELETE on `households`. See below |
 
 ## Chain repair — `00014_walmart_rebrand.sql`
 
@@ -98,6 +99,40 @@ unvalidated `member_id` / `household_id` / `list_id` in `WITH CHECK` clauses
 runtime, infinitely recursive) bootstrap branch of the `members` INSERT policy;
 missing indexes on RLS and RPC hot paths; and the mechanical
 `(select public.is_household_admin(...))` rewrite.
+
+## What `00036` fixes
+
+Three defence-in-depth gaps surfaced by the first application of the chain to a live
+project. None was exploitable; all three were protections resting on something other
+than themselves.
+
+1. **65 policies had no `TO` clause**, so they applied to `PUBLIC` — which includes
+   `anon`. This is the shape of the `google_drive_connections` leak `00030` fixed.
+   `anon` saw nothing only because every predicate routes through
+   `get_user_household_ids()`, which returns the empty set when `auth.uid()` is NULL:
+   one refactor of that helper away from a real anonymous read of every household.
+   `ALTER POLICY ... TO authenticated` leaves `USING` / `WITH CHECK` untouched.
+2. **`deduct_stars` never validated the sign of `p_stars_cost`** — zero and negative
+   costs were refused only as a side effect of the must-equal-the-reward guard. Now
+   checked directly (`> 0`), with the must-equal guard kept, plus a matching
+   `CHECK (star_cost > 0)` on `rewards` so the function and the table agree.
+3. **`anon` held SELECT + DELETE on `households`** and needed neither. The DELETE was
+   already inert (the DELETE policy is `TO authenticated`); both are now revoked.
+
+### Policies deliberately left on `PUBLIC`
+
+Two, and an audit that flags "policies with no `TO` clause" must not scope them:
+
+- `device_links."Anyone can read by pairing code"` — the unauthenticated wall-display
+  pairing read. Note that no anon-client call site currently exercises it: today's web
+  pairing flow is entirely service-role (`devices/actions.ts` → `createAdminClient()`).
+  Left alone because deciding between "the display should use it" and "it should be
+  dropped" is a product question; see the note in `00036`.
+- `app_config."Anyone can read app_config"` — genuinely read without a session by
+  `apps/mobile/components/ForceUpdateModal.tsx` on every logged-out cold start.
+
+The two `"Service role full access to ..."` policies on `synced_calendars` /
+`synced_events` were scoped `TO service_role` rather than `TO authenticated`.
 
 ## Standing up a fresh project from scratch
 
