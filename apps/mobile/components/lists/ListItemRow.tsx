@@ -1,41 +1,48 @@
-import React, { useRef } from 'react';
+import React, { useRef, useCallback } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Swipeable } from 'react-native-gesture-handler';
+import { Ionicons } from '@expo/vector-icons';
 import { useToggleItem, useDeleteItem } from '../../hooks/mutations/useListMutations';
+import { useAppTheme, MIN_TAP_TARGET } from '../../theme';
 import type { ListItem } from '@skylite/shared';
 
 interface ListItemRowProps {
   item: ListItem;
   listId: string;
-  onMoveUp?: () => void;
-  onMoveDown?: () => void;
+  /** Row position, passed back to `onMove` so the parent can keep one stable callback. */
+  index: number;
+  onMove?: (index: number, direction: 'up' | 'down') => void;
   isFirst?: boolean;
   isLast?: boolean;
 }
 
-export function ListItemRow({ item, listId, onMoveUp, onMoveDown, isFirst, isLast }: ListItemRowProps) {
+function ListItemRowComponent({ item, listId, index, onMove, isFirst, isLast }: ListItemRowProps) {
   const toggleItem = useToggleItem();
   const deleteItem = useDeleteItem();
+  const { accent, colors } = useAppTheme();
   const swipeableRef = useRef<Swipeable>(null);
 
-  const handleToggle = () => {
+  const handleToggle = useCallback(() => {
     toggleItem.mutate({ itemId: item.id, checked: !item.checked, listId });
-  };
+  }, [toggleItem, item.id, item.checked, listId]);
 
-  const handleDelete = () => {
+  const handleDelete = useCallback(() => {
     deleteItem.mutate({ itemId: item.id, listId });
     swipeableRef.current?.close();
-  };
+  }, [deleteItem, item.id, listId]);
 
-  const renderLeftActions = () => (
-    <TouchableOpacity
-      style={styles.deleteAction}
-      onPress={handleDelete}
-      accessibilityRole="button"
-      accessibilityLabel="Delete item"
-    >
-      <Text style={styles.deleteActionText}>Delete</Text>
-    </TouchableOpacity>
+  const renderLeftActions = useCallback(
+    () => (
+      <TouchableOpacity
+        style={styles.deleteAction}
+        onPress={handleDelete}
+        accessibilityRole="button"
+        accessibilityLabel="Delete item"
+      >
+        <Text style={styles.deleteActionText}>Delete</Text>
+      </TouchableOpacity>
+    ),
+    [handleDelete]
   );
 
   return (
@@ -48,8 +55,13 @@ export function ListItemRow({ item, listId, onMoveUp, onMoveDown, isFirst, isLas
           accessibilityState={{ checked: item.checked }}
           accessibilityLabel={`${item.text}, ${item.checked ? 'checked' : 'unchecked'}`}
         >
-          <View style={[styles.checkboxInner, item.checked && styles.checkboxChecked]}>
-            {item.checked && <Text style={styles.checkmark}>{'v'}</Text>}
+          <View
+            style={[
+              styles.checkboxInner,
+              item.checked && { backgroundColor: accent, borderColor: accent },
+            ]}
+          >
+            {item.checked && <Ionicons name="checkmark" size={14} color={colors.white} />}
           </View>
         </TouchableOpacity>
 
@@ -58,24 +70,24 @@ export function ListItemRow({ item, listId, onMoveUp, onMoveDown, isFirst, isLas
         </Text>
 
         <View style={styles.reorderButtons}>
-          {!isFirst && onMoveUp && (
+          {!isFirst && onMove && (
             <TouchableOpacity
-              onPress={onMoveUp}
+              onPress={() => onMove(index, 'up')}
               style={styles.reorderButton}
               accessibilityRole="button"
               accessibilityLabel="Move up"
             >
-              <Text style={styles.reorderText}>^</Text>
+              <Ionicons name="chevron-up" size={16} color={colors.textTertiary} />
             </TouchableOpacity>
           )}
-          {!isLast && onMoveDown && (
+          {!isLast && onMove && (
             <TouchableOpacity
-              onPress={onMoveDown}
+              onPress={() => onMove(index, 'down')}
               style={styles.reorderButton}
               accessibilityRole="button"
               accessibilityLabel="Move down"
             >
-              <Text style={styles.reorderText}>v</Text>
+              <Ionicons name="chevron-down" size={16} color={colors.textTertiary} />
             </TouchableOpacity>
           )}
         </View>
@@ -83,6 +95,9 @@ export function ListItemRow({ item, listId, onMoveUp, onMoveDown, isFirst, isLas
     </Swipeable>
   );
 }
+
+/** Memoised so a keystroke in the list's "add item" field doesn't re-render every row. */
+export const ListItemRow = React.memo(ListItemRowComponent);
 
 const styles = StyleSheet.create({
   row: {
@@ -96,8 +111,8 @@ const styles = StyleSheet.create({
     minHeight: 48,
   },
   checkbox: {
-    width: 44,
-    height: 44,
+    width: MIN_TAP_TARGET,
+    height: MIN_TAP_TARGET,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -110,15 +125,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  checkboxChecked: {
-    backgroundColor: '#3B82F6',
-    borderColor: '#3B82F6',
-  },
-  checkmark: {
-    color: '#FFF',
-    fontSize: 14,
-    fontWeight: '700',
-  },
   text: {
     flex: 1,
     fontSize: 16,
@@ -130,18 +136,16 @@ const styles = StyleSheet.create({
     color: '#AAA',
   },
   reorderButtons: {
-    flexDirection: 'column',
+    flexDirection: 'row',
     marginLeft: 8,
   },
   reorderButton: {
-    width: 32,
-    height: 22,
+    // Was 32x22 — below the 44pt minimum, and stacked vertically the two
+    // arrows were nearly impossible to hit apart.
+    width: MIN_TAP_TARGET,
+    height: MIN_TAP_TARGET,
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  reorderText: {
-    fontSize: 14,
-    color: '#999',
   },
   deleteAction: {
     backgroundColor: '#FF3B30',

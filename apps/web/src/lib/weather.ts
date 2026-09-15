@@ -56,7 +56,17 @@ export function conditionToEmoji(conditionId: number): string {
 
 // In-memory cache
 const cache = new Map<string, { data: WeatherData; expiresAt: number }>()
-const CACHE_TTL_MS = 15 * 60 * 1000 // 15 minutes
+/**
+ * 30 minutes, deliberately LONGER than the widget's 15-minute poll.
+ *
+ * At a 15-minute TTL against a 15-minute client poll the entry expired at
+ * almost exactly the moment it was next asked for, so the cache effectively
+ * never hit and every poll cost two upstream OpenWeatherMap calls (current +
+ * forecast) — 192 calls/day/location against a 1000/day free tier, which dies
+ * at roughly 5 locations. A TTL of 2x the poll interval guarantees that every
+ * other poll is served from memory.
+ */
+const CACHE_TTL_MS = 30 * 60 * 1000 // 30 minutes
 
 function getCached(key: string): WeatherData | null {
   const entry = cache.get(key)

@@ -8,8 +8,12 @@ import {
   TouchableOpacity,
   ScrollView,
   Platform,
+  Alert,
+  ActivityIndicator,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useHousehold } from '../../contexts/HouseholdContext';
+import { useAppTheme } from '../../theme';
 import { useCreateTask, useUpdateTask } from '../../hooks/mutations/useTaskMutations';
 import type { Task } from '@skylite/shared';
 
@@ -23,8 +27,10 @@ const RECURRENCE_OPTIONS = ['none', 'daily', 'weekly', 'monthly'] as const;
 
 export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
   const { members } = useHousehold();
+  const { accent, colors } = useAppTheme();
   const createTask = useCreateTask();
   const updateTask = useUpdateTask();
+  const [saving, setSaving] = useState(false);
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -46,7 +52,10 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
   }, [visible, editTask]);
 
   const handleSave = async () => {
-    if (!title.trim()) return;
+    // Guard the double-tap: without it, two taps before the first mutation
+    // resolves create two tasks. The awaits below were also unguarded, so a
+    // failure surfaced as an unhandled rejection and the modal just sat there.
+    if (!title.trim() || saving) return;
 
     const data = {
       title: title.trim(),
@@ -57,14 +66,23 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
       recurrence: recurrence === 'none' ? undefined : recurrence,
     };
 
-    if (editTask) {
-      await updateTask.mutateAsync({ id: editTask.id, ...data });
-    } else {
-      await createTask.mutateAsync(data);
+    setSaving(true);
+    try {
+      if (editTask) {
+        await updateTask.mutateAsync({ id: editTask.id, ...data });
+      } else {
+        await createTask.mutateAsync(data);
+      }
+      onClose();
+      resetForm();
+    } catch (err) {
+      Alert.alert(
+        editTask ? 'Could not update task' : 'Could not create task',
+        err instanceof Error ? err.message : 'Please try again.'
+      );
+    } finally {
+      setSaving(false);
     }
-
-    onClose();
-    resetForm();
   };
 
   const resetForm = () => {
@@ -77,6 +95,7 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
   };
 
   const handleCancel = () => {
+    if (saving) return;
     onClose();
     resetForm();
   };
@@ -99,9 +118,22 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
             style={styles.headerButton}
             accessibilityRole="button"
             accessibilityLabel="Save task"
-            disabled={!title.trim()}
+            accessibilityState={{ disabled: !title.trim() || saving, busy: saving }}
+            disabled={!title.trim() || saving}
           >
-            <Text style={[styles.saveText, !title.trim() && styles.saveTextDisabled]}>Save</Text>
+            {saving ? (
+              <ActivityIndicator size="small" color={accent} />
+            ) : (
+              <Text
+                style={[
+                  styles.saveText,
+                  { color: accent },
+                  !title.trim() && styles.saveTextDisabled,
+                ]}
+              >
+                Save
+              </Text>
+            )}
           </TouchableOpacity>
         </View>
 
@@ -143,7 +175,10 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
           <Text style={styles.label}>Assign To</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.memberPicker}>
             <TouchableOpacity
-              style={[styles.memberChip, !assignedMemberId && styles.memberChipSelected]}
+              style={[
+                styles.memberChip,
+                !assignedMemberId && { backgroundColor: accent, borderColor: accent },
+              ]}
               onPress={() => setAssignedMemberId('')}
               accessibilityRole="button"
               accessibilityLabel="Unassigned"
@@ -156,13 +191,16 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
             {members.map((member) => (
               <TouchableOpacity
                 key={member.id}
-                style={[styles.memberChip, assignedMemberId === member.id && styles.memberChipSelected]}
+                style={[
+                  styles.memberChip,
+                  assignedMemberId === member.id && { backgroundColor: accent, borderColor: accent },
+                ]}
                 onPress={() => setAssignedMemberId(member.id)}
                 accessibilityRole="button"
                 accessibilityLabel={member.name}
                 accessibilityState={{ selected: assignedMemberId === member.id }}
               >
-                <View style={[styles.chipDot, { backgroundColor: member.color ?? '#999' }]} />
+                <View style={[styles.chipDot, { backgroundColor: member.color ?? colors.textTertiary }]} />
                 <Text
                   style={[
                     styles.memberChipText,
@@ -185,11 +223,13 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
               accessibilityLabel="Decrease star value"
               disabled={starValue <= 1}
             >
-              <Text style={styles.stepperButtonText}>-</Text>
+              <Ionicons name="remove" size={22} color={starValue <= 1 ? colors.textDisabled : accent} />
             </TouchableOpacity>
-            <Text style={styles.stepperValue} accessibilityLabel={`${starValue} stars`}>
-              {'*'.repeat(starValue)} {starValue}
-            </Text>
+            <View style={styles.stepperValue} accessible accessibilityLabel={`${starValue} stars`}>
+              {Array.from({ length: starValue }, (_, i) => (
+                <Ionicons key={i} name="star" size={16} color={colors.warning} />
+              ))}
+            </View>
             <TouchableOpacity
               style={styles.stepperButton}
               onPress={() => setStarValue(Math.min(5, starValue + 1))}
@@ -197,7 +237,7 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
               accessibilityLabel="Increase star value"
               disabled={starValue >= 5}
             >
-              <Text style={styles.stepperButtonText}>+</Text>
+              <Ionicons name="add" size={22} color={starValue >= 5 ? colors.textDisabled : accent} />
             </TouchableOpacity>
           </View>
 
@@ -207,7 +247,10 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
             {RECURRENCE_OPTIONS.map((option) => (
               <TouchableOpacity
                 key={option}
-                style={[styles.recurrenceChip, recurrence === option && styles.recurrenceChipSelected]}
+                style={[
+                  styles.recurrenceChip,
+                  recurrence === option && { backgroundColor: accent, borderColor: accent },
+                ]}
                 onPress={() => setRecurrence(option)}
                 accessibilityRole="button"
                 accessibilityLabel={option}
@@ -264,7 +307,6 @@ const styles = StyleSheet.create({
   saveText: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#3B82F6',
   },
   saveTextDisabled: {
     color: '#CCC',
@@ -309,10 +351,6 @@ const styles = StyleSheet.create({
     marginRight: 8,
     minHeight: 44,
   },
-  memberChipSelected: {
-    backgroundColor: '#3B82F6',
-    borderColor: '#3B82F6',
-  },
   memberChipText: {
     fontSize: 14,
     color: '#333',
@@ -341,15 +379,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  stepperButtonText: {
-    fontSize: 20,
-    fontWeight: '600',
-    color: '#3B82F6',
-  },
   stepperValue: {
-    fontSize: 16,
-    fontWeight: '500',
-    color: '#333',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
   },
   recurrenceRow: {
     flexDirection: 'row',
@@ -364,10 +397,6 @@ const styles = StyleSheet.create({
     borderColor: '#E0E0E0',
     minHeight: 44,
     justifyContent: 'center',
-  },
-  recurrenceChipSelected: {
-    backgroundColor: '#3B82F6',
-    borderColor: '#3B82F6',
   },
   recurrenceChipText: {
     fontSize: 14,

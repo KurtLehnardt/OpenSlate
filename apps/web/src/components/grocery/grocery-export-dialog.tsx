@@ -19,7 +19,7 @@ import {
   exportListToGrocery,
   exportMealPlanToGrocery,
 } from '@/app/(dashboard)/lists/grocery-actions'
-import { formatPrice, getServiceConfig, type GroceryCartItem, type GroceryService, type NormalizedItem } from '@/lib/grocery'
+import { formatPrice, getServiceConfig, type GroceryCartItem, type GroceryService, type NormalizedItem } from '@/lib/grocery-config'
 
 interface GroceryExportDialogProps {
   open: boolean

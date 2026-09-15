@@ -10,7 +10,7 @@ import { getLists, getListWithItems, deleteList } from '@/app/(dashboard)/lists/
 import { ListItems } from '@/components/lists/list-items'
 import { ListFormDialog } from '@/components/lists/list-form'
 import type { List, ListItem } from '@/types/database'
-import type { GroceryService } from '@/lib/grocery'
+import type { GroceryService } from '@/lib/grocery-config'
 
 interface ListWithCounts extends List {
   item_count: number

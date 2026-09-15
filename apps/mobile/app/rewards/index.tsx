@@ -9,17 +9,22 @@ import {
   RefreshControl,
   Alert,
 } from 'react-native'
+import { Ionicons } from '@expo/vector-icons'
 import { supabase } from '../../lib/supabase'
 import { useHousehold } from '../../contexts/HouseholdContext'
-import { useRewardsQuery, Reward, RewardRedemption } from '../../hooks/queries/useRewardsQuery'
+import { useRewardsQuery, type Reward } from '../../hooks/queries/useRewardsQuery'
 import { RewardCard } from '../../components/rewards/RewardCard'
+import { RewardForm } from '../../components/rewards/RewardForm'
 import { ParentalLock } from '../../components/ParentalLock'
+import { useAppTheme } from '../../theme'
 
 export default function RewardsScreen() {
   const { currentMember } = useHousehold()
+  const { accent, colors } = useAppTheme()
   const { rewards, redemptions, starBalances, loading, refresh } = useRewardsQuery()
   const [refreshing, setRefreshing] = useState(false)
   const [showParentalLock, setShowParentalLock] = useState(false)
+  const [showRewardForm, setShowRewardForm] = useState(false)
   const [redeeming, setRedeeming] = useState<string | null>(null)
 
   const myBalance = currentMember ? (starBalances[currentMember.id]?.balance ?? 0) : 0
@@ -72,11 +77,11 @@ export default function RewardsScreen() {
   const statusColor = (status: string) => {
     switch (status) {
       case 'approved':
-        return '#059669'
+        return colors.success
       case 'rejected':
-        return '#DC2626'
+        return colors.danger
       default:
-        return '#F59E0B'
+        return colors.warning
     }
   }
 
@@ -94,7 +99,7 @@ export default function RewardsScreen() {
   if (loading) {
     return (
       <View style={styles.centered}>
-        <ActivityIndicator size="large" color="#4F46E5" />
+        <ActivityIndicator size="large" color={accent} />
       </View>
     )
   }
@@ -102,10 +107,10 @@ export default function RewardsScreen() {
   return (
     <View style={styles.container}>
       {/* Star Balance Header */}
-      <View style={styles.balanceHeader}>
+      <View style={[styles.balanceHeader, { backgroundColor: accent }]}>
         <Text style={styles.balanceLabel}>Your Star Balance</Text>
         <View style={styles.balanceRow}>
-          <Text style={styles.starEmoji}>*</Text>
+          <Ionicons name="star" size={28} color={colors.gold} />
           <Text style={styles.balanceValue}>{myBalance}</Text>
         </View>
       </View>
@@ -153,6 +158,7 @@ export default function RewardsScreen() {
                   <View
                     key={r.id}
                     style={styles.historyItem}
+                    accessible
                     accessibilityLabel={`${reward?.title ?? 'Reward'}, ${r.stars_spent} stars, ${statusLabel(r.status)}`}
                   >
                     <View style={styles.historyInfo}>
@@ -184,7 +190,7 @@ export default function RewardsScreen() {
       {/* Admin: Create Reward */}
       {isAdmin && (
         <TouchableOpacity
-          style={styles.createButton}
+          style={[styles.createButton, { backgroundColor: accent, shadowColor: accent }]}
           onPress={() => setShowParentalLock(true)}
           accessibilityLabel="Create a new reward"
           accessibilityRole="button"
@@ -198,10 +204,15 @@ export default function RewardsScreen() {
         title="Admin Action"
         onUnlock={() => {
           setShowParentalLock(false)
-          // Navigate to create reward screen or show inline form
-          Alert.alert('Create Reward', 'Reward creation form coming soon.')
+          setShowRewardForm(true)
         }}
         onCancel={() => setShowParentalLock(false)}
+      />
+
+      <RewardForm
+        visible={showRewardForm}
+        onClose={() => setShowRewardForm(false)}
+        onSaved={refresh}
       />
     </View>
   )
@@ -218,7 +229,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   balanceHeader: {
-    backgroundColor: '#4F46E5',
     paddingHorizontal: 20,
     paddingVertical: 24,
     alignItems: 'center',
@@ -233,10 +243,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
     marginTop: 4,
-  },
-  starEmoji: {
-    fontSize: 28,
-    color: '#FCD34D',
   },
   balanceValue: {
     fontSize: 36,
@@ -308,13 +314,11 @@ const styles = StyleSheet.create({
     bottom: 32,
     left: 20,
     right: 20,
-    backgroundColor: '#4F46E5',
     padding: 16,
     borderRadius: 12,
     alignItems: 'center',
     minHeight: 52,
     justifyContent: 'center',
-    shadowColor: '#4F46E5',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.3,
     shadowRadius: 8,

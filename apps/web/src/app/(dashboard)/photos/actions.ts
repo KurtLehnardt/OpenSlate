@@ -519,6 +519,14 @@ export async function importFromGoogleDrive(
   const membership = await verifyMembership(admin, householdId, user.id)
   if ('error' in membership && !('member' in membership)) return { imported: 0, error: membership.error }
 
+  // `memberId` selects whose stored Google OAuth token gets decrypted, so it
+  // must be the caller's own member record -- not an arbitrary id supplied by
+  // the client, which would let any member borrow another member's token.
+  const actingMemberId: string | undefined = membership.member?.id
+  if (!actingMemberId || (memberId && memberId !== actingMemberId)) {
+    return { imported: 0, error: 'You are not a member of this household' }
+  }
+
   // Check tier limits
   const { data: hh } = await admin.from('households').select('is_premium').eq('id', householdId).single()
   const isPremiumDrive = !!hh?.is_premium
@@ -539,7 +547,7 @@ export async function importFromGoogleDrive(
     }
   }
 
-  const accessToken = await getActiveDriveToken(memberId)
+  const accessToken = await getActiveDriveToken(actingMemberId, householdId)
   if (!accessToken) return { imported: 0, error: 'Google Drive not connected' }
 
   let imported = 0
@@ -594,7 +602,7 @@ export async function importFromGoogleDrive(
           storage_path: storagePath,
           thumbnail_path: null,
           file_size_bytes: blob.size,
-          uploaded_by: memberId,
+          uploaded_by: actingMemberId,
         })
 
       if (!insertError) imported++
@@ -623,6 +631,14 @@ export async function importFromGooglePhotos(
   const membership = await verifyMembership(admin, householdId, user.id)
   if ('error' in membership && !('member' in membership)) return { imported: 0, error: membership.error }
 
+  // `memberId` selects whose stored Google OAuth token gets decrypted, so it
+  // must be the caller's own member record -- not an arbitrary id supplied by
+  // the client, which would let any member borrow another member's token.
+  const actingMemberId: string | undefined = membership.member?.id
+  if (!actingMemberId || (memberId && memberId !== actingMemberId)) {
+    return { imported: 0, error: 'You are not a member of this household' }
+  }
+
   // Check tier limits
   const { data: hhPhotos } = await admin.from('households').select('is_premium').eq('id', householdId).single()
   const isPremiumPhotos = !!hhPhotos?.is_premium
@@ -650,7 +666,7 @@ export async function importFromGooglePhotos(
   // so we must download and store them at import time.
   // Get the Photos token for authenticated download
   const { getActivePhotosToken } = await import('@/lib/google-photos')
-  const token = await getActivePhotosToken(memberId)
+  const token = await getActivePhotosToken(actingMemberId, householdId)
 
   for (const item of mediaItems) {
     try {
@@ -695,7 +711,7 @@ export async function importFromGooglePhotos(
           storage_path: storagePath,
           thumbnail_path: null,
           file_size_bytes: blob.size,
-          uploaded_by: memberId,
+          uploaded_by: actingMemberId,
         })
 
       if (!insertError) imported++
@@ -717,7 +733,22 @@ export async function refreshGooglePhotosUrls(
   householdId: string,
   memberId: string
 ): Promise<{ refreshed: number }> {
+  // This is an exported server action and therefore a live HTTP endpoint --
+  // it must authenticate and authorize like every other action in this file.
+  const user = await getAuthUser()
+  if (!user) return { refreshed: 0 }
+
   const admin = createAdminClient()
+
+  const membership = await verifyMembership(admin, householdId, user.id)
+  if ('error' in membership && !('member' in membership)) return { refreshed: 0 }
+
+  // Never use a member id the client supplied for another household's member:
+  // it selects whose stored Google OAuth token gets decrypted below.
+  const actingMemberId: string | undefined = membership.member?.id
+  if (!actingMemberId || (memberId && memberId !== actingMemberId)) {
+    return { refreshed: 0 }
+  }
 
   // Find media with expired or missing Google Photos URLs
   const { data: expired } = await admin
@@ -732,7 +763,7 @@ export async function refreshGooglePhotosUrls(
 
   // Get active Photos token
   const { getActivePhotosToken } = await import('@/lib/google-photos')
-  const token = await getActivePhotosToken(memberId)
+  const token = await getActivePhotosToken(actingMemberId, householdId)
   if (!token) return { refreshed: 0 }
 
   // Batch fetch fresh URLs from Google Photos API

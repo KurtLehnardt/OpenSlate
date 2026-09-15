@@ -147,7 +147,7 @@ export function TasksWallView({
 
                         {/* Task title */}
                         <span
-                          className={`text-lg font-medium flex-1 min-w-0 truncate ${
+                          className={`text-lg font-medium flex-1 min-w-0 line-clamp-2 ${
                             isCompleted ? 'line-through text-muted-foreground' : ''
                           }`}
                           style={{ fontSize: '18px' }}

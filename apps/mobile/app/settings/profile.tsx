@@ -12,6 +12,7 @@ import {
 import { useAuth } from '../../contexts/AuthContext'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { queueMutation } from '../../lib/offline-queue'
+import { useAppTheme } from '../../theme'
 
 const MEMBER_COLORS = [
   '#4F46E5', '#7C3AED', '#EC4899', '#EF4444',
@@ -22,6 +23,7 @@ const MEMBER_COLORS = [
 export default function ProfileScreen() {
   const { user } = useAuth()
   const { currentMember, refresh } = useHousehold()
+  const { accent } = useAppTheme()
   const [name, setName] = useState(currentMember?.name ?? '')
   const [color, setColor] = useState(currentMember?.color ?? MEMBER_COLORS[0])
   const [saving, setSaving] = useState(false)
@@ -42,19 +44,24 @@ export default function ProfileScreen() {
       color,
     }
 
-    // Queue for offline support — the offline queue flushes when online
-    await queueMutation('members', 'update', payload, { id: currentMember.id })
-
-    await refresh()
-    Alert.alert('Saved', 'Profile updated. Changes will sync when online if needed.')
-
-    setSaving(false)
+    try {
+      // Writes through to Supabase and queues on failure — so this can reject,
+      // and an unguarded await would leave `saving` stuck on with no message.
+      await queueMutation('members', 'update', payload, { id: currentMember.id })
+      await refresh()
+      Alert.alert('Saved', 'Profile updated. Changes will sync when online if needed.')
+    } catch (err) {
+      Alert.alert(
+        'Could not save profile',
+        err instanceof Error ? err.message : 'Please try again.'
+      )
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      <Text style={styles.screenTitle}>Profile</Text>
-
       {/* Avatar placeholder */}
       <View style={styles.avatarSection}>
         <View style={[styles.avatar, { backgroundColor: color }]}>
@@ -68,7 +75,7 @@ export default function ProfileScreen() {
           accessibilityLabel="Change avatar"
           accessibilityRole="button"
         >
-          <Text style={styles.changeAvatarText}>Change Avatar</Text>
+          <Text style={[styles.changeAvatarText, { color: accent }]}>Change Avatar</Text>
         </TouchableOpacity>
       </View>
 
@@ -116,7 +123,7 @@ export default function ProfileScreen() {
 
       {/* Save Button */}
       <TouchableOpacity
-        style={[styles.saveButton, (!hasChanges || saving) && styles.saveDisabled]}
+        style={[styles.saveButton, { backgroundColor: accent }, (!hasChanges || saving) && styles.saveDisabled]}
         onPress={handleSave}
         disabled={!hasChanges || saving}
         accessibilityLabel="Save profile changes"
@@ -140,11 +147,6 @@ const styles = StyleSheet.create({
   content: {
     padding: 20,
     paddingBottom: 40,
-  },
-  screenTitle: {
-    fontSize: 28,
-    fontWeight: '700',
-    marginBottom: 24,
   },
   avatarSection: {
     alignItems: 'center',
@@ -170,7 +172,6 @@ const styles = StyleSheet.create({
   },
   changeAvatarText: {
     fontSize: 14,
-    color: '#4F46E5',
     fontWeight: '600',
   },
   field: {
@@ -217,7 +218,6 @@ const styles = StyleSheet.create({
     borderColor: '#1a1a1a',
   },
   saveButton: {
-    backgroundColor: '#4F46E5',
     padding: 16,
     borderRadius: 12,
     alignItems: 'center',

@@ -5,6 +5,9 @@ import { createAdminClient } from '@/lib/supabase/admin'
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
+/** Max concurrent push sends per batch. */
+const SEND_CONCURRENCY = 20
+
 function getTimeInTimezone(date: Date, timeZone: string): { hours: number; minutes: number; dateStr: string } {
   const formatter = new Intl.DateTimeFormat('en-CA', {
     timeZone,
@@ -31,9 +34,15 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'CRON_SECRET not configured' }, { status: 500 })
   }
   const authHeader = request.headers.get('authorization')
-  const expected = `Bearer ${cronSecret}`
-  const isValid = authHeader && authHeader.length === expected.length &&
-    crypto.timingSafeEqual(Buffer.from(authHeader), Buffer.from(expected))
+  // Compare BYTE lengths, not string lengths: `String.length` counts UTF-16
+  // code units, so a multibyte header would pass the guard and then make
+  // timingSafeEqual throw a RangeError outside the try block below.
+  const expectedBuf = Buffer.from(`Bearer ${cronSecret}`)
+  const authBuf = authHeader ? Buffer.from(authHeader) : null
+  const isValid =
+    authBuf !== null &&
+    authBuf.length === expectedBuf.length &&
+    crypto.timingSafeEqual(authBuf, expectedBuf)
   if (!isValid) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
@@ -115,14 +124,21 @@ export async function GET(request: NextRequest) {
 
     const eligibleMemberIds = eligible.map((e) => e.memberId)
 
-    // Batch-fetch sent_notifications for eligible members (task_digest type, recent)
-    // We need to check per-member per-date, so fetch all recent task_digest notifications
+    // Batch-fetch sent_notifications for eligible members (task_digest type).
+    // The query MUST be bounded by sent_at: the unique index leads with
+    // event_id filtered `IS NULL`, so it cannot serve this predicate and the
+    // scan grows without limit as history accumulates. We only ever compare
+    // against "today" in each member's timezone, so a 48h window is ample
+    // (it covers every timezone offset plus clock skew).
+    const sentAtFloor = new Date(now.getTime() - 48 * 60 * 60 * 1000).toISOString()
+
     const { data: sentNotifications } = await admin
       .from('sent_notifications')
       .select('member_id, sent_at')
       .is('event_id', null)
       .in('member_id', eligibleMemberIds)
       .eq('notification_type', 'task_digest')
+      .gte('sent_at', sentAtFloor)
 
     // Build a set of "memberId:dateStr" for already-sent digests
     const sentSet = new Set<string>()
@@ -158,7 +174,7 @@ export async function GET(request: NextRequest) {
 
     // Batch-fetch completions for all task ids across all eligible members
     const allTaskIds = (tasks ?? []).map((t) => t.id)
-    let completedTaskSet = new Set<string>()
+    const completedTaskSet = new Set<string>()
 
     if (allTaskIds.length > 0) {
       // We need completions from today — but "today" varies per member timezone.
@@ -179,36 +195,59 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    // Send digests
-    for (const { memberId, todayStr } of toSend) {
-      const memberTaskIds = tasksByMember.get(memberId) ?? []
-      if (memberTaskIds.length === 0) continue
+    // Work out who actually has outstanding tasks before touching the network.
+    const digests = toSend
+      .map(({ memberId, todayStr }) => {
+        const memberTaskIds = tasksByMember.get(memberId) ?? []
+        const incompleteCount = memberTaskIds.filter(
+          (id) => !completedTaskSet.has(`${id}:${todayStr}`)
+        ).length
+        return { memberId, incompleteCount }
+      })
+      .filter((d) => d.incompleteCount > 0)
 
-      const incompleteCount = memberTaskIds.filter(
-        (id) => !completedTaskSet.has(`${id}:${todayStr}`)
-      ).length
+    if (digests.length === 0) {
+      return NextResponse.json({ sent: 0 })
+    }
 
-      if (incompleteCount === 0) continue
+    // Hoisted out of the loop — this previously re-imported per member.
+    const { sendToMember } = await import('@/lib/push')
 
-      try {
-        const { sendToMember } = await import('@/lib/push')
-        await sendToMember(memberId, {
-          title: 'Daily Tasks',
-          body: `You have ${incompleteCount} task(s) today`,
-          url: '/tasks',
-          tag: 'task-digest',
-        })
+    const receipts: { event_id: null; member_id: string; notification_type: string }[] = []
 
-        await admin.from('sent_notifications').insert({
-          event_id: null,
-          member_id: memberId,
-          notification_type: 'task_digest',
-        })
+    for (let i = 0; i < digests.length; i += SEND_CONCURRENCY) {
+      const chunk = digests.slice(i, i + SEND_CONCURRENCY)
+      const results = await Promise.allSettled(
+        chunk.map(({ memberId, incompleteCount }) =>
+          sendToMember(memberId, {
+            title: 'Daily Tasks',
+            body: `You have ${incompleteCount} task(s) today`,
+            url: '/tasks',
+            tag: 'task-digest',
+          })
+        )
+      )
 
-        sentCount++
-      } catch (err) {
-        console.error(`Failed to send task digest to member ${memberId}:`, err)
+      results.forEach((result, idx) => {
+        const { memberId } = chunk[idx]
+        if (result.status === 'fulfilled') {
+          receipts.push({
+            event_id: null,
+            member_id: memberId,
+            notification_type: 'task_digest',
+          })
+        } else {
+          console.error(`Failed to send task digest to member ${memberId}:`, result.reason)
+        }
+      })
+    }
+
+    if (receipts.length > 0) {
+      const { error: receiptError } = await admin.from('sent_notifications').insert(receipts)
+      if (receiptError) {
+        console.error('Failed to record task_digest receipts:', receiptError)
       }
+      sentCount = receipts.length
     }
 
     return NextResponse.json({ sent: sentCount })

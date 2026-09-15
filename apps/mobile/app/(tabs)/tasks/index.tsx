@@ -1,9 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { View, Text, FlatList, TouchableOpacity, StyleSheet, RefreshControl, Platform } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTasksQuery } from '../../../hooks/queries/useTasksQuery';
 import { useHousehold } from '../../../contexts/HouseholdContext';
-import { useTheme } from '../../../contexts/ThemeContext';
+import { useAppTheme } from '../../../theme';
 import { TaskCard } from '../../../components/tasks/TaskCard';
 import { TaskForm } from '../../../components/tasks/TaskForm';
 import type { TaskWithCompletions } from '../../../hooks/queries/useTasksQuery';
@@ -15,7 +15,7 @@ const TAB_BAR_HEIGHT = 49;
 export default function TasksScreen() {
   const { data: tasks, isLoading, refetch } = useTasksQuery();
   const { currentMember } = useHousehold();
-  const { accent } = useTheme();
+  const { accent } = useAppTheme();
   const insets = useSafeAreaInsets();
   const fabBottom = Platform.OS === 'ios' ? TAB_BAR_HEIGHT + insets.bottom + 16 : 24;
   const [filter, setFilter] = useState<Filter>('all');
@@ -41,18 +41,21 @@ export default function TasksScreen() {
     return tasks;
   }, [tasks, filter, currentMember?.id]);
 
-  const handleEdit = (task: TaskWithCompletions) => {
+  // Stable identities: TaskCard is memoised, so a fresh arrow here would
+  // re-render every row on each filter change and on the 60s clock tick.
+  const handleEdit = useCallback((task: TaskWithCompletions) => {
     setEditingTask(task);
     setShowForm(true);
-  };
+  }, []);
 
-  const handleCloseForm = () => {
+  const handleCloseForm = useCallback(() => {
     setShowForm(false);
     setEditingTask(null);
-  };
+  }, []);
 
-  const renderItem = ({ item }: { item: TaskWithCompletions }) => (
-    <TaskCard task={item} onEdit={handleEdit} />
+  const renderItem = useCallback(
+    ({ item }: { item: TaskWithCompletions }) => <TaskCard task={item} onEdit={handleEdit} />,
+    [handleEdit]
   );
 
   const renderEmpty = () => (
@@ -68,7 +71,7 @@ export default function TasksScreen() {
       {/* Filter bar */}
       <View style={styles.filterBar} accessibilityRole="tablist">
         <TouchableOpacity
-          style={[styles.filterChip, filter === 'mine' && [styles.filterChipActive, { backgroundColor: accent }]]}
+          style={[styles.filterChip, filter === 'mine' && { backgroundColor: accent }]}
           onPress={() => setFilter('mine')}
           accessibilityRole="tab"
           accessibilityLabel="My Tasks"
@@ -77,7 +80,7 @@ export default function TasksScreen() {
           <Text style={[styles.filterText, filter === 'mine' && styles.filterTextActive]}>My Tasks</Text>
         </TouchableOpacity>
         <TouchableOpacity
-          style={[styles.filterChip, filter === 'all' && [styles.filterChipActive, { backgroundColor: accent }]]}
+          style={[styles.filterChip, filter === 'all' && { backgroundColor: accent }]}
           onPress={() => setFilter('all')}
           accessibilityRole="tab"
           accessibilityLabel="All tasks"
@@ -88,7 +91,7 @@ export default function TasksScreen() {
         {categories.map((cat) => (
           <TouchableOpacity
             key={cat}
-            style={[styles.filterChip, filter === cat && [styles.filterChipActive, { backgroundColor: accent }]]}
+            style={[styles.filterChip, filter === cat && { backgroundColor: accent }]}
             onPress={() => setFilter(cat)}
             accessibilityRole="tab"
             accessibilityLabel={`Category: ${cat}`}
@@ -146,9 +149,6 @@ const styles = StyleSheet.create({
     minHeight: 44,
     justifyContent: 'center',
   },
-  filterChipActive: {
-    backgroundColor: '#3B82F6',
-  },
   filterText: {
     fontSize: 14,
     color: '#666',
@@ -186,7 +186,6 @@ const styles = StyleSheet.create({
     width: 56,
     height: 56,
     borderRadius: 28,
-    backgroundColor: '#3B82F6',
     justifyContent: 'center',
     alignItems: 'center',
     shadowColor: '#000',

@@ -3,7 +3,17 @@
  * mock data so pages can render without a real Supabase backend.
  */
 
+/**
+ * The single source of truth for the E2E auth bypass.
+ *
+ * E2E_TEST_MODE disables authentication outright, so it is hard-gated to
+ * non-production builds. A production deploy that somehow has the variable set
+ * -- a leaked env var, a copied config -- must never end up with auth off.
+ * The Playwright suite runs against `next dev` (NODE_ENV=development), so the
+ * guard does not affect it.
+ */
 export function isE2ETestMode(): boolean {
+  if (process.env.NODE_ENV === 'production') return false
   return process.env.E2E_TEST_MODE === 'true'
 }
 

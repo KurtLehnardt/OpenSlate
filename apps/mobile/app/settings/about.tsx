@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useState } from 'react'
 import {
   View,
   Text,
@@ -8,12 +8,16 @@ import {
   Linking,
   Alert,
   ActivityIndicator,
-  Platform,
 } from 'react-native'
+import { Ionicons } from '@expo/vector-icons'
 import Constants from 'expo-constants'
+import { compareVersions } from '@skylite/shared'
 import { supabase } from '../../lib/supabase'
+import { openAppStore } from '../../components/store-link'
+import { useAppTheme } from '../../theme'
 
 export default function AboutScreen() {
+  const { accent, colors } = useAppTheme()
   const appVersion =
     Constants.expoConfig?.version ?? Constants.manifest2?.extra?.expoClient?.version ?? '1.0.0'
   const buildNumber = Constants.expoConfig?.ios?.buildNumber ?? Constants.expoConfig?.android?.versionCode ?? ''
@@ -40,7 +44,7 @@ export default function AboutScreen() {
             `A new version (${minVersion}) is required. Please update.`,
             [
               { text: 'Later', style: 'cancel' },
-              { text: 'Update Now', onPress: openStore },
+              { text: 'Update Now', onPress: () => { openAppStore() } },
             ]
           )
         } else {
@@ -56,37 +60,27 @@ export default function AboutScreen() {
     }
   }
 
-  const openStore = () => {
-    const storeUrl =
-      Platform.OS === 'ios'
-        ? 'https://apps.apple.com/app/skylite/id000000000'
-        : 'https://play.google.com/store/apps/details?id=com.skylite.app'
-    Linking.openURL(storeUrl)
-  }
-
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      <Text style={styles.screenTitle}>About</Text>
-
       {/* App Info */}
       <View style={styles.card}>
-        <View style={styles.appLogo}>
+        <View style={[styles.appLogo, { backgroundColor: accent }]}>
           <Text style={styles.logoText}>S</Text>
         </View>
         <Text style={styles.appName}>Skylite</Text>
         <Text style={styles.versionText}>Version {appVersion}{buildNumber ? ` (${buildNumber})` : ''}</Text>
 
         <TouchableOpacity
-          style={styles.updateButton}
+          style={[styles.updateButton, { borderColor: accent }]}
           onPress={checkForUpdate}
           disabled={checking}
           accessibilityLabel="Check for updates"
           accessibilityRole="button"
         >
           {checking ? (
-            <ActivityIndicator size="small" color="#4F46E5" />
+            <ActivityIndicator size="small" color={accent} />
           ) : (
-            <Text style={styles.updateButtonText}>
+            <Text style={[styles.updateButtonText, { color: accent }]}>
               {updateAvailable ? 'Update Required' : 'Check for Updates'}
             </Text>
           )}
@@ -102,7 +96,7 @@ export default function AboutScreen() {
           accessibilityRole="link"
         >
           <Text style={styles.linkText}>Privacy Policy</Text>
-          <Text style={styles.linkArrow}>{'>'}</Text>
+          <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
         </TouchableOpacity>
 
         <View style={styles.linkDivider} />
@@ -114,7 +108,7 @@ export default function AboutScreen() {
           accessibilityRole="link"
         >
           <Text style={styles.linkText}>Terms of Service</Text>
-          <Text style={styles.linkArrow}>{'>'}</Text>
+          <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
         </TouchableOpacity>
 
         <View style={styles.linkDivider} />
@@ -130,7 +124,7 @@ export default function AboutScreen() {
           accessibilityRole="link"
         >
           <Text style={styles.linkText}>Report Issue</Text>
-          <Text style={styles.linkArrow}>{'>'}</Text>
+          <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
         </TouchableOpacity>
       </View>
 
@@ -141,26 +135,6 @@ export default function AboutScreen() {
   )
 }
 
-/**
- * Compare two semver strings. Returns:
- *  -1 if a < b
- *   0 if a == b
- *   1 if a > b
- */
-function compareVersions(a: string, b: string): number {
-  const pa = a.split('.').map(Number)
-  const pb = b.split('.').map(Number)
-  const len = Math.max(pa.length, pb.length)
-
-  for (let i = 0; i < len; i++) {
-    const va = pa[i] ?? 0
-    const vb = pb[i] ?? 0
-    if (va < vb) return -1
-    if (va > vb) return 1
-  }
-  return 0
-}
-
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -169,13 +143,6 @@ const styles = StyleSheet.create({
   content: {
     padding: 24,
     alignItems: 'center',
-  },
-  screenTitle: {
-    fontSize: 28,
-    fontWeight: '700',
-    color: '#111827',
-    marginBottom: 24,
-    alignSelf: 'flex-start',
   },
   card: {
     backgroundColor: '#FFFFFF',
@@ -194,7 +161,6 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 16,
-    backgroundColor: '#4F46E5',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 12,
@@ -220,14 +186,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#4F46E5',
     minWidth: 160,
+    minHeight: 44,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   updateButtonText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#4F46E5',
   },
   linksCard: {
     backgroundColor: '#FFFFFF',
@@ -246,14 +212,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 14,
     paddingHorizontal: 16,
+    minHeight: 44,
   },
   linkText: {
     fontSize: 16,
     color: '#111827',
-  },
-  linkArrow: {
-    fontSize: 16,
-    color: '#9CA3AF',
   },
   linkDivider: {
     height: StyleSheet.hairlineWidth,

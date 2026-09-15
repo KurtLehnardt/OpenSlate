@@ -1,6 +1,7 @@
 import { createServerClient } from '@supabase/ssr'
 import { cookies } from 'next/headers'
 import type { Database } from '@/types/database'
+import { isE2ETestMode } from '@/lib/e2e-helpers'
 
 /**
  * In E2E test mode, return a lightweight mock that satisfies the
@@ -42,7 +43,7 @@ function createE2EMockClient(): any {
 }
 
 export async function createClient() {
-  if (process.env.E2E_TEST_MODE === 'true') {
+  if (isE2ETestMode()) {
     return createE2EMockClient()
   }
 
