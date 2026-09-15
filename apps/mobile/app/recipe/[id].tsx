@@ -15,7 +15,7 @@ import { useDeleteRecipe } from '../../hooks/mutations/useMealMutations';
 import { useListsQuery } from '../../hooks/queries/useListsQuery';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { generateId } from '../../lib/utils';
-import { useAppTheme } from '../../theme';
+import { useAppTheme, colors as palette } from '../../theme';
 import type { Recipe, RecipeIngredient } from '@skylite/shared';
 
 export default function RecipeDetailScreen() {
@@ -160,10 +160,6 @@ export default function RecipeDetailScreen() {
       />
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
-        <Text style={styles.title} accessibilityRole="header">
-          {recipe.title}
-        </Text>
-
         {recipe.description && <Text style={styles.description}>{recipe.description}</Text>}
 
         {recipe.tags && recipe.tags.length > 0 && (
@@ -263,12 +259,6 @@ const styles = StyleSheet.create({
     padding: 16,
     paddingBottom: 32,
   },
-  title: {
-    fontSize: 24,
-    fontWeight: '700',
-    color: '#1A1A1A',
-    marginBottom: 8,
-  },
   description: {
     fontSize: 16,
     color: '#666',
@@ -289,7 +279,7 @@ const styles = StyleSheet.create({
   },
   tagText: {
     fontSize: 12,
-    color: '#7B1FA2',
+    color: palette.purple,
   },
   sectionTitle: {
     fontSize: 18,

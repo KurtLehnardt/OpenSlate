@@ -19,11 +19,13 @@ import {
   useReorderItems,
 } from '../../hooks/mutations/useListMutations';
 import { ListItemRow } from '../../components/lists/ListItemRow';
+import { useAppTheme } from '../../theme';
 import type { ListItem } from '@skylite/shared';
 
 export default function ListDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
+  const { accent } = useAppTheme();
   const { data: list, isLoading, refetch } = useListDetailQuery(id);
   const addItem = useAddItem();
   const deleteList = useDeleteList();
@@ -106,7 +108,7 @@ export default function ListDetailScreen() {
           headerTitle: () =>
             editingName ? (
               <TextInput
-                style={styles.headerInput}
+                style={[styles.headerInput, { borderBottomColor: accent }]}
                 value={listName}
                 onChangeText={setListName}
                 onSubmitEditing={handleSaveName}
@@ -164,7 +166,7 @@ export default function ListDetailScreen() {
           returnKeyType="done"
         />
         <TouchableOpacity
-          style={[styles.addButton, !newItemText.trim() && styles.addButtonDisabled]}
+          style={[styles.addButton, { backgroundColor: accent }, !newItemText.trim() && styles.addButtonDisabled]}
           onPress={handleAddItem}
           accessibilityRole="button"
           accessibilityLabel="Add item"
@@ -192,7 +194,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#1A1A1A',
     borderBottomWidth: 1,
-    borderBottomColor: '#3B82F6',
     paddingVertical: 2,
     minWidth: 150,
     textAlign: 'center',
@@ -246,14 +247,13 @@ const styles = StyleSheet.create({
     marginRight: 8,
   },
   addButton: {
-    backgroundColor: '#3B82F6',
     borderRadius: 10,
     paddingHorizontal: 20,
     justifyContent: 'center',
     minHeight: 44,
   },
   addButtonDisabled: {
-    backgroundColor: '#B0D4FF',
+    opacity: 0.45,
   },
   addButtonText: {
     color: '#FFF',

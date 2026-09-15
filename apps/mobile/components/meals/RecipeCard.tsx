@@ -1,6 +1,7 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
+import { colors } from '../../theme';
 import type { Recipe } from '@skylite/shared';
 
 interface RecipeCardProps {
@@ -83,6 +84,6 @@ const styles = StyleSheet.create({
   },
   tagText: {
     fontSize: 12,
-    color: '#7B1FA2',
+    color: colors.purple,
   },
 });

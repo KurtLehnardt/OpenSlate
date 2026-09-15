@@ -31,18 +31,23 @@ interface Member {
 }
 
 interface EventFormProps {
+  /**
+   * Accepts values straight off a typed Supabase row, where a nullable column
+   * is `string | null` rather than `string | undefined`. Every field below is
+   * already coalesced before use.
+   */
   initialValues?: {
     id?: string
-    title?: string
-    start_time?: string
-    end_time?: string
-    all_day?: boolean
-    location?: string
-    description?: string
-    member_id?: string
-    color_override?: string
-    recurrence_rule?: string
-    reminder_minutes?: number
+    title?: string | null
+    start_time?: string | null
+    end_time?: string | null
+    all_day?: boolean | null
+    location?: string | null
+    description?: string | null
+    member_id?: string | null
+    color_override?: string | null
+    recurrence_rule?: string | null
+    reminder_minutes?: number | null
   }
   members: Member[]
   isRecurring?: boolean
@@ -122,7 +127,7 @@ export default function EventForm({
   )
   const [location, setLocation] = useState(initialValues?.location || '')
   const [description, setDescription] = useState(initialValues?.description || '')
-  const [memberId, setMemberId] = useState<string | undefined>(initialValues?.member_id)
+  const [memberId, setMemberId] = useState<string | undefined>(initialValues?.member_id ?? undefined)
   const [recurrenceRule, setRecurrenceRule] = useState<string | null>(
     initialValues?.recurrence_rule || null
   )

@@ -19,6 +19,7 @@ import { useAuth } from '../../../contexts/AuthContext'
 import { useHousehold } from '../../../contexts/HouseholdContext'
 import { supabase } from '../../../lib/supabase'
 import { useAppTheme } from '../../../theme'
+import { OfflineQueueBanner } from '../../../components/OfflineQueueBanner'
 
 /** The word the user has to type out before the account is destroyed. */
 const DELETE_CONFIRMATION = 'DELETE'
@@ -206,6 +207,7 @@ export default function MoreScreen() {
 
   return (
     <SafeAreaView style={{flex: 1}} edges={['top']}>
+    <OfflineQueueBanner />
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       <Text style={styles.screenTitle}>More</Text>
 

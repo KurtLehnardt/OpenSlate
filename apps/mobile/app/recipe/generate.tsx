@@ -9,10 +9,10 @@ import {
   ActivityIndicator,
   Alert,
 } from 'react-native';
-import { useRouter, Stack } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { useCreateRecipe } from '../../hooks/mutations/useMealMutations';
-import { useAppTheme } from '../../theme';
+import { useAppTheme, colors as palette } from '../../theme';
 import type { GeneratedRecipe, RecipeIngredient } from '@skylite/shared';
 
 /**
@@ -140,8 +140,6 @@ export default function GenerateRecipeScreen() {
 
   return (
     <View style={styles.container}>
-      <Stack.Screen options={{ title: 'Generate Recipe' }} />
-
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         {!result ? (
           <>
@@ -357,7 +355,7 @@ const styles = StyleSheet.create({
   },
   tagText: {
     fontSize: 12,
-    color: '#7B1FA2',
+    color: palette.purple,
   },
   sectionTitle: {
     fontSize: 18,

@@ -61,13 +61,18 @@ export default function HouseholdSettingsScreen() {
       },
     }
 
-    // Queue for offline support — the offline queue flushes when online
-    await queueMutation('households', 'update', payload, { id: household.id })
-
-    await refresh()
-    Alert.alert('Saved', 'Household settings updated. Changes will sync when online if needed.')
-
-    setSaving(false)
+    try {
+      await queueMutation('households', 'update', payload, { id: household.id })
+      await refresh()
+      Alert.alert('Saved', 'Household settings updated. Changes will sync when online if needed.')
+    } catch (err) {
+      Alert.alert(
+        'Could not save settings',
+        err instanceof Error ? err.message : 'Please try again.'
+      )
+    } finally {
+      setSaving(false)
+    }
   }
 
   const roleLabel = (role: string) => {

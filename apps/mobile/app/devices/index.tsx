@@ -7,10 +7,13 @@ import {
   Share,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
+import { useAppTheme } from '../../theme'
 
 const DISPLAY_URL = 'https://skylite-delta.vercel.app'
 
 export default function WallDisplayScreen() {
+  const { accent } = useAppTheme()
+
   const handleShare = async () => {
     await Share.share({
       message: `View our family calendar at ${DISPLAY_URL}`,
@@ -20,16 +23,15 @@ export default function WallDisplayScreen() {
 
   return (
     <View style={styles.container}>
-      <Text style={styles.screenTitle}>Wall Display</Text>
 
       <View style={styles.content}>
         <View style={styles.iconContainer}>
-          <Ionicons name="tv-outline" size={80} color="#4F46E5" />
+          <Ionicons name="tv-outline" size={80} color={accent} />
         </View>
 
         <View style={styles.urlCard}>
           <Text style={styles.urlLabel}>Display URL</Text>
-          <Text style={styles.urlText}>{DISPLAY_URL}</Text>
+          <Text style={[styles.urlText, { color: accent }]}>{DISPLAY_URL}</Text>
         </View>
 
         <Text style={styles.description}>
@@ -38,7 +40,7 @@ export default function WallDisplayScreen() {
         </Text>
 
         <TouchableOpacity
-          style={styles.shareButton}
+          style={[styles.shareButton, { backgroundColor: accent }]}
           onPress={handleShare}
           accessibilityLabel="Share display URL"
           accessibilityRole="button"
@@ -55,13 +57,6 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#f8f9fa',
-  },
-  screenTitle: {
-    fontSize: 28,
-    fontWeight: '700',
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    paddingBottom: 8,
   },
   content: {
     flex: 1,
@@ -102,7 +97,6 @@ const styles = StyleSheet.create({
   urlText: {
     fontSize: 18,
     fontWeight: '600',
-    color: '#4F46E5',
   },
   description: {
     fontSize: 15,
@@ -113,7 +107,6 @@ const styles = StyleSheet.create({
     marginBottom: 32,
   },
   shareButton: {
-    backgroundColor: '#4F46E5',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',

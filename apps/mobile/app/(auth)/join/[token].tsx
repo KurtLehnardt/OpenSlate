@@ -1,14 +1,15 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, Alert } from 'react-native'
 import { useLocalSearchParams, useRouter } from 'expo-router'
-import { supabase } from '../../../lib/supabase'
+import type { MemberRole } from '@skylite/shared'
+import { db } from '../../../lib/supabase'
 import { useAppTheme } from '../../../theme'
 
 interface HouseholdInvite {
   id: string
   household_id: string
-  role: string | null
-  households?: { name: string } | null
+  role: MemberRole | null
+  householdName: string | null
 }
 
 export default function JoinHouseholdScreen() {
@@ -44,9 +45,12 @@ export default function JoinHouseholdScreen() {
 
     setLoading(true)
     try {
-      const { data, error: fetchError } = await supabase
+      // Two queries rather than a `households(name)` embed: the generated
+      // Database types carry no relationship between these tables, and the
+      // household row is behind its own RLS policy, so the name is best-effort.
+      const { data, error: fetchError } = await db
         .from('household_invites')
-        .select('*, households(name)')
+        .select('*')
         .eq('token', token)
         .is('accepted_at', null)
         .gt('expires_at', new Date().toISOString())
@@ -55,7 +59,18 @@ export default function JoinHouseholdScreen() {
       if (fetchError || !data) {
         setError('This invite is invalid or has expired')
       } else {
-        setInvite(data)
+        const { data: household } = await db
+          .from('households')
+          .select('name')
+          .eq('id', data.household_id)
+          .maybeSingle()
+
+        setInvite({
+          id: data.id,
+          household_id: data.household_id,
+          role: data.role ?? null,
+          householdName: household?.name ?? null,
+        })
         setError(null)
       }
     } catch {
@@ -75,7 +90,7 @@ export default function JoinHouseholdScreen() {
     try {
       const {
         data: { user },
-      } = await supabase.auth.getUser()
+      } = await db.auth.getUser()
 
       if (!user) {
         Alert.alert('Sign in required', 'Please sign in to accept this invite.', [
@@ -92,12 +107,12 @@ export default function JoinHouseholdScreen() {
         return
       }
 
-      const { error: memberError } = await supabase.from('members').insert({
+      const { error: memberError } = await db.from('members').insert({
         household_id: invite.household_id,
         user_id: user.id,
         name: user.user_metadata?.name || user.email?.split('@')[0] || 'New Member',
         email: user.email,
-        role: invite.role || 'member',
+        role: invite.role ?? 'member',
         // `members.color` is NOT NULL; the web accept flow sets it too.
         color: accent,
       })
@@ -107,12 +122,12 @@ export default function JoinHouseholdScreen() {
         return
       }
 
-      await supabase
+      await db
         .from('household_invites')
         .update({ accepted_at: new Date().toISOString() })
         .eq('id', invite.id)
 
-      Alert.alert('Welcome!', `You've joined ${invite.households?.name || 'the household'}!`, [
+      Alert.alert('Welcome!', `You've joined ${invite.householdName || 'the household'}!`, [
         { text: 'OK', onPress: () => router.replace('/(tabs)/calendar') },
       ])
     } catch (err) {
@@ -159,7 +174,7 @@ export default function JoinHouseholdScreen() {
     <View style={styles.container}>
       <Text style={styles.title} accessibilityRole="header">You&apos;re Invited!</Text>
       <Text style={styles.subtitle}>
-        Join <Text style={styles.bold}>{invite?.households?.name}</Text> on Skylite
+        Join <Text style={styles.bold}>{invite?.householdName ?? 'your household'}</Text> on Skylite
       </Text>
       <Text style={styles.roleText}>Role: {invite?.role || 'member'}</Text>
 

@@ -12,7 +12,7 @@ import { SafeAreaView as SAView, useSafeAreaInsets } from 'react-native-safe-are
 import { useRouter } from 'expo-router'
 import { formatDateForInput } from '@skylite/shared'
 import { useHousehold } from '../../../contexts/HouseholdContext'
-import { useTheme } from '../../../contexts/ThemeContext'
+import { useAppTheme } from '../../../theme'
 import { useEventsQuery } from '../../../hooks/queries/useEventsQuery'
 import { useCreateEvent } from '../../../hooks/mutations/useEventMutations'
 import MonthView from '../../../components/calendar/MonthView'
@@ -20,6 +20,7 @@ import WeekView from '../../../components/calendar/WeekView'
 import DayView from '../../../components/calendar/DayView'
 import ScheduleView from '../../../components/calendar/ScheduleView'
 import EventForm from '../../../components/events/EventForm'
+import { OfflineQueueBanner } from '../../../components/OfflineQueueBanner'
 
 type CalendarViewType = 'month' | 'week' | 'day' | 'schedule'
 
@@ -55,7 +56,7 @@ const TAB_BAR_HEIGHT = 49
 export default function CalendarScreen() {
   const router = useRouter()
   const { household, members } = useHousehold()
-  const { accent } = useTheme()
+  const { accent } = useAppTheme()
   const insets = useSafeAreaInsets()
   const fabBottom = Platform.OS === 'ios' ? TAB_BAR_HEIGHT + insets.bottom + 16 : 24
 
@@ -159,12 +160,14 @@ export default function CalendarScreen() {
   return (
     <SAView style={{flex: 1}} edges={['top']}>
     <View style={styles.container} accessible accessibilityLabel="Calendar screen">
+      <OfflineQueueBanner />
+
       {/* View Switcher */}
       <View style={styles.viewSwitcher}>
         {VIEW_TABS.map((tab) => (
           <TouchableOpacity
             key={tab.key}
-            style={[styles.viewTab, viewType === tab.key && [styles.viewTabActive, { backgroundColor: accent }]]}
+            style={[styles.viewTab, viewType === tab.key && { backgroundColor: accent }]}
             onPress={() => setViewType(tab.key)}
             accessibilityLabel={`${tab.label} view`}
             accessibilityRole="button"
@@ -294,9 +297,6 @@ const styles = StyleSheet.create({
     minHeight: 44,
     justifyContent: 'center',
   },
-  viewTabActive: {
-    backgroundColor: '#3B82F6',
-  },
   viewTabText: {
     fontSize: 13,
     fontWeight: '500',
@@ -315,7 +315,6 @@ const styles = StyleSheet.create({
     left: 20,
     backgroundColor: '#fff',
     borderWidth: 1,
-    borderColor: '#3B82F6',
     borderRadius: 20,
     paddingHorizontal: 16,
     paddingVertical: 8,
@@ -330,7 +329,6 @@ const styles = StyleSheet.create({
   todayButtonText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#3B82F6',
   },
   fab: {
     position: 'absolute',
@@ -339,7 +337,6 @@ const styles = StyleSheet.create({
     width: 56,
     height: 56,
     borderRadius: 28,
-    backgroundColor: '#3B82F6',
     alignItems: 'center',
     justifyContent: 'center',
     elevation: 6,

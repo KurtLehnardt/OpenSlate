@@ -13,6 +13,7 @@ import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { queueMutation } from '../../lib/offline-queue'
+import { useAppTheme } from '../../theme'
 
 const REMINDER_OPTIONS = [5, 10, 15, 30, 60]
 
@@ -40,6 +41,7 @@ const HOUR_OPTIONS = Array.from({ length: 24 }, (_, i) => {
 })
 
 export default function NotificationPreferencesScreen() {
+  const { accent } = useAppTheme()
   const { user } = useAuth()
   const { currentMember } = useHousehold()
   const [prefs, setPrefs] = useState<NotificationPrefs>(DEFAULT_PREFS)
@@ -77,6 +79,7 @@ export default function NotificationPreferencesScreen() {
   const savePrefs = async (updated: NotificationPrefs) => {
     if (!currentMember) return
 
+    const previous = prefs
     setSaving(true)
     setPrefs(updated)
 
@@ -85,10 +88,19 @@ export default function NotificationPreferencesScreen() {
       ...updated,
     }
 
-    // Queue for offline support — the offline queue flushes when online
-    await queueMutation('notification_preferences', 'upsert', payload)
-
-    setSaving(false)
+    try {
+      await queueMutation('notification_preferences', 'upsert', payload)
+    } catch (err) {
+      // Roll the optimistic toggle back so the switch does not lie about
+      // a preference that never reached the server.
+      setPrefs(previous)
+      Alert.alert(
+        'Could not save preferences',
+        err instanceof Error ? err.message : 'Please try again.'
+      )
+    } finally {
+      setSaving(false)
+    }
   }
 
   const updatePref = <K extends keyof NotificationPrefs>(
@@ -119,19 +131,18 @@ export default function NotificationPreferencesScreen() {
   if (loading) {
     return (
       <View style={styles.centered}>
-        <ActivityIndicator size="large" color="#4F46E5" />
+        <ActivityIndicator size="large" color={accent} />
       </View>
     )
   }
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      <Text style={styles.screenTitle}>Notification Preferences</Text>
 
       {saving && (
         <View style={styles.savingBanner}>
-          <ActivityIndicator size="small" color="#4F46E5" />
-          <Text style={styles.savingText}>Saving...</Text>
+          <ActivityIndicator size="small" color={accent} />
+          <Text style={[styles.savingText, { color: accent }]}>Saving...</Text>
         </View>
       )}
 
@@ -157,7 +168,7 @@ export default function NotificationPreferencesScreen() {
                   key={mins}
                   style={[
                     styles.chip,
-                    prefs.event_reminder_minutes === mins && styles.chipActive,
+                    prefs.event_reminder_minutes === mins && { backgroundColor: accent },
                   ]}
                   onPress={() => updatePref('event_reminder_minutes', mins)}
                   accessibilityLabel={`${mins} minutes before`}
@@ -202,7 +213,7 @@ export default function NotificationPreferencesScreen() {
                     key={time}
                     style={[
                       styles.chip,
-                      prefs.task_digest_time === time && styles.chipActive,
+                      prefs.task_digest_time === time && { backgroundColor: accent },
                     ]}
                     onPress={() => updatePref('task_digest_time', time)}
                     accessibilityLabel={`Digest at ${time}`}
@@ -251,7 +262,7 @@ export default function NotificationPreferencesScreen() {
                           key={`start-${time}`}
                           style={[
                             styles.chipSmall,
-                            prefs.quiet_hours_start === time && styles.chipActive,
+                            prefs.quiet_hours_start === time && { backgroundColor: accent },
                           ]}
                           onPress={() => updatePref('quiet_hours_start', time)}
                           accessibilityLabel={`Quiet hours start at ${time}`}
@@ -282,7 +293,7 @@ export default function NotificationPreferencesScreen() {
                           key={`end-${time}`}
                           style={[
                             styles.chipSmall,
-                            prefs.quiet_hours_end === time && styles.chipActive,
+                            prefs.quiet_hours_end === time && { backgroundColor: accent },
                           ]}
                           onPress={() => updatePref('quiet_hours_end', time)}
                           accessibilityLabel={`Quiet hours end at ${time}`}
@@ -324,11 +335,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  screenTitle: {
-    fontSize: 28,
-    fontWeight: '700',
-    marginBottom: 20,
-  },
   savingBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -337,7 +343,6 @@ const styles = StyleSheet.create({
   },
   savingText: {
     fontSize: 13,
-    color: '#4F46E5',
   },
   section: {
     backgroundColor: '#fff',
@@ -396,9 +401,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#f0f0f0',
     minHeight: 44,
     justifyContent: 'center',
-  },
-  chipActive: {
-    backgroundColor: '#4F46E5',
   },
   chipText: {
     fontSize: 14,
