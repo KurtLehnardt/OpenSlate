@@ -31,8 +31,12 @@ async function runMigrations(database: SQLite.SQLiteDatabase) {
     await migrateV2(database)
   }
 
+  if (currentVersion < 3) {
+    await migrateV3(database)
+  }
+
   // Add future migrations here:
-  // if (currentVersion < 3) { await migrateV3(database) }
+  // if (currentVersion < 4) { await migrateV4(database) }
 }
 
 async function migrateV1(database: SQLite.SQLiteDatabase) {
@@ -151,6 +155,41 @@ async function migrateV2(database: SQLite.SQLiteDatabase) {
     PRAGMA foreign_keys=on;
 
     INSERT OR IGNORE INTO schema_version (version) VALUES (2);
+  `)
+}
+
+/**
+ * v3: `offline_queue.user_id` — the Supabase user whose session created the entry.
+ *
+ * The queue lives in a single device-local database shared by every account
+ * that signs in on that device, and entries recorded no owner. On a shared
+ * family device user A could sign out with writes still pending and user B's
+ * session would flush them: in the same household the write lands silently
+ * under B, in a different household RLS rejects it and the write is lost.
+ *
+ * Rows written before this migration have no recorded owner, so replaying them
+ * under whoever signs in next would be the very bug this closes. They are
+ * parked as `failed` instead of dropped — `getFailedMutations` surfaces
+ * unowned rows to the signed-in user, and only an explicit retry claims them.
+ */
+async function migrateV3(database: SQLite.SQLiteDatabase) {
+  // SQLite has no `ADD COLUMN IF NOT EXISTS`, and re-adding throws.
+  const columns = await database.getAllAsync<{ name: string }>(
+    "SELECT name FROM pragma_table_info('offline_queue')"
+  )
+  if (!columns.some((column) => column.name === 'user_id')) {
+    await database.execAsync('ALTER TABLE offline_queue ADD COLUMN user_id TEXT;')
+  }
+
+  await database.execAsync(`
+    UPDATE offline_queue
+       SET status = 'failed',
+           last_error = 'Not synced before this app update. Retry to send it as the signed-in user.'
+     WHERE status = 'pending' AND user_id IS NULL;
+
+    CREATE INDEX IF NOT EXISTS idx_offline_queue_user ON offline_queue(user_id, status);
+
+    INSERT OR IGNORE INTO schema_version (version) VALUES (3);
   `)
 }
 

@@ -6,11 +6,26 @@ import { db } from '../../../lib/supabase'
 import { useAppTheme } from '../../../theme'
 
 interface HouseholdInvite {
-  id: string
   household_id: string
   role: MemberRole | null
   householdName: string | null
 }
+
+/**
+ * Invite acceptance runs entirely through two SECURITY DEFINER RPCs added in
+ * `supabase/migrations/00034_invite_acceptance.sql`.
+ *
+ * Direct table access cannot work here. 00011 dropped the
+ * `Anyone can read invite by token` policy, leaving `household_invites`
+ * readable only by household admins — and an invitee is not a member yet, so
+ * the old `.from('household_invites').select()` returned zero rows every time
+ * and this screen always rendered "invalid or expired". The `members` insert
+ * that followed was blocked by RLS for the same reason, omitted the NOT NULL
+ * `color` column, and was not atomic with the invite's `accepted_at` stamp.
+ *
+ * The web app only works because it accepts invites in a server action with a
+ * service-role client, which the mobile app has no equivalent of and must not.
+ */
 
 export default function JoinHouseholdScreen() {
   const { token } = useLocalSearchParams<{ token: string }>()
@@ -20,6 +35,7 @@ export default function JoinHouseholdScreen() {
   const [accepting, setAccepting] = useState(false)
   const [invite, setInvite] = useState<HouseholdInvite | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [needsLogin, setNeedsLogin] = useState(false)
 
   /**
    * Preserve the token across the login round trip.
@@ -45,31 +61,36 @@ export default function JoinHouseholdScreen() {
 
     setLoading(true)
     try {
-      // Two queries rather than a `households(name)` embed: the generated
-      // Database types carry no relationship between these tables, and the
-      // household row is behind its own RLS policy, so the name is best-effort.
-      const { data, error: fetchError } = await db
-        .from('household_invites')
-        .select('*')
-        .eq('token', token)
-        .is('accepted_at', null)
-        .gt('expires_at', new Date().toISOString())
-        .single()
+      // `get_household_invite` is granted to `authenticated` only, so a
+      // signed-out visitor is sent through login first (the token survives the
+      // round trip via `goToLogin`) rather than being shown a misleading
+      // "invalid invite".
+      const {
+        data: { session },
+      } = await db.auth.getSession()
 
-      if (fetchError || !data) {
+      if (!session) {
+        setNeedsLogin(true)
+        setError(null)
+        return
+      }
+      setNeedsLogin(false)
+
+      const { data, error: fetchError } = await db.rpc('get_household_invite', {
+        p_token: token,
+      })
+
+      // The RPC returns zero rows — not an error — for an unknown, expired, or
+      // already-consumed token, so both collapse to one message.
+      const row = Array.isArray(data) ? data[0] : null
+
+      if (fetchError || !row) {
         setError('This invite is invalid or has expired')
       } else {
-        const { data: household } = await db
-          .from('households')
-          .select('name')
-          .eq('id', data.household_id)
-          .maybeSingle()
-
         setInvite({
-          id: data.id,
-          household_id: data.household_id,
-          role: data.role ?? null,
-          householdName: household?.name ?? null,
+          household_id: row.household_id,
+          role: (row.role as MemberRole | null) ?? null,
+          householdName: row.household_name ?? null,
         })
         setError(null)
       }
@@ -102,34 +123,39 @@ export default function JoinHouseholdScreen() {
         return
       }
 
-      if (!invite) {
+      if (!token) {
         Alert.alert('Error', 'No invite data available')
         return
       }
 
-      const { error: memberError } = await db.from('members').insert({
-        household_id: invite.household_id,
-        user_id: user.id,
-        name: user.user_metadata?.name || user.email?.split('@')[0] || 'New Member',
-        email: user.email,
-        role: invite.role ?? 'member',
-        // `members.color` is NOT NULL; the web accept flow sets it too.
-        color: accent,
+      // One round trip, one transaction. The RPC re-validates the token
+      // (existence, expiry, not already consumed), creates the membership with
+      // a non-null `color`, and stamps `accepted_at` — or does none of it.
+      // It is also idempotent: re-opening an already-accepted link for a
+      // household you are in returns success rather than a unique-violation.
+      const { data, error: acceptError } = await db.rpc('accept_household_invite', {
+        p_token: token,
+        p_name: user.user_metadata?.name ?? null,
+        p_color: accent,
       })
 
-      if (memberError) {
-        Alert.alert('Error', memberError.message)
+      if (acceptError) {
+        // The function raises user-safe messages ("This invite has already been
+        // used", "This invite is invalid or has expired"), so they are shown
+        // verbatim.
+        Alert.alert('Could not join', acceptError.message)
         return
       }
 
-      await db
-        .from('household_invites')
-        .update({ accepted_at: new Date().toISOString() })
-        .eq('id', invite.id)
+      const householdName = data?.household_name ?? invite?.householdName ?? 'the household'
 
-      Alert.alert('Welcome!', `You've joined ${invite.householdName || 'the household'}!`, [
-        { text: 'OK', onPress: () => router.replace('/(tabs)/calendar') },
-      ])
+      Alert.alert(
+        data?.already_member ? 'Welcome back!' : 'Welcome!',
+        data?.already_member
+          ? `You're already a member of ${householdName}.`
+          : `You've joined ${householdName}!`,
+        [{ text: 'OK', onPress: () => router.replace('/(tabs)/calendar') }]
+      )
     } catch (err) {
       Alert.alert('Error', err instanceof Error ? err.message : 'Could not accept the invite.')
     } finally {
@@ -141,6 +167,25 @@ export default function JoinHouseholdScreen() {
     return (
       <View style={styles.container}>
         <ActivityIndicator size="large" color={accent} />
+      </View>
+    )
+  }
+
+  if (needsLogin) {
+    return (
+      <View style={styles.container}>
+        <Text style={styles.title} accessibilityRole="header">You&apos;re Invited!</Text>
+        <Text style={styles.subtitle}>
+          Sign in or create an account to join this household. We&apos;ll bring you right back here.
+        </Text>
+        <TouchableOpacity
+          style={[styles.button, styles.primaryButton, { backgroundColor: accent }]}
+          onPress={goToLogin}
+          accessibilityRole="button"
+          accessibilityLabel="Sign in to accept this invite"
+        >
+          <Text style={styles.primaryButtonText}>Sign In to Continue</Text>
+        </TouchableOpacity>
       </View>
     )
   }

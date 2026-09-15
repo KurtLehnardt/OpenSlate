@@ -1,5 +1,6 @@
-import React, { useState, useCallback, useMemo } from 'react'
+import React, { useState, useCallback, useMemo, useRef } from 'react'
 import {
+  Alert,
   View,
   Text,
   TouchableOpacity,
@@ -86,28 +87,60 @@ export default function EventDetailScreen() {
     return event?.color_override || event?.members?.color || memberInfo?.color || '#3B82F6'
   }, [event, memberInfo])
 
+  /*
+   * `EventForm` fires `onSave` / `onDelete` without awaiting them, so nothing
+   * downstream can observe a rejection. Both mutations genuinely reject —
+   * `queueMutation` throws on any non-retryable server error, and
+   * `useDeleteEvent` throws by design for "delete this occurrence only" on a
+   * live series. Unguarded, that left the sheet open, skipped `router.back()`
+   * and told the user nothing. Mirrors `app/settings/notifications.tsx`.
+   */
+  const submittingRef = useRef(false)
+
   const handleSaveEdit = useCallback(
     async (values: Record<string, unknown>, editMode?: string) => {
-      if (!event) return
-      await updateEvent.mutateAsync({
-        id: event.id,
-        editMode: editMode as 'this' | 'thisAndFollowing' | 'all' | undefined,
-        ...values,
-      })
-      setShowEditForm(false)
-      queryClient.invalidateQueries({ queryKey: ['event', id] })
+      if (!event || submittingRef.current) return
+      submittingRef.current = true
+      try {
+        await updateEvent.mutateAsync({
+          id: event.id,
+          editMode: editMode as 'this' | 'thisAndFollowing' | 'all' | undefined,
+          ...values,
+        })
+        setShowEditForm(false)
+        queryClient.invalidateQueries({ queryKey: ['event', id] })
+      } catch (err) {
+        // Leave the sheet open so the edits are not lost on the way out.
+        Alert.alert(
+          'Could not save event',
+          err instanceof Error ? err.message : 'Please try again.'
+        )
+      } finally {
+        submittingRef.current = false
+      }
     },
     [event, updateEvent, queryClient, id]
   )
 
   const handleDelete = useCallback(
     async (editMode?: string) => {
-      if (!event) return
-      await deleteEvent.mutateAsync({
-        id: event.id,
-        editMode: editMode as 'this' | 'thisAndFollowing' | 'all' | undefined,
-      })
-      router.back()
+      if (!event || submittingRef.current) return
+      submittingRef.current = true
+      try {
+        await deleteEvent.mutateAsync({
+          id: event.id,
+          editMode: editMode as 'this' | 'thisAndFollowing' | 'all' | undefined,
+        })
+        setShowEditForm(false)
+        router.back()
+      } catch (err) {
+        Alert.alert(
+          'Could not delete event',
+          err instanceof Error ? err.message : 'Please try again.'
+        )
+      } finally {
+        submittingRef.current = false
+      }
     },
     [event, deleteEvent, router]
   )

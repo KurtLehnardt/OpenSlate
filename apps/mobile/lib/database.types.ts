@@ -66,6 +66,31 @@ export type Database = Omit<SharedDatabase, 'public'> & {
         }
         Returns: boolean
       }
+      /** supabase/migrations/00034_invite_acceptance.sql */
+      get_household_invite: {
+        Args: { p_token: string }
+        Returns: {
+          household_id: string
+          household_name: string
+          role: string
+          expires_at: string
+        }[]
+      }
+      /** supabase/migrations/00034_invite_acceptance.sql */
+      accept_household_invite: {
+        Args: {
+          p_token: string
+          p_name?: string | null
+          p_color?: string | null
+        }
+        Returns: {
+          household_id: string
+          household_name: string | null
+          member_id: string
+          role: string
+          already_member: boolean
+        }
+      }
       /** supabase/migrations/00002_rls_policies.sql */
       get_user_household_ids: {
         Args: Record<PropertyKey, never>

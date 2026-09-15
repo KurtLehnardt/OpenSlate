@@ -14,20 +14,13 @@ import { Ionicons } from '@expo/vector-icons'
 import type { Task, TaskCompletion } from '@skylite/shared'
 import { supabase } from '../../lib/supabase'
 import { useHousehold } from '../../contexts/HouseholdContext'
+import { isCompletedOnHouseholdToday } from '../../lib/dates'
 import { useCompleteTask, useDeleteTask } from '../../hooks/mutations/useTaskMutations'
 import { TaskForm } from '../../components/tasks/TaskForm'
 import { useAppTheme } from '../../theme'
 
 const MAX_STAR_ICONS = 5
 const HISTORY_LIMIT = 20
-
-/** Local YYYY-MM-DD, so "today" means the user's day rather than UTC's. */
-function toLocalDateKey(date: Date): string {
-  const y = date.getFullYear()
-  const m = (date.getMonth() + 1).toString().padStart(2, '0')
-  const d = date.getDate().toString().padStart(2, '0')
-  return `${y}-${m}-${d}`
-}
 
 function formatCompletedAt(iso: string): string {
   const d = new Date(iso)
@@ -39,7 +32,8 @@ export default function TaskDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const router = useRouter()
   const queryClient = useQueryClient()
-  const { members } = useHousehold()
+  const { household, members } = useHousehold()
+  const householdTimezone = household?.timezone
   const { accent, colors } = useAppTheme()
   const completeTask = useCompleteTask()
   const deleteTask = useDeleteTask()
@@ -82,10 +76,17 @@ export default function TaskDetailScreen() {
   const starValue = Math.max(0, Math.floor(task?.star_value ?? 0))
   const starIcons = Math.min(starValue, MAX_STAR_ICONS)
 
-  const completedToday = useMemo(() => {
-    const today = toLocalDateKey(new Date())
-    return completions.some((c) => toLocalDateKey(new Date(c.completed_at)) === today)
-  }, [completions])
+  // Same day boundary the tasks list uses (lib/dates.ts). This screen used to
+  // resolve "today" against the device zone while `useTasksQuery` used UTC, so
+  // near UTC midnight the list said done and this screen said not done.
+  const completedToday = useMemo(
+    () =>
+      isCompletedOnHouseholdToday(
+        completions.map((c) => c.completed_at),
+        householdTimezone
+      ),
+    [completions, householdTimezone]
+  )
 
   const memberName = useCallback(
     (memberId: string) => members.find((m) => m.id === memberId)?.name ?? 'Someone',
