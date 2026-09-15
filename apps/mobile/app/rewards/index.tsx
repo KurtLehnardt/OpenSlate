@@ -12,7 +12,7 @@ import {
 import { Ionicons } from '@expo/vector-icons'
 import { supabase } from '../../lib/supabase'
 import { useHousehold } from '../../contexts/HouseholdContext'
-import { useRewardsQuery, Reward, RewardRedemption } from '../../hooks/queries/useRewardsQuery'
+import { useRewardsQuery, type Reward } from '../../hooks/queries/useRewardsQuery'
 import { RewardCard } from '../../components/rewards/RewardCard'
 import { RewardForm } from '../../components/rewards/RewardForm'
 import { ParentalLock } from '../../components/ParentalLock'

@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
 import { useHousehold } from '../../../contexts/HouseholdContext';
 import { useAppTheme } from '../../../theme';
 import { useMealsQuery, type MealWithRecipe } from '../../../hooks/queries/useMealsQuery';
@@ -139,7 +140,7 @@ export default function MealsScreen() {
           accessibilityRole="button"
           accessibilityLabel="Previous week"
         >
-          <Text style={[styles.weekNavArrow, { color: accent }]}>{'<'}</Text>
+          <Ionicons name="chevron-back" size={22} color={accent} />
         </TouchableOpacity>
         <Text style={styles.weekLabel} accessibilityRole="header">
           {weekLabel}
@@ -150,7 +151,7 @@ export default function MealsScreen() {
           accessibilityRole="button"
           accessibilityLabel="Next week"
         >
-          <Text style={[styles.weekNavArrow, { color: accent }]}>{'>'}</Text>
+          <Ionicons name="chevron-forward" size={22} color={accent} />
         </TouchableOpacity>
       </View>
 
@@ -287,10 +288,6 @@ const styles = StyleSheet.create({
     height: 44,
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  weekNavArrow: {
-    fontSize: 20,
-    fontWeight: '600',
   },
   weekLabel: {
     fontSize: 16,

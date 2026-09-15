@@ -10,7 +10,6 @@ import {
   Alert,
 } from 'react-native'
 import { supabase } from '../../lib/supabase'
-import { useAuth } from '../../contexts/AuthContext'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { queueMutation } from '../../lib/offline-queue'
 import { useAppTheme } from '../../theme'
@@ -42,7 +41,6 @@ const HOUR_OPTIONS = Array.from({ length: 24 }, (_, i) => {
 
 export default function NotificationPreferencesScreen() {
   const { accent } = useAppTheme()
-  const { user } = useAuth()
   const { currentMember } = useHousehold()
   const [prefs, setPrefs] = useState<NotificationPrefs>(DEFAULT_PREFS)
   const [loading, setLoading] = useState(true)

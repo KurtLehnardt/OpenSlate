@@ -94,7 +94,7 @@ export default function CalendarScreen() {
     return { start: start.toISOString(), end: end.toISOString() }
   }, [viewType, currentMonth, currentWeekStart, selectedDate])
 
-  const { data: events = [], isLoading } = useEventsQuery(dateRange.start, dateRange.end)
+  const { data: events = [] } = useEventsQuery(dateRange.start, dateRange.end)
   const createEvent = useCreateEvent()
 
   const handleSelectDate = useCallback((date: Date) => {
