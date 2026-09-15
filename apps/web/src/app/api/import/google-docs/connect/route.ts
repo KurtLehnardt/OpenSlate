@@ -12,7 +12,10 @@ function getHmacKey(): string {
   return key
 }
 
-export function signState(payload: object): string {
+// Not exported: a Next route module may only export route handlers and a fixed
+// set of config values, and webpack enforces that where Turbopack does not.
+// Only used here; the Kroger and Outlook connect routes keep their own copies.
+function signState(payload: object): string {
   const json = JSON.stringify(payload)
   const hmac = createHmac('sha256', getHmacKey()).update(json).digest('hex')
   return Buffer.from(`${json}.${hmac}`).toString('base64url')
