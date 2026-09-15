@@ -5,6 +5,9 @@ import { createAdminClient } from '@/lib/supabase/admin'
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
+/** How many calendars to sync at once. Each sync is ~6 upstream round trips. */
+const SYNC_CONCURRENCY = 8
+
 export async function GET(request: NextRequest) {
   // Verify CRON_SECRET — always required
   const cronSecret = process.env.CRON_SECRET
@@ -12,9 +15,15 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'CRON_SECRET not configured' }, { status: 500 })
   }
   const authHeader = request.headers.get('authorization')
-  const expected = `Bearer ${cronSecret}`
-  const isValid = authHeader && authHeader.length === expected.length &&
-    crypto.timingSafeEqual(Buffer.from(authHeader), Buffer.from(expected))
+  // Compare BYTE lengths, not string lengths: `String.length` counts UTF-16
+  // code units, so a multibyte header would pass the guard and then make
+  // timingSafeEqual throw a RangeError outside the try block below.
+  const expectedBuf = Buffer.from(`Bearer ${cronSecret}`)
+  const authBuf = authHeader ? Buffer.from(authHeader) : null
+  const isValid =
+    authBuf !== null &&
+    authBuf.length === expectedBuf.length &&
+    crypto.timingSafeEqual(authBuf, expectedBuf)
   if (!isValid) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
@@ -48,25 +57,45 @@ export async function GET(request: NextRequest) {
       return lastSynced + intervalMs < now
     })
 
-    for (const cal of due) {
+    // Hoist the provider modules out of the loop. Previously each iteration
+    // re-entered `await import(...)`; the module cache makes repeat calls cheap
+    // but they still serialise a microtask per calendar for no reason.
+    const [{ syncGoogleCalendar }, { syncOutlookCalendar }, { syncICSCalendar }] =
+      await Promise.all([
+        import('@/lib/google-calendar'),
+        import('@/lib/outlook-calendar'),
+        import('@/lib/ics-sync'),
+      ])
+
+    async function syncOne(cal: (typeof due)[number]): Promise<'synced' | 'failed' | 'skipped'> {
       try {
         if (cal.provider === 'google') {
-          const { syncGoogleCalendar } = await import('@/lib/google-calendar')
           await syncGoogleCalendar(cal, admin)
         } else if (cal.provider === 'outlook') {
-          const { syncOutlookCalendar } = await import('@/lib/outlook-calendar')
           await syncOutlookCalendar(cal, admin)
         } else if (cal.provider === 'ics') {
-          const { syncICSCalendar } = await import('@/lib/ics-sync')
           await syncICSCalendar(cal, admin)
         } else {
           console.warn(`Unknown provider "${cal.provider}" for calendar ${cal.id}, skipping`)
-          continue
+          return 'skipped'
         }
-        synced++
+        return 'synced'
       } catch (err) {
         console.error(`Failed to sync calendar ${cal.id} (${cal.provider}):`, err)
-        failed++
+        return 'failed'
+      }
+    }
+
+    // Each sync is ~6 upstream round trips. Run them serially and 50 calendars
+    // becomes ~300 sequential operations — a guaranteed function timeout.
+    // Chunked concurrency bounds wall time without stampeding the providers.
+    for (let i = 0; i < due.length; i += SYNC_CONCURRENCY) {
+      const results = await Promise.all(
+        due.slice(i, i + SYNC_CONCURRENCY).map(syncOne)
+      )
+      for (const r of results) {
+        if (r === 'synced') synced++
+        else if (r === 'failed') failed++
       }
     }
 
@@ -86,13 +115,19 @@ export async function GET(request: NextRequest) {
 
       if (expiring && expiring.length > 0) {
         const { renewPushChannel } = await import('@/lib/google-calendar')
-        for (const cal of expiring) {
-          try {
-            await renewPushChannel(cal, admin)
-            renewed++
-          } catch (err) {
-            console.error(`Failed to renew push channel for calendar ${cal.id}:`, err)
-            renewFailed++
+        for (let i = 0; i < expiring.length; i += SYNC_CONCURRENCY) {
+          const results = await Promise.allSettled(
+            expiring
+              .slice(i, i + SYNC_CONCURRENCY)
+              .map((cal) => renewPushChannel(cal, admin).then(() => cal.id))
+          )
+          for (const r of results) {
+            if (r.status === 'fulfilled') {
+              renewed++
+            } else {
+              console.error('Failed to renew push channel:', r.reason)
+              renewFailed++
+            }
           }
         }
       }
