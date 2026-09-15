@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { addItem, toggleItem, deleteItem, clearChecked, reorderItems } from '@/app/(dashboard)/lists/actions'
 import { SendToGroceryButton } from '@/components/grocery/send-to-grocery-button'
-import type { GroceryService } from '@/lib/grocery'
+import type { GroceryService } from '@/lib/grocery-config'
 import type { List, ListItem } from '@/types/database'
 
 interface ListItemsProps {
