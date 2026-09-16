@@ -41,6 +41,7 @@ database, and every file from `00014` onward is written to be re-runnable.
 | `00036_policy_role_scoping.sql` | **Security (defence in depth).** Scopes 65 `TO PUBLIC` policies to `authenticated`; direct cost-sign check in `deduct_stars`; revokes `anon`'s SELECT/DELETE on `households`. See below |
 | `00037_parental_lock_web.sql` | **Security (exploited).** The web parental lock shipped `households.parental_lock_pin_hash` + `_salt` to the browser and compared the PIN client-side. Revokes both columns from `anon`/`authenticated` at the column level, CHECKs the digest bcrypt-or-null, and clears legacy PBKDF2 rows. See below |
 | `00038_star_economy_integrity.sql` | **Security (exploited).** Star amounts were client-supplied on both balance tables. Derives `task_completions.stars_earned` from `tasks.star_value` and `reward_redemptions.stars_spent` from `rewards.star_cost`; makes recorded redemption amounts immutable; bounds `tasks.star_value`. See below |
+| `00039_scheduled_jobs.sql` | **Unblocks deployment.** Moves the three `/api/cron/*` schedules out of `vercel.json` (which the Hobby plan rejected, freezing production for 168 days) into `pg_cron` + `pg_net`. Adds `cron_job_runs`, `cron_dispatch()`, `cron_settle_runs()`, `cron_job_health`. See below |
 
 ## Chain repair — `00014_walmart_rebrand.sql`
 
@@ -242,6 +243,110 @@ from a balance of 3: a forged `stars_earned: 99999` took it to 100002, and a
   directly today.
 - **`ON DELETE CASCADE` from `rewards` refunds** every past redemption of a deleted
   reward. Admin-only; `rewards.is_active` already exists as the soft alternative.
+
+## Scheduled jobs (00039)
+
+The three `/api/cron/*` schedules used to live in `vercel.json`. They no longer do,
+and **`vercel.json` no longer exists** — see "Where the crons went" below. They are
+now `pg_cron` jobs that call the same routes through `pg_net`.
+
+### Required one-time setup — the jobs do nothing until you do this
+
+`00039` deliberately contains **no secrets and no hostname**. Both are read from
+Supabase Vault at dispatch time. Until they are set, every run fails with an
+exception in `cron.job_run_details`, and the migration says so with a `WARNING`.
+
+Run this once per project, in the Supabase SQL editor or over `psql` as `postgres`.
+Substitute your own values:
+
+```sql
+-- 1. The origin the jobs call. No trailing slash. Production and preview differ;
+--    change this value alone to repoint every job.
+-- 2. The shared secret. It MUST equal CRON_SECRET in the Vercel environment —
+--    the route handlers compare it with crypto.timingSafeEqual.
+DO $$
+DECLARE v_id uuid;
+BEGIN
+  SELECT id INTO v_id FROM vault.secrets WHERE name = 'skylite_cron_base_url';
+  IF v_id IS NULL THEN
+    PERFORM vault.create_secret('https://skylite-delta.vercel.app',
+      'skylite_cron_base_url', 'Origin the pg_cron jobs in 00039 call.');
+  ELSE
+    PERFORM vault.update_secret(v_id, 'https://skylite-delta.vercel.app');
+  END IF;
+
+  SELECT id INTO v_id FROM vault.secrets WHERE name = 'skylite_cron_secret';
+  IF v_id IS NULL THEN
+    PERFORM vault.create_secret('<the value of CRON_SECRET>',
+      'skylite_cron_secret', 'Must equal CRON_SECRET in the Vercel environment.');
+  ELSE
+    PERFORM vault.update_secret(v_id, '<the value of CRON_SECRET>');
+  END IF;
+END
+$$;
+```
+
+Vault, not `app_config`: `app_config` is readable by `anon` by design (00023), which
+is the opposite of what a bearer token needs. Vault encrypts at rest with a key held
+outside the database, and `vault.decrypted_secrets` is readable by `postgres` and
+`service_role` only — `has_table_privilege('anon', 'vault.decrypted_secrets',
+'SELECT')` is false on the live project.
+
+Rotating: update `CRON_SECRET` in Vercel, redeploy, then re-run the block above with
+the new value. Repointing at a preview deployment: change `skylite_cron_base_url`
+only — nothing is rescheduled.
+
+### Checking that they work
+
+```sql
+-- One row per job. This is the thing to look at.
+SELECT * FROM public.cron_job_health;
+
+-- Did pg_cron itself run? (An unset vault secret shows up here, not above.)
+SELECT jobname, status, return_message, start_time
+  FROM cron.job_run_details ORDER BY start_time DESC LIMIT 20;
+
+-- The four schedules, as registered.
+SELECT jobname, schedule, active FROM cron.job ORDER BY jobid;
+```
+
+Healthy is `failures_24h = 0` and a `last_success_at` inside one cadence of now.
+Every failure also emits a `WARNING` to the Postgres log — Supabase Dashboard →
+Logs → Postgres — which is where an alert would hang.
+
+A failure is **not** just a non-2xx. `pg_net` follows redirects, so the middleware
+bug PR #20 fixed — a cookie-less `/api/cron` request bounced to `/login` — arrives
+as `200 text/html`. That is exactly what the first live dispatch returned against
+the stale production deployment. The settle pass therefore treats a 2xx whose
+content-type is not `application/json` as a failure and names the content-type.
+
+### Where the crons went, and which `vercel.json` mattered
+
+There were two byte-identical `vercel.json` files, at the repo root and at
+`apps/web/vercel.json`. The project's Root Directory is `.` (confirmed with
+`vercel project inspect skylite`), so Vercel read **only the repo-root file**;
+`apps/web/vercel.json` was never loaded by anything. Both are deleted — `crons` was
+their entire contents, and the build settings come from the dashboard.
+
+### Local replay
+
+`pg_cron` and `pg_net` do not exist on a stock Postgres image. Every step in `00039`
+that needs them is guarded on `pg_available_extensions` / `pg_extension` and degrades
+to a `WARNING`, so `00001 → 00039` completes against a bare Postgres 17 container.
+The table, both functions and the view are still created; they simply have nothing
+to call. Verified — the whole chain plus a second run of `00039` for idempotency.
+
+### One thing 00039 cannot fix
+
+`pg_net` grants `ALL` on `net.http_request_queue` and `net._http_response` to
+`PUBLIC`, and `USAGE` on schema `net` to `anon`/`authenticated`. The request queue
+transiently holds the `Authorization: Bearer $CRON_SECRET` header. Both objects are
+owned by `supabase_admin`, and `postgres` is not a member of it, so `REVOKE` from a
+migration prints `no privileges could be revoked` and does nothing. Not reachable
+today (PostgREST exposes only `public` and `graphql_public`, and `anon` has no
+database login), but **adding `net` to the exposed schemas, or wrapping `net.*` in a
+`public` view without `security_invoker`, leaks the secret** — rotate it if either
+happens. This is inherent to `pg_net` on Supabase, not to this migration.
 
 ## Standing up a fresh project from scratch
 
