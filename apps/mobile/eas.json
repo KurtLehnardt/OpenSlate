@@ -68,19 +68,16 @@
   },
   "submit": {
     "production": {
-      // Every REPLACE_ME below needs a real value before `eas submit` can run.
-      // apps/mobile/SUBMIT.md says exactly where each one comes from; the short
-      // version:
-      //   appleId     — the Apple ID email of the Apple Developer Program
-      //                 account (Step 4 of SUBMIT.md).
+      // `appleId` (the Apple ID email) is deliberately not stored in this file.
+      // Export EXPO_APPLE_ID in your shell before `eas submit`, or let the EAS
+      // CLI prompt for it (Step 4 of apps/mobile/SUBMIT.md).
       //   ascAppId    — App Store Connect > your app > App Information >
       //                 "Apple ID" (a ~10-digit number, not the email).
       //   appleTeamId — developer.apple.com/account > Membership details >
       //                 Team ID (10 alphanumeric characters).
       "ios": {
-        "appleId": "REPLACE_ME__APPLE_ID_EMAIL",
-        "ascAppId": "REPLACE_ME__APP_STORE_CONNECT_APP_ID",
-        "appleTeamId": "REPLACE_ME__APPLE_TEAM_ID"
+        "ascAppId": "6843408994",
+        "appleTeamId": "KNGB46K68M"
       },
       // The service-account JSON is downloaded from Google Cloud Console and is
       // a credential: keep it out of git. `apps/mobile/credentials/` is

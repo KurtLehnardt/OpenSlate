@@ -29,7 +29,7 @@
 
 ### Tier Structure
 
-| | **Free** | **Skylite+** | **Skylite Family Pro** |
+| | **Free** | **OpenSlate+** | **OpenSlate Family Pro** |
 |---|---|---|---|
 | **Price** | $0 | $7.99/mo or $69.99/yr | $14.99/mo or $129.99/yr |
 | **Households** | 1 | 1 | Up to 3 |
@@ -54,21 +54,21 @@
 - Notion: $10/mo per member
 - Todoist Pro: $5/mo
 
-Skylite+ at $7.99/mo is competitively positioned — more feature-rich than Cozi Gold, comparable to FamilyWall/OurHome but with AI and grocery integration. Family Pro targets power users and multi-generational households.
+OpenSlate+ at $7.99/mo is competitively positioned — more feature-rich than Cozi Gold, comparable to FamilyWall/OurHome but with AI and grocery integration. Family Pro targets power users and multi-generational households.
 
 **Annual discount:** 27% off (standard SaaS practice, encourages commitment, reduces churn).
 
 ### Price Localization Methodology
 - Use purchasing power parity (PPP) ratios from World Bank data
 - Formula: US price x (local PPP / US PPP) x adjustment factor (1.0-1.2 for premium markets, 0.5-0.7 for emerging)
-- Example: Brazil PPP is ~40% of US. Skylite+ in Brazil: $7.99 x 0.4 x 1.1 = ~$3.49/mo (R$17.99)
+- Example: Brazil PPP is ~40% of US. OpenSlate+ in Brazil: $7.99 x 0.4 x 1.1 = ~$3.49/mo (R$17.99)
 - Implement via Stripe's multi-currency support with geo-IP detection
 
 ### Plan Sharing / Abuse Prevention
 - Household membership requires email verification + admin approval
-- One household per Skylite+ subscription (enforced by household_id)
+- One household per OpenSlate+ subscription (enforced by household_id)
 - Family Pro allows up to 3 households but tied to a single billing account
-- Device pairing is already PIN-protected; limit to 5 paired devices on Skylite+, 15 on Family Pro
+- Device pairing is already PIN-protected; limit to 5 paired devices on OpenSlate+, 15 on Family Pro
 - If sharing abuse is detected (>10 active devices), flag for review and send billing admin a notice
 
 ---
@@ -101,7 +101,7 @@ Skylite+ at $7.99/mo is competitively positioned — more feature-rich than Cozi
 - Pre-loaded with Skylite, custom firmware for kiosk mode
 - Sold on Amazon/Skylite website at $199-$299
 - Skylite margin: $30-$50/unit (15-20%)
-- Bundle: Display + 1 year Skylite+ included ($199 + $69.99 value = $269 retail)
+- Bundle: Display + 1 year OpenSlate+ included ($199 + $69.99 value = $269 retail)
 
 ### Phase 3 (Y3+): Premium Display
 - Partner with a design-forward manufacturer (e.g., Luma Frame, Withings-style design)
@@ -181,8 +181,8 @@ Skylite+ at $7.99/mo is competitively positioned — more feature-rich than Cozi
 - Shared custody coordination is a natural viral use case (divorced parents NEED shared calendars)
 
 ### Referral Program
-- **Referrer:** 1 free month of Skylite+ per successful referral (max 6 months/year)
-- **Referee:** 30-day free trial of Skylite+ (vs. standard 14-day)
+- **Referrer:** 1 free month of OpenSlate+ per successful referral (max 6 months/year)
+- **Referee:** 30-day free trial of OpenSlate+ (vs. standard 14-day)
 - **Tracking:** Unique referral links in Settings > Invite Friends
 - **Expected:** 15-25% of new sign-ups via referral (benchmark: Dropbox 35%, Notion ~20%)
 
@@ -241,12 +241,12 @@ Skylite+ at $7.99/mo is competitively positioned — more feature-rich than Cozi
 
 **Tiered usage (already in pricing):**
 - Free: 3 meal plans + 3 recipes + 5 Magic Imports/month (~$0.50 AI cost/user/month)
-- Skylite+: 30+30+50/month (~$3.00 AI cost/user/month, covered by $7.99 subscription)
+- OpenSlate+: 30+30+50/month (~$3.00 AI cost/user/month, covered by $7.99 subscription)
 - Family Pro: Unlimited (~$5-$8 AI cost/user/month, covered by $14.99 subscription)
 
 **AI-Specific Upsells:**
-1. **AI Meal Planning Pro** — Weekly meal plans optimized for budget, dietary restrictions, what's on sale at your grocery store. Premium feature in Skylite+.
-2. **Smart Grocery Optimization** — AI reorders your shopping list by store layout, suggests substitutions for out-of-stock items, finds coupons. Skylite+ feature.
+1. **AI Meal Planning Pro** — Weekly meal plans optimized for budget, dietary restrictions, what's on sale at your grocery store. Premium feature in OpenSlate+.
+2. **Smart Grocery Optimization** — AI reorders your shopping list by store layout, suggests substitutions for out-of-stock items, finds coupons. OpenSlate+ feature.
 3. **Magic Import Bulk** — Scan entire school year calendars, sports schedules, syllabi. Heavy usage charged at $0.99/10 imports above tier limit.
 4. **AI Family Assistant** (Y2+) — Natural language: "What's for dinner this week?" "Add soccer practice every Tuesday." Conversational interface over existing features. Premium tier.
 
@@ -276,7 +276,7 @@ Skylite+ at $7.99/mo is competitively positioned — more feature-rich than Cozi
 - Target: Brookdale Senior Living, Sunrise Senior Living
 
 **3. Corporate Family Benefits**
-- Companies offer Skylite+ as an employee perk (like Calm, Headspace)
+- Companies offer OpenSlate+ as an employee perk (like Calm, Headspace)
 - Bulk licensing: $4-$6/employee/month (discounted)
 - Pitch: "Reduce employee stress by organizing their home life"
 - Target: HR/benefits platforms (Sequoia, Rippling, Gusto marketplace)
@@ -296,9 +296,9 @@ Skylite+ at $7.99/mo is competitively positioned — more feature-rich than Cozi
 ## 10. International Expansion
 
 ### Phase 1 (Y2): English-Speaking Markets
-- **UK:** Tesco/Sainsbury's grocery API integration, GBP pricing (Skylite+: GBP 6.99/mo)
-- **Canada:** Loblaws/Metro integration, CAD pricing (Skylite+: CAD 9.99/mo)
-- **Australia:** Woolworths/Coles integration, AUD pricing (Skylite+: AUD 11.99/mo)
+- **UK:** Tesco/Sainsbury's grocery API integration, GBP pricing (OpenSlate+: GBP 6.99/mo)
+- **Canada:** Loblaws/Metro integration, CAD pricing (OpenSlate+: CAD 9.99/mo)
+- **Australia:** Woolworths/Coles integration, AUD pricing (OpenSlate+: AUD 11.99/mo)
 - Localization: Date formats, school term calendars, holiday defaults
 
 ### Phase 2 (Y3-4): Western Europe
@@ -511,7 +511,7 @@ Skylite+ at $7.99/mo is competitively positioned — more feature-rich than Cozi
 - [ ] Apply for Kroger and Instacart affiliate programs
 
 ### Q3 2026: Launch Monetization
-- [ ] Launch free + Skylite+ tiers publicly
+- [ ] Launch free + OpenSlate+ tiers publicly
 - [ ] Product Hunt launch
 - [ ] Begin influencer outreach (20 micro-influencers)
 - [ ] Implement referral program (unique links, reward tracking)

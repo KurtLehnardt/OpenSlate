@@ -142,7 +142,7 @@ npx eas-cli@latest login
 npx eas-cli@latest whoami        # should print your username
 ```
 
-### 1.2 Get past the chicken-and-egg on `eas init`
+### 1.2 Create the EAS project and link it
 
 `app.config.ts` deliberately **throws** when `EXPO_PUBLIC_EAS_PROJECT_ID` is
 unset — without a real project ID, `getExpoPushTokenAsync()` rejects and push
@@ -151,22 +151,32 @@ behave. The side effect is that every EAS CLI command that reads the config
 fails until the variable is set. (Confirmed: `npx eas-cli config` errors with
 exactly that message.)
 
-So give it a throwaway value for the one command that mints the real one:
+A throwaway value gets past that check but does **not** create a project: with
+a fake UUID, `eas init` (eas-cli 28.1.1) sees `extra.eas.projectId`, assumes the
+project is already linked, and only prints "Project already linked". So create
+the project on the Expo website first, then link it:
 
-```bash
-cd apps/mobile
-EXPO_PUBLIC_EAS_PROJECT_ID=00000000-0000-4000-8000-000000000000 \
-  npx eas-cli@latest init
-```
+1. **Create the project at [expo.dev](https://expo.dev)** (your account →
+   Projects → Create a project). The **slug must be `skylite`**: that is the
+   `slug` in `app.config.ts`, and EAS rejects a mismatch. The display name can
+   be `OpenSlate`.
+2. **Copy the project UUID** from the project page (Project ID).
+3. **Put it in `apps/mobile/.env`** and link the project:
 
-`eas init` creates the project on EAS and prints its UUID. Because
-`app.config.ts` is a **dynamic** config, EAS cannot write the ID back into it
-and will tell you to set it yourself. Put the real value in
-`apps/mobile/.env`:
+   ```
+   EXPO_PUBLIC_EAS_PROJECT_ID=<the project uuid>
+   ```
 
-```
-EXPO_PUBLIC_EAS_PROJECT_ID=<the uuid eas init printed>
-```
+   ```bash
+   cd apps/mobile
+   EXPO_PUBLIC_EAS_PROJECT_ID=<uuid> npx eas-cli@latest init --id <uuid>
+   ```
+
+   Because `app.config.ts` is a **dynamic** config, EAS cannot write the ID back
+   into it; the `.env` value (and the EAS env vars in step 1.3) is the source of
+   truth.
+4. **Set the EAS env vars** for the four `EXPO_PUBLIC_*` values, for both the
+   `production` and `preview` environments — see 1.3.
 
 Verify:
 
@@ -176,6 +186,17 @@ npx eas-cli@latest config --profile production --platform ios
 ```
 
 The second command must print a config, not a validation error.
+
+### 1.2a Allow the bundle id as an Apple audience in Supabase
+
+Native Sign in with Apple sends an identity token whose audience is the app's
+**bundle id**, not a web Services ID. Supabase rejects it with
+`Unacceptable audience` unless the bundle id is listed. In the Supabase
+dashboard: **Authentication → Providers → Apple → Client IDs** must include
+`com.openslate.app` (comma-separated with any existing Services ID).
+
+If Supabase is later replaced, this step changes to the new backend's Apple
+audience setting: it must accept `com.openslate.app` as a valid token audience.
 
 ### 1.3 Make the environment variables available on EAS's build servers
 
@@ -202,7 +223,7 @@ before it existed the app fell back to a `skylite://` link, so **every invite
 sent from a production build was dead on arrival** for the one audience an
 invite has — people who do not have the app.
 
-Repeat for `--environment preview` if you build preview artefacts. All four
+Repeat for `--environment preview` (the preview profile builds need them too). All four
 are `EXPO_PUBLIC_*` and end up in the client bundle regardless, so plaintext
 visibility is correct; the Supabase **anon** key is designed to be public and
 is protected by row-level security, not by secrecy. Never put the
@@ -293,15 +314,17 @@ Privacy section.
 > ([Apple](https://developer.apple.com/news/?id=tlur8uvi)). The answers are in
 > the listing file.
 
-### 2.4 Collect the three values `eas.json` needs
+### 2.4 Collect the values `eas.json` and `eas submit` need
 
 | `eas.json` key | Where it comes from |
 |---|---|
-| `appleId` | The Apple ID **email address** of the Developer Program account |
+| `appleId` | The Apple ID **email address** of the Developer Program account. **Not stored in `eas.json`** (privacy): `export EXPO_APPLE_ID=<email>` in your shell before `eas submit`, or let the EAS CLI prompt for it |
 | `ascAppId` | App Store Connect → your app → **App Information** → "Apple ID" — a ~10-digit number, not the email |
 | `appleTeamId` | [developer.apple.com/account](https://developer.apple.com/account) → **Membership details** → Team ID — 10 alphanumeric characters |
 
-Replace the three `REPLACE_ME__*` placeholders in `eas.json`.
+`eas.json` already carries `ascAppId` (`6843408994`) and `appleTeamId`
+(`KNGB46K68M`). Re-check them against App Store Connect and the Membership page
+if the app record or team ever changes.
 
 ---
 
@@ -420,6 +443,7 @@ iPadOS 17.7. Keep the iOS deployment target at 17.0 or lower; raising it above
 
 ```bash
 cd apps/mobile
+export EXPO_APPLE_ID=<apple id email>   # or let the EAS CLI prompt for it
 npx eas-cli@latest submit --profile production --platform ios
 npx eas-cli@latest submit --profile production --platform android
 ```
@@ -537,7 +561,7 @@ They are documented here so the decision to ship anyway is a decision.
 | `EXPO_PUBLIC_SUPABASE_URL` | `.env` + EAS env vars | Supabase dashboard → Project Settings → API |
 | `EXPO_PUBLIC_SUPABASE_ANON_KEY` | `.env` + EAS env vars | same page, **anon/public** key |
 | `EXPO_PUBLIC_APP_URL` | `.env` + EAS env vars | public origin of the web deployment; same value as its `NEXT_PUBLIC_APP_URL` |
-| `appleId` | `eas.json` | Apple Developer account email |
+| `appleId` | `EXPO_APPLE_ID` env var (not stored in `eas.json`) | Apple Developer account email |
 | `ascAppId` | `eas.json` | App Store Connect → App Information → "Apple ID" (numeric) |
 | `appleTeamId` | `eas.json` | developer.apple.com/account → Membership details → Team ID |
 | `google-play-service-account.json` | `apps/mobile/credentials/` (gitignored) | Google Cloud Console → Service Accounts → Keys → JSON |
