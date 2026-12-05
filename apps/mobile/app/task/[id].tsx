@@ -11,10 +11,10 @@ import {
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Ionicons } from '@expo/vector-icons'
-import type { Task, TaskCompletion } from '@skylite/shared'
-import { supabase } from '../../lib/supabase'
+import type { TaskCompletionRecord, TaskRecord } from '../../lib/db/rows'
+import { getRepos } from '../../lib/db/client'
 import { useHousehold } from '../../contexts/HouseholdContext'
-import { isCompletedOnHouseholdToday } from '../../lib/dates'
+import { isCompletedToday } from '../../lib/taskDay'
 import { useCompleteTask, useDeleteTask } from '../../hooks/mutations/useTaskMutations'
 import { TaskForm } from '../../components/tasks/TaskForm'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
@@ -42,27 +42,18 @@ export default function TaskDetailScreen() {
 
   const { data: task, isLoading } = useQuery({
     queryKey: ['task', id],
-    queryFn: async (): Promise<Task | null> => {
+    queryFn: async (): Promise<TaskRecord | null> => {
       if (!id) return null
-      const { data, error } = await supabase.from('tasks').select('*').eq('id', id).single()
-      if (error) throw error
-      return data as Task
+      return (await getRepos()).tasks.get(id)
     },
     enabled: !!id,
   })
 
   const { data: completions = [] } = useQuery({
     queryKey: ['task-completions', id],
-    queryFn: async (): Promise<TaskCompletion[]> => {
+    queryFn: async (): Promise<TaskCompletionRecord[]> => {
       if (!id) return []
-      const { data, error } = await supabase
-        .from('task_completions')
-        .select('*')
-        .eq('task_id', id)
-        .order('completed_at', { ascending: false })
-        .limit(HISTORY_LIMIT)
-      if (error) throw error
-      return (data ?? []) as TaskCompletion[]
+      return (await getRepos()).taskCompletions.listForTask(id, { limit: HISTORY_LIMIT })
     },
     enabled: !!id,
   })
@@ -77,12 +68,11 @@ export default function TaskDetailScreen() {
   const starValue = Math.max(0, Math.floor(task?.star_value ?? 0))
   const starIcons = Math.min(starValue, MAX_STAR_ICONS)
 
-  // Same day boundary the tasks list uses (lib/dates.ts). This screen used to
-  // resolve "today" against the device zone while `useTasksQuery` used UTC, so
-  // near UTC midnight the list said done and this screen said not done.
+  // Same day boundary the tasks list uses (lib/taskDay.ts): the household's
+  // calendar day, so the list and this screen always agree.
   const completedToday = useMemo(
     () =>
-      isCompletedOnHouseholdToday(
+      isCompletedToday(
         completions.map((c) => c.completed_at),
         householdTimezone
       ),
