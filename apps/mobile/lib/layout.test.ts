@@ -41,6 +41,23 @@ describe('getColumns', () => {
   })
 })
 
+describe('getColumns gap and max guard', () => {
+  it.each([
+    // gap=16, minCol=160: n cols need 176n - 16
+    [159, 160, 4, 16, 1],
+    [335, 160, 4, 16, 1],
+    [336, 160, 4, 16, 2],
+    [511, 160, 4, 16, 2],
+    [512, 160, 4, 16, 3],
+    [5000, 160, 4, 16, 4],
+    [1024, 160, 0, 0, 1],
+    [1024, 160, -3, 0, 1],
+    [1024, 160, 4, 0, 4],
+  ])('w=%i min=%i max=%i gap=%i -> %i', (w, min, max, gap, expected) => {
+    expect(getColumns(w, min, max, gap)).toBe(expected)
+  })
+})
+
 describe('maxContentWidth', () => {
   it('maps each variant', () => {
     expect(maxContentWidth('form')).toBe(560)
@@ -60,13 +77,24 @@ describe('sidePadding', () => {
 
 describe('isSplit', () => {
   it.each([
-    [320, false],
-    [834, false],
-    [839, false],
-    [840, true],
-    [1024, true],
-    [1366, true],
-  ])('%i -> %s', (w, expected) => {
-    expect(isSplit(w)).toBe(expected)
+    [320, 340, false],
+    [819, 340, false],
+    [820, 340, true],
+    [834, 340, true],
+    [1024, 340, true],
+    [1366, 340, true],
+    [839, 360, false],
+    [840, 360, true],
+    [899, 420, false],
+    [900, 420, true],
+  ])('w=%i master=%i -> %s', (w, master, expected) => {
+    expect(isSplit(w, master)).toBe(expected)
+  })
+
+  it('defaults masterWidth to 340', () => {
+    expect(isSplit(819)).toBe(false)
+    expect(isSplit(820)).toBe(true)
+    expect(isSplit(1024)).toBe(true)
+    expect(isSplit(834)).toBe(true)
   })
 })

@@ -1,9 +1,9 @@
-import type { ReactNode } from 'react'
-import { View, type StyleProp, type ViewStyle } from 'react-native'
-import { useBreakpoint } from '../../hooks/useBreakpoint'
+import { useMemo, type ReactNode } from 'react'
+import { useWindowDimensions, View, type StyleProp, type ViewStyle } from 'react-native'
 import { useLayoutWidth } from '../../hooks/useLayoutWidth'
 import { breakpoint, maxContentWidth, sidePadding, type ContentVariant } from '../../lib/layout'
 import { useAppTheme } from '../../theme'
+import { usePaneWidth } from './PaneWidthContext'
 
 interface ScreenContainerProps {
   variant?: ContentVariant
@@ -40,14 +40,20 @@ export function ScreenContainer({ variant = 'list', children, style }: ScreenCon
 /**
  * Style for a FlatList/ScrollView `contentContainerStyle`, so the scroll view
  * and its refresh control stay full-width while content is centred and capped.
- * Uses the window breakpoint (a scroll view's own width is not known here).
+ * Uses the width of the enclosing TwoPane pane when there is one, else the
+ * window width (a scroll view's own width is not known here).
  */
 export function useContentStyle(variant: ContentVariant = 'list'): ViewStyle {
-  const { breakpoint: bp } = useBreakpoint()
-  return {
-    width: '100%',
-    maxWidth: maxContentWidth(variant),
-    alignSelf: 'center',
-    paddingHorizontal: sidePadding(bp),
-  }
+  const paneWidth = usePaneWidth()
+  const { width: windowWidth } = useWindowDimensions()
+  const width = paneWidth ?? windowWidth
+  return useMemo(
+    () => ({
+      width: '100%',
+      maxWidth: maxContentWidth(variant),
+      alignSelf: 'center',
+      paddingHorizontal: sidePadding(breakpoint(width)),
+    }),
+    [variant, width],
+  )
 }

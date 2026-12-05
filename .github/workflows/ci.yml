@@ -63,6 +63,9 @@ jobs:
       - name: Vitest (shared)
         run: pnpm --filter @skylite/shared exec vitest run
 
+      - name: Vitest (mobile)
+        run: pnpm --filter @skylite/mobile exec vitest run
+
   build-web:
     name: Build web
     runs-on: ubuntu-latest
