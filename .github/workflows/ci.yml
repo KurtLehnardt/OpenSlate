@@ -126,7 +126,7 @@ jobs:
       # prebuild and typecheck cannot see.
       - name: expo export (ios)
         working-directory: apps/mobile
-        run: npx expo export --platform ios --output-dir $RUNNER_TEMP/b
+        run: npx expo export --platform ios --output-dir "$RUNNER_TEMP/b"
 
   guardrails:
     name: Guardrails
