@@ -6,9 +6,11 @@ import {
   ScrollView,
   StyleSheet,
   PanResponder,
-  useWindowDimensions,
 } from 'react-native'
 import { useAppTheme } from '../../theme'
+import { useBreakpoint } from '../../hooks/useBreakpoint'
+import { useLayoutWidth } from '../../hooks/useLayoutWidth'
+import { calendarFontSize, dayColumnWidth } from '../../lib/calendar-layout'
 
 const HOUR_HEIGHT = 60
 const TIME_GUTTER_WIDTH = 50
@@ -139,9 +141,18 @@ export default function WeekView({
   currentWeekStart,
   onWeekChange,
 }: WeekViewProps) {
-  const { width: screenWidth } = useWindowDimensions()
+  // Measured container width, so columns stay correct inside a pane.
+  const [containerWidth, onContainerLayout] = useLayoutWidth()
+  const { breakpoint: bp } = useBreakpoint()
   const { accent, colors } = useAppTheme()
-  const dayColWidth = useMemo(() => (screenWidth - TIME_GUTTER_WIDTH) / 7, [screenWidth])
+  const dayColWidth = useMemo(
+    () => dayColumnWidth(containerWidth, TIME_GUTTER_WIDTH),
+    [containerWidth]
+  )
+  const smallFont = calendarFontSize(9, bp)
+  const labelFont = calendarFontSize(10, bp)
+  // Title plus time line needs a little more height once the time is 11pt.
+  const minHeightForTime = bp === 'compact' ? 30 : 34
   const scrollRef = useRef<ScrollView>(null)
   const [currentTime, setCurrentTime] = useState(new Date())
 
@@ -286,7 +297,7 @@ export default function WeekView({
   )
 
   return (
-    <View style={styles.container} {...panResponder.panHandlers}>
+    <View style={styles.container} onLayout={onContainerLayout} {...panResponder.panHandlers}>
       {/* Day column headers */}
       <View style={styles.headerRow}>
         <View style={styles.timeGutterHeader} />
@@ -309,7 +320,7 @@ export default function WeekView({
       {Object.values(allDayByDay).some((arr) => arr.length > 0) && (
         <View style={styles.allDayRow}>
           <View style={styles.timeGutterHeader}>
-            <Text style={styles.allDayLabel}>All day</Text>
+            <Text style={[styles.allDayLabel, { fontSize: labelFont }]}>All day</Text>
           </View>
           {weekDays.map((_, i) => (
             <View key={i} style={styles.allDayCol}>
@@ -325,7 +336,7 @@ export default function WeekView({
                   accessibilityLabel={`${event.title}, all day`}
                   accessibilityRole="button"
                 >
-                  <Text style={styles.allDayChipText} numberOfLines={1}>
+                  <Text style={[styles.allDayChipText, { fontSize: labelFont }]} numberOfLines={1}>
                     {event.title}
                   </Text>
                 </TouchableOpacity>
@@ -342,7 +353,7 @@ export default function WeekView({
           {Array.from({ length: 24 }, (_, hour) => (
             <View key={hour} style={[styles.hourRow, { top: hour * HOUR_HEIGHT }]}>
               <View style={styles.timeGutter}>
-                <Text style={styles.hourLabel}>{formatHour(hour)}</Text>
+                <Text style={[styles.hourLabel, { fontSize: labelFont }]}>{formatHour(hour)}</Text>
               </View>
               <View style={styles.hourLine} />
             </View>
@@ -405,8 +416,8 @@ export default function WeekView({
                   <Text style={styles.eventBlockTitle} numberOfLines={1}>
                     {continuesBefore ? `… ${event.title}` : event.title}
                   </Text>
-                  {height > 30 && (
-                    <Text style={styles.eventBlockTime} numberOfLines={1}>
+                  {height > minHeightForTime && (
+                    <Text style={[styles.eventBlockTime, { fontSize: smallFont }]} numberOfLines={1}>
                       {formatTimeRange(start, end)}
                     </Text>
                   )}

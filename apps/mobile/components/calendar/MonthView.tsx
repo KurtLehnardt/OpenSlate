@@ -1,4 +1,4 @@
-import React, { useMemo, useCallback, useRef } from 'react'
+import React, { useMemo, useCallback, useRef, useState } from 'react'
 import {
   View,
   Text,
@@ -7,19 +7,35 @@ import {
   Animated,
   PanResponder,
   useWindowDimensions,
+  type LayoutChangeEvent,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
-import { toHouseholdTime } from '@skylite/shared'
 import { useAppTheme } from '../../theme'
+import { useBreakpoint } from '../../hooks/useBreakpoint'
+import { usePaneWidth } from '../layout/PaneWidthContext'
+import {
+  calendarFontSize,
+  dayColumnWidth,
+  FLOATING_BUTTON_CLEARANCE,
+  MAX_CELL_EVENTS,
+  monthCellMode,
+  monthRowHeight,
+  monthRowMinHeight,
+  toHouseholdDate as toHouseholdDateIn,
+} from '../../lib/calendar-layout'
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const SWIPE_THRESHOLD = 50
-const MAX_DOTS = 3
+/** Horizontal padding of the grid (8pt each side). */
+const GRID_PADDING = 16
 
-/** Multi-day bar geometry. Bars stack in lanes so they never overlap. */
+/**
+ * Multi-day bar geometry. Bars stack in lanes so they never overlap. Bars are
+ * taller at medium and expanded so their 11pt titles fit.
+ */
 const BAR_HEIGHT = 14
+const BAR_HEIGHT_LARGE = 16
 const BAR_GAP = 2
-const BAR_LANE_HEIGHT = BAR_HEIGHT + BAR_GAP
 const BAR_TOP_OFFSET = 22
 const MAX_BAR_LANES = 2
 
@@ -107,7 +123,23 @@ export default function MonthView({
   currentMonth,
   onMonthChange,
 }: MonthViewProps) {
-  const { width: screenWidth } = useWindowDimensions()
+  // Measured container width, so the grid stays correct inside a pane. Until
+  // the first layout, seed from the pane width (or the window outside a pane).
+  const paneWidth = usePaneWidth()
+  const { width: windowWidth } = useWindowDimensions()
+  const [measuredWidth, setMeasuredWidth] = useState<number | null>(null)
+  const onContainerLayout = useCallback((e: LayoutChangeEvent) => {
+    const w = e.nativeEvent.layout.width
+    setMeasuredWidth((prev) => (prev === w ? prev : w))
+  }, [])
+  const containerWidth = measuredWidth ?? paneWidth ?? windowWidth
+  const { breakpoint: bp } = useBreakpoint()
+  const isLarge = bp !== 'compact'
+  const [gridHeight, setGridHeight] = useState(0)
+  const onGridLayout = useCallback((e: LayoutChangeEvent) => {
+    const h = e.nativeEvent.layout.height
+    setGridHeight((prev) => (prev === h ? prev : h))
+  }, [])
   const { accent, colors } = useAppTheme()
   const translateX = useRef(new Animated.Value(0)).current
 
@@ -124,15 +156,7 @@ export default function MonthView({
    * device-local midnights used to build the grid.
    */
   const toHouseholdDate = useCallback(
-    (iso: string): Date => {
-      const d = new Date(iso)
-      if (!householdTimezone || Number.isNaN(d.getTime())) return d
-      try {
-        return toHouseholdTime(d, householdTimezone)
-      } catch {
-        return d
-      }
-    },
+    (iso: string): Date => toHouseholdDateIn(iso, householdTimezone),
     [householdTimezone]
   )
 
@@ -143,7 +167,7 @@ export default function MonthView({
 
   const navigateMonth = useCallback(
     (delta: number) => {
-      const direction = delta > 0 ? -screenWidth : screenWidth
+      const direction = delta > 0 ? -containerWidth : containerWidth
       Animated.timing(translateX, {
         toValue: direction,
         duration: 200,
@@ -154,7 +178,7 @@ export default function MonthView({
         translateX.setValue(0)
       })
     },
-    [year, month, onMonthChange, translateX, screenWidth]
+    [year, month, onMonthChange, translateX, containerWidth]
   )
 
   const panResponder = useMemo(
@@ -331,11 +355,25 @@ export default function MonthView({
     return max
   }, [barsByRow])
 
-  const barAreaHeight = laneCount * BAR_LANE_HEIGHT
-  const cellWidth = (screenWidth - 16) / 7
+  const barHeight = isLarge ? BAR_HEIGHT_LARGE : BAR_HEIGHT
+  const barLaneHeight = barHeight + BAR_GAP
+  const barAreaHeight = laneCount * barLaneHeight
+  const cellWidth = dayColumnWidth(containerWidth, GRID_PADDING)
+  const cellMode = monthCellMode(cellWidth)
+  // At medium and expanded the rows share the available height, less the
+  // bottom inset kept clear for the floating Today and + buttons; phones keep
+  // the compact fixed height.
+  const gridBottomInset = isLarge ? FLOATING_BUTTON_CLEARANCE : 0
+  const rowHeight = monthRowHeight(
+    gridHeight - gridBottomInset,
+    rows.length,
+    monthRowMinHeight(cellMode, barAreaHeight),
+    isLarge
+  )
+  const smallFont = calendarFontSize(9, bp)
 
   return (
-    <View style={styles.container}>
+    <View style={styles.container} onLayout={onContainerLayout}>
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity
@@ -369,6 +407,10 @@ export default function MonthView({
       </View>
 
       {/* Calendar grid */}
+      <View
+        style={[styles.gridArea, gridBottomInset > 0 && { paddingBottom: gridBottomInset }]}
+        onLayout={onGridLayout}
+      >
       <Animated.View
         {...panResponder.panHandlers}
         style={{ transform: [{ translateX }] }}
@@ -387,9 +429,10 @@ export default function MonthView({
                     style={[
                       styles.multiDayBar,
                       {
-                        top: bar.lane * BAR_LANE_HEIGHT,
+                        top: bar.lane * barLaneHeight,
+                        height: barHeight,
                         left: bar.startCol * cellWidth + 2,
-                        width: bar.span * cellWidth - 4,
+                        width: Math.max(0, bar.span * cellWidth - 4),
                         backgroundColor: getEventColor(bar.event, accent),
                       },
                       bar.continuesBefore && styles.barContinuesBefore,
@@ -402,7 +445,7 @@ export default function MonthView({
                       bar.continuesBefore ? ', continued from previous week' : ''
                     }${bar.continuesAfter ? ', continues next week' : ''}`}
                   >
-                    <Text style={styles.multiDayBarText} numberOfLines={1}>
+                    <Text style={[styles.multiDayBarText, { fontSize: smallFont }]} numberOfLines={1}>
                       {bar.continuesBefore ? `… ${bar.event.title}` : bar.event.title}
                     </Text>
                   </TouchableOpacity>
@@ -415,7 +458,7 @@ export default function MonthView({
                 return (
                   <View
                     key={colIndex}
-                    style={[styles.dayCell, { minHeight: 56 + barAreaHeight }]}
+                    style={[styles.dayCell, { minHeight: rowHeight }]}
                   />
                 )
               }
@@ -432,7 +475,7 @@ export default function MonthView({
                   key={colIndex}
                   style={[
                     styles.dayCell,
-                    { minHeight: 56 + barAreaHeight },
+                    { minHeight: rowHeight },
                     isToday && [styles.roundedCell, { backgroundColor: colors.primaryLight }],
                     isSelected && [styles.roundedCell, { backgroundColor: colors.primarySelected }],
                   ]}
@@ -451,20 +494,40 @@ export default function MonthView({
                   >
                     {cell.day}
                   </Text>
-                  {/* Push dots clear of the bar lanes above them */}
-                  <View style={[styles.dotContainer, { marginTop: 2 + barAreaHeight }]}>
-                    {singleDayEvents.slice(0, MAX_DOTS).map((event) => (
-                      <View
-                        key={event.id}
-                        style={[
-                          styles.eventDot,
-                          { backgroundColor: getEventColor(event, accent) },
-                        ]}
-                      />
-                    ))}
-                  </View>
-                  {eventCount > MAX_DOTS && (
-                    <Text style={styles.moreText}>+{eventCount - MAX_DOTS}</Text>
+                  {/* Push dots / chips clear of the bar lanes above them */}
+                  {cellMode === 'chips' ? (
+                    <View style={[styles.chipContainer, { marginTop: 2 + barAreaHeight }]}>
+                      {singleDayEvents.slice(0, MAX_CELL_EVENTS).map((event) => (
+                        <View
+                          key={event.id}
+                          style={[
+                            styles.titleChip,
+                            { backgroundColor: getEventColor(event, accent) },
+                          ]}
+                        >
+                          <Text style={styles.titleChipText} numberOfLines={1}>
+                            {event.title}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  ) : (
+                    <View style={[styles.dotContainer, { marginTop: 2 + barAreaHeight }]}>
+                      {singleDayEvents.slice(0, MAX_CELL_EVENTS).map((event) => (
+                        <View
+                          key={event.id}
+                          style={[
+                            styles.eventDot,
+                            { backgroundColor: getEventColor(event, accent) },
+                          ]}
+                        />
+                      ))}
+                    </View>
+                  )}
+                  {eventCount > MAX_CELL_EVENTS && (
+                    <Text style={[styles.moreText, { fontSize: smallFont }]}>
+                      +{eventCount - MAX_CELL_EVENTS}
+                    </Text>
                   )}
                 </TouchableOpacity>
               )
@@ -472,6 +535,7 @@ export default function MonthView({
           </View>
         ))}
       </Animated.View>
+      </View>
     </View>
   )
 }
@@ -513,6 +577,9 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#666',
   },
+  gridArea: {
+    flex: 1,
+  },
   weekRow: {
     flexDirection: 'row',
     paddingHorizontal: 8,
@@ -527,7 +594,6 @@ const styles = StyleSheet.create({
   },
   multiDayBar: {
     position: 'absolute',
-    height: BAR_HEIGHT,
     borderRadius: 3,
     paddingHorizontal: 4,
     justifyContent: 'center',
@@ -562,6 +628,22 @@ const styles = StyleSheet.create({
   dotContainer: {
     flexDirection: 'row',
     gap: 2,
+  },
+  chipContainer: {
+    alignSelf: 'stretch',
+    paddingHorizontal: 3,
+    gap: 2,
+  },
+  titleChip: {
+    height: 16,
+    borderRadius: 3,
+    paddingHorizontal: 4,
+    justifyContent: 'center',
+  },
+  titleChipText: {
+    fontSize: 11,
+    color: '#fff',
+    fontWeight: '600',
   },
   eventDot: {
     width: 5,

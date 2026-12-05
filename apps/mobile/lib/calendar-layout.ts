@@ -1,0 +1,178 @@
+/**
+ * Pure calendar layout maths. No react-native import so it stays unit-testable
+ * under plain node. Widths are in points.
+ */
+
+import { toHouseholdTime } from '@skylite/shared'
+import { DEFAULT_MASTER_WIDTH, DETAIL_MIN_WIDTH, type Breakpoint } from './layout'
+
+export const DAYS_PER_WEEK = 7
+
+/** Cell width at which a month cell shows title chips instead of dots. */
+export const CHIP_MIN_CELL_WIDTH = 100
+
+/** Most title chips (or dots) shown in one month cell before "+N". */
+export const MAX_CELL_EVENTS = 3
+
+/** Smallest font size used by calendar text at medium and expanded widths. */
+export const MIN_LARGE_FONT = 11
+
+/** Month cell height used on phones, before multi-day bar lanes are added. */
+export const DOT_CELL_MIN_HEIGHT = 56
+
+/** One title chip row in a month cell: 16pt chip plus a 2pt gap. */
+export const CHIP_ROW_HEIGHT = 18
+
+/** Day number plus top padding above the chips. */
+const CHIP_CELL_HEADER = 24
+
+/** Room for the "+N" overflow line under the chips. */
+const CHIP_CELL_FOOTER = 14
+
+/**
+ * Space kept clear under the month grid at medium and expanded, where rows
+ * fill the height: the floating button (24pt from the bottom, 56pt tall, so
+ * 80pt) plus a 16pt gap.
+ */
+export const FLOATING_BUTTON_CLEARANCE = 96
+
+export type MonthCellMode = 'chips' | 'dots'
+
+/**
+ * Width of one day column when `width` is shared by `days` columns and a
+ * fixed gutter (time labels, or horizontal padding). Never negative.
+ */
+export function dayColumnWidth(width: number, gutter: number, days = DAYS_PER_WEEK): number {
+  if (days < 1) return 0
+  return Math.max(0, (width - gutter) / days)
+}
+
+/** Title chips when the cell is wide enough to read a title, dots otherwise. */
+export function monthCellMode(cellWidth: number): MonthCellMode {
+  return cellWidth >= CHIP_MIN_CELL_WIDTH ? 'chips' : 'dots'
+}
+
+/** Minimum height of a month row for the given cell mode and bar lane area. */
+export function monthRowMinHeight(mode: MonthCellMode, barAreaHeight = 0): number {
+  if (mode === 'chips') {
+    return CHIP_CELL_HEADER + barAreaHeight + MAX_CELL_EVENTS * CHIP_ROW_HEIGHT + CHIP_CELL_FOOTER
+  }
+  return DOT_CELL_MIN_HEIGHT + barAreaHeight
+}
+
+/**
+ * Height of each month row. With `fill`, the rows share `availableHeight`
+ * equally (rounded down so they never overflow), but never drop below
+ * `minHeight`. Without `fill`, or before the area is measured, rows use
+ * `minHeight`.
+ */
+export function monthRowHeight(
+  availableHeight: number,
+  rowCount: number,
+  minHeight: number,
+  fill: boolean,
+): number {
+  if (!fill || rowCount < 1 || !(availableHeight > 0)) return minHeight
+  return Math.max(minHeight, Math.floor(availableHeight / rowCount))
+}
+
+/** Font size with an 11pt floor at medium and expanded; unchanged on compact. */
+export function calendarFontSize(size: number, bp: Breakpoint): number {
+  return bp === 'compact' ? size : Math.max(size, MIN_LARGE_FONT)
+}
+
+/**
+ * Master (month grid) width for the expanded calendar TwoPane: everything
+ * except the minimum detail pane (plus 1pt for the hairline divider), so the
+ * grid gets as much room as TwoPane allows and the pair still splits.
+ */
+export function monthMasterWidth(containerWidth: number): number {
+  return Math.max(DEFAULT_MASTER_WIDTH, Math.floor(containerWidth - DETAIL_MIN_WIDTH - 1))
+}
+
+/** An ISO date range passed to the events query. */
+export interface DateRange {
+  start: string
+  end: string
+}
+
+/**
+ * Events query range for the browsed month: the month plus a 7-day buffer on
+ * each side for the leading and trailing overflow days.
+ */
+export function monthQueryRange(month: Date): DateRange {
+  const year = month.getFullYear()
+  const m = month.getMonth()
+  const start = new Date(year, m, 1)
+  start.setDate(start.getDate() - 7)
+  const end = new Date(year, m + 1, 0)
+  end.setDate(end.getDate() + 7)
+  return { start: start.toISOString(), end: end.toISOString() }
+}
+
+/**
+ * Events query range for a single day. The end is padded by one day (and the
+ * start by one day, within the buffer below) so the household-timezone filter
+ * still sees events whose stored instant falls on a neighbouring device-local
+ * day. The start is padded back by 7 days, the same buffer the month query
+ * uses, because the query matches on `start_time`: multi-day events that began
+ * earlier but still overlap the day would otherwise be dropped.
+ */
+export function dayQueryRange(day: Date): DateRange {
+  const start = new Date(day.getFullYear(), day.getMonth(), day.getDate() - 7)
+  const end = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 2)
+  return { start: start.toISOString(), end: end.toISOString() }
+}
+
+/** True when `inner` lies entirely within `outer`. */
+export function rangeCovers(outer: DateRange, inner: DateRange): boolean {
+  return Date.parse(inner.start) >= Date.parse(outer.start) && Date.parse(inner.end) <= Date.parse(outer.end)
+}
+
+/**
+ * Range of the extra one-day query the split month view needs for its
+ * schedule pane, or null when the selected day is already covered by the
+ * month query (the pane then filters the month's events). Keeping the month
+ * query fixed to the browsed month means browsing far from the selected day
+ * never widens it.
+ */
+export function selectedDayQueryRange(selectedDate: Date, monthRange: DateRange): DateRange | null {
+  const day = dayQueryRange(selectedDate)
+  return rangeCovers(monthRange, day) ? null : day
+}
+
+/**
+ * Re-express a stored instant as wall-clock time in the household's timezone,
+ * the same conversion the month grid uses. Falls back to the device's local
+ * time when there is no timezone or it is invalid.
+ */
+export function toHouseholdDate(iso: string, householdTimezone?: string): Date {
+  const d = new Date(iso)
+  if (!householdTimezone || Number.isNaN(d.getTime())) return d
+  try {
+    return toHouseholdTime(d, householdTimezone)
+  } catch {
+    return d
+  }
+}
+
+/**
+ * Events that overlap the calendar day `day` (whose local fields name the
+ * day) in household time, including the middle days of multi-day events.
+ * Order is preserved.
+ */
+export function eventsOnDay<T extends { start_time: string; end_time?: string }>(
+  events: T[],
+  day: Date,
+  householdTimezone?: string,
+): T[] {
+  const dayStart = new Date(day.getFullYear(), day.getMonth(), day.getDate())
+  const dayEnd = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 23, 59, 59)
+  return events.filter((event) => {
+    const start = toHouseholdDate(event.start_time, householdTimezone)
+    if (Number.isNaN(start.getTime())) return false
+    let end = event.end_time ? toHouseholdDate(event.end_time, householdTimezone) : start
+    if (Number.isNaN(end.getTime()) || end < start) end = start
+    return start <= dayEnd && end >= dayStart
+  })
+}

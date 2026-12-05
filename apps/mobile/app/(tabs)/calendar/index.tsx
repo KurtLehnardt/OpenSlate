@@ -5,9 +5,8 @@ import {
   TouchableOpacity,
   StyleSheet,
   Modal,
-  SafeAreaView,
 } from 'react-native'
-import { SafeAreaView as SAView } from 'react-native-safe-area-context'
+import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
 import { formatDateForInput } from '@skylite/shared'
 import { useHousehold } from '../../../contexts/HouseholdContext'
@@ -20,6 +19,14 @@ import DayView from '../../../components/calendar/DayView'
 import ScheduleView from '../../../components/calendar/ScheduleView'
 import EventForm from '../../../components/events/EventForm'
 import { OfflineQueueBanner } from '../../../components/OfflineQueueBanner'
+import { TwoPane } from '../../../components/layout/TwoPane'
+import { useBreakpoint } from '../../../hooks/useBreakpoint'
+import { useLayoutWidth } from '../../../hooks/useLayoutWidth'
+import {
+  monthMasterWidth,
+  monthQueryRange,
+  selectedDayQueryRange,
+} from '../../../lib/calendar-layout'
 
 type CalendarViewType = 'month' | 'week' | 'day' | 'schedule'
 
@@ -37,23 +44,12 @@ function getWeekStart(date: Date): Date {
   return d
 }
 
-function getMonthRange(date: Date): { start: string; end: string } {
-  const year = date.getFullYear()
-  const month = date.getMonth()
-  const start = new Date(year, month, 1)
-  start.setDate(start.getDate() - 7) // buffer for prev month overflow
-  const end = new Date(year, month + 1, 0)
-  end.setDate(end.getDate() + 7) // buffer for next month overflow
-  return {
-    start: start.toISOString(),
-    end: end.toISOString(),
-  }
-}
-
 export default function CalendarScreen() {
   const router = useRouter()
   const { household, members } = useHousehold()
   const { accent } = useAppTheme()
+  const { breakpoint: bp } = useBreakpoint()
+  const [calendarWidth, onCalendarLayout] = useLayoutWidth()
 
   const [viewType, setViewType] = useState<CalendarViewType>('month')
   const [selectedDate, setSelectedDate] = useState(new Date())
@@ -65,11 +61,12 @@ export default function CalendarScreen() {
     end_time: string
   } | null>(null)
 
+  // Expanded (>= 900pt window): month grid beside the selected day's schedule.
+  const splitMonth = bp === 'expanded' && viewType === 'month'
+
   // Compute date range for query based on view
   const dateRange = useMemo(() => {
-    if (viewType === 'month') {
-      return getMonthRange(currentMonth)
-    }
+    if (viewType === 'month') return monthQueryRange(currentMonth)
     if (viewType === 'week') {
       const end = new Date(currentWeekStart)
       end.setDate(end.getDate() + 6)
@@ -90,6 +87,19 @@ export default function CalendarScreen() {
   }, [viewType, currentMonth, currentWeekStart, selectedDate])
 
   const { data: events = [] } = useEventsQuery(dateRange.start, dateRange.end)
+
+  // The split view's schedule pane shows the selected day, which may sit
+  // outside the browsed month. Fetch just that day separately rather than
+  // widening the month query. When the month already covers it, pass the
+  // month range so React Query dedupes onto the same cache entry.
+  const dayQueryRange = useMemo(
+    () => (splitMonth ? selectedDayQueryRange(selectedDate, dateRange) : null),
+    [splitMonth, selectedDate, dateRange]
+  )
+  const dayQuery = dayQueryRange ?? dateRange
+  const { data: dayQueryEvents } = useEventsQuery(dayQuery.start, dayQuery.end)
+  // ScheduleView (singleDay) filters these down to the selected day.
+  const scheduleEvents = dayQueryRange ? (dayQueryEvents ?? []) : events
   const createEvent = useCreateEvent()
 
   const handleSelectDate = useCallback((date: Date) => {
@@ -153,11 +163,12 @@ export default function CalendarScreen() {
   }, [])
 
   return (
-    <SAView style={{flex: 1}} edges={['top']}>
+    <SafeAreaView style={{ flex: 1 }} edges={['top']}>
     <View style={styles.container} accessible accessibilityLabel="Calendar screen">
       <OfflineQueueBanner />
 
-      {/* View Switcher */}
+      {/* View Switcher, capped at 480pt and centred on wide screens */}
+      <View style={styles.viewSwitcherBar}>
       <View style={styles.viewSwitcher}>
         {VIEW_TABS.map((tab) => (
           <TouchableOpacity
@@ -174,10 +185,37 @@ export default function CalendarScreen() {
           </TouchableOpacity>
         ))}
       </View>
+      </View>
 
       {/* Calendar View */}
-      <View style={styles.calendarContainer}>
-        {viewType === 'month' && (
+      <View style={styles.calendarContainer} onLayout={onCalendarLayout}>
+        {splitMonth && (
+          <TwoPane
+            masterWidth={monthMasterWidth(calendarWidth)}
+            master={
+              <MonthView
+                events={events}
+                selectedDate={selectedDate}
+                onSelectDate={handleSelectDate}
+                onQuickCreate={handleQuickCreate}
+                onSelectEvent={handleSelectEvent}
+                householdTimezone={household?.timezone}
+                currentMonth={currentMonth}
+                onMonthChange={handleMonthChange}
+              />
+            }
+            detail={
+              <ScheduleView
+                events={scheduleEvents}
+                selectedDate={selectedDate}
+                onSelectEvent={handleSelectEvent}
+                householdTimezone={household?.timezone}
+                singleDay
+              />
+            }
+          />
+        )}
+        {viewType === 'month' && !splitMonth && (
           <MonthView
             events={events}
             selectedDate={selectedDate}
@@ -266,7 +304,7 @@ export default function CalendarScreen() {
         </SafeAreaView>
       </Modal>
     </View>
-    </SAView>
+    </SafeAreaView>
   )
 }
 
@@ -275,12 +313,17 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#fff',
   },
-  viewSwitcher: {
-    flexDirection: 'row',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+  viewSwitcherBar: {
     borderBottomWidth: 1,
     borderBottomColor: '#E5E7EB',
+  },
+  viewSwitcher: {
+    flexDirection: 'row',
+    width: '100%',
+    maxWidth: 480,
+    alignSelf: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     gap: 4,
   },
   viewTab: {

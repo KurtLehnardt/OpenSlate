@@ -8,6 +8,8 @@ import {
   ActivityIndicator,
 } from 'react-native'
 import { useAppTheme } from '../../theme'
+import { useBreakpoint } from '../../hooks/useBreakpoint'
+import { calendarFontSize, eventsOnDay } from '../../lib/calendar-layout'
 
 interface CalendarEvent {
   id: string
@@ -27,6 +29,10 @@ interface ScheduleViewProps {
   onSelectEvent: (event: CalendarEvent) => void
   onLoadMore?: () => void
   isLoadingMore?: boolean
+  /** Show only the selected day (used beside the month grid on wide screens). */
+  singleDay?: boolean
+  /** Household timezone, used by `singleDay` to match the month grid's days. */
+  householdTimezone?: string
 }
 
 function getEventColor(event: CalendarEvent, fallback: string): string {
@@ -101,10 +107,28 @@ export default function ScheduleView({
   onSelectEvent,
   onLoadMore,
   isLoadingMore,
+  singleDay = false,
+  householdTimezone,
 }: ScheduleViewProps) {
   const { accent, colors } = useAppTheme()
+  const { breakpoint: bp } = useBreakpoint()
+  const badgeFont = calendarFontSize(10, bp)
 
   const sections: Section[] = useMemo(() => {
+    if (singleDay) {
+      // Same household-timezone day test as the month grid, so the pane lists
+      // exactly what the selected cell shows, multi-day spans included.
+      const key = toLocalDateKey(selectedDate)
+      const dayEvents = eventsOnDay(events, selectedDate, householdTimezone)
+      return [
+        {
+          title: formatSectionDate(key),
+          dateKey: key,
+          data: dayEvents.length > 0 ? dayEvents : [{ id: `empty-${key}`, title: '', start_time: key, _empty: true } as CalendarEvent & { _empty: boolean }],
+        },
+      ]
+    }
+
     // Group events by date
     const grouped: Record<string, CalendarEvent[]> = {}
 
@@ -139,7 +163,7 @@ export default function ScheduleView({
     }
 
     return result
-  }, [events, selectedDate])
+  }, [events, selectedDate, singleDay, householdTimezone])
 
   const renderSectionHeader = useCallback(
     ({ section }: { section: Section }) => {
@@ -153,13 +177,13 @@ export default function ScheduleView({
           </Text>
           {today && (
             <View style={[styles.todayBadge, { backgroundColor: accent }]}>
-              <Text style={styles.todayBadgeText}>Today</Text>
+              <Text style={[styles.todayBadgeText, { fontSize: badgeFont }]}>Today</Text>
             </View>
           )}
         </View>
       )
     },
-    [accent, colors.primaryLight]
+    [accent, colors.primaryLight, badgeFont]
   )
 
   const renderItem = useCallback(

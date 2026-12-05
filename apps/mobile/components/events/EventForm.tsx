@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useMemo } from 'react'
+import React, { useState, useCallback, useMemo, useRef } from 'react'
 import {
   View,
   Text,
@@ -11,9 +11,11 @@ import {
   Platform,
   Alert,
   ActionSheetIOS,
+  findNodeHandle,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
+import { ScreenContainer } from '../layout/ScreenContainer'
 import {
   generate5MinIntervals,
   addMinutesToTime,
@@ -103,6 +105,11 @@ export default function EventForm({
 }: EventFormProps) {
   const { accent, colors } = useAppTheme()
   const isEditing = !!initialValues?.id
+
+  // Buttons that open the recurring-edit action sheet. On iPad the sheet is a
+  // popover and needs an anchor view, or it appears detached from the tap.
+  const saveButtonRef = useRef<View>(null)
+  const deleteButtonRef = useRef<View>(null)
 
   const now = new Date()
   const defaultStartDate = formatDateForInput(now)
@@ -284,11 +291,17 @@ export default function EventForm({
             ? ['Edit this event only', 'This and following events', 'All events', 'Cancel']
             : ['Delete this event only', 'This and following events', 'All events', 'Cancel']
 
+        const anchorRef = action === 'save' ? saveButtonRef : deleteButtonRef
+        const anchor = Platform.isPad
+          ? (findNodeHandle(anchorRef.current) ?? undefined)
+          : undefined
+
         ActionSheetIOS.showActionSheetWithOptions(
           {
             options,
             destructiveButtonIndex: action === 'delete' ? 0 : undefined,
             cancelButtonIndex: 3,
+            anchor,
           },
           (buttonIndex) => {
             const modes: EditMode[] = ['this', 'thisAndFollowing', 'all']
@@ -326,12 +339,17 @@ export default function EventForm({
   }, [reminderMinutes])
 
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      keyboardVerticalOffset={100}
-    >
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+    <AndroidKeyboardAvoider>
+    <ScreenContainer variant="form" style={styles.container}>
+      {/* On iOS the scroll view insets itself for the keyboard, which stays
+          correct inside an iPad pageSheet where a fixed KeyboardAvoidingView
+          offset does not. Android keeps the KeyboardAvoidingView below. */}
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.scrollContent}
+        automaticallyAdjustKeyboardInsets
+        keyboardShouldPersistTaps="handled"
+      >
         {/* Title */}
         <View style={styles.field}>
           <Text style={styles.label}>Title</Text>
@@ -688,6 +706,7 @@ export default function EventForm({
         {/* Action Buttons */}
         <View style={styles.actions}>
           <TouchableOpacity
+            ref={saveButtonRef}
             style={[styles.saveButton, { backgroundColor: accent }]}
             onPress={() => isRecurring ? showEditModePrompt('save') : handleSave(undefined)}
             accessibilityLabel="Save event"
@@ -698,6 +717,7 @@ export default function EventForm({
 
           {isEditing && onDelete && (
             <TouchableOpacity
+              ref={deleteButtonRef}
               style={styles.deleteButton}
               onPress={() => {
                 Alert.alert(
@@ -730,11 +750,29 @@ export default function EventForm({
           </TouchableOpacity>
         </View>
       </ScrollView>
+    </ScreenContainer>
+    </AndroidKeyboardAvoider>
+  )
+}
+
+/**
+ * Android only: with edge-to-edge (the SDK 54 default) adjustResize does not
+ * shrink a Modal, so the form still needs a KeyboardAvoidingView there. iOS
+ * renders the children unwrapped and relies on automaticallyAdjustKeyboardInsets.
+ */
+function AndroidKeyboardAvoider({ children }: { children: React.ReactNode }) {
+  if (Platform.OS !== 'android') return <>{children}</>
+  return (
+    <KeyboardAvoidingView style={styles.keyboardAvoider} behavior="height" keyboardVerticalOffset={100}>
+      {children}
     </KeyboardAvoidingView>
   )
 }
 
 const styles = StyleSheet.create({
+  keyboardAvoider: {
+    flex: 1,
+  },
   container: {
     flex: 1,
     backgroundColor: '#fff',
@@ -742,8 +780,9 @@ const styles = StyleSheet.create({
   scroll: {
     flex: 1,
   },
+  // ScreenContainer supplies the side padding.
   scrollContent: {
-    padding: 16,
+    paddingTop: 16,
     paddingBottom: 40,
   },
   field: {
