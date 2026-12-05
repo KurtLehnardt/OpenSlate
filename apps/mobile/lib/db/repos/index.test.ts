@@ -87,7 +87,6 @@ describe('createRepos', () => {
       [repos.tasks.listWithCompletions('h1', { completionsSinceIso: '2026-12-01T00:00:00.000Z' }), 'tasks.listWithCompletions'],
       [repos.tasks.complete('t1', 'm1', { completedAt: '2026-12-01T00:00:00.000Z' }), 'tasks.complete'],
       [repos.taskCompletions.listForTask('t1', { limit: 5 }), 'taskCompletions.listForTask'],
-      [repos.rewards.remove('r1'), 'rewards.remove'],
     ]
     for (const [call, name] of cases) await expect(call).rejects.toThrow(`repos.${name} is not implemented yet`)
   })
