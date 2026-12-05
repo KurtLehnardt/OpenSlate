@@ -22,7 +22,14 @@ export function useSyncedForm<T extends FormValues>(server: T) {
   if (next !== state) setState(next)
 
   const set = useCallback((patch: Partial<T>) => setState((s) => editLocal(s, patch)), [])
-  const saved = useCallback((snapshot?: T) => setState((s) => markSaved(s, snapshot)), [])
+  const saved = useCallback((fields?: Partial<T>) => setState((s) => markSaved(s, fields)), [])
 
-  return { values: next.local, set, saved, dirty: isDirty(next) }
+  return {
+    values: next.local,
+    /** Newest server snapshot; diff against it to get the fields to save. */
+    base: next.base,
+    set,
+    saved,
+    dirty: isDirty(next),
+  }
 }

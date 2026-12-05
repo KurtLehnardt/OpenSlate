@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   View,
   Text,
@@ -10,6 +10,7 @@ import {
   Modal,
   TextInput,
   ActivityIndicator,
+  Keyboard,
 } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
@@ -36,6 +37,13 @@ const MASTER_WIDTH = EXPANDED_MIN_WIDTH - DETAIL_MIN_WIDTH
 
 function SplitAware({ children }: { children: (isSplit: boolean) => React.ReactNode }) {
   const { isSplit } = useTwoPane()
+  // The detail pane hides when the split turns off; a focused field in it
+  // would otherwise keep the keyboard up over the menu.
+  const wasSplit = useRef(isSplit)
+  useEffect(() => {
+    if (wasSplit.current && !isSplit) Keyboard.dismiss()
+    wasSplit.current = isSplit
+  }, [isSplit])
   return <>{children(isSplit)}</>
 }
 
@@ -75,6 +83,8 @@ export default function MoreScreen() {
   const [notificationsKey, setNotificationsKey] = useState(0)
 
   const selectDetail = (key: DetailKey) => {
+    // The previously shown pane stays mounted but hidden; drop its keyboard.
+    Keyboard.dismiss()
     if (key === 'notifications') setNotificationsKey((n) => n + 1)
     setSelected(key)
     setVisited((prev) => (prev.includes(key) ? prev : [...prev, key]))

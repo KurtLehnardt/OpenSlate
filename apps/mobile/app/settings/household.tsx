@@ -17,6 +17,7 @@ import { useAppTheme } from '../../theme'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
 import { useTwoPane } from '../../components/layout/TwoPane'
 import { useSyncedForm } from '../../hooks/useSyncedForm'
+import { changedFields } from '../../lib/form-sync'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { usePaneWidth } from '../../components/layout/PaneWidthContext'
 import { breakpoint as breakpointFor } from '../../lib/layout'
@@ -57,7 +58,7 @@ export default function HouseholdSettingsScreen() {
     }),
     [household?.name, household?.timezone, serverDuration]
   )
-  const { values, set, saved, dirty: hasChanges } = useSyncedForm(serverValues)
+  const { values, base, set, saved, dirty: hasChanges } = useSyncedForm(serverValues)
   const { name, timezone, defaultDuration } = values
   const setName = (v: string) => set({ name: v })
   const setTimezone = (v: string) => set({ timezone: v })
@@ -74,22 +75,28 @@ export default function HouseholdSettingsScreen() {
       return
     }
 
-    setSaving(true)
+    // Send only what the user changed, so fields another admin changed in
+    // the meantime are not overwritten with stale local values.
+    const changes = changedFields(base, { ...values, name: name.trim() })
     // Show the trimmed name so the form is clean once the save lands.
     set({ name: name.trim() })
+    if (Object.keys(changes).length === 0) return
 
-    const payload = {
-      name: name.trim(),
-      timezone,
-      settings: {
+    setSaving(true)
+
+    const payload: Record<string, unknown> = {}
+    if (changes.name !== undefined) payload.name = changes.name
+    if (changes.timezone !== undefined) payload.timezone = changes.timezone
+    if (changes.defaultDuration !== undefined) {
+      payload.settings = {
         ...((household.settings as Record<string, unknown>) ?? {}),
-        default_event_duration: defaultDuration,
-      },
+        default_event_duration: changes.defaultDuration,
+      }
     }
 
     try {
       await queueMutation('households', 'update', payload, { id: household.id })
-      saved({ name: payload.name, timezone, defaultDuration })
+      saved(changes)
       await refresh()
       Alert.alert('Saved', 'Household settings updated. Changes will sync when online if needed.')
     } catch (err) {

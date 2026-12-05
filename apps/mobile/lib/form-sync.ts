@@ -3,12 +3,16 @@
  *
  * `base` is the last server snapshot the form was reconciled with, `seen` the
  * last snapshot received. A form is dirty when local values differ from base.
- * When a new snapshot arrives, a clean form adopts it; a dirty form keeps the
- * user's edits and only moves its base, so "dirty" is judged against the
- * newest server values.
+ * When a new snapshot arrives each field is rebased on its own: a field the
+ * user never touched (local equals base) takes the server value, a field the
+ * user edited keeps their value. The base always moves to the new snapshot, so
+ * "dirty" is judged against the newest server values and a save only needs to
+ * carry the fields the user changed.
  */
 
-export type FormValues = Record<string, unknown>
+// Primitives only: fields are compared with Object.is, so object or array
+// values would look changed on every render and could never be rebased.
+export type FormValues = Record<string, string | number | boolean | null | undefined>
 
 export interface SyncState<T extends FormValues> {
   local: T
@@ -31,11 +35,27 @@ export function isDirty<T extends FormValues>(state: SyncState<T>): boolean {
   return !shallowEqual(state.local, state.base)
 }
 
-/** Fold a (possibly unchanged) server snapshot into the state. Returns the same object when nothing changed. */
+/** The fields where local differs from base: what a save has to send. */
+export function changedFields<T extends FormValues>(base: T, local: T): Partial<T> {
+  const out: Partial<T> = {}
+  for (const k of Object.keys(local) as (keyof T)[]) {
+    if (!Object.is(local[k], base[k])) out[k] = local[k]
+  }
+  return out
+}
+
+/**
+ * Fold a (possibly unchanged) server snapshot into the state, field by field.
+ * Returns the same object when nothing changed.
+ */
 export function applyServer<T extends FormValues>(state: SyncState<T>, server: T): SyncState<T> {
   if (shallowEqual(server, state.seen)) return state
-  if (isDirty(state)) return { local: state.local, base: server, seen: server }
-  return { local: server, base: server, seen: server }
+  const local = { ...server }
+  for (const k of Object.keys(server) as (keyof T)[]) {
+    // Edited by the user: keep their value. Untouched: follow the server.
+    if (!Object.is(state.local[k], state.base[k])) local[k] = state.local[k]
+  }
+  return { local, base: server, seen: server }
 }
 
 export function editLocal<T extends FormValues>(state: SyncState<T>, patch: Partial<T>): SyncState<T> {
@@ -43,10 +63,11 @@ export function editLocal<T extends FormValues>(state: SyncState<T>, patch: Part
 }
 
 /**
- * After a successful save: the saved snapshot (default: current local values)
- * becomes the base, so the form is clean. Pass the snapshot that was sent so
- * edits typed during the save stay dirty.
+ * After a successful save: the saved fields (default: every changed field)
+ * are folded into the base, so they are clean. Pass the fields that were
+ * actually sent so edits typed during the save stay dirty, and so a server
+ * snapshot that arrived mid-save keeps its values for the other fields.
  */
-export function markSaved<T extends FormValues>(state: SyncState<T>, saved?: T): SyncState<T> {
-  return { ...state, base: saved ?? state.local }
+export function markSaved<T extends FormValues>(state: SyncState<T>, saved?: Partial<T>): SyncState<T> {
+  return { ...state, base: { ...state.base, ...(saved ?? changedFields(state.base, state.local)) } }
 }

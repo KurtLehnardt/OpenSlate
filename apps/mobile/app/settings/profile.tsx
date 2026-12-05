@@ -16,6 +16,7 @@ import { useAppTheme } from '../../theme'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
 import { useTwoPane } from '../../components/layout/TwoPane'
 import { useSyncedForm } from '../../hooks/useSyncedForm'
+import { changedFields } from '../../lib/form-sync'
 
 const MEMBER_COLORS = [
   '#4F46E5', '#7C3AED', '#EC4899', '#EF4444',
@@ -37,7 +38,7 @@ export default function ProfileScreen() {
     }),
     [currentMember?.name, currentMember?.color]
   )
-  const { values, set, saved, dirty: hasChanges } = useSyncedForm(serverValues)
+  const { values, base, set, saved, dirty: hasChanges } = useSyncedForm(serverValues)
   const { name, color } = values
   const setName = (v: string) => set({ name: v })
   const setColor = (v: string) => set({ color: v })
@@ -49,20 +50,22 @@ export default function ProfileScreen() {
       return
     }
 
-    setSaving(true)
+    // Send only what the user changed, so a field changed elsewhere in the
+    // meantime is not overwritten with a stale local value.
+    const changes = changedFields(base, { ...values, name: name.trim() })
     // Show the trimmed name so the form is clean once the save lands.
     set({ name: name.trim() })
+    if (Object.keys(changes).length === 0) return
 
-    const payload = {
-      name: name.trim(),
-      color,
-    }
+    setSaving(true)
+
+    const payload = changes
 
     try {
       // Writes through to Supabase and queues on failure — so this can reject,
       // and an unguarded await would leave `saving` stuck on with no message.
       await queueMutation('members', 'update', payload, { id: currentMember.id })
-      saved({ name: payload.name, color: payload.color })
+      saved(changes)
       await refresh()
       Alert.alert('Saved', 'Profile updated. Changes will sync when online if needed.')
     } catch (err) {

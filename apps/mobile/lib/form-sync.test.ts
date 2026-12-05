@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applyServer, editLocal, initSync, isDirty, markSaved, shallowEqual } from './form-sync'
+import { applyServer, changedFields, editLocal, initSync, isDirty, markSaved, shallowEqual } from './form-sync'
 
 const v = (name: string, color = 'red') => ({ name, color })
 
@@ -56,6 +56,52 @@ describe('form-sync', () => {
     s = markSaved(s, sent)
     expect(s.local.name).toBe('c')
     expect(isDirty(s)).toBe(true)
+  })
+
+  describe('per-field rebase', () => {
+    const h = (name: string, timezone = 'America/New_York', duration = 60) => ({ name, timezone, duration })
+
+    it("adopts another admin's change to a different field while keeping the user's edit", () => {
+      let s = editLocal(initSync(h('Home')), { name: 'Our Home' })
+      s = applyServer(s, h('Home', 'America/Chicago'))
+      expect(s.local).toEqual(h('Our Home', 'America/Chicago'))
+      expect(s.base).toEqual(h('Home', 'America/Chicago'))
+      expect(isDirty(s)).toBe(true)
+    })
+
+    it('is clean again after reverting an edit following a rebase (Save disabled)', () => {
+      let s = editLocal(initSync(h('Home')), { name: 'Our Home' })
+      s = applyServer(s, h('Home', 'America/Chicago'))
+      s = editLocal(s, { name: 'Home' })
+      expect(isDirty(s)).toBe(false)
+      expect(changedFields(s.base, s.local)).toEqual({})
+    })
+
+    it('payload contains only the changed keys', () => {
+      let s = editLocal(initSync(h('Home')), { name: 'Our Home' })
+      s = applyServer(s, h('Home', 'America/Chicago', 90))
+      expect(changedFields(s.base, s.local)).toEqual({ name: 'Our Home' })
+      s = editLocal(s, { duration: 30 })
+      expect(changedFields(s.base, s.local)).toEqual({ name: 'Our Home', duration: 30 })
+    })
+
+    it("keeps the user's value and stays dirty when the same field changed concurrently", () => {
+      let s = editLocal(initSync(h('Home')), { name: 'Mine' })
+      s = applyServer(s, h('Theirs'))
+      expect(s.local.name).toBe('Mine')
+      expect(s.base.name).toBe('Theirs')
+      expect(isDirty(s)).toBe(true)
+      expect(changedFields(s.base, s.local)).toEqual({ name: 'Mine' })
+    })
+
+    it('markSaved with the sent fields keeps a mid-save server change in the base', () => {
+      let s = editLocal(initSync(h('Home')), { name: 'Mine' })
+      const sent = changedFields(s.base, s.local)
+      s = applyServer(s, h('Home', 'America/Chicago'))
+      s = markSaved(s, sent)
+      expect(s.base).toEqual(h('Mine', 'America/Chicago'))
+      expect(isDirty(s)).toBe(false)
+    })
   })
 
   it('shallowEqual compares key sets and values', () => {
