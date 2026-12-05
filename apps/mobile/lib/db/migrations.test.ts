@@ -147,6 +147,25 @@ describe('constraints', () => {
     })
   })
 
+  it('keeps completions (and what they earned) when their task is deleted', async () => {
+    await db.run(`INSERT INTO tasks (id, household_id, title, star_value) VALUES ('t1', 'h1', 'Dishes', 4)`)
+    await db.run(`INSERT INTO task_completions (id, task_id, member_id, stars_earned) VALUES ('c1', 't1', 'm1', 4)`)
+    await db.run(`DELETE FROM tasks WHERE id = 't1'`)
+    expect(await db.get(`SELECT task_id, member_id, stars_earned FROM task_completions WHERE id = 'c1'`)).toEqual({
+      task_id: null,
+      member_id: 'm1',
+      stars_earned: 4,
+    })
+    // The SET NULL is logged as an update of the completion, not a delete.
+    expect(await db.get(`SELECT op FROM change_log WHERE row_id = 'c1' ORDER BY seq DESC LIMIT 1`)).toEqual({ op: 'U' })
+  })
+
+  it('defaults households.timezone to UTC, never a hard-coded local zone', async () => {
+    await db.run(`DELETE FROM households`)
+    await db.run(`INSERT INTO households (id, name) VALUES ('h2', 'Other')`)
+    expect(await db.get(`SELECT timezone FROM households`)).toEqual({ timezone: 'UTC' })
+  })
+
   it('rejects a bad redemption status and a non-positive star_cost', async () => {
     await expect(
       db.run(`INSERT INTO rewards (id, household_id, title, star_cost) VALUES ('r0', 'h1', 'Free', 0)`)

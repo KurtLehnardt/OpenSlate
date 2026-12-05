@@ -28,13 +28,21 @@
  *
  * Time formats:
  *   - events.start_time / end_time / original_start, every exdates entry, the
- *     `addExdate` occurrence argument and the `listRange` bounds are
- *     WALL-CLOCK strings 'YYYY-MM-DDTHH:mm:ss' (local time, no offset, no Z,
- *     no millis). Build them with toWallClock() from lib/wallclock. The events
- *     repo validates every such argument with assertWallClock() and throws a
- *     clear error (naming the field) before running any SQL, so a
- *     `toISOString()` value fails loudly instead of being stored or compared
- *     as the wrong time.
+ *     `addExdate` / `removeSeriesOverridesFrom` arguments and the `listRange`
+ *     bounds are WALL-CLOCK strings 'YYYY-MM-DDTHH:mm:ss' (no offset, no Z,
+ *     no millis). The events repo validates every such argument with
+ *     assertWallClock() and throws a clear error (naming the field) before
+ *     running any SQL, so a `toISOString()` value fails loudly instead of
+ *     being stored or compared as the wrong time.
+ *   - Timezone rule: every wall-clock string is in the HOUSEHOLD timezone,
+ *     households.timezone (IANA name). households.create fills it with
+ *     deviceTimeZone() from lib/wallclock (Intl resolvedOptions().timeZone,
+ *     fallback 'UTC') unless given. Repositories never convert: they store,
+ *     compare and range-filter the strings as-is (lexical order is time order
+ *     within one zone). Conversion to and from instants happens in the
+ *     caller -- screens, hooks, notification scheduling -- with
+ *     toWallClock(date, household.timezone) / parseWallClock(s,
+ *     household.timezone). Omitting the tz argument means the device zone.
  *   - Every other timestamp (created_at, updated_at, completed_at, deleted_at,
  *     `sinceIso`) is UTC ISO-8601 with millis and Z (toIsoUtc).
  *   - meals.date is 'YYYY-MM-DD'.
@@ -72,6 +80,7 @@ import type {
   TaskCompletionRecord,
   TaskRecord,
 } from '../rows'
+import type { Json } from '@skylite/shared'
 
 /** The member an event belongs to, joined in by events.listRange. */
 export interface EventMember {
@@ -109,12 +118,33 @@ export interface CrudRepo<T, C = CreateInput<T>> {
 type HouseholdCreate = Pick<HouseholdRecord, 'name'> &
   Partial<Pick<HouseholdRecord, 'id' | 'timezone' | 'sleep_start' | 'sleep_end' | 'settings'>>
 
+/** A partial settings object; merged into households.settings with json_patch. */
+export type HouseholdSettingsPatch = { [key: string]: Json | undefined }
+
 export interface HouseholdsRepo {
   /** The single local household, or null before onboarding. */
   get(): Promise<HouseholdRecord | null>
-  /** Fails if a household already exists (single-row table). */
+  /**
+   * Fails if a household already exists (single-row table). `timezone`
+   * defaults to deviceTimeZone() (lib/wallclock), never the schema's 'UTC'
+   * placeholder, unless given.
+   */
   create(input: HouseholdCreate): Promise<HouseholdRecord>
+  /**
+   * Plain columns are overwritten. `settings`, when present, is MERGED into
+   * the stored object in SQL (`settings = json_patch(settings, ?)`, RFC 7396):
+   * keys in the patch overwrite, nested objects merge recursively, a key set
+   * to null is removed, keys not mentioned are kept. It never replaces the
+   * whole object, so two screens saving different settings cannot clobber
+   * each other.
+   */
   update(patch: Patch<HouseholdRecord>): Promise<HouseholdRecord | null>
+  /**
+   * Merge `partial` into settings exactly like update({ settings: partial })
+   * (one UPDATE with json_patch). Resolves the updated record, or null when
+   * there is no household.
+   */
+  patchSettings(partial: HouseholdSettingsPatch): Promise<HouseholdRecord | null>
   /** Wipes the household and, by cascade, all of its data. */
   remove(): Promise<boolean>
 }
@@ -153,7 +183,27 @@ export interface EventsRepo extends CrudRepo<EventRecord, EventCreate> {
    * Append an exdate to a recurring master (delete one occurrence).
    * `occurrenceStart` is a wall-clock string, validated with assertWallClock.
    */
+  /**
+   * Delete one occurrence of a recurring series: append `occurrenceStart`
+   * (validated with assertWallClock) to the master's exdates, unless it is
+   * already there (no duplicates; the array is kept sorted). Resolves the
+   * updated master, or null when `masterId` does not exist or is not a
+   * recurring master (recurrence_rule NULL). An override already stored for
+   * that occurrence is deleted in the same transaction.
+   */
   addExdate(masterId: string, occurrenceStart: string): Promise<EventRecord | null>
+  /**
+   * The override rows of a series (recurrence_parent_id = seriesId), each
+   * replacing one occurrence (identified by original_start), original_start
+   * asc. Empty for an unknown id.
+   */
+  listSeriesOverrides(seriesId: string): Promise<EventRecord[]>
+  /**
+   * Delete the series' overrides whose original_start >= fromWallClock
+   * (validated with assertWallClock); the "this and following" edit/delete
+   * path. Resolves the number of rows deleted and emits 'events' when > 0.
+   */
+  removeSeriesOverridesFrom(seriesId: string, fromWallClock: string): Promise<number>
 }
 
 // --- Tasks & stars -----------------------------------------------------------
@@ -164,25 +214,45 @@ type TaskCreate = Pick<TaskRecord, 'household_id' | 'title'> &
 export interface TasksRepo extends CrudRepo<TaskRecord, TaskCreate> {
   /** created_at desc. */
   list(householdId: string): Promise<TaskRecord[]>
-  /** Tasks (created_at desc) with their completions (completed_at desc) attached, in one query. */
-  listWithCompletions(householdId: string): Promise<(TaskRecord & { completions: TaskCompletionRecord[] })[]>
   /**
-   * Record a completion, earning the task's star_value (or `stars`).
-   * Atomic; returns the completion row.
+   * Tasks (created_at desc) with their completions (completed_at desc)
+   * attached, in one query. `completionsSinceIso` (UTC ISO) limits the
+   * attached completions to completed_at >= it (e.g. today's, for a daily
+   * chore board); every task is returned either way.
    */
-  complete(taskId: string, memberId: string, opts?: { completedAt?: string; stars?: number }): Promise<TaskCompletionRecord>
+  listWithCompletions(
+    householdId: string,
+    opts?: { completionsSinceIso?: string }
+  ): Promise<(TaskRecord & { completions: TaskCompletionRecord[] })[]>
+  /**
+   * Record a completion. stars_earned is always the task's CURRENT
+   * star_value, read in the same statement (INSERT ... SELECT star_value FROM
+   * tasks); callers cannot supply a star count. Rejects when the task does
+   * not exist. Returns the completion row.
+   */
+  complete(taskId: string, memberId: string, opts?: { completedAt?: string }): Promise<TaskCompletionRecord>
   /** Remove a member's most recent completion of the task inside the given window. */
   uncomplete(taskId: string, memberId: string, sinceIso: string): Promise<boolean>
 }
 
-type TaskCompletionCreate = Pick<TaskCompletionRecord, 'task_id' | 'member_id'> &
-  Partial<Pick<TaskCompletionRecord, 'id' | 'completed_at' | 'stars_earned'>>
+/**
+ * No stars_earned: like tasks.complete, create snapshots the task's current
+ * star_value. task_id is required here; it only becomes null later, when the
+ * task is deleted (ON DELETE SET NULL keeps the earned stars).
+ */
+type TaskCompletionCreate = { task_id: string } & Pick<TaskCompletionRecord, 'member_id'> &
+  Partial<Pick<TaskCompletionRecord, 'id' | 'completed_at'>>
 
-/** Every listFor* method returns completed_at desc. */
+/**
+ * Every listFor* method returns completed_at desc. A completion whose task
+ * was deleted has task_id null; it still counts towards balances and shows up
+ * in listForMember / listForHousehold (scoped through members.household_id).
+ */
 export interface TaskCompletionsRepo extends CrudRepo<TaskCompletionRecord, TaskCompletionCreate> {
-  listForTask(taskId: string): Promise<TaskCompletionRecord[]>
+  /** `limit` caps the rows returned (newest first); omitted means all. */
+  listForTask(taskId: string, opts?: { limit?: number }): Promise<TaskCompletionRecord[]>
   listForMember(memberId: string, opts?: { sinceIso?: string }): Promise<TaskCompletionRecord[]>
-  /** All completions for the household's tasks (join, one query). */
+  /** All completions of the household's members (join through members, one query). */
   listForHousehold(householdId: string, opts?: { sinceIso?: string }): Promise<TaskCompletionRecord[]>
 }
 
@@ -197,11 +267,13 @@ export interface StarBalance {
 /** Implemented over lib/db/queries/balances.ts. */
 export interface BalancesRepo {
   /**
-   * Earned (task_completions.stars_earned) minus spent (the stars_spent
-   * snapshot of redemptions with status pending or approved), per non-deleted
-   * member in members.list order, computed in one SQL aggregate.
+   * Earned (task_completions.stars_earned, including completions of deleted
+   * tasks) minus spent (the stars_spent snapshot of redemptions with status
+   * pending or approved), per non-deleted member in members.list order,
+   * computed in one SQL aggregate.
    */
   forHousehold(householdId: string): Promise<StarBalance[]>
+  /** Same figures for one member, via correlated per-member subqueries (one query). */
   forMember(memberId: string): Promise<StarBalance>
 }
 
@@ -277,8 +349,16 @@ type RewardCreate = Pick<RewardRecord, 'household_id' | 'title' | 'star_cost'> &
   Partial<Pick<RewardRecord, 'id' | 'description' | 'image_url' | 'is_active'>>
 
 /**
- * remove() deletes the reward but keeps its redemptions (reward_id becomes
- * NULL), so stars already spent stay spent.
+ * remove(id) contract, in ONE transaction (d.tx):
+ *   1. UPDATE reward_redemptions SET status = 'rejected' WHERE reward_id = id
+ *      AND status = 'pending' -- a pending request reserves stars, and with
+ *      the reward gone nobody could approve or reject it any more, so the
+ *      held stars are released back to the member;
+ *   2. DELETE the reward. Its other redemptions are kept (reward_id becomes
+ *      NULL), so stars already spent on approved ones stay spent.
+ * Emits 'rewards' and, when step 1 changed rows, 'reward_redemptions'.
+ * Resolves true when the reward was deleted (false, with nothing changed,
+ * for an unknown id).
  */
 export interface RewardsRepo extends CrudRepo<RewardRecord, RewardCreate> {
   /** star_cost asc. */

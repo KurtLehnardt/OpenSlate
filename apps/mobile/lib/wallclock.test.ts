@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { assertWallClock, isWallClock, parseWallClock, toIsoUtc, toWallClock } from './wallclock'
+import { assertWallClock, deviceTimeZone, isWallClock, parseWallClock, toIsoUtc, toWallClock } from './wallclock'
 
 // A zone with DST, so the spring-forward / fall-back cases are real.
 const savedTz = process.env.TZ
@@ -7,7 +7,9 @@ beforeAll(() => {
   process.env.TZ = 'America/Denver'
 })
 afterAll(() => {
-  process.env.TZ = savedTz
+  // Assigning undefined would set the literal string 'undefined'.
+  if (savedTz === undefined) delete process.env.TZ
+  else process.env.TZ = savedTz
 })
 
 describe('toWallClock', () => {
@@ -99,5 +101,44 @@ describe('toIsoUtc', () => {
   it('is UTC with millis and Z', () => {
     expect(toIsoUtc(new Date(2026, 11, 5, 20, 0, 0))).toBe('2026-12-06T03:00:00.000Z')
     expect(() => toIsoUtc(new Date(NaN))).toThrow()
+  })
+})
+
+describe('household timezone (tz argument)', () => {
+  // The device is in Denver (beforeAll); the household is elsewhere.
+  it('formats an instant in the given zone, not the device zone', () => {
+    const instant = new Date('2026-12-06T03:00:00Z')
+    expect(toWallClock(instant)).toBe('2026-12-05T20:00:00') // device: Denver
+    expect(toWallClock(instant, 'Asia/Tokyo')).toBe('2026-12-06T12:00:00')
+    expect(toWallClock(instant, 'UTC')).toBe('2026-12-06T03:00:00')
+    expect(toWallClock(new Date('2026-12-06T15:00:00.999Z'), 'Asia/Tokyo')).toBe('2026-12-07T00:00:00') // midnight, millis dropped
+  })
+
+  it('parses in the given zone and round-trips', () => {
+    expect(parseWallClock('2026-12-06T12:00:00', 'Asia/Tokyo').toISOString()).toBe('2026-12-06T03:00:00.000Z')
+    expect(parseWallClock('2026-07-01T00:00:00', 'Europe/London').toISOString()).toBe('2026-06-30T23:00:00.000Z')
+    for (const s of ['2026-12-05T09:07:03', '2027-01-01T00:00:00', '2028-02-29T12:00:00']) {
+      expect(toWallClock(parseWallClock(s, 'Australia/Sydney'), 'Australia/Sydney')).toBe(s)
+    }
+  })
+
+  it('resolves DST gaps forward and overlaps to the first occurrence, like the device-local path', () => {
+    process.env.TZ = 'Asia/Tokyo' // device has no DST; the household does
+    try {
+      expect(parseWallClock('2026-03-08T02:30:00', 'America/Denver').toISOString()).toBe('2026-03-08T09:30:00.000Z')
+      expect(parseWallClock('2026-11-01T01:30:00', 'America/Denver').toISOString()).toBe('2026-11-01T07:30:00.000Z')
+      expect(toWallClock(new Date('2026-11-01T08:30:00Z'), 'America/Denver')).toBe('2026-11-01T01:30:00')
+    } finally {
+      process.env.TZ = 'America/Denver'
+    }
+  })
+
+  it('throws on an unknown zone', () => {
+    expect(() => toWallClock(new Date(), 'Not/AZone')).toThrow(RangeError)
+    expect(() => parseWallClock('2026-12-05T09:00:00', 'Not/AZone')).toThrow(RangeError)
+  })
+
+  it('deviceTimeZone is the IANA zone of the device', () => {
+    expect(deviceTimeZone()).toBe('America/Denver')
   })
 })

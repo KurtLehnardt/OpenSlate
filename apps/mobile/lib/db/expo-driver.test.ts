@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { TX_ABORTED_MESSAGE } from './driver'
 import { BATCH_EXPECTED, batchScenario } from './testing/batch-scenario'
 
 type Params = (string | number | null | Uint8Array)[]
@@ -15,6 +16,7 @@ vi.mock('expo-sqlite', async () => {
       const db = new DatabaseSync(':memory:')
       return {
         execAsync: async (sql: string) => db.exec(sql),
+        isInTransactionAsync: async () => db.isTransaction === true,
         runAsync: async (sql: string, params: Params) => {
           native.runs++
           const r = db.prepare(sql).run(...params)
@@ -65,6 +67,25 @@ describe('expo driver', () => {
   it('applies the connection pragmas (foreign keys on)', async () => {
     const d = await openExpoDriver()
     expect(await d.get('PRAGMA foreign_keys')).toEqual({ foreign_keys: 1 })
+  })
+
+  it('detects an auto-rollback through isInTransactionAsync', async () => {
+    const d = await openExpoDriver()
+    await d.exec(`
+      CREATE TABLE t (id TEXT PRIMARY KEY);
+      CREATE TRIGGER t_bomb BEFORE INSERT ON t WHEN NEW.id = 'bomb' BEGIN SELECT RAISE(ROLLBACK, 'boom'); END;
+    `)
+    const after = await d
+      .tx(async (t) => {
+        await t.run(`INSERT INTO t VALUES ('bomb')`).catch(() => undefined)
+        return t.run(`INSERT INTO t VALUES ('leak')`).then(
+          () => 'written',
+          (e: Error) => e.message
+        )
+      })
+      .catch((e: Error) => e.message)
+    expect(after).toBe(TX_ABORTED_MESSAGE)
+    expect(await d.all('SELECT id FROM t')).toEqual([])
   })
 
   it('still exports deleteLegacyDatabase for the purge task', async () => {

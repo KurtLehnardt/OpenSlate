@@ -45,9 +45,10 @@ export interface Driver {
    * ROLLBACK, and the transaction driver rejects every call after that.
    *
    * If SQLite rolls the whole transaction back by itself (disk full, I/O
-   * error, RAISE(ROLLBACK)) a savepoint rollback fails; the savepoint's
-   * original error is rethrown, every later call on any driver of that
+   * error, RAISE(ROLLBACK)), the statement or savepoint that hit it rejects
+   * with its original error, every later call on any driver of that
    * transaction rejects with TX_ABORTED_MESSAGE, and so does the outer tx().
+   * See TX_ABORTED_MESSAGE for exactly what is and is not guaranteed.
    */
   tx<T>(fn: (d: Driver) => Promise<T>): Promise<T>
 }
@@ -64,6 +65,14 @@ export interface Connection {
    * transaction. Without it, `createDriver` loops over `run`.
    */
   batch?(sql: string, rows: readonly SqlParams[]): Promise<{ changes: number }>
+  /**
+   * Whether a transaction is open on the connection right now (i.e. it is
+   * NOT in autocommit mode). expo-sqlite: `isInTransactionAsync()`;
+   * node:sqlite: `db.isTransaction`. Only consulted on the error path, after
+   * a statement or savepoint inside a transaction failed. Without it,
+   * `createDriver` probes with BEGIN (see probeInTransaction).
+   */
+  isInTransaction?(): Promise<boolean>
 }
 
 export interface DriverOptions {
@@ -80,11 +89,24 @@ export interface DriverOptions {
 export const TX_CLOSED_MESSAGE = 'transaction driver used after commit/rollback'
 
 /**
- * A savepoint could not be rolled back, which means SQLite has already rolled
- * back the whole transaction (SQLITE_FULL, SQLITE_IOERR, RAISE(ROLLBACK), ...).
- * Every later call on any driver of that transaction rejects with this, and
- * the outer `tx()` rejects too, so nothing is ever written outside a
- * transaction by code that caught the original error and carried on.
+ * SQLite has rolled back the whole transaction by itself (SQLITE_FULL,
+ * SQLITE_IOERR, RAISE(ROLLBACK), ...), leaving the connection in autocommit
+ * mode. The driver notices only on the error path: after any statement,
+ * batch or savepoint inside a transaction fails, it asks the connection
+ * whether a transaction is still open (Connection.isInTransaction), and a
+ * failed ROLLBACK TO means the same thing.
+ *
+ * Once that happens every later call on any driver of that transaction
+ * (statements, batches, nested tx()) rejects with this error, and the outer
+ * `tx()` rejects with it too even when `fn` caught the original error and
+ * returned normally. Guarantees and limits:
+ *   - Everything the transaction wrote before the failure is lost (rolled
+ *     back by SQLite), never partially committed.
+ *   - Code that catches the original error and carries on on the
+ *     transaction's driver cannot write in autocommit mode: its next call
+ *     rejects instead of running.
+ *   - The top-level driver (outside tx()) is autocommit by design; statements
+ *     issued there are not covered by any of this.
  */
 export const TX_ABORTED_MESSAGE =
   'transaction was aborted by SQLite (a savepoint rollback failed); every later statement in it is rejected'
@@ -102,6 +124,24 @@ function isDevBuild(): boolean {
 }
 
 const noop = () => undefined
+
+const IN_TX_ERROR = /within a transaction/i
+
+/**
+ * Fallback for a Connection without isInTransaction: BEGIN fails with
+ * "cannot start a transaction within a transaction" when one is open; when it
+ * succeeds there was none, so the probe transaction is rolled back again.
+ */
+async function probeInTransaction(conn: Connection): Promise<boolean> {
+  try {
+    await conn.exec('BEGIN')
+  } catch (err) {
+    if (IN_TX_ERROR.test(err instanceof Error ? err.message : String(err))) return true
+    throw err
+  }
+  await conn.exec('ROLLBACK')
+  return false
+}
 
 interface Queue {
   push<T>(op: () => Promise<T>): Promise<T>
@@ -155,6 +195,7 @@ export function createDriver(conn: Connection, opts: DriverOptions = {}): Driver
     exec: (sql: string) => track(() => conn.exec(sql)),
     batch: (sql: string, rows: readonly SqlParams[]) =>
       track(() => (conn.batch ? conn.batch(sql, rows) : loopBatch(sql, rows))),
+    inTransaction: () => track(() => (conn.isInTransaction ? conn.isInTransaction() : probeInTransaction(conn))),
   }
 
   // Arms a timer for a call that has to wait behind a busy queue. Reports once
@@ -214,6 +255,31 @@ export function createDriver(conn: Connection, opts: DriverOptions = {}): Driver
 
   const abortedError = (cause: Error) => new Error(TX_ABORTED_MESSAGE, { cause })
 
+  // Error path only: after something inside the transaction failed, find out
+  // whether SQLite rolled the whole transaction back underneath us. If it
+  // did, mark it aborted so nothing later runs in autocommit mode.
+  async function checkAborted(state: TxState, err: unknown): Promise<void> {
+    if (state.aborted) return
+    let open: boolean
+    try {
+      open = await c.inTransaction()
+    } catch {
+      open = false // cannot tell: assume the worst, never risk autocommit writes
+    }
+    if (!open) state.aborted = err instanceof Error ? err : new Error(String(err))
+  }
+
+  // Runs `op` on the transaction's connection; on failure, checks for an abort
+  // before rethrowing, so the next queued op already sees it.
+  async function guarded<T>(state: TxState, op: () => Promise<T>): Promise<T> {
+    try {
+      return await op()
+    } catch (err) {
+      await checkAborted(state, err)
+      throw err
+    }
+  }
+
   // A driver bound to an open transaction or savepoint. `end()` waits for its
   // in-flight work and then closes it for good.
   function scope(state: TxState): { driver: Driver; end(): Promise<void> } {
@@ -223,7 +289,7 @@ export function createDriver(conn: Connection, opts: DriverOptions = {}): Driver
       if (closed) return Promise.reject(new Error(TX_CLOSED_MESSAGE))
       if (state.aborted) return Promise.reject(abortedError(state.aborted))
       // Re-check when the op reaches the front: the tx may have died meanwhile.
-      return queue.push(() => (state.aborted ? Promise.reject(abortedError(state.aborted)) : op()))
+      return queue.push(() => (state.aborted ? Promise.reject(abortedError(state.aborted)) : guarded(state, op)))
     }
 
     const driver: Driver = {
@@ -251,6 +317,9 @@ export function createDriver(conn: Connection, opts: DriverOptions = {}): Driver
     try {
       const value = await fn(inner.driver)
       await inner.end()
+      // fn swallowed an error that killed the transaction: the savepoint is
+      // gone, and RELEASE would fail with a confusing "no such savepoint".
+      if (state.aborted) throw abortedError(state.aborted)
       await c.exec(`RELEASE ${name}`)
       return value
     } catch (err) {

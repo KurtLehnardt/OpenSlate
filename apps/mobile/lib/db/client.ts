@@ -1,5 +1,6 @@
 import type { Driver } from './driver'
 import { openExpoDriver } from './expo-driver'
+import { ensureFreshInstallSecureReset } from './kv'
 import { compactChangeLog, runMigrations } from './migrations'
 import { createRepos } from './repos'
 import type { Repos } from './repos/types'
@@ -13,6 +14,9 @@ let repos: { driver: Driver; repos: Repos } | null = null
 async function open(): Promise<Driver> {
   const d = await openExpoDriver()
   await runMigrations(d)
+  // A fresh database (first run, reinstall) must not inherit the PIN and
+  // lockout state the Keychain kept from an earlier install.
+  await ensureFreshInstallSecureReset(d)
   await compactChangeLog(d)
   return d
 }

@@ -8,12 +8,20 @@ const expo = vi.hoisted(() => ({
   deleteLegacyDatabase: vi.fn(async () => true),
 }))
 
+const secureDeletes = vi.hoisted(() => [] as string[])
+vi.mock('expo-secure-store', () => ({
+  deleteItemAsync: async (key: string) => {
+    secureDeletes.push(key)
+  },
+}))
+
 vi.mock('./expo-driver', () => ({
   openExpoDriver: async () => expo.next,
   deleteLegacyDatabase: expo.deleteLegacyDatabase,
 }))
 
 const { getDb, getRepos, resetDbForTests } = await import('./client')
+const { KV_KEYS, SECURE_KEYS, kvGet } = await import('./kv')
 
 afterEach(() => {
   resetDbForTests(null)
@@ -28,6 +36,22 @@ describe('getDb', () => {
     expect(d).toBe(node)
     expect(await d.get('PRAGMA user_version')).toEqual({ user_version: 1 })
     expect(expo.deleteLegacyDatabase).not.toHaveBeenCalled()
+    node.close()
+  })
+
+  it('clears the Keychain PIN state once for a fresh database, not on later opens', async () => {
+    secureDeletes.length = 0
+    const node = openNodeDriver()
+    expo.next = node
+    const d = await getDb()
+    expect(secureDeletes.sort()).toEqual(Object.values(SECURE_KEYS).sort())
+    expect(await kvGet(d, KV_KEYS.secureResetDone)).toBe('1')
+    // Next launch, same database file: nothing is cleared.
+    resetDbForTests(null)
+    secureDeletes.length = 0
+    expo.next = node
+    await getDb()
+    expect(secureDeletes).toEqual([])
     node.close()
   })
 

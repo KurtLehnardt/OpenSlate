@@ -79,6 +79,32 @@ describe('star balances query', () => {
     expect(await queryMemberBalance(db, 'nobody')).toEqual({ memberId: 'nobody', earned: 0, spent: 0, balance: 0 })
   })
 
+  it('keeps what was earned on a task that has since been deleted (earn 10, spend 10, delete task -> 0)', async () => {
+    await db.exec(`
+      INSERT INTO tasks (id, household_id, title, star_value) VALUES ('t9', 'h1', 'Lawn', 10);
+      INSERT INTO task_completions (id, task_id, member_id, stars_earned) VALUES ('c9', 't9', 'cy', 10);
+      INSERT INTO rewards (id, household_id, title, star_cost) VALUES ('bike', 'h1', 'Bike', 10);
+      INSERT INTO reward_redemptions (id, reward_id, member_id, stars_spent, status) VALUES ('r9', 'bike', 'cy', 10, 'approved');
+    `)
+    const zero = { memberId: 'cy', earned: 10, spent: 10, balance: 0 }
+    expect(await queryMemberBalance(db, 'cy')).toEqual(zero)
+    await db.run(`DELETE FROM tasks WHERE id = 't9'`)
+    expect(await queryMemberBalance(db, 'cy')).toEqual(zero)
+    expect((await queryStarBalances(db, 'h1')).find((b) => b.memberId === 'cy')).toEqual(zero)
+  })
+
+  it('member lookup is one query over correlated subqueries, matching the household aggregate', async () => {
+    calls = 0
+    const one = await queryMemberBalance(db, 'ann')
+    expect(calls).toBe(1)
+    expect(one).toEqual((await queryStarBalances(db, 'h1')).find((b) => b.memberId === 'ann'))
+    const plan = await conn.all<{ detail: string }>(
+      `EXPLAIN QUERY PLAN SELECT (SELECT coalesce(sum(stars_earned), 0) FROM task_completions WHERE member_id = ?)`,
+      ['ann']
+    )
+    expect(plan.map((p) => p.detail).join(' | ')).toMatch(/USING (COVERING )?INDEX task_completions_member/)
+  })
+
   it('is empty for an unknown household', async () => {
     expect(await queryStarBalances(db, 'h2')).toEqual([])
   })

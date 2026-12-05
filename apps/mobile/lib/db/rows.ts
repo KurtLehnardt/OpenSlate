@@ -64,7 +64,15 @@ export type HouseholdRecord = Local<'households', Tables<'households'>>
 export type MemberRecord = Local<'members', Tables<'members'>> & { sort_order: number }
 export type EventRecord = Local<'events', Tables<'events'>> & { exdates: string[]; original_start: string | null }
 export type TaskRecord = Tables<'tasks'>
-export type TaskCompletionRecord = Tables<'task_completions'> & { created_at: string; updated_at: string }
+/**
+ * task_id is null once the task has been deleted: the completion (and the
+ * stars_earned it snapshotted) is kept so balances do not change.
+ */
+export type TaskCompletionRecord = Omit<Tables<'task_completions'>, 'task_id'> & {
+  task_id: string | null
+  created_at: string
+  updated_at: string
+}
 export type ListRecord = Tables<'lists'>
 export type ListItemRecord = Tables<'list_items'> & { updated_at: string }
 export type RecipeRecord = Tables<'recipes'>
