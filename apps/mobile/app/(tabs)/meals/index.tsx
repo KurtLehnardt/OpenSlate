@@ -139,7 +139,7 @@ export default function MealsScreen() {
 
   return (
     <SafeAreaView style={{flex: 1}} edges={['top']}>
-    <ScreenContainer variant="wide">
+    <ScreenContainer variant="wide" style={roomy ? undefined : styles.noSidePadding}>
       {/* Week navigation */}
       <View style={styles.weekNav}>
         <TouchableOpacity
@@ -203,7 +203,7 @@ export default function MealsScreen() {
 
       {/* Generate recipe button */}
       <TouchableOpacity
-        style={[styles.generateButton, { backgroundColor: colors.purple }]}
+        style={[styles.generateButton, !roomy && styles.generateButtonCompact, { backgroundColor: colors.purple }]}
         onPress={() => router.push('/recipe/generate')}
         accessibilityRole="button"
         accessibilityLabel="Generate AI recipe"
@@ -280,10 +280,14 @@ export default function MealsScreen() {
 }
 
 const styles = StyleSheet.create({
+  noSidePadding: {
+    paddingHorizontal: 0,
+  },
   weekNav: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    paddingHorizontal: 16,
     paddingVertical: 12,
     backgroundColor: '#FFF',
     borderBottomWidth: 1,
@@ -354,6 +358,12 @@ const styles = StyleSheet.create({
   },
   dayDateToday: {
     color: '#FFF',
+  },
+  generateButtonCompact: {
+    alignSelf: 'stretch',
+    marginHorizontal: 16,
+    width: 'auto',
+    maxWidth: undefined,
   },
   generateButton: {
     alignSelf: 'center',

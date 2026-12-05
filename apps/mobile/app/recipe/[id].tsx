@@ -16,8 +16,9 @@ import { useListsQuery } from '../../hooks/queries/useListsQuery';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { generateId } from '../../lib/utils';
 import { useAppTheme, colors as palette } from '../../theme';
-import { ScreenContainer } from '../../components/layout/ScreenContainer';
+import { useContentStyle } from '../../components/layout/ScreenContainer';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
+import { sidePadding } from '../../lib/layout';
 import type { Recipe, RecipeIngredient } from '@skylite/shared';
 
 export default function RecipeDetailScreen() {
@@ -28,6 +29,7 @@ export default function RecipeDetailScreen() {
   const { accent } = useAppTheme();
   const { breakpoint } = useBreakpoint();
   const sideBySide = breakpoint === 'expanded';
+  const contentStyle = useContentStyle('reading');
   const deleteRecipe = useDeleteRecipe();
   const { data: lists } = useListsQuery();
   const [addingToList, setAddingToList] = useState(false);
@@ -146,7 +148,7 @@ export default function RecipeDetailScreen() {
   const instructions = parseInstructions(recipe.instructions);
 
   return (
-    <ScreenContainer variant="reading">
+    <View style={styles.container}>
       <Stack.Screen
         options={{
           title: recipe.title,
@@ -163,7 +165,7 @@ export default function RecipeDetailScreen() {
         }}
       />
 
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+      <ScrollView style={styles.scroll} contentContainerStyle={[contentStyle, styles.scrollContent]}>
         {recipe.description && <Text style={styles.description}>{recipe.description}</Text>}
 
         {recipe.tags && recipe.tags.length > 0 && (
@@ -208,6 +210,7 @@ export default function RecipeDetailScreen() {
       </ScrollView>
 
       {/* Bottom action */}
+      <View style={[styles.addToListWrapper, { paddingHorizontal: sidePadding(breakpoint) }]}>
       <TouchableOpacity
         style={[styles.addToListButton, { backgroundColor: accent }, addingToList && styles.addToListDisabled]}
         onPress={handleAddIngredientsToList}
@@ -222,7 +225,8 @@ export default function RecipeDetailScreen() {
           <Text style={styles.addToListText}>Add Ingredients to List</Text>
         )}
       </TouchableOpacity>
-    </ScreenContainer>
+      </View>
+    </View>
   );
 }
 
@@ -249,6 +253,13 @@ function parseInstructions(raw: unknown): string[] {
 }
 
 const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#F8F9FA',
+  },
+  addToListWrapper: {
+    alignItems: 'center',
+  },
   loading: {
     flex: 1,
     justifyContent: 'center',
@@ -348,6 +359,8 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   addToListButton: {
+    width: '100%',
+    maxWidth: 480,
     marginBottom: 24,
     borderRadius: 12,
     paddingVertical: 14,

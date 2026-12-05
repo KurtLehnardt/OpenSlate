@@ -13,7 +13,7 @@ import { useRouter } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { useCreateRecipe } from '../../hooks/mutations/useMealMutations';
 import { useAppTheme, colors as palette } from '../../theme';
-import { ScreenContainer } from '../../components/layout/ScreenContainer';
+import { useContentStyle } from '../../components/layout/ScreenContainer';
 import type { GeneratedRecipe, RecipeIngredient } from '@skylite/shared';
 
 /**
@@ -69,6 +69,7 @@ function parseGeneratedRecipe(payload: unknown): GeneratedRecipe | null {
 export default function GenerateRecipeScreen() {
   const router = useRouter();
   const { accent, colors } = useAppTheme();
+  const contentStyle = useContentStyle('form');
   const createRecipe = useCreateRecipe();
 
   const [cuisine, setCuisine] = useState('');
@@ -140,10 +141,10 @@ export default function GenerateRecipeScreen() {
   };
 
   return (
-    <ScreenContainer variant="form">
+    <View style={styles.container}>
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[contentStyle, styles.scrollContent]}
         keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets
       >
@@ -271,11 +272,15 @@ export default function GenerateRecipeScreen() {
           </>
         )}
       </ScrollView>
-    </ScreenContainer>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#F8F9FA',
+  },
   scroll: {
     flex: 1,
   },

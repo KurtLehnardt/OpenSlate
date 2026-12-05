@@ -18,8 +18,8 @@ import { RewardForm } from '../../components/rewards/RewardForm'
 import { ParentalLock } from '../../components/ParentalLock'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useAppTheme } from '../../theme'
-import { ScreenContainer } from '../../components/layout/ScreenContainer'
-import { useBreakpoint } from '../../hooks/useBreakpoint'
+import { useContentStyle } from '../../components/layout/ScreenContainer'
+import { useLayoutWidth } from '../../hooks/useLayoutWidth'
 import { breakpoint as toBreakpoint, getColumns, maxContentWidth, sidePadding } from '../../lib/layout'
 
 const GRID_GAP = 12
@@ -28,9 +28,10 @@ export default function RewardsScreen() {
   const { currentMember } = useHousehold()
   const { accent, colors } = useAppTheme()
   const insets = useSafeAreaInsets()
-  const { width: windowWidth } = useBreakpoint()
-  const available =
-    Math.min(windowWidth, maxContentWidth('wide')) - 2 * sidePadding(toBreakpoint(windowWidth))
+  const [listWidth, onListLayout] = useLayoutWidth()
+  const pad = sidePadding(toBreakpoint(listWidth))
+  const contentStyle = useContentStyle('wide')
+  const available = Math.min(listWidth, maxContentWidth('wide')) - 2 * pad
   const cols = getColumns(available, 300, 3, GRID_GAP)
   const itemWidth = cols > 1 ? (available - GRID_GAP * (cols - 1)) / cols : undefined
   const { rewards, redemptions, starBalances, loading, refresh } = useRewardsQuery()
@@ -127,7 +128,7 @@ export default function RewardsScreen() {
         </View>
       </View>
 
-      <ScreenContainer variant="wide">
+      <View style={styles.listWrapper} onLayout={onListLayout}>
       <FlatList
         key={cols}
         numColumns={cols}
@@ -147,7 +148,7 @@ export default function RewardsScreen() {
           />
           </View>
         )}
-        contentContainerStyle={[styles.list, { paddingBottom: 100 + insets.bottom }]}
+        contentContainerStyle={[contentStyle, styles.list, { paddingBottom: 100 + insets.bottom, paddingHorizontal: pad }]}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
         }
@@ -204,12 +205,12 @@ export default function RewardsScreen() {
           ) : null
         }
       />
-      </ScreenContainer>
+      </View>
 
       {/* Admin: Create Reward */}
       {isAdmin && (
         <View
-          style={[styles.createWrapper, { bottom: insets.bottom + 24 }]}
+          style={[styles.createWrapper, { bottom: insets.bottom + 24, paddingHorizontal: pad }]}
           pointerEvents="box-none"
         >
           <TouchableOpacity
@@ -272,6 +273,9 @@ const styles = StyleSheet.create({
     fontSize: 36,
     fontWeight: '800',
     color: '#fff',
+  },
+  listWrapper: {
+    flex: 1,
   },
   list: {
     paddingVertical: 20,
