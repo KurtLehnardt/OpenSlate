@@ -27,15 +27,33 @@
         "simulator": true
       }
     },
+    // Dev client for physical iOS devices (ad-hoc provisioning). Same as
+    // `development` but builds a device binary, not a simulator build.
+    "development-device": {
+      "extends": "development",
+      "developmentClient": true,
+      "distribution": "internal",
+      "ios": {
+        "simulator": false
+      }
+    },
     "preview": {
       "distribution": "internal",
       // Bumps iOS buildNumber / Android versionCode on the EAS server.
-      "autoIncrement": true
+      "autoIncrement": true,
+      // Pinned so preview builds use the same EAS iOS image as production.
+      "ios": {
+        "image": "sdk-54"
+      }
     },
     "production": {
       // Every store upload needs a build number strictly greater than the last
       // one accepted; App Store Connect rejects a duplicate outright.
-      "autoIncrement": true
+      "autoIncrement": true,
+      // Pinned so store builds do not drift when EAS changes its default image.
+      "ios": {
+        "image": "sdk-54"
+      }
     },
     "detox": {
       "developmentClient": true,
