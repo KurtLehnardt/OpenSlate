@@ -1,5 +1,4 @@
 import { Tabs } from 'expo-router'
-import { Platform } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { useTheme } from '../../contexts/ThemeContext'
 
@@ -12,10 +11,6 @@ export default function TabLayout() {
         tabBarActiveTintColor: accent,
         tabBarInactiveTintColor: '#9CA3AF',
         headerShown: false,
-        tabBarStyle: Platform.select({
-          ios: { position: 'absolute' },
-          default: {},
-        }),
       }}
     >
       <Tabs.Screen
