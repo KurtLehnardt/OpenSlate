@@ -16,6 +16,10 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useHousehold } from '../../../contexts/HouseholdContext';
 import { useAppTheme } from '../../../theme';
+import { ScreenContainer } from '../../../components/layout/ScreenContainer';
+import { useBreakpoint } from '../../../hooks/useBreakpoint';
+import { useLayoutWidth } from '../../../hooks/useLayoutWidth';
+import { getColumns } from '../../../lib/layout';
 import { useMealsQuery, type MealWithRecipe } from '../../../hooks/queries/useMealsQuery';
 import { useRecipesQuery } from '../../../hooks/queries/useRecipesQuery';
 import { usePlanMeal } from '../../../hooks/mutations/useMealMutations';
@@ -51,6 +55,10 @@ export default function MealsScreen() {
   const router = useRouter();
   const { household, isLoading: householdLoading } = useHousehold();
   const { accent, colors } = useAppTheme();
+  const { breakpoint: bp } = useBreakpoint();
+  const roomy = bp !== 'compact';
+  const [pickerWidth, onPickerLayout] = useLayoutWidth();
+  const pickerCols = getColumns(pickerWidth, 240, 2);
   const [weekOffset, setWeekOffset] = useState(0);
   const { dates, label: weekLabel } = useMemo(() => getWeekDates(weekOffset), [weekOffset]);
 
@@ -131,7 +139,7 @@ export default function MealsScreen() {
 
   return (
     <SafeAreaView style={{flex: 1}} edges={['top']}>
-    <View style={styles.container}>
+    <ScreenContainer variant="wide" style={roomy ? undefined : styles.noSidePadding}>
       {/* Week navigation */}
       <View style={styles.weekNav}>
         <TouchableOpacity
@@ -162,7 +170,7 @@ export default function MealsScreen() {
       >
         {/* Column headers */}
         <View style={styles.headerRow}>
-          <View style={styles.dayLabel} />
+          <View style={[styles.dayLabel, roomy && styles.dayLabelRoomy]} />
           {MEAL_TYPES.map((type) => (
             <View key={type} style={styles.mealTypeHeader}>
               <Text style={styles.mealTypeText}>{type.charAt(0).toUpperCase() + type.slice(1)}</Text>
@@ -175,7 +183,7 @@ export default function MealsScreen() {
           const isToday = date === new Date().toISOString().split('T')[0];
           return (
             <View key={date} style={styles.dayRow}>
-              <View style={[styles.dayLabel, isToday && [styles.dayLabelToday, { backgroundColor: accent }]]}>
+              <View style={[styles.dayLabel, roomy && styles.dayLabelRoomy, isToday && [styles.dayLabelToday, { backgroundColor: accent }]]}>
                 <Text style={[styles.dayName, isToday && styles.dayNameToday]}>{DAY_NAMES[idx]}</Text>
                 <Text style={[styles.dayDate, isToday && styles.dayDateToday]}>{date.split('-')[2]}</Text>
               </View>
@@ -195,7 +203,7 @@ export default function MealsScreen() {
 
       {/* Generate recipe button */}
       <TouchableOpacity
-        style={[styles.generateButton, { backgroundColor: colors.purple }]}
+        style={[styles.generateButton, !roomy && styles.generateButtonCompact, { backgroundColor: colors.purple }]}
         onPress={() => router.push('/recipe/generate')}
         accessibilityRole="button"
         accessibilityLabel="Generate AI recipe"
@@ -205,7 +213,7 @@ export default function MealsScreen() {
 
       {/* Meal picker modal */}
       <Modal visible={showPicker} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setShowPicker(false)}>
-        <View style={styles.pickerContainer}>
+        <View style={styles.pickerContainer} onLayout={onPickerLayout}>
           <View style={styles.pickerHeader}>
             <TouchableOpacity
               onPress={() => setShowPicker(false)}
@@ -244,9 +252,12 @@ export default function MealsScreen() {
 
           <Text style={styles.pickerSectionTitle}>Or pick a recipe:</Text>
           <FlatList
+            key={pickerCols}
+            numColumns={pickerCols}
             data={recipes ?? []}
             renderItem={({ item }) => (
               <TouchableOpacity
+                style={pickerCols > 1 ? styles.pickerCell : undefined}
                 onPress={() => handleSelectRecipe(item)}
                 accessibilityRole="button"
                 accessibilityLabel={`Select recipe: ${item.title}`}
@@ -263,15 +274,14 @@ export default function MealsScreen() {
           />
         </View>
       </Modal>
-    </View>
+    </ScreenContainer>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F8F9FA',
+  noSidePadding: {
+    paddingHorizontal: 0,
   },
   weekNav: {
     flexDirection: 'row',
@@ -327,6 +337,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 4,
   },
+  dayLabelRoomy: {
+    width: 64,
+  },
   dayLabelToday: {
     borderRadius: 8,
   },
@@ -346,8 +359,16 @@ const styles = StyleSheet.create({
   dayDateToday: {
     color: '#FFF',
   },
-  generateButton: {
+  generateButtonCompact: {
+    alignSelf: 'stretch',
     marginHorizontal: 16,
+    width: 'auto',
+    maxWidth: undefined,
+  },
+  generateButton: {
+    alignSelf: 'center',
+    width: '100%',
+    maxWidth: 480,
     marginVertical: 12,
     borderRadius: 12,
     paddingVertical: 14,
@@ -362,6 +383,10 @@ const styles = StyleSheet.create({
   pickerContainer: {
     flex: 1,
     backgroundColor: '#F8F9FA',
+  },
+  pickerCell: {
+    flex: 1,
+    maxWidth: '50%',
   },
   pickerHeader: {
     flexDirection: 'row',
