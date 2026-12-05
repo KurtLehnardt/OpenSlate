@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -8,31 +8,35 @@ import {
   RefreshControl,
   TextInput,
   Modal,
+  type ListRenderItem,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useListsQuery, type ListWithItems } from '../../../hooks/queries/useListsQuery';
 import { useCreateList } from '../../../hooks/mutations/useListMutations';
 import { ListCard } from '../../../components/lists/ListCard';
+import { ListDetail } from '../../../components/lists/ListDetail';
+import { TwoPane } from '../../../components/layout/TwoPane';
+import { useContentStyle } from '../../../components/layout/ScreenContainer';
+import { useBreakpoint } from '../../../hooks/useBreakpoint';
+import { resolveSelection, selectionAfterDelete } from '../../../lib/selection';
 import { useAppTheme } from '../../../theme';
 
-export default function ListsScreen() {
-  const { data: lists, isLoading, refetch } = useListsQuery();
-  const createList = useCreateList();
+interface ListsMasterProps {
+  lists: ListWithItems[];
+  isLoading: boolean;
+  refetch: () => void;
+  renderItem: ListRenderItem<ListWithItems>;
+  selectedId: string | null;
+  onCreatePress: () => void;
+}
+
+/**
+ * The list of lists plus its FAB. A separate component so useContentStyle runs
+ * inside TwoPane's master pane and pads for the pane's width, not the window's.
+ */
+function ListsMaster({ lists, isLoading, refetch, renderItem, selectedId, onCreatePress }: ListsMasterProps) {
   const { accent } = useAppTheme();
-  const [showNewList, setShowNewList] = useState(false);
-  const [newListName, setNewListName] = useState('');
-
-  const handleCreateList = async () => {
-    if (!newListName.trim()) return;
-    await createList.mutateAsync(newListName.trim());
-    setNewListName('');
-    setShowNewList(false);
-  };
-
-  const renderItem = useCallback(
-    ({ item }: { item: ListWithItems }) => <ListCard list={item} />,
-    []
-  );
+  const contentStyle = useContentStyle('list');
 
   const renderEmpty = () => (
     <View style={styles.empty}>
@@ -42,13 +46,13 @@ export default function ListsScreen() {
   );
 
   return (
-    <SafeAreaView style={{flex: 1}} edges={['top']}>
     <View style={styles.container}>
       <FlatList
-        data={lists ?? []}
+        data={lists}
         renderItem={renderItem}
+        extraData={selectedId}
         keyExtractor={(item) => item.id}
-        contentContainerStyle={(lists ?? []).length === 0 ? styles.emptyContainer : styles.listContent}
+        contentContainerStyle={[contentStyle, lists.length === 0 ? styles.emptyContainer : styles.listContent]}
         ListEmptyComponent={isLoading ? null : renderEmpty}
         refreshControl={<RefreshControl refreshing={isLoading} onRefresh={refetch} />}
       />
@@ -56,12 +60,91 @@ export default function ListsScreen() {
       {/* FAB */}
       <TouchableOpacity
         style={[styles.fab, { backgroundColor: accent }]}
-        onPress={() => setShowNewList(true)}
+        onPress={onCreatePress}
         accessibilityRole="button"
         accessibilityLabel="Create new list"
       >
         <Text style={styles.fabText}>+</Text>
       </TouchableOpacity>
+    </View>
+  );
+}
+
+export default function ListsScreen() {
+  const { data: lists, isLoading, refetch } = useListsQuery();
+  const createList = useCreateList();
+  const { accent } = useAppTheme();
+  const { breakpoint } = useBreakpoint();
+  const [showNewList, setShowNewList] = useState(false);
+  const [newListName, setNewListName] = useState('');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  // Master/detail only at expanded window widths (>= 900pt: iPad landscape,
+  // large Split View). Compact and medium push /list/[id] as before.
+  const expanded = breakpoint === 'expanded';
+  const data = useMemo(() => lists ?? [], [lists]);
+  const ids = useMemo(() => data.map((l) => l.id), [data]);
+  const activeId = expanded ? resolveSelection(ids, selectedId) : null;
+
+  const handleCreateList = async () => {
+    if (!newListName.trim()) return;
+    await createList.mutateAsync(newListName.trim());
+    setNewListName('');
+    setShowNewList(false);
+  };
+
+  const handleOpenNewList = useCallback(() => setShowNewList(true), []);
+  const handleSelect = useCallback((id: string) => setSelectedId(id), []);
+  // The lists query still holds the deleted list until it refetches, so pick
+  // the next selection explicitly rather than letting it resolve back to it.
+  const handleDeleted = useCallback(
+    (id: string) => setSelectedId(selectionAfterDelete(ids, id)),
+    [ids]
+  );
+
+  const renderItem = useCallback(
+    ({ item }: { item: ListWithItems }) => (
+      <ListCard
+        list={item}
+        onPress={expanded ? handleSelect : undefined}
+        selected={item.id === activeId}
+      />
+    ),
+    [expanded, handleSelect, activeId]
+  );
+
+  const master = (
+    <ListsMaster
+      lists={data}
+      isLoading={isLoading}
+      refetch={refetch}
+      renderItem={renderItem}
+      selectedId={activeId}
+      onCreatePress={handleOpenNewList}
+    />
+  );
+
+  return (
+    <SafeAreaView style={styles.safeArea} edges={['top']}>
+      {expanded ? (
+        <TwoPane
+          master={master}
+          detail={
+            activeId ? (
+              // key: a fresh pane per list, so a half-typed item or name edit
+              // never carries over to the next list.
+              <ListDetail key={activeId} id={activeId} embedded onDeleted={handleDeleted} />
+            ) : (
+              <View style={[styles.container, styles.emptyContainer]}>
+                <Text style={styles.emptyText}>No list selected</Text>
+                <Text style={styles.emptySubtext}>Create a list to see its items here</Text>
+              </View>
+            )
+          }
+        />
+      ) : (
+        master
+      )}
 
       {/* New list modal */}
       <Modal visible={showNewList} transparent animationType="fade" onRequestClose={() => setShowNewList(false)}>
@@ -102,12 +185,15 @@ export default function ListsScreen() {
           </View>
         </View>
       </Modal>
-    </View>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  safeArea: {
+    flex: 1,
+    backgroundColor: '#F8F9FA',
+  },
   container: {
     flex: 1,
     backgroundColor: '#F8F9FA',

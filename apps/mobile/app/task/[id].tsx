@@ -17,6 +17,7 @@ import { useHousehold } from '../../contexts/HouseholdContext'
 import { isCompletedOnHouseholdToday } from '../../lib/dates'
 import { useCompleteTask, useDeleteTask } from '../../hooks/mutations/useTaskMutations'
 import { TaskForm } from '../../components/tasks/TaskForm'
+import { ScreenContainer } from '../../components/layout/ScreenContainer'
 import { useAppTheme } from '../../theme'
 
 const MAX_STAR_ICONS = 5
@@ -161,159 +162,165 @@ export default function TaskDetailScreen() {
 
   return (
     <View style={styles.container}>
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
-        {/* Banner */}
-        <View style={[styles.banner, { backgroundColor: taskColor }]}>
-          <Text style={styles.bannerTitle} accessibilityRole="header">
-            {task.title}
-          </Text>
-          <View
-            style={styles.bannerStars}
-            accessible
-            accessibilityLabel={`Worth ${starValue} star${starValue !== 1 ? 's' : ''}`}
-          >
-            {Array.from({ length: starIcons }, (_, i) => (
-              <Ionicons key={i} name="star" size={16} color={colors.gold} />
-            ))}
-            {starValue > MAX_STAR_ICONS && (
-              <Text style={styles.bannerStarOverflow}>x{starValue}</Text>
+      {/*
+        Capped at the 'form' width and centred on iPad. Sections carry their
+        own 20pt inset, so the container adds no side padding of its own.
+      */}
+      <ScreenContainer variant="form" style={styles.formColumn}>
+        <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+          {/* Banner */}
+          <View style={[styles.banner, { backgroundColor: taskColor }]}>
+            <Text style={styles.bannerTitle} accessibilityRole="header">
+              {task.title}
+            </Text>
+            <View
+              style={styles.bannerStars}
+              accessible
+              accessibilityLabel={`Worth ${starValue} star${starValue !== 1 ? 's' : ''}`}
+            >
+              {Array.from({ length: starIcons }, (_, i) => (
+                <Ionicons key={i} name="star" size={16} color={colors.gold} />
+              ))}
+              {starValue > MAX_STAR_ICONS && (
+                <Text style={styles.bannerStarOverflow}>x{starValue}</Text>
+              )}
+            </View>
+          </View>
+
+          {/* Status */}
+          <View style={styles.section}>
+            <Text style={styles.sectionLabel}>STATUS</Text>
+            <View style={styles.statusRow}>
+              <Ionicons
+                name={completedToday ? 'checkmark-circle' : 'ellipse-outline'}
+                size={20}
+                color={completedToday ? colors.success : colors.textTertiary}
+              />
+              <Text
+                style={[
+                  styles.sectionValue,
+                  styles.statusText,
+                  completedToday && { color: colors.success },
+                ]}
+              >
+                {completedToday ? 'Completed today' : 'Not completed today'}
+              </Text>
+            </View>
+          </View>
+
+          {task.description ? (
+            <View style={styles.section}>
+              <Text style={styles.sectionLabel}>DESCRIPTION</Text>
+              <Text style={styles.sectionBody}>{task.description}</Text>
+            </View>
+          ) : null}
+
+          <View style={styles.section}>
+            <Text style={styles.sectionLabel}>ASSIGNED TO</Text>
+            {assignedMember ? (
+              <View style={styles.memberRow}>
+                <View
+                  style={[
+                    styles.memberDot,
+                    { backgroundColor: assignedMember.color ?? colors.textTertiary },
+                  ]}
+                />
+                <Text style={styles.sectionValue}>{assignedMember.name}</Text>
+              </View>
+            ) : (
+              <Text style={styles.sectionValue}>Anyone</Text>
             )}
           </View>
-        </View>
 
-        {/* Status */}
-        <View style={styles.section}>
-          <Text style={styles.sectionLabel}>STATUS</Text>
-          <View style={styles.statusRow}>
-            <Ionicons
-              name={completedToday ? 'checkmark-circle' : 'ellipse-outline'}
-              size={20}
-              color={completedToday ? colors.success : colors.textTertiary}
-            />
-            <Text
-              style={[
-                styles.sectionValue,
-                styles.statusText,
-                completedToday && { color: colors.success },
-              ]}
-            >
-              {completedToday ? 'Completed today' : 'Not completed today'}
+          {task.category ? (
+            <View style={styles.section}>
+              <Text style={styles.sectionLabel}>CATEGORY</Text>
+              <Text style={styles.sectionValue}>{task.category}</Text>
+            </View>
+          ) : null}
+
+          {/*
+            There is no due-date column on `tasks` (see packages/shared types and
+            00001_core_schema.sql) — recurrence is how this product expresses when
+            a task is due, so that is what is surfaced here.
+          */}
+          <View style={styles.section}>
+            <Text style={styles.sectionLabel}>REPEATS</Text>
+            <Text style={styles.sectionValue}>
+              {task.recurrence
+                ? task.recurrence.charAt(0).toUpperCase() + task.recurrence.slice(1)
+                : 'Does not repeat'}
             </Text>
           </View>
-        </View>
 
-        {task.description ? (
           <View style={styles.section}>
-            <Text style={styles.sectionLabel}>DESCRIPTION</Text>
-            <Text style={styles.sectionBody}>{task.description}</Text>
+            <Text style={styles.sectionLabel}>REWARD</Text>
+            <Text style={styles.sectionValue}>
+              {starValue} star{starValue !== 1 ? 's' : ''} per completion
+            </Text>
           </View>
-        ) : null}
 
-        <View style={styles.section}>
-          <Text style={styles.sectionLabel}>ASSIGNED TO</Text>
-          {assignedMember ? (
-            <View style={styles.memberRow}>
-              <View
-                style={[
-                  styles.memberDot,
-                  { backgroundColor: assignedMember.color ?? colors.textTertiary },
-                ]}
-              />
-              <Text style={styles.sectionValue}>{assignedMember.name}</Text>
-            </View>
-          ) : (
-            <Text style={styles.sectionValue}>Anyone</Text>
-          )}
-        </View>
-
-        {task.category ? (
+          {/* Completion history */}
           <View style={styles.section}>
-            <Text style={styles.sectionLabel}>CATEGORY</Text>
-            <Text style={styles.sectionValue}>{task.category}</Text>
-          </View>
-        ) : null}
-
-        {/*
-          There is no due-date column on `tasks` (see packages/shared types and
-          00001_core_schema.sql) — recurrence is how this product expresses when
-          a task is due, so that is what is surfaced here.
-        */}
-        <View style={styles.section}>
-          <Text style={styles.sectionLabel}>REPEATS</Text>
-          <Text style={styles.sectionValue}>
-            {task.recurrence
-              ? task.recurrence.charAt(0).toUpperCase() + task.recurrence.slice(1)
-              : 'Does not repeat'}
-          </Text>
-        </View>
-
-        <View style={styles.section}>
-          <Text style={styles.sectionLabel}>REWARD</Text>
-          <Text style={styles.sectionValue}>
-            {starValue} star{starValue !== 1 ? 's' : ''} per completion
-          </Text>
-        </View>
-
-        {/* Completion history */}
-        <View style={styles.section}>
-          <Text style={styles.sectionLabel}>HISTORY</Text>
-          {completions.length === 0 ? (
-            <Text style={styles.emptyHistory}>Not completed yet.</Text>
-          ) : (
-            completions.map((completion) => (
-              <View key={completion.id} style={styles.historyRow}>
-                <Ionicons name="checkmark-circle" size={16} color={colors.success} />
-                <View style={styles.historyContent}>
-                  <Text style={styles.historyWho}>{memberName(completion.member_id)}</Text>
-                  <Text style={styles.historyWhen}>
-                    {formatCompletedAt(completion.completed_at)}
+            <Text style={styles.sectionLabel}>HISTORY</Text>
+            {completions.length === 0 ? (
+              <Text style={styles.emptyHistory}>Not completed yet.</Text>
+            ) : (
+              completions.map((completion) => (
+                <View key={completion.id} style={styles.historyRow}>
+                  <Ionicons name="checkmark-circle" size={16} color={colors.success} />
+                  <View style={styles.historyContent}>
+                    <Text style={styles.historyWho}>{memberName(completion.member_id)}</Text>
+                    <Text style={styles.historyWhen}>
+                      {formatCompletedAt(completion.completed_at)}
+                    </Text>
+                  </View>
+                  <Text style={[styles.historyStars, { color: colors.goldText }]}>
+                    +{completion.stars_earned}
                   </Text>
                 </View>
-                <Text style={[styles.historyStars, { color: colors.goldText }]}>
-                  +{completion.stars_earned}
-                </Text>
-              </View>
-            ))
-          )}
-        </View>
+              ))
+            )}
+          </View>
 
-        {/* Actions */}
-        <View style={styles.actions}>
-          <TouchableOpacity
-            style={[
-              styles.primaryButton,
-              { backgroundColor: completedToday ? colors.borderInput : colors.taskComplete },
-            ]}
-            onPress={handleComplete}
-            disabled={completedToday || completeTask.isPending}
-            accessibilityLabel={completedToday ? 'Already completed today' : 'Mark task done'}
-            accessibilityRole="button"
-            accessibilityState={{ disabled: completedToday || completeTask.isPending }}
-          >
-            <Text style={styles.primaryButtonText}>
-              {completedToday ? 'Completed Today' : 'Mark Done'}
-            </Text>
-          </TouchableOpacity>
+          {/* Actions */}
+          <View style={styles.actions}>
+            <TouchableOpacity
+              style={[
+                styles.primaryButton,
+                { backgroundColor: completedToday ? colors.borderInput : colors.taskComplete },
+              ]}
+              onPress={handleComplete}
+              disabled={completedToday || completeTask.isPending}
+              accessibilityLabel={completedToday ? 'Already completed today' : 'Mark task done'}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: completedToday || completeTask.isPending }}
+            >
+              <Text style={styles.primaryButtonText}>
+                {completedToday ? 'Completed Today' : 'Mark Done'}
+              </Text>
+            </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[styles.primaryButton, { backgroundColor: accent }]}
-            onPress={() => setShowEdit(true)}
-            accessibilityLabel="Edit task"
-            accessibilityRole="button"
-          >
-            <Text style={styles.primaryButtonText}>Edit Task</Text>
-          </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.primaryButton, { backgroundColor: accent }]}
+              onPress={() => setShowEdit(true)}
+              accessibilityLabel="Edit task"
+              accessibilityRole="button"
+            >
+              <Text style={styles.primaryButtonText}>Edit Task</Text>
+            </TouchableOpacity>
 
-          <TouchableOpacity
-            style={styles.deleteButton}
-            onPress={handleDelete}
-            accessibilityLabel="Delete task"
-            accessibilityRole="button"
-          >
-            <Text style={styles.deleteButtonText}>Delete Task</Text>
-          </TouchableOpacity>
-        </View>
-      </ScrollView>
+            <TouchableOpacity
+              style={styles.deleteButton}
+              onPress={handleDelete}
+              accessibilityLabel="Delete task"
+              accessibilityRole="button"
+            >
+              <Text style={styles.deleteButtonText}>Delete Task</Text>
+            </TouchableOpacity>
+          </View>
+        </ScrollView>
+      </ScreenContainer>
 
       {/* Reuses the same form the tasks tab uses, so create and edit stay in sync. */}
       <TaskForm visible={showEdit} onClose={handleCloseEdit} editTask={task} />
@@ -345,6 +352,10 @@ const styles = StyleSheet.create({
   backButtonText: {
     fontSize: 16,
     fontWeight: '600',
+  },
+  formColumn: {
+    paddingHorizontal: 0,
+    backgroundColor: '#fff',
   },
   scroll: {
     flex: 1,

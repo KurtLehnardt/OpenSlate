@@ -1,5 +1,5 @@
 import React, { useRef, useCallback } from 'react';
-import { View, Text, StyleSheet, Animated, TouchableOpacity, ActionSheetIOS, Platform, Alert } from 'react-native';
+import { View, Text, StyleSheet, Animated, TouchableOpacity, ActionSheetIOS, Platform, Alert, findNodeHandle } from 'react-native';
 import { Swipeable } from 'react-native-gesture-handler';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -22,6 +22,8 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
   const completeTask = useCompleteTask();
   const deleteTask = useDeleteTask();
   const swipeableRef = useRef<Swipeable>(null);
+  // iPad shows the action sheet as a popover, which needs a view to point at.
+  const cardRef = useRef<React.ComponentRef<typeof TouchableOpacity>>(null);
   const starAnim = useRef(new Animated.Value(0)).current;
   // Guards the window between the tap and the mutation settling. `isPending`
   // alone is not enough: it is still false on the synchronous second call.
@@ -72,8 +74,9 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
     const destructiveIndex = options.indexOf('Delete');
 
     if (Platform.OS === 'ios') {
+      const anchor = Platform.isPad ? findNodeHandle(cardRef.current) ?? undefined : undefined;
       ActionSheetIOS.showActionSheetWithOptions(
-        { options, cancelButtonIndex: cancelIndex, destructiveButtonIndex: destructiveIndex },
+        { options, cancelButtonIndex: cancelIndex, destructiveButtonIndex: destructiveIndex, anchor },
         (buttonIndex) => {
           const selected = options[buttonIndex];
           if (selected === 'Mark Done') handleComplete();
@@ -136,6 +139,7 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
       }}
     >
       <TouchableOpacity
+        ref={cardRef}
         style={[styles.card, task.isCompletedToday && styles.cardCompleted]}
         onPress={handlePress}
         activeOpacity={0.7}
@@ -198,11 +202,13 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
 export const TaskCard = React.memo(TaskCardComponent);
 
 const styles = StyleSheet.create({
+  // No horizontal margin: the Tasks screen's content style supplies the side
+  // padding for the current breakpoint (16pt on phones, as before) and the
+  // grid gap between columns.
   card: {
     backgroundColor: '#FFFFFF',
     borderRadius: 12,
     padding: 16,
-    marginHorizontal: 16,
     marginVertical: 6,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 1 },
@@ -286,7 +292,6 @@ const styles = StyleSheet.create({
     width: 80,
     borderRadius: 12,
     marginVertical: 6,
-    marginRight: 16,
   },
   completeActionText: {
     color: '#FFF',

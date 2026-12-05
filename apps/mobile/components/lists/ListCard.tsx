@@ -3,15 +3,29 @@ import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import type { ListWithItems } from '../../hooks/queries/useListsQuery';
+import { useAppTheme } from '../../theme';
 
 interface ListCardProps {
   list: ListWithItems;
+  /**
+   * Overrides the default navigation (push /list/[id]). The Lists tab passes
+   * this at expanded widths to select the list into its detail pane. Must be
+   * referentially stable, or the memo below is a no-op.
+   */
+  onPress?: (id: string) => void;
+  /** Highlights the card as the list shown in the detail pane. */
+  selected?: boolean;
 }
 
-function ListCardComponent({ list }: ListCardProps) {
+function ListCardComponent({ list, onPress, selected = false }: ListCardProps) {
   const router = useRouter();
+  const { accent } = useAppTheme();
 
   const handlePress = () => {
+    if (onPress) {
+      onPress(list.id);
+      return;
+    }
     router.push(`/list/${list.id}`);
   };
 
@@ -22,10 +36,11 @@ function ListCardComponent({ list }: ListCardProps) {
 
   return (
     <TouchableOpacity
-      style={styles.card}
+      style={[styles.card, selected && [styles.cardSelected, { borderColor: accent }]]}
       onPress={handlePress}
       accessibilityRole="button"
       accessibilityLabel={`${list.name}, ${progressText}`}
+      accessibilityState={onPress ? { selected } : undefined}
       activeOpacity={0.7}
     >
       <View style={styles.content}>
@@ -34,7 +49,7 @@ function ListCardComponent({ list }: ListCardProps) {
         </Text>
         <Text style={styles.progress}>{progressText}</Text>
       </View>
-      <Ionicons name="chevron-forward" size={18} color="#CCC" />
+      <Ionicons name="chevron-forward" size={18} color={selected ? accent : '#CCC'} />
     </TouchableOpacity>
   );
 }
@@ -43,11 +58,13 @@ function ListCardComponent({ list }: ListCardProps) {
 export const ListCard = React.memo(ListCardComponent);
 
 const styles = StyleSheet.create({
+  // No horizontal margin: the Lists screen's content style supplies the side
+  // padding for the current breakpoint (16pt on phones, as before).
   card: {
     backgroundColor: '#FFFFFF',
     borderRadius: 12,
-    padding: 16,
-    marginHorizontal: 16,
+    // 14 + the 2pt selection border keeps the old 16pt inset.
+    padding: 14,
     marginVertical: 6,
     flexDirection: 'row',
     alignItems: 'center',
@@ -58,6 +75,11 @@ const styles = StyleSheet.create({
     shadowRadius: 3,
     elevation: 2,
     minHeight: 56,
+    borderWidth: 2,
+    borderColor: 'transparent',
+  },
+  cardSelected: {
+    backgroundColor: '#F5F8FF',
   },
   content: {
     flex: 1,
