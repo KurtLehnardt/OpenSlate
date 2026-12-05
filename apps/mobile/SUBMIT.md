@@ -499,7 +499,7 @@ They are documented here so the decision to ship anyway is a decision.
 | **The parental PIN cannot be set from the app**, and verification passes when no PIN exists. | The lock is not a lock until someone configures it on the web. |
 | **Reward redemptions can be requested but not approved** from a phone. | The star economy needs the web dashboard to function. |
 | **A planned meal cannot be removed or changed.** `useRemoveMeal` exists and is imported by nothing. | A typo in the meal plan is permanent. |
-| **The Devices screen hardcodes `https://skylite-delta.vercel.app`** for every household. | Wrong URL for every user. |
+| **The Devices screen reads the web origin from `EXPO_PUBLIC_APP_URL` (`extra.appUrl`), but it is still one build-time origin shared by all households.** | Every household's device links point at the same deployment. Changing the origin means a new build. |
 | **`notification-icon.png` had no alpha channel.** | Was a solid white square on every Android notification. Fixed: the stopgap icon has real alpha. |
 | **Only the calendar reads from the offline cache.** | Tasks, lists, and meals are blank with no connection, even though writes queue correctly. |
 
