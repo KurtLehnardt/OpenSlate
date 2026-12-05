@@ -32,7 +32,7 @@ paste. This file is about getting from here to a build in review.
 | # | Blocker | Cost | Lead time |
 |---|---|---|---|
 | A | **A working backend.** The Supabase project was deleted. Nothing — sign-in, screenshots, demo account, testing — works until one exists. | Free tier | hours |
-| B | **App icons.** Every asset in `assets/images/` is a flat blue placeholder. Apple rejects placeholder art. | designer | days |
+| B | **App icons.** Real icons exist (letter-S stopgap derived from the web icon); a designer-made mark is still open. | designer | days |
 | C | **`https://skylite.app/privacy` and `/terms` must exist.** The app already links to them. | hosting | hours |
 | D | **A public account-deletion page.** Play requires one *in addition to* the in-app path. | hosting | hours |
 | E | **Expo account** — needed for `eas init`, the project ID, and every build | Free | minutes |
@@ -443,7 +443,7 @@ testing requirement is satisfied.
 
 1. **Crashes and bugs** — over 40% of unresolved issues are Guideline 2.1.
 2. **Placeholder content.** All images and text must be final. *Skylite's
-   icons are placeholders today — this is the live one.*
+   icons are a letter-S stopgap today; the designer mark is still open.*
 3. **Broken links.** Privacy policy and support URLs are mandatory and must
    resolve. *Both of Skylite's point at pages that do not exist yet.*
 4. **Missing demo account.** Skylite is entirely behind sign-in, so a reviewer
@@ -499,8 +499,8 @@ They are documented here so the decision to ship anyway is a decision.
 | **The parental PIN cannot be set from the app**, and verification passes when no PIN exists. | The lock is not a lock until someone configures it on the web. |
 | **Reward redemptions can be requested but not approved** from a phone. | The star economy needs the web dashboard to function. |
 | **A planned meal cannot be removed or changed.** `useRemoveMeal` exists and is imported by nothing. | A typo in the meal plan is permanent. |
-| **The Devices screen hardcodes `https://skylite-delta.vercel.app`** for every household. | Wrong URL for every user. |
-| **`notification-icon.png` has no alpha channel.** | Every Android notification shows a solid white square. Fixed by the new icon set. |
+| **The Devices screen reads the web origin from `EXPO_PUBLIC_APP_URL` (`extra.appUrl`), but it is still one build-time origin shared by all households.** | Every household's device links point at the same deployment. Changing the origin means a new build. |
+| **`notification-icon.png` had no alpha channel.** | Was a solid white square on every Android notification. Fixed: the stopgap icon has real alpha. |
 | **Only the calendar reads from the offline cache.** | Tasks, lists, and meals are blank with no connection, even though writes queue correctly. |
 
 ---
