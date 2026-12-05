@@ -6,20 +6,22 @@ import {
   StyleSheet,
   Animated,
   PanResponder,
+  useWindowDimensions,
   type LayoutChangeEvent,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
-import { toHouseholdTime } from '@skylite/shared'
 import { useAppTheme } from '../../theme'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
-import { useLayoutWidth } from '../../hooks/useLayoutWidth'
+import { usePaneWidth } from '../layout/PaneWidthContext'
 import {
   calendarFontSize,
   dayColumnWidth,
+  FLOATING_BUTTON_CLEARANCE,
   MAX_CELL_EVENTS,
   monthCellMode,
   monthRowHeight,
   monthRowMinHeight,
+  toHouseholdDate as toHouseholdDateIn,
 } from '../../lib/calendar-layout'
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
@@ -121,8 +123,16 @@ export default function MonthView({
   currentMonth,
   onMonthChange,
 }: MonthViewProps) {
-  // Measured container width, so the grid stays correct inside a pane.
-  const [containerWidth, onContainerLayout] = useLayoutWidth()
+  // Measured container width, so the grid stays correct inside a pane. Until
+  // the first layout, seed from the pane width (or the window outside a pane).
+  const paneWidth = usePaneWidth()
+  const { width: windowWidth } = useWindowDimensions()
+  const [measuredWidth, setMeasuredWidth] = useState<number | null>(null)
+  const onContainerLayout = useCallback((e: LayoutChangeEvent) => {
+    const w = e.nativeEvent.layout.width
+    setMeasuredWidth((prev) => (prev === w ? prev : w))
+  }, [])
+  const containerWidth = measuredWidth ?? paneWidth ?? windowWidth
   const { breakpoint: bp } = useBreakpoint()
   const isLarge = bp !== 'compact'
   const [gridHeight, setGridHeight] = useState(0)
@@ -146,15 +156,7 @@ export default function MonthView({
    * device-local midnights used to build the grid.
    */
   const toHouseholdDate = useCallback(
-    (iso: string): Date => {
-      const d = new Date(iso)
-      if (!householdTimezone || Number.isNaN(d.getTime())) return d
-      try {
-        return toHouseholdTime(d, householdTimezone)
-      } catch {
-        return d
-      }
-    },
+    (iso: string): Date => toHouseholdDateIn(iso, householdTimezone),
     [householdTimezone]
   )
 
@@ -358,10 +360,12 @@ export default function MonthView({
   const barAreaHeight = laneCount * barLaneHeight
   const cellWidth = dayColumnWidth(containerWidth, GRID_PADDING)
   const cellMode = monthCellMode(cellWidth)
-  // At medium and expanded the rows share the available height; phones keep
+  // At medium and expanded the rows share the available height, less the
+  // bottom inset kept clear for the floating Today and + buttons; phones keep
   // the compact fixed height.
+  const gridBottomInset = isLarge ? FLOATING_BUTTON_CLEARANCE : 0
   const rowHeight = monthRowHeight(
-    gridHeight,
+    gridHeight - gridBottomInset,
     rows.length,
     monthRowMinHeight(cellMode, barAreaHeight),
     isLarge
@@ -403,7 +407,10 @@ export default function MonthView({
       </View>
 
       {/* Calendar grid */}
-      <View style={styles.gridArea} onLayout={onGridLayout}>
+      <View
+        style={[styles.gridArea, gridBottomInset > 0 && { paddingBottom: gridBottomInset }]}
+        onLayout={onGridLayout}
+      >
       <Animated.View
         {...panResponder.panHandlers}
         style={{ transform: [{ translateX }] }}
@@ -425,7 +432,7 @@ export default function MonthView({
                         top: bar.lane * barLaneHeight,
                         height: barHeight,
                         left: bar.startCol * cellWidth + 2,
-                        width: bar.span * cellWidth - 4,
+                        width: Math.max(0, bar.span * cellWidth - 4),
                         backgroundColor: getEventColor(bar.event, accent),
                       },
                       bar.continuesBefore && styles.barContinuesBefore,

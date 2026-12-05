@@ -3,12 +3,18 @@ import {
   calendarFontSize,
   CHIP_ROW_HEIGHT,
   dayColumnWidth,
+  dayQueryRange,
   DOT_CELL_MIN_HEIGHT,
+  eventsOnDay,
+  FLOATING_BUTTON_CLEARANCE,
   MAX_CELL_EVENTS,
   monthCellMode,
   monthMasterWidth,
+  monthQueryRange,
   monthRowHeight,
   monthRowMinHeight,
+  rangeCovers,
+  selectedDayQueryRange,
 } from './calendar-layout'
 import { isSplit } from './layout'
 
@@ -97,5 +103,106 @@ describe('monthMasterWidth', () => {
 
   it('never goes below the default master width', () => {
     expect(monthMasterWidth(600)).toBe(340)
+  })
+})
+
+describe('monthQueryRange', () => {
+  it('covers the month plus a 7-day buffer either side', () => {
+    const r = monthQueryRange(new Date(2026, 0, 15))
+    expect(new Date(r.start)).toEqual(new Date(2025, 11, 25))
+    expect(new Date(r.end)).toEqual(new Date(2026, 1, 7))
+  })
+
+  it('does not depend on the day within the month', () => {
+    expect(monthQueryRange(new Date(2026, 5, 1))).toEqual(monthQueryRange(new Date(2026, 5, 30)))
+  })
+})
+
+describe('selectedDayQueryRange', () => {
+  const june = monthQueryRange(new Date(2026, 5, 1))
+
+  it('is null when the browsed month already covers the selected day', () => {
+    expect(selectedDayQueryRange(new Date(2026, 5, 15), june)).toBeNull()
+    // Overflow days inside the 7-day buffer are covered too.
+    expect(selectedDayQueryRange(new Date(2026, 4, 28), june)).toBeNull()
+  })
+
+  it('returns a padded one-day range when the selected day is outside the month', () => {
+    const selected = new Date(2025, 5, 15)
+    const r = selectedDayQueryRange(selected, june)
+    expect(r).toEqual(dayQueryRange(selected))
+    expect(new Date(r!.start)).toEqual(new Date(2025, 5, 14))
+    expect(new Date(r!.end)).toEqual(new Date(2025, 5, 17))
+  })
+
+  it('never widens the month range: browsing 12 months away still fetches one month plus one day', () => {
+    const today = new Date(2026, 0, 10)
+    for (let delta = 0; delta <= 12; delta++) {
+      const month = monthQueryRange(new Date(2026, delta, 1))
+      const spanDays = (Date.parse(month.end) - Date.parse(month.start)) / 86_400_000
+      expect(spanDays).toBeLessThanOrEqual(31 + 14 + 1)
+      const day = selectedDayQueryRange(today, month)
+      if (day) {
+        expect((Date.parse(day.end) - Date.parse(day.start)) / 86_400_000).toBeCloseTo(3, 0)
+      }
+    }
+  })
+})
+
+describe('rangeCovers', () => {
+  it('is inclusive at both ends', () => {
+    const r = { start: '2026-01-01T00:00:00.000Z', end: '2026-02-01T00:00:00.000Z' }
+    expect(rangeCovers(r, r)).toBe(true)
+    expect(rangeCovers(r, { start: '2025-12-31T23:59:59.000Z', end: r.end })).toBe(false)
+  })
+})
+
+describe('eventsOnDay', () => {
+  const day = new Date(2026, 2, 10)
+  const iso = (d: number, h: number) => new Date(2026, 2, d, h).toISOString()
+
+  it('keeps timed events that start on the day and drops other days', () => {
+    const events = [
+      { id: 'a', start_time: iso(10, 9), end_time: iso(10, 10) },
+      { id: 'b', start_time: iso(11, 9), end_time: iso(11, 10) },
+      { id: 'c', start_time: iso(9, 9) },
+    ]
+    expect(eventsOnDay(events, day).map((e) => e.id)).toEqual(['a'])
+  })
+
+  it('includes the middle and last days of a multi-day event', () => {
+    const trip = { id: 'trip', start_time: iso(8, 12), end_time: iso(12, 12) }
+    expect(eventsOnDay([trip], new Date(2026, 2, 8))).toHaveLength(1)
+    expect(eventsOnDay([trip], day)).toHaveLength(1)
+    expect(eventsOnDay([trip], new Date(2026, 2, 12))).toHaveLength(1)
+    expect(eventsOnDay([trip], new Date(2026, 2, 13))).toHaveLength(0)
+  })
+
+  it('treats an end before the start as a point event', () => {
+    expect(eventsOnDay([{ start_time: iso(10, 9), end_time: iso(1, 9) }], day)).toHaveLength(1)
+  })
+
+  it('skips unparseable start times', () => {
+    expect(eventsOnDay([{ start_time: 'nope' }], day)).toHaveLength(0)
+  })
+
+  it('assigns the day in household time, not device time', () => {
+    // 03:30Z on Mar 11 is 20:30 on Mar 10 in Los Angeles (PDT, UTC-7).
+    const evening = { start_time: '2026-03-11T03:30:00Z' }
+    expect(eventsOnDay([evening], new Date(2026, 2, 10), 'America/Los_Angeles')).toHaveLength(1)
+    expect(eventsOnDay([evening], new Date(2026, 2, 11), 'America/Los_Angeles')).toHaveLength(0)
+    // 03:30Z on Mar 11 is 12:30 on Mar 11 in Tokyo.
+    expect(eventsOnDay([evening], new Date(2026, 2, 11), 'Asia/Tokyo')).toHaveLength(1)
+  })
+
+  it('falls back to device time for an invalid timezone', () => {
+    const e = { start_time: iso(10, 9) }
+    expect(eventsOnDay([e], day, 'Not/AZone')).toHaveLength(1)
+  })
+})
+
+describe('FLOATING_BUTTON_CLEARANCE', () => {
+  it('clears a 56pt floating button plus a 16pt margin', () => {
+    expect(FLOATING_BUTTON_CLEARANCE).toBeGreaterThanOrEqual(56 + 16)
   })
 })

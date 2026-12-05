@@ -3,6 +3,7 @@
  * under plain node. Widths are in points.
  */
 
+import { toHouseholdTime } from '@skylite/shared'
 import { DEFAULT_MASTER_WIDTH, DETAIL_MIN_WIDTH, type Breakpoint } from './layout'
 
 export const DAYS_PER_WEEK = 7
@@ -27,6 +28,12 @@ const CHIP_CELL_HEADER = 24
 
 /** Room for the "+N" overflow line under the chips. */
 const CHIP_CELL_FOOTER = 14
+
+/**
+ * Space kept clear under the month grid at medium and expanded, where rows
+ * fill the height: the 56pt floating buttons plus a 16pt margin.
+ */
+export const FLOATING_BUTTON_CLEARANCE = 72
 
 export type MonthCellMode = 'chips' | 'dots'
 
@@ -80,4 +87,88 @@ export function calendarFontSize(size: number, bp: Breakpoint): number {
  */
 export function monthMasterWidth(containerWidth: number): number {
   return Math.max(DEFAULT_MASTER_WIDTH, Math.floor(containerWidth - DETAIL_MIN_WIDTH - 1))
+}
+
+/** An ISO date range passed to the events query. */
+export interface DateRange {
+  start: string
+  end: string
+}
+
+/**
+ * Events query range for the browsed month: the month plus a 7-day buffer on
+ * each side for the leading and trailing overflow days.
+ */
+export function monthQueryRange(month: Date): DateRange {
+  const year = month.getFullYear()
+  const m = month.getMonth()
+  const start = new Date(year, m, 1)
+  start.setDate(start.getDate() - 7)
+  const end = new Date(year, m + 1, 0)
+  end.setDate(end.getDate() + 7)
+  return { start: start.toISOString(), end: end.toISOString() }
+}
+
+/**
+ * Events query range for a single day, padded by one day on each side so the
+ * household-timezone filter still sees events whose stored instant falls on a
+ * neighbouring device-local day.
+ */
+export function dayQueryRange(day: Date): DateRange {
+  const start = new Date(day.getFullYear(), day.getMonth(), day.getDate() - 1)
+  const end = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 2)
+  return { start: start.toISOString(), end: end.toISOString() }
+}
+
+/** True when `inner` lies entirely within `outer`. */
+export function rangeCovers(outer: DateRange, inner: DateRange): boolean {
+  return Date.parse(inner.start) >= Date.parse(outer.start) && Date.parse(inner.end) <= Date.parse(outer.end)
+}
+
+/**
+ * Range of the extra one-day query the split month view needs for its
+ * schedule pane, or null when the selected day is already covered by the
+ * month query (the pane then filters the month's events). Keeping the month
+ * query fixed to the browsed month means browsing far from the selected day
+ * never widens it.
+ */
+export function selectedDayQueryRange(selectedDate: Date, monthRange: DateRange): DateRange | null {
+  const day = dayQueryRange(selectedDate)
+  return rangeCovers(monthRange, day) ? null : day
+}
+
+/**
+ * Re-express a stored instant as wall-clock time in the household's timezone,
+ * the same conversion the month grid uses. Falls back to the device's local
+ * time when there is no timezone or it is invalid.
+ */
+export function toHouseholdDate(iso: string, householdTimezone?: string): Date {
+  const d = new Date(iso)
+  if (!householdTimezone || Number.isNaN(d.getTime())) return d
+  try {
+    return toHouseholdTime(d, householdTimezone)
+  } catch {
+    return d
+  }
+}
+
+/**
+ * Events that overlap the calendar day `day` (whose local fields name the
+ * day) in household time, including the middle days of multi-day events.
+ * Order is preserved.
+ */
+export function eventsOnDay<T extends { start_time: string; end_time?: string }>(
+  events: T[],
+  day: Date,
+  householdTimezone?: string,
+): T[] {
+  const dayStart = new Date(day.getFullYear(), day.getMonth(), day.getDate())
+  const dayEnd = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 23, 59, 59)
+  return events.filter((event) => {
+    const start = toHouseholdDate(event.start_time, householdTimezone)
+    if (Number.isNaN(start.getTime())) return false
+    let end = event.end_time ? toHouseholdDate(event.end_time, householdTimezone) : start
+    if (Number.isNaN(end.getTime()) || end < start) end = start
+    return start <= dayEnd && end >= dayStart
+  })
 }

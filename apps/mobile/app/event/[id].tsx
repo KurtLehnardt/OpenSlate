@@ -327,6 +327,7 @@ const styles = StyleSheet.create({
   // Content sits flush to the capped column; sections carry their own padding.
   content: {
     paddingHorizontal: 0,
+    backgroundColor: '#fff',
   },
   scroll: {
     flex: 1,

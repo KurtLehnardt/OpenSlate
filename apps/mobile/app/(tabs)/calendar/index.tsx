@@ -22,7 +22,11 @@ import { OfflineQueueBanner } from '../../../components/OfflineQueueBanner'
 import { TwoPane } from '../../../components/layout/TwoPane'
 import { useBreakpoint } from '../../../hooks/useBreakpoint'
 import { useLayoutWidth } from '../../../hooks/useLayoutWidth'
-import { monthMasterWidth } from '../../../lib/calendar-layout'
+import {
+  monthMasterWidth,
+  monthQueryRange,
+  selectedDayQueryRange,
+} from '../../../lib/calendar-layout'
 
 type CalendarViewType = 'month' | 'week' | 'day' | 'schedule'
 
@@ -38,19 +42,6 @@ function getWeekStart(date: Date): Date {
   d.setDate(d.getDate() - d.getDay())
   d.setHours(0, 0, 0, 0)
   return d
-}
-
-function getMonthRange(date: Date): { start: string; end: string } {
-  const year = date.getFullYear()
-  const month = date.getMonth()
-  const start = new Date(year, month, 1)
-  start.setDate(start.getDate() - 7) // buffer for prev month overflow
-  const end = new Date(year, month + 1, 0)
-  end.setDate(end.getDate() + 7) // buffer for next month overflow
-  return {
-    start: start.toISOString(),
-    end: end.toISOString(),
-  }
 }
 
 export default function CalendarScreen() {
@@ -75,23 +66,7 @@ export default function CalendarScreen() {
 
   // Compute date range for query based on view
   const dateRange = useMemo(() => {
-    if (viewType === 'month') {
-      const range = getMonthRange(currentMonth)
-      if (!splitMonth) return range
-      // The schedule pane shows the selected day, which may sit outside the
-      // month being browsed, so widen the range to cover it.
-      const dayStart = new Date(
-        selectedDate.getFullYear(),
-        selectedDate.getMonth(),
-        selectedDate.getDate()
-      )
-      const dayEnd = new Date(dayStart)
-      dayEnd.setDate(dayEnd.getDate() + 1)
-      return {
-        start: dayStart.toISOString() < range.start ? dayStart.toISOString() : range.start,
-        end: dayEnd.toISOString() > range.end ? dayEnd.toISOString() : range.end,
-      }
-    }
+    if (viewType === 'month') return monthQueryRange(currentMonth)
     if (viewType === 'week') {
       const end = new Date(currentWeekStart)
       end.setDate(end.getDate() + 6)
@@ -109,9 +84,22 @@ export default function CalendarScreen() {
     const end = new Date(selectedDate)
     end.setDate(end.getDate() + 60)
     return { start: start.toISOString(), end: end.toISOString() }
-  }, [viewType, currentMonth, currentWeekStart, selectedDate, splitMonth])
+  }, [viewType, currentMonth, currentWeekStart, selectedDate])
 
   const { data: events = [] } = useEventsQuery(dateRange.start, dateRange.end)
+
+  // The split view's schedule pane shows the selected day, which may sit
+  // outside the browsed month. Fetch just that day separately rather than
+  // widening the month query. When the month already covers it, pass the
+  // month range so React Query dedupes onto the same cache entry.
+  const dayQueryRange = useMemo(
+    () => (splitMonth ? selectedDayQueryRange(selectedDate, dateRange) : null),
+    [splitMonth, selectedDate, dateRange]
+  )
+  const dayQuery = dayQueryRange ?? dateRange
+  const { data: dayQueryEvents } = useEventsQuery(dayQuery.start, dayQuery.end)
+  // ScheduleView (singleDay) filters these down to the selected day.
+  const scheduleEvents = dayQueryRange ? (dayQueryEvents ?? []) : events
   const createEvent = useCreateEvent()
 
   const handleSelectDate = useCallback((date: Date) => {
@@ -218,9 +206,10 @@ export default function CalendarScreen() {
             }
             detail={
               <ScheduleView
-                events={events}
+                events={scheduleEvents}
                 selectedDate={selectedDate}
                 onSelectEvent={handleSelectEvent}
+                householdTimezone={household?.timezone}
                 singleDay
               />
             }

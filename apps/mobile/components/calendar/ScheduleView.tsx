@@ -9,7 +9,7 @@ import {
 } from 'react-native'
 import { useAppTheme } from '../../theme'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
-import { calendarFontSize } from '../../lib/calendar-layout'
+import { calendarFontSize, eventsOnDay } from '../../lib/calendar-layout'
 
 interface CalendarEvent {
   id: string
@@ -31,6 +31,8 @@ interface ScheduleViewProps {
   isLoadingMore?: boolean
   /** Show only the selected day (used beside the month grid on wide screens). */
   singleDay?: boolean
+  /** Household timezone, used by `singleDay` to match the month grid's days. */
+  householdTimezone?: string
 }
 
 function getEventColor(event: CalendarEvent, fallback: string): string {
@@ -106,12 +108,27 @@ export default function ScheduleView({
   onLoadMore,
   isLoadingMore,
   singleDay = false,
+  householdTimezone,
 }: ScheduleViewProps) {
   const { accent, colors } = useAppTheme()
   const { breakpoint: bp } = useBreakpoint()
   const badgeFont = calendarFontSize(10, bp)
 
   const sections: Section[] = useMemo(() => {
+    if (singleDay) {
+      // Same household-timezone day test as the month grid, so the pane lists
+      // exactly what the selected cell shows, multi-day spans included.
+      const key = toLocalDateKey(selectedDate)
+      const dayEvents = eventsOnDay(events, selectedDate, householdTimezone)
+      return [
+        {
+          title: formatSectionDate(key),
+          dateKey: key,
+          data: dayEvents.length > 0 ? dayEvents : [{ id: `empty-${key}`, title: '', start_time: key, _empty: true } as CalendarEvent & { _empty: boolean }],
+        },
+      ]
+    }
+
     // Group events by date
     const grouped: Record<string, CalendarEvent[]> = {}
 
@@ -127,11 +144,9 @@ export default function ScheduleView({
 
     // Build sections with dates over a range, showing empty days too
     const startDate = new Date(selectedDate)
+    startDate.setDate(startDate.getDate() - 1)
     const endDate = new Date(selectedDate)
-    if (!singleDay) {
-      startDate.setDate(startDate.getDate() - 1)
-      endDate.setDate(endDate.getDate() + 30)
-    }
+    endDate.setDate(endDate.getDate() + 30)
 
     const result: Section[] = []
     const cursor = new Date(startDate)
@@ -148,7 +163,7 @@ export default function ScheduleView({
     }
 
     return result
-  }, [events, selectedDate, singleDay])
+  }, [events, selectedDate, singleDay, householdTimezone])
 
   const renderSectionHeader = useCallback(
     ({ section }: { section: Section }) => {

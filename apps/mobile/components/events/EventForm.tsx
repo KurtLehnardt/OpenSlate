@@ -7,6 +7,7 @@ import {
   ScrollView,
   Switch,
   StyleSheet,
+  KeyboardAvoidingView,
   Platform,
   Alert,
   ActionSheetIOS,
@@ -338,10 +339,11 @@ export default function EventForm({
   }, [reminderMinutes])
 
   return (
+    <AndroidKeyboardAvoider>
     <ScreenContainer variant="form" style={styles.container}>
-      {/* The scroll view insets itself for the keyboard, which stays correct
-          inside an iPad pageSheet where a fixed KeyboardAvoidingView offset
-          does not. */}
+      {/* On iOS the scroll view insets itself for the keyboard, which stays
+          correct inside an iPad pageSheet where a fixed KeyboardAvoidingView
+          offset does not. Android keeps the KeyboardAvoidingView below. */}
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
@@ -749,10 +751,28 @@ export default function EventForm({
         </View>
       </ScrollView>
     </ScreenContainer>
+    </AndroidKeyboardAvoider>
+  )
+}
+
+/**
+ * Android only: with edge-to-edge (the SDK 54 default) adjustResize does not
+ * shrink a Modal, so the form still needs a KeyboardAvoidingView there. iOS
+ * renders the children unwrapped and relies on automaticallyAdjustKeyboardInsets.
+ */
+function AndroidKeyboardAvoider({ children }: { children: React.ReactNode }) {
+  if (Platform.OS !== 'android') return <>{children}</>
+  return (
+    <KeyboardAvoidingView style={styles.keyboardAvoider} behavior="height" keyboardVerticalOffset={100}>
+      {children}
+    </KeyboardAvoidingView>
   )
 }
 
 const styles = StyleSheet.create({
+  keyboardAvoider: {
+    flex: 1,
+  },
   container: {
     flex: 1,
     backgroundColor: '#fff',
