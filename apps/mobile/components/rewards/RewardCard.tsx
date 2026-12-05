@@ -93,6 +93,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#fff',
     borderRadius: 12,
     marginBottom: 12,
+    flex: 1,
     flexDirection: 'row',
     overflow: 'hidden',
     shadowColor: '#000',
