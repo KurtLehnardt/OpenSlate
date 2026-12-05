@@ -10,11 +10,10 @@ import {
 } from 'react-native';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { supabase } from '../../lib/supabase';
+import { getRepos } from '../../lib/db/client';
 import { useDeleteRecipe } from '../../hooks/mutations/useMealMutations';
 import { useListsQuery } from '../../hooks/queries/useListsQuery';
 import { useHousehold } from '../../contexts/HouseholdContext';
-import { generateId } from '../../lib/utils';
 import { useAppTheme, colors as palette } from '../../theme';
 import { useContentStyle } from '../../components/layout/ScreenContainer';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
@@ -38,13 +37,8 @@ export default function RecipeDetailScreen() {
     queryKey: ['recipe', id],
     queryFn: async (): Promise<Recipe | null> => {
       if (!id) return null;
-      const { data, error } = await supabase
-        .from('recipes')
-        .select('*')
-        .eq('id', id)
-        .single();
-      if (error) throw error;
-      return data;
+      const repos = await getRepos();
+      return repos.recipes.get(id);
     },
     enabled: !!id,
   });
@@ -95,25 +89,27 @@ export default function RecipeDetailScreen() {
             if (addingToList) return;
             setAddingToList(true);
             try {
-              // One statement instead of N sequential mutations. The old loop
-              // awaited each insert in turn, so a failure part-way through left
-              // the list half-populated and the callback never returned to the
-              // caller with any indication of what happened.
-              const rows = ingredients.map((ingredient, index) => ({
-                id: generateId(),
-                list_id: defaultList.id,
-                text: [ingredient.quantity, ingredient.unit, ingredient.item]
-                  .filter(Boolean)
-                  .join(' '),
-                sort_order: (defaultList.items?.length ?? 0) + index,
-              }));
-
-              const { error } = await supabase.from('list_items').insert(rows);
-              if (error) throw error;
+              // One transaction: either every ingredient lands on the list or
+              // none does. Inside tx only the tx-bound repos are used.
+              const repos = await getRepos();
+              const added = await repos.tx(async (r) => {
+                const existing = await r.listItems.list(defaultList.id);
+                const start = existing.reduce((max, it) => Math.max(max, it.sort_order), -1) + 1;
+                let count = 0;
+                for (const ingredient of ingredients) {
+                  const text = [ingredient.quantity, ingredient.unit, ingredient.item]
+                    .filter(Boolean)
+                    .join(' ');
+                  if (!text) continue;
+                  await r.listItems.create({ list_id: defaultList.id, text, sort_order: start + count });
+                  count++;
+                }
+                return count;
+              });
 
               queryClient.invalidateQueries({ queryKey: ['lists', household?.id] });
               queryClient.invalidateQueries({ queryKey: ['list-detail', defaultList.id] });
-              Alert.alert('Added', `${rows.length} ingredients added to "${defaultList.name}".`);
+              Alert.alert('Added', `${added} ingredients added to "${defaultList.name}".`);
             } catch (err) {
               Alert.alert(
                 'Could not add ingredients',
@@ -153,14 +149,24 @@ export default function RecipeDetailScreen() {
         options={{
           title: recipe.title,
           headerRight: () => (
-            <TouchableOpacity
-              onPress={handleDelete}
-              style={styles.deleteButton}
-              accessibilityRole="button"
-              accessibilityLabel="Delete recipe"
-            >
-              <Text style={styles.deleteButtonText}>Delete</Text>
-            </TouchableOpacity>
+            <View style={styles.headerActions}>
+              <TouchableOpacity
+                onPress={() => router.push({ pathname: '/recipe/new', params: { edit: recipe.id } })}
+                style={styles.deleteButton}
+                accessibilityRole="button"
+                accessibilityLabel="Edit recipe"
+              >
+                <Text style={[styles.editButtonText, { color: accent }]}>Edit</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={handleDelete}
+                style={styles.deleteButton}
+                accessibilityRole="button"
+                accessibilityLabel="Delete recipe"
+              >
+                <Text style={styles.deleteButtonText}>Delete</Text>
+              </TouchableOpacity>
+            </View>
           ),
         }}
       />
@@ -352,6 +358,14 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     minHeight: 44,
     justifyContent: 'center',
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  editButtonText: {
+    fontSize: 15,
+    fontWeight: '500',
   },
   deleteButtonText: {
     fontSize: 15,
