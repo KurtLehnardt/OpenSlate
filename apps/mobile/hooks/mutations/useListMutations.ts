@@ -1,7 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { queueMutation } from '../../lib/offline-queue';
+import { getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
-import { generateId } from '../../lib/utils';
 
 export function useCreateList() {
   const queryClient = useQueryClient();
@@ -10,11 +9,8 @@ export function useCreateList() {
   return useMutation({
     mutationFn: async (name: string) => {
       if (!household?.id) throw new Error('No household');
-      await queueMutation({
-        table: 'lists',
-        operation: 'insert',
-        data: { id: generateId(), household_id: household.id, name },
-      });
+      const repos = await getRepos();
+      await repos.lists.create({ household_id: household.id, name });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['lists', household?.id] });
@@ -28,12 +24,8 @@ export function useUpdateList() {
 
   return useMutation({
     mutationFn: async ({ id, name }: { id: string; name: string }) => {
-      await queueMutation({
-        table: 'lists',
-        operation: 'update',
-        data: { name },
-        match: { id },
-      });
+      const repos = await getRepos();
+      await repos.lists.update(id, { name });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['lists', household?.id] });
@@ -47,12 +39,8 @@ export function useDeleteList() {
 
   return useMutation({
     mutationFn: async (listId: string) => {
-      await queueMutation({
-        table: 'lists',
-        operation: 'delete',
-        data: {},
-        match: { id: listId },
-      });
+      const repos = await getRepos();
+      await repos.lists.remove(listId);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['lists', household?.id] });
@@ -66,16 +54,8 @@ export function useAddItem() {
 
   return useMutation({
     mutationFn: async ({ listId, text, sortOrder }: { listId: string; text: string; sortOrder?: number }) => {
-      await queueMutation({
-        table: 'list_items',
-        operation: 'insert',
-        data: {
-          id: generateId(),
-          list_id: listId,
-          text,
-          sort_order: sortOrder ?? 0,
-        },
-      });
+      const repos = await getRepos();
+      await repos.listItems.create({ list_id: listId, text, sort_order: sortOrder });
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['lists', household?.id] });
@@ -90,12 +70,8 @@ export function useToggleItem() {
 
   return useMutation({
     mutationFn: async ({ itemId, checked, listId }: { itemId: string; checked: boolean; listId: string }) => {
-      await queueMutation({
-        table: 'list_items',
-        operation: 'update',
-        data: { checked },
-        match: { id: itemId },
-      });
+      const repos = await getRepos();
+      await repos.listItems.toggle(itemId, checked);
       return { listId };
     },
     onSuccess: (_data, variables) => {
@@ -111,12 +87,8 @@ export function useDeleteItem() {
 
   return useMutation({
     mutationFn: async ({ itemId, listId }: { itemId: string; listId: string }) => {
-      await queueMutation({
-        table: 'list_items',
-        operation: 'delete',
-        data: {},
-        match: { id: itemId },
-      });
+      const repos = await getRepos();
+      await repos.listItems.remove(itemId);
       return { listId };
     },
     onSuccess: (_data, variables) => {
@@ -132,14 +104,10 @@ export function useReorderItems() {
 
   return useMutation({
     mutationFn: async ({ items, listId }: { items: { id: string; sort_order: number }[]; listId: string }) => {
-      for (const item of items) {
-        await queueMutation({
-          table: 'list_items',
-          operation: 'update',
-          data: { sort_order: item.sort_order },
-          match: { id: item.id },
-        });
-      }
+      // One atomic renumbering; the repo keeps sort_order contiguous.
+      const orderedIds = [...items].sort((a, b) => a.sort_order - b.sort_order).map((i) => i.id);
+      const repos = await getRepos();
+      await repos.listItems.reorder(listId, orderedIds);
       return { listId };
     },
     onSuccess: (_data, variables) => {

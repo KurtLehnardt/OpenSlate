@@ -1,0 +1,200 @@
+import { randomUUID } from 'node:crypto'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Connection } from '../driver'
+import { createDriver } from '../driver'
+import { runMigrations } from '../migrations'
+import { createRepos } from './index'
+import { openNodeConnection } from '../testing/node-driver'
+import { createListItemsRepo } from './list-items'
+
+// lib/utils needs the React Native random-values polyfill; give it Node's.
+vi.mock('../../utils', () => ({ generateId: () => randomUUID() }))
+
+let conn: ReturnType<typeof openNodeConnection>
+let failBatchAfter: number | null
+let db: ReturnType<typeof createDriver>
+let items: ReturnType<typeof createListItemsRepo>
+
+beforeEach(async () => {
+  conn = openNodeConnection()
+  failBatchAfter = null
+  const wrapped: Connection = {
+    ...conn,
+    batch: async (sql, rows) => {
+      if (failBatchAfter === null) return conn.batch!(sql, rows)
+      await conn.batch!(sql, rows.slice(0, failBatchAfter))
+      throw new Error('disk on fire')
+    },
+  }
+  db = createDriver(wrapped)
+  await runMigrations(db)
+  await db.exec(`
+    INSERT INTO households (id, name) VALUES ('h1', 'Home');
+    INSERT INTO lists (id, household_id, name) VALUES ('L1', 'h1', 'Groceries'), ('L2', 'h1', 'Other');
+  `)
+  items = createListItemsRepo(db)
+})
+afterEach(() => conn.close())
+
+const texts = (rows: { text: string }[]) => rows.map((r) => r.text)
+
+async function seed(listId = 'L1') {
+  const ids: string[] = []
+  for (const text of ['milk', 'eggs', 'bread', 'tea']) ids.push((await items.create({ list_id: listId, text })).id)
+  return ids
+}
+
+describe('listItems.create / get / update / remove', () => {
+  it('stores an unchecked item, generates an id and appends it to its list', async () => {
+    const a = await items.create({ list_id: 'L1', text: 'milk' })
+    const b = await items.create({ list_id: 'L1', text: 'eggs' })
+    const other = await items.create({ list_id: 'L2', text: 'screws' })
+    expect(a.id).toMatch(/^[0-9a-f-]{36}$/)
+    expect(a).toMatchObject({ list_id: 'L1', text: 'milk', checked: false, sort_order: 0 })
+    expect(b.sort_order).toBe(1)
+    expect(other.sort_order).toBe(0) // numbering is per list
+    expect(await items.get(a.id)).toEqual(a)
+    expect(await items.get('nope')).toBeNull()
+  })
+
+  it('honours a supplied id, checked and sort_order', async () => {
+    const it1 = await items.create({ id: 'I', list_id: 'L1', text: 'x', checked: true, sort_order: 5 })
+    expect(it1).toMatchObject({ id: 'I', checked: true, sort_order: 5 })
+  })
+
+  it('rejects an item for a list that does not exist (foreign key)', async () => {
+    await expect(items.create({ list_id: 'ghost', text: 'x' })).rejects.toThrow()
+  })
+
+  it('edits the text and returns the stored record; null for an unknown id', async () => {
+    const a = await items.create({ list_id: 'L1', text: 'milk' })
+    const edited = await items.update(a.id, { text: 'oat milk' })
+    expect(edited).toMatchObject({ id: a.id, text: 'oat milk', checked: false, sort_order: 0 })
+    expect(await items.update('nope', { text: 'x' })).toBeNull()
+    expect(await items.update(a.id, {})).toMatchObject({ text: 'oat milk' })
+  })
+
+  it('remove reports whether a row went', async () => {
+    const a = await items.create({ list_id: 'L1', text: 'milk' })
+    expect(await items.remove(a.id)).toBe(true)
+    expect(await items.get(a.id)).toBeNull()
+    expect(await items.remove(a.id)).toBe(false)
+  })
+
+  it('lists items of one list by sort_order, ties by id', async () => {
+    await items.create({ id: 'b', list_id: 'L1', text: 'tie-b', sort_order: 2 })
+    await items.create({ id: 'a', list_id: 'L1', text: 'tie-a', sort_order: 2 })
+    await items.create({ list_id: 'L1', text: 'first', sort_order: 1 })
+    await items.create({ list_id: 'L2', text: 'foreign' })
+    expect(texts(await items.list('L1'))).toEqual(['first', 'tie-a', 'tie-b'])
+    expect(await items.list('empty')).toEqual([])
+  })
+})
+
+describe('listItems.toggle', () => {
+  it('sets checked on and off, changing nothing else', async () => {
+    const a = await items.create({ list_id: 'L1', text: 'milk', sort_order: 3 })
+    const on = await items.toggle(a.id, true)
+    expect(on).toMatchObject({ id: a.id, text: 'milk', checked: true, sort_order: 3 })
+    expect((await items.get(a.id))!.checked).toBe(true)
+    const off = await items.toggle(a.id, false)
+    expect(off!.checked).toBe(false)
+  })
+
+  it('returns null for an unknown id', async () => {
+    expect(await items.toggle('nope', true)).toBeNull()
+  })
+})
+
+describe('listItems.clearChecked', () => {
+  it('deletes only the checked items of that list and returns how many', async () => {
+    const [milk, eggs, bread] = await seed()
+    await items.toggle(milk, true)
+    await items.toggle(bread, true)
+    const foreign = await items.create({ list_id: 'L2', text: 'screws', checked: true })
+
+    expect(await items.clearChecked('L1')).toBe(2)
+    expect((await items.list('L1')).map((i) => i.id)).toEqual([eggs, expect.any(String)])
+    expect(texts(await items.list('L1'))).toEqual(['eggs', 'tea'])
+    expect(await items.get(foreign.id)).not.toBeNull()
+  })
+
+  it('returns 0 when nothing is checked', async () => {
+    await seed()
+    expect(await items.clearChecked('L1')).toBe(0)
+    expect(await items.list('L1')).toHaveLength(4)
+  })
+})
+
+describe('listItems.reorder', () => {
+  it('renumbers 0..n-1 in the given order', async () => {
+    const [milk, eggs, bread, tea] = await seed()
+    await items.reorder('L1', [tea, bread, milk, eggs])
+    const rows = await items.list('L1')
+    expect(texts(rows)).toEqual(['tea', 'bread', 'milk', 'eggs'])
+    expect(rows.map((r) => r.sort_order)).toEqual([0, 1, 2, 3])
+  })
+
+  it('closes gaps left by deletes and leaves other lists untouched', async () => {
+    const [milk, , bread] = await seed()
+    await items.create({ list_id: 'L2', text: 'screws', sort_order: 40 })
+    await items.remove((await items.list('L1'))[1].id) // gap at 1
+    await items.reorder('L1', [bread, milk])
+    expect((await items.list('L1')).map((r) => [r.text, r.sort_order])).toEqual([
+      ['bread', 0],
+      ['milk', 1],
+      ['tea', 2],
+    ])
+    expect((await items.list('L2'))[0].sort_order).toBe(40)
+  })
+
+  it('rolls back every change when a write fails half way', async () => {
+    const [milk, eggs, bread, tea] = await seed()
+    failBatchAfter = 2
+    await expect(items.reorder('L1', [tea, bread, eggs, milk])).rejects.toThrow('disk on fire')
+    failBatchAfter = null
+    const rows = await items.list('L1')
+    expect(texts(rows)).toEqual(['milk', 'eggs', 'bread', 'tea'])
+    expect(rows.map((r) => r.sort_order)).toEqual([0, 1, 2, 3])
+  })
+
+  it('rejects an id from another list or a duplicate, changing nothing', async () => {
+    const [milk, eggs] = await seed()
+    const foreign = await items.create({ list_id: 'L2', text: 'screws' })
+    await expect(items.reorder('L1', [eggs, foreign.id])).rejects.toThrow(/not an item/)
+    await expect(items.reorder('L1', [eggs, eggs, milk])).rejects.toThrow(/duplicate/)
+    expect(texts(await items.list('L1'))).toEqual(['milk', 'eggs', 'bread', 'tea'])
+    expect((await items.get(foreign.id))!.sort_order).toBe(0)
+  })
+
+  it('appends items it was not told about, keeping sort_order contiguous', async () => {
+    const [, , bread] = await seed()
+    await items.reorder('L1', [bread])
+    expect((await items.list('L1')).map((r) => [r.text, r.sort_order])).toEqual([
+      ['bread', 0],
+      ['milk', 1],
+      ['eggs', 2],
+      ['tea', 3],
+    ])
+  })
+
+  it('works on an empty list', async () => {
+    await items.reorder('L2', [])
+    expect(await items.list('L2')).toEqual([])
+  })
+})
+
+describe('inside repos.tx', () => {
+  it('rolls the create and the reorder back together when the transaction fails', async () => {
+    const repos = createRepos(db)
+    const [milk, eggs] = await seed()
+    await expect(
+      repos.tx(async (r) => {
+        await r.listItems.create({ list_id: 'L1', text: 'extra' })
+        await r.listItems.reorder('L1', [eggs, milk])
+        throw new Error('abort')
+      })
+    ).rejects.toThrow('abort')
+    expect(texts(await items.list('L1'))).toEqual(['milk', 'eggs', 'bread', 'tea'])
+  })
+})
