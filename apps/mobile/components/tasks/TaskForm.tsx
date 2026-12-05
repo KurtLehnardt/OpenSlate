@@ -15,6 +15,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { useAppTheme } from '../../theme';
 import { useCreateTask, useUpdateTask } from '../../hooks/mutations/useTaskMutations';
+import { ScreenContainer } from '../layout/ScreenContainer';
 import type { Task } from '@skylite/shared';
 
 interface TaskFormProps {
@@ -137,137 +138,145 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.form} keyboardShouldPersistTaps="handled">
-          {/* Title */}
-          <Text style={styles.label} accessibilityRole="text">Title</Text>
-          <TextInput
-            style={styles.input}
-            value={title}
-            onChangeText={setTitle}
-            placeholder="Task title"
-            accessibilityLabel="Task title"
-            autoFocus
-          />
+        {/* Fields capped at the 'form' width on iPad; the header stays full-width. */}
+        <ScreenContainer variant="form">
+          <ScrollView
+            style={styles.form}
+            contentContainerStyle={styles.formContent}
+            keyboardShouldPersistTaps="handled"
+            automaticallyAdjustKeyboardInsets
+          >
+            {/* Title */}
+            <Text style={styles.label} accessibilityRole="text">Title</Text>
+            <TextInput
+              style={styles.input}
+              value={title}
+              onChangeText={setTitle}
+              placeholder="Task title"
+              accessibilityLabel="Task title"
+              autoFocus
+            />
 
-          {/* Description */}
-          <Text style={styles.label}>Description</Text>
-          <TextInput
-            style={[styles.input, styles.textArea]}
-            value={description}
-            onChangeText={setDescription}
-            placeholder="Optional description"
-            accessibilityLabel="Task description"
-            multiline
-            numberOfLines={3}
-          />
+            {/* Description */}
+            <Text style={styles.label}>Description</Text>
+            <TextInput
+              style={[styles.input, styles.textArea]}
+              value={description}
+              onChangeText={setDescription}
+              placeholder="Optional description"
+              accessibilityLabel="Task description"
+              multiline
+              numberOfLines={3}
+            />
 
-          {/* Category */}
-          <Text style={styles.label}>Category</Text>
-          <TextInput
-            style={styles.input}
-            value={category}
-            onChangeText={setCategory}
-            placeholder="e.g. Chores, Homework"
-            accessibilityLabel="Task category"
-          />
+            {/* Category */}
+            <Text style={styles.label}>Category</Text>
+            <TextInput
+              style={styles.input}
+              value={category}
+              onChangeText={setCategory}
+              placeholder="e.g. Chores, Homework"
+              accessibilityLabel="Task category"
+            />
 
-          {/* Assigned Member */}
-          <Text style={styles.label}>Assign To</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.memberPicker}>
-            <TouchableOpacity
-              style={[
-                styles.memberChip,
-                !assignedMemberId && { backgroundColor: accent, borderColor: accent },
-              ]}
-              onPress={() => setAssignedMemberId('')}
-              accessibilityRole="button"
-              accessibilityLabel="Unassigned"
-              accessibilityState={{ selected: !assignedMemberId }}
-            >
-              <Text style={[styles.memberChipText, !assignedMemberId && styles.memberChipTextSelected]}>
-                Anyone
-              </Text>
-            </TouchableOpacity>
-            {members.map((member) => (
+            {/* Assigned Member */}
+            <Text style={styles.label}>Assign To</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.memberPicker}>
               <TouchableOpacity
-                key={member.id}
                 style={[
                   styles.memberChip,
-                  assignedMemberId === member.id && { backgroundColor: accent, borderColor: accent },
+                  !assignedMemberId && { backgroundColor: accent, borderColor: accent },
                 ]}
-                onPress={() => setAssignedMemberId(member.id)}
+                onPress={() => setAssignedMemberId('')}
                 accessibilityRole="button"
-                accessibilityLabel={member.name}
-                accessibilityState={{ selected: assignedMemberId === member.id }}
+                accessibilityLabel="Unassigned"
+                accessibilityState={{ selected: !assignedMemberId }}
               >
-                <View style={[styles.chipDot, { backgroundColor: member.color ?? colors.textTertiary }]} />
-                <Text
-                  style={[
-                    styles.memberChipText,
-                    assignedMemberId === member.id && styles.memberChipTextSelected,
-                  ]}
-                >
-                  {member.name}
+                <Text style={[styles.memberChipText, !assignedMemberId && styles.memberChipTextSelected]}>
+                  Anyone
                 </Text>
               </TouchableOpacity>
-            ))}
-          </ScrollView>
+              {members.map((member) => (
+                <TouchableOpacity
+                  key={member.id}
+                  style={[
+                    styles.memberChip,
+                    assignedMemberId === member.id && { backgroundColor: accent, borderColor: accent },
+                  ]}
+                  onPress={() => setAssignedMemberId(member.id)}
+                  accessibilityRole="button"
+                  accessibilityLabel={member.name}
+                  accessibilityState={{ selected: assignedMemberId === member.id }}
+                >
+                  <View style={[styles.chipDot, { backgroundColor: member.color ?? colors.textTertiary }]} />
+                  <Text
+                    style={[
+                      styles.memberChipText,
+                      assignedMemberId === member.id && styles.memberChipTextSelected,
+                    ]}
+                  >
+                    {member.name}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
 
-          {/* Star Value */}
-          <Text style={styles.label}>Star Value</Text>
-          <View style={styles.stepper}>
-            <TouchableOpacity
-              style={styles.stepperButton}
-              onPress={() => setStarValue(Math.max(1, starValue - 1))}
-              accessibilityRole="button"
-              accessibilityLabel="Decrease star value"
-              disabled={starValue <= 1}
-            >
-              <Ionicons name="remove" size={22} color={starValue <= 1 ? colors.textDisabled : accent} />
-            </TouchableOpacity>
-            <View style={styles.stepperValue} accessible accessibilityLabel={`${starValue} stars`}>
-              {Array.from({ length: starValue }, (_, i) => (
-                <Ionicons key={i} name="star" size={16} color={colors.warning} />
+            {/* Star Value */}
+            <Text style={styles.label}>Star Value</Text>
+            <View style={styles.stepper}>
+              <TouchableOpacity
+                style={styles.stepperButton}
+                onPress={() => setStarValue(Math.max(1, starValue - 1))}
+                accessibilityRole="button"
+                accessibilityLabel="Decrease star value"
+                disabled={starValue <= 1}
+              >
+                <Ionicons name="remove" size={22} color={starValue <= 1 ? colors.textDisabled : accent} />
+              </TouchableOpacity>
+              <View style={styles.stepperValue} accessible accessibilityLabel={`${starValue} stars`}>
+                {Array.from({ length: starValue }, (_, i) => (
+                  <Ionicons key={i} name="star" size={16} color={colors.warning} />
+                ))}
+              </View>
+              <TouchableOpacity
+                style={styles.stepperButton}
+                onPress={() => setStarValue(Math.min(5, starValue + 1))}
+                accessibilityRole="button"
+                accessibilityLabel="Increase star value"
+                disabled={starValue >= 5}
+              >
+                <Ionicons name="add" size={22} color={starValue >= 5 ? colors.textDisabled : accent} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Recurrence */}
+            <Text style={styles.label}>Recurrence</Text>
+            <View style={styles.recurrenceRow}>
+              {RECURRENCE_OPTIONS.map((option) => (
+                <TouchableOpacity
+                  key={option}
+                  style={[
+                    styles.recurrenceChip,
+                    recurrence === option && { backgroundColor: accent, borderColor: accent },
+                  ]}
+                  onPress={() => setRecurrence(option)}
+                  accessibilityRole="button"
+                  accessibilityLabel={option}
+                  accessibilityState={{ selected: recurrence === option }}
+                >
+                  <Text
+                    style={[
+                      styles.recurrenceChipText,
+                      recurrence === option && styles.recurrenceChipTextSelected,
+                    ]}
+                  >
+                    {option.charAt(0).toUpperCase() + option.slice(1)}
+                  </Text>
+                </TouchableOpacity>
               ))}
             </View>
-            <TouchableOpacity
-              style={styles.stepperButton}
-              onPress={() => setStarValue(Math.min(5, starValue + 1))}
-              accessibilityRole="button"
-              accessibilityLabel="Increase star value"
-              disabled={starValue >= 5}
-            >
-              <Ionicons name="add" size={22} color={starValue >= 5 ? colors.textDisabled : accent} />
-            </TouchableOpacity>
-          </View>
-
-          {/* Recurrence */}
-          <Text style={styles.label}>Recurrence</Text>
-          <View style={styles.recurrenceRow}>
-            {RECURRENCE_OPTIONS.map((option) => (
-              <TouchableOpacity
-                key={option}
-                style={[
-                  styles.recurrenceChip,
-                  recurrence === option && { backgroundColor: accent, borderColor: accent },
-                ]}
-                onPress={() => setRecurrence(option)}
-                accessibilityRole="button"
-                accessibilityLabel={option}
-                accessibilityState={{ selected: recurrence === option }}
-              >
-                <Text
-                  style={[
-                    styles.recurrenceChipText,
-                    recurrence === option && styles.recurrenceChipTextSelected,
-                  ]}
-                >
-                  {option.charAt(0).toUpperCase() + option.slice(1)}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </ScrollView>
+          </ScrollView>
+        </ScreenContainer>
       </View>
     </Modal>
   );
@@ -311,9 +320,12 @@ const styles = StyleSheet.create({
   saveTextDisabled: {
     color: '#CCC',
   },
+  // Horizontal padding comes from ScreenContainer (16pt on phones, as before).
   form: {
     flex: 1,
-    padding: 16,
+  },
+  formContent: {
+    paddingVertical: 16,
   },
   label: {
     fontSize: 14,

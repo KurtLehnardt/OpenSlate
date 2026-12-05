@@ -13,6 +13,7 @@ import { useRouter } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { useCreateRecipe } from '../../hooks/mutations/useMealMutations';
 import { useAppTheme, colors as palette } from '../../theme';
+import { useContentStyle } from '../../components/layout/ScreenContainer';
 import type { GeneratedRecipe, RecipeIngredient } from '@skylite/shared';
 
 /**
@@ -68,6 +69,7 @@ function parseGeneratedRecipe(payload: unknown): GeneratedRecipe | null {
 export default function GenerateRecipeScreen() {
   const router = useRouter();
   const { accent, colors } = useAppTheme();
+  const contentStyle = useContentStyle('form');
   const createRecipe = useCreateRecipe();
 
   const [cuisine, setCuisine] = useState('');
@@ -140,7 +142,12 @@ export default function GenerateRecipeScreen() {
 
   return (
     <View style={styles.container}>
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={[contentStyle, styles.scrollContent]}
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
+      >
         {!result ? (
           <>
             <Text style={styles.heading} accessibilityRole="header">
@@ -278,7 +285,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    padding: 16,
+    paddingVertical: 16,
     paddingBottom: 40,
   },
   heading: {

@@ -1,6 +1,7 @@
 import React from 'react';
 import { TouchableOpacity, Text, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
+import { useBreakpoint } from '../../hooks/useBreakpoint';
 import type { MealWithRecipe } from '../../hooks/queries/useMealsQuery';
 import type { MealType } from '@skylite/shared';
 
@@ -13,6 +14,8 @@ interface MealCellProps {
 
 function MealCellComponent({ meal, date, mealType, onAddMeal }: MealCellProps) {
   const router = useRouter();
+  const { breakpoint } = useBreakpoint();
+  const roomy = breakpoint !== 'compact';
 
   const handlePress = () => {
     if (meal?.recipe_id) {
@@ -25,24 +28,24 @@ function MealCellComponent({ meal, date, mealType, onAddMeal }: MealCellProps) {
   if (!meal) {
     return (
       <TouchableOpacity
-        style={[styles.cell, styles.emptyCell]}
+        style={[styles.cell, roomy && styles.cellRoomy, styles.emptyCell]}
         onPress={handlePress}
         accessibilityRole="button"
         accessibilityLabel={`Add ${mealType} for ${date}`}
       >
-        <Text style={styles.addText}>+ Add</Text>
+        <Text style={[styles.addText, roomy && styles.textRoomy]}>+ Add</Text>
       </TouchableOpacity>
     );
   }
 
   return (
     <TouchableOpacity
-      style={[styles.cell, styles.filledCell]}
+      style={[styles.cell, roomy && styles.cellRoomy, styles.filledCell]}
       onPress={handlePress}
       accessibilityRole="button"
       accessibilityLabel={`${mealType}: ${meal.title}`}
     >
-      <Text style={styles.mealTitle} numberOfLines={2}>
+      <Text style={[styles.mealTitle, roomy && styles.textRoomy]} numberOfLines={2}>
         {meal.title}
       </Text>
     </TouchableOpacity>
@@ -62,6 +65,12 @@ const styles = StyleSheet.create({
     marginHorizontal: 4,
     justifyContent: 'center',
     alignItems: 'center',
+  },
+  cellRoomy: {
+    minHeight: 72,
+  },
+  textRoomy: {
+    fontSize: 15,
   },
   emptyCell: {
     backgroundColor: '#F0F0F0',

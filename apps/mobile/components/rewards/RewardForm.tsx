@@ -15,6 +15,7 @@ import { Ionicons } from '@expo/vector-icons'
 import { supabase } from '../../lib/supabase'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
+import { useContentStyle } from '../layout/ScreenContainer'
 
 const MIN_STAR_COST = 1
 const MAX_STAR_COST = 100
@@ -40,6 +41,7 @@ interface RewardFormProps {
 export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
   const { household } = useHousehold()
   const { accent, colors } = useAppTheme()
+  const contentStyle = useContentStyle('form')
 
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
@@ -147,7 +149,12 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
           </TouchableOpacity>
         </View>
 
-        <ScrollView style={styles.form} keyboardShouldPersistTaps="handled">
+        <ScrollView
+          style={styles.form}
+          contentContainerStyle={[contentStyle, styles.formContent]}
+          keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets
+        >
           <Text style={styles.label}>Title</Text>
           <TextInput
             style={styles.input}
@@ -291,7 +298,10 @@ const styles = StyleSheet.create({
   },
   form: {
     flex: 1,
-    padding: 16,
+  },
+  formContent: {
+    paddingVertical: 16,
+    paddingBottom: 32,
   },
   label: {
     fontSize: 14,
