@@ -43,8 +43,9 @@ function easProjectId(): string {
  * This throws rather than defaulting, the same way `easProjectId()` does,
  * because there is no correct default:
  *   - a hardcoded origin is wrong for every deployment but one (SUBMIT.md
- *     already lists the hardcoded `https://skylite-delta.vercel.app` on the
- *     Devices screen among the known defects), and
+ *     already lists the Devices screen's single build-time origin, read from
+ *     `EXPO_PUBLIC_APP_URL` but shared by all households, among the known
+ *     defects), and
  *   - `http://localhost:3000`, the web app's fallback, is unreachable from a
  *     phone.
  * Failing at config time is loud; silently minting dead invite links is not.

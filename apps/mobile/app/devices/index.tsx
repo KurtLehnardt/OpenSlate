@@ -6,10 +6,15 @@ import {
   StyleSheet,
   Share,
 } from 'react-native'
+import Constants from 'expo-constants'
 import { Ionicons } from '@expo/vector-icons'
 import { useAppTheme } from '../../theme'
 
-const DISPLAY_URL = 'https://skylite-delta.vercel.app'
+// Set from EXPO_PUBLIC_APP_URL in app.config.ts (extra.appUrl).
+const DISPLAY_URL =
+  (Constants.expoConfig?.extra as { appUrl?: string } | undefined)?.appUrl ??
+  process.env.EXPO_PUBLIC_APP_URL ??
+  ''
 
 export default function WallDisplayScreen() {
   const { accent } = useAppTheme()
