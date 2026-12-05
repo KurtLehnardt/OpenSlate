@@ -8,12 +8,25 @@
  * schema. Everything else (created_at, completed_at, ...) is UTC ISO-8601 with
  * a 'Z' (`toIsoUtc`).
  *
- * TIMEZONE RULE: event wall-clock strings are in the HOUSEHOLD timezone
- * (households.timezone, an IANA name such as 'America/Denver'). Pass it as
- * the `tz` argument of toWallClock / parseWallClock wherever a Date (an
- * instant) is converted to or from an event time: screens, hooks and
- * notification scheduling. Without `tz` both helpers use the device's zone,
- * which is only right while the device is in the household's zone.
+ * TIMEZONE RULE: the HOUSEHOLD timezone (households.timezone, an IANA name
+ * such as 'America/Denver') is the only zone user-visible schedule data is
+ * read or written in. It applies to:
+ *   - events.start_time, end_time and original_start (and exdates and the
+ *     bounds of events.listRange);
+ *   - meals.date;
+ *   - household sleep_start / sleep_end;
+ *   - notification digest time and quiet hours;
+ *   - day boundaries for completionsSinceIso and uncomplete (what "today"
+ *     means for task completions).
+ * `tz` is a REQUIRED argument of toWallClock / parseWallClock: there is no
+ * silent device-zone default, because a device that travels (or a second
+ * household member in another zone) would shift every stored time. Pass
+ * households.timezone at every call site: screens, hooks and notification
+ * scheduling. When `tz` equals deviceTimeZone() the helpers use the Date
+ * getters and skip Intl entirely (the common case, and the one that works if
+ * Intl.DateTimeFormat#formatToParts misbehaves under Hermes); any other zone
+ * goes through Intl and throws a clear error if the engine returns anything
+ * other than finite integer fields.
  * Repositories never convert; they store and compare the strings as-is.
  * households.create fills households.timezone with deviceTimeZone().
  *
@@ -63,7 +76,18 @@ function fieldsIn(ms: number, tz: string): Fields {
     formatters.set(tz, f)
   }
   const parts = f.formatToParts(ms)
-  const num = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((p) => p.type === type)?.value)
+  const num = (type: Intl.DateTimeFormatPartTypes): number => {
+    const raw = parts.find((p) => p.type === type)?.value
+    // Number('') is 0 and Number(' ') is 0: require plain digits, then a finite integer.
+    const n = raw !== undefined && /^\d+$/.test(raw) ? Number(raw) : NaN
+    if (!Number.isFinite(n) || !Number.isInteger(n)) {
+      throw new Error(
+        `Intl.DateTimeFormat#formatToParts returned no usable '${type}' field for timeZone ${JSON.stringify(tz)} ` +
+          `(got ${JSON.stringify(raw)}); this JS engine cannot convert between time zones.`
+      )
+    }
+    return n
+  }
   // `% 24`: some engines print midnight as 24 even with hourCycle h23.
   return [num('year'), num('month'), num('day'), num('hour') % 24, num('minute'), num('second')]
 }
@@ -77,14 +101,24 @@ function utcOf([y, mo, d, h, mi, s]: Fields): number {
 
 const format = ([y, mo, d, h, mi, s]: Fields) => `${pad(y, 4)}-${pad(mo)}-${pad(d)}T${pad(h)}:${pad(mi)}:${pad(s)}`
 
+/** Reject a missing/empty zone (JS callers, `as any`) rather than guess the device's. */
+function assertTz(tz: unknown, who: string): asserts tz is string {
+  if (typeof tz !== 'string' || tz.length === 0) {
+    throw new Error(`${who} requires an IANA timezone (pass households.timezone); got ${JSON.stringify(tz)}.`)
+  }
+}
+
 /**
- * Format a Date as wall-clock time in `tz` (an IANA zone; pass
- * households.timezone), or in the device's zone when `tz` is omitted.
- * Throws on an invalid Date; an unknown zone throws a RangeError.
+ * Format a Date as wall-clock time in `tz`, an IANA zone: pass
+ * households.timezone (required, see the TIMEZONE RULE above). Uses the
+ * device-local getters, not Intl, when `tz` is the device's zone. Throws on
+ * an invalid Date or a missing `tz`; an unknown zone throws a RangeError; an
+ * engine whose Intl yields non-integer fields throws an Error.
  */
-export function toWallClock(date: Date, tz?: string): string {
+export function toWallClock(date: Date, tz: string): string {
   if (!(date instanceof Date) || Number.isNaN(date.getTime())) throw invalid(date, 'toWallClock date')
-  if (tz !== undefined) return format(fieldsIn(Math.floor(date.getTime() / 1000) * 1000, tz))
+  assertTz(tz, 'toWallClock')
+  if (tz !== deviceTimeZone()) return format(fieldsIn(Math.floor(date.getTime() / 1000) * 1000, tz))
   return format([date.getFullYear(), date.getMonth() + 1, date.getDate(), date.getHours(), date.getMinutes(), date.getSeconds()])
 }
 
@@ -118,17 +152,21 @@ const offsetAt = (ms: number, tz: string) => utcOf(fieldsIn(ms, tz)) - ms
 const DAY_MS = 86_400_000
 
 /**
- * Parse a wall-clock string as time in `tz` (an IANA zone; pass
- * households.timezone), or in the device's zone when `tz` is omitted. Throws
- * on a malformed string; an unknown zone throws a RangeError. Either way a
+ * Parse a wall-clock string as time in `tz`, an IANA zone: pass
+ * households.timezone (required, see the TIMEZONE RULE above). Uses the
+ * device-local Date constructor, not Intl, when `tz` is the device's zone.
+ * Throws on a malformed string or a missing `tz`; an unknown zone throws a
+ * RangeError; an engine whose Intl yields non-integer fields throws an
+ * Error. Either way a
  * time skipped by a spring-forward DST jump resolves the way `Date` does
  * (moved forward by the jump); an ambiguous fall-back time resolves to its
  * first occurrence.
  */
-export function parseWallClock(value: string, tz?: string): Date {
+export function parseWallClock(value: string, tz: string): Date {
   assertWallClock(value, 'parseWallClock value')
+  assertTz(tz, 'parseWallClock')
   const [y, mo, d, h, mi, s] = WALL_CLOCK_RE.exec(value)!.slice(1).map(Number)
-  if (tz !== undefined) {
+  if (tz !== deviceTimeZone()) {
     const wall = utcOf([y, mo, d, h, mi, s])
     // The offsets on either side of any transition near this time (zones
     // never change offset twice within a day).

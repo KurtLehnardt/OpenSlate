@@ -4,11 +4,22 @@ import { runMigrations } from './migrations'
 import { openNodeDriver } from './testing/node-driver'
 
 // The Keychain, as a Map. deleteItemAsync can be made to fail.
-const secure = vi.hoisted(() => ({ store: new Map<string, string>(), failDelete: false }))
+// iOS deleteItemAsync ignores SecItemDelete's result, so `silentDeleteFailure`
+// models a delete that resolves without removing anything.
+const secure = vi.hoisted(() => ({
+  store: new Map<string, string>(),
+  failDelete: false,
+  silentDeleteFailure: false,
+  failGet: false,
+}))
 vi.mock('expo-secure-store', () => ({
   deleteItemAsync: async (key: string) => {
     if (secure.failDelete) throw new Error('errSecInteractionNotAllowed')
-    secure.store.delete(key)
+    if (!secure.silentDeleteFailure) secure.store.delete(key)
+  },
+  getItemAsync: async (key: string) => {
+    if (secure.failGet) throw new Error('errSecInteractionNotAllowed')
+    return secure.store.get(key) ?? null
   },
 }))
 
@@ -69,6 +80,23 @@ describe('kv', () => {
     expect(seen).toEqual([KV_TABLE])
   })
 
+  it('emits nothing when kvSet writes the value already stored', async () => {
+    await kvSet(db, KV_KEYS.currentMemberId, 'm1')
+    await nextTick()
+    const seen: string[] = []
+    const off = subscribe((t) => seen.push(t))
+    await kvSet(db, KV_KEYS.currentMemberId, 'm1') // unchanged
+    await nextTick()
+    expect(seen).toEqual([])
+    await kvSet(db, KV_KEYS.currentMemberId, 'm2') // changed
+    await nextTick()
+    await kvSet(db, KV_KEYS.currentMemberId, 'm2') // unchanged again
+    await nextTick()
+    off()
+    expect(seen).toEqual([KV_TABLE])
+    expect(await kvGet(db, KV_KEYS.currentMemberId)).toBe('m2')
+  })
+
   it('clearSecureKeys deletes every SECURE_KEYS entry and nothing else', async () => {
     for (const k of Object.values(SECURE_KEYS)) secure.store.set(k, 'old')
     secure.store.set('supabase.session', 'keep')
@@ -91,15 +119,66 @@ describe('kv', () => {
     secure.store.clear()
   })
 
-  it('ensureFreshInstallSecureReset leaves the flag unset when SecureStore fails, so it retries', async () => {
+  it('ensureFreshInstallSecureReset does not throw or set the flag when SecureStore rejects, and retries later', async () => {
+    secure.store.set(SECURE_KEYS.pinHash, 'old-hash')
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     secure.failDelete = true
     try {
-      await expect(ensureFreshInstallSecureReset(db)).rejects.toThrow(/errSec/)
+      await expect(ensureFreshInstallSecureReset(db)).resolves.toBe(false)
     } finally {
       secure.failDelete = false
     }
+    expect(err).toHaveBeenCalled()
+    err.mockRestore()
     expect(await kvGet(db, KV_KEYS.secureResetDone)).toBeNull()
     expect(await ensureFreshInstallSecureReset(db)).toBe(true)
+    expect(secure.store.size).toBe(0)
+    expect(await kvGet(db, KV_KEYS.secureResetDone)).toBe('1')
+  })
+
+  it('ensureFreshInstallSecureReset does not throw when the verification read fails', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    secure.failGet = true
+    try {
+      await expect(ensureFreshInstallSecureReset(db)).resolves.toBe(false)
+    } finally {
+      secure.failGet = false
+      err.mockRestore()
+    }
+    expect(await kvGet(db, KV_KEYS.secureResetDone)).toBeNull()
+    expect(await ensureFreshInstallSecureReset(db)).toBe(true)
+  })
+
+  it('ensureFreshInstallSecureReset verifies the delete: a silently ignored delete leaves the flag unset', async () => {
+    for (const k of Object.values(SECURE_KEYS)) secure.store.set(k, 'old')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    secure.silentDeleteFailure = true
+    try {
+      expect(await ensureFreshInstallSecureReset(db)).toBe(false)
+      expect(await kvGet(db, KV_KEYS.secureResetDone)).toBeNull()
+      expect(secure.store.size).toBe(Object.keys(SECURE_KEYS).length)
+    } finally {
+      secure.silentDeleteFailure = false
+      warn.mockRestore()
+    }
+    // Next launch the Keychain cooperates: reset completes and the flag is set.
+    expect(await ensureFreshInstallSecureReset(db)).toBe(true)
+    expect(secure.store.size).toBe(0)
+    expect(await kvGet(db, KV_KEYS.secureResetDone)).toBe('1')
+  })
+
+  it('ensureFreshInstallSecureReset leaves the flag unset when even one key survives', async () => {
+    secure.store.set(SECURE_KEYS.pinLockedUntil, '2099-01-01T00:00:00.000Z')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    secure.silentDeleteFailure = true
+    try {
+      expect(await ensureFreshInstallSecureReset(db)).toBe(false)
+    } finally {
+      secure.silentDeleteFailure = false
+      warn.mockRestore()
+    }
+    expect(await kvGet(db, KV_KEYS.secureResetDone)).toBeNull()
+    secure.store.clear()
   })
 
   it('keeps key names unique and SecureStore-safe', () => {
