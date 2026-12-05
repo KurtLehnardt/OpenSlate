@@ -16,21 +16,22 @@ Requirements verified against:
 
 ## 1. Audit — what is in `assets/images/` today
 
-Measured directly from the PNG headers and by rendering each file.
+Real icons now exist, rendered from the web `icon.svg` (white letter "S" on
+`#3B82F6`). They are a **letter-S stopgap**: the designer mark in section 2 is
+still open and should replace them before launch.
 
-| File | Dimensions | Colour type | Size | What it actually is |
-|---|---|---|---|---|
-| `icon.png` | 1024×1024 | RGB, **no alpha** | 5,336 B | **A flat, featureless `#3B82F6` blue square.** No artwork whatsoever. |
-| `adaptive-icon.png` | 1024×1024 | RGB, no alpha | 5,336 B | **Byte-identical to `icon.png`** (same MD5, `8754c00b…`). |
-| `notification-icon.png` | 96×96 | RGB, **no alpha** | 221 B | The same flat blue square, smaller. |
-| `splash-icon.png` | 1284×2778 | RGB, no alpha | 16,229 B | The same flat blue, at phone-screen aspect. |
-| `skylite.png` | 1190×1184 | RGBA | 928 KB | A real illustration: a calendar sheet with tick boxes, a clock, and four family figures, on a rounded blue tile with a drop shadow. |
-| `skylite-dark.png` | 1242×1250 | RGBA | 1,026 KB | The same illustration on a dark tile. |
+| File | Dimensions | Colour type | What it is |
+|---|---|---|---|
+| `icon.png` | 1024×1024 | RGB, **no alpha** | Full-bleed `#3B82F6` with a centred white "S". |
+| `adaptive-icon.png` | 1024×1024 | RGBA | Foreground only: white "S" (~540 px tall, centred) on transparent. Background colour comes from `android.adaptiveIcon.backgroundColor: '#3B82F6'`. |
+| `notification-icon.png` | 96×96 | RGBA | White "S" (~80 px tall) on transparent, so Android gets a real alpha silhouette. |
+| `splash-icon.png` | 1024×1024 | RGBA | Centred `#3B82F6` tile (400 px, about 39% of the canvas) with a white "S", transparent surround. |
+| `skylite.png` | 1190×1184 | RGBA | A real illustration: a calendar sheet with tick boxes, a clock, and four family figures, on a rounded blue tile with a drop shadow. |
+| `skylite-dark.png` | 1242×1250 | RGBA | The same illustration on a dark tile. |
 
-**Every asset the app config actually references is a solid blue rectangle.**
-The app currently has no icon, no adaptive icon, no notification icon, and no
-splash art — only placeholders. Apple lists placeholder content among its named
-rejection causes (Guideline 2.1), and a blank icon does not survive review.
+Apple lists placeholder content among its named rejection causes
+(Guideline 2.1). The letter-S stopgap is no longer a blank square, but a
+designer-made mark is still open work.
 
 ### Are `skylite.png` / `skylite-dark.png` usable?
 
@@ -53,13 +54,13 @@ needs to be redrawn as clean vector art with one dominant shape.
 
 ### One genuine bug hiding in this list
 
-`notification-icon.png` is **opaque RGB with no alpha channel**. Android
+*Fixed by the stopgap icon set; kept as the rationale for the alpha requirement.* The old `notification-icon.png` was **opaque RGB with no alpha channel**. Android
 renders a notification small-icon as a *silhouette from the alpha channel* —
 every non-transparent pixel becomes solid white. An opaque square therefore
 renders as **a plain white square in the status bar** on every Android
 notification. This is not a store-policy problem; it is a visible defect
-waiting for the first push notification. The replacement must be a white
-glyph on a fully transparent background.
+waiting for the first push notification. The replacement is a white glyph
+on a fully transparent background, which the stopgap now is.
 
 ---
 
@@ -84,7 +85,7 @@ glyph on a fully transparent background.
 | # | File | Size | Format | Alpha | Notes |
 |---|---|---|---|---|---|
 | 1 | `assets/images/icon.png` | **1024×1024** | PNG | **NO alpha — flatten onto an opaque background** | The iOS App Store icon. Xcode generates every smaller iOS size from this one. Square corners. |
-| 2 | `assets/images/adaptive-icon.png` | **1024×1024** | PNG | **YES — transparent background required** | The Android adaptive-icon **foreground layer only**: the logo mark, transparent everywhere else. The background comes from `android.adaptiveIcon.backgroundColor`, currently `#ffffff` — change that to the brand colour if the mark is light. |
+| 2 | `assets/images/adaptive-icon.png` | **1024×1024** | PNG | **YES — transparent background required** | The Android adaptive-icon **foreground layer only**: the logo mark, transparent everywhere else. The background comes from `android.adaptiveIcon.backgroundColor`, now `#3B82F6` (the brand blue) because the mark is white. |
 | 3 | `assets/images/notification-icon.png` | **96×96** (xxhdpi; 24×24 dp) | PNG | **YES — required** | A **pure white** glyph on a fully transparent background. Android discards all colour and uses only the alpha channel. Tint comes from the plugin's `color: '#3B82F6'`. |
 | 4 | `assets/images/splash-icon.png` | 1024×1024 (or ~1284 wide) | PNG | Either | The centred logo mark shown on launch — **not** a full-screen image. `resizeMode: 'contain'` scales it; `backgroundColor: '#ffffff'` fills the rest. The current 1284×2778 file is a full-screen blue rectangle, which is why launch is a blank blue screen. |
 | 5 | Play Store icon | **512×512** | **32-bit PNG with alpha** | Yes (but visually opaque) | Uploaded to Play Console, **not** stored in the repo. sRGB, **max 1024 KB**. Square — Play applies a corner radius of ~30% (≈154 px) and its own shadow. Transparent regions render as the Play UI background, so keep it visually opaque. |
