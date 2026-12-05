@@ -1,5 +1,5 @@
 import React, { useRef, useCallback } from 'react';
-import { View, Text, StyleSheet, Animated, TouchableOpacity, ActionSheetIOS, Platform, Alert } from 'react-native';
+import { View, Text, StyleSheet, Animated, TouchableOpacity, ActionSheetIOS, Platform, Alert, findNodeHandle } from 'react-native';
 import { Swipeable } from 'react-native-gesture-handler';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -22,6 +22,8 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
   const completeTask = useCompleteTask();
   const deleteTask = useDeleteTask();
   const swipeableRef = useRef<Swipeable>(null);
+  // iPad shows the action sheet as a popover, which needs a view to point at.
+  const cardRef = useRef<React.ComponentRef<typeof TouchableOpacity>>(null);
   const starAnim = useRef(new Animated.Value(0)).current;
   // Guards the window between the tap and the mutation settling. `isPending`
   // alone is not enough: it is still false on the synchronous second call.
@@ -72,8 +74,9 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
     const destructiveIndex = options.indexOf('Delete');
 
     if (Platform.OS === 'ios') {
+      const anchor = Platform.isPad ? findNodeHandle(cardRef.current) ?? undefined : undefined;
       ActionSheetIOS.showActionSheetWithOptions(
-        { options, cancelButtonIndex: cancelIndex, destructiveButtonIndex: destructiveIndex },
+        { options, cancelButtonIndex: cancelIndex, destructiveButtonIndex: destructiveIndex, anchor },
         (buttonIndex) => {
           const selected = options[buttonIndex];
           if (selected === 'Mark Done') handleComplete();
@@ -136,6 +139,7 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
       }}
     >
       <TouchableOpacity
+        ref={cardRef}
         style={[styles.card, task.isCompletedToday && styles.cardCompleted]}
         onPress={handlePress}
         activeOpacity={0.7}
@@ -195,14 +199,21 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
  * chips, form open/close) and each row otherwise re-runs its swipe/animation
  * setup. Callers must pass a stable `onEdit`.
  */
+/** Horizontal room around the card for its shadow (radius 3), see styles.card. */
+export const TASK_CARD_SHADOW_BLEED = 4;
+
 export const TaskCard = React.memo(TaskCardComponent);
 
 const styles = StyleSheet.create({
+  // Small horizontal margin so the Swipeable container (overflow: hidden)
+  // does not clip the card's side shadows. The Tasks screen subtracts it from
+  // its side padding and adds it to the cell width, so the visible card lines
+  // up as before (16pt side inset on phones).
   card: {
     backgroundColor: '#FFFFFF',
     borderRadius: 12,
     padding: 16,
-    marginHorizontal: 16,
+    marginHorizontal: TASK_CARD_SHADOW_BLEED,
     marginVertical: 6,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 1 },
@@ -286,7 +297,7 @@ const styles = StyleSheet.create({
     width: 80,
     borderRadius: 12,
     marginVertical: 6,
-    marginRight: 16,
+    marginRight: TASK_CARD_SHADOW_BLEED,
   },
   completeActionText: {
     color: '#FFF',
