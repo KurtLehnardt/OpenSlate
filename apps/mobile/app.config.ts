@@ -5,17 +5,20 @@ import { ExpoConfig, ConfigContext } from 'expo/config'
  * one it rejects and push notifications silently never work. It used to be the
  * literal string `'your-project-id'`.
  *
- * Get it from `eas init` (or `eas project:info`) once an Expo account exists,
- * then put it in `apps/mobile/.env` as:
+ * Get it from the project page on expo.dev (or `eas project:info`) once an Expo
+ * account exists, then put it in `apps/mobile/.env` as:
  *   EXPO_PUBLIC_EAS_PROJECT_ID=<uuid>
+ * eas-cli ignores `.env` (it sets EXPO_NO_DOTENV=1), so also export it in the
+ * shell before running any `eas` command.
  */
 function easProjectId(): string {
   const projectId = process.env.EXPO_PUBLIC_EAS_PROJECT_ID
 
   if (!projectId) {
     throw new Error(
-      'EXPO_PUBLIC_EAS_PROJECT_ID is not set. Run `eas init` to create the ' +
-        'project, then add EXPO_PUBLIC_EAS_PROJECT_ID=<uuid> to apps/mobile/.env. ' +
+      'EXPO_PUBLIC_EAS_PROJECT_ID is not set. Create the project at expo.dev ' +
+        '(slug skylite) or run `eas init`, then set EXPO_PUBLIC_EAS_PROJECT_ID ' +
+        'in apps/mobile/.env AND export it in your shell for eas-cli. ' +
         'Push notifications cannot work without it.'
     )
   }

@@ -70,7 +70,7 @@
     "production": {
       // `appleId` (the Apple ID email) is deliberately not stored in this file.
       // Export EXPO_APPLE_ID in your shell before `eas submit`, or let the EAS
-      // CLI prompt for it (Step 4 of apps/mobile/SUBMIT.md).
+      // CLI prompt for it (SUBMIT.md, "2.4 Collect the values" and "Phase 5 — Submit").
       //   ascAppId    — App Store Connect > your app > App Information >
       //                 "Apple ID" (a ~10-digit number, not the email).
       //   appleTeamId — developer.apple.com/account > Membership details >
