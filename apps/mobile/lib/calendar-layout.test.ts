@@ -123,19 +123,21 @@ describe('selectedDayQueryRange', () => {
 
   it('is null when the browsed month already covers the selected day', () => {
     expect(selectedDayQueryRange(new Date(2026, 5, 15), june)).toBeNull()
-    // Overflow days inside the 7-day buffer are covered too.
-    expect(selectedDayQueryRange(new Date(2026, 4, 28), june)).toBeNull()
+    expect(selectedDayQueryRange(new Date(2026, 5, 1), june)).toBeNull()
+    // Leading overflow days need their own 7-day look-back, which the month
+    // query only provides from the 1st onwards.
+    expect(selectedDayQueryRange(new Date(2026, 4, 28), june)).not.toBeNull()
   })
 
   it('returns a padded one-day range when the selected day is outside the month', () => {
     const selected = new Date(2025, 5, 15)
     const r = selectedDayQueryRange(selected, june)
     expect(r).toEqual(dayQueryRange(selected))
-    expect(new Date(r!.start)).toEqual(new Date(2025, 5, 14))
+    expect(new Date(r!.start)).toEqual(new Date(2025, 5, 8))
     expect(new Date(r!.end)).toEqual(new Date(2025, 5, 17))
   })
 
-  it('never widens the month range: browsing 12 months away still fetches one month plus one day', () => {
+  it('never widens the month range: browsing 12 months away still fetches one month plus one padded day', () => {
     const today = new Date(2026, 0, 10)
     for (let delta = 0; delta <= 12; delta++) {
       const month = monthQueryRange(new Date(2026, delta, 1))
@@ -143,7 +145,7 @@ describe('selectedDayQueryRange', () => {
       expect(spanDays).toBeLessThanOrEqual(31 + 14 + 1)
       const day = selectedDayQueryRange(today, month)
       if (day) {
-        expect((Date.parse(day.end) - Date.parse(day.start)) / 86_400_000).toBeCloseTo(3, 0)
+        expect((Date.parse(day.end) - Date.parse(day.start)) / 86_400_000).toBeCloseTo(9, 0)
       }
     }
   })
@@ -201,8 +203,32 @@ describe('eventsOnDay', () => {
   })
 })
 
+describe('multi-day events in the selected-day pane', () => {
+  const selected = new Date(2026, 2, 31)
+  const range = dayQueryRange(selected)
+  const inRange = (iso: string) => Date.parse(iso) >= Date.parse(range.start) && Date.parse(iso) <= Date.parse(range.end)
+  const trip = { id: 'trip', start_time: new Date(2026, 2, 25, 9).toISOString(), end_time: new Date(2026, 3, 5, 17).toISOString() }
+  const past = { id: 'past', start_time: new Date(2026, 2, 18, 9).toISOString(), end_time: new Date(2026, 2, 20, 17).toISOString() }
+
+  it('fetches a trip that started Mar 25 when Mar 31 is selected, and shows it', () => {
+    expect(inRange(trip.start_time)).toBe(true)
+    expect(eventsOnDay([trip], selected).map((e) => e.id)).toEqual(['trip'])
+  })
+
+  it('does not show an event that ended Mar 20', () => {
+    expect(eventsOnDay([trip, past], selected).map((e) => e.id)).toEqual(['trip'])
+  })
+
+  it('still fetches the trip when the month query is far away (May)', () => {
+    const may = monthQueryRange(new Date(2026, 4, 1))
+    const day = selectedDayQueryRange(selected, may)
+    expect(day).not.toBeNull()
+    expect(Date.parse(trip.start_time)).toBeGreaterThanOrEqual(Date.parse(day!.start))
+  })
+})
+
 describe('FLOATING_BUTTON_CLEARANCE', () => {
-  it('clears a 56pt floating button plus a 16pt margin', () => {
-    expect(FLOATING_BUTTON_CLEARANCE).toBeGreaterThanOrEqual(56 + 16)
+  it('clears the floating button (24pt bottom + 56pt tall) plus a 16pt gap', () => {
+    expect(FLOATING_BUTTON_CLEARANCE).toBe(24 + 56 + 16)
   })
 })

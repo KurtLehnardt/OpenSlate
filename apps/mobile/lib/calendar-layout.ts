@@ -31,9 +31,10 @@ const CHIP_CELL_FOOTER = 14
 
 /**
  * Space kept clear under the month grid at medium and expanded, where rows
- * fill the height: the 56pt floating buttons plus a 16pt margin.
+ * fill the height: the floating button (24pt from the bottom, 56pt tall, so
+ * 80pt) plus a 16pt gap.
  */
-export const FLOATING_BUTTON_CLEARANCE = 72
+export const FLOATING_BUTTON_CLEARANCE = 96
 
 export type MonthCellMode = 'chips' | 'dots'
 
@@ -110,12 +111,15 @@ export function monthQueryRange(month: Date): DateRange {
 }
 
 /**
- * Events query range for a single day, padded by one day on each side so the
- * household-timezone filter still sees events whose stored instant falls on a
- * neighbouring device-local day.
+ * Events query range for a single day. The end is padded by one day (and the
+ * start by one day, within the buffer below) so the household-timezone filter
+ * still sees events whose stored instant falls on a neighbouring device-local
+ * day. The start is padded back by 7 days, the same buffer the month query
+ * uses, because the query matches on `start_time`: multi-day events that began
+ * earlier but still overlap the day would otherwise be dropped.
  */
 export function dayQueryRange(day: Date): DateRange {
-  const start = new Date(day.getFullYear(), day.getMonth(), day.getDate() - 1)
+  const start = new Date(day.getFullYear(), day.getMonth(), day.getDate() - 7)
   const end = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 2)
   return { start: start.toISOString(), end: end.toISOString() }
 }
