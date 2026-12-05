@@ -1,8 +1,11 @@
 import type { Driver } from '../driver'
-import { notImplemented } from './not-implemented'
+import { queryMemberBalance, queryStarBalances } from '../queries/balances'
 import type { BalancesRepo } from './types'
 
-/** Placeholder until the balances repository lands; every method rejects. */
-export function createBalancesRepo(_d: Driver): BalancesRepo {
-  return notImplemented<BalancesRepo>('balances')
+/** Read-only; the SQL lives in lib/db/queries/balances.ts. */
+export function createBalancesRepo(d: Driver): BalancesRepo {
+  return {
+    forHousehold: (householdId) => queryStarBalances(d, householdId),
+    forMember: (memberId) => queryMemberBalance(d, memberId),
+  }
 }

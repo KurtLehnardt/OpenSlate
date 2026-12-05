@@ -5,12 +5,13 @@ type Params = (string | number | null | Uint8Array)[]
 
 // expo-sqlite's async API, backed by node:sqlite so the real expo-driver code
 // (including its prepareAsync batch path) runs under vitest.
-const native = vi.hoisted(() => ({ prepares: 0, finalized: 0, runs: 0, deleted: [] as string[] }))
+const native = vi.hoisted(() => ({ prepares: 0, finalized: 0, runs: 0, deleted: [] as string[], opens: [] as unknown[][] }))
 
 vi.mock('expo-sqlite', async () => {
   const { DatabaseSync } = await import('node:sqlite')
   return {
-    openDatabaseAsync: async () => {
+    openDatabaseAsync: async (...args: unknown[]) => {
+      native.opens.push(args)
       const db = new DatabaseSync(':memory:')
       return {
         execAsync: async (sql: string) => db.exec(sql),
@@ -53,6 +54,12 @@ describe('expo driver', () => {
     expect(native.prepares).toBe(5)
     expect(native.finalized).toBe(native.prepares) // finalized even when a row fails
     expect(native.runs).toBe(runsBefore) // no per-row runAsync
+  })
+
+  it('opens its own native connection (useNewConnection), never a shared cached one', async () => {
+    native.opens.length = 0
+    await openExpoDriver()
+    expect(native.opens).toEqual([['openslate.db', { useNewConnection: true }]])
   })
 
   it('applies the connection pragmas (foreign keys on)', async () => {

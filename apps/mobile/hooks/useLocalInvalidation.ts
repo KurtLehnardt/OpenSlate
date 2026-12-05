@@ -1,0 +1,111 @@
+import { useEffect, useRef } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { ALL_TABLES, subscribe } from '../lib/db/bus'
+
+/**
+ * Query key prefixes that read each local table. The local successor of
+ * TABLE_QUERY_KEYS in hooks/useRealtime.ts (same keys), with these changes:
+ *   - no synced_events: external calendars are dropped locally
+ *   - members: events.listRange joins member name/color, and balances and
+ *     task/reward screens show members, so a member change refreshes those
+ *   - task_completions / tasks also refresh the task detail screen
+ *     (['task', id], ['task-completions', id] in app/task/[id].tsx)
+ *
+ * Keys in use (hooks/queries/*, app/task/[id].tsx):
+ *   ['events', householdId, start, end]   ['event', id]
+ *   ['tasks', householdId, tz]            ['task', id]   ['task-completions', id]
+ *   ['star-balances', householdId]
+ *   ['lists', householdId]                ['list-detail', listId]
+ *   ['meals', householdId, start, end]
+ *   ['recipes', householdId]              ['recipe', id]
+ *   ['rewards', householdId]              ['reward-redemptions', householdId]
+ */
+export const LOCAL_TABLE_QUERY_KEYS: Readonly<Record<string, readonly string[]>> = {
+  events: ['events', 'event'],
+  tasks: ['tasks', 'task', 'star-balances'],
+  task_completions: ['tasks', 'task', 'task-completions', 'star-balances', 'rewards', 'reward-redemptions'],
+  lists: ['lists', 'list-detail'],
+  list_items: ['lists', 'list-detail'],
+  meals: ['meals'],
+  recipes: ['recipes', 'recipe', 'meals'],
+  rewards: ['rewards', 'reward-redemptions'],
+  reward_redemptions: ['rewards', 'reward-redemptions', 'star-balances'],
+  members: ['events', 'event', 'tasks', 'task', 'star-balances', 'rewards', 'reward-redemptions'],
+}
+
+/** Tables whose data lives in HouseholdContext rather than TanStack Query. */
+export const HOUSEHOLD_CONTEXT_TABLES: readonly string[] = ['households', 'members']
+
+export interface InvalidationPlan {
+  /** Query key prefixes to invalidate, each once. */
+  keys: string[]
+  /** True when HouseholdContext must refetch. */
+  household: boolean
+}
+
+/**
+ * Pure: the invalidations a set of changed tables (as delivered by the db
+ * bus, ALL_TABLES included) calls for. Unknown tables (kv, change_log,
+ * notification_prefs) map to nothing.
+ */
+export function planInvalidation(tables: Iterable<string>): InvalidationPlan {
+  const keys = new Set<string>()
+  let household = false
+  for (const table of tables) {
+    if (table === ALL_TABLES) {
+      for (const k of Object.values(LOCAL_TABLE_QUERY_KEYS)) k.forEach((key) => keys.add(key))
+      household = true
+      continue
+    }
+    LOCAL_TABLE_QUERY_KEYS[table]?.forEach((key) => keys.add(key))
+    if (HOUSEHOLD_CONTEXT_TABLES.includes(table)) household = true
+  }
+  return { keys: [...keys], household }
+}
+
+export interface LocalInvalidationOptions {
+  /** Called when households/members changed (HouseholdContext refetch). */
+  onHouseholdChange?: () => void
+}
+
+/**
+ * Subscribes to the local db bus and invalidates the TanStack Query keys that
+ * read each changed table. The bus already coalesces a tick's emits; the
+ * tables of one flush are gathered here and invalidated together, each key
+ * once. Mount once, inside QueryClientProvider (wired in by a later task).
+ */
+export function useLocalInvalidation(opts: LocalInvalidationOptions = {}): void {
+  const queryClient = useQueryClient()
+  const onHouseholdChangeRef = useRef(opts.onHouseholdChange)
+
+  useEffect(() => {
+    onHouseholdChangeRef.current = opts.onHouseholdChange
+  }, [opts.onHouseholdChange])
+
+  useEffect(() => {
+    let batch: Set<string> | null = null
+    let active = true
+
+    const unsubscribe = subscribe((table) => {
+      if (batch) {
+        batch.add(table)
+        return
+      }
+      batch = new Set([table])
+      // The bus delivers one flush synchronously; collect it, then act once.
+      queueMicrotask(() => {
+        const tables = batch ?? new Set<string>()
+        batch = null
+        if (!active) return
+        const plan = planInvalidation(tables)
+        for (const key of plan.keys) void queryClient.invalidateQueries({ queryKey: [key] })
+        if (plan.household) onHouseholdChangeRef.current?.()
+      })
+    })
+
+    return () => {
+      active = false
+      unsubscribe()
+    }
+  }, [queryClient])
+}

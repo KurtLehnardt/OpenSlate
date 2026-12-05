@@ -43,6 +43,11 @@ export interface Driver {
    * under `Promise.all`) run one after the other, each in its own savepoint.
    * Statements still in flight when `fn` settles are awaited before COMMIT or
    * ROLLBACK, and the transaction driver rejects every call after that.
+   *
+   * If SQLite rolls the whole transaction back by itself (disk full, I/O
+   * error, RAISE(ROLLBACK)) a savepoint rollback fails; the savepoint's
+   * original error is rethrown, every later call on any driver of that
+   * transaction rejects with TX_ABORTED_MESSAGE, and so does the outer tx().
    */
   tx<T>(fn: (d: Driver) => Promise<T>): Promise<T>
 }
@@ -73,6 +78,16 @@ export interface DriverOptions {
 }
 
 export const TX_CLOSED_MESSAGE = 'transaction driver used after commit/rollback'
+
+/**
+ * A savepoint could not be rolled back, which means SQLite has already rolled
+ * back the whole transaction (SQLITE_FULL, SQLITE_IOERR, RAISE(ROLLBACK), ...).
+ * Every later call on any driver of that transaction rejects with this, and
+ * the outer `tx()` rejects too, so nothing is ever written outside a
+ * transaction by code that caught the original error and carried on.
+ */
+export const TX_ABORTED_MESSAGE =
+  'transaction was aborted by SQLite (a savepoint rollback failed); every later statement in it is rejected'
 
 export const STALL_MESSAGE =
   'openslate.db: a database call has been waiting for more than 2s behind a transaction that is not ' +
@@ -191,13 +206,25 @@ export function createDriver(conn: Connection, opts: DriverOptions = {}): Driver
     }
   }
 
+  // Shared by the top-level transaction and every savepoint inside it.
+  interface TxState {
+    /** Set once SQLite has rolled the whole transaction back underneath us. */
+    aborted: Error | null
+  }
+
+  const abortedError = (cause: Error) => new Error(TX_ABORTED_MESSAGE, { cause })
+
   // A driver bound to an open transaction or savepoint. `end()` waits for its
   // in-flight work and then closes it for good.
-  function scope(): { driver: Driver; end(): Promise<void> } {
+  function scope(state: TxState): { driver: Driver; end(): Promise<void> } {
     const queue = createQueue()
     let closed = false
-    const enqueue = <T>(op: () => Promise<T>): Promise<T> =>
-      closed ? Promise.reject(new Error(TX_CLOSED_MESSAGE)) : queue.push(op)
+    const enqueue = <T>(op: () => Promise<T>): Promise<T> => {
+      if (closed) return Promise.reject(new Error(TX_CLOSED_MESSAGE))
+      if (state.aborted) return Promise.reject(abortedError(state.aborted))
+      // Re-check when the op reaches the front: the tx may have died meanwhile.
+      return queue.push(() => (state.aborted ? Promise.reject(abortedError(state.aborted)) : op()))
+    }
 
     const driver: Driver = {
       run: (sql, params = []) => enqueue(() => c.run(sql, params)),
@@ -205,7 +232,7 @@ export function createDriver(conn: Connection, opts: DriverOptions = {}): Driver
       get: <T>(sql: string, params: SqlParams = []) => enqueue(() => c.get<T>(sql, params)),
       exec: (sql) => enqueue(() => c.exec(sql)),
       batch: (sql, rows) => enqueue(() => c.batch(sql, rows)),
-      tx: (fn) => enqueue(() => savepoint(fn)),
+      tx: (fn) => enqueue(() => savepoint(state, fn)),
     }
     return {
       driver,
@@ -216,11 +243,11 @@ export function createDriver(conn: Connection, opts: DriverOptions = {}): Driver
     }
   }
 
-  async function savepoint<T>(fn: (d: Driver) => Promise<T>): Promise<T> {
+  async function savepoint<T>(state: TxState, fn: (d: Driver) => Promise<T>): Promise<T> {
     // Unique per connection, so no two savepoints ever share a name.
     const name = `sp_${++savepointSeq}`
     await c.exec(`SAVEPOINT ${name}`)
-    const inner = scope()
+    const inner = scope(state)
     try {
       const value = await fn(inner.driver)
       await inner.end()
@@ -228,13 +255,19 @@ export function createDriver(conn: Connection, opts: DriverOptions = {}): Driver
       return value
     } catch (err) {
       await inner.end()
-      try {
-        await c.exec(`ROLLBACK TO ${name}`)
-        await c.exec(`RELEASE ${name}`)
-      } catch {
-        // SQLite may already have rolled the whole transaction back (e.g.
-        // SQLITE_FULL), taking the savepoint with it; the original error is
-        // the one worth surfacing.
+      if (!state.aborted) {
+        try {
+          await c.exec(`ROLLBACK TO ${name}`)
+          await c.exec(`RELEASE ${name}`)
+        } catch {
+          // SQLite has already rolled the whole transaction back (e.g.
+          // SQLITE_FULL, I/O error, RAISE(ROLLBACK)), taking the savepoint
+          // with it. The connection is now in autocommit mode, so the
+          // transaction is dead: every later call on it must reject, or a
+          // caller that catches `err` and carries on would write outside any
+          // transaction. The original error is the one worth surfacing.
+          state.aborted = err instanceof Error ? err : new Error(String(err))
+        }
       }
       throw err
     }
@@ -242,10 +275,14 @@ export function createDriver(conn: Connection, opts: DriverOptions = {}): Driver
 
   async function transaction<T>(fn: (d: Driver) => Promise<T>): Promise<T> {
     await c.exec('BEGIN IMMEDIATE')
-    const inner = scope()
+    const state: TxState = { aborted: null }
+    const inner = scope(state)
     try {
       const value = await fn(inner.driver)
       await inner.end()
+      // fn swallowed the error of an aborted savepoint: there is nothing left
+      // to commit, so fail the whole transaction instead of pretending.
+      if (state.aborted) throw abortedError(state.aborted)
       await c.exec('COMMIT')
       return value
     } catch (err) {

@@ -11,7 +11,18 @@ import {
   runMigrations,
   type Migration,
 } from './migrations'
-import { TABLES, decodeRow, encodeRow, toJson, type LocalTable } from './rows'
+import type { Patch } from './repos/types'
+import {
+  POSTGRES_ONLY,
+  TABLES,
+  decodeRow,
+  encodeRow,
+  toJson,
+  type EventRecord,
+  type HouseholdRecord,
+  type LocalTable,
+  type MemberRecord,
+} from './rows'
 import { openNodeDriver } from './testing/node-driver'
 
 // The real module pulls in react-native; Node already has crypto.getRandomValues.
@@ -124,6 +135,16 @@ describe('constraints', () => {
       ).rejects.toThrow(/CHECK/)
     }
     await db.run(`INSERT INTO tasks (id, household_id, title, star_value) VALUES ('t100', 'h1', 'T', 100)`)
+  })
+
+  it('keeps redemptions (and what they spent) when their reward is deleted', async () => {
+    await db.run(`INSERT INTO rewards (id, household_id, title, star_cost) VALUES ('r1', 'h1', 'Toy', 5)`)
+    await db.run(`INSERT INTO reward_redemptions (id, reward_id, member_id, stars_spent) VALUES ('x', 'r1', 'm1', 5)`)
+    await db.run(`DELETE FROM rewards WHERE id = 'r1'`)
+    expect(await db.get(`SELECT reward_id, stars_spent FROM reward_redemptions WHERE id = 'x'`)).toEqual({
+      reward_id: null,
+      stars_spent: 5,
+    })
   })
 
   it('rejects a bad redemption status and a non-positive star_cost', async () => {
@@ -262,17 +283,17 @@ describe('driver transactions', () => {
 describe('rows', () => {
   beforeEach(() => seed(db))
 
-  it('decodes booleans and JSON and fills Postgres-only fields', async () => {
+  it('decodes booleans and JSON and has no Postgres-only fields', async () => {
     await db.run(`UPDATE events SET all_day = 1, exdates = '["2026-12-12T09:00:00"]' WHERE id = 'e1'`)
     const raw = await db.get<Record<string, unknown>>(`SELECT * FROM events WHERE id = 'e1'`)
     const ev = decodeRow('events', raw!)
     expect(ev.all_day).toBe(true)
     expect(ev.exdates).toEqual(['2026-12-12T09:00:00'])
-    expect(ev.google_event_id).toBeNull()
+    expect('google_event_id' in ev).toBe(false)
 
     const hh = decodeRow('households', (await db.get<Record<string, unknown>>(`SELECT * FROM households`))!)
     expect(hh.settings).toEqual({})
-    expect(hh.parental_lock_pin_hash).toBeNull()
+    for (const col of POSTGRES_ONLY.households) expect(col in hh).toBe(false)
     expect('singleton' in hh).toBe(false)
   })
 
@@ -280,8 +301,29 @@ describe('rows', () => {
     expect(
       encodeRow('recipes', { title: 'Soup', tags: ['quick'], ingredients: [], instructions: ['boil'] })
     ).toEqual({ title: 'Soup', tags: '["quick"]', ingredients: '[]', instructions: '["boil"]' })
-    expect(encodeRow('members', { name: 'Ann', user_id: 'u1', email: null })).toEqual({ name: 'Ann' })
+    // A cloud-shaped row still encodes; its Postgres-only fields are dropped.
+    const cloudMember = { name: 'Ann', user_id: 'u1', email: null } as Partial<MemberRecord>
+    expect(encodeRow('members', cloudMember)).toEqual({ name: 'Ann' })
     expect(encodeRow('list_items', { checked: true, sort_order: 2 })).toEqual({ checked: 1, sort_order: 2 })
+  })
+
+  it('removes the PIN and other Postgres-only columns from the record and patch types', () => {
+    // A worker cannot "set the PIN" into a silent no-op: these do not compile.
+    // @ts-expect-error parental_lock_pin_hash is not a local column (PIN lives in SecureStore)
+    const pinPatch: Patch<HouseholdRecord> = { parental_lock_pin_hash: 'x' }
+    // @ts-expect-error parental_lock_pin_salt is not a local column
+    const saltPatch: Patch<HouseholdRecord> = { parental_lock_pin_salt: 'x' }
+    // @ts-expect-error location_zip is not a local column
+    const zip: Partial<HouseholdRecord> = { location_zip: '80202' }
+    // @ts-expect-error members.email is not a local column
+    const email: Partial<MemberRecord> = { email: 'a@b.c' }
+    // @ts-expect-error events.google_event_id is not a local column
+    const gid: Partial<EventRecord> = { google_event_id: 'g' }
+    for (const p of [pinPatch, saltPatch, zip, email, gid]) expect(Object.keys(p)).toHaveLength(1)
+    // And none of them is a stored column.
+    for (const [table, cols] of Object.entries(POSTGRES_ONLY)) {
+      for (const col of cols) expect(TABLES[table as keyof typeof POSTGRES_ONLY].columns).not.toContain(col)
+    }
   })
 })
 
