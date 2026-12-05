@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import {
   View,
   Text,
@@ -14,6 +14,13 @@ import { ParentalLock } from '../../components/ParentalLock'
 import { InviteMemberModal } from '../../components/household/InviteMemberModal'
 import { queueMutation } from '../../lib/offline-queue'
 import { useAppTheme } from '../../theme'
+import { ScreenContainer } from '../../components/layout/ScreenContainer'
+import { useTwoPane } from '../../components/layout/TwoPane'
+import { useSyncedForm } from '../../hooks/useSyncedForm'
+import { changedFields } from '../../lib/form-sync'
+import { useBreakpoint } from '../../hooks/useBreakpoint'
+import { usePaneWidth } from '../../components/layout/PaneWidthContext'
+import { breakpoint as breakpointFor } from '../../lib/layout'
 
 const TIMEZONE_OPTIONS = [
   'America/New_York',
@@ -33,11 +40,29 @@ const DURATION_OPTIONS = [15, 30, 45, 60, 90, 120]
 export default function HouseholdSettingsScreen() {
   const { household, members, currentMember, refresh } = useHousehold()
   const { accent, colors } = useAppTheme()
-  const [name, setName] = useState(household?.name ?? '')
-  const [timezone, setTimezone] = useState(household?.timezone ?? 'America/New_York')
-  const [defaultDuration, setDefaultDuration] = useState<number>(
-    (household?.settings as Record<string, unknown> | null)?.default_event_duration as number ?? 60
+  const { width: windowWidth } = useBreakpoint()
+  // Chips wrap from medium up; compact keeps the horizontal scroller.
+  const wrapChips = breakpointFor(usePaneWidth() ?? windowWidth) !== 'compact'
+  const { isSplit } = useTwoPane()
+  const serverDuration =
+    ((household?.settings as Record<string, unknown> | null)?.default_event_duration as
+      | number
+      | undefined) ?? 60
+  // Follows realtime household updates while the form is clean; keeps the
+  // user's edits while it is dirty.
+  const serverValues = useMemo(
+    () => ({
+      name: household?.name ?? '',
+      timezone: household?.timezone ?? 'America/New_York',
+      defaultDuration: serverDuration,
+    }),
+    [household?.name, household?.timezone, serverDuration]
   )
+  const { values, base, set, saved, dirty: hasChanges } = useSyncedForm(serverValues)
+  const { name, timezone, defaultDuration } = values
+  const setName = (v: string) => set({ name: v })
+  const setTimezone = (v: string) => set({ timezone: v })
+  const setDefaultDuration = (v: number) => set({ defaultDuration: v })
   const [saving, setSaving] = useState(false)
   const [showInviteLock, setShowInviteLock] = useState(false)
   const [showInviteForm, setShowInviteForm] = useState(false)
@@ -50,19 +75,28 @@ export default function HouseholdSettingsScreen() {
       return
     }
 
+    // Send only what the user changed, so fields another admin changed in
+    // the meantime are not overwritten with stale local values.
+    const changes = changedFields(base, { ...values, name: name.trim() })
+    // Show the trimmed name so the form is clean once the save lands.
+    set({ name: name.trim() })
+    if (Object.keys(changes).length === 0) return
+
     setSaving(true)
 
-    const payload = {
-      name: name.trim(),
-      timezone,
-      settings: {
+    const payload: Record<string, unknown> = {}
+    if (changes.name !== undefined) payload.name = changes.name
+    if (changes.timezone !== undefined) payload.timezone = changes.timezone
+    if (changes.defaultDuration !== undefined) {
+      payload.settings = {
         ...((household.settings as Record<string, unknown>) ?? {}),
-        default_event_duration: defaultDuration,
-      },
+        default_event_duration: changes.defaultDuration,
+      }
     }
 
     try {
       await queueMutation('households', 'update', payload, { id: household.id })
+      saved(changes)
       await refresh()
       Alert.alert('Saved', 'Household settings updated. Changes will sync when online if needed.')
     } catch (err) {
@@ -125,8 +159,50 @@ export default function HouseholdSettingsScreen() {
     </View>
   )
 
+  const timezoneChips = (
+    <View style={styles.chipRow}>
+    {TIMEZONE_OPTIONS.map((tz) => {
+      const shortLabel = tz.split('/').pop()?.replace('_', ' ') ?? tz
+      return (
+        <TouchableOpacity
+          key={tz}
+          style={[
+            styles.chip,
+            timezone === tz && { backgroundColor: accent },
+            !isAdmin && styles.chipDisabled,
+          ]}
+          onPress={() => isAdmin && setTimezone(tz)}
+          disabled={!isAdmin}
+          accessibilityLabel={`Timezone: ${shortLabel}`}
+          accessibilityRole="button"
+          accessibilityState={{ selected: timezone === tz }}
+        >
+          <Text
+            style={[
+              styles.chipText,
+              timezone === tz && styles.chipTextActive,
+            ]}
+          >
+            {shortLabel}
+          </Text>
+        </TouchableOpacity>
+      )
+    })}
+  </View>
+  )
+
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+    <ScreenContainer variant="form">
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled"
+    >
+      {isSplit && (
+        <Text style={styles.paneTitle} accessibilityRole="header">
+          Household Settings
+        </Text>
+      )}
       {/* Household Name */}
       <View style={styles.field}>
         <Text style={styles.label}>Household Name</Text>
@@ -143,37 +219,13 @@ export default function HouseholdSettingsScreen() {
       {/* Timezone */}
       <View style={styles.field}>
         <Text style={styles.label}>Timezone</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-          <View style={styles.chipRow}>
-            {TIMEZONE_OPTIONS.map((tz) => {
-              const shortLabel = tz.split('/').pop()?.replace('_', ' ') ?? tz
-              return (
-                <TouchableOpacity
-                  key={tz}
-                  style={[
-                    styles.chip,
-                    timezone === tz && { backgroundColor: accent },
-                    !isAdmin && styles.chipDisabled,
-                  ]}
-                  onPress={() => isAdmin && setTimezone(tz)}
-                  disabled={!isAdmin}
-                  accessibilityLabel={`Timezone: ${shortLabel}`}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: timezone === tz }}
-                >
-                  <Text
-                    style={[
-                      styles.chipText,
-                      timezone === tz && styles.chipTextActive,
-                    ]}
-                  >
-                    {shortLabel}
-                  </Text>
-                </TouchableOpacity>
-              )
-            })}
-          </View>
-        </ScrollView>
+        {wrapChips ? (
+          timezoneChips
+        ) : (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            {timezoneChips}
+          </ScrollView>
+        )}
       </View>
 
       {/* Default Event Duration */}
@@ -210,9 +262,9 @@ export default function HouseholdSettingsScreen() {
       {/* Save Button (admin only) */}
       {isAdmin && (
         <TouchableOpacity
-          style={[styles.saveButton, { backgroundColor: accent }, saving && styles.saveDisabled]}
+          style={[styles.saveButton, { backgroundColor: accent }, (!hasChanges || saving) && styles.saveDisabled]}
           onPress={handleSave}
-          disabled={saving}
+          disabled={!hasChanges || saving}
           accessibilityLabel="Save household settings"
           accessibilityRole="button"
         >
@@ -260,17 +312,23 @@ export default function HouseholdSettingsScreen() {
         onClose={() => setShowInviteForm(false)}
       />
     </ScrollView>
+    </ScreenContainer>
   )
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f8f9fa',
   },
+  // Side padding comes from ScreenContainer.
   content: {
-    padding: 20,
+    paddingVertical: 20,
     paddingBottom: 40,
+  },
+  paneTitle: {
+    fontSize: 28,
+    fontWeight: '700',
+    marginBottom: 20,
   },
   field: {
     marginBottom: 20,

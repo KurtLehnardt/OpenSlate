@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { db } from '../lib/supabase'
 import { useAuth } from './AuthContext'
 import { logError } from '../lib/logger'
@@ -35,7 +35,14 @@ export function HouseholdProvider({ children }: { children: React.ReactNode }) {
   const [currentMember, setCurrentMember] = useState<Member | null>(null)
   const [isLoading, setIsLoading] = useState(true)
 
+  // Fetches can overlap (mount, realtime, post-save refresh). Only the most
+  // recently started one may write state, otherwise a slower earlier response
+  // lands last and rolls the UI back to older data.
+  const requestId = useRef(0)
+
   const fetchHousehold = useCallback(async () => {
+    const myRequest = ++requestId.current
+    const isStale = () => myRequest !== requestId.current
     if (!user) {
       setHousehold(null)
       setMembers([])
@@ -58,6 +65,7 @@ export function HouseholdProvider({ children }: { children: React.ReactNode }) {
         .maybeSingle()
 
       if (memberError) throw memberError
+      if (isStale()) return
 
       if (!member) {
         setCurrentMember(null)
@@ -99,6 +107,7 @@ export function HouseholdProvider({ children }: { children: React.ReactNode }) {
 
       if (householdRes.error) throw householdRes.error
       if (membersRes.error) throw membersRes.error
+      if (isStale()) return
 
       setHousehold(householdRes.data)
       setMembers(membersRes.data ?? [])
@@ -106,9 +115,9 @@ export function HouseholdProvider({ children }: { children: React.ReactNode }) {
       // The user may be offline, or RLS may have rejected the read. Either way
       // this used to be swallowed entirely, so failures looked identical to
       // "not in a household".
-      logError('household', err, { userId: user.id })
+      if (!isStale()) logError('household', err, { userId: user.id })
     } finally {
-      setIsLoading(false)
+      if (!isStale()) setIsLoading(false)
     }
   }, [user, authLoading])
 
