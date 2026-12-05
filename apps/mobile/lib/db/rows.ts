@@ -1,11 +1,12 @@
 /**
  * Row mappers between SQLite storage and the shapes the app already uses.
  *
- * Decoded rows are assignable to `Tables<'x'>` from @skylite/shared, so hooks
- * keep their return types when they move off Supabase. Columns that exist only
- * in the old Postgres schema (PIN hash, location, user_id, Google ids, ...)
- * are filled with null; local-only columns (sort_order, exdates, ...) are
- * added on top.
+ * Records are `Tables<'x'>` from @skylite/shared with the columns that exist
+ * only in the old Postgres schema removed (see POSTGRES_ONLY below) and the
+ * local-only columns (sort_order, exdates, ...) added on top. Removing them
+ * from the types, rather than decoding them as null, means code cannot "set"
+ * a field that is never stored: e.g. the parental PIN lives in SecureStore
+ * (lib/pin.ts, see SECURE_KEYS in lib/db/kv.ts), never in households.
  *
  * Booleans are stored as INTEGER 0/1 and JSON as TEXT.
  */
@@ -47,9 +48,21 @@ export function toJson(v: unknown): string | null {
 // App-facing row types
 // ---------------------------------------------------------------------------
 
-export type HouseholdRecord = Tables<'households'>
-export type MemberRecord = Tables<'members'> & { sort_order: number }
-export type EventRecord = Tables<'events'> & { exdates: string[]; original_start: string | null }
+/**
+ * Postgres-only columns, absent from openslate.db and from the record types.
+ * encodeRow drops them if a caller passes one anyway (e.g. a cloud row).
+ */
+export const POSTGRES_ONLY = {
+  households: ['location_zip', 'location_name', 'parental_lock_pin_hash', 'parental_lock_pin_salt'],
+  members: ['user_id', 'email'],
+  events: ['google_event_id', 'synced_calendar_id'],
+} as const
+
+type Local<K extends keyof typeof POSTGRES_ONLY, T> = Omit<T, (typeof POSTGRES_ONLY)[K][number]>
+
+export type HouseholdRecord = Local<'households', Tables<'households'>>
+export type MemberRecord = Local<'members', Tables<'members'>> & { sort_order: number }
+export type EventRecord = Local<'events', Tables<'events'>> & { exdates: string[]; original_start: string | null }
 export type TaskRecord = Tables<'tasks'>
 export type TaskCompletionRecord = Tables<'task_completions'> & { created_at: string; updated_at: string }
 export type ListRecord = Tables<'lists'>
@@ -57,7 +70,11 @@ export type ListItemRecord = Tables<'list_items'> & { updated_at: string }
 export type RecipeRecord = Tables<'recipes'>
 export type MealRecord = Tables<'meals'>
 export type RewardRecord = Tables<'rewards'>
-export type RewardRedemptionRecord = Tables<'reward_redemptions'>
+/**
+ * reward_id is null once the reward has been deleted: the redemption (and the
+ * stars_spent it snapshotted) is kept so balances do not change.
+ */
+export type RewardRedemptionRecord = Omit<Tables<'reward_redemptions'>, 'reward_id'> & { reward_id: string | null }
 export type NotificationPrefsRecord = Omit<Tables<'notification_preferences'>, 'member_id'>
 
 export interface RecordByTable {
@@ -87,24 +104,19 @@ interface TableSpec {
   bools?: readonly string[]
   /** JSON columns and the value to use when the stored text is unreadable. */
   json?: Readonly<Record<string, Json>>
-  /** Postgres-only fields the app type still declares; decoded as null. */
-  absent?: readonly string[]
 }
 
 const TS = ['created_at', 'updated_at'] as const
 
 export const TABLES: Readonly<Record<LocalTable, TableSpec>> = {
   // The parental PIN hash and salt are deliberately not stored in SQLite:
-  // they live in SecureStore (lib/pin.ts, a later task), so the
-  // parental_lock_pin_* fields always decode as null here.
+  // they live in SecureStore (lib/pin.ts, a later task).
   households: {
     columns: ['id', 'name', 'timezone', 'sleep_start', 'sleep_end', 'settings', ...TS],
     json: { settings: {} },
-    absent: ['location_zip', 'location_name', 'parental_lock_pin_hash', 'parental_lock_pin_salt'],
   },
   members: {
     columns: ['id', 'household_id', 'name', 'role', 'color', 'avatar_url', 'sort_order', 'deleted_at', ...TS],
-    absent: ['user_id', 'email'],
   },
   events: {
     columns: [
@@ -114,7 +126,6 @@ export const TABLES: Readonly<Record<LocalTable, TableSpec>> = {
     ],
     bools: ['all_day'],
     json: { exdates: [] },
-    absent: ['google_event_id', 'synced_calendar_id'],
   },
   tasks: {
     columns: [
@@ -176,7 +187,6 @@ export function decodeRow<K extends LocalTable>(table: K, raw: Record<string, un
   for (const [col, fallback] of Object.entries(spec.json ?? {})) {
     if (col in out) out[col] = parseJson(out[col], fallback)
   }
-  for (const col of spec.absent ?? []) out[col] = null
   return out as RecordByTable[K]
 }
 

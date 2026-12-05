@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createDriver, STALL_MESSAGE, TX_CLOSED_MESSAGE, type Connection, type Driver } from './driver'
+import { createDriver, STALL_MESSAGE, TX_ABORTED_MESSAGE, TX_CLOSED_MESSAGE, type Connection, type Driver } from './driver'
 import { BATCH_EXPECTED, batchScenario } from './testing/batch-scenario'
 import { openNodeConnection, openNodeDriver } from './testing/node-driver'
 
@@ -95,6 +95,85 @@ describe('nested transactions', () => {
       })
       .catch((e: Error) => e)
     expect((err as Error).message).toBe('original')
+  })
+})
+
+describe('transaction aborted by SQLite (failed ROLLBACK TO)', () => {
+  // RAISE(ROLLBACK) in a trigger rolls back the whole transaction, savepoints
+  // included -- the same state SQLITE_FULL or an I/O error leaves behind.
+  async function setup(d: Driver) {
+    await d.exec(`
+      CREATE TABLE t (id TEXT PRIMARY KEY);
+      CREATE TRIGGER t_bomb BEFORE INSERT ON t WHEN NEW.id = 'bomb'
+      BEGIN SELECT RAISE(ROLLBACK, 'disk on fire'); END;
+    `)
+  }
+
+  it('rejects every later call on the tx and never writes outside a transaction', async () => {
+    const { d } = driverWith()
+    await setup(d)
+    let inner: unknown
+    let after: unknown
+    let savepointAfter: unknown
+    const outer = await d
+      .tx(async (t) => {
+        await t.run(`INSERT INTO t VALUES ('before')`)
+        inner = await t
+          .tx(async (s) => {
+            await s.run(`INSERT INTO t VALUES ('bomb')`)
+          })
+          .catch((e: Error) => e)
+        // A caller that catches and carries on must not reach autocommit mode.
+        after = await t.run(`INSERT INTO t VALUES ('after')`).catch((e: Error) => e)
+        savepointAfter = await t.tx(async () => 1).catch((e: Error) => e)
+      })
+      .catch((e: Error) => e)
+
+    expect((inner as Error).message).toMatch(/disk on fire/) // original error rethrown
+    expect((after as Error).message).toBe(TX_ABORTED_MESSAGE)
+    expect((savepointAfter as Error).message).toBe(TX_ABORTED_MESSAGE)
+    expect((outer as Error).message).toBe(TX_ABORTED_MESSAGE)
+    expect(await ids(d)).toEqual([])
+    // The driver is usable again afterwards.
+    await d.tx((t) => t.run(`INSERT INTO t VALUES ('next')`))
+    expect(await ids(d)).toEqual(['next'])
+  })
+
+  it('also rejects statements already queued on the tx when it dies', async () => {
+    const { d } = driverWith()
+    await setup(d)
+    const results = await d
+      .tx(async (t) => {
+        const sp = t.tx((s) => s.run(`INSERT INTO t VALUES ('bomb')`)).catch((e: Error) => e.message)
+        const queued = t.run(`INSERT INTO t VALUES ('queued')`).catch((e: Error) => e.message)
+        return Promise.all([sp, queued])
+      })
+      .catch((e: Error) => e.message)
+    expect(results).toBe(TX_ABORTED_MESSAGE)
+    expect(await ids(d)).toEqual([])
+  })
+
+  it('treats a failed ROLLBACK TO (injected) as a dead transaction', async () => {
+    const { d, execs } = driverWith({
+      exec: async (sql) => {
+        if (sql.startsWith('ROLLBACK TO')) {
+          await conn.exec('ROLLBACK') // what SQLITE_FULL already did
+          throw new Error('no such savepoint')
+        }
+        return conn.exec(sql)
+      },
+    })
+    await d.exec('CREATE TABLE t (id TEXT PRIMARY KEY)')
+    const err = await d
+      .tx(async (t) => {
+        await t.tx(async () => Promise.reject(new Error('original'))).catch(() => undefined)
+        await t.run(`INSERT INTO t VALUES ('leak')`)
+      })
+      .catch((e: Error) => e)
+    expect((err as Error).message).toBe(TX_ABORTED_MESSAGE)
+    expect(((err as Error).cause as Error).message).toBe('original')
+    expect(execs).not.toContain('COMMIT')
+    expect(await ids(d)).toEqual([])
   })
 })
 

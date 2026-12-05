@@ -11,9 +11,17 @@ function bind(params: SqlParams): SQLite.SQLiteBindValue[] {
   return params as SQLite.SQLiteBindValue[]
 }
 
-/** Open `openslate.db`, apply the connection pragmas and wrap it in a Driver. */
+/**
+ * Open `openslate.db`, apply the connection pragmas and wrap it in a Driver.
+ *
+ * `useNewConnection: true` keeps this native connection out of expo-sqlite's
+ * shared cache, so no other `openDatabaseAsync` caller can be handed the same
+ * connection and run SQL around the Driver's queue (in the middle of one of
+ * its transactions). Only this file may open the app database; a static test
+ * enforces that.
+ */
 export async function openExpoDriver(name: string = DB_NAME): Promise<Driver> {
-  const db = await SQLite.openDatabaseAsync(name)
+  const db = await SQLite.openDatabaseAsync(name, { useNewConnection: true })
   await db.execAsync(CONNECTION_PRAGMAS.join(';\n') + ';')
 
   return createDriver({

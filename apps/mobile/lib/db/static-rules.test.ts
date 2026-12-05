@@ -13,8 +13,40 @@ function sources(subdir = ''): { file: string; text: string }[] {
     .map((f) => ({ file: `${subdir}${f}`, text: readFileSync(new URL(f, dir), 'utf8') }))
 }
 
-// Built from parts so this file does not match itself.
-const OR_REPLACE = new RegExp(['INSERT\\s+OR\\s+', 'REPLACE|', 'REPLACE\\s+INTO'].join(''), 'i')
+// Built from parts so this file does not match itself. Covers the INSERT and
+// UPDATE forms of the OR-REPLACE resolution, the REPLACE-INTO alias, and the
+// table/column-level ON-CONFLICT-REPLACE clause (which makes every plain
+// INSERT behave like one).
+const OR_REPLACE = new RegExp(
+  ['\\bOR\\s+', 'REPLACE\\b|\\b', 'REPLACE\\s+INTO\\b|ON\\s+CONFLICT\\s+', 'REPLACE'].join(''),
+  'i'
+)
+
+// Only expo-driver.ts may open the app database: it opens with
+// useNewConnection so no other opener can share (and bypass the JS queue of)
+// its native connection.
+const OPEN_APP_DB = new RegExp(
+  ['openDatabase', '(?:Async|Sync)?\\(\\s*', `(?:['"\`]openslate\\.db['"\`]|(?:\\w+\\.)?DB_NAME\\b)`].join('')
+)
+const OPEN_ALLOWED = 'lib/db/expo-driver.ts'
+
+function mobileSources(): { file: string; text: string }[] {
+  const out: { file: string; text: string }[] = []
+  for (const top of ['app', 'components', 'contexts', 'hooks', 'lib', 'store']) {
+    const dir = new URL(`${top}/`, MOBILE_DIR)
+    let files: string[]
+    try {
+      files = readdirSync(dir, { recursive: true }) as string[]
+    } catch {
+      continue
+    }
+    for (const f of files) {
+      if (!/\.tsx?$/.test(f) || f.includes('node_modules')) continue
+      out.push({ file: `${top}/${f}`, text: readFileSync(new URL(f, dir), 'utf8') })
+    }
+  }
+  return out
+}
 
 describe('lib/db static rules', () => {
   it('never uses the OR-REPLACE conflict resolution (ghost records, cascades)', () => {
@@ -24,10 +56,42 @@ describe('lib/db static rules', () => {
 
   it('the OR-REPLACE pattern really matches the forms it bans', () => {
     const R = 'replace'
-    for (const sql of [`insert or ${R} into kv`, `INSERT  OR\n${R.toUpperCase()} INTO x`, `${R} into kv values (1)`]) {
-      expect(OR_REPLACE.test(sql)).toBe(true)
+    for (const sql of [
+      `insert or ${R} into kv`,
+      `INSERT  OR\n${R.toUpperCase()} INTO x`,
+      `${R} into kv values (1)`,
+      `UPDATE OR ${R} members SET id = 'x'`,
+      `update  or\t${R} kv set value = 1`,
+      `CREATE TABLE x (id TEXT PRIMARY KEY ON CONFLICT ${R})`,
+      `CREATE TABLE x (a, b, UNIQUE (a, b) on  conflict\n${R})`,
+    ]) {
+      expect(OR_REPLACE.test(sql), sql).toBe(true)
     }
-    expect(OR_REPLACE.test('INSERT INTO kv VALUES (1) ON CONFLICT (key) DO UPDATE SET value = excluded.value')).toBe(false)
+    for (const ok of [
+      'INSERT INTO kv VALUES (1) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
+      'UPDATE OR ABORT kv SET value = 1',
+      'CREATE TABLE x (id TEXT PRIMARY KEY ON CONFLICT ABORT)',
+      `SELECT ${R}(name, 'a', 'b') FROM members`,
+    ]) {
+      expect(OR_REPLACE.test(ok), ok).toBe(false)
+    }
+  })
+
+  it('only expo-driver.ts opens openslate.db', () => {
+    const offenders = mobileSources()
+      .filter((s) => s.file !== OPEN_ALLOWED && OPEN_APP_DB.test(s.text))
+      .map((s) => s.file)
+    expect(offenders).toEqual([])
+    const allowed = mobileSources().find((s) => s.file === OPEN_ALLOWED)
+    expect(allowed?.text).toMatch(/useNewConnection:\s*true/)
+  })
+
+  it('the openslate.db open pattern matches the forms it bans', () => {
+    const name = ['openslate', 'db'].join('.')
+    expect(OPEN_APP_DB.test(`SQLite.openDatabaseAsync('${name}')`)).toBe(true)
+    expect(OPEN_APP_DB.test(`openDatabaseSync("${name}", {})`)).toBe(true)
+    expect(OPEN_APP_DB.test(`openDatabaseAsync(expoDriver.${'DB'}_NAME)`)).toBe(true)
+    expect(OPEN_APP_DB.test(`openDatabaseAsync('skylite.db')`)).toBe(false)
   })
 
   it('repositories never import the db client or getDb', () => {

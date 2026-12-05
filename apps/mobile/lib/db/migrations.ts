@@ -198,7 +198,7 @@ CREATE TABLE change_log (
 );
 
 -- The parental PIN hash and salt are NOT stored here: they live in SecureStore
--- (lib/pin.ts). parental_lock_pin_* on HouseholdRecord always decode as null.
+-- (lib/pin.ts, keys in lib/db/kv.ts SECURE_KEYS).
 CREATE TABLE households (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -322,13 +322,16 @@ CREATE INDEX rewards_household ON rewards (household_id);
 
 CREATE TABLE reward_redemptions (
   id TEXT PRIMARY KEY,
-  reward_id TEXT NOT NULL REFERENCES rewards(id) ON DELETE CASCADE,
+  -- SET NULL, not CASCADE: deleting a reward must not refund what was spent.
+  -- stars_spent is the cost snapshot taken at redemption time; balances read
+  -- it, never rewards.star_cost.
+  reward_id TEXT REFERENCES rewards(id) ON DELETE SET NULL,
   member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
   stars_spent INTEGER NOT NULL CHECK (stars_spent >= 0),
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
   approved_by TEXT REFERENCES members(id) ON DELETE SET NULL,${timestamps}
 );
-CREATE INDEX reward_redemptions_reward ON reward_redemptions (reward_id);
+CREATE INDEX reward_redemptions_reward ON reward_redemptions (reward_id) WHERE reward_id IS NOT NULL;
 CREATE INDEX reward_redemptions_member ON reward_redemptions (member_id, status);
 CREATE INDEX reward_redemptions_approver ON reward_redemptions (approved_by) WHERE approved_by IS NOT NULL;
 
