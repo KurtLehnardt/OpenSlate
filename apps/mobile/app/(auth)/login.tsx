@@ -15,9 +15,11 @@ import { Link, useLocalSearchParams, useRouter } from 'expo-router'
 import { supabase } from '../../lib/supabase'
 import { signInWithGoogle } from '../../lib/auth/google'
 import { useAppTheme } from '../../theme'
+import { useContentStyle } from '../../components/layout/ScreenContainer'
 
 export default function LoginScreen() {
   const { accent } = useAppTheme()
+  const contentStyle = useContentStyle('form', 24)
   const router = useRouter()
   // Set by flows that need to resume after sign-in — e.g. opening an invite
   // link while signed out, which previously dropped the token on the floor.
@@ -94,7 +96,7 @@ export default function LoginScreen() {
       style={styles.container}
     >
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[styles.scrollContent, contentStyle]}
         keyboardShouldPersistTaps="handled"
       >
         <View style={styles.header}>
@@ -200,7 +202,7 @@ export default function LoginScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#fff' },
-  scrollContent: { flexGrow: 1, justifyContent: 'center', padding: 24 },
+  scrollContent: { flexGrow: 1, justifyContent: 'center', paddingVertical: 24 }, // side padding from useContentStyle
   header: { alignItems: 'center', marginBottom: 40 },
   logo: { fontSize: 36, fontWeight: 'bold' },
   subtitle: { fontSize: 16, color: '#666', marginTop: 4 },

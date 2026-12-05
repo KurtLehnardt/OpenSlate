@@ -1,14 +1,17 @@
-import React from 'react'
+import React, { useRef } from 'react'
 import {
   View,
   Text,
   TouchableOpacity,
   StyleSheet,
   Share,
+  Platform,
+  findNodeHandle,
 } from 'react-native'
 import Constants from 'expo-constants'
 import { Ionicons } from '@expo/vector-icons'
 import { useAppTheme } from '../../theme'
+import { ScreenContainer } from '../../components/layout/ScreenContainer'
 
 // Set from EXPO_PUBLIC_APP_URL in app.config.ts (extra.appUrl).
 const DISPLAY_URL =
@@ -18,17 +21,30 @@ const DISPLAY_URL =
 
 export default function WallDisplayScreen() {
   const { accent } = useAppTheme()
+  const shareButtonRef = useRef<React.ElementRef<typeof TouchableOpacity>>(null)
 
   const handleShare = async () => {
-    await Share.share({
-      message: `View our family calendar at ${DISPLAY_URL}`,
-      url: DISPLAY_URL,
-    })
+    // iPad presents the share sheet as a popover, which needs an anchor view
+    // (iPhone ignores it). Any lookup failure falls back to no anchor.
+    let anchor: number | undefined
+    try {
+      if (Platform.OS === 'ios' && Platform.isPad) {
+        anchor = findNodeHandle(shareButtonRef.current) ?? undefined
+      }
+    } catch {
+      anchor = undefined
+    }
+    await Share.share(
+      {
+        message: `View our family calendar at ${DISPLAY_URL}`,
+        url: DISPLAY_URL,
+      },
+      anchor === undefined ? undefined : { anchor },
+    )
   }
 
   return (
-    <View style={styles.container}>
-
+    <ScreenContainer variant="form">
       <View style={styles.content}>
         <View style={styles.iconContainer}>
           <Ionicons name="tv-outline" size={80} color={accent} />
@@ -45,6 +61,7 @@ export default function WallDisplayScreen() {
         </Text>
 
         <TouchableOpacity
+          ref={shareButtonRef}
           style={[styles.shareButton, { backgroundColor: accent }]}
           onPress={handleShare}
           accessibilityLabel="Share display URL"
@@ -54,18 +71,14 @@ export default function WallDisplayScreen() {
           <Text style={styles.shareButtonText}>Share URL</Text>
         </TouchableOpacity>
       </View>
-    </View>
+    </ScreenContainer>
   )
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#f8f9fa',
-  },
+  // Side padding comes from ScreenContainer.
   content: {
     flex: 1,
-    paddingHorizontal: 20,
     paddingTop: 40,
     alignItems: 'center',
   },

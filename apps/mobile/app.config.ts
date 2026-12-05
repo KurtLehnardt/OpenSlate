@@ -92,13 +92,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   // chrome and useColorScheme() disagree with the palette the app actually renders.
   // REVERT TO 'automatic' WHEN DARK_MODE_ENABLED FLIPS TO TRUE.
   userInterfaceStyle: 'light',
-  splash: {
-    image: './assets/images/splash-icon.png',
-    resizeMode: 'contain',
-    backgroundColor: '#ffffff',
-  },
   ios: {
     supportsTablet: true,
+    // Explicit rather than relying on the default: multitasking (Split View,
+    // Slide Over) requires UIRequiresFullScreen to be false or absent, and
+    // the layouts react to window width. Do not set this to true.
+    requireFullScreen: false,
     bundleIdentifier: 'com.skylite.app',
     usesAppleSignIn: true,
     config: {
@@ -195,6 +194,23 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
      */
     'expo-font',
     'expo-web-browser',
+    [
+      /**
+       * Splash via the config plugin (the legacy top-level `splash` key used the
+       * 1024x1024 splash-icon.png at resizeMode 'contain', which scaled with the
+       * screen and looked oversized on iPad). A centred
+       * white S on the app-icon blue, fixed at 200pt wide, so it is the same
+       * on phones and every iPad size. No `dark` variant: it would be identical,
+       * and expo-prebuild warns that a `dark` splash conflicts with the pinned
+       * `userInterfaceStyle: 'light'` above, so one splash serves both modes.
+       */
+      'expo-splash-screen',
+      {
+        backgroundColor: '#3B82F6',
+        image: './assets/images/adaptive-icon.png',
+        imageWidth: 200,
+      },
+    ],
     [
       'expo-notifications',
       {

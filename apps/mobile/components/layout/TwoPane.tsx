@@ -1,5 +1,5 @@
-import { createContext, useContext, useMemo, type ReactNode } from 'react'
-import { StyleSheet, View } from 'react-native'
+import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react'
+import { Keyboard, StyleSheet, View } from 'react-native'
 import { useLayoutWidth } from '../../hooks/useLayoutWidth'
 import { DEFAULT_MASTER_WIDTH, isSplit } from '../../lib/layout'
 import { useAppTheme } from '../../theme'
@@ -10,7 +10,11 @@ import { PaneWidthContext } from './PaneWidthContext'
  *
  * The tree is identical in every mode (root row, master wrapper, divider,
  * detail wrapper); panes are hidden with display:'none', never unmounted, so
- * form state and scroll position survive rotation or Split View resizes.
+ * React state (form input, selection) survives rotation or Split View
+ * resizes. Native scroll position does NOT: on iOS a display:none view is
+ * detached from the window and its UIScrollView resets to the top when it is
+ * shown again. A pane that becomes hidden also dismisses the keyboard and is
+ * hidden from accessibility (VoiceOver would otherwise still reach it).
  * - split (width >= masterWidth + 480): both panes visible side by side.
  * - not split: master visible, detail hidden; with showDetail the detail is
  *   visible and the master hidden.
@@ -66,14 +70,36 @@ export function TwoPane({
   )
   const detailStyle = split || showDetail ? styles.flex : styles.hidden
 
+  const masterHidden = !split && showDetail
+  const detailHidden = !split && !showDetail
+
+  // A hidden pane can still own the keyboard (focused TextInput); close it
+  // when a pane goes from visible to hidden. Skips the first render.
+  const prevHidden = useRef({ masterHidden, detailHidden })
+  useEffect(() => {
+    const prev = prevHidden.current
+    if ((masterHidden && !prev.masterHidden) || (detailHidden && !prev.detailHidden)) {
+      Keyboard.dismiss()
+    }
+    prevHidden.current = { masterHidden, detailHidden }
+  }, [masterHidden, detailHidden])
+
   return (
     <TwoPaneContext.Provider value={ctx}>
       <View onLayout={onLayout} style={styles.row}>
-        <View style={masterStyle}>
+        <View
+          style={masterStyle}
+          accessibilityElementsHidden={masterHidden}
+          importantForAccessibility={masterHidden ? 'no-hide-descendants' : 'auto'}
+        >
           <PaneWidthContext.Provider value={masterPaneWidth}>{master}</PaneWidthContext.Provider>
         </View>
         <View style={dividerStyle} />
-        <View style={detailStyle}>
+        <View
+          style={detailStyle}
+          accessibilityElementsHidden={detailHidden}
+          importantForAccessibility={detailHidden ? 'no-hide-descendants' : 'auto'}
+        >
           <PaneWidthContext.Provider value={detailPaneWidth}>{detail}</PaneWidthContext.Provider>
         </View>
       </View>

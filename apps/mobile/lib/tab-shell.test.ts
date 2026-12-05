@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'vitest'
+import {
+  MIN_CONTENT_WIDTH_FOR_RAIL,
+  RAIL_WIDTH,
+  contentWidth,
+  useSidebar,
+} from './tab-shell'
+import { isSplit } from './layout'
+
+describe('contentWidth', () => {
+  it('subtracts the rail', () => {
+    expect(contentWidth(1024, 96)).toBe(928)
+    expect(contentWidth(1366, RAIL_WIDTH)).toBe(1366 - RAIL_WIDTH)
+  })
+  it('never goes negative', () => {
+    expect(contentWidth(50, 96)).toBe(0)
+  })
+})
+
+describe('useSidebar', () => {
+  it('gate is 900 + rail width on iPad', () => {
+    const gate = MIN_CONTENT_WIDTH_FOR_RAIL + RAIL_WIDTH
+    expect(useSidebar(gate - 1, true)).toBe(false)
+    expect(useSidebar(gate, true)).toBe(true)
+  })
+
+  it('whenever the rail is shown the remaining content is >= 900', () => {
+    for (let w = 0; w <= 2200; w++) {
+      if (useSidebar(w, true)) {
+        expect(contentWidth(w, RAIL_WIDTH)).toBeGreaterThanOrEqual(900)
+      }
+    }
+  })
+
+  it('iPad sizes: rail only where Lists/More still split', () => {
+    expect(useSidebar(1366, true)).toBe(true) // 12.9in landscape
+    expect(useSidebar(1024, true)).toBe(true) // 9.7in / 10.2in landscape
+    expect(useSidebar(981, true)).toBe(false) // 12.9in Split View 2/3: bottom bar, full 981
+    expect(useSidebar(768, true)).toBe(false) // 9.7in portrait
+  })
+
+  it('every iPad window keeps >= 900 of content when it is wide enough to split at all', () => {
+    for (const w of [981, 1024, 1112, 1194, 1366]) {
+      const shown = useSidebar(w, true)
+      const content = shown ? contentWidth(w, RAIL_WIDTH) : w
+      expect(content).toBeGreaterThanOrEqual(900)
+      expect(isSplit(content, 420)).toBe(true) // widest master pane still fits its detail
+    }
+  })
+
+  it('never on iPhone, whatever the width', () => {
+    for (const w of [390, 430, 926, 932, 956, 1024, 1366]) {
+      expect(useSidebar(w, false)).toBe(false)
+    }
+  })
+})

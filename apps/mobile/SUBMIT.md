@@ -390,6 +390,30 @@ Install the preview build on a real device and walk the whole app. Guideline
 specifically: sign-in with each method, notification permission, creating an
 event, completing a chore, redeeming a reward, and **account deletion**.
 
+### iPad dev / ad-hoc install
+
+The test iPad is an iPad 6th generation (model `iPad7,5`), which is limited to
+iPadOS 17.7. Keep the iOS deployment target at 17.0 or lower; raising it above
+17.x makes the app uninstallable on that iPad.
+
+- Any internal / ad-hoc build (`distribution: "internal"`, which is the
+  `preview` and `development-device` profiles) is signed with an ad-hoc
+  provisioning profile that lists specific device UDIDs. Register the iPad
+  **before** starting that build, or the installed app will not launch:
+
+  ```bash
+  npx eas-cli@latest device:create
+  ```
+
+  It prints a URL or QR code to open on the iPad, which installs a profile and
+  reports the UDID to EAS. Build after that, so the new profile includes it.
+- The `development-device` profile builds a development client, which needs
+  `expo-dev-client`. That package is **not yet a dependency** of this app, so
+  that profile will not produce a usable dev client until it is added. Use
+  `preview` for an ad-hoc install in the meantime.
+- TestFlight (`production` profile, then `eas submit`) does not need device
+  registration or `expo-dev-client`.
+
 ---
 
 ## Phase 5 — Submit
