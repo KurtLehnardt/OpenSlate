@@ -5,9 +5,8 @@ import {
   TouchableOpacity,
   StyleSheet,
   Modal,
-  SafeAreaView,
 } from 'react-native'
-import { SafeAreaView as SAView } from 'react-native-safe-area-context'
+import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
 import { formatDateForInput } from '@skylite/shared'
 import { useHousehold } from '../../../contexts/HouseholdContext'
@@ -20,6 +19,10 @@ import DayView from '../../../components/calendar/DayView'
 import ScheduleView from '../../../components/calendar/ScheduleView'
 import EventForm from '../../../components/events/EventForm'
 import { OfflineQueueBanner } from '../../../components/OfflineQueueBanner'
+import { TwoPane } from '../../../components/layout/TwoPane'
+import { useBreakpoint } from '../../../hooks/useBreakpoint'
+import { useLayoutWidth } from '../../../hooks/useLayoutWidth'
+import { monthMasterWidth } from '../../../lib/calendar-layout'
 
 type CalendarViewType = 'month' | 'week' | 'day' | 'schedule'
 
@@ -54,6 +57,8 @@ export default function CalendarScreen() {
   const router = useRouter()
   const { household, members } = useHousehold()
   const { accent } = useAppTheme()
+  const { breakpoint: bp } = useBreakpoint()
+  const [calendarWidth, onCalendarLayout] = useLayoutWidth()
 
   const [viewType, setViewType] = useState<CalendarViewType>('month')
   const [selectedDate, setSelectedDate] = useState(new Date())
@@ -65,10 +70,27 @@ export default function CalendarScreen() {
     end_time: string
   } | null>(null)
 
+  // Expanded (>= 900pt window): month grid beside the selected day's schedule.
+  const splitMonth = bp === 'expanded' && viewType === 'month'
+
   // Compute date range for query based on view
   const dateRange = useMemo(() => {
     if (viewType === 'month') {
-      return getMonthRange(currentMonth)
+      const range = getMonthRange(currentMonth)
+      if (!splitMonth) return range
+      // The schedule pane shows the selected day, which may sit outside the
+      // month being browsed, so widen the range to cover it.
+      const dayStart = new Date(
+        selectedDate.getFullYear(),
+        selectedDate.getMonth(),
+        selectedDate.getDate()
+      )
+      const dayEnd = new Date(dayStart)
+      dayEnd.setDate(dayEnd.getDate() + 1)
+      return {
+        start: dayStart.toISOString() < range.start ? dayStart.toISOString() : range.start,
+        end: dayEnd.toISOString() > range.end ? dayEnd.toISOString() : range.end,
+      }
     }
     if (viewType === 'week') {
       const end = new Date(currentWeekStart)
@@ -87,7 +109,7 @@ export default function CalendarScreen() {
     const end = new Date(selectedDate)
     end.setDate(end.getDate() + 60)
     return { start: start.toISOString(), end: end.toISOString() }
-  }, [viewType, currentMonth, currentWeekStart, selectedDate])
+  }, [viewType, currentMonth, currentWeekStart, selectedDate, splitMonth])
 
   const { data: events = [] } = useEventsQuery(dateRange.start, dateRange.end)
   const createEvent = useCreateEvent()
@@ -153,11 +175,12 @@ export default function CalendarScreen() {
   }, [])
 
   return (
-    <SAView style={{flex: 1}} edges={['top']}>
+    <SafeAreaView style={{ flex: 1 }} edges={['top']}>
     <View style={styles.container} accessible accessibilityLabel="Calendar screen">
       <OfflineQueueBanner />
 
-      {/* View Switcher */}
+      {/* View Switcher, capped at 480pt and centred on wide screens */}
+      <View style={styles.viewSwitcherBar}>
       <View style={styles.viewSwitcher}>
         {VIEW_TABS.map((tab) => (
           <TouchableOpacity
@@ -174,10 +197,36 @@ export default function CalendarScreen() {
           </TouchableOpacity>
         ))}
       </View>
+      </View>
 
       {/* Calendar View */}
-      <View style={styles.calendarContainer}>
-        {viewType === 'month' && (
+      <View style={styles.calendarContainer} onLayout={onCalendarLayout}>
+        {splitMonth && (
+          <TwoPane
+            masterWidth={monthMasterWidth(calendarWidth)}
+            master={
+              <MonthView
+                events={events}
+                selectedDate={selectedDate}
+                onSelectDate={handleSelectDate}
+                onQuickCreate={handleQuickCreate}
+                onSelectEvent={handleSelectEvent}
+                householdTimezone={household?.timezone}
+                currentMonth={currentMonth}
+                onMonthChange={handleMonthChange}
+              />
+            }
+            detail={
+              <ScheduleView
+                events={events}
+                selectedDate={selectedDate}
+                onSelectEvent={handleSelectEvent}
+                singleDay
+              />
+            }
+          />
+        )}
+        {viewType === 'month' && !splitMonth && (
           <MonthView
             events={events}
             selectedDate={selectedDate}
@@ -266,7 +315,7 @@ export default function CalendarScreen() {
         </SafeAreaView>
       </Modal>
     </View>
-    </SAView>
+    </SafeAreaView>
   )
 }
 
@@ -275,12 +324,17 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#fff',
   },
-  viewSwitcher: {
-    flexDirection: 'row',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+  viewSwitcherBar: {
     borderBottomWidth: 1,
     borderBottomColor: '#E5E7EB',
+  },
+  viewSwitcher: {
+    flexDirection: 'row',
+    width: '100%',
+    maxWidth: 480,
+    alignSelf: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     gap: 4,
   },
   viewTab: {

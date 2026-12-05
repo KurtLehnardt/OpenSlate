@@ -8,6 +8,8 @@ import {
   ActivityIndicator,
 } from 'react-native'
 import { useAppTheme } from '../../theme'
+import { useBreakpoint } from '../../hooks/useBreakpoint'
+import { calendarFontSize } from '../../lib/calendar-layout'
 
 interface CalendarEvent {
   id: string
@@ -27,6 +29,8 @@ interface ScheduleViewProps {
   onSelectEvent: (event: CalendarEvent) => void
   onLoadMore?: () => void
   isLoadingMore?: boolean
+  /** Show only the selected day (used beside the month grid on wide screens). */
+  singleDay?: boolean
 }
 
 function getEventColor(event: CalendarEvent, fallback: string): string {
@@ -101,8 +105,11 @@ export default function ScheduleView({
   onSelectEvent,
   onLoadMore,
   isLoadingMore,
+  singleDay = false,
 }: ScheduleViewProps) {
   const { accent, colors } = useAppTheme()
+  const { breakpoint: bp } = useBreakpoint()
+  const badgeFont = calendarFontSize(10, bp)
 
   const sections: Section[] = useMemo(() => {
     // Group events by date
@@ -120,9 +127,11 @@ export default function ScheduleView({
 
     // Build sections with dates over a range, showing empty days too
     const startDate = new Date(selectedDate)
-    startDate.setDate(startDate.getDate() - 1)
     const endDate = new Date(selectedDate)
-    endDate.setDate(endDate.getDate() + 30)
+    if (!singleDay) {
+      startDate.setDate(startDate.getDate() - 1)
+      endDate.setDate(endDate.getDate() + 30)
+    }
 
     const result: Section[] = []
     const cursor = new Date(startDate)
@@ -139,7 +148,7 @@ export default function ScheduleView({
     }
 
     return result
-  }, [events, selectedDate])
+  }, [events, selectedDate, singleDay])
 
   const renderSectionHeader = useCallback(
     ({ section }: { section: Section }) => {
@@ -153,13 +162,13 @@ export default function ScheduleView({
           </Text>
           {today && (
             <View style={[styles.todayBadge, { backgroundColor: accent }]}>
-              <Text style={styles.todayBadgeText}>Today</Text>
+              <Text style={[styles.todayBadgeText, { fontSize: badgeFont }]}>Today</Text>
             </View>
           )}
         </View>
       )
     },
-    [accent, colors.primaryLight]
+    [accent, colors.primaryLight, badgeFont]
   )
 
   const renderItem = useCallback(

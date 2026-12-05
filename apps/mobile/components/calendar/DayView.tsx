@@ -6,10 +6,12 @@ import {
   ScrollView,
   StyleSheet,
   PanResponder,
-  useWindowDimensions,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { useAppTheme } from '../../theme'
+import { useBreakpoint } from '../../hooks/useBreakpoint'
+import { useLayoutWidth } from '../../hooks/useLayoutWidth'
+import { calendarFontSize, dayColumnWidth } from '../../lib/calendar-layout'
 
 const HOUR_HEIGHT = 60
 const TIME_GUTTER_WIDTH = 56
@@ -132,9 +134,15 @@ export default function DayView({
   onCreateAtTime,
   onDayChange,
 }: DayViewProps) {
-  const { width: screenWidth } = useWindowDimensions()
+  // Measured container width, so blocks stay correct inside a pane.
+  const [containerWidth, onContainerLayout] = useLayoutWidth()
+  const { breakpoint: bp } = useBreakpoint()
   const { accent, colors } = useAppTheme()
-  const eventAreaWidth = useMemo(() => screenWidth - TIME_GUTTER_WIDTH - 16, [screenWidth])
+  const eventAreaWidth = useMemo(
+    () => dayColumnWidth(containerWidth, TIME_GUTTER_WIDTH + 16, 1),
+    [containerWidth]
+  )
+  const memberFont = calendarFontSize(10, bp)
   const scrollRef = useRef<ScrollView>(null)
   const [currentTime, setCurrentTime] = useState(new Date())
 
@@ -253,7 +261,7 @@ export default function DayView({
   }, [currentTime])
 
   return (
-    <View style={styles.container} {...panResponder.panHandlers}>
+    <View style={styles.container} onLayout={onContainerLayout} {...panResponder.panHandlers}>
       {/* Day header */}
       <View style={styles.header}>
         <TouchableOpacity
@@ -356,7 +364,7 @@ export default function DayView({
                   </Text>
                 )}
                 {height > 52 && event.members?.name && (
-                  <Text style={styles.eventMember} numberOfLines={1}>
+                  <Text style={[styles.eventMember, { fontSize: memberFont }]} numberOfLines={1}>
                     {event.members.name}
                   </Text>
                 )}

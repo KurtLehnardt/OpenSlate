@@ -8,14 +8,15 @@ import {
   StyleSheet,
   ActivityIndicator,
   Modal,
-  SafeAreaView,
 } from 'react-native'
+import { SafeAreaView } from 'react-native-safe-area-context'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { db } from '../../lib/supabase'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useUpdateEvent, useDeleteEvent } from '../../hooks/mutations/useEventMutations'
 import EventForm from '../../components/events/EventForm'
+import { ScreenContainer } from '../../components/layout/ScreenContainer'
 
 function formatDate(iso: string): string {
   const d = new Date(iso)
@@ -171,6 +172,7 @@ export default function EventDetailScreen() {
 
   return (
     <View style={styles.container}>
+      <ScreenContainer variant="form" style={styles.content}>
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
         {/* Color banner */}
         <View style={[styles.banner, { backgroundColor: eventColor }]}>
@@ -250,6 +252,7 @@ export default function EventDetailScreen() {
           </TouchableOpacity>
         </View>
       </ScrollView>
+      </ScreenContainer>
 
       {/* Edit Modal */}
       <Modal
@@ -320,6 +323,10 @@ const styles = StyleSheet.create({
     color: '#fff',
     fontSize: 15,
     fontWeight: '600',
+  },
+  // Content sits flush to the capped column; sections carry their own padding.
+  content: {
+    paddingHorizontal: 0,
   },
   scroll: {
     flex: 1,
