@@ -34,8 +34,13 @@ export function parseJson<T>(v: unknown, fallback: T): T {
   }
 }
 
-export function toJson(v: unknown): string {
-  return JSON.stringify(v ?? null)
+/**
+ * Encode a value for a JSON TEXT column. null/undefined become SQL NULL, never
+ * the text 'null' (which the json_type CHECKs reject anyway); a NOT NULL JSON
+ * column such as events.exdates then fails loudly instead of storing 'null'.
+ */
+export function toJson(v: unknown): string | null {
+  return v == null ? null : JSON.stringify(v)
 }
 
 // ---------------------------------------------------------------------------
@@ -89,6 +94,9 @@ interface TableSpec {
 const TS = ['created_at', 'updated_at'] as const
 
 export const TABLES: Readonly<Record<LocalTable, TableSpec>> = {
+  // The parental PIN hash and salt are deliberately not stored in SQLite:
+  // they live in SecureStore (lib/pin.ts, a later task), so the
+  // parental_lock_pin_* fields always decode as null here.
   households: {
     columns: ['id', 'name', 'timezone', 'sleep_start', 'sleep_end', 'settings', ...TS],
     json: { settings: {} },

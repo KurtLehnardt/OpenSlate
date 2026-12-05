@@ -1,14 +1,25 @@
 /**
  * Repository contracts for the local database. Interfaces only -- the
- * implementations land in later tasks, each over a `Driver`.
+ * implementations land in later tasks, one file per repository in this
+ * folder (`members.ts` -> `createMembersRepo(d)`), each over the `Driver` it
+ * is given. `createRepos()` (index.ts) wires them together.
  *
  * Conventions every implementation must follow:
+ *   - A repository only ever uses the `Driver` passed to its factory. Never
+ *     import the client (`getDb`/`getRepos`) here -- inside `repos.tx()` that
+ *     driver is the transaction's, and reaching for the app-wide one would
+ *     deadlock. ESLint (no-restricted-imports) and a unit test enforce this.
  *   - `create` generates the id (lib/utils generateId) and timestamps unless
  *     given, and returns the stored record.
  *   - `update` takes a patch; it returns the updated record, or null when the
  *     id does not exist. It never needs to set updated_at (the trigger does).
  *   - `remove` resolves true when a row was deleted.
- *   - Multi-statement writes run inside one `Driver.tx`.
+ *   - Multi-statement writes run inside one `d.tx()` on the factory's driver
+ *     (a SAVEPOINT when the repo is already inside `repos.tx()`).
+ *   - Upserts use INSERT ... ON CONFLICT (...) DO UPDATE, which keeps the
+ *     existing row's id and logs a 'U'. The OR-REPLACE conflict resolution is
+ *     banned on synced tables (see migrations.ts); a unit test greps for it.
+ *   - Many writes of one shape (reorder, bulk insert) use `d.batch()`.
  *   - Prefer one aggregating SQL query over JS loops (JSI calls are costly).
  */
 import type {
@@ -165,7 +176,12 @@ type MealCreate = Pick<MealRecord, 'household_id' | 'date' | 'meal_type' | 'titl
 export interface MealsRepo extends CrudRepo<MealRecord, MealCreate> {
   /** Meals with date in [startDate, endDate] ('YYYY-MM-DD', inclusive). */
   listRange(householdId: string, startDate: string, endDate: string): Promise<MealRecord[]>
-  /** Insert or replace the meal in the (household, date, meal_type) slot. */
+  /**
+   * Upsert the meal into the (household, date, meal_type) slot via
+   * INSERT ... ON CONFLICT (household_id, date, meal_type) DO UPDATE. An
+   * existing slot keeps its id (input.id is then ignored) and is logged as a
+   * 'U'; an empty slot is inserted.
+   */
   upsertSlot(input: MealCreate): Promise<MealRecord>
 }
 
@@ -206,8 +222,8 @@ export interface NotificationPrefsRepo {
   update(patch: Patch<NotificationPrefsRecord>): Promise<NotificationPrefsRecord>
 }
 
-/** Everything a screen or hook can reach. */
-export interface Repos {
+/** The individual repositories. */
+export interface RepoSet {
   households: HouseholdsRepo
   members: MembersRepo
   events: EventsRepo
@@ -221,4 +237,18 @@ export interface Repos {
   rewards: RewardsRepo
   redemptions: RedemptionsRepo
   notificationPrefs: NotificationPrefsRepo
+}
+
+/**
+ * Everything a screen or hook can reach. Deliberately has no raw driver: the
+ * only way to group writes atomically is `tx`, whose callback receives repos
+ * bound to the transaction.
+ */
+export interface Repos extends RepoSet {
+  /**
+   * Run `fn` in one transaction (a SAVEPOINT when already inside one). Use
+   * only the `r` passed to `fn` inside it: calling the outer repos from there
+   * deadlocks (reported by the dev-build watchdog after 2s).
+   */
+  tx<T>(fn: (r: Repos) => Promise<T>): Promise<T>
 }

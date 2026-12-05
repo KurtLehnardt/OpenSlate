@@ -1,0 +1,70 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Driver } from '../driver'
+import type { HouseholdRecord } from '../rows'
+import { runMigrations } from '../migrations'
+import { openNodeDriver } from '../testing/node-driver'
+import type { HouseholdsRepo } from './types'
+
+// A minimal real households repo, so the test can see which driver
+// createRepos() hands to a factory.
+vi.mock('./households', () => ({
+  createHouseholdsRepo: (d: Driver): HouseholdsRepo => ({
+    get: async () => d.get<HouseholdRecord>('SELECT * FROM households'),
+    create: async (input) => {
+      await d.run('INSERT INTO households (id, name) VALUES (?, ?)', [input.id ?? 'h1', input.name])
+      return (await d.get<HouseholdRecord>('SELECT * FROM households'))!
+    },
+    update: async () => null,
+    remove: async () => (await d.run('DELETE FROM households')).changes > 0,
+  }),
+}))
+
+const { createRepos } = await import('./index')
+
+let db: ReturnType<typeof openNodeDriver>
+beforeEach(async () => {
+  db = openNodeDriver()
+  await runMigrations(db)
+})
+afterEach(() => db.close())
+
+describe('createRepos', () => {
+  it('exposes every repository and tx, but no raw driver', () => {
+    const repos = createRepos(db)
+    expect(Object.keys(repos).sort()).toEqual(
+      [
+        'balances', 'events', 'households', 'listItems', 'lists', 'meals', 'members', 'notificationPrefs',
+        'recipes', 'redemptions', 'rewards', 'taskCompletions', 'tasks', 'tx',
+      ].sort()
+    )
+    for (const key of ['run', 'all', 'get', 'exec', 'batch', 'driver', 'db']) expect(key in repos).toBe(false)
+  })
+
+  it('tx hands the callback repos bound to the transaction (commit)', async () => {
+    const repos = createRepos(db)
+    const name = await repos.tx(async (r) => {
+      expect(r).not.toBe(repos)
+      await r.households.create({ name: 'Home' })
+      // Reads inside the tx see the uncommitted row through r, and do not deadlock.
+      return (await r.households.get())?.name
+    })
+    expect(name).toBe('Home')
+    expect((await repos.households.get())?.name).toBe('Home')
+  })
+
+  it('tx rolls back every write made through r, including nested r.tx savepoints', async () => {
+    const repos = createRepos(db)
+    await expect(
+      repos.tx(async (r) => {
+        await r.tx((inner) => inner.households.create({ name: 'Home' }))
+        throw new Error('abort')
+      })
+    ).rejects.toThrow('abort')
+    expect(await repos.households.get()).toBeNull()
+  })
+
+  it('stub repositories reject with a clear message until implemented', async () => {
+    const repos = createRepos(db)
+    await expect(repos.members.list('h1')).rejects.toThrow('repos.members.list is not implemented yet')
+  })
+})

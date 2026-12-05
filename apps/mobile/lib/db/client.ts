@@ -1,33 +1,30 @@
 import type { Driver } from './driver'
-import { deleteLegacyDatabase, openExpoDriver } from './expo-driver'
-import { runMigrations } from './migrations'
+import { openExpoDriver } from './expo-driver'
+import { compactChangeLog, runMigrations } from './migrations'
+import { createRepos } from './repos'
+import type { Repos } from './repos/types'
 
-const LEGACY_CLEANUP_KEY = 'legacy_skylite_db_removed'
+// Deliberately does NOT delete the legacy skylite.db: lib/sqlite.ts may still
+// hold unsent offline_queue_v2 writes there. See deleteLegacyDatabase().
 
 let pending: Promise<Driver> | null = null
+let repos: { driver: Driver; repos: Repos } | null = null
 
 async function open(): Promise<Driver> {
   const d = await openExpoDriver()
   await runMigrations(d)
-  await removeLegacyDatabaseOnce(d)
+  await compactChangeLog(d)
   return d
 }
 
 /**
- * Drop the old `skylite.db` once. If it is still open (lib/sqlite.ts has not
- * been retired yet) the flag stays unset and the next launch tries again.
- */
-async function removeLegacyDatabaseOnce(d: Driver): Promise<void> {
-  const done = await d.get<{ value: string }>('SELECT value FROM kv WHERE key = ?', [LEGACY_CLEANUP_KEY])
-  if (done) return
-  if (await deleteLegacyDatabase()) {
-    await d.run('INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)', [LEGACY_CLEANUP_KEY, '1'])
-  }
-}
-
-/**
- * The app-wide database. Opened and migrated on first call; every later call
- * (including concurrent ones during startup) shares the same promise.
+ * The app-wide database driver. Opened, migrated and compacted on first
+ * call; every later call (including concurrent ones during startup) shares
+ * the same promise.
+ *
+ * Application code should use `getRepos()` instead. Never call this from
+ * inside a transaction callback (it is the outer driver; using it there
+ * deadlocks), and never from lib/db/repos/ (lint-enforced).
  */
 export function getDb(): Promise<Driver> {
   if (!pending) {
@@ -40,10 +37,18 @@ export function getDb(): Promise<Driver> {
   return pending
 }
 
+/** The app-wide repositories over `getDb()`. Use `repos.tx(r => ...)` for atomic work. */
+export async function getRepos(): Promise<Repos> {
+  const d = await getDb()
+  if (!repos || repos.driver !== d) repos = { driver: d, repos: createRepos(d) }
+  return repos.repos
+}
+
 /**
  * Tests only: replace the singleton with `driver` (already migrated, e.g. an
  * in-memory node driver), or clear it with `null`.
  */
 export function resetDbForTests(driver: Driver | null = null): void {
   pending = driver ? Promise.resolve(driver) : null
+  repos = null
 }

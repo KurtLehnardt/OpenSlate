@@ -24,15 +24,31 @@ export async function openExpoDriver(name: string = DB_NAME): Promise<Driver> {
     all: (sql, params) => db.getAllAsync(sql, bind(params)),
     get: (sql, params) => db.getFirstAsync(sql, bind(params)),
     exec: (sql) => db.execAsync(sql),
+    // One native prepare for the whole batch instead of one per row.
+    batch: async (sql, rows) => {
+      const stmt = await db.prepareAsync(sql)
+      try {
+        let changes = 0
+        for (const params of rows) changes += (await stmt.executeAsync(bind(params))).changes
+        return { changes }
+      } finally {
+        await stmt.finalizeAsync()
+      }
+    },
   })
 }
 
 /**
  * Delete the stale `skylite.db` file.
  *
+ * Deliberately not called anywhere yet: `skylite.db` still holds
+ * lib/sqlite.ts's offline_queue_v2, whose unsent writes would be lost if the
+ * file went away before that module is retired. The purge task that retires
+ * lib/sqlite.ts calls this, once the queue has been drained or migrated.
+ *
  * Resolves `true` when the file is gone (deleted now, or never existed) and
  * `false` when it could not be deleted -- typically because lib/sqlite.ts
- * still holds it open in this process. The caller retries on a later launch.
+ * still holds it open in this process.
  */
 export async function deleteLegacyDatabase(): Promise<boolean> {
   try {

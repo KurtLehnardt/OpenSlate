@@ -4,36 +4,59 @@
  * The schema version is `PRAGMA user_version`. Each step runs in its own
  * transaction together with the version bump, so a failing step leaves the
  * database exactly at the previous version. Never edit a shipped step; append
- * a new one.
+ * a new one. (v1 has not shipped yet, so it is still edited in place.)
  *
  * Conventions (v1):
  *   - ids: TEXT uuid v4 (generated in JS by lib/utils generateId)
  *   - timestamps: ISO-8601 UTC TEXT with millis and Z, e.g. 2026-12-05T17:04:11.123Z
  *   - event start_time/end_time/original_start: naive wall clock 'YYYY-MM-DDTHH:mm:ss'
- *     in the household timezone (no offset, no Z)
- *   - meals.date: 'YYYY-MM-DD'
- *   - booleans: INTEGER 0/1; JSON: TEXT (validated with json_valid)
+ *     in the household timezone (no offset, no Z, no millis) -- enforced by CHECK
+ *   - meals.date: 'YYYY-MM-DD' -- enforced by CHECK
+ *   - booleans: INTEGER 0/1
+ *   - JSON: TEXT; array columns CHECK json_type = 'array', object columns
+ *     CHECK json_type = 'object'. A NULL JSON value is SQL NULL, never 'null'.
+ *   - Upserts on synced tables use INSERT ... ON CONFLICT (...) DO UPDATE.
+ *     Never use the OR-REPLACE conflict resolution (or its REPLACE-statement
+ *     alias): it deletes the old row without firing the delete trigger, so no
+ *     'D' is logged for the old id (a ghost record in the cloud), and with
+ *     foreign keys on it cascades the delete to children. A unit test greps
+ *     lib/db for it.
  *
  * ---------------------------------------------------------------------------
  * Sync readiness (CloudKit, not built yet)
  * ---------------------------------------------------------------------------
  * Every syncable table carries created_at + updated_at. A single AFTER UPDATE
  * trigger per table (a) bumps updated_at to now when the statement did not
- * change it, and (b) appends to change_log. AFTER INSERT / AFTER DELETE
- * triggers append 'I' / 'D'. FK cascades fire the child tables' DELETE
- * triggers, so cascaded rows are logged too. `kv`, `change_log` and the
- * device-local `notification_prefs` row are not logged.
+ * change it, and (b) appends to change_log. It has a WHEN guard comparing the
+ * whole OLD and NEW rows, so an UPDATE that changes nothing neither bumps
+ * updated_at nor logs a 'U'. AFTER INSERT / AFTER DELETE triggers append
+ * 'I' / 'D'. FK cascades fire the child tables' DELETE triggers, so cascaded
+ * rows are logged too. `kv`, `change_log` and the device-local
+ * `notification_prefs` row are not logged.
+ *
+ * The triggers are generated from `PRAGMA table_info` by
+ * `installSyncTriggers()`, so the WHEN guard always lists the table's real
+ * columns. Any later step that adds, drops or rebuilds a table's columns MUST
+ * call `installSyncTriggers()` for that table again, or an update touching
+ * only the new column would be treated as a no-op. A unit test checks that
+ * every guard covers every column.
  *
  * The touch and the log share one trigger on purpose: with
  * PRAGMA recursive_triggers off (SQLite's default) a trigger cannot re-fire
  * itself, so the touch UPDATE neither loops nor writes a second 'U' row.
  *
+ * Migrations never write change_log: every device runs the same steps, so
+ * whatever a step changes is not a user edit. `runMigrations` deletes any
+ * change_log rows a step produced before committing it.
+ *
  * A future sync engine works like this:
  *   1. Read a batch:  SELECT seq, table_name, row_id, op FROM change_log
  *                     WHERE seq <= :high ORDER BY seq
  *      Collapse by (table_name, row_id) keeping the last op. For 'I'/'U' read
- *      the current row from table_name (it may since have been deleted -- the
- *      later 'D' wins); for 'D' send a CloudKit delete for that record name.
+ *      the current row from table_name and upsert it (treat 'I' and 'U'
+ *      alike: compaction may have folded an 'I' into a later 'U'; the row may
+ *      since have been deleted -- the later 'D' wins); for 'D' send a CloudKit
+ *      delete for that record name, tolerating "unknown record".
  *   2. Push to CloudKit (record name = row id, record type = table name).
  *   3. Ack:           DELETE FROM change_log WHERE seq <= :high
  *      Rows appended while pushing have seq > :high and survive the ack.
@@ -41,12 +64,35 @@
  *   delete the change_log rows they produced (all inside one tx), and carry
  *   the server's updated_at explicitly so the touch trigger leaves it alone.
  *   kv 'device_id' identifies this device to the sync engine.
+ *
+ * `compactChangeLog()` (run at startup) folds the log down to the latest row
+ * per (table_name, row_id) once it grows past a threshold.
  */
 import type { Driver } from './driver'
 
 export interface Migration {
   v: number
-  sql: string
+  /** DDL/DML executed first, inside the step's transaction. */
+  sql?: string
+  /** Further work after `sql`, on the step's transaction driver. */
+  run?: (t: Driver) => Promise<void>
+  /**
+   * Table-rebuild step (CREATE new / copy / DROP old / RENAME), needed
+   * whenever a column definition or CHECK changes. With foreign keys on, the
+   * DROP would cascade-delete or null out every child row, so the step runs
+   * with `PRAGMA foreign_keys = OFF` (set before BEGIN -- the pragma is a
+   * no-op inside a transaction), then `PRAGMA foreign_key_check` must come
+   * back empty or the step is rolled back and throws. Foreign keys are
+   * switched back on afterwards either way.
+   *
+   * DROP TABLE removes the old table's indexes and triggers. The step must
+   * recreate the indexes itself and call `installSyncTriggers(t, table)` in
+   * `run` to recreate the triggers. Nothing the step does is logged.
+   *
+   * Only call `runMigrations` before the driver is shared (as `getDb` does):
+   * a call queued between the PRAGMA and BEGIN would run without FKs.
+   */
+  fkOff?: boolean
 }
 
 const NOW = `strftime('%Y-%m-%dT%H:%M:%fZ','now')`
@@ -68,34 +114,64 @@ export const SYNCED_TABLES = [
 
 export type SyncedTable = (typeof SYNCED_TABLES)[number]
 
+/** Tables with an updated_at touch trigger but no change_log entries. */
+export const LOCAL_TOUCHED_TABLES = ['notification_prefs'] as const
+
 const timestamps = `
   created_at TEXT NOT NULL DEFAULT (${NOW}),
   updated_at TEXT NOT NULL DEFAULT (${NOW})`
 
-const bool = (col: string, dflt: 0 | 1) =>
-  `${col} INTEGER NOT NULL DEFAULT ${dflt} CHECK (${col} IN (0, 1))`
+const bool = (col: string, dflt: 0 | 1) => `${col} INTEGER NOT NULL DEFAULT ${dflt} CHECK (${col} IN (0, 1))`
 
-function touchTrigger(table: string, log: boolean): string {
-  return `
-CREATE TRIGGER ${table}_au AFTER UPDATE ON ${table} FOR EACH ROW BEGIN
+// json_type() raises on malformed input, so test validity first.
+const jsonOf = (col: string, type: 'array' | 'object') =>
+  `CHECK (CASE WHEN json_valid(${col}) THEN json_type(${col}) = '${type}' ELSE 0 END)`
+const jsonArray = (col: string) => `${col} TEXT NOT NULL DEFAULT '[]' ${jsonOf(col, 'array')}`
+
+const D = '[0-9]'
+const DATE_GLOB = `'${D}${D}${D}${D}-${D}${D}-${D}${D}'`
+const WALL_CLOCK_GLOB = `'${D}${D}${D}${D}-${D}${D}-${D}${D}T${D}${D}:${D}${D}:${D}${D}'`
+const wallClock = (col: string) => `CHECK (${col} GLOB ${WALL_CLOCK_GLOB})`
+
+const IDENT = /^[a-z_][a-z0-9_]*$/
+
+/**
+ * (Re)create a table's triggers from its current columns: the AFTER UPDATE
+ * touch trigger (with the no-op WHEN guard) and, when `log` is true, the
+ * change_log I/U/D triggers. Idempotent. Call it from a migration step for
+ * every table whose columns the step changes.
+ */
+export async function installSyncTriggers(t: Driver, table: string, opts: { log?: boolean } = {}): Promise<void> {
+  const log = opts.log ?? true
+  if (!IDENT.test(table)) throw new Error(`installSyncTriggers: bad table name ${table}`)
+  const cols = (await t.all<{ name: string }>(`PRAGMA table_info("${table}")`)).map((c) => c.name)
+  if (!cols.includes('id') || !cols.includes('updated_at')) {
+    throw new Error(`installSyncTriggers: ${table} needs id and updated_at columns`)
+  }
+  const tuple = (alias: 'OLD' | 'NEW') => `(${cols.map((c) => `${alias}."${c}"`).join(', ')})`
+  const logRow = (ref: 'NEW' | 'OLD', op: 'I' | 'U' | 'D') =>
+    `INSERT INTO change_log (table_name, row_id, op) VALUES ('${table}', ${ref}.id, '${op}');`
+
+  await t.exec(`
+DROP TRIGGER IF EXISTS ${table}_ai;
+DROP TRIGGER IF EXISTS ${table}_ad;
+DROP TRIGGER IF EXISTS ${table}_au;
+CREATE TRIGGER ${table}_au AFTER UPDATE ON ${table} FOR EACH ROW
+WHEN ${tuple('OLD')} IS NOT ${tuple('NEW')}
+BEGIN
   UPDATE ${table} SET updated_at = ${NOW}
-    WHERE id = NEW.id AND NEW.updated_at IS OLD.updated_at;${
-      log
-        ? `
-  INSERT INTO change_log (table_name, row_id, op) VALUES ('${table}', NEW.id, 'U');`
-        : ''
-    }
-END;`
-}
-
-function logTriggers(table: string): string {
-  return `
+    WHERE id = NEW.id AND NEW.updated_at IS OLD.updated_at;${log ? `\n  ${logRow('NEW', 'U')}` : ''}
+END;${
+    log
+      ? `
 CREATE TRIGGER ${table}_ai AFTER INSERT ON ${table} FOR EACH ROW BEGIN
-  INSERT INTO change_log (table_name, row_id, op) VALUES ('${table}', NEW.id, 'I');
+  ${logRow('NEW', 'I')}
 END;
 CREATE TRIGGER ${table}_ad AFTER DELETE ON ${table} FOR EACH ROW BEGIN
-  INSERT INTO change_log (table_name, row_id, op) VALUES ('${table}', OLD.id, 'D');
-END;${touchTrigger(table, true)}`
+  ${logRow('OLD', 'D')}
+END;`
+      : ''
+  }`)
 }
 
 // A v4 uuid built from SQLite's CSPRNG-seeded randomblob(), used once to seed
@@ -121,13 +197,15 @@ CREATE TABLE change_log (
   at TEXT NOT NULL DEFAULT (${NOW})
 );
 
+-- The parental PIN hash and salt are NOT stored here: they live in SecureStore
+-- (lib/pin.ts). parental_lock_pin_* on HouseholdRecord always decode as null.
 CREATE TABLE households (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   timezone TEXT NOT NULL DEFAULT 'America/Denver',
   sleep_start TEXT,
   sleep_end TEXT,
-  settings TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(settings)),${timestamps},
+  settings TEXT NOT NULL DEFAULT '{}' ${jsonOf('settings', 'object')},${timestamps},
   singleton INTEGER NOT NULL DEFAULT 1 UNIQUE CHECK (singleton = 1)
 );
 
@@ -149,16 +227,16 @@ CREATE TABLE events (
   member_id TEXT REFERENCES members(id) ON DELETE SET NULL,
   title TEXT NOT NULL,
   description TEXT,
-  start_time TEXT NOT NULL,
-  end_time TEXT,
+  start_time TEXT NOT NULL ${wallClock('start_time')},
+  end_time TEXT ${wallClock('end_time')},
   ${bool('all_day', 0)},
   location TEXT,
   color_override TEXT,
   reminder_minutes INTEGER,
   recurrence_rule TEXT,
   recurrence_parent_id TEXT REFERENCES events(id) ON DELETE CASCADE,
-  exdates TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(exdates)),
-  original_start TEXT,${timestamps}
+  ${jsonArray('exdates')},
+  original_start TEXT ${wallClock('original_start')},${timestamps}
 );
 CREATE INDEX events_household_start ON events (household_id, start_time);
 CREATE INDEX events_recurring ON events (household_id) WHERE recurrence_rule IS NOT NULL;
@@ -185,8 +263,9 @@ CREATE TABLE task_completions (
   completed_at TEXT NOT NULL DEFAULT (${NOW}),
   stars_earned INTEGER NOT NULL DEFAULT 0 CHECK (stars_earned >= 0),${timestamps}
 );
-CREATE INDEX task_completions_task ON task_completions (task_id);
-CREATE INDEX task_completions_member ON task_completions (member_id);
+-- Prefixes also serve the plain task_id / member_id lookups and FK checks.
+CREATE INDEX task_completions_task ON task_completions (task_id, completed_at);
+CREATE INDEX task_completions_member ON task_completions (member_id, completed_at);
 
 CREATE TABLE lists (
   id TEXT PRIMARY KEY,
@@ -211,18 +290,18 @@ CREATE TABLE recipes (
   household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
   title TEXT NOT NULL,
   description TEXT,
-  ingredients TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(ingredients)),
-  instructions TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(instructions)),
+  ${jsonArray('ingredients')},
+  ${jsonArray('instructions')},
   image_url TEXT,
   source TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('manual', 'ai_generated', 'imported')),
-  tags TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(tags)),${timestamps}
+  ${jsonArray('tags')},${timestamps}
 );
 CREATE INDEX recipes_household ON recipes (household_id, title);
 
 CREATE TABLE meals (
   id TEXT PRIMARY KEY,
   household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
-  date TEXT NOT NULL,
+  date TEXT NOT NULL CHECK (date GLOB ${DATE_GLOB}),
   meal_type TEXT NOT NULL CHECK (meal_type IN ('breakfast', 'lunch', 'dinner', 'snack')),
   title TEXT NOT NULL,
   recipe_id TEXT REFERENCES recipes(id) ON DELETE SET NULL,${timestamps},
@@ -263,25 +342,57 @@ CREATE TABLE notification_prefs (
   quiet_hours_start TEXT,
   quiet_hours_end TEXT,${timestamps}
 );
-${SYNCED_TABLES.map(logTriggers).join('\n')}
-${touchTrigger('notification_prefs', false)}
 
 INSERT INTO kv (key, value) VALUES ('device_id', ${SQL_UUID_V4});
 `
 
+async function installAllTriggers(t: Driver): Promise<void> {
+  for (const table of SYNCED_TABLES) await installSyncTriggers(t, table)
+  for (const table of LOCAL_TOUCHED_TABLES) await installSyncTriggers(t, table, { log: false })
+}
+
 /** Ordered, append-only. */
-export const MIGRATIONS: readonly Migration[] = [{ v: 1, sql: V1 }]
+export const MIGRATIONS: readonly Migration[] = [{ v: 1, sql: V1, run: installAllTriggers }]
 
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v
+
+/** Highest change_log seq, or null when the table does not exist yet. */
+async function changeLogHighWater(t: Driver): Promise<number | null> {
+  const exists = await t.get(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'change_log'`)
+  if (!exists) return null
+  const row = await t.get<{ seq: number }>(`SELECT coalesce(max(seq), 0) AS seq FROM change_log`)
+  return row?.seq ?? 0
+}
+
+async function applyStep(d: Driver, step: Migration): Promise<void> {
+  if (step.fkOff) await d.exec('PRAGMA foreign_keys = OFF')
+  try {
+    await d.tx(async (t) => {
+      const highWater = await changeLogHighWater(t)
+      if (step.sql) await t.exec(step.sql)
+      if (step.run) await step.run(t)
+      if (step.fkOff) {
+        const violations = await t.all<Record<string, unknown>>('PRAGMA foreign_key_check')
+        if (violations.length > 0) {
+          throw new Error(
+            `Migration v${step.v} left ${violations.length} foreign key violation(s), first: ${JSON.stringify(violations[0])}`
+          )
+        }
+      }
+      if (highWater !== null) await t.run('DELETE FROM change_log WHERE seq > ?', [highWater])
+      // Integer literal, not user input: PRAGMA does not take bound params.
+      await t.exec(`PRAGMA user_version = ${Math.trunc(step.v)}`)
+    })
+  } finally {
+    if (step.fkOff) await d.exec('PRAGMA foreign_keys = ON')
+  }
+}
 
 /**
  * Bring the database up to the newest version. Idempotent: an up-to-date
  * database costs one PRAGMA read. Returns the resulting user_version.
  */
-export async function runMigrations(
-  d: Driver,
-  migrations: readonly Migration[] = MIGRATIONS
-): Promise<number> {
+export async function runMigrations(d: Driver, migrations: readonly Migration[] = MIGRATIONS): Promise<number> {
   const row = await d.get<{ user_version: number }>('PRAGMA user_version')
   let current = row?.user_version ?? 0
 
@@ -290,12 +401,32 @@ export async function runMigrations(
     if (step.v !== current + 1) {
       throw new Error(`Migration gap: database at v${current}, next step is v${step.v}`)
     }
-    await d.tx(async (t) => {
-      await t.exec(step.sql)
-      // Integer literal, not user input: PRAGMA does not take bound params.
-      await t.exec(`PRAGMA user_version = ${Math.trunc(step.v)}`)
-    })
+    await applyStep(d, step)
     current = step.v
   }
   return current
+}
+
+/** change_log size above which `compactChangeLog` does any work. */
+export const CHANGE_LOG_COMPACT_THRESHOLD = 5000
+
+/**
+ * Keep only the latest change_log row per (table_name, row_id); surviving
+ * rows keep their seq, so the log stays in order. A no-op (one COUNT) while
+ * the log has at most `threshold` rows. Resolves the number of rows removed.
+ *
+ * Safe whenever no sync push is in flight (it runs at startup, before sync).
+ */
+export async function compactChangeLog(
+  d: Driver,
+  opts: { threshold?: number } = {}
+): Promise<number> {
+  const threshold = opts.threshold ?? CHANGE_LOG_COMPACT_THRESHOLD
+  const row = await d.get<{ n: number }>('SELECT count(*) AS n FROM change_log')
+  if (!row || row.n <= threshold) return 0
+  const { changes } = await d.run(
+    `DELETE FROM change_log
+      WHERE seq NOT IN (SELECT max(seq) FROM change_log GROUP BY table_name, row_id)`
+  )
+  return changes
 }
