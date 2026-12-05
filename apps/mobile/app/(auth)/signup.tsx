@@ -6,9 +6,11 @@ import {
 import { useRouter } from 'expo-router'
 import { supabase } from '../../lib/supabase'
 import { useAppTheme } from '../../theme'
+import { useContentStyle } from '../../components/layout/ScreenContainer'
 
 export default function SignupScreen() {
   const { accent } = useAppTheme()
+  const contentStyle = useContentStyle('form')
   const router = useRouter()
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -45,7 +47,7 @@ export default function SignupScreen() {
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       style={styles.container}
     >
-      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={[styles.scrollContent, contentStyle]} keyboardShouldPersistTaps="handled">
         <Text style={styles.title} accessibilityRole="header">Create Account</Text>
 
         <Text style={styles.label} nativeID="nameLabel">Name</Text>
@@ -85,7 +87,7 @@ export default function SignupScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#fff' },
-  scrollContent: { flexGrow: 1, padding: 24, paddingTop: 40 },
+  scrollContent: { flexGrow: 1, paddingVertical: 24, paddingTop: 40 }, // side padding from useContentStyle
   title: { fontSize: 28, fontWeight: 'bold', marginBottom: 24 },
   label: { fontSize: 14, fontWeight: '600', color: '#333', marginBottom: 4, marginTop: 12 },
   input: { borderWidth: 1, borderColor: '#ddd', borderRadius: 8, padding: 12, fontSize: 16, backgroundColor: '#fafafa' },

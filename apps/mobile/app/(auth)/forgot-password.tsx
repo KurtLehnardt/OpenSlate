@@ -6,6 +6,7 @@ import {
 import { useRouter } from 'expo-router'
 import { supabase } from '../../lib/supabase'
 import { useAppTheme } from '../../theme'
+import { ScreenContainer } from '../../components/layout/ScreenContainer'
 
 export default function ForgotPasswordScreen() {
   const { accent } = useAppTheme()
@@ -37,6 +38,7 @@ export default function ForgotPasswordScreen() {
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       style={styles.container}
     >
+      <ScreenContainer variant="form">
       <View style={styles.content}>
         <Text style={styles.title} accessibilityRole="header">Reset Password</Text>
         <Text style={styles.description}>
@@ -59,13 +61,14 @@ export default function ForgotPasswordScreen() {
           {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Send Reset Link</Text>}
         </TouchableOpacity>
       </View>
+      </ScreenContainer>
     </KeyboardAvoidingView>
   )
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#fff' },
-  content: { flex: 1, padding: 24, paddingTop: 40 },
+  content: { flex: 1, paddingVertical: 24, paddingTop: 40 }, // side padding from ScreenContainer
   title: { fontSize: 28, fontWeight: 'bold', marginBottom: 8 },
   description: { fontSize: 16, color: '#666', marginBottom: 24 },
   label: { fontSize: 14, fontWeight: '600', color: '#333', marginBottom: 4 },

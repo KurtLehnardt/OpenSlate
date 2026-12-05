@@ -15,9 +15,19 @@ import { compareVersions } from '@skylite/shared'
 import { supabase } from '../../lib/supabase'
 import { openAppStore } from '../../components/store-link'
 import { useAppTheme } from '../../theme'
+import { useContentStyle } from '../../components/layout/ScreenContainer'
+
+// Web origin from app.config.ts (extra.appUrl). The /privacy and /terms pages
+// do not exist on the web app yet; they are pending (T12), so these links
+// 404 until then. They used to point at skylite.app, which is not our domain.
+const APP_URL =
+  (Constants.expoConfig?.extra as { appUrl?: string } | undefined)?.appUrl ??
+  process.env.EXPO_PUBLIC_APP_URL ??
+  ''
 
 export default function AboutScreen() {
   const { accent, colors } = useAppTheme()
+  const contentStyle = useContentStyle('form')
   const appVersion =
     Constants.expoConfig?.version ?? Constants.manifest2?.extra?.expoClient?.version ?? '1.0.0'
   const buildNumber = Constants.expoConfig?.ios?.buildNumber ?? Constants.expoConfig?.android?.versionCode ?? ''
@@ -61,7 +71,7 @@ export default function AboutScreen() {
   }
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+    <ScrollView style={styles.container} contentContainerStyle={[styles.content, contentStyle]}>
       {/* App Info */}
       <View style={styles.card}>
         <View style={[styles.appLogo, { backgroundColor: accent }]}>
@@ -91,7 +101,7 @@ export default function AboutScreen() {
       <View style={styles.linksCard}>
         <TouchableOpacity
           style={styles.linkItem}
-          onPress={() => Linking.openURL('https://skylite.app/privacy')}
+          onPress={() => Linking.openURL(`${APP_URL}/privacy`)}
           accessibilityLabel="Privacy Policy"
           accessibilityRole="link"
         >
@@ -103,7 +113,7 @@ export default function AboutScreen() {
 
         <TouchableOpacity
           style={styles.linkItem}
-          onPress={() => Linking.openURL('https://skylite.app/terms')}
+          onPress={() => Linking.openURL(`${APP_URL}/terms`)}
           accessibilityLabel="Terms of Service"
           accessibilityRole="link"
         >
@@ -140,8 +150,9 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#F9FAFB',
   },
+  // Side padding comes from useContentStyle.
   content: {
-    padding: 24,
+    paddingVertical: 24,
     alignItems: 'center',
   },
   card: {

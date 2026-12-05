@@ -4,6 +4,10 @@ import { defineConfig } from 'vitest/config'
 export default defineConfig({
   test: {
     environment: 'node',
-    include: ['lib/**/*.test.ts', 'hooks/**/*.test.ts', 'components/**/*.test.ts'],
+    include: [
+      'lib/**/*.test.{ts,tsx}',
+      'hooks/**/*.test.{ts,tsx}',
+      'components/**/*.test.{ts,tsx}',
+    ],
   },
 })

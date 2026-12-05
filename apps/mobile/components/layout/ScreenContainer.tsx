@@ -17,7 +17,10 @@ interface ScreenContainerProps {
  */
 export function ScreenContainer({ variant = 'list', children, style }: ScreenContainerProps) {
   const { colors } = useAppTheme()
-  const [width, onLayout] = useLayoutWidth()
+  // Inside a TwoPane pane, start from the pane's width so the first frame is
+  // not padded from the (wider) window width; onLayout takes over once measured.
+  const paneWidth = usePaneWidth()
+  const [width, onLayout] = useLayoutWidth(paneWidth ?? undefined)
   const padding = sidePadding(breakpoint(width))
 
   return (

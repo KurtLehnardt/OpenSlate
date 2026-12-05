@@ -2,12 +2,14 @@ import React from 'react'
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { useTheme } from '../../contexts/ThemeContext'
+import { useContentStyle } from '../../components/layout/ScreenContainer'
 
 export default function AppearanceScreen() {
   const { accent, setAccent, THEME_COLORS } = useTheme()
+  const contentStyle = useContentStyle('form')
 
   return (
-    <ScrollView style={styles.container}>
+    <ScrollView style={styles.container} contentContainerStyle={contentStyle}>
       <Text style={styles.sectionTitle}>Accent Color</Text>
       <View style={styles.swatchGrid}>
         {THEME_COLORS.map((color) => {
@@ -46,14 +48,12 @@ const styles = StyleSheet.create({
     color: '#6B7280',
     textTransform: 'uppercase',
     letterSpacing: 0.5,
-    paddingHorizontal: 16,
     paddingTop: 24,
     paddingBottom: 12,
   },
   swatchGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    paddingHorizontal: 16,
     gap: 16,
   },
   swatchItem: {
