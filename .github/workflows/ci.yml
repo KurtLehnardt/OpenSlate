@@ -121,6 +121,13 @@ jobs:
         working-directory: apps/mobile
         run: npx expo prebuild --no-install
 
+      # Bundles the JS for iOS with Metro. Catches module-resolution breaks
+      # (for example a hoisted dependency resolving to the wrong major) that
+      # prebuild and typecheck cannot see.
+      - name: expo export (ios)
+        working-directory: apps/mobile
+        run: npx expo export --platform ios --output-dir $RUNNER_TEMP/b
+
   guardrails:
     name: Guardrails
     runs-on: ubuntu-latest
