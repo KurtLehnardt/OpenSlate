@@ -1,0 +1,54 @@
+import type { Driver } from './driver'
+import { openExpoDriver } from './expo-driver'
+import { compactChangeLog, runMigrations } from './migrations'
+import { createRepos } from './repos'
+import type { Repos } from './repos/types'
+
+// Deliberately does NOT delete the legacy skylite.db: lib/sqlite.ts may still
+// hold unsent offline_queue_v2 writes there. See deleteLegacyDatabase().
+
+let pending: Promise<Driver> | null = null
+let repos: { driver: Driver; repos: Repos } | null = null
+
+async function open(): Promise<Driver> {
+  const d = await openExpoDriver()
+  await runMigrations(d)
+  await compactChangeLog(d)
+  return d
+}
+
+/**
+ * The app-wide database driver. Opened, migrated and compacted on first
+ * call; every later call (including concurrent ones during startup) shares
+ * the same promise.
+ *
+ * Application code should use `getRepos()` instead. Never call this from
+ * inside a transaction callback (it is the outer driver; using it there
+ * deadlocks), and never from lib/db/repos/ (lint-enforced).
+ */
+export function getDb(): Promise<Driver> {
+  if (!pending) {
+    pending = open().catch((err) => {
+      // Let the next call retry instead of caching a rejected promise forever.
+      pending = null
+      throw err
+    })
+  }
+  return pending
+}
+
+/** The app-wide repositories over `getDb()`. Use `repos.tx(r => ...)` for atomic work. */
+export async function getRepos(): Promise<Repos> {
+  const d = await getDb()
+  if (!repos || repos.driver !== d) repos = { driver: d, repos: createRepos(d) }
+  return repos.repos
+}
+
+/**
+ * Tests only: replace the singleton with `driver` (already migrated, e.g. an
+ * in-memory node driver), or clear it with `null`.
+ */
+export function resetDbForTests(driver: Driver | null = null): void {
+  pending = driver ? Promise.resolve(driver) : null
+  repos = null
+}

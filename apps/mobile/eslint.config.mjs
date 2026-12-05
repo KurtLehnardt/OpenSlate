@@ -78,6 +78,27 @@ export default tseslint.config(
     },
   },
 
+  // Repositories get their Driver from createRepos(). Importing the client
+  // (getDb/getRepos) lets a repo reach the app-wide driver, which deadlocks
+  // when the repo is running inside repos.tx().
+  {
+    files: ['lib/db/repos/**/*.{ts,tsx}'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              regex: '(^|/)client$',
+              message:
+                'Repositories must only use the Driver passed to their factory; importing the db client (getDb) here deadlocks inside repos.tx().',
+            },
+          ],
+        },
+      ],
+    },
+  },
+
   {
     files: ['**/*.config.{js,mjs,cjs,ts}', 'app.config.ts', 'babel.config.js'],
     languageOptions: {
