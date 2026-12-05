@@ -16,12 +16,12 @@ file.
 
 | Field | Limit | Used | Value |
 |---|---|---|---|
-| App Name | 2–30 chars | **24** | `OpenSlate: Family Calendar` |
+| App Name | 2–30 chars | **26** | `OpenSlate: Family Calendar` |
 | Subtitle | 30 chars | **26** | `Chores, lists & meal plans` |
 | Promotional Text | 170 chars | **156** | see below |
-| Description | 4,000 chars | **2,575** | see below |
+| Description | 4,000 chars | **2,589** | see below |
 | Keywords | 100 **bytes** | **95** | see below |
-| What's New | 4,000 chars | **326** | see below |
+| What's New | 4,000 chars | **330** | see below |
 | Copyright | — | — | `2026 OpenSlate` — replace with the legal entity name once one exists |
 
 Promotional text is the **only** field on this list that can be changed without
@@ -94,7 +94,7 @@ Add an event on the underground or in a car park and OpenSlate queues it, then
 sends it as soon as you're back online. Nothing is lost and nothing needs
 re-typing.
 
-A COMPANION TO THE SKYLITE WALL DISPLAY
+A COMPANION TO THE OPENSLATE WALL DISPLAY
 OpenSlate also runs on a screen in the kitchen, showing the same calendar,
 chores, and lists to the whole house. This app is how everyone keeps it up to
 date from wherever they are. The wall display, external calendar sync, photos,

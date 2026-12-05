@@ -14,9 +14,9 @@ and [Store listing contact details](https://support.google.com/googleplay/androi
 
 | Field | Limit | Used | Value |
 |---|---|---|---|
-| App name | 30 chars | **24** | `OpenSlate: Family Calendar` |
+| App name | 30 chars | **26** | `OpenSlate: Family Calendar` |
 | Short description | 80 chars | **76** | see below |
-| Full description | 4,000 chars | **2,565** | see below |
+| Full description | 4,000 chars | **2,579** | see below |
 
 ### App name — `OpenSlate: Family Calendar`
 
@@ -84,7 +84,7 @@ WORKS WHEN THE SIGNAL DOESN'T
 Add an event on the train or in a car park and OpenSlate queues it, then sends it
 as soon as you are back online. Nothing is lost and nothing needs re-typing.
 
-A COMPANION TO THE SKYLITE WALL DISPLAY
+A COMPANION TO THE OPENSLATE WALL DISPLAY
 OpenSlate also runs on a screen in the kitchen, showing the same calendar,
 chores, and lists to the whole house. This app is how everyone keeps it up to
 date from wherever they are. The wall display, external calendar sync, photos,
