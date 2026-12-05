@@ -7,7 +7,7 @@ import { useContentStyle } from '../../../components/layout/ScreenContainer';
 import { useTasksQuery } from '../../../hooks/queries/useTasksQuery';
 import { useHousehold } from '../../../contexts/HouseholdContext';
 import { useAppTheme } from '../../../theme';
-import { TaskCard } from '../../../components/tasks/TaskCard';
+import { TaskCard, TASK_CARD_SHADOW_BLEED } from '../../../components/tasks/TaskCard';
 import { TaskForm } from '../../../components/tasks/TaskForm';
 import type { TaskWithCompletions } from '../../../hooks/queries/useTasksQuery';
 
@@ -33,7 +33,14 @@ export default function TasksScreen() {
   const padding = sidePadding(breakpoint(width));
   const innerWidth = Math.min(width, maxContentWidth('wide')) - padding * 2;
   const cols = getColumns(innerWidth, MIN_CARD_WIDTH, 4, COLUMN_GAP);
-  const cellWidth = cols > 1 ? (innerWidth - COLUMN_GAP * (cols - 1)) / cols : undefined;
+  // TaskCard keeps TASK_CARD_SHADOW_BLEED of margin per side so its shadow is
+  // not clipped by the swipe container. Take that back from the side padding
+  // and add it to each cell and (negatively) to the gap, so the visible cards
+  // sit exactly where they would without it.
+  const bleed = TASK_CARD_SHADOW_BLEED;
+  const listPadding = useMemo(() => ({ paddingHorizontal: Math.max(0, padding - bleed) }), [padding, bleed]);
+  const cellWidth =
+    cols > 1 ? (innerWidth - COLUMN_GAP * (cols - 1)) / cols + bleed * 2 : undefined;
 
   // Collect unique categories from tasks
   const categories = useMemo(() => {
@@ -65,6 +72,8 @@ export default function TasksScreen() {
     setShowForm(false);
     setEditingTask(null);
   }, []);
+
+  const columnWrapperStyle = useMemo(() => ({ gap: COLUMN_GAP - bleed * 2 }), [bleed]);
 
   // Fixed-width cells so a lone card in the last row keeps its column width.
   const renderItem = useCallback(
@@ -136,9 +145,9 @@ export default function TasksScreen() {
         data={filteredTasks}
         renderItem={renderItem}
         numColumns={cols}
-        columnWrapperStyle={cols > 1 ? styles.columnWrapper : undefined}
+        columnWrapperStyle={cols > 1 ? columnWrapperStyle : undefined}
         keyExtractor={(item) => item.id}
-        contentContainerStyle={[contentStyle, filteredTasks.length === 0 ? styles.emptyContainer : styles.listContent]}
+        contentContainerStyle={[contentStyle, listPadding, filteredTasks.length === 0 ? styles.emptyContainer : styles.listContent]}
         ListEmptyComponent={isLoading ? null : renderEmpty}
         refreshControl={<RefreshControl refreshing={isLoading} onRefresh={refetch} />}
       />
@@ -173,9 +182,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     paddingVertical: 12,
     gap: 8,
-  },
-  columnWrapper: {
-    gap: COLUMN_GAP,
   },
   filterChip: {
     paddingHorizontal: 14,

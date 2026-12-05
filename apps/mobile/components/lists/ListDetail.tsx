@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -10,6 +10,7 @@ import {
   RefreshControl,
   Platform,
   KeyboardAvoidingView,
+  Keyboard,
   useWindowDimensions,
 } from 'react-native';
 import { Stack } from 'expo-router';
@@ -38,10 +39,11 @@ interface ListDetailProps {
 }
 
 /**
- * Height of the native stack header above a pushed (non-modal) screen. Mirrors
- * @react-navigation/elements getDefaultHeaderHeight, which apps/mobile does not
- * depend on directly: 50pt on iPad, 32pt on a landscape iPhone, else 44pt, plus
- * the top inset. Android: 56dp plus the status bar.
+ * First-render guess of the stack header height above a pushed (non-modal)
+ * screen, used until the real offset has been measured. Mirrors
+ * @react-navigation/elements getDefaultHeaderHeight: 50pt on iPad, 32pt on a
+ * landscape iPhone, else 44pt, plus the top inset. Android: 56dp plus the
+ * status bar.
  */
 function stackHeaderHeight(topInset: number, landscape: boolean): number {
   if (Platform.OS === 'ios') {
@@ -64,6 +66,35 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
   const [newItemText, setNewItemText] = useState('');
   const [editingName, setEditingName] = useState(false);
   const [listName, setListName] = useState('');
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+  // Window y of the pushed screen's content (where the KeyboardAvoidingView
+  // starts), i.e. the real header height. null until measured.
+  const [measuredOffset, setMeasuredOffset] = useState<number | null>(null);
+  const frameRef = useRef<View>(null);
+
+  // While the keyboard covers the home indicator the add bar's bottom inset is
+  // dead space; drop it then and restore it when the keyboard goes away.
+  useEffect(() => {
+    const ios = Platform.OS === 'ios';
+    const show = Keyboard.addListener(ios ? 'keyboardWillShow' : 'keyboardDidShow', () =>
+      setKeyboardVisible(true)
+    );
+    const hide = Keyboard.addListener(ios ? 'keyboardWillHide' : 'keyboardDidHide', () =>
+      setKeyboardVisible(false)
+    );
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+
+  const measureFrame = useCallback(() => {
+    // KeyboardAvoidingView is a class component without measureInWindow, so
+    // its plain wrapper View is measured instead; both start at the same y.
+    frameRef.current?.measureInWindow((_x, y) => {
+      if (Number.isFinite(y)) setMeasuredOffset((prev) => (prev === y ? prev : y));
+    });
+  }, []);
 
   const handleAddItem = async () => {
     if (!newItemText.trim() || !id) return;
@@ -170,7 +201,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
         styles.addBar,
         embedded
           ? styles.addBarTop
-          : [styles.addBarBottom, { paddingBottom: insets.bottom + 12 }],
+          : [styles.addBarBottom, { paddingBottom: keyboardVisible ? 12 : insets.bottom + 12 }],
       ]}
     >
       <TextInput
@@ -200,6 +231,8 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
       renderItem={renderItem}
       keyExtractor={(item) => item.id}
       keyboardShouldPersistTaps="handled"
+      // In the pane there is no KeyboardAvoidingView; the scroll view insets itself.
+      automaticallyAdjustKeyboardInsets={embedded}
       contentContainerStyle={(list?.items ?? []).length === 0 ? styles.emptyContainer : undefined}
       ListEmptyComponent={
         isLoading ? null : (
@@ -227,20 +260,22 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
   }
 
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={stackHeaderHeight(insets.top, width > height)}
-    >
-      <Stack.Screen
-        options={{
-          headerTitle: () => title,
-          headerRight: () => deleteButton,
-        }}
-      />
-      {items}
-      {addBar}
-    </KeyboardAvoidingView>
+    <View ref={frameRef} collapsable={false} onLayout={measureFrame} style={styles.container}>
+      <KeyboardAvoidingView
+        style={styles.container}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={measuredOffset ?? stackHeaderHeight(insets.top, width > height)}
+      >
+        <Stack.Screen
+          options={{
+            headerTitle: () => title,
+            headerRight: () => deleteButton,
+          }}
+        />
+        {items}
+        {addBar}
+      </KeyboardAvoidingView>
+    </View>
   );
 }
 

@@ -199,16 +199,21 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
  * chips, form open/close) and each row otherwise re-runs its swipe/animation
  * setup. Callers must pass a stable `onEdit`.
  */
+/** Horizontal room around the card for its shadow (radius 3), see styles.card. */
+export const TASK_CARD_SHADOW_BLEED = 4;
+
 export const TaskCard = React.memo(TaskCardComponent);
 
 const styles = StyleSheet.create({
-  // No horizontal margin: the Tasks screen's content style supplies the side
-  // padding for the current breakpoint (16pt on phones, as before) and the
-  // grid gap between columns.
+  // Small horizontal margin so the Swipeable container (overflow: hidden)
+  // does not clip the card's side shadows. The Tasks screen subtracts it from
+  // its side padding and adds it to the cell width, so the visible card lines
+  // up as before (16pt side inset on phones).
   card: {
     backgroundColor: '#FFFFFF',
     borderRadius: 12,
     padding: 16,
+    marginHorizontal: TASK_CARD_SHADOW_BLEED,
     marginVertical: 6,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 1 },
@@ -292,6 +297,7 @@ const styles = StyleSheet.create({
     width: 80,
     borderRadius: 12,
     marginVertical: 6,
+    marginRight: TASK_CARD_SHADOW_BLEED,
   },
   completeActionText: {
     color: '#FFF',

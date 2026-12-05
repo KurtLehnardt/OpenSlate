@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -8,35 +8,65 @@ import {
   RefreshControl,
   TextInput,
   Modal,
-  type ListRenderItem,
+  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useListsQuery, type ListWithItems } from '../../../hooks/queries/useListsQuery';
 import { useCreateList } from '../../../hooks/mutations/useListMutations';
 import { ListCard } from '../../../components/lists/ListCard';
 import { ListDetail } from '../../../components/lists/ListDetail';
-import { TwoPane } from '../../../components/layout/TwoPane';
+import { TwoPane, useTwoPane } from '../../../components/layout/TwoPane';
 import { useContentStyle } from '../../../components/layout/ScreenContainer';
-import { useBreakpoint } from '../../../hooks/useBreakpoint';
+import { DETAIL_MIN_WIDTH } from '../../../lib/layout';
 import { resolveSelection, selectionAfterDelete } from '../../../lib/selection';
 import { useAppTheme } from '../../../theme';
+
+/**
+ * The split layout starts at the expanded breakpoint (900pt: iPad landscape,
+ * large Split View): master + DETAIL_MIN_WIDTH. 834pt (iPad Pro 11 portrait)
+ * stays unsplit.
+ */
+const EXPANDED_MIN_WIDTH = 900;
+const MASTER_WIDTH = EXPANDED_MIN_WIDTH - DETAIL_MIN_WIDTH;
 
 interface ListsMasterProps {
   lists: ListWithItems[];
   isLoading: boolean;
   refetch: () => void;
-  renderItem: ListRenderItem<ListWithItems>;
   selectedId: string | null;
+  onSelect: (id: string) => void;
+  /** Reports the first time the layout is split. */
+  onSplit: () => void;
   onCreatePress: () => void;
 }
 
 /**
- * The list of lists plus its FAB. A separate component so useContentStyle runs
- * inside TwoPane's master pane and pads for the pane's width, not the window's.
+ * The list of lists plus its FAB. A separate component so useContentStyle and
+ * useTwoPane run inside TwoPane's master pane (pane width, not window width).
+ * Rows select into the detail pane only while split; otherwise they push
+ * /list/[id], exactly as before.
  */
-function ListsMaster({ lists, isLoading, refetch, renderItem, selectedId, onCreatePress }: ListsMasterProps) {
+function ListsMaster({ lists, isLoading, refetch, selectedId, onSelect, onSplit, onCreatePress }: ListsMasterProps) {
   const { accent } = useAppTheme();
   const contentStyle = useContentStyle('list');
+  const { isSplit } = useTwoPane();
+
+  useEffect(() => {
+    if (isSplit) onSplit();
+  }, [isSplit, onSplit]);
+
+  const activeId = isSplit ? resolveSelection(lists.map((l) => l.id), selectedId) : null;
+
+  const renderItem = useCallback(
+    ({ item }: { item: ListWithItems }) => (
+      <ListCard
+        list={item}
+        onPress={isSplit ? onSelect : undefined}
+        selected={item.id === activeId}
+      />
+    ),
+    [isSplit, onSelect, activeId]
+  );
 
   const renderEmpty = () => (
     <View style={styles.empty}>
@@ -50,7 +80,7 @@ function ListsMaster({ lists, isLoading, refetch, renderItem, selectedId, onCrea
       <FlatList
         data={lists}
         renderItem={renderItem}
-        extraData={selectedId}
+        extraData={activeId}
         keyExtractor={(item) => item.id}
         contentContainerStyle={[contentStyle, lists.length === 0 ? styles.emptyContainer : styles.listContent]}
         ListEmptyComponent={isLoading ? null : renderEmpty}
@@ -70,21 +100,57 @@ function ListsMaster({ lists, isLoading, refetch, renderItem, selectedId, onCrea
   );
 }
 
+interface ListsDetailPaneProps {
+  ids: readonly string[];
+  isLoading: boolean;
+  selectedId: string | null;
+  /** True once the layout has been split at least once. */
+  everSplit: boolean;
+  onDeleted: (id: string) => void;
+}
+
+/**
+ * The detail pane's content. Once the layout has been split, the ListDetail
+ * stays mounted (the pane is only hidden) when the window narrows below the
+ * split, so a half-typed item or name edit and the scroll position survive an
+ * iPad rotation or Split View resize. Before the first split nothing is
+ * mounted, so phones and unsplit iPads behave as plain push navigation.
+ */
+function ListsDetailPane({ ids, isLoading, selectedId, everSplit, onDeleted }: ListsDetailPaneProps) {
+  const { isSplit } = useTwoPane();
+  const activeId = isSplit || everSplit ? resolveSelection(ids, selectedId) : null;
+
+  if (activeId) {
+    // key: a fresh pane per list, so a half-typed item or name edit never
+    // carries over to the next list.
+    return <ListDetail key={activeId} id={activeId} embedded onDeleted={onDeleted} />;
+  }
+  if (isLoading) {
+    return (
+      <View style={[styles.container, styles.emptyContainer]}>
+        <ActivityIndicator accessibilityLabel="Loading lists" />
+      </View>
+    );
+  }
+  return (
+    <View style={[styles.container, styles.emptyContainer]}>
+      <Text style={styles.emptyText}>No list selected</Text>
+      <Text style={styles.emptySubtext}>Create a list to see its items here</Text>
+    </View>
+  );
+}
+
 export default function ListsScreen() {
   const { data: lists, isLoading, refetch } = useListsQuery();
   const createList = useCreateList();
   const { accent } = useAppTheme();
-  const { breakpoint } = useBreakpoint();
   const [showNewList, setShowNewList] = useState(false);
   const [newListName, setNewListName] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [everSplit, setEverSplit] = useState(false);
 
-  // Master/detail only at expanded window widths (>= 900pt: iPad landscape,
-  // large Split View). Compact and medium push /list/[id] as before.
-  const expanded = breakpoint === 'expanded';
   const data = useMemo(() => lists ?? [], [lists]);
   const ids = useMemo(() => data.map((l) => l.id), [data]);
-  const activeId = expanded ? resolveSelection(ids, selectedId) : null;
 
   const handleCreateList = async () => {
     if (!newListName.trim()) return;
@@ -95,56 +161,40 @@ export default function ListsScreen() {
 
   const handleOpenNewList = useCallback(() => setShowNewList(true), []);
   const handleSelect = useCallback((id: string) => setSelectedId(id), []);
+  const handleSplit = useCallback(() => setEverSplit(true), []);
   // The lists query still holds the deleted list until it refetches, so pick
   // the next selection explicitly rather than letting it resolve back to it.
+  // Functional update: a late delete callback must not override a newer pick.
   const handleDeleted = useCallback(
-    (id: string) => setSelectedId(selectionAfterDelete(ids, id)),
+    (id: string) => setSelectedId((p) => (p === id || p === null ? selectionAfterDelete(ids, id) : p)),
     [ids]
-  );
-
-  const renderItem = useCallback(
-    ({ item }: { item: ListWithItems }) => (
-      <ListCard
-        list={item}
-        onPress={expanded ? handleSelect : undefined}
-        selected={item.id === activeId}
-      />
-    ),
-    [expanded, handleSelect, activeId]
-  );
-
-  const master = (
-    <ListsMaster
-      lists={data}
-      isLoading={isLoading}
-      refetch={refetch}
-      renderItem={renderItem}
-      selectedId={activeId}
-      onCreatePress={handleOpenNewList}
-    />
   );
 
   return (
     <SafeAreaView style={styles.safeArea} edges={['top']}>
-      {expanded ? (
-        <TwoPane
-          master={master}
-          detail={
-            activeId ? (
-              // key: a fresh pane per list, so a half-typed item or name edit
-              // never carries over to the next list.
-              <ListDetail key={activeId} id={activeId} embedded onDeleted={handleDeleted} />
-            ) : (
-              <View style={[styles.container, styles.emptyContainer]}>
-                <Text style={styles.emptyText}>No list selected</Text>
-                <Text style={styles.emptySubtext}>Create a list to see its items here</Text>
-              </View>
-            )
-          }
-        />
-      ) : (
-        master
-      )}
+      <TwoPane
+        masterWidth={MASTER_WIDTH}
+        master={
+          <ListsMaster
+            lists={data}
+            isLoading={isLoading}
+            refetch={refetch}
+            selectedId={selectedId}
+            onSelect={handleSelect}
+            onSplit={handleSplit}
+            onCreatePress={handleOpenNewList}
+          />
+        }
+        detail={
+          <ListsDetailPane
+            ids={ids}
+            isLoading={isLoading}
+            selectedId={selectedId}
+            everSplit={everSplit}
+            onDeleted={handleDeleted}
+          />
+        }
+      />
 
       {/* New list modal */}
       <Modal visible={showNewList} transparent animationType="fade" onRequestClose={() => setShowNewList(false)}>
