@@ -8,15 +8,12 @@ import {
   RefreshControl,
   TextInput,
   Modal,
-  Platform,
 } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useListsQuery, type ListWithItems } from '../../../hooks/queries/useListsQuery';
 import { useCreateList } from '../../../hooks/mutations/useListMutations';
 import { ListCard } from '../../../components/lists/ListCard';
 import { useAppTheme } from '../../../theme';
-
-const TAB_BAR_HEIGHT = 49;
 
 export default function ListsScreen() {
   const { data: lists, isLoading, refetch } = useListsQuery();
@@ -24,9 +21,6 @@ export default function ListsScreen() {
   const { accent } = useAppTheme();
   const [showNewList, setShowNewList] = useState(false);
   const [newListName, setNewListName] = useState('');
-  const insets = useSafeAreaInsets();
-  // On iOS the tab bar is absolutely positioned, so FAB must sit above it
-  const fabBottom = Platform.OS === 'ios' ? TAB_BAR_HEIGHT + insets.bottom + 16 : 24;
 
   const handleCreateList = async () => {
     if (!newListName.trim()) return;
@@ -61,7 +55,7 @@ export default function ListsScreen() {
 
       {/* FAB */}
       <TouchableOpacity
-        style={[styles.fab, { bottom: fabBottom, backgroundColor: accent }]}
+        style={[styles.fab, { backgroundColor: accent }]}
         onPress={() => setShowNewList(true)}
         accessibilityRole="button"
         accessibilityLabel="Create new list"
@@ -143,7 +137,7 @@ const styles = StyleSheet.create({
   fab: {
     position: 'absolute',
     right: 20,
-    bottom: 24, // overridden inline with fabBottom
+    bottom: 24,
     width: 56,
     height: 56,
     borderRadius: 28,

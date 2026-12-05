@@ -1,6 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react';
-import { View, Text, FlatList, TouchableOpacity, StyleSheet, RefreshControl, Platform } from 'react-native';
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { View, Text, FlatList, TouchableOpacity, StyleSheet, RefreshControl } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTasksQuery } from '../../../hooks/queries/useTasksQuery';
 import { useHousehold } from '../../../contexts/HouseholdContext';
 import { useAppTheme } from '../../../theme';
@@ -10,14 +10,10 @@ import type { TaskWithCompletions } from '../../../hooks/queries/useTasksQuery';
 
 type Filter = 'mine' | 'all' | string;
 
-const TAB_BAR_HEIGHT = 49;
-
 export default function TasksScreen() {
   const { data: tasks, isLoading, refetch } = useTasksQuery();
   const { currentMember } = useHousehold();
   const { accent } = useAppTheme();
-  const insets = useSafeAreaInsets();
-  const fabBottom = Platform.OS === 'ios' ? TAB_BAR_HEIGHT + insets.bottom + 16 : 24;
   const [filter, setFilter] = useState<Filter>('all');
   const [showForm, setShowForm] = useState(false);
   const [editingTask, setEditingTask] = useState<TaskWithCompletions | null>(null);
@@ -113,7 +109,7 @@ export default function TasksScreen() {
 
       {/* FAB */}
       <TouchableOpacity
-        style={[styles.fab, { backgroundColor: accent, bottom: fabBottom }]}
+        style={[styles.fab, { backgroundColor: accent }]}
         onPress={() => { setEditingTask(null); setShowForm(true); }}
         accessibilityRole="button"
         accessibilityLabel="Create new task"
