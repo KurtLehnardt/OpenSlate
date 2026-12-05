@@ -14,6 +14,7 @@ import { useHousehold } from '../../contexts/HouseholdContext'
 import { queueMutation } from '../../lib/offline-queue'
 import { useAppTheme } from '../../theme'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
+import { useTwoPane } from '../../components/layout/TwoPane'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { usePaneWidth } from '../../components/layout/PaneWidthContext'
 import { breakpoint as breakpointFor } from '../../lib/layout'
@@ -58,6 +59,7 @@ export default function NotificationPreferencesScreen() {
   const { width: windowWidth } = useBreakpoint()
   const wrapChips = breakpointFor(usePaneWidth() ?? windowWidth) !== 'compact'
   const { currentMember } = useHousehold()
+  const { isSplit } = useTwoPane()
   const [prefs, setPrefs] = useState<NotificationPrefs>(DEFAULT_PREFS)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -152,7 +154,16 @@ export default function NotificationPreferencesScreen() {
 
   return (
     <ScreenContainer variant="form">
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled"
+    >
+      {isSplit && (
+        <Text style={styles.paneTitle} accessibilityRole="header">
+          Notification Preferences
+        </Text>
+      )}
 
       {saving && (
         <View style={styles.savingBanner}>
@@ -345,6 +356,11 @@ const styles = StyleSheet.create({
   content: {
     paddingVertical: 20,
     paddingBottom: 40,
+  },
+  paneTitle: {
+    fontSize: 28,
+    fontWeight: '700',
+    marginBottom: 20,
   },
   centered: {
     flex: 1,

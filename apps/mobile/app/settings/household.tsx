@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import {
   View,
   Text,
@@ -15,6 +15,8 @@ import { InviteMemberModal } from '../../components/household/InviteMemberModal'
 import { queueMutation } from '../../lib/offline-queue'
 import { useAppTheme } from '../../theme'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
+import { useTwoPane } from '../../components/layout/TwoPane'
+import { useSyncedForm } from '../../hooks/useSyncedForm'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { usePaneWidth } from '../../components/layout/PaneWidthContext'
 import { breakpoint as breakpointFor } from '../../lib/layout'
@@ -40,11 +42,26 @@ export default function HouseholdSettingsScreen() {
   const { width: windowWidth } = useBreakpoint()
   // Chips wrap from medium up; compact keeps the horizontal scroller.
   const wrapChips = breakpointFor(usePaneWidth() ?? windowWidth) !== 'compact'
-  const [name, setName] = useState(household?.name ?? '')
-  const [timezone, setTimezone] = useState(household?.timezone ?? 'America/New_York')
-  const [defaultDuration, setDefaultDuration] = useState<number>(
-    (household?.settings as Record<string, unknown> | null)?.default_event_duration as number ?? 60
+  const { isSplit } = useTwoPane()
+  const serverDuration =
+    ((household?.settings as Record<string, unknown> | null)?.default_event_duration as
+      | number
+      | undefined) ?? 60
+  // Follows realtime household updates while the form is clean; keeps the
+  // user's edits while it is dirty.
+  const serverValues = useMemo(
+    () => ({
+      name: household?.name ?? '',
+      timezone: household?.timezone ?? 'America/New_York',
+      defaultDuration: serverDuration,
+    }),
+    [household?.name, household?.timezone, serverDuration]
   )
+  const { values, set, saved, dirty: hasChanges } = useSyncedForm(serverValues)
+  const { name, timezone, defaultDuration } = values
+  const setName = (v: string) => set({ name: v })
+  const setTimezone = (v: string) => set({ timezone: v })
+  const setDefaultDuration = (v: number) => set({ defaultDuration: v })
   const [saving, setSaving] = useState(false)
   const [showInviteLock, setShowInviteLock] = useState(false)
   const [showInviteForm, setShowInviteForm] = useState(false)
@@ -58,6 +75,8 @@ export default function HouseholdSettingsScreen() {
     }
 
     setSaving(true)
+    // Show the trimmed name so the form is clean once the save lands.
+    set({ name: name.trim() })
 
     const payload = {
       name: name.trim(),
@@ -70,6 +89,7 @@ export default function HouseholdSettingsScreen() {
 
     try {
       await queueMutation('households', 'update', payload, { id: household.id })
+      saved({ name: payload.name, timezone, defaultDuration })
       await refresh()
       Alert.alert('Saved', 'Household settings updated. Changes will sync when online if needed.')
     } catch (err) {
@@ -166,7 +186,16 @@ export default function HouseholdSettingsScreen() {
 
   return (
     <ScreenContainer variant="form">
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled"
+    >
+      {isSplit && (
+        <Text style={styles.paneTitle} accessibilityRole="header">
+          Household Settings
+        </Text>
+      )}
       {/* Household Name */}
       <View style={styles.field}>
         <Text style={styles.label}>Household Name</Text>
@@ -226,9 +255,9 @@ export default function HouseholdSettingsScreen() {
       {/* Save Button (admin only) */}
       {isAdmin && (
         <TouchableOpacity
-          style={[styles.saveButton, { backgroundColor: accent }, saving && styles.saveDisabled]}
+          style={[styles.saveButton, { backgroundColor: accent }, (!hasChanges || saving) && styles.saveDisabled]}
           onPress={handleSave}
-          disabled={saving}
+          disabled={!hasChanges || saving}
           accessibilityLabel="Save household settings"
           accessibilityRole="button"
         >
@@ -288,6 +317,11 @@ const styles = StyleSheet.create({
   content: {
     paddingVertical: 20,
     paddingBottom: 40,
+  },
+  paneTitle: {
+    fontSize: 28,
+    fontWeight: '700',
+    marginBottom: 20,
   },
   field: {
     marginBottom: 20,

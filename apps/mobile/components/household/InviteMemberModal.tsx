@@ -164,14 +164,18 @@ export function InviteMemberModal({ visible, onClose }: InviteMemberModalProps) 
     if (!inviteUrl) return
     try {
       // iPad presents the share sheet as a popover, which needs an anchor view
-      // (iPhone ignores it).
-      const anchor =
-        Platform.OS === 'ios' && Platform.isPad
-          ? (findNodeHandle(shareButtonRef.current) ?? undefined)
-          : undefined
+      // (iPhone ignores it). Any lookup failure falls back to no anchor.
+      let anchor: number | undefined
+      try {
+        if (Platform.OS === 'ios' && Platform.isPad) {
+          anchor = findNodeHandle(shareButtonRef.current) ?? undefined
+        }
+      } catch {
+        anchor = undefined
+      }
       await Share.share(
         { message: `Join ${household?.name ?? 'our household'} on Skylite: ${inviteUrl}` },
-        { anchor },
+        anchor === undefined ? undefined : { anchor },
       )
     } catch {
       // User dismissed the share sheet — nothing to report.

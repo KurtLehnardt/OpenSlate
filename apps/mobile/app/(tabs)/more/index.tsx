@@ -21,14 +21,23 @@ import { supabase } from '../../../lib/supabase'
 import { useAppTheme } from '../../../theme'
 import { OfflineQueueBanner } from '../../../components/OfflineQueueBanner'
 import { ScreenContainer } from '../../../components/layout/ScreenContainer'
-import { TwoPane } from '../../../components/layout/TwoPane'
-import { useBreakpoint } from '../../../hooks/useBreakpoint'
+import { TwoPane, useTwoPane } from '../../../components/layout/TwoPane'
+import { DETAIL_MIN_WIDTH } from '../../../lib/layout'
 import ProfileScreen from '../../settings/profile'
 import HouseholdSettingsScreen from '../../settings/household'
 import NotificationPreferencesScreen from '../../settings/notifications'
 
 /** The word the user has to type out before the account is destroyed. */
 const DELETE_CONFIRMATION = 'DELETE'
+
+/** The split layout starts at the expanded breakpoint (900): master + DETAIL_MIN_WIDTH. */
+const EXPANDED_MIN_WIDTH = 900
+const MASTER_WIDTH = EXPANDED_MIN_WIDTH - DETAIL_MIN_WIDTH
+
+function SplitAware({ children }: { children: (isSplit: boolean) => React.ReactNode }) {
+  const { isSplit } = useTwoPane()
+  return <>{children(isSplit)}</>
+}
 
 /** Settings screens that can be embedded in the detail pane at expanded width. */
 type DetailKey = 'profile' | 'household' | 'notifications'
@@ -56,14 +65,17 @@ export default function MoreScreen() {
   const [showDeleteModal, setShowDeleteModal] = useState(false)
   const [deleteConfirmText, setDeleteConfirmText] = useState('')
   const [deleting, setDeleting] = useState(false)
-  const { breakpoint } = useBreakpoint()
-  const expanded = breakpoint === 'expanded'
   const [selected, setSelected] = useState<DetailKey>('profile')
   // Detail screens mount on first visit and then stay mounted (hidden), so
   // unsaved edits survive switching between rows.
   const [visited, setVisited] = useState<DetailKey[]>(['profile'])
 
+  // Notification preferences save on every toggle from a local copy, so they
+  // are re-fetched (remounted) each time the row is selected.
+  const [notificationsKey, setNotificationsKey] = useState(0)
+
   const selectDetail = (key: DetailKey) => {
+    if (key === 'notifications') setNotificationsKey((n) => n + 1)
     setSelected(key)
     setVisited((prev) => (prev.includes(key) ? prev : [...prev, key]))
   }
@@ -230,7 +242,7 @@ export default function MoreScreen() {
     },
   ]
 
-  const menuContent = (
+  const renderMenu = (split: boolean) => (
     <>
       <Text style={styles.screenTitle}>More</Text>
 
@@ -239,7 +251,7 @@ export default function MoreScreen() {
           <Text style={styles.sectionTitle}>{section.title}</Text>
           <View style={styles.sectionCard}>
             {section.items.map((item, index) => {
-              const embedded = expanded && item.detail !== undefined
+              const embedded = split && item.detail !== undefined
               const isSelected = embedded && item.detail === selected
               return (
                 <TouchableOpacity
@@ -278,7 +290,7 @@ export default function MoreScreen() {
                       </Text>
                     ) : null}
                   </View>
-                  {item.route && (
+                  {item.route && !embedded && (
                     <Ionicons
                       name="chevron-forward"
                       size={16}
@@ -366,36 +378,36 @@ export default function MoreScreen() {
   const detailScreens: Record<DetailKey, React.ReactElement> = {
     profile: <ProfileScreen />,
     household: <HouseholdSettingsScreen />,
-    notifications: <NotificationPreferencesScreen />,
+    notifications: <NotificationPreferencesScreen key={notificationsKey} />,
   }
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
       <OfflineQueueBanner />
-      {expanded ? (
-        <TwoPane
-          master={
-            <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-              {menuContent}
+      {/* One tree at every width so rotation / Split View never unmounts the panes. */}
+      <TwoPane
+        masterWidth={MASTER_WIDTH}
+        master={
+          <ScreenContainer variant="list">
+            <ScrollView
+              style={styles.container}
+              contentContainerStyle={styles.contentInset}
+              keyboardShouldPersistTaps="handled"
+            >
+              <SplitAware>{renderMenu}</SplitAware>
             </ScrollView>
-          }
-          detail={
-            <View style={styles.detail}>
-              {visited.map((key) => (
-                <View key={key} style={key === selected ? styles.detailBody : styles.detailHidden}>
-                  {detailScreens[key]}
-                </View>
-              ))}
-            </View>
-          }
-        />
-      ) : (
-        <ScreenContainer variant="list">
-          <ScrollView style={styles.container} contentContainerStyle={styles.contentInset}>
-            {menuContent}
-          </ScrollView>
-        </ScreenContainer>
-      )}
+          </ScreenContainer>
+        }
+        detail={
+          <View style={styles.detail}>
+            {visited.map((key) => (
+              <View key={key} style={key === selected ? styles.detailBody : styles.detailHidden}>
+                {detailScreens[key]}
+              </View>
+            ))}
+          </View>
+        }
+      />
       {deleteModal}
     </SafeAreaView>
   )
@@ -405,11 +417,7 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  content: {
-    padding: 20,
-    paddingBottom: 24,
-  },
-  // Side padding comes from ScreenContainer in the non-split layout.
+  // Side padding comes from ScreenContainer.
   contentInset: {
     paddingVertical: 20,
     paddingBottom: 24,

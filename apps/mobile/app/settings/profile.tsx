@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import {
   View,
   Text,
@@ -14,6 +14,8 @@ import { useHousehold } from '../../contexts/HouseholdContext'
 import { queueMutation } from '../../lib/offline-queue'
 import { useAppTheme } from '../../theme'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
+import { useTwoPane } from '../../components/layout/TwoPane'
+import { useSyncedForm } from '../../hooks/useSyncedForm'
 
 const MEMBER_COLORS = [
   '#4F46E5', '#7C3AED', '#EC4899', '#EF4444',
@@ -25,12 +27,21 @@ export default function ProfileScreen() {
   const { user } = useAuth()
   const { currentMember, refresh } = useHousehold()
   const { accent } = useAppTheme()
-  const [name, setName] = useState(currentMember?.name ?? '')
-  const [color, setColor] = useState(currentMember?.color ?? MEMBER_COLORS[0])
+  const { isSplit } = useTwoPane()
+  // Follows realtime member updates while the form is clean; keeps the user's
+  // edits while it is dirty.
+  const serverValues = useMemo(
+    () => ({
+      name: currentMember?.name ?? '',
+      color: currentMember?.color ?? MEMBER_COLORS[0],
+    }),
+    [currentMember?.name, currentMember?.color]
+  )
+  const { values, set, saved, dirty: hasChanges } = useSyncedForm(serverValues)
+  const { name, color } = values
+  const setName = (v: string) => set({ name: v })
+  const setColor = (v: string) => set({ color: v })
   const [saving, setSaving] = useState(false)
-
-  const hasChanges =
-    name !== (currentMember?.name ?? '') || color !== (currentMember?.color ?? '')
 
   const handleSave = async () => {
     if (!currentMember || !name.trim()) {
@@ -39,6 +50,8 @@ export default function ProfileScreen() {
     }
 
     setSaving(true)
+    // Show the trimmed name so the form is clean once the save lands.
+    set({ name: name.trim() })
 
     const payload = {
       name: name.trim(),
@@ -49,6 +62,7 @@ export default function ProfileScreen() {
       // Writes through to Supabase and queues on failure — so this can reject,
       // and an unguarded await would leave `saving` stuck on with no message.
       await queueMutation('members', 'update', payload, { id: currentMember.id })
+      saved({ name: payload.name, color: payload.color })
       await refresh()
       Alert.alert('Saved', 'Profile updated. Changes will sync when online if needed.')
     } catch (err) {
@@ -63,7 +77,16 @@ export default function ProfileScreen() {
 
   return (
     <ScreenContainer variant="form">
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.content}
+      keyboardShouldPersistTaps="handled"
+    >
+      {isSplit && (
+        <Text style={styles.paneTitle} accessibilityRole="header">
+          Profile
+        </Text>
+      )}
       {/* Avatar placeholder */}
       <View style={styles.avatarSection}>
         <View style={[styles.avatar, { backgroundColor: color }]}>
@@ -150,6 +173,11 @@ const styles = StyleSheet.create({
   content: {
     paddingVertical: 20,
     paddingBottom: 40,
+  },
+  paneTitle: {
+    fontSize: 28,
+    fontWeight: '700',
+    marginBottom: 20,
   },
   avatarSection: {
     alignItems: 'center',
