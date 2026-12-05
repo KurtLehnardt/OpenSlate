@@ -2,7 +2,7 @@
 // Already a declared dependency but previously never imported anywhere.
 import 'react-native-get-random-values'
 
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   View,
   Text,
@@ -15,6 +15,7 @@ import {
   Alert,
   ActivityIndicator,
   Share,
+  findNodeHandle,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import Constants from 'expo-constants'
@@ -109,6 +110,7 @@ export function InviteMemberModal({ visible, onClose }: InviteMemberModalProps) 
   const [role, setRole] = useState<'admin' | 'member' | 'child'>('member')
   const [creating, setCreating] = useState(false)
   const [inviteUrl, setInviteUrl] = useState<string | null>(null)
+  const shareButtonRef = useRef<React.ElementRef<typeof TouchableOpacity>>(null)
 
   useEffect(() => {
     if (visible) {
@@ -161,9 +163,16 @@ export function InviteMemberModal({ visible, onClose }: InviteMemberModalProps) 
   const handleShare = async () => {
     if (!inviteUrl) return
     try {
-      await Share.share({
-        message: `Join ${household?.name ?? 'our household'} on Skylite: ${inviteUrl}`,
-      })
+      // iPad presents the share sheet as a popover, which needs an anchor view
+      // (iPhone ignores it).
+      const anchor =
+        Platform.OS === 'ios' && Platform.isPad
+          ? (findNodeHandle(shareButtonRef.current) ?? undefined)
+          : undefined
+      await Share.share(
+        { message: `Join ${household?.name ?? 'our household'} on Skylite: ${inviteUrl}` },
+        { anchor },
+      )
     } catch {
       // User dismissed the share sheet — nothing to report.
     }
@@ -195,7 +204,11 @@ export function InviteMemberModal({ visible, onClose }: InviteMemberModalProps) 
           <View style={styles.headerButton} />
         </View>
 
-        <ScrollView style={styles.form} keyboardShouldPersistTaps="handled">
+        <ScrollView
+          style={styles.form}
+          keyboardShouldPersistTaps="handled"
+          automaticallyAdjustKeyboardInsets
+        >
           {inviteUrl ? (
             <View style={styles.resultBlock}>
               <View style={[styles.resultIcon, { backgroundColor: colors.successLight }]}>
@@ -211,6 +224,7 @@ export function InviteMemberModal({ visible, onClose }: InviteMemberModalProps) 
               </Text>
 
               <TouchableOpacity
+                ref={shareButtonRef}
                 style={[styles.primaryButton, { backgroundColor: accent }]}
                 onPress={handleShare}
                 accessibilityRole="button"

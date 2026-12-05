@@ -14,6 +14,10 @@ import { ParentalLock } from '../../components/ParentalLock'
 import { InviteMemberModal } from '../../components/household/InviteMemberModal'
 import { queueMutation } from '../../lib/offline-queue'
 import { useAppTheme } from '../../theme'
+import { ScreenContainer } from '../../components/layout/ScreenContainer'
+import { useBreakpoint } from '../../hooks/useBreakpoint'
+import { usePaneWidth } from '../../components/layout/PaneWidthContext'
+import { breakpoint as breakpointFor } from '../../lib/layout'
 
 const TIMEZONE_OPTIONS = [
   'America/New_York',
@@ -33,6 +37,9 @@ const DURATION_OPTIONS = [15, 30, 45, 60, 90, 120]
 export default function HouseholdSettingsScreen() {
   const { household, members, currentMember, refresh } = useHousehold()
   const { accent, colors } = useAppTheme()
+  const { width: windowWidth } = useBreakpoint()
+  // Chips wrap from medium up; compact keeps the horizontal scroller.
+  const wrapChips = breakpointFor(usePaneWidth() ?? windowWidth) !== 'compact'
   const [name, setName] = useState(household?.name ?? '')
   const [timezone, setTimezone] = useState(household?.timezone ?? 'America/New_York')
   const [defaultDuration, setDefaultDuration] = useState<number>(
@@ -125,7 +132,40 @@ export default function HouseholdSettingsScreen() {
     </View>
   )
 
+  const timezoneChips = (
+    <View style={styles.chipRow}>
+    {TIMEZONE_OPTIONS.map((tz) => {
+      const shortLabel = tz.split('/').pop()?.replace('_', ' ') ?? tz
+      return (
+        <TouchableOpacity
+          key={tz}
+          style={[
+            styles.chip,
+            timezone === tz && { backgroundColor: accent },
+            !isAdmin && styles.chipDisabled,
+          ]}
+          onPress={() => isAdmin && setTimezone(tz)}
+          disabled={!isAdmin}
+          accessibilityLabel={`Timezone: ${shortLabel}`}
+          accessibilityRole="button"
+          accessibilityState={{ selected: timezone === tz }}
+        >
+          <Text
+            style={[
+              styles.chipText,
+              timezone === tz && styles.chipTextActive,
+            ]}
+          >
+            {shortLabel}
+          </Text>
+        </TouchableOpacity>
+      )
+    })}
+  </View>
+  )
+
   return (
+    <ScreenContainer variant="form">
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       {/* Household Name */}
       <View style={styles.field}>
@@ -143,37 +183,13 @@ export default function HouseholdSettingsScreen() {
       {/* Timezone */}
       <View style={styles.field}>
         <Text style={styles.label}>Timezone</Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-          <View style={styles.chipRow}>
-            {TIMEZONE_OPTIONS.map((tz) => {
-              const shortLabel = tz.split('/').pop()?.replace('_', ' ') ?? tz
-              return (
-                <TouchableOpacity
-                  key={tz}
-                  style={[
-                    styles.chip,
-                    timezone === tz && { backgroundColor: accent },
-                    !isAdmin && styles.chipDisabled,
-                  ]}
-                  onPress={() => isAdmin && setTimezone(tz)}
-                  disabled={!isAdmin}
-                  accessibilityLabel={`Timezone: ${shortLabel}`}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: timezone === tz }}
-                >
-                  <Text
-                    style={[
-                      styles.chipText,
-                      timezone === tz && styles.chipTextActive,
-                    ]}
-                  >
-                    {shortLabel}
-                  </Text>
-                </TouchableOpacity>
-              )
-            })}
-          </View>
-        </ScrollView>
+        {wrapChips ? (
+          timezoneChips
+        ) : (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            {timezoneChips}
+          </ScrollView>
+        )}
       </View>
 
       {/* Default Event Duration */}
@@ -260,16 +276,17 @@ export default function HouseholdSettingsScreen() {
         onClose={() => setShowInviteForm(false)}
       />
     </ScrollView>
+    </ScreenContainer>
   )
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f8f9fa',
   },
+  // Side padding comes from ScreenContainer.
   content: {
-    padding: 20,
+    paddingVertical: 20,
     paddingBottom: 40,
   },
   field: {

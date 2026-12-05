@@ -13,6 +13,7 @@ import { useAuth } from '../../contexts/AuthContext'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { queueMutation } from '../../lib/offline-queue'
 import { useAppTheme } from '../../theme'
+import { ScreenContainer } from '../../components/layout/ScreenContainer'
 
 const MEMBER_COLORS = [
   '#4F46E5', '#7C3AED', '#EC4899', '#EF4444',
@@ -61,6 +62,7 @@ export default function ProfileScreen() {
   }
 
   return (
+    <ScreenContainer variant="form">
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
       {/* Avatar placeholder */}
       <View style={styles.avatarSection}>
@@ -136,16 +138,17 @@ export default function ProfileScreen() {
         )}
       </TouchableOpacity>
     </ScrollView>
+    </ScreenContainer>
   )
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f8f9fa',
   },
+  // Side padding comes from ScreenContainer.
   content: {
-    padding: 20,
+    paddingVertical: 20,
     paddingBottom: 40,
   },
   avatarSection: {

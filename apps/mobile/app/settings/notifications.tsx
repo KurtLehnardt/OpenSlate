@@ -13,6 +13,10 @@ import { supabase } from '../../lib/supabase'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { queueMutation } from '../../lib/offline-queue'
 import { useAppTheme } from '../../theme'
+import { ScreenContainer } from '../../components/layout/ScreenContainer'
+import { useBreakpoint } from '../../hooks/useBreakpoint'
+import { usePaneWidth } from '../../components/layout/PaneWidthContext'
+import { breakpoint as breakpointFor } from '../../lib/layout'
 
 const REMINDER_OPTIONS = [5, 10, 15, 30, 60]
 
@@ -39,8 +43,20 @@ const HOUR_OPTIONS = Array.from({ length: 24 }, (_, i) => {
   return `${h}:00`
 })
 
+/** Wrapping row from medium up; a horizontal scroller on compact widths. */
+function ChipScroller({ wrap, children }: { wrap: boolean; children: React.ReactNode }) {
+  if (wrap) return <>{children}</>
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+      {children}
+    </ScrollView>
+  )
+}
+
 export default function NotificationPreferencesScreen() {
   const { accent } = useAppTheme()
+  const { width: windowWidth } = useBreakpoint()
+  const wrapChips = breakpointFor(usePaneWidth() ?? windowWidth) !== 'compact'
   const { currentMember } = useHousehold()
   const [prefs, setPrefs] = useState<NotificationPrefs>(DEFAULT_PREFS)
   const [loading, setLoading] = useState(true)
@@ -135,6 +151,7 @@ export default function NotificationPreferencesScreen() {
   }
 
   return (
+    <ScreenContainer variant="form">
     <ScrollView style={styles.container} contentContainerStyle={styles.content}>
 
       {saving && (
@@ -204,7 +221,7 @@ export default function NotificationPreferencesScreen() {
         {prefs.task_digest && (
           <View style={styles.optionGroup}>
             <Text style={styles.subLabel}>Digest time</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+            <ChipScroller wrap={wrapChips}>
               <View style={styles.chipRow}>
                 {['07:00', '08:00', '09:00', '10:00', '18:00', '20:00'].map((time) => (
                   <TouchableOpacity
@@ -229,7 +246,7 @@ export default function NotificationPreferencesScreen() {
                   </TouchableOpacity>
                 ))}
               </View>
-            </ScrollView>
+            </ChipScroller>
           </View>
         )}
       </View>
@@ -252,7 +269,7 @@ export default function NotificationPreferencesScreen() {
             <View style={styles.timeRow}>
               <View style={styles.timeBlock}>
                 <Text style={styles.subLabel}>Start</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                <ChipScroller wrap={wrapChips}>
                   <View style={styles.chipRow}>
                     {HOUR_OPTIONS.filter((h) => parseInt(h) >= 20 || parseInt(h) <= 2).map(
                       (time) => (
@@ -278,12 +295,12 @@ export default function NotificationPreferencesScreen() {
                       )
                     )}
                   </View>
-                </ScrollView>
+                </ChipScroller>
               </View>
 
               <View style={styles.timeBlock}>
                 <Text style={styles.subLabel}>End</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                <ChipScroller wrap={wrapChips}>
                   <View style={styles.chipRow}>
                     {HOUR_OPTIONS.filter((h) => parseInt(h) >= 5 && parseInt(h) <= 10).map(
                       (time) => (
@@ -309,23 +326,24 @@ export default function NotificationPreferencesScreen() {
                       )
                     )}
                   </View>
-                </ScrollView>
+                </ChipScroller>
               </View>
             </View>
           </View>
         )}
       </View>
     </ScrollView>
+    </ScreenContainer>
   )
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f8f9fa',
   },
+  // Side padding comes from ScreenContainer.
   content: {
-    padding: 20,
+    paddingVertical: 20,
     paddingBottom: 40,
   },
   centered: {

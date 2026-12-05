@@ -20,14 +20,25 @@ import { useHousehold } from '../../../contexts/HouseholdContext'
 import { supabase } from '../../../lib/supabase'
 import { useAppTheme } from '../../../theme'
 import { OfflineQueueBanner } from '../../../components/OfflineQueueBanner'
+import { ScreenContainer } from '../../../components/layout/ScreenContainer'
+import { TwoPane } from '../../../components/layout/TwoPane'
+import { useBreakpoint } from '../../../hooks/useBreakpoint'
+import ProfileScreen from '../../settings/profile'
+import HouseholdSettingsScreen from '../../settings/household'
+import NotificationPreferencesScreen from '../../settings/notifications'
 
 /** The word the user has to type out before the account is destroyed. */
 const DELETE_CONFIRMATION = 'DELETE'
+
+/** Settings screens that can be embedded in the detail pane at expanded width. */
+type DetailKey = 'profile' | 'household' | 'notifications'
 
 interface MenuItem {
   label: string
   subtitle?: string
   route?: string
+  /** When set, expanded layouts show this screen in the detail pane instead of pushing the route. */
+  detail?: DetailKey
   onPress?: () => void
   destructive?: boolean
 }
@@ -45,6 +56,17 @@ export default function MoreScreen() {
   const [showDeleteModal, setShowDeleteModal] = useState(false)
   const [deleteConfirmText, setDeleteConfirmText] = useState('')
   const [deleting, setDeleting] = useState(false)
+  const { breakpoint } = useBreakpoint()
+  const expanded = breakpoint === 'expanded'
+  const [selected, setSelected] = useState<DetailKey>('profile')
+  // Detail screens mount on first visit and then stay mounted (hidden), so
+  // unsaved edits survive switching between rows.
+  const [visited, setVisited] = useState<DetailKey[]>(['profile'])
+
+  const selectDetail = (key: DetailKey) => {
+    setSelected(key)
+    setVisited((prev) => (prev.includes(key) ? prev : [...prev, key]))
+  }
 
   const appVersion =
     Constants.expoConfig?.version ?? Constants.manifest2?.extra?.expoClient?.version ?? '1.0.0'
@@ -126,6 +148,7 @@ export default function MoreScreen() {
           label: 'Profile',
           subtitle: currentMember?.name ?? user?.email ?? '',
           route: '/settings/profile',
+          detail: 'profile',
         },
         {
           label: 'Sign Out',
@@ -140,6 +163,7 @@ export default function MoreScreen() {
           label: 'Household Settings',
           subtitle: household?.name ?? '',
           route: '/settings/household',
+          detail: 'household',
         },
       ],
     },
@@ -150,6 +174,7 @@ export default function MoreScreen() {
           label: 'Notification Preferences',
           subtitle: 'Reminders, digest, quiet hours',
           route: '/settings/notifications',
+          detail: 'notifications',
         },
       ],
     },
@@ -205,129 +230,173 @@ export default function MoreScreen() {
     },
   ]
 
-  return (
-    <SafeAreaView style={{flex: 1}} edges={['top']}>
-    <OfflineQueueBanner />
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+  const menuContent = (
+    <>
       <Text style={styles.screenTitle}>More</Text>
 
       {sections.map((section) => (
         <View key={section.title} style={styles.section}>
           <Text style={styles.sectionTitle}>{section.title}</Text>
           <View style={styles.sectionCard}>
-            {section.items.map((item, index) => (
-              <TouchableOpacity
-                key={item.label}
-                style={[
-                  styles.menuItem,
-                  index < section.items.length - 1 && styles.menuItemBorder,
-                ]}
-                onPress={
-                  item.onPress
-                    ? item.onPress
-                    : item.route
-                    ? () => router.push(item.route as any)
-                    : undefined
-                }
-                accessibilityLabel={item.label}
-                accessibilityHint={item.subtitle}
-                accessibilityRole="button"
-              >
-                <View style={styles.menuItemContent}>
-                  <Text
-                    style={[
-                      styles.menuItemLabel,
-                      item.destructive && styles.destructiveLabel,
-                    ]}
-                  >
-                    {item.label}
-                  </Text>
-                  {item.subtitle ? (
-                    <Text style={styles.menuItemSubtitle} numberOfLines={1}>
-                      {item.subtitle}
+            {section.items.map((item, index) => {
+              const embedded = expanded && item.detail !== undefined
+              const isSelected = embedded && item.detail === selected
+              return (
+                <TouchableOpacity
+                  key={item.label}
+                  style={[
+                    styles.menuItem,
+                    index < section.items.length - 1 && styles.menuItemBorder,
+                    isSelected && { backgroundColor: colors.primaryLight },
+                  ]}
+                  onPress={
+                    item.onPress
+                      ? item.onPress
+                      : embedded
+                      ? () => selectDetail(item.detail as DetailKey)
+                      : item.route
+                      ? () => router.push(item.route as any)
+                      : undefined
+                  }
+                  accessibilityLabel={item.label}
+                  accessibilityHint={item.subtitle}
+                  accessibilityRole="button"
+                  accessibilityState={embedded ? { selected: isSelected } : undefined}
+                >
+                  <View style={styles.menuItemContent}>
+                    <Text
+                      style={[
+                        styles.menuItemLabel,
+                        item.destructive && styles.destructiveLabel,
+                      ]}
+                    >
+                      {item.label}
                     </Text>
-                  ) : null}
-                </View>
-                {item.route && (
-                  <Ionicons
-                    name="chevron-forward"
-                    size={16}
-                    color={colors.textDisabled}
-                    accessibilityElementsHidden
-                  />
-                )}
-              </TouchableOpacity>
-            ))}
+                    {item.subtitle ? (
+                      <Text style={styles.menuItemSubtitle} numberOfLines={1}>
+                        {item.subtitle}
+                      </Text>
+                    ) : null}
+                  </View>
+                  {item.route && (
+                    <Ionicons
+                      name="chevron-forward"
+                      size={16}
+                      color={colors.textDisabled}
+                      accessibilityElementsHidden
+                    />
+                  )}
+                </TouchableOpacity>
+              )
+            })}
           </View>
         </View>
       ))}
+    </>
+  )
 
-      {/* Android delete-account confirmation (iOS uses Alert.prompt above). */}
-      <Modal
-        visible={showDeleteModal}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setShowDeleteModal(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Delete Account</Text>
-            <Text style={styles.modalMessage}>
-              This is permanent and cannot be undone. All your data will be deleted.
-            </Text>
-            <Text style={styles.modalMessage}>
-              Type <Text style={styles.modalEmphasis}>{DELETE_CONFIRMATION}</Text> to confirm.
-            </Text>
-            <TextInput
-              style={styles.modalInput}
-              value={deleteConfirmText}
-              onChangeText={setDeleteConfirmText}
-              placeholder={DELETE_CONFIRMATION}
-              autoCapitalize="characters"
-              autoCorrect={false}
-              accessibilityLabel={`Type ${DELETE_CONFIRMATION} to confirm account deletion`}
-            />
-            <View style={styles.modalButtons}>
-              <TouchableOpacity
-                style={styles.modalButton}
-                onPress={() => setShowDeleteModal(false)}
-                disabled={deleting}
-                accessibilityRole="button"
-                accessibilityLabel="Cancel"
-              >
-                <Text style={[styles.modalCancelText, { color: accent }]}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[
-                  styles.modalButton,
-                  styles.modalDeleteButton,
-                  { backgroundColor: colors.danger },
-                  deleteConfirmText.trim().toUpperCase() !== DELETE_CONFIRMATION &&
-                    styles.modalDeleteDisabled,
-                ]}
-                onPress={performDelete}
-                disabled={
-                  deleting || deleteConfirmText.trim().toUpperCase() !== DELETE_CONFIRMATION
-                }
-                accessibilityRole="button"
-                accessibilityLabel="Permanently delete account"
-                accessibilityState={{
-                  disabled:
-                    deleting || deleteConfirmText.trim().toUpperCase() !== DELETE_CONFIRMATION,
-                  busy: deleting,
-                }}
-              >
-                {deleting ? (
-                  <ActivityIndicator size="small" color="#fff" />
-                ) : (
-                  <Text style={styles.modalDeleteText}>Delete</Text>
-                )}
-              </TouchableOpacity>
-            </View>
+  const deleteModal = (
+    /* Android delete-account confirmation (iOS uses Alert.prompt above). */
+    <Modal
+      visible={showDeleteModal}
+      transparent
+      animationType="fade"
+      onRequestClose={() => setShowDeleteModal(false)}
+    >
+      <View style={styles.modalOverlay}>
+        <View style={styles.modalCard}>
+          <Text style={styles.modalTitle}>Delete Account</Text>
+          <Text style={styles.modalMessage}>
+            This is permanent and cannot be undone. All your data will be deleted.
+          </Text>
+          <Text style={styles.modalMessage}>
+            Type <Text style={styles.modalEmphasis}>{DELETE_CONFIRMATION}</Text> to confirm.
+          </Text>
+          <TextInput
+            style={styles.modalInput}
+            value={deleteConfirmText}
+            onChangeText={setDeleteConfirmText}
+            placeholder={DELETE_CONFIRMATION}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            accessibilityLabel={`Type ${DELETE_CONFIRMATION} to confirm account deletion`}
+          />
+          <View style={styles.modalButtons}>
+            <TouchableOpacity
+              style={styles.modalButton}
+              onPress={() => setShowDeleteModal(false)}
+              disabled={deleting}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel"
+            >
+              <Text style={[styles.modalCancelText, { color: accent }]}>Cancel</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[
+                styles.modalButton,
+                styles.modalDeleteButton,
+                { backgroundColor: colors.danger },
+                deleteConfirmText.trim().toUpperCase() !== DELETE_CONFIRMATION &&
+                  styles.modalDeleteDisabled,
+              ]}
+              onPress={performDelete}
+              disabled={
+                deleting || deleteConfirmText.trim().toUpperCase() !== DELETE_CONFIRMATION
+              }
+              accessibilityRole="button"
+              accessibilityLabel="Permanently delete account"
+              accessibilityState={{
+                disabled:
+                  deleting || deleteConfirmText.trim().toUpperCase() !== DELETE_CONFIRMATION,
+                busy: deleting,
+              }}
+            >
+              {deleting ? (
+                <ActivityIndicator size="small" color="#fff" />
+              ) : (
+                <Text style={styles.modalDeleteText}>Delete</Text>
+              )}
+            </TouchableOpacity>
           </View>
         </View>
-      </Modal>
-    </ScrollView>
+      </View>
+    </Modal>
+  )
+
+  const detailScreens: Record<DetailKey, React.ReactElement> = {
+    profile: <ProfileScreen />,
+    household: <HouseholdSettingsScreen />,
+    notifications: <NotificationPreferencesScreen />,
+  }
+
+  return (
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
+      <OfflineQueueBanner />
+      {expanded ? (
+        <TwoPane
+          master={
+            <ScrollView style={styles.container} contentContainerStyle={styles.content}>
+              {menuContent}
+            </ScrollView>
+          }
+          detail={
+            <View style={styles.detail}>
+              {visited.map((key) => (
+                <View key={key} style={key === selected ? styles.detailBody : styles.detailHidden}>
+                  {detailScreens[key]}
+                </View>
+              ))}
+            </View>
+          }
+        />
+      ) : (
+        <ScreenContainer variant="list">
+          <ScrollView style={styles.container} contentContainerStyle={styles.contentInset}>
+            {menuContent}
+          </ScrollView>
+        </ScreenContainer>
+      )}
+      {deleteModal}
     </SafeAreaView>
   )
 }
@@ -335,11 +404,24 @@ export default function MoreScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f8f9fa',
   },
   content: {
     padding: 20,
-    paddingBottom: 40,
+    paddingBottom: 24,
+  },
+  // Side padding comes from ScreenContainer in the non-split layout.
+  contentInset: {
+    paddingVertical: 20,
+    paddingBottom: 24,
+  },
+  detail: {
+    flex: 1,
+  },
+  detailBody: {
+    flex: 1,
+  },
+  detailHidden: {
+    display: 'none',
   },
   screenTitle: {
     fontSize: 28,
