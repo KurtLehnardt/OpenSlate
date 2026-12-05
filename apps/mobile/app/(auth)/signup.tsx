@@ -10,7 +10,7 @@ import { useContentStyle } from '../../components/layout/ScreenContainer'
 
 export default function SignupScreen() {
   const { accent } = useAppTheme()
-  const contentStyle = useContentStyle('form')
+  const contentStyle = useContentStyle('form', 24)
   const router = useRouter()
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')

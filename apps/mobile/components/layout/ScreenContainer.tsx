@@ -1,5 +1,6 @@
 import { useMemo, type ReactNode } from 'react'
 import { useWindowDimensions, View, type StyleProp, type ViewStyle } from 'react-native'
+import { useTabContentWidth } from '../../contexts/TabContentWidthContext'
 import { useLayoutWidth } from '../../hooks/useLayoutWidth'
 import { breakpoint, maxContentWidth, sidePadding, type ContentVariant } from '../../lib/layout'
 import { useAppTheme } from '../../theme'
@@ -44,19 +45,22 @@ export function ScreenContainer({ variant = 'list', children, style }: ScreenCon
  * Style for a FlatList/ScrollView `contentContainerStyle`, so the scroll view
  * and its refresh control stay full-width while content is centred and capped.
  * Uses the width of the enclosing TwoPane pane when there is one, else the
- * window width (a scroll view's own width is not known here).
+ * tab content width (window minus the iPad rail), else the window width (a
+ * scroll view's own width is not known here). `minSidePadding` raises the
+ * side padding floor (e.g. auth screens keep 24 on phones).
  */
-export function useContentStyle(variant: ContentVariant = 'list'): ViewStyle {
+export function useContentStyle(variant: ContentVariant = 'list', minSidePadding = 0): ViewStyle {
   const paneWidth = usePaneWidth()
+  const tabWidth = useTabContentWidth()
   const { width: windowWidth } = useWindowDimensions()
-  const width = paneWidth ?? windowWidth
+  const width = paneWidth ?? tabWidth ?? windowWidth
   return useMemo(
     () => ({
       width: '100%',
       maxWidth: maxContentWidth(variant),
       alignSelf: 'center',
-      paddingHorizontal: sidePadding(breakpoint(width)),
+      paddingHorizontal: Math.max(sidePadding(breakpoint(width)), minSidePadding),
     }),
-    [variant, width],
+    [variant, width, minSidePadding],
   )
 }

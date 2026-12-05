@@ -196,8 +196,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-web-browser',
     [
       /**
-       * Splash via the config plugin (the legacy top-level `splash` key was a
-       * phone-shaped 1284x2778 image that looked wrong on iPad). A centred
+       * Splash via the config plugin (the legacy top-level `splash` key used the
+       * 1024x1024 splash-icon.png at resizeMode 'contain', which scaled with the
+       * screen and looked oversized on iPad). A centred
        * white S on the app-icon blue, fixed at 200pt wide, so it is the same
        * on phones and every iPad size. No `dark` variant: it would be identical,
        * and expo-prebuild warns that a `dark` splash conflicts with the pinned
