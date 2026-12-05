@@ -1,6 +1,6 @@
 # Maestro E2E Test Suite
 
-End-to-end tests for the Skylite mobile app using [Maestro](https://maestro.mobile.dev/).
+End-to-end tests for the OpenSlate mobile app using [Maestro](https://maestro.mobile.dev/).
 
 ## Prerequisites
 
@@ -8,7 +8,7 @@ End-to-end tests for the Skylite mobile app using [Maestro](https://maestro.mobi
   ```bash
   curl -Ls 'https://get.maestro.mobile.dev' | bash
   ```
-- **iOS Simulator** or **Android Emulator** running with the Skylite app installed
+- **iOS Simulator** or **Android Emulator** running with the OpenSlate app installed
 - Build the app for simulator:
   ```bash
   # iOS

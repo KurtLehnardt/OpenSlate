@@ -1,7 +1,7 @@
 import { Platform, Linking, Alert } from 'react-native'
 import Constants from 'expo-constants'
 
-const ANDROID_PACKAGE = Constants.expoConfig?.android?.package ?? 'com.skylite.app'
+const ANDROID_PACKAGE = Constants.expoConfig?.android?.package ?? 'com.openslate.app'
 
 /**
  * Resolve the store listing URL.
@@ -23,7 +23,7 @@ export function getAppStoreUrl(): string {
       process.env.EXPO_PUBLIC_IOS_APP_STORE_ID
     return configuredId
       ? `https://apps.apple.com/app/id${configuredId}`
-      : 'https://apps.apple.com/search?term=skylite'
+      : 'https://apps.apple.com/search?term=openslate'
   }
 
   return `https://play.google.com/store/apps/details?id=${ANDROID_PACKAGE}`
@@ -45,7 +45,7 @@ export async function openAppStore(): Promise<boolean> {
   } catch {
     Alert.alert(
       `Could not open the ${storeName}`,
-      `Search for "Skylite" in the ${storeName} to update.\n\n${url}`
+      `Search for "OpenSlate" in the ${storeName} to update.\n\n${url}`
     )
     return false
   }

@@ -1,4 +1,4 @@
-# Skylite Privacy Policy
+# OpenSlate Privacy Policy
 
 **Publish this at `https://skylite.app/privacy`.** Both stores require a
 reachable privacy-policy URL in the listing, and Apple (Guideline 5.1.1(i)) and
@@ -20,20 +20,20 @@ Placeholders to fill in: `[LEGAL ENTITY]`, `[POSTAL ADDRESS]`,
 
 ## Publishable text
 
-> **Skylite Privacy Policy**
+> **OpenSlate Privacy Policy**
 >
 > Last updated: `[EFFECTIVE DATE]`
 >
-> Skylite is a shared calendar, chore, list, and meal-planning service for
+> OpenSlate is a shared calendar, chore, list, and meal-planning service for
 > households, made up of a mobile app and a web dashboard that can also run on
 > a wall-mounted display. This policy explains what we collect, why, and what
 > you can do about it. It covers both the app and the website.
 >
-> Skylite is operated by `[LEGAL ENTITY]`, `[POSTAL ADDRESS]`.
+> OpenSlate is operated by `[LEGAL ENTITY]`, `[POSTAL ADDRESS]`.
 >
 > ### The short version
 >
-> - We collect the information you type into Skylite, and the account details
+> - We collect the information you type into OpenSlate, and the account details
 >   needed to sign you in.
 > - **We do not run analytics, advertising, or tracking of any kind.** There is
 >   no advertising identifier, no ad network, no third-party analytics SDK, and
@@ -55,7 +55,7 @@ Placeholders to fill in: `[LEGAL ENTITY]`, `[POSTAL ADDRESS]`,
 > assigned to you in the calendar, and your role in the household (admin,
 > member, or child).
 >
-> **What you put into Skylite.** Everything you and your household create:
+> **What you put into OpenSlate.** Everything you and your household create:
 > calendar events including their titles, notes, times, and any location text
 > you type; chores and who completed them; rewards and reward requests; the
 > items on your shopping and to-do lists; recipes and your weekly meal plan;
@@ -99,13 +99,13 @@ Placeholders to fill in: `[LEGAL ENTITY]`, `[POSTAL ADDRESS]`,
 >
 > ### Who can see your information
 >
-> **Other members of your household.** Skylite is a shared product. Calendar
+> **Other members of your household.** OpenSlate is a shared product. Calendar
 > events, chores, lists, meal plans, rewards, and member names and colours are
 > visible to everyone in your household. Household administrators can
 > additionally manage members and settings. Nothing is shared with any other
 > household.
 >
-> **Service providers.** We use a small number of companies to run Skylite.
+> **Service providers.** We use a small number of companies to run OpenSlate.
 > They process information on our instructions and may not use it for their
 > own purposes:
 >
@@ -114,7 +114,7 @@ Placeholders to fill in: `[LEGAL ENTITY]`, `[POSTAL ADDRESS]`,
 > | Supabase | All account and household information described above | Database, authentication, and file storage |
 > | Expo (`exp.host`) | Your push token and the text of the notification | Delivering notifications to your device |
 > | Apple, Google | Authentication exchange when you use Sign in with Apple or Google | Signing you in |
-> | Anthropic | The cuisine, dietary preferences, ingredients, and serving count you enter when you ask Skylite to suggest a recipe | Generating the recipe |
+> | Anthropic | The cuisine, dietary preferences, ingredients, and serving count you enter when you ask OpenSlate to suggest a recipe | Generating the recipe |
 > | Vercel | Web requests and server logs for the website | Hosting the web dashboard |
 >
 > If you connect an optional integration **on the web dashboard**, that
@@ -137,7 +137,7 @@ Placeholders to fill in: `[LEGAL ENTITY]`, `[POSTAL ADDRESS]`,
 >
 > ### Where your information is stored, and for how long
 >
-> Skylite's database and file storage are hosted in the United States
+> OpenSlate's database and file storage are hosted in the United States
 > `[CONFIRM: the Supabase project region — the previous project was in
 > aws-0-us-west-2]`. We keep your household's content for as long as your
 > household exists.
@@ -156,14 +156,14 @@ Placeholders to fill in: `[LEGAL ENTITY]`, `[POSTAL ADDRESS]`,
 >
 > ### Children
 >
-> Skylite is designed for households, and households have children in them.
-> Children usually appear in Skylite as a name and a colour created by a
+> OpenSlate is designed for households, and households have children in them.
+> Children usually appear in OpenSlate as a name and a colour created by a
 > parent, with no account and no login of their own. A household
 > administrator can also invite someone as a "child" member with their own
 > sign-in; if you do that for a child under 13, you are acting as their parent
 > or guardian and consenting on their behalf.
 >
-> Skylite is not directed to children under 13 and we do not knowingly collect
+> OpenSlate is not directed to children under 13 and we do not knowingly collect
 > personal information from a child under 13 without a parent or guardian
 > setting up that account. If you believe a child's information has been
 > provided to us without that, contact us at `[CONTACT EMAIL]` and we will

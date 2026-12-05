@@ -1,4 +1,4 @@
-# Apple IAP risk assessment and decision for the Skylite monetization layer
+# Apple IAP risk assessment and decision for the OpenSlate monetization layer
 
 > ## Decision: iOS v1 ships with no premium gating and no purchase surface
 >
@@ -30,14 +30,14 @@ Not legal advice.
 
 ---
 
-## 1. Where Skylite actually stands today
+## 1. Where OpenSlate actually stands today
 
 | Fact | Evidence |
 |---|---|
 | The mobile app contains **no monetization code at all** — no paywall, no tier check, no `is_premium` read, no IAP library, no Stripe | Grep for `is_premium`, `isPremium`, `entitlement`, `premium`, `paywall`, `tier`, `upgrade`, `purchase`, `RevenueCat`, `StoreKit`, `react-native-iap`, `expo-in-app-purchases` across `apps/mobile/**/*.{ts,tsx}` returns **zero** matches; no dependency in `package.json` is an IAP or billing SDK. Re-verified when this decision was recorded. |
 | `households.is_premium` exists but is read only by **web photo upload** | `supabase/migrations/00029_premium_tier.sql`; consumed in `apps/web` only |
 | In-app purchases are an explicit **v1 non-goal** | `docs/mobile-roadmap.md` lists "In-app purchases or subscription billing" under non-goals |
-| Planned pricing | Skylite+ **$7.99/mo or $69.99/yr**; Family Pro $14.99/mo or $129.99/yr (`docs/monetization-plan.md` §2) |
+| Planned pricing | OpenSlate+ **$7.99/mo or $69.99/yr**; Family Pro $14.99/mo or $129.99/yr (`docs/monetization-plan.md` §2) |
 
 **This matters more than any of the legal analysis below.** Today the iOS app
 is fully compliant because there is nothing to gate. The risk only appears the
@@ -327,7 +327,7 @@ paywall:
 - **EU terms from 1 October 2026**: App Store + web link-out at 15% (10% for
   Small Business), a 5% Core Technology Commission replacing the per-install
   Core Technology Fee ([Apple Newsroom](https://www.apple.com/newsroom/2026/08/apple-announces-changes-for-apps-in-the-european-union/)).
-  Only relevant if Skylite ships in the EU.
+  Only relevant if OpenSlate ships in the EU.
 
 ### UNVERIFIED
 

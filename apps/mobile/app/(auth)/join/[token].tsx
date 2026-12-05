@@ -219,7 +219,7 @@ export default function JoinHouseholdScreen() {
     <View style={styles.container}>
       <Text style={styles.title} accessibilityRole="header">You&apos;re Invited!</Text>
       <Text style={styles.subtitle}>
-        Join <Text style={styles.bold}>{invite?.householdName ?? 'your household'}</Text> on Skylite
+        Join <Text style={styles.bold}>{invite?.householdName ?? 'your household'}</Text> on OpenSlate
       </Text>
       <Text style={styles.roleText}>Role: {invite?.role || 'member'}</Text>
 

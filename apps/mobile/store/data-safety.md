@@ -36,12 +36,12 @@ Everything below follows from these, each confirmed by reading the source:
 7. **Photos, weather, Google/Outlook sync, and Kroger are web-dashboard
    features.** The mobile app contains no code for any of them.
 
-> **Scope note.** Both forms describe the **app**. Skylite's web dashboard
+> **Scope note.** Both forms describe the **app**. OpenSlate's web dashboard
 > collects more (uploaded photos, connected-calendar contents, Kroger activity)
 > and is covered by the privacy policy, but it is not part of this binary and
 > does not belong in these forms. The one grey area — calendar events synced in
 > on the web and then *displayed* in the app — is already covered, because
-> those events are household content the app reads from Skylite's own backend,
+> those events are household content the app reads from OpenSlate's own backend,
 > not data the app collects from a third party.
 
 ---
@@ -66,9 +66,9 @@ instructions, which Play treats as collection, not sharing.
 ### Notes on two judgement calls
 
 **Calendar events.** Play's Calendar category is usually associated with
-reading the *device* calendar, which Skylite does not do — there is no
+reading the *device* calendar, which OpenSlate does not do — there is no
 `expo-calendar` dependency and no calendar permission. But the data type is
-defined by what the data *is*, not where it came from, and Skylite stores
+defined by what the data *is*, not where it came from, and OpenSlate stores
 events with titles, notes, and times. Declaring it is the accurate reading.
 Add a line to the Data safety description making clear the app does not read
 the phone's own calendar, so a reviewer comparing the declaration against the
@@ -117,11 +117,11 @@ publicly reachable URL where deletion can be requested, the latter clearly
 referencing the app or developer name. Incomplete answers here **block
 publishing and every subsequent update**.
 
-Skylite has the in-app path. It has no deletion web page — and the web
+OpenSlate has the in-app path. It has no deletion web page — and the web
 dashboard has no delete-account UI at all
 (`apps/web/src` contains no `deleteAccount` anywhere). Before submitting,
 publish something at e.g. `https://skylite.app/delete-account` that names
-Skylite, explains the in-app route, and gives an email address for people who
+OpenSlate, explains the in-app route, and gives an email address for people who
 no longer have the app installed.
 
 ### ⚠️ Be careful how you describe what deletion does
@@ -168,7 +168,7 @@ no code does any of those.
 
 ### Data Not Linked to You
 
-**None.** Everything Skylite stores is attached to an account.
+**None.** Everything OpenSlate stores is attached to an account.
 
 ### Do NOT declare
 
@@ -179,7 +179,7 @@ Crash Data / Performance Data / Other Diagnostic Data · Emails or Text Messages
 · Audio Data.
 
 Every one of these is a claim the code contradicts. The Diagnostics group is
-the easiest to get wrong out of habit — Skylite ships **no** crash reporter.
+the easiest to get wrong out of habit — OpenSlate ships **no** crash reporter.
 
 ### Account deletion — Guideline 5.1.1(v)
 

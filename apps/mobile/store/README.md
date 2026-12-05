@@ -1,4 +1,4 @@
-# Skylite — store submission assets
+# OpenSlate — store submission assets
 
 Everything in this directory is **copy and disclosure material**, not code. It
 exists so that when an Apple Developer and a Google Play Console account are in
@@ -22,11 +22,11 @@ The ordered zero-to-submitted runbook is one level up:
 
 ### 1. The name is a trademark risk, and it is the biggest one here
 
-**Skylite** is one letter from **Skylight**, an existing commercial product in
+The app was renamed from **Skylite**, which was one letter from **Skylight**, an existing commercial product in
 exactly this category — a wall-mounted touchscreen family calendar sold by
 Skylight Frame, Inc. This repository contains a competitive teardown of that
-product (`docs/competitive-analysis.md`), so the resemblance is not
-coincidental.
+product (`docs/competitive-analysis.md`), so the resemblance was not
+coincidental. The rename to OpenSlate removes that resemblance, but the new name has not been searched or cleared.
 
 App Store Review Guideline 5.2.1 and Play's Impersonation / Intellectual
 Property policies both cover this, and both stores act on trademark complaints
@@ -35,14 +35,12 @@ are: rejection at review, removal after a complaint, or a demand letter.
 
 **This needs a decision from a human before submission, ideally with a
 trademark attorney.** Nothing in this directory can resolve it. All the copy
-below uses "Skylite" because that is the app's current name; if the name
-changes, the name, the keywords, the bundle identifier (`com.skylite.app`), the
-URL scheme, and the domain all change with it — which is much cheaper to do
+below uses "OpenSlate", the current name. The bundle identifier is `com.openslate.app`. The URL scheme (`skylite://`) and the domain were not renamed. If the name changes again, the name, the keywords, the bundle identifier, and the domain all change with it — which is much cheaper to do
 before the first submission than after.
 
 ### 2. The copy describes the mobile app, not the product
 
-Skylite is two things: a web dashboard that drives a wall display, and this
+OpenSlate is two things: a web dashboard that drives a wall display, and this
 phone app. **A large share of the product's marketable features exist only on
 the web.** Store copy that describes the product rather than the app is
 Guideline 2.3.1 ("misleading users") and a Play "misrepresentation" violation,

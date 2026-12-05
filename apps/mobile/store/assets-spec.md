@@ -70,7 +70,7 @@ on a fully transparent background, which the stopgap now is.
 
 - **One idea, one silhouette.** It will be rendered at 40 px. The current
   illustration has at least six competing elements.
-- **No text.** Not the word "Skylite", not a letter. Apple and Google both
+- **No text.** Not the word "OpenSlate", not a letter. Apple and Google both
   discourage it and it is unreadable at size.
 - **No pre-rounded corners, no baked shadow, no border.** Both platforms apply
   their own masking and elevation.

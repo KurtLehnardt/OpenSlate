@@ -77,7 +77,7 @@ export default function AboutScreen() {
         <View style={[styles.appLogo, { backgroundColor: accent }]}>
           <Text style={styles.logoText}>S</Text>
         </View>
-        <Text style={styles.appName}>Skylite</Text>
+        <Text style={styles.appName}>OpenSlate</Text>
         <Text style={styles.versionText}>Version {appVersion}{buildNumber ? ` (${buildNumber})` : ''}</Text>
 
         <TouchableOpacity
@@ -127,7 +127,7 @@ export default function AboutScreen() {
           style={styles.linkItem}
           onPress={() =>
             Linking.openURL(
-              'mailto:support@skylite.app?subject=Bug%20Report%20-%20Skylite%20v' + appVersion
+              'mailto:support@skylite.app?subject=Bug%20Report%20-%20OpenSlate%20v' + appVersion
             )
           }
           accessibilityLabel="Report an issue"

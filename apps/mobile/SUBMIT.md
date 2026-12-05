@@ -1,4 +1,4 @@
-# Skylite mobile — zero to submitted
+# OpenSlate mobile — zero to submitted
 
 An ordered runbook. Follow it top to bottom; the ordering is load-bearing,
 because one step has a **14-day clock** on it and several others cannot start
@@ -40,7 +40,7 @@ paste. This file is about getting from here to a build in review.
 | G | **Google Play Console** | **$25 once** | hours–days |
 | H | **Play closed test: 12 testers, 14 continuous days** — new personal accounts only | — | **14+ days** |
 | I | **Screenshots**, captured on real device sizes against a seeded household | — | hours, after A + B |
-| J | **A decision on the app name.** "Skylite" is one letter from "Skylight", a real product in this exact category. See [`store/README.md`](./store/README.md). | attorney | — |
+| J | **Trademark clearance for the app name.** The app was renamed from "Skylite" (one letter from "Skylight", a real product in this exact category) to "OpenSlate". OpenSlate has not been cleared. See [`store/README.md`](./store/README.md). | attorney | — |
 
 ---
 
@@ -104,7 +104,7 @@ which is the identical format `apps/web/src/lib/invites.ts` produces, so web
 and mobile mint the same link. `app.config.ts` **throws** when it is unset, for
 the same reason it throws on `EXPO_PUBLIC_EAS_PROJECT_ID`: there is no correct
 default. The only alternative is the `skylite://` deep link, which does nothing
-on a phone that does not already have Skylite installed — exactly the person an
+on a phone that does not already have OpenSlate installed — exactly the person an
 invite is sent to.
 
 ### 0.3 Seed a demo household
@@ -210,13 +210,13 @@ is protected by row-level security, not by secrecy. Never put the
 
 ### 1.4 Universal links — optional, and not wired up
 
-`app.config.ts` references this section. Skylite claims **no https links**
+`app.config.ts` references this section. OpenSlate claims **no https links**
 today: `android.intentFilters` declares only the `skylite` custom scheme, and
 `ios.associatedDomains` is unset.
 
 That is fine for invites. A `<EXPO_PUBLIC_APP_URL>/invite/accept?...` link
 opens the web accept page, which completes the join for a recipient with no
-app — the normal case. The cost is that a recipient who *does* have Skylite
+app — the normal case. The cost is that a recipient who *does* have OpenSlate
 installed still lands in a browser rather than in the app.
 
 Closing that needs all four of the following, and a domain you control (the
@@ -227,7 +227,7 @@ production is `https://skylite-delta.vercel.app` today):
    capability on the App ID in the Apple Developer portal.
 2. `https://<domain>/.well-known/apple-app-site-association` — JSON, served as
    `application/json`, **no** `.json` extension, no redirects, listing
-   `<teamId>.com.skylite.app` and the `/invite/accept` path.
+   `<teamId>.com.openslate.app` and the `/invite/accept` path.
 3. An `https` entry in `android.intentFilters` with `autoVerify: true`, plus
    `https://<domain>/.well-known/assetlinks.json` carrying the SHA-256
    fingerprint of the **Play upload/signing key** — which EAS generates, so
@@ -254,11 +254,11 @@ and if it lapses your apps are removed from the store.
 
 ### 2.2 Register the bundle identifier
 
-The app is `com.skylite.app` (`app.config.ts`, `ios.bundleIdentifier`).
+The app is `com.openslate.app` (`app.config.ts`, `ios.bundleIdentifier`).
 
 Certificates, Identifiers & Profiles → Identifiers → **+** → App IDs → App:
 
-- Bundle ID: **Explicit**, `com.skylite.app`
+- Bundle ID: **Explicit**, `com.openslate.app`
 - Capabilities: tick **Sign In with Apple** (the app sets
   `ios.usesAppleSignIn: true` and uses `expo-apple-authentication`) and
   **Push Notifications**.
@@ -275,9 +275,9 @@ credentials. Doing it by hand first makes the capability list explicit.
 → New App:
 
 - Platform: **iOS**
-- Name: `Skylite: Family Calendar` (must be unique across the whole App Store —
+- Name: `OpenSlate: Family Calendar` (must be unique across the whole App Store —
   have a fallback ready)
-- Primary language, and Bundle ID `com.skylite.app`
+- Primary language, and Bundle ID `com.openslate.app`
 - SKU: any internal string, e.g. `skylite-ios-001`
 - Full Access
 
@@ -316,7 +316,7 @@ to a legal entity is scoped out of that policy. If a company exists, use it.
 
 ### 3.2 Create the app and start the closed test immediately
 
-Create the app record (name `Skylite: Family Calendar`, app, free), then go
+Create the app record (name `OpenSlate: Family Calendar`, app, free), then go
 straight to **Testing → Closed testing** and get 12 people opted in. The
 14-day clock does not start until they are.
 
@@ -466,24 +466,24 @@ testing requirement is satisfied.
 **Apple** — from [Apple's own common-rejections list](https://developer.apple.com/distribute/app-review/):
 
 1. **Crashes and bugs** — over 40% of unresolved issues are Guideline 2.1.
-2. **Placeholder content.** All images and text must be final. *Skylite's
+2. **Placeholder content.** All images and text must be final. *OpenSlate's
    icons are a letter-S stopgap today; the designer mark is still open.*
 3. **Broken links.** Privacy policy and support URLs are mandatory and must
-   resolve. *Both of Skylite's point at pages that do not exist yet.*
-4. **Missing demo account.** Skylite is entirely behind sign-in, so a reviewer
+   resolve. *Both of OpenSlate's point at pages that do not exist yet.*
+4. **Missing demo account.** OpenSlate is entirely behind sign-in, so a reviewer
    without credentials sees a login screen and stops.
 5. **Screenshots that do not show the app in use** (Guideline 2.3.3) or do not
    match the device type.
 6. **Privacy policy that fails to identify collected data or third-party
    sharing.**
-7. **Guideline 4.2, "minimum functionality"** — repackaged websites. Skylite is
+7. **Guideline 4.2, "minimum functionality"** — repackaged websites. OpenSlate is
    a real native app with offline support, so this is low risk, but the Devices
    screen being an information page with a hardcoded URL is the kind of thing
    that invites the question.
 
-Skylite-specific risks worth pre-empting:
+OpenSlate-specific risks worth pre-empting:
 
-- **The name.** "Skylite" vs "Skylight", same category, Guideline 5.2.1. Read
+- **The name.** Renamed from "Skylite" (too close to "Skylight", same category, Guideline 5.2.1). OpenSlate has not been cleared. Read
   [`store/README.md`](./store/README.md).
 - **iPad.** `supportsTablet: true` means review happens on iPad too, and
   13-inch iPad screenshots become mandatory. Several screens have never been
@@ -505,7 +505,7 @@ Skylite-specific risks worth pre-empting:
 3. **Incomplete declarations** — Data safety, ads, target audience, content
    rating. Any blank one blocks publishing.
 4. **Missing the account-deletion web URL.** Play requires it *in addition to*
-   the in-app path, and Skylite does not have one yet.
+   the in-app path, and OpenSlate does not have one yet.
 
 ---
 

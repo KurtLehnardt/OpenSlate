@@ -83,7 +83,7 @@ export default function OnboardingScreen() {
   if (mode === 'choose') {
     return (
       <View style={styles.container}>
-        <Text style={styles.title} accessibilityRole="header">Welcome to Skylite!</Text>
+        <Text style={styles.title} accessibilityRole="header">Welcome to OpenSlate!</Text>
         <Text style={styles.subtitle}>How would you like to get started?</Text>
 
         <TouchableOpacity

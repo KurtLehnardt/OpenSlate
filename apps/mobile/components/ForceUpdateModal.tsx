@@ -70,7 +70,7 @@ export function ForceUpdateModal() {
 
           <Text style={styles.title}>Update Required</Text>
           <Text style={styles.message}>
-            A new version of Skylite ({minVersion}) is required. Please update to
+            A new version of OpenSlate ({minVersion}) is required. Please update to
             continue using the app.
           </Text>
           <Text style={styles.currentVersion}>

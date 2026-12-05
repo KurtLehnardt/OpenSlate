@@ -1,4 +1,4 @@
-appId: com.skylite.app
+appId: com.openslate.app
 ---
 # `clearState: true` is what makes this suite re-runnable.
 #

@@ -199,7 +199,7 @@ Push notifications include deep link URLs for direct navigation to the relevant 
 - Configure Expo Router with file-based routing
 - Set up navigation: `(tabs)/calendar`, `(tabs)/tasks`, `(tabs)/lists`, `(tabs)/meals`, `(tabs)/more`
 - Install and pin dependencies (see Version Matrix above)
-- Configure `app.config.ts`: bundle ID `com.skylite.app`, deep linking scheme `skylite://`
+- Configure `app.config.ts`: bundle ID `com.openslate.app`, deep linking scheme `skylite://`
 - Set up EAS Build profiles (development, preview, production)
 - **EAS Build:** Use paid priority queue for development velocity
 - Configure TanStack Query provider at app root
