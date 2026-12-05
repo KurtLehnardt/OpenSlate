@@ -16,6 +16,8 @@ import { useListsQuery } from '../../hooks/queries/useListsQuery';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { generateId } from '../../lib/utils';
 import { useAppTheme, colors as palette } from '../../theme';
+import { ScreenContainer } from '../../components/layout/ScreenContainer';
+import { useBreakpoint } from '../../hooks/useBreakpoint';
 import type { Recipe, RecipeIngredient } from '@skylite/shared';
 
 export default function RecipeDetailScreen() {
@@ -24,6 +26,8 @@ export default function RecipeDetailScreen() {
   const queryClient = useQueryClient();
   const { household } = useHousehold();
   const { accent } = useAppTheme();
+  const { breakpoint } = useBreakpoint();
+  const sideBySide = breakpoint === 'expanded';
   const deleteRecipe = useDeleteRecipe();
   const { data: lists } = useListsQuery();
   const [addingToList, setAddingToList] = useState(false);
@@ -142,7 +146,7 @@ export default function RecipeDetailScreen() {
   const instructions = parseInstructions(recipe.instructions);
 
   return (
-    <View style={styles.container}>
+    <ScreenContainer variant="reading">
       <Stack.Screen
         options={{
           title: recipe.title,
@@ -172,29 +176,35 @@ export default function RecipeDetailScreen() {
           </View>
         )}
 
-        {/* Ingredients */}
-        <Text style={styles.sectionTitle} accessibilityRole="header">
-          Ingredients
-        </Text>
-        {ingredients.map((ingredient, idx) => (
-          <View key={idx} style={styles.ingredientRow}>
-            <Text style={styles.bullet}>-</Text>
-            <Text style={styles.ingredientText}>
-              {[ingredient.quantity, ingredient.unit, ingredient.item].filter(Boolean).join(' ')}
+        <View style={sideBySide ? styles.columns : undefined}>
+          {/* Ingredients */}
+          <View style={sideBySide ? styles.ingredientsColumn : undefined}>
+            <Text style={styles.sectionTitle} accessibilityRole="header">
+              Ingredients
             </Text>
+            {ingredients.map((ingredient, idx) => (
+              <View key={idx} style={styles.ingredientRow}>
+                <Text style={styles.bullet}>-</Text>
+                <Text style={styles.ingredientText}>
+                  {[ingredient.quantity, ingredient.unit, ingredient.item].filter(Boolean).join(' ')}
+                </Text>
+              </View>
+            ))}
           </View>
-        ))}
 
-        {/* Instructions */}
-        <Text style={styles.sectionTitle} accessibilityRole="header">
-          Instructions
-        </Text>
-        {instructions.map((step, idx) => (
-          <View key={idx} style={styles.stepRow}>
-            <Text style={styles.stepNumber}>{idx + 1}.</Text>
-            <Text style={styles.stepText}>{step}</Text>
+          {/* Instructions */}
+          <View style={sideBySide ? styles.stepsColumn : undefined}>
+            <Text style={styles.sectionTitle} accessibilityRole="header">
+              Instructions
+            </Text>
+            {instructions.map((step, idx) => (
+              <View key={idx} style={styles.stepRow}>
+                <Text style={styles.stepNumber}>{idx + 1}.</Text>
+                <Text style={styles.stepText}>{step}</Text>
+              </View>
+            ))}
           </View>
-        ))}
+        </View>
       </ScrollView>
 
       {/* Bottom action */}
@@ -212,7 +222,7 @@ export default function RecipeDetailScreen() {
           <Text style={styles.addToListText}>Add Ingredients to List</Text>
         )}
       </TouchableOpacity>
-    </View>
+    </ScreenContainer>
   );
 }
 
@@ -239,10 +249,6 @@ function parseInstructions(raw: unknown): string[] {
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#F8F9FA',
-  },
   loading: {
     flex: 1,
     justifyContent: 'center',
@@ -256,8 +262,18 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    padding: 16,
+    paddingVertical: 16,
     paddingBottom: 32,
+  },
+  columns: {
+    flexDirection: 'row',
+    gap: 24,
+  },
+  ingredientsColumn: {
+    flex: 2,
+  },
+  stepsColumn: {
+    flex: 3,
   },
   description: {
     fontSize: 16,
@@ -332,7 +348,6 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   addToListButton: {
-    marginHorizontal: 16,
     marginBottom: 24,
     borderRadius: 12,
     paddingVertical: 14,

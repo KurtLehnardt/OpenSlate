@@ -16,11 +16,23 @@ import { useRewardsQuery, type Reward } from '../../hooks/queries/useRewardsQuer
 import { RewardCard } from '../../components/rewards/RewardCard'
 import { RewardForm } from '../../components/rewards/RewardForm'
 import { ParentalLock } from '../../components/ParentalLock'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useAppTheme } from '../../theme'
+import { ScreenContainer } from '../../components/layout/ScreenContainer'
+import { useBreakpoint } from '../../hooks/useBreakpoint'
+import { breakpoint as toBreakpoint, getColumns, maxContentWidth, sidePadding } from '../../lib/layout'
+
+const GRID_GAP = 12
 
 export default function RewardsScreen() {
   const { currentMember } = useHousehold()
   const { accent, colors } = useAppTheme()
+  const insets = useSafeAreaInsets()
+  const { width: windowWidth } = useBreakpoint()
+  const available =
+    Math.min(windowWidth, maxContentWidth('wide')) - 2 * sidePadding(toBreakpoint(windowWidth))
+  const cols = getColumns(available, 300, 3, GRID_GAP)
+  const itemWidth = cols > 1 ? (available - GRID_GAP * (cols - 1)) / cols : undefined
   const { rewards, redemptions, starBalances, loading, refresh } = useRewardsQuery()
   const [refreshing, setRefreshing] = useState(false)
   const [showParentalLock, setShowParentalLock] = useState(false)
@@ -115,10 +127,15 @@ export default function RewardsScreen() {
         </View>
       </View>
 
+      <ScreenContainer variant="wide">
       <FlatList
+        key={cols}
+        numColumns={cols}
+        columnWrapperStyle={cols > 1 ? styles.columnWrapper : undefined}
         data={rewards}
         keyExtractor={(item) => item.id}
         renderItem={({ item }) => (
+          <View style={itemWidth ? { width: itemWidth } : styles.gridItemFull}>
           <RewardCard
             title={item.title}
             description={item.description}
@@ -128,8 +145,9 @@ export default function RewardsScreen() {
             onRedeem={() => handleRedeem(item)}
             redeemDisabled={redeeming === item.id}
           />
+          </View>
         )}
-        contentContainerStyle={styles.list}
+        contentContainerStyle={[styles.list, { paddingBottom: 100 + insets.bottom }]}
         refreshControl={
           <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
         }
@@ -186,17 +204,23 @@ export default function RewardsScreen() {
           ) : null
         }
       />
+      </ScreenContainer>
 
       {/* Admin: Create Reward */}
       {isAdmin && (
-        <TouchableOpacity
-          style={[styles.createButton, { backgroundColor: accent, shadowColor: accent }]}
-          onPress={() => setShowParentalLock(true)}
-          accessibilityLabel="Create a new reward"
-          accessibilityRole="button"
+        <View
+          style={[styles.createWrapper, { bottom: insets.bottom + 24 }]}
+          pointerEvents="box-none"
         >
-          <Text style={styles.createButtonText}>+ Create Reward</Text>
-        </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.createButton, { backgroundColor: accent, shadowColor: accent }]}
+            onPress={() => setShowParentalLock(true)}
+            accessibilityLabel="Create a new reward"
+            accessibilityRole="button"
+          >
+            <Text style={styles.createButtonText}>+ Create Reward</Text>
+          </TouchableOpacity>
+        </View>
       )}
 
       <ParentalLock
@@ -250,8 +274,13 @@ const styles = StyleSheet.create({
     color: '#fff',
   },
   list: {
-    padding: 20,
-    paddingBottom: 100,
+    paddingVertical: 20,
+  },
+  columnWrapper: {
+    gap: GRID_GAP,
+  },
+  gridItemFull: {
+    flex: 1,
   },
   sectionTitle: {
     fontSize: 17,
@@ -309,11 +338,16 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
   },
-  createButton: {
+  createWrapper: {
     position: 'absolute',
-    bottom: 32,
-    left: 20,
-    right: 20,
+    left: 0,
+    right: 0,
+    paddingHorizontal: 20,
+    alignItems: 'center',
+  },
+  createButton: {
+    width: '100%',
+    maxWidth: 480,
     padding: 16,
     borderRadius: 12,
     alignItems: 'center',

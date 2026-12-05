@@ -60,6 +60,7 @@ const styles = StyleSheet.create({
     shadowRadius: 3,
     elevation: 2,
     minHeight: 56,
+    flex: 1,
   },
   title: {
     fontSize: 16,
