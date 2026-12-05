@@ -174,7 +174,7 @@ export function InviteMemberModal({ visible, onClose }: InviteMemberModalProps) 
         anchor = undefined
       }
       await Share.share(
-        { message: `Join ${household?.name ?? 'our household'} on Skylite: ${inviteUrl}` },
+        { message: `Join ${household?.name ?? 'our household'} on OpenSlate: ${inviteUrl}` },
         anchor === undefined ? undefined : { anchor },
       )
     } catch {
@@ -301,7 +301,7 @@ export function InviteMemberModal({ visible, onClose }: InviteMemberModalProps) 
               </TouchableOpacity>
 
               <Text style={styles.hint}>
-                Skylite does not email the invite. You will get a link to share.
+                OpenSlate does not email the invite. You will get a link to share.
               </Text>
             </>
           )}

@@ -1,4 +1,4 @@
-# Google Play Console listing — Skylite (Android)
+# Google Play Console listing — OpenSlate (Android)
 
 Field limits verified against
 [Create and set up your app](https://support.google.com/googleplay/android-developer/answer/9859152),
@@ -14,11 +14,11 @@ and [Store listing contact details](https://support.google.com/googleplay/androi
 
 | Field | Limit | Used | Value |
 |---|---|---|---|
-| App name | 30 chars | **24** | `Skylite: Family Calendar` |
+| App name | 30 chars | **24** | `OpenSlate: Family Calendar` |
 | Short description | 80 chars | **76** | see below |
 | Full description | 4,000 chars | **2,565** | see below |
 
-### App name — `Skylite: Family Calendar`
+### App name — `OpenSlate: Family Calendar`
 
 Identical to iOS so the two listings are recognisably the same product.
 
@@ -40,7 +40,7 @@ contain repetitive or unrelated keywords" is Play's second most-cited policy
 violation.
 
 ```
-Skylite keeps a household on the same page.
+OpenSlate keeps a household on the same page.
 
 One calendar everybody can see, chores that are actually worth something, a
 shopping list that updates on every phone at once, and a meal plan for the week
@@ -73,7 +73,7 @@ PLAN THE WEEK'S MEALS
 A simple grid — seven days, four meal slots. Drop in a saved recipe or just
 type what you are making. Add a recipe's ingredients straight to a shopping
 list. Short on ideas? Describe what you have and what you feel like, and
-Skylite will write a recipe for it.
+OpenSlate will write a recipe for it.
 
 BUILT FOR A HOUSEHOLD
 Invite the family, give each person a colour and a role, and everyone sees the
@@ -81,16 +81,16 @@ same thing. Admins can lock the settings behind a PIN. Sign in with Google or
 an email address. Everything updates live across devices.
 
 WORKS WHEN THE SIGNAL DOESN'T
-Add an event on the train or in a car park and Skylite queues it, then sends it
+Add an event on the train or in a car park and OpenSlate queues it, then sends it
 as soon as you are back online. Nothing is lost and nothing needs re-typing.
 
 A COMPANION TO THE SKYLITE WALL DISPLAY
-Skylite also runs on a screen in the kitchen, showing the same calendar,
+OpenSlate also runs on a screen in the kitchen, showing the same calendar,
 chores, and lists to the whole house. This app is how everyone keeps it up to
 date from wherever they are. The wall display, external calendar sync, photos,
-and grocery ordering are set up from the Skylite web dashboard.
+and grocery ordering are set up from the OpenSlate web dashboard.
 
-Skylite is free to use.
+OpenSlate is free to use.
 
 Privacy policy: https://skylite.app/privacy
 Terms of service: https://skylite.app/terms
@@ -128,7 +128,7 @@ be confirmed without Console access):
 | Phone | Optional | leave blank unless a line is actually answered |
 | Privacy policy URL | **Mandatory** for this app | `https://skylite.app/privacy` |
 
-Skylite handles accounts, personal names, email addresses, and household
+OpenSlate handles accounts, personal names, email addresses, and household
 calendar content, so the privacy policy is not optional in practice. It must
 also be linked **inside** the app — `app/settings/about.tsx` already does.
 
@@ -139,7 +139,7 @@ also be linked **inside** the app — `app/settings/about.tsx` already does.
 Play blocks publishing until each of these is answered. None of them is
 optional and all of them are easy to forget:
 
-| Declaration | Answer for Skylite | Basis |
+| Declaration | Answer for OpenSlate | Basis |
 |---|---|---|
 | **Privacy policy** | URL above | — |
 | **Ads** | **No ads** | No ad SDK anywhere in `apps/mobile`. |
@@ -154,7 +154,7 @@ optional and all of them are easy to forget:
 It is tempting — the app is for families. It would be a mistake, and it hinges
 on a specific fact about the code:
 
-Children in Skylite normally exist as a **row in the `members` table with no
+Children in OpenSlate normally exist as a **row in the `members` table with no
 login** — a parent types their name and picks a colour, and `user_id` stays
 null. That model has no children's accounts and no children's data in the
 COPPA sense.
@@ -164,7 +164,7 @@ But an admin can also **invite someone with the `child` role**
 creates a real `auth.users` record with that person's own email and password.
 So the app *can* have self-registered child accounts.
 
-Declaring a target audience that includes under-13s pulls Skylite into Play's
+Declaring a target audience that includes under-13s pulls OpenSlate into Play's
 Families policy and COPPA: verifiable parental consent, a families-compliant
 SDK list, no collection of persistent identifiers from children, and a separate
 review track. **Target 13+ and leave Designed for Families off.**

@@ -1,4 +1,4 @@
-# App Store Connect listing — Skylite (iOS)
+# App Store Connect listing — OpenSlate (iOS)
 
 Field limits below were verified against Apple's current documentation:
 [App Information](https://developer.apple.com/help/app-store-connect/reference/app-information/app-information/),
@@ -16,22 +16,22 @@ file.
 
 | Field | Limit | Used | Value |
 |---|---|---|---|
-| App Name | 2–30 chars | **24** | `Skylite: Family Calendar` |
+| App Name | 2–30 chars | **24** | `OpenSlate: Family Calendar` |
 | Subtitle | 30 chars | **26** | `Chores, lists & meal plans` |
 | Promotional Text | 170 chars | **156** | see below |
 | Description | 4,000 chars | **2,575** | see below |
 | Keywords | 100 **bytes** | **95** | see below |
 | What's New | 4,000 chars | **326** | see below |
-| Copyright | — | — | `2026 Skylite` — replace with the legal entity name once one exists |
+| Copyright | — | — | `2026 OpenSlate` — replace with the legal entity name once one exists |
 
 Promotional text is the **only** field on this list that can be changed without
 submitting a new build ("You can update promotional text at any time without
 having to submit a new version of your app"). Everything else is tied to a
 version submission, so get it right the first time.
 
-### App Name — `Skylite: Family Calendar`
+### App Name — `OpenSlate: Family Calendar`
 
-Apple indexes the app name and subtitle for search, so the words "Skylite",
+Apple indexes the app name and subtitle for search, so the words "OpenSlate",
 "Family", and "Calendar" do **not** need to appear in the keyword field.
 
 ### Subtitle — `Chores, lists & meal plans`
@@ -49,7 +49,7 @@ together.
 ### Description
 
 ```
-Skylite keeps a household on the same page.
+OpenSlate keeps a household on the same page.
 
 One calendar everybody can see, chores that are actually worth something, a
 shopping list that updates on every phone at once, and a meal plan for the week
@@ -82,7 +82,7 @@ PLAN THE WEEK'S MEALS
 A simple grid — seven days, four meal slots. Drop in a saved recipe or just
 type what you're making. Add a recipe's ingredients straight to a shopping
 list. Short on ideas? Describe what you have and what you feel like, and
-Skylite will write a recipe for it.
+OpenSlate will write a recipe for it.
 
 BUILT FOR A HOUSEHOLD
 Invite the family, give each person a colour and a role, and everyone sees the
@@ -90,17 +90,17 @@ same thing. Admins can lock the settings behind a PIN. Sign in with Apple,
 Google, or an email address. Everything updates live across devices.
 
 WORKS WHEN THE SIGNAL DOESN'T
-Add an event on the underground or in a car park and Skylite queues it, then
+Add an event on the underground or in a car park and OpenSlate queues it, then
 sends it as soon as you're back online. Nothing is lost and nothing needs
 re-typing.
 
 A COMPANION TO THE SKYLITE WALL DISPLAY
-Skylite also runs on a screen in the kitchen, showing the same calendar,
+OpenSlate also runs on a screen in the kitchen, showing the same calendar,
 chores, and lists to the whole house. This app is how everyone keeps it up to
 date from wherever they are. The wall display, external calendar sync, photos,
-and grocery ordering are set up from the Skylite web dashboard.
+and grocery ordering are set up from the OpenSlate web dashboard.
 
-Skylite is free to use.
+OpenSlate is free to use.
 
 Privacy policy: https://skylite.app/privacy
 Terms of service: https://skylite.app/terms
@@ -121,10 +121,10 @@ chores,household,kids,stars,allowance,routine,todo,shared,organizer,planner,groc
 ```
 First release.
 
-Skylite brings the family calendar to your phone: month, week, day and agenda
+OpenSlate brings the family calendar to your phone: month, week, day and agenda
 views, chores that earn stars, a rewards list to spend them on, shared shopping
 lists, a weekly meal planner with AI recipe suggestions, and household invites.
-Add things while you're offline and Skylite syncs them when you're back.
+Add things while you're offline and OpenSlate syncs them when you're back.
 ```
 
 ---
@@ -142,7 +142,7 @@ Play's. The full iOS list is at
 
 **Do not choose the Kids category.** It triggers Guidelines 1.3 and 5.1.4 —
 no third-party analytics, no behavioural advertising, parental gates on every
-external link, and a much harsher review. Skylite is used *by* families; it is
+external link, and a much harsher review. OpenSlate is used *by* families; it is
 not a children's app in Apple's sense.
 
 Subcategories exist only for Games and Stickers, so there is nothing further to
@@ -243,7 +243,7 @@ account" is a named cause. Fill in **all** of it:
   the current week, four or five chores with completions, two rewards, a
   populated shopping list, and a meal plan. An empty account looks like a
   broken app.
-- **Notes:** explain (a) that Skylite also runs as a web wall display and that
+- **Notes:** explain (a) that OpenSlate also runs as a web wall display and that
   calendar sync, photos, and grocery ordering are configured there, not in the
   app; (b) that the AI recipe generator calls Anthropic's API with the
   parameters the user selects; (c) that account deletion is under

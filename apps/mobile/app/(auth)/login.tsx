@@ -100,7 +100,7 @@ export default function LoginScreen() {
         keyboardShouldPersistTaps="handled"
       >
         <View style={styles.header}>
-          <Text style={[styles.logo, { color: accent }]} accessibilityRole="header">Skylite</Text>
+          <Text style={[styles.logo, { color: accent }]} accessibilityRole="header">OpenSlate</Text>
           <Text style={styles.subtitle}>Your family calendar</Text>
         </View>
 

@@ -39,7 +39,7 @@ export async function authenticateWithBiometric(): Promise<boolean> {
   try {
     const LocalAuth = await import('expo-local-authentication')
     const result = await LocalAuth.authenticateAsync({
-      promptMessage: 'Unlock Skylite',
+      promptMessage: 'Unlock OpenSlate',
       cancelLabel: 'Cancel',
       disableDeviceFallback: false,
     })

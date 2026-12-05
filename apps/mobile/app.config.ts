@@ -80,7 +80,7 @@ function appUrl(): string {
 
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
-  name: 'Skylite',
+  name: 'OpenSlate',
   slug: 'skylite',
   version: '1.0.0',
   orientation: 'default',
@@ -98,7 +98,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // Slide Over) requires UIRequiresFullScreen to be false or absent, and
     // the layouts react to window width. Do not set this to true.
     requireFullScreen: false,
-    bundleIdentifier: 'com.skylite.app',
+    bundleIdentifier: 'com.openslate.app',
     usesAppleSignIn: true,
     config: {
       /**
@@ -125,7 +125,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       foregroundImage: './assets/images/adaptive-icon.png',
       backgroundColor: '#3B82F6',
     },
-    package: 'com.skylite.app',
+    package: 'com.openslate.app',
     /**
      * No `permissions` array on purpose.
      *

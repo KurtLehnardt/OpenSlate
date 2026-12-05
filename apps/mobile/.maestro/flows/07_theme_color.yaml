@@ -1,4 +1,4 @@
-appId: com.skylite.app
+appId: com.openslate.app
 name: Theme Color
 ---
 - runFlow: shared/login.yaml

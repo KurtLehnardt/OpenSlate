@@ -89,7 +89,7 @@ This document breaks the mobile roadmap into discrete, parallelizable work items
    - `task/[id].tsx` — Task detail modal
    - `_layout.tsx` — Root layout with TanStack Query provider
 6. Create `app.config.ts` with:
-   - Bundle ID: `com.skylite.app` (iOS), `com.skylite.app` (Android)
+   - Bundle ID: `com.openslate.app` (iOS), `com.openslate.app` (Android)
    - App name: Skylite
    - Permissions: camera (QR), notifications
    - Deep linking scheme: `skylite://`
