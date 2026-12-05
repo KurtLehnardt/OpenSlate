@@ -9,8 +9,13 @@
  * Conventions (v1):
  *   - ids: TEXT uuid v4 (generated in JS by lib/utils generateId)
  *   - timestamps: ISO-8601 UTC TEXT with millis and Z, e.g. 2026-12-05T17:04:11.123Z
- *   - event start_time/end_time/original_start: naive wall clock 'YYYY-MM-DDTHH:mm:ss'
- *     in the household timezone (no offset, no Z, no millis) -- enforced by CHECK
+ *   - event start_time/end_time/original_start and exdates entries: naive wall
+ *     clock 'YYYY-MM-DDTHH:mm:ss' (no offset, no Z, no millis) -- shape enforced
+ *     by CHECK. They are interpreted in the HOUSEHOLD timezone,
+ *     households.timezone (an IANA name). The column default is 'UTC' only as a
+ *     neutral placeholder: households.create fills it from the device
+ *     (deviceTimeZone() in lib/wallclock). Convert with lib/wallclock's
+ *     toWallClock / parseWallClock, passing households.timezone.
  *   - meals.date: 'YYYY-MM-DD' -- enforced by CHECK
  *   - booleans: INTEGER 0/1
  *   - JSON: TEXT; array columns CHECK json_type = 'array', object columns
@@ -202,7 +207,8 @@ CREATE TABLE change_log (
 CREATE TABLE households (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
-  timezone TEXT NOT NULL DEFAULT 'America/Denver',
+  -- IANA zone the events' wall-clock times are in; see the header comment.
+  timezone TEXT NOT NULL DEFAULT 'UTC',
   sleep_start TEXT,
   sleep_end TEXT,
   settings TEXT NOT NULL DEFAULT '{}' ${jsonOf('settings', 'object')},${timestamps},
@@ -258,7 +264,11 @@ CREATE INDEX tasks_assignee ON tasks (assigned_member_id) WHERE assigned_member_
 
 CREATE TABLE task_completions (
   id TEXT PRIMARY KEY,
-  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  -- SET NULL, not CASCADE: deleting a task must not take away stars already
+  -- earned (redemptions paid for with them survive, so the balance would go
+  -- negative). stars_earned is the star_value snapshot taken at completion
+  -- time; balances read it, never tasks.star_value.
+  task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
   member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
   completed_at TEXT NOT NULL DEFAULT (${NOW}),
   stars_earned INTEGER NOT NULL DEFAULT 0 CHECK (stars_earned >= 0),${timestamps}

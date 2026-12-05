@@ -98,7 +98,7 @@ describe('nested transactions', () => {
   })
 })
 
-describe('transaction aborted by SQLite (failed ROLLBACK TO)', () => {
+describe('transaction aborted by SQLite (auto-rollback)', () => {
   // RAISE(ROLLBACK) in a trigger rolls back the whole transaction, savepoints
   // included -- the same state SQLITE_FULL or an I/O error leaves behind.
   async function setup(d: Driver) {
@@ -151,6 +151,108 @@ describe('transaction aborted by SQLite (failed ROLLBACK TO)', () => {
       .catch((e: Error) => e.message)
     expect(results).toBe(TX_ABORTED_MESSAGE)
     expect(await ids(d)).toEqual([])
+  })
+
+  it('(a) a caught failed statement on the top-level tx: the next write never commits in autocommit', async () => {
+    const { d, execs } = driverWith()
+    await setup(d)
+    let caught: unknown
+    let after: unknown
+    const outer = await d
+      .tx(async (t) => {
+        await t.run(`INSERT INTO t VALUES ('before')`)
+        caught = await t.run(`INSERT INTO t VALUES ('bomb')`).catch((e: Error) => e)
+        after = await t.run(`INSERT INTO t VALUES ('after')`).catch((e: Error) => e)
+      })
+      .catch((e: Error) => e)
+    expect((caught as Error).message).toMatch(/disk on fire/)
+    expect((after as Error).message).toBe(TX_ABORTED_MESSAGE)
+    expect((outer as Error).message).toBe(TX_ABORTED_MESSAGE)
+    expect(execs).not.toContain('COMMIT')
+    expect(await ids(d)).toEqual([])
+  })
+
+  it('(b) a caught failed statement inside a savepoint: later writes in and after it reject', async () => {
+    const { d } = driverWith()
+    await setup(d)
+    let inSavepoint: unknown
+    let afterSavepoint: unknown
+    let spResult: unknown
+    const outer = await d
+      .tx(async (t) => {
+        spResult = await t
+          .tx(async (s) => {
+            await s.run(`INSERT INTO t VALUES ('sp-before')`)
+            await s.run(`INSERT INTO t VALUES ('bomb')`).catch(() => undefined)
+            inSavepoint = await s.run(`INSERT INTO t VALUES ('sp-after')`).catch((e: Error) => e)
+          })
+          .catch((e: Error) => e)
+        afterSavepoint = await t.run(`INSERT INTO t VALUES ('after')`).catch((e: Error) => e)
+      })
+      .catch((e: Error) => e)
+    expect((inSavepoint as Error).message).toBe(TX_ABORTED_MESSAGE)
+    expect((spResult as Error).message).toBe(TX_ABORTED_MESSAGE)
+    expect((afterSavepoint as Error).message).toBe(TX_ABORTED_MESSAGE)
+    expect((outer as Error).message).toBe(TX_ABORTED_MESSAGE)
+    expect(await ids(d)).toEqual([])
+  })
+
+  it('(c) a nested tx() after the abort never runs SAVEPOINT in autocommit', async () => {
+    const { d, execs } = driverWith()
+    await setup(d)
+    let nested: unknown
+    await d
+      .tx(async (t) => {
+        await t.run(`INSERT INTO t VALUES ('bomb')`).catch(() => undefined)
+        execs.length = 0
+        nested = await t.tx((s) => s.run(`INSERT INTO t VALUES ('nested')`)).catch((e: Error) => e)
+      })
+      .catch(() => undefined)
+    expect((nested as Error).message).toBe(TX_ABORTED_MESSAGE)
+    expect(execs.filter((s) => s.startsWith('SAVEPOINT') || s.startsWith('RELEASE'))).toEqual([])
+    expect(await ids(d)).toEqual([])
+  })
+
+  it('does not abort on an ordinary statement error (the transaction is still open)', async () => {
+    const { d } = driverWith()
+    await setup(d)
+    await d.tx(async (t) => {
+      await t.run(`INSERT INTO t VALUES ('a')`)
+      await expect(t.run(`INSERT INTO t VALUES ('a')`)).rejects.toThrow(/UNIQUE/)
+      await t.run(`INSERT INTO t VALUES ('b')`)
+    })
+    expect(await ids(d)).toEqual(['a', 'b'])
+  })
+
+  it('checks the connection only on the error path', async () => {
+    const isInTransaction = vi.fn(async () => true)
+    const { d } = driverWith({ isInTransaction })
+    await setup(d)
+    await d.tx(async (t) => {
+      await t.run(`INSERT INTO t VALUES ('a')`)
+      await t.tx((s) => s.run(`INSERT INTO t VALUES ('b')`))
+    })
+    expect(isInTransaction).not.toHaveBeenCalled()
+  })
+
+  it('falls back to a BEGIN probe when the connection has no isInTransaction', async () => {
+    const { d } = driverWith({ isInTransaction: undefined })
+    await setup(d)
+    const after = await d
+      .tx(async (t) => {
+        await t.run(`INSERT INTO t VALUES ('bomb')`).catch(() => undefined)
+        return t.run(`INSERT INTO t VALUES ('after')`).catch((e: Error) => e.message)
+      })
+      .catch((e: Error) => e.message)
+    expect(after).toBe(TX_ABORTED_MESSAGE)
+    expect(await ids(d)).toEqual([])
+    // ...and the probe leaves a live transaction alone.
+    await d.tx(async (t) => {
+      await t.run(`INSERT INTO t VALUES ('x')`)
+      await t.run(`INSERT INTO t VALUES ('x')`).catch(() => undefined)
+      await t.run(`INSERT INTO t VALUES ('y')`)
+    })
+    expect(await ids(d)).toEqual(['x', 'y'])
   })
 
   it('treats a failed ROLLBACK TO (injected) as a dead transaction', async () => {

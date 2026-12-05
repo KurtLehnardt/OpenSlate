@@ -1,12 +1,21 @@
 /**
- * Wall-clock time strings: 'YYYY-MM-DDTHH:mm:ss' in the device's local time,
- * with no offset, no 'Z' and no milliseconds.
+ * Wall-clock time strings: 'YYYY-MM-DDTHH:mm:ss', with no offset, no 'Z' and
+ * no milliseconds.
  *
  * This is how events are stored (events.start_time / end_time /
  * original_start, exdates, and the bounds of events.listRange), both in
  * openslate.db, where a CHECK enforces the shape, and in the old Postgres
  * schema. Everything else (created_at, completed_at, ...) is UTC ISO-8601 with
  * a 'Z' (`toIsoUtc`).
+ *
+ * TIMEZONE RULE: event wall-clock strings are in the HOUSEHOLD timezone
+ * (households.timezone, an IANA name such as 'America/Denver'). Pass it as
+ * the `tz` argument of toWallClock / parseWallClock wherever a Date (an
+ * instant) is converted to or from an event time: screens, hooks and
+ * notification scheduling. Without `tz` both helpers use the device's zone,
+ * which is only right while the device is in the household's zone.
+ * Repositories never convert; they store and compare the strings as-is.
+ * households.create fills households.timezone with deviceTimeZone().
  *
  * Never build a wall-clock string with `Date#toISOString()`: that is UTC and
  * shifts the time by the device's offset.
@@ -23,13 +32,60 @@ function invalid(value: unknown, what = 'value'): Error {
   )
 }
 
-/** Format a Date as local wall-clock time. Throws on an invalid Date. */
-export function toWallClock(date: Date): string {
+/** The device's IANA timezone (households.create default), or 'UTC' when unavailable. */
+export function deviceTimeZone(): string {
+  try {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone
+    return typeof tz === 'string' && tz.length > 0 ? tz : 'UTC'
+  } catch {
+    return 'UTC'
+  }
+}
+
+type Fields = [y: number, mo: number, d: number, h: number, mi: number, s: number]
+
+const formatters = new Map<string, Intl.DateTimeFormat>()
+
+/** Calendar fields of `ms` (epoch millis) in the IANA zone `tz`. Throws RangeError on an unknown zone. */
+function fieldsIn(ms: number, tz: string): Fields {
+  let f = formatters.get(tz)
+  if (!f) {
+    f = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: 'numeric',
+      second: 'numeric',
+    })
+    formatters.set(tz, f)
+  }
+  const parts = f.formatToParts(ms)
+  const num = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((p) => p.type === type)?.value)
+  // `% 24`: some engines print midnight as 24 even with hourCycle h23.
+  return [num('year'), num('month'), num('day'), num('hour') % 24, num('minute'), num('second')]
+}
+
+/** Wall-clock fields as if they were UTC, in epoch millis (years 0-99 kept literal). */
+function utcOf([y, mo, d, h, mi, s]: Fields): number {
+  const t = new Date(Date.UTC(y, mo - 1, d, h, mi, s, 0))
+  if (y < 100) t.setUTCFullYear(y, mo - 1, d)
+  return t.getTime()
+}
+
+const format = ([y, mo, d, h, mi, s]: Fields) => `${pad(y, 4)}-${pad(mo)}-${pad(d)}T${pad(h)}:${pad(mi)}:${pad(s)}`
+
+/**
+ * Format a Date as wall-clock time in `tz` (an IANA zone; pass
+ * households.timezone), or in the device's zone when `tz` is omitted.
+ * Throws on an invalid Date; an unknown zone throws a RangeError.
+ */
+export function toWallClock(date: Date, tz?: string): string {
   if (!(date instanceof Date) || Number.isNaN(date.getTime())) throw invalid(date, 'toWallClock date')
-  return (
-    `${pad(date.getFullYear(), 4)}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
-    `T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
-  )
+  if (tz !== undefined) return format(fieldsIn(Math.floor(date.getTime() / 1000) * 1000, tz))
+  return format([date.getFullYear(), date.getMonth() + 1, date.getDate(), date.getHours(), date.getMinutes(), date.getSeconds()])
 }
 
 /**
@@ -56,15 +112,32 @@ export function assertWallClock(value: unknown, field = 'value'): asserts value 
   if (!isWallClock(value)) throw invalid(value, field)
 }
 
+/** Offset of `tz` from UTC at instant `ms`, in millis. */
+const offsetAt = (ms: number, tz: string) => utcOf(fieldsIn(ms, tz)) - ms
+
+const DAY_MS = 86_400_000
+
 /**
- * Parse a wall-clock string as local time. Throws on a malformed string. A
+ * Parse a wall-clock string as time in `tz` (an IANA zone; pass
+ * households.timezone), or in the device's zone when `tz` is omitted. Throws
+ * on a malformed string; an unknown zone throws a RangeError. Either way a
  * time skipped by a spring-forward DST jump resolves the way `Date` does
  * (moved forward by the jump); an ambiguous fall-back time resolves to its
  * first occurrence.
  */
-export function parseWallClock(value: string): Date {
+export function parseWallClock(value: string, tz?: string): Date {
   assertWallClock(value, 'parseWallClock value')
   const [y, mo, d, h, mi, s] = WALL_CLOCK_RE.exec(value)!.slice(1).map(Number)
+  if (tz !== undefined) {
+    const wall = utcOf([y, mo, d, h, mi, s])
+    // The offsets on either side of any transition near this time (zones
+    // never change offset twice within a day).
+    const candidates = [wall - offsetAt(wall - DAY_MS, tz), wall - offsetAt(wall + DAY_MS, tz)]
+    const exact = candidates.filter((t) => t + offsetAt(t, tz) === wall)
+    // Overlap: two exact instants, take the first. Gap: none, so apply the
+    // offset from before the jump, which lands after it (moved forward).
+    return new Date(exact.length > 0 ? Math.min(...exact) : candidates[0])
+  }
   const date = new Date(y, mo - 1, d, h, mi, s, 0)
   if (y < 100) date.setFullYear(y, mo - 1, d) // Date reads years 0-99 as 1900-1999
   return date

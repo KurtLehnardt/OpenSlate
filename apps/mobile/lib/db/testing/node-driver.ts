@@ -42,6 +42,8 @@ export function openNodeConnection(location = ':memory:'): Connection & { close(
       for (const params of rows) changes += Number(stmt.run(...bind(params)).changes)
       return { changes }
     },
+    // Older Node without db.isTransaction: fall back to createDriver's probe.
+    isInTransaction: typeof db.isTransaction === 'boolean' ? async () => db.isTransaction === true : undefined,
     close: () => db.close(),
   }
 }

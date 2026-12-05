@@ -1,8 +1,31 @@
-import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
-import { ALL_TABLES } from '../lib/db/bus'
+import { describe, expect, it, vi } from 'vitest'
+import { ALL_TABLES, createBus } from '../lib/db/bus'
 import { SYNCED_TABLES } from '../lib/db/migrations'
-import { HOUSEHOLD_CONTEXT_TABLES, LOCAL_TABLE_QUERY_KEYS, planInvalidation } from './useLocalInvalidation'
+import {
+  HOUSEHOLD_CONTEXT_TABLES,
+  LOCAL_TABLE_QUERY_KEYS,
+  createInvalidationBatcher,
+  planInvalidation,
+  type InvalidationPlan,
+} from './useLocalInvalidation'
+
+/**
+ * TABLE_QUERY_KEYS from hooks/useRealtime.ts as of its retirement, inlined so
+ * this test does not depend on that file (it is deleted later). The local
+ * mapping must keep every one of these keys.
+ */
+const REALTIME_TABLE_QUERY_KEYS: Readonly<Record<string, readonly string[]>> = {
+  events: ['events', 'event'],
+  synced_events: ['events'],
+  tasks: ['tasks', 'star-balances'],
+  task_completions: ['tasks', 'star-balances', 'rewards', 'reward-redemptions'],
+  lists: ['lists'],
+  list_items: ['lists', 'list-detail'],
+  meals: ['meals'],
+  recipes: ['recipes', 'recipe', 'meals'],
+  rewards: ['rewards'],
+  reward_redemptions: ['rewards', 'reward-redemptions', 'star-balances'],
+}
 
 const sorted = (xs: string[]) => [...xs].sort()
 
@@ -30,7 +53,20 @@ describe('planInvalidation (local table -> query keys)', () => {
   })
 
   it('ignores tables nobody queries', () => {
-    expect(planInvalidation(['kv', 'change_log', 'notification_prefs'])).toEqual({ keys: [], household: false })
+    expect(planInvalidation(['change_log'])).toEqual({ keys: [], household: false })
+  })
+
+  it('refreshes HouseholdContext when kv changes (current member, onboarding)', () => {
+    expect(planInvalidation(['kv'])).toEqual({ keys: [], household: true })
+  })
+
+  it('has a key family for notification_prefs', () => {
+    expect(planInvalidation(['notification_prefs'])).toEqual({ keys: ['notification-prefs'], household: false })
+  })
+
+  it('tasks also invalidates rewards and task-completions', () => {
+    const { keys } = planInvalidation(['tasks'])
+    for (const key of ['tasks', 'task', 'star-balances', 'rewards', 'task-completions']) expect(keys).toContain(key)
   })
 
   it('ALL_TABLES invalidates every key and the household', () => {
@@ -51,16 +87,60 @@ describe('planInvalidation (local table -> query keys)', () => {
     expect('synced_events' in LOCAL_TABLE_QUERY_KEYS).toBe(false)
   })
 
-  it('keeps every key useRealtime invalidates for the tables both know', () => {
-    // useRealtime imports supabase, so read its mapping as text rather than import it.
-    const src = readFileSync(new URL('./useRealtime.ts', import.meta.url), 'utf8')
-    const block = /const TABLE_QUERY_KEYS[^{]*\{([\s\S]*?)\n\}/.exec(src)?.[1] ?? ''
-    const entries = [...block.matchAll(/^\s*(\w+):\s*\[([^\]]*)\]/gm)]
-    expect(entries.length).toBeGreaterThan(5)
-    for (const [, table, list] of entries) {
+  it('keeps every key useRealtime invalidated for the tables both know', () => {
+    for (const [table, keys] of Object.entries(REALTIME_TABLE_QUERY_KEYS)) {
       if (table === 'synced_events') continue
-      const keys = [...list.matchAll(/'([^']+)'/g)].map((m) => m[1])
       for (const key of keys) expect(LOCAL_TABLE_QUERY_KEYS[table], `${table} -> ${key}`).toContain(key)
     }
+  })
+})
+
+describe('createInvalidationBatcher (the hook flush)', () => {
+  // A bus whose flush runs when the test says so, synchronously.
+  function manualBus() {
+    let pending: (() => void) | null = null
+    const bus = createBus({ schedule: (flush) => (pending = flush) })
+    return { bus, flush: () => pending?.() }
+  }
+
+  it('applies one plan per bus flush, after a microtask, covering every table in it', async () => {
+    const { bus, flush } = manualBus()
+    const plans: InvalidationPlan[] = []
+    const batcher = createInvalidationBatcher((p) => plans.push(p))
+    bus.subscribe(batcher.listener)
+    bus.emit('lists')
+    bus.emit('kv')
+    bus.emit('list_items')
+    flush()
+    expect(plans).toEqual([]) // nothing yet: the listener only collects
+    await Promise.resolve()
+    expect(plans).toHaveLength(1)
+    expect([...plans[0].keys].sort()).toEqual(['list-detail', 'lists'])
+    expect(plans[0].household).toBe(true)
+  })
+
+  it('starts a new batch for the next flush', async () => {
+    const { bus, flush } = manualBus()
+    const apply = vi.fn()
+    bus.subscribe(createInvalidationBatcher(apply).listener)
+    bus.emit('meals')
+    flush()
+    await Promise.resolve()
+    bus.emit('events')
+    flush()
+    await Promise.resolve()
+    expect(apply.mock.calls.map(([p]) => p.keys)).toEqual([['meals'], ['events', 'event']])
+  })
+
+  it('drops a pending batch after dispose (unmount)', async () => {
+    const { bus, flush } = manualBus()
+    const apply = vi.fn()
+    const batcher = createInvalidationBatcher(apply)
+    bus.subscribe(batcher.listener)
+    bus.emit('meals')
+    flush()
+    batcher.dispose()
+    await Promise.resolve()
+    expect(apply).not.toHaveBeenCalled()
   })
 })

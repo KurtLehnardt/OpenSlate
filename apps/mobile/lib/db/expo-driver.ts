@@ -32,6 +32,7 @@ export async function openExpoDriver(name: string = DB_NAME): Promise<Driver> {
     all: (sql, params) => db.getAllAsync(sql, bind(params)),
     get: (sql, params) => db.getFirstAsync(sql, bind(params)),
     exec: (sql) => db.execAsync(sql),
+    isInTransaction: () => db.isInTransactionAsync(),
     // One native prepare for the whole batch instead of one per row.
     batch: async (sql, rows) => {
       const stmt = await db.prepareAsync(sql)
