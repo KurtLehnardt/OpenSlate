@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { subscribe } from '../bus'
 import { runMigrations } from '../migrations'
 import { openNodeDriver } from '../testing/node-driver'
