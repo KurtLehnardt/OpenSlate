@@ -10,7 +10,6 @@ import {
   ActivityIndicator,
 } from 'react-native'
 import { useHousehold, Member } from '../../contexts/HouseholdContext'
-import { ParentalLock } from '../../components/ParentalLock'
 import { AddMemberModal } from '../../components/household/AddMemberModal'
 import { getRepos } from '../../lib/db/client'
 import type { Patch } from '../../lib/db/repos/types'
@@ -67,7 +66,6 @@ export default function HouseholdSettingsScreen() {
   const setTimezone = (v: string) => set({ timezone: v })
   const setDefaultDuration = (v: number) => set({ defaultDuration: v })
   const [saving, setSaving] = useState(false)
-  const [showAddLock, setShowAddLock] = useState(false)
   const [showAddForm, setShowAddForm] = useState(false)
   // The stored zone may be one the short list does not offer (set from the
   // device at onboarding); keep it selectable.
@@ -173,7 +171,7 @@ export default function HouseholdSettingsScreen() {
         accessibilityLabel={`${item.name}, ${roleLabel(item.role)}`}
       >
         <View style={[styles.memberAvatar, { backgroundColor: item.color ?? colors.textTertiary }]}>
-          <Text style={styles.memberInitial}>{item.name[0].toUpperCase()}</Text>
+          <Text style={styles.memberInitial}>{(item.name.trim()[0] ?? '?').toUpperCase()}</Text>
         </View>
         <View style={styles.memberInfo}>
           <Text style={styles.memberName}>
@@ -203,7 +201,7 @@ export default function HouseholdSettingsScreen() {
   const timezoneChips = (
     <View style={styles.chipRow}>
     {timezoneOptions.map((tz) => {
-      const shortLabel = tz.split('/').pop()?.replace('_', ' ') ?? tz
+      const shortLabel = tz.split('/').pop()?.replace(/_/g, ' ') ?? tz
       return (
         <TouchableOpacity
           key={tz}
@@ -324,7 +322,10 @@ export default function HouseholdSettingsScreen() {
           {isAdmin && (
             <TouchableOpacity
               style={[styles.inviteButton, { backgroundColor: colors.primaryLight }]}
-              onPress={() => setShowAddLock(true)}
+              // No PIN gate here for now: ParentalLock still checks the PIN
+              // against the cloud, which never knows this local household.
+              // The parental PIN PR re-adds the gate (lib/pin.ts).
+              onPress={() => setShowAddForm(true)}
               accessibilityLabel="Add a member"
               accessibilityRole="button"
             >
@@ -337,16 +338,6 @@ export default function HouseholdSettingsScreen() {
           <View key={m.id}>{renderMember({ item: m })}</View>
         ))}
       </View>
-
-      <ParentalLock
-        visible={showAddLock}
-        title="Add Member"
-        onUnlock={() => {
-          setShowAddLock(false)
-          setShowAddForm(true)
-        }}
-        onCancel={() => setShowAddLock(false)}
-      />
 
       <AddMemberModal
         visible={showAddForm}

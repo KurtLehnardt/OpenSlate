@@ -1,10 +1,15 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ALL_TABLES, subscribe } from '../bus'
 import { runMigrations } from '../migrations'
 import { openNodeDriver } from '../testing/node-driver'
 
 
+// kv.ts imports expo-secure-store (native); only KV_KEYS / kvGet / kvSet are used here.
+vi.mock('expo-secure-store', () => ({ deleteItemAsync: async () => undefined }))
+
 const { createRepos } = await import('./index')
+const { HOUSEHOLD_KV_KEYS } = await import('./households')
+const { KV_KEYS, kvGet, kvSet } = await import('../kv')
 const { deviceTimeZone } = await import('../../wallclock')
 
 let db: ReturnType<typeof openNodeDriver>
@@ -110,6 +115,37 @@ describe('households repo', () => {
     await flush()
     expect(emitted).toEqual([ALL_TABLES])
     expect(await repos.households.remove()).toBe(false)
+  })
+
+  it('create and update reject an invalid timezone with a clear error, writing nothing', async () => {
+    await expect(repos.households.create({ name: 'Home', timezone: 'Mars/Olympus' })).rejects.toThrow(
+      /IANA timezone .*"Mars\/Olympus"/
+    )
+    expect(await repos.households.get()).toBeNull()
+    await repos.households.create({ name: 'Home', timezone: 'Asia/Tokyo' })
+    await expect(repos.households.update({ timezone: '' })).rejects.toThrow(/IANA timezone/)
+    await expect(repos.households.update({ name: 'X', timezone: 'not a zone' })).rejects.toThrow(/IANA timezone/)
+    expect(await repos.households.get()).toMatchObject({ name: 'Home', timezone: 'Asia/Tokyo' })
+  })
+
+  it('remove also deletes the household kv keys, and keeps device-level ones', async () => {
+    expect([...HOUSEHOLD_KV_KEYS].sort()).toEqual([KV_KEYS.currentMemberId, KV_KEYS.onboardingComplete].sort())
+    await repos.households.create({ name: 'Home' })
+    await kvSet(db, KV_KEYS.currentMemberId, 'm1')
+    await kvSet(db, KV_KEYS.onboardingComplete, '1')
+    expect(await repos.households.remove()).toBe(true)
+    expect(await kvGet(db, KV_KEYS.currentMemberId)).toBeNull()
+    expect(await kvGet(db, KV_KEYS.onboardingComplete)).toBeNull()
+    expect(await kvGet(db, KV_KEYS.deviceId)).not.toBeNull()
+  })
+
+  it('remove is one transaction: when the kv delete fails, the household survives', async () => {
+    await repos.households.create({ name: 'Home' })
+    await kvSet(db, KV_KEYS.currentMemberId, 'm1')
+    await db.exec(`CREATE TEMP TRIGGER fail_kv BEFORE DELETE ON kv BEGIN SELECT RAISE(ABORT, 'kv boom'); END;`)
+    await expect(repos.households.remove()).rejects.toThrow(/kv boom/)
+    expect(await repos.households.get()).toMatchObject({ name: 'Home' })
+    expect(await kvGet(db, KV_KEYS.currentMemberId)).toBe('m1')
   })
 
   it('works through repos.tx and rolls back with it', async () => {

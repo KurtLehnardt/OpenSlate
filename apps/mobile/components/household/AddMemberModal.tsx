@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import {
   View,
   Text,
@@ -45,6 +45,9 @@ export function AddMemberModal({ visible, onClose, onAdded }: AddMemberModalProp
   const [color, setColor] = useState<string>(MEMBER_COLORS[0])
   const [role, setRole] = useState<Role>('member')
   const [saving, setSaving] = useState(false)
+  // State updates are async: a second Return on a hardware keyboard can run
+  // handleSave again before `saving` re-renders. The ref closes that gap.
+  const submitting = useRef(false)
 
   // Fresh form each time the sheet opens (React's "adjust state on prop
   // change" pattern); the colour defaults to one no member uses yet.
@@ -62,11 +65,12 @@ export function AddMemberModal({ visible, onClose, onAdded }: AddMemberModalProp
   const canSave = !!trimmed && !saving
 
   const handleSave = async () => {
-    if (!canSave) return
+    if (!canSave || submitting.current) return
     if (!household) {
       Alert.alert('No Household', 'Set up a household before adding members.')
       return
     }
+    submitting.current = true
     setSaving(true)
     try {
       const repos = await getRepos()
@@ -76,6 +80,7 @@ export function AddMemberModal({ visible, onClose, onAdded }: AddMemberModalProp
     } catch (err) {
       Alert.alert('Could not add member', err instanceof Error ? err.message : 'Please try again.')
     } finally {
+      submitting.current = false
       setSaving(false)
     }
   }

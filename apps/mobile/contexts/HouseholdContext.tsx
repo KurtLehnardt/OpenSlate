@@ -3,7 +3,14 @@ import { getDb, getRepos } from '../lib/db/client'
 import { ALL_TABLES, subscribe } from '../lib/db/bus'
 import type { HouseholdRecord, MemberRecord } from '../lib/db/rows'
 import { HOUSEHOLD_CONTEXT_TABLES } from '../hooks/useLocalInvalidation'
-import { loadHouseholdSnapshot, setCurrentMemberId } from '../lib/household/current-member'
+import {
+  createMemberSwitcher,
+  loadHouseholdSnapshot,
+  sameVersion,
+  sameVersions,
+  setCurrentMemberId,
+  type MemberSwitchGuard as SwitchGuard,
+} from '../lib/household/current-member'
 import { deviceTimeZone } from '../lib/wallclock'
 import { logError } from '../lib/logger'
 
@@ -13,11 +20,12 @@ export type Household = HouseholdRecord
 /**
  * Asked before the device switches to another member. Resolve false to keep
  * the current member (e.g. a parental PIN prompt that was cancelled or
- * failed). Called only for a real switch: never when `to` is already the
- * current member. lib/pin.ts is expected to supply one that prompts for the
- * PIN when `to.role === 'admin'` and a PIN is set.
+ * failed); a guard that throws counts as false. Called only for a real
+ * switch: never when `to` is already the current member. lib/pin.ts is
+ * expected to supply one that prompts for the PIN when `to.role === 'admin'`
+ * and a PIN is set.
  */
-export type MemberSwitchGuard = (to: Member, from: Member | null) => boolean | Promise<boolean>
+export type MemberSwitchGuard = SwitchGuard
 
 interface HouseholdContextType {
   household: Household | null
@@ -34,13 +42,23 @@ interface HouseholdContextType {
   loading: boolean
   /** Alias of `loading`, kept for existing screens. */
   isLoading: boolean
+  /**
+   * Set when the local database could not be opened, migrated or read. Do
+   * not treat `household === null` as "fresh install" while this is set:
+   * creating a household then would fail on the singleton constraint.
+   */
+  error: Error | null
   refresh: () => Promise<void>
   /** Alias of `refresh`. */
   refetch: () => Promise<void>
+  /** Try again after `error` (re-opens the database; getDb() does not cache a failure). */
+  retry: () => Promise<void>
   /**
    * Make `memberId` this device's current member (persisted in kv). Resolves
-   * false when the id is not an active member or the switch guard refused.
-   * Switching to the member who is already current is a no-op (no write).
+   * false when the id is not an active member, the switch guard refused or
+   * threw, or another switch is still in progress. When it resolves true the
+   * context already shows the new member. Switching to the member who is
+   * already current writes nothing.
    */
   setCurrentMember: (memberId: string) => Promise<boolean>
 }
@@ -54,8 +72,10 @@ const HouseholdContext = createContext<HouseholdContextType>({
   timezone: deviceTimeZone(),
   loading: true,
   isLoading: true,
+  error: null,
   refresh: noop,
   refetch: noop,
+  retry: noop,
   setCurrentMember: async () => false,
 })
 
@@ -65,11 +85,14 @@ interface HouseholdProviderProps {
   canSwitchMember?: MemberSwitchGuard
 }
 
+const toError = (err: unknown) => (err instanceof Error ? err : new Error(String(err)))
+
 export function HouseholdProvider({ children, canSwitchMember }: HouseholdProviderProps) {
   const [household, setHousehold] = useState<Household | null>(null)
   const [members, setMembers] = useState<Member[]>([])
   const [currentMember, setCurrentMemberState] = useState<Member | null>(null)
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<Error | null>(null)
 
   // Fetches can overlap (mount, bus events, post-save refresh). Only the most
   // recently started one may write state, otherwise a slower earlier read
@@ -83,15 +106,25 @@ export function HouseholdProvider({ children, canSwitchMember }: HouseholdProvid
       const [repos, d] = await Promise.all([getRepos(), getDb()])
       const snapshot = await loadHouseholdSnapshot(repos, d)
       if (isStale()) return
-      setHousehold(snapshot.household)
-      setMembers(snapshot.members)
-      setCurrentMemberState(snapshot.currentMember)
+      // Keep the previous objects when nothing changed (same ids and
+      // updated_at), so an unrelated kv emit does not re-render the tree.
+      setHousehold((prev) => (sameVersion(prev, snapshot.household) ? prev : snapshot.household))
+      setMembers((prev) => (sameVersions(prev, snapshot.members) ? prev : snapshot.members))
+      setCurrentMemberState((prev) => (sameVersion(prev, snapshot.currentMember) ? prev : snapshot.currentMember))
+      setError(null)
     } catch (err) {
-      if (!isStale()) logError('household', err)
+      if (isStale()) return
+      logError('household', err)
+      setError(toError(err))
     } finally {
       if (!isStale()) setLoading(false)
     }
   }, [])
+
+  const retry = useCallback(async () => {
+    setLoading(true)
+    await refresh()
+  }, [refresh])
 
   useEffect(() => {
     void refresh()
@@ -117,27 +150,29 @@ export function HouseholdProvider({ children, canSwitchMember }: HouseholdProvid
     }
   }, [refresh])
 
-  // Read through refs so setCurrentMember keeps one identity across renders.
+  // The switcher reads the latest state and guard through this ref, so
+  // setCurrentMember keeps one identity (and one in-flight flag) for the
+  // provider's lifetime.
   const latest = useRef({ members, currentMember, canSwitchMember })
   useEffect(() => {
     latest.current = { members, currentMember, canSwitchMember }
   }, [members, currentMember, canSwitchMember])
 
-  const setCurrentMember = useCallback(async (memberId: string) => {
-    const { members: list, currentMember: from, canSwitchMember: guard } = latest.current
-    const to = list.find((m) => m.id === memberId)
-    if (!to) return false
-    if (from?.id !== to.id && guard && !(await guard(to, from))) return false
-    try {
-      // Writes (and emits 'kv') only when the stored id changes. That also
-      // pins a defaulted current member, without a refetch when nothing moved.
-      await setCurrentMemberId(await getDb(), to.id)
-    } catch (err) {
-      logError('household', err, { memberId })
-      return false
-    }
-    return true
-  }, [])
+  const [setCurrentMember] = useState(() =>
+    createMemberSwitcher({
+      getState: () => latest.current,
+      getGuard: () => latest.current.canSwitchMember,
+      persist: async (id) => setCurrentMemberId(await getDb(), id),
+      apply: (member) => {
+        // A refetch that started before the write would land with the old
+        // member; drop it (the kv emit triggers a fresh one).
+        requestId.current++
+        latest.current = { ...latest.current, currentMember: member }
+        setCurrentMemberState(member)
+      },
+      onError: (err, memberId) => logError('household', err, { memberId }),
+    })
+  )
 
   const value = useMemo<HouseholdContextType>(
     () => ({
@@ -148,11 +183,13 @@ export function HouseholdProvider({ children, canSwitchMember }: HouseholdProvid
       timezone: household?.timezone ?? deviceTimeZone(),
       loading,
       isLoading: loading,
+      error,
       refresh,
       refetch: refresh,
+      retry,
       setCurrentMember,
     }),
-    [household, members, currentMember, loading, refresh, setCurrentMember]
+    [household, members, currentMember, loading, error, refresh, retry, setCurrentMember]
   )
 
   return <HouseholdContext.Provider value={value}>{children}</HouseholdContext.Provider>
