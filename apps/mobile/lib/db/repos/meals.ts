@@ -46,6 +46,8 @@ export function createMealsRepo(d: Driver): MealsRepo {
       const res = await d.run('DELETE FROM meals WHERE id = ?', [id])
       if (res.changes === 0) return false
       emit('meals')
+      // The meal's linked calendar event (events.meal_id) is deleted by FK cascade.
+      emit('events')
       return true
     },
 

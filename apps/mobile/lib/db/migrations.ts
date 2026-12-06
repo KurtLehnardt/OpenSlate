@@ -4,7 +4,10 @@
  * The schema version is `PRAGMA user_version`. Each step runs in its own
  * transaction together with the version bump, so a failing step leaves the
  * database exactly at the previous version. Never edit a shipped step; append
- * a new one. (v1 has not shipped yet, so it is still edited in place.)
+ * a new one. v1 has shipped to real devices: it is frozen, like every later
+ * step once it ships. Each step's `sql` and `run` must only use the tables as
+ * they were at that version (v1 installs triggers for V1_SYNCED_TABLES, not
+ * SYNCED_TABLES, which later steps extend).
  *
  * Conventions (v1):
  *   - ids: TEXT uuid v4 (generated in JS by lib/utils generateId)
@@ -16,7 +19,7 @@
  *     neutral placeholder: households.create fills it from the device
  *     (deviceTimeZone() in lib/wallclock). Convert with lib/wallclock's
  *     toWallClock / parseWallClock, passing households.timezone.
- *   - meals.date: 'YYYY-MM-DD' -- enforced by CHECK
+ *   - meals.date and pantry_items.expires_on: 'YYYY-MM-DD' -- enforced by CHECK
  *   - booleans: INTEGER 0/1
  *   - JSON: TEXT; array columns CHECK json_type = 'array', object columns
  *     CHECK json_type = 'object'. A NULL JSON value is SQL NULL, never 'null'.
@@ -78,6 +81,8 @@ import type { Driver } from './driver'
 
 export interface Migration {
   v: number
+  /** Short label for the step, for reading the list and in error messages. */
+  name?: string
   /** DDL/DML executed first, inside the step's transaction. */
   sql?: string
   /** Further work after `sql`, on the step's transaction driver. */
@@ -103,19 +108,25 @@ export interface Migration {
 
 const NOW = `strftime('%Y-%m-%dT%H:%M:%fZ','now')`
 
-/** Tables whose changes are recorded in change_log. */
+/**
+ * Tables whose changes are recorded in change_log, parents before children
+ * (foreign-key order): backup restores insert in this order and erase/restore
+ * delete in reverse. events comes after meals because events.meal_id (v2)
+ * references meals.
+ */
 export const SYNCED_TABLES = [
   'households',
   'members',
-  'events',
   'tasks',
   'task_completions',
   'lists',
   'list_items',
   'recipes',
   'meals',
+  'events',
   'rewards',
   'reward_redemptions',
+  'pantry_items',
 ] as const
 
 export type SyncedTable = (typeof SYNCED_TABLES)[number]
@@ -360,13 +371,71 @@ CREATE TABLE notification_prefs (
 INSERT INTO kv (key, value) VALUES ('device_id', ${SQL_UUID_V4});
 `
 
-async function installAllTriggers(t: Driver): Promise<void> {
-  for (const table of SYNCED_TABLES) await installSyncTriggers(t, table)
+/** The synced tables as of v1. Frozen: v1's trigger install must never see later tables. */
+const V1_SYNCED_TABLES = [
+  'households',
+  'members',
+  'events',
+  'tasks',
+  'task_completions',
+  'lists',
+  'list_items',
+  'recipes',
+  'meals',
+  'rewards',
+  'reward_redemptions',
+] as const
+
+async function installV1Triggers(t: Driver): Promise<void> {
+  for (const table of V1_SYNCED_TABLES) await installSyncTriggers(t, table)
   for (const table of LOCAL_TOUCHED_TABLES) await installSyncTriggers(t, table, { log: false })
 }
 
+/**
+ * v2: pantry items and meal-linked events.
+ *
+ * events.meal_id is added in place with ADD COLUMN, not a table rebuild:
+ * SQLite allows ADD COLUMN with a REFERENCES clause while foreign keys are on
+ * as long as the column's default is NULL, and the change only appends to the
+ * stored CREATE TABLE text, so no row is copied, deleted or rewritten (no
+ * cascade can fire and nothing is logged). Each linked event belongs to one
+ * meal (UNIQUE partial index) and is deleted with it (ON DELETE CASCADE, which
+ * fires events_ad, so the delete is logged).
+ *
+ * pantry_items.quantity is TEXT ("1/2", "a pinch"), which also keeps it within
+ * the INTEGER/TEXT types the backup validator accepts. name_key is the
+ * normalised name the repository derives for the (household, name) UNIQUE.
+ */
+const V2 = `
+CREATE TABLE pantry_items (
+  id TEXT PRIMARY KEY,
+  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  name_key TEXT NOT NULL,
+  quantity TEXT,
+  unit TEXT,
+  category TEXT,
+  expires_on TEXT CHECK (expires_on IS NULL OR expires_on GLOB ${DATE_GLOB}),
+  ${bool('is_staple', 0)},${timestamps},
+  UNIQUE (household_id, name_key)
+);
+CREATE INDEX pantry_items_expiry ON pantry_items (household_id, expires_on) WHERE expires_on IS NOT NULL;
+
+ALTER TABLE events ADD COLUMN meal_id TEXT REFERENCES meals(id) ON DELETE CASCADE;
+CREATE UNIQUE INDEX events_meal ON events (meal_id) WHERE meal_id IS NOT NULL;
+`
+
+async function installV2Triggers(t: Driver): Promise<void> {
+  await installSyncTriggers(t, 'pantry_items')
+  // events gained a column: regenerate its no-op guard so it covers meal_id.
+  await installSyncTriggers(t, 'events')
+}
+
 /** Ordered, append-only. */
-export const MIGRATIONS: readonly Migration[] = [{ v: 1, sql: V1, run: installAllTriggers }]
+export const MIGRATIONS: readonly Migration[] = [
+  { v: 1, name: 'initial', sql: V1, run: installV1Triggers },
+  { v: 2, name: 'pantry_and_meal_events', sql: V2, run: installV2Triggers },
+]
 
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v
 

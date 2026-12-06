@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ALL_TABLES, subscribe } from './bus'
+import type { BackupFile } from './backup'
 import type { Driver } from './driver'
 import { MIGRATIONS, SCHEMA_VERSION, runMigrations } from './migrations'
 import { openNodeDriver } from './testing/node-driver'
@@ -650,6 +651,128 @@ describe('eraseAll', () => {
     const before = await snapshot(db)
     await eraseAll(db, { cancelNotifications: async () => undefined })
     await importBackup(db, backup)
+    expect(await snapshot(db)).toEqual(before)
+  })
+})
+
+describe('schema v2 backups (pantry_items, events.meal_id)', () => {
+  /** v2-only rows on top of seedRich: pantry items and a meal-linked event. */
+  async function seedV2(d: Driver): Promise<void> {
+    await d.exec(`
+      INSERT INTO pantry_items (id, household_id, name, name_key, quantity, unit, category, expires_on, is_staple)
+        VALUES ('p1', 'h1', 'Rice', 'rice', '1/2', 'kg', 'grains', '2027-01-31', 1),
+               ('p2', 'h1', 'Milk', 'milk', NULL, NULL, NULL, NULL, 0);
+      INSERT INTO events (id, household_id, title, start_time, meal_id) VALUES ('em1', 'h1', 'Tacos', '2026-12-06T18:00:00', 'ml2');
+    `)
+  }
+
+  /** A real v1 backup: written by a v1 database (no pantry_items table, no events.meal_id). */
+  async function v1Backup(): Promise<{ backup: Record<string, unknown>; rows: Record<string, unknown[]> }> {
+    const v1 = openNodeDriver()
+    try {
+      await runMigrations(v1, MIGRATIONS.filter((m) => m.v === 1))
+      await seedRich(v1)
+      const tables: Record<string, unknown[]> = {}
+      for (const t of BACKUP_TABLES) {
+        if (t === 'pantry_items') continue
+        tables[t] = await v1.all(`SELECT * FROM "${t}" ORDER BY rowid`)
+      }
+      tables.kv = await v1.all(`SELECT key, value FROM kv WHERE key = 'current_member_id'`)
+      expect(tables.events.length).toBeGreaterThan(0)
+      for (const e of tables.events) expect(e).not.toHaveProperty('meal_id')
+      const backup = { format: BACKUP_FORMAT, schemaVersion: 1, appVersion: '1.0.0', exportedAt: '2026-12-01T00:00:00.000Z', tables }
+      return { backup, rows: tables }
+    } finally {
+      v1.close()
+    }
+  }
+
+  it('exports at schemaVersion 2 with pantry_items and events.meal_id', async () => {
+    await seedRich(db)
+    await seedV2(db)
+    const backup = await exportJson(db)
+    expect(backup.schemaVersion).toBe(2)
+    expect(backup.tables.pantry_items).toHaveLength(2)
+    expect(backup.tables.events!.find((e) => e.id === 'em1')).toMatchObject({ meal_id: 'ml2' })
+    expect(BACKUP_UPGRADES[2]).toBeTypeOf('function')
+    const t = { events: [] }
+    expect(BACKUP_UPGRADES[2](t)).toBe(t)
+  })
+
+  it('restores a v1 backup into a v2 database: no pantry items, every event unlinked', async () => {
+    const { backup, rows } = await v1Backup()
+    await seedRich(db, 'x-')
+    await seedV2Prefixed(db)
+    const { counts } = await importBackup(db, JSON.stringify(backup))
+    expect(counts).toMatchObject({ households: 1, events: 3, pantry_items: 0 })
+    expect(await count(db, 'pantry_items')).toBe(0) // the old device's pantry was replaced
+    for (const t of BACKUP_TABLES) {
+      if (t === 'pantry_items') continue
+      const restored = await db.all<Record<string, unknown>>(`SELECT * FROM "${t}" ORDER BY rowid`)
+      const expected = t === 'events' ? rows[t].map((r) => ({ ...(r as object), meal_id: null })) : rows[t]
+      expect(restored, t).toEqual(expected)
+    }
+    expect(await db.all('PRAGMA foreign_key_check')).toEqual([])
+  })
+
+  async function seedV2Prefixed(d: Driver) {
+    await d.exec(`
+      INSERT INTO pantry_items (id, household_id, name, name_key) VALUES ('x-p1', 'x-h1', 'Oats', 'oats');
+      INSERT INTO events (id, household_id, title, start_time, meal_id) VALUES ('x-em1', 'x-h1', 'Tacos', '2026-12-06T18:00:00', 'x-ml2');
+    `)
+  }
+
+  it('round-trips pantry rows and a meal-linked event exactly', async () => {
+    await seedRich(db)
+    await seedV2(db)
+    const before = await snapshot(db)
+    const text = JSON.stringify(await exportJson(db))
+    const other = openNodeDriver()
+    try {
+      await runMigrations(other)
+      await seedRich(other, 'x-')
+      await seedV2Prefixed(other)
+      const { counts } = await importBackup(other, text)
+      expect(counts).toMatchObject({ pantry_items: 2, events: 4, meals: 2 })
+      expect(await snapshot(other)).toEqual(before)
+      expect(await other.get(`SELECT meal_id FROM events WHERE id = 'em1'`)).toEqual({ meal_id: 'ml2' })
+      // The link is live after the restore: deleting the meal takes the event.
+      await other.run(`DELETE FROM meals WHERE id = 'ml2'`)
+      expect(await other.get(`SELECT id FROM events WHERE id = 'em1'`)).toBeNull()
+    } finally {
+      other.close()
+    }
+  })
+
+  it('rejects a meal-linked event whose meal is missing and changes nothing', async () => {
+    await seedRich(db)
+    await seedV2(db)
+    const backup = await exportJson(db)
+    backup.tables.meals = backup.tables.meals!.filter((m) => m.id !== 'ml2')
+    const before = await snapshot(db)
+    await expect(importBackup(db, backup)).rejects.toThrow(/broken reference/)
+    expect(await snapshot(db)).toEqual(before)
+  })
+
+  it.each([
+    ['is_staple as text', (b: BackupFile) => void (b.tables.pantry_items![0].is_staple = 'yes'), /pantry_items\.is_staple must be a whole number/],
+    ['quantity as a number', (b: BackupFile) => void (b.tables.pantry_items![0].quantity = 2), /pantry_items\.quantity must be text/],
+    ['meal_id as a number', (b: BackupFile) => void (b.tables.events![0].meal_id = 7), /events\.meal_id must be text/],
+  ])('rejects %s', async (_name, mutate, message) => {
+    await seedRich(db)
+    await seedV2(db)
+    const backup = await exportJson(db)
+    mutate(backup)
+    await expect(importBackup(db, backup)).rejects.toThrow(message)
+  })
+
+  it('rejects a pantry expires_on that is not YYYY-MM-DD (SQL CHECK) and changes nothing', async () => {
+    await seedRich(db)
+    await seedV2(db)
+    const backup = await exportJson(db)
+    backup.tables.pantry_items![0].expires_on = '31/01/2027'
+    const before = await snapshot(db)
+    await expect(importBackup(db, backup)).rejects.toThrow(/CHECK/)
     expect(await snapshot(db)).toEqual(before)
   })
 })

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Driver } from './driver'
-import { CHANGE_LOG_COMPACT_THRESHOLD, runMigrations } from './migrations'
+import { CHANGE_LOG_COMPACT_THRESHOLD, SCHEMA_VERSION, runMigrations } from './migrations'
 import { openNodeDriver } from './testing/node-driver'
 
 const expo = vi.hoisted(() => ({
@@ -35,7 +35,7 @@ describe('getDb', () => {
     expo.next = node
     const d = await getDb()
     expect(d).toBe(node)
-    expect(await d.get('PRAGMA user_version')).toEqual({ user_version: 1 })
+    expect(await d.get('PRAGMA user_version')).toEqual({ user_version: SCHEMA_VERSION })
     expect(expo.deleteLegacyDatabase).not.toHaveBeenCalled()
     node.close()
   })

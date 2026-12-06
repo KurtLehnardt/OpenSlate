@@ -55,9 +55,10 @@ export const BACKUP_FORMAT = 'openslate-backup'
 
 /**
  * Every table a backup carries, parents before children (foreign-key order).
- * Inserts run in this order and deletes in reverse. events references itself
- * (recurrence_parent_id); the import defers FK checks to the end of its
- * transaction, so the order of rows inside a table does not matter.
+ * Inserts run in this order and deletes in reverse, so events (which
+ * references meals through meal_id since v2) comes after meals. events also
+ * references itself (recurrence_parent_id); the import defers FK checks to the
+ * end of its transaction, so the order of rows inside a table does not matter.
  */
 export const BACKUP_TABLES = SYNCED_TABLES
 export type BackupTable = (typeof BACKUP_TABLES)[number]
@@ -118,6 +119,10 @@ export class BackupError extends Error {
  */
 export const BACKUP_UPGRADES: Readonly<Record<number, (tables: Record<string, unknown>) => Record<string, unknown>>> = {
   1: (tables) => tables,
+  // v2 added pantry_items and events.meal_id. A v1 backup has neither: the
+  // missing table restores as empty and the missing column as NULL (an
+  // unlinked event), which is exactly what v1 data means. Nothing to rewrite.
+  2: (tables) => tables,
 }
 
 const quoteIdent = (name: string) => `"${name}"`

@@ -50,13 +50,17 @@ async function seed(d: Driver) {
   )
 }
 
+/** The version a test-only step appended after the real migrations gets. */
+const NEXT = SCHEMA_VERSION + 1
+
 const pragma = async (name: string) =>
   Object.values((await db.get<Record<string, unknown>>(`PRAGMA ${name}`)) ?? {})[0]
 
-describe('schema v1', () => {
-  it('reaches user_version = 1 on a fresh database', async () => {
-    expect(SCHEMA_VERSION).toBe(1)
-    expect(await pragma('user_version')).toBe(1)
+describe('schema', () => {
+  it('reaches user_version = 2 on a fresh database', async () => {
+    expect(SCHEMA_VERSION).toBe(2)
+    expect(MIGRATIONS.map((m) => m.v)).toEqual([1, 2])
+    expect(await pragma('user_version')).toBe(2)
   })
 
   it('creates every table', async () => {
@@ -79,7 +83,7 @@ describe('schema v1', () => {
   it('is a no-op when run again', async () => {
     const before = await db.get<{ n: number }>(`SELECT count(*) AS n FROM sqlite_master`)
     const deviceId = await db.get<{ value: string }>(`SELECT value FROM kv WHERE key = 'device_id'`)
-    expect(await runMigrations(db)).toBe(1)
+    expect(await runMigrations(db)).toBe(SCHEMA_VERSION)
     expect(await db.get(`SELECT count(*) AS n FROM sqlite_master`)).toEqual(before)
     expect(await db.get(`SELECT value FROM kv WHERE key = 'device_id'`)).toEqual(deviceId)
   })
@@ -92,11 +96,11 @@ describe('schema v1', () => {
   it('rolls a failing step back and leaves user_version unchanged', async () => {
     const fresh = openNodeDriver()
     await runMigrations(fresh)
-    const bad = [...MIGRATIONS, { v: 2, sql: `CREATE TABLE ok_table (x); SELECT * FROM no_such_table;` }]
+    const bad = [...MIGRATIONS, { v: NEXT, sql: `CREATE TABLE ok_table (x); SELECT * FROM no_such_table;` }]
     await expect(runMigrations(fresh, bad)).rejects.toThrow()
     expect(
       Object.values((await fresh.get<Record<string, unknown>>('PRAGMA user_version')) ?? {})[0]
-    ).toBe(1)
+    ).toBe(SCHEMA_VERSION)
     expect(await fresh.get(`SELECT name FROM sqlite_master WHERE name = 'ok_table'`)).toBeNull()
     fresh.close()
   })
@@ -397,7 +401,7 @@ CREATE INDEX members_household ON members (household_id, sort_order);
 `
 
 const rebuildStep = (fkOff: boolean): Migration => ({
-  v: 2,
+  v: NEXT,
   sql: REBUILD_MEMBERS_SQL,
   run: (t) => installSyncTriggers(t, 'members'),
   fkOff,
@@ -420,7 +424,7 @@ describe('rebuild migrations (fkOff)', () => {
     const logBefore = await changeLog(db)
     const membersBefore = await db.all(`SELECT * FROM members ORDER BY id`)
 
-    expect(await runMigrations(db, [...MIGRATIONS, rebuildStep(true)])).toBe(2)
+    expect(await runMigrations(db, [...MIGRATIONS, rebuildStep(true)])).toBe(NEXT)
 
     expect(await children(db)).toEqual(before)
     expect(await changeLog(db)).toEqual(logBefore)
@@ -446,9 +450,9 @@ describe('rebuild migrations (fkOff)', () => {
 
   it('rolls back and throws when the step leaves a foreign key violation', async () => {
     const before = await children(db)
-    const bad: Migration = { v: 2, fkOff: true, sql: `DELETE FROM members WHERE id = 'm2'` }
+    const bad: Migration = { v: NEXT, fkOff: true, sql: `DELETE FROM members WHERE id = 'm2'` }
     await expect(runMigrations(db, [...MIGRATIONS, bad])).rejects.toThrow(/foreign key violation/)
-    expect(await pragma('user_version')).toBe(1)
+    expect(await pragma('user_version')).toBe(SCHEMA_VERSION)
     expect(await pragma('foreign_keys')).toBe(1)
     expect(await db.get(`SELECT count(*) AS n FROM members`)).toEqual({ n: 2 })
     expect(await children(db)).toEqual(before)
@@ -456,7 +460,7 @@ describe('rebuild migrations (fkOff)', () => {
 
   it('never logs what a migration step changes', async () => {
     const logBefore = await changeLog(db)
-    const step: Migration = { v: 2, sql: `UPDATE members SET color = '#000'; INSERT INTO lists (id, household_id, name) VALUES ('l1', 'h1', 'L');` }
+    const step: Migration = { v: NEXT, sql: `UPDATE members SET color = '#000'; INSERT INTO lists (id, household_id, name) VALUES ('l1', 'h1', 'L');` }
     await runMigrations(db, [...MIGRATIONS, step])
     expect(await db.get(`SELECT count(*) AS n FROM members WHERE color = '#000'`)).toEqual({ n: 2 })
     expect(await changeLog(db)).toEqual(logBefore)

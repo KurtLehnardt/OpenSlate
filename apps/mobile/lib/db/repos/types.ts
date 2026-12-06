@@ -344,6 +344,11 @@ export interface RecipesRepo extends CrudRepo<RecipeRecord, RecipeCreate> {
 type MealCreate = Pick<MealRecord, 'household_id' | 'date' | 'meal_type' | 'title'> &
   Partial<Pick<MealRecord, 'id' | 'recipe_id'>>
 
+/**
+ * remove(id) also deletes the meal's linked calendar event, if any
+ * (events.meal_id ON DELETE CASCADE, logged as a 'D'), so it emits 'events'
+ * as well as 'meals'.
+ */
 export interface MealsRepo extends CrudRepo<MealRecord, MealCreate> {
   /**
    * Meals with date in [startDate, endDate] ('YYYY-MM-DD', inclusive), date
