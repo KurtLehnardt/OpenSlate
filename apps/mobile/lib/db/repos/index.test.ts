@@ -72,19 +72,9 @@ describe('createRepos', () => {
     await expect(stub.list('h1')).rejects.toThrow('repos.members.list is not implemented yet')
   })
 
-  it('stubs cover the methods added to the final interfaces', async () => {
-    const repos = createRepos(db)
-    await expect(repos.events.listRange('h1', '2026-12-01T00:00:00', '2026-12-31T00:00:00')).rejects.toThrow(
-      'repos.events.listRange is not implemented yet'
-    )
-  })
-
   it('stubs cover the T-L1c interface additions', async () => {
     const repos = createRepos(db)
     const cases: [Promise<unknown>, string][] = [
-      [repos.events.listSeriesOverrides('e1'), 'events.listSeriesOverrides'],
-      [repos.events.removeSeriesOverridesFrom('e1', '2026-12-01T00:00:00'), 'events.removeSeriesOverridesFrom'],
-      [repos.events.addExdate('e1', '2026-12-01T00:00:00'), 'events.addExdate'],
       [repos.tasks.listWithCompletions('h1', { completionsSinceIso: '2026-12-01T00:00:00.000Z' }), 'tasks.listWithCompletions'],
       [repos.tasks.complete('t1', 'm1', { completedAt: '2026-12-01T00:00:00.000Z' }), 'tasks.complete'],
       [repos.taskCompletions.listForTask('t1', { limit: 5 }), 'taskCompletions.listForTask'],

@@ -1,0 +1,214 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+
+const { runMigrations } = await import('./db/migrations')
+const { openNodeDriver } = await import('./db/testing/node-driver')
+const { createRepos } = await import('./db/repos')
+const { expandEventRows } = await import('./recurrence')
+const { createEvent, deleteEvent, loadEventDetail, updateEvent } = await import('./event-series')
+
+let db: ReturnType<typeof openNodeDriver>
+let repos: ReturnType<typeof createRepos>
+
+beforeEach(async () => {
+  db = openNodeDriver()
+  await runMigrations(db)
+  await db.run("INSERT INTO households (id, name, timezone) VALUES ('h1', 'Home', 'America/New_York')")
+  await db.run("INSERT INTO members (id, household_id, name, color) VALUES ('m1', 'h1', 'Ada', '#ff0000')")
+  repos = createRepos(db)
+})
+afterEach(() => db.close())
+
+/** What the calendar shows for [start, end): [id, start_time, title]. */
+async function calendar(start: string, end: string) {
+  const rows = await repos.events.listRange('h1', start, end)
+  return expandEventRows(rows, start, end).map((o) => [o.id, o.start_time, o.title])
+}
+
+async function dailySeries(rule = 'RRULE:FREQ=DAILY') {
+  return createEvent(repos, 'h1', {
+    title: 'Standup',
+    start_time: '2026-01-01T09:00:00',
+    end_time: '2026-01-01T09:15:00',
+    recurrence_rule: rule,
+    member_id: 'm1',
+  })
+}
+
+describe('createEvent', () => {
+  it('stores a single event the calendar shows with its member', async () => {
+    const id = await createEvent(repos, 'h1', { title: 'Dentist', start_time: '2026-01-05T14:00:00', member_id: 'm1' })
+    const [row] = await repos.events.listRange('h1', '2026-01-05T00:00:00', '2026-01-06T00:00:00')
+    expect(row).toMatchObject({ id, title: 'Dentist', member: { name: 'Ada' } })
+  })
+})
+
+describe("updateEvent 'this'", () => {
+  it('replaces one occurrence with an exception row', async () => {
+    const id = await dailySeries()
+    const res = await updateEvent(repos, {
+      id: `${id}~20260103T090000`,
+      editMode: 'this',
+      fields: { title: 'Late standup', start_time: '2026-01-03T11:00:00', end_time: '2026-01-03T11:15:00', recurrence_rule: 'RRULE:FREQ=DAILY' },
+    })
+    expect(res.id).not.toContain('~')
+    expect(await calendar('2026-01-02T00:00:00', '2026-01-05T00:00:00')).toEqual([
+      [`${id}~20260102T090000`, '2026-01-02T09:00:00', 'Standup'],
+      [res.id, '2026-01-03T11:00:00', 'Late standup'],
+      [`${id}~20260104T090000`, '2026-01-04T09:00:00', 'Standup'],
+    ])
+    const override = await repos.events.get(res.id)
+    expect(override).toMatchObject({
+      recurrence_rule: null,
+      recurrence_parent_id: id,
+      original_start: '2026-01-03T09:00:00',
+      member_id: 'm1',
+    })
+  })
+
+  it('editing the same occurrence again updates the existing exception', async () => {
+    const id = await dailySeries()
+    const first = await updateEvent(repos, { id: `${id}~20260103T090000`, editMode: 'this', fields: { title: 'A' } })
+    const second = await updateEvent(repos, { id: first.id, editMode: 'this', fields: { title: 'B' } })
+    expect(second.id).toBe(first.id)
+    expect(await repos.events.listSeriesOverrides(id)).toHaveLength(1)
+    expect((await repos.events.get(first.id))?.title).toBe('B')
+  })
+})
+
+describe("updateEvent 'thisAndFollowing'", () => {
+  it('splits the series: old ends the day before, new series carries the edit and later overrides', async () => {
+    const id = await dailySeries()
+    await repos.events.addExdate(id, '2026-01-02T09:00:00')
+    await repos.events.addExdate(id, '2026-01-07T09:00:00')
+    const early = await updateEvent(repos, { id: `${id}~20260103T090000`, editMode: 'this', fields: { title: 'Early override' } })
+    const late = await updateEvent(repos, { id: `${id}~20260106T090000`, editMode: 'this', fields: { title: 'Late override' } })
+
+    const res = await updateEvent(repos, {
+      id: `${id}~20260105T090000`,
+      editMode: 'thisAndFollowing',
+      fields: { title: 'New standup', start_time: '2026-01-05T10:00:00', end_time: '2026-01-05T10:30:00', recurrence_rule: 'RRULE:FREQ=DAILY' },
+    })
+    const newId = res.id.split('~')[0]
+    expect(res.id).toBe(`${newId}~20260105T100000`)
+
+    const old = await repos.events.get(id)
+    expect(old?.recurrence_rule).toBe('RRULE:FREQ=DAILY;UNTIL=20260104T235959Z')
+    expect(old?.exdates).toEqual(['2026-01-02T09:00:00'])
+    const next = await repos.events.get(newId)
+    expect(next).toMatchObject({ start_time: '2026-01-05T10:00:00', end_time: '2026-01-05T10:30:00', recurrence_rule: 'RRULE:FREQ=DAILY', member_id: 'm1' })
+    // The exdate after the split moved with the new times.
+    expect(next?.exdates).toEqual(['2026-01-07T10:00:00'])
+    expect((await repos.events.listSeriesOverrides(id)).map((o) => o.id)).toEqual([early.id])
+    expect(await repos.events.listSeriesOverrides(newId)).toMatchObject([{ id: late.id, original_start: '2026-01-06T10:00:00' }])
+
+    expect(await calendar('2026-01-01T00:00:00', '2026-01-09T00:00:00')).toEqual([
+      [`${id}~20260101T090000`, '2026-01-01T09:00:00', 'Standup'],
+      [early.id, '2026-01-03T09:00:00', 'Early override'],
+      [`${id}~20260104T090000`, '2026-01-04T09:00:00', 'Standup'],
+      [`${newId}~20260105T100000`, '2026-01-05T10:00:00', 'New standup'],
+      [late.id, '2026-01-06T09:00:00', 'Late override'],
+      [`${newId}~20260108T100000`, '2026-01-08T10:00:00', 'New standup'],
+    ])
+  })
+
+  it('from the first occurrence edits the whole series', async () => {
+    const id = await dailySeries()
+    const res = await updateEvent(repos, { id: `${id}~20260101T090000`, editMode: 'thisAndFollowing', fields: { title: 'Renamed' } })
+    expect(res.id).toBe(`${id}~20260101T090000`)
+    expect(await repos.events.list('h1')).toHaveLength(1)
+    expect((await repos.events.get(id))?.title).toBe('Renamed')
+  })
+})
+
+describe("updateEvent 'all'", () => {
+  it('moving the time from a later occurrence shifts the series, not its start date', async () => {
+    const id = await dailySeries()
+    await repos.events.addExdate(id, '2026-01-04T09:00:00')
+    const ov = await updateEvent(repos, { id: `${id}~20260106T090000`, editMode: 'this', fields: { title: 'X' } })
+    await updateEvent(repos, {
+      id: `${id}~20260110T090000`,
+      editMode: 'all',
+      fields: { start_time: '2026-01-10T08:00:00', end_time: '2026-01-10T08:30:00', recurrence_rule: 'RRULE:FREQ=DAILY' },
+    })
+    const m = await repos.events.get(id)
+    expect(m).toMatchObject({ start_time: '2026-01-01T08:00:00', end_time: '2026-01-01T08:30:00', exdates: ['2026-01-04T08:00:00'] })
+    expect((await repos.events.get(ov.id))?.original_start).toBe('2026-01-06T08:00:00')
+  })
+
+  it('removing the rule makes it a single event and drops exceptions', async () => {
+    const id = await dailySeries()
+    await updateEvent(repos, { id: `${id}~20260103T090000`, editMode: 'this', fields: { title: 'X' } })
+    const res = await updateEvent(repos, { id: `${id}~20260101T090000`, editMode: 'all', fields: { recurrence_rule: null } })
+    expect(res.id).toBe(id)
+    expect(await repos.events.list('h1')).toHaveLength(1)
+    expect(await calendar('2026-01-01T00:00:00', '2026-01-10T00:00:00')).toEqual([[id, '2026-01-01T09:00:00', 'Standup']])
+  })
+})
+
+describe('deleteEvent', () => {
+  it("'this' on an occurrence adds an exdate (no longer throws)", async () => {
+    const id = await dailySeries()
+    await deleteEvent(repos, { id: `${id}~20260102T090000`, editMode: 'this' })
+    expect((await repos.events.get(id))?.exdates).toEqual(['2026-01-02T09:00:00'])
+    expect((await calendar('2026-01-01T00:00:00', '2026-01-04T00:00:00')).map((r) => r[1])).toEqual([
+      '2026-01-01T09:00:00',
+      '2026-01-03T09:00:00',
+    ])
+  })
+
+  it("'this' on an exception row removes that occurrence instead of resurrecting it", async () => {
+    const id = await dailySeries()
+    const ov = await updateEvent(repos, { id: `${id}~20260102T090000`, editMode: 'this', fields: { title: 'X' } })
+    await deleteEvent(repos, { id: ov.id, editMode: 'this' })
+    expect(await repos.events.get(ov.id)).toBeNull()
+    expect((await calendar('2026-01-02T00:00:00', '2026-01-03T00:00:00'))).toEqual([])
+  })
+
+  it("'thisAndFollowing' ends the series before the occurrence", async () => {
+    const id = await dailySeries()
+    await updateEvent(repos, { id: `${id}~20260105T090000`, editMode: 'this', fields: { title: 'X' } })
+    await deleteEvent(repos, { id: `${id}~20260104T090000`, editMode: 'thisAndFollowing' })
+    expect((await calendar('2026-01-01T00:00:00', '2026-02-01T00:00:00')).map((r) => r[1])).toEqual([
+      '2026-01-01T09:00:00',
+      '2026-01-02T09:00:00',
+      '2026-01-03T09:00:00',
+    ])
+    expect(await repos.events.listSeriesOverrides(id)).toEqual([])
+  })
+
+  it("'all' deletes the series and its exceptions", async () => {
+    const id = await dailySeries()
+    await updateEvent(repos, { id: `${id}~20260105T090000`, editMode: 'this', fields: { title: 'X' } })
+    await deleteEvent(repos, { id: `${id}~20260104T090000`, editMode: 'all' })
+    expect(await repos.events.list('h1')).toEqual([])
+  })
+
+  it('deletes a single event', async () => {
+    const id = await createEvent(repos, 'h1', { title: 'One', start_time: '2026-01-05T14:00:00' })
+    await deleteEvent(repos, { id })
+    expect(await repos.events.get(id)).toBeNull()
+  })
+})
+
+describe('loadEventDetail', () => {
+  it('resolves an occurrence id to the master with that occurrence’s times', async () => {
+    const id = await dailySeries()
+    const d = await loadEventDetail(repos, `${id}~20260110T090000`)
+    expect(d).toMatchObject({
+      id: `${id}~20260110T090000`,
+      start_time: '2026-01-10T09:00:00',
+      end_time: '2026-01-10T09:15:00',
+      series_id: id,
+      recurrence_rule: 'RRULE:FREQ=DAILY',
+    })
+  })
+
+  it('returns null for a deleted occurrence and the exception row for an edited one', async () => {
+    const id = await dailySeries()
+    await deleteEvent(repos, { id: `${id}~20260102T090000`, editMode: 'this' })
+    expect(await loadEventDetail(repos, `${id}~20260102T090000`)).toBeNull()
+    const ov = await updateEvent(repos, { id: `${id}~20260103T090000`, editMode: 'this', fields: { title: 'X' } })
+    expect(await loadEventDetail(repos, `${id}~20260103T090000`)).toMatchObject({ id: ov.id, series_id: id })
+    expect(await loadEventDetail(repos, 'unknown')).toBeNull()
+  })
+})
