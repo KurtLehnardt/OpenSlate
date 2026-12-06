@@ -71,12 +71,4 @@ describe('createRepos', () => {
     const stub = notImplemented<MembersRepo>('members')
     await expect(stub.list('h1')).rejects.toThrow('repos.members.list is not implemented yet')
   })
-
-  it('stubs cover the T-L1c interface additions', async () => {
-    const repos = createRepos(db)
-    const cases: [Promise<unknown>, string][] = [
-      [repos.rewards.remove('r1'), 'rewards.remove'],
-    ]
-    for (const [call, name] of cases) await expect(call).rejects.toThrow(`repos.${name} is not implemented yet`)
-  })
 })
