@@ -1,8 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-
-// lib/utils pulls in an RN-only polyfill; Node already has crypto.getRandomValues.
-vi.mock('react-native-get-random-values', () => ({}))
-
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { runMigrations } from '../migrations'
 import { createRepos } from './index'
 import { openNodeDriver } from '../testing/node-driver'
@@ -116,5 +112,34 @@ describe('remove', () => {
 
   it('returns false and changes nothing for an unknown id', async () => {
     expect(await repos.rewards.remove('nope')).toBe(false)
+  })
+})
+
+describe('chores to rewards, end to end', () => {
+  it('completing a task raises the balance and unlocks a redeem', async () => {
+    await db.run(`INSERT INTO tasks (id, household_id, title, star_value) VALUES ('t2', 'h1', 'Laundry', 7)`)
+    const toy = await repos.rewards.create({ household_id: 'h1', title: 'Toy', star_cost: 15 })
+
+    // Dad has no stars yet.
+    expect(await stars('dad')).toBe(0)
+    expect(await repos.rewards.redeem(toy.id, 'dad')).toEqual({ ok: false, reason: 'insufficient_stars' })
+
+    await repos.tasks.complete('t2', 'dad')
+    await repos.tasks.complete('t2', 'dad')
+    await repos.tasks.complete('t2', 'dad')
+    expect(await stars('dad')).toBe(21)
+    expect((await repos.balances.forHousehold('h1')).find((b) => b.memberId === 'dad')).toMatchObject({
+      earned: 21,
+      spent: 0,
+      balance: 21,
+    })
+
+    const res = await repos.rewards.redeem(toy.id, 'dad')
+    expect(res.ok).toBe(true)
+    expect(await stars('dad')).toBe(6)
+
+    // A parent rejecting gives the stars back.
+    if (res.ok) await repos.redemptions.reject(res.redemption.id, 'ann')
+    expect(await stars('dad')).toBe(21)
   })
 })

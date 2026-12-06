@@ -1,7 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-
-// lib/utils pulls in an RN-only polyfill; Node already has crypto.getRandomValues.
-vi.mock('react-native-get-random-values', () => ({}))
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { runMigrations } from '../migrations'
 import { createRepos } from './index'

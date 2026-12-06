@@ -3,16 +3,8 @@ import { emit } from '../bus'
 import { queryMemberBalance } from '../queries/balances'
 import { decodeRow, decodeRows, encodeRow } from '../rows'
 import type { RewardRecord, RewardRedemptionRecord } from '../rows'
+import { generateId } from '../../utils'
 import type { RewardsRepo } from './types'
-
-/**
- * generateId from lib/utils, loaded on first use: that module imports an
- * RN-only polyfill that does not parse under Node, and a static import would
- * break every test that merely builds the repo set (createRepos).
- */
-async function newId(): Promise<string> {
-  return (await import('../../utils')).generateId()
-}
 
 /** Columns update() may change. id and created_at never change; updated_at is the trigger's. */
 const UPDATABLE = ['household_id', 'title', 'description', 'star_cost', 'image_url', 'is_active'] as const
@@ -27,7 +19,7 @@ export function createRewardsRepo(d: Driver): RewardsRepo {
     get: (id) => getReward(d, id),
 
     async create(input) {
-      const cols = encodeRow('rewards', { ...input, id: input.id ?? (await newId()) })
+      const cols = encodeRow('rewards', { ...input, id: input.id ?? generateId() })
       const names = Object.keys(cols)
       await d.run(
         `INSERT INTO rewards (${names.join(', ')}) VALUES (${names.map(() => '?').join(', ')})`,
@@ -84,7 +76,7 @@ export function createRewardsRepo(d: Driver): RewardsRepo {
         if (!reward.is_active) return { ok: false, reason: 'inactive' } as const
         const { balance } = await queryMemberBalance(t, memberId)
         if (balance < reward.star_cost) return { ok: false, reason: 'insufficient_stars' } as const
-        const id = await newId()
+        const id = generateId()
         await t.run(
           `INSERT INTO reward_redemptions (id, reward_id, member_id, stars_spent, status) VALUES (?, ?, ?, ?, 'pending')`,
           [id, reward.id, memberId, reward.star_cost]

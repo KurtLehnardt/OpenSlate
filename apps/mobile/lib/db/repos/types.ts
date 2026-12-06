@@ -230,7 +230,23 @@ export interface TasksRepo extends CrudRepo<TaskRecord, TaskCreate> {
    * tasks); callers cannot supply a star count. Rejects when the task does
    * not exist. Returns the completion row.
    */
-  complete(taskId: string, memberId: string, opts?: { completedAt?: string }): Promise<TaskCompletionRecord>
+  complete(
+    taskId: string,
+    memberId: string,
+    opts?: { completedAt?: string; onceSinceIso?: undefined }
+  ): Promise<TaskCompletionRecord>
+  /**
+   * With `onceSinceIso` (UTC ISO, e.g. the household-day start from
+   * lib/taskDay.ts) the insert is skipped, atomically, when that member
+   * already completed the task at or after it: a double tap or a second
+   * device cannot award the stars twice. Resolves null when skipped; still
+   * rejects for an unknown or soft-deleted member or task.
+   */
+  complete(
+    taskId: string,
+    memberId: string,
+    opts: { completedAt?: string; onceSinceIso: string }
+  ): Promise<TaskCompletionRecord | null>
   /** Remove a member's most recent completion of the task inside the given window. */
   uncomplete(taskId: string, memberId: string, sinceIso: string): Promise<boolean>
 }
