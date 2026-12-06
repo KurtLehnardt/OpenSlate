@@ -4,15 +4,26 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const secure = vi.hoisted(() => ({
   store: new Map<string, string>(),
   options: new Map<string, unknown>(),
+  /** Throw on the next setItemAsync for this key (simulates the app dying mid-write). */
+  crashOnSet: null as string | null,
+  crashOnDelete: null as string | null,
 }))
 vi.mock('expo-secure-store', () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'WHEN_UNLOCKED_THIS_DEVICE_ONLY',
   getItemAsync: async (key: string) => secure.store.get(key) ?? null,
   setItemAsync: async (key: string, value: string, options?: unknown) => {
+    if (secure.crashOnSet === key) {
+      secure.crashOnSet = null
+      throw new Error('app killed')
+    }
     secure.store.set(key, value)
     secure.options.set(key, options)
   },
   deleteItemAsync: async (key: string) => {
+    if (secure.crashOnDelete === key) {
+      secure.crashOnDelete = null
+      throw new Error('app killed')
+    }
     secure.store.delete(key)
   },
 }))
@@ -70,6 +81,8 @@ beforeEach(async () => {
   await kvSet(db, KV_KEYS.secureResetDone, '1')
   secure.store.clear()
   secure.options.clear()
+  secure.crashOnSet = null
+  secure.crashOnDelete = null
   localAuth.result = { success: true }
   localAuth.calls = []
   time.wall = 1_750_000_000_000
@@ -126,8 +139,8 @@ describe('storage', () => {
     const { sha256 } = await import('@noble/hashes/sha2')
     const { bytesToHex } = await import('@noble/hashes/utils')
     const salt = new Uint8Array(16).fill(7)
-    const key = pbkdf2(sha256, '2468', salt, { c: 10, dkLen: 32 })
-    secure.store.set(SECURE_KEYS.pinHash, `pbkdf2-sha256$10$${bytesToHex(salt)}$${bytesToHex(key)}`)
+    const key = pbkdf2(sha256, '2468', salt, { c: 1000, dkLen: 32 })
+    secure.store.set(SECURE_KEYS.pinHash, `pbkdf2-sha256$1000$${bytesToHex(salt)}$${bytesToHex(key)}`)
 
     expect(await pin.verifyPin('1357')).toEqual({ ok: false, attemptsLeft: 4 })
     expect(await pin.verifyPin('2468')).toEqual({ ok: true })
@@ -164,17 +177,29 @@ describe('verifyPin', () => {
     expect(await pin.verifyPin('1234')).toEqual({ ok: true })
   })
 
-  it('keeps the lockout across an app restart (new module instance)', async () => {
+  it('keeps the lockout across an app restart, paused while the app was closed', async () => {
     await pin.setPin('1234')
     await failTimes(pin, 5)
-    const unlockAt = time.wall + 60_000
     advance(10_000)
+    await pin.checkpointLockout() // app goes to the background: 50 s left
+    time.wall += 3_600_000 // closed for an hour: the lock does not run down
     pin = await load()
-    expect(await pin.verifyPin('1234')).toEqual({ locked: true, unlockAtMs: unlockAt })
-    advance(50_000)
+    expect(await pin.verifyPin('1234')).toEqual({ locked: true, unlockAtMs: time.wall + 50_000 })
+    advance(49_999)
+    expect(await pin.verifyPin('1234')).toMatchObject({ locked: true })
+    advance(1)
     // The failure count survived too: the next lockout is the doubled one.
+    expect(await pin.verifyPin('0000')).toEqual({ ok: false, attemptsLeft: 4 })
     pin = await load()
-    expect(await failTimes(pin, 5)).toEqual({ locked: true, unlockAtMs: time.wall + 120_000 })
+    expect(await failTimes(pin, 4)).toEqual({ locked: true, unlockAtMs: time.wall + 120_000 })
+  })
+
+  it('without a checkpoint, a relaunch resumes from the last saved remaining time (never shorter)', async () => {
+    await pin.setPin('1234')
+    await failTimes(pin, 5)
+    advance(30_000)
+    pin = await load()
+    expect(await pin.verifyPin('1234')).toEqual({ locked: true, unlockAtMs: time.wall + 60_000 })
   })
 
   it('doubles each repeat lockout and caps it at 15 minutes', async () => {
@@ -198,22 +223,54 @@ describe('verifyPin', () => {
     expect(await failTimes(pin, 5)).toEqual({ locked: true, unlockAtMs: time.wall + 60_000 })
   })
 
-  it('does not let a wall-clock jump end a lockout while the app stays alive', async () => {
+  it('ignores wall-clock changes, in the app and across a relaunch', async () => {
     await pin.setPin('1234')
     await failTimes(pin, 5)
-    time.wall += 24 * 3_600_000 // user sets the clock a day ahead; monotonic time barely moves
+    time.wall += 24 * 3_600_000 // clock set a day ahead; monotonic time barely moves
     time.mono += 1_000
+    expect(await pin.verifyPin('1234')).toMatchObject({ locked: true })
+    pin = await load() // relaunch after moving the clock
+    expect(await pin.verifyPin('1234')).toMatchObject({ locked: true })
+    time.wall -= 48 * 3_600_000 // and backwards
     expect(await pin.verifyPin('1234')).toMatchObject({ locked: true })
     time.mono += 59_000
     expect(await pin.verifyPin('1234')).toEqual({ ok: true })
   })
 
-  it('clamps a lockout pushed into the far future by the clock moving backwards', async () => {
+  it('clamps a tampered remaining time to the lockout it belongs to', async () => {
     await pin.setPin('1234')
     await failTimes(pin, 5)
-    time.wall -= 24 * 3_600_000
+    secure.store.set(SECURE_KEYS.pinLockedUntil, '5:999999999')
     pin = await load()
     expect(await pin.verifyPin('1234')).toEqual({ locked: true, unlockAtMs: time.wall + 60_000 })
+  })
+
+  it('cannot skip a lock by dying between the count and lock writes', async () => {
+    await pin.setPin('1234')
+    await failTimes(pin, 4)
+    secure.crashOnSet = SECURE_KEYS.pinLockedUntil
+    await expect(pin.verifyPin('0000')).rejects.toThrow('app killed')
+    expect(secure.store.get(SECURE_KEYS.pinFailedAttempts)).toBe('5')
+    pin = await load()
+    expect(await pin.verifyPin('1234')).toEqual({ locked: true, unlockAtMs: time.wall + 60_000 })
+  })
+
+  it('counts an attempt before checking it, so dying mid-check buys no free try', async () => {
+    await pin.setPin('1234')
+    await failTimes(pin, 4)
+    // The right PIN, but the app dies before the counter is cleared.
+    secure.crashOnDelete = SECURE_KEYS.pinFailedAttempts
+    await expect(pin.verifyPin('1234')).rejects.toThrow('app killed')
+    expect(secure.store.get(SECURE_KEYS.pinFailedAttempts)).toBe('5')
+  })
+
+  it('reports lockout status without consuming an attempt', async () => {
+    await pin.setPin('1234')
+    expect(await pin.getLockout()).toBeNull()
+    await failTimes(pin, 5)
+    advance(5_000)
+    expect(await pin.getLockout()).toEqual({ unlockAtMs: time.wall + 55_000 })
+    expect(secure.store.get(SECURE_KEYS.pinFailedAttempts)).toBe('5')
   })
 
   it('serialises concurrent attempts so none is lost', async () => {
@@ -259,10 +316,14 @@ describe('needsPinSetup', () => {
 })
 
 describe('forgot PIN: device authentication reset', () => {
-  it('sets a new PIN without the old one and clears the lockout', async () => {
+  it('sets a new PIN without the old one, clears the lockout and records the reset', async () => {
     await pin.setPin('1234')
     await failTimes(pin, 5)
+    expect(await pin.getPinResetNotice()).toBeNull()
     expect(await pin.resetPinWithDeviceAuth('8642')).toEqual({ ok: true })
+    expect(await pin.getPinResetNotice()).toEqual({ resetAtMs: time.wall })
+    await pin.acknowledgePinReset()
+    expect(await pin.getPinResetNotice()).toBeNull()
     expect(localAuth.calls[0]).toMatchObject({ disableDeviceFallback: false, promptMessage: expect.any(String) })
     expect(await pin.verifyPin('8642')).toEqual({ ok: true })
     expect(await pin.verifyPin('1234')).toEqual({ ok: false, attemptsLeft: 4 })
@@ -272,6 +333,7 @@ describe('forgot PIN: device authentication reset', () => {
     await pin.setPin('1234')
     localAuth.result = { success: false, error: 'user_cancel' }
     expect(await pin.resetPinWithDeviceAuth('8642')).toEqual({ ok: false, reason: 'cancelled' })
+    expect(await pin.getPinResetNotice()).toBeNull()
     expect(await pin.verifyPin('1234')).toEqual({ ok: true })
   })
 
@@ -361,7 +423,7 @@ describe('secure-storage readiness (assertSecureReady)', () => {
     await db.run('DELETE FROM kv WHERE key = ?', [KV_KEYS.secureResetDone])
     if (onboarded) await kvSet(db, KV_KEYS.onboardingComplete, '1')
     // A PIN left in the Keychain by an earlier install.
-    secure.store.set(SECURE_KEYS.pinHash, 'pbkdf2-sha256$10$' + '00'.repeat(16) + '$' + '11'.repeat(32))
+    secure.store.set(SECURE_KEYS.pinHash, 'pbkdf2-sha256$1000$' + '00'.repeat(16) + '$' + '11'.repeat(32))
     secure.store.set(SECURE_KEYS.pinFailedAttempts, '3')
   }
 
@@ -407,5 +469,41 @@ describe('hasPinOrUnknown', () => {
     const spy = vi.spyOn(SecureStore, 'getItemAsync').mockRejectedValueOnce(new Error('locked'))
     expect(await pin.hasPinOrUnknown()).toBe(true)
     spy.mockRestore()
+  })
+})
+
+describe('record parsing', () => {
+  const rec = (iter: string) => `pbkdf2-sha256$${iter}$${'00'.repeat(16)}$${'11'.repeat(32)}`
+
+  it('accepts decimal iteration counts within 1,000..10,000,000', () => {
+    expect(pin.decodePinRecord(rec('1000')).iterations).toBe(1000)
+    expect(pin.decodePinRecord(rec('10000000')).iterations).toBe(10_000_000)
+  })
+
+  it.each(['1e3', '0x10', '1', '999', '10000001', '99999999999', '', ' 1200', '1200.0', '-1200', '+1200'])(
+    'rejects iterations %j as corrupt',
+    (iter) => {
+      expect(() => pin.decodePinRecord(rec(iter))).toThrow(pin.PinRecordUnreadableError)
+    },
+  )
+
+  it('rejects bad hex, short salts and wrong key lengths', () => {
+    expect(() => pin.decodePinRecord(`pbkdf2-sha256$1200$${'zz'.repeat(16)}$${'11'.repeat(32)}`)).toThrow(
+      pin.PinRecordUnreadableError,
+    )
+    expect(() => pin.decodePinRecord(`pbkdf2-sha256$1200$${'00'.repeat(8)}$${'11'.repeat(32)}`)).toThrow(
+      pin.PinRecordUnreadableError,
+    )
+    expect(() => pin.decodePinRecord(`pbkdf2-sha256$1200$${'00'.repeat(16)}$${'11'.repeat(31)}`)).toThrow(
+      pin.PinRecordUnreadableError,
+    )
+    expect(() => pin.decodePinRecord(`pbkdf2-sha512$1200$${'00'.repeat(16)}$${'11'.repeat(32)}`)).toThrow(
+      pin.PinRecordUnreadableError,
+    )
+  })
+
+  it('exposes the iteration constant', () => {
+    expect(pin.PIN_KDF_ITERATIONS).toBe(1200)
+    expect(pin.PIN_KDF_ITERATIONS).toBeGreaterThanOrEqual(pin.PIN_KDF_MIN_ITERATIONS)
   })
 })

@@ -8,7 +8,7 @@
  * (the app-wide one from getDb(), never from inside repos.tx()).
  */
 import type { Driver } from '../db/driver'
-import { KV_KEYS, kvGet, kvSet } from '../db/kv'
+import { KV_KEYS, kvGet, kvRemove, kvSet } from '../db/kv'
 import type { HouseholdRecord, MemberRecord } from '../db/rows'
 import type { Repos } from '../db/repos/types'
 import { hasPinOrUnknown } from '../pin'
@@ -52,6 +52,16 @@ export function setCurrentMemberId(d: Driver, memberId: string): Promise<boolean
     await kvSet(t, KV_KEYS.currentMemberId, memberId)
     return true
   })
+}
+
+/**
+ * Forget the device's current member (admin auto-lock). The next snapshot
+ * falls back as resolveCurrentMember describes: with a PIN set, to a
+ * non-admin, or to nobody (the member picker opens). Emits 'kv' when it
+ * removed something, so HouseholdContext refetches. Resolves true then.
+ */
+export function clearCurrentMemberId(d: Driver): Promise<boolean> {
+  return kvRemove(d, KV_KEYS.currentMemberId)
 }
 
 export interface HouseholdSnapshot {

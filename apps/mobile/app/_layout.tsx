@@ -10,6 +10,7 @@ import { useFirstRunGate } from '../hooks/useFirstRunGate'
 import { useHouseholdDayRollover } from '../hooks/useHouseholdDayRollover'
 import { useLocalInvalidation } from '../hooks/useLocalInvalidation'
 import { useNotificationScheduler } from '../hooks/useNotificationScheduler'
+import { useAdminAutoLock } from '../hooks/useAdminAutoLock'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 import { PinPromptHost } from '../components/PinPromptHost'
 import { MemberPickerSheet } from '../components/household/MemberPickerSheet'
@@ -89,6 +90,9 @@ function RootLayoutInner() {
   useEffect(() => {
     if (!needsMember) setPickerDismissed(false)
   }, [needsMember])
+
+  // With a PIN set, an admin left idle in the background drops back to a non-admin.
+  useAdminAutoLock()
 
   // Route between the Retry screen, the first-run wizard and the tab shell.
   useFirstRunGate()
@@ -185,7 +189,15 @@ function RootLayoutInner() {
         REVERT TO style="auto" WHEN DARK_MODE_ENABLED FLIPS TO TRUE.
       */}
       <StatusBar style="dark" />
-      <MemberPickerSheet visible={needsMember && !pickerDismissed} onClose={() => setPickerDismissed(true)} />
+      <MemberPickerSheet
+        visible={needsMember && !pickerDismissed}
+        onClose={() => setPickerDismissed(true)}
+        // A denied or cancelled switch leaves nobody current: ask again. The
+        // PIN modal is gone by now (ParentalLock settles after dismissal).
+        onSwitchResult={(ok) => {
+          if (!ok) setPickerDismissed(false)
+        }}
+      />
       {/* The one PIN modal requestPin() opens (member-switch guard). */}
       <PinPromptHost />
     </ErrorBoundary>

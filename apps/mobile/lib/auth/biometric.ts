@@ -51,14 +51,21 @@ export type DeviceAuthFailure = 'cancelled' | 'unavailable' | 'lockout' | 'faile
 export type DeviceAuthResult = { ok: true } | { ok: false; reason: DeviceAuthFailure }
 
 /**
- * True when the device owner can authenticate at all: a passcode is set
- * (Touch ID / Face ID need one too). The device passcode alone is enough.
+ * Whether the device owner can authenticate at all (a passcode is set; Touch
+ * ID / Face ID need one too):
+ * - 'available': a passcode (and maybe biometrics) is set;
+ * - 'unavailable': the API answered explicitly that no passcode is set;
+ * - 'unknown': the check failed. Never read this as "no passcode": callers
+ *   that would skip device authentication must fail closed and ask to retry.
  */
-export async function isDeviceAuthAvailable(): Promise<boolean> {
+export type DeviceAuthAvailability = 'available' | 'unavailable' | 'unknown'
+
+export async function getDeviceAuthAvailability(): Promise<DeviceAuthAvailability> {
   try {
-    return (await LocalAuth.getEnrolledLevelAsync()) !== LocalAuth.SecurityLevel.NONE
+    const level = await LocalAuth.getEnrolledLevelAsync()
+    return level === LocalAuth.SecurityLevel.NONE ? 'unavailable' : 'available'
   } catch {
-    return false
+    return 'unknown'
   }
 }
 

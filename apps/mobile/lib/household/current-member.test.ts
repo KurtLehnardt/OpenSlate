@@ -15,7 +15,7 @@ const noPin = async () => false
 const pinSet = async () => true
 
 const { createRepos } = await import('../db/repos')
-const { createMemberSwitcher, loadHouseholdSnapshot, resolveCurrentMember, sameVersion, sameVersions, setCurrentMemberId } =
+const { clearCurrentMemberId, createMemberSwitcher, loadHouseholdSnapshot, resolveCurrentMember, sameVersion, sameVersions, setCurrentMemberId } =
   await import('./current-member')
 type MemberRecord = Awaited<ReturnType<typeof repos.members.create>>
 const { nextMemberColor, MEMBER_COLORS } = await import('../member-colors')
@@ -102,6 +102,14 @@ describe('current member', () => {
   it('treats an unreadable Keychain as PIN set (default check never falls back to an admin)', async () => {
     const { kid } = await seed()
     expect((await loadHouseholdSnapshot(repos, db)).currentMember?.id).toBe(kid.id)
+  })
+
+  it('auto-lock: clearing the stored admin drops to a non-admin when a PIN is set', async () => {
+    const { kid, mum } = await seed()
+    await kvSet(db, KV_KEYS.currentMemberId, mum.id)
+    expect(await clearCurrentMemberId(db)).toBe(true)
+    expect(await clearCurrentMemberId(db)).toBe(false)
+    expect((await loadHouseholdSnapshot(repos, db, pinSet)).currentMember?.id).toBe(kid.id)
   })
 
   it('does not consult the PIN when the stored member is valid', async () => {

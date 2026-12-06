@@ -4,6 +4,7 @@ const localAuth = vi.hoisted(() => ({
   result: { success: true } as { success: true } | { success: false; error: string },
   throws: false,
   level: 1,
+  levelThrows: false,
   calls: [] as Record<string, unknown>[],
 }))
 vi.mock('expo-local-authentication', () => ({
@@ -13,7 +14,10 @@ vi.mock('expo-local-authentication', () => ({
     if (localAuth.throws) throw new Error('native module missing')
     return localAuth.result
   },
-  getEnrolledLevelAsync: async () => localAuth.level,
+  getEnrolledLevelAsync: async () => {
+    if (localAuth.levelThrows) throw new Error('native')
+    return localAuth.level
+  },
   hasHardwareAsync: async () => true,
   isEnrolledAsync: async () => true,
 }))
@@ -22,12 +26,13 @@ vi.mock('expo-secure-store', () => ({
   setItemAsync: async () => undefined,
 }))
 
-const { authenticateWithDevice, authenticateWithBiometric, isDeviceAuthAvailable } = await import('./biometric')
+const { authenticateWithDevice, authenticateWithBiometric, getDeviceAuthAvailability } = await import('./biometric')
 
 beforeEach(() => {
   localAuth.result = { success: true }
   localAuth.throws = false
   localAuth.level = 1
+  localAuth.levelThrows = false
   localAuth.calls = []
 })
 
@@ -60,10 +65,20 @@ describe('authenticateWithDevice', () => {
   })
 })
 
-describe('isDeviceAuthAvailable', () => {
-  it('needs at least a device passcode', async () => {
-    expect(await isDeviceAuthAvailable()).toBe(true)
+describe('getDeviceAuthAvailability', () => {
+  it('is available with a passcode or biometrics', async () => {
+    expect(await getDeviceAuthAvailability()).toBe('available')
+    localAuth.level = 3
+    expect(await getDeviceAuthAvailability()).toBe('available')
+  })
+
+  it('is unavailable only on an explicit NONE answer', async () => {
     localAuth.level = 0
-    expect(await isDeviceAuthAvailable()).toBe(false)
+    expect(await getDeviceAuthAvailability()).toBe('unavailable')
+  })
+
+  it('is unknown, not unavailable, when the check throws', async () => {
+    localAuth.levelThrows = true
+    expect(await getDeviceAuthAvailability()).toBe('unknown')
   })
 })

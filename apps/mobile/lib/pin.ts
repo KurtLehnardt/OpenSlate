@@ -2,9 +2,12 @@
  * On-device parental PIN.
  *
  * Storage: only expo-secure-store (the iOS Keychain), under SECURE_KEYS from
- * lib/db/kv.ts. Never SQLite, never logged. Items are written with
- * WHEN_UNLOCKED_THIS_DEVICE_ONLY, so they never leave this device in a backup:
- * restoring to a new iPad yields "onboarded but no PIN" (see needsPinSetup).
+ * lib/db/kv.ts plus PIN_RESET_AT_KEY below. Never SQLite, never logged. Items
+ * are written with WHEN_UNLOCKED_THIS_DEVICE_ONLY, so they never leave this
+ * device in a backup: restoring to a new iPad yields a household with no PIN.
+ *
+ * Gate rule (lib/pin-guard.ts): with no PIN set nothing is gated; with a PIN
+ * set, admin actions and switching to an admin need it.
  *
  * Record format (SECURE_KEYS.pinHash), versioned so the KDF can be raised later:
  *
@@ -15,16 +18,17 @@
  * and leave a hash paired with the wrong salt. pinSalt is only deleted (by
  * removePin and clearSecureKeys) so nothing stale lingers there.
  *
- * KDF cost: PBKDF2-HMAC-SHA256 from @noble/hashes (pure JS; Hermes on iOS has
- * no JIT). Measured with the Hermes VM shipped in react-native 0.81
+ * KDF cost -- PIN_KDF_ITERATIONS (raise it here after timing on a real iPad;
+ * stored records are re-hashed at the new count on the next correct PIN):
+ * PBKDF2-HMAC-SHA256 from @noble/hashes (pure JS; Hermes on iOS has no JIT).
+ * Measured with the Hermes VM shipped in react-native 0.81
  * (sdks/hermesc/osx-bin/hermes, bytecode built with -O) on an Apple M1 Max:
  * about 100 microseconds per iteration (1,000 -> ~105 ms, 10,000 -> ~1.1 s),
  * roughly 80x slower than V8 with its JIT on the same machine (~1.25 us).
  * An iPad 6 (A10 Fusion) is roughly 2.3x slower single-core than an M1 Max,
- * so about 235 us per iteration there. PIN_KDF_ITERATIONS = 1,200 gives about
- * 280 ms per derivation on that iPad: under the 400 ms budget with ~30%
- * headroom for thermal throttling. These are estimates; nothing was timed on
- * a real iPad.
+ * so about 235 us per iteration there. 1,200 iterations gives about 280 ms per
+ * derivation on that iPad: under the 400 ms budget with ~30% headroom for
+ * thermal throttling. These are estimates; nothing was timed on a real iPad.
  *
  * OWASP's Password Storage Cheat Sheet asks for 600,000 PBKDF2-HMAC-SHA256
  * iterations. That would take over two minutes here, and it would not make a
@@ -33,14 +37,29 @@
  * well under a minute at 600k iterations. The real protections are (1) the
  * Keychain itself (hardware-backed, this-device-only, readable only while
  * unlocked) and (2) the online lockout below. The KDF only stops the stored
- * value from being the PIN or a trivially reversible digest of it. Because the
- * iteration count is stored with each record, a later release can raise it
- * (verifyPin re-hashes on success when the stored count is lower).
+ * value from being the PIN or a trivially reversible digest of it.
  *
  * Lockout: every 5th consecutive wrong PIN locks entry for 60 s, doubling with
- * each further lockout (120 s, 240 s, ...) up to 15 min. The failure counter
- * and the lock-until time persist in SecureStore, so killing the app does not
- * reset them; a correct PIN resets both.
+ * each further lockout (120 s, 240 s, ...) up to 15 min. A correct PIN resets
+ * everything.
+ *
+ * Lockout clock: the lock is stored as REMAINING time, not as a wall-clock
+ * deadline, and counts down only on the in-process monotonic clock
+ * (performance.now) while the app runs. Changing the device clock therefore
+ * has no effect, and the countdown pauses while the app is closed: killing the
+ * app or moving the clock forward and relaunching never ends a lockout early.
+ * Progress is saved by checkpointLockout() (called when the app goes to the
+ * background) and on each attempt; progress since the last save is lost if the
+ * app is killed, which only makes the lock longer. Residual risk: none from the
+ * clock; a determined child can still wait out each lockout. Parents can also
+ * lock Date & Time with Screen Time (the Security screen says so).
+ *
+ * Crash safety: the failure count is incremented BEFORE the PIN is checked
+ * (killing the app mid-check cannot buy a free try). SECURE_KEYS.pinLockedUntil
+ * holds "<failure count>:<remaining ms>" for the lock that belongs to that
+ * count. A count that is a multiple of 5 with no matching lock record (the app
+ * died between the two writes, or the record was removed) is treated as locked
+ * for the full duration from now.
  *
  * Secure-storage readiness: lib/db/client.ts resolves even when the
  * fresh-install Keychain reset failed (e.g. the device was locked), so a stale
@@ -51,14 +70,10 @@
  * The device-auth reset is the explicit recovery: after authentication it
  * clears SECURE_KEYS and retries the readiness check before writing.
  *
- * Clock limitation: React Native has no monotonic clock that survives an app
- * restart, so the persisted lock-until is wall-clock time. Someone who moves
- * the device clock forward and then relaunches the app can end a lockout early.
- * Mitigations: (a) the failure counter persists regardless, so each later
- * lockout is longer; (b) within one app process a monotonic deadline
- * (performance.now) is enforced as well, so changing the clock while the app
- * stays alive does not help; (c) a lock-until further in the future than the
- * lockout it belongs to (clock moved backwards) is clamped to that duration.
+ * Device-auth reset ("Forgot PIN") is open to anyone who can pass Touch ID /
+ * Face ID or knows the iPad passcode. No new secret exists to prevent that, so
+ * every reset is recorded (PIN_RESET_AT_KEY) and admins see a banner until one
+ * acknowledges it; the UI tells parents to keep the passcode from children.
  */
 import 'react-native-get-random-values'
 import { pbkdf2Async } from '@noble/hashes/pbkdf2'
@@ -71,8 +86,11 @@ import * as SecureStore from 'expo-secure-store'
 import type { DeviceAuthResult } from './auth/biometric'
 import { assertSecureReady, clearSecureKeys, SECURE_KEYS } from './db/kv'
 
-/** Current PBKDF2 iteration count for new records. See the header for the reasoning. */
+/** PBKDF2 iterations for new records. Raise after on-device timing; see the header. */
 export const PIN_KDF_ITERATIONS = 1200
+/** Stored records outside this range are treated as corrupt. */
+export const PIN_KDF_MIN_ITERATIONS = 1_000
+export const PIN_KDF_MAX_ITERATIONS = 10_000_000
 export const PIN_KDF_ALGORITHM = 'pbkdf2-sha256'
 const SALT_BYTES = 16
 const KEY_BYTES = 32
@@ -80,6 +98,13 @@ const KEY_BYTES = 32
 export const MAX_ATTEMPTS_BEFORE_LOCKOUT = 5
 export const BASE_LOCKOUT_MS = 60_000
 export const MAX_LOCKOUT_MS = 15 * 60_000
+
+/**
+ * UTC ISO-8601 time of the last device-auth PIN reset, until an admin
+ * acknowledges it. Not in SECURE_KEYS (lib/db/kv.ts is owned elsewhere);
+ * clearSecureKeys() should delete it too -- see the PR notes.
+ */
+export const PIN_RESET_AT_KEY = 'openslate.parental_pin_reset_at'
 
 const storeOptions = (): SecureStore.SecureStoreOptions => ({
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
@@ -89,6 +114,8 @@ export type VerifyResult =
   | { ok: true }
   | { ok: false; attemptsLeft: number }
   | { locked: true; unlockAtMs: number }
+
+export type ChangePinResult = { ok: true } | Exclude<VerifyResult, { ok: true }>
 
 /** Narrow a verify/change result to success. */
 export function isPinOk<T extends VerifyResult | ChangePinResult>(r: T): r is Extract<T, { ok: true }> {
@@ -118,6 +145,14 @@ export class SecureStoreNotReadyError extends Error {
   }
 }
 
+/** The stored PIN record cannot be parsed. "Forgot PIN" (device auth) replaces it. */
+export class PinRecordUnreadableError extends Error {
+  constructor() {
+    super('The stored PIN record is unreadable')
+    this.name = 'PinRecordUnreadableError'
+  }
+}
+
 /** Gate for every PIN write: see "Secure-storage readiness" above. */
 async function ensureSecureReady(): Promise<void> {
   try {
@@ -126,14 +161,6 @@ async function ensureSecureReady(): Promise<void> {
     await assertSecureReady(await getDb())
   } catch (err) {
     throw new SecureStoreNotReadyError(err)
-  }
-}
-
-/** The stored PIN record cannot be parsed. "Forgot PIN" (device auth) replaces it. */
-export class PinRecordUnreadableError extends Error {
-  constructor() {
-    super('The stored PIN record is unreadable')
-    this.name = 'PinRecordUnreadableError'
   }
 }
 
@@ -160,12 +187,14 @@ export function lockoutMsFor(failedAttempts: number): number {
   return Math.min(BASE_LOCKOUT_MS * 2 ** (lockouts - 1), MAX_LOCKOUT_MS)
 }
 
+const isLockBoundary = (failed: number) => failed > 0 && failed % MAX_ATTEMPTS_BEFORE_LOCKOUT === 0
+
 // ---- clocks (replaceable in tests) -----------------------------------------
 
 export interface PinClock {
-  /** Wall-clock epoch ms (persisted). */
+  /** Wall-clock epoch ms: only for display and the reset timestamp. */
   wall(): number
-  /** Monotonic ms within this process (never persisted). */
+  /** Monotonic ms within this process: drives the lockout countdown. */
   mono(): number
 }
 
@@ -179,9 +208,6 @@ let clock: PinClock = defaultClock
 export function setPinClockForTests(c: PinClock | null): void {
   clock = c ?? defaultClock
 }
-
-// In-process monotonic lock deadline (see "Clock limitation" above).
-let monoLockedUntil = 0
 
 // ---- serialisation: one PIN operation at a time -----------------------------
 
@@ -204,19 +230,19 @@ function encodeRecord(r: PinRecord): string {
   return `${PIN_KDF_ALGORITHM}$${r.iterations}$${bytesToHex(r.salt)}$${bytesToHex(r.key)}`
 }
 
-function decodeRecord(s: string): PinRecord {
+/** Exported for tests. Throws PinRecordUnreadableError for anything malformed. */
+export function decodePinRecord(s: string): PinRecord {
   const parts = s.split('$')
   if (parts.length !== 4 || parts[0] !== PIN_KDF_ALGORITHM) throw new PinRecordUnreadableError()
+  // Digits only: Number() would accept '1e3', '0x10', ' 12', '1.0'.
+  if (!/^[0-9]{1,8}$/.test(parts[1])) throw new PinRecordUnreadableError()
   const iterations = Number(parts[1])
-  if (!Number.isSafeInteger(iterations) || iterations < 1) throw new PinRecordUnreadableError()
-  try {
-    const salt = hexToBytes(parts[2])
-    const key = hexToBytes(parts[3])
-    if (salt.length < SALT_BYTES || key.length !== KEY_BYTES) throw new PinRecordUnreadableError()
-    return { iterations, salt, key }
-  } catch {
-    throw new PinRecordUnreadableError()
-  }
+  if (iterations < PIN_KDF_MIN_ITERATIONS || iterations > PIN_KDF_MAX_ITERATIONS) throw new PinRecordUnreadableError()
+  if (!/^(?:[0-9a-f]{2})+$/.test(parts[2]) || !/^(?:[0-9a-f]{2})+$/.test(parts[3])) throw new PinRecordUnreadableError()
+  const salt = hexToBytes(parts[2])
+  const key = hexToBytes(parts[3])
+  if (salt.length < SALT_BYTES || key.length !== KEY_BYTES) throw new PinRecordUnreadableError()
+  return { iterations, salt, key }
 }
 
 function randomSalt(): Uint8Array {
@@ -246,7 +272,7 @@ async function matches(pin: string, record: PinRecord): Promise<boolean> {
 
 async function readRecord(): Promise<PinRecord | null> {
   const raw = await SecureStore.getItemAsync(SECURE_KEYS.pinHash)
-  return raw ? decodeRecord(raw) : null
+  return raw ? decodePinRecord(raw) : null
 }
 
 async function writeRecord(pin: string): Promise<void> {
@@ -255,44 +281,58 @@ async function writeRecord(pin: string): Promise<void> {
 
 async function readFailed(): Promise<number> {
   const raw = await SecureStore.getItemAsync(SECURE_KEYS.pinFailedAttempts)
-  const n = raw == null ? 0 : Number(raw)
-  return Number.isSafeInteger(n) && n > 0 ? n : 0
+  if (raw == null || !/^[0-9]{1,9}$/.test(raw)) return 0
+  return Number(raw)
 }
 
-async function readLockedUntil(): Promise<number | null> {
-  const raw = await SecureStore.getItemAsync(SECURE_KEYS.pinLockedUntil)
-  if (!raw) return null
-  const t = Date.parse(raw)
-  return Number.isFinite(t) ? t : null
+interface LockRecord {
+  count: number
+  remainingMs: number
+}
+
+function parseLock(raw: string | null): LockRecord | null {
+  const m = raw ? /^([0-9]{1,9}):([0-9]{1,9})$/.exec(raw) : null
+  return m ? { count: Number(m[1]), remainingMs: Number(m[2]) } : null
+}
+
+async function writeLock(count: number, remainingMs: number): Promise<void> {
+  await SecureStore.setItemAsync(
+    SECURE_KEYS.pinLockedUntil,
+    `${count}:${Math.max(0, Math.ceil(remainingMs))}`,
+    storeOptions(),
+  )
+}
+
+/** The lock in force in this process, anchored to the monotonic clock. */
+let anchor: { count: number; remainingAtAnchor: number; monoAtAnchor: number } | null = null
+
+const remainingOf = (a: NonNullable<typeof anchor>) => a.remainingAtAnchor - (clock.mono() - a.monoAtAnchor)
+
+/**
+ * Remaining lockout ms for the current failure count (0 when unlocked). Loads
+ * and clamps the persisted record on first use in this process; persists a
+ * full lock when the count is at a boundary with no matching record.
+ * `persist` false keeps it read-only (status display).
+ */
+async function lockRemaining(failed: number, persist: boolean): Promise<number> {
+  if (!anchor || anchor.count !== failed) {
+    const rec = parseLock(await SecureStore.getItemAsync(SECURE_KEYS.pinLockedUntil))
+    if (!isLockBoundary(failed)) {
+      anchor = null
+      return 0
+    }
+    const full = lockoutMsFor(failed)
+    const remaining = rec && rec.count === failed ? Math.min(rec.remainingMs, full) : full
+    anchor = { count: failed, remainingAtAnchor: remaining, monoAtAnchor: clock.mono() }
+    if (persist && !(rec && rec.count === failed && rec.remainingMs <= full)) await writeLock(failed, remaining)
+  }
+  return Math.max(0, remainingOf(anchor))
 }
 
 async function clearLockout(): Promise<void> {
-  monoLockedUntil = 0
+  anchor = null
   await SecureStore.deleteItemAsync(SECURE_KEYS.pinFailedAttempts)
   await SecureStore.deleteItemAsync(SECURE_KEYS.pinLockedUntil)
-}
-
-/**
- * The active lock deadline (wall-clock ms), or null when entry is allowed.
- * Applies the in-process monotonic deadline and clamps a deadline pushed too
- * far out by the clock moving backwards.
- */
-async function activeLock(failed: number): Promise<number | null> {
-  const now = clock.wall()
-  const mono = clock.mono()
-  const monoRemaining = monoLockedUntil - mono
-  let until = await readLockedUntil()
-
-  if (until != null) {
-    const duration = lockoutMsFor(failed) || BASE_LOCKOUT_MS
-    if (until - now > duration) {
-      until = now + duration
-      await SecureStore.setItemAsync(SECURE_KEYS.pinLockedUntil, new Date(until).toISOString(), storeOptions())
-    }
-  }
-  const wallRemaining = until == null ? 0 : until - now
-  const remaining = Math.max(wallRemaining, monoRemaining)
-  return remaining > 0 ? now + remaining : null
 }
 
 // ---- public API --------------------------------------------------------------
@@ -315,12 +355,10 @@ export async function hasPinOrUnknown(): Promise<boolean> {
 }
 
 /**
- * True when onboarding has finished but this device holds no PIN, e.g. after
- * restoring a backup to a new iPad (Keychain items are this-device-only), or
- * after clearSecureKeys(). This is not an attack and not an error, but the UI
- * must route to PIN setup rather than treat "no PIN" as "admin unlocked":
- * ParentalLock asks for device authentication before letting anyone set the
- * first PIN in this state.
+ * Informational: onboarding has finished but this device holds no PIN (e.g.
+ * restored to a new iPad; Keychain items are this-device-only). The gates do
+ * not special-case this (no PIN means nothing is gated); the More tab shows a
+ * "set a PIN" banner instead when the household has a child.
  */
 export async function needsPinSetup(onboardingComplete: boolean): Promise<boolean> {
   return onboardingComplete && !(await hasPin())
@@ -328,7 +366,8 @@ export async function needsPinSetup(onboardingComplete: boolean): Promise<boolea
 
 /**
  * Set the first PIN. Rejects with PinAlreadySetError when one exists (use
- * changePin, or resetPinWithDeviceAuth when it is forgotten).
+ * changePin, or the device-auth reset when it is forgotten). Callers enforce
+ * who may do this (lib/pin-guard.ts canManagePin).
  */
 export function setPin(pin: string): Promise<void> {
   return serial(async () => {
@@ -340,13 +379,41 @@ export function setPin(pin: string): Promise<void> {
   })
 }
 
+/** Read-only lockout status for display: { unlockAtMs } while locked, else null. */
+export function getLockout(): Promise<{ unlockAtMs: number } | null> {
+  return serial(async () => {
+    if (!(await hasPin())) return null
+    const remaining = await lockRemaining(await readFailed(), false)
+    return remaining > 0 ? { unlockAtMs: clock.wall() + remaining } : null
+  })
+}
+
+/**
+ * Save lockout countdown progress (call when the app goes to the background).
+ * Never throws.
+ */
+export function checkpointLockout(): Promise<void> {
+  return serial(async () => {
+    try {
+      if (!anchor) return
+      const remaining = Math.max(0, remainingOf(anchor))
+      await ensureSecureReady()
+      await writeLock(anchor.count, remaining)
+      anchor = { count: anchor.count, remainingAtAnchor: remaining, monoAtAnchor: clock.mono() }
+    } catch {
+      // Unsaved progress only makes the lock longer.
+    }
+  })
+}
+
 /**
  * Verify a PIN attempt.
- * - No PIN set: { ok: true } (the gate is open; see needsPinSetup).
+ * - No PIN set: { ok: true } (nothing is gated).
  * - Locked out: { locked: true, unlockAtMs } without checking the PIN.
  * - Wrong PIN: { ok: false, attemptsLeft }, or { locked: true, ... } when this
  *   failure starts a lockout.
- * Rejects with PinRecordUnreadableError when the stored record is corrupt.
+ * Rejects with PinRecordUnreadableError when the stored record is corrupt,
+ * SecureStoreNotReadyError when secure storage is not ready.
  */
 export function verifyPin(pin: string): Promise<VerifyResult> {
   return serial(() => verifyUnlocked(pin))
@@ -358,8 +425,16 @@ async function verifyUnlocked(pin: string): Promise<VerifyResult> {
   await ensureSecureReady()
 
   const failed = await readFailed()
-  const lockedUntil = await activeLock(failed)
-  if (lockedUntil != null) return { locked: true, unlockAtMs: lockedUntil }
+  const remaining = await lockRemaining(failed, true)
+  if (remaining > 0) {
+    // Save countdown progress on every refused attempt as well.
+    await writeLock(failed, remaining)
+    return { locked: true, unlockAtMs: clock.wall() + remaining }
+  }
+
+  // Count the attempt before checking it (see "Crash safety").
+  const nowFailed = failed + 1
+  await SecureStore.setItemAsync(SECURE_KEYS.pinFailedAttempts, String(nowFailed), storeOptions())
 
   if (isValidPin(pin) && (await matches(pin, record))) {
     await clearLockout()
@@ -367,23 +442,19 @@ async function verifyUnlocked(pin: string): Promise<VerifyResult> {
     return { ok: true }
   }
 
-  const nowFailed = failed + 1
-  await SecureStore.setItemAsync(SECURE_KEYS.pinFailedAttempts, String(nowFailed), storeOptions())
-  const lockMs = nowFailed % MAX_ATTEMPTS_BEFORE_LOCKOUT === 0 ? lockoutMsFor(nowFailed) : 0
-  if (lockMs > 0) {
-    const unlockAtMs = clock.wall() + lockMs
-    monoLockedUntil = clock.mono() + lockMs
-    await SecureStore.setItemAsync(SECURE_KEYS.pinLockedUntil, new Date(unlockAtMs).toISOString(), storeOptions())
-    return { locked: true, unlockAtMs }
+  if (isLockBoundary(nowFailed)) {
+    const lockMs = lockoutMsFor(nowFailed)
+    await writeLock(nowFailed, lockMs)
+    anchor = { count: nowFailed, remainingAtAnchor: lockMs, monoAtAnchor: clock.mono() }
+    return { locked: true, unlockAtMs: clock.wall() + lockMs }
   }
   return { ok: false, attemptsLeft: MAX_ATTEMPTS_BEFORE_LOCKOUT - (nowFailed % MAX_ATTEMPTS_BEFORE_LOCKOUT) }
 }
 
-export type ChangePinResult = { ok: true } | Exclude<VerifyResult, { ok: true }>
-
 /**
  * Replace the PIN after verifying the old one (wrong guesses count toward the
- * lockout). With no PIN set this behaves like setPin.
+ * lockout). With no PIN set this behaves like setPin. Callers enforce who may
+ * do this (canManagePin).
  */
 export function changePin(oldPin: string, newPin: string): Promise<ChangePinResult> {
   return serial(async () => {
@@ -398,8 +469,9 @@ export function changePin(oldPin: string, newPin: string): Promise<ChangePinResu
 }
 
 /**
- * Delete the PIN and its lockout state. Callers must have verified the PIN (or
- * device authentication) first; this function does not.
+ * Delete the PIN and its lockout state. Callers must have verified the PIN
+ * first and enforce who may do this; this function does not. The reset notice
+ * is kept so admins still see an unacknowledged reset.
  */
 export function removePin(): Promise<void> {
   return serial(async () => {
@@ -408,6 +480,18 @@ export function removePin(): Promise<void> {
     await SecureStore.deleteItemAsync(SECURE_KEYS.pinSalt)
     await clearLockout()
   })
+}
+
+/** The last unacknowledged device-auth reset, or null. */
+export async function getPinResetNotice(): Promise<{ resetAtMs: number } | null> {
+  const raw = await SecureStore.getItemAsync(PIN_RESET_AT_KEY)
+  const t = raw ? Date.parse(raw) : NaN
+  return Number.isFinite(t) ? { resetAtMs: t } : null
+}
+
+/** Clear the reset notice. The UI calls this only for an admin member. */
+export async function acknowledgePinReset(): Promise<void> {
+  await SecureStore.deleteItemAsync(PIN_RESET_AT_KEY)
 }
 
 /**
@@ -426,7 +510,7 @@ async function ensureReadyForReset(): Promise<void> {
     } catch {
       // A locked Keychain; the check below reports it.
     }
-    monoLockedUntil = 0
+    anchor = null
     await ensureSecureReady()
   }
 }
@@ -443,8 +527,9 @@ export const RESET_GRANT_TTL_MS = 5 * 60_000
 /**
  * "Forgot PIN": authenticate the device owner (Touch ID / Face ID, falling
  * back to the device passcode), then hand back a single-use grant that sets a
- * new PIN without the old one. Also clears any lockout. Split in two so the UI
- * can authenticate first and collect the new PIN afterwards.
+ * new PIN without the old one. Clears any lockout and records the reset time
+ * (PIN_RESET_AT_KEY) for the admin banner. Split in two so the UI can
+ * authenticate first and collect the new PIN afterwards.
  */
 export async function authorizePinReset(promptMessage = 'Reset your parental PIN'): Promise<AuthorizeResetResult> {
   const { authenticateWithDevice } = await import('./auth/biometric')
@@ -461,6 +546,8 @@ export async function authorizePinReset(promptMessage = 'Reset your parental PIN
         if (!isValidPin(pin)) throw new InvalidPinError()
         await ensureReadyForReset()
         used = true
+        // Record first: a reset must never go unnoticed.
+        await SecureStore.setItemAsync(PIN_RESET_AT_KEY, new Date(clock.wall()).toISOString(), storeOptions())
         await writeRecord(pin)
         await clearLockout()
       }),

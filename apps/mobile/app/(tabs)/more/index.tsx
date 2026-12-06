@@ -9,6 +9,7 @@ import { useAppTheme } from '../../../theme'
 import { ScreenContainer } from '../../../components/layout/ScreenContainer'
 import { TwoPane, useTwoPane } from '../../../components/layout/TwoPane'
 import { MemberPickerSheet } from '../../../components/household/MemberPickerSheet'
+import { PinNoticeBanner } from '../../../components/PinNoticeBanner'
 import { DETAIL_MIN_WIDTH } from '../../../lib/layout'
 import ProfileScreen from '../../settings/profile'
 import HouseholdSettingsScreen from '../../settings/household'
@@ -166,6 +167,7 @@ export default function MoreScreen() {
   const renderMenu = (split: boolean) => (
     <>
       <Text style={styles.screenTitle}>More</Text>
+      <PinNoticeBanner suggestPin />
 
       {sections.map((section) => (
         <View key={section.title} style={styles.section}>

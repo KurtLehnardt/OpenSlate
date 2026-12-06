@@ -459,7 +459,12 @@ export default function OnboardingScreen() {
       <>
         <Text style={styles.body}>
           A 4-6 digit PIN protects parent-only actions: adding members, approving rewards and switching to a
-          parent profile. It is stored only on this iPad. This step is optional.
+          parent profile. It is stored only on this iPad. This step is optional: without a PIN nothing is
+          locked.
+        </Text>
+        <Text style={styles.hint}>
+          Anyone who knows the iPad passcode (or has a fingerprint enrolled in Touch ID) can reset this PIN, so
+          keep the passcode private from children.
         </Text>
         {pinField('PIN', pinFirst, setPinFirst)}
         {pinField('Enter the PIN again', pinConfirm, setPinConfirm)}

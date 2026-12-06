@@ -5,8 +5,18 @@ vi.mock('expo-secure-store', () => ({
   deleteItemAsync: async () => undefined,
 }))
 
-const { createMemberSwitchGuard, decideActionGate, isAdminMember, memberSwitchNeedsPin, registerPinPrompter, requestPin } =
-  await import('./pin-guard')
+const {
+  ADMIN_AUTO_LOCK_MS,
+  canManagePin,
+  createMemberSwitchGuard,
+  decideActionGate,
+  isAdminMember,
+  memberSwitchNeedsPin,
+  pinBanners,
+  registerPinPrompter,
+  requestPin,
+  shouldAutoLock,
+} = await import('./pin-guard')
 
 type Role = 'admin' | 'member' | 'child'
 const m = (role: Role, name = role) => ({ id: name, name, role }) as never
@@ -75,6 +85,42 @@ describe('createMemberSwitchGuard', () => {
   })
 })
 
+describe('requestPin timeout', () => {
+  it('denies and aborts the host after the timeout, so a request never hangs', async () => {
+    vi.useFakeTimers()
+    try {
+      let aborted = false
+      const un = registerPinPrompter(
+        (_t, signal) =>
+          new Promise<boolean>(() => {
+            signal.addEventListener('abort', () => {
+              aborted = true
+            })
+          }),
+      )
+      const r = requestPin('t', 1_000)
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(await r).toBe(false)
+      expect(aborted).toBe(true)
+      un()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a prompt that answers in time wins and the timer is cleared', async () => {
+    vi.useFakeTimers()
+    try {
+      const un = registerPinPrompter(async () => true)
+      expect(await requestPin('t', 1_000)).toBe(true)
+      expect(vi.getTimerCount()).toBe(0)
+      un()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
 describe('requestPin', () => {
   it('denies with no host, on a false answer and on a throw', async () => {
     expect(await requestPin()).toBe(false)
@@ -107,10 +153,50 @@ describe('isAdminMember', () => {
 })
 
 describe('decideActionGate', () => {
-  it('verifies when a PIN is set, routes onboarded devices without one to setup, else opens', () => {
-    expect(decideActionGate(true, true)).toBe('verify')
-    expect(decideActionGate(true, false)).toBe('verify')
-    expect(decideActionGate(false, true)).toBe('setup')
-    expect(decideActionGate(false, false)).toBe('open')
+  it('one rule: verify when a PIN is set, otherwise open', () => {
+    expect(decideActionGate(true)).toBe('verify')
+    expect(decideActionGate(false)).toBe('open')
+  })
+
+  it('matches the member-switch rule: no PIN gates nothing', () => {
+    expect(memberSwitchNeedsPin({ role: 'admin' }, { role: 'child' }, false)).toBe(false)
+    expect(decideActionGate(false)).toBe('open')
+  })
+})
+
+describe('canManagePin', () => {
+  it('allows anyone during onboarding, then only admins', () => {
+    expect(canManagePin(false, null)).toBe(true)
+    expect(canManagePin(true, { role: 'admin' })).toBe(true)
+    expect(canManagePin(true, { role: 'member' })).toBe(false)
+    expect(canManagePin(true, { role: 'child' })).toBe(false)
+    expect(canManagePin(true, null)).toBe(false)
+  })
+})
+
+describe('pinBanners', () => {
+  const base = { isAdmin: true, pinSet: true, hasChild: true, resetAtMs: null, noPinDismissed: false }
+  it('shows the reset notice to admins only', () => {
+    expect(pinBanners({ ...base, resetAtMs: 1 }).resetNotice).toBe(true)
+    expect(pinBanners({ ...base, resetAtMs: 1, isAdmin: false }).resetNotice).toBe(false)
+    expect(pinBanners(base).resetNotice).toBe(false)
+  })
+  it('suggests a PIN when none is set and there is a child, until dismissed', () => {
+    expect(pinBanners({ ...base, pinSet: false }).noPin).toBe(true)
+    expect(pinBanners({ ...base, pinSet: false, isAdmin: false }).noPin).toBe(true)
+    expect(pinBanners({ ...base, pinSet: false, hasChild: false }).noPin).toBe(false)
+    expect(pinBanners({ ...base, pinSet: false, noPinDismissed: true }).noPin).toBe(false)
+    expect(pinBanners(base).noPin).toBe(false)
+  })
+})
+
+describe('shouldAutoLock', () => {
+  it('drops an admin after the threshold only when a PIN is set', () => {
+    expect(ADMIN_AUTO_LOCK_MS).toBe(120_000)
+    expect(shouldAutoLock({ pinSet: true, isAdmin: true, awayMs: 120_000 })).toBe(true)
+    expect(shouldAutoLock({ pinSet: true, isAdmin: true, awayMs: 119_999 })).toBe(false)
+    expect(shouldAutoLock({ pinSet: false, isAdmin: true, awayMs: 1e9 })).toBe(false)
+    expect(shouldAutoLock({ pinSet: true, isAdmin: false, awayMs: 1e9 })).toBe(false)
+    expect(shouldAutoLock({ pinSet: true, isAdmin: true, awayMs: 10_000, thresholdMs: 5_000 })).toBe(true)
   })
 })

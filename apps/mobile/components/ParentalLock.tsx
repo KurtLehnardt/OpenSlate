@@ -2,12 +2,11 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   View, Text, TouchableOpacity, Modal, StyleSheet, ActivityIndicator, ScrollView,
 } from 'react-native'
-import { getDb } from '../lib/db/client'
-import { KV_KEYS, kvGet } from '../lib/db/kv'
-import { isDeviceAuthAvailable, type DeviceAuthFailure } from '../lib/auth/biometric'
+import { type DeviceAuthFailure } from '../lib/auth/biometric'
+import { createAfterDismiss } from '../lib/after-dismiss'
 import {
-  authorizePinReset, hasPinOrUnknown, isValidPin, PinRecordUnreadableError, SecureStoreNotReadyError,
-  setPin as storeFirstPin, verifyPin, type PinResetGrant,
+  authorizePinReset, getLockout, hasPinOrUnknown, isValidPin, PinRecordUnreadableError,
+  SecureStoreNotReadyError, verifyPin, type PinResetGrant,
 } from '../lib/pin'
 import { decideActionGate } from '../lib/pin-guard'
 import { logError } from '../lib/logger'
@@ -17,29 +16,23 @@ interface ParentalLockProps {
   visible: boolean
   /** Modal title — defaults to "Parental Lock" */
   title?: string
+  /**
+   * Called once the PIN is verified (or immediately when no PIN is set), and
+   * only AFTER the lock's own modal has been dismissed, so the caller may open
+   * another modal right away.
+   */
   onUnlock: () => void
+  /** Called after the lock's modal has been dismissed. */
   onCancel: () => void
 }
 
 type Mode =
   | { kind: 'checking' }
   | { kind: 'enter' }
-  /** Onboarded but this device has no PIN (e.g. restored to a new iPad). */
-  | { kind: 'setup-intro' }
-  /** Choosing a new PIN: first entry, then confirmation. */
-  | { kind: 'new'; step: 'first' | 'confirm'; first?: string; grant: PinResetGrant | null }
+  /** "Forgot PIN": device auth passed; choosing a new PIN (first entry, then confirmation). */
+  | { kind: 'new'; step: 'first' | 'confirm'; first?: string; grant: PinResetGrant }
 
 const MAX_LEN = 6
-
-/** Read the onboarding flag. When the database cannot be read, assume onboarded (the stricter path). */
-async function readOnboardingComplete(): Promise<boolean> {
-  try {
-    return (await kvGet(await getDb(), KV_KEYS.onboardingComplete)) === '1'
-  } catch (err) {
-    logError('parental-lock', err, { step: 'read-onboarding' })
-    return true
-  }
-}
 
 function deviceAuthMessage(reason: DeviceAuthFailure): string | null {
   switch (reason) {
@@ -57,10 +50,9 @@ function formatWait(ms: number): string {
 }
 
 /**
- * PIN entry modal for child-restricted actions. The PIN lives on this device
- * only (lib/pin.ts). With no PIN set the gate opens, except after onboarding,
- * where the person at the gate must first set one (after device
- * authentication when the iPad has a passcode).
+ * PIN entry modal for parent-only actions. The PIN lives on this device only
+ * (lib/pin.ts). One rule (lib/pin-guard.ts): with no PIN set the lock opens
+ * without showing anything; with a PIN set it must be entered.
  */
 export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onUnlock, onCancel }: ParentalLockProps) {
   const { accent, colors } = useAppTheme()
@@ -70,32 +62,56 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
   const [message, setMessage] = useState<string | null>(null)
   const [unlockAt, setUnlockAt] = useState<number | null>(null)
   const [now, setNow] = useState(() => Date.now())
-  const unlockedRef = useRef(false)
+  const [closing, setClosing] = useState(false)
+  const settledRef = useRef(false)
+  const shownRef = useRef(false)
+  const [afterDismiss] = useState(() => createAfterDismiss())
+  useEffect(() => () => afterDismiss.cancel(), [afterDismiss])
 
-  // Decide what to show each time the modal opens.
+  const modalVisible = visible && !closing && (mode.kind === 'enter' || mode.kind === 'new')
+  useEffect(() => {
+    if (modalVisible) shownRef.current = true
+  }, [modalVisible])
+
+  /** Settle once: hide our modal first when it is up, then call back after it is gone. */
+  const settle = useCallback((fn: () => void) => {
+    if (settledRef.current) return
+    settledRef.current = true
+    setPin('')
+    if (!shownRef.current) {
+      fn()
+      return
+    }
+    setClosing(true)
+    afterDismiss.arm(() => {
+      shownRef.current = false
+      fn()
+    })
+  }, [afterDismiss])
+
+  // Decide what to show each time the lock opens.
   useEffect(() => {
     if (!visible) return
     let cancelled = false
-    unlockedRef.current = false
+    settledRef.current = false
+    setClosing(false)
     setPin('')
     setMessage(null)
     setUnlockAt(null)
     setMode({ kind: 'checking' })
     ;(async () => {
       try {
-        const gate = decideActionGate(await hasPinOrUnknown(), await readOnboardingComplete())
-        if (gate === 'verify') {
-          if (!cancelled) setMode({ kind: 'enter' })
+        if (decideActionGate(await hasPinOrUnknown()) === 'open') {
+          if (!cancelled) settle(onUnlock)
           return
         }
-        if (gate === 'setup') {
-          if (!cancelled) setMode({ kind: 'setup-intro' })
-          return
+        const lock = await getLockout().catch(() => null)
+        if (cancelled) return
+        if (lock) {
+          setUnlockAt(lock.unlockAtMs)
+          setNow(Date.now())
         }
-        if (!cancelled && !unlockedRef.current) {
-          unlockedRef.current = true
-          onUnlock()
-        }
+        setMode({ kind: 'enter' })
       } catch (err) {
         logError('parental-lock', err, { step: 'open' })
         if (!cancelled) {
@@ -123,18 +139,7 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
     return () => clearInterval(id)
   }, [unlockAt])
 
-  const finish = useCallback(() => {
-    setPin('')
-    if (unlockedRef.current) return
-    unlockedRef.current = true
-    onUnlock()
-  }, [onUnlock])
-
-  const cancel = () => {
-    setPin('')
-    setMode({ kind: 'checking' })
-    onCancel()
-  }
+  const cancel = () => settle(onCancel)
 
   const submitEntered = async (value: string) => {
     if (!isValidPin(value)) {
@@ -151,7 +156,7 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
         setMessage(null)
       } else if (r.ok) {
         setMessage(null)
-        finish()
+        settle(onUnlock)
       } else {
         setMessage(`Incorrect PIN. ${r.attemptsLeft} ${r.attemptsLeft === 1 ? 'try' : 'tries'} left before a lockout.`)
       }
@@ -168,23 +173,13 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
     }
   }
 
-  /** Device auth, then choose a new PIN. Used for "Forgot PIN?" and first-time setup after onboarding. */
-  const startDeviceAuthFlow = async (prompt: string, allowWithoutPasscode: boolean) => {
+  /** "Forgot PIN?": device authentication (Touch ID / passcode), then choose a new PIN. */
+  const startReset = async () => {
     setBusy(true)
     setMessage(null)
     try {
-      if (allowWithoutPasscode && !(await isDeviceAuthAvailable())) {
-        setPin('')
-        setMode({ kind: 'new', step: 'first', grant: null })
-        return
-      }
-      const grant = await authorizePinReset(prompt)
+      const grant = await authorizePinReset('Reset your parental PIN')
       if (!grant.ok) {
-        if (grant.reason === 'unavailable' && allowWithoutPasscode) {
-          setPin('')
-          setMode({ kind: 'new', step: 'first', grant: null })
-          return
-        }
         setMessage(deviceAuthMessage(grant.reason))
         return
       }
@@ -216,26 +211,24 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
     }
     setBusy(true)
     try {
-      if (mode.grant) await mode.grant.setNewPin(value)
-      else await storeFirstPin(value)
+      await mode.grant.setNewPin(value)
       setMessage(null)
-      finish()
+      settle(onUnlock)
     } catch (err) {
-      if (!(err instanceof SecureStoreNotReadyError)) logError('parental-lock', err, { step: 'set-new' })
+      if (!(err instanceof SecureStoreNotReadyError)) logError('parental-lock', err, { step: 'reset' })
       setPin('')
       setMessage(
         err instanceof SecureStoreNotReadyError
           ? 'Secure storage is not ready. Unlock the iPad and try again.'
           : 'Could not save the PIN. Please try again.'
       )
-      setMode({ kind: hasPinFallback(mode) })
+      setMode({ kind: 'enter' })
     } finally {
       setBusy(false)
     }
   }
 
   const locked = unlockAt != null && now < unlockAt
-  const entering = mode.kind === 'enter' || mode.kind === 'new'
   const onSubmit = () => (mode.kind === 'new' ? submitNew(pin) : submitEntered(pin))
 
   const press = (d: string) => {
@@ -245,74 +238,73 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
   const backspace = () => !busy && setPin((p) => p.slice(0, -1))
 
   const subtitle =
-    mode.kind === 'enter' ? 'Enter PIN to continue'
-      : mode.kind === 'new' ? (mode.step === 'first' ? 'Choose a new 4-6 digit PIN' : 'Enter the new PIN again')
-        : mode.kind === 'setup-intro' ? 'This device has no parental PIN yet. Set one to protect parent-only actions.'
-          : ''
+    mode.kind === 'new'
+      ? (mode.step === 'first' ? 'Choose a new 4-6 digit PIN' : 'Enter the new PIN again')
+      : 'Enter PIN to continue'
 
   return (
-    <Modal visible={visible} transparent animationType="fade" supportedOrientations={['portrait', 'landscape']} onRequestClose={cancel}>
+    <Modal
+      visible={modalVisible}
+      transparent
+      animationType="fade"
+      supportedOrientations={['portrait', 'landscape']}
+      onRequestClose={cancel}
+      onDismiss={() => {
+        shownRef.current = false
+        afterDismiss.dismissed()
+      }}
+    >
       <View style={styles.overlay}>
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
           <View style={[styles.modal, { backgroundColor: colors.surface }]}>
             <Text style={[styles.title, { color: colors.textPrimary }]} accessibilityRole="header">{modalTitle}</Text>
-            {subtitle ? <Text style={[styles.subtitle, { color: colors.textSecondary }]}>{subtitle}</Text> : null}
+            <Text style={[styles.subtitle, { color: colors.textSecondary }]}>{subtitle}</Text>
 
-            {mode.kind === 'checking' && <ActivityIndicator style={styles.spinner} color={accent} />}
-
-            {entering && (
-              <>
+            <View
+              style={styles.dots}
+              accessible
+              accessibilityLabel={`${pin.length} of up to ${MAX_LEN} digits entered`}
+            >
+              {Array.from({ length: MAX_LEN }, (_, i) => (
                 <View
-                  style={styles.dots}
-                  accessible
-                  accessibilityLabel={`${pin.length} of up to ${MAX_LEN} digits entered`}
-                >
-                  {Array.from({ length: MAX_LEN }, (_, i) => (
-                    <View
-                      key={i}
-                      style={[
-                        styles.dot,
-                        { borderColor: colors.borderInput },
-                        i < pin.length && { backgroundColor: accent, borderColor: accent },
-                      ]}
-                    />
-                  ))}
-                </View>
+                  key={i}
+                  style={[
+                    styles.dot,
+                    { borderColor: colors.borderInput },
+                    i < pin.length && { backgroundColor: accent, borderColor: accent },
+                  ]}
+                />
+              ))}
+            </View>
 
-                {locked ? (
-                  <Text style={[styles.message, { color: colors.danger }]} accessibilityLiveRegion="polite">
-                    Too many wrong PINs. Try again in {formatWait((unlockAt ?? 0) - now)}.
-                  </Text>
-                ) : message ? (
-                  <Text style={[styles.message, { color: colors.danger }]} accessibilityLiveRegion="polite">{message}</Text>
-                ) : (
-                  <View style={styles.messageSpacer} />
-                )}
-
-                <View style={styles.keypad}>
-                  {['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'].map((k, i) =>
-                    k === '' ? (
-                      <View key={i} style={styles.key} />
-                    ) : (
-                      <TouchableOpacity
-                        key={i}
-                        style={[styles.key, { backgroundColor: colors.surfaceSecondary }, (busy || locked) && styles.disabled]}
-                        onPress={() => (k === 'del' ? backspace() : press(k))}
-                        disabled={busy || (locked && k !== 'del')}
-                        accessibilityRole="button"
-                        accessibilityLabel={k === 'del' ? 'Delete digit' : k}
-                      >
-                        <Text style={[styles.keyText, { color: colors.textPrimary }]}>{k === 'del' ? '⌫' : k}</Text>
-                      </TouchableOpacity>
-                    ),
-                  )}
-                </View>
-              </>
+            {locked ? (
+              <Text style={[styles.message, { color: colors.danger }]} accessibilityLiveRegion="polite">
+                Too many wrong PINs. Try again in {formatWait((unlockAt ?? 0) - now)}.
+              </Text>
+            ) : message ? (
+              <Text style={[styles.message, { color: colors.danger }]} accessibilityLiveRegion="polite">{message}</Text>
+            ) : (
+              <View style={styles.messageSpacer} />
             )}
 
-            {mode.kind === 'setup-intro' && message ? (
-              <Text style={[styles.message, { color: colors.danger }]}>{message}</Text>
-            ) : null}
+            <View style={styles.keypad}>
+              {['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'].map((k, i) =>
+                k === '' ? (
+                  <View key={i} style={styles.key} />
+                ) : (
+                  <TouchableOpacity
+                    key={i}
+                    style={[styles.key, { backgroundColor: colors.surfaceSecondary }, (busy || locked) && styles.disabled]}
+                    onPress={() => (k === 'del' ? backspace() : press(k))}
+                    disabled={busy || (locked && k !== 'del')}
+                    accessibilityRole="button"
+                    accessibilityLabel={k === 'del' ? 'Delete digit' : k}
+                  >
+                    <Text style={[styles.keyText, { color: colors.textPrimary }]}>{k === 'del' ? '⌫' : k}</Text>
+                  </TouchableOpacity>
+                ),
+              )}
+            </View>
 
             <View style={styles.buttonRow}>
               <TouchableOpacity
@@ -325,39 +317,27 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
                 <Text style={[styles.buttonText, { color: colors.textSecondary }]}>Cancel</Text>
               </TouchableOpacity>
 
-              {mode.kind === 'setup-intro' ? (
-                <TouchableOpacity
-                  style={[styles.button, { backgroundColor: accent }]}
-                  onPress={() => startDeviceAuthFlow('Confirm it is you to set a parental PIN', true)}
-                  disabled={busy}
-                  accessibilityRole="button"
-                  accessibilityLabel="Set PIN"
-                >
-                  {busy ? <ActivityIndicator color={colors.textOnAccent} /> : <Text style={[styles.buttonText, { color: colors.textOnAccent }]}>Set PIN</Text>}
-                </TouchableOpacity>
-              ) : entering ? (
-                <TouchableOpacity
-                  style={[styles.button, { backgroundColor: accent }, (busy || locked || pin.length < 4) && styles.disabled]}
-                  onPress={onSubmit}
-                  disabled={busy || locked || pin.length < 4}
-                  accessibilityRole="button"
-                  accessibilityLabel={mode.kind === 'new' ? (mode.step === 'first' ? 'Next' : 'Save PIN') : 'Unlock'}
-                >
-                  {busy ? (
-                    <ActivityIndicator color={colors.textOnAccent} />
-                  ) : (
-                    <Text style={[styles.buttonText, { color: colors.textOnAccent }]}>
-                      {mode.kind === 'new' ? (mode.step === 'first' ? 'Next' : 'Save') : 'Unlock'}
-                    </Text>
-                  )}
-                </TouchableOpacity>
-              ) : null}
+              <TouchableOpacity
+                style={[styles.button, { backgroundColor: accent }, (busy || locked || pin.length < 4) && styles.disabled]}
+                onPress={onSubmit}
+                disabled={busy || locked || pin.length < 4}
+                accessibilityRole="button"
+                accessibilityLabel={mode.kind === 'new' ? (mode.step === 'first' ? 'Next' : 'Save PIN') : 'Unlock'}
+              >
+                {busy ? (
+                  <ActivityIndicator color={colors.textOnAccent} />
+                ) : (
+                  <Text style={[styles.buttonText, { color: colors.textOnAccent }]}>
+                    {mode.kind === 'new' ? (mode.step === 'first' ? 'Next' : 'Save') : 'Unlock'}
+                  </Text>
+                )}
+              </TouchableOpacity>
             </View>
 
             {mode.kind === 'enter' && (
               <TouchableOpacity
                 style={styles.linkButton}
-                onPress={() => startDeviceAuthFlow('Reset your parental PIN', false)}
+                onPress={startReset}
                 disabled={busy}
                 accessibilityRole="button"
                 accessibilityLabel="Forgot PIN? Reset it with Touch ID or the device passcode"
@@ -372,18 +352,12 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
   )
 }
 
-/** After a failed save, go back to entry when a PIN exists, else to the setup intro. */
-function hasPinFallback(mode: Extract<Mode, { kind: 'new' }>): 'enter' | 'setup-intro' {
-  return mode.grant ? 'enter' : 'setup-intro'
-}
-
 const styles = StyleSheet.create({
   overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)' },
   scroll: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: 16 },
   modal: { borderRadius: 16, padding: 24, width: '100%', maxWidth: 360, alignItems: 'center' },
   title: { fontSize: 20, fontWeight: 'bold', marginBottom: 4 },
   subtitle: { fontSize: 14, marginBottom: 16, textAlign: 'center' },
-  spinner: { marginVertical: 24 },
   dots: { flexDirection: 'row', gap: 12, marginBottom: 8 },
   dot: { width: 14, height: 14, borderRadius: 7, borderWidth: 2 },
   message: { fontSize: 13, textAlign: 'center', marginVertical: 8, minHeight: 18 },
