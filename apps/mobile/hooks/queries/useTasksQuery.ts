@@ -14,8 +14,7 @@ export interface TaskWithCompletions extends TaskRecord {
 }
 
 export function useTasksQuery() {
-  const { household } = useHousehold();
-  const householdTimezone = household?.timezone;
+  const { household, timezone: householdTimezone } = useHousehold();
 
   return useQuery({
     queryKey: ['tasks', household?.id, householdTimezone],

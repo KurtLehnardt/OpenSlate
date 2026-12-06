@@ -3,12 +3,13 @@ import { defineConfig } from 'vitest/config'
 
 // Tests live under lib/, hooks/ and components/ (never app/: expo-router treats every file there as a route).
 export default defineConfig({
-  test: {
-    // lib/utils imports this React Native polyfill, which Node cannot parse; any test that
-    // reaches a repository (generateId) would otherwise fail to load.
+  resolve: {
+    // Repos import lib/utils (generateId), which imports the RN polyfill.
     alias: {
       'react-native-get-random-values': resolve(import.meta.dirname, 'lib/db/testing/rn-random-values-stub.ts'),
     },
+  },
+  test: {
     environment: 'node',
     include: [
       'lib/**/*.test.{ts,tsx}',

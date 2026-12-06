@@ -8,7 +8,7 @@
  * completed_at strings all share one format (UTC, millis, Z), so lexical order
  * is time order.
  */
-import { parseWallClock, toIsoUtc, toWallClock } from './wallclock'
+import { deviceTimeZone, parseWallClock, toIsoUtc, toWallClock } from './wallclock'
 
 export interface DayWindow {
   /** Inclusive start of the household's calendar day, UTC ISO. */
@@ -17,20 +17,22 @@ export interface DayWindow {
   endIso: string
 }
 
-/** `tz` when it is a usable IANA zone, else undefined (device zone). */
-function usableZone(now: Date, tz?: string | null): string | undefined {
-  if (!tz) return undefined
+/** `tz` when it is a usable IANA zone, else the device zone (never throws). */
+function usableZone(now: Date, tz: string): string {
   try {
     toWallClock(now, tz)
     return tz
   } catch {
     // A stale or hand-edited households.timezone must not break the board.
-    return undefined
+    return deviceTimeZone()
   }
 }
 
-/** The calendar day containing `now` in the household zone, as UTC instants. */
-export function householdDayWindow(tz?: string | null, now: Date = new Date()): DayWindow {
+/**
+ * The calendar day containing `now` in `tz` (the household timezone, always
+ * passed explicitly), as UTC instants.
+ */
+export function householdDayWindow(tz: string, now: Date = new Date()): DayWindow {
   const zone = usableZone(now, tz)
   const day = toWallClock(now, zone).slice(0, 10)
   const [y, m, d] = day.split('-').map(Number)
@@ -41,12 +43,8 @@ export function householdDayWindow(tz?: string | null, now: Date = new Date()): 
   }
 }
 
-/** Whether any of `completedAt` (UTC ISO strings) falls on the household's current day. */
-export function isCompletedToday(
-  completedAt: readonly string[],
-  tz?: string | null,
-  now: Date = new Date()
-): boolean {
+/** Whether any of `completedAt` (UTC ISO strings) falls on the current day in `tz`. */
+export function isCompletedToday(completedAt: readonly string[], tz: string, now: Date = new Date()): boolean {
   if (completedAt.length === 0) return false
   const { startIso, endIso } = householdDayWindow(tz, now)
   return completedAt.some((iso) => {

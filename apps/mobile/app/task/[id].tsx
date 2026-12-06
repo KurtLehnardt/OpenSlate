@@ -33,8 +33,7 @@ export default function TaskDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const router = useRouter()
   const queryClient = useQueryClient()
-  const { household, members } = useHousehold()
-  const householdTimezone = household?.timezone
+  const { members, timezone: householdTimezone } = useHousehold()
   const { accent, colors } = useAppTheme()
   const completeTask = useCompleteTask()
   const deleteTask = useDeleteTask()

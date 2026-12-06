@@ -3,7 +3,7 @@
  * under plain node. Widths are in points.
  */
 
-import { toHouseholdTime } from '@skylite/shared'
+import { formatDateForInput, toHouseholdTime } from '@skylite/shared'
 import { DEFAULT_MASTER_WIDTH, DETAIL_MIN_WIDTH, type Breakpoint } from './layout'
 
 export const DAYS_PER_WEEK = 7
@@ -97,6 +97,17 @@ export interface DateRange {
 }
 
 /**
+ * Midnight of `date`'s calendar day as a wall-clock string
+ * ('YYYY-MM-DDT00:00:00'), built from the date fields the calendar shows.
+ * Events query ranges use these (end exclusive), matching how the views read
+ * stored event times; never Date#toISOString(), which shifts the day by the
+ * device's UTC offset.
+ */
+export function localDayStart(date: Date): string {
+  return `${formatDateForInput(date)}T00:00:00`
+}
+
+/**
  * Events query range for the browsed month: the month plus a 7-day buffer on
  * each side for the leading and trailing overflow days.
  */
@@ -107,7 +118,14 @@ export function monthQueryRange(month: Date): DateRange {
   start.setDate(start.getDate() - 7)
   const end = new Date(year, m + 1, 0)
   end.setDate(end.getDate() + 7)
-  return { start: start.toISOString(), end: end.toISOString() }
+  return { start: localDayStart(start), end: localDayStart(end) }
+}
+
+/** Events query range for the week starting `weekStart`: all seven days, end exclusive. */
+export function weekQueryRange(weekStart: Date): DateRange {
+  const start = new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate())
+  const end = new Date(weekStart.getFullYear(), weekStart.getMonth(), weekStart.getDate() + DAYS_PER_WEEK)
+  return { start: localDayStart(start), end: localDayStart(end) }
 }
 
 /**
@@ -121,7 +139,7 @@ export function monthQueryRange(month: Date): DateRange {
 export function dayQueryRange(day: Date): DateRange {
   const start = new Date(day.getFullYear(), day.getMonth(), day.getDate() - 7)
   const end = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 2)
-  return { start: start.toISOString(), end: end.toISOString() }
+  return { start: localDayStart(start), end: localDayStart(end) }
 }
 
 /** True when `inner` lies entirely within `outer`. */
