@@ -1,14 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { ingredientsFromText, ingredientsToText, parseTags, splitLines } from './recipe-form'
+import { ingredientsFromText, ingredientsToText, splitLines } from './recipe-form'
 
 describe('recipe form helpers', () => {
   it('splitLines trims and drops blank lines (CRLF too)', () => {
     expect(splitLines('  a \r\n\r\n b\n   \nc')).toEqual(['a', 'b', 'c'])
     expect(splitLines('')).toEqual([])
-  })
-
-  it('parseTags splits on commas/newlines and dedupes case-insensitively', () => {
-    expect(parseTags('Quick, vegan,, quick \nDinner')).toEqual(['Quick', 'vegan', 'Dinner'])
   })
 
   it('ingredients survive an edit round trip as display text', () => {

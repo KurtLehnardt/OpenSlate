@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -15,12 +15,16 @@ import { getRepos } from '../../lib/db/client';
 import { useCreateRecipe, useUpdateRecipe } from '../../hooks/mutations/useMealMutations';
 import { useAppTheme } from '../../theme';
 import { useContentStyle } from '../../components/layout/ScreenContainer';
+import { ChipSelect } from '../../components/ui/ChipSelect';
+import { useRecipesQuery } from '../../hooks/queries/useRecipesQuery';
 import {
-  ingredientsFromText,
-  ingredientsToText,
-  parseTags,
-  splitLines,
-} from '../../lib/recipe-form';
+  DEFAULT_RECIPE_TAGS,
+  canonicalizeSelection,
+  commitNewOptions,
+  distinctOptions,
+  mergeOptions,
+} from '../../lib/chips';
+import { ingredientsFromText, ingredientsToText, splitLines } from '../../lib/recipe-form';
 import type { RecipeIngredient } from '@skylite/shared';
 
 /**
@@ -45,7 +49,10 @@ export default function RecipeFormScreen() {
   const [description, setDescription] = useState('');
   const [ingredients, setIngredients] = useState('');
   const [instructions, setInstructions] = useState('');
-  const [tags, setTags] = useState('');
+  const [tags, setTags] = useState<string[]>([]);
+  // Text still sitting in the tag '+' input; committed on Save.
+  const tagDraft = useRef('');
+  const { data: allRecipes } = useRecipesQuery();
   const [saving, setSaving] = useState(false);
   const [loaded, setLoaded] = useState(false);
 
@@ -56,14 +63,31 @@ export default function RecipeFormScreen() {
     setDescription(existing.description ?? '');
     setIngredients(ingredientsToText((existing.ingredients as unknown as RecipeIngredient[]) ?? []));
     setInstructions(((existing.instructions as unknown as string[]) ?? []).map(String).join('\n'));
-    setTags((existing.tags ?? []).join(', '));
+    setTags(distinctOptions(existing.tags ?? []));
     setLoaded(true);
   }, [existing, loaded]);
+
+  // Defaults, then every tag in use on any recipe, then this recipe's own tags.
+  const tagOptions = useMemo(
+    () => mergeOptions(DEFAULT_RECIPE_TAGS, (allRecipes ?? []).flatMap((r) => r.tags ?? []), tags),
+    [allRecipes, tags]
+  );
 
   const canSave = title.trim().length > 0 && !saving;
 
   const handleSave = async () => {
     if (!canSave) return;
+    // Tags typed into the '+' input but not added yet still count.
+    let finalTags = tags;
+    if (tagDraft.current.trim()) {
+      const commit = commitNewOptions(tagDraft.current, tagOptions, tags, true);
+      if (commit.error === 'too-long') {
+        Alert.alert('Tag too long', 'Shorten the new tag or clear it, then save again.');
+        return;
+      }
+      finalTags = commit.selected;
+    }
+
     setSaving(true);
     try {
       const input = {
@@ -71,7 +95,8 @@ export default function RecipeFormScreen() {
         description: description.trim() || undefined,
         ingredients: ingredientsFromText(ingredients),
         instructions: splitLines(instructions),
-        tags: parseTags(tags),
+        // Chip spelling, so 'dinner' and 'Dinner' never become two tags.
+        tags: canonicalizeSelection(finalTags, tagOptions),
       };
       if (edit) {
         await updateRecipe.mutateAsync({ id: edit, ...input });
@@ -143,14 +168,17 @@ export default function RecipeFormScreen() {
           multiline
         />
 
-        <Text style={styles.label}>Tags (comma-separated, optional)</Text>
-        <TextInput
-          style={styles.input}
-          value={tags}
-          onChangeText={setTags}
-          placeholder="dinner, quick, vegetarian"
-          accessibilityLabel="Recipe tags"
-          autoCapitalize="none"
+        <Text style={styles.label}>Tags (optional)</Text>
+        <ChipSelect
+          options={tagOptions}
+          selected={tags}
+          multi
+          onChange={setTags}
+          onDraftChange={(draft) => {
+            tagDraft.current = draft;
+          }}
+          addLabel="Add tag"
+          groupLabel="Tag"
         />
 
         <TouchableOpacity

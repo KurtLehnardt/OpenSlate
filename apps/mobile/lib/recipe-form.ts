@@ -8,20 +8,6 @@ export function splitLines(text: string): string[] {
     .filter(Boolean)
 }
 
-/** Comma- or newline-separated tags, trimmed, empties dropped, duplicates (case-insensitive) removed. */
-export function parseTags(text: string): string[] {
-  const seen = new Set<string>()
-  const out: string[] = []
-  for (const raw of text.split(/[,\n]/)) {
-    const tag = raw.trim()
-    const key = tag.toLowerCase()
-    if (!tag || seen.has(key)) continue
-    seen.add(key)
-    out.push(tag)
-  }
-  return out
-}
-
 /** Free-text ingredient lines -> stored ingredients (the whole line is the item). */
 export function ingredientsFromText(text: string): RecipeIngredient[] {
   return splitLines(text).map((item) => ({ item, quantity: '', unit: '' }))
