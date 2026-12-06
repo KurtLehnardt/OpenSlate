@@ -11,23 +11,28 @@ import type { Driver } from '../db/driver'
 import { KV_KEYS, kvGet, kvSet } from '../db/kv'
 import type { HouseholdRecord, MemberRecord } from '../db/rows'
 import type { Repos } from '../db/repos/types'
+import { hasPinOrUnknown } from '../pin'
 
 /**
- * The stored member when it is still an active member of the list; otherwise
- * the first admin (list order); otherwise the first member; null when empty.
- *
- * NOTE for the parental PIN PR: falling back to the first ADMIN means a
- * device with nothing stored (or whose stored member was removed) lands in
- * an admin profile without a PIN prompt. That PR must revisit this fallback.
+ * The stored member when it is still an active member of the list. Otherwise
+ * (nothing stored, or the stored member was removed or soft-deleted):
+ * - no parental PIN on this device: the first admin (list order), else the
+ *   first member, so a household without a PIN keeps working as before;
+ * - a PIN is set: the first NON-admin member, else null (the app then shows
+ *   the member picker, whose switch to an admin asks for the PIN). Falling
+ *   back to an admin here would hand out admin power without the PIN.
+ * Null when the list is empty.
  */
 export function resolveCurrentMember<M extends Pick<MemberRecord, 'id' | 'role'>>(
   members: readonly M[],
-  storedId: string | null
+  storedId: string | null,
+  pinSet = false
 ): M | null {
   if (storedId) {
     const stored = members.find((m) => m.id === storedId)
     if (stored) return stored
   }
+  if (pinSet) return members.find((m) => m.role !== 'admin') ?? null
   return members.find((m) => m.role === 'admin') ?? members[0] ?? null
 }
 
@@ -58,8 +63,17 @@ export interface HouseholdSnapshot {
   onboardingComplete: boolean
 }
 
-/** Read-only: never writes, so refetching on a bus event cannot loop. */
-export async function loadHouseholdSnapshot(repos: Repos, d: Driver): Promise<HouseholdSnapshot> {
+/**
+ * Read-only: never writes, so refetching on a bus event cannot loop.
+ * `isPinSet` decides the current-member fallback (see resolveCurrentMember);
+ * it defaults to hasPinOrUnknown, which answers true when the Keychain cannot
+ * be read, so an error never falls back to an admin.
+ */
+export async function loadHouseholdSnapshot(
+  repos: Repos,
+  d: Driver,
+  isPinSet: () => Promise<boolean> = hasPinOrUnknown
+): Promise<HouseholdSnapshot> {
   const [household, onboardingFlag] = await Promise.all([
     repos.households.get(),
     kvGet(d, KV_KEYS.onboardingComplete),
@@ -67,7 +81,10 @@ export async function loadHouseholdSnapshot(repos: Repos, d: Driver): Promise<Ho
   const onboardingComplete = onboardingFlag === '1'
   if (!household) return { household: null, members: [], currentMember: null, onboardingComplete }
   const [members, storedId] = await Promise.all([repos.members.list(household.id), readCurrentMemberId(d)])
-  return { household, members, currentMember: resolveCurrentMember(members, storedId), onboardingComplete }
+  const stored = storedId ? members.find((m) => m.id === storedId) : undefined
+  // Only consult the Keychain when the fallback is actually needed.
+  const currentMember = stored ?? resolveCurrentMember(members, null, await isPinSet())
+  return { household, members, currentMember, onboardingComplete }
 }
 
 type Versioned = { id: string; updated_at: string }

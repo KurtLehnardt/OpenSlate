@@ -11,6 +11,8 @@ import {
 } from 'react-native'
 import { useHousehold, Member } from '../../contexts/HouseholdContext'
 import { AddMemberModal } from '../../components/household/AddMemberModal'
+import { ParentalLock } from '../../components/ParentalLock'
+import { isAdminMember } from '../../lib/pin-guard'
 import { getRepos } from '../../lib/db/client'
 import type { Patch } from '../../lib/db/repos/types'
 import type { HouseholdRecord } from '../../lib/db/rows'
@@ -67,6 +69,7 @@ export default function HouseholdSettingsScreen() {
   const setDefaultDuration = (v: number) => set({ defaultDuration: v })
   const [saving, setSaving] = useState(false)
   const [showAddForm, setShowAddForm] = useState(false)
+  const [showAddLock, setShowAddLock] = useState(false)
   // The stored zone may be one the short list does not offer (set from the
   // device at onboarding); keep it selectable.
   const timezoneOptions = useMemo(() => {
@@ -322,10 +325,9 @@ export default function HouseholdSettingsScreen() {
           {isAdmin && (
             <TouchableOpacity
               style={[styles.inviteButton, { backgroundColor: colors.primaryLight }]}
-              // No PIN gate here for now: ParentalLock still checks the PIN
-              // against the cloud, which never knows this local household.
-              // The parental PIN PR re-adds the gate (lib/pin.ts).
-              onPress={() => setShowAddForm(true)}
+              // Parental PIN first (lib/pin.ts). The role is re-checked when
+              // the lock opens too, not only by hiding this button.
+              onPress={() => isAdminMember(currentMember) && setShowAddLock(true)}
               accessibilityLabel="Add a member"
               accessibilityRole="button"
             >
@@ -338,6 +340,16 @@ export default function HouseholdSettingsScreen() {
           <View key={m.id}>{renderMember({ item: m })}</View>
         ))}
       </View>
+
+      <ParentalLock
+        visible={showAddLock}
+        title="Add Member"
+        onUnlock={() => {
+          setShowAddLock(false)
+          if (isAdminMember(currentMember)) setShowAddForm(true)
+        }}
+        onCancel={() => setShowAddLock(false)}
+      />
 
       <AddMemberModal
         visible={showAddForm}

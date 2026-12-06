@@ -127,12 +127,10 @@ export default function MoreScreen() {
     {
       title: 'Security & Data',
       items: [
-        // TODO(parental PIN task): replace this placeholder with a link to the
-        // Parental PIN settings screen (set / change / reset the PIN).
         {
           label: 'Parental PIN',
-          subtitle: 'Coming soon',
-          placeholder: true,
+          subtitle: 'Set, change or reset the PIN',
+          route: '/settings/security',
         },
         // TODO(backup task): replace this placeholder with a link to
         // app/settings/data (backup, restore and erase).

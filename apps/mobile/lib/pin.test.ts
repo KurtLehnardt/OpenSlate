@@ -32,11 +32,19 @@ vi.mock('expo-local-authentication', () => ({
   isEnrolledAsync: async () => true,
 }))
 
-// The real module pulls in react-native; Node already has crypto.getRandomValues.
-vi.mock('react-native-get-random-values', () => ({}))
+// lib/pin reaches the app database through lib/db/client; serve an in-memory one.
+vi.mock('./db/expo-driver', () => ({
+  openExpoDriver: async () => {
+    throw new Error('tests use resetDbForTests')
+  },
+  deleteLegacyDatabase: async () => true,
+}))
 
 type PinModule = typeof import('./pin')
-const { SECURE_KEYS } = await import('./db/kv')
+const { KV_KEYS, SECURE_KEYS, kvGet, kvSet } = await import('./db/kv')
+const { runMigrations } = await import('./db/migrations')
+const { openNodeDriver } = await import('./db/testing/node-driver')
+let db: ReturnType<typeof openNodeDriver>
 
 // Controllable clocks shared by every module instance.
 const time = { wall: 1_750_000_000_000, mono: 1_000 }
@@ -48,6 +56,7 @@ function advance(ms: number) {
 async function load(): Promise<PinModule> {
   vi.resetModules()
   const m = await import('./pin')
+  ;(await import('./db/client')).resetDbForTests(db)
   m.setPinClockForTests({ wall: () => time.wall, mono: () => time.mono })
   return m
 }
@@ -55,6 +64,10 @@ async function load(): Promise<PinModule> {
 let pin: PinModule
 
 beforeEach(async () => {
+  db?.close()
+  db = openNodeDriver()
+  await runMigrations(db)
+  await kvSet(db, KV_KEYS.secureResetDone, '1')
   secure.store.clear()
   secure.options.clear()
   localAuth.result = { success: true }
@@ -323,10 +336,11 @@ describe('KDF cost', () => {
     ])
   })
 
-  // Relative cost only: wall-clock budgets are meaningless on a CI runner with
-  // a JIT. Derivation time scales linearly with iterations, so the per-device
-  // budget follows from the per-iteration Hermes figure documented in pin.ts.
-  it('scales with the iteration count', async () => {
+  // Relative cost only, and opt-in (PIN_BENCH=1): timings under a parallel
+  // test run are noise, and wall-clock budgets on a JIT runner say nothing
+  // about Hermes on an iPad. Derivation time scales linearly with iterations,
+  // so the device budget follows from the per-iteration Hermes figure in pin.ts.
+  it.skipIf(!process.env.PIN_BENCH)('scales with the iteration count (PIN_BENCH=1)', async () => {
     const { pbkdf2 } = await import('@noble/hashes/pbkdf2')
     const { sha256 } = await import('@noble/hashes/sha2')
     const salt = new Uint8Array(16)
@@ -339,5 +353,59 @@ describe('KDF cost', () => {
     const small = time(pin.PIN_KDF_ITERATIONS)
     const big = time(pin.PIN_KDF_ITERATIONS * 8)
     expect(big / small).toBeGreaterThan(3)
+  })
+})
+
+describe('secure-storage readiness (assertSecureReady)', () => {
+  async function staleInstall(onboarded: boolean) {
+    await db.run('DELETE FROM kv WHERE key = ?', [KV_KEYS.secureResetDone])
+    if (onboarded) await kvSet(db, KV_KEYS.onboardingComplete, '1')
+    // A PIN left in the Keychain by an earlier install.
+    secure.store.set(SECURE_KEYS.pinHash, 'pbkdf2-sha256$10$' + '00'.repeat(16) + '$' + '11'.repeat(32))
+    secure.store.set(SECURE_KEYS.pinFailedAttempts, '3')
+  }
+
+  it('before onboarding, the first write completes the fresh-install reset, then sets the PIN', async () => {
+    await staleInstall(false)
+    await pin.removePin() // clears the stale record through the gate
+    await pin.setPin('1234')
+    expect(await kvGet(db, KV_KEYS.secureResetDone)).toBe('1')
+    expect(secure.store.has(SECURE_KEYS.pinFailedAttempts)).toBe(false)
+    expect(await pin.verifyPin('1234')).toEqual({ ok: true })
+  })
+
+  it('refuses every PIN write while the reset cannot complete', async () => {
+    await staleInstall(true)
+    await expect(pin.setPin('1234')).rejects.toBeInstanceOf(pin.SecureStoreNotReadyError)
+    await expect(pin.verifyPin('1234')).rejects.toBeInstanceOf(pin.SecureStoreNotReadyError)
+    await expect(pin.changePin('1234', '5678')).rejects.toBeInstanceOf(pin.SecureStoreNotReadyError)
+    await expect(pin.removePin()).rejects.toBeInstanceOf(pin.SecureStoreNotReadyError)
+    // Nothing was written: the stale counter is untouched.
+    expect(secure.store.get(SECURE_KEYS.pinFailedAttempts)).toBe('3')
+  })
+
+  it('device-auth reset clears the stale keys, completes the reset and sets the new PIN', async () => {
+    await staleInstall(true)
+    expect(await pin.resetPinWithDeviceAuth('2468')).toEqual({ ok: true })
+    expect(await kvGet(db, KV_KEYS.secureResetDone)).toBe('1')
+    expect(secure.store.has(SECURE_KEYS.pinFailedAttempts)).toBe(false)
+    expect(await pin.verifyPin('2468')).toEqual({ ok: true })
+  })
+
+  it('without device auth the stale keys stay', async () => {
+    await staleInstall(true)
+    localAuth.result = { success: false, error: 'user_cancel' }
+    expect(await pin.resetPinWithDeviceAuth('2468')).toEqual({ ok: false, reason: 'cancelled' })
+    expect(secure.store.get(SECURE_KEYS.pinFailedAttempts)).toBe('3')
+  })
+})
+
+describe('hasPinOrUnknown', () => {
+  it('answers true when the Keychain cannot be read', async () => {
+    expect(await pin.hasPinOrUnknown()).toBe(false)
+    const SecureStore = await import('expo-secure-store')
+    const spy = vi.spyOn(SecureStore, 'getItemAsync').mockRejectedValueOnce(new Error('locked'))
+    expect(await pin.hasPinOrUnknown()).toBe(true)
+    spy.mockRestore()
   })
 })

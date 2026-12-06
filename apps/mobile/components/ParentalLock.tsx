@@ -6,9 +6,10 @@ import { getDb } from '../lib/db/client'
 import { KV_KEYS, kvGet } from '../lib/db/kv'
 import { isDeviceAuthAvailable, type DeviceAuthFailure } from '../lib/auth/biometric'
 import {
-  authorizePinReset, hasPin, isValidPin, needsPinSetup, PinRecordUnreadableError,
+  authorizePinReset, hasPinOrUnknown, isValidPin, PinRecordUnreadableError, SecureStoreNotReadyError,
   setPin as storeFirstPin, verifyPin, type PinResetGrant,
 } from '../lib/pin'
+import { decideActionGate } from '../lib/pin-guard'
 import { logError } from '../lib/logger'
 import { useAppTheme, MIN_TAP_TARGET } from '../theme'
 
@@ -82,11 +83,12 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
     setMode({ kind: 'checking' })
     ;(async () => {
       try {
-        if (await hasPin()) {
+        const gate = decideActionGate(await hasPinOrUnknown(), await readOnboardingComplete())
+        if (gate === 'verify') {
           if (!cancelled) setMode({ kind: 'enter' })
           return
         }
-        if (await needsPinSetup(await readOnboardingComplete())) {
+        if (gate === 'setup') {
           if (!cancelled) setMode({ kind: 'setup-intro' })
           return
         }
@@ -155,6 +157,10 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
       }
     } catch (err) {
       setPin('')
+      if (err instanceof SecureStoreNotReadyError) {
+        setMessage('Secure storage is not ready. Unlock the iPad and try again, or use "Forgot PIN?".')
+        return
+      }
       if (!(err instanceof PinRecordUnreadableError)) logError('parental-lock', err, { step: 'verify' })
       setMessage('Could not check the PIN. Use "Forgot PIN?" to set a new one.')
     } finally {
@@ -174,6 +180,11 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
       }
       const grant = await authorizePinReset(prompt)
       if (!grant.ok) {
+        if (grant.reason === 'unavailable' && allowWithoutPasscode) {
+          setPin('')
+          setMode({ kind: 'new', step: 'first', grant: null })
+          return
+        }
         setMessage(deviceAuthMessage(grant.reason))
         return
       }
@@ -210,9 +221,13 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
       setMessage(null)
       finish()
     } catch (err) {
-      logError('parental-lock', err, { step: 'set-new' })
+      if (!(err instanceof SecureStoreNotReadyError)) logError('parental-lock', err, { step: 'set-new' })
       setPin('')
-      setMessage('Could not save the PIN. Please try again.')
+      setMessage(
+        err instanceof SecureStoreNotReadyError
+          ? 'Secure storage is not ready. Unlock the iPad and try again.'
+          : 'Could not save the PIN. Please try again.'
+      )
       setMode({ kind: hasPinFallback(mode) })
     } finally {
       setBusy(false)

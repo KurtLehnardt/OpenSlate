@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useState } from 'react'
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator,
 } from 'react-native'
-import { Stack } from 'expo-router'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
 import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
 import { isDeviceAuthAvailable, type DeviceAuthFailure } from '../../lib/auth/biometric'
@@ -175,7 +174,6 @@ export default function SecuritySettingsScreen() {
 
   return (
     <ScreenContainer variant="form">
-      <Stack.Screen options={{ title: 'Parental PIN' }} />
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Text style={[styles.heading, { color: colors.textPrimary }]} accessibilityRole="header">Parental PIN</Text>
         <Text style={[styles.body, { color: colors.textSecondary }]}>

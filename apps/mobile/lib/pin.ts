@@ -42,6 +42,15 @@
  * and the lock-until time persist in SecureStore, so killing the app does not
  * reset them; a correct PIN resets both.
  *
+ * Secure-storage readiness: lib/db/client.ts resolves even when the
+ * fresh-install Keychain reset failed (e.g. the device was locked), so a stale
+ * PIN from an earlier install may still be present. Every PIN write (set,
+ * change, remove, lockout counters, reset) first calls assertSecureReady() from
+ * lib/db/kv.ts and rejects with SecureStoreNotReadyError when it throws; a PIN
+ * written before the reset completes would be deleted by that later reset.
+ * The device-auth reset is the explicit recovery: after authentication it
+ * clears SECURE_KEYS and retries the readiness check before writing.
+ *
  * Clock limitation: React Native has no monotonic clock that survives an app
  * restart, so the persisted lock-until is wall-clock time. Someone who moves
  * the device clock forward and then relaunches the app can end a lockout early.
@@ -56,8 +65,11 @@ import { pbkdf2Async } from '@noble/hashes/pbkdf2'
 import { sha256 } from '@noble/hashes/sha2'
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils'
 import * as SecureStore from 'expo-secure-store'
-import { authenticateWithDevice, type DeviceAuthResult } from './auth/biometric'
-import { SECURE_KEYS } from './db/kv'
+// biometric.ts is loaded on demand: expo-local-authentication pulls in
+// react-native, and lib/household (which reads hasPin) must stay importable
+// from plain Node tests.
+import type { DeviceAuthResult } from './auth/biometric'
+import { assertSecureReady, clearSecureKeys, SECURE_KEYS } from './db/kv'
 
 /** Current PBKDF2 iteration count for new records. See the header for the reasoning. */
 export const PIN_KDF_ITERATIONS = 1200
@@ -69,9 +81,9 @@ export const MAX_ATTEMPTS_BEFORE_LOCKOUT = 5
 export const BASE_LOCKOUT_MS = 60_000
 export const MAX_LOCKOUT_MS = 15 * 60_000
 
-const STORE_OPTIONS: SecureStore.SecureStoreOptions = {
+const storeOptions = (): SecureStore.SecureStoreOptions => ({
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-}
+})
 
 export type VerifyResult =
   | { ok: true }
@@ -94,6 +106,26 @@ export class PinAlreadySetError extends Error {
   constructor() {
     super('A PIN is already set; change it or reset it with device authentication')
     this.name = 'PinAlreadySetError'
+  }
+}
+
+/** Secure storage is not ready (fresh-install Keychain reset incomplete). Retry once the device is unlocked. */
+export class SecureStoreNotReadyError extends Error {
+  constructor(cause?: unknown) {
+    super('Secure storage is not ready. Unlock the device and try again.')
+    this.name = 'SecureStoreNotReadyError'
+    if (cause !== undefined) (this as { cause?: unknown }).cause = cause
+  }
+}
+
+/** Gate for every PIN write: see "Secure-storage readiness" above. */
+async function ensureSecureReady(): Promise<void> {
+  try {
+    // Loaded on demand for the same reason as biometric.ts (expo-sqlite).
+    const { getDb } = await import('./db/client')
+    await assertSecureReady(await getDb())
+  } catch (err) {
+    throw new SecureStoreNotReadyError(err)
   }
 }
 
@@ -218,7 +250,7 @@ async function readRecord(): Promise<PinRecord | null> {
 }
 
 async function writeRecord(pin: string): Promise<void> {
-  await SecureStore.setItemAsync(SECURE_KEYS.pinHash, await hashPin(pin), STORE_OPTIONS)
+  await SecureStore.setItemAsync(SECURE_KEYS.pinHash, await hashPin(pin), storeOptions())
 }
 
 async function readFailed(): Promise<number> {
@@ -255,7 +287,7 @@ async function activeLock(failed: number): Promise<number | null> {
     const duration = lockoutMsFor(failed) || BASE_LOCKOUT_MS
     if (until - now > duration) {
       until = now + duration
-      await SecureStore.setItemAsync(SECURE_KEYS.pinLockedUntil, new Date(until).toISOString(), STORE_OPTIONS)
+      await SecureStore.setItemAsync(SECURE_KEYS.pinLockedUntil, new Date(until).toISOString(), storeOptions())
     }
   }
   const wallRemaining = until == null ? 0 : until - now
@@ -268,6 +300,18 @@ async function activeLock(failed: number): Promise<number | null> {
 /** True when a PIN record exists (readable or not). */
 export async function hasPin(): Promise<boolean> {
   return (await SecureStore.getItemAsync(SECURE_KEYS.pinHash)) != null
+}
+
+/**
+ * hasPin() for access decisions: never throws, and when the Keychain cannot
+ * be read it answers true (assume protected), so an error never grants admin.
+ */
+export async function hasPinOrUnknown(): Promise<boolean> {
+  try {
+    return await hasPin()
+  } catch {
+    return true
+  }
 }
 
 /**
@@ -289,6 +333,7 @@ export async function needsPinSetup(onboardingComplete: boolean): Promise<boolea
 export function setPin(pin: string): Promise<void> {
   return serial(async () => {
     if (!isValidPin(pin)) throw new InvalidPinError()
+    await ensureSecureReady()
     if (await hasPin()) throw new PinAlreadySetError()
     await writeRecord(pin)
     await clearLockout()
@@ -310,6 +355,7 @@ export function verifyPin(pin: string): Promise<VerifyResult> {
 async function verifyUnlocked(pin: string): Promise<VerifyResult> {
   const record = await readRecord()
   if (!record) return { ok: true }
+  await ensureSecureReady()
 
   const failed = await readFailed()
   const lockedUntil = await activeLock(failed)
@@ -322,12 +368,12 @@ async function verifyUnlocked(pin: string): Promise<VerifyResult> {
   }
 
   const nowFailed = failed + 1
-  await SecureStore.setItemAsync(SECURE_KEYS.pinFailedAttempts, String(nowFailed), STORE_OPTIONS)
+  await SecureStore.setItemAsync(SECURE_KEYS.pinFailedAttempts, String(nowFailed), storeOptions())
   const lockMs = nowFailed % MAX_ATTEMPTS_BEFORE_LOCKOUT === 0 ? lockoutMsFor(nowFailed) : 0
   if (lockMs > 0) {
     const unlockAtMs = clock.wall() + lockMs
     monoLockedUntil = clock.mono() + lockMs
-    await SecureStore.setItemAsync(SECURE_KEYS.pinLockedUntil, new Date(unlockAtMs).toISOString(), STORE_OPTIONS)
+    await SecureStore.setItemAsync(SECURE_KEYS.pinLockedUntil, new Date(unlockAtMs).toISOString(), storeOptions())
     return { locked: true, unlockAtMs }
   }
   return { ok: false, attemptsLeft: MAX_ATTEMPTS_BEFORE_LOCKOUT - (nowFailed % MAX_ATTEMPTS_BEFORE_LOCKOUT) }
@@ -342,6 +388,7 @@ export type ChangePinResult = { ok: true } | Exclude<VerifyResult, { ok: true }>
 export function changePin(oldPin: string, newPin: string): Promise<ChangePinResult> {
   return serial(async () => {
     if (!isValidPin(newPin)) throw new InvalidPinError()
+    await ensureSecureReady()
     const result = await verifyUnlocked(oldPin)
     if (!isPinOk(result)) return result
     await writeRecord(newPin)
@@ -356,10 +403,32 @@ export function changePin(oldPin: string, newPin: string): Promise<ChangePinResu
  */
 export function removePin(): Promise<void> {
   return serial(async () => {
+    await ensureSecureReady()
     await SecureStore.deleteItemAsync(SECURE_KEYS.pinHash)
     await SecureStore.deleteItemAsync(SECURE_KEYS.pinSalt)
     await clearLockout()
   })
+}
+
+/**
+ * Readiness for the device-authenticated reset. When the plain check fails
+ * because an earlier install's keys survived (onboarding complete, so the
+ * automatic reset will not delete them), the owner has just authenticated:
+ * clear SECURE_KEYS and check again. If the Keychain is locked the deletes
+ * fail silently, the keys stay, and this still rejects (nothing is lost).
+ */
+async function ensureReadyForReset(): Promise<void> {
+  try {
+    await ensureSecureReady()
+  } catch {
+    try {
+      await clearSecureKeys()
+    } catch {
+      // A locked Keychain; the check below reports it.
+    }
+    monoLockedUntil = 0
+    await ensureSecureReady()
+  }
 }
 
 export type PinResetGrant = {
@@ -378,6 +447,7 @@ export const RESET_GRANT_TTL_MS = 5 * 60_000
  * can authenticate first and collect the new PIN afterwards.
  */
 export async function authorizePinReset(promptMessage = 'Reset your parental PIN'): Promise<AuthorizeResetResult> {
+  const { authenticateWithDevice } = await import('./auth/biometric')
   const auth = await authenticateWithDevice(promptMessage)
   if (!auth.ok) return auth
   const issuedAt = clock.mono()
@@ -389,6 +459,7 @@ export async function authorizePinReset(promptMessage = 'Reset your parental PIN
         if (used) throw new Error('This PIN reset was already used')
         if (clock.mono() - issuedAt > RESET_GRANT_TTL_MS) throw new Error('This PIN reset has expired')
         if (!isValidPin(pin)) throw new InvalidPinError()
+        await ensureReadyForReset()
         used = true
         await writeRecord(pin)
         await clearLockout()
