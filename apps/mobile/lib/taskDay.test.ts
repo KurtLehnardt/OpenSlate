@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { householdDayWindow, isCompletedToday, resetTaskDayWarnings } from './taskDay'
+import {
+  DAY_DEPENDENT_QUERY_KEYS,
+  householdDayWindow,
+  isCompletedToday,
+  MIDNIGHT_MARGIN_MS,
+  msUntilHouseholdMidnight,
+  resetTaskDayWarnings,
+} from './taskDay'
 
 describe('householdDayWindow', () => {
   it('is the household calendar day as UTC instants', () => {
@@ -36,5 +43,50 @@ describe('invalid households.timezone fallback', () => {
     householdDayWindow('Not/AZone')
     householdDayWindow('Also/Bad')
     expect(warn).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('msUntilHouseholdMidnight', () => {
+  const H = 3_600_000
+  const at = (iso: string) => new Date(iso)
+
+  it('counts to the next local midnight on an ordinary day', () => {
+    // 22:00 EDT (UTC-4) -> midnight is 04:00Z.
+    expect(msUntilHouseholdMidnight(at('2026-06-16T02:00:00.000Z'), 'America/New_York')).toBe(2 * H + MIDNIGHT_MARGIN_MS)
+  })
+
+  it('is a full day at exactly midnight and a millisecond just before it', () => {
+    expect(msUntilHouseholdMidnight(at('2026-06-16T04:00:00.000Z'), 'America/New_York')).toBe(24 * H + MIDNIGHT_MARGIN_MS)
+    expect(msUntilHouseholdMidnight(at('2026-06-16T03:59:59.999Z'), 'America/New_York')).toBe(1 + MIDNIGHT_MARGIN_MS)
+  })
+
+  it('follows a 23-hour spring-forward day (New York, 2026-03-08)', () => {
+    expect(msUntilHouseholdMidnight(at('2026-03-08T05:00:00.000Z'), 'America/New_York')).toBe(23 * H + MIDNIGHT_MARGIN_MS)
+  })
+
+  it('follows a 25-hour fall-back day (New York, 2026-11-01)', () => {
+    expect(msUntilHouseholdMidnight(at('2026-11-01T04:00:00.000Z'), 'America/New_York')).toBe(25 * H + MIDNIGHT_MARGIN_MS)
+  })
+
+  it('follows southern-hemisphere DST (Auckland: 25h on 2026-04-05, 23h on 2026-09-27)', () => {
+    expect(msUntilHouseholdMidnight(at('2026-04-04T11:00:00.000Z'), 'Pacific/Auckland')).toBe(25 * H + MIDNIGHT_MARGIN_MS)
+    expect(msUntilHouseholdMidnight(at('2026-09-26T12:00:00.000Z'), 'Pacific/Auckland')).toBe(23 * H + MIDNIGHT_MARGIN_MS)
+  })
+
+  it('uses the household zone, not the device zone', () => {
+    const now = at('2026-06-16T02:00:00.000Z')
+    expect(msUntilHouseholdMidnight(now, 'UTC')).toBe(22 * H + MIDNIGHT_MARGIN_MS)
+    expect(msUntilHouseholdMidnight(now, 'Pacific/Auckland')).toBe(10 * H + MIDNIGHT_MARGIN_MS)
+  })
+
+  it('never throws for an unusable zone and stays within a day', () => {
+    resetTaskDayWarnings()
+    const ms = msUntilHouseholdMidnight(at('2026-06-16T02:00:00.000Z'), 'Not/AZone')
+    expect(ms).toBeGreaterThan(0)
+    expect(ms).toBeLessThanOrEqual(25 * H + MIDNIGHT_MARGIN_MS)
+  })
+
+  it('marks the tasks query as day-dependent', () => {
+    expect(DAY_DEPENDENT_QUERY_KEYS).toContain('tasks')
   })
 })

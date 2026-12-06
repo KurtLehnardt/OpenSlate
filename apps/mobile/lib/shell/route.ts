@@ -1,6 +1,8 @@
 /**
  * Which shell the app shows, decided from LOCAL state only (no accounts):
- *   - the database failed to open      -> 'error' (Retry screen)
+ *   - the database failed to open and no household is loaded -> 'error'
+ *     (Retry screen). A failed background refresh with a household already
+ *     loaded keeps the stale data and routes as usual.
  *   - still loading                    -> 'loading'
  *   - no household, or kv onboarding_complete unset -> 'onboarding'
  *   - otherwise                        -> 'ready' (the tab shell)
@@ -19,7 +21,9 @@ export interface ShellState {
 export function decideShellRoute(s: ShellState): ShellRoute {
   // A retry sets loading while the old error is still set: show progress.
   if (s.loading) return 'loading'
-  if (s.error) return 'error'
+  // Only before anything loaded: once a household is shown, a failed
+  // refresh must not bounce the current screen to the Retry screen.
+  if (s.error && !s.hasHousehold) return 'error'
   if (!s.hasHousehold || !s.onboardingComplete) return 'onboarding'
   return 'ready'
 }

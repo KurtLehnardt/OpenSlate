@@ -169,8 +169,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
          * lands in a browser. Making the same link open the app requires
          * universal links: see SUBMIT.md "Universal links".
          *
-         * The `skylite://join/<token>` route still exists and still works
-         * (app/(auth)/join/[token].tsx); nothing routes users to it today.
+         * The app is now local-only: the invite screen
+         * (app/(auth)/join/[token].tsx) was removed, so `skylite://join/...`
+         * no longer matches a route. The scheme is still used for notification
+         * and in-app deep links.
          */
         data: [{ scheme: 'skylite' }],
         category: ['BROWSABLE', 'DEFAULT'],

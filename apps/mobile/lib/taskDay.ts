@@ -68,3 +68,24 @@ export function isCompletedToday(completedAt: readonly string[], tz: string, now
     return at >= startIso && at < endIso
   })
 }
+
+/** Added to the midnight delay so the timer fires safely inside the new day. */
+export const MIDNIGHT_MARGIN_MS = 500
+
+/**
+ * Milliseconds from `now` until the next household midnight in `tz` (plus
+ * MIDNIGHT_MARGIN_MS), i.e. until the "today" used by householdDayWindow
+ * changes. Follows DST (23- and 25-hour days). Never below the margin. An
+ * unusable zone falls back to the device zone, like householdDayWindow.
+ */
+export function msUntilHouseholdMidnight(now: Date, tz: string): number {
+  const { endIso } = householdDayWindow(tz, now)
+  return Math.max(new Date(endIso).getTime() - now.getTime(), 0) + MIDNIGHT_MARGIN_MS
+}
+
+/**
+ * Query key prefixes whose data is computed against the household day at
+ * fetch time (useTasksQuery's isCompletedToday), so they must be refetched
+ * when the household day rolls over even though no table changed.
+ */
+export const DAY_DEPENDENT_QUERY_KEYS: readonly string[] = ['tasks']

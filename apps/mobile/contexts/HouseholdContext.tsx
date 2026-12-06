@@ -105,6 +105,7 @@ export function HouseholdProvider({ children, canSwitchMember }: HouseholdProvid
   // recently started one may write state, otherwise a slower earlier read
   // lands last and rolls the UI back to older data.
   const requestId = useRef(0)
+  const failing = useRef(false)
 
   const refresh = useCallback(async () => {
     const myRequest = ++requestId.current
@@ -119,10 +120,14 @@ export function HouseholdProvider({ children, canSwitchMember }: HouseholdProvid
       setMembers((prev) => (sameVersions(prev, snapshot.members) ? prev : snapshot.members))
       setCurrentMemberState((prev) => (sameVersion(prev, snapshot.currentMember) ? prev : snapshot.currentMember))
       setOnboardingComplete(snapshot.onboardingComplete)
+      failing.current = false
       setError(null)
     } catch (err) {
       if (isStale()) return
-      logError('household', err)
+      // Log once per failure streak: a broken database fails every bus-driven
+      // refetch, and the stale data stays on screen meanwhile.
+      if (!failing.current) logError('household', err)
+      failing.current = true
       setError(toError(err))
     } finally {
       if (!isStale()) setLoading(false)

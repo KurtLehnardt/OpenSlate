@@ -1,5 +1,15 @@
 appId: com.openslate.app
 ---
+# QUARANTINED. The app no longer has accounts or a login screen: it boots
+# into the local first-run onboarding wizard (app/onboarding/index.tsx). Every
+# flow that runs this file would fail at "Sign in with email" after a long
+# timeout, so it fails immediately instead with a clear message. The suite
+# must be rewritten against the onboarding wizard; see
+# ../../README-QUARANTINED.md. The old steps are kept below for reference.
+- assertTrue:
+    condition: ${false}
+    label: "QUARANTINED: shared/login.yaml targets the removed login screen. Rewrite the Maestro suite against the onboarding wizard (see .maestro/README-QUARANTINED.md)."
+
 # `clearState: true` is what makes this suite re-runnable.
 #
 # The app persists its Supabase session to SecureStore (lib/supabase.ts), so a

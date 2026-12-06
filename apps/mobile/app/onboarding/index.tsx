@@ -260,7 +260,7 @@ export default function OnboardingScreen() {
       {primary('Next', nextFromHousehold)}
 
       {/* TODO(backup task): link to app/settings/data once that route exists. */}
-      <Text style={[styles.hint, styles.restoreNote]}>Restore available in Settings after setup</Text>
+      <Text style={[styles.hint, styles.restoreNote]}>Restore from a backup will be available in Settings soon</Text>
     </>
   )
 

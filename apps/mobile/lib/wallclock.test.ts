@@ -7,6 +7,7 @@ import {
   refreshDeviceTimeZone,
   toIsoUtc,
   toWallClock,
+  setDefaultAppStateSubscribeForTests,
   watchDeviceTimeZone,
 } from './wallclock'
 
@@ -311,6 +312,32 @@ describe('deviceTimeZone cache', () => {
     expect(deviceTimeZone()).toBe('America/Denver')
     onChange('active')
     expect(deviceTimeZone()).toBe('Asia/Tokyo')
+  })
+
+  it('installs the default AppState watch only once, however often it is called', () => {
+    let subscriptions = 0
+    setDefaultAppStateSubscribeForTests(() => {
+      subscriptions++
+    })
+    try {
+      watchDeviceTimeZone()
+      watchDeviceTimeZone()
+      deviceTimeZone()
+      watchDeviceTimeZone()
+      expect(subscriptions).toBe(1)
+      // An injected subscription is the caller's own and always subscribes.
+      let injected = 0
+      watchDeviceTimeZone(() => {
+        injected++
+      })
+      watchDeviceTimeZone(() => {
+        injected++
+      })
+      expect(injected).toBe(2)
+      expect(subscriptions).toBe(1)
+    } finally {
+      setDefaultAppStateSubscribeForTests(null)
+    }
   })
 
   it('does not throw when there is no react-native to watch (Node)', () => {

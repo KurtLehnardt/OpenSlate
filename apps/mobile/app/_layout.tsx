@@ -1,16 +1,19 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { Stack, useRouter } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { StyleSheet } from 'react-native'
-import { HouseholdProvider } from '../contexts/HouseholdContext'
+import { HouseholdProvider, useHousehold } from '../contexts/HouseholdContext'
 import { ThemeProvider } from '../contexts/ThemeContext'
 import { useFirstRunGate } from '../hooks/useFirstRunGate'
+import { useHouseholdDayRollover } from '../hooks/useHouseholdDayRollover'
 import { useLocalInvalidation } from '../hooks/useLocalInvalidation'
 import { useNotificationScheduler } from '../hooks/useNotificationScheduler'
 import { ErrorBoundary } from '../components/ErrorBoundary'
-import { logWarn } from '../lib/logger'
+import { logError, logWarn } from '../lib/logger'
+import { createTapRouter } from '../lib/notifications/tap-route'
+import { decideShellRoute } from '../lib/shell/route'
 import { watchDeviceTimeZone } from '../lib/wallclock'
 
 // Refresh the cached device timezone whenever the app returns to the
@@ -64,9 +67,15 @@ export default function RootLayout() {
   )
 }
 
+// One router for both the cold-start response and the listener, so a tap is
+// routed once even when both deliver it.
+const routeTap = createTapRouter()
+
 /** Inner component so hooks can use the QueryClient and Household providers. */
 function RootLayoutInner() {
   const router = useRouter()
+  const { household, onboardingComplete, loading, error } = useHousehold()
+  const ready = decideShellRoute({ loading, error, hasHousehold: !!household, onboardingComplete }) === 'ready'
 
   // Route between the Retry screen, the first-run wizard and the tab shell.
   useFirstRunGate()
@@ -79,24 +88,44 @@ function RootLayoutInner() {
   // (also installs the single foreground notification handler).
   useNotificationScheduler()
 
+  // Refetch "done today" data at household midnight (idle until ready).
+  useHouseholdDayRollover()
+
+  const readyRef = useRef(ready)
+  useEffect(() => {
+    readyRef.current = ready
+  }, [ready])
+
+  // Notification taps while running: the planner puts a route in data.url
+  // (events also carry eventId). A tap delivered before the shell is ready
+  // is left to the cold-start effect below (it is still the last response).
   useEffect(() => {
     if (!Notifications) return
-
-    // Notification taps: the planner puts a route in data.url (events also
-    // carry eventId).
     const responseListener = Notifications.addNotificationResponseReceivedListener((response) => {
-      const data = response.notification.request.content.data as Record<string, string> | undefined
-      if (data?.url) {
-        router.push(data.url as never)
-      } else if (data?.eventId) {
-        router.push(`/event/${data.eventId}` as never)
-      }
+      if (!readyRef.current) return
+      const target = routeTap(response)
+      if (target) router.push(target as never)
     })
-
     return () => {
       responseListener.remove()
     }
   }, [router])
+
+  // Cold start: the tap that launched the app. Routed once, after the shell
+  // is ready (before that the first-run gate owns navigation), then cleared
+  // so a later remount does not replay it.
+  const coldStartHandled = useRef(false)
+  useEffect(() => {
+    if (!ready || coldStartHandled.current || !Notifications) return
+    coldStartHandled.current = true
+    try {
+      const target = routeTap(Notifications.getLastNotificationResponse())
+      Notifications.clearLastNotificationResponse()
+      if (target) router.push(target as never)
+    } catch (err) {
+      logError('notifications', err, { step: 'cold-start-response' })
+    }
+  }, [ready, router])
 
   return (
     <ErrorBoundary>

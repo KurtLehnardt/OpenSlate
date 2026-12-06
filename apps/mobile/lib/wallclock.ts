@@ -63,6 +63,21 @@ let watchStarted = false
 /** The default (react-native AppState) watch is installed at most once. */
 let defaultWatchInstalled = false
 
+const reactNativeAppState: AppStateSubscribe = (onChange) => {
+  const { AppState } = require('react-native') as typeof import('react-native')
+  return AppState.addEventListener('change', onChange)
+}
+let defaultAppStateSubscribe: AppStateSubscribe = reactNativeAppState
+
+/**
+ * Tests only: replace the default (no-argument) AppState subscription and
+ * forget that the default watch was installed. Pass null to restore.
+ */
+export function setDefaultAppStateSubscribeForTests(subscribe: AppStateSubscribe | null): void {
+  defaultAppStateSubscribe = subscribe ?? reactNativeAppState
+  defaultWatchInstalled = false
+}
+
 /**
  * The device's IANA timezone (households.create default), or 'UTC' when
  * unavailable. Cached (building an Intl.DateTimeFormat per call is slow);
@@ -102,12 +117,7 @@ export function watchDeviceTimeZone(subscribe?: AppStateSubscribe): void {
     defaultWatchInstalled = true
   }
   try {
-    const sub: AppStateSubscribe =
-      subscribe ??
-      ((onChange) => {
-        const { AppState } = require('react-native') as typeof import('react-native')
-        return AppState.addEventListener('change', onChange)
-      })
+    const sub: AppStateSubscribe = subscribe ?? defaultAppStateSubscribe
     sub((state) => {
       if (state === 'active') refreshDeviceTimeZone()
     })

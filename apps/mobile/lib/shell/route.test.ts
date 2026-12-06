@@ -13,6 +13,11 @@ describe('decideShellRoute', () => {
     expect(decideShellRoute({ ...base, error: new Error('open failed'), hasHousehold: false })).toBe('error')
   })
 
+  it('keeps stale data when a background refresh fails after the household loaded', () => {
+    expect(decideShellRoute({ ...base, error: new Error('refresh failed') })).toBe('ready')
+    expect(decideShellRoute({ ...base, error: new Error('refresh failed'), onboardingComplete: false })).toBe('onboarding')
+  })
+
   it('sends a fresh install to onboarding', () => {
     expect(decideShellRoute({ ...base, hasHousehold: false, onboardingComplete: false })).toBe('onboarding')
   })
