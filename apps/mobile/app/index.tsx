@@ -1,38 +1,104 @@
+import { useState } from 'react'
 import { Redirect } from 'expo-router'
-import { View, ActivityIndicator, StyleSheet } from 'react-native'
-import { useAuth } from '../contexts/AuthContext'
+import { View, Text, ActivityIndicator, TouchableOpacity, StyleSheet } from 'react-native'
 import { useHousehold } from '../contexts/HouseholdContext'
+import { decideShellRoute, HOME_PATH, ONBOARDING_PATH } from '../lib/shell/route'
+import { useAppTheme, MIN_TAP_TARGET } from '../theme'
 
 export default function Index() {
-  const { user, isLoading } = useAuth()
-  const { household, isLoading: householdLoading } = useHousehold()
+  const { household, onboardingComplete, loading, error, retry } = useHousehold()
+  const { accent, colors } = useAppTheme()
+  const [retrying, setRetrying] = useState(false)
+  const route = decideShellRoute({ loading, error, hasHousehold: !!household, onboardingComplete })
 
-  if (isLoading || (user && householdLoading)) {
+  if (route === 'onboarding') return <Redirect href={ONBOARDING_PATH} />
+  if (route === 'ready') return <Redirect href={HOME_PATH} />
+
+  if (route === 'error') {
+    const handleRetry = async () => {
+      if (retrying) return
+      setRetrying(true)
+      try {
+        await retry()
+      } finally {
+        setRetrying(false)
+      }
+    }
     return (
-      <View style={styles.loading}>
-        <ActivityIndicator size="large" color="#3B82F6" />
+      <View style={[styles.center, { backgroundColor: colors.background }]}>
+        <Text style={styles.title} accessibilityRole="header">
+          OpenSlate could not open its data
+        </Text>
+        <Text style={styles.message}>
+          Your household data is stored on this device and could not be loaded. Nothing has been deleted. Try
+          again; if this keeps happening, restart the app.
+        </Text>
+        {error?.message ? (
+          <Text style={styles.detail} selectable>
+            {error.message}
+          </Text>
+        ) : null}
+        <TouchableOpacity
+          style={[styles.button, { backgroundColor: accent }]}
+          onPress={handleRetry}
+          disabled={retrying}
+          accessibilityRole="button"
+          accessibilityLabel="Retry"
+          accessibilityState={{ disabled: retrying, busy: retrying }}
+        >
+          {retrying ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Retry</Text>}
+        </TouchableOpacity>
       </View>
     )
   }
 
-  if (!user) {
-    return <Redirect href="/(auth)/login" />
-  }
-
-  // A signed-in user with no household has nothing to look at on the calendar
-  // and no way to create one from there.
-  if (!household) {
-    return <Redirect href="/onboarding" />
-  }
-
-  return <Redirect href="/(tabs)/calendar" />
+  return (
+    <View style={[styles.center, { backgroundColor: colors.background }]}>
+      <ActivityIndicator size="large" color={accent} />
+    </View>
+  )
 }
 
 const styles = StyleSheet.create({
-  loading: {
+  center: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#fff',
+    padding: 24,
+  },
+  title: {
+    fontSize: 22,
+    fontWeight: '700',
+    color: '#111827',
+    textAlign: 'center',
+    marginBottom: 12,
+  },
+  message: {
+    fontSize: 16,
+    color: '#4B5563',
+    textAlign: 'center',
+    maxWidth: 480,
+    lineHeight: 22,
+  },
+  detail: {
+    fontSize: 13,
+    color: '#9CA3AF',
+    textAlign: 'center',
+    maxWidth: 480,
+    marginTop: 12,
+  },
+  button: {
+    marginTop: 24,
+    minHeight: MIN_TAP_TARGET,
+    minWidth: 160,
+    paddingHorizontal: 24,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  buttonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '600',
   },
 })

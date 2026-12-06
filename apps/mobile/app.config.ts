@@ -118,10 +118,13 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
      * `NSUserTrackingUsageDescription` was removed along with the
      * `expo-tracking-transparency` plugin — see the note on `plugins` below.
      *
-     * If biometric unlock is ever wired up (`lib/auth/biometric.ts` exists but
-     * has no callers), `NSFaceIDUsageDescription` must be added here *at the
-     * same time*: iOS terminates an app that invokes Face ID without it.
+     * `NSFaceIDUsageDescription` is required before anything calls Face ID
+     * (expo-local-authentication): iOS terminates an app that invokes it
+     * without this string. The parental PIN reset uses it.
      */
+    infoPlist: {
+      NSFaceIDUsageDescription: 'OpenSlate uses Face ID to reset your parental PIN.',
+    },
   },
   android: {
     adaptiveIcon: {
@@ -166,8 +169,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
          * lands in a browser. Making the same link open the app requires
          * universal links: see SUBMIT.md "Universal links".
          *
-         * The `skylite://join/<token>` route still exists and still works
-         * (app/(auth)/join/[token].tsx); nothing routes users to it today.
+         * The app is now local-only: the invite screen
+         * (app/(auth)/join/[token].tsx) was removed, so `skylite://join/...`
+         * no longer matches a route. The scheme is still used for notification
+         * and in-app deep links.
          */
         data: [{ scheme: 'skylite' }],
         category: ['BROWSABLE', 'DEFAULT'],

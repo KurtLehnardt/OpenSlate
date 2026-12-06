@@ -4,45 +4,47 @@ import { StatusBar } from 'expo-status-bar'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { StyleSheet } from 'react-native'
-import { AuthProvider } from '../contexts/AuthContext'
-import { HouseholdProvider } from '../contexts/HouseholdContext'
+import { HouseholdProvider, useHousehold } from '../contexts/HouseholdContext'
 import { ThemeProvider } from '../contexts/ThemeContext'
-import { ForceUpdateModal } from '../components/ForceUpdateModal'
-import { usePushRegistration } from '../hooks/usePushRegistration'
-import { useNetworkSync } from '../hooks/useNetworkSync'
-import { useRealtime } from '../hooks/useRealtime'
-import { useAuthRedirect } from '../hooks/useAuthRedirect'
+import { useFirstRunGate } from '../hooks/useFirstRunGate'
+import { useHouseholdDayRollover } from '../hooks/useHouseholdDayRollover'
+import { useLocalInvalidation } from '../hooks/useLocalInvalidation'
+import { useNotificationScheduler } from '../hooks/useNotificationScheduler'
 import { ErrorBoundary } from '../components/ErrorBoundary'
-import { logWarn } from '../lib/logger'
+import { logError, logWarn } from '../lib/logger'
+import { createTapRouter } from '../lib/notifications/tap-route'
+import { decideShellRoute } from '../lib/shell/route'
+import { watchDeviceTimeZone } from '../lib/wallclock'
 
-// Lazy-load notifications to avoid crash in Expo Go on Android (SDK 53+)
+// Refresh the cached device timezone whenever the app returns to the
+// foreground (idempotent; deviceTimeZone() may already have started it).
+watchDeviceTimeZone()
+
+// Lazy-load notifications to avoid a crash where the native module is missing
+// (Expo Go on Android). Only the tap listener lives here: the foreground
+// presentation handler is installed by useNotificationScheduler (one place).
 let Notifications: typeof import('expo-notifications') | null = null
 try {
   Notifications = require('expo-notifications')
-  Notifications?.setNotificationHandler({
-    // expo-notifications 0.32 (SDK 54) replaced `shouldShowAlert` with the
-    // split `shouldShowBanner` / `shouldShowList` flags. Passing only the
-    // deprecated field (behind an `as any`) meant foreground notifications
-    // were never displayed.
-    handleNotification: async () => ({
-      shouldShowBanner: true,
-      shouldShowList: true,
-      shouldPlaySound: true,
-      shouldSetBadge: false,
-    }),
-  })
 } catch (err) {
-  // expo-notifications unavailable (Expo Go on Android)
   logWarn('notifications', 'expo-notifications unavailable', {
     reason: err instanceof Error ? err.message : String(err),
   })
 }
 
+// All data is local (SQLite). Queries never wait for a network, and they stay
+// fresh until the db bus says otherwise: useLocalInvalidation invalidates the
+// keys that read each changed table, so a time-based refetch would only redo
+// identical reads.
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: 1000 * 60 * 5, // 5 minutes
-      retry: 2,
+      networkMode: 'always',
+      staleTime: Infinity,
+      retry: 1,
+    },
+    mutations: {
+      networkMode: 'always',
     },
   },
 })
@@ -51,64 +53,79 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={styles.container}>
       <QueryClientProvider client={queryClient}>
-        <AuthProvider>
-          <HouseholdProvider>
-            <ThemeProvider>
-              <RootLayoutInner />
-            </ThemeProvider>
-          </HouseholdProvider>
-        </AuthProvider>
+        {/*
+          TODO(parental PIN task): pass canSwitchMember (lib/pin.ts) so switching
+          to an admin profile asks for the PIN. Left unset: switching is open.
+        */}
+        <HouseholdProvider canSwitchMember={undefined}>
+          <ThemeProvider>
+            <RootLayoutInner />
+          </ThemeProvider>
+        </HouseholdProvider>
       </QueryClientProvider>
     </GestureHandlerRootView>
   )
 }
 
-/** Inner component so hooks can access Auth/Household providers */
+// One router for both the cold-start response and the listener, so a tap is
+// routed once even when both deliver it.
+const routeTap = createTapRouter()
+
+/** Inner component so hooks can use the QueryClient and Household providers. */
 function RootLayoutInner() {
   const router = useRouter()
-  const notificationListener = useRef<{ remove(): void } | null>(null)
-  const responseListener = useRef<{ remove(): void } | null>(null)
+  const { household, onboardingComplete, loading, error } = useHousehold()
+  const ready = decideShellRoute({ loading, error, hasHousehold: !!household, onboardingComplete }) === 'ready'
 
-  // Route between auth / onboarding / the tab shell (needs Auth + Household)
-  useAuthRedirect()
+  // Route between the Retry screen, the first-run wizard and the tab shell.
+  useFirstRunGate()
 
-  // Register push token with server after auth is established
-  usePushRegistration()
+  // Turn db bus events into TanStack Query invalidations. HouseholdContext
+  // subscribes to the bus itself, so no onHouseholdChange here.
+  useLocalInvalidation()
 
-  // Flush offline queue when network is restored
-  useNetworkSync()
+  // Keep the OS's pending local notifications in step with the database
+  // (also installs the single foreground notification handler).
+  useNotificationScheduler()
 
-  // Subscribe to Supabase Realtime for household data changes
-  useRealtime()
+  // Refetch "done today" data at household midnight (idle until ready).
+  useHouseholdDayRollover()
 
+  const readyRef = useRef(ready)
+  useEffect(() => {
+    readyRef.current = ready
+  }, [ready])
+
+  // Notification taps while running: the planner puts a route in data.url
+  // (events also carry eventId). A tap delivered before the shell is ready
+  // is left to the cold-start effect below (it is still the last response).
   useEffect(() => {
     if (!Notifications) return
-
-    // Listen for incoming notifications (foreground)
-    notificationListener.current = Notifications.addNotificationReceivedListener(
-      (_notification) => {
-        // Notification received while app is open — no-op, the banner is shown
-        // by the handler configured above.
-      }
-    )
-
-    // Listen for notification taps (user interaction)
-    responseListener.current = Notifications.addNotificationResponseReceivedListener(
-      (response) => {
-        const data = response.notification.request.content.data as Record<string, string> | undefined
-        if (data?.url) {
-          router.push(data.url as any)
-        } else if (data?.eventId) {
-          router.push(`/event/${data.eventId}` as any)
-        }
-      }
-    )
-
+    const responseListener = Notifications.addNotificationResponseReceivedListener((response) => {
+      if (!readyRef.current) return
+      const target = routeTap(response)
+      if (target) router.push(target as never)
+    })
     return () => {
-      notificationListener.current?.remove()
-      responseListener.current?.remove()
+      responseListener.remove()
     }
   }, [router])
+
+  // Cold start: the tap that launched the app. Routed once, after the shell
+  // is ready (before that the first-run gate owns navigation), then cleared
+  // so a later remount does not replay it.
+  const coldStartHandled = useRef(false)
+  useEffect(() => {
+    if (!ready || coldStartHandled.current || !Notifications) return
+    coldStartHandled.current = true
+    try {
+      const target = routeTap(Notifications.getLastNotificationResponse())
+      Notifications.clearLastNotificationResponse()
+      if (target) router.push(target as never)
+    } catch (err) {
+      logError('notifications', err, { step: 'cold-start-response' })
+    }
+  }, [ready, router])
 
   return (
     <ErrorBoundary>
@@ -120,8 +137,6 @@ function RootLayoutInner() {
       <Stack>
         <Stack.Screen name="index" options={{ headerShown: false }} />
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen name="(auth)" options={{ headerShown: false }} />
-        <Stack.Screen name="auth/callback" options={{ headerShown: false }} />
         <Stack.Screen name="onboarding/index" options={{ headerShown: false }} />
 
         <Stack.Screen
@@ -140,7 +155,6 @@ function RootLayoutInner() {
           options={{ presentation: 'modal', title: 'New Recipe' }}
         />
         <Stack.Screen name="rewards/index" options={{ title: 'Rewards' }} />
-        <Stack.Screen name="devices/index" options={{ title: 'Devices' }} />
 
         <Stack.Screen name="settings/profile" options={{ title: 'Profile' }} />
         <Stack.Screen name="settings/household" options={{ title: 'Household' }} />
@@ -157,7 +171,6 @@ function RootLayoutInner() {
         REVERT TO style="auto" WHEN DARK_MODE_ENABLED FLIPS TO TRUE.
       */}
       <StatusBar style="dark" />
-      <ForceUpdateModal />
     </ErrorBoundary>
   )
 }

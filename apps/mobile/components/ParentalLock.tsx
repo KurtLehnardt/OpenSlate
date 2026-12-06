@@ -3,7 +3,7 @@ import {
   View, Text, TextInput, TouchableOpacity, Modal,
   StyleSheet, Alert, ActivityIndicator,
 } from 'react-native'
-import { db } from '../lib/supabase'
+import { db, supabaseConfigured } from '../lib/supabase'
 import { useHousehold } from '../contexts/HouseholdContext'
 import { logError } from '../lib/logger'
 
@@ -25,6 +25,13 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
   const [loading, setLoading] = useState(false)
 
   const handleSubmit = async () => {
+    // Fail closed: with no backend the PIN cannot be verified, so nothing
+    // unlocks. TODO(parental PIN task): replace with the local lib/pin.ts check.
+    if (!supabaseConfigured) {
+      setPin('')
+      Alert.alert('PIN not available yet', 'Parental PIN checks are not available in this version.')
+      return
+    }
     if (pin.length < 4) {
       Alert.alert('Error', 'Please enter your PIN')
       return
@@ -91,8 +98,13 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
       <View style={styles.overlay}>
         <View style={styles.modal}>
           <Text style={styles.title} accessibilityRole="header">{modalTitle}</Text>
-          <Text style={styles.subtitle}>Enter PIN to continue</Text>
+          {!supabaseConfigured ? (
+            <Text style={styles.subtitle}>PIN not available yet</Text>
+          ) : (
+            <Text style={styles.subtitle}>Enter PIN to continue</Text>
+          )}
 
+          {supabaseConfigured ? (
           <TextInput
             style={styles.pinInput}
             value={pin}
@@ -105,6 +117,7 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
             accessibilityLabel="Parental lock PIN"
             editable={!loading}
           />
+          ) : null}
 
           <View style={styles.buttonRow}>
             <TouchableOpacity
@@ -118,9 +131,9 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[styles.button, styles.submitButton]}
+              style={[styles.button, styles.submitButton, !supabaseConfigured && styles.submitDisabled]}
               onPress={handleSubmit}
-              disabled={loading}
+              disabled={loading || !supabaseConfigured}
               accessibilityRole="button"
               accessibilityLabel="Unlock"
             >
@@ -152,5 +165,6 @@ const styles = StyleSheet.create({
   cancelButton: { backgroundColor: '#f3f4f6' },
   cancelText: { color: '#666', fontSize: 16, fontWeight: '600' },
   submitButton: { backgroundColor: '#3B82F6' },
+  submitDisabled: { opacity: 0.4 },
   submitText: { color: '#fff', fontSize: 16, fontWeight: '600' },
 })

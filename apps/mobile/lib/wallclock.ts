@@ -60,6 +60,23 @@ function readDeviceTimeZone(): string {
 }
 
 let watchStarted = false
+/** The default (react-native AppState) watch is installed at most once. */
+let defaultWatchInstalled = false
+
+const reactNativeAppState: AppStateSubscribe = (onChange) => {
+  const { AppState } = require('react-native') as typeof import('react-native')
+  return AppState.addEventListener('change', onChange)
+}
+let defaultAppStateSubscribe: AppStateSubscribe = reactNativeAppState
+
+/**
+ * Tests only: replace the default (no-argument) AppState subscription and
+ * forget that the default watch was installed. Pass null to restore.
+ */
+export function setDefaultAppStateSubscribeForTests(subscribe: AppStateSubscribe | null): void {
+  defaultAppStateSubscribe = subscribe ?? reactNativeAppState
+  defaultWatchInstalled = false
+}
 
 /**
  * The device's IANA timezone (households.create default), or 'UTC' when
@@ -90,17 +107,17 @@ export type AppStateSubscribe = (onChange: (state: string) => void) => { remove(
  * `subscribe` is injectable so Node tests never import react-native; with no
  * argument it lazily requires react-native's AppState and does nothing when
  * that is unavailable (Node, vitest). Runs once automatically on the first
- * deviceTimeZone() call.
+ * deviceTimeZone() call. Without `subscribe` it is idempotent: calling it
+ * again (app/_layout.tsx does at startup) does not add a second listener.
  */
 export function watchDeviceTimeZone(subscribe?: AppStateSubscribe): void {
   watchStarted = true
+  if (!subscribe) {
+    if (defaultWatchInstalled) return
+    defaultWatchInstalled = true
+  }
   try {
-    const sub: AppStateSubscribe =
-      subscribe ??
-      ((onChange) => {
-        const { AppState } = require('react-native') as typeof import('react-native')
-        return AppState.addEventListener('change', onChange)
-      })
+    const sub: AppStateSubscribe = subscribe ?? defaultAppStateSubscribe
     sub((state) => {
       if (state === 'active') refreshDeviceTimeZone()
     })

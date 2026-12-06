@@ -18,7 +18,6 @@ import WeekView from '../../../components/calendar/WeekView'
 import DayView from '../../../components/calendar/DayView'
 import ScheduleView from '../../../components/calendar/ScheduleView'
 import EventForm from '../../../components/events/EventForm'
-import { OfflineQueueBanner } from '../../../components/OfflineQueueBanner'
 import { TwoPane } from '../../../components/layout/TwoPane'
 import { useBreakpoint } from '../../../hooks/useBreakpoint'
 import { useLayoutWidth } from '../../../hooks/useLayoutWidth'
@@ -160,8 +159,6 @@ export default function CalendarScreen() {
   return (
     <SafeAreaView style={{ flex: 1 }} edges={['top']}>
     <View style={styles.container} accessible accessibilityLabel="Calendar screen">
-      <OfflineQueueBanner />
-
       {/* View Switcher, capped at 480pt and centred on wide screens */}
       <View style={styles.viewSwitcherBar}>
       <View style={styles.viewSwitcher}>
