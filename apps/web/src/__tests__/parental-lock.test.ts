@@ -14,7 +14,8 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { readFileSync, readdirSync, statSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join as joinPath, resolve as resolvePath } from 'node:path'
 
 // The signing key is read lazily inside the module, so setting it here — before
@@ -825,7 +826,31 @@ describe('no browser-reachable select(*) on households', () => {
     // A scanner that silently matched nothing would make every assertion below
     // vacuously true.
     expect(collectHouseholdSelects(WEB_SRC).length).toBeGreaterThan(5)
-    expect(collectHouseholdSelects(MOBILE_SRC).length).toBeGreaterThan(0)
+  })
+
+  it('scanner detects a select(*) on households in a synthetic source tree', () => {
+    // apps/mobile is local-first and no longer queries Supabase households, so
+    // scanning it legitimately finds nothing and cannot prove the scanner
+    // works. Prove it against a synthetic fixture instead, so the mobile
+    // assertions below stay meaningful rather than vacuously true.
+    const dir = mkdtempSync(joinPath(tmpdir(), 'household-scan-'))
+    try {
+      writeFileSync(
+        joinPath(dir, 'sample.ts'),
+        // Split so this test file's own source does not match the scanner,
+        // which also walks apps/web/src/__tests__.
+        "const { data } = await supabase.from('house" + "holds').select('*')\n",
+      )
+      const sites = collectHouseholdSelects(dir)
+      expect(sites).toHaveLength(1)
+      expect(sites[0]).toMatchObject({ client: 'supabase', columns: '*', line: 1 })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('apps/mobile: has no household queries (local-first, no Supabase households access)', () => {
+    expect(collectHouseholdSelects(MOBILE_SRC)).toEqual([])
   })
 
   it('apps/web: every select(*) on households goes through the service role', () => {
