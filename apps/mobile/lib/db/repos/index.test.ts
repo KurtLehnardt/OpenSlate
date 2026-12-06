@@ -3,7 +3,8 @@ import type { Driver } from '../driver'
 import type { HouseholdRecord } from '../rows'
 import { runMigrations } from '../migrations'
 import { openNodeDriver } from '../testing/node-driver'
-import type { HouseholdsRepo } from './types'
+import { notImplemented } from './not-implemented'
+import type { HouseholdsRepo, MembersRepo } from './types'
 
 // A minimal real households repo, so the test can see which driver
 // createRepos() hands to a factory.
@@ -65,8 +66,10 @@ describe('createRepos', () => {
   })
 
   it('stub repositories reject with a clear message until implemented', async () => {
-    const repos = createRepos(db)
-    await expect(repos.members.list('h1')).rejects.toThrow('repos.members.list is not implemented yet')
+    // Exercised on the helper directly: members (the repo this used to probe)
+    // is implemented now, and any other stub may be next.
+    const stub = notImplemented<MembersRepo>('members')
+    await expect(stub.list('h1')).rejects.toThrow('repos.members.list is not implemented yet')
   })
 
   it('stubs cover the methods added to the final interfaces', async () => {
