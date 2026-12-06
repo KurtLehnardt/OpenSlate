@@ -53,9 +53,10 @@ export function useAddItem() {
   const { household } = useHousehold();
 
   return useMutation({
-    mutationFn: async ({ listId, text, sortOrder }: { listId: string; text: string; sortOrder?: number }) => {
+    mutationFn: async ({ listId, text }: { listId: string; text: string }) => {
       const repos = await getRepos();
-      await repos.listItems.create({ list_id: listId, text, sort_order: sortOrder });
+      // No sort_order: the repo appends the item after the highest existing one.
+      await repos.listItems.create({ list_id: listId, text });
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['lists', household?.id] });
@@ -98,6 +99,12 @@ export function useDeleteItem() {
   });
 }
 
+/**
+ * `items` is the FULL ordered list of the list's items: the repo renumbers
+ * 0..n-1 in the order given by `sort_order` (the values only order the
+ * entries; ids not listed are appended after, ids deleted meanwhile are
+ * skipped). On failure the list is refetched so the UI shows the stored order.
+ */
 export function useReorderItems() {
   const queryClient = useQueryClient();
   const { household } = useHousehold();
@@ -111,6 +118,10 @@ export function useReorderItems() {
       return { listId };
     },
     onSuccess: (_data, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['lists', household?.id] });
+      queryClient.invalidateQueries({ queryKey: ['list-detail', variables.listId] });
+    },
+    onError: (_err, variables) => {
       queryClient.invalidateQueries({ queryKey: ['lists', household?.id] });
       queryClient.invalidateQueries({ queryKey: ['list-detail', variables.listId] });
     },

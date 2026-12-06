@@ -1,14 +1,10 @@
-import { randomUUID } from 'node:crypto'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Connection } from '../driver'
 import { createDriver } from '../driver'
 import { runMigrations } from '../migrations'
 import { openNodeConnection } from '../testing/node-driver'
 import { createListItemsRepo } from './list-items'
 import { createListsRepo } from './lists'
-
-// lib/utils needs the React Native random-values polyfill; give it Node's.
-vi.mock('../../utils', () => ({ generateId: () => randomUUID() }))
 
 let conn: ReturnType<typeof openNodeConnection>
 let queries: number

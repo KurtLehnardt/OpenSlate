@@ -1,5 +1,6 @@
 import type { Driver, SqlValue } from '../driver'
 import { emit } from '../bus'
+import { generateId } from '../../utils'
 import { decodeRow, decodeRows, encodeRow, type ListItemRecord, type ListRecord } from '../rows'
 import type { ListsRepo, ListWithItems } from './types'
 
@@ -26,7 +27,7 @@ export function createListsRepo(d: Driver): ListsRepo {
     get,
 
     async create(input) {
-      const id = input.id ?? (await newId())
+      const id = input.id ?? generateId()
       await d.run(
         `INSERT INTO lists (id, household_id, name, is_default, sort_order)
          VALUES (?, ?, ?, ?, coalesce(?, ${NEXT_SORT}))`,
@@ -159,13 +160,4 @@ function completeOrder(current: readonly string[], ordered: readonly string[], w
     seen.add(id)
   }
   return [...ordered, ...current.filter((id) => !seen.has(id))]
-}
-
-/**
- * lib/utils pulls in react-native-get-random-values, which plain Node (vitest)
- * cannot parse, so it is loaded only when an id actually has to be generated;
- * importing this repo (e.g. through repos/index.ts) stays Node-safe.
- */
-async function newId(): Promise<string> {
-  return (await import('../../utils')).generateId()
 }

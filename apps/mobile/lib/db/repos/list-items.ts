@@ -1,5 +1,6 @@
 import type { Driver } from '../driver'
 import { emit } from '../bus'
+import { generateId } from '../../utils'
 import { decodeRow, decodeRows, encodeRow, type ListItemRecord } from '../rows'
 import type { ListItemsRepo } from './types'
 
@@ -23,7 +24,7 @@ export function createListItemsRepo(d: Driver): ListItemsRepo {
     get,
 
     async create(input) {
-      const id = input.id ?? (await newId())
+      const id = input.id ?? generateId()
       await d.run(
         `INSERT INTO list_items (id, list_id, text, checked, sort_order)
          VALUES (?, ?, ?, ?, coalesce(?, ${NEXT_SORT}))`,
@@ -75,8 +76,10 @@ export function createListItemsRepo(d: Driver): ListItemsRepo {
 
     /**
      * Renumber the list's items 0..n-1 in the given order, all or nothing.
-     * Every id must be an item of this list and listed once; items not
-     * mentioned follow in their current order, so sort_order stays contiguous.
+     * Ids must be listed once; an id that is not (or no longer) an item of
+     * this list, e.g. deleted concurrently, is skipped rather than failing the
+     * whole reorder. Items not mentioned follow in their current order, so
+     * sort_order stays contiguous.
      */
     async reorder(listId, orderedIds) {
       await d.tx(async (t) => {
@@ -85,12 +88,13 @@ export function createListItemsRepo(d: Driver): ListItemsRepo {
         ).map((r) => r.id)
         const known = new Set(current)
         const seen = new Set<string>()
+        const ordered: string[] = []
         for (const id of orderedIds) {
-          if (!known.has(id)) throw new Error(`listItems.reorder: ${id} is not an item of list ${listId}`)
           if (seen.has(id)) throw new Error(`listItems.reorder: duplicate id ${id}`)
           seen.add(id)
+          if (known.has(id)) ordered.push(id)
         }
-        const final = [...orderedIds, ...current.filter((id) => !seen.has(id))]
+        const final = [...ordered, ...current.filter((id) => !seen.has(id))]
         await t.batch(
           'UPDATE list_items SET sort_order = ? WHERE id = ? AND sort_order <> ?',
           final.map((id, i) => [i, id, i])
@@ -99,13 +103,4 @@ export function createListItemsRepo(d: Driver): ListItemsRepo {
       emit('list_items')
     },
   }
-}
-
-/**
- * lib/utils pulls in react-native-get-random-values, which plain Node (vitest)
- * cannot parse, so it is loaded only when an id actually has to be generated;
- * importing this repo (e.g. through repos/index.ts) stays Node-safe.
- */
-async function newId(): Promise<string> {
-  return (await import('../../utils')).generateId()
 }

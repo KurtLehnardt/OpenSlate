@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { db } from '../../lib/supabase';
+import { getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import type { Meal, Recipe } from '@skylite/shared';
 
@@ -15,32 +15,17 @@ export function useMealsQuery(startDate: string, endDate: string) {
     queryFn: async (): Promise<MealWithRecipe[]> => {
       if (!household?.id) return [];
 
-      const { data: meals, error: mealsError } = await db
-        .from('meals')
-        .select('*')
-        .eq('household_id', household.id)
-        .gte('date', startDate)
-        .lte('date', endDate)
-        .order('date', { ascending: true });
+      const repos = await getRepos();
+      const meals = await repos.meals.listRange(household.id, startDate, endDate);
+      if (meals.length === 0) return [];
 
-      if (mealsError) throw mealsError;
-      if (!meals || meals.length === 0) return [];
-
-      // Fetch associated recipes
-      const recipeIds = meals.map((m) => m.recipe_id).filter(Boolean) as string[];
-      let recipes: Recipe[] = [];
-      if (recipeIds.length > 0) {
-        const { data, error } = await db
-          .from('recipes')
-          .select('*')
-          .in('id', recipeIds);
-        if (error) throw error;
-        recipes = data ?? [];
-      }
+      const recipeIds = meals.map((m) => m.recipe_id).filter((id): id is string => !!id);
+      const recipes = await repos.recipes.getMany(recipeIds);
+      const byId = new Map(recipes.map((r) => [r.id, r]));
 
       return meals.map((meal) => ({
         ...meal,
-        recipe: recipes.find((r) => r.id === meal.recipe_id) ?? null,
+        recipe: (meal.recipe_id && byId.get(meal.recipe_id)) || null,
       }));
     },
     enabled: !!household?.id && !!startDate && !!endDate,

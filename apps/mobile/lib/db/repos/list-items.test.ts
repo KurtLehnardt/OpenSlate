@@ -1,14 +1,10 @@
-import { randomUUID } from 'node:crypto'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Connection } from '../driver'
 import { createDriver } from '../driver'
 import { runMigrations } from '../migrations'
 import { createRepos } from './index'
 import { openNodeConnection } from '../testing/node-driver'
 import { createListItemsRepo } from './list-items'
-
-// lib/utils needs the React Native random-values polyfill; give it Node's.
-vi.mock('../../utils', () => ({ generateId: () => randomUUID() }))
 
 let conn: ReturnType<typeof openNodeConnection>
 let failBatchAfter: number | null
@@ -55,6 +51,19 @@ describe('listItems.create / get / update / remove', () => {
     expect(other.sort_order).toBe(0) // numbering is per list
     expect(await items.get(a.id)).toEqual(a)
     expect(await items.get('nope')).toBeNull()
+  })
+
+  it('appends after the highest sort_order once an earlier item is deleted', async () => {
+    const a = await items.create({ list_id: 'L1', text: 'A' })
+    await items.create({ list_id: 'L1', text: 'B' })
+    await items.create({ list_id: 'L1', text: 'C' })
+    await items.remove(a.id)
+    await items.create({ list_id: 'L1', text: 'D' })
+    expect((await items.list('L1')).map((r) => [r.text, r.sort_order])).toEqual([
+      ['B', 1],
+      ['C', 2],
+      ['D', 3],
+    ])
   })
 
   it('honours a supplied id, checked and sort_order', async () => {
@@ -158,12 +167,28 @@ describe('listItems.reorder', () => {
     expect(rows.map((r) => r.sort_order)).toEqual([0, 1, 2, 3])
   })
 
-  it('rejects an id from another list or a duplicate, changing nothing', async () => {
+  it('rejects a duplicate id, changing nothing', async () => {
     const [milk, eggs] = await seed()
-    const foreign = await items.create({ list_id: 'L2', text: 'screws' })
-    await expect(items.reorder('L1', [eggs, foreign.id])).rejects.toThrow(/not an item/)
     await expect(items.reorder('L1', [eggs, eggs, milk])).rejects.toThrow(/duplicate/)
     expect(texts(await items.list('L1'))).toEqual(['milk', 'eggs', 'bread', 'tea'])
+  })
+
+  it('skips an id deleted concurrently and reorders the rest', async () => {
+    const [milk, eggs, bread, tea] = await seed()
+    await items.remove(eggs)
+    await items.reorder('L1', [tea, eggs, bread, milk])
+    expect((await items.list('L1')).map((r) => [r.text, r.sort_order])).toEqual([
+      ['tea', 0],
+      ['bread', 1],
+      ['milk', 2],
+    ])
+  })
+
+  it('ignores an id from another list without touching that list', async () => {
+    const [milk, eggs] = await seed()
+    const foreign = await items.create({ list_id: 'L2', text: 'screws' })
+    await items.reorder('L1', [eggs, foreign.id, milk])
+    expect(texts(await items.list('L1'))).toEqual(['eggs', 'milk', 'bread', 'tea'])
     expect((await items.get(foreign.id))!.sort_order).toBe(0)
   })
 
