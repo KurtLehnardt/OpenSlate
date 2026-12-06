@@ -23,7 +23,7 @@ vi.mock('expo-secure-store', () => ({
   },
 }))
 
-const { KV_KEYS, KV_TABLE, SECURE_KEYS, clearSecureKeys, ensureFreshInstallSecureReset, kvGet, kvRemove, kvSet } =
+const { KV_KEYS, KV_TABLE, SECURE_KEYS, assertSecureReady, clearSecureKeys, ensureFreshInstallSecureReset, kvGet, kvRemove, kvSet } =
   await import('./kv')
 
 let db: ReturnType<typeof openNodeDriver>
@@ -179,6 +179,77 @@ describe('kv', () => {
     }
     expect(await kvGet(db, KV_KEYS.secureResetDone)).toBeNull()
     secure.store.clear()
+  })
+
+  describe('PIN race: failed reset, PIN set, next launch', () => {
+    // What lib/pin.ts must do: gate every PIN write on assertSecureReady.
+    const setPin = async (hash: string) => {
+      await assertSecureReady(db)
+      secure.store.set(SECURE_KEYS.pinHash, hash)
+    }
+    const quiet = () => [
+      vi.spyOn(console, 'error').mockImplementation(() => undefined),
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined),
+    ]
+
+    it('a locked-Keychain launch cannot be followed by a PIN write that the next reset deletes', async () => {
+      const spies = quiet()
+      secure.store.set(SECURE_KEYS.pinHash, 'stale-hash')
+      secure.failDelete = true
+      try {
+        expect(await ensureFreshInstallSecureReset(db)).toBe(false) // launch 1: locked
+        await expect(setPin('new-hash')).rejects.toThrow(/Secure storage is not ready/)
+        expect(secure.store.get(SECURE_KEYS.pinHash)).toBe('stale-hash') // nothing was written
+      } finally {
+        secure.failDelete = false
+        spies.forEach((s) => s.mockRestore())
+      }
+      // Launch 2: the Keychain works. The reset clears the stale PIN first, then a PIN may be set.
+      await setPin('new-hash')
+      expect(secure.store.get(SECURE_KEYS.pinHash)).toBe('new-hash')
+      expect(await kvGet(db, KV_KEYS.secureResetDone)).toBe('1')
+      // Launch 3 never touches it again.
+      expect(await ensureFreshInstallSecureReset(db)).toBe(false)
+      expect(secure.store.get(SECURE_KEYS.pinHash)).toBe('new-hash')
+      secure.store.clear()
+    })
+
+    it('never deletes a PIN written after onboarding, even if a buggy writer skipped assertSecureReady', async () => {
+      const spies = quiet()
+      secure.failDelete = true
+      try {
+        expect(await ensureFreshInstallSecureReset(db)).toBe(false) // launch 1: locked, flag unset
+      } finally {
+        secure.failDelete = false
+      }
+      await kvSet(db, KV_KEYS.onboardingComplete, '1')
+      secure.store.set(SECURE_KEYS.pinHash, 'user-pin') // written without the gate
+      expect(await ensureFreshInstallSecureReset(db)).toBe(false) // launch 2
+      expect(secure.store.get(SECURE_KEYS.pinHash)).toBe('user-pin')
+      expect(await kvGet(db, KV_KEYS.secureResetDone)).toBeNull()
+      await expect(assertSecureReady(db)).rejects.toThrow(/not ready/)
+      expect(secure.store.get(SECURE_KEYS.pinHash)).toBe('user-pin')
+      spies.forEach((s) => s.mockRestore())
+      secure.store.clear()
+    })
+
+    it('after onboarding with an empty Keychain, the reset only sets the flag', async () => {
+      await kvSet(db, KV_KEYS.onboardingComplete, '1')
+      expect(await ensureFreshInstallSecureReset(db)).toBe(true)
+      expect(await kvGet(db, KV_KEYS.secureResetDone)).toBe('1')
+      await expect(assertSecureReady(db)).resolves.toBeUndefined()
+    })
+  })
+
+  it('assertSecureReady resolves when the flag is set and when a first reset succeeds', async () => {
+    await expect(assertSecureReady(db)).resolves.toBeUndefined() // fresh db: runs the reset
+    expect(await kvGet(db, KV_KEYS.secureResetDone)).toBe('1')
+    secure.failDelete = true // already done: the Keychain is not consulted again
+    try {
+      await expect(assertSecureReady(db)).resolves.toBeUndefined()
+    } finally {
+      secure.failDelete = false
+    }
   })
 
   it('keeps key names unique and SecureStore-safe', () => {

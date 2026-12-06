@@ -76,8 +76,9 @@ async function remainingSecureKeys(): Promise<string[]> {
  * Once per database: when kv has no secure_reset_done flag (a database just
  * created by migration v1 -- first run or reinstall), clear SECURE_KEYS left
  * behind in the Keychain by an earlier install, verify they are gone, then
- * set the flag. Resolves true when it cleared and verified, false when there
- * was nothing to do (flag already set) or the reset did not complete.
+ * set the flag. Resolves true when the reset completed and the flag was set
+ * by this call, false when there was nothing to do (flag already set) or the
+ * reset did not complete.
  *
  * Why verify: expo-secure-store's iOS deleteItemAsync ignores the result of
  * SecItemDelete, so a failed delete (for example a locked device or a
@@ -91,20 +92,39 @@ async function remainingSecureKeys(): Promise<string[]> {
  * runs again on the next launch (clearing before the flag also covers a crash
  * in between). A database failure (reading or writing the flag) still rejects.
  *
- * Consequence for lib/pin.ts: until this reset has succeeded, the Keychain
- * may still hold a PIN hash, salt and lockout state from an earlier install.
- * pin.ts must tolerate that stale state (for example by treating a PIN
- * verification against it as unreliable, and by never treating "a hash
- * exists" as proof the current household set a PIN) rather than assume the
- * Keychain is clean once getDb() has resolved.
+ * NEVER DESTRUCTIVE AFTER ONBOARDING: once kv onboarding_complete is '1' the
+ * household has been using this install, so a key in the Keychain may be a
+ * PIN the user set after an earlier launch whose reset failed. Deleting it
+ * would silently remove the user's PIN. In that state this function only
+ * reads: it sets the flag when no key exists, and otherwise leaves the keys
+ * alone, logs, and returns false (the user can reset the PIN through the
+ * explicit clearSecureKeys() flow).
+ *
+ * Because getDb() resolves even when the reset failed, the PIN code MUST NOT
+ * assume a clean Keychain. lib/pin.ts (the PIN PR) must:
+ *   - call assertSecureReady(d) before ANY PIN write (set, change, lockout
+ *     counters) and refuse to set a PIN when it throws, telling the user to
+ *     retry; otherwise a later successful reset would delete the new PIN;
+ *   - tolerate a stale PIN hash, salt and lockout state, left by an earlier
+ *     install, until the reset has succeeded (do not treat "a hash exists" as
+ *     proof this household set a PIN).
  */
 export async function ensureFreshInstallSecureReset(d: Driver): Promise<boolean> {
   if ((await kvGet(d, KV_KEYS.secureResetDone)) === '1') return false
+  const inUse = (await kvGet(d, KV_KEYS.onboardingComplete)) === '1'
   try {
-    await clearSecureKeys()
+    if (!inUse) {
+      await clearSecureKeys()
+    }
     const left = await remainingSecureKeys()
     if (left.length > 0) {
-      logWarn('kv', 'secure reset incomplete: SecureStore kept keys after delete; will retry next launch', { keys: left })
+      logWarn(
+        'kv',
+        inUse
+          ? 'secure reset skipped: onboarding is complete, so existing SecureStore keys are kept (use the explicit PIN reset)'
+          : 'secure reset incomplete: SecureStore kept keys after delete; will retry next launch',
+        { keys: left }
+      )
       return false
     }
   } catch (err) {
@@ -113,6 +133,23 @@ export async function ensureFreshInstallSecureReset(d: Driver): Promise<boolean>
   }
   await kvSet(d, KV_KEYS.secureResetDone, '1')
   return true
+}
+
+/**
+ * Resolves once the Keychain is known to be free of a previous install's
+ * secrets; throws a clear error when it is not (the fresh-install reset
+ * failed or could not run safely, see ensureFreshInstallSecureReset).
+ * lib/pin.ts must await this before any PIN write and refuse to set a PIN
+ * when it throws. Retries the reset itself, so it succeeds as soon as the
+ * Keychain is available.
+ */
+export async function assertSecureReady(d: Driver): Promise<void> {
+  if ((await kvGet(d, KV_KEYS.secureResetDone)) === '1') return
+  if (await ensureFreshInstallSecureReset(d)) return
+  throw new Error(
+    'Secure storage is not ready: the fresh-install reset of the Keychain has not completed (it may be locked or ' +
+      'still hold a previous install\'s PIN). Try again once the device is unlocked.'
+  )
 }
 
 /** The table name emitted on the db bus when kv changes. */
