@@ -8,6 +8,7 @@
  * completed_at strings all share one format (UTC, millis, Z), so lexical order
  * is time order.
  */
+import { logWarn } from './logger'
 import { deviceTimeZone, parseWallClock, toIsoUtc, toWallClock } from './wallclock'
 
 export interface DayWindow {
@@ -17,6 +18,9 @@ export interface DayWindow {
   endIso: string
 }
 
+/** Invalid zones already warned about: the fallback runs on every render, the warning once. */
+const warnedZones = new Set<string>()
+
 /** `tz` when it is a usable IANA zone, else the device zone (never throws). */
 function usableZone(now: Date, tz: string): string {
   try {
@@ -24,8 +28,18 @@ function usableZone(now: Date, tz: string): string {
     return tz
   } catch {
     // A stale or hand-edited households.timezone must not break the board.
-    return deviceTimeZone()
+    const fallback = deviceTimeZone()
+    if (!warnedZones.has(tz)) {
+      warnedZones.add(tz)
+      logWarn('taskDay', `households.timezone ${JSON.stringify(tz)} is not usable; using the device zone ${fallback}`)
+    }
+    return fallback
   }
+}
+
+/** Test hook: forget which invalid zones were already warned about. */
+export function resetTaskDayWarnings(): void {
+  warnedZones.clear()
 }
 
 /**
