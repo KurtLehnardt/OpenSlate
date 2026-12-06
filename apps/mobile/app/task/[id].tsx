@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react'
+import React, { useCallback, useMemo, useRef, useState } from 'react'
 import {
   View,
   Text,
@@ -83,11 +83,15 @@ export default function TaskDetailScreen() {
     [members]
   )
 
+  // The hook's mutation stays pending until the refetch lands; this ref closes
+  // the synchronous gap before React re-renders with isPending.
+  const isCompleting = useRef(false)
   const handleComplete = useCallback(() => {
-    if (!task || completeTask.isPending || completedToday) return
+    if (!task || isCompleting.current || completeTask.isPending || completedToday) return
+    isCompleting.current = true
     completeTask.mutate(task, {
-      onSuccess: () => {
-        queryClient.invalidateQueries({ queryKey: ['task-completions', id] })
+      onSettled: () => {
+        isCompleting.current = false
       },
       onError: (error) => {
         Alert.alert(
@@ -96,7 +100,7 @@ export default function TaskDetailScreen() {
         )
       },
     })
-  }, [task, completeTask, completedToday, queryClient, id])
+  }, [task, completeTask, completedToday])
 
   const handleDelete = useCallback(() => {
     if (!task) return

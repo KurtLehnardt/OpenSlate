@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
+import { householdDayWindow } from '../../lib/taskDay';
 import { buildTaskPatch } from './taskPatch';
 import type { Task } from '@skylite/shared';
 
@@ -78,18 +79,27 @@ export function useDeleteTask() {
 
 export function useCompleteTask() {
   const queryClient = useQueryClient();
-  const { household, currentMember } = useHousehold();
+  const { household, currentMember, timezone } = useHousehold();
 
   return useMutation({
     mutationFn: async (task: Task) => {
       if (!currentMember) throw new Error('No current member');
       const repos = await getRepos();
       // stars_earned is the task's current star_value, read inside the insert.
-      await repos.tasks.complete(task.id, currentMember.id);
+      // onceSinceIso: at most one completion per member and household day, so a
+      // double tap (or a second device) cannot award the stars twice.
+      return repos.tasks.complete(task.id, currentMember.id, {
+        onceSinceIso: householdDayWindow(timezone).startIso,
+      });
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['tasks', household?.id] });
-      queryClient.invalidateQueries({ queryKey: ['star-balances', household?.id] });
-    },
+    // Returned (awaited) on purpose: the mutation stays pending until the
+    // refetches land, so screens' in-flight guards cover the stale window in
+    // which the list still says "not done".
+    onSuccess: (_completion, task) =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['tasks', household?.id] }),
+        queryClient.invalidateQueries({ queryKey: ['star-balances', household?.id] }),
+        queryClient.invalidateQueries({ queryKey: ['task-completions', task.id] }),
+      ]),
   });
 }

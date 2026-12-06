@@ -109,11 +109,11 @@ export function createTasksRepo(d: Driver): TasksRepo {
       return out
     },
 
-    async complete(taskId, memberId, opts) {
-      const row = await d.tx((t) => insertCompletion(t, taskId, memberId, { completedAt: opts?.completedAt }))
-      emit('task_completions')
+    complete: (async (taskId: string, memberId: string, opts?: { completedAt?: string; onceSinceIso?: string }) => {
+      const row = await d.tx((t) => insertCompletion(t, taskId, memberId, opts))
+      if (row) emit('task_completions')
       return row
-    },
+    }) as TasksRepo['complete'],
 
     async uncomplete(taskId, memberId, sinceIso) {
       const since = normalizeInstant(sinceIso, 'sinceIso')

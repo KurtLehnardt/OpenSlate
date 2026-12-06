@@ -6,9 +6,6 @@ import { householdDayWindow, isCompletedToday } from '../../taskDay'
 import { createRepos } from './index'
 import type { Repos } from './types'
 
-// The real module pulls in react-native; Node already has crypto.getRandomValues.
-vi.mock('react-native-get-random-values', () => ({}))
-
 let db: ReturnType<typeof openNodeDriver>
 let repos: Repos
 
@@ -76,6 +73,19 @@ describe('complete / uncomplete', () => {
     expect(c.stars_earned).toBe(5)
   })
 
+  it('cannot take stars from the caller (compile time and hostile input)', async () => {
+    const t = await task('Typed', { star_value: 2 })
+    // @ts-expect-error stars_earned always comes from tasks.star_value
+    const c = await repos.tasks.complete(t.id, 'ann', { stars_earned: 99 })
+    expect(c.stars_earned).toBe(2)
+    // @ts-expect-error stars_earned always comes from tasks.star_value
+    const c2 = await repos.taskCompletions.create({ task_id: t.id, member_id: 'ann', stars_earned: 99 })
+    expect(c2.stars_earned).toBe(2)
+    const c3 = await repos.taskCompletions.create({ task_id: t.id, member_id: 'ann', stars_earned: 99 } as never)
+    expect(c3.stars_earned).toBe(2)
+    expect((await repos.balances.forMember('ann')).earned).toBe(6)
+  })
+
   it('rejects an unknown task or member', async () => {
     const t = await task('X')
     await expect(repos.tasks.complete('nope', 'ann')).rejects.toThrow(/not found/)
@@ -86,6 +96,12 @@ describe('complete / uncomplete', () => {
   it('rejects a malformed completedAt and normalises a valid one', async () => {
     const t = await task('X')
     await expect(repos.tasks.complete(t.id, 'ann', { completedAt: 'yesterday' })).rejects.toThrow(/completedAt/)
+    // No offset: would be read in the device zone, so it is refused (any TZ).
+    await expect(repos.tasks.complete(t.id, 'ann', { completedAt: '2026-12-05T10:00:00' })).rejects.toThrow(/offset/)
+    await expect(repos.tasks.complete(t.id, 'ann', { completedAt: '2026-12-05' })).rejects.toThrow(/offset/)
+    await expect(repos.tasks.uncomplete(t.id, 'ann', '2026-12-05T10:00:00')).rejects.toThrow(/offset/)
+    const off = await repos.tasks.complete(t.id, 'ann', { completedAt: '2026-12-05T23:00:00+13:00' })
+    expect(off.completed_at).toBe('2026-12-05T10:00:00.000Z')
     const c = await repos.tasks.complete(t.id, 'ann', { completedAt: '2026-12-05T10:00:00Z' })
     expect(c.completed_at).toBe('2026-12-05T10:00:00.000Z')
   })
@@ -108,6 +124,62 @@ describe('complete / uncomplete', () => {
     // Only yesterday's is left, outside the window: nothing to undo.
     expect(await repos.tasks.uncomplete(t.id, 'ann', '2026-12-05T00:00:00.000Z')).toBe(false)
     expect((await repos.taskCompletions.listForMember('ann')).length).toBe(1)
+  })
+})
+
+describe('once per household day', () => {
+  const tz = 'Pacific/Auckland'
+  const day1 = new Date('2026-12-05T20:00:00.000Z') // Dec 6, 09:00 in Auckland
+  const day2 = new Date('2026-12-06T20:00:00.000Z') // Dec 7, 09:00 in Auckland
+
+  it('two rapid complete() calls award once', async () => {
+    const t = await task('Dishes', { star_value: 3 })
+    const since = householdDayWindow(tz, day1).startIso
+    const results = await Promise.all([
+      repos.tasks.complete(t.id, 'ann', { onceSinceIso: since, completedAt: day1.toISOString() }),
+      repos.tasks.complete(t.id, 'ann', { onceSinceIso: since, completedAt: day1.toISOString() }),
+      repos.tasks.complete(t.id, 'ann', { onceSinceIso: since, completedAt: day1.toISOString() }),
+    ])
+    expect(results.filter((r) => r !== null)).toHaveLength(1)
+    expect(results.filter((r) => r === null)).toHaveLength(2)
+    expect((await repos.balances.forMember('ann')).earned).toBe(3)
+  })
+
+  it('the next household day awards again', async () => {
+    const t = await task('Dishes', { star_value: 3 })
+    await repos.tasks.complete(t.id, 'ann', { onceSinceIso: householdDayWindow(tz, day1).startIso, completedAt: day1.toISOString() })
+    const nextStart = householdDayWindow(tz, day2).startIso
+    expect(nextStart).toBe('2026-12-06T11:00:00.000Z')
+    expect(await repos.tasks.complete(t.id, 'ann', { onceSinceIso: nextStart, completedAt: day2.toISOString() })).not.toBeNull()
+    expect(await repos.tasks.complete(t.id, 'ann', { onceSinceIso: nextStart, completedAt: day2.toISOString() })).toBeNull()
+    expect((await repos.balances.forMember('ann')).earned).toBe(6)
+  })
+
+  it('two different members each earn', async () => {
+    const t = await task('Dishes', { star_value: 2 })
+    const since = householdDayWindow(tz, day1).startIso
+    const [a, b] = await Promise.all([
+      repos.tasks.complete(t.id, 'ann', { onceSinceIso: since }),
+      repos.tasks.complete(t.id, 'bo', { onceSinceIso: since }),
+    ])
+    expect(a).not.toBeNull()
+    expect(b).not.toBeNull()
+    expect((await repos.balances.forHousehold('h1')).map((x) => x.earned)).toEqual([2, 2])
+  })
+
+  it('still rejects unknown tasks and members instead of reporting "already"', async () => {
+    const t = await task('Dishes')
+    const since = '2026-12-05T00:00:00.000Z'
+    await expect(repos.tasks.complete('nope', 'ann', { onceSinceIso: since })).rejects.toThrow(/not found/)
+    await expect(repos.tasks.complete(t.id, 'ghost', { onceSinceIso: since })).rejects.toThrow(/missing/)
+  })
+
+  it('rejects a soft-deleted member, with and without the guard', async () => {
+    const t = await task('Dishes')
+    await db.run("UPDATE members SET deleted_at = '2026-12-01T00:00:00.000Z' WHERE id = 'bo'")
+    await expect(repos.tasks.complete(t.id, 'bo')).rejects.toThrow(/removed/)
+    await expect(repos.tasks.complete(t.id, 'bo', { onceSinceIso: '2026-12-05T00:00:00.000Z' })).rejects.toThrow(/removed/)
+    expect(await repos.taskCompletions.listForTask(t.id)).toEqual([])
   })
 })
 
@@ -228,9 +300,10 @@ describe('taskCompletions listing', () => {
     const t = await task('T', { star_value: 3 })
     const c = await repos.tasks.complete(t.id, 'ann')
     await expect(repos.taskCompletions.update(c.id, { stars_earned: 50 })).rejects.toThrow(/stars_earned/)
-    const u = await repos.taskCompletions.update(c.id, { member_id: 'bo', completed_at: '2026-12-01T00:00:00Z' })
-    expect(u).toMatchObject({ member_id: 'bo', completed_at: '2026-12-01T00:00:00.000Z', stars_earned: 3 })
-    expect(await repos.taskCompletions.update('nope', { member_id: 'bo' })).toBeNull()
+    await expect(repos.taskCompletions.update(c.id, { member_id: 'bo' })).rejects.toThrow(/member_id/)
+    const u = await repos.taskCompletions.update(c.id, { member_id: 'ann', completed_at: '2026-12-01T00:00:00Z' })
+    expect(u).toMatchObject({ member_id: 'ann', completed_at: '2026-12-01T00:00:00.000Z', stars_earned: 3 })
+    expect(await repos.taskCompletions.update('nope', { completed_at: '2026-12-01T00:00:00Z' })).toBeNull()
     expect(await repos.taskCompletions.remove(c.id)).toBe(true)
     expect(await repos.taskCompletions.remove(c.id)).toBe(false)
   })
