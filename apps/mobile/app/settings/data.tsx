@@ -13,45 +13,21 @@ import {
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import Constants from 'expo-constants'
-import * as DocumentPicker from 'expo-document-picker'
 import { File, Paths } from 'expo-file-system'
 import { useRouter } from 'expo-router'
 import { useAppTheme } from '../../theme'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
-import { ParentalLock } from '../../components/ParentalLock'
+import { confirmDestructive, errorMessage, runRestoreFlow } from '../../components/backup/restoreFlow'
+import { useHousehold } from '../../contexts/HouseholdContext'
 import { getDb } from '../../lib/db/client'
 import { subscribe } from '../../lib/db/bus'
 import { KV_KEYS, kvGet, kvSet } from '../../lib/db/kv'
-import {
-  BackupError,
-  MAX_BACKUP_CHARS,
-  backupFileName,
-  eraseAll,
-  exportJson,
-  importBackup,
-  isBackupStale,
-  validateBackup,
-  type BackupCounts,
-} from '../../lib/db/backup'
+import { backupFileName, eraseAll, exportJson, isBackupStale } from '../../lib/db/backup'
+import { requestPin } from '../../lib/pin-guard'
+import { logError } from '../../lib/logger'
+import { HOME_PATH, ONBOARDING_PATH } from '../../lib/shell/route'
 
 type Busy = null | 'backup' | 'restore' | 'erase'
-
-const COUNT_LABELS: [keyof BackupCounts, string][] = [
-  ['members', 'members'],
-  ['events', 'events'],
-  ['tasks', 'chores'],
-  ['task_completions', 'chore completions'],
-  ['lists', 'lists'],
-  ['list_items', 'list items'],
-  ['recipes', 'recipes'],
-  ['meals', 'meals'],
-  ['rewards', 'rewards'],
-  ['reward_redemptions', 'redemptions'],
-]
-
-function describeCounts(counts: BackupCounts): string {
-  return COUNT_LABELS.map(([key, label]) => `${counts[key] ?? 0} ${label}`).join('\n')
-}
 
 function formatDate(iso: string | null): string {
   if (!iso) return 'Never'
@@ -59,34 +35,14 @@ function formatDate(iso: string | null): string {
   return Number.isNaN(d.getTime()) ? 'Unknown' : d.toLocaleString()
 }
 
-function errorMessage(err: unknown): string {
-  if (err instanceof BackupError) return err.message
-  return err instanceof Error ? err.message : String(err)
-}
-
-/** Promise-wrapped two-button Alert; resolves true when the destructive button is pressed. */
-function confirm(title: string, message: string, confirmText: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    Alert.alert(
-      title,
-      message,
-      [
-        { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
-        { text: confirmText, style: 'destructive', onPress: () => resolve(true) },
-      ],
-      { cancelable: true, onDismiss: () => resolve(false) }
-    )
-  })
-}
-
 export default function DataSettingsScreen() {
   const { accent, colors } = useAppTheme()
   const contentStyle = useContentStyle('form')
   const router = useRouter()
+  const { refresh } = useHousehold()
   const backupButtonRef = useRef<React.ElementRef<typeof TouchableOpacity>>(null)
   const [lastBackupAt, setLastBackupAt] = useState<string | null>(null)
   const [busy, setBusy] = useState<Busy>(null)
-  const [lockVisible, setLockVisible] = useState(false)
 
   const appVersion = Constants.expoConfig?.version ?? 'unknown'
 
@@ -140,6 +96,7 @@ export default function DataSettingsScreen() {
         await loadLastBackup()
       }
     } catch (err) {
+      logError('backup', err, { op: 'backup' })
       Alert.alert('Backup failed', errorMessage(err))
     } finally {
       setBusy(null)
@@ -150,67 +107,43 @@ export default function DataSettingsScreen() {
   const handleRestore = async () => {
     setBusy('restore')
     try {
-      const picked = await DocumentPicker.getDocumentAsync({
-        type: 'application/json',
-        copyToCacheDirectory: true,
-        multiple: false,
-      })
-      if (picked.canceled || !picked.assets?.[0]) return
-      const asset = picked.assets[0]
-      if (asset.size !== undefined && asset.size > MAX_BACKUP_CHARS) {
-        Alert.alert('Cannot restore', 'This file is too large to be an OpenSlate backup.')
-        return
+      if (await runRestoreFlow({ gate: true })) {
+        await refresh()
+        router.replace(HOME_PATH as never)
       }
-      const text = await new File(asset.uri).text()
-      const d = await getDb()
-      const { backup, counts } = await validateBackup(d, text)
-
-      const exported = backup.exportedAt ? formatDate(backup.exportedAt) : 'an unknown date'
-      const ok = await confirm(
-        'Replace all data on this iPad?',
-        `This backup from ${exported} contains:\n\n${describeCounts(counts)}\n\n` +
-          'Everything currently on this iPad will be replaced. The parental PIN will need to be set again.',
-        'Replace'
-      )
-      if (!ok) return
-
-      await importBackup(d, backup)
-      Alert.alert('Restore complete', 'Your data has been restored. Set the parental PIN again in Settings.')
-    } catch (err) {
-      Alert.alert('Cannot restore', errorMessage(err))
     } finally {
       setBusy(null)
     }
   }
 
   // ---------------------------------------------------------------- erase
-  const handleErasePress = async () => {
-    const first = await confirm(
-      'Erase all data?',
-      'This deletes every member, event, chore, list, meal, recipe and reward on this iPad, and the parental PIN.',
-      'Continue'
-    )
-    if (!first) return
-    const second = await confirm(
-      'Are you absolutely sure?',
-      stale
-        ? 'You have not backed up recently. Erased data cannot be recovered without a backup.'
-        : 'Erased data cannot be recovered without a backup.',
-      'Erase everything'
-    )
-    if (!second) return
-    setLockVisible(true)
-  }
-
-  const runErase = async () => {
-    setLockVisible(false)
+  const handleErase = async () => {
     setBusy('erase')
     try {
+      // PIN first (opens at once when none is set), so its modal is gone
+      // before the Alerts are presented.
+      if (!(await requestPin('Erase all data'))) return
+      const first = await confirmDestructive(
+        'Erase all data?',
+        'This deletes every member, event, chore, list, meal, recipe and reward on this iPad, and the parental PIN.',
+        'Continue'
+      )
+      if (!first) return
+      const second = await confirmDestructive(
+        'Are you absolutely sure?',
+        stale
+          ? 'You have not backed up recently. Erased data cannot be recovered without a backup.'
+          : 'Erased data cannot be recovered without a backup.',
+        'Erase everything'
+      )
+      if (!second) return
+
       const d = await getDb()
       await eraseAll(d)
-      // The app shell decides where an empty database routes (onboarding).
-      router.replace('/')
+      await refresh()
+      router.replace(ONBOARDING_PATH as never)
     } catch (err) {
+      logError('backup', err, { op: 'erase' })
       Alert.alert('Erase failed', errorMessage(err))
     } finally {
       setBusy(null)
@@ -238,7 +171,7 @@ export default function DataSettingsScreen() {
         )}
         <Text style={[styles.hint, { color: colors.textSecondary }]}>
           Saves everything to a file you can keep in Files, iCloud Drive or AirDrop to another device. The parental PIN
-          is not included.
+          is never included.
         </Text>
         <TouchableOpacity
           ref={backupButtonRef}
@@ -290,7 +223,7 @@ export default function DataSettingsScreen() {
         </Text>
         <TouchableOpacity
           style={[styles.button, { backgroundColor: colors.danger }, disabled && styles.disabled]}
-          onPress={handleErasePress}
+          onPress={handleErase}
           disabled={disabled}
           accessibilityRole="button"
           accessibilityLabel="Erase all data"
@@ -305,13 +238,6 @@ export default function DataSettingsScreen() {
           )}
         </TouchableOpacity>
       </View>
-
-      <ParentalLock
-        visible={lockVisible}
-        title="Erase all data"
-        onUnlock={runErase}
-        onCancel={() => setLockVisible(false)}
-      />
     </ScrollView>
   )
 }

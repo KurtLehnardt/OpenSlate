@@ -2,7 +2,10 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
+import { useRouter } from 'expo-router'
 import { useHousehold } from '../../contexts/HouseholdContext'
+import { runRestoreFlow } from '../../components/backup/restoreFlow'
+import { HOME_PATH } from '../../lib/shell/route'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { getDb, getRepos } from '../../lib/db/client'
 import { logError } from '../../lib/logger'
@@ -77,6 +80,24 @@ export default function OnboardingScreen() {
   const [saving, setSaving] = useState(false)
   const [finishError, setFinishError] = useState<string | null>(null)
   const finishing = useRef(false)
+  const router = useRouter()
+  const [restoring, setRestoring] = useState(false)
+
+  // Restore replaces everything (household, members, onboarding_complete) in
+  // one transaction, so on success the wizard is simply skipped.
+  const restoreFromBackup = async () => {
+    if (restoring || saving) return
+    setRestoring(true)
+    try {
+      // A resumed wizard already has a household, and maybe a PIN: gate then.
+      if (await runRestoreFlow({ gate: !!household })) {
+        await refresh()
+        router.replace(HOME_PATH as never)
+      }
+    } finally {
+      setRestoring(false)
+    }
+  }
 
   // Optional parental PIN (step 3). Saved to the Keychain right away; it does
   // not depend on the household rows written at Finish.
@@ -315,8 +336,19 @@ export default function OnboardingScreen() {
       {nameError ? <Text style={styles.error}>{nameError}</Text> : null}
       {primary('Next', nextFromHousehold)}
 
-      {/* TODO(backup task): link to app/settings/data once that route exists. */}
-      <Text style={[styles.hint, styles.restoreNote]}>Restore from a backup will be available in Settings soon</Text>
+      <TouchableOpacity
+        style={styles.restoreLink}
+        onPress={restoreFromBackup}
+        disabled={restoring || saving}
+        accessibilityRole="button"
+        accessibilityLabel="Restore from a backup"
+      >
+        {restoring ? (
+          <ActivityIndicator color={accent} />
+        ) : (
+          <Text style={[styles.restoreNote, { color: accent }]}>Have a backup? Restore from a backup file</Text>
+        )}
+      </TouchableOpacity>
     </>
   )
 
@@ -617,7 +649,8 @@ const styles = StyleSheet.create({
   },
   tzRowText: { fontSize: 15, color: '#111827' },
   hint: { fontSize: 13, color: '#6B7280', marginTop: 2 },
-  restoreNote: { textAlign: 'center', marginTop: 16, color: '#9CA3AF' },
+  restoreLink: { marginTop: 16, minHeight: MIN_TAP_TARGET, alignItems: 'center', justifyContent: 'center' },
+  restoreNote: { textAlign: 'center', fontSize: 15, fontWeight: '600' },
   error: { fontSize: 14, color: '#DC2626', marginTop: 12 },
   primaryButton: {
     marginTop: 24,

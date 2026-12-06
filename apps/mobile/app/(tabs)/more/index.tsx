@@ -133,12 +133,10 @@ export default function MoreScreen() {
           subtitle: 'Set, change or reset the PIN',
           route: '/settings/security',
         },
-        // TODO(backup task): replace this placeholder with a link to
-        // app/settings/data (backup, restore and erase).
         {
           label: 'Backup & Restore',
-          subtitle: 'Coming soon',
-          placeholder: true,
+          subtitle: 'Back up, restore or erase all data',
+          route: '/settings/data',
         },
       ],
     },

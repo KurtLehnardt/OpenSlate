@@ -11,16 +11,18 @@
  *
  * What is NOT in a backup:
  *   - change_log: it is this device's pending-sync state, not user data.
- *   - The parental PIN hash/salt and lockout state: they live in SecureStore
- *     (SECURE_KEYS in ./kv) and are never read here. After a restore or an
- *     erase the PIN has to be set again.
- *   - Device-specific kv keys. Only BACKUP_KV_KEYS are exported or restored:
- *     onboarding_complete and current_member_id (the "who am I" choice, kept
- *     so a restored iPad opens as the same person). device_id (sync identity
- *     of THIS device), secure_reset_done (whether THIS Keychain was cleared)
- *     and last_backup_at (when THIS device last backed up) are excluded on
- *     export and ignored on import. Any kv key a later task adds stays out of
- *     backups until it is added to BACKUP_KV_KEYS.
+ *   - Any PIN material: the PIN record, lockout state and reset audit live in
+ *     SecureStore (SECURE_KEYS in ./kv) and are never read here. A restore and
+ *     an erase both clear SECURE_KEYS, so the PIN has to be set again.
+ *   - Device-specific kv keys. Only BACKUP_KV_KEYS (current_member_id, the
+ *     "who am I" choice, so a restored iPad opens as the same person) are
+ *     exported or restored. device_id (sync identity of THIS device),
+ *     secure_reset_done (whether THIS Keychain was cleared), last_backup_at
+ *     (when THIS device last backed up) and backgrounded_at (THIS device's
+ *     session state) are excluded on export and ignored on import.
+ *     onboarding_complete is not carried either: a restore always sets it,
+ *     because a backup must contain a household. Any kv key a later task adds
+ *     stays out of backups until it is added to BACKUP_KV_KEYS.
  *
  * Restore and change_log: a restore is a full local rewrite. The sync triggers
  * stay on, so change_log gets a 'D' for every row that was replaced and an 'I'
@@ -35,9 +37,11 @@
  * is starting over (back to onboarding); it must never push "delete the whole
  * household" to a shared cloud copy that other devices still use.
  */
+import * as SecureStore from 'expo-secure-store'
+import { notificationScheduler } from '../notifications/scheduler'
 import { emitAll } from './bus'
 import type { Driver, SqlParams, SqlValue } from './driver'
-import { KV_KEYS, ensureFreshInstallSecureReset } from './kv'
+import { KV_KEYS, SECURE_KEYS, clearSecureKeys, kvSet } from './kv'
 import { LOCAL_TOUCHED_TABLES, SCHEMA_VERSION, SYNCED_TABLES } from './migrations'
 
 export const BACKUP_FORMAT = 'openslate-backup'
@@ -52,7 +56,7 @@ export const BACKUP_TABLES = [...SYNCED_TABLES, ...LOCAL_TOUCHED_TABLES] as cons
 export type BackupTable = (typeof BACKUP_TABLES)[number]
 
 /** kv keys that travel with a backup. See the header comment. */
-export const BACKUP_KV_KEYS = [KV_KEYS.onboardingComplete, KV_KEYS.currentMemberId] as const
+export const BACKUP_KV_KEYS = [KV_KEYS.currentMemberId] as const
 
 /** Upper bound on the backup text the importer will parse (characters). */
 export const MAX_BACKUP_CHARS = 32 * 1024 * 1024
@@ -232,6 +236,10 @@ export async function validateBackup(d: Driver, input: unknown): Promise<Validat
     counts[table] = rows.length
   }
 
+  if ((tables.households ?? []).length !== 1) {
+    throw new BackupError('This backup is damaged: it does not contain a household.')
+  }
+
   // A "who am I" pointing at a member that is not in the backup is dropped.
   const memberIds = new Set((tables.members ?? []).map((m) => m.id))
   tables.kv = (tables.kv ?? []).filter(
@@ -267,16 +275,50 @@ async function insertRows(t: Driver, table: BackupTable | 'kv', rows: readonly B
 }
 
 /**
- * Replace ALL local data with a backup. Validates first (see validateBackup),
- * then in ONE transaction deletes every row in reverse FK order and inserts the
- * backup in FK order; any bad row (CHECK, NOT NULL, UNIQUE or a broken
- * reference) rolls the whole import back and leaves the old data untouched.
+ * Clear every SECURE_KEYS entry (PIN record, lockout, reset audit), read them
+ * back to make sure they are gone (expo-secure-store's iOS delete ignores
+ * failures), and only then set kv secure_reset_done. Never throws for a
+ * Keychain problem: resolves false and leaves the flag unset instead.
+ */
+async function resetSecureStore(d: Driver): Promise<boolean> {
+  try {
+    await clearSecureKeys()
+    for (const key of Object.values(SECURE_KEYS)) {
+      if ((await SecureStore.getItemAsync(key)) !== null) return false
+    }
+  } catch {
+    return false
+  }
+  await kvSet(d, KV_KEYS.secureResetDone, '1')
+  return true
+}
+
+export interface ImportResult {
+  counts: BackupCounts
+  /**
+   * False when the old parental PIN could not be cleared from the Keychain.
+   * The data is restored either way; the UI should tell the user to reset the
+   * PIN ("Forgot PIN") before relying on it.
+   */
+  secureCleared: boolean
+}
+
+/**
+ * Replace ALL local data with a backup. Works on a fresh install too (no
+ * household yet): the backup always carries the household and its members.
  *
- * After the commit it clears the parental PIN from SecureStore (it belonged to
- * the replaced data; it has to be set again) and emits emitAll(). The sync
+ * Validates first (see validateBackup), then in ONE transaction deletes every
+ * row in reverse FK order and inserts the backup in FK order; any bad row
+ * (CHECK, NOT NULL, UNIQUE or a broken reference) rolls the whole import back
+ * and leaves the old data untouched. The same transaction sets kv
+ * onboarding_complete, so the app shell never sees the restored household
+ * half-onboarded.
+ *
+ * After the commit it clears SECURE_KEYS (the old PIN belonged to the
+ * replaced data; it has to be set again) and calls emitAll(). The sync
  * triggers stay on during the import; see the header comment for why.
  */
-export async function importBackup(d: Driver, input: unknown): Promise<BackupCounts> {
+export async function importBackup(d: Driver, input: unknown): Promise<ImportResult> {
   const { backup, counts } = await validateBackup(d, input)
 
   await d.tx(async (t) => {
@@ -286,9 +328,10 @@ export async function importBackup(d: Driver, input: unknown): Promise<BackupCou
     await t.exec('PRAGMA defer_foreign_keys = ON')
 
     for (const table of [...BACKUP_TABLES].reverse()) await t.run(`DELETE FROM ${quoteIdent(table)}`)
-    // Portable keys are replaced wholesale; secure_reset_done is removed so the
-    // PIN clear below is retried on next launch if it fails now.
-    const reset = [...BACKUP_KV_KEYS, KV_KEYS.secureResetDone]
+    // Portable keys are replaced wholesale. secure_reset_done is removed until
+    // the Keychain clear below has been verified; backgrounded_at belonged to
+    // the old session.
+    const reset = [...BACKUP_KV_KEYS, KV_KEYS.secureResetDone, KV_KEYS.backgroundedAt]
     await t.run(`DELETE FROM kv WHERE key IN (${reset.map(() => '?').join(', ')})`, reset)
 
     for (const table of BACKUP_TABLES) await insertRows(t, table, backup.tables[table] ?? [])
@@ -301,14 +344,17 @@ export async function importBackup(d: Driver, input: unknown): Promise<BackupCou
           `(to ${broken[0].parent}). Nothing was changed.`
       )
     }
+    await t.run(
+      'INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
+      [KV_KEYS.onboardingComplete, '1']
+    )
   })
 
   try {
-    await ensureFreshInstallSecureReset(d)
+    return { counts, secureCleared: await resetSecureStore(d) }
   } finally {
     emitAll()
   }
-  return counts
 }
 
 // ---------------------------------------------------------------------------
@@ -317,40 +363,33 @@ export async function importBackup(d: Driver, input: unknown): Promise<BackupCou
 
 export interface EraseOptions {
   /**
-   * Cancels every scheduled local notification. Defaults to
-   * expo-notifications' cancelAllScheduledNotificationsAsync, loaded lazily
-   * and skipped when the module is unavailable (Expo Go, tests).
+   * Cancels every scheduled local notification. Defaults to the app-wide
+   * notificationScheduler.cancelAll() (a no-op when expo-notifications is
+   * unavailable).
    */
   cancelNotifications?: () => Promise<void>
-}
-
-async function defaultCancelNotifications(): Promise<void> {
-  let Notifications: typeof import('expo-notifications') | null = null
-  try {
-    Notifications = require('expo-notifications')
-  } catch {
-    return
-  }
-  await Notifications?.cancelAllScheduledNotificationsAsync()
 }
 
 export interface EraseResult {
   /** False when cancelling scheduled notifications failed (the data is still erased). */
   notificationsCancelled: boolean
+  /**
+   * False when the Keychain could not be cleared now. kv secure_reset_done is
+   * unset and onboarding is not complete, so ensureFreshInstallSecureReset
+   * clears it on the next launch.
+   */
+  secureCleared: boolean
 }
 
 /**
- * Erase all local data. In one transaction: deletes every row of every user
- * table, every kv key except device_id (so onboarding_complete is gone and the
- * app routes to onboarding), and change_log (see the header comment). Then
- * clears SecureStore (parental PIN and lockout), cancels scheduled
- * notifications and emits emitAll().
+ * Erase all local data and return the app to onboarding. In one transaction:
+ * deletes every row of every user table, every kv key except device_id (so
+ * onboarding_complete and current_member_id are gone), and change_log (see the
+ * header comment). Then clears SECURE_KEYS (PIN, lockout and reset audit),
+ * cancels scheduled notifications and calls emitAll(). The app shell routes to
+ * onboarding once it sees no household; the caller may also navigate there.
  *
- * Navigation back to onboarding is the caller's job.
- *
- * Rejects if the database transaction or the SecureStore clear fails. In the
- * latter case kv.secure_reset_done is already gone, so the clear is retried by
- * ensureFreshInstallSecureReset on next launch.
+ * Rejects only if the database transaction fails (then nothing was erased).
  */
 export async function eraseAll(d: Driver, opts: EraseOptions = {}): Promise<EraseResult> {
   await d.tx(async (t) => {
@@ -360,14 +399,14 @@ export async function eraseAll(d: Driver, opts: EraseOptions = {}): Promise<Eras
   })
 
   try {
-    await ensureFreshInstallSecureReset(d)
+    const secureCleared = await resetSecureStore(d)
     let notificationsCancelled = true
     try {
-      await (opts.cancelNotifications ?? defaultCancelNotifications)()
+      await (opts.cancelNotifications ?? (() => notificationScheduler.cancelAll()))()
     } catch {
       notificationsCancelled = false
     }
-    return { notificationsCancelled }
+    return { notificationsCancelled, secureCleared }
   } finally {
     emitAll()
   }

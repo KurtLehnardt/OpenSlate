@@ -5,11 +5,16 @@ import { SCHEMA_VERSION } from './migrations'
 import { runMigrations } from './migrations'
 import { openNodeDriver } from './testing/node-driver'
 
-// The Keychain, as a Map.
-const secure = vi.hoisted(() => ({ store: new Map<string, string>() }))
+// The Keychain, as a Map. `stuck` keys survive deleteItemAsync without an
+// error, like expo-secure-store's iOS delete when SecItemDelete fails.
+const secure = vi.hoisted(() => ({ store: new Map<string, string>(), stuck: new Set<string>() }))
 vi.mock('expo-secure-store', () => ({
   deleteItemAsync: async (key: string) => {
-    secure.store.delete(key)
+    if (!secure.stuck.has(key)) secure.store.delete(key)
+  },
+  getItemAsync: async (key: string) => secure.store.get(key) ?? null,
+  setItemAsync: async (key: string, value: string) => {
+    secure.store.set(key, value)
   },
 }))
 
@@ -33,6 +38,7 @@ beforeEach(async () => {
   db = openNodeDriver()
   await runMigrations(db)
   secure.store.clear()
+  secure.stuck.clear()
 })
 afterEach(() => db.close())
 
@@ -182,14 +188,13 @@ describe('exportJson', () => {
     expect(backup.exportedAt).toBe('2026-12-05T10:00:00.000Z')
     expect(Object.keys(backup.tables).sort()).toEqual([...BACKUP_TABLES, 'kv'].sort())
     expect(backup.tables.events).toHaveLength(3)
-    expect(backup.tables.kv).toEqual([
-      { key: 'current_member_id', value: 'm1' },
-      { key: 'onboarding_complete', value: '1' },
-    ])
+    expect(backup.tables.kv).toEqual([{ key: 'current_member_id', value: 'm1' }])
     const text = JSON.stringify(backup)
     expect(text).not.toContain('device_id')
     expect(text).not.toContain('secure_reset_done')
     expect(text).not.toContain('last_backup_at')
+    expect(text).not.toContain('onboarding_complete')
+    expect(text).not.toContain('backgrounded_at')
     expect(text).not.toContain('change_log')
     expect(text).not.toContain('pin')
   })
@@ -213,8 +218,12 @@ describe('importBackup', () => {
       await kvSet(other, KV_KEYS.lastBackupAt, '2026-12-01T00:00:00.000Z')
       secure.store.set(SECURE_KEYS.pinHash, 'old-hash')
 
-      const counts = await importBackup(other, text)
-      expect(counts).toMatchObject({ households: 1, members: 3, events: 3, tasks: 2, task_completions: 2, kv: 2 })
+      for (const key of Object.values(SECURE_KEYS)) secure.store.set(key, 'old')
+      await kvSet(other, KV_KEYS.backgroundedAt, '2026-12-01T00:00:00.000Z')
+      const { counts, secureCleared } = await importBackup(other, text)
+      expect(secureCleared).toBe(true)
+      expect(counts).toMatchObject({ households: 1, members: 3, events: 3, tasks: 2, task_completions: 2, kv: 1 })
+      expect(await kvGet(other, KV_KEYS.backgroundedAt)).toBeNull()
 
       expect(await snapshot(other)).toEqual(before)
       for (const table of BACKUP_TABLES) expect(await count(other, table)).toBe(before[table].length)
@@ -222,7 +231,7 @@ describe('importBackup', () => {
       expect(await kvGet(other, KV_KEYS.deviceId)).toBe(deviceId)
       expect(await kvGet(other, KV_KEYS.lastBackupAt)).toBe('2026-12-01T00:00:00.000Z')
       expect(await kvGet(other, KV_KEYS.secureResetDone)).toBe('1')
-      expect(secure.store.has(SECURE_KEYS.pinHash)).toBe(false)
+      expect(secure.store.size).toBe(0)
     } finally {
       other.close()
     }
@@ -291,6 +300,46 @@ describe('importBackup', () => {
     ['a table not a list', { format: 'openslate-backup', schemaVersion: 1, tables: { members: {} } }, /not a list/],
   ])('rejects %s', async (_name, input, message) => {
     await expect(importBackup(db, input)).rejects.toThrow(message)
+  })
+
+  it('restores on a fresh install (no household yet) and marks onboarding complete', async () => {
+    await seedRich(db)
+    const before = await snapshot(db)
+    const text = JSON.stringify(await exportJson(db))
+    const fresh = openNodeDriver()
+    try {
+      await runMigrations(fresh)
+      expect(await fresh.get('SELECT * FROM households')).toBeNull()
+      expect(await kvGet(fresh, KV_KEYS.onboardingComplete)).toBeNull()
+      await importBackup(fresh, text)
+      expect(await snapshot(fresh)).toEqual(before)
+      expect(await kvGet(fresh, KV_KEYS.onboardingComplete)).toBe('1')
+      expect(await kvGet(fresh, KV_KEYS.currentMemberId)).toBe('m1')
+    } finally {
+      fresh.close()
+    }
+  })
+
+  it('rejects a backup without a household and changes nothing', async () => {
+    await seedRich(db)
+    const before = await snapshot(db)
+    const backup = await exportJson(db)
+    backup.tables = { households: [] }
+    await expect(importBackup(db, backup)).rejects.toThrow(/does not contain a household/)
+    expect(await snapshot(db)).toEqual(before)
+  })
+
+  it('reports a Keychain that kept the old PIN, leaving secure_reset_done unset', async () => {
+    await seedRich(db)
+    const backup = await exportJson(db)
+    secure.store.set(SECURE_KEYS.pinHash, 'old')
+    secure.stuck.add(SECURE_KEYS.pinHash)
+    const result = await importBackup(db, backup)
+    expect(result.secureCleared).toBe(false)
+    expect(await kvGet(db, KV_KEYS.secureResetDone)).toBeNull()
+    // The data is restored regardless.
+    expect(await kvGet(db, KV_KEYS.onboardingComplete)).toBe('1')
+    expect(await count(db, 'households')).toBe(1)
   })
 
   it('rejects oversized input before parsing', async () => {
@@ -432,14 +481,13 @@ describe('eraseAll', () => {
   it('empties every table and kv except device_id, clears PIN, change_log and notifications, emits ALL', async () => {
     await seedRich(db)
     const deviceId = await kvGet(db, KV_KEYS.deviceId)
-    secure.store.set(SECURE_KEYS.pinHash, 'h')
-    secure.store.set(SECURE_KEYS.pinLockedUntil, 'x')
+    for (const key of Object.values(SECURE_KEYS)) secure.store.set(key, 'x') // incl. the reset audit
     const cancel = vi.fn(async () => undefined)
     await nextTick()
     const seen: string[] = []
     const off = subscribe((t) => seen.push(t))
     try {
-      expect(await eraseAll(db, { cancelNotifications: cancel })).toEqual({ notificationsCancelled: true })
+      expect(await eraseAll(db, { cancelNotifications: cancel })).toEqual({ notificationsCancelled: true, secureCleared: true })
       await nextTick()
     } finally {
       off()
@@ -466,7 +514,18 @@ describe('eraseAll', () => {
         throw new Error('no permission')
       },
     })
-    expect(result).toEqual({ notificationsCancelled: false })
+    expect(result).toEqual({ notificationsCancelled: false, secureCleared: true })
+    expect(await count(db, 'households')).toBe(0)
+  })
+
+  it('leaves secure_reset_done unset when the Keychain clear fails, so the next launch retries', async () => {
+    await seedRich(db)
+    secure.store.set(SECURE_KEYS.pinResetAt, 'x')
+    secure.stuck.add(SECURE_KEYS.pinResetAt)
+    const result = await eraseAll(db, { cancelNotifications: async () => undefined })
+    expect(result.secureCleared).toBe(false)
+    expect(await kvGet(db, KV_KEYS.secureResetDone)).toBeNull()
+    expect(await kvGet(db, KV_KEYS.onboardingComplete)).toBeNull()
     expect(await count(db, 'households')).toBe(0)
   })
 
