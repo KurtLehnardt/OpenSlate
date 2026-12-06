@@ -121,22 +121,33 @@ export const ExpoSecureStoreAdapter = {
 const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || ''
 const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || ''
 
-if (!supabaseUrl || !supabaseAnonKey) {
-  logError(
-    'supabase',
-    new Error('Missing EXPO_PUBLIC_SUPABASE_URL / EXPO_PUBLIC_SUPABASE_ANON_KEY'),
-    { hasUrl: !!supabaseUrl, hasAnonKey: !!supabaseAnonKey }
-  )
-}
+/**
+ * False when either EXPO_PUBLIC_SUPABASE_* variable is missing or empty (the
+ * local-only OpenSlate build). Then the client below points at an inert
+ * placeholder on the reserved .invalid domain: createClient('', '') throws
+ * 'supabaseUrl is required' at import time, and expo-router imports every
+ * route at launch, so a throw here crashed the app. Callers that still use
+ * the client must check this flag and fail closed.
+ *
+ * Interim: the Supabase purge task deletes this file.
+ */
+export const supabaseConfigured = !!supabaseUrl && !!supabaseAnonKey
 
-const client = createClient<Database>(supabaseUrl, supabaseAnonKey, {
-  auth: {
-    storage: ExpoSecureStoreAdapter,
-    autoRefreshToken: true,
-    persistSession: true,
-    detectSessionInUrl: false, // CRITICAL for mobile
-  },
-})
+const DISABLED_URL = 'https://openslate-disabled.invalid'
+const DISABLED_KEY = 'disabled'
+
+const client = createClient<Database>(
+  supabaseConfigured ? supabaseUrl : DISABLED_URL,
+  supabaseConfigured ? supabaseAnonKey : DISABLED_KEY,
+  {
+    auth: {
+      storage: ExpoSecureStoreAdapter,
+      autoRefreshToken: supabaseConfigured,
+      persistSession: supabaseConfigured,
+      detectSessionInUrl: false, // CRITICAL for mobile
+    },
+  }
+)
 
 /**
  * Schema-typed Supabase client — use this for all new data access.
@@ -166,7 +177,7 @@ export const supabase = client as unknown as SupabaseClient
  * backgrounded and resume (with an immediate refresh) on foreground.
  * See https://supabase.com/docs/reference/javascript/auth-startautorefresh
  */
-if (Platform.OS !== 'web') {
+if (supabaseConfigured && Platform.OS !== 'web') {
   if (AppState.currentState === 'active') {
     client.auth.startAutoRefresh()
   }

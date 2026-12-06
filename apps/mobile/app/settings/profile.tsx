@@ -9,32 +9,25 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native'
-import { useAuth } from '../../contexts/AuthContext'
 import { useHousehold } from '../../contexts/HouseholdContext'
-import { queueMutation } from '../../lib/offline-queue'
+import { getRepos } from '../../lib/db/client'
+import { MEMBER_COLORS } from '../../lib/member-colors'
 import { useAppTheme } from '../../theme'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
 import { useTwoPane } from '../../components/layout/TwoPane'
 import { useSyncedForm } from '../../hooks/useSyncedForm'
 import { changedFields } from '../../lib/form-sync'
 
-const MEMBER_COLORS = [
-  '#4F46E5', '#7C3AED', '#EC4899', '#EF4444',
-  '#F59E0B', '#10B981', '#06B6D4', '#8B5CF6',
-  '#F97316', '#14B8A6', '#6366F1', '#D946EF',
-]
-
 export default function ProfileScreen() {
-  const { user } = useAuth()
-  const { currentMember, refresh } = useHousehold()
+  const { currentMember } = useHousehold()
   const { accent } = useAppTheme()
   const { isSplit } = useTwoPane()
-  // Follows realtime member updates while the form is clean; keeps the user's
+  // Follows local member updates while the form is clean; keeps the user's
   // edits while it is dirty.
   const serverValues = useMemo(
     () => ({
       name: currentMember?.name ?? '',
-      color: currentMember?.color ?? MEMBER_COLORS[0],
+      color: currentMember?.color ?? (MEMBER_COLORS[0] as string),
     }),
     [currentMember?.name, currentMember?.color]
   )
@@ -59,15 +52,13 @@ export default function ProfileScreen() {
 
     setSaving(true)
 
-    const payload = changes
-
     try {
-      // Writes through to Supabase and queues on failure — so this can reject,
-      // and an unguarded await would leave `saving` stuck on with no message.
-      await queueMutation('members', 'update', payload, { id: currentMember.id })
+      // The members repo emits on the db bus, which refreshes HouseholdContext.
+      const repos = await getRepos()
+      const updated = await repos.members.update(currentMember.id, changes)
+      if (!updated) throw new Error('This profile no longer exists.')
       saved(changes)
-      await refresh()
-      Alert.alert('Saved', 'Profile updated. Changes will sync when online if needed.')
+      Alert.alert('Saved', 'Profile updated.')
     } catch (err) {
       Alert.alert(
         'Could not save profile',
@@ -118,14 +109,6 @@ export default function ProfileScreen() {
           autoCapitalize="words"
           accessibilityLabel="Your name"
         />
-      </View>
-
-      {/* Email (read-only) */}
-      <View style={styles.field}>
-        <Text style={styles.label}>Email</Text>
-        <View style={styles.readOnlyField}>
-          <Text style={styles.readOnlyText}>{user?.email ?? 'Not set'}</Text>
-        </View>
       </View>
 
       {/* Color Picker */}
@@ -225,17 +208,6 @@ const styles = StyleSheet.create({
     padding: 14,
     fontSize: 16,
     minHeight: 48,
-  },
-  readOnlyField: {
-    backgroundColor: '#f0f0f0',
-    borderRadius: 12,
-    padding: 14,
-    minHeight: 48,
-    justifyContent: 'center',
-  },
-  readOnlyText: {
-    fontSize: 16,
-    color: '#888',
   },
   colorGrid: {
     flexDirection: 'row',

@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { db } from '../../lib/supabase'
+import { getRepos } from '../../lib/db/client'
 import { useHousehold } from '../../contexts/HouseholdContext'
 
 export interface Reward {
@@ -16,7 +16,8 @@ export interface Reward {
 
 export interface RewardRedemption {
   id: string
-  reward_id: string
+  /** null once the reward has been deleted (the redemption is kept). */
+  reward_id: string | null
   member_id: string
   stars_spent: number
   status: 'pending' | 'approved' | 'rejected'
@@ -49,14 +50,12 @@ interface RewardsData {
 }
 
 /**
- * Fetch rewards for the current household.
- * Calculates star balance per member:
- *   SUM(task_completions.stars_earned) - SUM(reward_redemptions.stars_spent)
+ * Active rewards, every redemption and the star balance per member, read from
+ * the local database through the repos. Balances are one SQL aggregate:
+ *   SUM(task_completions.stars_earned) - SUM(stars_spent of pending + approved redemptions)
  *
- * Backed by TanStack Query so that `useRealtime`'s `['rewards']` /
- * `['reward-redemptions']` invalidations actually refresh it — the previous
- * useState/useEffect implementation was invisible to the query cache, so
- * realtime reward changes never showed up.
+ * Backed by TanStack Query; `useLocalInvalidation` refreshes the
+ * `['rewards']` / `['reward-redemptions']` keys when the local tables change.
  */
 export function useRewardsQuery(): UseRewardsQueryResult {
   const { household, members } = useHousehold()
@@ -71,50 +70,22 @@ export function useRewardsQuery(): UseRewardsQueryResult {
         return { rewards: [], redemptions: [], starBalances: {} }
       }
 
-      const [rewardsRes, redemptionsRes, completionsRes] = await Promise.all([
-        db
-          .from('rewards')
-          .select('*')
-          .eq('household_id', householdId)
-          .eq('is_active', true)
-          .order('star_cost', { ascending: true }),
-
-        memberIds.length > 0
-          ? db
-              .from('reward_redemptions')
-              .select('*')
-              .in('member_id', memberIds)
-              .order('created_at', { ascending: false })
-          : Promise.resolve({ data: [], error: null }),
-
-        memberIds.length > 0
-          ? db.from('task_completions').select('member_id, stars_earned').in('member_id', memberIds)
-          : Promise.resolve({ data: [], error: null }),
+      const repos = await getRepos()
+      const [rewards, redemptions, balances] = await Promise.all([
+        repos.rewards.list(householdId, { activeOnly: true }),
+        repos.redemptions.listForHousehold(householdId),
+        repos.balances.forHousehold(householdId),
       ])
 
-      if (rewardsRes.error) throw rewardsRes.error
-      if (redemptionsRes.error) throw redemptionsRes.error
-      if (completionsRes.error) throw completionsRes.error
-
-      const rewards = (rewardsRes.data ?? []) as unknown as Reward[]
-      const redemptions = (redemptionsRes.data ?? []) as unknown as RewardRedemption[]
-      const completions = (completionsRes.data ?? []) as { member_id: string; stars_earned: number }[]
-
+      // Balances are computed in SQL (earned minus pending + approved spend).
+      const byMember = new Map(balances.map((b) => [b.memberId, b]))
       const starBalances: Record<string, StarBalance> = {}
       for (const id of memberIds) {
-        const earned = completions
-          .filter((c) => c.member_id === id)
-          .reduce((sum, c) => sum + c.stars_earned, 0)
-
-        // Only count pending + approved redemptions as spent
-        const spent = redemptions
-          .filter((r) => r.member_id === id && (r.status === 'pending' || r.status === 'approved'))
-          .reduce((sum, r) => sum + r.stars_spent, 0)
-
-        starBalances[id] = { earned, spent, balance: earned - spent }
+        const b = byMember.get(id)
+        starBalances[id] = { earned: b?.earned ?? 0, spent: b?.spent ?? 0, balance: b?.balance ?? 0 }
       }
 
-      return { rewards, redemptions, starBalances }
+      return { rewards: rewards as Reward[], redemptions: redemptions as RewardRedemption[], starBalances }
     },
     enabled: !!householdId,
   })
