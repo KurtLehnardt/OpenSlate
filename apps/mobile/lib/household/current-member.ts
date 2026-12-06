@@ -54,14 +54,20 @@ export interface HouseholdSnapshot {
   /** Active members, sort_order asc (soft-deleted excluded). */
   members: MemberRecord[]
   currentMember: MemberRecord | null
+  /** kv onboarding_complete is '1'. Routing needs both this and a household. */
+  onboardingComplete: boolean
 }
 
 /** Read-only: never writes, so refetching on a bus event cannot loop. */
 export async function loadHouseholdSnapshot(repos: Repos, d: Driver): Promise<HouseholdSnapshot> {
-  const household = await repos.households.get()
-  if (!household) return { household: null, members: [], currentMember: null }
+  const [household, onboardingFlag] = await Promise.all([
+    repos.households.get(),
+    kvGet(d, KV_KEYS.onboardingComplete),
+  ])
+  const onboardingComplete = onboardingFlag === '1'
+  if (!household) return { household: null, members: [], currentMember: null, onboardingComplete }
   const [members, storedId] = await Promise.all([repos.members.list(household.id), readCurrentMemberId(d)])
-  return { household, members, currentMember: resolveCurrentMember(members, storedId) }
+  return { household, members, currentMember: resolveCurrentMember(members, storedId), onboardingComplete }
 }
 
 type Versioned = { id: string; updated_at: string }

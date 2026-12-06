@@ -71,7 +71,19 @@ describe('current member', () => {
   })
 
   it('snapshot before onboarding is empty', async () => {
-    expect(await loadHouseholdSnapshot(repos, db)).toEqual({ household: null, members: [], currentMember: null })
+    expect(await loadHouseholdSnapshot(repos, db)).toEqual({
+      household: null,
+      members: [],
+      currentMember: null,
+      onboardingComplete: false,
+    })
+  })
+
+  it('snapshot reports kv onboarding_complete', async () => {
+    await seed()
+    expect((await loadHouseholdSnapshot(repos, db)).onboardingComplete).toBe(false)
+    await kvSet(db, KV_KEYS.onboardingComplete, '1')
+    expect((await loadHouseholdSnapshot(repos, db)).onboardingComplete).toBe(true)
   })
 
   it('loading a snapshot never writes (no emit), so refetch-on-bus cannot loop', async () => {

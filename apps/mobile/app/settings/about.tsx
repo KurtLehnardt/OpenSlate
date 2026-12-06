@@ -1,29 +1,10 @@
-import React, { useState } from 'react'
-import {
-  View,
-  Text,
-  TouchableOpacity,
-  StyleSheet,
-  ScrollView,
-  Linking,
-  Alert,
-  ActivityIndicator,
-} from 'react-native'
+import React from 'react'
+import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Linking } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import Constants from 'expo-constants'
-import { compareVersions } from '@skylite/shared'
-import { supabase } from '../../lib/supabase'
-import { openAppStore } from '../../components/store-link'
 import { useAppTheme } from '../../theme'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
-
-// Web origin from app.config.ts (extra.appUrl). The /privacy and /terms pages
-// do not exist on the web app yet; they are pending (T12), so these links
-// 404 until then. They used to point at skylite.app, which is not our domain.
-const APP_URL =
-  (Constants.expoConfig?.extra as { appUrl?: string } | undefined)?.appUrl ??
-  process.env.EXPO_PUBLIC_APP_URL ??
-  ''
+import { PRIVACY_URL, SUPPORT_EMAIL } from '../../lib/constants'
 
 export default function AboutScreen() {
   const { accent, colors } = useAppTheme()
@@ -31,44 +12,6 @@ export default function AboutScreen() {
   const appVersion =
     Constants.expoConfig?.version ?? Constants.manifest2?.extra?.expoClient?.version ?? '1.0.0'
   const buildNumber = Constants.expoConfig?.ios?.buildNumber ?? Constants.expoConfig?.android?.versionCode ?? ''
-  const [checking, setChecking] = useState(false)
-  const [updateAvailable, setUpdateAvailable] = useState(false)
-
-  const checkForUpdate = async () => {
-    setChecking(true)
-    try {
-      const { data } = await supabase
-        .from('app_config')
-        .select('value')
-        .eq('key', 'min_app_version')
-        .single()
-
-      if (data?.value) {
-        const minVersion = data.value as string
-        const needsUpdate = compareVersions(appVersion, minVersion) < 0
-        setUpdateAvailable(needsUpdate)
-
-        if (needsUpdate) {
-          Alert.alert(
-            'Update Available',
-            `A new version (${minVersion}) is required. Please update.`,
-            [
-              { text: 'Later', style: 'cancel' },
-              { text: 'Update Now', onPress: () => { openAppStore() } },
-            ]
-          )
-        } else {
-          Alert.alert('Up to Date', 'You are running the latest version.')
-        }
-      } else {
-        Alert.alert('Up to Date', 'You are running the latest version.')
-      }
-    } catch {
-      Alert.alert('Error', 'Could not check for updates.')
-    } finally {
-      setChecking(false)
-    }
-  }
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={[styles.content, contentStyle]}>
@@ -80,28 +23,16 @@ export default function AboutScreen() {
         <Text style={styles.appName}>OpenSlate</Text>
         <Text style={styles.versionText}>Version {appVersion}{buildNumber ? ` (${buildNumber})` : ''}</Text>
 
-        <TouchableOpacity
-          style={[styles.updateButton, { borderColor: accent }]}
-          onPress={checkForUpdate}
-          disabled={checking}
-          accessibilityLabel="Check for updates"
-          accessibilityRole="button"
-        >
-          {checking ? (
-            <ActivityIndicator size="small" color={accent} />
-          ) : (
-            <Text style={[styles.updateButtonText, { color: accent }]}>
-              {updateAvailable ? 'Update Required' : 'Check for Updates'}
-            </Text>
-          )}
-        </TouchableOpacity>
+        <Text style={styles.localNote}>
+          Everything is stored on this device. No account, no cloud.
+        </Text>
       </View>
 
       {/* Links */}
       <View style={styles.linksCard}>
         <TouchableOpacity
           style={styles.linkItem}
-          onPress={() => Linking.openURL(`${APP_URL}/privacy`)}
+          onPress={() => Linking.openURL(PRIVACY_URL)}
           accessibilityLabel="Privacy Policy"
           accessibilityRole="link"
         >
@@ -113,21 +44,9 @@ export default function AboutScreen() {
 
         <TouchableOpacity
           style={styles.linkItem}
-          onPress={() => Linking.openURL(`${APP_URL}/terms`)}
-          accessibilityLabel="Terms of Service"
-          accessibilityRole="link"
-        >
-          <Text style={styles.linkText}>Terms of Service</Text>
-          <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
-        </TouchableOpacity>
-
-        <View style={styles.linkDivider} />
-
-        <TouchableOpacity
-          style={styles.linkItem}
           onPress={() =>
             Linking.openURL(
-              'mailto:support@skylite.app?subject=Bug%20Report%20-%20OpenSlate%20v' + appVersion
+              `mailto:${SUPPORT_EMAIL}?subject=Bug%20Report%20-%20OpenSlate%20v${appVersion}`
             )
           }
           accessibilityLabel="Report an issue"
@@ -192,19 +111,10 @@ const styles = StyleSheet.create({
     color: '#6B7280',
     marginBottom: 16,
   },
-  updateButton: {
-    paddingVertical: 10,
-    paddingHorizontal: 20,
-    borderRadius: 8,
-    borderWidth: 1,
-    minWidth: 160,
-    minHeight: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  updateButtonText: {
+  localNote: {
     fontSize: 14,
-    fontWeight: '600',
+    color: '#6B7280',
+    textAlign: 'center',
   },
   linksCard: {
     backgroundColor: '#FFFFFF',

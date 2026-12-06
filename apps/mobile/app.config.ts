@@ -118,10 +118,13 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
      * `NSUserTrackingUsageDescription` was removed along with the
      * `expo-tracking-transparency` plugin — see the note on `plugins` below.
      *
-     * If biometric unlock is ever wired up (`lib/auth/biometric.ts` exists but
-     * has no callers), `NSFaceIDUsageDescription` must be added here *at the
-     * same time*: iOS terminates an app that invokes Face ID without it.
+     * `NSFaceIDUsageDescription` is required before anything calls Face ID
+     * (expo-local-authentication): iOS terminates an app that invokes it
+     * without this string. The parental PIN reset uses it.
      */
+    infoPlist: {
+      NSFaceIDUsageDescription: 'OpenSlate uses Face ID to reset your parental PIN.',
+    },
   },
   android: {
     adaptiveIcon: {

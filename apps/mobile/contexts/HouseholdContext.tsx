@@ -39,6 +39,11 @@ interface HouseholdContextType {
    * explicitly to lib/wallclock helpers. The device zone before onboarding.
    */
   timezone: string
+  /**
+   * kv onboarding_complete is set. The first-run gate (lib/shell/route.ts)
+   * sends the app to the wizard until a household exists AND this is true.
+   */
+  onboardingComplete: boolean
   loading: boolean
   /** Alias of `loading`, kept for existing screens. */
   isLoading: boolean
@@ -70,6 +75,7 @@ const HouseholdContext = createContext<HouseholdContextType>({
   currentMember: null,
   isAdmin: false,
   timezone: deviceTimeZone(),
+  onboardingComplete: false,
   loading: true,
   isLoading: true,
   error: null,
@@ -91,6 +97,7 @@ export function HouseholdProvider({ children, canSwitchMember }: HouseholdProvid
   const [household, setHousehold] = useState<Household | null>(null)
   const [members, setMembers] = useState<Member[]>([])
   const [currentMember, setCurrentMemberState] = useState<Member | null>(null)
+  const [onboardingComplete, setOnboardingComplete] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<Error | null>(null)
 
@@ -111,6 +118,7 @@ export function HouseholdProvider({ children, canSwitchMember }: HouseholdProvid
       setHousehold((prev) => (sameVersion(prev, snapshot.household) ? prev : snapshot.household))
       setMembers((prev) => (sameVersions(prev, snapshot.members) ? prev : snapshot.members))
       setCurrentMemberState((prev) => (sameVersion(prev, snapshot.currentMember) ? prev : snapshot.currentMember))
+      setOnboardingComplete(snapshot.onboardingComplete)
       setError(null)
     } catch (err) {
       if (isStale()) return
@@ -181,6 +189,7 @@ export function HouseholdProvider({ children, canSwitchMember }: HouseholdProvid
       currentMember,
       isAdmin: currentMember?.role === 'admin',
       timezone: household?.timezone ?? deviceTimeZone(),
+      onboardingComplete,
       loading,
       isLoading: loading,
       error,
@@ -189,7 +198,7 @@ export function HouseholdProvider({ children, canSwitchMember }: HouseholdProvid
       retry,
       setCurrentMember,
     }),
-    [household, members, currentMember, loading, error, refresh, retry, setCurrentMember]
+    [household, members, currentMember, onboardingComplete, loading, error, refresh, retry, setCurrentMember]
   )
 
   return <HouseholdContext.Provider value={value}>{children}</HouseholdContext.Provider>
