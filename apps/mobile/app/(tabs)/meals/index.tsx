@@ -25,42 +25,29 @@ import { useRecipesQuery } from '../../../hooks/queries/useRecipesQuery';
 import { usePlanMeal } from '../../../hooks/mutations/useMealMutations';
 import { MealCell } from '../../../components/meals/MealCell';
 import { RecipeCard } from '../../../components/meals/RecipeCard';
+import { householdTodayKey } from '../../../lib/dates';
+import { weekDateKeys, weekRangeLabel } from '../../../lib/meal-week';
 import type { MealType, Recipe } from '@skylite/shared';
 
 const MEAL_TYPES: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
 const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-function getWeekDates(offset: number): { dates: string[]; label: string } {
-  const now = new Date();
-  const dayOfWeek = now.getDay();
-  const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
-  const monday = new Date(now);
-  monday.setDate(now.getDate() + mondayOffset + offset * 7);
-
-  const dates: string[] = [];
-  for (let i = 0; i < 7; i++) {
-    const d = new Date(monday);
-    d.setDate(monday.getDate() + i);
-    dates.push(d.toISOString().split('T')[0]);
-  }
-
-  const sunday = new Date(monday);
-  sunday.setDate(monday.getDate() + 6);
-  const label = `${monday.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} - ${sunday.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
-
-  return { dates, label };
-}
-
 export default function MealsScreen() {
   const router = useRouter();
-  const { household, isLoading: householdLoading } = useHousehold();
+  const { household, isLoading: householdLoading, timezone } = useHousehold();
   const { accent, colors } = useAppTheme();
   const { breakpoint: bp } = useBreakpoint();
   const roomy = bp !== 'compact';
   const [pickerWidth, onPickerLayout] = useLayoutWidth();
   const pickerCols = getColumns(pickerWidth, 240, 2);
   const [weekOffset, setWeekOffset] = useState(0);
-  const { dates, label: weekLabel } = useMemo(() => getWeekDates(weekOffset), [weekOffset]);
+  // Household calendar day; also re-keys the memo so the grid rolls over at
+  // household midnight instead of showing a stale week.
+  const todayKey = householdTodayKey(timezone);
+  const { dates, label: weekLabel } = useMemo(() => {
+    const keys = weekDateKeys(new Date(), timezone, weekOffset);
+    return { dates: keys, label: weekRangeLabel(keys) };
+  }, [timezone, weekOffset, todayKey]);
 
   const startDate = dates[0];
   const endDate = dates[6];
@@ -180,7 +167,7 @@ export default function MealsScreen() {
 
         {/* Day rows */}
         {dates.map((date, idx) => {
-          const isToday = date === new Date().toISOString().split('T')[0];
+          const isToday = date === todayKey;
           return (
             <View key={date} style={styles.dayRow}>
               <View style={[styles.dayLabel, roomy && styles.dayLabelRoomy, isToday && [styles.dayLabelToday, { backgroundColor: accent }]]}>
