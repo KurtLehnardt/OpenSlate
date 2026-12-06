@@ -4,9 +4,6 @@ import { runMigrations } from '../migrations'
 import { openNodeDriver } from '../testing/node-driver'
 import { DEFAULT_NOTIFICATION_PREFS, createNotificationPrefsRepo } from './notification-prefs'
 
-// The real migrations module pulls in react-native-get-random-values via the uuid helper.
-vi.mock('react-native-get-random-values', () => ({}))
-
 let db: ReturnType<typeof openNodeDriver>
 beforeEach(async () => {
   db = openNodeDriver()

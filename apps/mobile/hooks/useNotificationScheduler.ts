@@ -2,22 +2,18 @@ import { useEffect } from 'react'
 import { AppState, type AppStateStatus } from 'react-native'
 import { getRepos } from '../lib/db/client'
 import { subscribe } from '../lib/db/bus'
-import { toWallClock } from '../lib/wallclock'
 import { logError } from '../lib/logger'
+import { buildNotificationPlan, eventWindow } from '../lib/notifications/build-plan'
 import { affectsNotifications, createDebouncer } from '../lib/notifications/debounce'
-import { expandOccurrences, type StoredEvent } from '../lib/notifications/occurrences'
-import { DEFAULT_WINDOW_DAYS, planNotifications } from '../lib/notifications/planner'
 import { notificationScheduler, type Scheduler } from '../lib/notifications/scheduler'
 
 const DEBOUNCE_MS = 1000
-const DAY_MS = 86_400_000
-/** Reminders can lead the event by days; look this far past the window for their events. */
-const LOOKAHEAD_EXTRA_DAYS = 2
 
 /**
  * Read the database, plan, and replace the OS's pending notifications.
  * Exported for the shell (e.g. to reschedule right after the user grants
- * permission); the hook below calls it for you.
+ * permission); the hook below calls it for you. The household timezone comes
+ * from the households repo, never the device.
  */
 export async function rescheduleNotifications(scheduler: Scheduler = notificationScheduler, now = new Date()): Promise<void> {
   const repos = await getRepos()
@@ -30,25 +26,12 @@ export async function rescheduleNotifications(scheduler: Scheduler = notificatio
     return
   }
 
-  const tz = household.timezone
-  const rangeStart = toWallClock(now, tz)
-  const rangeEnd = toWallClock(new Date(now.getTime() + (DEFAULT_WINDOW_DAYS + LOOKAHEAD_EXTRA_DAYS) * DAY_MS), tz)
-
-  const [stored, tasks] = await Promise.all([
-    prefs.event_reminders ? repos.events.listRange(household.id, rangeStart, rangeEnd) : Promise.resolve([]),
+  const win = eventWindow(now, household.timezone)
+  const [eventRows, tasks] = await Promise.all([
+    prefs.event_reminders ? repos.events.listRange(household.id, win.start, win.end) : Promise.resolve([]),
     prefs.task_digest ? repos.tasks.list(household.id) : Promise.resolve([]),
   ])
-
-  const events = expandOccurrences(stored as StoredEvent[], rangeStart, rangeEnd)
-  const plan = planNotifications({
-    events,
-    tasks: tasks.map((t) => ({ id: t.id, title: t.title })),
-    prefs,
-    now,
-    tz,
-    household,
-  })
-  await scheduler.schedulePlan(plan)
+  await scheduler.schedulePlan(buildNotificationPlan({ eventRows, tasks, prefs, household, now }))
 }
 
 /**
