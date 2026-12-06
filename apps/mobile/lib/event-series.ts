@@ -12,10 +12,21 @@
  *
  * Edit modes (EventForm): 'this' touches one occurrence, 'thisAndFollowing'
  * splits the series at the occurrence, 'all' changes the whole series.
+ *
+ * Time edits are measured against the entry the user edited: moving an
+ * occurrence (or an already-edited occurrence) from 11:00 to 12:00 with
+ * "all events" moves every occurrence by one hour.
  */
 import type { EventRecord } from './db/rows'
 import type { Repos } from './db/repos/types'
-import { occurrenceId, parseOccurrenceId, shiftWallClock, splitRule, wallClockDiffMs } from './recurrence'
+import {
+  isSeriesOccurrence,
+  occurrenceId,
+  parseOccurrenceId,
+  shiftWallClock,
+  splitRule,
+  wallClockDiffMs,
+} from './recurrence'
 
 export type EditMode = 'this' | 'thisAndFollowing' | 'all'
 
@@ -35,6 +46,25 @@ export const EVENT_FIELDS = [
 
 export type EventFields = Partial<Pick<EventRecord, (typeof EVENT_FIELDS)[number]>>
 
+/** NOT NULL columns: an undefined value there means "unchanged", never null. */
+const NOT_NULL = new Set<string>(['title', 'start_time', 'all_day'])
+
+/**
+ * The event fields of an EventForm payload (or any values object). A key that
+ * is present with value `undefined` (how EventForm reports a cleared optional
+ * field, e.g. Repeat 'None') becomes null so the column is really cleared;
+ * absent keys and unknown keys are left out.
+ */
+export function eventFieldsFromForm(values: Record<string, unknown>): EventFields {
+  const picked: Record<string, unknown> = {}
+  for (const key of EVENT_FIELDS) {
+    if (!(key in values)) continue
+    if (values[key] !== undefined) picked[key] = values[key]
+    else if (!NOT_NULL.has(key)) picked[key] = null
+  }
+  return picked as EventFields
+}
+
 /** Fields an occurrence inherits from its master. */
 const INHERITED = [
   'title',
@@ -48,6 +78,12 @@ const INHERITED = [
 
 const MIN_WALL_CLOCK = '0001-01-01T00:00:00'
 
+/** The entry the user edited: where it was shown (its own start/end). */
+interface Shown {
+  start: string
+  end: string | null
+}
+
 type Target =
   | { kind: 'single'; row: EventRecord }
   | { kind: 'occurrence'; master: EventRecord; occurrenceStart: string }
@@ -59,6 +95,7 @@ async function resolveTarget(r: Repos, id: string, occurrenceStart?: string): Pr
     const master = await r.events.get(occ.seriesId)
     if (!master) throw new Error('Event not found')
     if (!master.recurrence_rule) return { kind: 'single', row: master }
+    if (!isSeriesOccurrence(master, occ.occurrenceStart)) throw new Error('Event not found')
     return { kind: 'occurrence', master, occurrenceStart: occ.occurrenceStart }
   }
   const row = await r.events.get(id)
@@ -84,6 +121,30 @@ const occurrenceEnd = (master: EventRecord, occStart: string) =>
 const ruleChanged = (fields: EventFields, rule: string | null) =>
   'recurrence_rule' in fields && (fields.recurrence_rule ?? null) !== rule
 
+/** `fields` without recurrence_rule: for writing to an override row, which never recurs. */
+function withoutRule(fields: EventFields): EventFields {
+  const rest = { ...fields }
+  delete rest.recurrence_rule
+  return rest
+}
+
+/**
+ * The new end for an entry whose slot ends at `slotEnd` (null when the series
+ * has no end time) and now starts at `newStart`, given that the user edited
+ * an entry shown at `shown`. Keeps the slot's duration unless the user
+ * changed the edited entry's end.
+ */
+function movedEnd(fields: EventFields, shown: Shown, slotEnd: string | null, newStart: string, startDelta: number): string | null {
+  if (!('end_time' in fields)) return slotEnd ? shiftWallClock(slotEnd, startDelta) : null
+  if (!fields.end_time) return null
+  let end =
+    slotEnd && shown.end
+      ? shiftWallClock(slotEnd, wallClockDiffMs(fields.end_time, shown.end))
+      : shiftWallClock(newStart, wallClockDiffMs(fields.end_time, fields.start_time ?? shown.start))
+  if (end <= newStart) end = shiftWallClock(newStart, wallClockDiffMs(fields.end_time, fields.start_time ?? shown.start))
+  return end
+}
+
 export async function createEvent(repos: Repos, householdId: string, fields: EventFields): Promise<string> {
   if (!fields.title || !fields.start_time) throw new Error('An event needs a title and a start time')
   const created = await repos.events.create({
@@ -96,18 +157,23 @@ export async function createEvent(repos: Repos, householdId: string, fields: Eve
 }
 
 /**
- * Apply `fields` to the whole series. `occStart` is the occurrence the user
- * edited: moving it by some amount moves every occurrence (and the series'
- * exdates and override slots) by the same amount, so editing "all" from a
- * later occurrence never drags the series start to that day.
+ * Apply `fields` to the whole series. `occStart` is the slot of the entry the
+ * user edited and `shown` where that entry was shown; moving it moves every
+ * occurrence (and the series' exdates and override slots) by the same amount,
+ * so editing "all" from a later occurrence never drags the series start to
+ * that day. Resolves the edited slot's new start, or null when the series no
+ * longer recurs.
  */
-async function updateSeries(r: Repos, master: EventRecord, occStart: string, fields: EventFields): Promise<string> {
-  const delta = fields.start_time ? wallClockDiffMs(fields.start_time, occStart) : 0
+async function updateSeries(
+  r: Repos,
+  master: EventRecord,
+  occStart: string,
+  shown: Shown,
+  fields: EventFields
+): Promise<string | null> {
+  const delta = fields.start_time ? wallClockDiffMs(fields.start_time, shown.start) : 0
   const start_time = shiftWallClock(master.start_time, delta)
-  let end_time = master.end_time ? shiftWallClock(master.end_time, delta) : null
-  if ('end_time' in fields) {
-    end_time = fields.end_time ? shiftWallClock(start_time, wallClockDiffMs(fields.end_time, fields.start_time ?? occStart)) : null
-  }
+  const end_time = movedEnd(fields, shown, master.end_time, start_time, delta)
   const changed = ruleChanged(fields, master.recurrence_rule)
   const rule = changed ? (fields.recurrence_rule ?? null) : master.recurrence_rule
   let exdates = master.exdates
@@ -121,18 +187,30 @@ async function updateSeries(r: Repos, master: EventRecord, occStart: string, fie
     }
   }
   await r.events.update(master.id, { ...fields, start_time, end_time, recurrence_rule: rule, exdates })
-  return rule ? occurrenceId(master.id, shiftWallClock(occStart, delta)) : master.id
+  return rule ? shiftWallClock(occStart, delta) : null
 }
 
-/** "This and following": end the series before `occStart`, start a new one there. */
-async function updateFollowing(r: Repos, master: EventRecord, occStart: string, fields: EventFields): Promise<string> {
-  if (occStart <= master.start_time) return updateSeries(r, master, occStart, fields)
-  const split = splitRule(master.recurrence_rule!, master.start_time, occStart)
+/**
+ * "This and following": the edited slot and every later one move to a new
+ * series; the old series ends before the earlier of the slot and its new
+ * start (so moving the occurrence to an earlier day does not duplicate the
+ * days in between). Resolves the new series' id and its first start.
+ */
+async function updateFollowing(
+  r: Repos,
+  master: EventRecord,
+  occStart: string,
+  shown: Shown,
+  fields: EventFields
+): Promise<{ seriesId: string; start: string; recurring: boolean }> {
+  const delta = fields.start_time ? wallClockDiffMs(fields.start_time, shown.start) : 0
+  const newStart = shiftWallClock(occStart, delta)
+  const newEnd = movedEnd(fields, shown, occurrenceEnd(master, occStart), newStart, delta)
+  const cut = newStart < occStart ? newStart : occStart
+  const rule = master.recurrence_rule!
+  const before = splitRule(rule, master.start_time, cut).before
   const changed = ruleChanged(fields, master.recurrence_rule)
-  const newRule = changed ? (fields.recurrence_rule ?? null) : split.after
-  const newStart = fields.start_time ?? occStart
-  const delta = wallClockDiffMs(newStart, occStart)
-  const newEnd = 'end_time' in fields ? (fields.end_time ?? null) : occurrenceEnd(master, newStart)
+  const newRule = changed ? (fields.recurrence_rule ?? null) : splitRule(rule, master.start_time, occStart).after
 
   const created = await r.events.create({
     ...inherit(master),
@@ -147,10 +225,10 @@ async function updateFollowing(r: Repos, master: EventRecord, occStart: string, 
     exdates: newRule && !changed ? master.exdates.filter((x) => x >= occStart).map((x) => shiftWallClock(x, delta)) : [],
   })
 
-  const following = (await r.events.listSeriesOverrides(master.id)).filter(
-    (o) => o.original_start !== null && o.original_start >= occStart
-  )
   if (newRule && !changed) {
+    const following = (await r.events.listSeriesOverrides(master.id)).filter(
+      (o) => o.original_start !== null && o.original_start >= occStart
+    )
     for (const o of following) {
       await r.events.update(o.id, {
         recurrence_parent_id: created.id,
@@ -159,17 +237,14 @@ async function updateFollowing(r: Repos, master: EventRecord, occStart: string, 
     }
   }
   // Whatever was not moved belongs to occurrences that no longer exist.
-  await r.events.removeSeriesOverridesFrom(master.id, occStart)
-  if (!split.before) {
+  await r.events.removeSeriesOverridesFrom(master.id, cut)
+  if (!before) {
     // Nothing of the old series comes before the split.
     await r.events.remove(master.id)
-    return newRule ? occurrenceId(created.id, newStart) : created.id
+  } else {
+    await r.events.update(master.id, { recurrence_rule: before, exdates: master.exdates.filter((x) => x < cut) })
   }
-  await r.events.update(master.id, {
-    recurrence_rule: split.before,
-    exdates: master.exdates.filter((x) => x < occStart),
-  })
-  return newRule ? occurrenceId(created.id, newStart) : created.id
+  return { seriesId: created.id, start: newStart, recurring: !!newRule }
 }
 
 /**
@@ -190,32 +265,46 @@ export async function updateEvent(
     }
 
     if (target.kind === 'override') {
-      if (!args.editMode || args.editMode === 'this') {
-        // An override is one occurrence; it cannot become a series itself.
-        await r.events.update(target.row.id, { ...fields, recurrence_rule: null })
-        return { id: target.row.id }
+      const { row, master } = target
+      // An edited occurrence has no rule of its own: Repeat 'None' (or no
+      // rule at all) from its form means "unchanged", never "stop repeating".
+      const seriesFields = fields.recurrence_rule ? fields : withoutRule(fields)
+      if (args.editMode === 'all' || args.editMode === 'thisAndFollowing') {
+        const shown = { start: row.start_time, end: row.end_time }
+        let slot: string | null
+        let seriesId = master.id
+        if (args.editMode === 'all') {
+          slot = await updateSeries(r, master, row.original_start!, shown, seriesFields)
+        } else {
+          const res = await updateFollowing(r, master, row.original_start!, shown, seriesFields)
+          seriesId = res.seriesId
+          slot = res.recurring ? res.start : null
+        }
+        // The edited entry itself carries the edit too (it may have moved
+        // to the new series, or been dropped by a rule change).
+        if (await r.events.get(row.id)) {
+          await r.events.update(row.id, { ...withoutRule(fields), recurrence_rule: null })
+          return { id: row.id }
+        }
+        return { id: slot ? occurrenceId(seriesId, slot) : seriesId }
       }
-      const occStart = target.row.original_start!
-      return {
-        id:
-          args.editMode === 'all'
-            ? await updateSeries(r, target.master, occStart, fields)
-            : await updateFollowing(r, target.master, occStart, fields),
-      }
+      await r.events.update(row.id, { ...withoutRule(fields), recurrence_rule: null })
+      return { id: row.id }
     }
 
     const { master, occurrenceStart: occStart } = target
+    const shown = { start: occStart, end: occurrenceEnd(master, occStart) }
     if (args.editMode === 'this') {
       const existing = (await r.events.listSeriesOverrides(master.id)).find((o) => o.original_start === occStart)
       if (existing) {
-        await r.events.update(existing.id, { ...fields, recurrence_rule: null })
+        await r.events.update(existing.id, { ...withoutRule(fields), recurrence_rule: null })
         return { id: existing.id }
       }
       const created = await r.events.create({
         ...inherit(master),
         start_time: occStart,
-        end_time: occurrenceEnd(master, occStart),
-        ...fields,
+        end_time: shown.end,
+        ...withoutRule(fields),
         household_id: master.household_id,
         title: fields.title ?? master.title,
         recurrence_rule: null,
@@ -225,8 +314,12 @@ export async function updateEvent(
       })
       return { id: created.id }
     }
-    if (args.editMode === 'thisAndFollowing') return { id: await updateFollowing(r, master, occStart, fields) }
-    return { id: await updateSeries(r, master, occStart, fields) }
+    if (args.editMode === 'thisAndFollowing' && occStart > master.start_time) {
+      const res = await updateFollowing(r, master, occStart, shown, fields)
+      return { id: res.recurring ? occurrenceId(res.seriesId, res.start) : res.seriesId }
+    }
+    const slot = await updateSeries(r, master, occStart, shown, fields)
+    return { id: slot ? occurrenceId(master.id, slot) : master.id }
   })
 }
 
@@ -270,25 +363,32 @@ export async function deleteEvent(
   })
 }
 
-/** What app/event/[id] shows: the row, or the occurrence with its own times. */
+/**
+ * What app/event/[id] shows: the row, or the occurrence with its own times.
+ * Every entry of a series carries the series' recurrence_rule (an edited
+ * occurrence included), so the form shows the real Repeat value.
+ */
 export type EventDetail = EventRecord & { series_id: string | null; occurrence_start: string | null }
 
 /**
  * Load the entry behind a calendar id. An occurrence id resolves to its
  * master with the occurrence's start/end (and the occurrence id as `id`);
- * null when the id is unknown or the occurrence was deleted.
+ * null when the id is unknown, the occurrence was deleted, or the id names
+ * no slot of the series.
  */
 export async function loadEventDetail(repos: Repos, id: string): Promise<EventDetail | null> {
   const occ = parseOccurrenceId(id)
   if (!occ) {
     const row = await repos.events.get(id)
     if (!row) return null
-    const isOverride = !row.recurrence_rule && !!row.recurrence_parent_id && !!row.original_start
-    return {
-      ...row,
-      series_id: row.recurrence_rule ? row.id : isOverride ? row.recurrence_parent_id : null,
-      occurrence_start: row.recurrence_rule ? row.start_time : isOverride ? row.original_start : null,
+    if (row.recurrence_rule) return { ...row, series_id: row.id, occurrence_start: row.start_time }
+    if (row.recurrence_parent_id && row.original_start) {
+      const master = await repos.events.get(row.recurrence_parent_id)
+      if (master?.recurrence_rule) {
+        return { ...row, recurrence_rule: master.recurrence_rule, series_id: master.id, occurrence_start: row.original_start }
+      }
     }
+    return { ...row, series_id: null, occurrence_start: null }
   }
   const master = await repos.events.get(occ.seriesId)
   if (!master) return null
@@ -297,7 +397,10 @@ export async function loadEventDetail(repos: Repos, id: string): Promise<EventDe
   const override = (await repos.events.listSeriesOverrides(master.id)).find(
     (o) => o.original_start === occ.occurrenceStart
   )
-  if (override) return { ...override, series_id: master.id, occurrence_start: occ.occurrenceStart }
+  if (override) {
+    return { ...override, recurrence_rule: master.recurrence_rule, series_id: master.id, occurrence_start: occ.occurrenceStart }
+  }
+  if (!isSeriesOccurrence(master, occ.occurrenceStart)) return null
   return {
     ...master,
     id,

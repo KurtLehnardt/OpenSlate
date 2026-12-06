@@ -17,7 +17,7 @@
 import { RRule } from 'rrule'
 import { expandRecurringEvents, type Event } from '@skylite/shared'
 import type { EventRecord } from './db/rows'
-import { assertWallClock, isWallClock, toWallClock } from './wallclock'
+import { assertWallClock, isWallClock } from './wallclock'
 
 const DAY_MS = 86_400_000
 
@@ -43,15 +43,16 @@ export function wallClockDiffMs(a: string, b: string): number {
 }
 
 /**
- * A calendar range bound (from the calendar screens, usually an instant
- * from Date#toISOString()) as a wall-clock string in the household timezone
- * `tz`. A value that already is a wall-clock string is returned unchanged.
+ * Check a calendar range bound. The calendar screens build bounds from the
+ * date fields they display (lib/calendar-layout localDayStart, e.g.
+ * '2026-07-01T00:00:00'), the same way the views read stored times; an
+ * instant such as Date#toISOString() is rejected rather than reinterpreted.
  */
-export function rangeBoundToWallClock(value: string, tz: string): string {
+export function rangeBoundToWallClock(value: string): string {
   if (isWallClock(value)) return value
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) throw new Error(`Invalid calendar range bound ${JSON.stringify(value)}`)
-  return toWallClock(date, tz)
+  throw new Error(
+    `Calendar range bound must be a wall-clock string 'YYYY-MM-DDTHH:mm:ss' (lib/calendar-layout localDayStart); got ${JSON.stringify(value)}`
+  )
 }
 
 // ---------------------------------------------------------------------------
@@ -143,7 +144,11 @@ export function expandEventRows<T extends EventRecord>(rows: readonly T[], start
     // `start` but are still running are found; overlaps() trims the rest.
     const from = new Date(floating(start).getTime() - durationMs)
     const exdates = new Set(row.exdates)
-    for (const inst of expandRecurringEvents([asFloatingEvent(row)], from, floating(end))) {
+    // Same occurrences, but rrule starts stepping just before the window
+    // instead of at a series start that may be years back.
+    const ff = fastForwardSeries(row.recurrence_rule, row.start_time, from)
+    const seed = { ...row, start_time: ff.start, end_time: null, recurrence_rule: ff.rule }
+    for (const inst of expandRecurringEvents([asFloatingEvent(seed)], from, floating(end))) {
       const occStart = fromFloating(inst.instanceStart)
       const occEnd = row.end_time ? shiftWallClock(occStart, durationMs) : null
       if (!overlaps(occStart, occEnd, start, end)) continue
@@ -168,6 +173,68 @@ export function expandEventRows<T extends EventRecord>(rows: readonly T[], start
 }
 
 /**
+ * An equivalent series start and rule that begin shortly before `from`, so
+ * expanding a window far from the series start does not step through every
+ * earlier occurrence (rrule iterates from DTSTART).
+ *
+ * The start moves by a whole number of INTERVAL periods, at least one full
+ * period before `from`, which keeps the period phase (every other week, ...).
+ * The defaults rrule derives from DTSTART are written into the rule first
+ * (BYMONTHDAY for MONTHLY, BYMONTH + BYMONTHDAY for YEARLY; the time of day
+ * and the WEEKLY weekday survive the move unchanged), so every occurrence
+ * from the new start on is identical. Occurrences the move drops all lie
+ * before the new start, more than a period before `from`.
+ *
+ * COUNT rules (the count runs from the real start), rules with their own
+ * DTSTART and other frequencies are returned unchanged, as is any rule rrule
+ * cannot parse.
+ */
+export function fastForwardSeries(rule: string, start: string, from: Date): { rule: string; start: string } {
+  const same = { rule, start }
+  let opts: ReturnType<typeof RRule.fromString>['origOptions']
+  try {
+    opts = RRule.fromString(rule).origOptions
+  } catch {
+    return same
+  }
+  if (opts.count != null || opts.dtstart || opts.tzid) return same
+  const dt = floating(start)
+  if (from.getTime() <= dt.getTime()) return same
+  const interval = Math.max(1, opts.interval ?? 1)
+  const derived = !(opts.byweekno || opts.byyearday || opts.bymonthday || opts.byweekday || opts.byeaster)
+  const time = [dt.getUTCHours(), dt.getUTCMinutes(), dt.getUTCSeconds()] as const
+
+  if (opts.freq === RRule.DAILY || opts.freq === RRule.WEEKLY) {
+    const periodMs = interval * (opts.freq === RRule.DAILY ? 1 : 7) * DAY_MS
+    const k = Math.floor((from.getTime() - dt.getTime()) / periodMs) - 1
+    return k > 0 ? { rule, start: fromFloating(new Date(dt.getTime() + k * periodMs)) } : same
+  }
+  if (opts.freq === RRule.MONTHLY) {
+    const months = from.getUTCFullYear() * 12 + from.getUTCMonth() - (dt.getUTCFullYear() * 12 + dt.getUTCMonth())
+    const k = Math.floor(months / interval) - 1
+    if (k <= 0) return same
+    const target = dt.getUTCFullYear() * 12 + dt.getUTCMonth() + k * interval
+    const next = { ...opts, ...(derived ? { bymonthday: dt.getUTCDate() } : {}) }
+    return {
+      rule: RRule.optionsToString(next),
+      start: fromFloating(new Date(Date.UTC(Math.floor(target / 12), target % 12, 1, ...time))),
+    }
+  }
+  if (opts.freq === RRule.YEARLY) {
+    const k = Math.floor((from.getUTCFullYear() - dt.getUTCFullYear()) / interval) - 1
+    if (k <= 0) return same
+    const next = derived
+      ? { ...opts, bymonth: opts.bymonth ?? dt.getUTCMonth() + 1, bymonthday: dt.getUTCDate() }
+      : opts
+    return {
+      rule: RRule.optionsToString(next),
+      start: fromFloating(new Date(Date.UTC(dt.getUTCFullYear() + k * interval, 0, 1, ...time))),
+    }
+  }
+  return same
+}
+
+/**
  * True when `occurrenceStart` is a slot the series generates (ignoring
  * exdates and overrides).
  */
@@ -175,7 +242,8 @@ export function isSeriesOccurrence(master: Pick<EventRecord, 'start_time' | 'rec
   if (!master.recurrence_rule) return false
   const at = floating(occurrenceStart, 'occurrenceStart')
   try {
-    const rule = new RRule({ ...RRule.fromString(master.recurrence_rule).origOptions, dtstart: floating(master.start_time) })
+    const ff = fastForwardSeries(master.recurrence_rule, master.start_time, at)
+    const rule = new RRule({ ...RRule.fromString(ff.rule).origOptions, dtstart: floating(ff.start) })
     return rule.between(at, at, true).length > 0
   } catch {
     return false

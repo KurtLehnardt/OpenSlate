@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { EventRecord } from './db/rows'
+import { RRule } from 'rrule'
+import { expandRecurringEvents, type Event } from '@skylite/shared'
 import {
   expandEventRows,
+  fastForwardSeries,
+  floating,
+  fromFloating,
+  isSeriesOccurrence,
   occurrenceId,
   parseOccurrenceId,
   rangeBoundToWallClock,
@@ -179,9 +185,121 @@ describe('wall-clock helpers', () => {
     expect(shiftWallClock('2026-03-07T09:00:00', 86_400_000)).toBe('2026-03-08T09:00:00')
   })
 
-  it('converts instant range bounds into the household zone and keeps wall-clock bounds', () => {
-    expect(rangeBoundToWallClock('2026-07-01T04:00:00.000Z', 'America/New_York')).toBe('2026-07-01T00:00:00')
-    expect(rangeBoundToWallClock('2026-07-01T00:00:00', 'America/New_York')).toBe('2026-07-01T00:00:00')
-    expect(() => rangeBoundToWallClock('nope', 'UTC')).toThrow()
+  it('accepts wall-clock range bounds and rejects instants', () => {
+    expect(rangeBoundToWallClock('2026-07-01T00:00:00')).toBe('2026-07-01T00:00:00')
+    expect(() => rangeBoundToWallClock('2026-07-01T04:00:00.000Z')).toThrow(/wall-clock/)
+    expect(() => rangeBoundToWallClock('nope')).toThrow()
+  })
+})
+
+describe('isSeriesOccurrence', () => {
+  const master = { start_time: '2020-01-06T09:00:00', recurrence_rule: 'RRULE:FREQ=WEEKLY;BYDAY=MO,WE' }
+
+  it('accepts slots of the series, also years after its start', () => {
+    expect(isSeriesOccurrence(master, '2020-01-06T09:00:00')).toBe(true)
+    expect(isSeriesOccurrence(master, '2026-03-04T09:00:00')).toBe(true)
+  })
+
+  it('rejects other days, other times and times before the start', () => {
+    expect(isSeriesOccurrence(master, '2026-03-05T09:00:00')).toBe(false)
+    expect(isSeriesOccurrence(master, '2026-03-04T10:00:00')).toBe(false)
+    expect(isSeriesOccurrence(master, '2019-12-30T09:00:00')).toBe(false)
+    expect(isSeriesOccurrence({ ...master, recurrence_rule: null }, '2020-01-06T09:00:00')).toBe(false)
+  })
+})
+
+describe('fastForwardSeries', () => {
+  /** Occurrences straight from rrule, stepping from the real series start (the slow path). */
+  function reference(rule: string, start: string, from: Date, to: Date): string[] {
+    const r = new RRule({ ...RRule.fromString(rule).origOptions, dtstart: floating(start) })
+    return r.between(from, to, true).map(fromFloating)
+  }
+  function fast(rule: string, start: string, from: Date, to: Date): string[] {
+    const ff = fastForwardSeries(rule, start, from)
+    const r = new RRule({ ...RRule.fromString(ff.rule).origOptions, dtstart: floating(ff.start) })
+    return r.between(from, to, true).map(fromFloating)
+  }
+
+  const RULES = [
+    'RRULE:FREQ=DAILY',
+    'RRULE:FREQ=DAILY;INTERVAL=3',
+    'RRULE:FREQ=DAILY;BYDAY=MO,TU,WE,TH,FR',
+    'RRULE:FREQ=WEEKLY',
+    'RRULE:FREQ=WEEKLY;INTERVAL=2',
+    'RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH,SU',
+    'RRULE:FREQ=WEEKLY;INTERVAL=3;BYDAY=SA;WKST=SU',
+    'RRULE:FREQ=MONTHLY',
+    'RRULE:FREQ=MONTHLY;INTERVAL=2',
+    'RRULE:FREQ=MONTHLY;BYDAY=2TU',
+    'RRULE:FREQ=MONTHLY;BYDAY=-1FR;INTERVAL=3',
+    'RRULE:FREQ=MONTHLY;BYMONTHDAY=15,-1',
+    'RRULE:FREQ=YEARLY',
+    'RRULE:FREQ=YEARLY;INTERVAL=2',
+    'RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU',
+    'RRULE:FREQ=DAILY;UNTIL=20270615T235959Z',
+  ]
+  // Month-end, leap-day and DST-change starts (floating, but chosen on the
+  // US and NZ change days so a zone leak would show).
+  const STARTS = [
+    '2019-01-31T09:00:00',
+    '2020-02-29T23:30:00',
+    '2021-03-14T02:30:00',
+    '2022-04-03T00:00:00',
+    '2023-11-05T01:30:00',
+  ]
+  const WINDOWS: [string, string][] = [
+    ['2019-02-01T00:00:00', '2019-03-01T00:00:00'],
+    ['2024-02-25T00:00:00', '2024-04-07T00:00:00'],
+    ['2026-03-01T00:00:00', '2026-04-15T00:00:00'],
+    ['2026-10-25T00:00:00', '2026-11-08T00:00:00'],
+    ['2028-02-27T00:00:00', '2028-03-05T00:00:00'],
+  ]
+
+  it('gives exactly the occurrences of the unmodified rule for every rule, start and window', () => {
+    let compared = 0
+    for (const rule of RULES) {
+      for (const start of STARTS) {
+        for (const [a, b] of WINDOWS) {
+          const from = floating(a)
+          const to = floating(b)
+          expect(fast(rule, start, from, to), `${rule} from ${start} in [${a}, ${b}]`).toEqual(reference(rule, start, from, to))
+          compared++
+        }
+      }
+    }
+    expect(compared).toBe(RULES.length * STARTS.length * WINDOWS.length)
+  })
+
+  it('matches the shared expandRecurringEvents through expandEventRows', () => {
+    for (const rule of RULES) {
+      const master = ev({ id: 'm', start_time: '2019-01-31T09:00:00', end_time: '2019-01-31T10:00:00', recurrence_rule: rule })
+      for (const [a, b] of WINDOWS) {
+        const shared = expandRecurringEvents(
+          [{ ...master, start_time: `${master.start_time}Z`, end_time: `${master.end_time}Z` } as unknown as Event],
+          new Date(floating(a).getTime() - 3_600_000),
+          floating(b)
+        )
+          .map((i) => fromFloating(i.instanceStart))
+          .filter((s) => s < b && shiftWallClock(s, 3_600_000) > a)
+        expect(starts(expandEventRows([master], a, b)), `${rule} in [${a}, ${b}]`).toEqual(shared)
+      }
+    }
+  })
+
+  it('moves the start close to the window for rules without COUNT', () => {
+    const ff = fastForwardSeries('RRULE:FREQ=DAILY', '2016-01-01T09:00:00', floating('2026-06-01T00:00:00'))
+    expect(ff.start >= '2026-05-01T00:00:00' && ff.start < '2026-06-01T00:00:00').toBe(true)
+    expect(fastForwardSeries('RRULE:FREQ=YEARLY', '2000-05-31T09:00:00', floating('2026-06-01T00:00:00')).start).toBe(
+      '2025-01-01T09:00:00'
+    )
+  })
+
+  it('leaves COUNT rules and windows near the start unchanged', () => {
+    const from = floating('2026-06-01T00:00:00')
+    expect(fastForwardSeries('RRULE:FREQ=DAILY;COUNT=5000', '2016-01-01T09:00:00', from)).toEqual({
+      rule: 'RRULE:FREQ=DAILY;COUNT=5000',
+      start: '2016-01-01T09:00:00',
+    })
+    expect(fastForwardSeries('RRULE:FREQ=WEEKLY', '2026-05-30T09:00:00', from).start).toBe('2026-05-30T09:00:00')
   })
 })

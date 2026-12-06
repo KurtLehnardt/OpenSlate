@@ -23,9 +23,11 @@ import { TwoPane } from '../../../components/layout/TwoPane'
 import { useBreakpoint } from '../../../hooks/useBreakpoint'
 import { useLayoutWidth } from '../../../hooks/useLayoutWidth'
 import {
+  localDayStart,
   monthMasterWidth,
   monthQueryRange,
   selectedDayQueryRange,
+  weekQueryRange,
 } from '../../../lib/calendar-layout'
 
 type CalendarViewType = 'month' | 'week' | 'day' | 'schedule'
@@ -67,23 +69,16 @@ export default function CalendarScreen() {
   // Compute date range for query based on view
   const dateRange = useMemo(() => {
     if (viewType === 'month') return monthQueryRange(currentMonth)
-    if (viewType === 'week') {
-      const end = new Date(currentWeekStart)
-      end.setDate(end.getDate() + 6)
-      return { start: currentWeekStart.toISOString(), end: end.toISOString() }
-    }
+    if (viewType === 'week') return weekQueryRange(currentWeekStart)
     if (viewType === 'day') {
       const start = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), selectedDate.getDate())
-      const end = new Date(start)
-      end.setDate(end.getDate() + 1)
-      return { start: start.toISOString(), end: end.toISOString() }
+      const end = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), selectedDate.getDate() + 1)
+      return { start: localDayStart(start), end: localDayStart(end) }
     }
     // schedule: fetch 60 days
-    const start = new Date(selectedDate)
-    start.setDate(start.getDate() - 1)
-    const end = new Date(selectedDate)
-    end.setDate(end.getDate() + 60)
-    return { start: start.toISOString(), end: end.toISOString() }
+    const start = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), selectedDate.getDate() - 1)
+    const end = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), selectedDate.getDate() + 60)
+    return { start: localDayStart(start), end: localDayStart(end) }
   }, [viewType, currentMonth, currentWeekStart, selectedDate])
 
   const { data: events = [] } = useEventsQuery(dateRange.start, dateRange.end)

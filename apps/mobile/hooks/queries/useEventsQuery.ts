@@ -70,21 +70,22 @@ export function toCalendarEvent(e: Occurrence<EventView>): CalendarEventData {
 }
 
 /**
- * Calendar entries overlapping [startDate, endDate). The bounds may be
- * instants (`Date#toISOString()`, as the calendar screens pass them) or
- * wall-clock strings; instants are converted to wall-clock time in the
- * household timezone, which is always passed explicitly.
+ * Calendar entries overlapping [startDate, endDate). The bounds are
+ * wall-clock strings built from the displayed date fields
+ * (lib/calendar-layout localDayStart), the way the views read stored times.
+ * The household timezone is part of the key: stored times are wall-clock in
+ * it, so a timezone change must not reuse cached entries.
  */
 export function useEventsQuery(startDate: string, endDate: string) {
-  // The household timezone (device zone before onboarding), passed explicitly.
+  // The household timezone (device zone before onboarding).
   const { household, timezone } = useHousehold()
   const householdId = household?.id
 
   return useQuery({
-    queryKey: ['events', householdId, startDate, endDate],
+    queryKey: ['events', householdId, startDate, endDate, timezone],
     queryFn: async (): Promise<CalendarEventData[]> => {
-      const start = rangeBoundToWallClock(startDate, timezone)
-      const end = rangeBoundToWallClock(endDate, timezone)
+      const start = rangeBoundToWallClock(startDate)
+      const end = rangeBoundToWallClock(endDate)
       const repos = await getRepos()
       const rows = await repos.events.listRange(householdId!, start, end)
       return expandEventRows(rows, start, end).map(toCalendarEvent)

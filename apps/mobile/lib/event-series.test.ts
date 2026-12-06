@@ -4,7 +4,8 @@ const { runMigrations } = await import('./db/migrations')
 const { openNodeDriver } = await import('./db/testing/node-driver')
 const { createRepos } = await import('./db/repos')
 const { expandEventRows } = await import('./recurrence')
-const { createEvent, deleteEvent, loadEventDetail, updateEvent } = await import('./event-series')
+const { createEvent, deleteEvent, eventFieldsFromForm, loadEventDetail, updateEvent } = await import('./event-series')
+type EventDetail = import('./event-series').EventDetail
 
 let db: ReturnType<typeof openNodeDriver>
 let repos: ReturnType<typeof createRepos>
@@ -32,6 +33,41 @@ async function dailySeries(rule = 'RRULE:FREQ=DAILY') {
     recurrence_rule: rule,
     member_id: 'm1',
   })
+}
+
+/**
+ * What EventForm.handleSave sends for an entry opened in app/event/[id]
+ * (initialValues from loadEventDetail), after the given user edits. Mirrors
+ * the form: date/time fields from the initial times, trimmed optional text
+ * turned into undefined, Repeat `recurrenceRule || undefined`.
+ */
+function formPayload(
+  d: EventDetail,
+  edits: { title?: string; startDate?: string; startTime?: string; endDate?: string; endTime?: string; repeat?: string | null } = {}
+): Record<string, unknown> {
+  const startDate = edits.startDate ?? d.start_time.slice(0, 10)
+  const startTime = edits.startTime ?? d.start_time.slice(11, 16)
+  const endDate = edits.endDate ?? (d.end_time ?? d.start_time).slice(0, 10)
+  const endTime = edits.endTime ?? (d.end_time ?? d.start_time).slice(11, 16)
+  const recurrenceRule = edits.repeat !== undefined ? edits.repeat : (d.recurrence_rule || null)
+  return {
+    title: (edits.title ?? d.title).trim(),
+    start_time: d.all_day ? `${startDate}T00:00:00` : `${startDate}T${startTime}:00`,
+    end_time: d.all_day ? `${endDate || startDate}T23:59:59` : `${endDate || startDate}T${endTime}:00`,
+    all_day: d.all_day,
+    location: (d.location ?? '').trim() || undefined,
+    description: (d.description ?? '').trim() || undefined,
+    member_id: d.member_id ?? undefined,
+    recurrence_rule: recurrenceRule || undefined,
+    reminder_minutes: d.reminder_minutes || undefined,
+  }
+}
+
+/** Open `id` like app/event/[id], edit it in the form and save with `editMode`. */
+async function saveFromForm(id: string, editMode: 'this' | 'thisAndFollowing' | 'all' | undefined, edits: Parameters<typeof formPayload>[1]) {
+  const detail = await loadEventDetail(repos, id)
+  expect(detail).not.toBeNull()
+  return updateEvent(repos, { id: detail!.id, editMode, fields: eventFieldsFromForm(formPayload(detail!, edits)) })
 }
 
 describe('createEvent', () => {
@@ -210,5 +246,103 @@ describe('loadEventDetail', () => {
     const ov = await updateEvent(repos, { id: `${id}~20260103T090000`, editMode: 'this', fields: { title: 'X' } })
     expect(await loadEventDetail(repos, `${id}~20260103T090000`)).toMatchObject({ id: ov.id, series_id: id })
     expect(await loadEventDetail(repos, 'unknown')).toBeNull()
+  })
+})
+
+describe('editing through the real form payload', () => {
+  /** Daily 09:00-09:15 series whose Jan 3 occurrence was edited ('this') to 11:00. */
+  async function seriesWithEditedJan3() {
+    const id = await dailySeries()
+    const edited = await saveFromForm(`${id}~20260103T090000`, 'this', { startTime: '11:00', endTime: '11:15' })
+    return { id, edited: edited.id }
+  }
+
+  it('an edited occurrence opens with the series Repeat value', async () => {
+    const { edited } = await seriesWithEditedJan3()
+    expect((await loadEventDetail(repos, edited))?.recurrence_rule).toBe('RRULE:FREQ=DAILY')
+  })
+
+  it("renaming an edited occurrence with 'All events' renames the series and keeps every occurrence and time", async () => {
+    const { id, edited } = await seriesWithEditedJan3()
+    const res = await saveFromForm(edited, 'all', { title: 'Sync' })
+    expect(res.id).toBe(edited)
+    expect(await calendar('2026-01-01T00:00:00', '2026-01-06T00:00:00')).toEqual([
+      [`${id}~20260101T090000`, '2026-01-01T09:00:00', 'Sync'],
+      [`${id}~20260102T090000`, '2026-01-02T09:00:00', 'Sync'],
+      [edited, '2026-01-03T11:00:00', 'Sync'],
+      [`${id}~20260104T090000`, '2026-01-04T09:00:00', 'Sync'],
+      [`${id}~20260105T090000`, '2026-01-05T09:00:00', 'Sync'],
+    ])
+  })
+
+  it("the same rename with Repeat shown as 'None' (old payload) still keeps the series", async () => {
+    const { id, edited } = await seriesWithEditedJan3()
+    await saveFromForm(edited, 'all', { title: 'Sync', repeat: null })
+    expect((await repos.events.get(id))?.recurrence_rule).toBe('RRULE:FREQ=DAILY')
+    expect(await calendar('2026-01-01T00:00:00', '2026-01-06T00:00:00')).toHaveLength(5)
+  })
+
+  it("moving an edited occurrence by an hour with 'All events' moves the series by an hour, measured from the edited time", async () => {
+    const { id, edited } = await seriesWithEditedJan3()
+    await saveFromForm(edited, 'all', { startTime: '12:00', endTime: '12:15' })
+    expect(await repos.events.get(id)).toMatchObject({ start_time: '2026-01-01T10:00:00', end_time: '2026-01-01T10:15:00' })
+    expect((await calendar('2026-01-02T00:00:00', '2026-01-05T00:00:00')).map((r) => r[1])).toEqual([
+      '2026-01-02T10:00:00',
+      '2026-01-03T12:00:00',
+      '2026-01-04T10:00:00',
+    ])
+  })
+
+  it("'This and following' from an edited occurrence keeps the following days", async () => {
+    const { id, edited } = await seriesWithEditedJan3()
+    const res = await saveFromForm(edited, 'thisAndFollowing', { title: 'Sync' })
+    expect(res.id).toBe(edited)
+    expect(await calendar('2026-01-01T00:00:00', '2026-01-06T00:00:00')).toEqual([
+      [`${id}~20260101T090000`, '2026-01-01T09:00:00', 'Standup'],
+      [`${id}~20260102T090000`, '2026-01-02T09:00:00', 'Standup'],
+      [edited, '2026-01-03T11:00:00', 'Sync'],
+      [expect.stringMatching(/~20260104T090000$/), '2026-01-04T09:00:00', 'Sync'],
+      [expect.stringMatching(/~20260105T090000$/), '2026-01-05T09:00:00', 'Sync'],
+    ])
+  })
+
+  it("'This and following' moving the occurrence to an earlier day does not duplicate the days between", async () => {
+    const id = await dailySeries()
+    const res = await saveFromForm(`${id}~20260105T090000`, 'thisAndFollowing', { startDate: '2026-01-03', endDate: '2026-01-03', startTime: '10:00', endTime: '10:15' })
+    const newId = res.id.split('~')[0]
+    expect(await calendar('2026-01-01T00:00:00', '2026-01-07T00:00:00')).toEqual([
+      [`${id}~20260101T090000`, '2026-01-01T09:00:00', 'Standup'],
+      [`${id}~20260102T090000`, '2026-01-02T09:00:00', 'Standup'],
+      [`${newId}~20260103T100000`, '2026-01-03T10:00:00', 'Standup'],
+      [`${newId}~20260104T100000`, '2026-01-04T10:00:00', 'Standup'],
+      [`${newId}~20260105T100000`, '2026-01-05T10:00:00', 'Standup'],
+      [`${newId}~20260106T100000`, '2026-01-06T10:00:00', 'Standup'],
+    ])
+  })
+
+  it("choosing Repeat 'None' on a series occurrence with 'All events' does stop the series", async () => {
+    const id = await dailySeries()
+    await saveFromForm(`${id}~20260101T090000`, 'all', { repeat: null })
+    expect(await calendar('2026-01-01T00:00:00', '2026-01-06T00:00:00')).toEqual([[id, '2026-01-01T09:00:00', 'Standup']])
+  })
+
+  it('clearing an optional field in the form clears the column', async () => {
+    const id = await createEvent(repos, 'h1', { title: 'Lunch', start_time: '2026-01-05T12:00:00', location: 'Cafe' })
+    await saveFromForm(id, undefined, {})
+    const d = await loadEventDetail(repos, id)
+    expect(d?.location).toBe('Cafe')
+    await updateEvent(repos, { id, fields: eventFieldsFromForm({ ...formPayload(d!), location: undefined }) })
+    expect((await repos.events.get(id))?.location).toBeNull()
+  })
+})
+
+describe('occurrence ids that name no slot', () => {
+  it('loadEventDetail and updateEvent reject them', async () => {
+    const id = await dailySeries()
+    expect(await loadEventDetail(repos, `${id}~20260103T100000`)).toBeNull()
+    expect(await loadEventDetail(repos, `${id}~20251231T090000`)).toBeNull()
+    await expect(updateEvent(repos, { id: `${id}~20260103T100000`, editMode: 'this', fields: { title: 'X' } })).rejects.toThrow(
+      'Event not found'
+    )
   })
 })
