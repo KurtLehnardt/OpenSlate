@@ -10,14 +10,14 @@ import {
   Alert,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
-import { supabase } from '../../lib/supabase'
+import { getRepos } from '../../lib/db/client'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useRewardsQuery, type Reward } from '../../hooks/queries/useRewardsQuery'
 import { RewardCard } from '../../components/rewards/RewardCard'
 import { RewardForm } from '../../components/rewards/RewardForm'
 import { ParentalLock } from '../../components/ParentalLock'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { useAppTheme } from '../../theme'
+import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { useLayoutWidth } from '../../hooks/useLayoutWidth'
 import { breakpoint as toBreakpoint, getColumns, maxContentWidth, sidePadding } from '../../lib/layout'
@@ -25,7 +25,7 @@ import { breakpoint as toBreakpoint, getColumns, maxContentWidth, sidePadding } 
 const GRID_GAP = 12
 
 export default function RewardsScreen() {
-  const { currentMember } = useHousehold()
+  const { currentMember, members } = useHousehold()
   const { accent, colors } = useAppTheme()
   const insets = useSafeAreaInsets()
   const [listWidth, onListLayout] = useLayoutWidth()
@@ -36,7 +36,10 @@ export default function RewardsScreen() {
   const itemWidth = cols > 1 ? (available - GRID_GAP * (cols - 1)) / cols : undefined
   const { rewards, redemptions, starBalances, loading, refresh } = useRewardsQuery()
   const [refreshing, setRefreshing] = useState(false)
-  const [showParentalLock, setShowParentalLock] = useState(false)
+  // What the parental lock is guarding right now (null = lock closed).
+  const [lockIntent, setLockIntent] = useState<
+    { type: 'create' } | { type: 'decide'; id: string; action: 'approve' | 'reject' } | null
+  >(null)
   const [showRewardForm, setShowRewardForm] = useState(false)
   const [redeeming, setRedeeming] = useState<string | null>(null)
 
@@ -47,6 +50,10 @@ export default function RewardsScreen() {
   const myRedemptions = currentMember
     ? redemptions.filter((r) => r.member_id === currentMember.id)
     : []
+
+  const pendingRedemptions = redemptions.filter((r) => r.status === 'pending')
+  const memberName = (id: string) => members.find((m) => m.id === id)?.name ?? 'Member'
+  const rewardTitle = (id: string | null) => rewards.find((rw) => rw.id === id)?.title ?? 'Unknown Reward'
 
   const onRefresh = async () => {
     setRefreshing(true)
@@ -66,25 +73,40 @@ export default function RewardsScreen() {
           text: 'Redeem',
           onPress: async () => {
             setRedeeming(reward.id)
-            const { data, error } = await supabase.rpc('deduct_stars', {
-              p_member_id: currentMember.id,
-              p_reward_id: reward.id,
-              p_stars_cost: reward.star_cost,
-            })
-
-            if (error) {
-              Alert.alert('Error', error.message)
-            } else if (!data) {
-              Alert.alert('Insufficient Stars', `You need ${reward.star_cost} stars.`)
-            } else {
-              Alert.alert('Success', `"${reward.title}" redeemed! Pending approval.`)
+            try {
+              const repos = await getRepos()
+              const res = await repos.rewards.redeem(reward.id, currentMember.id)
+              if (res.ok) {
+                Alert.alert('Success', `"${reward.title}" redeemed! Pending approval.`)
+              } else if (res.reason === 'insufficient_stars') {
+                Alert.alert('Insufficient Stars', `You need ${reward.star_cost} stars.`)
+              } else {
+                Alert.alert('Not Available', 'This reward is no longer available.')
+              }
               await refresh()
+            } catch (err) {
+              Alert.alert('Error', err instanceof Error ? err.message : 'Could not redeem this reward.')
             }
             setRedeeming(null)
           },
         },
       ]
     )
+  }
+
+  const decide = async (id: string, action: 'approve' | 'reject') => {
+    if (!currentMember) return
+    try {
+      const repos = await getRepos()
+      const out =
+        action === 'approve'
+          ? await repos.redemptions.approve(id, currentMember.id)
+          : await repos.redemptions.reject(id, currentMember.id)
+      if (!out) Alert.alert('Already decided', 'This request is no longer pending.')
+      await refresh()
+    } catch (err) {
+      Alert.alert('Error', err instanceof Error ? err.message : 'Could not update this request.')
+    }
   }
 
   const statusColor = (status: string) => {
@@ -168,9 +190,44 @@ export default function RewardsScreen() {
           </View>
         }
         ListFooterComponent={
-          myRedemptions.length > 0 ? (
+          myRedemptions.length > 0 || (isAdmin && pendingRedemptions.length > 0) ? (
             <View style={styles.historySection}>
+              {isAdmin && pendingRedemptions.length > 0 && (
+                <View style={styles.approvalSection}>
+                  <Text style={styles.sectionTitle}>Pending Approval</Text>
+                  {pendingRedemptions.map((r) => (
+                    <View key={r.id} style={styles.historyItem}>
+                      <View style={styles.historyInfo}>
+                        <Text style={styles.historyTitle}>{rewardTitle(r.reward_id)}</Text>
+                        <Text style={styles.historyMeta}>
+                          {memberName(r.member_id)} - {r.stars_spent} stars
+                        </Text>
+                      </View>
+                      <View style={styles.decisionButtons}>
+                        <TouchableOpacity
+                          style={[styles.decisionButton, { backgroundColor: colors.success }]}
+                          onPress={() => setLockIntent({ type: 'decide', id: r.id, action: 'approve' })}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Approve ${rewardTitle(r.reward_id)} for ${memberName(r.member_id)}`}
+                        >
+                          <Text style={styles.decisionText}>Approve</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[styles.decisionButton, { backgroundColor: colors.danger }]}
+                          onPress={() => setLockIntent({ type: 'decide', id: r.id, action: 'reject' })}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Reject ${rewardTitle(r.reward_id)} for ${memberName(r.member_id)}`}
+                        >
+                          <Text style={styles.decisionText}>Reject</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              )}
+              {myRedemptions.length > 0 && (
               <Text style={styles.sectionTitle}>Redemption History</Text>
+              )}
               {myRedemptions.map((r) => {
                 const reward = rewards.find((rw) => rw.id === r.reward_id)
                 return (
@@ -215,7 +272,7 @@ export default function RewardsScreen() {
         >
           <TouchableOpacity
             style={[styles.createButton, { backgroundColor: accent, shadowColor: accent }]}
-            onPress={() => setShowParentalLock(true)}
+            onPress={() => setLockIntent({ type: 'create' })}
             accessibilityLabel="Create a new reward"
             accessibilityRole="button"
           >
@@ -225,13 +282,15 @@ export default function RewardsScreen() {
       )}
 
       <ParentalLock
-        visible={showParentalLock}
+        visible={lockIntent !== null}
         title="Admin Action"
         onUnlock={() => {
-          setShowParentalLock(false)
-          setShowRewardForm(true)
+          const intent = lockIntent
+          setLockIntent(null)
+          if (intent?.type === 'create') setShowRewardForm(true)
+          else if (intent?.type === 'decide') void decide(intent.id, intent.action)
         }}
-        onCancel={() => setShowParentalLock(false)}
+        onCancel={() => setLockIntent(null)}
       />
 
       <RewardForm
@@ -310,6 +369,24 @@ const styles = StyleSheet.create({
   },
   historySection: {
     marginTop: 24,
+  },
+  approvalSection: {
+    marginBottom: 24,
+  },
+  decisionButtons: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  decisionButton: {
+    paddingHorizontal: 14,
+    borderRadius: 8,
+    minHeight: MIN_TAP_TARGET,
+    justifyContent: 'center',
+  },
+  decisionText: {
+    color: '#fff',
+    fontSize: 13,
+    fontWeight: '600',
   },
   historyItem: {
     backgroundColor: '#fff',
