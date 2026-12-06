@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ALL_TABLES, subscribe } from './bus'
 import type { Driver } from './driver'
-import { SCHEMA_VERSION } from './migrations'
-import { runMigrations } from './migrations'
+import { MIGRATIONS, SCHEMA_VERSION, runMigrations } from './migrations'
 import { openNodeDriver } from './testing/node-driver'
 
 // The Keychain, as a Map. `stuck` keys survive deleteItemAsync without an
@@ -21,6 +20,9 @@ vi.mock('expo-secure-store', () => ({
 const {
   BACKUP_FORMAT,
   BACKUP_TABLES,
+  BACKUP_UPGRADES,
+  DEVICE_ONLY_TABLES,
+  MAX_REMINDER_MINUTES,
   BackupError,
   MAX_ROWS_PER_TABLE,
   backupFileName,
@@ -30,7 +32,7 @@ const {
   isBackupStale,
   validateBackup,
 } = await import('./backup')
-const { KV_KEYS, SECURE_KEYS, kvGet, kvSet } = await import('./kv')
+const { KV_KEYS, SECURE_KEYS, assertSecureReady, kvGet, kvSet } = await import('./kv')
 
 let db: ReturnType<typeof openNodeDriver>
 
@@ -157,12 +159,21 @@ async function count(d: Driver, table: string): Promise<number> {
 }
 
 describe('BACKUP_TABLES', () => {
-  it('covers every table in the schema except kv and change_log', async () => {
+  it('with DEVICE_ONLY_TABLES covers every table in the schema except kv and change_log', async () => {
     const rows = await db.all<{ name: string }>(
       `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`
     )
     const expected = rows.map((r) => r.name).filter((n) => n !== 'kv' && n !== 'change_log')
-    expect([...BACKUP_TABLES].sort()).toEqual(expected)
+    expect([...BACKUP_TABLES, ...DEVICE_ONLY_TABLES].sort()).toEqual(expected)
+    expect(DEVICE_ONLY_TABLES).toContain('notification_prefs')
+    expect(BACKUP_TABLES).not.toContain('notification_prefs')
+  })
+
+  it('has a backup upgrade step for every migration version (v1 is the identity)', () => {
+    for (const m of MIGRATIONS) expect(typeof BACKUP_UPGRADES[m.v], `v${m.v}`).toBe('function')
+    expect(Object.keys(BACKUP_UPGRADES).map(Number).sort()).toEqual(MIGRATIONS.map((m) => m.v).sort())
+    const tables = { households: [] }
+    expect(BACKUP_UPGRADES[1](tables)).toBe(tables)
   })
 
   it('lists every parent table before its children (FK order)', async () => {
@@ -197,6 +208,8 @@ describe('exportJson', () => {
     expect(text).not.toContain('backgrounded_at')
     expect(text).not.toContain('change_log')
     expect(text).not.toContain('pin')
+    expect(text).not.toContain('notification_prefs')
+    expect(text).not.toContain('secure_reset')
   })
 
   it('backupFileName uses the UTC date', () => {
@@ -231,7 +244,10 @@ describe('importBackup', () => {
       expect(await kvGet(other, KV_KEYS.deviceId)).toBe(deviceId)
       expect(await kvGet(other, KV_KEYS.lastBackupAt)).toBe('2026-12-01T00:00:00.000Z')
       expect(await kvGet(other, KV_KEYS.secureResetDone)).toBe('1')
+      expect(await kvGet(other, KV_KEYS.secureResetPending)).toBeNull()
       expect(secure.store.size).toBe(0)
+      // Device-only notification prefs are the target's own, not the source's.
+      expect(await other.get('SELECT event_reminder_minutes FROM notification_prefs')).toEqual({ event_reminder_minutes: 30 })
     } finally {
       other.close()
     }
@@ -334,12 +350,24 @@ describe('importBackup', () => {
     const backup = await exportJson(db)
     secure.store.set(SECURE_KEYS.pinHash, 'old')
     secure.stuck.add(SECURE_KEYS.pinHash)
-    const result = await importBackup(db, backup)
-    expect(result.secureCleared).toBe(false)
-    expect(await kvGet(db, KV_KEYS.secureResetDone)).toBeNull()
-    // The data is restored regardless.
-    expect(await kvGet(db, KV_KEYS.onboardingComplete)).toBe('1')
-    expect(await count(db, 'households')).toBe(1)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const result = await importBackup(db, backup)
+      expect(result.secureCleared).toBe(false)
+      // The wipe request was committed with the data, so it survives.
+      expect(await kvGet(db, KV_KEYS.secureResetPending)).toBe('1')
+      // The data is restored regardless.
+      expect(await kvGet(db, KV_KEYS.onboardingComplete)).toBe('1')
+      expect(await count(db, 'households')).toBe(1)
+      // No PIN can be set over the old one until the wipe succeeds.
+      await expect(assertSecureReady(db)).rejects.toThrow(/not ready/)
+    } finally {
+      warn.mockRestore()
+    }
+    secure.stuck.clear()
+    await expect(assertSecureReady(db)).resolves.toBeUndefined()
+    expect(secure.store.size).toBe(0)
+    expect(await kvGet(db, KV_KEYS.secureResetPending)).toBeNull()
   })
 
   it('rejects oversized input before parsing', async () => {
@@ -352,6 +380,72 @@ describe('importBackup', () => {
     await expect(
       importBackup(db, { format: BACKUP_FORMAT, schemaVersion: 1, tables: { lists: rows } })
     ).rejects.toThrow(/too many lists rows/)
+  })
+
+  describe('column values are checked by type and meaning', () => {
+    type Mutate = (b: Awaited<ReturnType<typeof exportJson>>) => void
+    const probes: [string, Mutate, RegExp][] = [
+      ["'abc' in an INTEGER column", (b) => void (b.tables.tasks![0].star_value = 'abc'), /tasks\.star_value must be a whole number/],
+      ['a fraction in an INTEGER column', (b) => void (b.tables.members![0].sort_order = 1.5), /members\.sort_order must be a whole number/],
+      ["'1' text in a boolean column", (b) => void (b.tables.events![2].all_day = '1'), /events\.all_day must be a whole number/],
+      ['a number in a TEXT column', (b) => void (b.tables.households![0].name = 42), /households\.name must be text/],
+      ['a negative reminder', (b) => void (b.tables.events![0].reminder_minutes = -5), /out-of-range reminder/],
+      ['a huge reminder', (b) => void (b.tables.events![0].reminder_minutes = MAX_REMINDER_MINUTES + 1), /out-of-range reminder/],
+      ['exdates with a date-only entry', (b) => void (b.tables.events![0].exdates = '["2026-12-08"]'), /invalid excluded dates/],
+      ['exdates with a number', (b) => void (b.tables.events![0].exdates = '[1]'), /invalid excluded dates/],
+      ['exdates as an object', (b) => void (b.tables.events![0].exdates = '{"a":1}'), /invalid excluded dates/],
+      ['exdates not JSON', (b) => void (b.tables.events![0].exdates = '[oops'), /unreadable excluded dates/],
+      ['an unknown timezone', (b) => void (b.tables.households![0].timezone = 'Mars/Phobos'), /timezone/],
+      ['an empty timezone', (b) => void (b.tables.households![0].timezone = ''), /timezone/],
+    ]
+    it.each(probes)('rejects %s and changes nothing', async (_name, mutate, message) => {
+      await seedRich(db)
+      const backup = await exportJson(db)
+      await db.run(`UPDATE households SET name = 'Current'`)
+      const before = await snapshot(db)
+      mutate(backup)
+      await expect(importBackup(db, backup)).rejects.toThrow(message)
+      await expect(importBackup(db, backup)).rejects.toBeInstanceOf(BackupError)
+      expect(await snapshot(db)).toEqual(before)
+    })
+
+    it('accepts the boundaries', async () => {
+      await seedRich(db)
+      const backup = await exportJson(db)
+      backup.tables.events![0].reminder_minutes = MAX_REMINDER_MINUTES
+      backup.tables.events![1].reminder_minutes = 0
+      backup.tables.events![2].exdates = '[]'
+      await importBackup(db, backup)
+      expect(await db.get(`SELECT reminder_minutes FROM events WHERE id = 'e1'`)).toEqual({
+        reminder_minutes: MAX_REMINDER_MINUTES,
+      })
+    })
+  })
+
+  it('imports a ValidatedBackup without validating it again', async () => {
+    await seedRich(db)
+    const checked = await validateBackup(db, JSON.stringify(await exportJson(db)))
+    let schemaReads = 0
+    const counting: typeof db = {
+      ...db,
+      all: (sql, params) => {
+        if (/table_info/i.test(sql)) schemaReads++
+        return db.all(sql, params)
+      },
+    }
+    const { counts } = await importBackup(counting, checked)
+    expect(schemaReads).toBe(0)
+    expect(counts.events).toBe(3)
+    // A look-alike object that did not come from validateBackup is validated.
+    await importBackup(counting, { ...checked.backup })
+    expect(schemaReads).toBeGreaterThan(0)
+  })
+
+  it('rejects schema version 0 and non-integers as unknown or damaged', async () => {
+    await seedRich(db)
+    const backup = await exportJson(db)
+    await expect(importBackup(db, { ...backup, schemaVersion: 0 })).rejects.toThrow(/schema version/)
+    await expect(importBackup(db, { ...backup, schemaVersion: '1' })).rejects.toThrow(/schema version/)
   })
 
   describe('hostile names never reach SQL', () => {
@@ -388,9 +482,9 @@ describe('importBackup', () => {
     it('rejects object/boolean values and rows without an id', async () => {
       await expect(
         importBackup(db, { ...base(), tables: { households: [{ id: 'h', name: { x: 1 } }] } })
-      ).rejects.toThrow(/unsupported value/)
+      ).rejects.toThrow(/households\.name must be text/)
       await expect(importBackup(db, { ...base(), tables: { households: [{ id: 'h', name: true }] } })).rejects.toThrow(
-        /unsupported value/
+        /households\.name must be text/
       )
       await expect(importBackup(db, { ...base(), tables: { households: [{ name: 'x' }] } })).rejects.toThrow(/no id/)
     })
@@ -487,14 +581,21 @@ describe('eraseAll', () => {
     const seen: string[] = []
     const off = subscribe((t) => seen.push(t))
     try {
-      expect(await eraseAll(db, { cancelNotifications: cancel })).toEqual({ notificationsCancelled: true, secureCleared: true })
+      const sweep = vi.fn()
+      expect(await eraseAll(db, { cancelNotifications: cancel, sweepCaches: sweep })).toEqual({
+        notificationsCancelled: true,
+        cachesSwept: true,
+        secureCleared: true,
+      })
+      expect(sweep).toHaveBeenCalledTimes(1)
       await nextTick()
     } finally {
       off()
     }
 
-    for (const table of BACKUP_TABLES) expect(await count(db, table), table).toBe(0)
+    for (const table of [...BACKUP_TABLES, ...DEVICE_ONLY_TABLES]) expect(await count(db, table), table).toBe(0)
     expect(await db.get('SELECT * FROM households')).toBeNull()
+    expect(await kvGet(db, KV_KEYS.secureResetPending)).toBeNull()
     expect(await count(db, 'change_log')).toBe(0)
     expect(await kvGet(db, KV_KEYS.onboardingComplete)).toBeNull()
     expect(await kvGet(db, KV_KEYS.currentMemberId)).toBeNull()
@@ -514,7 +615,7 @@ describe('eraseAll', () => {
         throw new Error('no permission')
       },
     })
-    expect(result).toEqual({ notificationsCancelled: false, secureCleared: true })
+    expect(result).toEqual({ notificationsCancelled: false, cachesSwept: true, secureCleared: true })
     expect(await count(db, 'households')).toBe(0)
   })
 
@@ -522,14 +623,22 @@ describe('eraseAll', () => {
     await seedRich(db)
     secure.store.set(SECURE_KEYS.pinResetAt, 'x')
     secure.stuck.add(SECURE_KEYS.pinResetAt)
-    const result = await eraseAll(db, { cancelNotifications: async () => undefined })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const result = await eraseAll(db, {
+      cancelNotifications: async () => undefined,
+      sweepCaches: () => {
+        throw new Error('locked')
+      },
+    }).finally(() => warn.mockRestore())
     expect(result.secureCleared).toBe(false)
+    expect(result.cachesSwept).toBe(false)
     expect(await kvGet(db, KV_KEYS.secureResetDone)).toBeNull()
+    expect(await kvGet(db, KV_KEYS.secureResetPending)).toBe('1')
     expect(await kvGet(db, KV_KEYS.onboardingComplete)).toBeNull()
     expect(await count(db, 'households')).toBe(0)
   })
 
-  it('works without expo-notifications available (default canceller)', async () => {
+  it('works with no notification canceller or cache sweeper', async () => {
     await seedRich(db)
     await expect(eraseAll(db)).resolves.toBeDefined()
     expect(await count(db, 'members')).toBe(0)

@@ -11,18 +11,20 @@
  *
  * What is NOT in a backup:
  *   - change_log: it is this device's pending-sync state, not user data.
+ *   - notification_prefs: device-only settings (whether THIS iPad reminds,
+ *     its quiet hours); a restore keeps the device's own row.
  *   - Any PIN material: the PIN record, lockout state and reset audit live in
  *     SecureStore (SECURE_KEYS in ./kv) and are never read here. A restore and
- *     an erase both clear SECURE_KEYS, so the PIN has to be set again.
+ *     an erase both wipe SECURE_KEYS, so the PIN has to be set again.
  *   - Device-specific kv keys. Only BACKUP_KV_KEYS (current_member_id, the
  *     "who am I" choice, so a restored iPad opens as the same person) are
  *     exported or restored. device_id (sync identity of THIS device),
- *     secure_reset_done (whether THIS Keychain was cleared), last_backup_at
- *     (when THIS device last backed up) and backgrounded_at (THIS device's
- *     session state) are excluded on export and ignored on import.
- *     onboarding_complete is not carried either: a restore always sets it,
- *     because a backup must contain a household. Any kv key a later task adds
- *     stays out of backups until it is added to BACKUP_KV_KEYS.
+ *     secure_reset_done / secure_reset_pending (THIS Keychain's state),
+ *     last_backup_at (when THIS device last backed up) and backgrounded_at
+ *     (THIS device's session state) are excluded on export and ignored on
+ *     import. onboarding_complete is not carried either: a restore always
+ *     sets it, because a backup must contain a household. Any kv key a later
+ *     task adds stays out of backups until it is added to BACKUP_KV_KEYS.
  *
  * Restore and change_log: a restore is a full local rewrite. The sync triggers
  * stay on, so change_log gets a 'D' for every row that was replaced and an 'I'
@@ -36,36 +38,47 @@
  * Erase and change_log: eraseAll clears change_log after deleting. The device
  * is starting over (back to onboarding); it must never push "delete the whole
  * household" to a shared cloud copy that other devices still use.
+ *
+ * Keychain: restore and erase set kv secure_reset_pending INSIDE their
+ * transaction, then run ensureFreshInstallSecureReset (which honours it).
+ * If the app dies or the Keychain is locked after the commit, the wipe is
+ * retried at the next launch and before any PIN write (assertSecureReady).
  */
-import * as SecureStore from 'expo-secure-store'
-import { notificationScheduler } from '../notifications/scheduler'
+import { assertTimeZone } from './repos/households'
+import { isWallClock } from '../wallclock'
 import { emitAll } from './bus'
 import type { Driver, SqlParams, SqlValue } from './driver'
-import { KV_KEYS, SECURE_KEYS, clearSecureKeys, kvSet } from './kv'
+import { KV_KEYS, ensureFreshInstallSecureReset } from './kv'
 import { LOCAL_TOUCHED_TABLES, SCHEMA_VERSION, SYNCED_TABLES } from './migrations'
 
 export const BACKUP_FORMAT = 'openslate-backup'
 
 /**
- * Every user table, parents before children (foreign-key order). Inserts run
- * in this order and deletes in reverse. events references itself
+ * Every table a backup carries, parents before children (foreign-key order).
+ * Inserts run in this order and deletes in reverse. events references itself
  * (recurrence_parent_id); the import defers FK checks to the end of its
  * transaction, so the order of rows inside a table does not matter.
  */
-export const BACKUP_TABLES = [...SYNCED_TABLES, ...LOCAL_TOUCHED_TABLES] as const
+export const BACKUP_TABLES = SYNCED_TABLES
 export type BackupTable = (typeof BACKUP_TABLES)[number]
+
+/** Device-only tables: never in a backup, kept by a restore, wiped by eraseAll. */
+export const DEVICE_ONLY_TABLES = LOCAL_TOUCHED_TABLES
 
 /** kv keys that travel with a backup. See the header comment. */
 export const BACKUP_KV_KEYS = [KV_KEYS.currentMemberId] as const
 
 /** Upper bound on the backup text the importer will parse (characters). */
-export const MAX_BACKUP_CHARS = 32 * 1024 * 1024
+export const MAX_BACKUP_CHARS = 16 * 1024 * 1024
 /** Upper bound on rows in any one table. */
-export const MAX_ROWS_PER_TABLE = 100_000
+export const MAX_ROWS_PER_TABLE = 50_000
 /** Upper bound on rows across the whole backup. */
-export const MAX_TOTAL_ROWS = 250_000
+export const MAX_TOTAL_ROWS = 100_000
+/** Largest accepted events.reminder_minutes: four weeks. */
+export const MAX_REMINDER_MINUTES = 4 * 7 * 24 * 60
 
 export type BackupRow = Record<string, string | number | null>
+type BackupTables = Partial<Record<BackupTable | 'kv', BackupRow[]>>
 
 export interface BackupFile {
   format: typeof BACKUP_FORMAT
@@ -73,15 +86,20 @@ export interface BackupFile {
   appVersion: string
   /** UTC ISO-8601. */
   exportedAt: string
-  tables: Partial<Record<BackupTable | 'kv', BackupRow[]>>
+  tables: BackupTables
 }
 
 export type BackupCounts = Record<BackupTable | 'kv', number>
 
+/**
+ * A backup that passed validateBackup. importBackup accepts it as-is (no
+ * second validation pass); anything else is validated first.
+ */
 export interface ValidatedBackup {
   backup: BackupFile
   counts: BackupCounts
 }
+const validated = new WeakSet<object>()
 
 /** Thrown for any backup the importer refuses. `message` is fit to show the user. */
 export class BackupError extends Error {
@@ -89,6 +107,17 @@ export class BackupError extends Error {
     super(message)
     this.name = 'BackupError'
   }
+}
+
+/**
+ * Backup upgrades, one per schema version: BACKUP_UPGRADES[v] turns the
+ * tables of a backup written at version v-1 into version v's shape (v1, the
+ * first, is the identity). A backup at version n is upgraded with every step
+ * n+1..SCHEMA_VERSION before validation. Every migration MUST add its entry
+ * here (a unit test checks); versions with no entry are rejected.
+ */
+export const BACKUP_UPGRADES: Readonly<Record<number, (tables: Record<string, unknown>) => Record<string, unknown>>> = {
+  1: (tables) => tables,
 }
 
 const quoteIdent = (name: string) => `"${name}"`
@@ -99,10 +128,15 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 
 const has = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
 
-/** Column names of `table`, read from the live schema. `table` must come from BACKUP_TABLES/kv. */
-async function columnsOf(d: Driver, table: BackupTable | 'kv'): Promise<Set<string>> {
-  const rows = await d.all<{ name: string }>(`PRAGMA table_info(${quoteIdent(table)})`)
-  return new Set(rows.map((r) => r.name))
+interface ColumnInfo {
+  name: string
+  type: string
+}
+
+/** Columns of `table`, read from the live schema. `table` must come from BACKUP_TABLES/kv. */
+async function columnsOf(d: Driver, table: BackupTable | 'kv'): Promise<Map<string, ColumnInfo>> {
+  const rows = await d.all<ColumnInfo>(`PRAGMA table_info(${quoteIdent(table)})`)
+  return new Map(rows.map((r) => [r.name, { name: r.name, type: r.type.toUpperCase() }]))
 }
 
 // ---------------------------------------------------------------------------
@@ -115,12 +149,12 @@ export interface ExportOptions {
 }
 
 /**
- * Read every user table in one transaction (a consistent snapshot) into a
- * BackupFile. Never touches SecureStore.
+ * Read every backed-up table in one transaction (a consistent snapshot) into
+ * a BackupFile. Never touches SecureStore.
  */
 export async function exportJson(d: Driver, opts: ExportOptions = {}): Promise<BackupFile> {
   const tables = await d.tx(async (t) => {
-    const out: BackupFile['tables'] = {}
+    const out: BackupTables = {}
     for (const table of BACKUP_TABLES) {
       out[table] = await t.all<BackupRow>(`SELECT * FROM ${quoteIdent(table)} ORDER BY rowid`)
     }
@@ -149,10 +183,55 @@ export function backupFileName(now: Date = new Date()): string {
 // Validation
 // ---------------------------------------------------------------------------
 
-function validateValue(table: string, col: string, v: unknown): string | number | null {
-  if (v === null || typeof v === 'string') return v
-  if (typeof v === 'number' && Number.isFinite(v)) return v
-  throw new BackupError(`Backup is damaged: ${table}.${col} has an unsupported value.`)
+const damaged = (what: string) => new BackupError(`This backup is damaged: ${what}.`)
+
+/** Storage-class check against the column's declared type. */
+function checkType(table: string, col: ColumnInfo, v: unknown): string | number | null {
+  if (v === null) return null
+  if (col.type === 'INTEGER') {
+    if (typeof v === 'number' && Number.isSafeInteger(v)) return v
+    throw damaged(`${table}.${col.name} must be a whole number`)
+  }
+  if (col.type === 'TEXT') {
+    if (typeof v === 'string') return v
+    throw damaged(`${table}.${col.name} must be text`)
+  }
+  // No other declared types exist in the schema; refuse rather than guess.
+  throw damaged(`${table}.${col.name} has an unsupported type`)
+}
+
+/** Rules the SQL CHECKs do not cover. */
+function checkSemantics(table: string, row: BackupRow): void {
+  if (table === 'households' && has(row, 'timezone')) {
+    try {
+      assertTimeZone(row.timezone)
+    } catch {
+      throw damaged('the household timezone is not a valid timezone')
+    }
+  }
+  if (table === 'events') {
+    const r = row.reminder_minutes
+    if (typeof r === 'number' && (r < 0 || r > MAX_REMINDER_MINUTES)) {
+      throw damaged('an event has an out-of-range reminder')
+    }
+    if (has(row, 'exdates') && row.exdates !== null) {
+      let list: unknown
+      try {
+        list = JSON.parse(row.exdates as string)
+      } catch {
+        throw damaged('an event has unreadable excluded dates')
+      }
+      if (!Array.isArray(list) || !list.every((x) => isWallClock(x))) {
+        throw damaged('an event has invalid excluded dates')
+      }
+    }
+  }
+}
+
+function upgradeTables(from: number, tables: Record<string, unknown>): Record<string, unknown> {
+  let out = tables
+  for (let v = from + 1; v <= SCHEMA_VERSION; v++) out = BACKUP_UPGRADES[v](out)
+  return out
 }
 
 /**
@@ -160,8 +239,13 @@ function validateValue(table: string, col: string, v: unknown): string | number 
  * the schema version and the live schema, without writing anything. Table and
  * column names are only ever accepted from the whitelist (BACKUP_TABLES plus
  * the columns PRAGMA table_info reports), so nothing from the file reaches SQL
- * except as a bound parameter. Resolves the normalised backup and row counts;
- * rejects with BackupError.
+ * except as a bound parameter. Every value is checked against its column's
+ * declared type, plus the rules SQL cannot express (timezone, exdates,
+ * reminder range); CHECK / NOT NULL / UNIQUE / FK are enforced by SQLite at
+ * import time.
+ *
+ * Resolves a normalised copy (the parsed input can be dropped right away) and
+ * row counts; rejects with BackupError.
  */
 export async function validateBackup(d: Driver, input: unknown): Promise<ValidatedBackup> {
   let raw: unknown = input
@@ -179,7 +263,7 @@ export async function validateBackup(d: Driver, input: unknown): Promise<Validat
 
   const { schemaVersion } = raw
   if (typeof schemaVersion !== 'number' || !Number.isInteger(schemaVersion) || schemaVersion < 1) {
-    throw new BackupError('This backup is damaged: it has no valid schema version.')
+    throw damaged('it has no valid schema version')
   }
   if (schemaVersion > SCHEMA_VERSION) {
     throw new BackupError(
@@ -187,58 +271,56 @@ export async function validateBackup(d: Driver, input: unknown): Promise<Validat
         `up to ${SCHEMA_VERSION}). Update the app, then restore again.`
     )
   }
-
-  if (!isPlainObject(raw.tables)) throw new BackupError('This backup is damaged: it has no tables.')
-  const srcTables = raw.tables
-  const known = new Set<string>([...BACKUP_TABLES, 'kv'])
-  for (const name of Object.keys(srcTables)) {
-    if (!known.has(name)) throw new BackupError(`This backup is damaged: unknown table "${name.slice(0, 40)}".`)
+  if (!has(BACKUP_UPGRADES, String(schemaVersion))) {
+    throw new BackupError(`This backup has an unknown data version (${schemaVersion}) and cannot be restored.`)
   }
 
-  const tables: BackupFile['tables'] = {}
+  if (!isPlainObject(raw.tables)) throw damaged('it has no tables')
+  const srcTables = upgradeTables(schemaVersion, raw.tables)
+  const known = new Set<string>([...BACKUP_TABLES, 'kv'])
+  for (const name of Object.keys(srcTables)) {
+    if (!known.has(name)) throw damaged(`unknown table "${name.slice(0, 40)}"`)
+  }
+
+  const tables: BackupTables = {}
   const counts = {} as BackupCounts
   let total = 0
 
   for (const table of [...BACKUP_TABLES, 'kv'] as const) {
     const src = has(srcTables, table) ? srcTables[table] : []
-    if (!Array.isArray(src)) throw new BackupError(`This backup is damaged: ${table} is not a list of rows.`)
+    if (!Array.isArray(src)) throw damaged(`${table} is not a list of rows`)
     if (src.length > MAX_ROWS_PER_TABLE) throw new BackupError(`This backup has too many ${table} rows.`)
     total += src.length
     if (total > MAX_TOTAL_ROWS) throw new BackupError('This backup has too many rows.')
 
-    const allowed = await columnsOf(d, table)
+    const columns = await columnsOf(d, table)
     const keyCol = table === 'kv' ? 'key' : 'id'
     let shape: string | null = null
     const rows: BackupRow[] = []
 
     for (const r of src) {
-      if (!isPlainObject(r)) throw new BackupError(`This backup is damaged: a ${table} row is not an object.`)
+      if (!isPlainObject(r)) throw damaged(`a ${table} row is not an object`)
       const cols = Object.keys(r)
       for (const c of cols) {
-        if (!allowed.has(c)) {
-          throw new BackupError(`This backup is damaged: unknown column "${c.slice(0, 40)}" in ${table}.`)
-        }
+        if (!columns.has(c)) throw damaged(`unknown column "${c.slice(0, 40)}" in ${table}`)
       }
-      if (!cols.includes(keyCol) || typeof r[keyCol] !== 'string') {
-        throw new BackupError(`This backup is damaged: a ${table} row has no ${keyCol}.`)
-      }
+      if (typeof r[keyCol] !== 'string') throw damaged(`a ${table} row has no ${keyCol}`)
       const sig = [...cols].sort().join(',')
       if (shape === null) shape = sig
-      else if (sig !== shape) throw new BackupError(`This backup is damaged: ${table} rows have different columns.`)
+      else if (sig !== shape) throw damaged(`${table} rows have different columns`)
 
       const row: BackupRow = {}
-      for (const c of cols) row[c] = validateValue(table, c, r[c])
+      for (const c of cols) row[c] = checkType(table, columns.get(c)!, r[c])
       // Device-specific and unknown kv keys are ignored, never restored.
       if (table === 'kv' && !(BACKUP_KV_KEYS as readonly string[]).includes(row.key as string)) continue
+      checkSemantics(table, row)
       rows.push(row)
     }
     tables[table] = rows
     counts[table] = rows.length
   }
 
-  if ((tables.households ?? []).length !== 1) {
-    throw new BackupError('This backup is damaged: it does not contain a household.')
-  }
+  if ((tables.households ?? []).length !== 1) throw damaged('it does not contain a household')
 
   // A "who am I" pointing at a member that is not in the backup is dropped.
   const memberIds = new Set((tables.members ?? []).map((m) => m.id))
@@ -247,16 +329,18 @@ export async function validateBackup(d: Driver, input: unknown): Promise<Validat
   )
   counts.kv = tables.kv.length
 
-  return {
+  const result: ValidatedBackup = {
     backup: {
       format: BACKUP_FORMAT,
-      schemaVersion,
-      appVersion: typeof raw.appVersion === 'string' ? raw.appVersion : 'unknown',
-      exportedAt: typeof raw.exportedAt === 'string' ? raw.exportedAt : '',
+      schemaVersion: SCHEMA_VERSION,
+      appVersion: typeof raw.appVersion === 'string' ? raw.appVersion.slice(0, 64) : 'unknown',
+      exportedAt: typeof raw.exportedAt === 'string' ? raw.exportedAt.slice(0, 40) : '',
       tables,
     },
     counts,
   }
+  validated.add(result)
+  return result
 }
 
 // ---------------------------------------------------------------------------
@@ -274,52 +358,36 @@ async function insertRows(t: Driver, table: BackupTable | 'kv', rows: readonly B
   await t.batch(sql, params)
 }
 
-/**
- * Clear every SECURE_KEYS entry (PIN record, lockout, reset audit), read them
- * back to make sure they are gone (expo-secure-store's iOS delete ignores
- * failures), and only then set kv secure_reset_done. Never throws for a
- * Keychain problem: resolves false and leaves the flag unset instead.
- */
-async function resetSecureStore(d: Driver): Promise<boolean> {
-  try {
-    await clearSecureKeys()
-    for (const key of Object.values(SECURE_KEYS)) {
-      if ((await SecureStore.getItemAsync(key)) !== null) return false
-    }
-  } catch {
-    return false
-  }
-  await kvSet(d, KV_KEYS.secureResetDone, '1')
-  return true
-}
+const upsertKv = (t: Driver, key: string, value: string) =>
+  t.run('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', [key, value])
 
 export interface ImportResult {
   counts: BackupCounts
   /**
-   * False when the old parental PIN could not be cleared from the Keychain.
-   * The data is restored either way; the UI should tell the user to reset the
-   * PIN ("Forgot PIN") before relying on it.
+   * False when the old parental PIN could not be wiped from the Keychain yet.
+   * The data is restored either way; kv secure_reset_pending stays set, so
+   * the wipe is retried at the next launch and before any PIN write.
    */
   secureCleared: boolean
 }
 
 /**
- * Replace ALL local data with a backup. Works on a fresh install too (no
+ * Replace ALL backed-up data with a backup. Works on a fresh install too (no
  * household yet): the backup always carries the household and its members.
  *
- * Validates first (see validateBackup), then in ONE transaction deletes every
- * row in reverse FK order and inserts the backup in FK order; any bad row
- * (CHECK, NOT NULL, UNIQUE or a broken reference) rolls the whole import back
- * and leaves the old data untouched. The same transaction sets kv
- * onboarding_complete, so the app shell never sees the restored household
- * half-onboarded.
- *
- * After the commit it clears SECURE_KEYS (the old PIN belonged to the
- * replaced data; it has to be set again) and calls emitAll(). The sync
- * triggers stay on during the import; see the header comment for why.
+ * Pass the ValidatedBackup from validateBackup (not re-validated) or raw input
+ * (validated first). Then in ONE transaction: deletes every backed-up row in
+ * reverse FK order, inserts the backup in FK order, sets kv
+ * onboarding_complete and secure_reset_pending. Any bad row (CHECK, NOT NULL,
+ * UNIQUE or a broken reference) rolls the whole import back and leaves the old
+ * data untouched. After the commit it wipes SECURE_KEYS (the old PIN belonged
+ * to the replaced data) and calls emitAll().
  */
-export async function importBackup(d: Driver, input: unknown): Promise<ImportResult> {
-  const { backup, counts } = await validateBackup(d, input)
+export async function importBackup(d: Driver, input: ValidatedBackup | unknown): Promise<ImportResult> {
+  const { backup, counts } =
+    typeof input === 'object' && input !== null && validated.has(input)
+      ? (input as ValidatedBackup)
+      : await validateBackup(d, input)
 
   await d.tx(async (t) => {
     // Checked at COMMIT instead of per statement: rows inside a table (events
@@ -328,10 +396,9 @@ export async function importBackup(d: Driver, input: unknown): Promise<ImportRes
     await t.exec('PRAGMA defer_foreign_keys = ON')
 
     for (const table of [...BACKUP_TABLES].reverse()) await t.run(`DELETE FROM ${quoteIdent(table)}`)
-    // Portable keys are replaced wholesale. secure_reset_done is removed until
-    // the Keychain clear below has been verified; backgrounded_at belonged to
-    // the old session.
-    const reset = [...BACKUP_KV_KEYS, KV_KEYS.secureResetDone, KV_KEYS.backgroundedAt]
+    // Portable keys are replaced wholesale; backgrounded_at belonged to the
+    // old session.
+    const reset = [...BACKUP_KV_KEYS, KV_KEYS.backgroundedAt]
     await t.run(`DELETE FROM kv WHERE key IN (${reset.map(() => '?').join(', ')})`, reset)
 
     for (const table of BACKUP_TABLES) await insertRows(t, table, backup.tables[table] ?? [])
@@ -344,14 +411,12 @@ export async function importBackup(d: Driver, input: unknown): Promise<ImportRes
           `(to ${broken[0].parent}). Nothing was changed.`
       )
     }
-    await t.run(
-      'INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
-      [KV_KEYS.onboardingComplete, '1']
-    )
+    await upsertKv(t, KV_KEYS.onboardingComplete, '1')
+    await upsertKv(t, KV_KEYS.secureResetPending, '1')
   })
 
   try {
-    return { counts, secureCleared: await resetSecureStore(d) }
+    return { counts, secureCleared: await ensureFreshInstallSecureReset(d) }
   } finally {
     emitAll()
   }
@@ -363,50 +428,63 @@ export async function importBackup(d: Driver, input: unknown): Promise<ImportRes
 
 export interface EraseOptions {
   /**
-   * Cancels every scheduled local notification. Defaults to the app-wide
-   * notificationScheduler.cancelAll() (a no-op when expo-notifications is
-   * unavailable).
+   * Cancels every scheduled local notification. The app passes
+   * cancelScheduledNotifications (hooks/useNotificationScheduler), which also
+   * invalidates an in-flight reschedule. Without it nothing is cancelled here.
    */
   cancelNotifications?: () => Promise<void>
+  /** Deletes plaintext backup copies from the cache folder (lib/backup/cache-files). */
+  sweepCaches?: () => void | Promise<void>
 }
 
 export interface EraseResult {
   /** False when cancelling scheduled notifications failed (the data is still erased). */
   notificationsCancelled: boolean
+  /** False when deleting cached backup files failed. */
+  cachesSwept: boolean
   /**
-   * False when the Keychain could not be cleared now. kv secure_reset_done is
-   * unset and onboarding is not complete, so ensureFreshInstallSecureReset
-   * clears it on the next launch.
+   * False when the Keychain could not be wiped now. kv secure_reset_pending
+   * stays set, so it is retried at the next launch and before any PIN write.
    */
   secureCleared: boolean
 }
 
 /**
  * Erase all local data and return the app to onboarding. In one transaction:
- * deletes every row of every user table, every kv key except device_id (so
- * onboarding_complete and current_member_id are gone), and change_log (see the
- * header comment). Then clears SECURE_KEYS (PIN, lockout and reset audit),
- * cancels scheduled notifications and calls emitAll(). The app shell routes to
- * onboarding once it sees no household; the caller may also navigate there.
+ * deletes every row of every user table (device-only ones included), every kv
+ * key except device_id (so onboarding_complete and current_member_id are
+ * gone), and change_log (see the header comment), and sets
+ * secure_reset_pending. Then wipes SECURE_KEYS (PIN, lockout and reset audit),
+ * cancels scheduled notifications, sweeps cached backup files and calls
+ * emitAll(). The app shell routes to onboarding once it sees no household.
  *
  * Rejects only if the database transaction fails (then nothing was erased).
  */
 export async function eraseAll(d: Driver, opts: EraseOptions = {}): Promise<EraseResult> {
   await d.tx(async (t) => {
-    for (const table of [...BACKUP_TABLES].reverse()) await t.run(`DELETE FROM ${quoteIdent(table)}`)
+    for (const table of [...BACKUP_TABLES, ...DEVICE_ONLY_TABLES].reverse()) {
+      await t.run(`DELETE FROM ${quoteIdent(table)}`)
+    }
     await t.run('DELETE FROM kv WHERE key <> ?', [KV_KEYS.deviceId])
     await t.run('DELETE FROM change_log')
+    await upsertKv(t, KV_KEYS.secureResetPending, '1')
   })
 
   try {
-    const secureCleared = await resetSecureStore(d)
+    const secureCleared = await ensureFreshInstallSecureReset(d)
     let notificationsCancelled = true
     try {
-      await (opts.cancelNotifications ?? (() => notificationScheduler.cancelAll()))()
+      await opts.cancelNotifications?.()
     } catch {
       notificationsCancelled = false
     }
-    return { notificationsCancelled, secureCleared }
+    let cachesSwept = true
+    try {
+      await opts.sweepCaches?.()
+    } catch {
+      cachesSwept = false
+    }
+    return { notificationsCancelled, cachesSwept, secureCleared }
   } finally {
     emitAll()
   }

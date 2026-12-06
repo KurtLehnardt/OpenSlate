@@ -252,6 +252,48 @@ describe('kv', () => {
     }
   })
 
+  describe('secure_reset_pending (restore / erase-all)', () => {
+    const quiet = () => [
+      vi.spyOn(console, 'error').mockImplementation(() => undefined),
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined),
+    ]
+
+    it('wipes the Keychain even after onboarding and with secure_reset_done set, then clears the flag', async () => {
+      await kvSet(db, KV_KEYS.onboardingComplete, '1')
+      await kvSet(db, KV_KEYS.secureResetDone, '1')
+      await kvSet(db, KV_KEYS.secureResetPending, '1')
+      for (const k of Object.values(SECURE_KEYS)) secure.store.set(k, 'old')
+      expect(await ensureFreshInstallSecureReset(db)).toBe(true)
+      expect(secure.store.size).toBe(0)
+      expect(await kvGet(db, KV_KEYS.secureResetPending)).toBeNull()
+      expect(await kvGet(db, KV_KEYS.secureResetDone)).toBe('1')
+      // Afterwards back to normal: a PIN set later is never touched.
+      secure.store.set(SECURE_KEYS.pinHash, 'new')
+      expect(await ensureFreshInstallSecureReset(db)).toBe(false)
+      expect(secure.store.get(SECURE_KEYS.pinHash)).toBe('new')
+    })
+
+    it('a failed wipe keeps the flag; assertSecureReady refuses PIN writes until a retry succeeds', async () => {
+      const spies = quiet()
+      await kvSet(db, KV_KEYS.onboardingComplete, '1')
+      await kvSet(db, KV_KEYS.secureResetDone, '1')
+      await kvSet(db, KV_KEYS.secureResetPending, '1')
+      secure.store.set(SECURE_KEYS.pinHash, 'old')
+      secure.silentDeleteFailure = true
+      try {
+        expect(await ensureFreshInstallSecureReset(db)).toBe(false)
+        expect(await kvGet(db, KV_KEYS.secureResetPending)).toBe('1')
+        await expect(assertSecureReady(db)).rejects.toThrow(/not ready/)
+      } finally {
+        secure.silentDeleteFailure = false
+        spies.forEach((s) => s.mockRestore())
+      }
+      await expect(assertSecureReady(db)).resolves.toBeUndefined()
+      expect(secure.store.has(SECURE_KEYS.pinHash)).toBe(false)
+      expect(await kvGet(db, KV_KEYS.secureResetPending)).toBeNull()
+    })
+  })
+
   it('keeps key names unique and SecureStore-safe', () => {
     const kv = Object.values(KV_KEYS)
     expect(new Set(kv).size).toBe(kv.length)

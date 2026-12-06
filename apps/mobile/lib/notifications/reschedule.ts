@@ -7,6 +7,11 @@
  * The check and the scheduler call happen in the same synchronous step, and
  * the scheduler executes its calls in order, so an older plan can never land
  * after a newer run's cancelAll or plan.
+ *
+ * With no household (before onboarding, or right after erase-all) a run
+ * cancels everything still pending. `cancelAll()` does the same at once and
+ * also invalidates every run in flight, so a run whose reads started before an
+ * erase can never schedule after it.
  */
 import type { EventRecord, HouseholdRecord, NotificationPrefsRecord } from '../db/rows'
 import { buildNotificationPlan, type PlanTask } from './build-plan'
@@ -28,6 +33,8 @@ export type RescheduleResult =
 
 export interface Rescheduler {
   run(now?: Date): Promise<RescheduleResult>
+  /** Drop every run in flight and cancel all pending notifications. */
+  cancelAll(): Promise<void>
 }
 
 export function createRescheduler(deps: {
@@ -41,7 +48,10 @@ export function createRescheduler(deps: {
       const me = ++latest
       const inputs = await deps.load(now)
       if (me !== latest) return { status: 'stale' }
-      if (!inputs) return { status: 'no-household' }
+      if (!inputs) {
+        await deps.scheduler.cancelAll()
+        return { status: 'no-household' }
+      }
       const { prefs, household } = inputs
       if (!prefs.event_reminders && !prefs.task_digest) {
         await deps.scheduler.cancelAll()
@@ -50,6 +60,10 @@ export function createRescheduler(deps: {
       const plan = buildNotificationPlan({ eventRows: inputs.eventRows, tasks: inputs.tasks, prefs, household, now })
       await deps.scheduler.schedulePlan(plan)
       return { status: 'scheduled', plan, tz: household.timezone }
+    },
+    cancelAll() {
+      ++latest
+      return deps.scheduler.cancelAll()
     },
   }
 }

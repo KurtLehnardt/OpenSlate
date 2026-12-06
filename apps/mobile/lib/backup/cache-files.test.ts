@@ -1,0 +1,107 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+// An in-memory expo-file-system: paths -> contents; directories are prefixes.
+const fs = vi.hoisted(() => ({ files: new Map<string, string>(), dirs: new Set<string>(), failList: false }))
+
+vi.mock('expo-file-system', () => {
+  const join = (...parts: (string | { uri: string })[]) =>
+    parts
+      .map((p) => (typeof p === 'string' ? p : p.uri))
+      .join('/')
+      .replace(/\/+/g, '/')
+  class File {
+    uri: string
+    constructor(...parts: (string | { uri: string })[]) {
+      this.uri = join(...parts)
+    }
+    get name() {
+      return this.uri.split('/').pop()!
+    }
+    get exists() {
+      return fs.files.has(this.uri)
+    }
+    create() {
+      if (fs.files.has(this.uri)) throw new Error('exists')
+      fs.files.set(this.uri, '')
+    }
+    write(text: string) {
+      fs.files.set(this.uri, text)
+    }
+    delete() {
+      if (!fs.files.delete(this.uri)) throw new Error('missing')
+    }
+  }
+  class Directory {
+    uri: string
+    constructor(...parts: (string | { uri: string })[]) {
+      this.uri = join(...parts)
+    }
+    get exists() {
+      return fs.dirs.has(this.uri)
+    }
+    list() {
+      if (fs.failList) throw new Error('EACCES')
+      const out: (File | Directory)[] = []
+      for (const path of fs.files.keys()) {
+        const rest = path.slice(this.uri.length + 1)
+        if (path.startsWith(this.uri + '/') && !rest.includes('/')) out.push(new File(path))
+      }
+      for (const d of fs.dirs) {
+        const rest = d.slice(this.uri.length + 1)
+        if (d.startsWith(this.uri + '/') && !rest.includes('/')) out.push(new Directory(d))
+      }
+      return out
+    }
+  }
+  return { File, Directory, Paths: { cache: new Directory('/cache') } }
+})
+
+const { deleteFileQuietly, sweepBackupCacheFiles, writeCacheFile } = await import('./cache-files')
+
+beforeEach(() => {
+  fs.files.clear()
+  fs.dirs.clear()
+  fs.dirs.add('/cache')
+  fs.failList = false
+})
+
+describe('cache files', () => {
+  it('writeCacheFile replaces an earlier copy', () => {
+    fs.files.set('/cache/openslate-backup-2026-12-06.json', 'old')
+    const f = writeCacheFile('openslate-backup-2026-12-06.json', 'new')
+    expect(f.uri).toBe('/cache/openslate-backup-2026-12-06.json')
+    expect(fs.files.get(f.uri)).toBe('new')
+  })
+
+  it('deleteFileQuietly deletes, and never throws for a missing file', () => {
+    fs.files.set('/cache/DocumentPicker/a.json', '{}')
+    expect(deleteFileQuietly('/cache/DocumentPicker/a.json')).toBe(true)
+    expect(fs.files.size).toBe(0)
+    expect(deleteFileQuietly('/cache/DocumentPicker/a.json')).toBe(true)
+  })
+
+  it('sweeps backup copies and picker copies, and nothing else', () => {
+    fs.dirs.add('/cache/DocumentPicker')
+    fs.dirs.add('/cache/other')
+    const keep = ['/cache/image.png', '/cache/notes.json', '/cache/DocumentPicker/photo.png', '/cache/other/openslate-backup-x.json']
+    const gone = [
+      '/cache/openslate-backup-2026-12-01.json',
+      '/cache/OPENSLATE-BACKUP-2026-12-02.JSON',
+      '/cache/DocumentPicker/9F2C.json',
+      '/cache/DocumentPicker/backup.JSON',
+    ]
+    for (const p of [...keep, ...gone]) fs.files.set(p, 'x')
+    expect(sweepBackupCacheFiles()).toBe(gone.length)
+    expect([...fs.files.keys()].sort()).toEqual([...keep].sort())
+  })
+
+  it('works when the picker folder does not exist', () => {
+    fs.files.set('/cache/openslate-backup-2026-12-01.json', 'x')
+    expect(sweepBackupCacheFiles()).toBe(1)
+  })
+
+  it('throws when a folder cannot be listed (eraseAll reports cachesSwept: false)', () => {
+    fs.failList = true
+    expect(() => sweepBackupCacheFiles()).toThrow(/EACCES/)
+  })
+})

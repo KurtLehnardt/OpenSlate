@@ -55,7 +55,7 @@ const TZ_RESULTS = 30
  * wizard resumes at the members step.
  */
 export default function OnboardingScreen() {
-  const { household, members: storedMembers, refresh } = useHousehold()
+  const { household, members: storedMembers, refresh, currentMember } = useHousehold()
   const { accent, colors } = useAppTheme()
   const contentStyle = useContentStyle('form', 24)
 
@@ -89,8 +89,9 @@ export default function OnboardingScreen() {
     if (restoring || saving) return
     setRestoring(true)
     try {
-      // A resumed wizard already has a household, and maybe a PIN: gate then.
-      if (await runRestoreFlow({ gate: !!household })) {
+      // Onboarding: no admin requirement (there may be no members yet). A
+      // resumed wizard already has a household, and maybe a PIN: ask for it.
+      if (await runRestoreFlow(() => currentMember, { requireAdmin: false, pin: !!household })) {
         await refresh()
         router.replace(HOME_PATH as never)
       }
