@@ -51,13 +51,30 @@ describe('createRescheduler', () => {
     expect(schedulePlan).not.toHaveBeenCalled()
   })
 
-  it('does nothing before onboarding', async () => {
-    const cancelAll = vi.fn()
+  it('cancels everything when there is no household (before onboarding, after erase-all)', async () => {
+    const cancelAll = vi.fn(async () => undefined)
     const schedulePlan = vi.fn()
     const r = createRescheduler({ load: async () => null, scheduler: { cancelAll, schedulePlan } })
     expect((await r.run(NOW)).status).toBe('no-household')
-    expect(cancelAll).not.toHaveBeenCalled()
+    expect(cancelAll).toHaveBeenCalledTimes(1)
     expect(schedulePlan).not.toHaveBeenCalled()
+  })
+
+  it('cancelAll() cancels at once and a run already in flight cannot schedule afterwards', async () => {
+    const calls: string[] = []
+    const slow = deferred<RescheduleInputs>()
+    const r = createRescheduler({
+      load: () => slow.promise,
+      scheduler: {
+        cancelAll: async () => void calls.push('cancel'),
+        schedulePlan: async () => (calls.push('schedule'), { permission: 'granted' as const, scheduled: 0, failed: 0 }),
+      },
+    })
+    const inFlight = r.run(NOW) // reads started before the erase
+    await r.cancelAll() // erase-all
+    slow.resolve(inputs(prefs()))
+    expect((await inFlight).status).toBe('stale')
+    expect(calls).toEqual(['cancel'])
   })
 
   it('a stale run cannot re-add notifications after a newer run cancelled them', async () => {

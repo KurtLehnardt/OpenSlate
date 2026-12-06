@@ -179,6 +179,7 @@ function RootLayoutInner() {
         <Stack.Screen name="settings/appearance" options={{ title: 'Appearance' }} />
         <Stack.Screen name="settings/about" options={{ title: 'About' }} />
         <Stack.Screen name="settings/security" options={{ title: 'Parental PIN' }} />
+        <Stack.Screen name="settings/data" options={{ title: 'Backup & Restore' }} />
       </Stack>
       {/*
         Pinned dark (dark glyphs) rather than "auto": every screen paints an

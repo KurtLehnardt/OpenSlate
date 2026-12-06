@@ -1,0 +1,77 @@
+/**
+ * The real platform pieces for lib/backup/flows (React Native Alert,
+ * expo-document-picker, expo-file-system, the root PIN prompt).
+ */
+import { Alert } from 'react-native'
+import * as DocumentPicker from 'expo-document-picker'
+import { File } from 'expo-file-system'
+import { getDb } from '../../lib/db/client'
+import { deleteFileQuietly, sweepBackupCacheFiles } from '../../lib/backup/cache-files'
+import type { EraseDeps, FlowUi, Gate, GateDeps, RestoreDeps } from '../../lib/backup/flows'
+import { restoreFlow } from '../../lib/backup/flows'
+import type { ImportResult } from '../../lib/db/backup'
+import { requestPin } from '../../lib/pin-guard'
+import { logError } from '../../lib/logger'
+import { cancelScheduledNotifications } from '../../hooks/useNotificationScheduler'
+
+export const appUi: FlowUi = {
+  confirm: (title, message, confirmText) =>
+    new Promise((resolve) => {
+      Alert.alert(
+        title,
+        message,
+        [
+          { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+          { text: confirmText, style: 'destructive', onPress: () => resolve(true) },
+        ],
+        { cancelable: true, onDismiss: () => resolve(false) }
+      )
+    }),
+  alert: (title, message) =>
+    new Promise((resolve) => {
+      Alert.alert(title, message, [{ text: 'OK', onPress: () => resolve() }], {
+        cancelable: true,
+        onDismiss: () => resolve(),
+      })
+    }),
+}
+
+const onError = (op: string) => (err: unknown) => logError('backup', err, { op })
+
+export function appRestoreDeps(currentMember: GateDeps['currentMember']): RestoreDeps {
+  return {
+    ...appUi,
+    currentMember,
+    requestPin,
+    getDb,
+    pickFile: async () => {
+      const picked = await DocumentPicker.getDocumentAsync({
+        type: 'application/json',
+        copyToCacheDirectory: true,
+        multiple: false,
+      })
+      const asset = picked.canceled ? null : picked.assets?.[0]
+      return asset ? { uri: asset.uri, size: asset.size } : null
+    },
+    readText: (uri) => new File(uri).text(),
+    deleteFile: (uri) => void deleteFileQuietly(uri),
+    onError: onError('restore'),
+  }
+}
+
+export function appEraseDeps(currentMember: GateDeps['currentMember']): EraseDeps {
+  return {
+    ...appUi,
+    currentMember,
+    requestPin,
+    getDb,
+    cancelNotifications: cancelScheduledNotifications,
+    sweepCaches: () => void sweepBackupCacheFiles(),
+    onError: onError('erase'),
+  }
+}
+
+/** The restore interaction with the real dependencies. */
+export function runRestoreFlow(currentMember: GateDeps['currentMember'], gate: Gate): Promise<ImportResult | null> {
+  return restoreFlow(appRestoreDeps(currentMember), gate)
+}

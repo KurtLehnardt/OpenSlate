@@ -1,0 +1,304 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { runMigrations } from '../db/migrations'
+import { openNodeDriver } from '../db/testing/node-driver'
+
+const secure = vi.hoisted(() => ({ store: new Map<string, string>() }))
+vi.mock('expo-secure-store', () => ({
+  deleteItemAsync: async (key: string) => void secure.store.delete(key),
+  getItemAsync: async (key: string) => secure.store.get(key) ?? null,
+  setItemAsync: async (key: string, value: string) => void secure.store.set(key, value),
+}))
+
+const { backupFlow, eraseFlow, restoreFlow, NOT_ADMIN_TITLE, ERASE_SECURE_FAILED } = await import('./flows')
+const { exportJson } = await import('../db/backup')
+const { KV_KEYS, kvGet } = await import('../db/kv')
+
+type Role = 'admin' | 'member' | 'child'
+let db: ReturnType<typeof openNodeDriver>
+let calls: string[]
+
+beforeEach(async () => {
+  db = openNodeDriver()
+  await runMigrations(db)
+  secure.store.clear()
+  calls = []
+})
+afterEach(() => db.close())
+
+async function seed(name = 'Home') {
+  await db.run(`INSERT INTO households (id, name) VALUES ('h1', ?)`, [name])
+  await db.run(`INSERT INTO members (id, household_id, name, role, color) VALUES ('m1', 'h1', 'Mum', 'admin', '#f00')`)
+  await db.run(`INSERT INTO members (id, household_id, name, role, color) VALUES ('m2', 'h1', 'Kid', 'child', '#0f0')`)
+  await db.run(`INSERT INTO kv (key, value) VALUES ('onboarding_complete', '1')`)
+}
+
+/** Records every interaction in `calls`, in order. */
+function makeUi(opts: { confirm?: boolean[]; pin?: boolean; role?: () => Role | null }) {
+  const confirms = [...(opts.confirm ?? [])]
+  return {
+    currentMember: () => {
+      const role = opts.role ? opts.role() : 'admin'
+      return role ? { role } : null
+    },
+    requestPin: vi.fn(async (title: string) => {
+      calls.push(`pin:${title}`)
+      return opts.pin ?? true
+    }),
+    confirm: vi.fn(async (title: string, _message?: string, _confirmText?: string) => {
+      calls.push(`confirm:${title}`)
+      return confirms.shift() ?? false
+    }),
+    alert: vi.fn(async (title: string) => {
+      calls.push(`alert:${title}`)
+    }),
+  }
+}
+
+async function backupText(): Promise<string> {
+  const src = openNodeDriver()
+  try {
+    await runMigrations(src)
+    await src.run(`INSERT INTO households (id, name) VALUES ('hb', 'From backup')`)
+    await src.run(`INSERT INTO members (id, household_id, name, role, color) VALUES ('mb', 'hb', 'Dad', 'admin', '#00f')`)
+    return JSON.stringify(await exportJson(src))
+  } finally {
+    src.close()
+  }
+}
+
+function restoreDeps(ui: ReturnType<typeof makeUi>, text: string | null) {
+  return {
+    ...ui,
+    getDb: async () => db,
+    pickFile: vi.fn(async () => {
+      calls.push('pick')
+      return text === null ? null : { uri: 'file:///cache/DocumentPicker/x.json', size: text.length }
+    }),
+    readText: vi.fn(async (uri: string) => {
+      calls.push(`read:${uri}`)
+      return text ?? ''
+    }),
+    deleteFile: vi.fn((uri: string) => void calls.push(`delete:${uri}`)),
+  }
+}
+
+const householdName = async () => (await db.get<{ name: string }>('SELECT name FROM households'))?.name ?? null
+
+describe('restoreFlow', () => {
+  it('asks for the PIN before the picker, deletes the cached copy, confirms with counts, then replaces the data', async () => {
+    await seed()
+    const ui = makeUi({ confirm: [true] })
+    const deps = restoreDeps(ui, await backupText())
+    const result = await restoreFlow(deps, { requireAdmin: true, pin: true })
+    expect(result?.counts.members).toBe(1)
+    expect(calls).toEqual([
+      'pin:Restore from backup',
+      'pick',
+      'read:file:///cache/DocumentPicker/x.json',
+      'delete:file:///cache/DocumentPicker/x.json',
+      'confirm:Replace all data on this iPad?',
+      'alert:Restore complete',
+    ])
+    expect(String(ui.confirm.mock.calls[0][1])).toMatch(/1 members/)
+    expect(await householdName()).toBe('From backup')
+  })
+
+  it('a denied PIN opens nothing and changes nothing', async () => {
+    await seed()
+    const ui = makeUi({ pin: false, confirm: [true] })
+    const deps = restoreDeps(ui, await backupText())
+    expect(await restoreFlow(deps, { requireAdmin: true, pin: true })).toBeNull()
+    expect(calls).toEqual(['pin:Restore from backup'])
+    expect(deps.pickFile).not.toHaveBeenCalled()
+    expect(await householdName()).toBe('Home')
+  })
+
+  it.each<Role>(['child', 'member'])('a %s profile is blocked before the PIN prompt', async (role) => {
+    await seed()
+    const ui = makeUi({ role: () => role, confirm: [true] })
+    const deps = restoreDeps(ui, await backupText())
+    expect(await restoreFlow(deps, { requireAdmin: true, pin: true })).toBeNull()
+    expect(calls).toEqual([`alert:${NOT_ADMIN_TITLE}`])
+    expect(ui.requestPin).not.toHaveBeenCalled()
+    expect(await householdName()).toBe('Home')
+  })
+
+  it('no current profile is blocked too', async () => {
+    await seed()
+    const ui = makeUi({ role: () => null })
+    expect(await restoreFlow(restoreDeps(ui, await backupText()), { requireAdmin: true, pin: true })).toBeNull()
+    expect(calls).toEqual([`alert:${NOT_ADMIN_TITLE}`])
+  })
+
+  it('re-checks the role right before writing (profile switched while confirming)', async () => {
+    await seed()
+    let role: Role = 'admin'
+    const ui = makeUi({ role: () => role })
+    ui.confirm.mockImplementation(async (title: string) => {
+      calls.push(`confirm:${title}`)
+      role = 'child'
+      return true
+    })
+    expect(await restoreFlow(restoreDeps(ui, await backupText()), { requireAdmin: true, pin: true })).toBeNull()
+    expect(calls.at(-1)).toBe(`alert:${NOT_ADMIN_TITLE}`)
+    expect(await householdName()).toBe('Home')
+  })
+
+  it('onboarding: no admin requirement and no PIN, restores into an empty database', async () => {
+    const ui = makeUi({ role: () => null, confirm: [true] })
+    const result = await restoreFlow(restoreDeps(ui, await backupText()), { requireAdmin: false, pin: false })
+    expect(result).not.toBeNull()
+    expect(ui.requestPin).not.toHaveBeenCalled()
+    expect(calls[0]).toBe('pick')
+    expect(await householdName()).toBe('From backup')
+    expect(await kvGet(db, KV_KEYS.onboardingComplete)).toBe('1')
+  })
+
+  it('cancelling the picker or the confirmation changes nothing', async () => {
+    await seed()
+    expect(await restoreFlow(restoreDeps(makeUi({}), null), { requireAdmin: true, pin: true })).toBeNull()
+    const deps = restoreDeps(makeUi({ confirm: [false] }), await backupText())
+    expect(await restoreFlow(deps, { requireAdmin: true, pin: true })).toBeNull()
+    expect(deps.deleteFile).toHaveBeenCalledTimes(1)
+    expect(await householdName()).toBe('Home')
+  })
+
+  it('an invalid file is reported, still deleted, and changes nothing', async () => {
+    await seed()
+    const deps = restoreDeps(makeUi({ confirm: [true] }), '{"format":"nope"}')
+    expect(await restoreFlow(deps, { requireAdmin: true, pin: true })).toBeNull()
+    expect(calls.slice(-2)).toEqual(['delete:file:///cache/DocumentPicker/x.json', 'alert:Cannot restore'])
+    expect(await householdName()).toBe('Home')
+  })
+
+  it('a file over the size cap is not read, but its cached copy is deleted', async () => {
+    await seed()
+    const deps = restoreDeps(makeUi({}), 'x')
+    deps.pickFile.mockResolvedValue({ uri: 'file:///big.json', size: 64 * 1024 * 1024 })
+    expect(await restoreFlow(deps, { requireAdmin: true, pin: true })).toBeNull()
+    expect(deps.readText).not.toHaveBeenCalled()
+    expect(deps.deleteFile).toHaveBeenCalledWith('file:///big.json')
+  })
+})
+
+describe('eraseFlow', () => {
+  const eraseDeps = (ui: ReturnType<typeof makeUi>) => ({
+    ...ui,
+    getDb: async () => db,
+    cancelNotifications: vi.fn(async () => void calls.push('cancel-notifications')),
+    sweepCaches: vi.fn(() => void calls.push('sweep')),
+  })
+
+  it('PIN first, then two confirmations, then erases', async () => {
+    await seed()
+    const deps = eraseDeps(makeUi({ confirm: [true, true] }))
+    const result = await eraseFlow(deps, { stale: false })
+    expect(result).toEqual({ notificationsCancelled: true, cachesSwept: true, secureCleared: true })
+    expect(calls).toEqual([
+      'pin:Erase all data',
+      'confirm:Erase all data?',
+      'confirm:Are you absolutely sure?',
+      'cancel-notifications',
+      'sweep',
+    ])
+    expect(await householdName()).toBeNull()
+  })
+
+  it('a denied PIN shows nothing else and erases nothing', async () => {
+    await seed()
+    const deps = eraseDeps(makeUi({ pin: false, confirm: [true, true] }))
+    expect(await eraseFlow(deps, { stale: false })).toBeNull()
+    expect(calls).toEqual(['pin:Erase all data'])
+    expect(await householdName()).toBe('Home')
+  })
+
+  it('a child profile is blocked before the PIN, even with no PIN set', async () => {
+    await seed()
+    const deps = eraseDeps(makeUi({ role: () => 'child', confirm: [true, true] }))
+    expect(await eraseFlow(deps, { stale: false })).toBeNull()
+    expect(calls).toEqual([`alert:${NOT_ADMIN_TITLE}`])
+    expect(await householdName()).toBe('Home')
+  })
+
+  it('re-checks the role after the confirmations', async () => {
+    await seed()
+    let role: Role = 'admin'
+    const ui = makeUi({ role: () => role, confirm: [true] })
+    ui.confirm.mockImplementation(async (title: string) => {
+      calls.push(`confirm:${title}`)
+      if (title.startsWith('Are you')) role = 'child'
+      return true
+    })
+    expect(await eraseFlow(eraseDeps(ui), { stale: false })).toBeNull()
+    expect(await householdName()).toBe('Home')
+  })
+
+  it('either confirmation can cancel', async () => {
+    await seed()
+    expect(await eraseFlow(eraseDeps(makeUi({ confirm: [false] })), { stale: true })).toBeNull()
+    expect(await eraseFlow(eraseDeps(makeUi({ confirm: [true, false] })), { stale: true })).toBeNull()
+    expect(await householdName()).toBe('Home')
+  })
+
+  it('shows a visible error when the Keychain kept the PIN', async () => {
+    await seed()
+    secure.store.set('openslate.parental_pin_hash', 'x')
+    const ui = makeUi({ confirm: [true, true] })
+    const deps = eraseDeps(ui)
+    // The Keychain keeps every key: deletes are ignored.
+    const ss = await import('expo-secure-store')
+    const del = vi.spyOn(ss, 'deleteItemAsync').mockImplementation(async () => undefined)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const result = await eraseFlow(deps, { stale: false })
+      expect(result?.secureCleared).toBe(false)
+      expect(ui.alert).toHaveBeenCalledWith('PIN not removed yet', ERASE_SECURE_FAILED)
+    } finally {
+      del.mockRestore()
+      warn.mockRestore()
+    }
+  })
+})
+
+describe('backupFlow', () => {
+  const backupDeps = (shared: boolean | Error) => ({
+    alert: vi.fn(async (title: string) => void calls.push(`alert:${title}`)),
+    getDb: async () => db,
+    appVersion: '9.9.9',
+    now: () => new Date('2026-12-06T10:00:00.000Z'),
+    writeFile: vi.fn((name: string, text: string) => {
+      calls.push(`write:${name}:${JSON.parse(text).format}`)
+      return `file:///cache/${name}`
+    }),
+    share: vi.fn(async (uri: string) => {
+      calls.push(`share:${uri}`)
+      if (shared instanceof Error) throw shared
+      return shared
+    }),
+    deleteFile: vi.fn((uri: string) => void calls.push(`delete:${uri}`)),
+  })
+
+  it('writes, shares, deletes the cache copy and records the backup time', async () => {
+    await seed()
+    expect(await backupFlow(backupDeps(true))).toBe(true)
+    expect(calls).toEqual([
+      'write:openslate-backup-2026-12-06.json:openslate-backup',
+      'share:file:///cache/openslate-backup-2026-12-06.json',
+      'delete:file:///cache/openslate-backup-2026-12-06.json',
+    ])
+    expect(await kvGet(db, KV_KEYS.lastBackupAt)).toBe('2026-12-06T10:00:00.000Z')
+  })
+
+  it('a dismissed sheet still deletes the file and records nothing', async () => {
+    await seed()
+    expect(await backupFlow(backupDeps(false))).toBe(false)
+    expect(calls.at(-1)).toBe('delete:file:///cache/openslate-backup-2026-12-06.json')
+    expect(await kvGet(db, KV_KEYS.lastBackupAt)).toBeNull()
+  })
+
+  it('a failing share sheet still deletes the file and reports the error', async () => {
+    await seed()
+    expect(await backupFlow(backupDeps(new Error('no anchor')))).toBe(false)
+    expect(calls.slice(-2)).toEqual(['delete:file:///cache/openslate-backup-2026-12-06.json', 'alert:Backup failed'])
+  })
+})

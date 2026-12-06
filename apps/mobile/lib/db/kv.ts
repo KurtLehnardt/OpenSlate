@@ -32,6 +32,14 @@ export const KV_KEYS = {
    * is recent (lib/household/current-member.ts coldStartKeepsAdmin).
    */
   backgroundedAt: 'backgrounded_at',
+  /**
+   * '1' while an explicit Keychain wipe is owed: set INSIDE the restore and
+   * erase-all transactions (lib/db/backup.ts), so the request survives a
+   * crash or a Keychain failure after the commit. While it is set,
+   * ensureFreshInstallSecureReset clears SECURE_KEYS even after onboarding,
+   * and assertSecureReady refuses PIN writes until the clear is verified.
+   */
+  secureResetPending: 'secure_reset_pending',
 } as const
 
 export type KvKey = (typeof KV_KEYS)[keyof typeof KV_KEYS]
@@ -46,10 +54,10 @@ export type KvKey = (typeof KV_KEYS)[keyof typeof KV_KEYS]
  * clearSecureKeys():
  *   - first run / reinstall: covered by ensureFreshInstallSecureReset(),
  *     which lib/db/client.ts calls right after migrations;
- *   - erase-all (households.remove + kv reset): call clearSecureKeys() itself;
- *   - restore from backup: call clearSecureKeys() after the restore (the
- *     backup may carry secure_reset_done, so the first-run check alone will
- *     not fire; the restored household's PIN must be set again).
+ *   - erase-all and restore from backup (lib/db/backup.ts): set kv
+ *     secure_reset_pending inside the data transaction, then call
+ *     ensureFreshInstallSecureReset(), which honours the pending flag; a
+ *     failed clear is retried on the next launch and before any PIN write.
  */
 export const SECURE_KEYS = {
   /**
@@ -114,7 +122,14 @@ async function remainingSecureKeys(): Promise<string[]> {
  * runs again on the next launch (clearing before the flag also covers a crash
  * in between). A database failure (reading or writing the flag) still rejects.
  *
- * NEVER DESTRUCTIVE AFTER ONBOARDING: once kv onboarding_complete is '1' the
+ * EXPLICIT WIPE: when kv secure_reset_pending is '1' (set by restore and
+ * erase-all inside their transactions) the reset runs regardless of
+ * secure_reset_done and onboarding_complete, and on a verified clear sets
+ * secure_reset_done and removes the pending flag. No PIN can have been set
+ * since the flag was written: every PIN write goes through
+ * assertSecureReady, which finishes this reset first.
+ *
+ * Otherwise NEVER DESTRUCTIVE AFTER ONBOARDING: once kv onboarding_complete is '1' the
  * household has been using this install, so a key in the Keychain may be a
  * PIN the user set after an earlier launch whose reset failed. Deleting it
  * would silently remove the user's PIN. In that state this function only
@@ -132,8 +147,9 @@ async function remainingSecureKeys(): Promise<string[]> {
  *     proof this household set a PIN).
  */
 export async function ensureFreshInstallSecureReset(d: Driver): Promise<boolean> {
-  if ((await kvGet(d, KV_KEYS.secureResetDone)) === '1') return false
-  const inUse = (await kvGet(d, KV_KEYS.onboardingComplete)) === '1'
+  const pending = (await kvGet(d, KV_KEYS.secureResetPending)) === '1'
+  if (!pending && (await kvGet(d, KV_KEYS.secureResetDone)) === '1') return false
+  const inUse = !pending && (await kvGet(d, KV_KEYS.onboardingComplete)) === '1'
   try {
     if (!inUse) {
       await clearSecureKeys()
@@ -145,7 +161,7 @@ export async function ensureFreshInstallSecureReset(d: Driver): Promise<boolean>
         inUse
           ? 'secure reset skipped: onboarding is complete, so existing SecureStore keys are kept (use the explicit PIN reset)'
           : 'secure reset incomplete: SecureStore kept keys after delete; will retry next launch',
-        { keys: left }
+        { keys: left, pending }
       )
       return false
     }
@@ -154,6 +170,8 @@ export async function ensureFreshInstallSecureReset(d: Driver): Promise<boolean>
     return false
   }
   await kvSet(d, KV_KEYS.secureResetDone, '1')
+  // After the done flag: a crash in between only repeats a harmless clear.
+  if (pending) await kvRemove(d, KV_KEYS.secureResetPending)
   return true
 }
 
@@ -166,7 +184,8 @@ export async function ensureFreshInstallSecureReset(d: Driver): Promise<boolean>
  * Keychain is available.
  */
 export async function assertSecureReady(d: Driver): Promise<void> {
-  if ((await kvGet(d, KV_KEYS.secureResetDone)) === '1') return
+  const pending = (await kvGet(d, KV_KEYS.secureResetPending)) === '1'
+  if (!pending && (await kvGet(d, KV_KEYS.secureResetDone)) === '1') return
   if (await ensureFreshInstallSecureReset(d)) return
   throw new Error(
     'Secure storage is not ready: the fresh-install reset of the Keychain has not completed (it may be locked or ' +

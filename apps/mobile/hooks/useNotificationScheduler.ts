@@ -40,6 +40,14 @@ export function rescheduleNotifications(now = new Date()): Promise<RescheduleRes
 }
 
 /**
+ * Cancel every pending notification now and drop any reschedule in flight
+ * (its reads may predate the change). Used by erase-all.
+ */
+export function cancelScheduledNotifications(): Promise<void> {
+  return rescheduler.cancelAll()
+}
+
+/**
  * Keeps the OS's pending local notifications in step with the database:
  * reschedules on mount, when the app returns to the foreground, and 1s after
  * the last change to events, tasks, notification prefs or the household.

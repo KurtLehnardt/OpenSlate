@@ -1,0 +1,677 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ALL_TABLES, subscribe } from './bus'
+import type { Driver } from './driver'
+import { MIGRATIONS, SCHEMA_VERSION, runMigrations } from './migrations'
+import { openNodeDriver } from './testing/node-driver'
+
+// The Keychain, as a Map. `stuck` keys survive deleteItemAsync without an
+// error, like expo-secure-store's iOS delete when SecItemDelete fails.
+const secure = vi.hoisted(() => ({ store: new Map<string, string>(), stuck: new Set<string>() }))
+vi.mock('expo-secure-store', () => ({
+  deleteItemAsync: async (key: string) => {
+    if (!secure.stuck.has(key)) secure.store.delete(key)
+  },
+  getItemAsync: async (key: string) => secure.store.get(key) ?? null,
+  setItemAsync: async (key: string, value: string) => {
+    secure.store.set(key, value)
+  },
+}))
+
+const {
+  BACKUP_FORMAT,
+  BACKUP_TABLES,
+  BACKUP_UPGRADES,
+  DEVICE_ONLY_TABLES,
+  MAX_REMINDER_MINUTES,
+  BackupError,
+  MAX_ROWS_PER_TABLE,
+  backupFileName,
+  eraseAll,
+  exportJson,
+  importBackup,
+  isBackupStale,
+  validateBackup,
+} = await import('./backup')
+const { KV_KEYS, SECURE_KEYS, assertSecureReady, kvGet, kvSet } = await import('./kv')
+
+let db: ReturnType<typeof openNodeDriver>
+
+beforeEach(async () => {
+  db = openNodeDriver()
+  await runMigrations(db)
+  secure.store.clear()
+  secure.stuck.clear()
+})
+afterEach(() => db.close())
+
+const nextTick = () => new Promise<void>((r) => setTimeout(r, 0))
+
+/** A household touching every table and every awkward column shape. */
+async function seedRich(d: Driver, prefix = ''): Promise<void> {
+  const id = (s: string) => `${prefix}${s}`
+  await d.tx(async (t) => {
+    await t.run(
+      `INSERT INTO households (id, name, timezone, sleep_start, sleep_end, settings, created_at, updated_at)
+       VALUES (?, ?, 'America/Denver', '21:00', '06:30', ?, '2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z')`,
+      [id('h1'), `${prefix}Home`, JSON.stringify({ week_start: 1, nested: { a: [1, 2] } })]
+    )
+    for (const [m, role, order] of [
+      ['m1', 'admin', 0],
+      ['m2', 'child', 1],
+      ['m3', 'member', 2],
+    ] as const) {
+      await t.run(`INSERT INTO members (id, household_id, name, role, color, sort_order) VALUES (?, ?, ?, ?, '#f00', ?)`, [
+        id(m),
+        id('h1'),
+        `Name ${m} "quoted" 'single' é`,
+        role,
+        order,
+      ])
+    }
+    await t.run(`UPDATE members SET deleted_at = '2026-03-01T00:00:00.000Z' WHERE id = ?`, [id('m3')])
+    // A series, an exception (child row inserted BEFORE nothing special), a plain event.
+    await t.run(
+      `INSERT INTO events (id, household_id, member_id, title, start_time, end_time, recurrence_rule, exdates, reminder_minutes)
+       VALUES (?, ?, ?, 'Soccer', '2026-12-01T17:00:00', '2026-12-01T18:00:00', 'FREQ=WEEKLY;BYDAY=TU', ?, 30)`,
+      [id('e1'), id('h1'), id('m2'), JSON.stringify(['2026-12-08T17:00:00', '2026-12-15T17:00:00'])]
+    )
+    await t.run(
+      `INSERT INTO events (id, household_id, member_id, title, start_time, end_time, recurrence_parent_id, original_start)
+       VALUES (?, ?, ?, 'Soccer (moved)', '2026-12-22T18:00:00', '2026-12-22T19:00:00', ?, '2026-12-22T17:00:00')`,
+      [id('e2'), id('h1'), id('m2'), id('e1')]
+    )
+    await t.run(
+      `INSERT INTO events (id, household_id, title, start_time, all_day, description, location)
+       VALUES (?, ?, 'Holiday', '2026-12-25T00:00:00', 1, 'line1\nline2', NULL)`,
+      [id('e3'), id('h1')]
+    )
+    await t.run(`INSERT INTO tasks (id, household_id, assigned_member_id, title, star_value, recurrence) VALUES (?, ?, ?, 'Dishes', 3, 'daily')`, [
+      id('t1'),
+      id('h1'),
+      id('m2'),
+    ])
+    await t.run(`INSERT INTO tasks (id, household_id, title) VALUES (?, ?, 'Unassigned')`, [id('t2'), id('h1')])
+    await t.run(`INSERT INTO task_completions (id, task_id, member_id, stars_earned) VALUES (?, ?, ?, 3)`, [
+      id('c1'),
+      id('t1'),
+      id('m2'),
+    ])
+    // Completion whose task was deleted (task_id NULL).
+    await t.run(`INSERT INTO task_completions (id, task_id, member_id, stars_earned) VALUES (?, NULL, ?, 5)`, [
+      id('c2'),
+      id('m2'),
+    ])
+    await t.run(`INSERT INTO lists (id, household_id, name, is_default) VALUES (?, ?, 'Groceries', 1)`, [id('l1'), id('h1')])
+    await t.run(`INSERT INTO list_items (id, list_id, text, checked, sort_order) VALUES (?, ?, 'Milk', 1, 0), (?, ?, 'Eggs', 0, 1)`, [
+      id('li1'),
+      id('l1'),
+      id('li2'),
+      id('l1'),
+    ])
+    await t.run(
+      `INSERT INTO recipes (id, household_id, title, ingredients, instructions, tags, source) VALUES (?, ?, 'Pancakes', ?, ?, ?, 'imported')`,
+      [
+        id('r1'),
+        id('h1'),
+        JSON.stringify([{ name: 'flour', qty: '2 cups' }, { name: 'egg', qty: 1 }]),
+        JSON.stringify(['Mix', 'Cook']),
+        JSON.stringify(['breakfast']),
+      ]
+    )
+    await t.run(`INSERT INTO meals (id, household_id, date, meal_type, title, recipe_id) VALUES (?, ?, '2026-12-06', 'breakfast', 'Pancakes', ?)`, [
+      id('ml1'),
+      id('h1'),
+      id('r1'),
+    ])
+    await t.run(`INSERT INTO meals (id, household_id, date, meal_type, title) VALUES (?, ?, '2026-12-06', 'dinner', 'Tacos')`, [
+      id('ml2'),
+      id('h1'),
+    ])
+    await t.run(`INSERT INTO rewards (id, household_id, title, star_cost, is_active) VALUES (?, ?, 'Ice cream', 5, 1), (?, ?, 'Old', 9, 0)`, [
+      id('rw1'),
+      id('h1'),
+      id('rw2'),
+      id('h1'),
+    ])
+    await t.run(
+      `INSERT INTO reward_redemptions (id, reward_id, member_id, stars_spent, status, approved_by) VALUES (?, ?, ?, 5, 'approved', ?)`,
+      [id('rd1'), id('rw1'), id('m2'), id('m1')]
+    )
+    await t.run(`INSERT INTO reward_redemptions (id, reward_id, member_id, stars_spent) VALUES (?, NULL, ?, 2)`, [id('rd2'), id('m2')])
+    await t.run(`INSERT INTO notification_prefs (id, event_reminder_minutes, task_digest) VALUES ('device', 30, 0)`)
+  })
+  await kvSet(d, KV_KEYS.onboardingComplete, '1')
+  await kvSet(d, KV_KEYS.currentMemberId, id('m1'))
+  await kvSet(d, KV_KEYS.secureResetDone, '1')
+  await kvSet(d, KV_KEYS.lastBackupAt, '2026-11-01T00:00:00.000Z')
+}
+
+/** Every row of every backed-up table, ordered by primary key. */
+async function snapshot(d: Driver): Promise<Record<string, unknown[]>> {
+  const out: Record<string, unknown[]> = {}
+  for (const table of BACKUP_TABLES) out[table] = await d.all(`SELECT * FROM "${table}" ORDER BY id`)
+  out.kv = await d.all(`SELECT key, value FROM kv WHERE key IN ('onboarding_complete', 'current_member_id') ORDER BY key`)
+  return out
+}
+
+async function count(d: Driver, table: string): Promise<number> {
+  return (await d.get<{ n: number }>(`SELECT count(*) AS n FROM "${table}"`))!.n
+}
+
+describe('BACKUP_TABLES', () => {
+  it('with DEVICE_ONLY_TABLES covers every table in the schema except kv and change_log', async () => {
+    const rows = await db.all<{ name: string }>(
+      `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name`
+    )
+    const expected = rows.map((r) => r.name).filter((n) => n !== 'kv' && n !== 'change_log')
+    expect([...BACKUP_TABLES, ...DEVICE_ONLY_TABLES].sort()).toEqual(expected)
+    expect(DEVICE_ONLY_TABLES).toContain('notification_prefs')
+    expect(BACKUP_TABLES).not.toContain('notification_prefs')
+  })
+
+  it('has a backup upgrade step for every migration version (v1 is the identity)', () => {
+    for (const m of MIGRATIONS) expect(typeof BACKUP_UPGRADES[m.v], `v${m.v}`).toBe('function')
+    expect(Object.keys(BACKUP_UPGRADES).map(Number).sort()).toEqual(MIGRATIONS.map((m) => m.v).sort())
+    const tables = { households: [] }
+    expect(BACKUP_UPGRADES[1](tables)).toBe(tables)
+  })
+
+  it('lists every parent table before its children (FK order)', async () => {
+    for (const [i, table] of BACKUP_TABLES.entries()) {
+      const fks = await db.all<{ table: string }>(`PRAGMA foreign_key_list("${table}")`)
+      for (const fk of fks) {
+        if (fk.table === table) continue // events.recurrence_parent_id
+        const parentIndex = (BACKUP_TABLES as readonly string[]).indexOf(fk.table)
+        expect(parentIndex, `${table} -> ${fk.table}`).toBeGreaterThanOrEqual(0)
+        expect(parentIndex, `${table} -> ${fk.table}`).toBeLessThan(i)
+      }
+    }
+  })
+})
+
+describe('exportJson', () => {
+  it('writes the envelope and every table, excluding device-specific kv and change_log', async () => {
+    await seedRich(db)
+    const backup = await exportJson(db, { appVersion: '1.2.3', now: new Date('2026-12-05T10:00:00.000Z') })
+    expect(backup.format).toBe(BACKUP_FORMAT)
+    expect(backup.schemaVersion).toBe(SCHEMA_VERSION)
+    expect(backup.appVersion).toBe('1.2.3')
+    expect(backup.exportedAt).toBe('2026-12-05T10:00:00.000Z')
+    expect(Object.keys(backup.tables).sort()).toEqual([...BACKUP_TABLES, 'kv'].sort())
+    expect(backup.tables.events).toHaveLength(3)
+    expect(backup.tables.kv).toEqual([{ key: 'current_member_id', value: 'm1' }])
+    const text = JSON.stringify(backup)
+    expect(text).not.toContain('device_id')
+    expect(text).not.toContain('secure_reset_done')
+    expect(text).not.toContain('last_backup_at')
+    expect(text).not.toContain('onboarding_complete')
+    expect(text).not.toContain('backgrounded_at')
+    expect(text).not.toContain('change_log')
+    expect(text).not.toContain('pin')
+    expect(text).not.toContain('notification_prefs')
+    expect(text).not.toContain('secure_reset')
+  })
+
+  it('backupFileName uses the UTC date', () => {
+    expect(backupFileName(new Date('2026-12-05T23:59:00.000Z'))).toBe('openslate-backup-2026-12-05.json')
+  })
+})
+
+describe('importBackup', () => {
+  it('round-trips every table exactly, through JSON text, into a database with other data', async () => {
+    await seedRich(db)
+    const before = await snapshot(db)
+    const text = JSON.stringify(await exportJson(db, { appVersion: '1.0.0' }))
+
+    const other = openNodeDriver()
+    try {
+      await runMigrations(other)
+      await seedRich(other, 'x-') // replaced wholesale, not merged
+      const deviceId = await kvGet(other, KV_KEYS.deviceId)
+      await kvSet(other, KV_KEYS.lastBackupAt, '2026-12-01T00:00:00.000Z')
+      secure.store.set(SECURE_KEYS.pinHash, 'old-hash')
+
+      for (const key of Object.values(SECURE_KEYS)) secure.store.set(key, 'old')
+      await kvSet(other, KV_KEYS.backgroundedAt, '2026-12-01T00:00:00.000Z')
+      const { counts, secureCleared } = await importBackup(other, text)
+      expect(secureCleared).toBe(true)
+      expect(counts).toMatchObject({ households: 1, members: 3, events: 3, tasks: 2, task_completions: 2, kv: 1 })
+      expect(await kvGet(other, KV_KEYS.backgroundedAt)).toBeNull()
+
+      expect(await snapshot(other)).toEqual(before)
+      for (const table of BACKUP_TABLES) expect(await count(other, table)).toBe(before[table].length)
+      // Device-specific kv survives untouched; PIN cleared and the flag re-set.
+      expect(await kvGet(other, KV_KEYS.deviceId)).toBe(deviceId)
+      expect(await kvGet(other, KV_KEYS.lastBackupAt)).toBe('2026-12-01T00:00:00.000Z')
+      expect(await kvGet(other, KV_KEYS.secureResetDone)).toBe('1')
+      expect(await kvGet(other, KV_KEYS.secureResetPending)).toBeNull()
+      expect(secure.store.size).toBe(0)
+      // Device-only notification prefs are the target's own, not the source's.
+      expect(await other.get('SELECT event_reminder_minutes FROM notification_prefs')).toEqual({ event_reminder_minutes: 30 })
+    } finally {
+      other.close()
+    }
+  })
+
+  it('logs the rewrite in change_log: D for replaced rows, I for restored rows', async () => {
+    await seedRich(db)
+    const backup = await exportJson(db)
+    const other = openNodeDriver()
+    try {
+      await runMigrations(other)
+      await seedRich(other, 'x-')
+      await other.run('DELETE FROM change_log')
+      await importBackup(other, backup)
+      const ops = await other.all<{ op: string; n: number }>(`SELECT op, count(*) AS n FROM change_log GROUP BY op ORDER BY op`)
+      const synced = 1 + 3 + 3 + 2 + 2 + 1 + 2 + 1 + 2 + 2 + 2 // rows in SYNCED_TABLES per seed
+      expect(ops).toEqual([
+        { op: 'D', n: synced },
+        { op: 'I', n: synced },
+      ])
+    } finally {
+      other.close()
+    }
+  })
+
+  it('accepts rows of a self-referencing table in any order (child before parent)', async () => {
+    await seedRich(db)
+    const backup = await exportJson(db)
+    backup.tables.events = [...backup.tables.events!].reverse()
+    await importBackup(db, backup)
+    expect(await count(db, 'events')).toBe(3)
+  })
+
+  it('emits ALL_TABLES once after the import', async () => {
+    await seedRich(db)
+    const backup = await exportJson(db)
+    await nextTick()
+    const seen: string[] = []
+    const off = subscribe((t) => seen.push(t))
+    try {
+      await importBackup(db, backup)
+      await nextTick()
+      expect(seen).toEqual([ALL_TABLES])
+    } finally {
+      off()
+    }
+  })
+
+  it('rejects a newer schemaVersion with a clear message and changes nothing', async () => {
+    await seedRich(db)
+    const before = await snapshot(db)
+    const backup = { ...(await exportJson(db)), schemaVersion: SCHEMA_VERSION + 1 }
+    await expect(importBackup(db, backup)).rejects.toThrow(/newer version of OpenSlate/)
+    await expect(importBackup(db, backup)).rejects.toBeInstanceOf(BackupError)
+    expect(await snapshot(db)).toEqual(before)
+  })
+
+  it.each([
+    ['wrong format', { format: 'something-else', schemaVersion: 1, tables: {} }, /not an OpenSlate backup/],
+    ['no format', { schemaVersion: 1, tables: {} }, /not an OpenSlate backup/],
+    ['an array', [], /not an OpenSlate backup/],
+    ['invalid JSON text', '{nope', /not valid JSON/],
+    ['a missing schemaVersion', { format: 'openslate-backup', tables: {} }, /schema version/],
+    ['a fractional schemaVersion', { format: 'openslate-backup', schemaVersion: 0.5, tables: {} }, /schema version/],
+    ['tables not an object', { format: 'openslate-backup', schemaVersion: 1, tables: [] }, /no tables/],
+    ['a table not a list', { format: 'openslate-backup', schemaVersion: 1, tables: { members: {} } }, /not a list/],
+  ])('rejects %s', async (_name, input, message) => {
+    await expect(importBackup(db, input)).rejects.toThrow(message)
+  })
+
+  it('restores on a fresh install (no household yet) and marks onboarding complete', async () => {
+    await seedRich(db)
+    const before = await snapshot(db)
+    const text = JSON.stringify(await exportJson(db))
+    const fresh = openNodeDriver()
+    try {
+      await runMigrations(fresh)
+      expect(await fresh.get('SELECT * FROM households')).toBeNull()
+      expect(await kvGet(fresh, KV_KEYS.onboardingComplete)).toBeNull()
+      await importBackup(fresh, text)
+      expect(await snapshot(fresh)).toEqual(before)
+      expect(await kvGet(fresh, KV_KEYS.onboardingComplete)).toBe('1')
+      expect(await kvGet(fresh, KV_KEYS.currentMemberId)).toBe('m1')
+    } finally {
+      fresh.close()
+    }
+  })
+
+  it('rejects a backup without a household and changes nothing', async () => {
+    await seedRich(db)
+    const before = await snapshot(db)
+    const backup = await exportJson(db)
+    backup.tables = { households: [] }
+    await expect(importBackup(db, backup)).rejects.toThrow(/does not contain a household/)
+    expect(await snapshot(db)).toEqual(before)
+  })
+
+  it('reports a Keychain that kept the old PIN, leaving secure_reset_done unset', async () => {
+    await seedRich(db)
+    const backup = await exportJson(db)
+    secure.store.set(SECURE_KEYS.pinHash, 'old')
+    secure.stuck.add(SECURE_KEYS.pinHash)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      const result = await importBackup(db, backup)
+      expect(result.secureCleared).toBe(false)
+      // The wipe request was committed with the data, so it survives.
+      expect(await kvGet(db, KV_KEYS.secureResetPending)).toBe('1')
+      // The data is restored regardless.
+      expect(await kvGet(db, KV_KEYS.onboardingComplete)).toBe('1')
+      expect(await count(db, 'households')).toBe(1)
+      // No PIN can be set over the old one until the wipe succeeds.
+      await expect(assertSecureReady(db)).rejects.toThrow(/not ready/)
+    } finally {
+      warn.mockRestore()
+    }
+    secure.stuck.clear()
+    await expect(assertSecureReady(db)).resolves.toBeUndefined()
+    expect(secure.store.size).toBe(0)
+    expect(await kvGet(db, KV_KEYS.secureResetPending)).toBeNull()
+  })
+
+  it('rejects oversized input before parsing', async () => {
+    const { MAX_BACKUP_CHARS } = await import('./backup')
+    await expect(validateBackup(db, ' '.repeat(MAX_BACKUP_CHARS + 1))).rejects.toThrow(/too large/)
+  })
+
+  it('rejects too many rows in a table', async () => {
+    const rows = Array.from({ length: MAX_ROWS_PER_TABLE + 1 }, (_, i) => ({ id: `l${i}` }))
+    await expect(
+      importBackup(db, { format: BACKUP_FORMAT, schemaVersion: 1, tables: { lists: rows } })
+    ).rejects.toThrow(/too many lists rows/)
+  })
+
+  describe('column values are checked by type and meaning', () => {
+    type Mutate = (b: Awaited<ReturnType<typeof exportJson>>) => void
+    const probes: [string, Mutate, RegExp][] = [
+      ["'abc' in an INTEGER column", (b) => void (b.tables.tasks![0].star_value = 'abc'), /tasks\.star_value must be a whole number/],
+      ['a fraction in an INTEGER column', (b) => void (b.tables.members![0].sort_order = 1.5), /members\.sort_order must be a whole number/],
+      ["'1' text in a boolean column", (b) => void (b.tables.events![2].all_day = '1'), /events\.all_day must be a whole number/],
+      ['a number in a TEXT column', (b) => void (b.tables.households![0].name = 42), /households\.name must be text/],
+      ['a negative reminder', (b) => void (b.tables.events![0].reminder_minutes = -5), /out-of-range reminder/],
+      ['a huge reminder', (b) => void (b.tables.events![0].reminder_minutes = MAX_REMINDER_MINUTES + 1), /out-of-range reminder/],
+      ['exdates with a date-only entry', (b) => void (b.tables.events![0].exdates = '["2026-12-08"]'), /invalid excluded dates/],
+      ['exdates with a number', (b) => void (b.tables.events![0].exdates = '[1]'), /invalid excluded dates/],
+      ['exdates as an object', (b) => void (b.tables.events![0].exdates = '{"a":1}'), /invalid excluded dates/],
+      ['exdates not JSON', (b) => void (b.tables.events![0].exdates = '[oops'), /unreadable excluded dates/],
+      ['an unknown timezone', (b) => void (b.tables.households![0].timezone = 'Mars/Phobos'), /timezone/],
+      ['an empty timezone', (b) => void (b.tables.households![0].timezone = ''), /timezone/],
+    ]
+    it.each(probes)('rejects %s and changes nothing', async (_name, mutate, message) => {
+      await seedRich(db)
+      const backup = await exportJson(db)
+      await db.run(`UPDATE households SET name = 'Current'`)
+      const before = await snapshot(db)
+      mutate(backup)
+      await expect(importBackup(db, backup)).rejects.toThrow(message)
+      await expect(importBackup(db, backup)).rejects.toBeInstanceOf(BackupError)
+      expect(await snapshot(db)).toEqual(before)
+    })
+
+    it('accepts the boundaries', async () => {
+      await seedRich(db)
+      const backup = await exportJson(db)
+      backup.tables.events![0].reminder_minutes = MAX_REMINDER_MINUTES
+      backup.tables.events![1].reminder_minutes = 0
+      backup.tables.events![2].exdates = '[]'
+      await importBackup(db, backup)
+      expect(await db.get(`SELECT reminder_minutes FROM events WHERE id = 'e1'`)).toEqual({
+        reminder_minutes: MAX_REMINDER_MINUTES,
+      })
+    })
+  })
+
+  it('imports a ValidatedBackup without validating it again', async () => {
+    await seedRich(db)
+    const checked = await validateBackup(db, JSON.stringify(await exportJson(db)))
+    let schemaReads = 0
+    const counting: typeof db = {
+      ...db,
+      all: (sql, params) => {
+        if (/table_info/i.test(sql)) schemaReads++
+        return db.all(sql, params)
+      },
+    }
+    const { counts } = await importBackup(counting, checked)
+    expect(schemaReads).toBe(0)
+    expect(counts.events).toBe(3)
+    // A look-alike object that did not come from validateBackup is validated.
+    await importBackup(counting, { ...checked.backup })
+    expect(schemaReads).toBeGreaterThan(0)
+  })
+
+  it('rejects schema version 0 and non-integers as unknown or damaged', async () => {
+    await seedRich(db)
+    const backup = await exportJson(db)
+    await expect(importBackup(db, { ...backup, schemaVersion: 0 })).rejects.toThrow(/schema version/)
+    await expect(importBackup(db, { ...backup, schemaVersion: '1' })).rejects.toThrow(/schema version/)
+  })
+
+  describe('hostile names never reach SQL', () => {
+    const base = () => ({ format: BACKUP_FORMAT, schemaVersion: 1 })
+
+    it.each([
+      'sqlite_master',
+      'change_log',
+      'members; DROP TABLE members',
+      '__proto__',
+      'constructor',
+    ])('rejects table %j', async (name) => {
+      await seedRich(db)
+      const before = await snapshot(db)
+      const tables = JSON.parse(`{${JSON.stringify(name)}: []}`)
+      await expect(importBackup(db, { ...base(), tables })).rejects.toThrow(/unknown table/)
+      expect(await snapshot(db)).toEqual(before)
+    })
+
+    it.each(['name") VALUES (1); DROP TABLE members; --', 'rowid', '__proto__', 'pin_hash'])(
+      'rejects column %j',
+      async (col) => {
+        await seedRich(db)
+        const before = await snapshot(db)
+        const row = JSON.parse(`{"id": "h9", "name": "X", ${JSON.stringify(col)}: "boom"}`)
+        await expect(importBackup(db, { ...base(), tables: { households: [row] } })).rejects.toThrow(
+          /unknown column/
+        )
+        expect(await snapshot(db)).toEqual(before)
+        expect(await count(db, 'members')).toBe(3)
+      }
+    )
+
+    it('rejects object/boolean values and rows without an id', async () => {
+      await expect(
+        importBackup(db, { ...base(), tables: { households: [{ id: 'h', name: { x: 1 } }] } })
+      ).rejects.toThrow(/households\.name must be text/)
+      await expect(importBackup(db, { ...base(), tables: { households: [{ id: 'h', name: true }] } })).rejects.toThrow(
+        /households\.name must be text/
+      )
+      await expect(importBackup(db, { ...base(), tables: { households: [{ name: 'x' }] } })).rejects.toThrow(/no id/)
+    })
+
+    it('treats SQL in values as plain data', async () => {
+      const name = `Robert'); DROP TABLE members; --`
+      await importBackup(db, { ...base(), tables: { households: [{ id: 'h1', name }] } })
+      expect(await db.get(`SELECT name FROM households`)).toEqual({ name })
+      expect(await count(db, 'members')).toBe(0)
+    })
+  })
+
+  describe('kv', () => {
+    it('ignores device-specific and unknown keys, and drops a current_member_id with no member', async () => {
+      const deviceId = await kvGet(db, KV_KEYS.deviceId)
+      await importBackup(db, {
+        format: BACKUP_FORMAT,
+        schemaVersion: 1,
+        tables: {
+          households: [{ id: 'h1', name: 'Home' }],
+          kv: [
+            { key: 'device_id', value: 'evil' },
+            { key: 'secure_reset_done', value: '1' },
+            { key: 'last_backup_at', value: '2000-01-01T00:00:00.000Z' },
+            { key: 'something_else', value: 'x' },
+            { key: 'onboarding_complete', value: '1' },
+            { key: 'current_member_id', value: 'ghost' },
+          ],
+        },
+      })
+      expect(await kvGet(db, KV_KEYS.deviceId)).toBe(deviceId)
+      expect(await kvGet(db, KV_KEYS.lastBackupAt)).toBeNull()
+      expect(await kvGet(db, KV_KEYS.onboardingComplete)).toBe('1')
+      expect(await kvGet(db, KV_KEYS.currentMemberId)).toBeNull()
+      expect(await db.get(`SELECT value FROM kv WHERE key = 'something_else'`)).toBeNull()
+    })
+  })
+
+  describe('a bad row rolls everything back', () => {
+    async function corruptAndExpectIntact(mutate: (b: Awaited<ReturnType<typeof exportJson>>) => void, msg?: RegExp) {
+      await seedRich(db)
+      const backup = await exportJson(db)
+      // Change the database after the export, so a partial import would show.
+      await db.run(`UPDATE households SET name = 'Current'`)
+      await db.run(`INSERT INTO lists (id, household_id, name) VALUES ('only-now', 'h1', 'Only now')`)
+      const before = await snapshot(db)
+      const logBefore = await count(db, 'change_log')
+      mutate(backup)
+      const p = importBackup(db, backup)
+      await expect(p).rejects.toThrow(msg ?? /./)
+      expect(await snapshot(db)).toEqual(before)
+      expect(await count(db, 'change_log')).toBe(logBefore)
+    }
+
+    it('CHECK violation in the last table', () =>
+      corruptAndExpectIntact((b) => {
+        b.tables.meals![1].date = 'not-a-date'
+      }, /CHECK constraint/))
+
+    it('malformed JSON column', () =>
+      corruptAndExpectIntact((b) => {
+        b.tables.recipes![0].ingredients = '{not json'
+      }))
+
+    it('NOT NULL violation', () =>
+      corruptAndExpectIntact((b) => {
+        b.tables.members![2].name = null
+      }))
+
+    it('duplicate primary key', () =>
+      corruptAndExpectIntact((b) => {
+        b.tables.tasks![1].id = b.tables.tasks![0].id
+      }))
+
+    it('broken foreign key (checked at the end)', () =>
+      corruptAndExpectIntact((b) => {
+        b.tables.task_completions![0].member_id = 'nobody'
+      }, /broken reference/))
+
+    it('rows of one table with different columns', () =>
+      corruptAndExpectIntact((b) => {
+        delete b.tables.events![2].location
+      }, /different columns/))
+  })
+})
+
+describe('eraseAll', () => {
+  it('empties every table and kv except device_id, clears PIN, change_log and notifications, emits ALL', async () => {
+    await seedRich(db)
+    const deviceId = await kvGet(db, KV_KEYS.deviceId)
+    for (const key of Object.values(SECURE_KEYS)) secure.store.set(key, 'x') // incl. the reset audit
+    const cancel = vi.fn(async () => undefined)
+    await nextTick()
+    const seen: string[] = []
+    const off = subscribe((t) => seen.push(t))
+    try {
+      const sweep = vi.fn()
+      expect(await eraseAll(db, { cancelNotifications: cancel, sweepCaches: sweep })).toEqual({
+        notificationsCancelled: true,
+        cachesSwept: true,
+        secureCleared: true,
+      })
+      expect(sweep).toHaveBeenCalledTimes(1)
+      await nextTick()
+    } finally {
+      off()
+    }
+
+    for (const table of [...BACKUP_TABLES, ...DEVICE_ONLY_TABLES]) expect(await count(db, table), table).toBe(0)
+    expect(await db.get('SELECT * FROM households')).toBeNull()
+    expect(await kvGet(db, KV_KEYS.secureResetPending)).toBeNull()
+    expect(await count(db, 'change_log')).toBe(0)
+    expect(await kvGet(db, KV_KEYS.onboardingComplete)).toBeNull()
+    expect(await kvGet(db, KV_KEYS.currentMemberId)).toBeNull()
+    expect(await kvGet(db, KV_KEYS.lastBackupAt)).toBeNull()
+    expect(await kvGet(db, KV_KEYS.deviceId)).toBe(deviceId)
+    // The clear ran, then marked this Keychain as reset.
+    expect(await kvGet(db, KV_KEYS.secureResetDone)).toBe('1')
+    expect(secure.store.size).toBe(0)
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(seen).toEqual([ALL_TABLES])
+  })
+
+  it('still erases when cancelling notifications fails, and reports it', async () => {
+    await seedRich(db)
+    const result = await eraseAll(db, {
+      cancelNotifications: async () => {
+        throw new Error('no permission')
+      },
+    })
+    expect(result).toEqual({ notificationsCancelled: false, cachesSwept: true, secureCleared: true })
+    expect(await count(db, 'households')).toBe(0)
+  })
+
+  it('leaves secure_reset_done unset when the Keychain clear fails, so the next launch retries', async () => {
+    await seedRich(db)
+    secure.store.set(SECURE_KEYS.pinResetAt, 'x')
+    secure.stuck.add(SECURE_KEYS.pinResetAt)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const result = await eraseAll(db, {
+      cancelNotifications: async () => undefined,
+      sweepCaches: () => {
+        throw new Error('locked')
+      },
+    }).finally(() => warn.mockRestore())
+    expect(result.secureCleared).toBe(false)
+    expect(result.cachesSwept).toBe(false)
+    expect(await kvGet(db, KV_KEYS.secureResetDone)).toBeNull()
+    expect(await kvGet(db, KV_KEYS.secureResetPending)).toBe('1')
+    expect(await kvGet(db, KV_KEYS.onboardingComplete)).toBeNull()
+    expect(await count(db, 'households')).toBe(0)
+  })
+
+  it('works with no notification canceller or cache sweeper', async () => {
+    await seedRich(db)
+    await expect(eraseAll(db)).resolves.toBeDefined()
+    expect(await count(db, 'members')).toBe(0)
+  })
+
+  it('leaves a database that a backup can be restored into', async () => {
+    await seedRich(db)
+    const backup = await exportJson(db)
+    const before = await snapshot(db)
+    await eraseAll(db, { cancelNotifications: async () => undefined })
+    await importBackup(db, backup)
+    expect(await snapshot(db)).toEqual(before)
+  })
+})
+
+describe('isBackupStale', () => {
+  const now = new Date('2026-12-05T12:00:00.000Z')
+  it.each([
+    [null, true],
+    [undefined, true],
+    ['', true],
+    ['garbage', true],
+    ['2026-12-05T11:00:00.000Z', false],
+    ['2026-11-22T12:00:00.001Z', false], // 13.99 days
+    ['2026-11-21T12:00:00.000Z', true], // exactly 14 days
+    ['2026-10-01T00:00:00.000Z', true],
+    ['2027-01-01T00:00:00.000Z', false], // clock skew: future is not stale
+  ])('%j -> %s', (iso, stale) => {
+    expect(isBackupStale(iso, now)).toBe(stale)
+  })
+
+  it('honours a custom threshold', () => {
+    expect(isBackupStale('2026-12-04T12:00:00.000Z', now, 1)).toBe(true)
+    expect(isBackupStale('2026-12-04T12:00:01.000Z', now, 1)).toBe(false)
+  })
+})
