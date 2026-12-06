@@ -1,8 +1,93 @@
-import type { Driver } from '../driver'
-import { notImplemented } from './not-implemented'
-import type { RecipesRepo } from './types'
+import type { Driver, SqlValue } from '../driver'
+import { emit } from '../bus'
+import { decodeRow, decodeRows, encodeRow, type RecipeRecord } from '../rows'
+import { generateId } from '../../utils'
+import type { Patch, RecipesRepo } from './types'
 
-/** Placeholder until the recipes repository lands; every method rejects. */
-export function createRecipesRepo(_d: Driver): RecipesRepo {
-  return notImplemented<RecipesRepo>('recipes')
+const ORDER = 'ORDER BY title COLLATE NOCASE ASC, id ASC'
+
+/** Escape LIKE wildcards so a search for "100%" matches the literal text. */
+const likePattern = (q: string) => `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
+
+/**
+ * Recipes repository. ingredients / instructions / tags are JSON TEXT in
+ * SQLite (rows.ts encodes and decodes them); deleting a recipe sets
+ * meals.recipe_id to NULL by FK, so 'meals' is emitted alongside 'recipes'.
+ */
+export function createRecipesRepo(d: Driver): RecipesRepo {
+  const get = async (id: string): Promise<RecipeRecord | null> => {
+    const row = await d.get<Record<string, unknown>>('SELECT * FROM recipes WHERE id = ?', [id])
+    return row ? decodeRow('recipes', row) : null
+  }
+
+  const list = async (householdId: string): Promise<RecipeRecord[]> =>
+    decodeRows(
+      'recipes',
+      await d.all<Record<string, unknown>>(`SELECT * FROM recipes WHERE household_id = ? ${ORDER}`, [householdId])
+    )
+
+  return {
+    get,
+    list,
+
+    async create(input) {
+      const cols = encodeRow('recipes', { ...input, id: input.id ?? generateId() })
+      const names = Object.keys(cols)
+      await d.run(
+        `INSERT INTO recipes (${names.join(', ')}) VALUES (${names.map(() => '?').join(', ')})`,
+        names.map((n) => cols[n])
+      )
+      emit('recipes')
+      return (await get(cols.id as string))!
+    },
+
+    async update(id, patch: Patch<RecipeRecord>) {
+      const cols = encodeRow('recipes', { ...patch, id: undefined, created_at: undefined })
+      const names = Object.keys(cols)
+      if (names.length > 0) {
+        const res = await d.run(
+          `UPDATE recipes SET ${names.map((n) => `${n} = ?`).join(', ')} WHERE id = ?`,
+          [...names.map((n) => cols[n] as SqlValue), id]
+        )
+        if (res.changes > 0) emit('recipes')
+      }
+      return get(id)
+    },
+
+    async remove(id) {
+      const res = await d.run('DELETE FROM recipes WHERE id = ?', [id])
+      if (res.changes === 0) return false
+      emit('recipes')
+      emit('meals')
+      return true
+    },
+
+    async search(householdId, query) {
+      const q = query.trim()
+      if (!q) return list(householdId)
+      const pattern = likePattern(q)
+      return decodeRows(
+        'recipes',
+        await d.all<Record<string, unknown>>(
+          `SELECT * FROM recipes
+            WHERE household_id = ?
+              AND (title LIKE ? ESCAPE '\\' OR description LIKE ? ESCAPE '\\')
+            ${ORDER}`,
+          [householdId, pattern, pattern]
+        )
+      )
+    },
+
+    async getMany(ids) {
+      const unique = [...new Set(ids)]
+      if (unique.length === 0) return []
+      return decodeRows(
+        'recipes',
+        await d.all<Record<string, unknown>>(
+          `SELECT * FROM recipes WHERE id IN (${unique.map(() => '?').join(', ')}) ${ORDER}`,
+          unique
+        )
+      )
+    },
+  }
 }

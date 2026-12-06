@@ -201,14 +201,14 @@ export default function MealsScreen() {
         })}
       </ScrollView>
 
-      {/* Generate recipe button */}
+      {/* New recipe button (manual entry) */}
       <TouchableOpacity
         style={[styles.generateButton, !roomy && styles.generateButtonCompact, { backgroundColor: colors.purple }]}
-        onPress={() => router.push('/recipe/generate')}
+        onPress={() => router.push('/recipe/new')}
         accessibilityRole="button"
-        accessibilityLabel="Generate AI recipe"
+        accessibilityLabel="Create a new recipe"
       >
-        <Text style={styles.generateButtonText}>Generate Recipe</Text>
+        <Text style={styles.generateButtonText}>New Recipe</Text>
       </TouchableOpacity>
 
       {/* Meal picker modal */}
