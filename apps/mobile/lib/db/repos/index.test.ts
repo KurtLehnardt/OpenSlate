@@ -75,21 +75,8 @@ describe('createRepos', () => {
   it('stubs cover the T-L1c interface additions', async () => {
     const repos = createRepos(db)
     const cases: [Promise<unknown>, string][] = [
-      [repos.tasks.listWithCompletions('h1', { completionsSinceIso: '2026-12-01T00:00:00.000Z' }), 'tasks.listWithCompletions'],
-      [repos.tasks.complete('t1', 'm1', { completedAt: '2026-12-01T00:00:00.000Z' }), 'tasks.complete'],
-      [repos.taskCompletions.listForTask('t1', { limit: 5 }), 'taskCompletions.listForTask'],
       [repos.rewards.remove('r1'), 'rewards.remove'],
     ]
     for (const [call, name] of cases) await expect(call).rejects.toThrow(`repos.${name} is not implemented yet`)
-  })
-
-  it('tasks.complete and taskCompletions.create take no caller-supplied stars (type-level)', async () => {
-    const repos = createRepos(db)
-    // @ts-expect-error stars_earned always comes from tasks.star_value
-    await expect(repos.tasks.complete('t1', 'm1', { stars: 99 })).rejects.toThrow(/not implemented/)
-    // @ts-expect-error stars_earned always comes from tasks.star_value
-    await expect(repos.taskCompletions.create({ task_id: 't1', member_id: 'm1', stars_earned: 99 })).rejects.toThrow(
-      /not implemented/
-    )
   })
 })

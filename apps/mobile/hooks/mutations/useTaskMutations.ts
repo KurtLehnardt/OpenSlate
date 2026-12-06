@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { queueMutation } from '../../lib/offline-queue';
+import { getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
-import { generateId } from '../../lib/utils';
+import { householdDayWindow } from '../../lib/taskDay';
+import { buildTaskPatch } from './taskPatch';
 import type { Task } from '@skylite/shared';
 
 type CreateTaskInput = {
@@ -24,19 +25,15 @@ export function useCreateTask() {
   return useMutation({
     mutationFn: async (input: CreateTaskInput) => {
       if (!household?.id) throw new Error('No household');
-      await queueMutation({
-        table: 'tasks',
-        operation: 'insert',
-        data: {
-          id: generateId(),
-          household_id: household.id,
-          title: input.title,
-          description: input.description ?? null,
-          category: input.category ?? null,
-          assigned_member_id: input.assigned_member_id ?? null,
-          star_value: input.star_value ?? 1,
-          recurrence: input.recurrence ?? null,
-        },
+      const repos = await getRepos();
+      return repos.tasks.create({
+        household_id: household.id,
+        title: input.title,
+        description: input.description ?? null,
+        category: input.category ?? null,
+        assigned_member_id: input.assigned_member_id ?? null,
+        star_value: input.star_value ?? 1,
+        recurrence: input.recurrence ?? null,
       });
     },
     onSuccess: () => {
@@ -52,12 +49,11 @@ export function useUpdateTask() {
   return useMutation({
     mutationFn: async (input: UpdateTaskInput) => {
       const { id, ...updates } = input;
-      await queueMutation({
-        table: 'tasks',
-        operation: 'update',
-        data: updates as Record<string, unknown>,
-        match: { id },
-      });
+      const patch = buildTaskPatch(updates);
+      const repos = await getRepos();
+      const updated = await repos.tasks.update(id, patch);
+      if (!updated) throw new Error('Task not found');
+      return updated;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['tasks', household?.id] });
@@ -71,12 +67,9 @@ export function useDeleteTask() {
 
   return useMutation({
     mutationFn: async (taskId: string) => {
-      await queueMutation({
-        table: 'tasks',
-        operation: 'delete',
-        data: {},
-        match: { id: taskId },
-      });
+      const repos = await getRepos();
+      // Completions are kept (task_id becomes null), so earned stars stay.
+      await repos.tasks.remove(taskId);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['tasks', household?.id] });
@@ -86,25 +79,27 @@ export function useDeleteTask() {
 
 export function useCompleteTask() {
   const queryClient = useQueryClient();
-  const { household, currentMember } = useHousehold();
+  const { household, currentMember, timezone } = useHousehold();
 
   return useMutation({
     mutationFn: async (task: Task) => {
       if (!currentMember) throw new Error('No current member');
-      await queueMutation({
-        table: 'task_completions',
-        operation: 'insert',
-        data: {
-          id: generateId(),
-          task_id: task.id,
-          member_id: currentMember.id,
-          stars_earned: task.star_value,
-        },
+      const repos = await getRepos();
+      // stars_earned is the task's current star_value, read inside the insert.
+      // onceSinceIso: at most one completion per member and household day, so a
+      // double tap (or a second device) cannot award the stars twice.
+      return repos.tasks.complete(task.id, currentMember.id, {
+        onceSinceIso: householdDayWindow(timezone).startIso,
       });
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['tasks', household?.id] });
-      queryClient.invalidateQueries({ queryKey: ['star-balances', household?.id] });
-    },
+    // Returned (awaited) on purpose: the mutation stays pending until the
+    // refetches land, so screens' in-flight guards cover the stale window in
+    // which the list still says "not done".
+    onSuccess: (_completion, task) =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['tasks', household?.id] }),
+        queryClient.invalidateQueries({ queryKey: ['star-balances', household?.id] }),
+        queryClient.invalidateQueries({ queryKey: ['task-completions', task.id] }),
+      ]),
   });
 }
