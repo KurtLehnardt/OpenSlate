@@ -21,7 +21,7 @@ const n = (id: string, at: string): PlannedNotification => ({
   fireAt: new Date(at),
   title: id,
   body: 'b',
-  data: { kind: 'event', eventId: id },
+  data: { kind: 'event', eventId: id, url: `/event/${id}` },
 })
 
 describe('scheduler', () => {

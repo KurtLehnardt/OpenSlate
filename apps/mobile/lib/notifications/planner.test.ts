@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_PLANNER_PREFS,
+  tasksDueOn,
   MAX_NOTIFICATIONS,
   afterQuietHours,
   parseTimeOfDay,
@@ -26,7 +27,7 @@ const ev = (id: string, start_time: string, over: Partial<PlannerEvent> = {}): P
   title: `Event ${id}`,
   start_time,
   all_day: false,
-  reminder_minutes: null,
+  reminder_minutes: 15,
   ...over,
 })
 const tasks: PlannerTask[] = [
@@ -110,18 +111,43 @@ describe('past times and window', () => {
 })
 
 describe('event reminders', () => {
-  it('uses the event reminder_minutes, else the pref', () => {
+  it('fires each event at its own reminder_minutes (10 and 60), ignoring the prefs default', () => {
     const plan = planNotifications({
-      events: [ev('own', '2026-01-16T10:00:00', { reminder_minutes: 60 }), ev('pref', '2026-01-16T12:00:00')],
+      events: [
+        ev('ten', '2026-01-16T10:00:00', { reminder_minutes: 10 }),
+        ev('sixty', '2026-01-16T12:00:00', { reminder_minutes: 60 }),
+      ],
       tasks: [],
       prefs: prefs({ event_reminder_minutes: 30 }),
       now: NOW,
       tz: NY,
     })
     expect(plan.map((n) => [n.data.eventId, iso(n)])).toEqual([
-      ['own', '2026-01-16T14:00:00.000Z'], // 09:00 EST
-      ['pref', '2026-01-16T16:30:00.000Z'], // 11:30 EST
+      ['ten', '2026-01-16T14:50:00.000Z'], // 09:50 EST
+      ['sixty', '2026-01-16T16:00:00.000Z'], // 11:00 EST
     ])
+  })
+
+  it('reminder_minutes null means no reminder for a timed event', () => {
+    const plan = planNotifications({
+      events: [ev('none', '2026-01-16T10:00:00', { reminder_minutes: null })],
+      tasks: [],
+      prefs: prefs({ event_reminder_minutes: 15 }),
+      now: NOW,
+      tz: NY,
+    })
+    expect(plan).toEqual([])
+  })
+
+  it('reminder_minutes null means no reminder for an all-day event', () => {
+    const plan = planNotifications({
+      events: [ev('none', '2026-01-16T00:00:00', { all_day: true, reminder_minutes: null })],
+      tasks: [],
+      prefs: prefs(),
+      now: NOW,
+      tz: NY,
+    })
+    expect(plan).toEqual([])
   })
 
   it('reminder_minutes 0 fires at the start', () => {
@@ -136,16 +162,36 @@ describe('event reminders', () => {
     expect(n.body).toContain('Starting now')
   })
 
-  it('all-day events remind at 09:00 on the day', () => {
-    const [n] = planNotifications({
-      events: [ev('ad', '2026-01-16T00:00:00', { all_day: true })],
+  it('an all-day event counts as starting at 09:00 household time', () => {
+    const plan = planNotifications({
+      events: [
+        ev('ad0', '2026-01-16T00:00:00', { all_day: true, reminder_minutes: 0 }),
+        ev('ad60', '2026-01-17T00:00:00', { all_day: true, reminder_minutes: 60 }),
+      ],
       tasks: [],
       prefs: prefs(),
       now: NOW,
       tz: NY,
     })
-    expect(iso(n)).toBe('2026-01-16T14:00:00.000Z')
-    expect(n.body).toBe('All day today')
+    expect(plan.map((n) => [n.data.eventId, iso(n)])).toEqual([
+      ['ad0', '2026-01-16T14:00:00.000Z'], // 09:00 EST
+      ['ad60', '2026-01-17T13:00:00.000Z'], // 08:00 EST
+    ])
+    expect(plan[0].body).toBe('All day today')
+  })
+
+  it('taps open the event or the tasks tab', () => {
+    const plan = planNotifications({
+      events: [ev('abc~20260116T090000', '2026-01-16T09:00:00')],
+      tasks,
+      prefs: prefs({ task_digest: true }),
+      now: NOW,
+      tz: NY,
+    })
+    const event = plan.find((n) => n.data.kind === 'event')!
+    const digest = plan.find((n) => n.data.kind === 'digest')!
+    expect(event.data.url).toBe('/event/abc~20260116T090000')
+    expect(digest.data.url).toBe('/(tabs)/tasks')
   })
 
   it('is empty when reminders are off', () => {
@@ -178,7 +224,7 @@ describe('daily digest', () => {
     // 08:00 NY has passed today; Jan 16..22 -> only those <= now+7d (Jan 22 15:00Z) count: 16..22 = 7 days.
     expect(plan).toHaveLength(7)
     expect(iso(plan[0])).toBe('2026-01-16T13:00:00.000Z')
-    expect(plan[0].data).toEqual({ kind: 'digest', day: '2026-01-16' })
+    expect(plan[0].data).toEqual({ kind: 'digest', day: '2026-01-16', url: '/(tabs)/tasks' })
     expect(plan[0].body).toBe('2 tasks: Dishes, Trash')
   })
 
@@ -361,5 +407,72 @@ describe('quiet hours', () => {
     const second = new Date('2026-11-01T06:10:00Z') // 01:10 EST
     expect(afterQuietHours(first, win, NY).toISOString()).toBe('2026-11-01T05:30:00.000Z')
     expect(afterQuietHours(second, win, NY).toISOString()).toBe('2026-11-01T06:30:00.000Z')
+  })
+})
+
+describe('digest content', () => {
+  const create = '2026-01-07T15:00:00.000Z' // Wed Jan 7 10:00 EST; 31st-created used below
+  const t = (id: string, over: Partial<PlannerTask> = {}): PlannerTask => ({
+    id,
+    title: id,
+    recurrence: 'daily',
+    created_at: create,
+    ...over,
+  })
+
+  it('skips completed one-off tasks, keeps open ones and recurring ones', () => {
+    const list = [
+      t('open-oneoff', { recurrence: null }),
+      t('done-oneoff', { recurrence: null, done_ever: true }),
+      t('daily', { recurrence: 'daily', done_ever: true }),
+    ]
+    expect(tasksDueOn(list, '2026-01-16', false, NY).map((x) => x.id)).toEqual(['open-oneoff', 'daily'])
+  })
+
+  it('leaves out tasks done today in today\'s digest only', () => {
+    const list = [t('a', { done_today: true }), t('b')]
+    expect(tasksDueOn(list, '2026-01-15', true, NY).map((x) => x.id)).toEqual(['b'])
+    expect(tasksDueOn(list, '2026-01-16', false, NY).map((x) => x.id)).toEqual(['a', 'b'])
+  })
+
+  it('weekly tasks come up on the created weekday in the household zone', () => {
+    // Created Wed 10:00 EST; Wednesdays are Jan 14 and Jan 21.
+    const w = [t('w', { recurrence: 'weekly' })]
+    expect(tasksDueOn(w, '2026-01-14', false, NY)).toHaveLength(1)
+    expect(tasksDueOn(w, '2026-01-15', false, NY)).toHaveLength(0)
+    // Created 23:30 EST Wed = Thursday 04:30Z: still Wednesday in New York, Thursday in UTC.
+    const late = [t('w', { recurrence: 'weekly', created_at: '2026-01-08T04:30:00.000Z' })]
+    expect(tasksDueOn(late, '2026-01-14', false, NY)).toHaveLength(1)
+  })
+
+  it('monthly tasks use the day of the month, clamped to short months', () => {
+    const m = [t('m', { recurrence: 'monthly', created_at: '2026-01-31T15:00:00.000Z' })]
+    expect(tasksDueOn(m, '2026-02-28', false, NY)).toHaveLength(1)
+    expect(tasksDueOn(m, '2026-02-27', false, NY)).toHaveLength(0)
+    expect(tasksDueOn(m, '2026-03-31', false, NY)).toHaveLength(1)
+  })
+
+  it('plans a digest only on days with something due, with those tasks in the body', () => {
+    const plan = planNotifications({
+      events: [],
+      // Weekly on Wednesdays: only Jan 21 falls inside Jan 15 10:00 .. Jan 22 10:00 EST (Jan 22 digest is Thu).
+      tasks: [t('Water plants', { recurrence: 'weekly' })],
+      prefs: prefs({ task_digest: true }),
+      now: NOW,
+      tz: NY,
+    })
+    expect(plan.map((n) => n.data.day)).toEqual(['2026-01-21'])
+    expect(plan[0].body).toBe('1 task: Water plants')
+  })
+
+  it('no digest when every task is done', () => {
+    const plan = planNotifications({
+      events: [],
+      tasks: [t('x', { recurrence: null, done_ever: true })],
+      prefs: prefs({ task_digest: true }),
+      now: NOW,
+      tz: NY,
+    })
+    expect(plan).toEqual([])
   })
 })

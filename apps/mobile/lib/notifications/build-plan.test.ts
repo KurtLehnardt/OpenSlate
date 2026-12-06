@@ -27,7 +27,7 @@ const row = (over: Partial<EventRecord>): EventRecord =>
     all_day: false,
     location: null,
     color_override: null,
-    reminder_minutes: null,
+    reminder_minutes: 15,
     recurrence_rule: null,
     recurrence_parent_id: null,
     exdates: [],
@@ -90,7 +90,7 @@ describe('buildNotificationPlan (same expansion as the calendar)', () => {
   it('applies the household sleep window and the task digest from task rows', () => {
     const plan = buildNotificationPlan({
       eventRows: [],
-      tasks: [{ id: 't', title: 'Dishes' }],
+      tasks: [{ id: 't', title: 'Dishes', recurrence: 'daily', created_at: '2026-01-01T00:00:00.000Z', completions: [] }],
       prefs: { ...prefs, task_digest: true, task_digest_time: '06:30' },
       household: { ...household, sleep_start: '22:00', sleep_end: '07:00' },
       now: NOW,
@@ -103,11 +103,40 @@ describe('buildNotificationPlan (same expansion as the calendar)', () => {
   it('drops event rows when reminders are off and tasks when the digest is off', () => {
     const plan = buildNotificationPlan({
       eventRows: [row({ start_time: '2026-03-08T09:00:00' })],
-      tasks: [{ id: 't', title: 'x' }],
+      tasks: [{ id: 't', title: 'x', recurrence: null, created_at: '2026-01-01T00:00:00.000Z', completions: [] }],
       prefs: { ...prefs, event_reminders: false, task_digest: false },
       household,
       now: NOW,
     })
     expect(plan).toEqual([])
+  })
+
+  it('feeds completions into the digest: done one-offs and tasks done today drop out', () => {
+    const today = '2026-03-07T14:00:00.000Z' // 09:00 EST today, inside the household day
+    const old = '2026-03-01T14:00:00.000Z'
+    const mk = (id: string, recurrence: string | null, completions: string[]) => ({
+      id,
+      title: id,
+      recurrence,
+      created_at: '2026-01-01T00:00:00.000Z',
+      completions: completions.map((completed_at) => ({ completed_at })),
+    })
+    const plan = buildNotificationPlan({
+      eventRows: [],
+      tasks: [
+        mk('open', null, []),
+        mk('done-oneoff', null, [old]),
+        mk('daily-done-today', 'daily', [today]),
+        mk('daily-done-yesterday', 'daily', [old]),
+      ],
+      prefs: { ...prefs, event_reminders: false, task_digest: true, task_digest_time: '20:00' },
+      household,
+      now: NOW,
+    })
+    // Today (03-07) 20:00 EST digest: only 'open' and the daily task not done today.
+    expect(plan[0].data.day).toBe('2026-03-07')
+    expect(plan[0].body).toBe('2 tasks: open, daily-done-yesterday')
+    // Tomorrow the daily task done today is due again.
+    expect(plan[1].body).toBe('3 tasks: open, daily-done-today, daily-done-yesterday')
   })
 })

@@ -5,6 +5,8 @@ import { ALL_TABLES } from '../db/bus'
 export const RESCHEDULE_TABLES: readonly string[] = [
   'events',
   'tasks',
+  // A completion removes a task from today's digest (and ends a one-off task).
+  'task_completions',
   'notification_prefs',
   // Timezone and sleep window live on the household; member changes rename events' members only.
   'households',

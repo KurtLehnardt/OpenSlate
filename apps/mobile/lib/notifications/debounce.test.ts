@@ -31,7 +31,7 @@ describe('createDebouncer', () => {
 
 describe('affectsNotifications', () => {
   it('reacts to events, tasks, prefs, household and emitAll only', () => {
-    for (const t of ['events', 'tasks', 'notification_prefs', 'households', '*']) expect(affectsNotifications(t)).toBe(true)
-    for (const t of ['lists', 'meals', 'task_completions', 'kv', 'change_log']) expect(affectsNotifications(t)).toBe(false)
+    for (const t of ['events', 'tasks', 'task_completions', 'notification_prefs', 'households', '*']) expect(affectsNotifications(t)).toBe(true)
+    for (const t of ['lists', 'meals', 'kv', 'change_log']) expect(affectsNotifications(t)).toBe(false)
   })
 })

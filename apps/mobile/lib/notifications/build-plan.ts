@@ -5,10 +5,11 @@
  * household timezone, then plans. The hook only fetches the rows and calls
  * this.
  */
-import type { EventRecord, HouseholdRecord, NotificationPrefsRecord, TaskRecord } from '../db/rows'
+import type { EventRecord, HouseholdRecord, NotificationPrefsRecord, TaskCompletionRecord, TaskRecord } from '../db/rows'
 import { expandEventRows } from '../recurrence'
+import { householdDayWindow } from '../taskDay'
 import { toWallClock } from '../wallclock'
-import { DEFAULT_WINDOW_DAYS, planNotifications, type PlannedNotification, type PlannerEvent } from './planner'
+import { DEFAULT_WINDOW_DAYS, planNotifications, type PlannedNotification, type PlannerEvent, type PlannerTask } from './planner'
 
 const DAY_MS = 86_400_000
 /** Reminders can lead their event by days; look this far past the window for events. */
@@ -22,10 +23,15 @@ export function eventWindow(now: Date, tz: string, windowDays = DEFAULT_WINDOW_D
   }
 }
 
+/** A task row with its completions (tasks.listWithCompletions, no `since`). */
+export type PlanTask = Pick<TaskRecord, 'id' | 'title' | 'recurrence' | 'created_at'> & {
+  completions: readonly Pick<TaskCompletionRecord, 'completed_at'>[]
+}
+
 export interface BuildPlanInput {
   /** events.listRange rows for eventWindow(): masters, overrides and single events. */
   eventRows: readonly EventRecord[]
-  tasks: readonly Pick<TaskRecord, 'id' | 'title'>[]
+  tasks: readonly PlanTask[]
   prefs: NotificationPrefsRecord
   household: Pick<HouseholdRecord, 'timezone' | 'sleep_start' | 'sleep_end'>
   now: Date
@@ -47,10 +53,22 @@ export function buildNotificationPlan(input: BuildPlanInput): PlannedNotificatio
     : []
   return planNotifications({
     events,
-    tasks: prefs.task_digest ? input.tasks.map((t) => ({ id: t.id, title: t.title })) : [],
+    tasks: prefs.task_digest ? input.tasks.map((t) => toPlannerTask(t, tz, now)) : [],
     prefs,
     now,
     tz,
     household,
   })
+}
+
+function toPlannerTask(t: PlanTask, tz: string, now: Date): PlannerTask {
+  const day = householdDayWindow(tz, now)
+  return {
+    id: t.id,
+    title: t.title,
+    recurrence: t.recurrence,
+    created_at: t.created_at,
+    done_ever: t.completions.length > 0,
+    done_today: t.completions.some((c) => c.completed_at >= day.startIso && c.completed_at < day.endIso),
+  }
 }

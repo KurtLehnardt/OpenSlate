@@ -3,35 +3,40 @@ import { AppState, type AppStateStatus } from 'react-native'
 import { getRepos } from '../lib/db/client'
 import { subscribe } from '../lib/db/bus'
 import { logError } from '../lib/logger'
-import { buildNotificationPlan, eventWindow } from '../lib/notifications/build-plan'
+import { eventWindow } from '../lib/notifications/build-plan'
 import { affectsNotifications, createDebouncer } from '../lib/notifications/debounce'
-import { notificationScheduler, type Scheduler } from '../lib/notifications/scheduler'
+import { createRescheduler, type RescheduleResult } from '../lib/notifications/reschedule'
+import { nextRescheduleAt } from '../lib/notifications/schedule-timer'
+import { notificationScheduler } from '../lib/notifications/scheduler'
 
 const DEBOUNCE_MS = 1000
 
+const rescheduler = createRescheduler({
+  scheduler: notificationScheduler,
+  // The household timezone comes from the households repo, never the device.
+  async load(now) {
+    const repos = await getRepos()
+    const household = await repos.households.get()
+    if (!household) return null // before onboarding there is nothing to remind about
+    const prefs = await repos.notificationPrefs.get()
+    if (!prefs.event_reminders && !prefs.task_digest) return { prefs, household, eventRows: [], tasks: [] }
+    const win = eventWindow(now, household.timezone)
+    const [eventRows, tasks] = await Promise.all([
+      prefs.event_reminders ? repos.events.listRange(household.id, win.start, win.end) : Promise.resolve([]),
+      prefs.task_digest ? repos.tasks.listWithCompletions(household.id) : Promise.resolve([]),
+    ])
+    return { prefs, household, eventRows, tasks }
+  },
+})
+
 /**
  * Read the database, plan, and replace the OS's pending notifications.
- * Exported for the shell (e.g. to reschedule right after the user grants
- * permission); the hook below calls it for you. The household timezone comes
- * from the households repo, never the device.
+ * Exported for the shell and Settings (e.g. right after the user grants
+ * permission); the hook below calls it for you. Overlapping calls are safe:
+ * only the newest one's result is applied.
  */
-export async function rescheduleNotifications(scheduler: Scheduler = notificationScheduler, now = new Date()): Promise<void> {
-  const repos = await getRepos()
-  const household = await repos.households.get()
-  if (!household) return // before onboarding there is nothing to remind about
-  const prefs = await repos.notificationPrefs.get()
-
-  if (!prefs.event_reminders && !prefs.task_digest) {
-    await scheduler.cancelAll()
-    return
-  }
-
-  const win = eventWindow(now, household.timezone)
-  const [eventRows, tasks] = await Promise.all([
-    prefs.event_reminders ? repos.events.listRange(household.id, win.start, win.end) : Promise.resolve([]),
-    prefs.task_digest ? repos.tasks.list(household.id) : Promise.resolve([]),
-  ])
-  await scheduler.schedulePlan(buildNotificationPlan({ eventRows, tasks, prefs, household, now }))
+export function rescheduleNotifications(now = new Date()): Promise<RescheduleResult> {
+  return rescheduler.run(now)
 }
 
 /**
@@ -44,13 +49,28 @@ export async function rescheduleNotifications(scheduler: Scheduler = notificatio
  * It never asks for permission: scheduling is a no-op until the user has
  * enabled notifications from Settings and granted the OS prompt.
  */
-export function useNotificationScheduler(scheduler: Scheduler = notificationScheduler): void {
+export function useNotificationScheduler(): void {
   useEffect(() => {
-    scheduler.installForegroundHandler()
+    notificationScheduler.installForegroundHandler()
     let active = true
+    let timer: ReturnType<typeof setTimeout> | null = null
+
     const run = () => {
       if (!active) return
-      rescheduleNotifications(scheduler).catch((err) => logError('notifications', err, { step: 'reschedule' }))
+      const now = new Date()
+      rescheduleNotifications(now)
+        .then((result) => {
+          if (!active || result.status === 'stale') return // a newer run owns the timer
+          if (timer) clearTimeout(timer)
+          timer = null
+          if (result.status !== 'scheduled') return // nothing to refill; a db change re-runs us
+          // An always-on iPad never leaves the foreground: refill the 60-slot
+          // plan when its last notification has fired, and roll the window and
+          // the digest at household midnight.
+          const delay = nextRescheduleAt(result.plan, now, result.tz).getTime() - now.getTime()
+          timer = setTimeout(run, delay)
+        })
+        .catch((err) => logError('notifications', err, { step: 'reschedule' }))
     }
     const debounced = createDebouncer(run, DEBOUNCE_MS)
 
@@ -64,9 +84,10 @@ export function useNotificationScheduler(scheduler: Scheduler = notificationSche
 
     return () => {
       active = false
+      if (timer) clearTimeout(timer)
       debounced.cancel()
       unsubscribe()
       sub.remove()
     }
-  }, [scheduler])
+  }, [])
 }

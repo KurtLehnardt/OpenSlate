@@ -15,6 +15,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRepos } from '../../lib/db/client'
 import type { NotificationPrefsRecord } from '../../lib/db/rows'
 import { notificationScheduler, type PermissionState } from '../../lib/notifications/scheduler'
+import { rescheduleNotifications } from '../../hooks/useNotificationScheduler'
 import { useAppTheme } from '../../theme'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
 import { useTwoPane } from '../../components/layout/TwoPane'
@@ -71,17 +72,33 @@ function usePermission(): [PermissionState | null, (p: PermissionState) => void]
   return [permission, setPermission]
 }
 
-function PermissionBanner({ permission }: { permission: PermissionState | null }) {
+function PermissionBanner({
+  permission,
+  onAllow,
+}: {
+  permission: PermissionState | null
+  onAllow: () => void
+}) {
   if (permission === null || permission === 'granted') return null
   const text =
     permission === 'denied'
       ? 'Notifications are turned off for OpenSlate in iPadOS Settings, so no reminders will appear.'
       : permission === 'undetermined'
-        ? 'OpenSlate will ask for permission the first time you turn a reminder on.'
+        ? 'Allow notifications so OpenSlate can remind you of events and tasks, even when the app is closed.'
         : 'Notifications are not available on this device.'
   return (
     <View style={styles.banner} accessibilityRole="alert">
       <Text style={styles.bannerText}>{text}</Text>
+      {permission === 'undetermined' && (
+        <TouchableOpacity
+          style={styles.bannerButton}
+          onPress={onAllow}
+          accessibilityRole="button"
+          accessibilityLabel="Allow notifications"
+        >
+          <Text style={styles.bannerButtonText}>Allow notifications</Text>
+        </TouchableOpacity>
+      )}
       {permission === 'denied' && (
         <TouchableOpacity
           style={styles.bannerButton}
@@ -131,6 +148,16 @@ export default function NotificationPreferencesScreen() {
     [permission, queryClient, setPermission]
   )
 
+  // The OS prompt only ever comes from a user tap: this button, or switching a category on.
+  const allowNotifications = useCallback(async () => {
+    try {
+      setPermission(await notificationScheduler.requestPermission())
+      await rescheduleNotifications()
+    } catch (err) {
+      Alert.alert('Could not enable notifications', err instanceof Error ? err.message : 'Please try again.')
+    }
+  }, [setPermission])
+
   const updatePref = <K extends keyof NotificationPrefs>(key: K, value: NotificationPrefs[K]) => {
     void savePrefs({ [key]: value } as Partial<NotificationPrefs>)
   }
@@ -167,7 +194,7 @@ export default function NotificationPreferencesScreen() {
         </Text>
       )}
 
-      <PermissionBanner permission={permission} />
+      <PermissionBanner permission={permission} onAllow={allowNotifications} />
 
       {saving && (
         <View style={styles.savingBanner}>

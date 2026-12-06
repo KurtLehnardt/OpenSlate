@@ -10,11 +10,14 @@
  *   - Rolling window: fire times in (now, now + windowDays days].
  *   - Cap: at most MAX_NOTIFICATIONS (60). iOS keeps only 64 pending local
  *     notifications; the margin is for anything else the app schedules.
- *   - Event reminder fires `reminder_minutes` before the event (the event's
- *     own value, else prefs.event_reminder_minutes). All-day events remind at
- *     ALL_DAY_REMINDER_TIME on the day itself.
+ *   - Event reminder fires `reminder_minutes` before the event, nothing when
+ *     it is null ("None" in the event form). prefs.event_reminder_minutes is
+ *     only the form's default for NEW events, never applied here. An all-day
+ *     event counts as starting at ALL_DAY_REMINDER_TIME (09:00 household
+ *     time) on its day, so "15 minutes before" fires at 08:45.
  *   - Daily digest at prefs.task_digest_time in the household timezone, one
- *     per day of the window, skipped when there are no tasks.
+ *     per day of the window, listing only the tasks due that day (see
+ *     tasksDueOn) and skipped on days with none.
  *   - Quiet hours: prefs.quiet_hours_start/end when both are set, else the
  *     household's sleep_start/sleep_end. A notification that would fire inside
  *     the window is pushed to the window's end. An event reminder whose pushed
@@ -49,6 +52,17 @@ export interface PlannerEvent {
 export interface PlannerTask {
   id: string
   title: string
+  /**
+   * 'daily' | 'weekly' | 'monthly', or null/'none' for a one-off task.
+   * Undefined means unknown: the task is listed every day.
+   */
+  recurrence?: string | null
+  /** UTC ISO; anchors the weekday (weekly) and day of month (monthly). */
+  created_at?: string | null
+  /** A one-off task that was completed at some point is never listed again. */
+  done_ever?: boolean
+  /** Completed on the household's current day: left out of today's digest. */
+  done_today?: boolean
 }
 
 /** The subset of notification_prefs the planner reads. */
@@ -75,7 +89,13 @@ export interface PlannedNotification {
   fireAt: Date
   title: string
   body: string
-  data: { kind: NotificationKind; eventId?: string; day?: string }
+  data: {
+    kind: NotificationKind
+    eventId?: string
+    day?: string
+    /** expo-router path the root layout opens when the notification is tapped. */
+    url: string
+  }
 }
 
 export interface PlanInput {
@@ -194,6 +214,40 @@ function digestBody(tasks: readonly PlannerTask[]): string {
   return `${tasks.length} ${tasks.length === 1 ? 'task' : 'tasks'}: ${list}`
 }
 
+const weekdayOf = (day: string) => {
+  const [y, m, d] = day.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDay()
+}
+const daysInMonth = (day: string) => {
+  const [y, m] = day.split('-').map(Number)
+  return new Date(Date.UTC(y, m, 0)).getUTCDate()
+}
+
+/**
+ * The tasks worth listing in the digest of `day` ('YYYY-MM-DD', household
+ * zone). Tasks carry no due date, so recurrence says when they come up:
+ * daily every day; weekly on the weekday, monthly on the day of the month
+ * (clamped to the month's last day) of created_at in the household zone; a
+ * one-off (no recurrence) every day until it is completed. A task done on the
+ * household's current day is left out of today's digest.
+ */
+export function tasksDueOn(tasks: readonly PlannerTask[], day: string, isToday: boolean, tz: string): PlannerTask[] {
+  return tasks.filter((t) => {
+    if (isToday && t.done_today) return false
+    if (t.recurrence === undefined) return true
+    if (t.recurrence === null || t.recurrence === 'none' || t.recurrence === '') return !t.done_ever
+    if (t.recurrence === 'daily') return true
+    const created = t.created_at ? new Date(t.created_at) : null
+    if (!created || Number.isNaN(created.getTime())) return true
+    const anchor = toWallClock(created, tz).slice(0, 10)
+    if (t.recurrence === 'weekly') return weekdayOf(anchor) === weekdayOf(day)
+    if (t.recurrence === 'monthly') {
+      return Math.min(Number(anchor.slice(8, 10)), daysInMonth(day)) === Number(day.slice(8, 10))
+    }
+    return true
+  })
+}
+
 /** Plan up to `limit` notifications, earliest first. Never throws on bad rows; it skips them. */
 export function planNotifications(input: PlanInput): PlannedNotification[] {
   const { events, tasks, prefs, now, tz } = input
@@ -210,16 +264,18 @@ export function planNotifications(input: PlanInput): PlannedNotification[] {
     for (const ev of events) {
       try {
         const id = `event:${ev.id}:${ev.start_time}`
+        // null = no reminder ("None"), for timed and all-day events alike.
+        if (ev.reminder_minutes === null || ev.reminder_minutes === undefined) continue
+        const lead = Math.max(0, ev.reminder_minutes)
         let fire: Date
         let deadline: number
-        let lead = 0
         if (ev.all_day) {
           const day = ev.start_time.slice(0, 10)
-          fire = parseWallClock(`${day}T${ALL_DAY_REMINDER_TIME}:00`, tz)
+          const nominal = parseWallClock(`${day}T${ALL_DAY_REMINDER_TIME}:00`, tz)
+          fire = new Date(nominal.getTime() - lead * MINUTE_MS)
           deadline = parseWallClock(`${addDays(day, 1)}T00:00:00`, tz).getTime()
         } else {
           const start = parseWallClock(ev.start_time, tz)
-          lead = Math.max(0, ev.reminder_minutes ?? prefs.event_reminder_minutes)
           fire = new Date(start.getTime() - lead * MINUTE_MS)
           deadline = start.getTime()
         }
@@ -232,7 +288,7 @@ export function planNotifications(input: PlanInput): PlannedNotification[] {
           fireAt: pushed,
           title: ev.title,
           body: eventBody(ev, lead),
-          data: { kind: 'event', eventId: ev.id },
+          data: { kind: 'event', eventId: ev.id, url: `/event/${ev.id}` },
         })
       } catch {
         // A malformed wall-clock string or zone must not take the others down.
@@ -243,14 +299,21 @@ export function planNotifications(input: PlanInput): PlannedNotification[] {
   if (prefs.task_digest && tasks.length > 0) {
     const digestMinutes = parseTimeOfDay(prefs.task_digest_time) ?? parseTimeOfDay(DEFAULT_DIGEST_TIME)!
     const today = toWallClock(now, tz).slice(0, 10)
-    const body = digestBody(tasks)
     // windowDays + 1 days cover a window that ends mid-day; inWindow trims.
     for (let i = 0; i <= windowDays; i++) {
       const day = addDays(today, i)
       const fire = afterQuietHours(parseWallClock(atTime(day, digestMinutes), tz), quiet, tz)
       if (fire.getTime() <= nowMs || !inWindow(fire)) continue
+      const due = tasksDueOn(tasks, day, day === today, tz)
+      if (due.length === 0) continue
       const id = `digest:${day}`
-      byId.set(id, { id, fireAt: fire, title: 'Tasks for today', body, data: { kind: 'digest', day } })
+      byId.set(id, {
+        id,
+        fireAt: fire,
+        title: 'Tasks for today',
+        body: digestBody(due),
+        data: { kind: 'digest', day, url: '/(tabs)/tasks' },
+      })
     }
   }
 
