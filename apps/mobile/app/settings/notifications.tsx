@@ -8,10 +8,14 @@ import {
   ScrollView,
   ActivityIndicator,
   Alert,
+  AppState,
+  Linking,
 } from 'react-native'
-import { supabase } from '../../lib/supabase'
-import { useHousehold } from '../../contexts/HouseholdContext'
-import { queueMutation } from '../../lib/offline-queue'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { getRepos } from '../../lib/db/client'
+import type { NotificationPrefsRecord } from '../../lib/db/rows'
+import { notificationScheduler, type PermissionState } from '../../lib/notifications/scheduler'
+import { rescheduleNotifications } from '../../hooks/useNotificationScheduler'
 import { useAppTheme } from '../../theme'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
 import { useTwoPane } from '../../components/layout/TwoPane'
@@ -21,23 +25,17 @@ import { breakpoint as breakpointFor } from '../../lib/layout'
 
 const REMINDER_OPTIONS = [5, 10, 15, 30, 60]
 
-interface NotificationPrefs {
-  event_reminders: boolean
-  event_reminder_minutes: number
-  task_digest: boolean
-  task_digest_time: string
-  quiet_hours_start: string | null
-  quiet_hours_end: string | null
-}
+type NotificationPrefs = Pick<
+  NotificationPrefsRecord,
+  | 'event_reminders'
+  | 'event_reminder_minutes'
+  | 'task_digest'
+  | 'task_digest_time'
+  | 'quiet_hours_start'
+  | 'quiet_hours_end'
+>
 
-const DEFAULT_PREFS: NotificationPrefs = {
-  event_reminders: true,
-  event_reminder_minutes: 15,
-  task_digest: true,
-  task_digest_time: '08:00',
-  quiet_hours_start: null,
-  quiet_hours_end: null,
-}
+const PREFS_KEY = ['notification-prefs'] as const
 
 const HOUR_OPTIONS = Array.from({ length: 24 }, (_, i) => {
   const h = i.toString().padStart(2, '0')
@@ -54,97 +52,128 @@ function ChipScroller({ wrap, children }: { wrap: boolean; children: React.React
   )
 }
 
+/** The OS permission, re-read whenever the app comes back to the foreground (e.g. from Settings). */
+function usePermission(): [PermissionState | null, (p: PermissionState) => void] {
+  const [permission, setPermission] = useState<PermissionState | null>(null)
+  useEffect(() => {
+    let alive = true
+    const read = () => {
+      void notificationScheduler.getPermission().then((p) => alive && setPermission(p))
+    }
+    read()
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') read()
+    })
+    return () => {
+      alive = false
+      sub.remove()
+    }
+  }, [])
+  return [permission, setPermission]
+}
+
+function PermissionBanner({
+  permission,
+  onAllow,
+}: {
+  permission: PermissionState | null
+  onAllow: () => void
+}) {
+  if (permission === null || permission === 'granted') return null
+  const text =
+    permission === 'denied'
+      ? 'Notifications are turned off for OpenSlate in iPadOS Settings, so no reminders will appear.'
+      : permission === 'undetermined'
+        ? 'Allow notifications so OpenSlate can remind you of events and tasks, even when the app is closed.'
+        : 'Notifications are not available on this device.'
+  return (
+    <View style={styles.banner} accessibilityRole="alert">
+      <Text style={styles.bannerText}>{text}</Text>
+      {permission === 'undetermined' && (
+        <TouchableOpacity
+          style={styles.bannerButton}
+          onPress={onAllow}
+          accessibilityRole="button"
+          accessibilityLabel="Allow notifications"
+        >
+          <Text style={styles.bannerButtonText}>Allow notifications</Text>
+        </TouchableOpacity>
+      )}
+      {permission === 'denied' && (
+        <TouchableOpacity
+          style={styles.bannerButton}
+          onPress={() => void Linking.openSettings()}
+          accessibilityRole="button"
+          accessibilityLabel="Open Settings"
+        >
+          <Text style={styles.bannerButtonText}>Open Settings</Text>
+        </TouchableOpacity>
+      )}
+    </View>
+  )
+}
+
 export default function NotificationPreferencesScreen() {
   const { accent } = useAppTheme()
   const { width: windowWidth } = useBreakpoint()
   const wrapChips = breakpointFor(usePaneWidth() ?? windowWidth) !== 'compact'
-  const { currentMember } = useHousehold()
   const { isSplit } = useTwoPane()
-  const [prefs, setPrefs] = useState<NotificationPrefs>(DEFAULT_PREFS)
-  const [loading, setLoading] = useState(true)
+  const queryClient = useQueryClient()
+  const [permission, setPermission] = usePermission()
   const [saving, setSaving] = useState(false)
-  const [quietHoursEnabled, setQuietHoursEnabled] = useState(false)
 
-  const fetchPrefs = useCallback(async () => {
-    if (!currentMember) return
+  const { data: prefs, isLoading } = useQuery({
+    queryKey: PREFS_KEY,
+    queryFn: async (): Promise<NotificationPrefs> => (await getRepos()).notificationPrefs.get(),
+  })
+  const loading = isLoading || !prefs
+  const quietHoursEnabled = !!prefs?.quiet_hours_start && !!prefs?.quiet_hours_end
 
-    const { data } = await supabase
-      .from('notification_preferences')
-      .select('*')
-      .eq('member_id', currentMember.id)
-      .single()
+  const savePrefs = useCallback(
+    async (patch: Partial<NotificationPrefs>) => {
+      setSaving(true)
+      try {
+        // Ask the OS only because the user just switched a category on.
+        if ((patch.event_reminders === true || patch.task_digest === true) && permission !== 'granted') {
+          setPermission(await notificationScheduler.requestPermission())
+        }
+        const saved = await (await getRepos()).notificationPrefs.update(patch)
+        queryClient.setQueryData(PREFS_KEY, saved)
+      } catch (err) {
+        Alert.alert('Could not save preferences', err instanceof Error ? err.message : 'Please try again.')
+      } finally {
+        setSaving(false)
+      }
+    },
+    [permission, queryClient, setPermission]
+  )
 
-    if (data) {
-      setPrefs({
-        event_reminders: data.event_reminders,
-        event_reminder_minutes: data.event_reminder_minutes,
-        task_digest: data.task_digest,
-        task_digest_time: data.task_digest_time,
-        quiet_hours_start: data.quiet_hours_start,
-        quiet_hours_end: data.quiet_hours_end,
-      })
-      setQuietHoursEnabled(!!data.quiet_hours_start && !!data.quiet_hours_end)
-    }
-    setLoading(false)
-  }, [currentMember])
-
-  useEffect(() => {
-    fetchPrefs()
-  }, [fetchPrefs])
-
-  const savePrefs = async (updated: NotificationPrefs) => {
-    if (!currentMember) return
-
-    const previous = prefs
-    setSaving(true)
-    setPrefs(updated)
-
-    const payload = {
-      member_id: currentMember.id,
-      ...updated,
-    }
-
+  // The OS prompt only ever comes from a user tap: this button, or switching a category on.
+  const allowNotifications = useCallback(async () => {
     try {
-      await queueMutation('notification_preferences', 'upsert', payload)
+      setPermission(await notificationScheduler.requestPermission())
+      await rescheduleNotifications()
     } catch (err) {
-      // Roll the optimistic toggle back so the switch does not lie about
-      // a preference that never reached the server.
-      setPrefs(previous)
-      Alert.alert(
-        'Could not save preferences',
-        err instanceof Error ? err.message : 'Please try again.'
-      )
-    } finally {
-      setSaving(false)
+      Alert.alert('Could not enable notifications', err instanceof Error ? err.message : 'Please try again.')
     }
-  }
+  }, [setPermission])
 
-  const updatePref = <K extends keyof NotificationPrefs>(
-    key: K,
-    value: NotificationPrefs[K]
-  ) => {
-    const updated = { ...prefs, [key]: value }
-    savePrefs(updated)
+  const updatePref = <K extends keyof NotificationPrefs>(key: K, value: NotificationPrefs[K]) => {
+    void savePrefs({ [key]: value } as Partial<NotificationPrefs>)
   }
 
   const toggleQuietHours = (enabled: boolean) => {
-    setQuietHoursEnabled(enabled)
-    if (enabled) {
-      savePrefs({
-        ...prefs,
-        quiet_hours_start: prefs.quiet_hours_start || '22:00',
-        quiet_hours_end: prefs.quiet_hours_end || '07:00',
-      })
-    } else {
-      savePrefs({
-        ...prefs,
-        quiet_hours_start: null,
-        quiet_hours_end: null,
-      })
-    }
+    void savePrefs(
+      enabled
+        ? {
+            quiet_hours_start: prefs?.quiet_hours_start || '22:00',
+            quiet_hours_end: prefs?.quiet_hours_end || '07:00',
+          }
+        : { quiet_hours_start: null, quiet_hours_end: null }
+    )
   }
 
-  if (loading) {
+  if (loading || !prefs) {
     return (
       <View style={styles.centered}>
         <ActivityIndicator size="large" color={accent} />
@@ -164,6 +193,8 @@ export default function NotificationPreferencesScreen() {
           Notification Preferences
         </Text>
       )}
+
+      <PermissionBanner permission={permission} onAllow={allowNotifications} />
 
       {saving && (
         <View style={styles.savingBanner}>
@@ -274,6 +305,10 @@ export default function NotificationPreferencesScreen() {
             accessibilityLabel="Toggle quiet hours"
           />
         </View>
+        <Text style={styles.hint}>
+          Reminders that fall inside quiet hours wait until they end. With quiet hours off, your household sleep hours
+          apply when set.
+        </Text>
 
         {quietHoursEnabled && (
           <View style={styles.optionGroup}>
@@ -376,6 +411,30 @@ const styles = StyleSheet.create({
   savingText: {
     fontSize: 13,
   },
+  banner: {
+    backgroundColor: '#FEF3C7',
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 16,
+    gap: 12,
+  },
+  bannerText: {
+    fontSize: 15,
+    color: '#92400E',
+  },
+  bannerButton: {
+    alignSelf: 'flex-start',
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 16,
+    borderRadius: 20,
+    backgroundColor: '#F59E0B',
+  },
+  bannerButtonText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#fff',
+  },
   section: {
     backgroundColor: '#fff',
     borderRadius: 12,
@@ -406,6 +465,11 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: '#888',
     marginBottom: 8,
+  },
+  hint: {
+    fontSize: 13,
+    color: '#888',
+    marginTop: 4,
   },
   optionGroup: {
     marginTop: 12,

@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useMemo, useRef } from 'react'
+import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import {
   View,
   Text,
@@ -14,6 +14,8 @@ import {
   findNodeHandle,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
+import { useQuery } from '@tanstack/react-query'
+import { getRepos } from '../../lib/db/client'
 import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
 import { ScreenContainer } from '../layout/ScreenContainer'
 import {
@@ -141,6 +143,20 @@ export default function EventForm({
   const [reminderMinutes, setReminderMinutes] = useState<number | null>(
     initialValues?.reminder_minutes ?? null
   )
+
+  // A NEW event starts with the reminder lead from Settings (when reminders
+  // are on) until the user picks one themselves; "None" stays available.
+  const reminderTouched = useRef(false)
+  const { data: notificationPrefs } = useQuery({
+    queryKey: ['notification-prefs'],
+    queryFn: async () => (await getRepos()).notificationPrefs.get(),
+    enabled: !isEditing,
+  })
+  useEffect(() => {
+    if (isEditing || reminderTouched.current || !notificationPrefs?.event_reminders) return
+    if (initialValues?.reminder_minutes != null) return
+    setReminderMinutes(notificationPrefs.event_reminder_minutes)
+  }, [isEditing, notificationPrefs, initialValues?.reminder_minutes])
 
   // Picker state — only one open at a time to prevent overlap on small screens
   const [showStartTimePicker, setShowStartTimePicker] = useState(false)
@@ -672,6 +688,7 @@ export default function EventForm({
                     key={opt.label}
                     style={[styles.optionItem, selected && { backgroundColor: colors.primaryLight }]}
                     onPress={() => {
+                      reminderTouched.current = true
                       setReminderMinutes(opt.value)
                       setShowReminderPicker(false)
                     }}
