@@ -28,7 +28,8 @@
  *     lib/db for it.
  *
  * ---------------------------------------------------------------------------
- * Sync readiness (CloudKit, not built yet)
+ * Sync readiness (no sync is built; a later, optional, user-provided
+ * Supabase sync reads change_log)
  * ---------------------------------------------------------------------------
  * Every syncable table carries created_at + updated_at. A single AFTER UPDATE
  * trigger per table (a) bumps updated_at to now when the statement did not
@@ -60,9 +61,9 @@
  *      Collapse by (table_name, row_id) keeping the last op. For 'I'/'U' read
  *      the current row from table_name and upsert it (treat 'I' and 'U'
  *      alike: compaction may have folded an 'I' into a later 'U'; the row may
- *      since have been deleted -- the later 'D' wins); for 'D' send a CloudKit
- *      delete for that record name, tolerating "unknown record".
- *   2. Push to CloudKit (record name = row id, record type = table name).
+ *      since have been deleted -- the later 'D' wins); for 'D' send a Supabase
+ *      delete for that row id, tolerating "row not found".
+ *   2. Push to the user's Supabase project (table = table_name, primary key = row id).
  *   3. Ack:           DELETE FROM change_log WHERE seq <= :high
  *      Rows appended while pushing have seq > :high and survive the ack.
  *   Applying *remote* changes must not echo them back: do the writes, then

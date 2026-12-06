@@ -10,7 +10,9 @@ import {
   MAX_CELL_EVENTS,
   monthCellMode,
   monthMasterWidth,
+  localDayStart,
   monthQueryRange,
+  weekQueryRange,
   monthRowHeight,
   monthRowMinHeight,
   rangeCovers,
@@ -115,6 +117,25 @@ describe('monthQueryRange', () => {
 
   it('does not depend on the day within the month', () => {
     expect(monthQueryRange(new Date(2026, 5, 1))).toEqual(monthQueryRange(new Date(2026, 5, 30)))
+  })
+})
+
+describe('weekQueryRange', () => {
+  it('covers all seven days: Sunday 00:00 up to (excluding) the next Sunday 00:00', () => {
+    expect(weekQueryRange(new Date(2026, 2, 8))).toEqual({ start: '2026-03-08T00:00:00', end: '2026-03-15T00:00:00' })
+  })
+
+  it('includes a Saturday evening event (end is exclusive, so +7 days)', () => {
+    const r = weekQueryRange(new Date(2026, 10, 1))
+    const saturdayEvening = '2026-11-07T19:00:00'
+    expect(saturdayEvening >= r.start && saturdayEvening < r.end).toBe(true)
+  })
+})
+
+describe('localDayStart', () => {
+  it('uses the displayed date fields, never the UTC date', () => {
+    expect(localDayStart(new Date(2026, 0, 1, 23, 30))).toBe('2026-01-01T00:00:00')
+    expect(localDayStart(new Date(2026, 0, 1, 0, 30))).toBe('2026-01-01T00:00:00')
   })
 })
 

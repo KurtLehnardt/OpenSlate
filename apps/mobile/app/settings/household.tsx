@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useMemo, useRef, useState } from 'react'
 import {
   View,
   Text,
@@ -10,9 +10,14 @@ import {
   ActivityIndicator,
 } from 'react-native'
 import { useHousehold, Member } from '../../contexts/HouseholdContext'
+import { AddMemberModal } from '../../components/household/AddMemberModal'
 import { ParentalLock } from '../../components/ParentalLock'
-import { InviteMemberModal } from '../../components/household/InviteMemberModal'
-import { queueMutation } from '../../lib/offline-queue'
+import { isAdminMember } from '../../lib/pin-guard'
+import { PinNoticeBanner } from '../../components/PinNoticeBanner'
+import { getRepos } from '../../lib/db/client'
+import type { Patch } from '../../lib/db/repos/types'
+import type { HouseholdRecord } from '../../lib/db/rows'
+import { deviceTimeZone } from '../../lib/wallclock'
 import { useAppTheme } from '../../theme'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
 import { useTwoPane } from '../../components/layout/TwoPane'
@@ -38,7 +43,7 @@ const TIMEZONE_OPTIONS = [
 const DURATION_OPTIONS = [15, 30, 45, 60, 90, 120]
 
 export default function HouseholdSettingsScreen() {
-  const { household, members, currentMember, refresh } = useHousehold()
+  const { household, members, currentMember, isAdmin } = useHousehold()
   const { accent, colors } = useAppTheme()
   const { width: windowWidth } = useBreakpoint()
   // Chips wrap from medium up; compact keeps the horizontal scroller.
@@ -48,12 +53,12 @@ export default function HouseholdSettingsScreen() {
     ((household?.settings as Record<string, unknown> | null)?.default_event_duration as
       | number
       | undefined) ?? 60
-  // Follows realtime household updates while the form is clean; keeps the
+  // Follows local household updates while the form is clean; keeps the
   // user's edits while it is dirty.
   const serverValues = useMemo(
     () => ({
       name: household?.name ?? '',
-      timezone: household?.timezone ?? 'America/New_York',
+      timezone: household?.timezone ?? deviceTimeZone(),
       defaultDuration: serverDuration,
     }),
     [household?.name, household?.timezone, serverDuration]
@@ -64,12 +69,30 @@ export default function HouseholdSettingsScreen() {
   const setTimezone = (v: string) => set({ timezone: v })
   const setDefaultDuration = (v: number) => set({ defaultDuration: v })
   const [saving, setSaving] = useState(false)
-  const [showInviteLock, setShowInviteLock] = useState(false)
-  const [showInviteForm, setShowInviteForm] = useState(false)
-
-  const isAdmin = currentMember?.role === 'admin'
+  const [showAddForm, setShowAddForm] = useState(false)
+  // What the parental lock is guarding right now (null = lock closed). Every
+  // admin action goes through it, and the role is re-checked when the action
+  // runs (memberRef), not only by hiding its button.
+  const [lockIntent, setLockIntent] = useState<
+    { type: 'add' } | { type: 'save' } | { type: 'remove'; member: Member } | null
+  >(null)
+  const memberRef = useRef(currentMember)
+  memberRef.current = currentMember
+  const adminNow = () => isAdminMember(memberRef.current)
+  const requestAdmin = (intent: NonNullable<typeof lockIntent>) => {
+    if (adminNow()) setLockIntent(intent)
+  }
+  // The stored zone may be one the short list does not offer (set from the
+  // device at onboarding); keep it selectable.
+  const timezoneOptions = useMemo(() => {
+    const extra = [household?.timezone, timezone].filter(
+      (tz): tz is string => !!tz && !TIMEZONE_OPTIONS.includes(tz)
+    )
+    return [...new Set(extra), ...TIMEZONE_OPTIONS]
+  }, [household?.timezone, timezone])
 
   const handleSave = async () => {
+    if (!adminNow()) return
     if (!household || !name.trim()) {
       Alert.alert('Error', 'Household name is required.')
       return
@@ -84,21 +107,21 @@ export default function HouseholdSettingsScreen() {
 
     setSaving(true)
 
-    const payload: Record<string, unknown> = {}
-    if (changes.name !== undefined) payload.name = changes.name
-    if (changes.timezone !== undefined) payload.timezone = changes.timezone
+    const patch: Patch<HouseholdRecord> = {}
+    if (changes.name !== undefined) patch.name = changes.name
+    if (changes.timezone !== undefined) patch.timezone = changes.timezone
+    // Merged into the stored settings (json_patch), so other keys are kept.
     if (changes.defaultDuration !== undefined) {
-      payload.settings = {
-        ...((household.settings as Record<string, unknown>) ?? {}),
-        default_event_duration: changes.defaultDuration,
-      }
+      patch.settings = { default_event_duration: changes.defaultDuration }
     }
 
     try {
-      await queueMutation('households', 'update', payload, { id: household.id })
+      // The repo emits on the db bus, which refreshes HouseholdContext.
+      const repos = await getRepos()
+      const updated = await repos.households.update(patch)
+      if (!updated) throw new Error('No household found.')
       saved(changes)
-      await refresh()
-      Alert.alert('Saved', 'Household settings updated. Changes will sync when online if needed.')
+      Alert.alert('Saved', 'Household settings updated.')
     } catch (err) {
       Alert.alert(
         'Could not save settings',
@@ -131,38 +154,71 @@ export default function HouseholdSettingsScreen() {
     }
   }
 
+  const confirmRemove = (member: Member) => {
+    Alert.alert(
+      `Remove ${member.name}?`,
+      'Their profile is hidden from the household. Completed tasks and earned stars are kept.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: async () => {
+            if (!adminNow()) return
+            try {
+              const repos = await getRepos()
+              await repos.members.softDelete(member.id)
+            } catch (err) {
+              Alert.alert(
+                'Could not remove member',
+                err instanceof Error ? err.message : 'Please try again.'
+              )
+            }
+          },
+        },
+      ]
+    )
+  }
+
   const renderMember = ({ item }: { item: Member }) => (
-    <View
-      style={styles.memberRow}
-      accessible
-      accessibilityLabel={`${item.name}, ${roleLabel(item.role)}`}
-    >
-      <View style={[styles.memberAvatar, { backgroundColor: item.color ?? colors.textTertiary }]}>
-        <Text style={styles.memberInitial}>{item.name[0].toUpperCase()}</Text>
-      </View>
-      <View style={styles.memberInfo}>
-        <Text style={styles.memberName}>
-          {item.name}
-          {item.id === currentMember?.id ? ' (You)' : ''}
-        </Text>
-        {item.email ? (
-          <Text style={styles.memberEmail} numberOfLines={1}>
-            {item.email}
+    <View style={styles.memberRow}>
+      <View
+        style={styles.memberMain}
+        accessible
+        accessibilityLabel={`${item.name}, ${roleLabel(item.role)}`}
+      >
+        <View style={[styles.memberAvatar, { backgroundColor: item.color ?? colors.textTertiary }]}>
+          <Text style={styles.memberInitial}>{(item.name.trim()[0] ?? '?').toUpperCase()}</Text>
+        </View>
+        <View style={styles.memberInfo}>
+          <Text style={styles.memberName}>
+            {item.name}
+            {item.id === currentMember?.id ? ' (You)' : ''}
           </Text>
-        ) : null}
+        </View>
+        <View style={[styles.roleBadge, { backgroundColor: roleColor(item.role) + '20' }]}>
+          <Text style={[styles.roleText, { color: roleColor(item.role) }]}>
+            {roleLabel(item.role)}
+          </Text>
+        </View>
       </View>
-      <View style={[styles.roleBadge, { backgroundColor: roleColor(item.role) + '20' }]}>
-        <Text style={[styles.roleText, { color: roleColor(item.role) }]}>
-          {roleLabel(item.role)}
-        </Text>
-      </View>
+      {isAdmin && item.id !== currentMember?.id && (
+        <TouchableOpacity
+          style={styles.removeButton}
+          onPress={() => requestAdmin({ type: 'remove', member: item })}
+          accessibilityLabel={`Remove ${item.name}`}
+          accessibilityRole="button"
+        >
+          <Text style={[styles.removeText, { color: colors.danger }]}>Remove</Text>
+        </TouchableOpacity>
+      )}
     </View>
   )
 
   const timezoneChips = (
     <View style={styles.chipRow}>
-    {TIMEZONE_OPTIONS.map((tz) => {
-      const shortLabel = tz.split('/').pop()?.replace('_', ' ') ?? tz
+    {timezoneOptions.map((tz) => {
+      const shortLabel = tz.split('/').pop()?.replace(/_/g, ' ') ?? tz
       return (
         <TouchableOpacity
           key={tz}
@@ -203,6 +259,7 @@ export default function HouseholdSettingsScreen() {
           Household Settings
         </Text>
       )}
+      <PinNoticeBanner />
       {/* Household Name */}
       <View style={styles.field}>
         <Text style={styles.label}>Household Name</Text>
@@ -263,7 +320,7 @@ export default function HouseholdSettingsScreen() {
       {isAdmin && (
         <TouchableOpacity
           style={[styles.saveButton, { backgroundColor: accent }, (!hasChanges || saving) && styles.saveDisabled]}
-          onPress={handleSave}
+          onPress={() => requestAdmin({ type: 'save' })}
           disabled={!hasChanges || saving}
           accessibilityLabel="Save household settings"
           accessibilityRole="button"
@@ -283,11 +340,11 @@ export default function HouseholdSettingsScreen() {
           {isAdmin && (
             <TouchableOpacity
               style={[styles.inviteButton, { backgroundColor: colors.primaryLight }]}
-              onPress={() => setShowInviteLock(true)}
-              accessibilityLabel="Invite a new member"
+              onPress={() => requestAdmin({ type: 'add' })}
+              accessibilityLabel="Add a member"
               accessibilityRole="button"
             >
-              <Text style={[styles.inviteButtonText, { color: accent }]}>+ Invite</Text>
+              <Text style={[styles.inviteButtonText, { color: accent }]}>+ Add</Text>
             </TouchableOpacity>
           )}
         </View>
@@ -298,18 +355,24 @@ export default function HouseholdSettingsScreen() {
       </View>
 
       <ParentalLock
-        visible={showInviteLock}
-        title="Invite Member"
+        visible={lockIntent !== null}
+        title={lockIntent?.type === 'add' ? 'Add Member' : lockIntent?.type === 'remove' ? 'Remove Member' : 'Save Settings'}
+        // ParentalLock calls back after its modal is dismissed, so opening the
+        // Add Member modal or a confirmation alert here is safe on iOS.
         onUnlock={() => {
-          setShowInviteLock(false)
-          setShowInviteForm(true)
+          const intent = lockIntent
+          setLockIntent(null)
+          if (!intent || !adminNow()) return
+          if (intent.type === 'add') setShowAddForm(true)
+          else if (intent.type === 'save') void handleSave()
+          else confirmRemove(intent.member)
         }}
-        onCancel={() => setShowInviteLock(false)}
+        onCancel={() => setLockIntent(null)}
       />
 
-      <InviteMemberModal
-        visible={showInviteForm}
-        onClose={() => setShowInviteForm(false)}
+      <AddMemberModal
+        visible={showAddForm}
+        onClose={() => setShowAddForm(false)}
       />
     </ScrollView>
     </ScreenContainer>
@@ -445,10 +508,20 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#1a1a1a',
   },
-  memberEmail: {
-    fontSize: 12,
-    color: '#888',
-    marginTop: 2,
+  memberMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  removeButton: {
+    marginLeft: 8,
+    paddingHorizontal: 10,
+    minHeight: 44,
+    justifyContent: 'center',
+  },
+  removeText: {
+    fontSize: 14,
+    fontWeight: '600',
   },
   roleBadge: {
     paddingHorizontal: 10,

@@ -1,35 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react'
-import {
-  View,
-  Text,
-  TouchableOpacity,
-  StyleSheet,
-  ScrollView,
-  Alert,
-  Platform,
-  Modal,
-  TextInput,
-  ActivityIndicator,
-  Keyboard,
-} from 'react-native'
+import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Keyboard } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
 import Constants from 'expo-constants'
 import { Ionicons } from '@expo/vector-icons'
-import { useAuth } from '../../../contexts/AuthContext'
 import { useHousehold } from '../../../contexts/HouseholdContext'
-import { supabase } from '../../../lib/supabase'
 import { useAppTheme } from '../../../theme'
-import { OfflineQueueBanner } from '../../../components/OfflineQueueBanner'
 import { ScreenContainer } from '../../../components/layout/ScreenContainer'
 import { TwoPane, useTwoPane } from '../../../components/layout/TwoPane'
+import { MemberPickerSheet } from '../../../components/household/MemberPickerSheet'
+import { PinNoticeBanner } from '../../../components/PinNoticeBanner'
 import { DETAIL_MIN_WIDTH } from '../../../lib/layout'
 import ProfileScreen from '../../settings/profile'
 import HouseholdSettingsScreen from '../../settings/household'
 import NotificationPreferencesScreen from '../../settings/notifications'
-
-/** The word the user has to type out before the account is destroyed. */
-const DELETE_CONFIRMATION = 'DELETE'
 
 /** The split layout starts at the expanded breakpoint (900): master + DETAIL_MIN_WIDTH. */
 const EXPANDED_MIN_WIDTH = 900
@@ -58,6 +42,8 @@ interface MenuItem {
   detail?: DetailKey
   onPress?: () => void
   destructive?: boolean
+  /** Shown but not tappable (a feature that a later task adds). */
+  placeholder?: boolean
 }
 
 interface MenuSection {
@@ -67,12 +53,9 @@ interface MenuSection {
 
 export default function MoreScreen() {
   const router = useRouter()
-  const { user, signOut } = useAuth()
   const { currentMember, household } = useHousehold()
-  const { accent, colors } = useAppTheme()
-  const [showDeleteModal, setShowDeleteModal] = useState(false)
-  const [deleteConfirmText, setDeleteConfirmText] = useState('')
-  const [deleting, setDeleting] = useState(false)
+  const { colors } = useAppTheme()
+  const [showMemberPicker, setShowMemberPicker] = useState(false)
   const [selected, setSelected] = useState<DetailKey>('profile')
   // Detail screens mount on first visit and then stay mounted (hidden), so
   // unsaved edits survive switching between rows.
@@ -93,88 +76,20 @@ export default function MoreScreen() {
   const appVersion =
     Constants.expoConfig?.version ?? Constants.manifest2?.extra?.expoClient?.version ?? '1.0.0'
 
-  const handleSignOut = () => {
-    Alert.alert('Sign Out', 'Are you sure you want to sign out?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Sign Out',
-        style: 'destructive',
-        onPress: () => {
-          signOut()
-        },
-      },
-    ])
-  }
-
-  const performDelete = async () => {
-    if (deleting) return
-    setDeleting(true)
-    try {
-      const { error } = await supabase.functions.invoke('delete-account')
-      if (error) throw error
-      setShowDeleteModal(false)
-      setDeleteConfirmText('')
-      await signOut()
-    } catch {
-      Alert.alert('Error', 'Failed to delete account. Please try again.')
-    } finally {
-      setDeleting(false)
-    }
-  }
-
-  /**
-   * The second dialog used to say `Type "DELETE" to confirm` while offering
-   * nothing to type into — it was just another button, so the confirmation was
-   * theatre. iOS gets a real Alert.prompt; Android has no prompt API, so it
-   * gets a modal with an actual text field.
-   */
-  const handleDeleteAccount = () => {
-    const title = 'Delete Account'
-    const message = `This is permanent and cannot be undone. All your data will be deleted.\n\nType ${DELETE_CONFIRMATION} to confirm.`
-
-    if (Platform.OS === 'ios') {
-      Alert.prompt(
-        title,
-        message,
-        [
-          { text: 'Cancel', style: 'cancel' },
-          {
-            text: 'Delete Account',
-            style: 'destructive',
-            onPress: (value?: string) => {
-              if (value?.trim().toUpperCase() !== DELETE_CONFIRMATION) {
-                Alert.alert(
-                  'Account not deleted',
-                  `You need to type ${DELETE_CONFIRMATION} exactly to confirm.`
-                )
-                return
-              }
-              performDelete()
-            },
-          },
-        ],
-        'plain-text'
-      )
-      return
-    }
-
-    setDeleteConfirmText('')
-    setShowDeleteModal(true)
-  }
-
   const sections: MenuSection[] = [
     {
-      title: 'Account',
+      title: 'Profile',
       items: [
         {
-          label: 'Profile',
-          subtitle: currentMember?.name ?? user?.email ?? '',
-          route: '/settings/profile',
-          detail: 'profile',
+          label: 'Switch profile',
+          subtitle: currentMember ? `Using OpenSlate as ${currentMember.name}` : 'Choose who is using this device',
+          onPress: () => setShowMemberPicker(true),
         },
         {
-          label: 'Sign Out',
-          onPress: handleSignOut,
+          label: 'Profile',
+          subtitle: currentMember?.name ?? '',
+          route: '/settings/profile',
+          detail: 'profile',
         },
       ],
     },
@@ -182,7 +97,7 @@ export default function MoreScreen() {
       title: 'Household',
       items: [
         {
-          label: 'Household Settings',
+          label: 'Household',
           subtitle: household?.name ?? '',
           route: '/settings/household',
           detail: 'household',
@@ -193,7 +108,7 @@ export default function MoreScreen() {
       title: 'Notifications',
       items: [
         {
-          label: 'Notification Preferences',
+          label: 'Notifications',
           subtitle: 'Reminders, digest, quiet hours',
           route: '/settings/notifications',
           detail: 'notifications',
@@ -211,12 +126,19 @@ export default function MoreScreen() {
       ],
     },
     {
-      title: 'Devices',
+      title: 'Security & Data',
       items: [
         {
-          label: 'Wall Display',
-          subtitle: 'View your household display URL',
-          route: '/devices',
+          label: 'Parental PIN',
+          subtitle: 'Set, change or reset the PIN',
+          route: '/settings/security',
+        },
+        // TODO(backup task): replace this placeholder with a link to
+        // app/settings/data (backup, restore and erase).
+        {
+          label: 'Backup & Restore',
+          subtitle: 'Coming soon',
+          placeholder: true,
         },
       ],
     },
@@ -240,21 +162,12 @@ export default function MoreScreen() {
         },
       ],
     },
-    {
-      title: 'Danger Zone',
-      items: [
-        {
-          label: 'Delete Account',
-          onPress: handleDeleteAccount,
-          destructive: true,
-        },
-      ],
-    },
   ]
 
   const renderMenu = (split: boolean) => (
     <>
       <Text style={styles.screenTitle}>More</Text>
+      <PinNoticeBanner suggestPin />
 
       {sections.map((section) => (
         <View key={section.title} style={styles.section}>
@@ -270,9 +183,13 @@ export default function MoreScreen() {
                     styles.menuItem,
                     index < section.items.length - 1 && styles.menuItemBorder,
                     isSelected && { backgroundColor: colors.primaryLight },
+                    item.placeholder && styles.placeholderItem,
                   ]}
+                  disabled={item.placeholder}
                   onPress={
-                    item.onPress
+                    item.placeholder
+                      ? undefined
+                      : item.onPress
                       ? item.onPress
                       : embedded
                       ? () => selectDetail(item.detail as DetailKey)
@@ -283,7 +200,9 @@ export default function MoreScreen() {
                   accessibilityLabel={item.label}
                   accessibilityHint={item.subtitle}
                   accessibilityRole="button"
-                  accessibilityState={embedded ? { selected: isSelected } : undefined}
+                  accessibilityState={
+                    item.placeholder ? { disabled: true } : embedded ? { selected: isSelected } : undefined
+                  }
                 >
                   <View style={styles.menuItemContent}>
                     <Text
@@ -317,74 +236,6 @@ export default function MoreScreen() {
     </>
   )
 
-  const deleteModal = (
-    /* Android delete-account confirmation (iOS uses Alert.prompt above). */
-    <Modal
-      visible={showDeleteModal}
-      transparent
-      animationType="fade"
-      onRequestClose={() => setShowDeleteModal(false)}
-    >
-      <View style={styles.modalOverlay}>
-        <View style={styles.modalCard}>
-          <Text style={styles.modalTitle}>Delete Account</Text>
-          <Text style={styles.modalMessage}>
-            This is permanent and cannot be undone. All your data will be deleted.
-          </Text>
-          <Text style={styles.modalMessage}>
-            Type <Text style={styles.modalEmphasis}>{DELETE_CONFIRMATION}</Text> to confirm.
-          </Text>
-          <TextInput
-            style={styles.modalInput}
-            value={deleteConfirmText}
-            onChangeText={setDeleteConfirmText}
-            placeholder={DELETE_CONFIRMATION}
-            autoCapitalize="characters"
-            autoCorrect={false}
-            accessibilityLabel={`Type ${DELETE_CONFIRMATION} to confirm account deletion`}
-          />
-          <View style={styles.modalButtons}>
-            <TouchableOpacity
-              style={styles.modalButton}
-              onPress={() => setShowDeleteModal(false)}
-              disabled={deleting}
-              accessibilityRole="button"
-              accessibilityLabel="Cancel"
-            >
-              <Text style={[styles.modalCancelText, { color: accent }]}>Cancel</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[
-                styles.modalButton,
-                styles.modalDeleteButton,
-                { backgroundColor: colors.danger },
-                deleteConfirmText.trim().toUpperCase() !== DELETE_CONFIRMATION &&
-                  styles.modalDeleteDisabled,
-              ]}
-              onPress={performDelete}
-              disabled={
-                deleting || deleteConfirmText.trim().toUpperCase() !== DELETE_CONFIRMATION
-              }
-              accessibilityRole="button"
-              accessibilityLabel="Permanently delete account"
-              accessibilityState={{
-                disabled:
-                  deleting || deleteConfirmText.trim().toUpperCase() !== DELETE_CONFIRMATION,
-                busy: deleting,
-              }}
-            >
-              {deleting ? (
-                <ActivityIndicator size="small" color="#fff" />
-              ) : (
-                <Text style={styles.modalDeleteText}>Delete</Text>
-              )}
-            </TouchableOpacity>
-          </View>
-        </View>
-      </View>
-    </Modal>
-  )
-
   const detailScreens: Record<DetailKey, React.ReactElement> = {
     profile: <ProfileScreen />,
     household: <HouseholdSettingsScreen />,
@@ -393,7 +244,6 @@ export default function MoreScreen() {
 
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }} edges={['top']}>
-      <OfflineQueueBanner />
       {/* One tree at every width so rotation / Split View never unmounts the panes. */}
       <TwoPane
         masterWidth={MASTER_WIDTH}
@@ -418,7 +268,7 @@ export default function MoreScreen() {
           </View>
         }
       />
-      {deleteModal}
+      <MemberPickerSheet visible={showMemberPicker} onClose={() => setShowMemberPicker(false)} />
     </SafeAreaView>
   )
 }
@@ -496,73 +346,7 @@ const styles = StyleSheet.create({
     color: '#888',
     marginTop: 2,
   },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.4)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 24,
-  },
-  modalCard: {
-    backgroundColor: '#fff',
-    borderRadius: 16,
-    padding: 24,
-    width: '100%',
-    maxWidth: 400,
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: '#1a1a1a',
-    marginBottom: 12,
-  },
-  modalMessage: {
-    fontSize: 14,
-    color: '#555',
-    lineHeight: 20,
-    marginBottom: 8,
-  },
-  modalEmphasis: {
-    fontWeight: '700',
-    color: '#1a1a1a',
-  },
-  modalInput: {
-    marginTop: 8,
-    backgroundColor: '#f8f9fa',
-    borderWidth: 1,
-    borderColor: '#E0E0E0',
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    fontSize: 16,
-    minHeight: 44,
-  },
-  modalButtons: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    alignItems: 'center',
-    gap: 12,
-    marginTop: 20,
-  },
-  modalButton: {
-    paddingHorizontal: 20,
-    minHeight: 44,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalCancelText: {
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  modalDeleteButton: {
-    minWidth: 100,
-  },
-  modalDeleteDisabled: {
+  placeholderItem: {
     opacity: 0.5,
-  },
-  modalDeleteText: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#fff',
   },
 })

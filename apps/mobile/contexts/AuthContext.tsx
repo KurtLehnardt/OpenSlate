@@ -20,10 +20,11 @@ const AuthContext = createContext<AuthContextType>({
 /**
  * Owns the Supabase session only.
  *
- * Routing used to live here, but the "where should this user go?" decision
- * depends on whether they belong to a household — and `HouseholdProvider` is
- * mounted *below* this provider, so it was unreachable from here. It now lives
- * in `hooks/useAuthRedirect.ts`, which runs inside both providers.
+ * NOT MOUNTED: the local-only app has no accounts, and app/_layout.tsx no
+ * longer renders AuthProvider. Routing lives in hooks/useFirstRunGate.ts
+ * (lib/shell/route.ts), driven by local household state. This file remains
+ * only because hooks/usePushRegistration.ts still imports it; the Supabase
+ * purge task deletes both.
  */
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [session, setSession] = useState<Session | null>(null)

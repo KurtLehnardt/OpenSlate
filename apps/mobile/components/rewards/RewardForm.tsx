@@ -12,8 +12,9 @@ import {
   ActivityIndicator,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
-import { supabase } from '../../lib/supabase'
+import { getRepos } from '../../lib/db/client'
 import { useHousehold } from '../../contexts/HouseholdContext'
+import { isAdminMember, shouldCloseAdminForm } from '../../lib/pin-guard'
 import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
 import { useContentStyle } from '../layout/ScreenContainer'
 
@@ -33,13 +34,11 @@ interface RewardFormProps {
  * star cost and an image URL (the web form takes a URL too — there is no
  * upload pipeline). `is_active` is left to the column default.
  *
- * Writes go straight through the anon client: the "Admins can manage rewards"
- * RLS policy on `rewards` already enforces the admin check that the web app
- * does in a server action, and `rewards` is not in the offline queue's
- * column whitelist so it cannot be queued.
+ * Saves to the local database through `repos.rewards`. The caller gates the
+ * form behind the parental lock; there is no server-side admin check locally.
  */
 export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
-  const { household } = useHousehold()
+  const { household, currentMember } = useHousehold()
   const { accent, colors } = useAppTheme()
   const contentStyle = useContentStyle('form')
 
@@ -58,6 +57,12 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
     }
   }, [visible])
 
+  // Admin-only: close if the profile stops being an admin while open (auto-lock).
+  const mustClose = shouldCloseAdminForm({ visible, saving, member: currentMember })
+  useEffect(() => {
+    if (mustClose) onClose()
+  }, [mustClose, onClose])
+
   const clampCost = (value: number) =>
     Math.min(MAX_STAR_COST, Math.max(MIN_STAR_COST, Math.floor(value)))
 
@@ -68,6 +73,11 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
 
   const handleSave = async () => {
     if (saving) return
+    // Re-checked on submit, not only when the form opened.
+    if (!isAdminMember(currentMember)) {
+      onClose()
+      return
+    }
     if (!title.trim()) {
       Alert.alert('Title Required', 'Please enter a reward title.')
       return
@@ -85,14 +95,14 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
 
     setSaving(true)
     try {
-      const { error } = await supabase.from('rewards').insert({
+      const repos = await getRepos()
+      await repos.rewards.create({
         household_id: household.id,
         title: title.trim(),
         description: description.trim() || null,
         star_cost: clampCost(starCost),
         image_url: trimmedUrl || null,
       })
-      if (error) throw error
 
       onSaved()
       onClose()
