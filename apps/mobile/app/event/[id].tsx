@@ -12,7 +12,8 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { db } from '../../lib/supabase'
+import { getRepos } from '../../lib/db/client'
+import { loadEventDetail } from '../../lib/event-series'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useUpdateEvent, useDeleteEvent } from '../../hooks/mutations/useEventMutations'
 import EventForm from '../../components/events/EventForm'
@@ -61,22 +62,18 @@ export default function EventDetailScreen() {
 
   const [showEditForm, setShowEditForm] = useState(false)
 
+  // `id` may be an occurrence id (`${seriesId}~${yyyymmddThhmmss}`): the
+  // detail then shows that occurrence's own date and time.
   const { data: event, isLoading } = useQuery({
     queryKey: ['event', id],
-    queryFn: async () => {
-      const { data, error } = await db
-        .from('events')
-        .select('*, members(name, color)')
-        .eq('id', id!)
-        .single()
-      if (error) throw error
-      return data
-    },
+    queryFn: async () => loadEventDetail(await getRepos(), id!),
     enabled: !!id,
   })
 
+  // An occurrence or an edited single occurrence of a series offers the
+  // this / this-and-following / all choice.
   const isRecurring = useMemo(() => {
-    return !!event?.recurrence_rule
+    return !!event?.recurrence_rule || !!event?.series_id
   }, [event])
 
   const memberInfo = useMemo(() => {
@@ -85,16 +82,15 @@ export default function EventDetailScreen() {
   }, [event, members])
 
   const eventColor = useMemo(() => {
-    return event?.color_override || event?.members?.color || memberInfo?.color || '#3B82F6'
+    return event?.color_override || memberInfo?.color || '#3B82F6'
   }, [event, memberInfo])
 
   /*
    * `EventForm` fires `onSave` / `onDelete` without awaiting them, so nothing
-   * downstream can observe a rejection. Both mutations genuinely reject —
-   * `queueMutation` throws on any non-retryable server error, and
-   * `useDeleteEvent` throws by design for "delete this occurrence only" on a
-   * live series. Unguarded, that left the sheet open, skipped `router.back()`
-   * and told the user nothing. Mirrors `app/settings/notifications.tsx`.
+   * downstream can observe a rejection. Both mutations can reject (a
+   * validation error, or the event was deleted meanwhile). Unguarded, that
+   * left the sheet open, skipped `router.back()` and told the user nothing.
+   * Mirrors `app/settings/notifications.tsx`.
    */
   const submittingRef = useRef(false)
 
@@ -103,13 +99,16 @@ export default function EventDetailScreen() {
       if (!event || submittingRef.current) return
       submittingRef.current = true
       try {
-        await updateEvent.mutateAsync({
+        const result = await updateEvent.mutateAsync({
+          ...values,
           id: event.id,
           editMode: editMode as 'this' | 'thisAndFollowing' | 'all' | undefined,
-          ...values,
         })
         setShowEditForm(false)
-        queryClient.invalidateQueries({ queryKey: ['event', id] })
+        // Editing one occurrence (or splitting the series) gives the entry a
+        // new id; follow it so the detail shows what was saved.
+        if (result.id !== id) router.replace(`/event/${result.id}`)
+        else queryClient.invalidateQueries({ queryKey: ['event', id] })
       } catch (err) {
         // Leave the sheet open so the edits are not lost on the way out.
         Alert.alert(
@@ -120,7 +119,7 @@ export default function EventDetailScreen() {
         submittingRef.current = false
       }
     },
-    [event, updateEvent, queryClient, id]
+    [event, updateEvent, queryClient, id, router]
   )
 
   const handleDelete = useCallback(
