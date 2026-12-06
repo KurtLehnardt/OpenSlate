@@ -105,6 +105,71 @@ export function selectOption(
   return multi ? [...selected, option] : [option]
 }
 
+/** Chip spelling for `value`: the matching option's own spelling, else the cleaned value. */
+export function canonicalOption(value: string, options: readonly string[]): string {
+  const match = options.find((o) => sameOption(o, value))
+  return clean(match ?? value)
+}
+
+/** Every selected value in its chip spelling, with case-insensitive duplicates dropped. */
+export function canonicalizeSelection(
+  selected: readonly string[],
+  options: readonly string[],
+): string[] {
+  return distinctOptions(selected.map((s) => canonicalOption(s, options)))
+}
+
+/**
+ * What the '+' input text means: multi-select splits on commas and newlines
+ * (so a pasted "dinner, quick" becomes two tags); single-select keeps the
+ * whole text as one label. Cleaned, empties dropped, case-insensitive dedupe.
+ */
+export function parseNewOptions(input: string, multi: boolean): string[] {
+  return distinctOptions(multi ? input.split(/[,\n]/) : [input])
+}
+
+export interface CommitResult {
+  /** The selection after committing (unchanged when `error` is set). */
+  selected: string[]
+  /** Labels that were not chips yet, so the caller can keep showing them. */
+  added: string[]
+  error: 'empty' | 'too-long' | null
+}
+
+/**
+ * Apply text typed into the '+' input: new labels are added and selected,
+ * labels that already exist are just selected (in their existing spelling).
+ * All or nothing: any empty or too-long label rejects the whole input. Used by
+ * the Add button and by Save, so a draft still in the box is not lost.
+ */
+export function commitNewOptions(
+  input: string,
+  options: readonly string[],
+  selected: readonly string[],
+  multi: boolean,
+  maxLength: number = MAX_OPTION_LENGTH,
+): CommitResult {
+  const unchanged = (error: 'empty' | 'too-long'): CommitResult => ({ selected: [...selected], added: [], error })
+  const parts = parseNewOptions(input, multi)
+  if (parts.length === 0) return unchanged('empty')
+  const known = [...options]
+  const added: string[] = []
+  let next = [...selected]
+  for (const part of parts) {
+    const result = normalizeNewOption(part, known, maxLength)
+    if (result.ok) {
+      known.push(result.value)
+      added.push(result.value)
+      next = selectOption(next, result.value, multi)
+    } else if (result.reason === 'duplicate') {
+      next = selectOption(next, result.value, multi)
+    } else {
+      return unchanged(result.reason)
+    }
+  }
+  return { selected: next, added, error: null }
+}
+
 export const DEFAULT_TASK_CATEGORIES = [
   'Chores',
   'School',

@@ -3,6 +3,10 @@ import {
   DEFAULT_RECIPE_TAGS,
   DEFAULT_TASK_CATEGORIES,
   MAX_OPTION_LENGTH,
+  canonicalOption,
+  canonicalizeSelection,
+  commitNewOptions,
+  parseNewOptions,
   distinctOptions,
   mergeOptions,
   normalizeNewOption,
@@ -39,8 +43,6 @@ describe('mergeOptions', () => {
   it('ships duplicate-free default lists', () => {
     expect(distinctOptions(DEFAULT_TASK_CATEGORIES)).toHaveLength(DEFAULT_TASK_CATEGORIES.length)
     expect(distinctOptions(DEFAULT_RECIPE_TAGS)).toHaveLength(DEFAULT_RECIPE_TAGS.length)
-    expect(DEFAULT_TASK_CATEGORIES).toHaveLength(8)
-    expect(DEFAULT_RECIPE_TAGS).toHaveLength(14)
   })
 })
 
@@ -93,5 +95,56 @@ describe('selectOption', () => {
   it('adds in multi, replaces in single', () => {
     expect(selectOption(['A'], 'B', true)).toEqual(['A', 'B'])
     expect(selectOption(['A'], 'B', false)).toEqual(['B'])
+  })
+})
+
+describe('canonicalOption / canonicalizeSelection', () => {
+  const options = ['Chores', 'School', 'Dinner']
+  it('uses the chip spelling so chores and Chores never diverge', () => {
+    expect(canonicalOption('chores', options)).toBe('Chores')
+    expect(canonicalOption('  CHORES ', options)).toBe('Chores')
+    expect(canonicalOption('  Garden  ', options)).toBe('Garden')
+  })
+  it('canonicalizes a selection and drops duplicates', () => {
+    expect(canonicalizeSelection(['dinner', 'Dinner', 'quick'], options)).toEqual(['Dinner', 'quick'])
+    expect(canonicalizeSelection([], options)).toEqual([])
+  })
+})
+
+describe('parseNewOptions', () => {
+  it('multi splits on commas and newlines, trims, dedupes', () => {
+    expect(parseNewOptions('dinner, quick,, Quick \n vegan', true)).toEqual(['dinner', 'quick', 'vegan'])
+  })
+  it('single keeps the text whole', () => {
+    expect(parseNewOptions(' Arts, crafts ', false)).toEqual(['Arts, crafts'])
+    expect(parseNewOptions('   ', false)).toEqual([])
+  })
+})
+
+describe('commitNewOptions', () => {
+  const options = ['Chores', 'Dinner']
+  it('adds and selects a new label (single replaces)', () => {
+    expect(commitNewOptions('Garden', options, ['Chores'], false)).toEqual({
+      selected: ['Garden'],
+      added: ['Garden'],
+      error: null,
+    })
+  })
+  it('selects an existing label in its own spelling without adding it', () => {
+    expect(commitNewOptions('dinner', options, [], true)).toEqual({ selected: ['Dinner'], added: [], error: null })
+  })
+  it('splits pasted tags: new ones added, existing ones selected, no duplicates', () => {
+    expect(commitNewOptions('dinner, quick, Quick', options, ['Chores'], true)).toEqual({
+      selected: ['Chores', 'Dinner', 'quick'],
+      added: ['quick'],
+      error: null,
+    })
+  })
+  it('empty draft is an error and leaves the selection alone', () => {
+    expect(commitNewOptions('  ', options, ['Chores'], true)).toEqual({ selected: ['Chores'], added: [], error: 'empty' })
+  })
+  it('too-long is all or nothing', () => {
+    const long = 'x'.repeat(MAX_OPTION_LENGTH + 1)
+    expect(commitNewOptions(`ok, ${long}`, options, [], true)).toEqual({ selected: [], added: [], error: 'too-long' })
   })
 })

@@ -18,7 +18,7 @@ import { useCreateTask, useUpdateTask } from '../../hooks/mutations/useTaskMutat
 import { useTasksQuery } from '../../hooks/queries/useTasksQuery';
 import { ScreenContainer } from '../layout/ScreenContainer';
 import { ChipSelect } from '../ui/ChipSelect';
-import { DEFAULT_TASK_CATEGORIES, mergeOptions } from '../../lib/chips';
+import { DEFAULT_TASK_CATEGORIES, canonicalOption, commitNewOptions, mergeOptions } from '../../lib/chips';
 import type { Task } from '@skylite/shared';
 
 interface TaskFormProps {
@@ -40,6 +40,8 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState('');
+  // Text still sitting in the category '+' input; committed on Save.
+  const categoryDraft = React.useRef('');
   const [assignedMemberId, setAssignedMemberId] = useState('');
   const [starValue, setStarValue] = useState(1);
   const [recurrence, setRecurrence] = useState<string>('none');
@@ -69,10 +71,22 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
     // failure surfaced as an unhandled rejection and the modal just sat there.
     if (!title.trim() || saving) return;
 
+    // A category typed into the '+' input but not added yet still counts.
+    let chosen = category;
+    if (categoryDraft.current.trim()) {
+      const commit = commitNewOptions(categoryDraft.current, categoryOptions, category ? [category] : [], false);
+      if (commit.error === 'too-long') {
+        Alert.alert('Category too long', 'Shorten the new category or clear it, then save again.');
+        return;
+      }
+      chosen = commit.selected[0] ?? category;
+    }
+
     const data = {
       title: title.trim(),
       description: description.trim() || undefined,
-      category: category.trim() || undefined,
+      // Chip spelling, so 'chores' and 'Chores' never become two filters.
+      category: chosen.trim() ? canonicalOption(chosen, categoryOptions) : undefined,
       assigned_member_id: assignedMemberId || undefined,
       star_value: starValue,
       recurrence: recurrence === 'none' ? undefined : recurrence,
@@ -101,6 +115,7 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
     setTitle('');
     setDescription('');
     setCategory('');
+    categoryDraft.current = '';
     setAssignedMemberId('');
     setStarValue(1);
     setRecurrence('none');
@@ -187,7 +202,9 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
               selected={category ? [category] : []}
               multi={false}
               onChange={(next) => setCategory(next[0] ?? '')}
-              onAddNew={setCategory}
+              onDraftChange={(draft) => {
+                categoryDraft.current = draft;
+              }}
               addLabel="Add category"
               groupLabel="Category"
             />

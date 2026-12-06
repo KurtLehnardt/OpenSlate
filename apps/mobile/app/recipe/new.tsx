@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -17,7 +17,13 @@ import { useAppTheme } from '../../theme';
 import { useContentStyle } from '../../components/layout/ScreenContainer';
 import { ChipSelect } from '../../components/ui/ChipSelect';
 import { useRecipesQuery } from '../../hooks/queries/useRecipesQuery';
-import { DEFAULT_RECIPE_TAGS, distinctOptions, mergeOptions, selectOption } from '../../lib/chips';
+import {
+  DEFAULT_RECIPE_TAGS,
+  canonicalizeSelection,
+  commitNewOptions,
+  distinctOptions,
+  mergeOptions,
+} from '../../lib/chips';
 import { ingredientsFromText, ingredientsToText, splitLines } from '../../lib/recipe-form';
 import type { RecipeIngredient } from '@skylite/shared';
 
@@ -44,6 +50,8 @@ export default function RecipeFormScreen() {
   const [ingredients, setIngredients] = useState('');
   const [instructions, setInstructions] = useState('');
   const [tags, setTags] = useState<string[]>([]);
+  // Text still sitting in the tag '+' input; committed on Save.
+  const tagDraft = useRef('');
   const { data: allRecipes } = useRecipesQuery();
   const [saving, setSaving] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -69,6 +77,17 @@ export default function RecipeFormScreen() {
 
   const handleSave = async () => {
     if (!canSave) return;
+    // Tags typed into the '+' input but not added yet still count.
+    let finalTags = tags;
+    if (tagDraft.current.trim()) {
+      const commit = commitNewOptions(tagDraft.current, tagOptions, tags, true);
+      if (commit.error === 'too-long') {
+        Alert.alert('Tag too long', 'Shorten the new tag or clear it, then save again.');
+        return;
+      }
+      finalTags = commit.selected;
+    }
+
     setSaving(true);
     try {
       const input = {
@@ -76,7 +95,8 @@ export default function RecipeFormScreen() {
         description: description.trim() || undefined,
         ingredients: ingredientsFromText(ingredients),
         instructions: splitLines(instructions),
-        tags,
+        // Chip spelling, so 'dinner' and 'Dinner' never become two tags.
+        tags: canonicalizeSelection(finalTags, tagOptions),
       };
       if (edit) {
         await updateRecipe.mutateAsync({ id: edit, ...input });
@@ -154,7 +174,9 @@ export default function RecipeFormScreen() {
           selected={tags}
           multi
           onChange={setTags}
-          onAddNew={(value) => setTags((prev) => selectOption(prev, value, true))}
+          onDraftChange={(draft) => {
+            tagDraft.current = draft;
+          }}
           addLabel="Add tag"
           groupLabel="Tag"
         />

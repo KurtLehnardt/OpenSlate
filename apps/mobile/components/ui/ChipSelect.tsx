@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, AccessibilityInfo } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppTheme, spacing, MIN_TAP_TARGET } from '../../theme';
 import {
   MAX_OPTION_LENGTH,
-  normalizeNewOption,
+  commitNewOptions,
+  mergeOptions,
   sameOption,
-  selectOption,
   toggleOption,
 } from '../../lib/chips';
 
@@ -17,8 +17,12 @@ interface ChipSelectProps {
   /** Multi-select (tags) or single-select where tapping the chosen chip clears it (category). */
   multi: boolean;
   onChange: (next: string[]) => void;
-  /** A valid, new label typed into the '+' chip. The parent should select it. */
-  onAddNew: (value: string) => void;
+  /**
+   * Text currently in the '+' input ('' when closed or after Add/Cancel). A
+   * form keeps the latest value so Save can commit a pending draft with
+   * commitNewOptions instead of losing it.
+   */
+  onDraftChange?: (draft: string) => void;
   /** Noun phrase for the '+' chip, e.g. "Add category". Also labels the input. */
   addLabel: string;
   /** Prefix for accessibility labels, e.g. "Category". */
@@ -39,7 +43,7 @@ export function ChipSelect({
   selected,
   multi,
   onChange,
-  onAddNew,
+  onDraftChange,
   addLabel,
   groupLabel,
 }: ChipSelectProps) {
@@ -47,31 +51,43 @@ export function ChipSelect({
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
+  // Labels added since this form opened. The parent only knows the current
+  // selection, so without this a new chip vanishes when another one is picked.
+  const [added, setAdded] = useState<string[]>([]);
+
+  const shown = mergeOptions(options, [], added);
+
+  const changeDraft = (text: string) => {
+    setDraft(text);
+    if (error) setError(null);
+    onDraftChange?.(text);
+  };
 
   const closeInput = () => {
     setAdding(false);
     setDraft('');
     setError(null);
+    onDraftChange?.('');
   };
 
   const submit = () => {
-    const result = normalizeNewOption(draft, options);
-    if (result.ok) {
-      onAddNew(result.value);
-      closeInput();
-    } else if (result.reason === 'duplicate') {
-      // Already a chip: just make sure it is selected.
-      onChange(selectOption(selected, result.value, multi));
-      closeInput();
-    } else {
-      setError(ERRORS[result.reason]);
+    const result = commitNewOptions(draft, shown, selected, multi);
+    if (result.error) {
+      // Return keeps focus (submitBehavior), so say what is wrong out loud too.
+      const message = ERRORS[result.error];
+      setError(message);
+      AccessibilityInfo.announceForAccessibility(message);
+      return;
     }
+    if (result.added.length > 0) setAdded((prev) => [...prev, ...result.added]);
+    onChange(result.selected);
+    closeInput();
   };
 
   return (
     <View>
-      <View style={styles.wrap} accessibilityRole={multi ? undefined : 'radiogroup'}>
-        {options.map((option) => {
+      <View style={styles.wrap}>
+        {shown.map((option) => {
           const isSelected = selected.some((s) => sameOption(s, option));
           return (
             <TouchableOpacity
@@ -118,11 +134,9 @@ export function ChipSelect({
               { backgroundColor: colors.surface, borderColor: error ? colors.danger : colors.borderInput },
             ]}
             value={draft}
-            onChangeText={(text) => {
-              setDraft(text);
-              if (error) setError(null);
-            }}
+            onChangeText={changeDraft}
             onSubmitEditing={submit}
+            submitBehavior="submit"
             placeholder={addLabel}
             placeholderTextColor={colors.textTertiary}
             accessibilityLabel={addLabel}

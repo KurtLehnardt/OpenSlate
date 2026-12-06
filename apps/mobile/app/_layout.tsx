@@ -151,9 +151,9 @@ function RootLayoutInner() {
         default header showing the raw route name ("settings/appearance") above
         the screen's own in-body title.
       */}
-      <Stack>
+      <Stack screenOptions={{ headerBackButtonDisplayMode: 'minimal' }}>
         <Stack.Screen name="index" options={{ headerShown: false }} />
-        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <Stack.Screen name="(tabs)" options={{ headerShown: false, title: 'OpenSlate' }} />
         <Stack.Screen name="onboarding/index" options={{ headerShown: false }} />
 
         <Stack.Screen

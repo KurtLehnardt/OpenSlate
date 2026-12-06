@@ -1,5 +1,5 @@
 import React, { type ComponentProps } from 'react'
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native'
+import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native'
 import type { Tabs } from 'expo-router'
 import { useAppTheme } from '../../theme'
 import { RAIL_WIDTH, railItems } from '../../lib/tab-shell'
@@ -46,13 +46,14 @@ export function RailTabBar({ state, descriptors, navigation, insets }: RailTabBa
         style={[styles.item, focused && { backgroundColor: `${active}1F` }]}
         onPress={onPress}
         onLongPress={onLongPress}
-        accessibilityRole="tab"
+        // Same as the stock bar: iOS does not honour the 'tab' role.
+        accessibilityRole={Platform.OS === 'ios' ? 'button' : 'tab'}
         accessibilityLabel={options.tabBarAccessibilityLabel ?? label}
         accessibilityState={{ selected: focused }}
         testID={options.tabBarButtonTestID}
       >
         {options.tabBarIcon?.({ focused, color, size: 26 })}
-        <Text style={[styles.label, { color }]} numberOfLines={1}>
+        <Text style={[styles.label, { color }]} numberOfLines={1} allowFontScaling={false}>
           {label}
         </Text>
       </TouchableOpacity>

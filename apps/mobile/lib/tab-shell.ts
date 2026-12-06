@@ -2,19 +2,18 @@
  * Pure tab-shell geometry. No react-native import so it stays unit-testable
  * under plain node.
  *
- * On iPad the tab bar becomes a narrow left rail (bottom-tabs 'material'
- * variant with labels below the icons) instead of the bottom bar. The rail
+ * On iPad the tab bar becomes a narrow left rail (our own RailTabBar, labels
+ * below the icons, More pinned to the bottom) instead of the bottom bar. The rail
  * costs RAIL_WIDTH points of content width, so it is only worth showing when
  * the content that remains is still wide enough for the widest two-pane
  * screens (Lists and More split at a container width of >= 900).
  */
 
 /**
- * Rail width in points. It is pinned through tabBarStyle.width because
- * bottom-tabs 7.15.6 sizes a sidebar from its content when labels sit below
- * the icons (minWidth is only applied for beside-icon labels, where
- * getDefaultSidebarWidth gives the 360pt drawer). The bar pads 12pt each side
- * and each item pads 10pt each side, so 96 leaves 52pt for the widest label
+ * Rail width in points, set as the RailTabBar's own width. The stock left bar
+ * would size itself from its content when labels sit below the icons (or become
+ * a 360pt drawer with labels beside them), so the rail is custom. It pads 12pt
+ * each side and each item 4pt each side, leaving 64pt for the widest label
  * ("Calendar", 10pt, about 42pt).
  */
 export const RAIL_WIDTH = 96
