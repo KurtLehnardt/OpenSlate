@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { db } from '../../lib/supabase';
+import { getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import type { List, ListItem } from '@skylite/shared';
 
@@ -9,6 +9,14 @@ export interface ListWithItems extends List {
   totalCount: number;
 }
 
+function withCounts<T extends List & { items: ListItem[] }>(list: T): T & { checkedCount: number; totalCount: number } {
+  return {
+    ...list,
+    checkedCount: list.items.filter((i) => i.checked).length,
+    totalCount: list.items.length,
+  };
+}
+
 export function useListsQuery() {
   const { household } = useHousehold();
 
@@ -16,34 +24,9 @@ export function useListsQuery() {
     queryKey: ['lists', household?.id],
     queryFn: async (): Promise<ListWithItems[]> => {
       if (!household?.id) return [];
-
-      const { data: lists, error: listsError } = await db
-        .from('lists')
-        .select('*')
-        .eq('household_id', household.id)
-        .order('sort_order', { ascending: true });
-
-      if (listsError) throw listsError;
-      if (!lists || lists.length === 0) return [];
-
-      const listIds = lists.map((l) => l.id);
-      const { data: items, error: itemsError } = await db
-        .from('list_items')
-        .select('*')
-        .in('list_id', listIds)
-        .order('sort_order', { ascending: true });
-
-      if (itemsError) throw itemsError;
-
-      return lists.map((list) => {
-        const listItems = (items ?? []).filter((i) => i.list_id === list.id);
-        return {
-          ...list,
-          items: listItems,
-          checkedCount: listItems.filter((i) => i.checked).length,
-          totalCount: listItems.length,
-        };
-      });
+      const repos = await getRepos();
+      const lists = await repos.lists.listWithItems(household.id);
+      return lists.map(withCounts);
     },
     enabled: !!household?.id,
   });
@@ -54,30 +37,11 @@ export function useListDetailQuery(listId: string | undefined) {
     queryKey: ['list-detail', listId],
     queryFn: async (): Promise<ListWithItems | null> => {
       if (!listId) return null;
-
-      const { data: list, error: listError } = await db
-        .from('lists')
-        .select('*')
-        .eq('id', listId)
-        .single();
-
-      if (listError) throw listError;
-
-      const { data: items, error: itemsError } = await db
-        .from('list_items')
-        .select('*')
-        .eq('list_id', listId)
-        .order('sort_order', { ascending: true });
-
-      if (itemsError) throw itemsError;
-
-      const listItems = items ?? [];
-      return {
-        ...list,
-        items: listItems,
-        checkedCount: listItems.filter((i) => i.checked).length,
-        totalCount: listItems.length,
-      };
+      const repos = await getRepos();
+      const list = await repos.lists.get(listId);
+      if (!list) return null;
+      const items = await repos.listItems.list(listId);
+      return withCounts({ ...list, items });
     },
     enabled: !!listId,
   });

@@ -8,6 +8,7 @@
  * Pass the driver you are on: inside `tx(fn)` that is the transaction's.
  */
 import * as SecureStore from 'expo-secure-store'
+import { logError, logWarn } from '../logger'
 import { emit } from './bus'
 import type { Driver } from './driver'
 
@@ -62,19 +63,93 @@ export async function clearSecureKeys(): Promise<void> {
   for (const key of Object.values(SECURE_KEYS)) await SecureStore.deleteItemAsync(key)
 }
 
+/** The SECURE_KEYS entries still present in SecureStore (empty when all are gone). */
+async function remainingSecureKeys(): Promise<string[]> {
+  const left: string[] = []
+  for (const key of Object.values(SECURE_KEYS)) {
+    if ((await SecureStore.getItemAsync(key)) !== null) left.push(key)
+  }
+  return left
+}
+
 /**
  * Once per database: when kv has no secure_reset_done flag (a database just
  * created by migration v1 -- first run or reinstall), clear SECURE_KEYS left
- * behind in the Keychain by an earlier install, then set the flag. Resolves
- * true when it cleared. Clears before setting the flag, so a crash in between
- * just clears again next launch. A SecureStore failure rejects (and the flag
- * stays unset), so a stale PIN is never silently kept.
+ * behind in the Keychain by an earlier install, verify they are gone, then
+ * set the flag. Resolves true when the reset completed and the flag was set
+ * by this call, false when there was nothing to do (flag already set) or the
+ * reset did not complete.
+ *
+ * Why verify: expo-secure-store's iOS deleteItemAsync ignores the result of
+ * SecItemDelete, so a failed delete (for example a locked device or a
+ * Keychain access error) resolves as if it had worked. After deleting, every
+ * SECURE_KEYS entry is read back with getItemAsync; the flag is set only if
+ * all are gone.
+ *
+ * Never throws for a Keychain problem: getDb() awaits this on every launch,
+ * and a locked device must not brick startup. A SecureStore rejection or a
+ * key that survives the delete is logged, the flag stays unset, and the reset
+ * runs again on the next launch (clearing before the flag also covers a crash
+ * in between). A database failure (reading or writing the flag) still rejects.
+ *
+ * NEVER DESTRUCTIVE AFTER ONBOARDING: once kv onboarding_complete is '1' the
+ * household has been using this install, so a key in the Keychain may be a
+ * PIN the user set after an earlier launch whose reset failed. Deleting it
+ * would silently remove the user's PIN. In that state this function only
+ * reads: it sets the flag when no key exists, and otherwise leaves the keys
+ * alone, logs, and returns false (the user can reset the PIN through the
+ * explicit clearSecureKeys() flow).
+ *
+ * Because getDb() resolves even when the reset failed, the PIN code MUST NOT
+ * assume a clean Keychain. lib/pin.ts (the PIN PR) must:
+ *   - call assertSecureReady(d) before ANY PIN write (set, change, lockout
+ *     counters) and refuse to set a PIN when it throws, telling the user to
+ *     retry; otherwise a later successful reset would delete the new PIN;
+ *   - tolerate a stale PIN hash, salt and lockout state, left by an earlier
+ *     install, until the reset has succeeded (do not treat "a hash exists" as
+ *     proof this household set a PIN).
  */
 export async function ensureFreshInstallSecureReset(d: Driver): Promise<boolean> {
   if ((await kvGet(d, KV_KEYS.secureResetDone)) === '1') return false
-  await clearSecureKeys()
+  const inUse = (await kvGet(d, KV_KEYS.onboardingComplete)) === '1'
+  try {
+    if (!inUse) {
+      await clearSecureKeys()
+    }
+    const left = await remainingSecureKeys()
+    if (left.length > 0) {
+      logWarn(
+        'kv',
+        inUse
+          ? 'secure reset skipped: onboarding is complete, so existing SecureStore keys are kept (use the explicit PIN reset)'
+          : 'secure reset incomplete: SecureStore kept keys after delete; will retry next launch',
+        { keys: left }
+      )
+      return false
+    }
+  } catch (err) {
+    logError('kv', err, { op: 'ensureFreshInstallSecureReset' })
+    return false
+  }
   await kvSet(d, KV_KEYS.secureResetDone, '1')
   return true
+}
+
+/**
+ * Resolves once the Keychain is known to be free of a previous install's
+ * secrets; throws a clear error when it is not (the fresh-install reset
+ * failed or could not run safely, see ensureFreshInstallSecureReset).
+ * lib/pin.ts must await this before any PIN write and refuse to set a PIN
+ * when it throws. Retries the reset itself, so it succeeds as soon as the
+ * Keychain is available.
+ */
+export async function assertSecureReady(d: Driver): Promise<void> {
+  if ((await kvGet(d, KV_KEYS.secureResetDone)) === '1') return
+  if (await ensureFreshInstallSecureReset(d)) return
+  throw new Error(
+    'Secure storage is not ready: the fresh-install reset of the Keychain has not completed (it may be locked or ' +
+      'still hold a previous install\'s PIN). Try again once the device is unlocked.'
+  )
 }
 
 /** The table name emitted on the db bus when kv changes. */
@@ -85,13 +160,19 @@ export async function kvGet(d: Driver, key: KvKey): Promise<string | null> {
   return row?.value ?? null
 }
 
-/** Insert or overwrite. Upsert via ON CONFLICT (never the OR-REPLACE form). */
+/**
+ * Insert or overwrite. Upsert via ON CONFLICT (never the OR-REPLACE form).
+ * Emits on the bus only when the row changed: the DO UPDATE is skipped when
+ * the stored value already equals the new one (IS NOT, so NULL-safe), which
+ * reports 0 changes. 'kv' makes HouseholdContext refetch, and that refetch
+ * may itself write kv, so an unconditional emit could loop.
+ */
 export async function kvSet(d: Driver, key: KvKey, value: string): Promise<void> {
-  await d.run('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', [
-    key,
-    value,
-  ])
-  emit(KV_TABLE)
+  const { changes } = await d.run(
+    'INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value WHERE kv.value IS NOT excluded.value',
+    [key, value]
+  )
+  if (changes > 0) emit(KV_TABLE)
 }
 
 /** Resolves true when a value was removed. */

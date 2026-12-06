@@ -13,6 +13,7 @@ vi.mock('expo-secure-store', () => ({
   deleteItemAsync: async (key: string) => {
     secureDeletes.push(key)
   },
+  getItemAsync: async () => null, // ensureFreshInstallSecureReset verifies the keys are gone
 }))
 
 vi.mock('./expo-driver', () => ({
