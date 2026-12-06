@@ -33,7 +33,9 @@ export function PinNoticeBanner({ suggestPin = false }: PinNoticeBannerProps) {
     ;(async () => {
       const [notice, set] = await Promise.all([getPinResetNotice().catch(() => null), hasPinOrUnknown()])
       if (!active) return
-      setResetAtMs(notice?.resetAtMs ?? null)
+      // The banner is for unacknowledged resets; the reset time itself stays
+      // visible on the PIN prompt and the Security screen.
+      setResetAtMs(notice && !notice.acknowledged ? notice.resetAtMs : null)
       setPinSet(set)
     })()
     return () => {

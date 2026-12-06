@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 // The Keychain, as a Map that outlives module reloads (vi.resetModules).
 const secure = vi.hoisted(() => ({
@@ -62,9 +62,17 @@ const time = { wall: 1_750_000_000_000, mono: 1_000 }
 function advance(ms: number) {
   time.wall += ms
   time.mono += ms
+  vi.advanceTimersByTime(ms) // lib/pin's lock-expiry timer
 }
 
+// Only timers are faked (lib/pin schedules the lock-expiry save with setTimeout).
+afterEach(() => {
+  vi.clearAllTimers()
+  vi.useRealTimers()
+})
+
 async function load(): Promise<PinModule> {
+  vi.clearAllTimers() // the old "process" and its timers are gone
   vi.resetModules()
   const m = await import('./pin')
   ;(await import('./db/client')).resetDbForTests(db)
@@ -75,6 +83,7 @@ async function load(): Promise<PinModule> {
 let pin: PinModule
 
 beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   db?.close()
   db = openNodeDriver()
   await runMigrations(db)
@@ -321,12 +330,25 @@ describe('forgot PIN: device authentication reset', () => {
     await failTimes(pin, 5)
     expect(await pin.getPinResetNotice()).toBeNull()
     expect(await pin.resetPinWithDeviceAuth('8642')).toEqual({ ok: true })
-    expect(await pin.getPinResetNotice()).toEqual({ resetAtMs: time.wall })
-    await pin.acknowledgePinReset()
-    expect(await pin.getPinResetNotice()).toBeNull()
+    expect(await pin.getPinResetNotice()).toEqual({ resetAtMs: time.wall, acknowledged: false })
+
     expect(localAuth.calls[0]).toMatchObject({ disableDeviceFallback: false, promptMessage: expect.any(String) })
     expect(await pin.verifyPin('8642')).toEqual({ ok: true })
     expect(await pin.verifyPin('1234')).toEqual({ ok: false, attemptsLeft: 4 })
+  })
+
+  it('acknowledging hides the banner but keeps the reset time until the next reset', async () => {
+    await pin.setPin('1234')
+    expect(await pin.resetPinWithDeviceAuth('8642')).toEqual({ ok: true })
+    const first = time.wall
+    await pin.acknowledgePinReset()
+    expect(await pin.getPinResetNotice()).toEqual({ resetAtMs: first, acknowledged: true })
+    advance(1_000)
+    expect(await pin.resetPinWithDeviceAuth('1357')).toEqual({ ok: true })
+    expect(await pin.getPinResetNotice()).toEqual({ resetAtMs: first + 1_000, acknowledged: false })
+    // Removing the PIN keeps the record too.
+    await pin.removePin()
+    expect(await pin.getPinResetNotice()).toMatchObject({ resetAtMs: first + 1_000 })
   })
 
   it('leaves the PIN alone when the prompt is cancelled', async () => {
@@ -505,5 +527,56 @@ describe('record parsing', () => {
   it('exposes the iteration constant', () => {
     expect(pin.PIN_KDF_ITERATIONS).toBe(1200)
     expect(pin.PIN_KDF_ITERATIONS).toBeGreaterThanOrEqual(pin.PIN_KDF_MIN_ITERATIONS)
+  })
+})
+
+describe('lockout countdown from app start', () => {
+  it('initLockout starts the countdown at launch, not at the first PIN check', async () => {
+    await pin.setPin('1234')
+    await failTimes(pin, 5)
+    pin = await load() // relaunch: 60 s saved
+    await pin.initLockout()
+    advance(60_000) // nobody touches the PIN prompt
+    expect(await pin.verifyPin('1234')).toEqual({ ok: true })
+  })
+
+  it('without initLockout the countdown would start at the first check', async () => {
+    await pin.setPin('1234')
+    await failTimes(pin, 5)
+    pin = await load()
+    advance(60_000)
+    expect(await pin.verifyPin('1234')).toMatchObject({ locked: true })
+  })
+
+  it('initLockout writes a full lock for a boundary count with no record (crash) and never throws', async () => {
+    await pin.setPin('1234')
+    secure.store.set(SECURE_KEYS.pinFailedAttempts, '5')
+    pin = await load()
+    await pin.initLockout()
+    expect(secure.store.get(SECURE_KEYS.pinLockedUntil)).toBe('5:60000')
+    secure.store.set(SECURE_KEYS.pinHash, 'garbage')
+    await expect(pin.initLockout()).resolves.toBeUndefined()
+  })
+
+  it('saves the expiry the moment a lock runs out, so a crash after expiry does not restore it', async () => {
+    await pin.setPin('1234')
+    await failTimes(pin, 5)
+    expect(secure.store.get(SECURE_KEYS.pinLockedUntil)).toBe('5:60000')
+    advance(60_000) // the expiry timer fires
+    await pin.getLockout() // queued behind the expiry save
+    expect(secure.store.get(SECURE_KEYS.pinLockedUntil)).toBe('5:0')
+    pin = await load() // the app crashed after expiry
+    expect(await pin.getLockout()).toBeNull()
+    expect(await pin.verifyPin('1234')).toEqual({ ok: true })
+  })
+
+  it('a refused check after expiry also saves it', async () => {
+    await pin.setPin('1234')
+    await failTimes(pin, 5)
+    time.mono += 60_000 // clock only: the timer has not fired
+    time.wall += 60_000
+    expect(await pin.verifyPin('0000')).toEqual({ ok: false, attemptsLeft: 4 })
+    pin = await load()
+    expect(await pin.getLockout()).toBeNull()
   })
 })

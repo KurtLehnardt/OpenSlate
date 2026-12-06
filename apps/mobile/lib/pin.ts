@@ -2,7 +2,7 @@
  * On-device parental PIN.
  *
  * Storage: only expo-secure-store (the iOS Keychain), under SECURE_KEYS from
- * lib/db/kv.ts plus PIN_RESET_AT_KEY below. Never SQLite, never logged. Items
+ * lib/db/kv.ts. Never SQLite, never logged. Items
  * are written with WHEN_UNLOCKED_THIS_DEVICE_ONLY, so they never leave this
  * device in a backup: restoring to a new iPad yields a household with no PIN.
  *
@@ -50,7 +50,10 @@
  * app or moving the clock forward and relaunching never ends a lockout early.
  * Progress is saved by checkpointLockout() (called when the app goes to the
  * background) and on each attempt; progress since the last save is lost if the
- * app is killed, which only makes the lock longer. Residual risk: none from the
+ * app is killed, which only makes the lock longer. initLockout() (called at
+ * app start) starts the countdown at launch rather than at the first PIN
+ * check, and when a lock runs out "<count>:0" is saved right away, so a crash
+ * after expiry does not bring the full lock back. Residual risk: none from the
  * clock; a determined child can still wait out each lockout. Parents can also
  * lock Date & Time with Screen Time (the Security screen says so).
  *
@@ -72,8 +75,10 @@
  *
  * Device-auth reset ("Forgot PIN") is open to anyone who can pass Touch ID /
  * Face ID or knows the iPad passcode. No new secret exists to prevent that, so
- * every reset is recorded (PIN_RESET_AT_KEY) and admins see a banner until one
- * acknowledges it; the UI tells parents to keep the passcode from children.
+ * every reset is recorded (SECURE_KEYS.pinResetAt): admins see a banner until
+ * one acknowledges it, and a permanent "PIN last reset on <date>" line stays on
+ * the PIN prompt (after a wrong PIN) and the Security screen until the next
+ * reset. The UI tells parents to keep the passcode from children.
  */
 import 'react-native-get-random-values'
 import { pbkdf2Async } from '@noble/hashes/pbkdf2'
@@ -99,12 +104,9 @@ export const MAX_ATTEMPTS_BEFORE_LOCKOUT = 5
 export const BASE_LOCKOUT_MS = 60_000
 export const MAX_LOCKOUT_MS = 15 * 60_000
 
-/**
- * UTC ISO-8601 time of the last device-auth PIN reset, until an admin
- * acknowledges it. Not in SECURE_KEYS (lib/db/kv.ts is owned elsewhere);
- * clearSecureKeys() should delete it too -- see the PR notes.
- */
-export const PIN_RESET_AT_KEY = 'openslate.parental_pin_reset_at'
+/** The last device-auth reset (see SECURE_KEYS.pinResetAt for the format). */
+export const PIN_RESET_AT_KEY = SECURE_KEYS.pinResetAt
+const ACK_SUFFIX = ';acknowledged'
 
 const storeOptions = (): SecureStore.SecureStoreOptions => ({
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
@@ -305,8 +307,40 @@ async function writeLock(count: number, remainingMs: number): Promise<void> {
 
 /** The lock in force in this process, anchored to the monotonic clock. */
 let anchor: { count: number; remainingAtAnchor: number; monoAtAnchor: number } | null = null
+let expiryTimer: ReturnType<typeof setTimeout> | null = null
 
 const remainingOf = (a: NonNullable<typeof anchor>) => a.remainingAtAnchor - (clock.mono() - a.monoAtAnchor)
+
+/** Anchor a lock and arrange for "<count>:0" to be saved the moment it runs out. */
+function setAnchor(count: number, remaining: number): void {
+  anchor = { count, remainingAtAnchor: remaining, monoAtAnchor: clock.mono() }
+  if (expiryTimer) clearTimeout(expiryTimer)
+  expiryTimer = setTimeout(() => {
+    expiryTimer = null
+    void persistExpiry()
+  }, Math.max(0, remaining))
+}
+
+function dropAnchor(): void {
+  anchor = null
+  if (expiryTimer) clearTimeout(expiryTimer)
+  expiryTimer = null
+}
+
+/** Save "<count>:0" once the anchored lock has run out (never throws). */
+function persistExpiry(): Promise<void> {
+  return serial(async () => {
+    try {
+      if (!anchor || remainingOf(anchor) > 0) return
+      const rec = parseLock(await SecureStore.getItemAsync(SECURE_KEYS.pinLockedUntil))
+      if (rec && rec.count === anchor.count && rec.remainingMs === 0) return
+      await ensureSecureReady()
+      await writeLock(anchor.count, 0)
+    } catch {
+      // Unsaved expiry only makes the next launch's lock longer.
+    }
+  })
+}
 
 /**
  * Remaining lockout ms for the current failure count (0 when unlocked). Loads
@@ -318,19 +352,26 @@ async function lockRemaining(failed: number, persist: boolean): Promise<number> 
   if (!anchor || anchor.count !== failed) {
     const rec = parseLock(await SecureStore.getItemAsync(SECURE_KEYS.pinLockedUntil))
     if (!isLockBoundary(failed)) {
-      anchor = null
+      dropAnchor()
       return 0
     }
     const full = lockoutMsFor(failed)
     const remaining = rec && rec.count === failed ? Math.min(rec.remainingMs, full) : full
-    anchor = { count: failed, remainingAtAnchor: remaining, monoAtAnchor: clock.mono() }
+    setAnchor(failed, remaining)
     if (persist && !(rec && rec.count === failed && rec.remainingMs <= full)) await writeLock(failed, remaining)
   }
-  return Math.max(0, remainingOf(anchor))
+  const a = anchor
+  if (!a) return 0
+  const left = Math.max(0, remainingOf(a))
+  if (left === 0 && persist) {
+    const rec = parseLock(await SecureStore.getItemAsync(SECURE_KEYS.pinLockedUntil))
+    if (!(rec && rec.count === a.count && rec.remainingMs === 0)) await writeLock(a.count, 0)
+  }
+  return left
 }
 
 async function clearLockout(): Promise<void> {
-  anchor = null
+  dropAnchor()
   await SecureStore.deleteItemAsync(SECURE_KEYS.pinFailedAttempts)
   await SecureStore.deleteItemAsync(SECURE_KEYS.pinLockedUntil)
 }
@@ -389,6 +430,25 @@ export function getLockout(): Promise<{ unlockAtMs: number } | null> {
 }
 
 /**
+ * Call once at app start: loads any persisted lockout so its countdown runs
+ * from launch, not from the first PIN check (and writes a full lock when the
+ * failure count is at a boundary with no lock record). Never throws.
+ */
+export function initLockout(): Promise<void> {
+  return serial(async () => {
+    try {
+      if (!(await hasPin())) return
+      const failed = await readFailed()
+      if (!isLockBoundary(failed)) return
+      await ensureSecureReady()
+      await lockRemaining(failed, true)
+    } catch {
+      // The first PIN check loads it instead.
+    }
+  })
+}
+
+/**
  * Save lockout countdown progress (call when the app goes to the background).
  * Never throws.
  */
@@ -399,7 +459,7 @@ export function checkpointLockout(): Promise<void> {
       const remaining = Math.max(0, remainingOf(anchor))
       await ensureSecureReady()
       await writeLock(anchor.count, remaining)
-      anchor = { count: anchor.count, remainingAtAnchor: remaining, monoAtAnchor: clock.mono() }
+      setAnchor(anchor.count, remaining)
     } catch {
       // Unsaved progress only makes the lock longer.
     }
@@ -445,7 +505,7 @@ async function verifyUnlocked(pin: string): Promise<VerifyResult> {
   if (isLockBoundary(nowFailed)) {
     const lockMs = lockoutMsFor(nowFailed)
     await writeLock(nowFailed, lockMs)
-    anchor = { count: nowFailed, remainingAtAnchor: lockMs, monoAtAnchor: clock.mono() }
+    setAnchor(nowFailed, lockMs)
     return { locked: true, unlockAtMs: clock.wall() + lockMs }
   }
   return { ok: false, attemptsLeft: MAX_ATTEMPTS_BEFORE_LOCKOUT - (nowFailed % MAX_ATTEMPTS_BEFORE_LOCKOUT) }
@@ -482,16 +542,28 @@ export function removePin(): Promise<void> {
   })
 }
 
-/** The last unacknowledged device-auth reset, or null. */
-export async function getPinResetNotice(): Promise<{ resetAtMs: number } | null> {
+/**
+ * The last device-auth reset, or null when there has been none. `acknowledged`
+ * hides the admin banner only; the reset time itself stays (shown on the PIN
+ * prompt and the Security screen) until the next reset replaces it.
+ */
+export async function getPinResetNotice(): Promise<{ resetAtMs: number; acknowledged: boolean } | null> {
   const raw = await SecureStore.getItemAsync(PIN_RESET_AT_KEY)
-  const t = raw ? Date.parse(raw) : NaN
-  return Number.isFinite(t) ? { resetAtMs: t } : null
+  if (!raw) return null
+  const acknowledged = raw.endsWith(ACK_SUFFIX)
+  const t = Date.parse(acknowledged ? raw.slice(0, -ACK_SUFFIX.length) : raw)
+  return Number.isFinite(t) ? { resetAtMs: t, acknowledged } : null
 }
 
-/** Clear the reset notice. The UI calls this only for an admin member. */
+/** Hide the admin banner for the last reset. The UI calls this only for an admin member. */
 export async function acknowledgePinReset(): Promise<void> {
-  await SecureStore.deleteItemAsync(PIN_RESET_AT_KEY)
+  const notice = await getPinResetNotice()
+  if (!notice || notice.acknowledged) return
+  await SecureStore.setItemAsync(
+    PIN_RESET_AT_KEY,
+    new Date(notice.resetAtMs).toISOString() + ACK_SUFFIX,
+    storeOptions(),
+  )
 }
 
 /**
@@ -510,7 +582,7 @@ async function ensureReadyForReset(): Promise<void> {
     } catch {
       // A locked Keychain; the check below reports it.
     }
-    anchor = null
+    dropAnchor()
     await ensureSecureReady()
   }
 }

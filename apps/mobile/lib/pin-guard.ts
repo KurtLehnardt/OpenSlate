@@ -47,6 +47,19 @@ export function isAdminMember(member: WithRole | null | undefined): boolean {
 }
 
 /**
+ * An admin-only form (Add Member, new reward) that is open while the current
+ * profile stops being an admin (auto-lock, profile switch) closes itself;
+ * not while a save is in flight (its submit re-checks the role instead).
+ */
+export function shouldCloseAdminForm(input: {
+  visible: boolean
+  saving: boolean
+  member: WithRole | null | undefined
+}): boolean {
+  return input.visible && !input.saving && !isAdminMember(input.member)
+}
+
+/**
  * Who may set the first PIN, change it or remove it: an admin current member,
  * or anyone during first-run onboarding (no members exist yet; the person
  * setting up the household is its parent). "Forgot PIN" (device auth) is the
@@ -96,10 +109,16 @@ export function shouldAutoLock(input: {
 // ---- imperative prompt bridge -----------------------------------------------
 
 /**
- * Show the PIN modal; resolves true only on a verified PIN. Must resolve
- * false promptly when `signal` aborts (the request timed out).
+ * Show the PIN modal; resolves true only on a verified PIN.
+ * - `signal` aborts when the request timed out: close the modal and resolve
+ *   false once it has been dismissed (so nothing else opens over it).
+ * - call `activity()` on every user input: it restarts the idle timeout.
  */
-export type PinPrompter = (title: string, signal: AbortSignal) => Promise<boolean>
+export interface PinPromptControl {
+  signal: AbortSignal
+  activity(): void
+}
+export type PinPrompter = (title: string, control: PinPromptControl) => Promise<boolean>
 
 let prompter: PinPrompter | null = null
 
@@ -111,35 +130,63 @@ export function registerPinPrompter(p: PinPrompter): () => void {
   }
 }
 
-/** A PIN request that has not settled after this long is denied. */
+/** A PIN request with no user input for this long is denied. */
 export const PIN_REQUEST_TIMEOUT_MS = 60_000
+/** After a timeout, how long to wait for the host to finish closing its modal. */
+export const PIN_ABORT_GRACE_MS = 3_000
 
 /**
  * Ask for the PIN through the mounted PinPromptHost. Never throws and never
  * hangs: resolves false (deny) when no host is mounted, anything fails, or
- * nothing settles within `timeoutMs` (the host is told to close via abort).
+ * there is no input for `timeoutMs` (restarted by control.activity()). On a
+ * timeout the host is told to close (abort) and this waits for it to settle,
+ * i.e. for its modal to be dismissed, up to PIN_ABORT_GRACE_MS, so a caller
+ * that opens another modal on `false` does not collide with the closing one.
  */
-export async function requestPin(title = 'Parental Lock', timeoutMs = PIN_REQUEST_TIMEOUT_MS): Promise<boolean> {
+export async function requestPin(
+  title = 'Parental Lock',
+  timeoutMs = PIN_REQUEST_TIMEOUT_MS,
+  graceMs = PIN_ABORT_GRACE_MS,
+): Promise<boolean> {
   const p = prompter
   if (!p) return false
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
-  const timedOut = new Promise<boolean>((resolve) => {
+  let graceTimer: ReturnType<typeof setTimeout> | undefined
+  let onTimeout: () => void = () => undefined
+  const timedOut = new Promise<void>((resolve) => {
+    onTimeout = resolve
+  })
+  const arm = () => {
+    clearTimeout(timer)
     timer = setTimeout(() => {
       controller.abort()
-      resolve(false)
+      onTimeout()
     }, timeoutMs)
-  })
+  }
   try {
-    const answer = p(title, controller.signal).then(
+    arm()
+    const answer = p(title, {
+      signal: controller.signal,
+      activity: () => {
+        if (!controller.signal.aborted) arm()
+      },
+    }).then(
       (ok) => ok === true,
       () => false,
     )
-    return await Promise.race([answer, timedOut])
+    const first = await Promise.race([answer, timedOut.then(() => 'timeout' as const)])
+    if (first !== 'timeout') return first
+    const grace = new Promise<void>((resolve) => {
+      graceTimer = setTimeout(resolve, graceMs)
+    })
+    await Promise.race([answer, grace])
+    return false
   } catch {
     return false
   } finally {
     clearTimeout(timer)
+    clearTimeout(graceTimer)
   }
 }
 

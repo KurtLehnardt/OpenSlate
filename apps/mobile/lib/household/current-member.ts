@@ -12,6 +12,7 @@ import { KV_KEYS, kvGet, kvRemove, kvSet } from '../db/kv'
 import type { HouseholdRecord, MemberRecord } from '../db/rows'
 import type { Repos } from '../db/repos/types'
 import { hasPinOrUnknown } from '../pin'
+import { ADMIN_AUTO_LOCK_MS } from '../pin-guard'
 
 /**
  * The stored member when it is still an active member of the list. Otherwise
@@ -47,6 +48,7 @@ export function readCurrentMemberId(d: Driver): Promise<string | null> {
  * refetch. Resolves true when it wrote.
  */
 export function setCurrentMemberId(d: Driver, memberId: string): Promise<boolean> {
+  markColdStartChecked()
   return d.tx(async (t) => {
     if ((await kvGet(t, KV_KEYS.currentMemberId)) === memberId) return false
     await kvSet(t, KV_KEYS.currentMemberId, memberId)
@@ -64,6 +66,71 @@ export function clearCurrentMemberId(d: Driver): Promise<boolean> {
   return kvRemove(d, KV_KEYS.currentMemberId)
 }
 
+/**
+ * Cold start (the app process was killed and relaunched): whether a saved
+ * ADMIN current member may be restored. With no PIN set, always. With a PIN
+ * set, only when the app went to the background less than `windowMs` ago
+ * (kv backgrounded_at, saved by hooks/useAdminAutoLock.ts); a missing time
+ * (e.g. a crash in the foreground) or one in the future (the clock was moved
+ * back) does not count. So swiping the app away and reopening it later never
+ * lands in a parent profile without the PIN. Residual risk: moving the clock
+ * back to within the window of backgrounded_at.
+ */
+export function coldStartKeepsAdmin(input: {
+  pinSet: boolean
+  backgroundedAtMs: number | null
+  nowMs: number
+  windowMs?: number
+}): boolean {
+  if (!input.pinSet) return true
+  if (input.backgroundedAtMs == null) return false
+  const away = input.nowMs - input.backgroundedAtMs
+  return away >= 0 && away < (input.windowMs ?? ADMIN_AUTO_LOCK_MS)
+}
+
+// One cold-start check per process (per JS runtime).
+let coldStartChecked = false
+
+/**
+ * A current member chosen in this process (onboarding, the guarded switcher)
+ * is not a cold-start leftover: skip the check from now on.
+ */
+export function markColdStartChecked(): void {
+  coldStartChecked = true
+}
+
+/** Tests only: make the next loadHouseholdSnapshot behave like a fresh launch. */
+export function resetColdStartCheckForTests(): void {
+  coldStartChecked = false
+}
+
+/**
+ * The first snapshot of a process: drop a stored admin when coldStartKeepsAdmin
+ * says so (clearCurrentMemberId; the 'kv' emit triggers one more refetch).
+ * Resolves the stored id to use.
+ */
+async function coldStartCheck(
+  d: Driver,
+  members: readonly MemberRecord[],
+  storedId: string | null,
+  isPinSet: () => Promise<boolean>,
+  nowMs: number
+): Promise<string | null> {
+  coldStartChecked = true
+  const stored = storedId ? members.find((m) => m.id === storedId) : undefined
+  if (stored?.role !== 'admin') return storedId
+  const raw = await kvGet(d, KV_KEYS.backgroundedAt)
+  const t = raw ? Date.parse(raw) : NaN
+  const keep = coldStartKeepsAdmin({
+    pinSet: await isPinSet(),
+    backgroundedAtMs: Number.isFinite(t) ? t : null,
+    nowMs,
+  })
+  if (keep) return storedId
+  await clearCurrentMemberId(d)
+  return null
+}
+
 export interface HouseholdSnapshot {
   household: HouseholdRecord | null
   /** Active members, sort_order asc (soft-deleted excluded). */
@@ -74,7 +141,9 @@ export interface HouseholdSnapshot {
 }
 
 /**
- * Read-only: never writes, so refetching on a bus event cannot loop.
+ * Read-only, except the one-time cold-start check (coldStartKeepsAdmin), which
+ * may clear a stored admin once per process; the flag is set before that
+ * write, so refetching on a bus event cannot loop.
  * `isPinSet` decides the current-member fallback (see resolveCurrentMember);
  * it defaults to hasPinOrUnknown, which answers true when the Keychain cannot
  * be read, so an error never falls back to an admin.
@@ -82,15 +151,22 @@ export interface HouseholdSnapshot {
 export async function loadHouseholdSnapshot(
   repos: Repos,
   d: Driver,
-  isPinSet: () => Promise<boolean> = hasPinOrUnknown
+  isPinSet: () => Promise<boolean> = hasPinOrUnknown,
+  nowMs: number = Date.now()
 ): Promise<HouseholdSnapshot> {
   const [household, onboardingFlag] = await Promise.all([
     repos.households.get(),
     kvGet(d, KV_KEYS.onboardingComplete),
   ])
   const onboardingComplete = onboardingFlag === '1'
-  if (!household) return { household: null, members: [], currentMember: null, onboardingComplete }
-  const [members, storedId] = await Promise.all([repos.members.list(household.id), readCurrentMemberId(d)])
+  if (!household) {
+    // Nothing was saved at launch; a member set up later in this process
+    // (onboarding) is not a cold-start restore.
+    coldStartChecked = true
+    return { household: null, members: [], currentMember: null, onboardingComplete }
+  }
+  const [members, savedId] = await Promise.all([repos.members.list(household.id), readCurrentMemberId(d)])
+  const storedId = coldStartChecked ? savedId : await coldStartCheck(d, members, savedId, isPinSet, nowMs)
   const stored = storedId ? members.find((m) => m.id === storedId) : undefined
   // Only consult the Keychain when the fallback is actually needed.
   const currentMember = stored ?? resolveCurrentMember(members, null, await isPinSet())

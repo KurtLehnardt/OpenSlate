@@ -26,7 +26,7 @@ vi.mock('expo-secure-store', () => ({
   setItemAsync: async () => undefined,
 }))
 
-const { authenticateWithDevice, authenticateWithBiometric, getDeviceAuthAvailability } = await import('./biometric')
+const { authenticateWithDevice, authenticateWithBiometric } = await import('./biometric')
 
 beforeEach(() => {
   localAuth.result = { success: true }
@@ -62,23 +62,5 @@ describe('authenticateWithDevice', () => {
     localAuth.throws = true
     expect(await authenticateWithDevice('x')).toEqual({ ok: false, reason: 'failed' })
     expect(await authenticateWithBiometric()).toBe(false)
-  })
-})
-
-describe('getDeviceAuthAvailability', () => {
-  it('is available with a passcode or biometrics', async () => {
-    expect(await getDeviceAuthAvailability()).toBe('available')
-    localAuth.level = 3
-    expect(await getDeviceAuthAvailability()).toBe('available')
-  })
-
-  it('is unavailable only on an explicit NONE answer', async () => {
-    localAuth.level = 0
-    expect(await getDeviceAuthAvailability()).toBe('unavailable')
-  })
-
-  it('is unknown, not unavailable, when the check throws', async () => {
-    localAuth.levelThrows = true
-    expect(await getDeviceAuthAvailability()).toBe('unknown')
   })
 })

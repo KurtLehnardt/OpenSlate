@@ -5,8 +5,8 @@ import {
 import { type DeviceAuthFailure } from '../lib/auth/biometric'
 import { createAfterDismiss } from '../lib/after-dismiss'
 import {
-  authorizePinReset, getLockout, hasPinOrUnknown, isValidPin, PinRecordUnreadableError,
-  SecureStoreNotReadyError, verifyPin, type PinResetGrant,
+  authorizePinReset, getLockout, getPinResetNotice, hasPinOrUnknown, isValidPin, PinRecordUnreadableError,
+  isPinOk, SecureStoreNotReadyError, verifyPin, type PinResetGrant,
 } from '../lib/pin'
 import { decideActionGate } from '../lib/pin-guard'
 import { logError } from '../lib/logger'
@@ -24,6 +24,8 @@ interface ParentalLockProps {
   onUnlock: () => void
   /** Called after the lock's modal has been dismissed. */
   onCancel: () => void
+  /** Optional: called on every key press (PinPromptHost restarts its idle timeout). */
+  onActivity?: () => void
 }
 
 type Mode =
@@ -54,7 +56,7 @@ function formatWait(ms: number): string {
  * (lib/pin.ts). One rule (lib/pin-guard.ts): with no PIN set the lock opens
  * without showing anything; with a PIN set it must be entered.
  */
-export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onUnlock, onCancel }: ParentalLockProps) {
+export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onUnlock, onCancel, onActivity }: ParentalLockProps) {
   const { accent, colors } = useAppTheme()
   const [mode, setMode] = useState<Mode>({ kind: 'checking' })
   const [pin, setPin] = useState('')
@@ -63,6 +65,8 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
   const [unlockAt, setUnlockAt] = useState<number | null>(null)
   const [now, setNow] = useState(() => Date.now())
   const [closing, setClosing] = useState(false)
+  // Permanent "last reset" line, shown after a wrong PIN (not dismissible).
+  const [lastResetAt, setLastResetAt] = useState<number | null>(null)
   const settledRef = useRef(false)
   const shownRef = useRef(false)
   const [afterDismiss] = useState(() => createAfterDismiss())
@@ -98,6 +102,7 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
     setPin('')
     setMessage(null)
     setUnlockAt(null)
+    setLastResetAt(null)
     setMode({ kind: 'checking' })
     ;(async () => {
       try {
@@ -160,6 +165,10 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
       } else {
         setMessage(`Incorrect PIN. ${r.attemptsLeft} ${r.attemptsLeft === 1 ? 'try' : 'tries'} left before a lockout.`)
       }
+      if (!isPinOk(r)) {
+        const notice = await getPinResetNotice().catch(() => null)
+        setLastResetAt(notice?.resetAtMs ?? null)
+      }
     } catch (err) {
       setPin('')
       if (err instanceof SecureStoreNotReadyError) {
@@ -175,6 +184,7 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
 
   /** "Forgot PIN?": device authentication (Touch ID / passcode), then choose a new PIN. */
   const startReset = async () => {
+    onActivity?.()
     setBusy(true)
     setMessage(null)
     try {
@@ -229,13 +239,20 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
   }
 
   const locked = unlockAt != null && now < unlockAt
-  const onSubmit = () => (mode.kind === 'new' ? submitNew(pin) : submitEntered(pin))
+  const onSubmit = () => {
+    onActivity?.()
+    return mode.kind === 'new' ? submitNew(pin) : submitEntered(pin)
+  }
 
   const press = (d: string) => {
+    onActivity?.()
     if (busy || locked) return
     setPin((p) => (p.length >= MAX_LEN ? p : p + d))
   }
-  const backspace = () => !busy && setPin((p) => p.slice(0, -1))
+  const backspace = () => {
+    onActivity?.()
+    if (!busy) setPin((p) => p.slice(0, -1))
+  }
 
   const subtitle =
     mode.kind === 'new'
@@ -286,6 +303,12 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
             ) : (
               <View style={styles.messageSpacer} />
             )}
+
+            {lastResetAt != null && mode.kind === 'enter' ? (
+              <Text style={[styles.resetLine, { color: colors.textSecondary }]}>
+                PIN last reset on {new Date(lastResetAt).toLocaleString()} with the iPad passcode or Touch ID.
+              </Text>
+            ) : null}
 
             <View style={styles.keypad}>
               {['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'].map((k, i) =>
@@ -362,6 +385,7 @@ const styles = StyleSheet.create({
   dot: { width: 14, height: 14, borderRadius: 7, borderWidth: 2 },
   message: { fontSize: 13, textAlign: 'center', marginVertical: 8, minHeight: 18 },
   messageSpacer: { height: 34 },
+  resetLine: { fontSize: 12, textAlign: 'center', marginBottom: 8 },
   keypad: { flexDirection: 'row', flexWrap: 'wrap', width: 3 * 72 + 2 * 12, gap: 12, justifyContent: 'center' },
   key: { width: 72, height: 56, minHeight: MIN_TAP_TARGET, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   keyText: { fontSize: 24, fontWeight: '500' },

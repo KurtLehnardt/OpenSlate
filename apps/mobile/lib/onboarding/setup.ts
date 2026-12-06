@@ -19,7 +19,7 @@ import type { Driver } from '../db/driver'
 import { KV_KEYS, kvGet, kvSet } from '../db/kv'
 import type { HouseholdRecord, MemberRecord } from '../db/rows'
 import type { Repos } from '../db/repos/types'
-import { resolveCurrentMember } from '../household/current-member'
+import { markColdStartChecked, resolveCurrentMember } from '../household/current-member'
 
 export type MemberRole = MemberRecord['role']
 
@@ -253,6 +253,8 @@ export async function saveOnboarding(repos: Repos, input: OnboardingInput): Prom
  * transaction on the app driver, never inside repos.tx).
  */
 export async function finishOnboarding(d: Driver, currentMemberId: string): Promise<void> {
+  // Chosen now, in this process: not subject to the parental-PIN cold-start check.
+  markColdStartChecked()
   await d.tx(async (t) => {
     await kvSet(t, KV_KEYS.currentMemberId, currentMemberId)
     await kvSet(t, KV_KEYS.onboardingComplete, '1')

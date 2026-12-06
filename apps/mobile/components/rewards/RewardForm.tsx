@@ -14,6 +14,7 @@ import {
 import { Ionicons } from '@expo/vector-icons'
 import { getRepos } from '../../lib/db/client'
 import { useHousehold } from '../../contexts/HouseholdContext'
+import { isAdminMember, shouldCloseAdminForm } from '../../lib/pin-guard'
 import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
 import { useContentStyle } from '../layout/ScreenContainer'
 
@@ -37,7 +38,7 @@ interface RewardFormProps {
  * form behind the parental lock; there is no server-side admin check locally.
  */
 export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
-  const { household } = useHousehold()
+  const { household, currentMember } = useHousehold()
   const { accent, colors } = useAppTheme()
   const contentStyle = useContentStyle('form')
 
@@ -56,6 +57,12 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
     }
   }, [visible])
 
+  // Admin-only: close if the profile stops being an admin while open (auto-lock).
+  const mustClose = shouldCloseAdminForm({ visible, saving, member: currentMember })
+  useEffect(() => {
+    if (mustClose) onClose()
+  }, [mustClose, onClose])
+
   const clampCost = (value: number) =>
     Math.min(MAX_STAR_COST, Math.max(MIN_STAR_COST, Math.floor(value)))
 
@@ -66,6 +73,11 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
 
   const handleSave = async () => {
     if (saving) return
+    // Re-checked on submit, not only when the form opened.
+    if (!isAdminMember(currentMember)) {
+      onClose()
+      return
+    }
     if (!title.trim()) {
       Alert.alert('Title Required', 'Please enter a reward title.')
       return

@@ -2,9 +2,10 @@ import { useEffect, useRef } from 'react'
 import { AppState } from 'react-native'
 import { useHousehold } from '../contexts/HouseholdContext'
 import { getDb } from '../lib/db/client'
+import { KV_KEYS, kvSet } from '../lib/db/kv'
 import { clearCurrentMemberId } from '../lib/household/current-member'
 import { logError } from '../lib/logger'
-import { checkpointLockout, hasPinOrUnknown } from '../lib/pin'
+import { checkpointLockout, hasPinOrUnknown, initLockout } from '../lib/pin'
 import { ADMIN_AUTO_LOCK_MS, isAdminMember, shouldAutoLock } from '../lib/pin-guard'
 
 const mono = () => (typeof performance !== 'undefined' ? performance.now() : Date.now())
@@ -14,8 +15,13 @@ const mono = () => (typeof performance !== 'undefined' ? performance.now() : Dat
  * admin is the current member, coming back after ADMIN_AUTO_LOCK_MS or more
  * in the background forgets the current member, so the household falls back
  * to a non-admin (or the member picker). Time away is the larger of the
- * wall-clock and monotonic measurements. Also saves PIN lockout progress when
- * the app goes to the background (lib/pin.ts checkpointLockout).
+ * wall-clock and monotonic measurements.
+ *
+ * Also: saves kv backgrounded_at on every trip to the background, which the
+ * cold-start check (lib/household/current-member.ts coldStartKeepsAdmin) uses
+ * when the app is killed and relaunched; saves PIN lockout progress
+ * (checkpointLockout); and starts any persisted lockout's countdown at launch
+ * (initLockout).
  */
 export function useAdminAutoLock(thresholdMs = ADMIN_AUTO_LOCK_MS): void {
   const { currentMember } = useHousehold()
@@ -25,11 +31,18 @@ export function useAdminAutoLock(thresholdMs = ADMIN_AUTO_LOCK_MS): void {
   }, [currentMember])
 
   useEffect(() => {
+    void initLockout()
+  }, [])
+
+  useEffect(() => {
     let away: { wall: number; mono: number } | null = null
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'background') {
         if (!away) away = { wall: Date.now(), mono: mono() }
         void checkpointLockout()
+        void getDb()
+          .then((d) => kvSet(d, KV_KEYS.backgroundedAt, new Date().toISOString()))
+          .catch((err) => logError('auto-lock', err, { step: 'backgrounded-at' }))
         return
       }
       if (state !== 'active' || !away) return

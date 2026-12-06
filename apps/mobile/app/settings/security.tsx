@@ -8,7 +8,7 @@ import { type DeviceAuthFailure } from '../../lib/auth/biometric'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { canManagePin } from '../../lib/pin-guard'
 import {
-  authorizePinReset, changePin, hasPin, isPinOk, isValidPin, removePin, setPin, verifyPin,
+  authorizePinReset, changePin, getPinResetNotice, hasPin, isPinOk, isValidPin, removePin, setPin, verifyPin,
   type VerifyResult,
 } from '../../lib/pin'
 import { logError } from '../../lib/logger'
@@ -49,7 +49,13 @@ export default function SecuritySettingsScreen() {
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<Notice>(null)
 
+  // Permanent: replaced only by the next reset (lib/pin.ts getPinResetNotice).
+  const [lastResetAt, setLastResetAt] = useState<number | null>(null)
+
   const refresh = useCallback(async () => {
+    getPinResetNotice()
+      .then((n) => setLastResetAt(n?.resetAtMs ?? null))
+      .catch(() => undefined)
     try {
       setPinSet(await hasPin())
     } catch (err) {
@@ -199,6 +205,12 @@ export default function SecuritySettingsScreen() {
             Restrictions.
           </Text>
         </View>
+
+        {lastResetAt != null ? (
+          <Text style={[styles.body, { color: colors.textPrimary }]} accessibilityRole="text">
+            PIN last reset on {new Date(lastResetAt).toLocaleString()} with the iPad passcode or Touch ID.
+          </Text>
+        ) : null}
 
         {pinSet == null ? (
           <ActivityIndicator style={styles.spinner} color={accent} />

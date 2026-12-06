@@ -51,25 +51,6 @@ export type DeviceAuthFailure = 'cancelled' | 'unavailable' | 'lockout' | 'faile
 export type DeviceAuthResult = { ok: true } | { ok: false; reason: DeviceAuthFailure }
 
 /**
- * Whether the device owner can authenticate at all (a passcode is set; Touch
- * ID / Face ID need one too):
- * - 'available': a passcode (and maybe biometrics) is set;
- * - 'unavailable': the API answered explicitly that no passcode is set;
- * - 'unknown': the check failed. Never read this as "no passcode": callers
- *   that would skip device authentication must fail closed and ask to retry.
- */
-export type DeviceAuthAvailability = 'available' | 'unavailable' | 'unknown'
-
-export async function getDeviceAuthAvailability(): Promise<DeviceAuthAvailability> {
-  try {
-    const level = await LocalAuth.getEnrolledLevelAsync()
-    return level === LocalAuth.SecurityLevel.NONE ? 'unavailable' : 'available'
-  } catch {
-    return 'unknown'
-  }
-}
-
-/**
  * Authenticate the device owner: Touch ID / Face ID when enrolled, with the
  * device passcode allowed as a fallback (disableDeviceFallback: false). Never
  * throws. On iOS, Face ID needs NSFaceIDUsageDescription in Info.plist (set in

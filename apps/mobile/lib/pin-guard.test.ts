@@ -16,6 +16,7 @@ const {
   registerPinPrompter,
   requestPin,
   shouldAutoLock,
+  shouldCloseAdminForm,
 } = await import('./pin-guard')
 
 type Role = 'admin' | 'member' | 'child'
@@ -86,22 +87,76 @@ describe('createMemberSwitchGuard', () => {
 })
 
 describe('requestPin timeout', () => {
-  it('denies and aborts the host after the timeout, so a request never hangs', async () => {
+  it('denies and aborts the host after the timeout, even if it never settles (grace cap)', async () => {
     vi.useFakeTimers()
     try {
       let aborted = false
       const un = registerPinPrompter(
-        (_t, signal) =>
+        (_t, { signal }) =>
           new Promise<boolean>(() => {
             signal.addEventListener('abort', () => {
               aborted = true
             })
           }),
       )
-      const r = requestPin('t', 1_000)
+      let result: boolean | undefined
+      void requestPin('t', 1_000, 500).then((r) => (result = r))
       await vi.advanceTimersByTimeAsync(1_000)
-      expect(await r).toBe(false)
       expect(aborted).toBe(true)
+      expect(result).toBeUndefined() // still waiting for the modal to close
+      await vi.advanceTimersByTimeAsync(500)
+      expect(result).toBe(false)
+      un()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('after a timeout, resolves only once the host has closed its modal', async () => {
+    vi.useFakeTimers()
+    try {
+      const un = registerPinPrompter(
+        (_t, { signal }) =>
+          new Promise<boolean>((resolve) => {
+            // The host resolves after its modal's dismissal (200 ms here).
+            signal.addEventListener('abort', () => setTimeout(() => resolve(false), 200))
+          }),
+      )
+      let result: boolean | undefined
+      void requestPin('t', 1_000, 3_000).then((r) => (result = r))
+      await vi.advanceTimersByTimeAsync(1_100)
+      expect(result).toBeUndefined()
+      await vi.advanceTimersByTimeAsync(100)
+      expect(result).toBe(false)
+      un()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('user input restarts the idle timeout', async () => {
+    vi.useFakeTimers()
+    try {
+      let control: { activity(): void; signal: AbortSignal } | undefined
+      let answer: (ok: boolean) => void = () => undefined
+      const un = registerPinPrompter(
+        (_t, c) =>
+          new Promise<boolean>((resolve) => {
+            control = c
+            answer = resolve
+          }),
+      )
+      let result: boolean | undefined
+      void requestPin('t', 1_000).then((r) => (result = r))
+      await vi.advanceTimersByTimeAsync(900)
+      control!.activity() // a key press
+      await vi.advanceTimersByTimeAsync(900)
+      control!.activity()
+      await vi.advanceTimersByTimeAsync(900)
+      expect(control!.signal.aborted).toBe(false)
+      answer(true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(result).toBe(true)
       un()
     } finally {
       vi.useRealTimers()
@@ -198,5 +253,15 @@ describe('shouldAutoLock', () => {
     expect(shouldAutoLock({ pinSet: false, isAdmin: true, awayMs: 1e9 })).toBe(false)
     expect(shouldAutoLock({ pinSet: true, isAdmin: false, awayMs: 1e9 })).toBe(false)
     expect(shouldAutoLock({ pinSet: true, isAdmin: true, awayMs: 10_000, thresholdMs: 5_000 })).toBe(true)
+  })
+})
+
+describe('shouldCloseAdminForm', () => {
+  it('closes an open admin form once the profile is no longer an admin', () => {
+    expect(shouldCloseAdminForm({ visible: true, saving: false, member: { role: 'child' } })).toBe(true)
+    expect(shouldCloseAdminForm({ visible: true, saving: false, member: null })).toBe(true)
+    expect(shouldCloseAdminForm({ visible: true, saving: false, member: { role: 'admin' } })).toBe(false)
+    expect(shouldCloseAdminForm({ visible: false, saving: false, member: { role: 'child' } })).toBe(false)
+    expect(shouldCloseAdminForm({ visible: true, saving: true, member: { role: 'child' } })).toBe(false)
   })
 })
