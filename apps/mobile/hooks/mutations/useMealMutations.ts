@@ -1,8 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { queueMutation } from '../../lib/offline-queue';
+import { getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
-import { generateId } from '../../lib/utils';
-import type { MealType } from '@skylite/shared';
+import type { Json, MealType } from '@skylite/shared';
 
 export function usePlanMeal() {
   const queryClient = useQueryClient();
@@ -21,20 +20,15 @@ export function usePlanMeal() {
       recipeId?: string;
     }) => {
       if (!household?.id) throw new Error('No household');
-      await queueMutation({
-        table: 'meals',
-        operation: 'upsert',
-        // No client-side `id`: the conflict target is the
-        // (household_id, date, meal_type) unique constraint, so sending an id
-        // would rewrite the primary key every time a slot is re-planned.
-        data: {
-          household_id: household.id,
-          date,
-          meal_type: mealType,
-          title,
-          recipe_id: recipeId ?? null,
-        },
-        onConflict: 'household_id,date,meal_type',
+      const repos = await getRepos();
+      // Upsert into the (household, date, meal_type) slot: re-planning a slot
+      // replaces its meal and keeps the row id.
+      await repos.meals.upsertSlot({
+        household_id: household.id,
+        date,
+        meal_type: mealType,
+        title,
+        recipe_id: recipeId ?? null,
       });
     },
     onSuccess: () => {
@@ -49,12 +43,8 @@ export function useRemoveMeal() {
 
   return useMutation({
     mutationFn: async (mealId: string) => {
-      await queueMutation({
-        table: 'meals',
-        operation: 'delete',
-        data: {},
-        match: { id: mealId },
-      });
+      const repos = await getRepos();
+      await repos.meals.remove(mealId);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['meals', household?.id] });
@@ -62,47 +52,61 @@ export function useRemoveMeal() {
   });
 }
 
+export interface RecipeInput {
+  title: string;
+  description?: string;
+  ingredients: unknown[];
+  instructions: unknown[];
+  tags?: string[];
+  source?: string;
+}
+
 export function useCreateRecipe() {
   const queryClient = useQueryClient();
   const { household } = useHousehold();
 
   return useMutation({
-    mutationFn: async ({
-      title,
-      description,
-      ingredients,
-      instructions,
-      tags,
-      source,
-    }: {
-      title: string;
-      description?: string;
-      ingredients: unknown[];
-      instructions: unknown[];
-      tags?: string[];
-      source?: string;
-    }) => {
+    mutationFn: async ({ title, description, ingredients, instructions, tags, source }: RecipeInput) => {
       if (!household?.id) throw new Error('No household');
-      await queueMutation({
-        table: 'recipes',
-        operation: 'insert',
-        data: {
-          id: generateId(),
-          household_id: household.id,
-          title,
-          description: description ?? null,
-          // `ingredients`/`instructions` are jsonb columns. JSON.stringify-ing
-          // them stored a JSON *string* rather than an array, so every reader
-          // (recipe detail, meal cell) rendered nothing.
-          ingredients,
-          instructions,
-          tags: tags ?? [],
-          source: source ?? 'manual',
-        },
+      const repos = await getRepos();
+      await repos.recipes.create({
+        household_id: household.id,
+        title,
+        description: description ?? null,
+        // Real arrays: the repo stores them as JSON text and reads them back
+        // as arrays (never a JSON string inside a JSON column).
+        ingredients: ingredients as Json,
+        instructions: instructions as Json,
+        tags: tags ?? [],
+        source: source ?? 'manual',
       });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['recipes', household?.id] });
+    },
+  });
+}
+
+export function useUpdateRecipe() {
+  const queryClient = useQueryClient();
+  const { household } = useHousehold();
+
+  return useMutation({
+    mutationFn: async ({ id, title, description, ingredients, instructions, tags }: RecipeInput & { id: string }) => {
+      const repos = await getRepos();
+      const updated = await repos.recipes.update(id, {
+        title,
+        description: description ?? null,
+        ingredients: ingredients as Json,
+        instructions: instructions as Json,
+        tags: tags ?? [],
+      });
+      if (!updated) throw new Error('Recipe not found');
+    },
+    onSuccess: (_data, vars) => {
+      queryClient.invalidateQueries({ queryKey: ['recipes', household?.id] });
+      queryClient.invalidateQueries({ queryKey: ['recipe', vars.id] });
+      queryClient.invalidateQueries({ queryKey: ['meals', household?.id] });
     },
   });
 }
@@ -113,15 +117,13 @@ export function useDeleteRecipe() {
 
   return useMutation({
     mutationFn: async (recipeId: string) => {
-      await queueMutation({
-        table: 'recipes',
-        operation: 'delete',
-        data: {},
-        match: { id: recipeId },
-      });
+      const repos = await getRepos();
+      await repos.recipes.remove(recipeId);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['recipes', household?.id] });
+      // Meals linked to the recipe lose their link (ON DELETE SET NULL).
+      queryClient.invalidateQueries({ queryKey: ['meals', household?.id] });
     },
   });
 }

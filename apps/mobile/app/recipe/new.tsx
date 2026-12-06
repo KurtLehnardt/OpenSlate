@@ -1,0 +1,199 @@
+import React, { useEffect, useState } from 'react';
+import {
+  View,
+  Text,
+  TextInput,
+  ScrollView,
+  TouchableOpacity,
+  StyleSheet,
+  ActivityIndicator,
+  Alert,
+} from 'react-native';
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { useQuery } from '@tanstack/react-query';
+import { getRepos } from '../../lib/db/client';
+import { useCreateRecipe, useUpdateRecipe } from '../../hooks/mutations/useMealMutations';
+import { useAppTheme } from '../../theme';
+import { useContentStyle } from '../../components/layout/ScreenContainer';
+import {
+  ingredientsFromText,
+  ingredientsToText,
+  parseTags,
+  splitLines,
+} from '../../lib/recipe-form';
+import type { RecipeIngredient } from '@skylite/shared';
+
+/**
+ * Manual recipe form. `/recipe/new` creates; `/recipe/new?edit=<id>` edits an
+ * existing recipe (reached from the Edit button on the recipe screen).
+ */
+export default function RecipeFormScreen() {
+  const { edit } = useLocalSearchParams<{ edit?: string }>();
+  const router = useRouter();
+  const { accent } = useAppTheme();
+  const contentStyle = useContentStyle('form');
+  const createRecipe = useCreateRecipe();
+  const updateRecipe = useUpdateRecipe();
+
+  const { data: existing, isLoading } = useQuery({
+    queryKey: ['recipe', edit],
+    queryFn: async () => (edit ? (await (await getRepos()).recipes.get(edit)) : null),
+    enabled: !!edit,
+  });
+
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [ingredients, setIngredients] = useState('');
+  const [instructions, setInstructions] = useState('');
+  const [tags, setTags] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+
+  // Prefill once when editing.
+  useEffect(() => {
+    if (!existing || loaded) return;
+    setTitle(existing.title);
+    setDescription(existing.description ?? '');
+    setIngredients(ingredientsToText((existing.ingredients as unknown as RecipeIngredient[]) ?? []));
+    setInstructions(((existing.instructions as unknown as string[]) ?? []).map(String).join('\n'));
+    setTags((existing.tags ?? []).join(', '));
+    setLoaded(true);
+  }, [existing, loaded]);
+
+  const canSave = title.trim().length > 0 && !saving;
+
+  const handleSave = async () => {
+    if (!canSave) return;
+    setSaving(true);
+    try {
+      const input = {
+        title: title.trim(),
+        description: description.trim() || undefined,
+        ingredients: ingredientsFromText(ingredients),
+        instructions: splitLines(instructions),
+        tags: parseTags(tags),
+      };
+      if (edit) {
+        await updateRecipe.mutateAsync({ id: edit, ...input });
+      } else {
+        await createRecipe.mutateAsync({ ...input, source: 'manual' });
+      }
+      router.back();
+    } catch (err) {
+      Alert.alert('Could not save recipe', err instanceof Error ? err.message : 'Please try again.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (edit && isLoading) {
+    return (
+      <View style={styles.loading}>
+        <ActivityIndicator size="large" color={accent} />
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.container}>
+      <Stack.Screen options={{ title: edit ? 'Edit Recipe' : 'New Recipe' }} />
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={[contentStyle, styles.scrollContent]}
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
+      >
+        <Text style={styles.label}>Title</Text>
+        <TextInput
+          style={styles.input}
+          value={title}
+          onChangeText={setTitle}
+          placeholder="e.g. Grandma's lasagna"
+          accessibilityLabel="Recipe title"
+          maxLength={200}
+        />
+
+        <Text style={styles.label}>Description (optional)</Text>
+        <TextInput
+          style={[styles.input, styles.textArea]}
+          value={description}
+          onChangeText={setDescription}
+          placeholder="A line or two about the dish"
+          accessibilityLabel="Recipe description"
+          multiline
+        />
+
+        <Text style={styles.label}>Ingredients (one per line)</Text>
+        <TextInput
+          style={[styles.input, styles.tallArea]}
+          value={ingredients}
+          onChangeText={setIngredients}
+          placeholder={'2 cups flour\n1 tsp salt'}
+          accessibilityLabel="Ingredients, one per line"
+          multiline
+        />
+
+        <Text style={styles.label}>Instructions (one step per line)</Text>
+        <TextInput
+          style={[styles.input, styles.tallArea]}
+          value={instructions}
+          onChangeText={setInstructions}
+          placeholder={'Mix the dry ingredients\nBake for 30 minutes'}
+          accessibilityLabel="Instructions, one step per line"
+          multiline
+        />
+
+        <Text style={styles.label}>Tags (comma-separated, optional)</Text>
+        <TextInput
+          style={styles.input}
+          value={tags}
+          onChangeText={setTags}
+          placeholder="dinner, quick, vegetarian"
+          accessibilityLabel="Recipe tags"
+          autoCapitalize="none"
+        />
+
+        <TouchableOpacity
+          style={[styles.saveButton, { backgroundColor: accent }, !canSave && styles.saveButtonDisabled]}
+          onPress={handleSave}
+          disabled={!canSave}
+          accessibilityRole="button"
+          accessibilityLabel="Save recipe"
+          accessibilityState={{ disabled: !canSave, busy: saving }}
+        >
+          {saving ? <ActivityIndicator color="#FFF" /> : <Text style={styles.saveButtonText}>Save Recipe</Text>}
+        </TouchableOpacity>
+      </ScrollView>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: '#F8F9FA' },
+  loading: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  scroll: { flex: 1 },
+  scrollContent: { paddingVertical: 16, paddingBottom: 40 },
+  label: { fontSize: 14, fontWeight: '600', color: '#333', marginBottom: 6, marginTop: 14 },
+  input: {
+    backgroundColor: '#FFF',
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 16,
+    borderWidth: 1,
+    borderColor: '#E0E0E0',
+    minHeight: 44,
+  },
+  textArea: { minHeight: 80, textAlignVertical: 'top' },
+  tallArea: { minHeight: 140, textAlignVertical: 'top' },
+  saveButton: {
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 24,
+    minHeight: 48,
+  },
+  saveButtonDisabled: { opacity: 0.5 },
+  saveButtonText: { color: '#FFF', fontSize: 16, fontWeight: '600' },
+});
