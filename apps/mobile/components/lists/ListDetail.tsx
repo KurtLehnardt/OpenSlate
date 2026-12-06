@@ -98,8 +98,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
 
   const handleAddItem = async () => {
     if (!newItemText.trim() || !id) return;
-    const nextOrder = (list?.items.length ?? 0) + 1;
-    await addItem.mutateAsync({ listId: id, text: newItemText.trim(), sortOrder: nextOrder });
+    await addItem.mutateAsync({ listId: id, text: newItemText.trim() });
     setNewItemText('');
   };
 

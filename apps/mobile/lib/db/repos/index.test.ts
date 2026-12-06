@@ -71,7 +71,6 @@ describe('createRepos', () => {
 
   it('stubs cover the methods added to the final interfaces', async () => {
     const repos = createRepos(db)
-    await expect(repos.lists.listWithItems('h1')).rejects.toThrow('repos.lists.listWithItems is not implemented yet')
     await expect(repos.events.listRange('h1', '2026-12-01T00:00:00', '2026-12-31T00:00:00')).rejects.toThrow(
       'repos.events.listRange is not implemented yet'
     )
