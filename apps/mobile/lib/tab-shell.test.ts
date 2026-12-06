@@ -3,6 +3,8 @@ import {
   MIN_CONTENT_WIDTH_FOR_RAIL,
   RAIL_WIDTH,
   contentWidth,
+  railItems,
+  routeBaseName,
   useSidebar,
 } from './tab-shell'
 import { isSplit } from './layout'
@@ -52,5 +54,39 @@ describe('useSidebar', () => {
     for (const w of [390, 430, 926, 932, 956, 1024, 1366]) {
       expect(useSidebar(w, false)).toBe(false)
     }
+  })
+})
+
+describe('routeBaseName', () => {
+  it('strips the expo-router /index suffix only', () => {
+    expect(routeBaseName('more/index')).toBe('more')
+    expect(routeBaseName('more')).toBe('more')
+    expect(routeBaseName('index/other')).toBe('index/other')
+  })
+})
+
+describe('railItems', () => {
+  const names = ['calendar/index', 'tasks/index', 'lists/index', 'meals/index', 'more/index']
+  const routes = names.map((name) => ({ name, key: `${name}-k` }))
+
+  it('puts More alone at the bottom and keeps the rest in order on top', () => {
+    const { top, bottom } = railItems(routes)
+    expect(top.map((r) => r.name)).toEqual(names.slice(0, 4))
+    expect(bottom.map((r) => r.name)).toEqual(['more/index'])
+  })
+  it('does not depend on where More sits in the input, and keeps the route objects', () => {
+    const shuffled = [routes[4], routes[0], routes[2], routes[1], routes[3]]
+    const { top, bottom } = railItems(shuffled)
+    expect(top.map((r) => r.name)).toEqual(['calendar/index', 'lists/index', 'tasks/index', 'meals/index'])
+    expect(bottom[0]).toBe(routes[4])
+  })
+  it('matches the bare name too, and loses nothing', () => {
+    const r = [{ name: 'a' }, { name: 'more' }]
+    const { top, bottom } = railItems(r)
+    expect(top.length + bottom.length).toBe(r.length)
+    expect(bottom).toEqual([{ name: 'more' }])
+  })
+  it('has an empty bottom when there is no More', () => {
+    expect(railItems([{ name: 'a' }]).bottom).toEqual([])
   })
 })

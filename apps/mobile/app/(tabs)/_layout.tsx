@@ -1,8 +1,9 @@
 import { Platform, useWindowDimensions } from 'react-native'
 import { Tabs } from 'expo-router'
-import { Ionicons } from '@expo/vector-icons'
+import { MaterialCommunityIcons } from '@expo/vector-icons'
 import { useTheme } from '../../contexts/ThemeContext'
 import { TabContentWidthContext } from '../../contexts/TabContentWidthContext'
+import { RailTabBar } from '../../components/layout/RailTabBar'
 import { RAIL_WIDTH, contentWidth, useSidebar } from '../../lib/tab-shell'
 
 export default function TabLayout() {
@@ -22,70 +23,72 @@ export default function TabLayout() {
 
   return (
     <TabContentWidthContext.Provider value={tabContentWidth}>
+      {/* Tab folders have no _layout, so expo-router names each route '<folder>/index'. */}
+      {/* Matching on the bare folder name never applies these options, and the route name leaks into the label. */}
       <Tabs
+        // Wide iPad: RailTabBar renders a pinned 96pt rail (the stock left bar
+        // cannot pin More to the bottom and sizes itself from content).
+        // Narrow windows keep the stock bottom bar, More last.
+        tabBar={sidebar ? (props) => <RailTabBar {...props} /> : undefined}
         screenOptions={{
           tabBarActiveTintColor: accent,
           tabBarInactiveTintColor: '#9CA3AF',
           headerShown: false,
           tabBarPosition: sidebar ? 'left' : 'bottom',
-          // Narrow rail: 'material' variant with labels under the icons. The
-          // default left sidebar (uikit, labels beside icons) is a 360pt drawer
-          // at window >= 768, which would leave the screens only window - 360.
-          // 'material' is only valid for left/right, hence the conditionals. Its
-          // active item is washed with 12% of the active tint (the accent).
-          tabBarVariant: sidebar ? 'material' : undefined,
-          tabBarLabelPosition: sidebar ? 'below-icon' : undefined,
-          // Pin the rail: with labels below the icons the bar is content-sized.
-          tabBarStyle: sidebar ? { width: RAIL_WIDTH } : undefined,
         }}
       >
         <Tabs.Screen
-          name="calendar"
+          name="calendar/index"
           options={{
             title: 'Calendar',
+            tabBarLabel: 'Calendar',
             tabBarAccessibilityLabel: 'Calendar tab',
             tabBarIcon: ({ color, size }) => (
-              <Ionicons name="calendar-outline" size={size} color={color} />
+              <MaterialCommunityIcons name="calendar" size={size} color={color} />
             ),
           }}
         />
         <Tabs.Screen
-          name="tasks"
+          name="tasks/index"
           options={{
             title: 'Tasks',
+            tabBarLabel: 'Tasks',
             tabBarAccessibilityLabel: 'Tasks tab',
             tabBarIcon: ({ color, size }) => (
-              <Ionicons name="checkbox-outline" size={size} color={color} />
+              <MaterialCommunityIcons name="broom" size={size} color={color} />
             ),
           }}
         />
         <Tabs.Screen
-          name="lists"
+          name="lists/index"
           options={{
             title: 'Lists',
+            tabBarLabel: 'Lists',
             tabBarAccessibilityLabel: 'Lists tab',
             tabBarIcon: ({ color, size }) => (
-              <Ionicons name="document-text-outline" size={size} color={color} />
+              <MaterialCommunityIcons name="format-list-bulleted" size={size} color={color} />
             ),
           }}
         />
         <Tabs.Screen
-          name="meals"
+          name="meals/index"
           options={{
             title: 'Meals',
+            tabBarLabel: 'Meals',
             tabBarAccessibilityLabel: 'Meals tab',
             tabBarIcon: ({ color, size }) => (
-              <Ionicons name="restaurant-outline" size={size} color={color} />
+              <MaterialCommunityIcons name="silverware-fork-knife" size={size} color={color} />
             ),
           }}
         />
         <Tabs.Screen
-          name="more"
+          name="more/index"
           options={{
             title: 'More',
+            tabBarLabel: 'More',
             tabBarAccessibilityLabel: 'More options tab',
             tabBarIcon: ({ color, size }) => (
-              <Ionicons name="menu-outline" size={size} color={color} />
+              <MaterialCommunityIcons name="cog" size={size} color={color} />
             ),
           }}
         />

@@ -15,7 +15,10 @@ import { Ionicons } from '@expo/vector-icons';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { useAppTheme } from '../../theme';
 import { useCreateTask, useUpdateTask } from '../../hooks/mutations/useTaskMutations';
+import { useTasksQuery } from '../../hooks/queries/useTasksQuery';
 import { ScreenContainer } from '../layout/ScreenContainer';
+import { ChipSelect } from '../ui/ChipSelect';
+import { DEFAULT_TASK_CATEGORIES, mergeOptions } from '../../lib/chips';
 import type { Task } from '@skylite/shared';
 
 interface TaskFormProps {
@@ -32,6 +35,7 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
   const createTask = useCreateTask();
   const updateTask = useUpdateTask();
   const [saving, setSaving] = useState(false);
+  const { data: allTasks } = useTasksQuery();
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -39,6 +43,13 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
   const [assignedMemberId, setAssignedMemberId] = useState('');
   const [starValue, setStarValue] = useState(1);
   const [recurrence, setRecurrence] = useState<string>('none');
+
+  // Defaults, then every category already used by a task, then the selection
+  // (so a just-added or legacy value always has a chip).
+  const categoryOptions = React.useMemo(
+    () => mergeOptions(DEFAULT_TASK_CATEGORIES, (allTasks ?? []).map((t) => t.category), [category]),
+    [allTasks, category]
+  );
 
   // Reset form when editTask changes (opening for edit vs create)
   React.useEffect(() => {
@@ -171,12 +182,14 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
 
             {/* Category */}
             <Text style={styles.label}>Category</Text>
-            <TextInput
-              style={styles.input}
-              value={category}
-              onChangeText={setCategory}
-              placeholder="e.g. Chores, Homework"
-              accessibilityLabel="Task category"
+            <ChipSelect
+              options={categoryOptions}
+              selected={category ? [category] : []}
+              multi={false}
+              onChange={(next) => setCategory(next[0] ?? '')}
+              onAddNew={setCategory}
+              addLabel="Add category"
+              groupLabel="Category"
             />
 
             {/* Assigned Member */}

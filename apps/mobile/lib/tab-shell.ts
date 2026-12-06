@@ -35,3 +35,29 @@ export function contentWidth(windowWidth: number, railWidth: number): number {
 export function useSidebar(windowWidth: number, isPad: boolean): boolean {
   return isPad && contentWidth(windowWidth, RAIL_WIDTH) >= MIN_CONTENT_WIDTH_FOR_RAIL
 }
+
+/** Route name of the tab pinned to the bottom of the rail. */
+const RAIL_BOTTOM_ROUTE = 'more'
+
+/**
+ * expo-router names a tab folder's route `<folder>/index` (e.g. `more/index`)
+ * unless the folder has its own _layout. Drop that suffix so callers can match
+ * on the folder name. Only for matching: never show a route name to the user.
+ */
+export function routeBaseName(name: string): string {
+  return name.replace(/\/index$/, '')
+}
+
+/**
+ * Split tab routes for the left rail: everything in order at the top, "More"
+ * pinned alone to the bottom. The stock bottom-tabs left bar cannot do this.
+ * The bottom bar (narrow windows) keeps the plain route order, More last.
+ */
+export function railItems<T extends { name: string }>(routes: readonly T[]): { top: T[]; bottom: T[] } {
+  const top: T[] = []
+  const bottom: T[] = []
+  for (const route of routes) {
+    ;(routeBaseName(route.name) === RAIL_BOTTOM_ROUTE ? bottom : top).push(route)
+  }
+  return { top, bottom }
+}

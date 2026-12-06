@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -15,12 +15,10 @@ import { getRepos } from '../../lib/db/client';
 import { useCreateRecipe, useUpdateRecipe } from '../../hooks/mutations/useMealMutations';
 import { useAppTheme } from '../../theme';
 import { useContentStyle } from '../../components/layout/ScreenContainer';
-import {
-  ingredientsFromText,
-  ingredientsToText,
-  parseTags,
-  splitLines,
-} from '../../lib/recipe-form';
+import { ChipSelect } from '../../components/ui/ChipSelect';
+import { useRecipesQuery } from '../../hooks/queries/useRecipesQuery';
+import { DEFAULT_RECIPE_TAGS, distinctOptions, mergeOptions, selectOption } from '../../lib/chips';
+import { ingredientsFromText, ingredientsToText, splitLines } from '../../lib/recipe-form';
 import type { RecipeIngredient } from '@skylite/shared';
 
 /**
@@ -45,7 +43,8 @@ export default function RecipeFormScreen() {
   const [description, setDescription] = useState('');
   const [ingredients, setIngredients] = useState('');
   const [instructions, setInstructions] = useState('');
-  const [tags, setTags] = useState('');
+  const [tags, setTags] = useState<string[]>([]);
+  const { data: allRecipes } = useRecipesQuery();
   const [saving, setSaving] = useState(false);
   const [loaded, setLoaded] = useState(false);
 
@@ -56,9 +55,15 @@ export default function RecipeFormScreen() {
     setDescription(existing.description ?? '');
     setIngredients(ingredientsToText((existing.ingredients as unknown as RecipeIngredient[]) ?? []));
     setInstructions(((existing.instructions as unknown as string[]) ?? []).map(String).join('\n'));
-    setTags((existing.tags ?? []).join(', '));
+    setTags(distinctOptions(existing.tags ?? []));
     setLoaded(true);
   }, [existing, loaded]);
+
+  // Defaults, then every tag in use on any recipe, then this recipe's own tags.
+  const tagOptions = useMemo(
+    () => mergeOptions(DEFAULT_RECIPE_TAGS, (allRecipes ?? []).flatMap((r) => r.tags ?? []), tags),
+    [allRecipes, tags]
+  );
 
   const canSave = title.trim().length > 0 && !saving;
 
@@ -71,7 +76,7 @@ export default function RecipeFormScreen() {
         description: description.trim() || undefined,
         ingredients: ingredientsFromText(ingredients),
         instructions: splitLines(instructions),
-        tags: parseTags(tags),
+        tags,
       };
       if (edit) {
         await updateRecipe.mutateAsync({ id: edit, ...input });
@@ -143,14 +148,15 @@ export default function RecipeFormScreen() {
           multiline
         />
 
-        <Text style={styles.label}>Tags (comma-separated, optional)</Text>
-        <TextInput
-          style={styles.input}
-          value={tags}
-          onChangeText={setTags}
-          placeholder="dinner, quick, vegetarian"
-          accessibilityLabel="Recipe tags"
-          autoCapitalize="none"
+        <Text style={styles.label}>Tags (optional)</Text>
+        <ChipSelect
+          options={tagOptions}
+          selected={tags}
+          multi
+          onChange={setTags}
+          onAddNew={(value) => setTags((prev) => selectOption(prev, value, true))}
+          addLabel="Add tag"
+          groupLabel="Tag"
         />
 
         <TouchableOpacity
