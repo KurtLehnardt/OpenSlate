@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   View,
   Text,
@@ -15,6 +15,7 @@ import { Ionicons } from '@expo/vector-icons'
 import { getRepos } from '../../lib/db/client'
 import { MEMBER_COLORS, nextMemberColor } from '../../lib/member-colors'
 import { useHousehold, type Member } from '../../contexts/HouseholdContext'
+import { isAdminMember, shouldCloseAdminForm } from '../../lib/pin-guard'
 import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
 
 type Role = Member['role']
@@ -38,7 +39,7 @@ interface AddMemberModalProps {
  * role. No account, invite or email is involved.
  */
 export function AddMemberModal({ visible, onClose, onAdded }: AddMemberModalProps) {
-  const { household, members } = useHousehold()
+  const { household, currentMember, members } = useHousehold()
   const { accent, colors } = useAppTheme()
 
   const [name, setName] = useState('')
@@ -64,8 +65,19 @@ export function AddMemberModal({ visible, onClose, onAdded }: AddMemberModalProp
   const trimmed = name.trim()
   const canSave = !!trimmed && !saving
 
+  // Admin-only: close if the profile stops being an admin while open (auto-lock).
+  const mustClose = shouldCloseAdminForm({ visible, saving, member: currentMember })
+  useEffect(() => {
+    if (mustClose) onClose()
+  }, [mustClose, onClose])
+
   const handleSave = async () => {
     if (!canSave || submitting.current) return
+    // Re-checked on submit, not only when the form opened.
+    if (!isAdminMember(currentMember)) {
+      onClose()
+      return
+    }
     if (!household) {
       Alert.alert('No Household', 'Set up a household before adding members.')
       return

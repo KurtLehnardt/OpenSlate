@@ -26,6 +26,12 @@ export const KV_KEYS = {
    * database. Absent means the database is new (first run, reinstall).
    */
   secureResetDone: 'secure_reset_done',
+  /**
+   * UTC ISO-8601 time the app last went to the background. On a cold start
+   * with a parental PIN set, a saved admin profile is restored only when this
+   * is recent (lib/household/current-member.ts coldStartKeepsAdmin).
+   */
+  backgroundedAt: 'backgrounded_at',
 } as const
 
 export type KvKey = (typeof KV_KEYS)[keyof typeof KV_KEYS]
@@ -46,14 +52,30 @@ export type KvKey = (typeof KV_KEYS)[keyof typeof KV_KEYS]
  *     not fire; the restored household's PIN must be set again).
  */
 export const SECURE_KEYS = {
-  /** Hex-encoded hash of the parental PIN. */
+  /**
+   * The parental PIN record, "pbkdf2-sha256$<iterations>$<salt hex>$<key hex>"
+   * (format and parsing in lib/pin.ts). The salt lives inside this record.
+   */
   pinHash: 'openslate.parental_pin_hash',
-  /** Hex-encoded random salt for pinHash. */
+  /**
+   * UNUSED: the salt is stored inside pinHash so a PIN change is one write.
+   * Kept so clearSecureKeys() and removePin() delete any value left by an
+   * earlier build.
+   */
   pinSalt: 'openslate.parental_pin_salt',
-  /** Consecutive failed PIN attempts since the last success. */
+  /** Consecutive failed PIN attempts since the last success (decimal). */
   pinFailedAttempts: 'openslate.parental_pin_failed_attempts',
-  /** UTC ISO-8601 time until which PIN entry is locked out; absent when not locked. */
+  /**
+   * The lockout for a failure count: "<failure count>:<remaining ms>". The
+   * remaining time counts down on the monotonic clock while the app runs
+   * (the key name predates this format; see lib/pin.ts).
+   */
   pinLockedUntil: 'openslate.parental_pin_locked_until',
+  /**
+   * The last "Forgot PIN" (device-auth) reset: "<UTC ISO-8601>", plus
+   * ";acknowledged" once an admin has acknowledged the banner.
+   */
+  pinResetAt: 'openslate.parental_pin_reset_at',
 } as const
 
 export type SecureKey = (typeof SECURE_KEYS)[keyof typeof SECURE_KEYS]
