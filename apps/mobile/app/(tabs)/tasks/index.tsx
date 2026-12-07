@@ -1,17 +1,32 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { View, Text, FlatList, TouchableOpacity, StyleSheet, RefreshControl, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLayoutWidth } from '../../../hooks/useLayoutWidth';
 import { breakpoint, getColumns, maxContentWidth, sidePadding } from '../../../lib/layout';
 import { useContentStyle } from '../../../components/layout/ScreenContainer';
-import { useTasksQuery } from '../../../hooks/queries/useTasksQuery';
+import { useTasksQuery, useStarBalances } from '../../../hooks/queries/useTasksQuery';
 import { useHousehold } from '../../../contexts/HouseholdContext';
-import { useAppTheme } from '../../../theme';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { RewardsView } from '../../../components/rewards/RewardsView';
+import {
+  SEGMENTS,
+  buildStarChips,
+  chipA11yLabel,
+  chipBalanceLabel,
+  emptyTasksCopy,
+  filterTasks,
+  parseSegment,
+  resolveMemberFilter,
+  selectFilter,
+  toggleMemberChip,
+  type TaskFilter,
+  type TasksSegment,
+} from '../../../lib/tasks-segment';
+import { useAppTheme, MIN_TAP_TARGET } from '../../../theme';
 import { TaskCard, TASK_CARD_SHADOW_BLEED } from '../../../components/tasks/TaskCard';
 import { TaskForm } from '../../../components/tasks/TaskForm';
 import type { TaskWithCompletions } from '../../../hooks/queries/useTasksQuery';
-
-type Filter = 'mine' | 'all' | string;
 
 /** Minimum task card width; more columns appear as the screen widens. */
 const MIN_CARD_WIDTH = 340;
@@ -20,9 +35,32 @@ const COLUMN_GAP = 12;
 
 export default function TasksScreen() {
   const { data: tasks, isLoading, refetch } = useTasksQuery();
-  const { currentMember } = useHousehold();
-  const { accent } = useAppTheme();
-  const [filter, setFilter] = useState<Filter>('all');
+  const { currentMember, members } = useHousehold();
+  const { data: balances } = useStarBalances();
+  const { accent, colors } = useAppTheme();
+  const [filterState, setFilterState] = useState<{ filter: TaskFilter; memberId: string | null }>({
+    filter: 'all',
+    memberId: null,
+  });
+  const { filter } = filterState;
+  // Segment lives in component state: the tab screen stays mounted, so the
+  // choice survives switching tabs for the session. A ?segment= param (deep
+  // link, notification tap) sets it, then is cleared so that the same link
+  // works again later.
+  const router = useRouter();
+  const { segment: segmentParam } = useLocalSearchParams<{ segment?: string }>();
+  const [segment, setSegment] = useState<TasksSegment>(() => parseSegment(segmentParam));
+  useEffect(() => {
+    if (segmentParam === undefined) return;
+    setSegment(parseSegment(segmentParam));
+    router.setParams({ segment: undefined });
+  }, [segmentParam, router]);
+  const memberFilter = resolveMemberFilter(filterState.memberId, members.map((m) => m.id));
+  const activeFilters = useMemo(() => ({ filter, memberId: memberFilter }), [filter, memberFilter]);
+  const starChips = useMemo(
+    () => buildStarChips(members, balances, currentMember?.id),
+    [members, balances, currentMember?.id]
+  );
   const [showForm, setShowForm] = useState(false);
   const [editingTask, setEditingTask] = useState<TaskWithCompletions | null>(null);
 
@@ -49,17 +87,10 @@ export default function TasksScreen() {
     return Array.from(cats) as string[];
   }, [tasks]);
 
-  const filteredTasks = useMemo(() => {
-    if (!tasks) return [];
-    if (filter === 'mine') {
-      return tasks.filter((t) => t.assigned_member_id === currentMember?.id);
-    }
-    if (filter !== 'all') {
-      // Filter by category
-      return tasks.filter((t) => t.category === filter);
-    }
-    return tasks;
-  }, [tasks, filter, currentMember?.id]);
+  const filteredTasks = useMemo(
+    () => (tasks ? filterTasks(tasks, activeFilters, currentMember?.id) : []),
+    [tasks, activeFilters, currentMember?.id]
+  );
 
   // Stable identities: TaskCard is memoised, so a fresh arrow here would
   // re-render every row on each filter change and on the 60s clock tick.
@@ -88,16 +119,105 @@ export default function TasksScreen() {
     [handleEdit, cellWidth]
   );
 
-  const renderEmpty = () => (
-    <View style={styles.empty}>
-      <Text style={styles.emptyText}>No tasks yet</Text>
-      <Text style={styles.emptySubtext}>Tap + to create your first task</Text>
-    </View>
-  );
+  const renderEmpty = () => {
+    const copy = emptyTasksCopy(activeFilters);
+    return (
+      <View style={styles.empty}>
+        <Text style={styles.emptyText}>{copy.title}</Text>
+        <Text style={styles.emptySubtext}>{copy.subtitle}</Text>
+      </View>
+    );
+  };
 
   return (
     <SafeAreaView style={{flex: 1}} edges={['top']}>
     <View style={styles.container} onLayout={onLayout}>
+      {/* Segmented control: Tasks | Rewards. */}
+      <View style={[styles.segmentWrap, { paddingHorizontal: padding }]}>
+        <View style={styles.segmented} accessibilityRole="tablist">
+          {SEGMENTS.map((seg) => {
+            const selected = segment === seg.key;
+            return (
+              <TouchableOpacity
+                key={seg.key}
+                style={[styles.segment, selected && { backgroundColor: accent }]}
+                onPress={() => setSegment(seg.key)}
+                accessibilityRole="tab"
+                accessibilityLabel={seg.a11yLabel}
+                accessibilityState={{ selected }}
+              >
+                <Text style={[styles.segmentText, selected && styles.segmentTextActive]}>{seg.label}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </View>
+
+      {/* Star balances: tap a member to show only their tasks (Tasks segment). */}
+      {starChips.length > 0 && (
+        <View style={styles.chipsWrap}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={[styles.chipsBar, { paddingHorizontal: padding }]}
+          >
+            {starChips.map((chip) => {
+              const selected = segment === 'tasks' && memberFilter === chip.memberId;
+              const body = (
+                <>
+                  <View style={[styles.chipDot, { backgroundColor: chip.color }]} />
+                  <Text style={styles.chipName} numberOfLines={1}>{chip.name}</Text>
+                  <Ionicons name="star" size={14} color={colors.gold} />
+                  <Text style={styles.chipStars}>{chip.stars}</Text>
+                </>
+              );
+              const chipStyle = [
+                styles.starChip,
+                selected && { borderColor: chip.color, backgroundColor: chip.color + '22' },
+              ];
+              if (segment !== 'tasks') {
+                return (
+                  <View
+                    key={chip.memberId}
+                    style={chipStyle}
+                    accessible
+                    accessibilityLabel={chipBalanceLabel(chip)}
+                  >
+                    {body}
+                  </View>
+                );
+              }
+              return (
+                <TouchableOpacity
+                  key={chip.memberId}
+                  style={chipStyle}
+                  onPress={() => setFilterState((s) => toggleMemberChip({ ...s, memberId: memberFilter }, chip.memberId))}
+                  accessibilityRole="button"
+                  accessibilityLabel={chipA11yLabel(chip, selected)}
+                  accessibilityState={{ selected }}
+                >
+                  {body}
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        </View>
+      )}
+
+      {/* Both segments stay mounted (scroll position survives switching); the
+          hidden one is display:none and out of the accessibility tree. */}
+      <View
+        style={segment === 'rewards' ? styles.body : styles.hidden}
+        accessibilityElementsHidden={segment !== 'rewards'}
+        importantForAccessibility={segment === 'rewards' ? 'auto' : 'no-hide-descendants'}
+      >
+        <RewardsView embedded />
+      </View>
+      <View
+        style={segment === 'tasks' ? styles.body : styles.hidden}
+        accessibilityElementsHidden={segment !== 'tasks'}
+        importantForAccessibility={segment === 'tasks' ? 'auto' : 'no-hide-descendants'}
+      >
       {/* Filter bar: scrolls sideways when the categories outgrow the width. */}
       <View style={styles.filterBarWrap}>
         <ScrollView
@@ -108,7 +228,7 @@ export default function TasksScreen() {
         >
           <TouchableOpacity
             style={[styles.filterChip, filter === 'mine' && { backgroundColor: accent }]}
-            onPress={() => setFilter('mine')}
+            onPress={() => setFilterState((s) => selectFilter(s, 'mine'))}
             accessibilityRole="tab"
             accessibilityLabel="My Tasks"
             accessibilityState={{ selected: filter === 'mine' }}
@@ -117,7 +237,7 @@ export default function TasksScreen() {
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.filterChip, filter === 'all' && { backgroundColor: accent }]}
-            onPress={() => setFilter('all')}
+            onPress={() => setFilterState((s) => selectFilter(s, 'all'))}
             accessibilityRole="tab"
             accessibilityLabel="All tasks"
             accessibilityState={{ selected: filter === 'all' }}
@@ -128,7 +248,7 @@ export default function TasksScreen() {
             <TouchableOpacity
               key={cat}
               style={[styles.filterChip, filter === cat && { backgroundColor: accent }]}
-              onPress={() => setFilter(cat)}
+              onPress={() => setFilterState((s) => selectFilter(s, cat))}
               accessibilityRole="tab"
               accessibilityLabel={`Category: ${cat}`}
               accessibilityState={{ selected: filter === cat }}
@@ -152,7 +272,7 @@ export default function TasksScreen() {
         refreshControl={<RefreshControl refreshing={isLoading} onRefresh={refetch} />}
       />
 
-      {/* FAB */}
+      {/* FAB lives in the Tasks body, so it never floats over Rewards (which has its own admin-gated Create Reward button). */}
       <TouchableOpacity
         style={[styles.fab, { backgroundColor: accent }]}
         onPress={() => { setEditingTask(null); setShowForm(true); }}
@@ -161,6 +281,7 @@ export default function TasksScreen() {
       >
         <Text style={styles.fabText}>+</Text>
       </TouchableOpacity>
+      </View>
 
       <TaskForm visible={showForm} onClose={handleCloseForm} editTask={editingTask} />
     </View>
@@ -172,6 +293,75 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#F8F9FA',
+  },
+  body: {
+    flex: 1,
+  },
+  hidden: {
+    display: 'none',
+  },
+  segmentWrap: {
+    backgroundColor: '#FFF',
+    paddingTop: 12,
+  },
+  segmented: {
+    flexDirection: 'row',
+    alignSelf: 'flex-start',
+    backgroundColor: '#F0F0F0',
+    borderRadius: 12,
+    padding: 3,
+    gap: 3,
+  },
+  segment: {
+    minHeight: MIN_TAP_TARGET,
+    minWidth: 120,
+    paddingHorizontal: 18,
+    borderRadius: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  segmentText: {
+    fontSize: 15,
+    color: '#666',
+    fontWeight: '500',
+  },
+  segmentTextActive: {
+    color: '#FFF',
+    fontWeight: '700',
+  },
+  chipsWrap: {
+    backgroundColor: '#FFF',
+  },
+  chipsBar: {
+    flexDirection: 'row',
+    paddingVertical: 8,
+    gap: 8,
+  },
+  starChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: MIN_TAP_TARGET,
+    paddingHorizontal: 12,
+    borderRadius: 22,
+    borderWidth: 1.5,
+    borderColor: '#E0E0E0',
+    backgroundColor: '#FAFAFA',
+  },
+  chipDot: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+  },
+  chipName: {
+    fontSize: 14,
+    color: '#333',
+    maxWidth: 140,
+  },
+  chipStars: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#92400E',
   },
   filterBarWrap: {
     backgroundColor: '#FFF',
