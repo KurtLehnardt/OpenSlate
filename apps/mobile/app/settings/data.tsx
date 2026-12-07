@@ -166,7 +166,7 @@ export default function DataSettingsScreen() {
           </View>
         )}
         <Text style={[styles.hint, { color: colors.textSecondary }]}>
-          Saves everything to a file you can keep in Files, iCloud Drive or AirDrop to another device. The parental PIN
+          Saves everything to a file you can keep in Files, iCloud Drive or AirDrop to another device. The Security PIN
           is never included.
         </Text>
         <TouchableOpacity

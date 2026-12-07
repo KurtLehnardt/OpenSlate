@@ -139,7 +139,7 @@ export default function MoreScreen() {
       title: 'Security & Data',
       items: [
         {
-          label: 'Parental PIN',
+          label: 'Security PIN',
           subtitle: 'Set, change or reset the PIN',
           route: '/settings/security',
         },

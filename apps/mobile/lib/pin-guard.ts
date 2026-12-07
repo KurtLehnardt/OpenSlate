@@ -1,5 +1,5 @@
 /**
- * The parental PIN gate rules, as pure decisions plus a small imperative
+ * The Security PIN gate rules, as pure decisions plus a small imperative
  * bridge to the one PIN modal (components/PinPromptHost.tsx). See issue #96.
  *
  * - Profiles are for attributing tasks and meals: switching profiles never
@@ -99,7 +99,7 @@ export const PIN_ABORT_GRACE_MS = 3_000
  * that opens another modal on `false` does not collide with the closing one.
  */
 export async function requestPin(
-  title = 'Parental Lock',
+  title = 'Security PIN',
   timeoutMs = PIN_REQUEST_TIMEOUT_MS,
   graceMs = PIN_ABORT_GRACE_MS,
 ): Promise<boolean> {
@@ -184,9 +184,7 @@ const defaultClock: UnlockWindowClock = {
  * which pauses while the device sleeps, so an iPad that sleeps with the app
  * in front keeps the remaining time; and the background check also reads the
  * wall clock, which a child can set back on an iPad without a passcode. Both
- * are bounded by the 5-minute window and the 2-minute background rule. The
- * Security screen tells parents to set a passcode and lock Date & Time with
- * Screen Time (Content & Privacy Restrictions).
+ * are bounded by the 5-minute window and the 2-minute background rule.
  */
 export function createUnlockWindow(
   clock: UnlockWindowClock = defaultClock,
@@ -283,9 +281,9 @@ export async function hasAdminAccessNow(deps: Omit<AdminAccessDeps, 'ask'> = {})
   }
 }
 
-export const ADMIN_ACCESS_EXPIRED_TITLE = 'Parental PIN needed'
+export const ADMIN_ACCESS_EXPIRED_TITLE = 'Security PIN needed'
 export const ADMIN_ACCESS_EXPIRED_MESSAGE =
-  'The parental PIN unlock has expired, so nothing was changed. Start again and enter the PIN.'
+  'Unlock expired, nothing was changed. Start again.'
 
 /**
  * Show admin controls (Add, Remove, Save, Approve, New reward)? To admins, and

@@ -18,7 +18,7 @@ interface PinNoticeBannerProps {
 /**
  * PIN banners (rules in lib/pin-guard.ts pinBanners):
  * - an unacknowledged "Forgot PIN" reset, shown to admins until one acknowledges it;
- * - optionally, "No parental PIN set" when the household has a child.
+ * - optionally, "Set a security PIN" when the household has a child.
  */
 export function PinNoticeBanner({ suggestPin = false }: PinNoticeBannerProps) {
   const router = useRouter()
@@ -72,18 +72,14 @@ export function PinNoticeBanner({ suggestPin = false }: PinNoticeBannerProps) {
           accessibilityRole="alert"
         >
           <Text style={[styles.title, { color: colors.textPrimary }]}>
-            The parental PIN was reset on {new Date(resetAtMs).toLocaleString()}
-          </Text>
-          <Text style={[styles.body, { color: colors.textSecondary }]}>
-            It was reset with Touch ID or the iPad passcode. If no parent did this, change the PIN and the iPad
-            passcode now.
+            Security PIN reset on {new Date(resetAtMs).toLocaleString()}
           </Text>
           <View style={styles.actions}>
             <TouchableOpacity
               style={styles.action}
               onPress={() => router.push('/settings/security' as never)}
               accessibilityRole="button"
-              accessibilityLabel="Review parental PIN"
+              accessibilityLabel="Review Security PIN"
             >
               <Text style={[styles.actionText, { color: accent }]}>Review PIN</Text>
             </TouchableOpacity>
@@ -101,18 +97,15 @@ export function PinNoticeBanner({ suggestPin = false }: PinNoticeBannerProps) {
 
       {suggestPin && show.noPin ? (
         <View style={[styles.banner, { backgroundColor: colors.primaryLight, borderColor: colors.border }]}>
-          <Text style={[styles.title, { color: colors.textPrimary }]}>No parental PIN set</Text>
-          <Text style={[styles.body, { color: colors.textSecondary }]}>
-            Without a PIN, household settings, members, reward approval and data restore are open to every profile.
-          </Text>
+          <Text style={[styles.title, { color: colors.textPrimary }]}>Set a security PIN</Text>
           <View style={styles.actions}>
             <TouchableOpacity
               style={styles.action}
               onPress={() => router.push('/settings/security' as never)}
               accessibilityRole="button"
-              accessibilityLabel="Set a parental PIN"
+              accessibilityLabel="Set a security PIN"
             >
-              <Text style={[styles.actionText, { color: accent }]}>Set one</Text>
+              <Text style={[styles.actionText, { color: accent }]}>Set</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.action}
@@ -135,7 +128,6 @@ export function PinNoticeBanner({ suggestPin = false }: PinNoticeBannerProps) {
 const styles = StyleSheet.create({
   banner: { borderWidth: 1, borderRadius: 12, padding: 12, marginBottom: 12, gap: 4 },
   title: { fontSize: 15, fontWeight: '700' },
-  body: { fontSize: 13, lineHeight: 18 },
   actions: { flexDirection: 'row', gap: 16, marginTop: 4 },
   action: { minHeight: MIN_TAP_TARGET, justifyContent: 'center' },
   actionText: { fontSize: 15, fontWeight: '600' },

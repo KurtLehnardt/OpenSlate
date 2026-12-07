@@ -21,31 +21,31 @@ function describeFailure(r: Exclude<VerifyResult, { ok: true }>): string {
     const mins = Math.max(1, Math.ceil((r.unlockAtMs - Date.now()) / 60_000))
     return `Too many wrong PINs. Try again in about ${mins} minute${mins === 1 ? '' : 's'}.`
   }
-  return `Current PIN is incorrect. ${r.attemptsLeft} ${r.attemptsLeft === 1 ? 'try' : 'tries'} left before a lockout.`
+  return `Incorrect PIN. ${r.attemptsLeft} ${r.attemptsLeft === 1 ? 'try' : 'tries'} left.`
 }
 
 function describeDeviceAuth(reason: DeviceAuthFailure): Notice {
   switch (reason) {
     case 'cancelled': return null
-    case 'unavailable': return { tone: 'error', text: 'This iPad has no passcode. Set one in Settings to reset the PIN.' }
-    case 'lockout': return { tone: 'error', text: 'Device authentication is locked. Unlock the iPad with its passcode first.' }
+    case 'unavailable': return { tone: 'error', text: 'This iPad has no passcode, so the PIN cannot be reset.' }
+    case 'lockout': return { tone: 'error', text: 'Device authentication is locked.' }
     default: return { tone: 'error', text: 'Device authentication failed. Please try again.' }
   }
 }
 
-/** Set, change or remove the on-device parental PIN. */
+/** Set, change or remove the on-device Security PIN. */
 export default function SecuritySettingsScreen() {
   const { accent, colors } = useAppTheme()
   // An admin area (issue #96): with a PIN set, entering asks for it unless the
   // unlock window is open. A forgotten PIN is reset from that prompt.
-  const { allowed: gateOpen } = useAdminGate('Parental PIN settings')
+  const { allowed: gateOpen } = useAdminGate('Security PIN settings')
   const { currentMember, onboardingComplete } = useHousehold()
   // Re-read when a handler runs, so a profile switch in between is honoured.
   const allowed = useRef({ currentMember, onboardingComplete })
   allowed.current = { currentMember, onboardingComplete }
   const mayManage = () => canManagePin(allowed.current.onboardingComplete, allowed.current.currentMember)
   const notAllowed = () =>
-    setNotice({ tone: 'error', text: 'Only a parent (admin) profile can set, change or remove the PIN.' })
+    setNotice({ tone: 'error', text: 'Only an admin profile can set, change or remove the PIN.' })
   const [pinSet, setPinSet] = useState<boolean | null>(null)
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
@@ -105,7 +105,7 @@ export default function SecuritySettingsScreen() {
     run('set', async () => {
       await setPin(next)
       clearFields()
-      setNotice({ tone: 'ok', text: 'Parental PIN set.' })
+      setNotice({ tone: 'ok', text: 'Security PIN set.' })
     })
   }
 
@@ -116,7 +116,7 @@ export default function SecuritySettingsScreen() {
       const r = await changePin(current, next)
       if (!isPinOk(r)) { setCurrent(''); setNotice({ tone: 'error', text: describeFailure(r) }); return }
       clearFields()
-      setNotice({ tone: 'ok', text: 'Parental PIN changed.' })
+      setNotice({ tone: 'ok', text: 'Security PIN changed.' })
     })
   }
 
@@ -127,21 +127,18 @@ export default function SecuritySettingsScreen() {
       if (!isPinOk(r)) { setCurrent(''); setNotice({ tone: 'error', text: describeFailure(r) }); return }
       await removePin()
       clearFields()
-      setNotice({
-        tone: 'ok',
-        text: 'Parental PIN removed. Until a new PIN is set, parent-only areas are open to anyone using this iPad.',
-      })
+      setNotice({ tone: 'ok', text: 'PIN removed.' })
     })
   }
 
   const onForgot = () => {
     if (!validateNew()) return
     run('reset', async () => {
-      const grant = await authorizePinReset('Reset your parental PIN')
+      const grant = await authorizePinReset('Reset your Security PIN')
       if (!grant.ok) { setNotice(describeDeviceAuth(grant.reason)); return }
       await grant.setNewPin(next)
       clearFields()
-      setNotice({ tone: 'ok', text: 'Parental PIN reset. Parent profiles will see a notice about this reset.' })
+      setNotice({ tone: 'ok', text: 'PIN reset.' })
     })
   }
 
@@ -201,29 +198,11 @@ export default function SecuritySettingsScreen() {
   return (
     <ScreenContainer variant="form">
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <Text style={[styles.heading, { color: colors.textPrimary }]} accessibilityRole="header">Parental PIN</Text>
-        <Text style={[styles.body, { color: colors.textSecondary }]}>
-          The PIN protects parent-only actions on this iPad. It is stored only on this device, in the iOS
-          Keychain, and is not included in backups: after restoring to a new iPad, set it again.
-        </Text>
-        <View style={[styles.warning, { backgroundColor: colors.warningLight, borderColor: colors.warning }]}>
-          <Text style={[styles.warningTitle, { color: colors.textPrimary }]}>Keep the iPad passcode private</Text>
-          <Text style={[styles.body, { color: colors.textSecondary }]}>
-            Anyone who knows the iPad passcode, or whose fingerprint is enrolled in Touch ID, can reset this PIN
-            with "Forgot PIN". Parent profiles are told when that happens. Do not share the passcode with
-            children, and only enrol parents' fingerprints.
-          </Text>
-          <Text style={[styles.body, { color: colors.textSecondary }]}>
-            After 5 wrong PINs, entry is locked for a minute, then longer. A correct PIN keeps parent areas
-            open for 5 minutes, or until the app has been in the background for 2 minutes. These timers use
-            the iPad's clock, which a child could change if the iPad has no passcode, so set a passcode and lock
-            Date & Time in Settings &gt; Screen Time &gt; Content &amp; Privacy Restrictions.
-          </Text>
-        </View>
+        <Text style={[styles.heading, { color: colors.textPrimary }]} accessibilityRole="header">Security PIN</Text>
 
         {lastResetAt != null ? (
           <Text style={[styles.body, { color: colors.textPrimary }]} accessibilityRole="text">
-            PIN last reset on {new Date(lastResetAt).toLocaleString()} with the iPad passcode or Touch ID.
+            PIN last reset on {new Date(lastResetAt).toLocaleString()}
           </Text>
         ) : null}
 
@@ -257,14 +236,7 @@ export default function SecuritySettingsScreen() {
               )}
             </View>
 
-            {pinSet && (
-              <>
-                <Text style={[styles.hint, { color: colors.textTertiary }]}>
-                  Forgot the current PIN? Enter a new PIN above, then confirm with Touch ID or the iPad passcode.
-                </Text>
-                {button('Reset with Touch ID or passcode', onForgot, 'link')}
-              </>
-            )}
+            {pinSet && button('Forgot PIN?', onForgot, 'link')}
           </View>
         )}
       </ScrollView>
@@ -287,7 +259,4 @@ const styles = StyleSheet.create({
   button: { borderRadius: 8, paddingVertical: 12, paddingHorizontal: 16, minHeight: MIN_TAP_TARGET, alignItems: 'center', justifyContent: 'center' },
   buttonText: { fontSize: 16, fontWeight: '600' },
   disabled: { opacity: 0.5 },
-  hint: { fontSize: 13 },
-  warning: { borderWidth: 1, borderRadius: 12, padding: 12, gap: 6 },
-  warningTitle: { fontSize: 15, fontWeight: '700' },
 })

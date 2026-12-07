@@ -189,7 +189,7 @@ export function validateMembers(
     if (!m.color) throw new OnboardingValidationError(`Pick a colour for ${m.name}.`)
   }
   const hasAdmin = existing.some((m) => m.role === 'admin') || cleaned.some((m) => m.role === 'admin')
-  if (!hasAdmin) throw new OnboardingValidationError('Add at least one admin (a parent who manages the household).')
+  if (!hasAdmin) throw new OnboardingValidationError('Add at least one admin who manages the household.')
   return cleaned
 }
 

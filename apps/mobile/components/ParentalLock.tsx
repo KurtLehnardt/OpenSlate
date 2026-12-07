@@ -15,7 +15,7 @@ import { useAppTheme, MIN_TAP_TARGET } from '../theme'
 
 interface ParentalLockProps {
   visible: boolean
-  /** Modal title — defaults to "Parental Lock" */
+  /** Modal title — defaults to "Security PIN" */
   title?: string
   /**
    * Called once the PIN is verified (or immediately when no PIN is set), and
@@ -38,9 +38,9 @@ type Mode =
 function deviceAuthMessage(reason: DeviceAuthFailure): string | null {
   switch (reason) {
     case 'cancelled': return null
-    case 'unavailable': return 'This iPad has no passcode, so the PIN cannot be reset here. Set a device passcode in Settings first.'
-    case 'lockout': return 'Device authentication is locked. Unlock the iPad with its passcode, then try again.'
-    default: return 'Device authentication failed. Please try again.'
+    case 'unavailable': return 'This iPad has no passcode, so the PIN cannot be reset.'
+    case 'lockout': return 'Device authentication is locked.'
+    default: return 'Device authentication failed. Try again.'
   }
 }
 
@@ -51,11 +51,11 @@ function formatWait(ms: number): string {
 }
 
 /**
- * PIN entry modal for parent-only actions. The PIN lives on this device only
+ * PIN entry modal for admin-only actions. The PIN lives on this device only
  * (lib/pin.ts). One rule (lib/pin-guard.ts): with no PIN set the lock opens
  * without showing anything; with a PIN set it must be entered.
  */
-export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onUnlock, onCancel, onActivity }: ParentalLockProps) {
+export function ParentalLock({ visible, title: modalTitle = 'Security PIN', onUnlock, onCancel, onActivity }: ParentalLockProps) {
   const { accent, colors } = useAppTheme()
   const [mode, setMode] = useState<Mode>({ kind: 'checking' })
   const [pin, setPin] = useState('')
@@ -162,7 +162,7 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
         setMessage(null)
         settle(onUnlock)
       } else {
-        setMessage(`Incorrect PIN. ${r.attemptsLeft} ${r.attemptsLeft === 1 ? 'try' : 'tries'} left before a lockout.`)
+        setMessage(`Incorrect PIN. ${r.attemptsLeft} ${r.attemptsLeft === 1 ? 'try' : 'tries'} left.`)
       }
       if (!isPinOk(r)) {
         const notice = await getPinResetNotice().catch(() => null)
@@ -171,7 +171,7 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
     } catch (err) {
       setPin('')
       if (err instanceof SecureStoreNotReadyError) {
-        setMessage('Secure storage is not ready. Unlock the iPad and try again, or use "Forgot PIN?".')
+        setMessage('Secure storage is not ready. Try again.')
         return
       }
       if (!(err instanceof PinRecordUnreadableError)) logError('parental-lock', err, { step: 'verify' })
@@ -187,7 +187,7 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
     setBusy(true)
     setMessage(null)
     try {
-      const grant = await authorizePinReset('Reset your parental PIN')
+      const grant = await authorizePinReset('Reset your Security PIN')
       if (!grant.ok) {
         setMessage(deviceAuthMessage(grant.reason))
         return
@@ -228,7 +228,7 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
       setPin('')
       setMessage(
         err instanceof SecureStoreNotReadyError
-          ? 'Secure storage is not ready. Unlock the iPad and try again.'
+          ? 'Secure storage is not ready. Try again.'
           : 'Could not save the PIN. Please try again.'
       )
       setMode({ kind: 'enter' })
@@ -255,8 +255,8 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
 
   const subtitle =
     mode.kind === 'new'
-      ? (mode.step === 'first' ? 'Choose a new 4-6 digit PIN' : 'Enter the new PIN again')
-      : 'Enter your PIN, then tap Unlock'
+      ? (mode.step === 'first' ? 'Choose a new PIN' : 'Enter it again')
+      : null
 
   return (
     <Modal
@@ -274,7 +274,7 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
           <View style={[styles.modal, { backgroundColor: colors.surface }]}>
             <Text style={[styles.title, { color: colors.textPrimary }]} accessibilityRole="header">{modalTitle}</Text>
-            <Text style={[styles.subtitle, { color: colors.textSecondary }]}>{subtitle}</Text>
+            {subtitle ? <Text style={[styles.subtitle, { color: colors.textSecondary }]}>{subtitle}</Text> : <View style={styles.titleGap} />}
 
             <View
               style={styles.dots}
@@ -305,7 +305,7 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
 
             {lastResetAt != null && mode.kind === 'enter' ? (
               <Text style={[styles.resetLine, { color: colors.textSecondary }]}>
-                PIN last reset on {new Date(lastResetAt).toLocaleString()} with the iPad passcode or Touch ID.
+                PIN last reset on {new Date(lastResetAt).toLocaleString()}
               </Text>
             ) : null}
 
@@ -362,7 +362,7 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
                 onPress={startReset}
                 disabled={busy}
                 accessibilityRole="button"
-                accessibilityLabel="Forgot PIN? Reset it with Touch ID or the device passcode"
+                accessibilityLabel="Forgot PIN?"
               >
                 <Text style={[styles.linkText, { color: accent }]}>Forgot PIN?</Text>
               </TouchableOpacity>
@@ -380,6 +380,7 @@ const styles = StyleSheet.create({
   modal: { borderRadius: 16, padding: 24, width: '100%', maxWidth: 360, alignItems: 'center' },
   title: { fontSize: 20, fontWeight: 'bold', marginBottom: 4 },
   subtitle: { fontSize: 14, marginBottom: 16, textAlign: 'center' },
+  titleGap: { height: 12 },
   dots: { flexDirection: 'row', gap: 12, marginBottom: 8 },
   dot: { width: 14, height: 14, borderRadius: 7, borderWidth: 2 },
   message: { fontSize: 13, textAlign: 'center', marginVertical: 8, minHeight: 18 },

@@ -148,7 +148,7 @@ Placeholders to fill in: `[LEGAL ENTITY]`, `[POSTAL ADDRESS]`,
 > Sign-in sessions on your phone are held in the operating system's secure
 > store — the iOS Keychain or the Android Keystore. Access to your household's
 > data is enforced at the database level, so one household cannot read
-> another's. Parental-lock PINs are stored as a bcrypt hash and are checked
+> another's. Security PINs are stored as a bcrypt hash and are checked
 > inside the database; the hash is never sent to any app. Tokens for connected
 > Google, Microsoft, and Kroger accounts are encrypted before storage.
 >
