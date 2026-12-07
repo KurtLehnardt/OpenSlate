@@ -156,6 +156,41 @@ describe("updateEvent 'thisAndFollowing'", () => {
   })
 })
 
+describe('meal-linked events (events.meal_id, CHECK events_meal_single)', () => {
+  async function linkedDinner(): Promise<string> {
+    await db.run(`INSERT INTO meals (id, household_id, date, meal_type, title) VALUES ('ml1', 'h1', '2026-01-05', 'dinner', 'Tacos')`)
+    await db.run(`INSERT INTO events (id, household_id, title, start_time, meal_id) VALUES ('em1', 'h1', 'Tacos', '2026-01-05T18:00:00', 'ml1')`)
+    return 'em1'
+  }
+
+  it("series edits ('this', 'thisAndFollowing', 'all') never put a meal_id on a series row", async () => {
+    await linkedDinner()
+    const id = await dailySeries()
+    await updateEvent(repos, { id: `${id}~20260103T090000`, editMode: 'this', fields: { title: 'Override' } })
+    const res = await updateEvent(repos, {
+      id: `${id}~20260105T090000`,
+      editMode: 'thisAndFollowing',
+      fields: { title: 'New standup', start_time: '2026-01-05T10:00:00', end_time: '2026-01-05T10:30:00' },
+    })
+    const newId = res.id.split('~')[0]
+    await updateEvent(repos, { id: `${newId}~20260106T100000`, editMode: 'all', fields: { title: 'Renamed' } })
+    const rows = await db.all<{ id: string; meal_id: string | null }>(
+      `SELECT id, meal_id FROM events WHERE recurrence_rule IS NOT NULL OR recurrence_parent_id IS NOT NULL`
+    )
+    expect(rows.length).toBeGreaterThanOrEqual(3)
+    for (const r of rows) expect(r.meal_id, r.id).toBeNull()
+    expect(await repos.events.get('em1')).toMatchObject({ meal_id: 'ml1', title: 'Tacos' })
+  })
+
+  it('editing a linked single event keeps the link; making it repeat is refused', async () => {
+    const id = await linkedDinner()
+    await updateEvent(repos, { id, fields: { title: 'Taco night', start_time: '2026-01-05T18:30:00' } })
+    expect(await repos.events.get(id)).toMatchObject({ title: 'Taco night', meal_id: 'ml1' })
+    await expect(updateEvent(repos, { id, fields: { recurrence_rule: 'RRULE:FREQ=WEEKLY' } })).rejects.toThrow(/events_meal_single/)
+    expect(await repos.events.get(id)).toMatchObject({ recurrence_rule: null, meal_id: 'ml1' })
+  })
+})
+
 describe("updateEvent 'all'", () => {
   it('moving the time from a later occurrence shifts the series, not its start date', async () => {
     const id = await dailySeries()

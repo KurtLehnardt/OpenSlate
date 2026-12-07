@@ -14,6 +14,10 @@ import { ALL_TABLES, subscribe, type BusListener } from '../lib/db/bus'
  *     nulls its completions' task_id (ON DELETE SET NULL), and reward screens
  *     show balances and what tasks are worth
  *   - notification_prefs -> 'notification-prefs' (device-local settings)
+ *   - meals also refreshes 'events' / 'event': a meal can have a linked
+ *     calendar event (events.meal_id, v2), which changes and is deleted
+ *     (ON DELETE CASCADE) with its meal
+ *   - pantry_items -> 'pantry' (v2)
  *
  * Keys in use (hooks/queries/*, app/task/[id].tsx):
  *   ['events', householdId, start, end]   ['event', id]
@@ -23,7 +27,7 @@ import { ALL_TABLES, subscribe, type BusListener } from '../lib/db/bus'
  *   ['meals', householdId, start, end]
  *   ['recipes', householdId]              ['recipe', id]
  *   ['rewards', householdId]              ['reward-redemptions', householdId]
- *   ['notification-prefs']
+ *   ['notification-prefs']                ['pantry', ...] (pantry screens, a later task)
  */
 export const LOCAL_TABLE_QUERY_KEYS: Readonly<Record<string, readonly string[]>> = {
   events: ['events', 'event'],
@@ -31,12 +35,13 @@ export const LOCAL_TABLE_QUERY_KEYS: Readonly<Record<string, readonly string[]>>
   task_completions: ['tasks', 'task', 'task-completions', 'star-balances', 'rewards', 'reward-redemptions'],
   lists: ['lists', 'list-detail'],
   list_items: ['lists', 'list-detail'],
-  meals: ['meals'],
+  meals: ['meals', 'events', 'event'],
   recipes: ['recipes', 'recipe', 'meals'],
   rewards: ['rewards', 'reward-redemptions'],
   reward_redemptions: ['rewards', 'reward-redemptions', 'star-balances'],
   members: ['events', 'event', 'tasks', 'task', 'star-balances', 'rewards', 'reward-redemptions'],
   notification_prefs: ['notification-prefs'],
+  pantry_items: ['pantry'],
 }
 
 /**

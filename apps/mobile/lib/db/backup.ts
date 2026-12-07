@@ -46,6 +46,7 @@
  */
 import { assertTimeZone } from './repos/households'
 import { isWallClock } from '../wallclock'
+import { isDateKey, pantryNameKey } from '../pantry-key'
 import { emitAll } from './bus'
 import type { Driver, SqlParams, SqlValue } from './driver'
 import { KV_KEYS, ensureFreshInstallSecureReset } from './kv'
@@ -55,9 +56,10 @@ export const BACKUP_FORMAT = 'openslate-backup'
 
 /**
  * Every table a backup carries, parents before children (foreign-key order).
- * Inserts run in this order and deletes in reverse. events references itself
- * (recurrence_parent_id); the import defers FK checks to the end of its
- * transaction, so the order of rows inside a table does not matter.
+ * Inserts run in this order and deletes in reverse, so events (which
+ * references meals through meal_id since v2) comes after meals. events also
+ * references itself (recurrence_parent_id); the import defers FK checks to the
+ * end of its transaction, so the order of rows inside a table does not matter.
  */
 export const BACKUP_TABLES = SYNCED_TABLES
 export type BackupTable = (typeof BACKUP_TABLES)[number]
@@ -118,6 +120,10 @@ export class BackupError extends Error {
  */
 export const BACKUP_UPGRADES: Readonly<Record<number, (tables: Record<string, unknown>) => Record<string, unknown>>> = {
   1: (tables) => tables,
+  // v2 added pantry_items and events.meal_id. A v1 backup has neither: the
+  // missing table restores as empty and the missing column as NULL (an
+  // unlinked event), which is exactly what v1 data means. Nothing to rewrite.
+  2: (tables) => tables,
 }
 
 const quoteIdent = (name: string) => `"${name}"`
@@ -202,6 +208,17 @@ function checkType(table: string, col: ColumnInfo, v: unknown): string | number 
 
 /** Rules the SQL CHECKs do not cover. */
 function checkSemantics(table: string, row: BackupRow): void {
+  if (table === 'pantry_items') {
+    if (has(row, 'expires_on') && row.expires_on !== null && !isDateKey(row.expires_on)) {
+      throw damaged('a pantry item has an invalid expiry date')
+    }
+    // name_key is always recomputed from name (the file's value is ignored),
+    // so a restored pantry follows this app's normaliser.
+    if (typeof row.name !== 'string') throw damaged('a pantry item has no name')
+    const key = pantryNameKey(row.name)
+    if (key === '') throw damaged('a pantry item has an empty name')
+    row.name_key = key
+  }
   if (table === 'households' && has(row, 'timezone')) {
     try {
       assertTimeZone(row.timezone)
@@ -241,7 +258,8 @@ function upgradeTables(from: number, tables: Record<string, unknown>): Record<st
  * the columns PRAGMA table_info reports), so nothing from the file reaches SQL
  * except as a bound parameter. Every value is checked against its column's
  * declared type, plus the rules SQL cannot express (timezone, exdates,
- * reminder range); CHECK / NOT NULL / UNIQUE / FK are enforced by SQLite at
+ * reminder range, pantry expiry dates; pantry name_key is recomputed from
+ * name and must be unique); CHECK / NOT NULL / UNIQUE / FK are enforced by SQLite at
  * import time.
  *
  * Resolves a normalised copy (the parsed input can be dropped right away) and
@@ -315,6 +333,14 @@ export async function validateBackup(d: Driver, input: unknown): Promise<Validat
       if (table === 'kv' && !(BACKUP_KV_KEYS as readonly string[]).includes(row.key as string)) continue
       checkSemantics(table, row)
       rows.push(row)
+    }
+    if (table === 'pantry_items') {
+      const seen = new Set<string>()
+      for (const r of rows) {
+        const k = `${String(r.household_id)}\u0000${String(r.name_key)}`
+        if (seen.has(k)) throw damaged('two pantry items have the same name')
+        seen.add(k)
+      }
     }
     tables[table] = rows
     counts[table] = rows.length

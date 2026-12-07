@@ -62,7 +62,12 @@ type Local<K extends keyof typeof POSTGRES_ONLY, T> = Omit<T, (typeof POSTGRES_O
 
 export type HouseholdRecord = Local<'households', Tables<'households'>>
 export type MemberRecord = Local<'members', Tables<'members'>> & { sort_order: number }
-export type EventRecord = Local<'events', Tables<'events'>> & { exdates: string[]; original_start: string | null }
+/** meal_id (v2): the meal this event mirrors on the calendar; deleted with it. */
+export type EventRecord = Local<'events', Tables<'events'>> & {
+  exdates: string[]
+  original_start: string | null
+  meal_id: string | null
+}
 export type TaskRecord = Tables<'tasks'>
 /**
  * task_id is null once the task has been deleted: the completion (and the
@@ -85,6 +90,33 @@ export type RewardRecord = Tables<'rewards'>
 export type RewardRedemptionRecord = Omit<Tables<'reward_redemptions'>, 'reward_id'> & { reward_id: string | null }
 export type NotificationPrefsRecord = Omit<Tables<'notification_preferences'>, 'member_id'>
 
+/**
+ * A pantry item (v2, local-only: no Postgres table). name_key is
+ * pantryNameKey(name) (lib/pantry-key.ts), unique per household; the backup
+ * importer recomputes it; quantity is free text ("2", "1/2",
+ * "a pinch"); expires_on is 'YYYY-MM-DD' or null.
+ */
+export interface PantryItemRecord {
+  id: string
+  household_id: string
+  name: string
+  name_key: string
+  quantity: string | null
+  unit: string | null
+  category: string | null
+  expires_on: string | null
+  is_staple: boolean
+  created_at: string
+  updated_at: string
+}
+
+/** name_key is derived from name by the repository, never supplied. */
+export type PantryItemCreate = Pick<PantryItemRecord, 'household_id' | 'name'> &
+  Partial<Pick<PantryItemRecord, 'id' | 'quantity' | 'unit' | 'category' | 'expires_on' | 'is_staple'>>
+export type PantryItemPatch = Partial<
+  Pick<PantryItemRecord, 'name' | 'quantity' | 'unit' | 'category' | 'expires_on' | 'is_staple'>
+>
+
 export interface RecordByTable {
   households: HouseholdRecord
   members: MemberRecord
@@ -97,6 +129,7 @@ export interface RecordByTable {
   meals: MealRecord
   rewards: RewardRecord
   reward_redemptions: RewardRedemptionRecord
+  pantry_items: PantryItemRecord
   notification_prefs: NotificationPrefsRecord
 }
 
@@ -130,7 +163,7 @@ export const TABLES: Readonly<Record<LocalTable, TableSpec>> = {
     columns: [
       'id', 'household_id', 'member_id', 'title', 'description', 'start_time', 'end_time', 'all_day',
       'location', 'color_override', 'reminder_minutes', 'recurrence_rule', 'recurrence_parent_id',
-      'exdates', 'original_start', ...TS,
+      'exdates', 'original_start', ...TS, 'meal_id',
     ],
     bools: ['all_day'],
     json: { exdates: [] },
@@ -168,6 +201,12 @@ export const TABLES: Readonly<Record<LocalTable, TableSpec>> = {
   },
   reward_redemptions: {
     columns: ['id', 'reward_id', 'member_id', 'stars_spent', 'status', 'approved_by', ...TS],
+  },
+  pantry_items: {
+    columns: [
+      'id', 'household_id', 'name', 'name_key', 'quantity', 'unit', 'category', 'expires_on', 'is_staple', ...TS,
+    ],
+    bools: ['is_staple'],
   },
   notification_prefs: {
     columns: [

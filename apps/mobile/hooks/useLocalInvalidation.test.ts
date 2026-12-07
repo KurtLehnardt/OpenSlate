@@ -60,6 +60,14 @@ describe('planInvalidation (local table -> query keys)', () => {
     expect(planInvalidation(['kv'])).toEqual({ keys: [], household: true })
   })
 
+  it('has a key family for pantry_items', () => {
+    expect(planInvalidation(['pantry_items'])).toEqual({ keys: ['pantry'], household: false })
+  })
+
+  it('meals also invalidates events and event (meal-linked events change and cascade with meals)', () => {
+    expect(planInvalidation(['meals'])).toEqual({ keys: ['meals', 'events', 'event'], household: false })
+  })
+
   it('has a key family for notification_prefs', () => {
     expect(planInvalidation(['notification_prefs'])).toEqual({ keys: ['notification-prefs'], household: false })
   })
@@ -129,7 +137,7 @@ describe('createInvalidationBatcher (the hook flush)', () => {
     bus.emit('events')
     flush()
     await Promise.resolve()
-    expect(apply.mock.calls.map(([p]) => p.keys)).toEqual([['meals'], ['events', 'event']])
+    expect(apply.mock.calls.map(([p]) => p.keys)).toEqual([['meals', 'events', 'event'], ['events', 'event']])
   })
 
   it('drops a pending batch after dispose (unmount)', async () => {

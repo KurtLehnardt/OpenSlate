@@ -4,7 +4,13 @@
  * The schema version is `PRAGMA user_version`. Each step runs in its own
  * transaction together with the version bump, so a failing step leaves the
  * database exactly at the previous version. Never edit a shipped step; append
- * a new one. (v1 has not shipped yet, so it is still edited in place.)
+ * a new one. v1 has shipped to real devices: it is frozen, like every later
+ * step once it ships. Each step's `sql` and `run` must only use the tables as
+ * they were at that version: v1 installs its triggers from frozen copies
+ * (V1_SYNCED_TABLES, V1_LOCAL_TOUCHED_TABLES, installSyncTriggersV1), never
+ * from SYNCED_TABLES / installSyncTriggers, which later steps extend. A
+ * golden test (migrations-v1-golden.test.ts) pins v1's sqlite_master to the
+ * schema that shipped (lib/db/testing/v1-schema.json).
  *
  * Conventions (v1):
  *   - ids: TEXT uuid v4 (generated in JS by lib/utils generateId)
@@ -16,7 +22,7 @@
  *     neutral placeholder: households.create fills it from the device
  *     (deviceTimeZone() in lib/wallclock). Convert with lib/wallclock's
  *     toWallClock / parseWallClock, passing households.timezone.
- *   - meals.date: 'YYYY-MM-DD' -- enforced by CHECK
+ *   - meals.date and pantry_items.expires_on: 'YYYY-MM-DD' -- enforced by CHECK
  *   - booleans: INTEGER 0/1
  *   - JSON: TEXT; array columns CHECK json_type = 'array', object columns
  *     CHECK json_type = 'object'. A NULL JSON value is SQL NULL, never 'null'.
@@ -78,6 +84,8 @@ import type { Driver } from './driver'
 
 export interface Migration {
   v: number
+  /** Short label for the step, for reading the list and in error messages. */
+  name?: string
   /** DDL/DML executed first, inside the step's transaction. */
   sql?: string
   /** Further work after `sql`, on the step's transaction driver. */
@@ -103,19 +111,25 @@ export interface Migration {
 
 const NOW = `strftime('%Y-%m-%dT%H:%M:%fZ','now')`
 
-/** Tables whose changes are recorded in change_log. */
+/**
+ * Tables whose changes are recorded in change_log, parents before children
+ * (foreign-key order): backup restores insert in this order and erase/restore
+ * delete in reverse. events comes after meals because events.meal_id (v2)
+ * references meals.
+ */
 export const SYNCED_TABLES = [
   'households',
   'members',
-  'events',
   'tasks',
   'task_completions',
   'lists',
   'list_items',
   'recipes',
   'meals',
+  'events',
   'rewards',
   'reward_redemptions',
+  'pantry_items',
 ] as const
 
 export type SyncedTable = (typeof SYNCED_TABLES)[number]
@@ -360,13 +374,112 @@ CREATE TABLE notification_prefs (
 INSERT INTO kv (key, value) VALUES ('device_id', ${SQL_UUID_V4});
 `
 
-async function installAllTriggers(t: Driver): Promise<void> {
-  for (const table of SYNCED_TABLES) await installSyncTriggers(t, table)
-  for (const table of LOCAL_TOUCHED_TABLES) await installSyncTriggers(t, table, { log: false })
+/** The synced tables as of v1. Frozen: v1's trigger install must never see later tables. */
+const V1_SYNCED_TABLES = [
+  'households',
+  'members',
+  'events',
+  'tasks',
+  'task_completions',
+  'lists',
+  'list_items',
+  'recipes',
+  'meals',
+  'rewards',
+  'reward_redemptions',
+] as const
+
+/** The touched-but-not-logged tables as of v1. Frozen. */
+const V1_LOCAL_TOUCHED_TABLES = ['notification_prefs'] as const
+
+/**
+ * installSyncTriggers exactly as it was when v1 shipped. Frozen: v1 must keep
+ * producing the same triggers even if the live generator changes. Do not
+ * edit; a later step that needs different triggers regenerates them itself.
+ */
+async function installSyncTriggersV1(t: Driver, table: string, log: boolean): Promise<void> {
+  const now = `strftime('%Y-%m-%dT%H:%M:%fZ','now')`
+  const cols = (await t.all<{ name: string }>(`PRAGMA table_info("${table}")`)).map((c) => c.name)
+  const tuple = (alias: 'OLD' | 'NEW') => `(${cols.map((c) => `${alias}."${c}"`).join(', ')})`
+  const logRow = (ref: 'NEW' | 'OLD', op: 'I' | 'U' | 'D') =>
+    `INSERT INTO change_log (table_name, row_id, op) VALUES ('${table}', ${ref}.id, '${op}');`
+
+  await t.exec(`
+DROP TRIGGER IF EXISTS ${table}_ai;
+DROP TRIGGER IF EXISTS ${table}_ad;
+DROP TRIGGER IF EXISTS ${table}_au;
+CREATE TRIGGER ${table}_au AFTER UPDATE ON ${table} FOR EACH ROW
+WHEN ${tuple('OLD')} IS NOT ${tuple('NEW')}
+BEGIN
+  UPDATE ${table} SET updated_at = ${now}
+    WHERE id = NEW.id AND NEW.updated_at IS OLD.updated_at;${log ? `\n  ${logRow('NEW', 'U')}` : ''}
+END;${
+    log
+      ? `
+CREATE TRIGGER ${table}_ai AFTER INSERT ON ${table} FOR EACH ROW BEGIN
+  ${logRow('NEW', 'I')}
+END;
+CREATE TRIGGER ${table}_ad AFTER DELETE ON ${table} FOR EACH ROW BEGIN
+  ${logRow('OLD', 'D')}
+END;`
+      : ''
+  }`)
+}
+
+async function installV1Triggers(t: Driver): Promise<void> {
+  for (const table of V1_SYNCED_TABLES) await installSyncTriggersV1(t, table, true)
+  for (const table of V1_LOCAL_TOUCHED_TABLES) await installSyncTriggersV1(t, table, false)
+}
+
+/**
+ * v2: pantry items and meal-linked events.
+ *
+ * events.meal_id is added in place with ADD COLUMN, not a table rebuild:
+ * SQLite allows ADD COLUMN with a REFERENCES clause while foreign keys are on
+ * as long as the column's default is NULL, and the change only appends to the
+ * stored CREATE TABLE text, so no row is copied, deleted or rewritten (no
+ * cascade can fire and nothing is logged). Each linked event belongs to one
+ * meal (UNIQUE partial index) and is deleted with it (ON DELETE CASCADE, which
+ * fires events_ad, so the delete is logged). Only a single event can be
+ * linked: CHECK events_meal_single rejects a meal_id on a recurring master or
+ * an override (every existing row has meal_id NULL, so it holds on upgrade).
+ *
+ * pantry_items.quantity is TEXT ("1/2", "a pinch"), which also keeps it within
+ * the INTEGER/TEXT types the backup validator accepts. name_key is
+ * pantryNameKey(name) (lib/pantry-key.ts), derived by the repository and
+ * recomputed by the backup importer, for the (household, name) UNIQUE.
+ */
+const V2 = `
+CREATE TABLE pantry_items (
+  id TEXT PRIMARY KEY,
+  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  name_key TEXT NOT NULL,
+  quantity TEXT,
+  unit TEXT,
+  category TEXT,
+  expires_on TEXT CHECK (expires_on IS NULL OR expires_on GLOB ${DATE_GLOB}),
+  ${bool('is_staple', 0)},${timestamps},
+  UNIQUE (household_id, name_key)
+);
+CREATE INDEX pantry_items_expiry ON pantry_items (household_id, expires_on) WHERE expires_on IS NOT NULL;
+
+ALTER TABLE events ADD COLUMN meal_id TEXT REFERENCES meals(id) ON DELETE CASCADE
+  CONSTRAINT events_meal_single CHECK (meal_id IS NULL OR (recurrence_rule IS NULL AND recurrence_parent_id IS NULL));
+CREATE UNIQUE INDEX events_meal ON events (meal_id) WHERE meal_id IS NOT NULL;
+`
+
+async function installV2Triggers(t: Driver): Promise<void> {
+  await installSyncTriggers(t, 'pantry_items')
+  // events gained a column: regenerate its no-op guard so it covers meal_id.
+  await installSyncTriggers(t, 'events')
 }
 
 /** Ordered, append-only. */
-export const MIGRATIONS: readonly Migration[] = [{ v: 1, sql: V1, run: installAllTriggers }]
+export const MIGRATIONS: readonly Migration[] = [
+  { v: 1, name: 'initial', sql: V1, run: installV1Triggers },
+  { v: 2, name: 'pantry_and_meal_events', sql: V2, run: installV2Triggers },
+]
 
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v
 
@@ -377,6 +490,9 @@ async function changeLogHighWater(t: Driver): Promise<number | null> {
   const row = await t.get<{ seq: number }>(`SELECT coalesce(max(seq), 0) AS seq FROM change_log`)
   return row?.seq ?? 0
 }
+
+/** 'v2 (pantry_and_meal_events)', or 'v2' for an unnamed step. */
+const stepLabel = (step: Migration) => (step.name ? `v${step.v} (${step.name})` : `v${step.v}`)
 
 async function applyStep(d: Driver, step: Migration): Promise<void> {
   if (step.fkOff) await d.exec('PRAGMA foreign_keys = OFF')
@@ -389,7 +505,7 @@ async function applyStep(d: Driver, step: Migration): Promise<void> {
         const violations = await t.all<Record<string, unknown>>('PRAGMA foreign_key_check')
         if (violations.length > 0) {
           throw new Error(
-            `Migration v${step.v} left ${violations.length} foreign key violation(s), first: ${JSON.stringify(violations[0])}`
+            `Migration ${stepLabel(step)} left ${violations.length} foreign key violation(s), first: ${JSON.stringify(violations[0])}`
           )
         }
       }
@@ -415,7 +531,13 @@ export async function runMigrations(d: Driver, migrations: readonly Migration[] 
     if (step.v !== current + 1) {
       throw new Error(`Migration gap: database at v${current}, next step is v${step.v}`)
     }
-    await applyStep(d, step)
+    try {
+      await applyStep(d, step)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      if (message.startsWith(`Migration ${stepLabel(step)} `)) throw err
+      throw new Error(`Migration ${stepLabel(step)} failed: ${message}`, { cause: err })
+    }
     current = step.v
   }
   return current
