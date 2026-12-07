@@ -9,7 +9,7 @@ hand, filling in the two store listings is transcription rather than authorship.
 | [`app-store-listing.md`](./app-store-listing.md) | Apple App Store metadata: name, subtitle, promo text, description, keywords, categories, age-rating answers, URLs |
 | [`play-store-listing.md`](./play-store-listing.md) | Google Play metadata: app name, short/full description, category, tags, contact details |
 | [`assets-spec.md`](./assets-spec.md) | Exact icon and screenshot requirements, an audit of what is in `assets/images/` today, and the spec for the art that must be supplied |
-| [`privacy-policy.md`](./privacy-policy.md) | The privacy policy text, derived from what the code actually does |
+| [`privacy-policy.md`](./privacy-policy.md) | Pointer to the privacy policy (`PRIVACY.md` at the repository root), written from what the code actually does |
 | [`data-safety.md`](./data-safety.md) | Filled-in Play Data Safety form answers and Apple Privacy Nutrition Label answers |
 | [`IAP-ASSESSMENT.md`](./IAP-ASSESSMENT.md) | Apple Guideline 3.1.1 risk analysis for the planned Stripe monetization layer, and the recorded decision: iOS v1 ships with no premium gating and no purchase surface |
 
@@ -75,13 +75,12 @@ And these are in the app but **too weak to advertise**:
 
 ### 3. Two things in the copy are aspirational and must be true before you submit
 
-Both listings reference **`https://skylite.app/privacy`** and
-**`https://skylite.app/terms`**, because `app/settings/about.tsx` already links
-there from inside the app. Apple requires the privacy policy both in the
+Both listings reference the privacy policy at
+**`https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md`** (the `PRIVACY_URL` constant, which `app/settings/about.tsx` opens from inside the app) and a terms page at **`https://skylite.app/terms`**, which does not exist yet. Apple requires the privacy policy both in the
 listing metadata *and* reachable in the app (5.1.1(i)); Play requires it in the
 listing and in the app. Those two pages must exist and resolve before
 submission — a dead privacy link is one of Apple's named common rejections.
-`privacy-policy.md` is the text to publish at the first URL.
+`PRIVACY.md` at the repository root is the policy text; `privacy-policy.md` here only points to it.
 
 ### 4. Nothing here has been checked against a live store account
 

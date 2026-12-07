@@ -21,7 +21,7 @@ paste. This file is about getting from here to a build in review.
 | 3 | `credentials/` gitignored so the Play service-account key cannot be committed | `.gitignore` |
 | 4 | Full App Store listing copy, within every character limit | [`store/app-store-listing.md`](./store/app-store-listing.md) |
 | 5 | Full Play listing copy, within every character limit | [`store/play-store-listing.md`](./store/play-store-listing.md) |
-| 6 | Privacy policy text, derived from the code | [`store/privacy-policy.md`](./store/privacy-policy.md) |
+| 6 | Privacy policy, derived from the code | [`PRIVACY.md`](../../PRIVACY.md) (see [`store/privacy-policy.md`](./store/privacy-policy.md)) |
 | 7 | Play Data Safety + Apple Privacy Nutrition Label answers, with evidence | [`store/data-safety.md`](./store/data-safety.md) |
 | 8 | Icon and screenshot specifications, and an audit of current assets | [`store/assets-spec.md`](./store/assets-spec.md) |
 | 9 | Apple IAP / Guideline 3.1.1 risk analysis and decision — **v1 ships ungated, no purchase surface** | [`store/IAP-ASSESSMENT.md`](./store/IAP-ASSESSMENT.md) |
@@ -33,7 +33,7 @@ paste. This file is about getting from here to a build in review.
 |---|---|---|---|
 | A | **A working backend.** The Supabase project was deleted. Nothing — sign-in, screenshots, demo account, testing — works until one exists. | Free tier | hours |
 | B | **App icons.** Real icons exist (letter-S stopgap derived from the web icon); a designer-made mark is still open. | designer | days |
-| C | **`https://skylite.app/privacy` and `/terms` must exist.** The app already links to them. | hosting | hours |
+| C | **Privacy policy: done** (`PRIVACY.md`, linked from the About screen; have it reviewed first). **`https://skylite.app/terms` must still exist** if the listings reference it. | hosting | hours |
 | D | **A public account-deletion page.** Play requires one *in addition to* the in-app path. | hosting | hours |
 | E | **Expo account** — needed for the project ID and every build | Free | minutes |
 | F | **Apple Developer Program** | **$99/yr** | hours–days (identity verification) |
@@ -123,10 +123,7 @@ meal plan.
 
 - Hand [`store/assets-spec.md`](./store/assets-spec.md) to a designer. It has
   exact sizes, formats, alpha requirements, and the Android safe-zone geometry.
-- Publish the privacy policy from [`store/privacy-policy.md`](./store/privacy-policy.md)
-  at `https://skylite.app/privacy`, plus terms at `/terms` and a deletion page
-  at `/delete-account`. `app/settings/about.tsx` already links to the first
-  two, and Apple's named rejection causes include broken links.
+- The privacy policy is [`PRIVACY.md`](../../PRIVACY.md) at the repository root; the About screen links to its GitHub address (see [`store/privacy-policy.md`](./store/privacy-policy.md)). Terms at `/terms` and a deletion page at `/delete-account` are still open, and Apple's named rejection causes include broken links.
 
 ---
 
