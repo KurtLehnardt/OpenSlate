@@ -2,7 +2,14 @@ import 'server-only'
 
 import { createAdminClient } from '@/lib/supabase/admin'
 import { getEntitlement } from '@/lib/entitlements'
-import type { UsageLimitError } from '@/lib/billing/entitlement'
+import type { MeteringSetupError, UsageLimitError } from '@/lib/billing/entitlement'
+import {
+  METERING_TRANSIENT_MESSAGE,
+  logMeteringError,
+  meteringSetupError,
+  type MeteringDbError,
+  type MeteringErrorClass,
+} from '@/lib/billing/metering-errors'
 import {
   buildUsageSummary,
   categoryForEventType,
@@ -49,7 +56,7 @@ export interface UsageReservation {
 
 export type ReserveResult =
   | { readonly ok: true; readonly reservation: UsageReservation }
-  | { readonly ok: false; readonly error: UsageLimitError }
+  | { readonly ok: false; readonly error: UsageLimitError | MeteringSetupError }
 
 interface CounterRow {
   category: string
@@ -64,14 +71,17 @@ async function readCounters(
   admin: Admin,
   householdId: string,
   period: string
-): Promise<CounterRow[]> {
-  const { data } = await admin
+): Promise<{ rows: CounterRow[]; error: MeteringDbError | null }> {
+  const { data, error } = await admin
     .from('usage_counters')
     .select('category, call_count, cost_usd, version')
     .eq('household_id', householdId)
     .eq('period_start', period)
 
-  return (data ?? []) as unknown as CounterRow[]
+  return {
+    rows: (data ?? []) as unknown as CounterRow[],
+    error: (error as MeteringDbError | null) ?? null,
+  }
 }
 
 /**
@@ -98,7 +108,14 @@ export async function reserveUsage(
   const admin = createAdminClient()
 
   for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt++) {
-    const counters = await readCounters(admin, householdId, period)
+    const { rows: counters, error: readError } = await readCounters(admin, householdId, period)
+    if (readError) {
+      // A read error still yields no rows, as before, and the write below fails
+      // the call closed. The one change: a setup-class cause (tables missing,
+      // key rejected) is logged and reported here instead of being swallowed.
+      const setup = meteringSetupError(logMeteringError('read usage counters', readError), category)
+      if (setup) return { ok: false, error: setup }
+    }
     const current = counters.find((c) => c.category === category)
 
     const decision = decideQuota(limits, category, {
@@ -128,8 +145,7 @@ export async function reserveUsage(
         }
       }
       if (error.code !== '23505') {
-        console.error('[usage] failed to create usage counter:', error.message)
-        return { ok: false, error: unavailable(category) }
+        return { ok: false, error: failureFor('create usage counter', error, category) }
       }
       continue
     }
@@ -150,8 +166,7 @@ export async function reserveUsage(
       .select('version')
 
     if (error) {
-      console.error('[usage] failed to increment usage counter:', error.message)
-      return { ok: false, error: unavailable(category) }
+      return { ok: false, error: failureFor('increment usage counter', error, category) }
     }
 
     if (updated && updated.length > 0) {
@@ -190,8 +205,22 @@ function unavailable(category: UsageCategory): UsageLimitError {
     feature: category,
     used: 0,
     limit: 0,
-    message: 'Usage tracking is temporarily unavailable. Please try again in a moment.',
+    message: METERING_TRANSIENT_MESSAGE,
   }
+}
+
+/**
+ * Log the real cause of a failed metering write and pick the error to return.
+ * Always an error, never a reservation: the call stays failed closed. Only the
+ * wording differs, so an administrator can tell "not set up" from "try again".
+ */
+function failureFor(
+  context: string,
+  error: MeteringDbError,
+  category: UsageCategory
+): UsageLimitError | MeteringSetupError {
+  const cls: MeteringErrorClass | null = logMeteringError(context, error)
+  return meteringSetupError(cls, category) ?? unavailable(category)
 }
 
 /**
@@ -236,13 +265,13 @@ export async function recordUsage(
   })
 
   if (insertError) {
-    console.error('[usage] failed to record usage event:', insertError.message)
+    logMeteringError('record usage event', insertError)
   }
 
   if (usage.costUsd <= 0) return
 
   for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt++) {
-    const counters = await readCounters(admin, householdId, period)
+    const { rows: counters } = await readCounters(admin, householdId, period)
     const current = counters.find((c) => c.category === category)
 
     if (!current) {
@@ -256,7 +285,7 @@ export async function recordUsage(
       })
       if (!error) return
       if (error.code !== '23505') {
-        console.error('[usage] failed to create counter while settling cost:', error.message)
+        logMeteringError('create counter while settling cost', error)
         return
       }
       continue
@@ -276,7 +305,7 @@ export async function recordUsage(
       .select('version')
 
     if (error) {
-      console.error('[usage] failed to settle cost:', error.message)
+      logMeteringError('settle cost', error)
       return
     }
     if (updated && updated.length > 0) return
@@ -303,7 +332,7 @@ export async function meteredAiCall<T>(
   memberId: string | null,
   fn: () => Promise<T>,
   metadata: Record<string, unknown> = {}
-): Promise<{ value: T; remaining: number } | { error: UsageLimitError }> {
+): Promise<{ value: T; remaining: number } | { error: UsageLimitError | MeteringSetupError }> {
   const category = categoryForEventType(eventType)
   const reserved = await reserveUsage(householdId, category, memberId)
   if (!reserved.ok) return { error: reserved.error }
@@ -319,7 +348,7 @@ export async function meteredAiCall<T>(
 export async function getUsageSummary(householdId: string): Promise<UsageSummary> {
   const entitlement = await getEntitlement(householdId)
   const admin = createAdminClient()
-  const counters = await readCounters(admin, householdId, periodStart())
+  const { rows: counters } = await readCounters(admin, householdId, periodStart())
   return buildUsageSummary(entitlement.effectiveTier, counters)
 }
 
