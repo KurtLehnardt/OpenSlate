@@ -4,6 +4,7 @@ import type { BackupFile } from './backup'
 import type { Driver } from './driver'
 import { MIGRATIONS, SCHEMA_VERSION, runMigrations } from './migrations'
 import { openNodeDriver } from './testing/node-driver'
+import { buildShippedV1 } from './testing/v1-fixture'
 
 // The Keychain, as a Map. `stuck` keys survive deleteItemAsync without an
 // error, like expo-secure-store's iOS delete when SecItemDelete fails.
@@ -670,7 +671,7 @@ describe('schema v2 backups (pantry_items, events.meal_id)', () => {
   async function v1Backup(): Promise<{ backup: Record<string, unknown>; rows: Record<string, unknown[]> }> {
     const v1 = openNodeDriver()
     try {
-      await runMigrations(v1, MIGRATIONS.filter((m) => m.v === 1))
+      await buildShippedV1(v1) // the v1 schema as shipped, not the current code's step
       await seedRich(v1)
       const tables: Record<string, unknown[]> = {}
       for (const t of BACKUP_TABLES) {
@@ -766,13 +767,41 @@ describe('schema v2 backups (pantry_items, events.meal_id)', () => {
     await expect(importBackup(db, backup)).rejects.toThrow(message)
   })
 
-  it('rejects a pantry expires_on that is not YYYY-MM-DD (SQL CHECK) and changes nothing', async () => {
+  it('recomputes name_key from name and ignores the value in the file', async () => {
+    await seedRich(db)
+    await seedV2(db)
+    const backup = await exportJson(db)
+    backup.tables.pantry_items![0].name = '  Brown   RICE! '
+    backup.tables.pantry_items![0].name_key = 'anything at all'
+    backup.tables.pantry_items![1].name_key = 'rice' // would collide if trusted
+    await importBackup(db, backup)
+    expect(await db.all(`SELECT id, name_key FROM pantry_items ORDER BY id`)).toEqual([
+      { id: 'p1', name_key: 'brown rice' },
+      { id: 'p2', name_key: 'milk' },
+    ])
+  })
+
+  it.each([
+    ['two names with the same key', (b: BackupFile) => void (b.tables.pantry_items![1].name = 'RICE'), /same name/],
+    ['a name with no letters or digits', (b: BackupFile) => void (b.tables.pantry_items![1].name = '!!!'), /empty name/],
+    ['an impossible expiry date', (b: BackupFile) => void (b.tables.pantry_items![0].expires_on = '2027-02-29'), /invalid expiry date/],
+  ])('rejects %s and changes nothing', async (_name, mutate, message) => {
+    await seedRich(db)
+    await seedV2(db)
+    const backup = await exportJson(db)
+    mutate(backup)
+    const before = await snapshot(db)
+    await expect(importBackup(db, backup)).rejects.toThrow(message)
+    expect(await snapshot(db)).toEqual(before)
+  })
+
+  it('rejects a pantry expires_on that is not YYYY-MM-DD and changes nothing', async () => {
     await seedRich(db)
     await seedV2(db)
     const backup = await exportJson(db)
     backup.tables.pantry_items![0].expires_on = '31/01/2027'
     const before = await snapshot(db)
-    await expect(importBackup(db, backup)).rejects.toThrow(/CHECK/)
+    await expect(importBackup(db, backup)).rejects.toThrow(/invalid expiry date/)
     expect(await snapshot(db)).toEqual(before)
   })
 })

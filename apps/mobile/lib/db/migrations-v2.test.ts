@@ -12,6 +12,7 @@ import type { Driver } from './driver'
 import { MIGRATIONS, SCHEMA_VERSION, SYNCED_TABLES, runMigrations, type Migration } from './migrations'
 import { decodeRow, encodeRow } from './rows'
 import { openNodeDriver } from './testing/node-driver'
+import { buildShippedV1 } from './testing/v1-fixture'
 
 // lib/utils imports the React Native polyfill (Flow source); Node has crypto already.
 vi.mock('react-native-get-random-values', () => ({}))
@@ -127,10 +128,15 @@ line2');
   await d.run(`DELETE FROM change_log WHERE seq % 3 = 0`)
 }
 
-/** A database at exactly v1 with seeded data. */
+/**
+ * A database at exactly v1 with seeded data. Built from the shipped v1 schema
+ * (testing/v1-schema.json), not from the current code's v1 step, so these
+ * tests upgrade what devices really have.
+ */
 async function v1Database(location?: string): Promise<TestDb> {
   const d = track(openNodeDriver(location))
-  expect(await runMigrations(d, V1_ONLY)).toBe(1)
+  await buildShippedV1(d)
+  expect(await userVersion(d)).toBe(1)
   await seedV1(d)
   return d
 }
@@ -348,6 +354,21 @@ describe('v2 constraints and cascades', () => {
     await db.run(ins, ['em4', null])
   })
 
+  it('links only single events: never a recurring master or an override', async () => {
+    // e1 is a recurring master, e2 an override of it, e3 a single all-day event.
+    await expect(db.run(`UPDATE events SET meal_id = 'ml1' WHERE id = 'e1'`)).rejects.toThrow(/events_meal_single/)
+    await expect(db.run(`UPDATE events SET meal_id = 'ml1' WHERE id = 'e2'`)).rejects.toThrow(/events_meal_single/)
+    await expect(
+      db.run(`INSERT INTO events (id, household_id, title, start_time, recurrence_rule, meal_id)
+              VALUES ('x', 'h1', 'X', '2026-12-06T18:00:00', 'FREQ=DAILY', 'ml1')`)
+    ).rejects.toThrow(/events_meal_single/)
+    await db.run(`UPDATE events SET meal_id = 'ml1' WHERE id = 'e3'`)
+    // A linked event cannot later be turned into a series or an override.
+    await expect(db.run(`UPDATE events SET recurrence_rule = 'FREQ=DAILY' WHERE id = 'e3'`)).rejects.toThrow(/events_meal_single/)
+    await expect(db.run(`UPDATE events SET recurrence_parent_id = 'e1' WHERE id = 'e3'`)).rejects.toThrow(/events_meal_single/)
+    expect(await db.get(`SELECT meal_id, recurrence_rule FROM events WHERE id = 'e3'`)).toEqual({ meal_id: 'ml1', recurrence_rule: null })
+  })
+
   it('rejects a meal_id that does not exist', async () => {
     await expect(
       db.run(`INSERT INTO events (id, household_id, title, start_time, meal_id) VALUES ('em1', 'h1', 'X', '2026-12-06T18:00:00', 'nope')`)
@@ -399,10 +420,10 @@ describe('v2 constraints and cascades', () => {
     for (const col of await columns(db, 'pantry_items')) expect(pantry).toContain(`NEW."${col}"`)
 
     await db.run(`DELETE FROM change_log`)
-    await db.run(`UPDATE events SET meal_id = NULL WHERE id = 'e1'`) // NULL -> NULL
-    expect(await db.get(`SELECT updated_at FROM events WHERE id = 'e1'`)).toEqual({ updated_at: OLD })
-    await db.run(`UPDATE events SET meal_id = 'ml1' WHERE id = 'e1'`)
-    expect(await db.all(`SELECT row_id, op FROM change_log`)).toEqual([{ row_id: 'e1', op: 'U' }])
+    await db.run(`UPDATE events SET meal_id = NULL WHERE id = 'e3'`) // NULL -> NULL
+    expect(await db.get(`SELECT updated_at FROM events WHERE id = 'e3'`)).toEqual({ updated_at: OLD })
+    await db.run(`UPDATE events SET meal_id = 'ml1' WHERE id = 'e3'`)
+    expect(await db.all(`SELECT row_id, op FROM change_log`)).toEqual([{ row_id: 'e3', op: 'U' }])
   })
 })
 
@@ -435,7 +456,9 @@ describe('an interrupted v2 migration', () => {
         throw new Error('power cut')
       },
     }
-    await expect(runMigrations(db, [...V1_ONLY, failing])).rejects.toThrow('power cut')
+    await expect(runMigrations(db, [...V1_ONLY, failing])).rejects.toThrow(
+      'Migration v2 (pantry_and_meal_events) failed: power cut'
+    )
     await expectStillV1(db, before, logBefore, au)
 
     expect(await runMigrations(db)).toBe(2)

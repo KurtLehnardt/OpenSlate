@@ -91,8 +91,9 @@ export type RewardRedemptionRecord = Omit<Tables<'reward_redemptions'>, 'reward_
 export type NotificationPrefsRecord = Omit<Tables<'notification_preferences'>, 'member_id'>
 
 /**
- * A pantry item (v2, local-only: no Postgres table). name_key is the
- * normalised name, unique per household; quantity is free text ("2", "1/2",
+ * A pantry item (v2, local-only: no Postgres table). name_key is
+ * pantryNameKey(name) (lib/pantry-key.ts), unique per household; the backup
+ * importer recomputes it; quantity is free text ("2", "1/2",
  * "a pinch"); expires_on is 'YYYY-MM-DD' or null.
  */
 export interface PantryItemRecord {

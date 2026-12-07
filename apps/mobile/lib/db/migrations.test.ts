@@ -105,6 +105,17 @@ describe('schema', () => {
     fresh.close()
   })
 
+  it('names the failing step in the error', async () => {
+    const fresh = openNodeDriver()
+    await runMigrations(fresh)
+    const named = [...MIGRATIONS, { v: NEXT, name: 'add_widgets', sql: `SELECT * FROM no_such_table;` }]
+    await expect(runMigrations(fresh, named)).rejects.toThrow(`Migration v${NEXT} (add_widgets) failed: `)
+    await expect(runMigrations(fresh, [...MIGRATIONS, { v: NEXT, sql: 'SELECT * FROM nope;' }])).rejects.toThrow(
+      new RegExp(`^Migration v${NEXT} failed: .*nope`)
+    )
+    fresh.close()
+  })
+
   it('refuses a gap in the migration list', async () => {
     const fresh = openNodeDriver()
     await expect(runMigrations(fresh, [{ v: 2, sql: 'SELECT 1' }])).rejects.toThrow(/gap/)
@@ -451,7 +462,7 @@ describe('rebuild migrations (fkOff)', () => {
   it('rolls back and throws when the step leaves a foreign key violation', async () => {
     const before = await children(db)
     const bad: Migration = { v: NEXT, fkOff: true, sql: `DELETE FROM members WHERE id = 'm2'` }
-    await expect(runMigrations(db, [...MIGRATIONS, bad])).rejects.toThrow(/foreign key violation/)
+    await expect(runMigrations(db, [...MIGRATIONS, bad])).rejects.toThrow(/^Migration v\d+ left \d+ foreign key violation/)
     expect(await pragma('user_version')).toBe(SCHEMA_VERSION)
     expect(await pragma('foreign_keys')).toBe(1)
     expect(await db.get(`SELECT count(*) AS n FROM members`)).toEqual({ n: 2 })
