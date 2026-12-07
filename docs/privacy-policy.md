@@ -24,8 +24,8 @@ Contents:
 
 ### The short version
 
-- Everything you enter stays on your device, in a local database. There is no account and no sign-in.
-- The developer runs no server for this app and receives nothing from it.
+- Everything you enter stays on your device, in a local database, unless you share a backup or send an issue report. There is no account and no sign-in.
+- The developer runs no server for this app, and the app sends nothing to the developer. The developer sees only what someone chooses to post in a GitHub issue and, if you turned on Share With App Developers in iOS, the crash reports and usage statistics Apple provides.
 - No analytics, no advertising, no tracking, no crash reporting, no remote push notifications.
 - Reminders are scheduled on the device itself.
 - The app contacts the internet only when you ask it to (a link you tap, or a reward picture address you type). The full list is in [What the app sends over the network](#what-the-app-sends-over-the-network).
@@ -38,9 +38,9 @@ You type all of this in yourself. None of it is collected from anywhere else.
 - **Household:** household name, time zone, and optional sleep hours.
 - **Family members:** each member's name, role (admin, member or child) and color. Names can be real names, including children's names.
 - **Calendar events:** title, notes, start and end time, a free-text location, reminder time, repeat rule.
-- **Tasks and rewards:** task titles, notes, categories, repeat rules, star values, who completed what and when, reward titles, notes, star costs, and redemptions.
+- **Tasks and rewards:** task titles, notes, categories, repeat rules, star values, who completed what and when, reward titles, notes, star costs, an optional reward picture address, and redemptions.
 - **Lists:** list names and list items.
-- **Meals and recipes:** meal plan entries, recipe titles, descriptions, ingredients, instructions, tags, and an optional picture address.
+- **Meals and recipes:** meal plan entries, recipe titles, descriptions, ingredients, instructions and tags.
 - **Pantry:** item names, quantities, units, categories and expiry dates.
 - **Device settings:** which member is using this device, whether setup is finished, your color theme, when you last made a backup, your notification choices (reminder lead time, daily task summary time, quiet hours), and a random device identifier that is created when the database is created. The identifier is never sent anywhere.
 - **Change bookkeeping:** a local log of which rows changed (table, row id, insert/update/delete, time) with no content. It exists for a future sync feature and is erased with everything else.
@@ -49,7 +49,7 @@ The database is a SQLite file named `openslate.db` in the app's private storage,
 
 ### Security PIN, Face ID and the Keychain
 
-- The optional Security PIN is never stored as typed. The app stores a salted, slow hash of it (PBKDF2 with SHA-256 and a random 16-byte salt) in the **iOS Keychain**, not in the database.
+- The optional Security PIN is never stored as typed. The app stores a salted hash of it (PBKDF2-SHA256, 1,200 iterations, random 16-byte salt) in the **iOS Keychain**, not in the database. The Keychain and the wrong-PIN lockout protect it.
 - The Keychain also holds the count of wrong PIN attempts, the current lockout timer, and the time of the last "Forgot PIN?" reset (shown to admins as a notice).
 - These Keychain items are set to "when unlocked, this device only". iOS does not copy them to iCloud Keychain or move them to another device.
 - "Forgot PIN?" asks iOS to confirm it is you, with Face ID, Touch ID or your device passcode. iOS does the check. The app only learns "yes" or "no". It never sees or stores your face, fingerprint or device passcode. Face ID is used for nothing else.
@@ -86,7 +86,7 @@ That is the complete list. In particular, the app:
 - does not use over-the-air update services (no `expo-updates`): the code you install is the code that runs;
 - does not register for remote push notifications.
 
-The source repository still contains older code from an earlier cloud-based design (a Supabase client, remote push registration, realtime updates). None of it is connected to any screen of the app, and the app's compiled code contains none of it. It is meant to be removed. The pull request that added this policy lists how this was checked.
+The source repository still contains older code from an earlier cloud-based design (a Supabase client, remote push registration, realtime updates). None of it is connected to any screen of the app, and none of the app's own code for these is in the build. The build is still set up with unused push and Sign in with Apple entitlements. It is meant to be removed. The pull request that added this policy lists how this was checked.
 
 ### Backups
 
@@ -100,22 +100,22 @@ The source repository still contains older code from an earlier cloud-based desi
 ### Erasing your data, and how long data is kept
 
 - OpenSlate keeps your data until you delete it or delete the app. There is no time limit and no automatic upload.
-- **Erase all data** (Settings, Backup & Restore) deletes every row of every table, the device settings, the local change log, the cached backup copies, all scheduled notifications, and every PIN item in the Keychain (PIN hash, wrong-attempt count, lockout timer, reset notice). The app then returns to setup. The random device identifier is the only value kept, and it is not personal data.
-- **Deleting the app** removes the database. iOS can keep Keychain items after an app is deleted. The app handles this: the first time it starts with a new database, it deletes any OpenSlate PIN items left in the Keychain from an earlier install, and checks that they are gone, before it lets you set a PIN. If the Keychain is locked at that moment, the app retries on the next launch.
+- **Erase all data** (Settings, Backup & Restore) deletes every row of every table, the device settings, the local change log, the cached backup copies, all scheduled notifications, and every PIN item in the Keychain (PIN hash, wrong-attempt count, lockout timer, reset notice). The app then returns to setup. In the database only the random device identifier is kept, and it never leaves the device. Notifications already delivered stay in Notification Center until you clear them, and iOS may keep cached copies of reward pictures until you delete the app.
+- **Deleting the app** removes the database. iOS can keep Keychain items after an app is deleted, so run **Erase all data** before you delete the app. The app handles this: the first time it starts with a new database, it deletes any OpenSlate PIN items left in the Keychain from an earlier install, and checks that they are gone, before it lets you set a PIN. If the Keychain is locked at that moment, the app retries on the next launch.
 - Backup files you made are yours. Delete them wherever you saved them.
 - Nothing is stored anywhere else, so there is nothing for the developer to delete on your behalf.
 
 ### Children
 
-- OpenSlate has no accounts. Nobody, including children, signs up, signs in, or gives personal information to the developer.
+- The app has no accounts. Nobody, including children, signs up, signs in, or gives personal information to the developer through the app.
 - The app lets a household enter family members' names, including children's, and track chores and stars. That information stays on the device that the parent or guardian sets up. The developer cannot see it.
-- The app shows no advertising, has no tracking, and includes no third-party software that collects data. It does not collect, use, sell or share children's personal information, so there is no parental consent step to ask for. The adult who sets up the app is in control of what is entered and can erase it at any time.
-- If you believe a child's information has reached the developer, [contact us](#contact). We do not expect this to be possible for the app.
+- The app shows no advertising, has no tracking, and includes no third-party software that collects data. The developer does not collect, receive, sell or share children's personal information from the app, so the app has no parental consent step. The app itself uses the names on the device to work. The adult who sets up the app is in control of what is entered and can erase it at any time.
+- Report an issue is not behind the PIN, so any profile can send typed text to github.com. If a child's information was posted in an issue, tell us and we will delete it.
 
 ### What the developer receives, and third parties
 
-- The developer receives nothing from the app. There is no developer server, no database and no log.
-- The app has no third-party services of its own. The only outside parties are the ones you choose to use yourself: GitHub when you open or submit an issue, the web host of a reward picture address you type, and whatever service you pick when you share a backup file.
+- The app sends nothing to the developer. There is no developer server, no database and no log. The developer sees only what someone chooses to post in a GitHub issue and, if you turned on Share With App Developers in iOS, the crash reports and usage statistics Apple provides.
+- The app has no third-party services of its own. The only outside parties are the ones you choose to use yourself: GitHub when you open or submit an issue, Apple if you share analytics with developers, the web host of a reward picture address you type, and whatever service you pick when you share a backup file.
 - Apple provides the operating system, the App Store, iCloud and notifications on your device. Apple's privacy terms apply to those.
 - We do not sell or share your information, because we do not have it.
 
@@ -139,7 +139,7 @@ This part covers the web app in `apps/web`. It is open-source software that you 
 ### Who is responsible
 
 - **The operator is the data controller.** Whoever deploys the web app (the person or organization that owns its Supabase project and Vercel project) decides what is collected and how long it is kept. If you use someone else's copy, that operator's own policy and contact details apply first. This document only describes what the software does.
-- **A hosted demo run by the maintainer.** If the maintainer (Kurt Lehnardt, [KurtLehnardt](https://github.com/KurtLehnardt) on GitHub) runs a hosted instance of the web app, the maintainer is the operator of that instance, and this Part 2 applies to it. The repository does not name a hosted instance. Do not enter real family information into a demo.
+- **The hosted instance run by the maintainer.** The maintainer (Kurt Lehnardt, [KurtLehnardt](https://github.com/KurtLehnardt) on GitHub) runs a hosted instance of the web app (Vercel and Supabase) for testing and for invited testers. If you use it, the maintainer is the operator for that instance, and this Part 2 applies to it. Public GitHub issues are currently the only contact channel. If you have a privacy request about the hosted instance, open an issue without personal details and ask for a private channel. Do not enter real family information into a test instance.
 - **Self-hosting.** If you deploy your own copy, you are the operator. You should adapt this text for your users.
 
 ### What the web app stores
@@ -150,11 +150,13 @@ Everything below is stored in the operator's Supabase project (a Postgres databa
 - **Household data:** household name, time zone, location (a ZIP code or city name, used for weather), sleep hours, settings; members (name, email, role, color, avatar address); events; tasks and completions; lists and items; rewards and redemptions; recipes and meals.
 - **Parental lock PIN:** stored as a salted hash in the household record.
 - **Photos and videos, albums:** uploaded files go to a private Supabase Storage bucket named `media`.
+- **Imports:** files you upload for import, and the text of forwarded emails including the sender and subject, kept in a private Supabase Storage bucket named `imports`.
+- **Invitations:** the invitee's email address, the role offered and a single-use link.
 - **Wall displays:** a device pairing token for each paired display.
 - **Notifications:** your notification preferences, a log of notifications sent, and web push subscriptions (the browser's push endpoint and keys).
 - **Connections to other services (only if the operator turns them on):** calendar sync tokens (Google, Outlook), Google Drive and Google Photos tokens, and Kroger and Walmart connection records. The access and refresh tokens are encrypted with AES-256-GCM using a key held only on the server (`ENCRYPTION_KEY`) before they are saved.
 - **Billing (only if Stripe is turned on):** the subscription plan, the Stripe customer reference, and processed Stripe webhook records.
-- **Usage counters:** how many AI, import and grocery calls a household has made, to enforce plan limits.
+- **Usage counters and log:** how many AI, import and grocery calls a household has made, to enforce plan limits, and a log per member of each metered call with the model name and token counts.
 - **Email import:** a forwarding address per household, and the content of emails forwarded to it.
 
 There is no analytics database. Members of the same household see the household's data.
@@ -175,6 +177,7 @@ The web app contacts a service only when the operator has configured it (by sett
 | Walmart, Instacart, Amazon Fresh | When someone uses grocery export | Links to the retailer's cart or storefront. |
 | QR code service `api.qrserver.com` | When you tap "Show QR Code" in grocery export | Your browser requests a QR image from this third party. The request includes the retailer checkout link. |
 | Stripe | When the operator turned on paid plans and someone starts checkout | The signed-in account's email address, the household and user ids, and the chosen plan. |
+| Inbound email service | When someone forwards an email to the household's import address (`import-...@import.skylite.app`) | The whole forwarded email goes to whoever runs that mail domain and sends it on to the web app (the route reads SendGrid Inbound Parse format). On a self-hosted copy, that is whoever runs the domain you set up. |
 | Calendar feed (ICS) servers | When someone adds an ICS calendar address | The operator's server downloads the address you entered. |
 | Browser push services (Apple, Google, Mozilla) | When someone turns on web push | Encrypted notification payloads, through the subscription endpoint the browser gave. |
 
@@ -194,7 +197,7 @@ The page fonts are requested through Next.js, which downloads them at build time
 
 ### Children
 
-The web app holds household member names, including children's, and chore and reward records. Children do not create accounts of their own for this data: an adult account creates and manages the household. The operator is responsible for lawful handling of that data, including any parental consent rules that apply where the operator and the household's members are. The software contains no advertising and no analytics.
+The web app holds household member names, including children's, and chore and reward records. Most children appear only as a name an adult typed in. An admin can also invite someone with the Child role, who then signs up with their own email address and password. The operator must get any parental consent the law requires before inviting a child, and is responsible for lawful handling of that data. The software contains no advertising and no analytics.
 
 ---
 

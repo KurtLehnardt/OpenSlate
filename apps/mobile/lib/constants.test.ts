@@ -28,3 +28,12 @@ describe('privacy policy files', () => {
     expect(canonical).not.toMatch(/\[CONTACT|PLACEHOLDER|TODO|\[CONFIRM\]|\[LEGAL ENTITY\]/)
   })
 })
+
+describe('store listings', () => {
+  it.each(['app-store-listing.md', 'play-store-listing.md'])('%s uses PRIVACY_URL', (file) => {
+    const text = readFileSync(resolve(import.meta.dirname, '../store', file), 'utf8')
+    const urls = [...text.matchAll(/https?:\/\/\S*privacy\S*/gi)].map((m) => m[0].replace(/[`'")\].,]+$/, ''))
+    expect(urls.length).toBeGreaterThan(0)
+    for (const url of urls) expect(url).toBe(PRIVACY_URL)
+  })
+})
