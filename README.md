@@ -28,6 +28,7 @@ This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-
   - [Web: wall display and kiosk tips](#web-wall-display-and-kiosk-tips)
   - [Web: troubleshooting](#web-troubleshooting)
   - [Web: security notes](#web-security-notes)
+- [Privacy policy](#privacy-policy)
 - [Getting Started](#getting-started)
 - [Learn More](#learn-more)
 - [Deploy on Vercel](#deploy-on-vercel)
@@ -36,7 +37,7 @@ This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-
 
 ### What it is
 
-OpenSlate is a local-first family organizer for iPad and iPhone: calendar, tasks and rewards, lists, meals and recipes. All data stays on the device. No account is needed. The code is in [`apps/mobile`](apps/mobile). Privacy policy: [`apps/mobile/store/privacy-policy.md`](apps/mobile/store/privacy-policy.md).
+OpenSlate is a local-first family organizer for iPad and iPhone: calendar, tasks and rewards, lists, meals and recipes. All data stays on the device. No account is needed. The code is in [`apps/mobile`](apps/mobile). Privacy policy: [`PRIVACY.md`](PRIVACY.md) (the iOS app and the web app are covered in separate parts).
 
 ### Requirements
 
@@ -390,6 +391,10 @@ Never commit keys or `.env` files. The repo ignores `.env*` files except `.env.e
 The Supabase secret key (service role key) bypasses all database access rules. Use it only on the server, in the `SUPABASE_SERVICE_ROLE_KEY` variable. Never put it in a `NEXT_PUBLIC_` variable, in client code or in a screenshot. The publishable (anon) key is meant to be public.
 
 If a secret key was exposed, rotate it right away. In the Supabase dashboard, create a new secret key under Project Settings > API Keys and delete the old one (for the legacy keys, rotate the JWT secret). Then update `SUPABASE_SERVICE_ROLE_KEY` in Vercel and redeploy. Do the same for any exposed AI, Stripe or OAuth key in that provider's dashboard. If you change `CRON_SECRET`, update the vault value too.
+
+## Privacy policy
+
+The privacy policy is [`PRIVACY.md`](PRIVACY.md). It was written from the source code. Part 1 covers the iPhone and iPad app (local data only, no account, no analytics). Part 2 covers the web app (Supabase and Vercel), which is a different product. A mirror for hosting is at [`docs/privacy-policy.md`](docs/privacy-policy.md). Change one, change both. The About screen in the app links to the policy on GitHub.
 
 ## Getting Started
 

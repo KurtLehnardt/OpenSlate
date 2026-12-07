@@ -102,7 +102,7 @@ and grocery ordering are set up from the OpenSlate web dashboard.
 
 OpenSlate is free to use.
 
-Privacy policy: https://skylite.app/privacy
+Privacy policy: https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md
 Terms of service: https://skylite.app/terms
 ```
 
@@ -154,7 +154,7 @@ pick.
 
 | Field | Required? | Value |
 |---|---|---|
-| Privacy Policy URL | **Mandatory** (Guideline 5.1.1(i)) | `https://skylite.app/privacy` |
+| Privacy Policy URL | **Mandatory** (Guideline 5.1.1(i)) | `https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md` |
 | Support URL | **Mandatory** — "must lead to actual contact information" | `https://github.com/KurtLehnardt/OpenSlate/issues` (GitHub issues; the app's Report an issue opens a prefilled issue here) |
 | Marketing URL | Optional | `https://skylite.app` |
 
@@ -163,8 +163,8 @@ and empty websites among its most common rejection causes, and Guideline 2.1
 requires placeholder content to be "scrubbed before submission".
 
 The privacy policy must also be reachable **inside** the app. It already is:
-`app/settings/about.tsx` links to `https://skylite.app/privacy`. That page has
-to exist.
+`app/settings/about.tsx` opens the same URL (`PRIVACY_URL` in `lib/constants.ts`).
+The repository must be public for it to resolve.
 
 ---
 

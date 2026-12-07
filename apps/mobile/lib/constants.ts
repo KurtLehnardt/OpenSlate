@@ -1,9 +1,5 @@
 /**
  * App-wide link constants.
- *
- * OWNER ACTION REQUIRED before release: PRIVACY_URL is a placeholder on the
- * reserved .invalid domain, so it never reaches a real site. Replace it with
- * the published privacy policy.
  */
 
 /**
@@ -15,8 +11,14 @@ export const GITHUB_REPO_URL = 'https://github.com/KurtLehnardt/OpenSlate'
 /** The repository's new-issue form (Settings > About > Report an issue). */
 export const GITHUB_NEW_ISSUE_URL = `${GITHUB_REPO_URL}/issues/new`
 
-/** Public privacy policy page. Placeholder: set the real URL. */
-export const PRIVACY_URL = 'https://openslate.invalid/privacy'
+/**
+ * Public privacy policy: PRIVACY.md at the repository root, shown by GitHub.
+ * App Store Connect needs a public URL and this one works without any hosting.
+ * A GitHub Pages address (docs/privacy-policy.md is the mirror made for it)
+ * can replace it later: change this line and the App Store Connect field
+ * together.
+ */
+export const PRIVACY_URL = `${GITHUB_REPO_URL}/blob/main/PRIVACY.md`
 
 /**
  * Open the prefilled issue in an in-app browser (SFSafariViewController)

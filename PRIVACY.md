@@ -1,0 +1,232 @@
+# OpenSlate Privacy Policy
+
+Effective date: 2026-12-07
+
+OpenSlate is an open-source family organizer: calendar, tasks and rewards, lists, meals and recipes. This repository holds two separate products:
+
+- **The iPhone and iPad app** (`apps/mobile`). Part 1 below covers it.
+- **The web app** (`apps/web`, built on Supabase and Vercel). Part 2 below covers it. It is a different product with different data handling.
+
+This policy was written by reading the source code, not from a template. If the code and this policy ever disagree, that is a bug: please [open an issue](https://github.com/KurtLehnardt/OpenSlate/issues).
+
+Contents:
+
+- [Part 1: the iPhone and iPad app](#part-1-the-iphone-and-ipad-app)
+- [Part 2: the web app](#part-2-the-web-app)
+- [Changes to this policy](#changes-to-this-policy)
+- [Contact](#contact)
+- [Change history](#change-history)
+- [For maintainers: update this policy when these ship](#for-maintainers-update-this-policy-when-these-ship)
+
+---
+
+## Part 1: the iPhone and iPad app
+
+### The short version
+
+- Everything you enter stays on your device, in a local database. There is no account and no sign-in.
+- The developer runs no server for this app and receives nothing from it.
+- No analytics, no advertising, no tracking, no crash reporting, no remote push notifications.
+- Reminders are scheduled on the device itself.
+- The app contacts the internet only when you ask it to (a link you tap, or a reward picture address you type). The full list is in [What the app sends over the network](#what-the-app-sends-over-the-network).
+- You can erase everything at any time.
+
+### What the app stores on your device
+
+You type all of this in yourself. None of it is collected from anywhere else.
+
+- **Household:** household name, time zone, and optional sleep hours.
+- **Family members:** each member's name, role (admin, member or child) and color. Names can be real names, including children's names.
+- **Calendar events:** title, notes, start and end time, a free-text location, reminder time, repeat rule.
+- **Tasks and rewards:** task titles, notes, categories, repeat rules, star values, who completed what and when, reward titles, notes, star costs, and redemptions.
+- **Lists:** list names and list items.
+- **Meals and recipes:** meal plan entries, recipe titles, descriptions, ingredients, instructions, tags, and an optional picture address.
+- **Pantry:** item names, quantities, units, categories and expiry dates.
+- **Device settings:** which member is using this device, whether setup is finished, your color theme, when you last made a backup, your notification choices (reminder lead time, daily task summary time, quiet hours), and a random device identifier that is created when the database is created. The identifier is never sent anywhere.
+- **Change bookkeeping:** a local log of which rows changed (table, row id, insert/update/delete, time) with no content. It exists for a future sync feature and is erased with everything else.
+
+The database is a SQLite file named `openslate.db` in the app's private storage, which other apps cannot read. The app does not add its own encryption to this file; it relies on iOS's protection of app storage and on your device passcode.
+
+### Security PIN, Face ID and the Keychain
+
+- The optional Security PIN is never stored as typed. The app stores a salted, slow hash of it (PBKDF2 with SHA-256 and a random 16-byte salt) in the **iOS Keychain**, not in the database.
+- The Keychain also holds the count of wrong PIN attempts, the current lockout timer, and the time of the last "Forgot PIN?" reset (shown to admins as a notice).
+- These Keychain items are set to "when unlocked, this device only". iOS does not copy them to iCloud Keychain or move them to another device.
+- "Forgot PIN?" asks iOS to confirm it is you, with Face ID, Touch ID or your device passcode. iOS does the check. The app only learns "yes" or "no". It never sees or stores your face, fingerprint or device passcode. Face ID is used for nothing else.
+- The app writes no other Keychain items.
+
+### Notifications
+
+- Reminders (event reminders and a daily task summary) are **local notifications** scheduled on your device. They do not use Apple's push service, and no server is involved.
+- The app asks iOS for notification permission only when you turn a notification option on (during setup or in Settings). You can change this in iOS Settings at any time.
+- A notification shows text from your own data: an event title and time (and its location, if you entered one), or the first few task titles for the day. Anyone who can see your lock screen can see that text unless you hide previews in iOS Settings.
+- The app never asks iOS for a push token and has no server that could send remote push notifications.
+
+### Permissions the app uses
+
+| Permission | Why | When |
+|---|---|---|
+| Notifications | Local reminders and the daily task summary | Only when you turn a notification option on |
+| Face ID | Confirm it is you for "Forgot PIN?" | Only when you tap "Forgot PIN?" |
+
+The app does not use your location, camera, photo library, microphone, contacts, device calendar, health data, or advertising identifier, and it does not ask for those permissions. Choosing a backup file to restore uses the iOS file picker, which gives the app only the file you pick.
+
+### What the app sends over the network
+
+Today the app makes network requests only in these cases. All are started by you.
+
+1. **Report an issue** (Settings, About). You fill in a short form. If you tap the button to open GitHub, the app opens `github.com/KurtLehnardt/OpenSlate/issues/new` in an in-app browser with your text already filled in. The text is part of the page address, so GitHub receives it when the page loads, even before you press Submit. The issue is created, and made public in this open-source repository, only when you press Submit on GitHub. The form also includes a diagnostics block that you can read and edit before you open GitHub: app version and build, iOS version, "iPhone" or "iPad", database schema number, theme name, and feature switches (all "off" today). It contains none of your household data. You can use the Share button instead, which hands the same text to the iOS share sheet and sends nothing by itself. GitHub's own privacy statement applies to anything you send to GitHub.
+2. **Privacy Policy link** (Settings, About). Opens this document on GitHub in your browser.
+3. **Reward picture address.** If you type an image web address when creating a reward, the app downloads that picture from that address to show a thumbnail. The server that hosts the picture can see your device's IP address and that request. Leave the field blank to avoid this. A restored backup that contains such an address will also load it.
+
+That is the complete list. In particular, the app:
+
+- has no account system and no sign-in, and sends your household data nowhere;
+- includes no analytics, advertising, attribution or crash-reporting library, and sends no usage or error data (errors are written only to the device's own debug log);
+- does not use over-the-air update services (no `expo-updates`): the code you install is the code that runs;
+- does not register for remote push notifications.
+
+The source repository still contains older code from an earlier cloud-based design (a Supabase client, remote push registration, realtime updates). None of it is connected to any screen of the app, and the app's compiled code contains none of it. It is meant to be removed. The pull request that added this policy lists how this was checked.
+
+### Backups
+
+- "Back up now" (Settings, Backup & Restore) writes one JSON file with your household data (everything in the list above except the PIN, the lockout state, notification settings, theme, and the random device identifier) and opens the iOS share sheet. **You** choose where it goes: Files, iCloud Drive, AirDrop, Mail, another app, or nowhere.
+- **The backup file is not encrypted.** It contains names (including children's names), events, tasks and other family information in plain text. Anyone who gets the file can read it. Store and share it carefully.
+- OpenSlate keeps a temporary copy in the app's cache folder while the share sheet is open and deletes it afterwards. Erase all data also sweeps any copy left behind by a crash.
+- "Restore from backup" reads a JSON file you pick and replaces the data on the device. A restore also clears the PIN, so you set it again.
+- Your iPhone's own system backups (iCloud Backup or a computer backup) may include the app's data, depending on your iOS settings. That is controlled by Apple and by you, not by OpenSlate.
+- Backup sharing is only offered on iPhone and iPad.
+
+### Erasing your data, and how long data is kept
+
+- OpenSlate keeps your data until you delete it or delete the app. There is no time limit and no automatic upload.
+- **Erase all data** (Settings, Backup & Restore) deletes every row of every table, the device settings, the local change log, the cached backup copies, all scheduled notifications, and every PIN item in the Keychain (PIN hash, wrong-attempt count, lockout timer, reset notice). The app then returns to setup. The random device identifier is the only value kept, and it is not personal data.
+- **Deleting the app** removes the database. iOS can keep Keychain items after an app is deleted. The app handles this: the first time it starts with a new database, it deletes any OpenSlate PIN items left in the Keychain from an earlier install, and checks that they are gone, before it lets you set a PIN. If the Keychain is locked at that moment, the app retries on the next launch.
+- Backup files you made are yours. Delete them wherever you saved them.
+- Nothing is stored anywhere else, so there is nothing for the developer to delete on your behalf.
+
+### Children
+
+- OpenSlate has no accounts. Nobody, including children, signs up, signs in, or gives personal information to the developer.
+- The app lets a household enter family members' names, including children's, and track chores and stars. That information stays on the device that the parent or guardian sets up. The developer cannot see it.
+- The app shows no advertising, has no tracking, and includes no third-party software that collects data. It does not collect, use, sell or share children's personal information, so there is no parental consent step to ask for. The adult who sets up the app is in control of what is entered and can erase it at any time.
+- If you believe a child's information has reached the developer, [contact us](#contact). We do not expect this to be possible for the app.
+
+### What the developer receives, and third parties
+
+- The developer receives nothing from the app. There is no developer server, no database and no log.
+- The app has no third-party services of its own. The only outside parties are the ones you choose to use yourself: GitHub when you open or submit an issue, the web host of a reward picture address you type, and whatever service you pick when you share a backup file.
+- Apple provides the operating system, the App Store, iCloud and notifications on your device. Apple's privacy terms apply to those.
+- We do not sell or share your information, because we do not have it.
+
+### Features that are planned and are not in this version
+
+These do **not** exist in the current app and nothing in this policy covers them. Each will send some data to an outside party only when you turn it on. This policy will be updated, and the in-app and store disclosures will be updated with it, **before** any of them ships.
+
+- An AI provider, using your own key, for meal plans and recipes (open issues labeled [`ai`](https://github.com/KurtLehnardt/OpenSlate/issues?q=is%3Aissue+is%3Aopen+label%3Aai)).
+- Importing a recipe from a web page you choose, and from a photo ([#119](https://github.com/KurtLehnardt/OpenSlate/issues/119)).
+- Grocery and delivery providers you connect, such as Kroger, and the shopping cart feature (labels [`kroger`](https://github.com/KurtLehnardt/OpenSlate/issues?q=is%3Aissue+is%3Aopen+label%3Akroger) and [`cart`](https://github.com/KurtLehnardt/OpenSlate/issues?q=is%3Aissue+is%3Aopen+label%3Acart)).
+- Calendar sync with Apple Calendar, Google and other calendars ([#97](https://github.com/KurtLehnardt/OpenSlate/issues/97)). This would add a calendar permission.
+- Optional sync to a Supabase project that you run yourself.
+- Anything that needs the camera or photo library (for example profile pictures) would add those permissions.
+
+---
+
+## Part 2: the web app
+
+This part covers the web app in `apps/web`. It is open-source software that you or someone else deploys. It is not the iPhone and iPad app, and Part 1 does not apply to it.
+
+### Who is responsible
+
+- **The operator is the data controller.** Whoever deploys the web app (the person or organization that owns its Supabase project and Vercel project) decides what is collected and how long it is kept. If you use someone else's copy, that operator's own policy and contact details apply first. This document only describes what the software does.
+- **A hosted demo run by the maintainer.** If the maintainer (Kurt Lehnardt, [KurtLehnardt](https://github.com/KurtLehnardt) on GitHub) runs a hosted instance of the web app, the maintainer is the operator of that instance, and this Part 2 applies to it. The repository does not name a hosted instance. Do not enter real family information into a demo.
+- **Self-hosting.** If you deploy your own copy, you are the operator. You should adapt this text for your users.
+
+### What the web app stores
+
+Everything below is stored in the operator's Supabase project (a Postgres database, plus Supabase Storage for files).
+
+- **Accounts:** sign-up and sign-in use Supabase Auth with an email address and password.
+- **Household data:** household name, time zone, location (a ZIP code or city name, used for weather), sleep hours, settings; members (name, email, role, color, avatar address); events; tasks and completions; lists and items; rewards and redemptions; recipes and meals.
+- **Parental lock PIN:** stored as a salted hash in the household record.
+- **Photos and videos, albums:** uploaded files go to a private Supabase Storage bucket named `media`.
+- **Wall displays:** a device pairing token for each paired display.
+- **Notifications:** your notification preferences, a log of notifications sent, and web push subscriptions (the browser's push endpoint and keys).
+- **Connections to other services (only if the operator turns them on):** calendar sync tokens (Google, Outlook), Google Drive and Google Photos tokens, and Kroger and Walmart connection records. The access and refresh tokens are encrypted with AES-256-GCM using a key held only on the server (`ENCRYPTION_KEY`) before they are saved.
+- **Billing (only if Stripe is turned on):** the subscription plan, the Stripe customer reference, and processed Stripe webhook records.
+- **Usage counters:** how many AI, import and grocery calls a household has made, to enforce plan limits.
+- **Email import:** a forwarding address per household, and the content of emails forwarded to it.
+
+There is no analytics database. Members of the same household see the household's data.
+
+### Outside services the web app can contact
+
+The web app contacts a service only when the operator has configured it (by setting its environment variables) or when you use the matching feature. Hosting and the database are always required.
+
+| Service | When | What is sent |
+|---|---|---|
+| Supabase | Always | Everything above: it is the database, the login system and the file store. |
+| Vercel (or the operator's own host) | Always, if deployed there | Your browser requests, as with any website host. The host keeps its own logs. |
+| AI provider: Anthropic by default, or any "OpenAI-compatible" server the operator sets with `AI_BASE_URL` (for example a local model) | When you use an AI feature and the operator set a key | The text you give it (recipe prompt, cuisine, dietary restrictions), the household's meal preferences (dietary restrictions, cuisine preferences, family size, budget) with the titles and tags of existing recipes for a meal plan, and the text, image, PDF or email content you import. Where a provider is a model the operator hosts, the data goes there instead. |
+| OpenWeatherMap | When the operator set `OPENWEATHERMAP_API_KEY` | The household's ZIP code or city name. Without the key the app shows made-up sample weather and sends nothing. |
+| Google (Calendar, Drive, Photos) | When someone connects Google | OAuth sign-in with Google, and requests to read or write the chosen calendar, to read a chosen document or its images, or to read photos you pick. |
+| Microsoft (Outlook calendar) | When someone connects Outlook | OAuth sign-in and calendar requests. |
+| Kroger | When someone connects Kroger | OAuth sign-in, product searches, store lookups, and adding grocery items to the Kroger cart. |
+| Walmart, Instacart, Amazon Fresh | When someone uses grocery export | Links to the retailer's cart or storefront. |
+| QR code service `api.qrserver.com` | When you tap "Show QR Code" in grocery export | Your browser requests a QR image from this third party. The request includes the retailer checkout link. |
+| Stripe | When the operator turned on paid plans and someone starts checkout | The signed-in account's email address, the household and user ids, and the chosen plan. |
+| Calendar feed (ICS) servers | When someone adds an ICS calendar address | The operator's server downloads the address you entered. |
+| Browser push services (Apple, Google, Mozilla) | When someone turns on web push | Encrypted notification payloads, through the subscription endpoint the browser gave. |
+
+The page fonts are requested through Next.js, which downloads them at build time and serves them from the app's own address.
+
+### Cookies and browser storage
+
+- **Cookies:** the Supabase login session cookies; `skylite-selected-household` (which household you picked, kept for one year); `skylite-device-token` (set when a wall display is paired, kept for one year, not readable by page scripts); `skylite-parental-unlock` (set when the parental PIN is entered, expires after 5 minutes, not readable by page scripts).
+- **Local and session storage:** your theme, the selected household, wall display pairing flags and token, whether you dismissed the install prompt, and a short-lived weather cache.
+- **IndexedDB and the service worker:** an offline queue and offline copies of data, and a page cache that the service worker clears after 7 days.
+- There are no advertising or analytics cookies, no analytics scripts, and no tracking pixels in the web app.
+
+### Keeping and deleting data
+
+- Data stays in the operator's Supabase project until the operator or the household deletes it. The web app has no "delete my account" screen. To remove an account or household, ask the operator, who can delete it in Supabase.
+- Backups, logs and copies kept by Supabase, Vercel and the other services above follow those services' own rules.
+
+### Children
+
+The web app holds household member names, including children's, and chore and reward records. Children do not create accounts of their own for this data: an adult account creates and manages the household. The operator is responsible for lawful handling of that data, including any parental consent rules that apply where the operator and the household's members are. The software contains no advertising and no analytics.
+
+---
+
+## Changes to this policy
+
+When the app or web app changes in a way that affects data, this file changes in the same pull request, and a row is added to the change history. The effective date at the top is the date of the latest change. The version in the `main` branch of the repository is the current one.
+
+## Contact
+
+OpenSlate has no email address. Ask privacy questions, or report a problem with this policy, by opening an issue: <https://github.com/KurtLehnardt/OpenSlate/issues>. Do not put private family data in a public issue.
+
+## Change history
+
+| Date | Change |
+|---|---|
+| 2026-12-07 | First version, written from the source code. |
+
+---
+
+## For maintainers: update this policy when these ship
+
+This policy is only true while the code matches it. Revisit it, in the same pull request, whenever a feature uses the network or adds a permission. Do not ship a feature below until the matching items are done.
+
+- [ ] AI provider with the user's own key ([`ai` issues](https://github.com/KurtLehnardt/OpenSlate/issues?q=is%3Aissue+is%3Aopen+label%3Aai)): name the provider, say exactly what is sent, say it is off until the user turns it on, say where the key is stored, update the App Store privacy answers.
+- [ ] Recipe import from a web page or photo ([#119](https://github.com/KurtLehnardt/OpenSlate/issues/119)): say that the app downloads the page the user chooses, and what the app sends.
+- [ ] Kroger and other grocery or delivery providers ([`kroger` issues](https://github.com/KurtLehnardt/OpenSlate/issues?q=is%3Aissue+is%3Aopen+label%3Akroger)): name each provider, what is sent (list items, store or ZIP), and where credentials are stored.
+- [ ] Cart feature ([`cart` issues](https://github.com/KurtLehnardt/OpenSlate/issues?q=is%3Aissue+is%3Aopen+label%3Acart)): same as above, plus the disclosure shown before the first send.
+- [ ] Calendar sync ([#97](https://github.com/KurtLehnardt/OpenSlate/issues/97)): add the calendar permission and its reason, say what is read and written, and which accounts.
+- [ ] Optional sync to the user's own Supabase project: say what is uploaded, that it goes to the user's project and not to the developer, and how to turn it off and delete it.
+- [ ] Photo library or camera (for example profile pictures): add the permission, its reason, and where the files are stored.
+- [ ] Any analytics, crash reporting, advertising or remote push: this policy's "no analytics" and "no remote push" statements become false. Update it first.
+- [ ] Any new place the app stores data off the device, or any new Keychain item.
+- [ ] Update `apps/mobile/store/data-safety.md` and the App Store privacy answers to match.
+- [ ] Add a row to the change history and set the effective date.
+- [ ] Keep `docs/privacy-policy.md` identical to this file (`cp PRIVACY.md docs/privacy-policy.md`).

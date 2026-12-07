@@ -92,7 +92,7 @@ and grocery ordering are set up from the OpenSlate web dashboard.
 
 OpenSlate is free to use.
 
-Privacy policy: https://skylite.app/privacy
+Privacy policy: https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md
 Terms of service: https://skylite.app/terms
 ```
 
@@ -126,7 +126,7 @@ be confirmed without Console access):
 | Email address | **Mandatory** | Play requires one and shows it publicly. Set a monitored address in the Play Console only; the app no longer has a support email. In-app support: Settings > About > Report an issue, which opens a prefilled issue at `https://github.com/KurtLehnardt/OpenSlate/issues` |
 | Website | Optional, "highly recommended" | `https://skylite.app` |
 | Phone | Optional | leave blank unless a line is actually answered |
-| Privacy policy URL | **Mandatory** for this app | `https://skylite.app/privacy` |
+| Privacy policy URL | **Mandatory** for this app | `https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md` |
 
 OpenSlate handles accounts, personal names, email addresses, and household
 calendar content, so the privacy policy is not optional in practice. It must
