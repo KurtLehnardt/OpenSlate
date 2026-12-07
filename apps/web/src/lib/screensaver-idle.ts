@@ -299,3 +299,20 @@ export function isScreensaverDebugEnabled(search: string, nodeEnv: string | unde
     return false
   }
 }
+
+// ---------------------------------------------------------------------------
+// Tap shield
+// ---------------------------------------------------------------------------
+
+/**
+ * How long a transparent shield covers the page after the screensaver goes
+ * away. The overlay is removed on the first `pointerdown`, but iOS then still
+ * fires `touchstart`, `mouseup` and `click` for the same tap, and they land on
+ * whatever is underneath (a delete button, a nav link). The same happens when
+ * the page wakes up and the screensaver appears mid-tap.
+ */
+export const TAP_SHIELD_MS = 400
+
+export function isTapShieldActive(shieldUntil: number, now: number): boolean {
+  return shieldUntil > 0 && now < shieldUntil
+}

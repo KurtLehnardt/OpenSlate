@@ -14,6 +14,8 @@ import { Select, SelectTrigger, SelectContent, SelectItem, SelectValue } from '@
 import { Label } from '@/components/ui/label'
 import { useScreensaverContext } from '@/lib/hooks/use-screensaver'
 import { updateScreensaverSettings } from '@/app/(dashboard)/household/actions'
+import { IDLE_TIMEOUT_OPTIONS } from '@/lib/screensaver-idle'
+import type { ScreensaverSettings } from '@/lib/screensaver-settings'
 import { useRealtime } from '@/lib/hooks/use-realtime'
 import { getMedia, getAlbums, assignPhotosToAlbum } from '@/app/(dashboard)/photos/actions'
 import { PhotoUpload } from '@/components/photos/photo-upload'
@@ -60,7 +62,7 @@ export function PhotosView({
   const [showScreensaverSettings, setShowScreensaverSettings] = useState(false)
   const [showCloudPicker, setShowCloudPicker] = useState(false)
   const [, startTransition] = useTransition()
-  const { preview: previewScreensaver, refreshPhotos: refreshScreensaverPhotos } = useScreensaverContext()
+  const { preview: previewScreensaver, refreshPhotos: refreshScreensaverPhotos, applySettings: applyScreensaverSettings, settings: screensaverSettings } = useScreensaverContext()
 
   // Handle ?success=google_photos_connected search param toast
   useEffect(() => {
@@ -383,12 +385,18 @@ export function PhotosView({
       </Dialog>
 
       {/* Screensaver Settings Modal */}
-      <ScreensaverSettingsModal
-        open={showScreensaverSettings}
-        onClose={() => setShowScreensaverSettings(false)}
-        householdId={householdId}
-        onPreview={previewScreensaver}
-      />
+      {/* Mounted only while open so its fields start from the current stored
+          values every time, instead of a hard-coded default. */}
+      {showScreensaverSettings && (
+        <ScreensaverSettingsModal
+          open
+          onClose={() => setShowScreensaverSettings(false)}
+          householdId={householdId}
+          onPreview={previewScreensaver}
+          current={screensaverSettings}
+          onSaved={applyScreensaverSettings}
+        />
+      )}
     </div>
   )
 }
@@ -401,25 +409,20 @@ function ScreensaverSettingsModal({
   onClose,
   householdId,
   onPreview,
+  current,
+  onSaved,
 }: {
   open: boolean
   onClose: () => void
   householdId: string
   onPreview: () => void
+  current: ScreensaverSettings
+  onSaved: (partial: Partial<ScreensaverSettings>) => void
 }) {
-  const [idleTimeout, setIdleTimeout] = useState('300000')
-  const [cycleInterval, setCycleInterval] = useState('10000')
-  const [transition, setTransition] = useState('fade')
-  const [photoOrder, setPhotoOrder] = useState('shuffle')
-  const [loaded, setLoaded] = useState(false)
-
-  // Load current settings when modal opens
-  useEffect(() => {
-    if (!open || loaded) return
-    // Read from household settings via a lightweight fetch
-    fetch(`/api/weather?_settings=1`) // We'll read from context instead
-    setLoaded(true)
-  }, [open, loaded])
+  const [idleTimeout, setIdleTimeout] = useState(String(current.screensaver_idle_timeout))
+  const [cycleInterval, setCycleInterval] = useState(String(current.screensaver_cycle_interval))
+  const [transition, setTransition] = useState<string>(current.screensaver_transition)
+  const [photoOrder, setPhotoOrder] = useState<string>(current.screensaver_photo_order)
 
   // The result must be inspected, not discarded. updateScreensaverSettings() is
   // admin-only and returns { error } rather than throwing, so a floating promise
@@ -427,20 +430,25 @@ function ScreensaverSettingsModal({
   // had already moved to the new value and nothing ever told the user it did not
   // stick. Same pattern as household/settings/settings-form.tsx.
   const save = (key: string, value: string | number) => {
-    updateScreensaverSettings(householdId, {
+    const update = {
       [key]: typeof value === 'string' && !isNaN(Number(value)) ? Number(value) : value,
-    })
+    }
+    updateScreensaverSettings(householdId, update)
       .then((result) => {
-        if (result?.error) toast.error('Failed to save')
-        else toast.success('Saved')
+        if (result?.error) {
+          toast.error('Failed to save')
+        } else {
+          // The layout's household copy is not re-rendered; tell the live timer.
+          onSaved(update as Partial<ScreensaverSettings>)
+          toast.success('Saved')
+        }
       })
       .catch(() => toast.error('Failed to save'))
   }
 
-  const idleLabels: Record<string, string> = {
-    '120000': '2 minutes', '300000': '5 minutes', '600000': '10 minutes',
-    '900000': '15 minutes', '1800000': '30 minutes', '0': 'Never',
-  }
+  const idleLabels: Record<string, string> = Object.fromEntries(
+    IDLE_TIMEOUT_OPTIONS.map((o) => [String(o.value), o.longLabel])
+  )
   const cycleLabels: Record<string, string> = {
     '5000': '5 seconds', '10000': '10 seconds', '15000': '15 seconds',
     '30000': '30 seconds', '60000': '1 minute', '120000': '2 minutes',
@@ -465,12 +473,9 @@ function ScreensaverSettingsModal({
                 {idleLabels[idleTimeout] ?? 'Select timeout'}
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="120000">2 minutes</SelectItem>
-                <SelectItem value="300000">5 minutes</SelectItem>
-                <SelectItem value="600000">10 minutes</SelectItem>
-                <SelectItem value="900000">15 minutes</SelectItem>
-                <SelectItem value="1800000">30 minutes</SelectItem>
-                <SelectItem value="0">Never</SelectItem>
+                {IDLE_TIMEOUT_OPTIONS.map((o) => (
+                  <SelectItem key={o.value} value={String(o.value)}>{o.longLabel}</SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>

@@ -46,3 +46,54 @@ describe('mergeFreshPhotoUrls', () => {
     expect(out[1].url).toBe('u-1')
   })
 })
+
+import { reconcilePhotos, samePhotoSet, PHOTO_URL_HARD_MAX_AGE_MS } from '@/lib/screensaver-photos'
+
+describe('shouldRefreshPhotoUrls -- active vs idle', () => {
+  it('waits until near expiry while the screensaver is showing', () => {
+    expect(shouldRefreshPhotoUrls(1_000, 1_000 + PHOTO_URL_MAX_AGE_MS, true)).toBe(false)
+    expect(shouldRefreshPhotoUrls(1_000, 1_000 + PHOTO_URL_HARD_MAX_AGE_MS, true)).toBe(true)
+    expect(PHOTO_URL_HARD_MAX_AGE_MS).toBeLessThan(60 * 60 * 1000)
+  })
+})
+
+describe('reconcilePhotos', () => {
+  const p = (id: string, v = '1') => ({ id, url: `u-${v}`, original_url: `o-${v}`, thumbnail_url: `t-${v}` })
+  const reverse = <T,>(items: T[]) => [...items].reverse()
+
+  it('samePhotoSet ignores order', () => {
+    expect(samePhotoSet([p('a'), p('b')], [p('b'), p('a')])).toBe(true)
+    expect(samePhotoSet([p('a')], [p('a'), p('b')])).toBe(false)
+    expect(samePhotoSet([p('a'), p('b')], [p('a'), p('c')])).toBe(false)
+  })
+
+  it('merges in place when the set is unchanged', () => {
+    const r = reconcilePhotos([p('a'), p('b')], [p('b', '2'), p('a', '2')], { screensaverActive: false, order: reverse })
+    expect(r.photos.map((x) => x.id)).toEqual(['a', 'b'])
+    expect(r.photos[0].url).toBe('u-2')
+    expect(r.needsReplace).toBe(false)
+  })
+
+  it('replaces (and orders) when a photo was deleted or added and the screensaver is off', () => {
+    const r = reconcilePhotos([p('a'), p('b')], [p('b', '2'), p('c', '2')], { screensaverActive: false, order: reverse })
+    expect(r.photos.map((x) => x.id)).toEqual(['c', 'b'])
+    expect(r.needsReplace).toBe(false)
+  })
+
+  it('only merges and asks for a later replace while the screensaver is showing', () => {
+    const r = reconcilePhotos([p('a'), p('b')], [p('b', '2'), p('c', '2')], { screensaverActive: true, order: reverse })
+    expect(r.photos.map((x) => x.id)).toEqual(['a', 'b'])
+    expect(r.photos[1].url).toBe('u-2')
+    expect(r.needsReplace).toBe(true)
+  })
+
+  it('always fills an empty list, even while showing', () => {
+    const r = reconcilePhotos([], [p('a')], { screensaverActive: true, order: reverse })
+    expect(r.photos.map((x) => x.id)).toEqual(['a'])
+  })
+
+  it('forceReplace re-orders even when the set is unchanged', () => {
+    const r = reconcilePhotos([p('a'), p('b')], [p('a'), p('b')], { screensaverActive: false, forceReplace: true, order: reverse })
+    expect(r.photos.map((x) => x.id)).toEqual(['b', 'a'])
+  })
+})

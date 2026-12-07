@@ -1,33 +1,91 @@
 'use client'
 
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useRef, useSyncExternalStore } from 'react'
 import { useScreensaverContext, type TransitionStyle, type ScreensaverPhoto } from '@/lib/hooks/use-screensaver'
 import { useHousehold } from '@/lib/hooks/use-household'
 import { warnTransformFallback } from '@/lib/image-transform'
-import { isScreensaverDebugEnabled } from '@/lib/screensaver-idle'
+import { isScreensaverDebugEnabled, isTapShieldActive } from '@/lib/screensaver-idle'
+import { formatTime, getTimeFormat, type TimeFormat } from '@/lib/time-format'
 import { Volume2, VolumeX } from 'lucide-react'
+
+// ---------------------------------------------------------------------------
+// prefers-reduced-motion
+// ---------------------------------------------------------------------------
+const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
+
+function subscribeReducedMotion(onChange: () => void) {
+  if (typeof window === 'undefined' || !window.matchMedia) return () => {}
+  const mq = window.matchMedia(REDUCED_MOTION_QUERY)
+  mq.addEventListener('change', onChange)
+  return () => mq.removeEventListener('change', onChange)
+}
+
+function usePrefersReducedMotion(): boolean {
+  return useSyncExternalStore(
+    subscribeReducedMotion,
+    () => (typeof window !== 'undefined' && !!window.matchMedia
+      ? window.matchMedia(REDUCED_MOTION_QUERY).matches
+      : false),
+    () => false
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Tap shield: a transparent layer over the page for a moment after the
+// screensaver goes away, so the tap that dismissed it does not also click
+// whatever was underneath (iOS fires the click after the overlay is gone).
+// ---------------------------------------------------------------------------
+function TapShield({ until }: { until: number }) {
+  const [visible, setVisible] = useState(() => isTapShieldActive(until, Date.now()))
+
+  useEffect(() => {
+    if (!visible) return
+    const remaining = Math.max(0, until - Date.now())
+    const id = setTimeout(() => setVisible(false), remaining)
+    // Belt and braces: a click already targeted at an element below the shield
+    // (touchstart landed before it mounted) is swallowed in the capture phase.
+    const swallow = (e: Event) => {
+      if (!isTapShieldActive(until, Date.now())) return
+      e.stopPropagation()
+      e.preventDefault()
+    }
+    window.addEventListener('click', swallow, true)
+    return () => {
+      clearTimeout(id)
+      window.removeEventListener('click', swallow, true)
+    }
+  }, [visible, until])
+
+  if (!visible) return null
+  return (
+    <div
+      data-testid="screensaver-tap-shield"
+      aria-hidden
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 99997,
+        background: 'transparent',
+        touchAction: 'none',
+      }}
+    />
+  )
+}
 
 // ---------------------------------------------------------------------------
 // Clock overlay
 // ---------------------------------------------------------------------------
-function ClockOverlay({ timezone }: { timezone: string }) {
+function ClockOverlay({ timezone, timeFormat }: { timezone: string; timeFormat: TimeFormat }) {
   const [time, setTime] = useState('')
 
   useEffect(() => {
     function tick() {
-      setTime(
-        new Intl.DateTimeFormat('en-US', {
-          timeZone: timezone,
-          hour: 'numeric',
-          minute: '2-digit',
-          hour12: true,
-        }).format(new Date())
-      )
+      setTime(formatTime(new Date(), timeFormat, timezone))
     }
     tick()
     const id = setInterval(tick, 1000)
     return () => clearInterval(id)
-  }, [timezone])
+  }, [timezone, timeFormat])
 
   return (
     <div
@@ -55,7 +113,7 @@ function ClockOverlay({ timezone }: { timezone: string }) {
 // A large clock and date, so the display visibly entered screensaver mode
 // instead of looking like nothing happened.
 // ---------------------------------------------------------------------------
-function ClockFallback({ timezone }: { timezone: string }) {
+function ClockFallback({ timezone, timeFormat }: { timezone: string; timeFormat: TimeFormat }) {
   // Only mounted once the screensaver is active, i.e. never during SSR.
   const [now, setNow] = useState<Date>(() => new Date())
 
@@ -64,12 +122,7 @@ function ClockFallback({ timezone }: { timezone: string }) {
     return () => clearInterval(id)
   }, [])
 
-  const time = new Intl.DateTimeFormat('en-US', {
-    timeZone: timezone,
-    hour: 'numeric',
-    minute: '2-digit',
-    hour12: true,
-  }).format(now)
+  const time = formatTime(now, timeFormat, timezone)
   const date = new Intl.DateTimeFormat('en-US', {
     timeZone: timezone,
     weekday: 'long',
@@ -118,20 +171,29 @@ function ClockFallback({ timezone }: { timezone: string }) {
 // Development debug indicator: seconds until the screensaver starts.
 // Shown when NODE_ENV is development or the URL has ?debugScreensaver=1.
 // ---------------------------------------------------------------------------
+const subscribeNever = () => () => {}
+
 function ScreensaverDebug() {
   const { isActive, idleTimeoutMs, getSecondsUntilIdle, photos } = useScreensaverContext()
-  const [enabled, setEnabled] = useState(false)
+  // Read once; false on the server so hydration matches.
+  const enabled = useSyncExternalStore(
+    subscribeNever,
+    () => isScreensaverDebugEnabled(window.location.search, process.env.NODE_ENV),
+    () => false
+  )
   const [seconds, setSeconds] = useState<number | null>(null)
 
+  // Tick only while the indicator is actually shown.
   useEffect(() => {
-    const tick = () => {
-      setEnabled(isScreensaverDebugEnabled(window.location.search, process.env.NODE_ENV))
-      setSeconds(getSecondsUntilIdle())
-    }
-    tick()
+    if (!enabled) return
+    const tick = () => setSeconds(getSecondsUntilIdle())
+    const first = setTimeout(tick, 0)
     const id = setInterval(tick, 500)
-    return () => clearInterval(id)
-  }, [getSecondsUntilIdle])
+    return () => {
+      clearTimeout(first)
+      clearInterval(id)
+    }
+  }, [enabled, getSecondsUntilIdle])
 
   if (!enabled) return null
 
@@ -177,6 +239,7 @@ function PhotoSlide({
   transition: TransitionStyle
   zIndex: number
 }) {
+  const reducedMotion = usePrefersReducedMotion()
   /**
    * The URL whose transformed rendition failed, if any.
    *
@@ -218,6 +281,19 @@ function PhotoSlide({
     backgroundPosition: 'center',
     backgroundRepeat: 'no-repeat',
     zIndex,
+  }
+
+  // Reduced motion: no sliding, no Ken Burns pan/zoom, no animated crossfade.
+  if (reducedMotion) {
+    return (
+      <div
+        style={{
+          ...baseStyle,
+          opacity: visible ? 1 : 0,
+          transition: 'none',
+        }}
+      />
+    )
   }
 
   if (transition === 'fade') {
@@ -361,8 +437,9 @@ function VideoSlide({
 // The "active" slot fades in on top while the other fades out underneath.
 // ---------------------------------------------------------------------------
 export function Screensaver() {
-  const { isActive, dismiss, photos, transition, interval } = useScreensaverContext()
+  const { isActive, dismiss, photos, transition, interval, tapShieldUntil } = useScreensaverContext()
   const { household } = useHousehold()
+  const timeFormat = getTimeFormat(household.settings)
 
   const [activeSlot, setActiveSlot] = useState<'a' | 'b'>('a')
   const [slotAIndex, setSlotAIndex] = useState(0)
@@ -465,6 +542,7 @@ export function Screensaver() {
     return (
       <>
         <div style={{ display: 'none' }} aria-hidden />
+        <TapShield key={tapShieldUntil} until={tapShieldUntil} />
         <ScreensaverDebug />
       </>
     )
@@ -540,10 +618,10 @@ export function Screensaver() {
             )}
           </>
         ) : (
-          <ClockFallback timezone={household.timezone} />
+          <ClockFallback timezone={household.timezone} timeFormat={timeFormat} />
         )}
 
-        {hasPhotos && <ClockOverlay timezone={household.timezone} />}
+        {hasPhotos && <ClockOverlay timezone={household.timezone} timeFormat={timeFormat} />}
 
         {/* Tap hint */}
         <div

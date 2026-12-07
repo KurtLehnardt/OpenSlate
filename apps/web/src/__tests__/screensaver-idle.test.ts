@@ -352,3 +352,14 @@ describe('isScreensaverDebugEnabled', () => {
     expect(isScreensaverDebugEnabled('?debugScreensaver=0', 'production')).toBe(false)
   })
 })
+
+describe('tap shield', () => {
+  it('is active only inside the window after it was armed', async () => {
+    const { isTapShieldActive, TAP_SHIELD_MS } = await import('@/lib/screensaver-idle')
+    expect(TAP_SHIELD_MS).toBe(400)
+    expect(isTapShieldActive(0, 1000)).toBe(false)
+    expect(isTapShieldActive(1400, 1000)).toBe(true)
+    expect(isTapShieldActive(1400, 1399)).toBe(true)
+    expect(isTapShieldActive(1400, 1400)).toBe(false)
+  })
+})

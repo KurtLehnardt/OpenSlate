@@ -238,48 +238,9 @@ export async function updateScreensaverSettings(
   // Don't revalidatePath here: a full layout revalidation would reset the
   // settings form state, causing dropdowns to flash/disappear. The caller
   // pushes the new values into the screensaver provider (applySettings), and
-  // the provider re-reads them via getScreensaverSettings, so the idle timer
+  // the provider re-reads them from GET /api/screensaver, so the idle timer
   // does not depend on the layout being re-rendered.
   return { success: true }
-}
-
-/**
- * Read the screensaver settings straight from the database.
- *
- * The dashboard layout is a server component whose output is kept by the
- * client router across navigations, so the household copy that the idle timer
- * reads goes stale: a timeout saved on this or another device never reaches a
- * display that stays open. The screensaver provider polls this action instead.
- *
- * Uses the caller's own client, not the service role: row-level security
- * already limits households to the caller's memberships, and only the four
- * screensaver keys are returned.
- */
-export async function getScreensaverSettings(householdId: string) {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { error: 'Not authenticated' }
-
-  const { data, error } = await supabase
-    .from('households')
-    .select('settings')
-    .eq('id', householdId)
-    .single()
-
-  if (error || !data) return { error: error?.message ?? 'Household not found' }
-
-  const raw = (data.settings && typeof data.settings === 'object' && !Array.isArray(data.settings))
-    ? (data.settings as Record<string, unknown>)
-    : {}
-
-  return {
-    settings: {
-      screensaver_idle_timeout: raw.screensaver_idle_timeout,
-      screensaver_cycle_interval: raw.screensaver_cycle_interval,
-      screensaver_transition: raw.screensaver_transition,
-      screensaver_photo_order: raw.screensaver_photo_order,
-    } as Record<string, unknown>,
-  }
 }
 
 export async function updateHouseholdBasics(

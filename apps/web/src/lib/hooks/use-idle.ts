@@ -9,9 +9,13 @@ import { createIdleTimer, bindIdleActivity, type IdleTimer } from '@/lib/screens
  * `timeoutMs` of `null` disables idle detection. Changing the timeout (a
  * settings change, a re-render with a new value) updates the live timer in
  * place rather than recreating it, so the countdown is never silently restarted.
+ * `onActive` runs when activity ends an idle period (the screensaver goes away).
  * SSR-safe: nothing runs until the effect, so the server always sees `false`.
  */
-export function useIdle(timeoutMs: number | null): {
+export function useIdle(
+  timeoutMs: number | null,
+  onActive?: () => void
+): {
   isIdle: boolean
   reset: () => void
   getSecondsUntilIdle: () => number | null
@@ -19,12 +23,19 @@ export function useIdle(timeoutMs: number | null): {
   const [isIdle, setIsIdle] = useState(false)
   const timerRef = useRef<IdleTimer | null>(null)
   const initialTimeoutRef = useRef(timeoutMs)
+  const onActiveRef = useRef(onActive)
+  useEffect(() => {
+    onActiveRef.current = onActive
+  }, [onActive])
 
   useEffect(() => {
     const timer = createIdleTimer({
       timeoutMs: initialTimeoutRef.current,
       onIdle: () => setIsIdle(true),
-      onActive: () => setIsIdle(false),
+      onActive: () => {
+        setIsIdle(false)
+        onActiveRef.current?.()
+      },
     })
     timerRef.current = timer
     timer.start()
