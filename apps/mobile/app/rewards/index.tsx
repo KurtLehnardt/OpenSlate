@@ -15,8 +15,8 @@ import { useHousehold } from '../../contexts/HouseholdContext'
 import { useRewardsQuery, type Reward } from '../../hooks/queries/useRewardsQuery'
 import { RewardCard } from '../../components/rewards/RewardCard'
 import { RewardForm } from '../../components/rewards/RewardForm'
-import { ParentalLock } from '../../components/ParentalLock'
-import { isAdminMember } from '../../lib/pin-guard'
+import { requireAdminAccess, showAdminControls } from '../../lib/pin-guard'
+import { usePinSet } from '../../hooks/useAdminGate'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
@@ -37,19 +37,21 @@ export default function RewardsScreen() {
   const itemWidth = cols > 1 ? (available - GRID_GAP * (cols - 1)) / cols : undefined
   const { rewards, redemptions, starBalances, loading, refresh } = useRewardsQuery()
   const [refreshing, setRefreshing] = useState(false)
-  // What the parental lock is guarding right now (null = lock closed).
-  const [lockIntent, setLockIntent] = useState<
-    { type: 'create' } | { type: 'decide'; id: string; action: 'approve' | 'reject' } | null
-  >(null)
   const [showRewardForm, setShowRewardForm] = useState(false)
   const [redeeming, setRedeeming] = useState<string | null>(null)
 
   const myBalance = currentMember ? (starBalances[currentMember.id]?.balance ?? 0) : 0
-  const isAdmin = isAdminMember(currentMember)
-  // Admin actions go through the parental PIN (ParentalLock), and the role is
-  // re-checked when each one runs, not only by hiding its buttons.
-  const requestAdmin = (intent: NonNullable<typeof lockIntent>) => {
-    if (isAdminMember(currentMember)) setLockIntent(intent)
+  // Approving and creating rewards are admin actions (issue #96): shown to
+  // admins, and to every profile when a PIN is set (the PIN decides). Each
+  // one re-checks with requireAdminAccess when it runs (PIN or unlock window).
+  const pinSet = usePinSet()
+  const isAdmin = showAdminControls(currentMember, pinSet === true)
+  const onCreate = async () => {
+    // The PIN modal is gone when this resolves, so the form sheet can open.
+    if (await requireAdminAccess('New reward')) setShowRewardForm(true)
+  }
+  const onDecide = async (id: string, action: 'approve' | 'reject') => {
+    if (await requireAdminAccess(action === 'approve' ? 'Approve reward' : 'Reject reward')) await decide(id, action)
   }
 
   // My redemption history
@@ -101,7 +103,7 @@ export default function RewardsScreen() {
   }
 
   const decide = async (id: string, action: 'approve' | 'reject') => {
-    if (!currentMember || !isAdminMember(currentMember)) return
+    if (!currentMember) return
     try {
       const repos = await getRepos()
       const out =
@@ -212,7 +214,7 @@ export default function RewardsScreen() {
                       <View style={styles.decisionButtons}>
                         <TouchableOpacity
                           style={[styles.decisionButton, { backgroundColor: colors.success }]}
-                          onPress={() => requestAdmin({ type: 'decide', id: r.id, action: 'approve' })}
+                          onPress={() => void onDecide(r.id, 'approve')}
                           accessibilityRole="button"
                           accessibilityLabel={`Approve ${rewardTitle(r.reward_id)} for ${memberName(r.member_id)}`}
                         >
@@ -220,7 +222,7 @@ export default function RewardsScreen() {
                         </TouchableOpacity>
                         <TouchableOpacity
                           style={[styles.decisionButton, { backgroundColor: colors.danger }]}
-                          onPress={() => requestAdmin({ type: 'decide', id: r.id, action: 'reject' })}
+                          onPress={() => void onDecide(r.id, 'reject')}
                           accessibilityRole="button"
                           accessibilityLabel={`Reject ${rewardTitle(r.reward_id)} for ${memberName(r.member_id)}`}
                         >
@@ -278,7 +280,7 @@ export default function RewardsScreen() {
         >
           <TouchableOpacity
             style={[styles.createButton, { backgroundColor: accent, shadowColor: accent }]}
-            onPress={() => requestAdmin({ type: 'create' })}
+            onPress={() => void onCreate()}
             accessibilityLabel="Create a new reward"
             accessibilityRole="button"
           >
@@ -286,19 +288,6 @@ export default function RewardsScreen() {
           </TouchableOpacity>
         </View>
       )}
-
-      <ParentalLock
-        visible={lockIntent !== null}
-        title="Admin Action"
-        onUnlock={() => {
-          const intent = lockIntent
-          setLockIntent(null)
-          if (!isAdminMember(currentMember)) return
-          if (intent?.type === 'create') setShowRewardForm(true)
-          else if (intent?.type === 'decide') void decide(intent.id, intent.action)
-        }}
-        onCancel={() => setLockIntent(null)}
-      />
 
       <RewardForm
         visible={showRewardForm}

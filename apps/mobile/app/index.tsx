@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Redirect } from 'expo-router'
 import { View, Text, ActivityIndicator, TouchableOpacity, StyleSheet } from 'react-native'
 import { useHousehold } from '../contexts/HouseholdContext'
-import { decideShellRoute, HOME_PATH, ONBOARDING_PATH } from '../lib/shell/route'
+import { decideShellRoute, indexRedirect } from '../lib/shell/route'
 import { useAppTheme, MIN_TAP_TARGET } from '../theme'
 
 export default function Index() {
@@ -11,8 +11,9 @@ export default function Index() {
   const [retrying, setRetrying] = useState(false)
   const route = decideShellRoute({ loading, error, hasHousehold: !!household, onboardingComplete })
 
-  if (route === 'onboarding') return <Redirect href={ONBOARDING_PATH} />
-  if (route === 'ready') return <Redirect href={HOME_PATH} />
+  // Launch: straight to the Calendar tab (or the wizard); no picker, no PIN.
+  const target = indexRedirect(route)
+  if (target) return <Redirect href={target as never} />
 
   if (route === 'error') {
     const handleRetry = async () => {

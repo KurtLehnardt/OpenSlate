@@ -1,36 +1,22 @@
 /**
- * Who needs the parental PIN, as pure decisions plus a small imperative
- * bridge to the one PIN modal (components/PinPromptHost.tsx).
+ * The parental PIN gate rules, as pure decisions plus a small imperative
+ * bridge to the one PIN modal (components/PinPromptHost.tsx). See issue #96.
  *
- * ONE RULE for every gate: with no PIN set, nothing is gated (the PIN step is
- * optional). With a PIN set, admin actions and becoming an admin need it.
- *
- * Member roles: 'admin' (parent), 'member' (non-admin adult or teen),
- * 'child'. Rank: child < member < admin.
+ * - Profiles are for attributing tasks and meals: switching profiles never
+ *   asks for the PIN, and the app opens on the last used profile.
+ * - The PIN guards ADMIN AREAS AND ACTIONS only (household settings, add or
+ *   remove members, reward approval and creation, the PIN settings screen,
+ *   backup restore, erase all data), whichever profile is selected. A
+ *   successful PIN opens a short in-memory unlock window (ADMIN_UNLOCK_WINDOW_MS)
+ *   that each admin action extends; it closes on timeout and when the app has
+ *   been in the background for ADMIN_UNLOCK_BACKGROUND_MS or more.
+ * - With NO PIN set, nothing is gated, except that the destructive actions
+ *   (restore, erase all) still need an admin profile (isAdminMember).
  */
 import type { MemberRecord } from './db/rows'
-import type { MemberSwitchGuard } from './household/current-member'
 import { hasPinOrUnknown } from './pin'
 
-type Role = MemberRecord['role']
 type WithRole = Pick<MemberRecord, 'role'>
-
-const RANK: Record<string, number> = { child: 0, member: 1, admin: 2 }
-const rank = (role: Role) => RANK[role] ?? 0
-
-/**
- * Whether switching the device's current member needs the PIN. With no PIN
- * set, switching is open. With one set, the PIN is needed to become an admin
- * (unless an admin is already current) and for any move up in rank (e.g.
- * child -> member). Moving down or sideways is free. With no current member
- * (`from` null) any admin target needs the PIN.
- */
-export function memberSwitchNeedsPin(to: WithRole, from: WithRole | null, pinSet: boolean): boolean {
-  if (!pinSet) return false
-  if (from?.role === 'admin') return false
-  if (to.role === 'admin') return true
-  return from != null && rank(to.role) > rank(from.role)
-}
 
 /** What a PIN-gated action (ParentalLock) does: ask for the PIN, or open. */
 export type ActionGate = 'open' | 'verify'
@@ -44,19 +30,6 @@ export function decideActionGate(pinSet: boolean): ActionGate {
  */
 export function isAdminMember(member: WithRole | null | undefined): boolean {
   return member?.role === 'admin'
-}
-
-/**
- * An admin-only form (Add Member, new reward) that is open while the current
- * profile stops being an admin (auto-lock, profile switch) closes itself;
- * not while a save is in flight (its submit re-checks the role instead).
- */
-export function shouldCloseAdminForm(input: {
-  visible: boolean
-  saving: boolean
-  member: WithRole | null | undefined
-}): boolean {
-  return input.visible && !input.saving && !isAdminMember(input.member)
 }
 
 /**
@@ -86,24 +59,6 @@ export function pinBanners(input: {
     resetNotice: input.isAdmin && input.resetAtMs != null,
     noPin: !input.pinSet && input.hasChild && !input.noPinDismissed,
   }
-}
-
-/** Background time after which an admin profile drops back to a non-admin. */
-export const ADMIN_AUTO_LOCK_MS = 2 * 60_000
-
-/**
- * Auto-lock: true when a PIN is set, an admin is the current member and the
- * app was in the background for at least `thresholdMs`. `awayMs` should be
- * the larger of the wall-clock and monotonic measurements, so moving the
- * clock back while away does not dodge it.
- */
-export function shouldAutoLock(input: {
-  pinSet: boolean
-  isAdmin: boolean
-  awayMs: number
-  thresholdMs?: number
-}): boolean {
-  return input.pinSet && input.isAdmin && input.awayMs >= (input.thresholdMs ?? ADMIN_AUTO_LOCK_MS)
 }
 
 // ---- imperative prompt bridge -----------------------------------------------
@@ -190,24 +145,149 @@ export async function requestPin(
   }
 }
 
-export interface MemberSwitchGuardDeps {
+// ---- admin unlock window ------------------------------------------------------
+
+/** How long a correct PIN keeps admin areas open; each admin action extends it. */
+export const ADMIN_UNLOCK_WINDOW_MS = 5 * 60_000
+/** Background time that closes the unlock window. */
+export const ADMIN_UNLOCK_BACKGROUND_MS = 2 * 60_000
+
+export interface UnlockWindowClock {
+  /** Monotonic ms (performance.now): the window never trusts the wall clock. */
+  mono(): number
+  /** Wall-clock ms: only used, with mono, to measure time in the background. */
+  wall(): number
+}
+
+export interface UnlockWindow {
+  isOpen(): boolean
+  /** Open (or re-open) the window for the full length. */
+  grant(): void
+  /** Extend an open window to the full length; no effect when closed. */
+  extend(): void
+  close(): void
+  /** The app went to the background. */
+  backgrounded(): void
+  /** The app is active again: closes the window after a long enough absence. */
+  foregrounded(): void
+}
+
+const defaultClock: UnlockWindowClock = {
+  mono: () => (typeof performance !== 'undefined' ? performance.now() : Date.now()),
+  wall: () => Date.now(),
+}
+
+/** In-memory only: a new process (cold start) always starts locked. */
+export function createUnlockWindow(
+  clock: UnlockWindowClock = defaultClock,
+  windowMs = ADMIN_UNLOCK_WINDOW_MS,
+  backgroundMs = ADMIN_UNLOCK_BACKGROUND_MS,
+): UnlockWindow {
+  let until = -Infinity
+  let away: { mono: number; wall: number } | null = null
+  const isOpen = () => clock.mono() < until
+  return {
+    isOpen,
+    grant: () => {
+      until = clock.mono() + windowMs
+    },
+    extend: () => {
+      if (isOpen()) until = clock.mono() + windowMs
+    },
+    close: () => {
+      until = -Infinity
+    },
+    backgrounded: () => {
+      if (!away) away = { mono: clock.mono(), wall: clock.wall() }
+    },
+    foregrounded: () => {
+      if (!away) return
+      // The larger measure: moving the clock back while away does not help,
+      // and monotonic time that stalled during device sleep is covered too.
+      const awayMs = Math.max(clock.mono() - away.mono, clock.wall() - away.wall)
+      away = null
+      if (awayMs >= backgroundMs) until = -Infinity
+    },
+  }
+}
+
+/** The app's window (module-level). hooks/usePinLifecycle.ts feeds it AppState. */
+export const adminUnlock: UnlockWindow = createUnlockWindow()
+
+export interface AdminAccessDeps {
   isPinSet?: () => Promise<boolean>
-  ask?: (title: string) => Promise<boolean>
+  ask?: (reason: string) => Promise<boolean>
+  window?: UnlockWindow
+}
+
+export interface AdminAccessOptions {
+  /**
+   * Restore and erase all: with no PIN set, still require an admin profile.
+   * Pass the CURRENT member (read at the moment of the action).
+   */
+  destructive?: { member: WithRole | null | undefined }
 }
 
 /**
- * The HouseholdProvider canSwitchMember guard. Never throws: any error denies.
- * The Keychain being unreadable counts as "PIN set" (hasPinOrUnknown).
+ * The gate for every admin area and action. Never throws; denies on cancel,
+ * timeout or any error. With a PIN set: true while the unlock window is open
+ * (and extends it), otherwise asks for the PIN and opens the window on
+ * success. With no PIN set: true, except destructive actions, which need an
+ * admin profile. The Keychain being unreadable counts as "PIN set".
  */
-export function createMemberSwitchGuard(deps: MemberSwitchGuardDeps = {}): MemberSwitchGuard {
-  const isPinSet = deps.isPinSet ?? hasPinOrUnknown
-  const ask = deps.ask ?? ((title: string) => requestPin(title))
-  return async (to, from) => {
-    try {
-      if (!memberSwitchNeedsPin(to, from, await isPinSet())) return true
-      return (await ask(to.role === 'admin' ? `Switch to ${to.name}` : 'Switch member')) === true
-    } catch {
-      return false
+export async function requireAdminAccess(
+  reason: string,
+  options: AdminAccessOptions = {},
+  deps: AdminAccessDeps = {},
+): Promise<boolean> {
+  const win = deps.window ?? adminUnlock
+  try {
+    const pinSet = await (deps.isPinSet ?? hasPinOrUnknown)()
+    if (!pinSet) return options.destructive ? isAdminMember(options.destructive.member) : true
+    if (win.isOpen()) {
+      win.extend()
+      return true
     }
+    const ok = (await (deps.ask ?? ((r: string) => requestPin(r)))(reason)) === true
+    if (ok) win.grant()
+    return ok
+  } catch {
+    return false
   }
+}
+
+/**
+ * requireAdminAccess without a prompt: for a submit inside a form sheet, where
+ * a PIN modal cannot be presented over the sheet. True (and extends) while the
+ * window is open or when no PIN is set; never throws.
+ */
+export async function hasAdminAccessNow(deps: Omit<AdminAccessDeps, 'ask'> = {}): Promise<boolean> {
+  const win = deps.window ?? adminUnlock
+  try {
+    if (!(await (deps.isPinSet ?? hasPinOrUnknown)())) return true
+    if (!win.isOpen()) return false
+    win.extend()
+    return true
+  } catch {
+    return false
+  }
+}
+
+export const ADMIN_ACCESS_EXPIRED_MESSAGE =
+  'The parental PIN unlock has expired. Close this form, try again and enter the PIN.'
+
+/**
+ * Show admin controls (Add, Remove, Save, Approve, New reward)? To admins, and
+ * to every profile when a PIN is set (the PIN then decides).
+ */
+export function showAdminControls(member: WithRole | null | undefined, pinSet: boolean): boolean {
+  return pinSet || isAdminMember(member)
+}
+
+/**
+ * Entering an admin SCREEN (hooks/useAdminGate.ts): 'allow' with no PIN set
+ * or while the unlock window is open, else 'prompt'.
+ */
+export function decideScreenGate(pinSet: boolean, windowOpen: boolean): 'allow' | 'prompt' {
+  return !pinSet || windowOpen ? 'allow' : 'prompt'
 }

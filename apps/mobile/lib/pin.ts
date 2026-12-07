@@ -6,8 +6,10 @@
  * are written with WHEN_UNLOCKED_THIS_DEVICE_ONLY, so they never leave this
  * device in a backup: restoring to a new iPad yields a household with no PIN.
  *
- * Gate rule (lib/pin-guard.ts): with no PIN set nothing is gated; with a PIN
- * set, admin actions and switching to an admin need it.
+ * Gate rules (lib/pin-guard.ts, issue #96): the PIN guards admin areas and
+ * actions only, whichever profile is selected, with a short unlock window;
+ * switching profiles never asks for it. With no PIN set nothing is gated
+ * except restore and erase, which need an admin profile.
  *
  * Record format (SECURE_KEYS.pinHash), versioned so the KDF can be raised later:
  *

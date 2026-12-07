@@ -15,10 +15,10 @@ interface MemberPickerSheetProps {
 
 /**
  * "Who is using the iPad?" Switches this device's current member through
- * HouseholdContext.setCurrentMember, which consults the canSwitchMember guard
- * (the parental PIN, lib/pin-guard.ts). The guard shows its own modal, and iOS
- * presents one modal at a time, so the sheet closes FIRST and the switch runs
- * after the sheet has been dismissed.
+ * HouseholdContext.setCurrentMember. Switching never asks for the parental
+ * PIN (issue #96). The sheet still closes FIRST and the switch runs after it
+ * has been dismissed, so a switch guard (if one is ever installed) could show
+ * its own modal: iOS presents one modal at a time.
  */
 export function MemberPickerSheet({ visible, onClose, onSwitchResult }: MemberPickerSheetProps) {
   const { members, currentMember, setCurrentMember } = useHousehold()

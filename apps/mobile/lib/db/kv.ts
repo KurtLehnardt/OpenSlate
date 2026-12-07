@@ -27,9 +27,9 @@ export const KV_KEYS = {
    */
   secureResetDone: 'secure_reset_done',
   /**
-   * UTC ISO-8601 time the app last went to the background. On a cold start
-   * with a parental PIN set, a saved admin profile is restored only when this
-   * is recent (lib/household/current-member.ts coldStartKeepsAdmin).
+   * UNUSED since issue #96 (the cold-start admin check was removed: the app
+   * always restores the last used profile). Kept so existing values are
+   * harmless and backup import still resets it.
    */
   backgroundedAt: 'backgrounded_at',
   /**

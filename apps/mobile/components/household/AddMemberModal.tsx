@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useRef, useState } from 'react'
 import {
   View,
   Text,
@@ -15,7 +15,7 @@ import { Ionicons } from '@expo/vector-icons'
 import { getRepos } from '../../lib/db/client'
 import { MEMBER_COLORS, nextMemberColor } from '../../lib/member-colors'
 import { useHousehold, type Member } from '../../contexts/HouseholdContext'
-import { isAdminMember, shouldCloseAdminForm } from '../../lib/pin-guard'
+import { ADMIN_ACCESS_EXPIRED_MESSAGE, hasAdminAccessNow } from '../../lib/pin-guard'
 import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
 
 type Role = Member['role']
@@ -39,7 +39,7 @@ interface AddMemberModalProps {
  * role. No account, invite or email is involved.
  */
 export function AddMemberModal({ visible, onClose, onAdded }: AddMemberModalProps) {
-  const { household, currentMember, members } = useHousehold()
+  const { household, members } = useHousehold()
   const { accent, colors } = useAppTheme()
 
   const [name, setName] = useState('')
@@ -65,17 +65,14 @@ export function AddMemberModal({ visible, onClose, onAdded }: AddMemberModalProp
   const trimmed = name.trim()
   const canSave = !!trimmed && !saving
 
-  // Admin-only: close if the profile stops being an admin while open (auto-lock).
-  const mustClose = shouldCloseAdminForm({ visible, saving, member: currentMember })
-  useEffect(() => {
-    if (mustClose) onClose()
-  }, [mustClose, onClose])
 
   const handleSave = async () => {
     if (!canSave || submitting.current) return
-    // Re-checked on submit, not only when the form opened.
-    if (!isAdminMember(currentMember)) {
-      onClose()
+    // Re-checked on submit (issue #96): the unlock window may have expired
+    // while the form was open. No PIN prompt here: it cannot be shown over
+    // this sheet, so close and ask the user to start again.
+    if (!(await hasAdminAccessNow())) {
+      Alert.alert('Parental PIN needed', ADMIN_ACCESS_EXPIRED_MESSAGE, [{ text: 'OK', onPress: onClose }])
       return
     }
     if (!household) {

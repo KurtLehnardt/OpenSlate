@@ -33,13 +33,14 @@ async function seed(name = 'Home') {
 }
 
 /** Records every interaction in `calls`, in order. */
-function makeUi(opts: { confirm?: boolean[]; pin?: boolean; role?: () => Role | null }) {
+function makeUi(opts: { confirm?: boolean[]; pin?: boolean; pinSet?: boolean; role?: () => Role | null }) {
   const confirms = [...(opts.confirm ?? [])]
   return {
     currentMember: () => {
       const role = opts.role ? opts.role() : 'admin'
       return role ? { role } : null
     },
+    isPinSet: vi.fn(async () => opts.pinSet ?? true),
     requestPin: vi.fn(async (title: string) => {
       calls.push(`pin:${title}`)
       return opts.pin ?? true
@@ -113,9 +114,18 @@ describe('restoreFlow', () => {
     expect(await householdName()).toBe('Home')
   })
 
-  it.each<Role>(['child', 'member'])('a %s profile is blocked before the PIN prompt', async (role) => {
+  it.each<Role>(['child', 'member'])('PIN set: a %s profile restores after the PIN (whichever profile)', async (role) => {
     await seed()
     const ui = makeUi({ role: () => role, confirm: [true] })
+    const deps = restoreDeps(ui, await backupText())
+    expect(await restoreFlow(deps, { requireAdmin: true, pin: true })).not.toBeNull()
+    expect(calls[0]).toBe('pin:Restore from backup')
+    expect(await householdName()).toBe('From backup')
+  })
+
+  it.each<Role>(['child', 'member'])('no PIN set: a %s profile is blocked, without a PIN prompt', async (role) => {
+    await seed()
+    const ui = makeUi({ role: () => role, confirm: [true], pinSet: false })
     const deps = restoreDeps(ui, await backupText())
     expect(await restoreFlow(deps, { requireAdmin: true, pin: true })).toBeNull()
     expect(calls).toEqual([`alert:${NOT_ADMIN_TITLE}`])
@@ -123,17 +133,33 @@ describe('restoreFlow', () => {
     expect(await householdName()).toBe('Home')
   })
 
-  it('no current profile is blocked too', async () => {
+  it('no PIN set: an admin profile restores without a PIN prompt', async () => {
     await seed()
-    const ui = makeUi({ role: () => null })
+    const ui = makeUi({ confirm: [true], pinSet: false })
+    expect(await restoreFlow(restoreDeps(ui, await backupText()), { requireAdmin: true, pin: true })).not.toBeNull()
+    expect(ui.requestPin).not.toHaveBeenCalled()
+    expect(calls[0]).toBe('pick')
+  })
+
+  it('no PIN set: no current profile is blocked too', async () => {
+    await seed()
+    const ui = makeUi({ role: () => null, pinSet: false })
     expect(await restoreFlow(restoreDeps(ui, await backupText()), { requireAdmin: true, pin: true })).toBeNull()
     expect(calls).toEqual([`alert:${NOT_ADMIN_TITLE}`])
   })
 
-  it('re-checks the role right before writing (profile switched while confirming)', async () => {
+  it('a Keychain that cannot be read counts as PIN set (asks for the PIN, never skips the gate)', async () => {
+    await seed()
+    const ui = makeUi({ role: () => 'child', pin: false })
+    ui.isPinSet.mockRejectedValueOnce(new Error('locked'))
+    expect(await restoreFlow(restoreDeps(ui, await backupText()), { requireAdmin: true, pin: true })).toBeNull()
+    expect(calls).toEqual(['pin:Restore from backup'])
+  })
+
+  it('no PIN set: re-checks the role right before writing (profile switched while confirming)', async () => {
     await seed()
     let role: Role = 'admin'
-    const ui = makeUi({ role: () => role })
+    const ui = makeUi({ role: () => role, pinSet: false })
     ui.confirm.mockImplementation(async (title: string) => {
       calls.push(`confirm:${title}`)
       role = 'child'
@@ -212,18 +238,26 @@ describe('eraseFlow', () => {
     expect(await householdName()).toBe('Home')
   })
 
-  it('a child profile is blocked before the PIN, even with no PIN set', async () => {
+  it('PIN set: a child profile erases after the PIN (whichever profile)', async () => {
     await seed()
     const deps = eraseDeps(makeUi({ role: () => 'child', confirm: [true, true] }))
+    expect(await eraseFlow(deps, { stale: false })).not.toBeNull()
+    expect(calls[0]).toBe('pin:Erase all data')
+    expect(await householdName()).toBeNull()
+  })
+
+  it('no PIN set: a child profile is blocked', async () => {
+    await seed()
+    const deps = eraseDeps(makeUi({ role: () => 'child', confirm: [true, true], pinSet: false }))
     expect(await eraseFlow(deps, { stale: false })).toBeNull()
     expect(calls).toEqual([`alert:${NOT_ADMIN_TITLE}`])
     expect(await householdName()).toBe('Home')
   })
 
-  it('re-checks the role after the confirmations', async () => {
+  it('no PIN set: re-checks the role after the confirmations', async () => {
     await seed()
     let role: Role = 'admin'
-    const ui = makeUi({ role: () => role, confirm: [true] })
+    const ui = makeUi({ role: () => role, confirm: [true], pinSet: false })
     ui.confirm.mockImplementation(async (title: string) => {
       calls.push(`confirm:${title}`)
       if (title.startsWith('Are you')) role = 'child'

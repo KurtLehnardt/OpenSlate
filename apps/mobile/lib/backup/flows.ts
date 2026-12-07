@@ -5,15 +5,16 @@
  * supplies the real dependencies.
  *
  * Gates for restore and erase (the backup itself is ungated: it changes
- * nothing):
- *   1. admin only -- the current profile must be an admin (isAdminMember),
- *      checked before the PIN prompt AND again right before the write, so a
- *      deep link to /settings/data or a profile switch mid-flow cannot act
- *      for a child. Skipped during onboarding (no household, or onboarding
- *      not complete: there is nobody to protect yet).
- *   2. the parental PIN (requestPin: opens at once when no PIN is set). It is
- *      asked before anything else is presented, so the PIN modal is gone
- *      before the picker or an alert appears.
+ * nothing), per issue #96 (lib/pin-guard.ts):
+ *   - a parental PIN is set: the PIN decides, whichever profile is selected
+ *     (requestPin is requireAdminAccess, so the unlock window applies). It is
+ *     asked before anything else is presented, so the PIN modal is gone
+ *     before the picker or an alert appears.
+ *   - no PIN set: the current profile must be an admin (isAdminMember),
+ *     checked first AND again right before the write, so a deep link to
+ *     /settings/data or a profile switch mid-flow cannot act for a child.
+ *   Both are skipped during onboarding (no household, or onboarding not
+ *   complete: there is nobody to protect yet), via Gate.
  */
 import type { MemberRecord } from '../db/rows'
 import type { Driver } from '../db/driver'
@@ -43,6 +44,9 @@ export interface FlowUi {
 export interface GateDeps {
   /** The current profile at the moment of the call (read fresh each time). */
   currentMember(): Pick<MemberRecord, 'role'> | null | undefined
+  /** Whether a parental PIN is set (hasPinOrUnknown: unreadable counts as set). */
+  isPinSet(): Promise<boolean>
+  /** Ask for the PIN (requireAdminAccess: honours the unlock window). */
   requestPin(title: string): Promise<boolean>
 }
 
@@ -55,7 +59,7 @@ export interface Gate {
 
 export const NOT_ADMIN_TITLE = 'Parents only'
 export const NOT_ADMIN_MESSAGE =
-  'Only a parent (an admin profile) can restore a backup or erase data. Switch to a parent profile and try again.'
+  'Only a parent (an admin profile) can restore a backup or erase data. Switch to a parent profile and try again, or set a parental PIN.'
 
 export function errorMessage(err: unknown): string {
   if (err instanceof BackupError) return err.message
@@ -90,10 +94,30 @@ async function adminOk(deps: GateDeps & FlowUi, gate: Gate): Promise<boolean> {
   return false
 }
 
-/** Admin check, then the PIN. Resolves true when the action may go ahead. */
+/** Never throws: an unreadable Keychain counts as "PIN set". */
+async function pinSetSafe(deps: GateDeps): Promise<boolean> {
+  try {
+    return await deps.isPinSet()
+  } catch {
+    return true
+  }
+}
+
+/** The PIN when one is set (any profile), else the admin role. True when the action may go ahead. */
 export async function passGate(deps: GateDeps & FlowUi, gate: Gate, title: string): Promise<boolean> {
-  if (!(await adminOk(deps, gate))) return false
-  return !gate.pin || (await deps.requestPin(title))
+  if (!gate.requireAdmin && !gate.pin) return true
+  if (await pinSetSafe(deps)) return !gate.pin || (await deps.requestPin(title))
+  return adminOk(deps, gate)
+}
+
+/**
+ * The re-check right before the write. With a PIN set the PIN was entered a
+ * moment ago (the unlock window is open), so nothing more is asked; with no
+ * PIN the role is read again (a profile switch while confirming is caught).
+ */
+async function stillAllowed(deps: GateDeps & FlowUi, gate: Gate): Promise<boolean> {
+  if (gate.pin && (await pinSetSafe(deps))) return true
+  return adminOk(deps, gate)
 }
 
 // ---------------------------------------------------------------- restore
@@ -140,7 +164,7 @@ export async function restoreFlow(deps: RestoreDeps, gate: Gate): Promise<Import
       'Replace'
     )
     if (!ok) return null
-    if (!(await adminOk(deps, gate))) return null
+    if (!(await stillAllowed(deps, gate))) return null
 
     const result = await importBackup(d, checked)
     await deps.alert(
@@ -191,7 +215,7 @@ export async function eraseFlow(deps: EraseDeps, opts: { stale: boolean }): Prom
     'Erase everything'
   )
   if (!second) return null
-  if (!(await adminOk(deps, gate))) return null
+  if (!(await stillAllowed(deps, gate))) return null
 
   try {
     const result = await eraseAll(await deps.getDb(), {

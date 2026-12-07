@@ -7,6 +7,7 @@ import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
 import { type DeviceAuthFailure } from '../../lib/auth/biometric'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { canManagePin } from '../../lib/pin-guard'
+import { useAdminGate } from '../../hooks/useAdminGate'
 import {
   authorizePinReset, changePin, getPinResetNotice, hasPin, isPinOk, isValidPin, removePin, setPin, verifyPin,
   type VerifyResult,
@@ -35,6 +36,9 @@ function describeDeviceAuth(reason: DeviceAuthFailure): Notice {
 /** Set, change or remove the on-device parental PIN. */
 export default function SecuritySettingsScreen() {
   const { accent, colors } = useAppTheme()
+  // An admin area (issue #96): with a PIN set, entering asks for it unless the
+  // unlock window is open. A forgotten PIN is reset from that prompt.
+  const { allowed: gateOpen } = useAdminGate('Parental PIN settings')
   const { currentMember, onboardingComplete } = useHousehold()
   // Re-read when a handler runs, so a profile switch in between is honoured.
   const allowed = useRef({ currentMember, onboardingComplete })
@@ -125,7 +129,7 @@ export default function SecuritySettingsScreen() {
       clearFields()
       setNotice({
         tone: 'ok',
-        text: 'Parental PIN removed. Until a new PIN is set, anyone can switch to a parent profile and use parent-only actions.',
+        text: 'Parental PIN removed. Until a new PIN is set, parent-only areas are open to admin profiles without a PIN.',
       })
     })
   }
@@ -183,6 +187,16 @@ export default function SecuritySettingsScreen() {
       </Text>
     </TouchableOpacity>
   )
+
+  if (!gateOpen) {
+    return (
+      <ScreenContainer variant="form">
+        <View style={styles.gateWait}>
+          <ActivityIndicator color={accent} />
+        </View>
+      </ScreenContainer>
+    )
+  }
 
   return (
     <ScreenContainer variant="form">
@@ -258,6 +272,7 @@ export default function SecuritySettingsScreen() {
 }
 
 const styles = StyleSheet.create({
+  gateWait: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   content: { paddingVertical: 24, gap: 12 },
   heading: { fontSize: 22, fontWeight: '700' },
   body: { fontSize: 14, lineHeight: 20 },

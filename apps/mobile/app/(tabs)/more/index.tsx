@@ -19,6 +19,16 @@ import NotificationPreferencesScreen from '../../settings/notifications'
 const EXPANDED_MIN_WIDTH = 900
 const MASTER_WIDTH = EXPANDED_MIN_WIDTH - DETAIL_MIN_WIDTH
 
+/**
+ * Household settings in the detail pane. It is an admin area: the PIN gate
+ * (useAdminGate) applies only while the pane is actually shown, and a denied
+ * PIN switches back to the Profile pane.
+ */
+function GatedHouseholdPane({ shown, onDeny }: { shown: boolean; onDeny: () => void }) {
+  const { isSplit } = useTwoPane()
+  return <HouseholdSettingsScreen embedded={{ active: isSplit && shown, onDeny }} />
+}
+
 function SplitAware({ children }: { children: (isSplit: boolean) => React.ReactNode }) {
   const { isSplit } = useTwoPane()
   // The detail pane hides when the split turns off; a focused field in it
@@ -236,7 +246,7 @@ export default function MoreScreen() {
 
   const detailScreens: Record<DetailKey, React.ReactElement> = {
     profile: <ProfileScreen />,
-    household: <HouseholdSettingsScreen />,
+    household: <GatedHouseholdPane shown={selected === 'household'} onDeny={() => setSelected('profile')} />,
     notifications: <NotificationPreferencesScreen key={notificationsKey} />,
   }
 
