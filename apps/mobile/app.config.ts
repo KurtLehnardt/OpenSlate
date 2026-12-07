@@ -123,7 +123,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
      * without this string. The parental PIN reset uses it.
      */
     infoPlist: {
-      NSFaceIDUsageDescription: 'OpenSlate uses Face ID to reset your parental PIN.',
+      NSFaceIDUsageDescription: 'OpenSlate uses Face ID to reset your Security PIN.',
     },
   },
   android: {

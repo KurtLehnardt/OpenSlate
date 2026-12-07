@@ -534,7 +534,7 @@ OpenSlate-specific risks worth pre-empting:
 - **iPad.** `supportsTablet: true` means review happens on iPad too, and
   13-inch iPad screenshots become mandatory. Several screens have never been
   looked at on a tablet. Consider shipping iPhone-only for v1.
-- **The parental lock.** `verify_parental_pin` returns true when no PIN is
+- **The Security PIN lock.** `verify_parental_pin` returns true when no PIN is
   configured, so on a fresh household the "lock" opens for anyone. If you
   answered "Yes" to Parental Controls in the age-rating questionnaire, a
   reviewer may test it.
@@ -566,7 +566,7 @@ They are documented here so the decision to ship anyway is a decision.
 | **Password reset cannot be completed in the app.** The email link routes back to the *request* screen; there is no set-a-new-password screen. | A locked-out user stays locked out. |
 | **Sign-up does not sign you in.** It shows an alert and returns to the login screen. | Confusing first run. |
 | **`send-push` is never scheduled.** | Push tokens are collected and stored but no reminder is ever delivered. |
-| **The parental PIN cannot be set from the app**, and verification passes when no PIN exists. | The lock is not a lock until someone configures it on the web. |
+| **The Security PIN cannot be set from the app**, and verification passes when no PIN exists. | The lock is not a lock until someone configures it on the web. |
 | **Reward redemptions can be requested but not approved** from a phone. | The star economy needs the web dashboard to function. |
 | **A planned meal cannot be removed or changed.** `useRemoveMeal` exists and is imported by nothing. | A typo in the meal plan is permanent. |
 | **The Devices screen reads the web origin from `EXPO_PUBLIC_APP_URL` (`extra.appUrl`), but it is still one build-time origin shared by all households.** | Every household's device links point at the same deployment. Changing the origin means a new build. |

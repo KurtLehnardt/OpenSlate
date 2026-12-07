@@ -60,7 +60,7 @@ absent from the copy**:
 | "Magic import" of school calendars from a PDF or photo | web only |
 | Wall-display pairing | web only; the app's Devices screen is an information page |
 | Approving or rejecting a reward redemption | web only; the phone can request, not approve |
-| Setting the parental PIN | web only; the phone can verify, not set |
+| Setting the Security PIN | web only; the phone can verify, not set |
 
 And these are in the app but **too weak to advertise**:
 

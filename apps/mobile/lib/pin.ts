@@ -1,5 +1,5 @@
 /**
- * On-device parental PIN.
+ * On-device Security PIN.
  *
  * Storage: only expo-secure-store (the iOS Keychain), under SECURE_KEYS from
  * lib/db/kv.ts. Never SQLite, never logged. Items
@@ -607,7 +607,7 @@ export const RESET_GRANT_TTL_MS = 5 * 60_000
  * (PIN_RESET_AT_KEY) for the admin banner. Split in two so the UI can
  * authenticate first and collect the new PIN afterwards.
  */
-export async function authorizePinReset(promptMessage = 'Reset your parental PIN'): Promise<AuthorizeResetResult> {
+export async function authorizePinReset(promptMessage = 'Reset your Security PIN'): Promise<AuthorizeResetResult> {
   const { authenticateWithDevice } = await import('./auth/biometric')
   const auth = await authenticateWithDevice(promptMessage)
   if (!auth.ok) return auth

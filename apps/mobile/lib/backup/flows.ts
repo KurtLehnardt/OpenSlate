@@ -63,9 +63,9 @@ export interface Gate {
   pin: boolean
 }
 
-export const NOT_ADMIN_TITLE = 'Parents only'
+export const NOT_ADMIN_TITLE = 'Admins only'
 export const NOT_ADMIN_MESSAGE =
-  'Only a parent (an admin profile) can restore a backup or erase data. Switch to a parent profile and try again, or set a parental PIN.'
+  'Only an admin profile can restore a backup or erase data. Switch to an admin profile, or set a Security PIN.'
 
 export function errorMessage(err: unknown): string {
   if (err instanceof BackupError) return err.message
@@ -177,7 +177,7 @@ export async function restoreFlow(deps: RestoreDeps, gate: Gate): Promise<Import
     const ok = await deps.confirm(
       'Replace all data on this iPad?',
       `This backup from ${formatExportedAt(checked.backup.exportedAt)} contains:\n\n${describeCounts(checked.counts)}\n\n` +
-        'Everything currently on this iPad will be replaced. The parental PIN is not part of a backup and will ' +
+        'Everything currently on this iPad will be replaced. The Security PIN is not part of a backup and will ' +
         'need to be set again.',
       'Replace'
     )
@@ -188,8 +188,8 @@ export async function restoreFlow(deps: RestoreDeps, gate: Gate): Promise<Import
     await deps.alert(
       'Restore complete',
       result.secureCleared
-        ? 'Your data has been restored. Set a parental PIN again in More > Parental PIN.'
-        : 'Your data has been restored, but the old parental PIN could not be removed from this iPad yet ' +
+        ? 'Your data has been restored. Set a Security PIN again in More > Security PIN.'
+        : 'Your data has been restored, but the old Security PIN could not be removed from this iPad yet ' +
             '(it may be locked). It will be removed automatically; until then you cannot set a new PIN.'
     )
     return result
@@ -208,7 +208,7 @@ export interface EraseDeps extends GateDeps, FlowUi, Required<Pick<EraseOptions,
 }
 
 export const ERASE_SECURE_FAILED =
-  'All data was erased, but the parental PIN could not be removed from this iPad (it may be locked). ' +
+  'All data was erased, but the Security PIN could not be removed from this iPad (it may be locked). ' +
   'It will be removed automatically the next time OpenSlate starts; until then a new PIN cannot be set.'
 
 /**
@@ -221,7 +221,7 @@ export async function eraseFlow(deps: EraseDeps, opts: { stale: boolean }): Prom
   if (!(await passGate(deps, gate, 'Erase all data'))) return null
   const first = await deps.confirm(
     'Erase all data?',
-    'This deletes every member, event, chore, list, meal, recipe and reward on this iPad, and the parental PIN.',
+    'This deletes every member, event, chore, list, meal, recipe and reward on this iPad, and the Security PIN.',
     'Continue'
   )
   if (!first) return null

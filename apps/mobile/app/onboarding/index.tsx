@@ -32,7 +32,7 @@ import { deviceTimeZone } from '../../lib/wallclock'
 import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
 
 const ROLE_HINTS: Record<MemberRole, string> = {
-  admin: 'A parent: manages members, rewards and settings',
+  admin: 'Manages members, rewards and settings',
   member: 'Can view and edit household content',
   child: 'Limited access, earns stars for tasks',
 }
@@ -40,7 +40,7 @@ const ROLE_HINTS: Record<MemberRole, string> = {
 const STEP_TITLES: Record<WizardStep, string> = {
   household: 'Set up your household',
   members: 'Who lives here?',
-  pin: 'Parental controls',
+  pin: 'Security PIN (optional)',
   notifications: 'Reminders',
 }
 
@@ -164,7 +164,7 @@ export default function OnboardingScreen() {
       setPinError(
         err instanceof SecureStoreNotReadyError
           ? 'Secure storage is not ready. Unlock the iPad and try again, or skip for now.'
-          : 'Could not save the PIN. Try again, or skip and set it later in More > Parental PIN.'
+          : 'Could not save the PIN. Try again, or skip.'
       )
     } finally {
       setPinSaving(false)
@@ -378,7 +378,7 @@ export default function OnboardingScreen() {
   const renderMembers = () => (
     <>
       <Text style={styles.body}>
-        Add everyone who will use OpenSlate. At least one admin (a parent) is needed. You can add more later in
+        Add everyone who will use OpenSlate. At least one admin is needed. You can add more later in
         Settings.
       </Text>
 
@@ -483,23 +483,11 @@ export default function OnboardingScreen() {
   const renderPin = () =>
     pinAlreadySet ? (
       <>
-        <Text style={styles.body}>
-          A parental PIN is set on this iPad. You can change it later in More &gt; Parental PIN.
-        </Text>
+        <Text style={styles.body}>A Security PIN is already set.</Text>
         {primary('Next', () => setStep('notifications'))}
       </>
     ) : (
       <>
-        <Text style={styles.body}>
-          A 4-6 digit PIN protects parent-only areas: household settings, adding or removing members,
-          approving and creating rewards, restoring a backup, erasing all data and the PIN settings.
-          Switching profiles never asks for it. It is stored only on this iPad. This step is optional:
-          without a PIN nothing is locked, except that only a parent profile can restore or erase.
-        </Text>
-        <Text style={styles.hint}>
-          Anyone who knows the iPad passcode (or has a fingerprint enrolled in Touch ID) can reset this PIN, so
-          keep the passcode private from children.
-        </Text>
         {pinField('PIN', pinFirst, setPinFirst)}
         {pinField('Enter the PIN again', pinConfirm, setPinConfirm)}
         {pinError ? <Text style={styles.error}>{pinError}</Text> : null}
@@ -514,9 +502,9 @@ export default function OnboardingScreen() {
           }}
           disabled={pinSaving}
           accessibilityRole="button"
-          accessibilityLabel="Skip, set a PIN later"
+          accessibilityLabel="Skip"
         >
-          <Text style={[styles.secondaryButtonText, { color: accent }]}>Skip for now</Text>
+          <Text style={[styles.secondaryButtonText, { color: accent }]}>Skip</Text>
         </TouchableOpacity>
       </>
     )

@@ -6,7 +6,7 @@ Every flow in `flows/` starts from `flows/shared/login.yaml`, which signs in
 through the email/password login screen. OpenSlate is now local-only: there
 are no accounts, and the login, sign-up, invite and sign-out screens were
 removed. On a fresh install the app opens the first-run onboarding wizard
-(`app/onboarding/index.tsx`: household name and timezone, members, a parental
+(`app/onboarding/index.tsx`: household name and timezone, members, a Security
 PIN note, optional notifications) and then the tab shell.
 
 `flows/shared/login.yaml` now fails immediately with a clear message instead

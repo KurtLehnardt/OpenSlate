@@ -183,7 +183,7 @@ function RootLayoutInner() {
         <Stack.Screen name="settings/notifications" options={{ title: 'Notifications' }} />
         <Stack.Screen name="settings/appearance" options={{ title: 'Appearance' }} />
         <Stack.Screen name="settings/about" options={{ title: 'About' }} />
-        <Stack.Screen name="settings/security" options={{ title: 'Parental PIN' }} />
+        <Stack.Screen name="settings/security" options={{ title: 'Security PIN' }} />
         <Stack.Screen name="settings/data" options={{ title: 'Backup & Restore' }} />
       </Stack>
       {/* Glyphs follow the chosen theme (not the OS scheme: a light theme on a dark-mode device needs dark glyphs). */}
