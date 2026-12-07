@@ -123,7 +123,7 @@ be confirmed without Console access):
 
 | Field | Required? | Value |
 |---|---|---|
-| Email address | **Mandatory** | `support@skylite.app` — must be monitored; Play surfaces it publicly on the listing |
+| Email address | **Mandatory** | Play requires one and shows it publicly. Set a monitored address in the Play Console only; the app no longer has a support email. In-app support: Settings > About > Report an issue, which opens a prefilled issue at `https://github.com/KurtLehnardt/OpenSlate/issues` |
 | Website | Optional, "highly recommended" | `https://skylite.app` |
 | Phone | Optional | leave blank unless a line is actually answered |
 | Privacy policy URL | **Mandatory** for this app | `https://skylite.app/privacy` |

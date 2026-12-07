@@ -183,6 +183,7 @@ function RootLayoutInner() {
         <Stack.Screen name="settings/notifications" options={{ title: 'Notifications' }} />
         <Stack.Screen name="settings/appearance" options={{ title: 'Appearance' }} />
         <Stack.Screen name="settings/about" options={{ title: 'About' }} />
+        <Stack.Screen name="settings/report-issue" options={{ title: 'Report an issue' }} />
         <Stack.Screen name="settings/security" options={{ title: 'Security PIN' }} />
         <Stack.Screen name="settings/data" options={{ title: 'Backup & Restore' }} />
       </Stack>

@@ -155,7 +155,7 @@ pick.
 | Field | Required? | Value |
 |---|---|---|
 | Privacy Policy URL | **Mandatory** (Guideline 5.1.1(i)) | `https://skylite.app/privacy` |
-| Support URL | **Mandatory** — "must lead to actual contact information" | `https://skylite.app/support` |
+| Support URL | **Mandatory** — "must lead to actual contact information" | `https://github.com/KurtLehnardt/OpenSlate/issues` (GitHub issues; the app's Report an issue opens a prefilled issue here) |
 | Marketing URL | Optional | `https://skylite.app` |
 
 All three must resolve over HTTPS before submission. Apple lists broken links
