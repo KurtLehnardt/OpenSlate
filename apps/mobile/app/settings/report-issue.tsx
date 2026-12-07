@@ -2,8 +2,6 @@ import React, { useCallback, useMemo, useRef, useState } from 'react'
 import {
   Alert,
   findNodeHandle,
-  KeyboardAvoidingView,
-  Linking,
   Platform,
   ScrollView,
   Share,
@@ -13,9 +11,10 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native'
-import Constants from 'expo-constants'
 import { useAppTheme } from '../../theme'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
+import { getAppVersionInfo } from '../../lib/app-info'
+import { openIssueUrl } from '../../lib/open-issue'
 import { SCHEMA_VERSION } from '../../lib/db/migrations'
 import {
   buildDiagnostics,
@@ -34,11 +33,14 @@ export default function ReportIssueScreen() {
   const { accent, colors, themeName } = useAppTheme()
   const shareRef = useRef<View>(null)
 
-  const initialDiagnostics = useMemo(
-    () =>
-      buildDiagnostics({
-        appVersion: Constants.expoConfig?.version,
-        build: Constants.expoConfig?.ios?.buildNumber ?? Constants.expoConfig?.android?.versionCode,
+  const happenedRef = useRef<TextInput>(null)
+  const openingRef = useRef(false)
+
+  const initialDiagnostics = useMemo(() => {
+    const { version, build } = getAppVersionInfo()
+    return buildDiagnostics({
+        appVersion: version,
+        build,
         os: Platform.OS,
         osVersion: Platform.Version,
         deviceModel: deviceModel(),
@@ -46,9 +48,8 @@ export default function ReportIssueScreen() {
         theme: themeName,
         // The app has no AI, calendar sync or grocery provider settings: all off.
         features: {},
-      }),
-    [themeName],
-  )
+      })
+  }, [themeName])
 
   const [title, setTitle] = useState('')
   const [happened, setHappened] = useState('')
@@ -59,10 +60,14 @@ export default function ReportIssueScreen() {
   const body = buildIssueBody({ happened, expected, steps, diagnostics })
 
   const openIssue = useCallback(async () => {
+    if (openingRef.current) return
+    openingRef.current = true
     try {
-      await Linking.openURL(buildIssueUrl({ title, body }))
+      await openIssueUrl(buildIssueUrl({ title, body }))
     } catch {
       Alert.alert('Could not open GitHub', 'Use Share instead.')
+    } finally {
+      openingRef.current = false
     }
   }, [title, body])
 
@@ -88,10 +93,6 @@ export default function ReportIssueScreen() {
 
   return (
     <ScreenContainer variant="form">
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
         <ScrollView
           style={styles.flex}
           contentContainerStyle={styles.content}
@@ -112,10 +113,13 @@ export default function ReportIssueScreen() {
             placeholderTextColor={colors.textTertiary}
             accessibilityLabel="Title"
             returnKeyType="next"
+            blurOnSubmit={false}
+            onSubmitEditing={() => happenedRef.current?.focus()}
           />
 
           <Text style={[styles.label, { color: colors.textPrimary }]}>What happened</Text>
           <TextInput
+            ref={happenedRef}
             style={[field, styles.multiline]}
             value={happened}
             onChangeText={setHappened}
@@ -182,7 +186,6 @@ export default function ReportIssueScreen() {
             </TouchableOpacity>
           </View>
         </ScrollView>
-      </KeyboardAvoidingView>
     </ScreenContainer>
   )
 }

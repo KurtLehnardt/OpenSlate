@@ -2,18 +2,16 @@ import React from 'react'
 import { useRouter } from 'expo-router'
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Linking } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
-import Constants from 'expo-constants'
 import { useAppTheme } from '../../theme'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
+import { getAppVersionInfo } from '../../lib/app-info'
 import { PRIVACY_URL } from '../../lib/constants'
 
 export default function AboutScreen() {
   const router = useRouter()
   const { accent, colors } = useAppTheme()
   const contentStyle = useContentStyle('form')
-  const appVersion =
-    Constants.expoConfig?.version ?? Constants.manifest2?.extra?.expoClient?.version ?? '1.0.0'
-  const buildNumber = Constants.expoConfig?.ios?.buildNumber ?? Constants.expoConfig?.android?.versionCode ?? ''
+  const { version: appVersion, build: buildNumber } = getAppVersionInfo()
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={[styles.content, contentStyle]}>

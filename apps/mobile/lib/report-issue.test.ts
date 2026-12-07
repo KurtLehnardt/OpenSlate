@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { GITHUB_NEW_ISSUE_URL, GITHUB_REPO_URL } from './constants'
 import {
+  ISSUE_LABELS,
   MAX_ISSUE_URL_LENGTH,
   buildDiagnostics,
   buildIssueBody,
@@ -84,7 +85,18 @@ describe('buildDiagnostics', () => {
     } as unknown as DiagnosticsInput
     const out = buildDiagnostics(hostile)
     for (const s of SECRETS) expect(out).not.toContain(s)
-    expect(out).toContain('Features: AI on, calendar sync on, grocery kroger')
+    // token() strips '@', so also check the address with it removed.
+    expect(out).not.toContain('sentinelexample')
+    expect(out).toBe(
+      [
+        'App: 1.2.3 (build 45)',
+        'iOS/iPadOS: 26.1',
+        'Device: iPad Pro 13-inch',
+        'Database schema: 3',
+        'Theme: dark',
+        'Features: AI on, calendar sync on, grocery kroger',
+      ].join('\n'),
+    )
   })
 
   it('reduces whitelisted values to short plain tokens (no email, newline or markup)', () => {
@@ -119,18 +131,25 @@ describe('buildIssueBody', () => {
 })
 
 describe('buildIssueUrl', () => {
-  it('points at the repository new-issue form with the feedback label', () => {
+  it('uses the repository labels and produces this exact URL for a fixture', () => {
+    expect(ISSUE_LABELS).toEqual(['mobile', 'ui-feedback'])
+    expect(buildIssueUrl({ title: 'Crash & burn', body: 'Line 1\nLine #2' })).toBe(
+      'https://github.com/KurtLehnardt/OpenSlate/issues/new?title=Crash%20%26%20burn&body=Line%201%0ALine%20%232&labels=mobile%2Cui-feedback',
+    )
+  })
+
+  it('points at the repository new-issue form with the default labels', () => {
     expect(GITHUB_NEW_ISSUE_URL).toBe(`${GITHUB_REPO_URL}/issues/new`)
     const u = new URL(buildIssueUrl({ title: 'T', body: 'B' }))
     expect(`${u.origin}${u.pathname}`).toBe('https://github.com/KurtLehnardt/OpenSlate/issues/new')
     expect(u.searchParams.get('title')).toBe('T')
     expect(u.searchParams.get('body')).toBe('B')
-    expect(u.searchParams.get('labels')).toBe('feedback')
+    expect(u.searchParams.get('labels')).toBe(ISSUE_LABELS.join(','))
   })
 
   it('accepts custom labels', () => {
-    const u = new URL(buildIssueUrl({ title: 'T', body: 'B', labels: ['feedback', 'ios'] }))
-    expect(u.searchParams.get('labels')).toBe('feedback,ios')
+    const u = new URL(buildIssueUrl({ title: 'T', body: 'B', labels: ['mobile', 'ios'] }))
+    expect(u.searchParams.get('labels')).toBe('mobile,ios')
   })
 
   it('round-trips unicode, &, #, = and newlines', () => {
@@ -156,6 +175,52 @@ describe('buildIssueUrl', () => {
     expect(decoded.startsWith('head\n')).toBe(true)
     expect(decoded.endsWith('...')).toBe(true)
     expect(decoded).not.toContain('�')
+  })
+
+  describe('truncating a built body', () => {
+    const diag = buildDiagnostics(GOOD)
+    const built = (happened: string, diagnostics = diag) =>
+      buildIssueBody({ happened, expected: 'e', steps: 's', diagnostics })
+    const bodyOf = (raw: string) => new URL(raw).searchParams.get('body') as string
+
+    it('keeps the closing fence when the cut lands inside the diagnostics', () => {
+      const long = Array.from({ length: 400 }, (_, i) => `extra line ${i}`).join('\n')
+      const raw = buildIssueUrl({ title: 'T', body: built('x'.repeat(5000), diag + '\n' + long) })
+      expect(raw.length).toBeLessThanOrEqual(MAX_ISSUE_URL_LENGTH)
+      const decoded = bodyOf(raw)
+      expect(decoded.trimEnd().endsWith('```')).toBe(true)
+      expect((decoded.match(/```/g) ?? []).length % 2).toBe(0)
+    })
+
+    it('drops diagnostics lines from the end before the user text', () => {
+      const text = 'h'.repeat(5760)
+      const decoded = bodyOf(buildIssueUrl({ title: 'T', body: built(text) }))
+      expect(decoded).toContain(text)
+      expect(decoded).toContain('App: 1.2.3 (build 45)')
+      expect(decoded).not.toContain('Features:')
+      expect(decoded.trimEnd().endsWith('```')).toBe(true)
+    })
+
+    it('keeps the first diagnostics line and cuts the user text when it is very long', () => {
+      const raw = buildIssueUrl({ title: 'T', body: built('日本語🎉 '.repeat(5000)) })
+      expect(raw.length).toBeLessThanOrEqual(MAX_ISSUE_URL_LENGTH)
+      const decoded = bodyOf(raw)
+      expect(decoded).toContain('### Diagnostics\n```\nApp: 1.2.3 (build 45)\n```')
+      expect(decoded).not.toContain('Device:')
+      expect(decoded.startsWith('### What happened\n')).toBe(true)
+      expect(raw).not.toMatch(/%(?![0-9A-F]{2})/)
+    })
+
+    it('still fits when the first diagnostics line alone is huge', () => {
+      const raw = buildIssueUrl({ title: 'T', body: built('a', 'v'.repeat(9000)) })
+      expect(raw.length).toBeLessThanOrEqual(MAX_ISSUE_URL_LENGTH)
+      expect(bodyOf(raw).trimEnd().endsWith('```')).toBe(true)
+    })
+
+    it('leaves a body that fits untouched', () => {
+      const body = built('short')
+      expect(bodyOf(buildIssueUrl({ title: 'T', body }))).toBe(body)
+    })
   })
 
   it('does not split a surrogate pair at any truncation point', () => {

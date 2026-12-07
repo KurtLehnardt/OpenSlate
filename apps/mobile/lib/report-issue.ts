@@ -18,8 +18,13 @@ export const MAX_ISSUE_URL_LENGTH = 6000
 /** Ceiling for the issue title, in characters. */
 export const MAX_TITLE_LENGTH = 200
 
-/** The label GitHub applies to reports from the app. */
-export const FEEDBACK_LABEL = 'feedback'
+/**
+ * Labels that exist in the repository. GitHub applies prefilled labels only
+ * when the submitter has triage access, so reports from other users may still
+ * arrive unlabelled; .github/ISSUE_TEMPLATE/app-feedback.md applies the same
+ * labels for issues filed from github.com.
+ */
+export const ISSUE_LABELS: readonly string[] = ['mobile', 'ui-feedback']
 
 /** Optional features. Only booleans and a short provider name are read. */
 export interface DiagnosticsFeatures {
@@ -117,7 +122,7 @@ export function buildIssueBody(input: IssueBodyInput): string {
 export interface IssueUrlInput {
   title: string
   body: string
-  /** Default: ['feedback']. */
+  /** Default: ISSUE_LABELS. */
   labels?: readonly string[]
 }
 
@@ -141,36 +146,70 @@ function url(title: string, body: string, labels: readonly string[]): string {
   return `${GITHUB_NEW_ISSUE_URL}?${query}`
 }
 
-/**
- * The prefilled new-issue URL. The body is cut from the end (where the
- * diagnostics block sits) until the whole URL fits MAX_ISSUE_URL_LENGTH. Cuts
- * fall on code points of the raw text and the text is encoded afterwards, so
- * a percent escape is never split.
- */
-export function buildIssueUrl({ title, body, labels }: IssueUrlInput): string {
-  const cleanLabels = (labels && labels.length > 0 ? labels : [FEEDBACK_LABEL]).map((l) =>
-    l.replace(/,/g, ' ').trim(),
-  )
-  const cleanTitle = toCodePoints(wellFormed(title).replace(/\s+/g, ' ').trim())
-    .slice(0, MAX_TITLE_LENGTH)
-    .join('')
-  const points = toCodePoints(wellFormed(body))
+const DIAGNOSTICS_RE = /^([\s\S]*)### Diagnostics\n```\n([\s\S]*?)\n```\n?\s*$/
 
-  const full = url(cleanTitle, points.join(''), cleanLabels)
-  if (full.length <= MAX_ISSUE_URL_LENGTH) return full
+function assemble(head: string, inner: string, headCut: boolean): string {
+  return `${head}${headCut ? '...\n\n' : ''}### Diagnostics\n\`\`\`\n${inner}\n\`\`\`\n`
+}
 
-  const ELLIPSIS = '\n...'
-  const fits = (n: number) =>
-    url(cleanTitle, points.slice(0, n).join('').trimEnd() + ELLIPSIS, cleanLabels).length <=
-    MAX_ISSUE_URL_LENGTH
+/** Largest n in [0, max] for which fits(n) holds (fits is monotone; fits(0) assumed). */
+function largest(max: number, fits: (n: number) => boolean): number {
   let lo = 0
-  let hi = points.length
+  let hi = max
   while (lo < hi) {
     const mid = Math.ceil((lo + hi) / 2)
     if (fits(mid)) lo = mid
     else hi = mid - 1
   }
-  return url(cleanTitle, points.slice(0, lo).join('').trimEnd() + ELLIPSIS, cleanLabels)
+  return lo
+}
+
+/**
+ * The prefilled new-issue URL, at most MAX_ISSUE_URL_LENGTH characters.
+ *
+ * When too long, a body built by buildIssueBody is cut in this order: the
+ * diagnostics lines from the end (the first line, version and OS, is kept),
+ * then the user's text from its end, then the first diagnostics line itself.
+ * The closing code fence is always kept. Any other body is cut from the end.
+ * Cuts fall on code points of the raw text and encoding happens afterwards,
+ * so a percent escape is never split.
+ */
+export function buildIssueUrl({ title, body, labels }: IssueUrlInput): string {
+  const cleanLabels = (labels && labels.length > 0 ? labels : ISSUE_LABELS).map((l) =>
+    l.replace(/,/g, ' ').trim(),
+  )
+  const cleanTitle = toCodePoints(wellFormed(title).replace(/\s+/g, ' ').trim())
+    .slice(0, MAX_TITLE_LENGTH)
+    .join('')
+  const text = wellFormed(body)
+  const make = (b: string) => url(cleanTitle, b, cleanLabels)
+  const ok = (b: string) => make(b).length <= MAX_ISSUE_URL_LENGTH
+
+  if (ok(text)) return make(text)
+
+  const parsed = DIAGNOSTICS_RE.exec(text)
+  if (parsed) {
+    const head = parsed[1]
+    const lines = parsed[2].split('\n')
+    // 1. Drop diagnostics lines from the end, keeping the first.
+    for (let k = lines.length - 1; k >= 1; k--) {
+      const cand = assemble(head, lines.slice(0, k).join('\n'), false)
+      if (ok(cand)) return make(cand)
+    }
+    // 2. Cut the user's text, keeping the first diagnostics line.
+    const first = lines[0]
+    const headPts = toCodePoints(head)
+    const withHead = (n: number) => assemble(headPts.slice(0, n).join('').trimEnd() + '\n', first, true)
+    if (ok(withHead(0))) return make(withHead(largest(headPts.length, (n) => ok(withHead(n)))))
+    // 3. Cut the first diagnostics line itself.
+    const firstPts = toCodePoints(first)
+    const withFirst = (n: number) => assemble('', firstPts.slice(0, n).join('').trimEnd(), false)
+    return make(withFirst(largest(firstPts.length, (n) => ok(withFirst(n)))))
+  }
+
+  const points = toCodePoints(text)
+  const plain = (n: number) => points.slice(0, n).join('').trimEnd() + '\n...'
+  return make(plain(largest(points.length, (n) => ok(plain(n)))))
 }
 
 /** Plain-text report for Share. No GitHub formatting needed. */
