@@ -1,13 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
   ALLOWED_IMAGE_EXTENSIONS,
+  IMAGE_DIMENSIONS_MESSAGE,
   IMAGE_TOO_LARGE_MESSAGE,
+  IMAGE_UNREADABLE_MESSAGE,
   IMAGE_TYPE_MESSAGE,
   MAX_REWARD_IMAGE_BYTES,
   REWARD_ICONS,
   buildFileValue,
   buildIconValue,
   checkPickedImage,
+  imageDimensionsError,
   imageExtensionOf,
   isSafeRewardImageName,
   isWithinImageSizeCap,
@@ -126,5 +129,23 @@ describe('checkPickedImage', () => {
   it('finds extensions in names and paths', () => {
     expect(imageExtensionOf('a/b/c.PNG')).toBe('png')
     expect(imageExtensionOf('noext')).toBeNull()
+  })
+})
+
+describe('imageDimensionsError', () => {
+  it('allows up to 4096 pixels on a side', () => {
+    expect(imageDimensionsError(4096, 4096)).toBeNull()
+    expect(imageDimensionsError(100, 3000)).toBeNull()
+  })
+
+  it('rejects a longer side with a short message', () => {
+    expect(imageDimensionsError(4097, 10)).toBe(IMAGE_DIMENSIONS_MESSAGE)
+    expect(imageDimensionsError(10, 8000)).toBe(IMAGE_DIMENSIONS_MESSAGE)
+  })
+
+  it('rejects an unreadable size', () => {
+    for (const [w, h] of [[0, 10], [10, 0], [Number.NaN, 5], [-1, 5]]) {
+      expect(imageDimensionsError(w, h)).toBe(IMAGE_UNREADABLE_MESSAGE)
+    }
   })
 })

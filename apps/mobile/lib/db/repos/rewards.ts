@@ -71,7 +71,8 @@ export function createRewardsRepo(d: Driver, hooks: RepoHooks = {}): RewardsRepo
         if (released.changes > 0) emit('reward_redemptions')
         return true
       })
-      // After the commit: a rolled-back delete must keep its picture.
+      // Release only a committed delete. Inside repos.tx the hook given here
+      // queues the value until the outermost transaction commits (repos/index).
       if (removed) release(image)
       return removed
     },

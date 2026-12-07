@@ -51,12 +51,46 @@ describe('rewards.image_url lifecycle hook', () => {
     expect(released).toEqual([])
   })
 
-  it('inside repos.tx the hook still runs after the repo write', async () => {
+  it('inside repos.tx the release waits for the outermost commit', async () => {
     const r = await make('file:a.png')
     await repos.tx(async (t) => {
       await t.rewards.remove(r.id)
+      expect(released).toEqual([])
     })
     expect(released).toEqual(['file:a.png'])
+  })
+
+  it('an outer rollback restores the row and releases nothing', async () => {
+    const r = await make('file:a.png')
+    const other = await make('file:b.png')
+    await expect(
+      repos.tx(async (t) => {
+        await t.rewards.remove(r.id)
+        await t.rewards.update(other.id, { image_url: null })
+        throw new Error('boom')
+      })
+    ).rejects.toThrow('boom')
+    expect(released).toEqual([])
+    expect((await repos.rewards.get(r.id))?.image_url).toBe('file:a.png')
+  })
+
+  it('a nested savepoint that rolls back drops only its own releases', async () => {
+    const a = await make('file:a.png')
+    const b = await make('file:b.png')
+    await repos.tx(async (t) => {
+      await t.rewards.remove(a.id)
+      await expect(
+        t.tx(async (n) => {
+          await n.rewards.remove(b.id)
+          throw new Error('inner')
+        })
+      ).rejects.toThrow('inner')
+      await t.tx(async (n) => {
+        await n.rewards.update(b.id, { image_url: 'icon:toy' })
+      })
+      expect(released).toEqual([])
+    })
+    expect(released).toEqual(['file:a.png', 'file:b.png'])
   })
 
   it('a throwing hook never fails the write', async () => {

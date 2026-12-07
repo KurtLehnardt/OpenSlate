@@ -11,6 +11,7 @@ import { useHouseholdDayRollover } from '../hooks/useHouseholdDayRollover'
 import { useLocalInvalidation } from '../hooks/useLocalInvalidation'
 import { useNotificationScheduler } from '../hooks/useNotificationScheduler'
 import { usePinLifecycle } from '../hooks/usePinLifecycle'
+import { useRewardImageSweep } from '../hooks/useRewardImageSweep'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 import { PinPromptHost } from '../components/PinPromptHost'
 import { MemberPickerSheet } from '../components/household/MemberPickerSheet'
@@ -86,6 +87,9 @@ function RootLayoutInner() {
   // keeps the default; it does not come back in this session.
   const needsMember = ready && needsMemberPicker(memberChosen, members.length)
   const [pickerDismissed, setPickerDismissed] = useState(false)
+
+  // Delete reward pictures nothing refers to (once per launch, in the background).
+  useRewardImageSweep(ready)
 
   // Lockout countdown and the admin unlock window follow the app lifecycle.
   usePinLifecycle()

@@ -57,6 +57,9 @@ export const REWARD_IMAGE_DIR = 'reward-images'
 /** Largest picture the form accepts. */
 export const MAX_REWARD_IMAGE_BYTES = 2 * 1024 * 1024
 
+/** Longest side, in pixels, the form accepts. */
+export const MAX_REWARD_IMAGE_SIDE = 4096
+
 /** Extensions the form accepts and the viewer will open (lower case). */
 export const ALLOWED_IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'heif'] as const
 export type ImageExtension = (typeof ALLOWED_IMAGE_EXTENSIONS)[number]
@@ -72,6 +75,8 @@ const MIME_EXTENSION: Readonly<Record<string, ImageExtension>> = {
 }
 
 export const IMAGE_TOO_LARGE_MESSAGE = 'That picture is larger than 2 MB. Choose a smaller one.'
+export const IMAGE_DIMENSIONS_MESSAGE = 'That picture is too large (over 4096 pixels on a side). Choose a smaller one.'
+export const IMAGE_UNREADABLE_MESSAGE = 'That file could not be read as a picture.'
 export const IMAGE_TYPE_MESSAGE = 'Choose a JPG, PNG, GIF, WebP or HEIC picture.'
 
 export type ParsedRewardImage =
@@ -168,4 +173,10 @@ export function isWithinImageSizeCap(bytes: number): boolean {
 export function rewardImageFileNameOf(value: string | null | undefined): string | null {
   const p = parseRewardImage(value)
   return p.kind === 'file' ? p.name : null
+}
+
+/** Error text when a picture is over 4096 pixels on a side or has no usable size, else null. */
+export function imageDimensionsError(width: number, height: number): string | null {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return IMAGE_UNREADABLE_MESSAGE
+  return width > MAX_REWARD_IMAGE_SIDE || height > MAX_REWARD_IMAGE_SIDE ? IMAGE_DIMENSIONS_MESSAGE : null
 }

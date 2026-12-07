@@ -8,6 +8,7 @@ import { File } from 'expo-file-system'
 import { getDb } from '../../lib/db/client'
 import { deleteFileQuietly } from '../../lib/backup/cache-files'
 import { eraseLocalFiles } from '../../lib/backup/erase-files'
+import { sweepOrphanRewardImages } from '../../lib/reward-image-files'
 import type { EraseDeps, FlowUi, Gate, GateDeps, RestoreDeps } from '../../lib/backup/flows'
 import { restoreFlow } from '../../lib/backup/flows'
 import type { ImportResult } from '../../lib/db/backup'
@@ -59,6 +60,7 @@ export function appRestoreDeps(currentMember: GateDeps['currentMember']): Restor
     },
     readText: (uri) => new File(uri).text(),
     deleteFile: (uri) => void deleteFileQuietly(uri),
+    afterRestore: sweepOrphanRewardImages,
     onError: onError('restore'),
   }
 }

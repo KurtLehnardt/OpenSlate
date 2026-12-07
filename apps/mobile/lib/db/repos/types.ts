@@ -423,7 +423,8 @@ export interface NotificationPrefsRepo {
 
 /**
  * Side effects a repository cannot do itself (it only has the database).
- * Every hook is optional, runs after the write, and must not throw.
+ * Every hook is optional, runs after the write is committed (after the
+ * outermost repos.tx, when inside one), and must not throw.
  */
 export interface RepoHooks {
   /**

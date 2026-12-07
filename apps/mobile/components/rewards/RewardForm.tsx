@@ -25,7 +25,10 @@ import {
   REWARD_ICONS,
   buildFileValue,
   buildIconValue,
+  DEFAULT_REWARD_ICON,
+  IMAGE_UNREADABLE_MESSAGE,
   checkPickedImage,
+  imageDimensionsError,
   rewardImageFileName,
   type ImageExtension,
 } from '../../lib/reward-image'
@@ -43,6 +46,16 @@ interface RewardFormProps {
   /** Called after a successful write so the caller can refetch. */
   onSaved: () => void
 }
+
+/** Pixel size of a local picture; rejects with a short message when it cannot be read. */
+const imageSize = (uri: string) =>
+  new Promise<{ width: number; height: number }>((resolve, reject) => {
+    Image.getSize(
+      uri,
+      (width, height) => resolve({ width, height }),
+      () => reject(new Error(IMAGE_UNREADABLE_MESSAGE))
+    )
+  })
 
 /** What the user picked for the reward's picture; nothing is copied until Save. */
 type Choice =
@@ -69,6 +82,7 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
   const [starCost, setStarCost] = useState(5)
   const [choice, setChoice] = useState<Choice>({ kind: 'none' })
   const [picking, setPicking] = useState(false)
+  const [previewFailed, setPreviewFailed] = useState(false)
   // The picker's temporary copy (Caches), deleted once replaced, saved or dismissed.
   const tempUri = useRef<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -111,8 +125,16 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
         Alert.alert('Picture not used', check.error)
         return
       }
+      const { width, height } = await imageSize(asset.uri).catch(() => ({ width: 0, height: 0 }))
+      const sizeError = imageDimensionsError(width, height)
+      if (sizeError) {
+        deleteFileQuietly(asset.uri)
+        Alert.alert('Picture not used', sizeError)
+        return
+      }
       dropTemp()
       tempUri.current = asset.uri
+      setPreviewFailed(false)
       setChoice({ kind: 'picture', uri: asset.uri, ext: check.ext })
     } catch (err) {
       Alert.alert('Could not choose a picture', err instanceof Error ? err.message : 'Please try again.')
@@ -358,7 +380,16 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
 
           {choice.kind === 'picture' ? (
             <View style={styles.preview}>
-              <Image source={{ uri: choice.uri }} style={styles.previewImage} accessibilityLabel="Chosen picture" />
+              {previewFailed ? (
+                <RewardIconBadge icon={DEFAULT_REWARD_ICON} size={80} />
+              ) : (
+                <Image
+                  source={{ uri: choice.uri }}
+                  style={styles.previewImage}
+                  accessibilityLabel="Chosen picture"
+                  onError={() => setPreviewFailed(true)}
+                />
+              )}
               <TouchableOpacity
                 style={styles.removeButton}
                 onPress={() => {

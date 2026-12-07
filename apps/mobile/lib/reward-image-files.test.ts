@@ -20,6 +20,9 @@ vi.mock('expo-file-system', () => {
     get exists() {
       return fs.files.has(this.uri)
     }
+    get name() {
+      return this.uri.split('/').pop()!
+    }
     get size() {
       return fs.files.get(this.uri) ?? 0
     }
@@ -42,6 +45,16 @@ vi.mock('expo-file-system', () => {
     create() {
       fs.dirs.add(this.uri)
     }
+    list() {
+      const out: (File | Directory)[] = []
+      for (const path of fs.files.keys()) {
+        if (path.startsWith(this.uri + '/') && !path.slice(this.uri.length + 1).includes('/')) out.push(new File(path))
+      }
+      for (const d of fs.dirs) {
+        if (d.startsWith(this.uri + '/')) out.push(new Directory(d))
+      }
+      return out
+    }
     delete() {
       if (fs.failDirDelete) throw new Error('EACCES')
       fs.dirs.delete(this.uri)
@@ -51,8 +64,14 @@ vi.mock('expo-file-system', () => {
   return { File, Directory, Paths: { document: new Directory('/docs') } }
 })
 
-const { deleteRewardImageFile, deleteRewardImageValue, deleteRewardImagesFolder, rewardImageUri, storeRewardImage } =
-  await import('./reward-image-files')
+const {
+  deleteRewardImageFile,
+  deleteRewardImageValue,
+  deleteRewardImagesFolder,
+  rewardImageUri,
+  storeRewardImage,
+  sweepOrphanRewardImages,
+} = await import('./reward-image-files')
 
 beforeEach(() => {
   fs.files.clear()
@@ -122,5 +141,39 @@ describe('deletes', () => {
     fs.dirs.add('/docs/reward-images')
     fs.failDirDelete = true
     expect(() => deleteRewardImagesFolder()).toThrow(/EACCES/)
+  })
+})
+
+describe('sweepOrphanRewardImages', () => {
+  const driver = (urls: (string | null)[]) =>
+    ({ all: async () => urls.map((image_url) => ({ image_url })) }) as unknown as Parameters<typeof sweepOrphanRewardImages>[0]
+
+  it('deletes files no reward names and keeps the ones it does', async () => {
+    fs.dirs.add('/docs/reward-images')
+    for (const n of ['keep.png', 'orphan.png', 'other.jpg', 'stray.txt']) fs.files.set(`/docs/reward-images/${n}`, 5)
+    fs.files.set('/docs/elsewhere.png', 5)
+    const n = await sweepOrphanRewardImages(driver(['file:keep.png', 'icon:toy', 'https://x.test/a.png', null, 'file:../elsewhere.png']))
+    expect(n).toBe(3)
+    expect([...fs.files.keys()].sort()).toEqual(['/docs/elsewhere.png', '/docs/reward-images/keep.png'])
+  })
+
+  it('deletes every file when no reward uses a picture, and is a no-op without a folder', async () => {
+    expect(await sweepOrphanRewardImages(driver([]))).toBe(0)
+    fs.dirs.add('/docs/reward-images')
+    fs.files.set('/docs/reward-images/a.png', 5)
+    expect(await sweepOrphanRewardImages(driver(['icon:pizza']))).toBe(1)
+    expect(fs.files.size).toBe(0)
+  })
+
+  it('deletes nothing when the rewards cannot be read', async () => {
+    fs.dirs.add('/docs/reward-images')
+    fs.files.set('/docs/reward-images/a.png', 5)
+    const broken = {
+      all: async () => {
+        throw new Error('locked')
+      },
+    } as unknown as Parameters<typeof sweepOrphanRewardImages>[0]
+    await expect(sweepOrphanRewardImages(broken)).rejects.toThrow(/locked/)
+    expect(fs.files.size).toBe(1)
   })
 })

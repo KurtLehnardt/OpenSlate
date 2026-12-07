@@ -28,7 +28,7 @@ Contents:
 - The developer runs no server for this app, and the app sends nothing to the developer. The developer sees only what someone chooses to post in a GitHub issue and, if you turned on Share With App Developers in iOS, the crash reports and usage statistics Apple provides.
 - No analytics, no advertising, no tracking, no crash reporting, no remote push notifications.
 - Reminders are scheduled on the device itself.
-- The app contacts the internet only when you ask it to (a link you tap, or a reward picture address saved by an earlier version of the app). The full list is in [What the app sends over the network](#what-the-app-sends-over-the-network).
+- The app contacts the internet only when you ask it to (a link you tap, or a reward picture address saved by an earlier version of the app or a restored backup). Reward pictures you choose from your device stay on the device; a restored backup only refers to them. The full list is in [What the app sends over the network](#what-the-app-sends-over-the-network).
 - You can erase everything at any time.
 
 ### What the app stores on your device
@@ -90,7 +90,7 @@ The source repository still contains older code from an earlier cloud-based desi
 
 ### Backups
 
-- "Back up now" (Settings, Backup & Restore) writes one JSON file with your household data (everything in the list above except the PIN, the lockout state, notification settings, theme, and the random device identifier) and opens the iOS share sheet. Reward pictures you chose from your device are not included in a backup, only a reference to them, so after a restore on another device those rewards show a default icon. **You** choose where it goes: Files, iCloud Drive, AirDrop, Mail, another app, or nowhere.
+- "Back up now" (Settings, Backup & Restore) writes one JSON file with your household data (everything in the list above except the PIN, the lockout state, notification settings, theme, and the random device identifier) and opens the iOS share sheet. Reward pictures you chose from your device are not included in a backup, only a reference to them, so after a restore on another device, or on this one after Erase all data, those rewards show a default icon. **You** choose where it goes: Files, iCloud Drive, AirDrop, Mail, another app, or nowhere.
 - **The backup file is not encrypted.** It contains names (including children's names), events, tasks and other family information in plain text. Anyone who gets the file can read it. Store and share it carefully.
 - OpenSlate keeps a temporary copy in the app's cache folder while the share sheet is open and deletes it afterwards. Erase all data also sweeps any copy left behind by a crash.
 - "Restore from backup" reads a JSON file you pick and replaces the data on the device. A restore also clears the PIN, so you set it again.
