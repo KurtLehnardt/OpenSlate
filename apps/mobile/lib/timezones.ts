@@ -3,6 +3,8 @@
  * list of common zones, a ranked search, readable labels. Validation stays
  * with Intl (canonicalTimeZone): a zone this runtime rejects is never listed.
  */
+import { IANA_ZONES } from './timezone-list'
+
 /**
  * The canonical IANA name for `tz` when this runtime's Intl accepts it
  * ('america/new_york' -> 'America/New_York'), else null.
@@ -22,65 +24,39 @@ export function isValidTimeZone(tz: string): boolean {
   return canonicalTimeZone(tz) !== null
 }
 
-/**
- * Used when the runtime cannot list its zones (Intl.supportedValuesOf is
- * missing on some Hermes builds). Any valid zone can still be typed.
- */
-export const FALLBACK_TIME_ZONES: readonly string[] = [
-  'Pacific/Honolulu',
-  'America/Anchorage',
-  'America/Los_Angeles',
-  'America/Phoenix',
-  'America/Denver',
-  'America/Chicago',
-  'America/New_York',
-  'America/Halifax',
-  'America/St_Johns',
-  'America/Mexico_City',
-  'America/Bogota',
-  'America/Sao_Paulo',
-  'America/Argentina/Buenos_Aires',
-  'Atlantic/Reykjavik',
-  'Europe/London',
-  'Europe/Dublin',
-  'Europe/Lisbon',
-  'Europe/Paris',
-  'Europe/Berlin',
-  'Europe/Madrid',
-  'Europe/Rome',
-  'Europe/Amsterdam',
-  'Europe/Stockholm',
-  'Europe/Warsaw',
-  'Europe/Athens',
-  'Europe/Helsinki',
-  'Europe/Istanbul',
-  'Europe/Moscow',
-  'Africa/Cairo',
-  'Africa/Johannesburg',
-  'Africa/Lagos',
-  'Africa/Nairobi',
-  'Asia/Dubai',
-  'Asia/Karachi',
-  'Asia/Kolkata',
-  'Asia/Dhaka',
-  'Asia/Bangkok',
-  'Asia/Jakarta',
-  'Asia/Singapore',
-  'Asia/Manila',
-  'Asia/Hong_Kong',
-  'Asia/Shanghai',
-  'Asia/Taipei',
-  'Asia/Seoul',
-  'Asia/Tokyo',
-  'Australia/Perth',
-  'Australia/Adelaide',
-  'Australia/Brisbane',
-  'Australia/Sydney',
-  'Pacific/Auckland',
-  'UTC',
-]
+/** True when this runtime's Intl accepts `zone` (Hermes accepts some spellings V8 rejects, and the reverse). */
+function intlAccepts(zone: string): boolean {
+  try {
+    new Intl.DateTimeFormat(undefined, { timeZone: zone })
+    return true
+  } catch {
+    return false
+  }
+}
 
-/** Every zone the runtime knows (sorted), always including `include` when it is valid. */
+let staticZones: string[] | null = null
+
+/**
+ * The bundled IANA list narrowed to what this runtime accepts: for each place
+ * the first spelling its Intl takes (see lib/timezone-list.ts). Computed once.
+ */
+function bundledZones(): string[] {
+  if (staticZones === null) {
+    const out: string[] = []
+    for (const entry of IANA_ZONES) {
+      const spelling = entry.split('|').find(intlAccepts)
+      if (spelling) out.push(spelling)
+    }
+    staticZones = out.length > 0 ? out : ['UTC']
+  }
+  return staticZones
+}
+
+/**
+ * Every zone the runtime knows (sorted), always including `include` when it is
+ * valid. Intl.supportedValuesOf is missing on Hermes: then the bundled list
+ * is used, so search still finds Toronto, Zurich, Kyiv and so on.
+ */
 export function timeZoneOptions(include?: string): string[] {
   let zones: string[] = []
   try {
@@ -89,7 +65,7 @@ export function timeZoneOptions(include?: string): string[] {
   } catch {
     zones = []
   }
-  if (zones.length === 0) zones = [...FALLBACK_TIME_ZONES]
+  if (zones.length === 0) zones = bundledZones()
   const set = new Set(zones)
   const extra = include ? canonicalTimeZone(include) : null
   if (extra) set.add(extra)
@@ -193,7 +169,10 @@ export function searchZones(
   }
   ranked.sort((a, b) => a.tier - b.tier || a.key.localeCompare(b.key))
   const out: string[] = []
-  const typed = canonicalTimeZone(query.trim().replace(/\s+/g, '_'))
+  // Only a full zone id (Area/City) or UTC counts as typed: Hermes accepts
+  // abbreviations like 'IST' that V8 rejects, and those are not zone ids.
+  const typedName = query.trim().replace(/\s+/g, '_')
+  const typed = typedName.includes('/') || typedName.toUpperCase() === 'UTC' ? canonicalTimeZone(typedName) : null
   if (typed && !zones.includes(typed)) out.push(typed)
   for (const { zone } of ranked) {
     if (out.length >= limit) break
@@ -210,12 +189,24 @@ function genericName(name: string | undefined): string | null {
   return name.replace(/\b(Standard|Daylight|Summer)\s+/i, '').trim() || null
 }
 
+const labelCache = new Map<string, string>()
+const LABEL_CACHE_MAX = 600
+
 /**
- * "America/Denver (Mountain Time)": the zone name with underscores as spaces
- * plus Intl's long generic name when this runtime has one. Falls back to the
- * zone name alone (invalid zone, no Intl names, or only an offset like GMT-7).
+ * The tz name out of formatToParts. Hermes on iOS splits "Mountain Time" into
+ * several parts ("Mountain", " ", "Time") at every non letter or digit, so the
+ * parts from the first timeZoneName onward are joined.
  */
-export function zoneLabel(zone: string, now: Date = new Date()): string {
+function timeZoneNameOf(parts: readonly { type: string; value: string }[]): string | undefined {
+  const first = parts.findIndex((p) => p.type === 'timeZoneName')
+  if (first < 0) return undefined
+  return parts
+    .slice(first)
+    .map((p) => p.value)
+    .join('')
+}
+
+function buildLabel(zone: string, now: Date): string {
   const base = prettyZone(zone)
   for (const style of ['longGeneric', 'long'] as const) {
     try {
@@ -223,7 +214,7 @@ export function zoneLabel(zone: string, now: Date = new Date()): string {
         timeZone: zone,
         timeZoneName: style as Intl.DateTimeFormatOptions['timeZoneName'],
       }).formatToParts(now)
-      const name = genericName(parts.find((p) => p.type === 'timeZoneName')?.value)
+      const name = genericName(timeZoneNameOf(parts))
       if (name) return `${base} (${name})`
     } catch {
       // Style unsupported (older Hermes) or zone invalid: try the next / fall back.
@@ -233,11 +224,39 @@ export function zoneLabel(zone: string, now: Date = new Date()): string {
 }
 
 /**
- * The tallest the picker may be: a share of the window, never more than what
- * is left above the keyboard, never less than two rows so it stays usable.
+ * "America/Denver (Mountain Time)": the zone name with underscores as spaces
+ * plus Intl's long generic name when this runtime has one. Falls back to the
+ * zone name alone (invalid zone, no Intl names, or only an offset like GMT-7).
+ * Cached per zone and month (the name changes with DST rules, not per render).
  */
-export function pickerMaxHeight(windowHeight: number, keyboardHeight: number, rowHeight: number): number {
+export function zoneLabel(zone: string, now: Date = new Date()): string {
+  const key = `${zone}|${now.getUTCFullYear()}-${now.getUTCMonth()}`
+  const hit = labelCache.get(key)
+  if (hit !== undefined) return hit
+  const label = buildLabel(zone, now)
+  if (labelCache.size >= LABEL_CACHE_MAX) labelCache.clear()
+  labelCache.set(key, label)
+  return label
+}
+
+/** Test hook: forget cached labels. */
+export function clearZoneLabelCache(): void {
+  labelCache.clear()
+}
+
+/**
+ * The tallest the picker's list may be: a share of the window, never more than
+ * what is left above the keyboard once `reserved` (the field and buttons shown
+ * with it) is taken off, never less than two rows so it stays usable.
+ */
+export function pickerMaxHeight(
+  windowHeight: number,
+  keyboardHeight: number,
+  rowHeight: number,
+  reserved: number = 0
+): number {
   const visible = Math.max(0, windowHeight - Math.max(0, keyboardHeight))
-  const cap = keyboardHeight > 0 ? visible * 0.45 : visible * 0.5
+  const share = keyboardHeight > 0 ? visible * 0.45 : visible * 0.5
+  const cap = keyboardHeight > 0 ? Math.min(share, visible - Math.max(0, reserved)) : share
   return Math.round(Math.max(rowHeight * 2, cap))
 }

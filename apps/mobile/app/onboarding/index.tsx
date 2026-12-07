@@ -7,6 +7,8 @@ import {
   StyleSheet,
   ScrollView,
   ActivityIndicator,
+  AccessibilityInfo,
+  findNodeHandle,
   Keyboard,
   Platform,
   useWindowDimensions,
@@ -148,13 +150,45 @@ export default function OnboardingScreen() {
     return timezone && !list.includes(timezone) && canonicalTimeZone(timezone) ? [timezone, ...list] : list
   }, [timezone])
   const tzMatches = useMemo(() => searchZones(tzQuery, SEARCH_RESULT_LIMIT, allZones), [allZones, tzQuery])
-  const tzMaxHeight = pickerMaxHeight(windowHeight, keyboardHeight, MIN_TAP_TARGET)
+  // The list shares the screen with the label, the chosen-zone box and the
+  // search row (or field), so those are reserved before the keyboard cap.
+  const tzMaxHeight = pickerMaxHeight(windowHeight, keyboardHeight, MIN_TAP_TARGET, 3 * MIN_TAP_TARGET)
+  const pageRef = useRef<ScrollView>(null)
+  const nameRef = useRef<TextInput>(null)
+  const selectedTzRef = useRef<View>(null)
+  const tzSearchRef = useRef<TextInput>(null)
+  const tzSectionY = useRef(0)
+  /** Moves VoiceOver to `ref` once the screen has settled after a change. */
+  const announceFocus = (ref: React.RefObject<View | TextInput | null>) => {
+    setTimeout(() => {
+      const node = ref.current ? findNodeHandle(ref.current) : null
+      if (node) AccessibilityInfo.setAccessibilityFocus(node)
+    }, 150)
+  }
   const chooseTimezone = (z: string) => {
     setTimezone(z)
     setTzSearching(false)
     setTzQuery('')
     if (nameError) setNameError(null)
+    announceFocus(selectedTzRef)
   }
+  const openTzSearch = () => {
+    // The name field may hold the keyboard: drop it so the search field's own
+    // keyboard opens and the picker is scrolled above it (effect below).
+    if (nameRef.current?.isFocused()) Keyboard.dismiss()
+    setTzSearching(true)
+  }
+  // Searching: bring the picker above the keyboard (RN only scrolls the
+  // focused field to the keyboard edge, which would leave the results under it)
+  // and let VoiceOver follow to the search field.
+  useEffect(() => {
+    if (!tzSearching) return
+    announceFocus(tzSearchRef)
+  }, [tzSearching])
+  useEffect(() => {
+    if (!tzSearching || keyboardHeight === 0) return
+    pageRef.current?.scrollTo({ y: Math.max(0, tzSectionY.current - 8), animated: true })
+  }, [tzSearching, keyboardHeight])
   const tzValid = canonicalTimeZone(timezone) !== null
 
   useEffect(() => {
@@ -358,6 +392,7 @@ export default function OnboardingScreen() {
 
       <Text style={styles.label}>Household name</Text>
       <TextInput
+        ref={nameRef}
         style={styles.input}
         value={householdName}
         onChangeText={(t) => {
@@ -372,74 +407,81 @@ export default function OnboardingScreen() {
         autoFocus={!household}
       />
 
-      <Text style={styles.label}>Timezone</Text>
-      <View style={[styles.selectedTz, !tzValid && styles.invalidBorder]}>
-        <Ionicons name="globe-outline" size={18} color={colors.textTertiary} />
-        <Text
-          style={styles.selectedTzText}
+      <View onLayout={(e) => (tzSectionY.current = e.nativeEvent.layout.y)}>
+        <Text style={styles.label}>Timezone</Text>
+        <View
+          ref={selectedTzRef}
+          style={[styles.selectedTz, !tzValid && styles.invalidBorder]}
+          accessible
           accessibilityLabel={`Selected timezone ${zoneLabel(timezone)}`}
         >
-          {zoneLabel(timezone)}
-        </Text>
+          <Ionicons name="globe-outline" size={18} color={colors.textTertiary} />
+          <Text style={styles.selectedTzText}>{zoneLabel(timezone)}</Text>
+        </View>
+        {tzSearching ? (
+          <>
+            <TextInput
+              ref={tzSearchRef}
+              style={[styles.input, styles.tzSearchInput]}
+              value={tzQuery}
+              onChangeText={setTzQuery}
+              placeholder="Type a city or region"
+              accessibilityLabel="Search timezones by city or region"
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoFocus
+              returnKeyType="search"
+              clearButtonMode="while-editing"
+            />
+            <ScrollView
+              style={[styles.tzList, { maxHeight: tzMaxHeight }]}
+              nestedScrollEnabled
+              keyboardShouldPersistTaps="handled"
+              accessibilityRole="radiogroup"
+              accessibilityLabel="Timezone search results"
+            >
+              {tzQuery.trim() === '' ? (
+                <Text style={styles.tzEmpty}>Type a city or region, like Denver or Europe.</Text>
+              ) : tzMatches.length === 0 ? (
+                <Text style={styles.tzEmpty}>No timezone matches "{tzQuery.trim()}".</Text>
+              ) : null}
+              {tzMatches.map((z) => tzRow(z, z === timezone))}
+            </ScrollView>
+            <TouchableOpacity
+              style={styles.tzBack}
+              onPress={() => {
+                setTzSearching(false)
+                setTzQuery('')
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Back to common timezones"
+            >
+              <Text style={[styles.tzBackText, { color: accent }]}>Back to common timezones</Text>
+            </TouchableOpacity>
+          </>
+        ) : (
+          <>
+            <ScrollView
+              style={[styles.tzList, { maxHeight: tzMaxHeight }]}
+              nestedScrollEnabled
+              keyboardShouldPersistTaps="handled"
+              accessibilityRole="radiogroup"
+              accessibilityLabel="Timezone"
+            >
+              {commonList.map((z) => tzRow(z, z === timezone))}
+            </ScrollView>
+            <TouchableOpacity
+              style={styles.tzSearchRow}
+              onPress={openTzSearch}
+              accessibilityRole="button"
+              accessibilityLabel="Search other timezones"
+            >
+              <Text style={[styles.tzRowText, { color: accent }]}>Search other timezones...</Text>
+              <Ionicons name="search" size={18} color={accent} />
+            </TouchableOpacity>
+          </>
+        )}
       </View>
-      {tzSearching ? (
-        <>
-          <TextInput
-            style={[styles.input, styles.tzSearchInput]}
-            value={tzQuery}
-            onChangeText={setTzQuery}
-            placeholder="Type a city or region"
-            accessibilityLabel="Search timezones by city or region"
-            autoCapitalize="none"
-            autoCorrect={false}
-            autoFocus
-            returnKeyType="search"
-            clearButtonMode="while-editing"
-          />
-          <ScrollView
-            style={[styles.tzList, { maxHeight: tzMaxHeight }]}
-            nestedScrollEnabled
-            keyboardShouldPersistTaps="handled"
-          >
-            {tzQuery.trim() === '' ? (
-              <Text style={styles.tzEmpty}>Type a city or region, like Denver or Europe.</Text>
-            ) : tzMatches.length === 0 ? (
-              <Text style={styles.tzEmpty}>No timezone matches "{tzQuery.trim()}".</Text>
-            ) : null}
-            {tzMatches.map((z) => tzRow(z, z === timezone))}
-          </ScrollView>
-          <TouchableOpacity
-            style={styles.tzBack}
-            onPress={() => {
-              setTzSearching(false)
-              setTzQuery('')
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Back to common timezones"
-          >
-            <Text style={[styles.tzBackText, { color: accent }]}>Back to common timezones</Text>
-          </TouchableOpacity>
-        </>
-      ) : (
-        <ScrollView
-          style={[styles.tzList, { maxHeight: tzMaxHeight }]}
-          nestedScrollEnabled
-          keyboardShouldPersistTaps="handled"
-          accessibilityRole="radiogroup"
-          accessibilityLabel="Timezone"
-        >
-          {commonList.map((z) => tzRow(z, z === timezone))}
-          <TouchableOpacity
-            style={styles.tzRow}
-            onPress={() => setTzSearching(true)}
-            accessibilityRole="button"
-            accessibilityLabel="Search other timezones"
-          >
-            <Text style={[styles.tzRowText, { color: accent }]}>Search other timezones...</Text>
-            <Ionicons name="search" size={18} color={accent} />
-          </TouchableOpacity>
-        </ScrollView>
-      )}
 
       {nameError ? <Text style={styles.error}>{nameError}</Text> : null}
       {primary('Next', nextFromHousehold)}
@@ -641,6 +683,7 @@ export default function OnboardingScreen() {
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]} edges={['top', 'bottom']}>
       <ScrollView
+        ref={pageRef}
         contentContainerStyle={[styles.content, contentStyle]}
         keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets
@@ -737,6 +780,19 @@ const styles = StyleSheet.create({
   restorePrompt: { fontSize: 15, color: '#4B5563' },
   restoreNote: { fontSize: 15, fontWeight: '600', textDecorationLine: 'underline' },
   tzSearchInput: { marginTop: 0 },
+  tzSearchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginTop: 8,
+    paddingHorizontal: 14,
+    minHeight: MIN_TAP_TARGET,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#E0E0E0',
+    backgroundColor: '#FFF',
+  },
   tzEmpty: { fontSize: 14, color: '#6B7280', padding: 14 },
   tzBack: { minHeight: MIN_TAP_TARGET, justifyContent: 'center', alignSelf: 'flex-start' },
   tzBackText: { fontSize: 15, fontWeight: '600' },

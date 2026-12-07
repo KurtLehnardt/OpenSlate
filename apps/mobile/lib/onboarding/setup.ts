@@ -20,7 +20,7 @@ import { KV_KEYS, kvGet, kvSet } from '../db/kv'
 import type { HouseholdRecord, MemberRecord } from '../db/rows'
 import type { Repos } from '../db/repos/types'
 import { resolveCurrentMember } from '../household/current-member'
-import { canonicalTimeZone, isValidTimeZone, FALLBACK_TIME_ZONES, timeZoneOptions } from '../timezones'
+import { canonicalTimeZone, isValidTimeZone, timeZoneOptions } from '../timezones'
 
 export type MemberRole = MemberRecord['role']
 
@@ -63,7 +63,7 @@ export function validateHouseholdName(name: string): { ok: true; value: string }
 
 // The zone primitives live in lib/timezones (pure, no db imports) so the
 // picker helpers and their tests do not pull in the database layer.
-export { canonicalTimeZone, isValidTimeZone, FALLBACK_TIME_ZONES, timeZoneOptions }
+export { canonicalTimeZone, isValidTimeZone, timeZoneOptions }
 
 const normalizeQuery = (s: string) => s.trim().toLowerCase().replace(/[\s_]+/g, ' ')
 
