@@ -175,6 +175,20 @@ describe('verifyPin', () => {
     expect(await pin.verifyPin('12345')).toEqual({ ok: false, attemptsLeft: 3 })
   })
 
+  it.each(['1234', '12345', '123456'])('unlocks with the right %s PIN of its own length', async (right) => {
+    await pin.setPin(right)
+    expect(await pin.verifyPin(right)).toEqual({ ok: true })
+  })
+
+  it('wrong PINs of every length 4-6 each count toward the lockout', async () => {
+    await pin.setPin('123456')
+    expect(await pin.verifyPin('1234')).toEqual({ ok: false, attemptsLeft: 4 })
+    expect(await pin.verifyPin('12345')).toEqual({ ok: false, attemptsLeft: 3 })
+    expect(await pin.verifyPin('654321')).toEqual({ ok: false, attemptsLeft: 2 })
+    expect(await pin.verifyPin('1234')).toEqual({ ok: false, attemptsLeft: 1 })
+    expect(await pin.verifyPin('12345')).toMatchObject({ locked: true })
+  })
+
   it('locks for 60 s after 5 wrong tries, refusing even the right PIN', async () => {
     await pin.setPin('1234')
     const fifth = await failTimes(pin, 5)
