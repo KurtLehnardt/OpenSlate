@@ -1,5 +1,5 @@
 {
-  "name": "@skylite/web",
+  "name": "@openslate/web",
   "version": "0.1.0",
   "private": true,
   "scripts": {
@@ -14,7 +14,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^0.125.0",
     "@base-ui/react": "^1.3.0",
-    "@skylite/shared": "workspace:*",
+    "@openslate/shared": "workspace:*",
     "@supabase/ssr": "^0.9.0",
     "@supabase/supabase-js": "^2.99.2",
     "class-variance-authority": "^0.7.1",

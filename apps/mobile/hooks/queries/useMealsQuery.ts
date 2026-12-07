@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
-import type { Meal, Recipe } from '@skylite/shared';
+import type { Meal, Recipe } from '@openslate/shared';
 
 export interface MealWithRecipe extends Meal {
   recipe: Recipe | null;

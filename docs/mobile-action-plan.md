@@ -1,4 +1,4 @@
-# Skylite Mobile — Actionable Implementation Plan (v2)
+# OpenSlate Mobile — Actionable Implementation Plan (v2)
 
 ## Overview
 
@@ -44,7 +44,7 @@ This document breaks the mobile roadmap into discrete, parallelizable work items
 **Dependencies:** Task 1.1
 **Inputs:** `apps/web/src/types/database.ts`, `apps/web/src/lib/recurrence.ts`, event-form time helpers
 **Steps:**
-1. Create `packages/shared/package.json` with name `@skylite/shared`
+1. Create `packages/shared/package.json` with name `@openslate/shared`
 2. Create `packages/shared/tsconfig.json` extending root config
 3. Extract `types/database.ts` → `packages/shared/src/types/database.ts`
 4. Create `types/events.ts` — EventInstance, CalendarView, RecurrenceRule, EditMode interfaces
@@ -58,13 +58,13 @@ This document breaks the mobile roadmap into discrete, parallelizable work items
 8. Extract member color constants → `packages/shared/src/constants/colors.ts`
 9. Create `packages/shared/src/constants/deeplinks.ts` — all deep link path patterns
 10. Create barrel exports in `packages/shared/src/index.ts`
-11. Update `apps/web/` imports to use `@skylite/shared`
+11. Update `apps/web/` imports to use `@openslate/shared`
 12. Write unit tests for timezone utilities
 13. Verify web app still builds
 **Output:** `packages/shared/` package consumed by `apps/web/`
 **Acceptance Criteria:**
 - `packages/shared` builds independently
-- All shared types and utils importable from `@skylite/shared`
+- All shared types and utils importable from `@openslate/shared`
 - Timezone utils pass tests for DST transitions, UTC conversion, edge cases
 - Web app uses shared package with no regressions
 
@@ -75,7 +75,7 @@ This document breaks the mobile roadmap into discrete, parallelizable work items
 **Steps:**
 1. Run `npx create-expo-app apps/mobile --template tabs` (Expo SDK 52+)
 2. Configure TypeScript in `apps/mobile/tsconfig.json`
-3. Add `@skylite/shared` as workspace dependency
+3. Add `@openslate/shared` as workspace dependency
 4. Set up Expo Router with file-based routing
 5. Create navigation structure:
    - `(tabs)/` — Main tab navigator
@@ -138,7 +138,7 @@ This document breaks the mobile roadmap into discrete, parallelizable work items
    ```typescript
    import { createClient } from '@supabase/supabase-js'
    import * as SecureStore from 'expo-secure-store'
-   import { Database } from '@skylite/shared'
+   import { Database } from '@openslate/shared'
 
    // Chunked storage adapter for Android 2KB limit
    const MAX_CHUNKS = 10 // Sentinel to prevent infinite loops
@@ -588,7 +588,7 @@ This document breaks the mobile roadmap into discrete, parallelizable work items
    - Recurrence (recurrence rule builder sheet)
    - Reminder (none, 5, 10, 15, 30, 60 minutes)
    - Description (multiline text)
-3. Auto-bump end date when crossing midnight (shared logic from `@skylite/shared`)
+3. Auto-bump end date when crossing midnight (shared logic from `@openslate/shared`)
 4. Recurrence builder (bottom sheet):
    - Frequency: none, daily, weekly, monthly, yearly
    - Interval: every N [days/weeks/months/years]
@@ -891,7 +891,7 @@ This document breaks the mobile roadmap into discrete, parallelizable work items
 2. Color palette from web app (extracted to shared constants)
 3. Typography: DM Sans for body, system font fallback for headings (or bundle Lora if size acceptable)
 4. App icon: multiple sizes for iOS + Android adaptive icon
-5. Splash screen with Skylite branding (expo-splash-screen)
+5. Splash screen with OpenSlate branding (expo-splash-screen)
 6. **iPad safe area handling:**
    - Max content width: 600px on large screens
    - Safe area insets on all screens

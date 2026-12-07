@@ -10,12 +10,12 @@
  * wall-clock string into a real instant (parseWallClock(s, tz)).
  *
  * Expansion itself is delegated to `expandRecurringEvents` from
- * @skylite/shared so the web and mobile calendars read RRULEs the same way.
+ * @openslate/shared so the web and mobile calendars read RRULEs the same way.
  * Stored rules are a single `RRULE:...` line (RRule.fromString accepts
  * nothing else), which every helper here preserves.
  */
 import { RRule } from 'rrule'
-import { expandRecurringEvents, type Event } from '@skylite/shared'
+import { expandRecurringEvents, type Event } from '@openslate/shared'
 import type { EventRecord } from './db/rows'
 import { assertWallClock, isWallClock } from './wallclock'
 

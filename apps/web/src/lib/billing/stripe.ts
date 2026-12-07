@@ -32,7 +32,7 @@ export function getStripe(): Stripe {
     // subscription update without an idempotency key is how a customer gets
     // billed twice.
     maxNetworkRetries: 0,
-    appInfo: { name: 'Skylite', url: 'https://skylite.app' },
+    appInfo: { name: 'OpenSlate', url: 'https://skylite.app' },
   })
   return cached
 }
@@ -78,7 +78,7 @@ export function priceIdFor(plan: PlanKey): string {
  * Reverse the price id back to a plan.
  *
  * The webhook needs this: a `customer.subscription.updated` event names a price,
- * not a tier, so an upgrade from Skylite+ to Family Pro is only visible through
+ * not a tier, so an upgrade from OpenSlate+ to Family Pro is only visible through
  * the price id. Returns null for an unrecognised price so the caller can fall
  * back to the subscription's metadata rather than guessing — guessing on this
  * path either gives away Pro or takes away a plan someone is paying for.

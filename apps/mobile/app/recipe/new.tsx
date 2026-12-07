@@ -25,7 +25,7 @@ import {
   mergeOptions,
 } from '../../lib/chips';
 import { ingredientsFromText, ingredientsToText, splitLines } from '../../lib/recipe-form';
-import type { RecipeIngredient } from '@skylite/shared';
+import type { RecipeIngredient } from '@openslate/shared';
 
 /**
  * Manual recipe form. `/recipe/new` creates; `/recipe/new?edit=<id>` edits an

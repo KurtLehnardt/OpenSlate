@@ -28,7 +28,7 @@ import { RecipeCard } from '../../../components/meals/RecipeCard';
 import { householdTodayKey } from '../../../lib/dates';
 import { weekDateKeys, weekRangeLabel } from '../../../lib/meal-week';
 import { customPlanInput, planAndClose, recipePlanInput } from '../../../lib/meal-picker';
-import type { MealType, Recipe } from '@skylite/shared';
+import type { MealType, Recipe } from '@openslate/shared';
 
 const MEAL_TYPES: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
 const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];

@@ -44,7 +44,7 @@ export function SignupForm() {
     <Card>
       <CardHeader className="text-center">
         <CardTitle className="text-2xl font-bold">Create Account</CardTitle>
-        <CardDescription>Join your family on Skylite</CardDescription>
+        <CardDescription>Join your family on OpenSlate</CardDescription>
       </CardHeader>
       <CardContent>
         {success ? (

@@ -9,7 +9,7 @@ export class LoginPage {
   get signInButton() { return this.page.getByRole('button', { name: 'Sign In' }) }
   get signUpLink() { return this.page.getByRole('link', { name: 'Sign up' }) }
   get errorMessage() { return this.page.locator('.text-destructive') }
-  get heading() { return this.page.getByText('Welcome to Skylite') }
+  get heading() { return this.page.getByText('Welcome to OpenSlate') }
 
   // --- Actions ---
   async goto() {

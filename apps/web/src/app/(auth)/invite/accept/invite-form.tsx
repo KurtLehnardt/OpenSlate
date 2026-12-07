@@ -68,7 +68,7 @@ export function InviteForm({
     <Card>
       <CardHeader className="text-center">
         <CardTitle className="text-2xl font-bold">You&apos;re Invited!</CardTitle>
-        <CardDescription>Join a family on Skylite</CardDescription>
+        <CardDescription>Join a family on OpenSlate</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         {isAuthenticated ? (

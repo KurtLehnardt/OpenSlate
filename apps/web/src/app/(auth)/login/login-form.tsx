@@ -30,7 +30,7 @@ export function LoginForm() {
   return (
     <Card>
       <CardHeader className="text-center">
-        <CardTitle className="text-2xl font-bold">Welcome to Skylite</CardTitle>
+        <CardTitle className="text-2xl font-bold">Welcome to OpenSlate</CardTitle>
         <CardDescription>Sign in to your family calendar</CardDescription>
       </CardHeader>
       <CardContent>

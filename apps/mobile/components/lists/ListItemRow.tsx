@@ -4,7 +4,7 @@ import { Swipeable } from 'react-native-gesture-handler';
 import { Ionicons } from '@expo/vector-icons';
 import { useToggleItem, useDeleteItem } from '../../hooks/mutations/useListMutations';
 import { useAppTheme, MIN_TAP_TARGET } from '../../theme';
-import type { ListItem } from '@skylite/shared';
+import type { ListItem } from '@openslate/shared';
 
 interface ListItemRowProps {
   item: ListItem;

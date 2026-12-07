@@ -3,7 +3,7 @@
  * under plain node. Widths are in points.
  */
 
-import { formatDateForInput, toHouseholdTime } from '@skylite/shared'
+import { formatDateForInput, toHouseholdTime } from '@openslate/shared'
 import { DEFAULT_MASTER_WIDTH, DETAIL_MIN_WIDTH, type Breakpoint } from './layout'
 
 export const DAYS_PER_WEEK = 7

@@ -17,7 +17,7 @@ import { RecipeManagerRow } from '../../components/meals/RecipeManagerRow';
 import { useRecipesQuery } from '../../hooks/queries/useRecipesQuery';
 import { useDeleteRecipe } from '../../hooks/mutations/useMealMutations';
 import { activeTagSelection, filterRecipes, recipeTagOptions } from '../../lib/recipe-filter';
-import type { Recipe } from '@skylite/shared';
+import type { Recipe } from '@openslate/shared';
 
 /**
  * All recipes manager (opened from the Meals tab). Search + tag filter, open,

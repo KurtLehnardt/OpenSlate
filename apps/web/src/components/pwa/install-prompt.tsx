@@ -45,7 +45,7 @@ export function InstallPrompt() {
   return (
     <div className="fixed bottom-4 left-4 right-4 z-50 mx-auto max-w-md rounded-xl border border-border bg-background p-4 shadow-lg">
       <p className="text-sm font-medium text-foreground">
-        Add Skylite to your home screen
+        Add OpenSlate to your home screen
       </p>
       <p className="mt-1 text-xs text-muted-foreground">
         Quick access to your family calendar, even offline.

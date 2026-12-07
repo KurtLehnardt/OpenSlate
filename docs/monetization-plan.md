@@ -1,8 +1,8 @@
-# SKYLITE MONETIZATION PLAN
+# OPENSLATE MONETIZATION PLAN
 
 ## 1. Executive Summary
 
-**Vision:** Skylite becomes the operating system for family life — the default hub families use to coordinate calendars, meals, chores, groceries, and shared memories, anchored by a beautiful always-on wall display.
+**Vision:** OpenSlate becomes the operating system for family life — the default hub families use to coordinate calendars, meals, chores, groceries, and shared memories, anchored by a beautiful always-on wall display.
 
 **Market Opportunity:** The family organization/coordination space is fragmented. Cozi (acquired by Time Inc., 20M+ users) proved demand. Google/Apple calendars serve individuals, not families. No product owns the "family command center" category with a physical presence in the home.
 
@@ -21,7 +21,7 @@
 - **OurHome:** Est. 300K users, ~$1.5M ARR. (Source: app store rankings)
 - **Notion** (broader productivity, relevant comp for pricing): $250M+ ARR (2023). (Source: Forbes)
 
-**Revised SOM justification:** If Life360 captured 66M users in the family safety niche, and Cozi captured 20M in the family calendar niche, the family hub category (calendar + tasks + grocery + meals) has proven demand at 10M+ user scale. Skylite's Y5 target of 350K free users (base case) is 1.75% of Cozi's peak user base — a conservative target for a differentiated product with physical display + AI + grocery commerce.
+**Revised SOM justification:** If Life360 captured 66M users in the family safety niche, and Cozi captured 20M in the family calendar niche, the family hub category (calendar + tasks + grocery + meals) has proven demand at 10M+ user scale. OpenSlate's Y5 target of 350K free users (base case) is 1.75% of Cozi's peak user base — a conservative target for a differentiated product with physical display + AI + grocery commerce.
 
 ---
 
@@ -94,13 +94,13 @@ OpenSlate+ at $7.99/mo is competitively positioned — more feature-rich than Co
 ### Phase 1 (Y1): Software-only
 - Optimize web app for cheap Android tablets (Amazon Fire HD 10 at $150, Lenovo Tab M10 at $180)
 - Publish a "Recommended Displays" guide with affiliate links (Amazon Associates, ~4% commission)
-- Build a "kiosk mode" that locks the tablet to Skylite with auto-launch on boot
+- Build a "kiosk mode" that locks the tablet to OpenSlate with auto-launch on boot
 
 ### Phase 2 (Y2): Certified Partner Displays
-- Partner with 1-2 white-label tablet manufacturers (e.g., Lenovo, VANKYO) to create "Skylite Certified" displays
-- Pre-loaded with Skylite, custom firmware for kiosk mode
-- Sold on Amazon/Skylite website at $199-$299
-- Skylite margin: $30-$50/unit (15-20%)
+- Partner with 1-2 white-label tablet manufacturers (e.g., Lenovo, VANKYO) to create "OpenSlate Certified" displays
+- Pre-loaded with OpenSlate, custom firmware for kiosk mode
+- Sold on Amazon/OpenSlate website at $199-$299
+- OpenSlate margin: $30-$50/unit (15-20%)
 - Bundle: Display + 1 year OpenSlate+ included ($199 + $69.99 value = $269 retail)
 
 ### Phase 3 (Y3+): Premium Display
@@ -135,7 +135,7 @@ OpenSlate+ at $7.99/mo is competitively positioned — more feature-rich than Co
   - Partnerships with family bloggers and YouTube reviewers
   - Referral program live (see Section 6)
   - Back-to-school and New Year campaigns (two natural family-organization moments)
-  - Kroger co-marketing (in-app banner on Kroger.com for Skylite users)
+  - Kroger co-marketing (in-app banner on Kroger.com for OpenSlate users)
 - **Target:** 25,000 free users, 5,000 paying households
 - **Budget:** $120K
 
@@ -187,8 +187,8 @@ OpenSlate+ at $7.99/mo is competitively positioned — more feature-rich than Co
 - **Expected:** 15-25% of new sign-ups via referral (benchmark: Dropbox 35%, Notion ~20%)
 
 ### Viral Loops
-1. **Shared grocery lists** — non-member family sees "Powered by Skylite" when viewing shared list link
-2. **Event invites** — external calendar invites include Skylite branding
+1. **Shared grocery lists** — non-member family sees "Powered by OpenSlate" when viewing shared list link
+2. **Event invites** — external calendar invites include OpenSlate branding
 3. **Screensaver mode** — guests in the home see the display, ask about it (physical virality)
 4. **School/group imports** — Magic Import of school newsletters creates word-of-mouth among parents
 
@@ -209,7 +209,7 @@ OpenSlate+ at $7.99/mo is competitively positioned — more feature-rich than Co
 
 | Revenue Type | Mechanism | Est. Revenue/User/Year |
 |---|---|---|
-| **Affiliate commissions** | Kroger/Instacart/Walmart pay per order placed through Skylite (3-8% of order value) | $15-$40 |
+| **Affiliate commissions** | Kroger/Instacart/Walmart pay per order placed through OpenSlate (3-8% of order value) | $15-$40 |
 | **Sponsored product suggestions** | CPG brands pay to appear as "suggested items" on shopping lists (e.g., user adds "cereal" -> Kellogg's promoted) | $5-$12 |
 | **Basket enrichment** | AI suggests complementary items ("You're making tacos — don't forget sour cream") with sponsored alternatives | $3-$8 |
 | **Data licensing** | Anonymized shopping behavior data (what families buy, when, basket size) sold to CPG/retail analytics firms | $2-$5 |
@@ -224,9 +224,9 @@ OpenSlate+ at $7.99/mo is competitively positioned — more feature-rich than Co
 5. **2028+:** Regional: Tesco (UK), Woolworths (AU), Loblaws (CA)
 
 ### Key Partnership Targets
-- **Kroger:** Already integrated. Formalize affiliate deal. Kroger's alternative revenue business (84.51°) may pay for Skylite user data.
+- **Kroger:** Already integrated. Formalize affiliate deal. Kroger's alternative revenue business (84.51°) may pay for OpenSlate user data.
 - **Instacart:** Affiliate program exists. API partnership for in-app ordering.
-- **Walmart:** Walmart Connect advertising platform. Sponsored products in Skylite shopping lists.
+- **Walmart:** Walmart Connect advertising platform. Sponsored products in OpenSlate shopping lists.
 - **CPG brands (Procter & Gamble, Unilever, Nestle):** Pay for product placement in AI-generated meal plans and shopping lists.
 
 ---
@@ -265,7 +265,7 @@ OpenSlate+ at $7.99/mo is competitively positioned — more feature-rich than Co
 
 **1. Property Management (TAM: $2B in proptech household tools)**
 - Large apartment complexes want to offer "smart home" features
-- Skylite as a white-labeled resident portal: shared calendars, maintenance requests, community events
+- OpenSlate as a white-labeled resident portal: shared calendars, maintenance requests, community events
 - Pricing: $3-$5/unit/month (property manager pays)
 - Target: Greystar, Equity Residential, AvalonBay (largest US property managers)
 
@@ -331,7 +331,7 @@ OpenSlate+ at $7.99/mo is competitively positioned — more feature-rich than Co
 | Paid CAC | $25 | $35 | $40 | Facebook/Instagram parenting: $8-12 CPM, 2% CTR, 10% trial-to-paid. |
 | Organic CAC | $3 | $5 | $8 | Referral rewards + content marketing costs allocated per organic user. |
 | Blended CAC | $12 | $18 | $22 | Weighted by organic/paid mix. |
-| Trial-to-paid conversion | 15% | 18% | 20% | Benchmark: Notion 14%, Todoist 15%, Evernote 5%. Skylite targets high-intent users. |
+| Trial-to-paid conversion | 15% | 18% | 20% | Benchmark: Notion 14%, Todoist 15%, Evernote 5%. OpenSlate targets high-intent users. |
 | Free-to-trial rate | 20% | 22% | 25% | Of free users who hit tier limits and start trial. |
 | Annual plan adoption | 30% | 40% | 45% | Increasing with trust and brand maturity. |
 | Monthly churn | 4.0% | 3.0% | 2.5% | Family apps: 3-5%. Household lock-in reduces churn. |
@@ -435,12 +435,12 @@ OpenSlate+ at $7.99/mo is competitively positioned — more feature-rich than Co
 - Integration creates switching cost — you can't easily export your meal plans, reward points, AND photo albums.
 
 **3. Grocery Commerce Position**
-- Once a family routes grocery purchases through Skylite, the platform captures purchase data and affiliate revenue.
+- Once a family routes grocery purchases through OpenSlate, the platform captures purchase data and affiliate revenue.
 - Grocery is weekly/recurring — highest-frequency commerce vertical for families.
 - Network effects: more users = better leverage with grocery partners = better deals/features.
 
 **4. AI-Powered Personalization**
-- Over time, Skylite learns family preferences: dietary restrictions, favorite meals, shopping patterns, schedule preferences.
+- Over time, OpenSlate learns family preferences: dietary restrictions, favorite meals, shopping patterns, schedule preferences.
 - This data flywheel makes the AI more useful the longer you use it.
 - Competitors starting fresh can't replicate 12 months of family context.
 
@@ -470,14 +470,14 @@ OpenSlate+ at $7.99/mo is competitively positioned — more feature-rich than Co
 
 ### Competitive Positioning
 
-| Competitor | Their Weakness | Skylite's Positioning |
+| Competitor | Their Weakness | OpenSlate's Positioning |
 |---|---|---|
-| **Cozi** | Stale product, no AI, no grocery commerce, no display mode | "Cozi was built in 2010. Skylite is the AI-powered family hub for 2026." |
-| **Google Calendar** | Built for individuals, not families. No tasks, no grocery, no rewards. | "Google knows your schedule. Skylite knows your family." |
-| **FamilyWall** | No grocery integration, no AI, no display mode, small user base | "FamilyWall shows your calendar. Skylite runs your household." |
-| **OurHome** | Chores-only. No calendar, no grocery, no meal planning. | "OurHome does chores. Skylite does everything else too." |
-| **Apple Home** | Smart home, not family organization. No calendar, no tasks, no grocery. | "Apple controls your lights. Skylite coordinates your life." |
-| **Life360** | Location/safety focused. No household management. | "Life360 tracks where your family is. Skylite manages what your family does." |
+| **Cozi** | Stale product, no AI, no grocery commerce, no display mode | "Cozi was built in 2010. OpenSlate is the AI-powered family hub for 2026." |
+| **Google Calendar** | Built for individuals, not families. No tasks, no grocery, no rewards. | "Google knows your schedule. OpenSlate knows your family." |
+| **FamilyWall** | No grocery integration, no AI, no display mode, small user base | "FamilyWall shows your calendar. OpenSlate runs your household." |
+| **OurHome** | Chores-only. No calendar, no grocery, no meal planning. | "OurHome does chores. OpenSlate does everything else too." |
+| **Apple Home** | Smart home, not family organization. No calendar, no tasks, no grocery. | "Apple controls your lights. OpenSlate coordinates your life." |
+| **Life360** | Location/safety focused. No household management. | "Life360 tracks where your family is. OpenSlate manages what your family does." |
 
 ---
 
@@ -527,7 +527,7 @@ OpenSlate+ at $7.99/mo is competitively positioned — more feature-rich than Co
 - [ ] First monthly revenue target: $5K MRR
 
 ### Q1 2027: Hardware & Growth
-- [ ] Partner with tablet manufacturer for "Skylite Certified" display
+- [ ] Partner with tablet manufacturer for "OpenSlate Certified" display
 - [ ] Launch Walmart grocery integration
 - [ ] Referral program optimization (test reward amounts)
 - [ ] Begin B2B outreach (3 property management companies)

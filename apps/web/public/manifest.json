@@ -1,6 +1,6 @@
 {
-  "name": "Skylite - Family Calendar",
-  "short_name": "Skylite",
+  "name": "OpenSlate - Family Calendar",
+  "short_name": "OpenSlate",
   "description": "The family calendar that runs your household",
   "start_url": "/calendar",
   "display": "standalone",

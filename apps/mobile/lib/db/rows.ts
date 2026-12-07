@@ -1,7 +1,7 @@
 /**
  * Row mappers between SQLite storage and the shapes the app already uses.
  *
- * Records are `Tables<'x'>` from @skylite/shared with the columns that exist
+ * Records are `Tables<'x'>` from @openslate/shared with the columns that exist
  * only in the old Postgres schema removed (see POSTGRES_ONLY below) and the
  * local-only columns (sort_order, exdates, ...) added on top. Removing them
  * from the types, rather than decoding them as null, means code cannot "set"
@@ -10,7 +10,7 @@
  *
  * Booleans are stored as INTEGER 0/1 and JSON as TEXT.
  */
-import type { Json, Tables } from '@skylite/shared'
+import type { Json, Tables } from '@openslate/shared'
 import type { SqlValue } from './driver'
 
 // ---------------------------------------------------------------------------

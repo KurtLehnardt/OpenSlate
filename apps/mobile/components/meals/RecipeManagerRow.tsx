@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppTheme, spacing, MIN_TAP_TARGET } from '../../theme';
-import type { Recipe } from '@skylite/shared';
+import type { Recipe } from '@openslate/shared';
 
 interface RecipeManagerRowProps {
   recipe: Recipe;

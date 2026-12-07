@@ -110,7 +110,7 @@ export function PairForm() {
           </div>
           <CardTitle className="text-2xl">Pair This Device</CardTitle>
           <CardDescription>
-            Enter the 6-character code shown on your Skylite dashboard.
+            Enter the 6-character code shown on your OpenSlate dashboard.
           </CardDescription>
         </CardHeader>
         <CardContent>

@@ -3,7 +3,7 @@ import { getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { householdDayWindow } from '../../lib/taskDay';
 import { buildTaskPatch } from './taskPatch';
-import type { Task } from '@skylite/shared';
+import type { Task } from '@openslate/shared';
 
 type CreateTaskInput = {
   title: string;

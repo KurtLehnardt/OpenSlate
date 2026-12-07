@@ -1,7 +1,5 @@
 /**
  * Centralized image configuration for expo-image.
- * Use SkyliteImage instead of React Native Image for automatic
- * disk + memory caching and blurhash placeholder support.
  */
 
 export const IMAGE_CACHE_POLICY = {

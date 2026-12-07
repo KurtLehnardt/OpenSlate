@@ -3,7 +3,7 @@ import { TouchableOpacity, Text, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
 import type { MealWithRecipe } from '../../hooks/queries/useMealsQuery';
-import type { MealType } from '@skylite/shared';
+import type { MealType } from '@openslate/shared';
 
 interface MealCellProps {
   meal?: MealWithRecipe;

@@ -34,14 +34,14 @@ function easProjectId(): string {
 }
 
 /**
- * Public https origin of the Skylite web app, no trailing slash — the same
+ * Public https origin of the OpenSlate web app, no trailing slash — the same
  * value the web app reads as `NEXT_PUBLIC_APP_URL`.
  *
  * Household invites need it. An invite is shared with someone who does *not*
  * have the app yet, so the link has to be an https URL that opens the web
  * accept page (`apps/web/src/app/(auth)/invite/accept`). `Linking.createURL()`
  * produces `skylite://join/<token>`, which does nothing at all on a device
- * where Skylite is not installed — i.e. exactly the audience an invite is for.
+ * where OpenSlate is not installed — i.e. exactly the audience an invite is for.
  *
  * This throws rather than defaulting, the same way `easProjectId()` does,
  * because there is no correct default:
@@ -61,7 +61,7 @@ function appUrl(): string {
 
   if (!raw) {
     throw new Error(
-      'EXPO_PUBLIC_APP_URL is not set. Add the public origin of the Skylite ' +
+      'EXPO_PUBLIC_APP_URL is not set. Add the public origin of the OpenSlate ' +
         'web deployment (e.g. EXPO_PUBLIC_APP_URL=https://skylite.app) to ' +
         'apps/mobile/.env, and register it with `eas env:create` for builds. ' +
         'Household invite links are dead without it — see SUBMIT.md §1.3.'
@@ -105,7 +105,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     usesAppleSignIn: true,
     config: {
       /**
-       * Skylite uses only the platform's standard HTTPS/TLS, which is exempt
+       * OpenSlate uses only the platform's standard HTTPS/TLS, which is exempt
        * from US export regulation. Declaring it here answers the export
        * compliance question up front instead of blocking every single build in
        * App Store Connect waiting for a manual answer.
@@ -160,12 +160,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
          * is unset), so the two platforms were not even claiming to do the same
          * thing.
          *
-         * Skylite has no https App Links today. Invites are https URLs
+         * OpenSlate has no https App Links today. Invites are https URLs
          * (`${EXPO_PUBLIC_APP_URL}/invite/accept?token=...&household=...`,
          * matching apps/web/src/lib/invites.ts), so an invite link opens the
          * website and the web flow completes the join. That is correct for the
          * recipient an invite targets — someone who does not have the app —
-         * but it means a recipient who *does* have Skylite installed still
+         * but it means a recipient who *does* have OpenSlate installed still
          * lands in a browser. Making the same link open the app requires
          * universal links: see SUBMIT.md "Universal links".
          *

@@ -4,7 +4,7 @@
  * picked date and slot, then closes the picker. Re-planning a slot replaces
  * its meal (repos.meals.upsertSlot), so there is nothing to clear first.
  */
-import type { MealType } from '@skylite/shared'
+import type { MealType } from '@openslate/shared'
 
 export interface PickerSlot {
   date: string

@@ -6,7 +6,7 @@
     "moduleResolution": "bundler",
     "paths": {
       "@/*": ["./src/*"],
-      "@skylite/shared": ["../../packages/shared/src"]
+      "@openslate/shared": ["../../packages/shared/src"]
     }
   },
   "include": ["**/*.ts", "**/*.tsx", ".expo/types/**/*.ts", "expo-env.d.ts"]
