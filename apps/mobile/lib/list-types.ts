@@ -98,3 +98,22 @@ export function listTypeFilterFromLabel(label: string | undefined): ListTypeFilt
   if (label === undefined) return null
   return LIST_TYPE_FILTERS.find((f) => LIST_TYPE_FILTER_LABELS[f] === label) ?? null
 }
+
+/**
+ * The filter to use after the lists changed, given the list the detail pane
+ * was showing (with its type at that time). When that list's type changed and
+ * the current filter would now hide it, returns 'all' so the pane keeps
+ * showing it instead of jumping to another list; otherwise `filter`.
+ */
+export function filterAfterTypeChange<T extends { id: string; list_type?: string | null }>(
+  lists: readonly T[],
+  filter: ListTypeFilter,
+  shown: { id: string; list_type?: string | null } | null
+): ListTypeFilter {
+  if (filter === 'all' || !shown) return filter
+  const now = lists.find((l) => l.id === shown.id)
+  if (!now) return filter // deleted: selectionAfterDelete handles it
+  const type = listTypeOf(now)
+  if (type === listTypeOf(shown) || type === filter) return filter
+  return 'all'
+}

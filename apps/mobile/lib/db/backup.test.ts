@@ -194,6 +194,10 @@ describe('BACKUP_TABLES', () => {
 describe('exportJson', () => {
   it('writes the envelope and every table, excluding device-specific kv and change_log', async () => {
     await seedRich(db)
+    // A Keychain holding real-looking PIN material, which must never reach the file.
+    const pinRecord = `pbkdf2-sha256$600000$${'a1'.repeat(16)}$${'b2'.repeat(32)}`
+    secure.store.set(SECURE_KEYS.pinHash, pinRecord)
+    secure.store.set(SECURE_KEYS.pinLockedUntil, '3:29000')
     const backup = await exportJson(db, { appVersion: '1.2.3', now: new Date('2026-12-05T10:00:00.000Z') })
     expect(backup.format).toBe(BACKUP_FORMAT)
     expect(backup.schemaVersion).toBe(SCHEMA_VERSION)
@@ -209,8 +213,13 @@ describe('exportJson', () => {
     expect(text).not.toContain('onboarding_complete')
     expect(text).not.toContain('backgrounded_at')
     expect(text).not.toContain('change_log')
-    // "shopping" (lists.list_type, v3) contains the letters p-i-n; no other value may.
-    expect(text.replaceAll('"shopping"', '""')).not.toContain('pin')
+    // No PIN material: no SECURE_KEYS name, no stored value, no PIN record.
+    for (const key of Object.values(SECURE_KEYS)) expect(text, key).not.toContain(key)
+    expect(text).not.toContain(pinRecord)
+    expect(text).not.toContain('a1a1a1a1')
+    expect(text).not.toContain('3:29000')
+    expect(text).not.toMatch(/pbkdf2/i)
+    expect(text).not.toMatch(/parental_pin/)
     expect(text).not.toContain('notification_prefs')
     expect(text).not.toContain('secure_reset')
   })

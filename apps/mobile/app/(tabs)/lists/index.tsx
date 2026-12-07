@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -27,6 +27,7 @@ import {
   LIST_TYPE_FILTERS,
   LIST_TYPE_FILTER_LABELS,
   LIST_TYPE_LABELS,
+  filterAfterTypeChange,
   filterListsByType,
   listTypeFilterFromLabel,
   listTypeFromLabel,
@@ -207,6 +208,22 @@ export default function ListsScreen() {
   const all = useMemo(() => lists ?? [], [lists]);
   const data = useMemo(() => filterListsByType(all, filter), [all, filter]);
   const ids = useMemo(() => data.map((l) => l.id), [data]);
+
+  // The list the detail pane showed after the last commit, with its type then.
+  // If its type changes while a filter would now hide it, show all lists so
+  // the pane keeps that list instead of jumping to another one.
+  const lastShown = useRef<{ id: string; list_type: string } | null>(null);
+  useEffect(() => {
+    const next = filterAfterTypeChange(all, filter, lastShown.current);
+    if (next !== filter) {
+      setFilter(next);
+      setSelectedId(lastShown.current?.id ?? null);
+      return;
+    }
+    const shownId = everSplit ? resolveSelection(ids, selectedId) : null;
+    const shown = shownId ? data.find((l) => l.id === shownId) : undefined;
+    lastShown.current = shown ? { id: shown.id, list_type: shown.list_type } : null;
+  }, [all, data, filter, ids, selectedId, everSplit]);
 
   const closeNewList = () => {
     setShowNewList(false);

@@ -5,6 +5,7 @@ import {
   LIST_TYPE_FILTERS,
   LIST_TYPE_ICONS,
   LIST_TYPE_LABELS,
+  filterAfterTypeChange,
   filterListsByType,
   groceriesTarget,
   isListType,
@@ -93,5 +94,24 @@ describe('Lists screen filter', () => {
     expect(listTypeFilterFromLabel('All')).toBe('all')
     expect(listTypeFilterFromLabel('Other')).toBe('other')
     expect(listTypeFilterFromLabel(undefined)).toBeNull()
+  })
+})
+
+describe('filterAfterTypeChange (split view keeps the shown list)', () => {
+  const lists = [L('a', 'todo'), L('b', 'shopping')]
+
+  it("switches to 'all' when the shown list's type changed and the filter would hide it", () => {
+    expect(filterAfterTypeChange(lists, 'shopping', { id: 'a', list_type: 'shopping' })).toBe('all')
+  })
+
+  it('keeps the filter otherwise', () => {
+    // The user changed the filter: the shown list's type did not change.
+    expect(filterAfterTypeChange(lists, 'shopping', { id: 'a', list_type: 'todo' })).toBe('shopping')
+    // Changed, but into the filtered type.
+    expect(filterAfterTypeChange(lists, 'todo', { id: 'a', list_type: 'shopping' })).toBe('todo')
+    expect(filterAfterTypeChange(lists, 'all', { id: 'a', list_type: 'shopping' })).toBe('all')
+    expect(filterAfterTypeChange(lists, 'shopping', null)).toBe('shopping')
+    // Deleted list: not this helper's job.
+    expect(filterAfterTypeChange(lists, 'other', { id: 'gone', list_type: 'other' })).toBe('other')
   })
 })

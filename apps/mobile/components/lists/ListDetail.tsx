@@ -146,7 +146,17 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
       ...LIST_TYPES.map((t) => ({
         text: t === listType ? `${LIST_TYPE_LABELS[t]} (current)` : LIST_TYPE_LABELS[t],
         onPress: () => {
-          if (t !== listType) updateList.mutate({ id, list_type: t });
+          if (t === listType) return;
+          updateList.mutate(
+            { id, list_type: t },
+            {
+              onError: (err) =>
+                Alert.alert(
+                  'Could not change the list type',
+                  err instanceof Error ? err.message : 'Please try again.'
+                ),
+            }
+          );
         },
       })),
       { text: 'Cancel', style: 'cancel' as const },

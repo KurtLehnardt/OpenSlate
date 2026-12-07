@@ -122,6 +122,10 @@ export default function RecipeDetailScreen() {
       return;
     }
 
+    // Lists not loaded (still loading, or the query failed): never offer to
+    // create a Groceries list, which could duplicate one that already exists.
+    if (lists === undefined) return;
+
     // Only shopping lists ever receive ingredients: never a to-do or other list.
     const target = groceriesTarget(lists);
     if (!target) {
@@ -163,6 +167,8 @@ export default function RecipeDetailScreen() {
   }
 
   const ingredients = parseIngredients(recipe.ingredients);
+  // Disabled while adding and until the lists have loaded.
+  const addDisabled = addingToList || lists === undefined;
   const instructions = parseInstructions(recipe.instructions);
 
   return (
@@ -240,12 +246,12 @@ export default function RecipeDetailScreen() {
       {/* Bottom action */}
       <View style={[styles.addToListWrapper, { paddingHorizontal: sidePadding(breakpoint) }]}>
       <TouchableOpacity
-        style={[styles.addToListButton, { backgroundColor: accent }, addingToList && styles.addToListDisabled]}
+        style={[styles.addToListButton, { backgroundColor: accent }, addDisabled && styles.addToListDisabled]}
         onPress={handleAddIngredientsToList}
-        disabled={addingToList}
+        disabled={addDisabled}
         accessibilityRole="button"
         accessibilityLabel="Add ingredients to shopping list"
-        accessibilityState={{ disabled: addingToList, busy: addingToList }}
+        accessibilityState={{ disabled: addDisabled, busy: addingToList }}
       >
         {addingToList ? (
           <ActivityIndicator size="small" color="#FFF" />
