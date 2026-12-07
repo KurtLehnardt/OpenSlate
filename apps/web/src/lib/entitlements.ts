@@ -8,6 +8,7 @@ import {
   type Entitlement,
   type SubscriptionRow,
 } from '@/lib/billing/entitlement'
+import { classifyMeteringError, logMeteringError } from '@/lib/billing/metering-errors'
 import type { Tier } from '@/lib/billing/tiers'
 
 /**
@@ -76,10 +77,18 @@ export async function getEntitlementUncached(householdId: string): Promise<Entit
   if (error) {
     // Fail closed. A database blip must not hand out paid features, and it must
     // not take the app down either.
-    console.error(
-      `[entitlements] subscription lookup failed for ${householdId}:`,
-      error.message
-    )
+    //
+    // A setup-class cause (missing table, bad key) gets its stable `[usage]`
+    // line so the real reason is in the log. The entitlement is unchanged.
+    const cls = classifyMeteringError(error)
+    if (cls && cls !== 'other') {
+      logMeteringError('look up subscription', error)
+    } else {
+      console.error(
+        `[entitlements] subscription lookup failed for ${householdId}:`,
+        error.message
+      )
+    }
     return entitlementFromRow(householdId, null, false)
   }
 

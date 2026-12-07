@@ -12,6 +12,7 @@
  * application code has one import to remember.
  */
 
+import { METERING_NOT_CONFIGURED, type MeteringSetupError } from './metering-errors'
 import {
   ENTITLING_STATUSES,
   TIER_LIMITS,
@@ -64,12 +65,14 @@ export interface UsageLimitError {
   readonly message: string
 }
 
-export type GateError = TierLimitError | UsageLimitError
+export type { MeteringSetupError }
+
+export type GateError = TierLimitError | UsageLimitError | MeteringSetupError
 
 export function isGateError(value: unknown): value is GateError {
   if (typeof value !== 'object' || value === null) return false
   const code = (value as { code?: unknown }).code
-  return code === 'TIER_LIMIT' || code === 'USAGE_LIMIT'
+  return code === 'TIER_LIMIT' || code === 'USAGE_LIMIT' || code === METERING_NOT_CONFIGURED
 }
 
 export interface SubscriptionRow {
