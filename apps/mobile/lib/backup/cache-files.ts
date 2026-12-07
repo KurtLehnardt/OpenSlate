@@ -32,6 +32,14 @@ export function writeCacheFile(name: string, text: string): File {
   return file
 }
 
+/** The app's tmp folder, found from the Caches uri (<container>/Library/Caches). Null when it does not look like that. */
+export function tmpDirUri(cacheUri: string): string | null {
+  const m = /^(.*)\/Library\/Caches\/?$/.exec(cacheUri)
+  return m ? `${m[1]}/tmp` : null
+}
+
+const uriName = (e: File | Directory) => e.uri.replace(/\/+$/, '').split('/').pop() ?? ''
+
 function sweepDir(dir: Directory, match: (name: string) => boolean): number {
   if (!dir.exists) return 0
   let n = 0
@@ -42,13 +50,26 @@ function sweepDir(dir: Directory, match: (name: string) => boolean): number {
 }
 
 /**
- * Delete every cached backup copy: Caches/openslate-backup-*.json and
- * Caches/DocumentPicker/*.json. Resolves how many files were deleted; throws
- * only if a folder cannot be listed.
+ * Delete what the app left in its temporary folders:
+ *   - Caches/openslate-backup-*.json (share copies),
+ *   - EVERY file in Caches/DocumentPicker (restore files and picked reward
+ *     pictures; the picker copies any type there),
+ *   - every file in tmp/<bundle id>-Inbox (iOS copies for the file picker).
+ * Resolves how many files were deleted; throws only if a folder cannot be
+ * listed.
  */
 export function sweepBackupCacheFiles(): number {
-  return (
+  let n =
     sweepDir(Paths.cache, (name) => BACKUP_CACHE_FILE.test(name)) +
-    sweepDir(new Directory(Paths.cache, PICKER_CACHE_DIR), (name) => /\.json$/i.test(name))
-  )
+    sweepDir(new Directory(Paths.cache, PICKER_CACHE_DIR), () => true)
+  const tmp = tmpDirUri(Paths.cache.uri)
+  if (tmp) {
+    const tmpDir = new Directory(tmp)
+    if (tmpDir.exists) {
+      for (const entry of tmpDir.list()) {
+        if (entry instanceof Directory && /-Inbox$/.test(uriName(entry))) n += sweepDir(entry, () => true)
+      }
+    }
+  }
+  return n
 }

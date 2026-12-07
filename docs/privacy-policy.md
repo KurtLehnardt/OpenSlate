@@ -28,7 +28,7 @@ Contents:
 - The developer runs no server for this app, and the app sends nothing to the developer. The developer sees only what someone chooses to post in a GitHub issue and, if you turned on Share With App Developers in iOS, the crash reports and usage statistics Apple provides.
 - No analytics, no advertising, no tracking, no crash reporting, no remote push notifications.
 - Reminders are scheduled on the device itself.
-- The app contacts the internet only when you ask it to (a link you tap, or a reward picture address you type). The full list is in [What the app sends over the network](#what-the-app-sends-over-the-network).
+- The app contacts the internet only when you ask it to (a link you tap, or a reward picture address saved by an earlier version of the app or a restored backup). Reward pictures you choose from your device stay on the device; a restored backup only refers to them. The full list is in [What the app sends over the network](#what-the-app-sends-over-the-network).
 - You can erase everything at any time.
 
 ### What the app stores on your device
@@ -38,7 +38,7 @@ You type all of this in yourself. None of it is collected from anywhere else.
 - **Household:** household name, time zone, and optional sleep hours.
 - **Family members:** each member's name, role (admin, member or child) and color. Names can be real names, including children's names.
 - **Calendar events:** title, notes, start and end time, a free-text location, reminder time, repeat rule.
-- **Tasks and rewards:** task titles, notes, categories, repeat rules, star values, who completed what and when, reward titles, notes, star costs, an optional reward picture address, and redemptions.
+- **Tasks and rewards:** task titles, notes, categories, repeat rules, star values, who completed what and when, reward titles, notes, star costs, an optional reward picture (a built-in icon, or a picture you chose from your device, kept in the app's own storage on the device), and redemptions.
 - **Lists:** list names and list items.
 - **Meals and recipes:** meal plan entries, recipe titles, descriptions, ingredients, instructions and tags.
 - **Pantry:** item names, quantities, units, categories and expiry dates.
@@ -69,7 +69,7 @@ The database is a SQLite file named `openslate.db` in the app's private storage,
 | Notifications | Local reminders and the daily task summary | Only when you turn a notification option on |
 | Face ID | Confirm it is you for "Forgot PIN?" | Only when you tap "Forgot PIN?" |
 
-The app does not use your location, camera, photo library, microphone, contacts, device calendar, health data, or advertising identifier, and it does not ask for those permissions. Choosing a backup file to restore uses the iOS file picker, which gives the app only the file you pick.
+The app does not use your location, camera, photo library, microphone, contacts, device calendar, health data, or advertising identifier, and it does not ask for those permissions. Choosing a backup file to restore, or a picture for a reward, uses the iOS file picker, which gives the app only the file you pick.
 
 ### What the app sends over the network
 
@@ -77,7 +77,7 @@ Today the app makes network requests only in these cases. All are started by you
 
 1. **Report an issue** (Settings, About). You fill in a short form. If you tap the button to open GitHub, the app opens `github.com/KurtLehnardt/OpenSlate/issues/new` in an in-app browser with your text already filled in. The text is part of the page address, so GitHub receives it when the page loads, even before you press Submit. The issue is created, and made public in this open-source repository, only when you press Submit on GitHub. The form also includes a diagnostics block that you can read and edit before you open GitHub: app version and build, iOS version, "iPhone" or "iPad", database schema number, theme name, and feature switches (all "off" today). It contains none of your household data. You can use the Share button instead, which hands the same text to the iOS share sheet and sends nothing by itself. GitHub's own privacy statement applies to anything you send to GitHub.
 2. **Privacy Policy link** (Settings, About). Opens this document on GitHub in your browser.
-3. **Reward picture address.** If you type an image web address when creating a reward, the app downloads that picture from that address to show a thumbnail. The server that hosts the picture can see your device's IP address and that request. Leave the field blank to avoid this. A restored backup that contains such an address will also load it.
+3. **Reward picture address (older rewards only).** The reward form no longer accepts a web address. A reward made by an earlier version, or restored from a backup, can still hold one. The app then downloads that picture from that address to show a thumbnail, and the server that hosts the picture can see your device's IP address and that request. Pictures you choose from your device and the built-in icons make no network request.
 
 That is the complete list. In particular, the app:
 
@@ -90,7 +90,7 @@ The source repository still contains older code from an earlier cloud-based desi
 
 ### Backups
 
-- "Back up now" (Settings, Backup & Restore) writes one JSON file with your household data (everything in the list above except the PIN, the lockout state, notification settings, theme, and the random device identifier) and opens the iOS share sheet. **You** choose where it goes: Files, iCloud Drive, AirDrop, Mail, another app, or nowhere.
+- "Back up now" (Settings, Backup & Restore) writes one JSON file with your household data (everything in the list above except the PIN, the lockout state, notification settings, theme, and the random device identifier) and opens the iOS share sheet. Reward pictures you chose from your device are not included in a backup, only a reference to them, so after a restore on another device, or on this one after Erase all data, those rewards show a default icon. **You** choose where it goes: Files, iCloud Drive, AirDrop, Mail, another app, or nowhere.
 - **The backup file is not encrypted.** It contains names (including children's names), events, tasks and other family information in plain text. Anyone who gets the file can read it. Store and share it carefully.
 - OpenSlate keeps a temporary copy in the app's cache folder while the share sheet is open and deletes it afterwards. Erase all data also sweeps any copy left behind by a crash.
 - "Restore from backup" reads a JSON file you pick and replaces the data on the device. A restore also clears the PIN, so you set it again.
@@ -100,7 +100,7 @@ The source repository still contains older code from an earlier cloud-based desi
 ### Erasing your data, and how long data is kept
 
 - OpenSlate keeps your data until you delete it or delete the app. There is no time limit and no automatic upload.
-- **Erase all data** (Settings, Backup & Restore) deletes every row of every table, the device settings, the local change log, the cached backup copies, all scheduled notifications, and every PIN item in the Keychain (PIN hash, wrong-attempt count, lockout timer, reset notice). The app then returns to setup. In the database only the random device identifier is kept, and it never leaves the device. Notifications already delivered stay in Notification Center until you clear them, and iOS may keep cached copies of reward pictures until you delete the app.
+- **Erase all data** (Settings, Backup & Restore) deletes every row of every table, the device settings, the local change log, the cached backup copies, every reward picture you chose from your device, all scheduled notifications, and every PIN item in the Keychain (PIN hash, wrong-attempt count, lockout timer, reset notice). The app then returns to setup. In the database only the random device identifier is kept, and it never leaves the device. Notifications already delivered stay in Notification Center until you clear them, and iOS may keep cached copies of reward pictures that came from a web address until you delete the app.
 - **Deleting the app** removes the database. iOS can keep Keychain items after an app is deleted, so run **Erase all data** before you delete the app. The app handles this: the first time it starts with a new database, it deletes any OpenSlate PIN items left in the Keychain from an earlier install, and checks that they are gone, before it lets you set a PIN. If the Keychain is locked at that moment, the app retries on the next launch.
 - Backup files you made are yours. Delete them wherever you saved them.
 - Nothing is stored anywhere else, so there is nothing for the developer to delete on your behalf.
@@ -115,7 +115,7 @@ The source repository still contains older code from an earlier cloud-based desi
 ### What the developer receives, and third parties
 
 - The app sends nothing to the developer. There is no developer server, no database and no log. The developer sees only what someone chooses to post in a GitHub issue and, if you turned on Share With App Developers in iOS, the crash reports and usage statistics Apple provides.
-- The app has no third-party services of its own. The only outside parties are the ones you choose to use yourself: GitHub when you open or submit an issue, Apple if you share analytics with developers, the web host of a reward picture address you type, and whatever service you pick when you share a backup file.
+- The app has no third-party services of its own. The only outside parties are the ones you choose to use yourself: GitHub when you open or submit an issue, Apple if you share analytics with developers, the web host of a reward picture address saved by an earlier version, and whatever service you pick when you share a backup file.
 - Apple provides the operating system, the App Store, iCloud and notifications on your device. Apple's privacy terms apply to those.
 - We do not sell or share your information, because we do not have it.
 

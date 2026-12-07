@@ -9,7 +9,7 @@ vi.mock('expo-secure-store', () => ({
   setItemAsync: async (key: string, value: string) => void secure.store.set(key, value),
 }))
 
-const { backupFlow, eraseFlow, restoreFlow, NOT_ADMIN_TITLE, ERASE_SECURE_FAILED } = await import('./flows')
+const { backupFlow, eraseFlow, restoreFlow, NOT_ADMIN_TITLE, ERASE_SECURE_FAILED, ERASE_CACHES_FAILED } = await import('./flows')
 const { ADMIN_ACCESS_EXPIRED_TITLE } = await import('../pin-guard')
 const { exportJson } = await import('../db/backup')
 const { KV_KEYS, kvGet } = await import('../db/kv')
@@ -107,6 +107,40 @@ describe('restoreFlow', () => {
       'alert:Restore complete',
     ])
     expect(String(ui.confirm.mock.calls[0][1])).toMatch(/1 members/)
+    expect(await householdName()).toBe('From backup')
+  })
+
+  it('runs afterRestore once the data is replaced, and never when the restore is cancelled', async () => {
+    await seed()
+    const seen: (string | undefined)[] = []
+    const after = vi.fn(async () => {
+      seen.push(await householdName() ?? undefined)
+    })
+    const ok = restoreDeps(makeUi({ confirm: [true] }), await backupText())
+    await restoreFlow({ ...ok, afterRestore: after }, { requireAdmin: true, pin: true })
+    expect(after).toHaveBeenCalledOnce()
+    expect(seen).toEqual(['From backup'])
+
+    const cancelled = vi.fn(async () => undefined)
+    const no = restoreDeps(makeUi({ confirm: [false] }), await backupText())
+    expect(await restoreFlow({ ...no, afterRestore: cancelled }, { requireAdmin: true, pin: true })).toBeNull()
+    expect(cancelled).not.toHaveBeenCalled()
+  })
+
+  it('a failing afterRestore is reported but the restore still completes', async () => {
+    await seed()
+    const err = new Error('disk')
+    const onError = vi.fn()
+    const deps = {
+      ...restoreDeps(makeUi({ confirm: [true] }), await backupText()),
+      afterRestore: vi.fn(async () => {
+        throw err
+      }),
+      onError,
+    }
+    expect(await restoreFlow(deps, { requireAdmin: true, pin: true })).not.toBeNull()
+    expect(onError).toHaveBeenCalledWith(err)
+    expect(calls.at(-1)).toBe('alert:Restore complete')
     expect(await householdName()).toBe('From backup')
   })
 
@@ -331,6 +365,24 @@ describe('eraseFlow', () => {
       del.mockRestore()
       warn.mockRestore()
     }
+  })
+})
+
+describe('eraseFlow temporary files', () => {
+  it('tells the user when temporary files could not be deleted', async () => {
+    await seed()
+    const ui = makeUi({ confirm: [true, true] })
+    const deps = {
+      ...ui,
+      getDb: async () => db,
+      cancelNotifications: vi.fn(async () => undefined),
+      sweepCaches: vi.fn(() => {
+        throw new Error('EACCES')
+      }),
+    }
+    const result = await eraseFlow(deps, { stale: false })
+    expect(result?.cachesSwept).toBe(false)
+    expect(ui.alert).toHaveBeenCalledWith('Some files remain', ERASE_CACHES_FAILED)
   })
 })
 

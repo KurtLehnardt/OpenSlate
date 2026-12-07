@@ -53,50 +53,69 @@ vi.mock('expo-file-system', () => {
       return out
     }
   }
-  return { File, Directory, Paths: { cache: new Directory('/cache') } }
+  return { File, Directory, Paths: { cache: new Directory('/app/Library/Caches') } }
 })
 
-const { deleteFileQuietly, sweepBackupCacheFiles, writeCacheFile } = await import('./cache-files')
+const { deleteFileQuietly, sweepBackupCacheFiles, tmpDirUri, writeCacheFile } = await import('./cache-files')
 
 beforeEach(() => {
   fs.files.clear()
   fs.dirs.clear()
-  fs.dirs.add('/cache')
+  fs.dirs.add('/app/Library/Caches')
   fs.failList = false
 })
 
 describe('cache files', () => {
   it('writeCacheFile replaces an earlier copy', () => {
-    fs.files.set('/cache/openslate-backup-2026-12-06.json', 'old')
+    fs.files.set('/app/Library/Caches/openslate-backup-2026-12-06.json', 'old')
     const f = writeCacheFile('openslate-backup-2026-12-06.json', 'new')
-    expect(f.uri).toBe('/cache/openslate-backup-2026-12-06.json')
+    expect(f.uri).toBe('/app/Library/Caches/openslate-backup-2026-12-06.json')
     expect(fs.files.get(f.uri)).toBe('new')
   })
 
   it('deleteFileQuietly deletes, and never throws for a missing file', () => {
-    fs.files.set('/cache/DocumentPicker/a.json', '{}')
-    expect(deleteFileQuietly('/cache/DocumentPicker/a.json')).toBe(true)
+    fs.files.set('/app/Library/Caches/DocumentPicker/a.json', '{}')
+    expect(deleteFileQuietly('/app/Library/Caches/DocumentPicker/a.json')).toBe(true)
     expect(fs.files.size).toBe(0)
-    expect(deleteFileQuietly('/cache/DocumentPicker/a.json')).toBe(true)
+    expect(deleteFileQuietly('/app/Library/Caches/DocumentPicker/a.json')).toBe(true)
   })
 
-  it('sweeps backup copies and picker copies, and nothing else', () => {
-    fs.dirs.add('/cache/DocumentPicker')
-    fs.dirs.add('/cache/other')
-    const keep = ['/cache/image.png', '/cache/notes.json', '/cache/DocumentPicker/photo.png', '/cache/other/openslate-backup-x.json']
+  it('sweeps backup copies, every picker copy and the tmp Inbox, and nothing else', () => {
+    fs.dirs.add('/app/Library/Caches/DocumentPicker')
+    fs.dirs.add('/app/Library/Caches/other')
+    fs.dirs.add('/app/tmp')
+    fs.dirs.add('/app/tmp/com.example.app-Inbox')
+    fs.dirs.add('/app/tmp/unrelated')
+    const keep = [
+      '/app/Library/Caches/image.png',
+      '/app/Library/Caches/notes.json',
+      '/app/Library/Caches/other/openslate-backup-x.json',
+      '/app/tmp/loose.png',
+      '/app/tmp/unrelated/a.png',
+    ]
     const gone = [
-      '/cache/openslate-backup-2026-12-01.json',
-      '/cache/OPENSLATE-BACKUP-2026-12-02.JSON',
-      '/cache/DocumentPicker/9F2C.json',
-      '/cache/DocumentPicker/backup.JSON',
+      '/app/Library/Caches/openslate-backup-2026-12-01.json',
+      '/app/Library/Caches/OPENSLATE-BACKUP-2026-12-02.JSON',
+      '/app/Library/Caches/DocumentPicker/9F2C.json',
+      '/app/Library/Caches/DocumentPicker/backup.JSON',
+      '/app/Library/Caches/DocumentPicker/photo.png',
+      '/app/Library/Caches/DocumentPicker/IMG_0001.HEIC',
+      '/app/tmp/com.example.app-Inbox/picked.jpg',
     ]
     for (const p of [...keep, ...gone]) fs.files.set(p, 'x')
     expect(sweepBackupCacheFiles()).toBe(gone.length)
     expect([...fs.files.keys()].sort()).toEqual([...keep].sort())
   })
 
+  it('finds the tmp folder from the Caches folder', () => {
+    expect(tmpDirUri('file:///var/mobile/Containers/Data/Application/ABC/Library/Caches/')).toBe(
+      'file:///var/mobile/Containers/Data/Application/ABC/tmp'
+    )
+    expect(tmpDirUri('/elsewhere')).toBeNull()
+  })
+
   it('works when the picker folder does not exist', () => {
-    fs.files.set('/cache/openslate-backup-2026-12-01.json', 'x')
+    fs.files.set('/app/Library/Caches/openslate-backup-2026-12-01.json', 'x')
     expect(sweepBackupCacheFiles()).toBe(1)
   })
 

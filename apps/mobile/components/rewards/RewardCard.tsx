@@ -1,7 +1,8 @@
 import React from 'react'
-import { View, Text, TouchableOpacity, Image, StyleSheet } from 'react-native'
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
+import { RewardImage } from './RewardImage'
 
 interface RewardCardProps {
   title: string
@@ -35,17 +36,9 @@ function RewardCardComponent({
       accessibilityRole="summary"
       accessibilityLabel={`Reward: ${title}, costs ${starCost} stars${!canAfford ? ', insufficient stars' : ''}`}
     >
-      {imageUrl ? (
-        <Image
-          source={{ uri: imageUrl }}
-          style={styles.image}
-          accessibilityLabel={`Image for ${title}`}
-        />
-      ) : (
-        <View style={styles.imagePlaceholder}>
-          <Ionicons name="gift" size={28} color={colors.warning} />
-        </View>
-      )}
+      <View style={styles.image}>
+        <RewardImage key={imageUrl ?? ''} value={imageUrl} size={80} label={`Image for ${title}`} />
+      </View>
 
       <View style={styles.info}>
         <Text style={styles.title} numberOfLines={1}>
@@ -105,17 +98,7 @@ const styles = StyleSheet.create({
   image: {
     width: 80,
     height: 80,
-    borderRadius: 8,
     margin: 12,
-  },
-  imagePlaceholder: {
-    width: 80,
-    height: 80,
-    borderRadius: 8,
-    margin: 12,
-    backgroundColor: '#FEF3C7',
-    justifyContent: 'center',
-    alignItems: 'center',
   },
   info: {
     flex: 1,

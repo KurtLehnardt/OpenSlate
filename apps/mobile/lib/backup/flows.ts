@@ -147,6 +147,11 @@ export interface RestoreDeps extends GateDeps, FlowUi {
   readText(uri: string): Promise<string>
   /** Never throws. */
   deleteFile(uri: string): void
+  /**
+   * Runs once after the data was replaced (the app deletes reward pictures
+   * no restored reward names). A failure is reported to onError and ignored.
+   */
+  afterRestore?(d: Driver): Promise<unknown>
   onError?(err: unknown): void
 }
 
@@ -185,6 +190,11 @@ export async function restoreFlow(deps: RestoreDeps, gate: Gate): Promise<Import
     if (!(await stillAllowed(deps, gate))) return null
 
     const result = await importBackup(d, checked)
+    try {
+      await deps.afterRestore?.(d)
+    } catch (err) {
+      deps.onError?.(err)
+    }
     await deps.alert(
       'Restore complete',
       result.secureCleared
@@ -207,13 +217,18 @@ export interface EraseDeps extends GateDeps, FlowUi, Required<Pick<EraseOptions,
   onError?(err: unknown): void
 }
 
+export const ERASE_CACHES_FAILED =
+  'All data was erased, but some temporary files (backup copies or picked pictures) could not be deleted. ' +
+  'They are removed when iOS clears the cache, or when you delete the app.'
+
 export const ERASE_SECURE_FAILED =
   'All data was erased, but the Security PIN could not be removed from this iPad (it may be locked). ' +
   'It will be removed automatically the next time OpenSlate starts; until then a new PIN cannot be set.'
 
 /**
  * Gate -> two confirmations -> admin re-check -> eraseAll. A Keychain that
- * kept the PIN is reported with a visible alert before resolving. Resolves
+ * kept the PIN, or temporary files that could not be deleted, are reported
+ * with a visible alert before resolving. Resolves
  * the erase result, or null when cancelled, denied or failed.
  */
 export async function eraseFlow(deps: EraseDeps, opts: { stale: boolean }): Promise<EraseResult | null> {
@@ -241,6 +256,7 @@ export async function eraseFlow(deps: EraseDeps, opts: { stale: boolean }): Prom
       sweepCaches: deps.sweepCaches,
     })
     if (!result.secureCleared) await deps.alert('PIN not removed yet', ERASE_SECURE_FAILED)
+    if (!result.cachesSwept) await deps.alert('Some files remain', ERASE_CACHES_FAILED)
     return result
   } catch (err) {
     deps.onError?.(err)
