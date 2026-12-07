@@ -2,6 +2,8 @@ export { parseRecipeText, durationToMinutes, type ParsedRecipeText } from './tex
 export {
   suggestTags,
   COMMON_RECIPE_TAGS,
+  DIETARY_TAGS,
+  isDietaryTag,
   type CommonRecipeTag,
   type TaggableRecipe,
 } from './tags'

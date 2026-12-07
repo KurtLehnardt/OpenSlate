@@ -4,13 +4,14 @@
   "private": true,
   "scripts": {
     "dev": "node scripts/copy-ocr-assets.mjs && next dev",
-    "build": "node scripts/copy-ocr-assets.mjs && next build",
+    "build": "node scripts/copy-ocr-assets.mjs && node scripts/check-ocr-assets.mjs && next build",
     "start": "next start",
     "lint": "eslint",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
     "test:e2e:headed": "playwright test --headed",
-    "postinstall": "node scripts/copy-ocr-assets.mjs"
+    "postinstall": "node scripts/copy-ocr-assets.mjs",
+    "prebuild": "node scripts/copy-ocr-assets.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.125.0",

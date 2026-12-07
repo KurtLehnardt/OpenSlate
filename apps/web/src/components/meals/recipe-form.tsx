@@ -98,6 +98,9 @@ export function RecipeForm({
   const [isScanning, startScanning] = useTransition()
   const [scanMethod, setScanMethod] = useState<'ai' | 'ocr'>('ai')
   const ocr = useOcrScan()
+  // Whether the OCR run started as the AI fallback (the photo was then already sent to the server).
+  const [ocrAfterAi, setOcrAfterAi] = useState(false)
+  const methodRefs = useRef<Record<'ai' | 'ocr', HTMLButtonElement | null>>({ ai: null, ocr: null })
   const ocrRunning = ocr.state.kind === 'running'
   const scanInputRef = useRef<HTMLInputElement>(null)
 
@@ -144,6 +147,7 @@ export function RecipeForm({
         toast.error('Please select an image')
         return
       }
+      setOcrAfterAi(false)
       void ocr.start(file)
       return
     }
@@ -190,6 +194,7 @@ export function RecipeForm({
       if (decision.fallback) {
         // The AI path failed or is unavailable: read the photo on this device instead.
         toast.info(decision.message)
+        setOcrAfterAi(true)
         void ocr.start(file)
       } else {
         toast.error(decision.message || 'Failed to scan recipe from photo')
@@ -321,6 +326,10 @@ export function RecipeForm({
     })
   }
 
+  // While a scan is in flight the mode tabs are locked, so the manual form and the
+  // review screen can never show together.
+  const busyScanning = isScanning || ocrRunning
+
   // Drag-and-drop handlers for scan mode
   const [isDragOver, setIsDragOver] = useState(false)
 
@@ -337,6 +346,8 @@ export function RecipeForm({
   function handleDrop(e: React.DragEvent) {
     e.preventDefault()
     setIsDragOver(false)
+    // One photo at a time: ignore a drop while a scan is running.
+    if (busyScanning) return
     const file = e.dataTransfer.files[0]
     if (file) handleScanFile(file)
   }
@@ -362,6 +373,7 @@ export function RecipeForm({
             key={ocr.state.text}
             text={ocr.state.text}
             householdId={householdId}
+            photoSentToServer={ocrAfterAi}
             onSaved={() => {
               ocr.reset()
               onSaved()
@@ -376,7 +388,8 @@ export function RecipeForm({
             <button
               type="button"
               onClick={() => setMode('scan')}
-              className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-medium transition-colors ${
+              disabled={busyScanning}
+              className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-medium transition-colors disabled:opacity-50 ${
                 mode === 'scan'
                   ? 'bg-primary text-primary-foreground'
                   : 'bg-transparent text-muted-foreground hover:bg-muted'
@@ -388,7 +401,8 @@ export function RecipeForm({
             <button
               type="button"
               onClick={() => setMode('paste')}
-              className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-medium transition-colors ${
+              disabled={busyScanning}
+              className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-medium transition-colors disabled:opacity-50 ${
                 mode === 'paste'
                   ? 'bg-primary text-primary-foreground'
                   : 'bg-transparent text-muted-foreground hover:bg-muted'
@@ -400,7 +414,8 @@ export function RecipeForm({
             <button
               type="button"
               onClick={() => setMode('manual')}
-              className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-medium transition-colors ${
+              disabled={busyScanning}
+              className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-medium transition-colors disabled:opacity-50 ${
                 mode === 'manual'
                   ? 'bg-primary text-primary-foreground'
                   : 'bg-transparent text-muted-foreground hover:bg-muted'
@@ -415,7 +430,25 @@ export function RecipeForm({
         {/* Scan mode — photo upload */}
         {mode === 'scan' && !recipe && ocr.state.kind !== 'done' && (
           <div className="space-y-4">
-            <div role="radiogroup" aria-label="Scan method" className="grid grid-cols-2 gap-2">
+            <div
+              role="radiogroup"
+              aria-label="Scan method"
+              className="grid grid-cols-2 gap-2"
+              onKeyDown={(e) => {
+                if (busyScanning) return
+                const order = ['ai', 'ocr'] as const
+                const i = order.indexOf(scanMethod)
+                let next: number | null = null
+                if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = (i + 1) % order.length
+                else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = (i - 1 + order.length) % order.length
+                else if (e.key === 'Home') next = 0
+                else if (e.key === 'End') next = order.length - 1
+                if (next === null) return
+                e.preventDefault()
+                setScanMethod(order[next])
+                methodRefs.current[order[next]]?.focus()
+              }}
+            >
               {(
                 [
                   ['ai', 'Scan with AI', 'Sends the photo to the AI service'],
@@ -424,10 +457,14 @@ export function RecipeForm({
               ).map(([value, title, hint]) => (
                 <button
                   key={value}
+                  ref={(el) => {
+                    methodRefs.current[value] = el
+                  }}
                   type="button"
                   role="radio"
                   aria-checked={scanMethod === value}
-                  disabled={isScanning || ocrRunning}
+                  tabIndex={scanMethod === value ? 0 : -1}
+                  disabled={busyScanning}
                   onClick={() => setScanMethod(value)}
                   className={`rounded-lg border p-2 text-left transition-colors disabled:opacity-50 ${
                     scanMethod === value ? 'border-primary bg-primary/5' : 'border-input hover:bg-muted'
@@ -474,8 +511,10 @@ export function RecipeForm({
                   />
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  Reading happens on this device; the photo is not uploaded. The first time downloads about 7 MB
-                  of reading data from this site, then it is kept for next time.
+                  {ocrAfterAi
+                    ? 'The AI scan ran first, so the photo was already sent to the server and the AI provider. It is now being read again on this device.'
+                    : 'Reading happens on this device; the photo is not uploaded.'}{' '}
+                  The first time downloads about 7 MB of reading data from this site, then it is kept for next time.
                 </p>
                 <Button type="button" variant="outline" onClick={ocr.cancel} className="min-h-[44px]">
                   Cancel
@@ -501,7 +540,7 @@ export function RecipeForm({
                   <div className="text-center">
                     <p className="text-sm font-medium">Scanning recipe...</p>
                     <p className="text-xs text-muted-foreground mt-1">AI is reading your recipe photo</p>
-                    <p className="text-xs text-muted-foreground">If the AI is unavailable, the photo is read on this device instead.</p>
+                    <p className="text-xs text-muted-foreground">The photo is sent to the AI service. If that fails, it is read on this device instead.</p>
                   </div>
                 </>
               ) : (
@@ -538,7 +577,7 @@ export function RecipeForm({
         )}
 
         {/* Paste mode */}
-        {mode === 'paste' && !recipe && (
+        {mode === 'paste' && !recipe && ocr.state.kind !== 'done' && (
           <div className="space-y-4">
             {pasteError && (
               <div className="rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">
@@ -579,7 +618,7 @@ export function RecipeForm({
         )}
 
         {/* Manual mode (existing form) */}
-        {(mode === 'manual' || recipe) && (
+        {(mode === 'manual' || recipe) && ocr.state.kind !== 'done' && !ocrRunning && (
           <>
             <div className="space-y-4">
               {/* Title */}

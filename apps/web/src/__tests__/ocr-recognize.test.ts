@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { OCR_PATHS } from '@/lib/ocr/config'
+import { OCR_ASSET_VERSION, OCR_PATHS } from '@/lib/ocr/config'
 import { OcrError, ocrErrorMessage } from '@/lib/ocr/errors'
 import {
   assessOcrText,
@@ -64,9 +64,9 @@ describe('recognizeText (tesseract.js mocked)', () => {
     const loadTesseract = async () => fakeTesseract(async () => ({ data: { text: 'hello', confidence: 90 } }), captured)
     await recognizeText(blob, { loadTesseract })
     expect(captured.options).toMatchObject({
-      workerPath: '/ocr/worker.min.js',
-      corePath: '/ocr/core',
-      langPath: '/ocr/lang',
+      workerPath: `/ocr/${OCR_ASSET_VERSION}/worker.min.js`,
+      corePath: `/ocr/${OCR_ASSET_VERSION}/core`,
+      langPath: `/ocr/${OCR_ASSET_VERSION}/lang`,
       workerBlobURL: false,
       gzip: true,
       cacheMethod: 'write',
@@ -149,7 +149,49 @@ describe('ocrErrorMessage', () => {
 
 describe('no third party hosts for OCR assets', () => {
   it('OCR_PATHS are all same-origin absolute paths', () => {
-    for (const v of Object.values(OCR_PATHS)) expect(v).toMatch(/^\/ocr\//)
+    for (const v of Object.values(OCR_PATHS)) expect(v).toMatch(/^\/ocr\/\d+\.\d+\.\d+\//)
+  })
+
+  it('the asset version matches the pinned tesseract.js dependency and the installed package', () => {
+    const pkg = JSON.parse(readFileSync(join(__dirname, '..', '..', 'package.json'), 'utf8'))
+    expect(pkg.dependencies['tesseract.js']).toBe(OCR_ASSET_VERSION)
+    const installed = JSON.parse(readFileSync(join(__dirname, '..', '..', '..', '..', 'node_modules', 'tesseract.js', 'package.json'), 'utf8'))
+    expect(installed.version).toBe(OCR_ASSET_VERSION)
+  })
+
+  it('the build is wired to copy and check the assets', () => {
+    const web = JSON.parse(readFileSync(join(__dirname, '..', '..', 'package.json'), 'utf8'))
+    const root = JSON.parse(readFileSync(join(__dirname, '..', '..', '..', '..', 'package.json'), 'utf8'))
+    expect(web.scripts.postinstall).toContain('copy-ocr-assets')
+    expect(web.scripts.prebuild).toContain('copy-ocr-assets')
+    expect(web.scripts.build).toContain('copy-ocr-assets')
+    expect(web.scripts.build).toContain('check-ocr-assets')
+    // The root build (what Vercel runs) must go through the web package script, not call next directly.
+    expect(root.scripts.build).toContain('@skylite/web')
+    expect(root.scripts.build).not.toMatch(/\bnext build\b/)
+    const config = readFileSync(join(__dirname, '..', '..', 'next.config.ts'), 'utf8')
+    expect(config).toContain('PHASE_PRODUCTION_BUILD')
+    expect(config).toContain('check-ocr-assets.mjs')
+  })
+
+  it('the check script fails the build when a runtime file is missing', async () => {
+    const { execFileSync } = await import('node:child_process')
+    const { mkdtempSync, mkdirSync, copyFileSync, writeFileSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const scripts = join(__dirname, '..', '..', 'scripts')
+    // A throwaway apps/web-shaped tree: scripts/ plus an empty public/ocr/<version>.
+    const tmp = mkdtempSync(join(tmpdir(), 'ocr-check-'))
+    mkdirSync(join(tmp, 'scripts'))
+    for (const f of ['check-ocr-assets.mjs', 'ocr-assets.json']) copyFileSync(join(scripts, f), join(tmp, 'scripts', f))
+    mkdirSync(join(tmp, 'public', 'ocr', OCR_ASSET_VERSION), { recursive: true })
+    writeFileSync(join(tmp, 'public', 'ocr', OCR_ASSET_VERSION, 'worker.min.js'), 'x')
+    let failed = false
+    try {
+      execFileSync(process.execPath, [join(tmp, 'scripts', 'check-ocr-assets.mjs')], { stdio: 'pipe' })
+    } catch (e) {
+      failed = (e as { status?: number }).status === 1
+    }
+    expect(failed).toBe(true)
   })
 
   it('no source file under lib/ocr or components/meals names a CDN host', () => {

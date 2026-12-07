@@ -3,8 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "cd apps/web && next dev --webpack",
-    "build": "cd apps/web && next build",
+    "dev": "cd apps/web && node scripts/copy-ocr-assets.mjs && next dev --webpack",
+    "build": "pnpm --filter @skylite/web build",
     "start": "cd apps/web && next start",
     "lint": "eslint"
   },

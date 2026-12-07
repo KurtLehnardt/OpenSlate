@@ -7,6 +7,7 @@
  */
 import {
   COMMON_RECIPE_TAGS,
+  isDietaryTag,
   parseRecipeText,
   splitIngredientLine,
   suggestTags,
@@ -14,6 +15,12 @@ import {
 } from '@skylite/shared'
 
 export const MAX_TAG_LENGTH = 30
+
+/**
+ * Stored in recipes.source. The recipes.source check constraint (migration
+ * 00006) allows only 'manual', 'ai_generated' and 'imported'.
+ */
+export const IMPORT_SOURCE = 'imported' as const
 
 export interface ReviewState {
   /** Recognized text, editable. */
@@ -28,6 +35,11 @@ export interface ReviewState {
   selectedTags: string[]
   /** Tags added by the user that are not in the common list. */
   addedTags: string[]
+  /**
+   * Dietary tags (Vegetarian, Vegan, Gluten-free) the parser suggests. They are
+   * shown but never pre-selected: the user must check and turn them on.
+   */
+  dietSuggestions: string[]
   warnings: string[]
   /** The user changed parsed fields by hand since the last parse. */
   edited: boolean
@@ -74,8 +86,9 @@ export function initReviewState(rawText: string): ReviewState {
     servings: parsed.servings ?? '',
     prepTime: parsed.prepTime ?? '',
     cookTime: parsed.cookTime ?? '',
-    selectedTags: suggested,
+    selectedTags: suggested.filter((t) => !isDietaryTag(t)),
     addedTags: [],
+    dietSuggestions: suggested.filter(isDietaryTag),
     warnings: parsed.warnings,
     edited: false,
   }
@@ -150,6 +163,11 @@ export function availableTags(state: Pick<ReviewState, 'selectedTags' | 'addedTa
   return out
 }
 
+/** A dietary tag the parser suggested but that is still off. */
+export function isDietSuggestion(state: Pick<ReviewState, 'dietSuggestions'>, tag: string): boolean {
+  return state.dietSuggestions.some((t) => sameTag(t, tag))
+}
+
 export function isTagSelected(state: Pick<ReviewState, 'selectedTags'>, tag: string): boolean {
   return state.selectedTags.some((t) => sameTag(t, tag))
 }
@@ -164,6 +182,19 @@ export interface RecipeSaveFields {
   ingredients: SplitIngredient[]
   instructions: string[]
   tags: string[]
+}
+
+/** The multipart body the existing createRecipe server action takes. */
+export function buildCreateRecipeFormData(householdId: string, fields: RecipeSaveFields): FormData {
+  const fd = new FormData()
+  fd.set('householdId', householdId)
+  fd.set('title', fields.title)
+  fd.set('description', fields.description)
+  fd.set('ingredients', JSON.stringify(fields.ingredients))
+  fd.set('instructions', JSON.stringify(fields.instructions))
+  fd.set('tags', fields.tags.join(','))
+  fd.set('source', IMPORT_SOURCE)
+  return fd
 }
 
 /** The fields the existing create-recipe action takes. */

@@ -10,6 +10,8 @@ interface TagChipSelectProps {
   /** Every chip to show. */
   options: string[]
   selected: (tag: string) => boolean
+  /** Suggested but not selected (dietary tags): drawn with a dashed outline. */
+  suggested?: (tag: string) => boolean
   onToggle: (tag: string) => void
   /** Called with a new tag typed by the user; the chip appears selected. */
   onAdd: (tag: string) => void
@@ -20,7 +22,7 @@ interface TagChipSelectProps {
  * Selectable tag chips (same look as the filter chips in the recipe browser)
  * with an input for adding a new tag.
  */
-export function TagChipSelect({ options, selected, onToggle, onAdd, label = 'Tags' }: TagChipSelectProps) {
+export function TagChipSelect({ options, selected, suggested, onToggle, onAdd, label = 'Tags' }: TagChipSelectProps) {
   const [draft, setDraft] = useState('')
 
   function commit() {
@@ -35,19 +37,23 @@ export function TagChipSelect({ options, selected, onToggle, onAdd, label = 'Tag
       <div className="flex flex-wrap gap-1.5">
         {options.map((tag) => {
           const on = selected(tag)
+          const hint = !on && suggested?.(tag)
           return (
             <button
               key={tag}
               type="button"
               aria-pressed={on}
+              aria-label={hint ? `${tag} (suggested, check it yourself)` : undefined}
               onClick={() => onToggle(tag)}
-              className={`inline-flex min-h-8 items-center rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+              className={`inline-flex min-h-11 items-center rounded-full px-4 py-1 text-sm font-medium transition-colors ${
                 on
                   ? 'bg-primary text-primary-foreground'
-                  : 'bg-muted text-muted-foreground hover:bg-muted/80'
+                  : hint
+                    ? 'border border-dashed border-primary bg-muted text-foreground hover:bg-muted/80'
+                    : 'bg-muted text-muted-foreground hover:bg-muted/80'
               }`}
             >
-              {tag}
+              {tag}{hint ? ' ?' : ''}
             </button>
           )
         })}
@@ -65,9 +71,9 @@ export function TagChipSelect({ options, selected, onToggle, onAdd, label = 'Tag
           }}
           placeholder="Add a tag"
           aria-label="New tag"
-          className="flex-1"
+          className="min-h-11 flex-1"
         />
-        <Button type="button" variant="outline" size="sm" onClick={commit} disabled={!draft.trim()} className="gap-1">
+        <Button type="button" variant="outline" onClick={commit} disabled={!draft.trim()} className="min-h-11 gap-1">
           <Plus className="size-3" />
           Add
         </Button>

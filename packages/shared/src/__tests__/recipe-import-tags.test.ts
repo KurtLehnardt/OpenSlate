@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { suggestTags, COMMON_RECIPE_TAGS, parseRecipeText } from '../recipe-import'
+import { suggestTags, COMMON_RECIPE_TAGS, DIETARY_TAGS, isDietaryTag, parseRecipeText } from '../recipe-import'
 import { RECIPE_FIXTURES } from './fixtures/recipe-text'
 
 const tags = (r: Parameters<typeof suggestTags>[0]) => suggestTags(r)
@@ -58,44 +58,131 @@ describe('suggestTags', () => {
     expect(out).not.toContain('Breakfast')
   })
 
-  it('no meat or fish gives Vegetarian', () => {
-    const out = tags({ title: 'Garden Salad', ingredients: ['1 head lettuce', '2 tomatoes', '1 cucumber'] })
-    expect(out).toContain('Vegetarian')
+  describe('dietary tags are never guessed', () => {
+    const hasDiet = (out: string[]) => out.filter((t) => DIETARY_TAGS.includes(t as (typeof DIETARY_TAGS)[number]))
+
+    it('a missing meat word is not evidence: salads and plain vegetable lists get no diet tag', () => {
+      expect(hasDiet(tags({ title: 'Garden Salad', ingredients: ['1 head lettuce', '2 tomatoes', '1 cucumber'] }))).toEqual([])
+      expect(hasDiet(tags({ title: 'Rice Bowl', ingredients: ['1 cup rice', '1 can beans', '1 onion'] }))).toEqual([])
+    })
+
+    it.each([
+      ['sirloin', '1 lb sirloin steak tips'],
+      ['hamburger', '1 lb hamburger meat'],
+      ['chuck roast', '3 lb chuck roast'],
+      ['OCR misread chicken', '2 chlcken breasts'],
+      ['OCR misread butter', '2 tbsp buttcr'],
+    ])('%s: no Vegetarian or Vegan', (_name, line) => {
+      const out = tags({ title: 'Supper', ingredients: [line, '1 onion', '1 tbsp oil', '1 tsp salt'] })
+      expect(hasDiet(out)).toEqual([])
+    })
+
+    it('a bare mention of vegan in the steps does not add Vegan or Vegetarian', () => {
+      const out = tags({
+        title: 'Chicken Soup',
+        ingredients: ['1 chicken', '2 carrots', '1 onion'],
+        steps: ['For a vegan version use tofu and vegetable broth.'],
+      })
+      expect(hasDiet(out)).toEqual([])
+    })
+
+    it('a mention of vegan in the steps does not count even with no meat words', () => {
+      const out = tags({ title: 'Soup', ingredients: ['2 carrots', '1 onion', '4 cups water'], steps: ['Serve with a vegan topping.'] })
+      expect(hasDiet(out)).toEqual([])
+    })
+
+    it.each(['Not Vegan', 'Non-vegan Brownies', 'Without vegan butter', 'Vegan version below'])(
+      'negated or hypothetical title "%s" gets no diet tag',
+      (title) => {
+        expect(hasDiet(tags({ title, ingredients: ['1 cup flour', '1 cup sugar', '2 tbsp oil'] }))).toEqual([])
+      }
+    )
+
+    it('"not vegan: uses fish sauce" in the keywords gets nothing', () => {
+      const out = tags({
+        title: 'Noodles',
+        ingredients: ['8 oz noodles', '2 tbsp fish sauce', '1 lime'],
+        keywords: ['not vegan: uses fish sauce'],
+      })
+      expect(hasDiet(out)).toEqual([])
+    })
+
+    it('a vegan title with meat or fish in the recipe is contradicted', () => {
+      for (const ing of ['1 lb beef', '1 lb salmon', '2 tbsp fish sauce', '1 tbsp gelatin', '2 slices bacon', '1 lb sirloin', '1 lb hamburger']) {
+        const out = tags({ title: 'Vegan Chili', ingredients: [ing, '1 can beans', '1 onion'] })
+        expect(hasDiet(out)).toEqual([])
+      }
+    })
+
+    it('a vegan title with dairy or egg is Vegetarian at most', () => {
+      const out = tags({ title: 'Vegan Brownies', ingredients: ['1 cup flour', '2 eggs', '1 cup sugar'] })
+      expect(out).toContain('Vegetarian')
+      expect(out).not.toContain('Vegan')
+    })
+
+    it('a vegan title with no contradiction suggests Vegan and Vegetarian', () => {
+      const out = tags({ title: 'Vegan Chickpea Curry', ingredients: ['1 can chickpeas', '1 can coconut milk', '2 tbsp curry paste'] })
+      expect(out).toEqual(expect.arrayContaining(['Vegan', 'Vegetarian']))
+    })
+
+    it('plant based butter and milk names do not count as dairy for an explicit vegan recipe', () => {
+      const out = tags({
+        title: 'Vegan Peanut Noodles',
+        ingredients: ['8 oz noodles', '3 tbsp peanut butter', '1/2 cup almond milk'],
+      })
+      expect(out).toContain('Vegan')
+    })
+
+    it('keywords from the source can claim Vegetarian when nothing contradicts it', () => {
+      const out = tags({ title: 'Veggie Chili', ingredients: ['1 can kidney beans', '2 cups tomatoes'], keywords: ['Vegetarian'] })
+      expect(out).toContain('Vegetarian')
+      expect(out).not.toContain('Vegan')
+    })
+
+    it('meat in the steps contradicts a vegetarian claim', () => {
+      const out = tags({ title: 'Vegetarian Stew', ingredients: ['2 carrots'], steps: ['Add the bacon.'] })
+      expect(hasDiet(out)).toEqual([])
+    })
+
+    it('does not guess dietary tags when there are no ingredients and no claim', () => {
+      expect(hasDiet(tags({ title: 'Mystery Dish', steps: ['Stir.'] }))).toEqual([])
+    })
+
+    it('exports the dietary tag set', () => {
+      expect([...DIETARY_TAGS]).toEqual(['Vegetarian', 'Vegan', 'Gluten-free'])
+      expect(isDietaryTag('vegan')).toBe(true)
+      expect(isDietaryTag('Dinner')).toBe(false)
+    })
   })
 
-  it('meat, fish or meat stock blocks Vegetarian and Vegan', () => {
+  describe('Gluten-free', () => {
+    it('is not suggested without a claim', () => {
+      expect(tags({ title: 'Rice Bowl', ingredients: ['1 cup rice', '1 egg', '1 tbsp oil'] })).not.toContain('Gluten-free')
+    })
+    it('is suggested for an explicit, un-negated claim with no gluten ingredient', () => {
+      expect(tags({ title: 'Gluten-Free Brownies', ingredients: ['1 cup almond flour', '2 eggs', '1 cup sugar'] })).toContain('Gluten-free')
+    })
+    it.each(['Not Gluten-Free', 'Non gluten-free pasta bake', 'Gluten-free version below', 'Without gluten free flour'])(
+      'negated "%s" does not get it',
+      (title) => {
+        expect(tags({ title, ingredients: ['1 cup rice', '1 egg'] })).not.toContain('Gluten-free')
+      }
+    )
+    it('a gluten-free title with wheat flour or pasta in the ingredients is contradicted', () => {
+      expect(tags({ title: 'Gluten-Free Muffins', ingredients: ['2 cups all-purpose flour', '1 egg'] })).not.toContain('Gluten-free')
+      expect(tags({ title: 'Gluten-Free Dinner', ingredients: ['8 oz spaghetti', '1 jar sauce'] })).not.toContain('Gluten-free')
+    })
+    it('gluten free flour and pasta named as such are fine', () => {
+      expect(tags({ title: 'Gluten-Free Pancakes', ingredients: ['1 cup gluten-free flour', '1 egg'] })).toContain('Gluten-free')
+    })
+  })
+
+  it('meat, fish or meat stock never yields diet tags', () => {
     for (const ing of ['1 lb salmon', '2 slices bacon', '2 cups chicken broth']) {
       const out = tags({ title: 'Plate', ingredients: [ing, '1 onion', '1 tbsp oil'] })
       expect(out).not.toContain('Vegetarian')
       expect(out).not.toContain('Vegan')
     }
-  })
-
-  it('Vegan needs the ingredients to be free of animal products', () => {
-    const vegan = tags({ title: 'Chickpea Curry', ingredients: ['1 can chickpeas', '1 can coconut milk', '2 tbsp curry paste'] })
-    expect(vegan).toEqual(expect.arrayContaining(['Vegetarian', 'Vegan']))
-    const dairy = tags({ title: 'Chickpea Curry', ingredients: ['1 can chickpeas', '1 cup yogurt', '2 tbsp curry paste'] })
-    expect(dairy).toContain('Vegetarian')
-    expect(dairy).not.toContain('Vegan')
-  })
-
-  it('plant based butter and milk names do not count as dairy', () => {
-    const out = tags({
-      title: 'Peanut Noodles',
-      ingredients: ['8 oz noodles', '3 tbsp peanut butter', '1/2 cup almond milk'],
-    })
-    expect(out).toContain('Vegan')
-  })
-
-  it('does not guess dietary tags when there are no ingredients', () => {
-    const out = tags({ title: 'Mystery Dish', steps: ['Stir.'] })
-    expect(out).not.toContain('Vegetarian')
-    expect(out).not.toContain('Vegan')
-  })
-
-  it('Gluten-free only when the text says so', () => {
-    expect(tags({ title: 'Rice Bowl', ingredients: ['1 cup rice', '1 egg', '1 tbsp oil'] })).not.toContain('Gluten-free')
-    expect(tags({ title: 'Gluten-Free Brownies', ingredients: ['1 cup almond flour', '2 eggs', '1 cup sugar'] })).toContain('Gluten-free')
   })
 
   it('total time under 30 minutes is Quick', () => {
@@ -157,6 +244,6 @@ describe('suggestTags', () => {
     const fx = RECIPE_FIXTURES.find((f) => f.expect.title === 'Classic Banana Pancakes')!
     const out = tags(parseRecipeText(fx.text))
     expect(out).toContain('Breakfast')
-    expect(out).toContain('Vegetarian')
+    expect(out).not.toContain('Vegetarian')
   })
 })

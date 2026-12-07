@@ -5,6 +5,9 @@ import {
   canSave,
   initReviewState,
   isTagSelected,
+  isDietSuggestion,
+  buildCreateRecipeFormData,
+  IMPORT_SOURCE,
   reviewReducer,
   MAX_TAG_LENGTH,
   type ReviewState,
@@ -172,5 +175,52 @@ describe('canSave and buildSaveFields', () => {
     const copy = JSON.parse(JSON.stringify(s))
     reviewReducer(s, { type: 'setTitle', value: 'x' })
     expect(s).toEqual(copy)
+  })
+})
+
+describe('dietary tags are off by default', () => {
+  const VEGAN = `Vegan Chickpea Curry
+Ingredients
+1 can chickpeas
+1 can coconut milk
+2 tbsp curry paste
+Directions
+Simmer everything for 20 minutes.`
+
+  it('suggests Vegan and Vegetarian but does not select them', () => {
+    const s = initReviewState(VEGAN)
+    expect(s.dietSuggestions).toEqual(expect.arrayContaining(['Vegetarian', 'Vegan']))
+    expect(isTagSelected(s, 'Vegan')).toBe(false)
+    expect(isTagSelected(s, 'Vegetarian')).toBe(false)
+    expect(isDietSuggestion(s, 'vegan')).toBe(true)
+    expect(buildSaveFields(s).tags).not.toContain('Vegan')
+    expect(buildSaveFields(s).tags).not.toContain('Vegetarian')
+  })
+
+  it('the user can turn a suggested dietary tag on', () => {
+    let s = initReviewState(VEGAN)
+    s = reviewReducer(s, { type: 'toggleTag', tag: 'Vegan' })
+    expect(isTagSelected(s, 'Vegan')).toBe(true)
+    expect(buildSaveFields(s).tags).toContain('Vegan')
+  })
+
+  it('never selects dietary tags for a recipe with no claim', () => {
+    const s = fresh()
+    expect(s.dietSuggestions).toEqual([])
+    for (const t of ['Vegetarian', 'Vegan', 'Gluten-free']) expect(isTagSelected(s, t)).toBe(false)
+  })
+
+  it('non dietary suggestions are still pre-selected', () => {
+    expect(isTagSelected(initReviewState(VEGAN), 'Dinner')).toBe(true)
+  })
+})
+
+describe('saved source', () => {
+  it('the create-recipe form data uses an allowed source value', () => {
+    const fd = buildCreateRecipeFormData('h1', buildSaveFields(fresh()))
+    expect(fd.get('source')).toBe('imported')
+    expect(IMPORT_SOURCE).toBe('imported')
+    expect(fd.get('householdId')).toBe('h1')
+    expect(JSON.parse(String(fd.get('ingredients')))[0]).toEqual({ quantity: '12', unit: 'oz', item: 'fettuccine' })
   })
 })

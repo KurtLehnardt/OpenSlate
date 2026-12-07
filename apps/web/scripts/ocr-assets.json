@@ -1,0 +1,10 @@
+{
+  "version": "7.0.0",
+  "runtimeFiles": [
+    "worker.min.js",
+    "core/tesseract-core-relaxedsimd-lstm.wasm.js",
+    "core/tesseract-core-simd-lstm.wasm.js",
+    "core/tesseract-core-lstm.wasm.js",
+    "lang/eng.traineddata.gz"
+  ]
+}

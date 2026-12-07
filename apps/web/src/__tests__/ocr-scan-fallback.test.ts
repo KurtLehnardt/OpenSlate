@@ -55,6 +55,28 @@ describe('decideScanFallback', () => {
     }
   })
 
+  it('keeps the specific AI error in the notice (metering "not set up")', () => {
+    const msg = 'Usage metering is not set up on this server. An administrator needs to apply the latest database migrations.'
+    const d = decideScanFallback({ error: msg })
+    expect(d.fallback).toBe(true)
+    expect(d.reason).toBe('ai_not_configured')
+    expect(d.message).toContain(msg)
+    expect(d.message).toMatch(/Reading the photo on this device instead\.$/)
+  })
+
+  it('keeps the specific allowance message', () => {
+    const msg = "This month's AI allowance for the Free plan is used up. It resets at the start of next month."
+    expect(decideScanFallback({ error: msg }).message).toContain(msg)
+  })
+
+  it('does not show technical errors to the user', () => {
+    for (const error of ['Unexpected token < in JSON at position 0', 'fetch failed', 'AI provider error: overloaded', '529']) {
+      const d = decideScanFallback({ error })
+      expect(d.message).not.toContain(error)
+      expect(d.message).toMatch(/this device/)
+    }
+  })
+
   it('every fallback message says the photo is read on this device', () => {
     for (const error of ['ANTHROPIC_API_KEY not configured', 'limit', 'boom', 'No recipe found in image']) {
       expect(decideScanFallback({ error }).message).toMatch(/this device/)

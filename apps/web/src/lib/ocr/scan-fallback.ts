@@ -28,6 +28,23 @@ export interface AiScanOutcome {
   thrown?: boolean
 }
 
+const INSTEAD = 'Reading the photo on this device instead.'
+
+/** A server message meant for people ("Usage metering is not set up on this server."), not a stack or parse error. */
+function userFacingDetail(error: string): string | null {
+  const text = error.replace(/\s+/g, ' ').trim()
+  if (text.length < 8 || text.length > 200) return null
+  if (!/^[A-Z]/.test(text) || !/\s/.test(text)) return null
+  if (/unexpected token|json|undefined|\bat \S+ \(|\bstack trace\b|ECONN|fetch failed|^AI provider error/i.test(text)) return null
+  return /[.!?]$/.test(text) ? text : `${text}.`
+}
+
+/** Keep the AI path's own explanation in the notice when it has a readable one. */
+function notice(error: string, generic: string): string {
+  const detail = userFacingDetail(error)
+  return detail ? `${detail} ${INSTEAD}` : generic
+}
+
 export function decideScanFallback(outcome: AiScanOutcome): FallbackDecision {
   const error = (outcome.error ?? '').trim()
 
@@ -42,33 +59,33 @@ export function decideScanFallback(outcome: AiScanOutcome): FallbackDecision {
     return {
       fallback: true,
       reason: 'ai_unavailable',
-      message: 'The AI scan could not be reached. Reading the photo on this device instead.',
+      message: `The AI scan could not be reached. ${INSTEAD}`,
     }
   }
   if (/no recipe found/i.test(error)) {
     return {
       fallback: true,
       reason: 'ai_no_recipe',
-      message: 'The AI scan found no recipe in the photo. Reading the text on this device instead.',
+      message: `The AI scan found no recipe in the photo. Reading the text on this device instead.`,
     }
   }
-  if (/not configured|api[_ -]?key|no ai provider|base[_ ]?url/i.test(error)) {
+  if (/not configured|not set up|api[_ -]?key|no ai provider|base[_ ]?url/i.test(error)) {
     return {
       fallback: true,
       reason: 'ai_not_configured',
-      message: 'AI scanning is not set up. Reading the photo on this device instead.',
+      message: notice(error, `AI scanning is not set up. ${INSTEAD}`),
     }
   }
   if (/limit|quota|allowance|used (?:up|all)|plan|upgrade|exceeded/i.test(error)) {
     return {
       fallback: true,
       reason: 'ai_quota',
-      message: 'AI scans are used up for now. Reading the photo on this device instead.',
+      message: notice(error, `AI scans are used up for now. ${INSTEAD}`),
     }
   }
   return {
     fallback: true,
     reason: 'ai_unavailable',
-    message: 'The AI scan is unavailable. Reading the photo on this device instead.',
+    message: notice(error, `The AI scan is unavailable. ${INSTEAD}`),
   }
 }

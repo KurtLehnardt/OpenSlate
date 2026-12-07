@@ -10,9 +10,11 @@ import { Label } from '@/components/ui/label'
 import { createRecipe } from '@/app/(dashboard)/meals/actions'
 import {
   availableTags,
+  buildCreateRecipeFormData,
   buildSaveFields,
   canSave,
   initReviewState,
+  isDietSuggestion,
   isTagSelected,
   reviewReducer,
 } from '@/lib/ocr/review-state'
@@ -26,6 +28,8 @@ interface RecipeOcrReviewProps {
   text: string
   householdId: string
   onSaved: () => void
+  /** The AI scan ran first, so the photo was already sent to the server and the AI provider. */
+  photoSentToServer?: boolean
   /** Back out: nothing has been saved. */
   onCancel: () => void
 }
@@ -35,7 +39,7 @@ interface RecipeOcrReviewProps {
  * the fields parsed from it, all editable. Nothing is saved until the user
  * presses Save; Cancel discards everything.
  */
-export function RecipeOcrReview({ text, householdId, onSaved, onCancel }: RecipeOcrReviewProps) {
+export function RecipeOcrReview({ text, householdId, photoSentToServer = false, onSaved, onCancel }: RecipeOcrReviewProps) {
   const [state, dispatch] = useReducer(reviewReducer, text, initReviewState)
   const [isSaving, startSaving] = useTransition()
 
@@ -46,15 +50,8 @@ export function RecipeOcrReview({ text, householdId, onSaved, onCancel }: Recipe
     }
     const fields = buildSaveFields(state)
     startSaving(async () => {
-      const fd = new FormData()
-      fd.set('householdId', householdId)
-      fd.set('title', fields.title)
-      fd.set('description', fields.description)
-      fd.set('ingredients', JSON.stringify(fields.ingredients))
-      fd.set('instructions', JSON.stringify(fields.instructions))
-      fd.set('tags', fields.tags.join(','))
-      // 'imported' is one of the values the recipes.source check constraint allows.
-      fd.set('source', 'imported')
+      // source is 'imported', one of the values the recipes.source check constraint allows.
+      const fd = buildCreateRecipeFormData(householdId, fields)
       const result = await createRecipe(fd)
       if (result.error) {
         toast.error(result.error)
@@ -69,8 +66,10 @@ export function RecipeOcrReview({ text, householdId, onSaved, onCancel }: Recipe
     <>
       <div className="space-y-4">
         <p className="text-sm text-muted-foreground">
-          Read on this device. The photo was not uploaded. Check everything below, fix mistakes, then save.
-          Nothing is saved until you press Save.
+          {photoSentToServer
+            ? 'The AI scan ran first, so the photo was sent to the server and the AI provider; the text below was then read on this device. '
+            : 'Read on this device. The photo was not uploaded. '}
+          Check everything below, fix mistakes, then save. Nothing is saved until you press Save.
         </p>
 
         {state.warnings.length > 0 && (
@@ -160,7 +159,7 @@ export function RecipeOcrReview({ text, householdId, onSaved, onCancel }: Recipe
                   type="button"
                   onClick={() => dispatch({ type: 'removeIngredient', index: i })}
                   aria-label={`Remove ingredient ${i + 1}`}
-                  className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-destructive"
+                  className="flex size-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-destructive"
                 >
                   <X className="size-4" />
                 </button>
@@ -192,7 +191,7 @@ export function RecipeOcrReview({ text, householdId, onSaved, onCancel }: Recipe
                   type="button"
                   onClick={() => dispatch({ type: 'removeStep', index: i })}
                   aria-label={`Remove step ${i + 1}`}
-                  className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-destructive"
+                  className="flex size-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-destructive"
                 >
                   <X className="size-4" />
                 </button>
@@ -208,10 +207,17 @@ export function RecipeOcrReview({ text, householdId, onSaved, onCancel }: Recipe
         {/* Tags */}
         <div>
           <Label>Tags</Label>
-          <p className="mb-1.5 text-xs text-muted-foreground">Suggested from the recipe. Tap to turn on or off.</p>
+          <p className="mb-1.5 text-xs text-muted-foreground">
+            Suggested from the recipe. Tap to turn on or off.
+          </p>
+          <p className="mb-1.5 text-xs font-medium text-amber-900 dark:text-amber-200">
+            Check dietary tags yourself. Vegetarian, Vegan and Gluten-free are never turned on for you
+            {state.dietSuggestions.length > 0 ? ' (suggested ones have a dashed outline and a ?)' : ''}; these tags can reach the meal planner.
+          </p>
           <TagChipSelect
             options={availableTags(state)}
             selected={(tag) => isTagSelected(state, tag)}
+            suggested={(tag) => isDietSuggestion(state, tag)}
             onToggle={(tag) => dispatch({ type: 'toggleTag', tag })}
             onAdd={(tag) => dispatch({ type: 'addTag', tag })}
           />

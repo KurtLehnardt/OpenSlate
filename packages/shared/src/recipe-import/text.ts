@@ -80,6 +80,28 @@ function normalizePunctuation(s: string): string {
 
 const hasLetterOrDigit = (s: string) => /[A-Za-z0-9]/.test(s)
 
+/**
+ * Regex safety: every pattern in this file is linear (no nested or adjacent
+ * overlapping quantifiers) except where noted, and end-anchored "trim a run of
+ * characters" patterns are done with these loops instead, because `[chars]+$`
+ * is quadratic on a long run of those characters followed by something else.
+ * Lines and inputs are also capped (see MAX_*), and a test feeds adversarial
+ * input to keep it honest.
+ */
+function trimEndChars(s: string, chars: string): string {
+  let end = s.length
+  while (end > 0 && chars.indexOf(s.charAt(end - 1)) >= 0) end--
+  return s.slice(0, end)
+}
+const WS = ' \t\n\r\f\v'
+
+/** Longest input parsed; anything beyond is ignored with a warning. */
+export const MAX_INPUT_CHARS = 200000
+/** Lines longer than this skip the noise-line pattern checks. */
+const MAX_NOISE_CHECK_LINE = 300
+/** Longest duration text durationToMinutes will look at. */
+const MAX_DURATION_CHARS = 200
+
 // ---------------------------------------------------------------------------
 // Patterns
 // ---------------------------------------------------------------------------
@@ -111,7 +133,8 @@ const BULLET_RE = /^(?:[\u2022*>+\u00BB\u00AB\u00A2\u00A9@\u00B0~]|-(?=\s)|[eo](
 const NUMBERED_RE = /^(?:\(?(\d{1,2})\)|(\d{1,2})[.)]|#\s?(\d{1,2})[.):]?|step\s*(\d{1,2})\s*[:.)-]?)(?:\s+|$)/i
 
 const DURATION_ITEM = `(?:${NUM}|\\d+\\s*${FRACTION_CLASS}|${FRACTION_CLASS})(?:\\s*(?:-|to)\\s*(?:${NUM}))?\\s*(?:hours?|hrs?\\b\\.?|minutes?|mins?\\b\\.?)`
-const DURATION = `${DURATION_ITEM}(?:\\s*(?:and|,|&)?\\s*${DURATION_ITEM})*`
+// Separator is either (spaces, a joiner, spaces) or plain spaces: never two adjacent optional space runs.
+const DURATION = `${DURATION_ITEM}(?:(?:\\s*(?:and|,|&)\\s*|\\s+)${DURATION_ITEM})*`
 
 const TIME_LABEL = '(prep(?:aration)?|cook(?:ing)?|bake|baking|total|ready in|active)(?:\\s+time)?'
 const SERVE_LABEL = '(serves|servings?|yields?|makes|portions?|serving size)'
@@ -124,7 +147,7 @@ const OTHER_HEADING =
   /^(?:notes?|chef'?s notes?|cook'?s notes?|tips?|hints?|nutrition(?: facts| information| info)?|nutritional information|storage|storing|variations?|substitutions?|equipment|source|about|description|history|comments?|reviews?|related|you may also like|serving suggestions?)\s*:?\s*$/i
 
 const NOISE_LINE =
-  /^(?:print(?: recipe)?|jump to recipe|save recipe|pin(?: it| recipe)?|share|rate this recipe|advertisement|page\s*\d+(?:\s*(?:of|\/)\s*\d+)?|\d+\s*\/\s*\d+|copyright.*|\u00A9.*|all rights reserved.*|photo(?:graph)? by.*|https?:\/\/\S+|www\.\S+|\S+@\S+\.\S+|\d+(?:\.\d+)?\s+from\s+\d+\s+(?:votes?|reviews?|ratings?).*)$/i
+  /^(?:print(?: recipe)?|jump to recipe|save recipe|pin(?: it| recipe)?|share|rate this recipe|advertisement|page\s*\d+(?:\s*(?:of|\/)\s*\d+)?|\d+\s*\/\s*\d+|copyright.*|\u00A9.*|all rights reserved.*|photo(?:graph)? by.*|https?:\/\/\S+|www\.\S+|[^\s@]+@[^\s@]+\.[^\s@]+|\d+(?:\.\d+)?\s+from\s+\d+\s+(?:votes?|reviews?|ratings?).*)$/i
 
 const SKIP_TITLE_LINE = /^(?:recipe\s+)?(?:from|by|source|adapted|courtesy|submitted|posted|contributed|serves?|yields?|makes|prep|cook|total|ingredients?|directions?|instructions?|method)\b/i
 
@@ -149,7 +172,7 @@ function fractionToNumber(raw: string): number {
 export function durationToMinutes(input: string | number | null | undefined): number | undefined {
   if (typeof input === 'number') return Number.isFinite(input) ? input : undefined
   if (!input) return undefined
-  const text = normalizeFractions(normalizePunctuation(String(input))).toLowerCase()
+  const text = normalizeFractions(normalizePunctuation(String(input).slice(0, MAX_DURATION_CHARS))).toLowerCase()
   const re = new RegExp(`(${NUM})(?:\\s*(?:-|to)\\s*(${NUM}))?\\s*(hours?|hrs?|minutes?|mins?)\\b`, 'g')
   let total = 0
   let found = false
@@ -164,7 +187,7 @@ export function durationToMinutes(input: string | number | null | undefined): nu
 }
 
 function cleanValue(v: string): string {
-  return normalizeFractions(v).replace(/\s+/g, ' ').replace(/[\s.,;:|-]+$/, '').trim()
+  return trimEndChars(normalizeFractions(v).replace(/\s+/g, ' '), WS + '.,;:|-').trim()
 }
 
 // ---------------------------------------------------------------------------
@@ -194,6 +217,8 @@ function cleanLine(raw: string): string {
 function isNoise(line: string): boolean {
   if (!line) return false
   if (!hasLetterOrDigit(line)) return true
+  // Real noise lines (page numbers, URLs, ratings) are short; skip the patterns on long text.
+  if (line.length > MAX_NOISE_CHECK_LINE) return false
   if (NOISE_LINE.test(line)) return true
   // A lone one or two letter token that is not a number ("a", "e", "ll")
   if (line.length <= 2 && !/\d/.test(line)) return true
@@ -225,14 +250,17 @@ function prepareLines(text: string): Line[] {
   const joined: Line[] = []
   for (const line of lines) {
     const prev = joined[joined.length - 1]
+    // Look only at the tail of the previous line: a regex over a long run of letters is quadratic.
+    const tail = prev ? prev.text.slice(-40) : ''
     if (
       prev &&
       !line.afterBlank &&
-      /[A-Za-z]{2,}-$/.test(prev.text) &&
-      !/\s-$/.test(prev.text) &&
+      tail.endsWith('-') &&
+      /[A-Za-z]{2,}-$/.test(tail) &&
+      !/\s-$/.test(tail) &&
       /^[a-z]/.test(line.text)
     ) {
-      const frag = prev.text.match(/([A-Za-z]+)-$/)?.[1].toLowerCase() ?? ''
+      const frag = tail.match(/([A-Za-z]+)-$/)?.[1].toLowerCase() ?? ''
       if (KEEP_HYPHEN_PREFIX.has(frag)) {
         prev.text = prev.text + line.text
       } else {
@@ -343,10 +371,12 @@ function isGroupLabel(line: string): boolean {
 type Heading = 'ingredients' | 'steps' | 'other'
 
 function headingOf(line: string): { kind: Heading; rest: string } | null {
-  const bare = line
-    .replace(/^[#*_=\-~\s]+/, '')
-    .replace(/[#*_=\-~\s]+$/, '')
-    .replace(/^\d{1,2}[.)]\s+(?=[A-Za-z])/, (m) => (/^\d{1,2}[.)]\s+(?:ingredients?|directions?|instructions?|method)/i.test(line) ? '' : m))
+  const bare = trimEndChars(
+    line
+      .replace(/^[#*_=\-~\s]+/, '')
+      .replace(/^\d{1,2}[.)]\s+(?=[A-Za-z])/, (m) => (/^\d{1,2}[.)]\s+(?:ingredients?|directions?|instructions?|method)/i.test(line) ? '' : m)),
+    WS + '#*_=-~'
+  )
   if (!bare) return null
   if (INGREDIENT_HEADING.test(bare)) return { kind: 'ingredients', rest: '' }
   if (STEPS_HEADING.test(bare)) return { kind: 'steps', rest: '' }
@@ -371,9 +401,9 @@ interface Meta {
   totalTime?: string
 }
 
-const TIME_FIELD_RE = new RegExp(`\\b${TIME_LABEL}\\s*[:\\-]?\\s*(${DURATION})`, 'gi')
+const TIME_FIELD_RE = new RegExp(`\\b${TIME_LABEL}\\s*(?:[:\\-]\\s*)?(${DURATION})`, 'gi')
 const SERVE_FIELD_RE = new RegExp(
-  `\\b${SERVE_LABEL}\\s*[:\\-]?\\s*(\\d+(?:\\s*(?:-|to)\\s*\\d+)?(?:\\s+(?!(?:prep|cook|total|bake)\\b)[A-Za-z][A-Za-z-]*(?:\\s+[A-Za-z-]+)?)?|(?:a|one|two|three|four|five|six|eight|ten|twelve)\\s+dozen(?:\\s+[A-Za-z]+)?)`,
+  `\\b${SERVE_LABEL}\\s*(?:[:\\-]\\s*)?(\\d+(?:\\s*(?:-|to)\\s*\\d+)?(?:\\s+(?!(?:prep|cook|total|bake)\\b)[A-Za-z][A-Za-z-]*(?:\\s+[A-Za-z-]+)?)?|(?:a|one|two|three|four|five|six|eight|ten|twelve)\\s+dozen(?:\\s+[A-Za-z]+)?)`,
   'gi'
 )
 const BARE_SERVINGS_RE = /^(\d+(?:\s*(?:-|to)\s*\d+)?)\s+(?:servings?|portions?|people)$/i
@@ -454,7 +484,7 @@ function titleCaseIfShouting(title: string): string {
 
 function cleanTitle(raw: string): string {
   let t = raw.replace(/^(?:title|recipe(?: name)?|name)\s*:\s*/i, '')
-  t = t.replace(/^[\s"'*#_=~\u2022-]+/, '').replace(/[\s"'*#_=~:.,;\u2022-]+$/, '')
+  t = trimEndChars(t.replace(/^[\s"'*#_=~\u2022-]+/, ''), WS + '"\'*#_=~:.,;\u2022-')
   t = t.replace(/\s+/g, ' ').trim()
   return titleCaseIfShouting(t)
 }
@@ -578,7 +608,11 @@ function buildSteps(lines: Line[]): string[] {
 export function parseRecipeText(text: string): ParsedRecipeText {
   const warnings: string[] = []
   const result: ParsedRecipeText = { title: '', ingredients: [], steps: [], warnings }
-  const source = typeof text === 'string' ? text : ''
+  let source = typeof text === 'string' ? text : ''
+  if (source.length > MAX_INPUT_CHARS) {
+    source = source.slice(0, MAX_INPUT_CHARS)
+    warnings.push('The text is very long; only the first part was read.')
+  }
 
   if (!source.trim()) {
     warnings.push('The text is empty.')

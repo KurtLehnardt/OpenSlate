@@ -1,4 +1,7 @@
 import type { NextConfig } from "next";
+import { PHASE_PRODUCTION_BUILD } from "next/constants";
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
 
 const isVercel = process.env.VERCEL === '1'
 
@@ -48,8 +51,9 @@ const nextConfig: NextConfig = {
       {
         // Self-hosted OCR engine, worker and English data (see scripts/copy-ocr-assets.mjs).
         // Same-origin, large and rarely changing: let the browser keep them.
-        source: '/ocr/:path*',
-        headers: [{ key: 'Cache-Control', value: 'public, max-age=2592000, stale-while-revalidate=86400' }],
+        // The directory name is the tesseract.js version, so a URL never changes content.
+        source: '/ocr/:version/:path*',
+        headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }],
       },
     ]
   },
@@ -60,4 +64,18 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+/**
+ * `next build` always makes sure the self-hosted OCR assets exist (copying them
+ * from node_modules when needed) and fails if any runtime file is missing, no
+ * matter which script or platform command started the build.
+ */
+function ensureOcrAssets() {
+  const scripts = join(process.cwd(), 'scripts')
+  execFileSync(process.execPath, [join(scripts, 'copy-ocr-assets.mjs')], { stdio: 'inherit' })
+  execFileSync(process.execPath, [join(scripts, 'check-ocr-assets.mjs')], { stdio: 'inherit' })
+}
+
+export default function config(phase: string): NextConfig {
+  if (phase === PHASE_PRODUCTION_BUILD) ensureOcrAssets()
+  return nextConfig
+}

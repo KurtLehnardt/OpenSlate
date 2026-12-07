@@ -29,6 +29,16 @@ export const COMMON_RECIPE_TAGS = [
   'Grill',
 ] as const
 
+/**
+ * Tags that state a dietary or allergen claim. Suggested, never pre-selected:
+ * the UI must make the user turn these on after checking the recipe themselves.
+ */
+export const DIETARY_TAGS = ['Vegetarian', 'Vegan', 'Gluten-free'] as const
+
+export function isDietaryTag(tag: string): boolean {
+  return DIETARY_TAGS.some((t) => t.toLowerCase() === tag.trim().toLowerCase())
+}
+
 export type CommonRecipeTag = (typeof COMMON_RECIPE_TAGS)[number]
 
 export interface TaggableRecipe {
@@ -45,22 +55,33 @@ export interface TaggableRecipe {
 }
 
 const MEAT = [
-  'chicken', 'beef', 'pork', 'bacon', 'sausage', 'turkey', 'ham', 'lamb', 'steak', 'veal', 'duck',
-  'brisket', 'ribs', 'rib roast', 'pepperoni', 'salami', 'prosciutto', 'chorizo', 'hot dogs?',
-  'meatballs?', 'meatloaf', 'ground meat', 'mince', 'venison', 'bison', 'pancetta', 'bratwurst',
-  'gelatin', 'lard', 'bone broth', 'bouillon', 'pot roast', 'roast beef', 'pulled pork',
+  'chicken', 'beef', 'pork', 'bacon', 'sausages?', 'turkey', 'ham', 'lamb', 'steaks?', 'veal', 'duck',
+  'goose', 'quail', 'rabbit', 'venison', 'bison', 'pheasant', 'brisket', 'ribs', 'short ribs?',
+  'sirloin', 'ribeye', 'rib[\\s-]eye', 'tenderloin', 'filet mignon', 't[\\s-]bone',
+  'porterhouse', 'chuck', 'oxtail', 'hamburger', 'burger patt(?:y|ies)', 'beef patt(?:y|ies)',
+  'pot roast', 'roast beef', 'roast pork', 'roast chicken', 'roast lamb', 'roast turkey',
+  '(?:chuck|rib|prime|sirloin|pork|beef|lamb|shoulder|arm|rump) roast', 'pulled pork',
+  'pepperoni', 'salami', 'prosciutto', 'chorizo', 'pancetta', 'bratwurst', 'kielbasa', 'andouille',
+  'mortadella', 'bologna', 'pastrami', 'corned beef', 'frankfurters?', 'hot dogs?', 'jerky', 'lardons?',
+  'meatballs?', 'meatloaf', 'meat', 'mince', 'minced (?:beef|pork|lamb)', 'ground (?:meat|beef|pork|lamb|turkey|chicken|chuck|sirloin)',
+  'drumsticks?', 'chicken wings?', 'liver', 'foie gras', 'bone marrow', 'bone broth', '(?:chicken|beef) bouillon',
 ]
+/** Not a main ingredient, but still rules out Vegetarian and Vegan. */
+const HIDDEN_ANIMAL = ['gelatine?', 'lard', 'suet', 'tallow', 'schmaltz', 'marshmallows?', 'rennet', 'isinglass']
 const FISH = [
   'salmon', 'tuna', 'shrimp', 'prawns?', 'cod', 'tilapia', 'fish', 'crab', 'lobster', 'anchov(?:y|ies)',
   'scallops?', 'clams?', 'mussels?', 'halibut', 'trout', 'sardines?', 'oysters?', 'haddock', 'mahi',
-  'swordfish', 'calamari', 'squid', 'seafood', 'worcestershire',
+  'swordfish', 'calamari', 'squid', 'octopus', 'seafood', 'shellfish', 'crawfish', 'crayfish', 'eel',
+  'bass', 'snapper', 'catfish', 'mackerel', 'herring', 'sole', 'flounder', 'perch', 'pollock', 'bonito',
+  'dashi', 'katsuobushi', 'caviar', 'roe', 'worcestershire', 'fish sauce', 'oyster sauce', 'shrimp paste',
 ]
-const STOCK = ['chicken (?:stock|broth)', 'beef (?:stock|broth)', 'fish (?:stock|broth|sauce)']
+const STOCK = ['chicken (?:stock|broth)', 'beef (?:stock|broth)', 'fish (?:stock|broth)', 'meat (?:stock|broth)']
 
 const ANIMAL_PRODUCTS = [
-  'eggs?', 'milk', 'butter', 'cheese', 'cream', 'yogurt', 'yoghurt', 'honey', 'mayo', 'mayonnaise',
-  'parmesan', 'ghee', 'whey', 'buttermilk', 'sour cream', 'casein', 'custard', 'mozzarella',
-  'cheddar', 'feta', 'ricotta', 'half and half', 'half-and-half', 'ice cream',
+  'eggs?', 'egg whites?', 'yolks?', 'milk', 'butter', 'cheese', 'cream', 'cream cheese', 'creme fraiche',
+  'yogurt', 'yoghurt', 'kefir', 'honey', 'mayo', 'mayonnaise', 'parmesan', 'ghee', 'whey', 'buttermilk',
+  'sour cream', 'casein', 'custard', 'mozzarella', 'cheddar', 'feta', 'ricotta', 'paneer', 'half and half',
+  'half-and-half', 'ice cream', 'curds?', 'creamer', 'collagen',
 ]
 
 /** Plant based things whose names contain an animal product word. */
@@ -80,11 +101,13 @@ function anyOf(words: string[]): RegExp {
 
 const RE = {
   meat: anyOf([...MEAT, ...STOCK]),
+  hiddenAnimal: anyOf(HIDDEN_ANIMAL),
   fish: anyOf(FISH),
-  animal: anyOf(ANIMAL_PRODUCTS),
-  vegetarianWord: /\b(?:vegetarian|meatless|veggie)\b/i,
-  veganWord: /\bvegan\b/i,
-  glutenFreeWord: /\bgluten[\s-]?free\b/i,
+  animal: anyOf([...ANIMAL_PRODUCTS, ...HIDDEN_ANIMAL]),
+  vegetarianWord: /\b(?:vegetarian|meatless|veggie)\b/gi,
+  veganWord: /\bvegan\b/gi,
+  glutenFreeWord: /\bgluten[\s-]?free\b/gi,
+  glutenWord: /\b(?:wheat|flour|bread|breadcrumbs?|panko|pasta|spaghetti|noodles?|macaroni|penne|rigatoni|fettuccine|linguine|lasagna|orzo|couscous|barley|rye|semolina|farro|bulgur|seitan|malt|soy sauce|tortillas?|crackers?|croutons?|biscuits?|pita|bagels?|buns?|pizza dough|pie crust|cake mix|beer|ramen|udon)\b/i,
 
   slowCooker: /\b(?:slow[\s-]?cooker|crock[\s-]?pot|slow[\s-]cook(?:ed|ing)?)\b/i,
   grill: /\b(?:grill|grilled|grilling|barbecue|barbecued|bbq|barbeque)\b/i,
@@ -106,6 +129,33 @@ const RE = {
 }
 
 const HEALTHY_SKIP = /\b(?:high[\s-]protein)\b/i
+
+/** A mention that is negated or hypothetical does not count as a claim. */
+const NEGATED_BEFORE = /(?:\b(?:not|no|non|never|without|isn'?t|aren'?t|wasn'?t|nothing)\b[\s-]*(?:(?:a|really|strictly|quite|fully|entirely|100%)\s+)?|\b(?:for|make|making|made|into|as)\s+(?:a|an|it|this|them)?\s*|\bnot\s+(?:a\s+)?)$/i
+const HYPOTHETICAL_AFTER = /^[\s-]*(?:version|option|variation|variant|adaptation|alternative|substitut|swap|friendly option|if\b|only\b if)/i
+
+function hasClaim(text: string, wordRe: RegExp): boolean {
+  const re = new RegExp(wordRe.source, 'gi')
+  let m: RegExpExecArray | null
+  while ((m = re.exec(text)) !== null) {
+    const before = text.slice(Math.max(0, m.index - 30), m.index)
+    const after = text.slice(m.index + m[0].length, m.index + m[0].length + 20)
+    // "non-vegan" and "unvegan": the match starts after a negating prefix.
+    if (/\b(?:non|un)-?$/i.test(before)) continue
+    if (NEGATED_BEFORE.test(before)) continue
+    if (HYPOTHETICAL_AFTER.test(after)) continue
+    // "Vegan: no, uses fish sauce" / "vegan? no"
+    if (/^\s*[:?-]\s*(?:no|nope|not)\b/i.test(after)) continue
+    return true
+  }
+  return false
+}
+
+function containsGluten(text: string): boolean {
+  // "gluten-free flour", "gluten free pasta", and flours that never contain gluten.
+  const cleaned = text.replace(/gluten[\s-]?free\s+(?:[a-z-]+\s+)?[a-z-]+/gi, ' ').replace(/\b(?:almond|coconut|rice|corn|chickpea|tapioca|potato|buckwheat|cassava|oat)\s+flour\b/gi, ' ')
+  return RE.glutenWord.test(cleaned)
+}
 
 function ingredientText(ing: NonNullable<TaggableRecipe['ingredients']>[number]): string {
   if (typeof ing === 'string') return ing
@@ -137,10 +187,8 @@ export function suggestTags(recipe: TaggableRecipe): CommonRecipeTag[] {
   const titleKeywords = `${title}\n${keywords}`
   const titleLower = titleKeywords.toLowerCase().replace(/grilled cheese/g, 'grilledcheese sandwich')
 
-  const hasIngredients = ingredientLines.length > 0
   const hasMeat = RE.meat.test(ingredientsText) || RE.meat.test(title)
   const hasFish = RE.fish.test(ingredientsText) || RE.fish.test(title)
-  const hasAnimal = RE.animal.test(ingredientsText)
   const out = new Set<CommonRecipeTag>()
 
   // Equipment
@@ -187,17 +235,23 @@ export function suggestTags(recipe: TaggableRecipe): CommonRecipeTag[] {
     out.add('Quick')
   }
 
-  // Diet
-  if (RE.veganWord.test(allLower)) {
+  // Diet. These are claims people rely on (they sit next to dietary restrictions in
+  // the meal planner), so they are NEVER guessed from missing words. They are only
+  // suggested when the recipe's own title or keywords say so, the mention is not
+  // negated, and nothing in the ingredients or steps contradicts it. The UI leaves
+  // them switched off until the user turns them on.
+  const claimText = `${title}\n${keywords}`
+  const bodyText = `${ingredientsText}\n${steps.join(' ')}`
+  const contradictsVegetarian = RE.meat.test(bodyText) || RE.fish.test(bodyText) || RE.hiddenAnimal.test(bodyText) || RE.meat.test(title) || RE.fish.test(title)
+  const contradictsVegan = contradictsVegetarian || RE.animal.test(bodyText)
+  const claimsVegan = hasClaim(claimText, RE.veganWord)
+  const claimsVegetarian = claimsVegan || hasClaim(claimText, RE.vegetarianWord)
+  if (claimsVegan && !contradictsVegan) {
     out.add('Vegan')
     out.add('Vegetarian')
   }
-  if (RE.vegetarianWord.test(allLower) && !hasMeat && !hasFish) out.add('Vegetarian')
-  if (hasIngredients && !hasMeat && !hasFish) {
-    out.add('Vegetarian')
-    if (!hasAnimal && ingredientLines.length >= 3) out.add('Vegan')
-  }
-  if (RE.glutenFreeWord.test(allLower)) out.add('Gluten-free')
+  if (claimsVegetarian && !contradictsVegetarian) out.add('Vegetarian')
+  if (hasClaim(claimText, RE.glutenFreeWord) && !containsGluten(bodyText)) out.add('Gluten-free')
 
   // Character
   if (RE.healthy.test(allLower) && !(HEALTHY_SKIP.test(allLower) && !/\bhealthy\b/i.test(allLower))) out.add('Healthy')
