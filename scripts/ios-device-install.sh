@@ -1,0 +1,214 @@
+#!/usr/bin/env bash
+#
+# Build OpenSlate (apps/mobile) in Release with automatic signing, then install
+# and launch it on a connected iPad or iPhone.
+#
+# Run it from anywhere inside a clone of the repository:
+#
+#   TEAM_ID=ABCDE12345 ./scripts/ios-device-install.sh
+#
+# Environment variables
+#   TEAM_ID        (required) Your 10-character Apple Developer Team ID.
+#                  Xcode > Settings > Accounts shows your team; the ID is the
+#                  OU= field of your certificate:
+#                    security find-certificate -c "Apple Development" -p \
+#                      | openssl x509 -noout -subject
+#   DEVICE_ID      (optional) UDID or CoreDevice identifier of the target
+#                  device. Default: the first paired, physical iPhone or iPad
+#                  reported by `xcrun devicectl list devices`.
+#   BUNDLE_ID      (optional) Default com.openslate.app. A free Apple ID needs
+#                  your own unique value, for example com.example.openslate.
+#   FREE_ACCOUNT   (optional) Set to 1 for a free Apple ID. Removes the Push
+#                  Notifications and Sign in with Apple entitlements before
+#                  building (free accounts cannot sign them). The app only
+#                  uses local notifications. Requires a custom BUNDLE_ID.
+#   EXPO_PUBLIC_EAS_PROJECT_ID  Any valid UUID for local builds (default below).
+#   EXPO_PUBLIC_APP_URL         Any http(s) URL for local builds (default below).
+#   LOG_DIR        Where logs and build output go.
+#                  Default: ${TMPDIR:-/tmp}/openslate-ios-install
+#
+# The script installs OVER any existing copy of the app and never uninstalls
+# it, so your data is kept. Take a backup first (Settings > Backup & Restore).
+#
+# Do not commit the generated apps/mobile/ios folder.
+set -euo pipefail
+
+usage() {
+  sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
+}
+
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+  usage
+  exit 0
+fi
+
+step() { printf '==> %s\n' "$*"; }
+die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+
+# Print the tail of a log, then stop.
+fail_with_log() {
+  local log="$1" msg="$2"
+  printf 'error: %s (full log: %s)\n' "$msg" "$log" >&2
+  tail -n 30 "$log" >&2 || true
+  exit 1
+}
+
+# ---------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------
+TEAM_ID="${TEAM_ID:-}"
+DEVICE_ID="${DEVICE_ID:-}"
+BUNDLE_ID="${BUNDLE_ID:-com.openslate.app}"
+FREE_ACCOUNT="${FREE_ACCOUNT:-0}"
+DEFAULT_BUNDLE_ID="com.openslate.app"
+MIN_POD_TARGET="15.1"
+
+LOG_DIR="${LOG_DIR:-${TMPDIR:-/tmp}/openslate-ios-install}"
+DERIVED_DATA="${DERIVED_DATA:-$LOG_DIR/dd}"
+
+# Both are only checked for presence/format by apps/mobile/app.config.ts, so
+# local builds do not need real values.
+export EXPO_PUBLIC_EAS_PROJECT_ID="${EXPO_PUBLIC_EAS_PROJECT_ID:-00000000-0000-4000-8000-000000000000}"
+export EXPO_PUBLIC_APP_URL="${EXPO_PUBLIC_APP_URL:-https://example.com}"
+export LANG="${LANG:-en_US.UTF-8}" LC_ALL="${LC_ALL:-en_US.UTF-8}" CI=1
+
+[[ -n "$TEAM_ID" ]] || { usage >&2; echo >&2; die "TEAM_ID is required."; }
+if [[ "$FREE_ACCOUNT" == "1" && "$BUNDLE_ID" == "$DEFAULT_BUNDLE_ID" ]]; then
+  die "FREE_ACCOUNT=1 needs your own BUNDLE_ID (for example com.example.openslate)."
+fi
+
+# Repository root, found from this script's own location.
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+[[ -d "$REPO_ROOT/apps/mobile" ]] || die "apps/mobile not found under $REPO_ROOT"
+
+# ---------------------------------------------------------------------------
+# Prerequisites
+# ---------------------------------------------------------------------------
+step "check prerequisites"
+for tool in xcodebuild xcrun pod node pnpm perl; do
+  command -v "$tool" >/dev/null 2>&1 || die "$tool not found on PATH."
+done
+node_major="$(node -p 'process.versions.node.split(".")[0]')"
+[[ "$node_major" == "22" ]] || die "Node 22 required, found $(node -v). Try: brew install node@22"
+xcrun devicectl --version >/dev/null 2>&1 || die "xcrun devicectl not available. Install Xcode 15 or newer."
+
+mkdir -p "$LOG_DIR"
+
+# ---------------------------------------------------------------------------
+# Pick the device
+# ---------------------------------------------------------------------------
+if [[ -z "$DEVICE_ID" ]]; then
+  step "detect connected device"
+  devices_json="$LOG_DIR/devices.json"
+  xcrun devicectl list devices --json-output "$devices_json" >/dev/null 2>&1 \
+    || die "devicectl could not list devices. Connect and unlock the device, or set DEVICE_ID."
+  DEVICE_ID="$(node -e '
+    const d = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
+    const list = (d.result && d.result.devices) || [];
+    const ok = list.filter((x) =>
+      x.hardwareProperties &&
+      x.hardwareProperties.reality === "physical" &&
+      ["iOS", "iPadOS"].includes(x.hardwareProperties.platform) &&
+      x.connectionProperties && x.connectionProperties.pairingState === "paired");
+    if (ok[0]) process.stdout.write(ok[0].hardwareProperties.udid || ok[0].identifier);
+  ' "$devices_json")"
+  [[ -n "$DEVICE_ID" ]] || die "no paired iPhone or iPad found. Connect it, unlock it, tap Trust, or set DEVICE_ID."
+fi
+step "target device: $DEVICE_ID"
+
+# ---------------------------------------------------------------------------
+# 1. Dependencies
+# ---------------------------------------------------------------------------
+cd "$REPO_ROOT"
+step "pnpm install"
+pnpm install --frozen-lockfile >"$LOG_DIR/pnpm.log" 2>&1 || fail_with_log "$LOG_DIR/pnpm.log" "pnpm install failed"
+
+# ---------------------------------------------------------------------------
+# 2. Generate the native iOS project
+# ---------------------------------------------------------------------------
+cd "$REPO_ROOT/apps/mobile"
+step "expo prebuild (ios, clean)"
+npx expo prebuild -p ios --no-install --clean >"$LOG_DIR/prebuild.log" 2>&1 \
+  || fail_with_log "$LOG_DIR/prebuild.log" "expo prebuild failed"
+# Prebuild rewrites the ios/android scripts in package.json; undo that.
+git checkout -- package.json 2>/dev/null || true
+
+# ---------------------------------------------------------------------------
+# 3. Optional: your own bundle identifier (required for a free Apple ID)
+# ---------------------------------------------------------------------------
+if [[ "$BUNDLE_ID" != "$DEFAULT_BUNDLE_ID" ]]; then
+  step "set bundle identifier to $BUNDLE_ID"
+  pbxprojs=(ios/*.xcodeproj/project.pbxproj)
+  pbxproj="${pbxprojs[0]}"
+  # Only the app target uses this identifier; pods use their own.
+  perl -pi -e 's/PRODUCT_BUNDLE_IDENTIFIER = "?\Q'"$DEFAULT_BUNDLE_ID"'\E"?;/PRODUCT_BUNDLE_IDENTIFIER = "'"$BUNDLE_ID"'";/g' "$pbxproj"
+  grep -q "PRODUCT_BUNDLE_IDENTIFIER = \"$BUNDLE_ID\"" "$pbxproj" || die "could not set the bundle identifier in $pbxproj"
+fi
+
+# ---------------------------------------------------------------------------
+# 4. Optional: free Apple ID, strip capabilities it cannot sign
+# ---------------------------------------------------------------------------
+if [[ "$FREE_ACCOUNT" == "1" ]]; then
+  step "FREE_ACCOUNT=1: remove Push Notifications and Sign in with Apple entitlements"
+  for ent in ios/*/*.entitlements; do
+    [[ -f "$ent" ]] || continue
+    /usr/libexec/PlistBuddy -c "Delete :aps-environment" "$ent" 2>/dev/null || true
+    /usr/libexec/PlistBuddy -c "Delete :com.apple.developer.applesignin" "$ent" 2>/dev/null || true
+    echo "    patched $ent"
+  done
+fi
+
+# ---------------------------------------------------------------------------
+# 5. Podfile: raise pod deployment targets
+#    Xcode 27 rejects pods whose deployment target is below 15.0.
+# ---------------------------------------------------------------------------
+step "patch Podfile: raise pod deployment targets to $MIN_POD_TARGET"
+if ! grep -q "OPENSLATE_MIN_POD_TARGET" ios/Podfile; then
+  perl -0pi -e 's/(react_native_post_install\(.*?\n\s*\)\n)/$1    # OPENSLATE_MIN_POD_TARGET\n    installer.pods_project.targets.each do |t|\n      t.build_configurations.each do |bc|\n        dt = bc.build_settings["IPHONEOS_DEPLOYMENT_TARGET"]\n        bc.build_settings["IPHONEOS_DEPLOYMENT_TARGET"] = "'"$MIN_POD_TARGET"'" if dt.nil? || dt.to_f < '"$MIN_POD_TARGET"'\n      end\n    end\n/s' ios/Podfile
+  grep -q "OPENSLATE_MIN_POD_TARGET" ios/Podfile || die "Podfile patch failed; react_native_post_install block not found."
+fi
+
+step "pod install"
+(cd ios && pod install) >"$LOG_DIR/pod.log" 2>&1 || fail_with_log "$LOG_DIR/pod.log" "pod install failed"
+
+# ---------------------------------------------------------------------------
+# 6. Build Release for the device
+#    -allowProvisioningDeviceRegistration registers a device that is new to
+#    your team; without it a first install fails with "device not registered".
+# ---------------------------------------------------------------------------
+workspaces=(ios/*.xcworkspace)
+workspace="${workspaces[0]}"
+[[ -d "$workspace" ]] || die "no .xcworkspace found in apps/mobile/ios"
+scheme="$(basename "$workspace" .xcworkspace)"
+step "xcodebuild Release ($scheme)"
+if ! xcodebuild -workspace "$workspace" -scheme "$scheme" -configuration Release \
+    -destination "id=$DEVICE_ID" -derivedDataPath "$DERIVED_DATA" \
+    DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_STYLE=Automatic \
+    -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
+    build >"$LOG_DIR/xcodebuild.log" 2>&1; then
+  grep -E "error: " "$LOG_DIR/xcodebuild.log" | sort -u | head -n 20 >&2 || true
+  fail_with_log "$LOG_DIR/xcodebuild.log" "xcodebuild failed"
+fi
+app="$DERIVED_DATA/Build/Products/Release-iphoneos/$scheme.app"
+[[ -f "$app/main.jsbundle" ]] || die "JS bundle missing in $app (not a Release build?)"
+
+# ---------------------------------------------------------------------------
+# 7. Install over the top and launch. Never uninstall: that deletes your data.
+# ---------------------------------------------------------------------------
+step "install on device"
+# Over Wi-Fi the CoreDevice tunnel sometimes fails with
+# "Failed to allocate RSD device (0xE8000003)". One retry usually works; if it
+# keeps failing, connect with a USB cable.
+if ! xcrun devicectl device install app --device "$DEVICE_ID" "$app"; then
+  echo "install failed, retrying once in 5 seconds"
+  sleep 5
+  xcrun devicectl device install app --device "$DEVICE_ID" "$app" \
+    || die "install failed. Try a USB cable, and unlock the device."
+fi
+
+step "launch"
+xcrun devicectl device process launch --device "$DEVICE_ID" "$BUNDLE_ID" \
+  || echo "Could not launch. Unlock the device; if iOS says the developer is untrusted, see Settings > General > VPN & Device Management."
+
+step "done"
