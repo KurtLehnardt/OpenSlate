@@ -2,7 +2,7 @@
 
 import { useState, useTransition, useRef, useCallback } from 'react'
 import { toast } from 'sonner'
-import { Plus, X, Loader2, Sparkles, ClipboardPaste, Camera, Upload, ImageIcon } from 'lucide-react'
+import { Plus, X, Loader2, Sparkles, ClipboardPaste, Camera, Upload, ImageIcon, ShieldCheck } from 'lucide-react'
 import {
   Dialog,
   DialogContent,
@@ -16,6 +16,9 @@ import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
 import { createRecipe, updateRecipe, parseRecipeText, extractRecipeFromPhoto, uploadRecipeImage } from '@/app/(dashboard)/meals/actions'
 import type { Recipe, RecipeIngredient, GeneratedRecipe } from '@/types/database'
+import { decideScanFallback } from '@/lib/ocr/scan-fallback'
+import { useOcrScan } from './use-ocr-scan'
+import { RecipeOcrReview } from './recipe-ocr-review'
 
 const UNITS = [
   '', 'cups', 'tbsp', 'tsp', 'oz', 'lbs', 'pieces', 'whole',
@@ -23,6 +26,8 @@ const UNITS = [
 ]
 
 const ACCEPTED_IMAGE_TYPES = 'image/jpeg,image/png,image/webp'
+/** The on-device OCR path decodes in the browser, so it takes any image the browser can open (HEIC on Safari). */
+const OCR_IMAGE_TYPES = 'image/*'
 
 interface RecipeFormProps {
   recipe?: Recipe
@@ -84,10 +89,19 @@ export function RecipeForm({
   const [isParsing, startParsing] = useTransition()
   const [parsedByAI, setParsedByAI] = useState(!!initialData)
   const [pasteError, setPasteError] = useState<string | null>(null)
+  // `source` is what gets stored; the recipes.source check constraint allows only
+  // 'manual', 'ai_generated' and 'imported'. `scanKind` only drives the badge.
   const [source, setSource] = useState<string>(initialData ? 'ai_generated' : 'manual')
+  const [scanKind, setScanKind] = useState<'ai' | null>(null)
 
   // Photo scan state
   const [isScanning, startScanning] = useTransition()
+  const [scanMethod, setScanMethod] = useState<'ai' | 'ocr'>('ai')
+  const ocr = useOcrScan()
+  // Whether the OCR run started as the AI fallback (the photo was then already sent to the server).
+  const [ocrAfterAi, setOcrAfterAi] = useState(false)
+  const methodRefs = useRef<Record<'ai' | 'ocr', HTMLButtonElement | null>>({ ai: null, ocr: null })
+  const ocrRunning = ocr.state.kind === 'running'
   const scanInputRef = useRef<HTMLInputElement>(null)
 
   // Thumbnail state
@@ -123,28 +137,34 @@ export function RecipeForm({
     setInstructions((prev) => prev.map((s, i) => (i === index ? value : s)))
   }
 
-  // Handle photo scan
+  // Handle photo scan: AI extraction when chosen (falling back to on-device OCR if the AI
+  // is unavailable), or on-device OCR directly. Neither saves anything.
   const handleScanFile = useCallback(async (file: File) => {
+    setPasteError(null)
+
+    if (scanMethod === 'ocr') {
+      if (!file.type.startsWith('image/')) {
+        toast.error('Please select an image')
+        return
+      }
+      setOcrAfterAi(false)
+      void ocr.start(file)
+      return
+    }
+
     if (!file.type.match(/^image\/(jpeg|png|webp)$/)) {
       toast.error('Please select a JPEG, PNG, or WebP image')
       return
     }
 
     startScanning(async () => {
+      let error: string | undefined
+      let thrown = false
       try {
         const { base64, mimeType } = await fileToBase64(file)
         const result = await extractRecipeFromPhoto(base64, mimeType, householdId)
 
-        if (result.error) {
-          if (result.error.includes('limit')) {
-            setPasteError(result.error)
-          } else {
-            toast.error(result.error)
-          }
-          return
-        }
-
-        if (result.recipe) {
+        if (result.recipe && !result.error) {
           setTitle(result.recipe.title)
           setDescription(result.recipe.description ?? '')
           setIngredients(
@@ -159,15 +179,28 @@ export function RecipeForm({
           )
           setTagsInput(result.recipe.tags.join(', '))
           setParsedByAI(true)
-          setSource('photo_scan')
+          setScanKind('ai')
+          setSource('imported')
           setMode('manual')
           toast.success('Recipe scanned successfully — review and save')
+          return
         }
+        error = result.error ?? 'The AI scan returned nothing.'
       } catch {
-        toast.error('Failed to scan recipe from photo')
+        thrown = true
+      }
+
+      const decision = decideScanFallback({ error, thrown })
+      if (decision.fallback) {
+        // The AI path failed or is unavailable: read the photo on this device instead.
+        toast.info(decision.message)
+        setOcrAfterAi(true)
+        void ocr.start(file)
+      } else {
+        toast.error(decision.message || 'Failed to scan recipe from photo')
       }
     })
-  }, [householdId])
+  }, [householdId, scanMethod, ocr])
 
   // Handle thumbnail selection
   function handleThumbnailSelect(file: File) {
@@ -293,6 +326,10 @@ export function RecipeForm({
     })
   }
 
+  // While a scan is in flight the mode tabs are locked, so the manual form and the
+  // review screen can never show together.
+  const busyScanning = isScanning || ocrRunning
+
   // Drag-and-drop handlers for scan mode
   const [isDragOver, setIsDragOver] = useState(false)
 
@@ -309,6 +346,8 @@ export function RecipeForm({
   function handleDrop(e: React.DragEvent) {
     e.preventDefault()
     setIsDragOver(false)
+    // One photo at a time: ignore a drop while a scan is running.
+    if (busyScanning) return
     const file = e.dataTransfer.files[0]
     if (file) handleScanFile(file)
   }
@@ -322,19 +361,35 @@ export function RecipeForm({
             {parsedByAI && (
               <Badge variant="secondary" className="text-xs gap-1">
                 <Sparkles className="size-3" />
-                {source === 'photo_scan' ? 'Scanned by AI' : 'Parsed by AI'}
+                {scanKind === 'ai' ? 'Scanned by AI' : 'Parsed by AI'}
               </Badge>
             )}
           </DialogTitle>
         </DialogHeader>
 
+        {/* Review of a recipe read from a photo on this device (nothing saved yet) */}
+        {ocr.state.kind === 'done' && !recipe && (
+          <RecipeOcrReview
+            key={ocr.state.text}
+            text={ocr.state.text}
+            householdId={householdId}
+            photoSentToServer={ocrAfterAi}
+            onSaved={() => {
+              ocr.reset()
+              onSaved()
+            }}
+            onCancel={() => ocr.reset()}
+          />
+        )}
+
         {/* Tabs — only show when creating (not editing) */}
-        {!recipe && (
+        {!recipe && ocr.state.kind !== 'done' && (
           <div className="flex rounded-lg border border-input overflow-hidden">
             <button
               type="button"
               onClick={() => setMode('scan')}
-              className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-medium transition-colors ${
+              disabled={busyScanning}
+              className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-medium transition-colors disabled:opacity-50 ${
                 mode === 'scan'
                   ? 'bg-primary text-primary-foreground'
                   : 'bg-transparent text-muted-foreground hover:bg-muted'
@@ -346,7 +401,8 @@ export function RecipeForm({
             <button
               type="button"
               onClick={() => setMode('paste')}
-              className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-medium transition-colors ${
+              disabled={busyScanning}
+              className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-medium transition-colors disabled:opacity-50 ${
                 mode === 'paste'
                   ? 'bg-primary text-primary-foreground'
                   : 'bg-transparent text-muted-foreground hover:bg-muted'
@@ -358,7 +414,8 @@ export function RecipeForm({
             <button
               type="button"
               onClick={() => setMode('manual')}
-              className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-medium transition-colors ${
+              disabled={busyScanning}
+              className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 text-sm font-medium transition-colors disabled:opacity-50 ${
                 mode === 'manual'
                   ? 'bg-primary text-primary-foreground'
                   : 'bg-transparent text-muted-foreground hover:bg-muted'
@@ -371,19 +428,106 @@ export function RecipeForm({
         )}
 
         {/* Scan mode — photo upload */}
-        {mode === 'scan' && !recipe && (
+        {mode === 'scan' && !recipe && ocr.state.kind !== 'done' && (
           <div className="space-y-4">
+            <div
+              role="radiogroup"
+              aria-label="Scan method"
+              className="grid grid-cols-2 gap-2"
+              onKeyDown={(e) => {
+                if (busyScanning) return
+                const order = ['ai', 'ocr'] as const
+                const i = order.indexOf(scanMethod)
+                let next: number | null = null
+                if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = (i + 1) % order.length
+                else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = (i - 1 + order.length) % order.length
+                else if (e.key === 'Home') next = 0
+                else if (e.key === 'End') next = order.length - 1
+                if (next === null) return
+                e.preventDefault()
+                setScanMethod(order[next])
+                methodRefs.current[order[next]]?.focus()
+              }}
+            >
+              {(
+                [
+                  ['ai', 'Scan with AI', 'Sends the photo to the AI service'],
+                  ['ocr', 'Photo (no AI)', 'Reads the text on this device'],
+                ] as const
+              ).map(([value, title, hint]) => (
+                <button
+                  key={value}
+                  ref={(el) => {
+                    methodRefs.current[value] = el
+                  }}
+                  type="button"
+                  role="radio"
+                  aria-checked={scanMethod === value}
+                  tabIndex={scanMethod === value ? 0 : -1}
+                  disabled={busyScanning}
+                  onClick={() => setScanMethod(value)}
+                  className={`rounded-lg border p-2 text-left transition-colors disabled:opacity-50 ${
+                    scanMethod === value ? 'border-primary bg-primary/5' : 'border-input hover:bg-muted'
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5 text-sm font-medium">
+                    {value === 'ocr' ? <ShieldCheck className="size-4" /> : <Sparkles className="size-4" />}
+                    {title}
+                  </span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">{hint}</span>
+                </button>
+              ))}
+            </div>
+
+            {ocr.state.kind === 'error' && !ocr.state.cancelled && (
+              <div role="alert" className="rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">
+                {ocr.state.message}
+              </div>
+            )}
+
             {pasteError && (
               <div className="rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">
                 {pasteError}
               </div>
             )}
 
+            {ocr.state.kind === 'running' && (
+              <div className="space-y-3 rounded-xl border p-6" aria-live="polite">
+                <div className="flex items-center gap-2">
+                  <Loader2 className="size-5 animate-spin text-primary" />
+                  <p className="text-sm font-medium">{ocr.state.progress.label}...</p>
+                </div>
+                <div
+                  role="progressbar"
+                  aria-label="Reading the photo"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(ocr.state.progress.overall * 100)}
+                  className="h-2 w-full overflow-hidden rounded-full bg-muted"
+                >
+                  <div
+                    className="h-full rounded-full bg-primary transition-[width]"
+                    style={{ width: `${Math.round(ocr.state.progress.overall * 100)}%` }}
+                  />
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {ocrAfterAi
+                    ? 'The AI scan ran first, so the photo was already sent to the server and the AI provider. It is now being read again on this device.'
+                    : 'Reading happens on this device; the photo is not uploaded.'}{' '}
+                  The first time downloads about 7 MB of reading data from this site, then it is kept for next time.
+                </p>
+                <Button type="button" variant="outline" onClick={ocr.cancel} className="min-h-[44px]">
+                  Cancel
+                </Button>
+              </div>
+            )}
+
             <div
+              hidden={ocr.state.kind === 'running'}
               onDragOver={handleDragOver}
               onDragLeave={handleDragLeave}
               onDrop={handleDrop}
-              onClick={() => scanInputRef.current?.click()}
+              onClick={() => !isScanning && scanInputRef.current?.click()}
               className={`flex flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed p-8 cursor-pointer transition-colors ${
                 isDragOver
                   ? 'border-primary bg-primary/5'
@@ -396,6 +540,7 @@ export function RecipeForm({
                   <div className="text-center">
                     <p className="text-sm font-medium">Scanning recipe...</p>
                     <p className="text-xs text-muted-foreground mt-1">AI is reading your recipe photo</p>
+                    <p className="text-xs text-muted-foreground">The photo is sent to the AI service. If that fails, it is read on this device instead.</p>
                   </div>
                 </>
               ) : (
@@ -409,14 +554,16 @@ export function RecipeForm({
                     <p className="text-xs text-muted-foreground mt-1">
                       Drop an image here or tap to upload
                     </p>
-                    <p className="text-xs text-muted-foreground">JPEG, PNG, or WebP</p>
+                    <p className="text-xs text-muted-foreground">
+                      {scanMethod === 'ocr' ? 'Any photo: JPEG, PNG, WebP or HEIC' : 'JPEG, PNG, or WebP'}
+                    </p>
                   </div>
                 </>
               )}
               <input
                 ref={scanInputRef}
                 type="file"
-                accept={ACCEPTED_IMAGE_TYPES}
+                accept={scanMethod === 'ocr' ? OCR_IMAGE_TYPES : ACCEPTED_IMAGE_TYPES}
                 className="hidden"
                 onChange={(e) => {
                   const file = e.target.files?.[0]
@@ -430,7 +577,7 @@ export function RecipeForm({
         )}
 
         {/* Paste mode */}
-        {mode === 'paste' && !recipe && (
+        {mode === 'paste' && !recipe && ocr.state.kind !== 'done' && (
           <div className="space-y-4">
             {pasteError && (
               <div className="rounded-lg border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive">
@@ -471,7 +618,7 @@ export function RecipeForm({
         )}
 
         {/* Manual mode (existing form) */}
-        {(mode === 'manual' || recipe) && (
+        {(mode === 'manual' || recipe) && ocr.state.kind !== 'done' && !ocrRunning && (
           <>
             <div className="space-y-4">
               {/* Title */}

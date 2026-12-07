@@ -109,6 +109,9 @@ self.addEventListener('fetch', (event) => {
   // Never intercept Next.js dev server or webpack chunks — they break caching
   if (url.pathname.startsWith('/_next/')) return
   if (url.pathname.startsWith('/__nextjs')) return
+  // Self-hosted OCR engine/data (~7 MB per device): the browser HTTP cache and
+  // tesseract's own IndexedDB cache hold them; do not duplicate in this cache.
+  if (url.pathname.startsWith('/ocr/')) return
   if (url.searchParams.has('v')) return // versioned dev assets
 
   // Static assets: CacheFirst
