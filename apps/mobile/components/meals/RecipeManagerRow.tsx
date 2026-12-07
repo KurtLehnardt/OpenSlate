@@ -1,0 +1,103 @@
+import React from 'react';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useAppTheme, spacing, MIN_TAP_TARGET } from '../../theme';
+import type { Recipe } from '@skylite/shared';
+
+interface RecipeManagerRowProps {
+  recipe: Recipe;
+  onOpen: (recipe: Recipe) => void;
+  onEdit: (recipe: Recipe) => void;
+  onDelete: (recipe: Recipe) => void;
+}
+
+/**
+ * One row of the All recipes manager: tap the body to open the recipe, with
+ * explicit Edit and Delete buttons (44pt). Not used by the meal picker, which
+ * only chooses a recipe (RecipeCard).
+ */
+function RecipeManagerRowComponent({ recipe, onOpen, onEdit, onDelete }: RecipeManagerRowProps) {
+  const { accent, colors } = useAppTheme();
+  const tags = recipe.tags ?? [];
+
+  return (
+    <View style={[styles.row, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+      <TouchableOpacity
+        style={styles.body}
+        onPress={() => onOpen(recipe)}
+        accessibilityRole="button"
+        accessibilityLabel={`Open recipe: ${recipe.title}`}
+        activeOpacity={0.7}
+      >
+        <Text style={[styles.title, { color: colors.textPrimary }]} numberOfLines={1}>
+          {recipe.title}
+        </Text>
+        {recipe.description ? (
+          <Text style={[styles.description, { color: colors.textSecondary }]} numberOfLines={2}>
+            {recipe.description}
+          </Text>
+        ) : null}
+        {tags.length > 0 ? (
+          <Text style={[styles.tags, { color: accent }]} numberOfLines={1}>
+            {tags.join(', ')}
+          </Text>
+        ) : null}
+      </TouchableOpacity>
+      <TouchableOpacity
+        style={styles.action}
+        onPress={() => onEdit(recipe)}
+        accessibilityRole="button"
+        accessibilityLabel={`Edit recipe: ${recipe.title}`}
+      >
+        <Ionicons name="create-outline" size={22} color={accent} />
+      </TouchableOpacity>
+      <TouchableOpacity
+        style={styles.action}
+        onPress={() => onDelete(recipe)}
+        accessibilityRole="button"
+        accessibilityLabel={`Delete recipe: ${recipe.title}`}
+      >
+        <Ionicons name="trash-outline" size={22} color={colors.danger} />
+      </TouchableOpacity>
+    </View>
+  );
+}
+
+export const RecipeManagerRow = React.memo(RecipeManagerRowComponent);
+
+const styles = StyleSheet.create({
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 12,
+    marginVertical: spacing.xs + 2,
+    paddingRight: spacing.xs,
+    minHeight: 64,
+  },
+  body: {
+    flex: 1,
+    justifyContent: 'center',
+    minHeight: MIN_TAP_TARGET,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.lg,
+  },
+  title: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  description: {
+    fontSize: 14,
+    marginTop: 4,
+  },
+  tags: {
+    fontSize: 12,
+    marginTop: 6,
+  },
+  action: {
+    width: MIN_TAP_TARGET,
+    height: MIN_TAP_TARGET,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+});

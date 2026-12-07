@@ -1,0 +1,166 @@
+import React, { useCallback, useMemo, useState } from 'react';
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  FlatList,
+  StyleSheet,
+  Alert,
+  ActivityIndicator,
+} from 'react-native';
+import { Stack, useRouter } from 'expo-router';
+import { useAppTheme, spacing, MIN_TAP_TARGET } from '../../theme';
+import { useContentStyle } from '../../components/layout/ScreenContainer';
+import { ChipSelect } from '../../components/ui/ChipSelect';
+import { RecipeManagerRow } from '../../components/meals/RecipeManagerRow';
+import { useRecipesQuery } from '../../hooks/queries/useRecipesQuery';
+import { useDeleteRecipe } from '../../hooks/mutations/useMealMutations';
+import { filterRecipes, recipeTagOptions } from '../../lib/recipe-filter';
+import type { Recipe } from '@skylite/shared';
+
+/**
+ * All recipes manager (opened from the Meals tab). Search + tag filter, open,
+ * edit and delete (with confirmation). The meal picker never offers these.
+ * No PIN gate: deleting a recipe is ungated everywhere else too.
+ */
+export default function AllRecipesScreen() {
+  const router = useRouter();
+  const { accent, colors } = useAppTheme();
+  const contentStyle = useContentStyle('list');
+  const { data: recipes, isLoading } = useRecipesQuery();
+  const deleteRecipe = useDeleteRecipe();
+  const [search, setSearch] = useState('');
+  const [tags, setTags] = useState<string[]>([]);
+
+  const all = useMemo(() => recipes ?? [], [recipes]);
+  const tagOptions = useMemo(() => recipeTagOptions(all), [all]);
+  const visible = useMemo(() => filterRecipes(all, search, tags), [all, search, tags]);
+  const filtering = search.trim() !== '' || tags.length > 0;
+
+  const handleOpen = useCallback((r: Recipe) => router.push(`/recipe/${r.id}`), [router]);
+  const handleEdit = useCallback(
+    (r: Recipe) => router.push({ pathname: '/recipe/new', params: { edit: r.id } }),
+    [router]
+  );
+  const handleDelete = useCallback(
+    (r: Recipe) => {
+      Alert.alert('Delete Recipe', `Delete "${r.title}"? Meals using it keep their title.`, [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await deleteRecipe.mutateAsync(r.id);
+            } catch (err) {
+              Alert.alert(
+                'Could not delete recipe',
+                err instanceof Error ? err.message : 'Please try again.'
+              );
+            }
+          },
+        },
+      ]);
+    },
+    [deleteRecipe]
+  );
+
+  // An element (not a component function) so the search field is not remounted
+  // on every keystroke, which would drop focus and the keyboard.
+  const header = (
+    <View style={styles.header}>
+      <View style={styles.searchRow}>
+        <TextInput
+          style={[
+            styles.search,
+            { backgroundColor: colors.surface, borderColor: colors.borderInput, color: colors.textPrimary },
+          ]}
+          value={search}
+          onChangeText={setSearch}
+          placeholder="Search recipes"
+          placeholderTextColor={colors.textTertiary}
+          accessibilityLabel="Search recipes"
+          returnKeyType="search"
+          clearButtonMode="while-editing"
+          autoCorrect={false}
+        />
+        <TouchableOpacity
+          style={[styles.newButton, { backgroundColor: accent }]}
+          onPress={() => router.push('/recipe/new')}
+          accessibilityRole="button"
+          accessibilityLabel="Create a new recipe"
+        >
+          <Text style={[styles.newButtonText, { color: colors.textOnAccent }]}>+ New recipe</Text>
+        </TouchableOpacity>
+      </View>
+      {tagOptions.length > 0 ? (
+        <ChipSelect
+          options={tagOptions}
+          selected={tags}
+          multi
+          onChange={setTags}
+          allowAdd={false}
+          addLabel="Add tag"
+          groupLabel="Filter by tag"
+        />
+      ) : null}
+    </View>
+  );
+
+  return (
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <Stack.Screen options={{ title: 'All recipes' }} />
+      {isLoading ? (
+        <View style={styles.center}>
+          <ActivityIndicator size="large" color={accent} />
+        </View>
+      ) : (
+        <FlatList
+          data={visible}
+          keyExtractor={(item) => item.id}
+          renderItem={({ item }) => (
+            <RecipeManagerRow recipe={item} onOpen={handleOpen} onEdit={handleEdit} onDelete={handleDelete} />
+          )}
+          ListHeaderComponent={header}
+          ListEmptyComponent={
+            <View style={styles.center}>
+              <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
+                {filtering ? 'No recipes match' : 'No recipes yet'}
+              </Text>
+            </View>
+          }
+          contentContainerStyle={[contentStyle, styles.listContent]}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+          automaticallyAdjustKeyboardInsets
+        />
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  center: { alignItems: 'center', justifyContent: 'center', padding: spacing.xxl },
+  listContent: { paddingBottom: spacing.xxl },
+  header: { paddingTop: spacing.lg, paddingBottom: spacing.sm, gap: spacing.md },
+  searchRow: { flexDirection: 'row', gap: spacing.sm, alignItems: 'center' },
+  search: {
+    flex: 1,
+    minHeight: MIN_TAP_TARGET,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    fontSize: 16,
+  },
+  newButton: {
+    minHeight: MIN_TAP_TARGET,
+    paddingHorizontal: spacing.lg,
+    borderRadius: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  newButtonText: { fontSize: 15, fontWeight: '600' },
+  emptyText: { fontSize: 16 },
+});

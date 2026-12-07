@@ -166,6 +166,7 @@ function RootLayoutInner() {
         />
 
         <Stack.Screen name="list/[id]" options={{ title: 'List' }} />
+        <Stack.Screen name="recipe/index" options={{ title: 'All recipes' }} />
         <Stack.Screen name="recipe/[id]" options={{ title: 'Recipe' }} />
         <Stack.Screen
           name="recipe/new"

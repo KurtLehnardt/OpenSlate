@@ -27,6 +27,8 @@ interface ChipSelectProps {
   addLabel: string;
   /** Prefix for accessibility labels, e.g. "Category". */
   groupLabel?: string;
+  /** Show the trailing '+' chip (default true). Off for filter rows that only pick existing chips. */
+  allowAdd?: boolean;
 }
 
 const ERRORS = {
@@ -46,6 +48,7 @@ export function ChipSelect({
   onDraftChange,
   addLabel,
   groupLabel,
+  allowAdd = true,
 }: ChipSelectProps) {
   const { accent, colors } = useAppTheme();
   const [adding, setAdding] = useState(false);
@@ -114,7 +117,7 @@ export function ChipSelect({
             </TouchableOpacity>
           );
         })}
-        {!adding && (
+        {allowAdd && !adding && (
           <TouchableOpacity
             style={[styles.chip, styles.addChip, { borderColor: accent }]}
             onPress={() => setAdding(true)}
