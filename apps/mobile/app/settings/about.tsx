@@ -1,12 +1,14 @@
 import React from 'react'
+import { useRouter } from 'expo-router'
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Linking } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import Constants from 'expo-constants'
 import { useAppTheme } from '../../theme'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
-import { PRIVACY_URL, SUPPORT_EMAIL } from '../../lib/constants'
+import { PRIVACY_URL } from '../../lib/constants'
 
 export default function AboutScreen() {
+  const router = useRouter()
   const { accent, colors } = useAppTheme()
   const contentStyle = useContentStyle('form')
   const appVersion =
@@ -44,15 +46,11 @@ export default function AboutScreen() {
 
         <TouchableOpacity
           style={styles.linkItem}
-          onPress={() =>
-            Linking.openURL(
-              `mailto:${SUPPORT_EMAIL}?subject=Bug%20Report%20-%20OpenSlate%20v${appVersion}`
-            )
-          }
+          onPress={() => router.push('/settings/report-issue')}
           accessibilityLabel="Report an issue"
-          accessibilityRole="link"
+          accessibilityRole="button"
         >
-          <Text style={styles.linkText}>Report Issue</Text>
+          <Text style={styles.linkText}>Report an issue</Text>
           <Ionicons name="chevron-forward" size={16} color={colors.textTertiary} />
         </TouchableOpacity>
       </View>
