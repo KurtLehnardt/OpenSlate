@@ -89,12 +89,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   orientation: 'default',
   icon: './assets/images/icon.png',
   scheme: 'skylite',
-  // Pinned light rather than 'automatic': dark mode is built in the token layer
-  // but gated off by DARK_MODE_ENABLED in theme/useAppTheme.ts, and every screen
-  // paints an opaque light background. Letting the OS report dark makes native
-  // chrome and useColorScheme() disagree with the palette the app actually renders.
-  // REVERT TO 'automatic' WHEN DARK_MODE_ENABLED FLIPS TO TRUE.
-  userInterfaceStyle: 'light',
+  // 'automatic' so the OS lets the app choose its appearance: ThemeProvider
+  // calls Appearance.setColorScheme from the theme picked in Settings > Appearance
+  // (a fixed light/dark for a named theme, the device's for 'auto').
+  userInterfaceStyle: 'automatic',
   ios: {
     supportsTablet: true,
     // Explicit rather than relying on the default: multitasking (Split View,
@@ -209,8 +207,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
        * screen and looked oversized on iPad). A centred
        * white S on the app-icon blue, fixed at 200pt wide, so it is the same
        * on phones and every iPad size. No `dark` variant: it would be identical,
-       * and expo-prebuild warns that a `dark` splash conflicts with the pinned
-       * `userInterfaceStyle: 'light'` above, so one splash serves both modes.
+       * so one splash serves both modes.
        */
       'expo-splash-screen',
       {

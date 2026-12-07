@@ -1,58 +1,56 @@
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react'
-import * as SecureStore from 'expo-secure-store'
-
-const STORAGE_KEY = 'skylite_accent_color'
-const DEFAULT_ACCENT = '#3B82F6'
-
-export const THEME_COLORS: { name: string; hex: string }[] = [
-  { name: 'Blue', hex: '#3B82F6' },
-  { name: 'Purple', hex: '#7C3AED' },
-  { name: 'Green', hex: '#10B981' },
-  { name: 'Red', hex: '#EF4444' },
-  { name: 'Orange', hex: '#F59E0B' },
-  { name: 'Pink', hex: '#EC4899' },
-]
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { Appearance } from 'react-native'
+import { getDb } from '../lib/db/client'
+import { logError } from '../lib/logger'
+import { loadThemeMode, saveThemeMode } from '../theme/persistence'
+import { DEFAULT_THEME_MODE, nativeSchemeFor, type ThemeMode } from '../theme/themes'
 
 interface ThemeContextType {
-  accent: string
-  setAccent: (color: string) => void
-  THEME_COLORS: { name: string; hex: string }[]
+  /** The stored choice: a web theme name or 'auto'. Resolve it with useAppTheme(). */
+  mode: ThemeMode
+  /** Applies at once and persists to kv (theme_mode). */
+  setMode: (mode: ThemeMode) => void
 }
 
 const ThemeContext = createContext<ThemeContextType>({
-  accent: DEFAULT_ACCENT,
-  setAccent: () => {},
-  THEME_COLORS,
+  mode: DEFAULT_THEME_MODE,
+  setMode: () => {},
 })
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [accent, setAccentState] = useState(DEFAULT_ACCENT)
+  const [mode, setModeState] = useState<ThemeMode>(DEFAULT_THEME_MODE)
+  // A choice made before the stored value finished loading must win over it.
+  const touched = useRef(false)
 
   useEffect(() => {
-    // Load persisted accent on mount
-    SecureStore.getItemAsync(STORAGE_KEY).then((stored) => {
-      if (stored) {
-        setAccentState(stored)
-      }
-    })
+    let cancelled = false
+    getDb()
+      .then(loadThemeMode)
+      .then((stored) => {
+        if (!cancelled && !touched.current) setModeState(stored)
+      })
+      .catch((err) => logError('theme', err, { op: 'load' }))
+    return () => {
+      cancelled = true
+    }
   }, [])
 
-  const setAccent = useCallback((color: string) => {
-    setAccentState(color)
-    SecureStore.setItemAsync(STORAGE_KEY, color)
+  // Native chrome (keyboard, alerts, pickers) follows the theme, not the device,
+  // except in 'auto' where null hands control back to the device.
+  useEffect(() => {
+    Appearance.setColorScheme(nativeSchemeFor(mode))
+  }, [mode])
+
+  const setMode = useCallback((next: ThemeMode) => {
+    touched.current = true
+    setModeState(next)
+    getDb()
+      .then((d) => saveThemeMode(d, next))
+      .catch((err) => logError('theme', err, { op: 'save' }))
   }, [])
 
-  return (
-    <ThemeContext.Provider
-      value={{
-        accent,
-        setAccent,
-        THEME_COLORS,
-      }}
-    >
-      {children}
-    </ThemeContext.Provider>
-  )
+  const value = useMemo(() => ({ mode, setMode }), [mode, setMode])
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>
 }
 
 export const useTheme = () => useContext(ThemeContext)

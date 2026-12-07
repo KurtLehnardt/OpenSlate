@@ -1,7 +1,7 @@
 import { Platform, useWindowDimensions } from 'react-native'
 import { Tabs } from 'expo-router'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
-import { useTheme } from '../../contexts/ThemeContext'
+import { useAppTheme } from '../../theme'
 import { TabContentWidthContext } from '../../contexts/TabContentWidthContext'
 import { RailTabBar } from '../../components/layout/RailTabBar'
 import { RAIL_WIDTH, contentWidth, useSidebar } from '../../lib/tab-shell'
@@ -11,7 +11,7 @@ import { INITIAL_TAB_ROUTE } from '../../lib/shell/route'
 export const unstable_settings = { initialRouteName: INITIAL_TAB_ROUTE }
 
 export default function TabLayout() {
-  const { accent } = useTheme()
+  const { colors } = useAppTheme()
   // Window width, so Split View / Slide Over resizes and rotation both flip it.
   // Same <Tabs> element either way: only a few options change, and
   // BottomTabView keys the bar and the screens, so React reorders them rather
@@ -35,8 +35,9 @@ export default function TabLayout() {
         // Narrow windows keep the stock bottom bar, More last.
         tabBar={sidebar ? (props) => <RailTabBar {...props} /> : undefined}
         screenOptions={{
-          tabBarActiveTintColor: accent,
-          tabBarInactiveTintColor: '#9CA3AF',
+          tabBarActiveTintColor: colors.tabBarActive,
+          tabBarInactiveTintColor: colors.textTertiary,
+          tabBarStyle: { backgroundColor: colors.tabBar, borderColor: colors.tabBarBorder },
           headerShown: false,
           tabBarPosition: sidebar ? 'left' : 'bottom',
         }}

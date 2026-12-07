@@ -1,13 +1,14 @@
 /**
- * Centralized color constants for the Skylite mobile app.
- * All screens should reference these instead of inline hex values.
+ * The token vocabulary of the Skylite mobile app (`Palette`) and the original
+ * classic-blue light palette, kept for the two places that cannot call a hook
+ * (ErrorBoundary is a class component) and as the shape reference.
  *
- * Two complete palettes are defined with identical keys. Pick one at runtime
- * through `useAppTheme()` (see ./useAppTheme) rather than importing `darkColors`
- * directly — that hook owns the light/dark decision for the whole app.
+ * Every theme in ./themes has exactly these keys. Read the active palette
+ * through `useAppTheme()` (see ./useAppTheme); do not import `colors` in
+ * components that can use the hook.
  */
 
-/** Light palette — the app's current default. */
+/** Classic palette: the mobile app's colors before the web themes were ported. */
 export const colors = {
   /** Primary brand blue — buttons, links, FABs, active tabs.
    *  Runtime accent is provided by ThemeContext; this constant is the default. */
@@ -57,6 +58,15 @@ export const colors = {
   borderLight: '#F3F4F6',
   borderInput: '#D1D5DB',
 
+  /** Tab bar / side rail (web --sidebar*) */
+  tabBar: '#FFFFFF',
+  tabBarForeground: '#111827',
+  tabBarActive: '#3B82F6',
+  tabBarBorder: '#E5E7EB',
+
+  /** Focus ring (web --ring) */
+  ring: '#93C5FD',
+
   /** Overlay */
   overlay: 'rgba(0,0,0,0.4)',
   overlayDark: 'rgba(0,0,0,0.7)',
@@ -79,60 +89,3 @@ export const colors = {
 
 export type ColorKey = keyof typeof colors
 export type Palette = { [K in ColorKey]: string }
-
-/**
- * Dark palette. Every key in `colors` has a counterpart here so a component can
- * swap palettes wholesale without branching on individual colors.
- *
- * NOT yet wired up app-wide — see `useAppTheme()` for why.
- */
-export const darkColors: Palette = {
-  primary: '#60A5FA',
-  primaryDark: '#93C5FD',
-  primaryLight: '#1E3A5F',
-  primarySelected: '#1E40AF',
-
-  accent: '#818CF8',
-  accentLight: '#312E81',
-
-  success: '#34D399',
-  successLight: '#064E3B',
-
-  warning: '#FBBF24',
-  warningLight: '#451A03',
-
-  danger: '#F87171',
-  dangerLight: '#450A0A',
-
-  purple: '#C084FC',
-  purpleLight: '#3B0764',
-
-  textPrimary: '#F9FAFB',
-  textSecondary: '#9CA3AF',
-  textTertiary: '#6B7280',
-  textDisabled: '#4B5563',
-  textOnAccent: '#0B0F19',
-
-  background: '#0B0F19',
-  surface: '#151A24',
-  surfaceSecondary: '#1F2532',
-
-  border: '#2A3040',
-  borderLight: '#1F2532',
-  borderInput: '#3A4150',
-
-  overlay: 'rgba(0,0,0,0.6)',
-  overlayDark: 'rgba(0,0,0,0.85)',
-
-  taskComplete: '#30D158',
-
-  gold: '#FCD34D',
-  goldText: '#FDE68A',
-
-  currentTime: '#F87171',
-
-  white: '#FFFFFF',
-  black: '#000000',
-}
-
-export const lightColors: Palette = colors
