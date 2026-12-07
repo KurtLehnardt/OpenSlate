@@ -194,14 +194,14 @@ export default function MealsScreen() {
         })}
       </ScrollView>
 
-      {/* New recipe button (manual entry) */}
+      {/* All recipes manager: search, open, edit, delete, and + New recipe live there */}
       <TouchableOpacity
         style={[styles.generateButton, !roomy && styles.generateButtonCompact, { backgroundColor: colors.purple }]}
-        onPress={() => router.push('/recipe/new')}
+        onPress={() => router.push('/recipe')}
         accessibilityRole="button"
-        accessibilityLabel="Create a new recipe"
+        accessibilityLabel="All recipes"
       >
-        <Text style={styles.generateButtonText}>New Recipe</Text>
+        <Text style={styles.generateButtonText}>All recipes</Text>
       </TouchableOpacity>
 
       {/* Meal picker modal */}
