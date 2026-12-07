@@ -421,6 +421,18 @@ export interface NotificationPrefsRepo {
   update(patch: Patch<NotificationPrefsRecord>): Promise<NotificationPrefsRecord>
 }
 
+/**
+ * Side effects a repository cannot do itself (it only has the database).
+ * Every hook is optional, runs after the write, and must not throw.
+ */
+export interface RepoHooks {
+  /**
+   * A reward stopped using `value` as its image_url (reward removed, or its
+   * picture changed). The app deletes the local file a 'file:' value names.
+   */
+  releaseRewardImage?: (value: string) => void
+}
+
 /** The individual repositories. */
 export interface RepoSet {
   households: HouseholdsRepo

@@ -3,10 +3,20 @@ import { openExpoDriver } from './expo-driver'
 import { ensureFreshInstallSecureReset } from './kv'
 import { compactChangeLog, runMigrations } from './migrations'
 import { createRepos } from './repos'
-import type { Repos } from './repos/types'
+import type { RepoHooks, Repos } from './repos/types'
 
 // Deliberately does NOT delete the legacy skylite.db: lib/sqlite.ts may still
 // hold unsent offline_queue_v2 writes there. See deleteLegacyDatabase().
+
+/**
+ * Side effects the repositories ask for. Loaded on demand so the file module
+ * (native expo-file-system) is not pulled into every test that opens the db.
+ */
+const repoHooks: RepoHooks = {
+  releaseRewardImage: (value) => {
+    void import('../reward-image-files').then((m) => m.deleteRewardImageValue(value)).catch(() => {})
+  },
+}
 
 let pending: Promise<Driver> | null = null
 let repos: { driver: Driver; repos: Repos } | null = null
@@ -44,7 +54,7 @@ export function getDb(): Promise<Driver> {
 /** The app-wide repositories over `getDb()`. Use `repos.tx(r => ...)` for atomic work. */
 export async function getRepos(): Promise<Repos> {
   const d = await getDb()
-  if (!repos || repos.driver !== d) repos = { driver: d, repos: createRepos(d) }
+  if (!repos || repos.driver !== d) repos = { driver: d, repos: createRepos(d, repoHooks) }
   return repos.repos
 }
 

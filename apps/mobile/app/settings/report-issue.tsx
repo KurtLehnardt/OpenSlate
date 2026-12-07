@@ -101,7 +101,7 @@ export default function ReportIssueScreen() {
           automaticallyAdjustKeyboardInsets
         >
           <Text style={[styles.note, { color: colors.textSecondary }]}>
-            Opens GitHub with your report filled in. Nothing is sent until you submit.
+            Opens GitHub with your report filled in. Your text goes to GitHub when the page opens; check the details first.
           </Text>
 
           <Text style={[styles.label, { color: colors.textPrimary }]}>Title</Text>

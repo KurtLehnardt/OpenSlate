@@ -6,7 +6,8 @@ import { Alert } from 'react-native'
 import * as DocumentPicker from 'expo-document-picker'
 import { File } from 'expo-file-system'
 import { getDb } from '../../lib/db/client'
-import { deleteFileQuietly, sweepBackupCacheFiles } from '../../lib/backup/cache-files'
+import { deleteFileQuietly } from '../../lib/backup/cache-files'
+import { eraseLocalFiles } from '../../lib/backup/erase-files'
 import type { EraseDeps, FlowUi, Gate, GateDeps, RestoreDeps } from '../../lib/backup/flows'
 import { restoreFlow } from '../../lib/backup/flows'
 import type { ImportResult } from '../../lib/db/backup'
@@ -71,7 +72,7 @@ export function appEraseDeps(currentMember: GateDeps['currentMember']): EraseDep
     hasAdminAccessNow: () => hasAdminAccessNow(),
     getDb,
     cancelNotifications: cancelScheduledNotifications,
-    sweepCaches: () => void sweepBackupCacheFiles(),
+    sweepCaches: eraseLocalFiles,
     onError: onError('erase'),
   }
 }

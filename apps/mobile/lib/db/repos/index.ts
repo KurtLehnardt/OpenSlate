@@ -21,9 +21,9 @@ import { createMealsRepo } from './meals'
 import { createRewardsRepo } from './rewards'
 import { createRedemptionsRepo } from './redemptions'
 import { createNotificationPrefsRepo } from './notification-prefs'
-import type { RepoSet, Repos } from './types'
+import type { RepoHooks, RepoSet, Repos } from './types'
 
-export function createRepos(d: Driver): Repos {
+export function createRepos(d: Driver, hooks: RepoHooks = {}): Repos {
   const set: RepoSet = {
     households: createHouseholdsRepo(d),
     members: createMembersRepo(d),
@@ -35,12 +35,12 @@ export function createRepos(d: Driver): Repos {
     listItems: createListItemsRepo(d),
     recipes: createRecipesRepo(d),
     meals: createMealsRepo(d),
-    rewards: createRewardsRepo(d),
+    rewards: createRewardsRepo(d, hooks),
     redemptions: createRedemptionsRepo(d),
     notificationPrefs: createNotificationPrefsRepo(d),
   }
   return {
     ...set,
-    tx: (fn) => d.tx((t) => fn(createRepos(t))),
+    tx: (fn) => d.tx((t) => fn(createRepos(t, hooks))),
   }
 }

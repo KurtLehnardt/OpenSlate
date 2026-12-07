@@ -945,3 +945,32 @@ describe('schema v3 backups (lists.list_type)', () => {
     await expect(validateBackup(db, backup)).rejects.toThrow(/lists\.list_type must be text/)
   })
 })
+
+describe('reward pictures (issue #72)', () => {
+  const rewardPictures = async (d: Driver) =>
+    (await d.all<{ id: string; image_url: string | null }>('SELECT id, image_url FROM rewards ORDER BY id')).map((r) => r.image_url)
+
+  async function seedPictures(d: Driver) {
+    await d.run(`INSERT INTO households (id, name) VALUES ('h1', 'Home')`)
+    await d.run(
+      `INSERT INTO rewards (id, household_id, title, star_cost, image_url) VALUES ('r1', 'h1', 'A', 1, 'icon:pizza'), ('r2', 'h1', 'B', 1, 'file:abc.jpg'), ('r3', 'h1', 'C', 1, NULL)`
+    )
+  }
+
+  it('a backup carries only the icon or file reference, never file content or a path', async () => {
+    await seedPictures(db)
+    const out = await exportJson(db)
+    expect((out.tables.rewards ?? []).map((r) => r.image_url)).toEqual(['icon:pizza', 'file:abc.jpg', null])
+    expect(JSON.stringify(out)).not.toMatch(/file:\/\/|base64|\/Documents\//i)
+  })
+
+  it('restores references to files that do not exist on this device unchanged', async () => {
+    await seedPictures(db)
+    const backup = await exportJson(db)
+    const other = openNodeDriver()
+    await runMigrations(other)
+    await importBackup(other, backup)
+    expect(await rewardPictures(other)).toEqual(['icon:pizza', 'file:abc.jpg', null])
+    other.close()
+  })
+})
