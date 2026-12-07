@@ -1,9 +1,10 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import type { ListWithItems } from '../../hooks/queries/useListsQuery';
 import { useAppTheme } from '../../theme';
+import { DEFAULT_LIST_TYPE, LIST_TYPE_ICONS, LIST_TYPE_LABELS, listTypeOf } from '../../lib/list-types';
 
 interface ListCardProps {
   list: ListWithItems;
@@ -29,6 +30,9 @@ function ListCardComponent({ list, onPress, selected = false }: ListCardProps) {
     router.push(`/list/${list.id}`);
   };
 
+  const type = listTypeOf(list) ?? DEFAULT_LIST_TYPE;
+  const typeLabel = LIST_TYPE_LABELS[type];
+
   const progressText =
     list.totalCount > 0
       ? `${list.checkedCount}/${list.totalCount} done`
@@ -39,7 +43,7 @@ function ListCardComponent({ list, onPress, selected = false }: ListCardProps) {
       style={[styles.card, selected && [styles.cardSelected, { borderColor: accent }]]}
       onPress={handlePress}
       accessibilityRole="button"
-      accessibilityLabel={`${list.name}, ${progressText}`}
+      accessibilityLabel={`${list.name}, ${typeLabel} list, ${progressText}`}
       accessibilityState={onPress ? { selected } : undefined}
       activeOpacity={0.7}
     >
@@ -47,7 +51,13 @@ function ListCardComponent({ list, onPress, selected = false }: ListCardProps) {
         <Text style={styles.name} numberOfLines={1}>
           {list.name}
         </Text>
-        <Text style={styles.progress}>{progressText}</Text>
+        <View style={styles.metaRow}>
+          <View style={styles.typeBadge} accessible={false}>
+            <MaterialCommunityIcons name={LIST_TYPE_ICONS[type]} size={14} color="#666" />
+            <Text style={styles.typeText}>{typeLabel}</Text>
+          </View>
+          <Text style={styles.progress}>{progressText}</Text>
+        </View>
       </View>
       <Ionicons name="chevron-forward" size={18} color={selected ? accent : '#CCC'} />
     </TouchableOpacity>
@@ -89,9 +99,27 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#1A1A1A',
   },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 4,
+    gap: 8,
+  },
+  typeBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 6,
+    backgroundColor: '#F0F0F0',
+  },
+  typeText: {
+    fontSize: 12,
+    color: '#666',
+  },
   progress: {
     fontSize: 13,
     color: '#888',
-    marginTop: 2,
   },
 });

@@ -78,7 +78,9 @@ export type TaskCompletionRecord = Omit<Tables<'task_completions'>, 'task_id'> &
   created_at: string
   updated_at: string
 }
-export type ListRecord = Tables<'lists'>
+/** list_type (v3): 'shopping' (the default, and every pre-v3 list), 'todo' or 'other'. */
+export type ListType = 'shopping' | 'todo' | 'other'
+export type ListRecord = Tables<'lists'> & { list_type: ListType }
 export type ListItemRecord = Tables<'list_items'> & { updated_at: string }
 export type RecipeRecord = Tables<'recipes'>
 export type MealRecord = Tables<'meals'>
@@ -178,7 +180,7 @@ export const TABLES: Readonly<Record<LocalTable, TableSpec>> = {
     columns: ['id', 'task_id', 'member_id', 'completed_at', 'stars_earned', ...TS],
   },
   lists: {
-    columns: ['id', 'household_id', 'name', 'is_default', 'sort_order', ...TS],
+    columns: ['id', 'household_id', 'name', 'is_default', 'sort_order', ...TS, 'list_type'],
     bools: ['is_default'],
   },
   list_items: {

@@ -4,7 +4,7 @@ import type { BackupFile } from './backup'
 import type { Driver } from './driver'
 import { MIGRATIONS, SCHEMA_VERSION, runMigrations } from './migrations'
 import { openNodeDriver } from './testing/node-driver'
-import { buildShippedV1 } from './testing/v1-fixture'
+import { buildShippedV1, buildShippedV2 } from './testing/v1-fixture'
 
 // The Keychain, as a Map. `stuck` keys survive deleteItemAsync without an
 // error, like expo-secure-store's iOS delete when SecItemDelete fails.
@@ -209,7 +209,8 @@ describe('exportJson', () => {
     expect(text).not.toContain('onboarding_complete')
     expect(text).not.toContain('backgrounded_at')
     expect(text).not.toContain('change_log')
-    expect(text).not.toContain('pin')
+    // "shopping" (lists.list_type, v3) contains the letters p-i-n; no other value may.
+    expect(text.replaceAll('"shopping"', '""')).not.toContain('pin')
     expect(text).not.toContain('notification_prefs')
     expect(text).not.toContain('secure_reset')
   })
@@ -692,7 +693,7 @@ describe('schema v2 backups (pantry_items, events.meal_id)', () => {
     await seedRich(db)
     await seedV2(db)
     const backup = await exportJson(db)
-    expect(backup.schemaVersion).toBe(2)
+    expect(backup.schemaVersion).toBe(SCHEMA_VERSION)
     expect(backup.tables.pantry_items).toHaveLength(2)
     expect(backup.tables.events!.find((e) => e.id === 'em1')).toMatchObject({ meal_id: 'ml2' })
     expect(BACKUP_UPGRADES[2]).toBeTypeOf('function')
@@ -710,7 +711,13 @@ describe('schema v2 backups (pantry_items, events.meal_id)', () => {
     for (const t of BACKUP_TABLES) {
       if (t === 'pantry_items') continue
       const restored = await db.all<Record<string, unknown>>(`SELECT * FROM "${t}" ORDER BY rowid`)
-      const expected = t === 'events' ? rows[t].map((r) => ({ ...(r as object), meal_id: null })) : rows[t]
+      // v1 rows gain the later columns' defaults: an unlinked event (v2), a shopping list (v3).
+      const expected =
+        t === 'events'
+          ? rows[t].map((r) => ({ ...(r as object), meal_id: null }))
+          : t === 'lists'
+            ? rows[t].map((r) => ({ ...(r as object), list_type: 'shopping' }))
+            : rows[t]
       expect(restored, t).toEqual(expected)
     }
     expect(await db.all('PRAGMA foreign_key_check')).toEqual([])
@@ -825,5 +832,107 @@ describe('isBackupStale', () => {
   it('honours a custom threshold', () => {
     expect(isBackupStale('2026-12-04T12:00:00.000Z', now, 1)).toBe(true)
     expect(isBackupStale('2026-12-04T12:00:01.000Z', now, 1)).toBe(false)
+  })
+})
+
+describe('schema v3 backups (lists.list_type)', () => {
+  /** Lists of every type on top of seedRich (whose l1 Groceries is a shopping list). */
+  async function seedTypes(d: Driver, prefix = ''): Promise<void> {
+    await d.run(`INSERT INTO lists (id, household_id, name, list_type, sort_order) VALUES (?, ?, 'Chores', 'todo', 1), (?, ?, 'Gift ideas', 'other', 2)`, [
+      `${prefix}l2`,
+      `${prefix}h1`,
+      `${prefix}l3`,
+      `${prefix}h1`,
+    ])
+    await d.run(`INSERT INTO list_items (id, list_id, text) VALUES (?, ?, 'Vacuum')`, [`${prefix}li3`, `${prefix}l2`])
+  }
+
+  /** A real v2 backup: written by a database at the shipped v2 schema (no lists.list_type). */
+  async function v2Backup(): Promise<{ backup: Record<string, unknown>; rows: Record<string, Record<string, unknown>[]> }> {
+    const v2 = openNodeDriver()
+    try {
+      await buildShippedV2(v2)
+      await seedRich(v2)
+      await v2.run(`INSERT INTO lists (id, household_id, name, sort_order) VALUES ('l2', 'h1', 'Chores', 1)`)
+      await v2.run(`INSERT INTO pantry_items (id, household_id, name, name_key) VALUES ('p1', 'h1', 'Rice', 'rice')`)
+      const tables: Record<string, Record<string, unknown>[]> = {}
+      for (const t of BACKUP_TABLES) tables[t] = await v2.all(`SELECT * FROM "${t}" ORDER BY rowid`)
+      tables.kv = await v2.all(`SELECT key, value FROM kv WHERE key = 'current_member_id'`)
+      expect(tables.lists).toHaveLength(2)
+      for (const l of tables.lists) expect(l).not.toHaveProperty('list_type')
+      const backup = { format: BACKUP_FORMAT, schemaVersion: 2, appVersion: '1.1.0', exportedAt: '2026-12-01T00:00:00.000Z', tables }
+      return { backup, rows: tables }
+    } finally {
+      v2.close()
+    }
+  }
+
+  it('exports at schemaVersion 3 with every list type; BACKUP_UPGRADES[3] is the identity', async () => {
+    await seedRich(db)
+    await seedTypes(db)
+    const backup = await exportJson(db)
+    expect(backup.schemaVersion).toBe(3)
+    expect(backup.tables.lists!.map((l) => [l.id, l.list_type])).toEqual([
+      ['l1', 'shopping'],
+      ['l2', 'todo'],
+      ['l3', 'other'],
+    ])
+    const t = { lists: [] }
+    expect(BACKUP_UPGRADES[3](t)).toBe(t)
+  })
+
+  it('round-trips list types exactly', async () => {
+    await seedRich(db)
+    await seedTypes(db)
+    const before = await snapshot(db)
+    const text = JSON.stringify(await exportJson(db))
+    const other = openNodeDriver()
+    try {
+      await runMigrations(other)
+      await seedRich(other, 'x-')
+      await seedTypes(other, 'x-')
+      const { counts } = await importBackup(other, text)
+      expect(counts).toMatchObject({ lists: 3, list_items: 3 })
+      expect(await snapshot(other)).toEqual(before)
+    } finally {
+      other.close()
+    }
+  })
+
+  it('restores a v2 backup into a v3 database: every list a shopping list, everything else as written', async () => {
+    const { backup, rows } = await v2Backup()
+    await seedRich(db, 'x-')
+    await seedTypes(db, 'x-')
+    const { counts } = await importBackup(db, JSON.stringify(backup))
+    expect(counts).toMatchObject({ households: 1, lists: 2, list_items: 2, pantry_items: 1 })
+    for (const t of BACKUP_TABLES) {
+      const restored = await db.all<Record<string, unknown>>(`SELECT * FROM "${t}" ORDER BY rowid`)
+      const expected = t === 'lists' ? rows[t].map((r) => ({ ...r, list_type: 'shopping' })) : rows[t]
+      expect(restored, t).toEqual(expected)
+    }
+    expect(await db.all('PRAGMA foreign_key_check')).toEqual([])
+  })
+
+  it.each([
+    ['an unknown type', 'grocery'],
+    ['a type in the wrong case', 'Shopping'],
+    ['an empty type', ''],
+    ['a NULL type', null],
+  ])('rejects a list with %s and changes nothing', async (_label, value) => {
+    await seedRich(db)
+    await seedTypes(db)
+    const backup = await exportJson(db)
+    backup.tables.lists![1].list_type = value
+    const before = await snapshot(db)
+    await expect(validateBackup(db, backup)).rejects.toThrow('This backup is damaged: a list has an unknown type.')
+    await expect(importBackup(db, backup)).rejects.toBeInstanceOf(BackupError)
+    expect(await snapshot(db)).toEqual(before)
+  })
+
+  it('rejects a list_type that is not text', async () => {
+    await seedRich(db)
+    const backup = await exportJson(db)
+    ;(backup.tables.lists![0] as Record<string, unknown>).list_type = 1
+    await expect(validateBackup(db, backup)).rejects.toThrow(/lists\.list_type must be text/)
   })
 })

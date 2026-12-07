@@ -2,6 +2,7 @@ import type { Driver, SqlValue } from '../driver'
 import { emit } from '../bus'
 import { generateId } from '../../utils'
 import { decodeRow, decodeRows, encodeRow, type ListItemRecord, type ListRecord } from '../rows'
+import { DEFAULT_LIST_TYPE } from '../../list-types'
 import type { ListsRepo, ListWithItems } from './types'
 
 const NEXT_SORT = `(SELECT coalesce(max(sort_order), -1) + 1 FROM lists WHERE household_id = ?)`
@@ -13,7 +14,9 @@ type CountedRow = Record<string, unknown> & { item_count: number; unchecked_coun
 
 /**
  * Lists repository over `d`. A new list lands last (sort_order = highest + 1
- * within the household) unless a sort_order is given. Deleting a list
+ * within the household) unless a sort_order is given, and is a shopping list
+ * unless a list_type is given (the CHECK rejects anything but shopping, todo,
+ * other). Deleting a list
  * cascades to its items in SQLite (ON DELETE CASCADE), so both tables are
  * announced on the bus.
  */
@@ -29,9 +32,17 @@ export function createListsRepo(d: Driver): ListsRepo {
     async create(input) {
       const id = input.id ?? generateId()
       await d.run(
-        `INSERT INTO lists (id, household_id, name, is_default, sort_order)
-         VALUES (?, ?, ?, ?, coalesce(?, ${NEXT_SORT}))`,
-        [id, input.household_id, input.name, input.is_default ? 1 : 0, input.sort_order ?? null, input.household_id]
+        `INSERT INTO lists (id, household_id, name, is_default, list_type, sort_order)
+         VALUES (?, ?, ?, ?, ?, coalesce(?, ${NEXT_SORT}))`,
+        [
+          id,
+          input.household_id,
+          input.name,
+          input.is_default ? 1 : 0,
+          input.list_type ?? DEFAULT_LIST_TYPE,
+          input.sort_order ?? null,
+          input.household_id,
+        ]
       )
       emit('lists')
       return (await get(id))!

@@ -51,6 +51,32 @@ describe('lists.create / get / update / remove', () => {
     expect(await lists.get('nope')).toBeNull()
   })
 
+  it('creates a shopping list unless a list_type is given, and lists return the type', async () => {
+    const a = await lists.create({ household_id: 'h1', name: 'Groceries' })
+    const b = await lists.create({ household_id: 'h1', name: 'Chores', list_type: 'todo' })
+    const c = await lists.create({ household_id: 'h1', name: 'Gifts', list_type: 'other' })
+    expect([a.list_type, b.list_type, c.list_type]).toEqual(['shopping', 'todo', 'other'])
+    expect((await lists.list('h1')).map((l) => l.list_type)).toEqual(['shopping', 'todo', 'other'])
+    expect((await lists.listWithCounts('h1')).map((l) => l.list_type)).toEqual(['shopping', 'todo', 'other'])
+    expect((await lists.listWithItems('h1')).map((l) => l.list_type)).toEqual(['shopping', 'todo', 'other'])
+  })
+
+  it('changes the type with update and leaves the other fields alone', async () => {
+    const l = await lists.create({ household_id: 'h1', name: 'Errands' })
+    const u = await lists.update(l.id, { list_type: 'todo' })
+    expect(u).toMatchObject({ id: l.id, name: 'Errands', list_type: 'todo', sort_order: l.sort_order })
+    expect((await lists.update(l.id, { name: 'Weekend' }))!.list_type).toBe('todo')
+  })
+
+  it('rejects an unknown type on create and update (the v3 CHECK)', async () => {
+    await expect(
+      lists.create({ household_id: 'h1', name: 'X', list_type: 'grocery' as never })
+    ).rejects.toThrow(/CHECK/)
+    const l = await lists.create({ household_id: 'h1', name: 'Y' })
+    await expect(lists.update(l.id, { list_type: 'Shopping' as never })).rejects.toThrow(/CHECK/)
+    expect((await lists.get(l.id))!.list_type).toBe('shopping')
+  })
+
   it('honours a supplied id, sort_order and is_default', async () => {
     const l = await lists.create({ id: 'L', household_id: 'h1', name: 'Pinned', sort_order: 7, is_default: true })
     expect(l).toMatchObject({ id: 'L', sort_order: 7, is_default: true })

@@ -1,11 +1,13 @@
 /**
- * The v1 schema exactly as it shipped to devices, for upgrade tests that must
- * not depend on the current code's v1 step.
+ * The shipped schemas (v1, v2) exactly as they reached devices, for upgrade
+ * tests that must not depend on the current code's earlier steps, plus the v3
+ * golden schema.
  *
- * v1-schema.json is sqlite_master of a fresh v1 database built by the v1
- * migration at the commit named in its `source` (rows in rowid order, each
- * with the SHA-256 of its SQL). Do not regenerate it from current code: it is
- * the golden reference that migrations-v1-golden.test.ts compares against.
+ * vN-schema.json is sqlite_master of a fresh database built by the migrations
+ * up to vN at the commit named in its `source` (rows in rowid order, each with
+ * the SHA-256 of its SQL). Do not regenerate v1 or v2 from current code: they
+ * are the golden references the golden tests compare against. v3-schema.json
+ * pins the v3 schema this change introduces; once v3 ships it is frozen too.
  */
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -25,7 +27,13 @@ export interface SchemaFixture {
   objects: SchemaObject[]
 }
 
-export const V1_SCHEMA: SchemaFixture = JSON.parse(readFileSync(new URL('./v1-schema.json', import.meta.url), 'utf8'))
+const loadFixture = (file: string): SchemaFixture => JSON.parse(readFileSync(new URL(file, import.meta.url), 'utf8'))
+
+export const V1_SCHEMA: SchemaFixture = loadFixture('./v1-schema.json')
+/** The v2 schema as shipped (main at the commit in its source, before v3 existed). */
+export const V2_SCHEMA: SchemaFixture = loadFixture('./v2-schema.json')
+/** The v3 schema (list types). */
+export const V3_SCHEMA: SchemaFixture = loadFixture('./v3-schema.json')
 
 export const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 
@@ -41,11 +49,20 @@ export async function schemaObjects(d: Driver): Promise<SchemaObject[]> {
  * seed kv device_id as v1 does, and set user_version 1.
  */
 export async function buildShippedV1(d: Driver): Promise<void> {
+  await buildFromFixture(d, V1_SCHEMA)
+}
+
+/** The same as buildShippedV1, for the shipped v2 schema (user_version 2). */
+export async function buildShippedV2(d: Driver): Promise<void> {
+  await buildFromFixture(d, V2_SCHEMA)
+}
+
+async function buildFromFixture(d: Driver, fixture: SchemaFixture): Promise<void> {
   await d.tx(async (t) => {
-    for (const o of V1_SCHEMA.objects) {
+    for (const o of fixture.objects) {
       if (o.sql !== null && !o.name.startsWith('sqlite_')) await t.exec(o.sql)
     }
     await t.run(`INSERT INTO kv (key, value) VALUES ('device_id', '6f1c2d3e-4a5b-4c6d-8e7f-0123456789ab')`)
-    await t.exec(`PRAGMA user_version = ${V1_SCHEMA.userVersion}`)
+    await t.exec(`PRAGMA user_version = ${Math.trunc(fixture.userVersion)}`)
   })
 }
