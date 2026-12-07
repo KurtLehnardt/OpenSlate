@@ -6,12 +6,21 @@ import type { Recipe } from '@skylite/shared';
 
 interface RecipeCardProps {
   recipe: Recipe;
+  /**
+   * Selection mode (the meal picker): a tap calls this instead of opening the
+   * recipe screen. Omit it to keep the default navigation to /recipe/:id.
+   */
+  onSelect?: (recipe: Recipe) => void;
 }
 
-function RecipeCardComponent({ recipe }: RecipeCardProps) {
+function RecipeCardComponent({ recipe, onSelect }: RecipeCardProps) {
   const router = useRouter();
 
   const handlePress = () => {
+    if (onSelect) {
+      onSelect(recipe);
+      return;
+    }
     router.push(`/recipe/${recipe.id}`);
   };
 
@@ -20,7 +29,7 @@ function RecipeCardComponent({ recipe }: RecipeCardProps) {
       style={styles.card}
       onPress={handlePress}
       accessibilityRole="button"
-      accessibilityLabel={`Recipe: ${recipe.title}`}
+      accessibilityLabel={onSelect ? `Select recipe: ${recipe.title}` : `Recipe: ${recipe.title}`}
       activeOpacity={0.7}
     >
       <Text style={styles.title} numberOfLines={1}>

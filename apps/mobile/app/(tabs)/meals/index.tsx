@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useCallback } from 'react';
+import React, { useMemo, useRef, useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -27,6 +27,7 @@ import { MealCell } from '../../../components/meals/MealCell';
 import { RecipeCard } from '../../../components/meals/RecipeCard';
 import { householdTodayKey } from '../../../lib/dates';
 import { weekDateKeys, weekRangeLabel } from '../../../lib/meal-week';
+import { customPlanInput, planAndClose, recipePlanInput } from '../../../lib/meal-picker';
 import type { MealType, Recipe } from '@skylite/shared';
 
 const MEAL_TYPES: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
@@ -75,25 +76,30 @@ export default function MealsScreen() {
     setShowPicker(true);
   }, []);
 
-  const handleSelectRecipe = async (recipe: Recipe) => {
-    await planMeal.mutateAsync({
-      date: pickerDate,
-      mealType: pickerMealType,
-      title: recipe.title,
-      recipeId: recipe.id,
-    });
-    setShowPicker(false);
-  };
+  const planningRef = useRef(false);
+  const [pickerError, setPickerError] = useState<string | null>(null);
 
-  const handleCustomMeal = async () => {
-    if (!customTitle.trim()) return;
-    await planMeal.mutateAsync({
-      date: pickerDate,
-      mealType: pickerMealType,
-      title: customTitle.trim(),
-    });
+  const closePicker = useCallback(() => {
     setShowPicker(false);
     setCustomTitle('');
+    setPickerError(null);
+  }, []);
+
+  // One tap on a recipe plans the slot (re-planning replaces it) and closes the picker.
+  const handleSelectRecipe = useCallback(
+    async (recipe: Recipe) => {
+      const input = recipePlanInput({ date: pickerDate, mealType: pickerMealType }, recipe);
+      const outcome = await planAndClose(planningRef, () => planMeal.mutateAsync(input), closePicker);
+      if (outcome === 'failed') setPickerError('Could not save the meal. Please try again.');
+    },
+    [pickerDate, pickerMealType, planMeal, closePicker]
+  );
+
+  const handleCustomMeal = async () => {
+    const input = customPlanInput({ date: pickerDate, mealType: pickerMealType }, customTitle);
+    if (!input) return;
+    const outcome = await planAndClose(planningRef, () => planMeal.mutateAsync(input), closePicker);
+    if (outcome === 'failed') setPickerError('Could not save the meal. Please try again.');
   };
 
 
@@ -199,11 +205,11 @@ export default function MealsScreen() {
       </TouchableOpacity>
 
       {/* Meal picker modal */}
-      <Modal visible={showPicker} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setShowPicker(false)}>
+      <Modal visible={showPicker} animationType="slide" presentationStyle="pageSheet" onRequestClose={closePicker}>
         <View style={styles.pickerContainer} onLayout={onPickerLayout}>
           <View style={styles.pickerHeader}>
             <TouchableOpacity
-              onPress={() => setShowPicker(false)}
+              onPress={closePicker}
               style={styles.pickerCloseButton}
               accessibilityRole="button"
               accessibilityLabel="Close"
@@ -237,20 +243,18 @@ export default function MealsScreen() {
             </TouchableOpacity>
           </View>
 
+          {pickerError ? (
+            <Text style={styles.pickerError} accessibilityLiveRegion="polite">{pickerError}</Text>
+          ) : null}
           <Text style={styles.pickerSectionTitle}>Or pick a recipe:</Text>
           <FlatList
             key={pickerCols}
             numColumns={pickerCols}
             data={recipes ?? []}
             renderItem={({ item }) => (
-              <TouchableOpacity
-                style={pickerCols > 1 ? styles.pickerCell : undefined}
-                onPress={() => handleSelectRecipe(item)}
-                accessibilityRole="button"
-                accessibilityLabel={`Select recipe: ${item.title}`}
-              >
-                <RecipeCard recipe={item} />
-              </TouchableOpacity>
+              <View style={pickerCols > 1 ? styles.pickerCell : undefined}>
+                <RecipeCard recipe={item} onSelect={handleSelectRecipe} />
+              </View>
             )}
             keyExtractor={(item) => item.id}
             ListEmptyComponent={
@@ -428,6 +432,11 @@ const styles = StyleSheet.create({
     color: '#FFF',
     fontWeight: '600',
     fontSize: 16,
+  },
+  pickerError: {
+    fontSize: 14,
+    color: '#C62828',
+    paddingHorizontal: 16,
   },
   pickerSectionTitle: {
     fontSize: 14,

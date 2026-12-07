@@ -90,6 +90,7 @@ import * as SecureStore from 'expo-secure-store'
 // from plain Node tests.
 import type { DeviceAuthResult } from './auth/biometric'
 import { assertSecureReady, clearSecureKeys, SECURE_KEYS } from './db/kv'
+import { MAX_PIN_LENGTH, MIN_PIN_LENGTH } from './pin-entry'
 
 /** PBKDF2 iterations for new records. Raise after on-device timing; see the header. */
 export const PIN_KDF_ITERATIONS = 1200
@@ -166,8 +167,9 @@ async function ensureSecureReady(): Promise<void> {
   }
 }
 
+/** A PIN is 4 to 6 digits. The stored record does not keep the length (see lib/pin-entry.ts). */
 export function isValidPin(pin: string): boolean {
-  return /^\d{4,6}$/.test(pin)
+  return new RegExp(`^\\d{${MIN_PIN_LENGTH},${MAX_PIN_LENGTH}}$`).test(pin)
 }
 
 /**

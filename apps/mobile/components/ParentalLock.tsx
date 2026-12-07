@@ -9,6 +9,7 @@ import {
   isPinOk, SecureStoreNotReadyError, verifyPin, type PinResetGrant,
 } from '../lib/pin'
 import { decideActionGate } from '../lib/pin-guard'
+import { appendPinDigit, canSubmitPin, deletePinDigit, pinDotCount, pinDotsLabel } from '../lib/pin-entry'
 import { logError } from '../lib/logger'
 import { useAppTheme, MIN_TAP_TARGET } from '../theme'
 
@@ -33,8 +34,6 @@ type Mode =
   | { kind: 'enter' }
   /** "Forgot PIN": device auth passed; choosing a new PIN (first entry, then confirmation). */
   | { kind: 'new'; step: 'first' | 'confirm'; first?: string; grant: PinResetGrant }
-
-const MAX_LEN = 6
 
 function deviceAuthMessage(reason: DeviceAuthFailure): string | null {
   switch (reason) {
@@ -247,17 +246,17 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
   const press = (d: string) => {
     onActivity?.()
     if (busy || locked) return
-    setPin((p) => (p.length >= MAX_LEN ? p : p + d))
+    setPin((p) => appendPinDigit(p, d))
   }
   const backspace = () => {
     onActivity?.()
-    if (!busy) setPin((p) => p.slice(0, -1))
+    if (!busy) setPin(deletePinDigit)
   }
 
   const subtitle =
     mode.kind === 'new'
       ? (mode.step === 'first' ? 'Choose a new 4-6 digit PIN' : 'Enter the new PIN again')
-      : 'Enter PIN to continue'
+      : 'Enter your PIN, then tap Unlock'
 
   return (
     <Modal
@@ -280,9 +279,9 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
             <View
               style={styles.dots}
               accessible
-              accessibilityLabel={`${pin.length} of up to ${MAX_LEN} digits entered`}
+              accessibilityLabel={pinDotsLabel(pin.length)}
             >
-              {Array.from({ length: MAX_LEN }, (_, i) => (
+              {Array.from({ length: pinDotCount(pin.length) }, (_, i) => (
                 <View
                   key={i}
                   style={[
@@ -341,9 +340,9 @@ export function ParentalLock({ visible, title: modalTitle = 'Parental Lock', onU
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={[styles.button, { backgroundColor: accent }, (busy || locked || pin.length < 4) && styles.disabled]}
+                style={[styles.button, { backgroundColor: accent }, (busy || locked || !canSubmitPin(pin)) && styles.disabled]}
                 onPress={onSubmit}
-                disabled={busy || locked || pin.length < 4}
+                disabled={busy || locked || !canSubmitPin(pin)}
                 accessibilityRole="button"
                 accessibilityLabel={mode.kind === 'new' ? (mode.step === 'first' ? 'Next' : 'Save PIN') : 'Unlock'}
               >
