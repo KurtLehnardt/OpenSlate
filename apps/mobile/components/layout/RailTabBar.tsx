@@ -8,7 +8,6 @@ import { RAIL_WIDTH, railItems } from '../../lib/tab-shell'
 export type RailTabBarProps = Parameters<NonNullable<ComponentProps<typeof Tabs>['tabBar']>>[0]
 
 const ITEM_MIN_HEIGHT = 56
-const FALLBACK_INACTIVE = '#9CA3AF'
 
 /**
  * Left rail for wide iPad windows. The stock bottom-tabs left bar cannot pin
@@ -19,14 +18,14 @@ const FALLBACK_INACTIVE = '#9CA3AF'
  * Not used for the bottom bar: narrow windows keep the stock bar, More last.
  */
 export function RailTabBar({ state, descriptors, navigation, insets }: RailTabBarProps) {
-  const { colors, accent } = useAppTheme()
+  const { colors } = useAppTheme()
   const { top, bottom } = railItems(state.routes)
 
   const renderItem = (route: (typeof state.routes)[number]) => {
     const { options } = descriptors[route.key]
     const focused = state.routes[state.index]?.key === route.key
-    const active = options.tabBarActiveTintColor ?? accent
-    const inactive = options.tabBarInactiveTintColor ?? FALLBACK_INACTIVE
+    const active = options.tabBarActiveTintColor ?? colors.tabBarActive
+    const inactive = options.tabBarInactiveTintColor ?? colors.textSecondary
     const color = focused ? active : inactive
     const label = typeof options.tabBarLabel === 'string' ? options.tabBarLabel : (options.title ?? '')
 
@@ -66,8 +65,8 @@ export function RailTabBar({ state, descriptors, navigation, insets }: RailTabBa
       style={[
         styles.rail,
         {
-          backgroundColor: colors.surface,
-          borderRightColor: colors.border,
+          backgroundColor: colors.tabBar,
+          borderRightColor: colors.tabBarBorder,
           paddingTop: insets.top + 12,
           paddingBottom: insets.bottom + 12,
           paddingLeft: insets.left + 12,

@@ -1,58 +1,75 @@
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react'
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useReducer } from 'react'
+import { Appearance } from 'react-native'
 import * as SecureStore from 'expo-secure-store'
+import * as SplashScreen from 'expo-splash-screen'
+import { getDb } from '../lib/db/client'
+import { logError } from '../lib/logger'
+import { effectiveMode } from '../lib/theme-flags'
+import { clearLegacyAccent } from '../theme/mode-codec'
+import { loadThemeMode, saveThemeMode } from '../theme/persistence'
+import { INITIAL_THEME_STATE, themeReducer } from '../theme/provider-state'
+import { DEFAULT_THEME_MODE, nativeSchemeFor, type ThemeMode } from '../theme/themes'
 
-const STORAGE_KEY = 'skylite_accent_color'
-const DEFAULT_ACCENT = '#3B82F6'
-
-export const THEME_COLORS: { name: string; hex: string }[] = [
-  { name: 'Blue', hex: '#3B82F6' },
-  { name: 'Purple', hex: '#7C3AED' },
-  { name: 'Green', hex: '#10B981' },
-  { name: 'Red', hex: '#EF4444' },
-  { name: 'Orange', hex: '#F59E0B' },
-  { name: 'Pink', hex: '#EC4899' },
-]
+// Keep the native splash up until the stored mode is read, so a stored theme
+// never flashes Pastel. Called at import time, before the first render.
+SplashScreen.preventAutoHideAsync().catch(() => {})
 
 interface ThemeContextType {
-  accent: string
-  setAccent: (color: string) => void
-  THEME_COLORS: { name: string; hex: string }[]
+  /** The mode in effect: a web theme name or 'auto' (hidden modes already replaced). Resolve it with useAppTheme(). */
+  mode: ThemeMode
+  /** Applies at once and persists to kv (theme_mode). */
+  setMode: (mode: ThemeMode) => void
 }
 
 const ThemeContext = createContext<ThemeContextType>({
-  accent: DEFAULT_ACCENT,
-  setAccent: () => {},
-  THEME_COLORS,
+  mode: DEFAULT_THEME_MODE,
+  setMode: () => {},
 })
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [accent, setAccentState] = useState(DEFAULT_ACCENT)
+  const [state, dispatch] = useReducer(themeReducer, INITIAL_THEME_STATE)
 
   useEffect(() => {
-    // Load persisted accent on mount
-    SecureStore.getItemAsync(STORAGE_KEY).then((stored) => {
-      if (stored) {
-        setAccentState(stored)
-      }
-    })
+    let cancelled = false
+    getDb()
+      .then(async (d) => {
+        const stored = await loadThemeMode(d)
+        if (!cancelled) dispatch({ type: 'loaded', stored })
+      })
+      .catch((err) => {
+        logError('theme', err, { op: 'load' })
+        if (!cancelled) dispatch({ type: 'load-failed' })
+      })
+    // The old accent picker's value is ignored now: drop it.
+    clearLegacyAccent(SecureStore.deleteItemAsync).catch(() => {})
+    return () => {
+      cancelled = true
+    }
   }, [])
 
-  const setAccent = useCallback((color: string) => {
-    setAccentState(color)
-    SecureStore.setItemAsync(STORAGE_KEY, color)
+  const mode = effectiveMode(state.mode)
+
+  // Native chrome (keyboard, alerts, pickers) follows the theme, not the device,
+  // except in 'auto' where null hands control back to the device.
+  useEffect(() => {
+    if (state.loaded) Appearance.setColorScheme(nativeSchemeFor(mode))
+  }, [mode, state.loaded])
+
+  useEffect(() => {
+    if (state.loaded) SplashScreen.hideAsync().catch(() => {})
+  }, [state.loaded])
+
+  const setMode = useCallback((next: ThemeMode) => {
+    dispatch({ type: 'choose', mode: next })
+    getDb()
+      .then((d) => saveThemeMode(d, next))
+      .catch((err) => logError('theme', err, { op: 'save' }))
   }, [])
 
-  return (
-    <ThemeContext.Provider
-      value={{
-        accent,
-        setAccent,
-        THEME_COLORS,
-      }}
-    >
-      {children}
-    </ThemeContext.Provider>
-  )
+  const value = useMemo(() => ({ mode, setMode }), [mode, setMode])
+  // Nothing renders until the mode is known (the splash covers this).
+  if (!state.loaded) return null
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>
 }
 
 export const useTheme = () => useContext(ThemeContext)

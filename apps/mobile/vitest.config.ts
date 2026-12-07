@@ -1,7 +1,7 @@
 import { resolve } from 'node:path'
 import { defineConfig } from 'vitest/config'
 
-// Tests live under lib/, hooks/ and components/ (never app/: expo-router treats every file there as a route).
+// Tests live under lib/, hooks/, components/ and theme/ (never app/: expo-router treats every file there as a route).
 export default defineConfig({
   resolve: {
     // Repos import lib/utils (generateId), which imports the RN polyfill.
@@ -15,6 +15,7 @@ export default defineConfig({
       'lib/**/*.test.{ts,tsx}',
       'hooks/**/*.test.{ts,tsx}',
       'components/**/*.test.{ts,tsx}',
+      'theme/**/*.test.{ts,tsx}',
     ],
   },
 })

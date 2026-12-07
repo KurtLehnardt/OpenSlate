@@ -17,6 +17,11 @@ export const KV_KEYS = {
   currentMemberId: 'current_member_id',
   /** '1' once onboarding has finished. */
   onboardingComplete: 'onboarding_complete',
+  /**
+   * The chosen color theme: a theme name or 'auto' (theme/themes.ts ThemeMode).
+   * Device preference; not in BACKUP_KV_KEYS, so backups do not carry it.
+   */
+  themeMode: 'theme_mode',
   /** UTC ISO-8601 time of the last successful backup. */
   lastBackupAt: 'last_backup_at',
   /** Seeded by migration v1; identifies this device to a future sync engine. Do not remove. */

@@ -114,7 +114,7 @@ function PermissionBanner({
 }
 
 export default function NotificationPreferencesScreen() {
-  const { accent } = useAppTheme()
+  const { accent, colors } = useAppTheme()
   const { width: windowWidth } = useBreakpoint()
   const wrapChips = breakpointFor(usePaneWidth() ?? windowWidth) !== 'compact'
   const { isSplit } = useTwoPane()
@@ -235,7 +235,7 @@ export default function NotificationPreferencesScreen() {
                   <Text
                     style={[
                       styles.chipText,
-                      prefs.event_reminder_minutes === mins && styles.chipTextActive,
+                      prefs.event_reminder_minutes === mins && [styles.chipTextActive, { color: colors.textOnAccent }],
                     ]}
                   >
                     {mins < 60 ? `${mins}m` : '1hr'}
@@ -280,7 +280,7 @@ export default function NotificationPreferencesScreen() {
                     <Text
                       style={[
                         styles.chipText,
-                        prefs.task_digest_time === time && styles.chipTextActive,
+                        prefs.task_digest_time === time && [styles.chipTextActive, { color: colors.textOnAccent }],
                       ]}
                     >
                       {time}
@@ -332,7 +332,7 @@ export default function NotificationPreferencesScreen() {
                           <Text
                             style={[
                               styles.chipText,
-                              prefs.quiet_hours_start === time && styles.chipTextActive,
+                              prefs.quiet_hours_start === time && [styles.chipTextActive, { color: colors.textOnAccent }],
                             ]}
                           >
                             {time}
@@ -363,7 +363,7 @@ export default function NotificationPreferencesScreen() {
                           <Text
                             style={[
                               styles.chipText,
-                              prefs.quiet_hours_end === time && styles.chipTextActive,
+                              prefs.quiet_hours_end === time && [styles.chipTextActive, { color: colors.textOnAccent }],
                             ]}
                           >
                             {time}

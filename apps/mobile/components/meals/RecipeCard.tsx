@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
-import { colors } from '../../theme';
+import { useAppTheme, type Palette } from '../../theme';
 import type { Recipe } from '@skylite/shared';
 
 interface RecipeCardProps {
@@ -15,6 +15,8 @@ interface RecipeCardProps {
 
 function RecipeCardComponent({ recipe, onSelect }: RecipeCardProps) {
   const router = useRouter();
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
 
   const handlePress = () => {
     if (onSelect) {
@@ -56,14 +58,14 @@ function RecipeCardComponent({ recipe, onSelect }: RecipeCardProps) {
 /** Memoised — rendered inside the recipe picker list. */
 export const RecipeCard = React.memo(RecipeCardComponent);
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   card: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderRadius: 12,
     padding: 16,
     marginHorizontal: 16,
     marginVertical: 6,
-    shadowColor: '#000',
+    shadowColor: colors.black,
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.1,
     shadowRadius: 3,
@@ -74,11 +76,11 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#1A1A1A',
+    color: colors.textPrimary,
   },
   description: {
     fontSize: 14,
-    color: '#666',
+    color: colors.textSecondary,
     marginTop: 4,
   },
   tagsRow: {
@@ -87,7 +89,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   tag: {
-    backgroundColor: '#F3E5F5',
+    backgroundColor: colors.purpleLight,
     borderRadius: 8,
     paddingHorizontal: 8,
     paddingVertical: 2,

@@ -16,6 +16,7 @@ import { PinPromptHost } from '../components/PinPromptHost'
 import { MemberPickerSheet } from '../components/household/MemberPickerSheet'
 import { needsMemberPicker } from '../lib/household/current-member'
 import { logError, logWarn } from '../lib/logger'
+import { useAppTheme } from '../theme'
 import { createTapRouter } from '../lib/notifications/tap-route'
 import { decideShellRoute } from '../lib/shell/route'
 import { watchDeviceTimeZone } from '../lib/wallclock'
@@ -75,6 +76,7 @@ const routeTap = createTapRouter()
 /** Inner component so hooks can use the QueryClient and Household providers. */
 function RootLayoutInner() {
   const router = useRouter()
+  const { isDark, colors } = useAppTheme()
   const { household, members, memberChosen, onboardingComplete, loading, error } = useHousehold()
   const ready = decideShellRoute({ loading, error, hasHousehold: !!household, onboardingComplete }) === 'ready'
 
@@ -145,7 +147,15 @@ function RootLayoutInner() {
         default header showing the raw route name ("settings/appearance") above
         the screen's own in-body title.
       */}
-      <Stack screenOptions={{ headerBackButtonDisplayMode: 'minimal' }}>
+      <Stack
+        screenOptions={{
+          headerBackButtonDisplayMode: 'minimal',
+          headerStyle: { backgroundColor: colors.surface },
+          headerTintColor: colors.textPrimary,
+          headerTitleStyle: { color: colors.textPrimary },
+          contentStyle: { backgroundColor: colors.background },
+        }}
+      >
         <Stack.Screen name="index" options={{ headerShown: false }} />
         <Stack.Screen name="(tabs)" options={{ headerShown: false, title: 'OpenSlate' }} />
         <Stack.Screen name="onboarding/index" options={{ headerShown: false }} />
@@ -176,15 +186,8 @@ function RootLayoutInner() {
         <Stack.Screen name="settings/security" options={{ title: 'Parental PIN' }} />
         <Stack.Screen name="settings/data" options={{ title: 'Backup & Restore' }} />
       </Stack>
-      {/*
-        Pinned dark (dark glyphs) rather than "auto": every screen paints an
-        opaque light background while DARK_MODE_ENABLED is false in
-        theme/useAppTheme.ts. "auto" reads the *OS* color scheme, not the JS
-        palette, so on a dark-mode device it paints white glyphs onto a light
-        page and the status bar becomes unreadable.
-        REVERT TO style="auto" WHEN DARK_MODE_ENABLED FLIPS TO TRUE.
-      */}
-      <StatusBar style="dark" />
+      {/* Glyphs follow the chosen theme (not the OS scheme: a light theme on a dark-mode device needs dark glyphs). */}
+      <StatusBar style={isDark ? 'light' : 'dark'} />
       <MemberPickerSheet visible={needsMember && !pickerDismissed} onClose={() => setPickerDismissed(true)} />
       {/* The one PIN modal requestPin() opens (admin areas and actions, lib/pin-guard.ts). */}
       <PinPromptHost />

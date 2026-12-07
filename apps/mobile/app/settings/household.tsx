@@ -260,7 +260,7 @@ export default function HouseholdSettingsScreen({ embedded }: HouseholdSettingsP
           <Text
             style={[
               styles.chipText,
-              timezone === tz && styles.chipTextActive,
+              timezone === tz && [styles.chipTextActive, { color: colors.textOnAccent }],
             ]}
           >
             {shortLabel}
@@ -341,7 +341,7 @@ export default function HouseholdSettingsScreen({ embedded }: HouseholdSettingsP
               <Text
                 style={[
                   styles.chipText,
-                  defaultDuration === mins && styles.chipTextActive,
+                  defaultDuration === mins && [styles.chipTextActive, { color: colors.textOnAccent }],
                 ]}
               >
                 {mins < 60 ? `${mins}m` : `${mins / 60}h`}
@@ -363,7 +363,7 @@ export default function HouseholdSettingsScreen({ embedded }: HouseholdSettingsP
           {saving ? (
             <ActivityIndicator color="#fff" />
           ) : (
-            <Text style={styles.saveButtonText}>Save Settings</Text>
+            <Text style={[styles.saveButtonText, { color: colors.textOnAccent }]}>Save Settings</Text>
           )}
         </TouchableOpacity>
       )}

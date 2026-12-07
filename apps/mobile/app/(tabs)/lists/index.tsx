@@ -47,7 +47,7 @@ interface ListsMasterProps {
  * /list/[id], exactly as before.
  */
 function ListsMaster({ lists, isLoading, refetch, selectedId, onSelect, onSplit, onCreatePress }: ListsMasterProps) {
-  const { accent } = useAppTheme();
+  const { accent, colors } = useAppTheme();
   const contentStyle = useContentStyle('list');
   const { isSplit } = useTwoPane();
 
@@ -94,7 +94,7 @@ function ListsMaster({ lists, isLoading, refetch, selectedId, onSelect, onSplit,
         accessibilityRole="button"
         accessibilityLabel="Create new list"
       >
-        <Text style={styles.fabText}>+</Text>
+        <Text style={[styles.fabText, { color: colors.textOnAccent }]}>+</Text>
       </TouchableOpacity>
     </View>
   );
@@ -143,7 +143,7 @@ function ListsDetailPane({ ids, isLoading, selectedId, everSplit, onDeleted }: L
 export default function ListsScreen() {
   const { data: lists, isLoading, refetch } = useListsQuery();
   const createList = useCreateList();
-  const { accent } = useAppTheme();
+  const { accent, colors } = useAppTheme();
   const [showNewList, setShowNewList] = useState(false);
   const [newListName, setNewListName] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -171,7 +171,7 @@ export default function ListsScreen() {
   );
 
   return (
-    <SafeAreaView style={styles.safeArea} edges={['top']}>
+    <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.background }]} edges={['top']}>
       <TwoPane
         masterWidth={MASTER_WIDTH}
         master={
@@ -229,7 +229,7 @@ export default function ListsScreen() {
                 accessibilityLabel="Create list"
                 disabled={!newListName.trim()}
               >
-                <Text style={styles.modalButtonPrimaryText}>Create</Text>
+                <Text style={[styles.modalButtonPrimaryText, { color: colors.textOnAccent }]}>Create</Text>
               </TouchableOpacity>
             </View>
           </View>

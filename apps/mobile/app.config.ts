@@ -89,11 +89,11 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   orientation: 'default',
   icon: './assets/images/icon.png',
   scheme: 'skylite',
-  // Pinned light rather than 'automatic': dark mode is built in the token layer
-  // but gated off by DARK_MODE_ENABLED in theme/useAppTheme.ts, and every screen
-  // paints an opaque light background. Letting the OS report dark makes native
-  // chrome and useColorScheme() disagree with the palette the app actually renders.
-  // REVERT TO 'automatic' WHEN DARK_MODE_ENABLED FLIPS TO TRUE.
+  // Pinned light: THEMES_BETA_ENABLED (lib/theme-flags.ts) is false, so only the
+  // light-family themes are selectable, and most screens still paint hard-coded
+  // light colors. The PR that unhides Dark and Auto MUST flip this to 'automatic'
+  // (ThemeProvider already calls Appearance.setColorScheme to keep native chrome
+  // in step with the chosen theme) and needs a native rebuild.
   userInterfaceStyle: 'light',
   ios: {
     supportsTablet: true,
