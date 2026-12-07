@@ -34,6 +34,7 @@ import { updateHousehold, deleteHousehold, updateScreensaverSettings, updateHous
 import { setParentalPin, unlockParentalLock } from '../parental-actions'
 import { useTheme } from '@/lib/hooks/use-theme'
 import { useScreensaverContext } from '@/lib/hooks/use-screensaver'
+import { IDLE_TIMEOUT_OPTIONS } from '@/lib/screensaver-idle'
 import type { ThemeMode } from '@/components/providers/theme-provider'
 import { SyncedCalendarsSection } from '@/components/settings/synced-calendars-section'
 import type { GroceryService } from '@/lib/grocery'
@@ -390,7 +391,7 @@ export function SettingsForm({
   searchParams?: { [key: string]: string | string[] | undefined }
 }) {
   const { setMode } = useTheme()
-  const { preview: previewScreensaver } = useScreensaverContext()
+  const { preview: previewScreensaver, applySettings: applyScreensaverSettings } = useScreensaverContext()
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -418,10 +419,9 @@ export function SettingsForm({
     : {}
   // Store as millisecond strings internally (matches DB), but use a helper to
   // map to human-readable Select values so the trigger always shows "5 minutes" etc.
-  const msToIdleLabel: Record<string, string> = {
-    '120000': '2 min', '300000': '5 min', '600000': '10 min',
-    '900000': '15 min', '1800000': '30 min', '0': 'Never',
-  }
+  const msToIdleLabel: Record<string, string> = Object.fromEntries(
+    IDLE_TIMEOUT_OPTIONS.map((o) => [String(o.value), o.label])
+  )
   const msToCycleLabel: Record<string, string> = {
     '5000': '5 sec', '10000': '10 sec', '15000': '15 sec', '30000': '30 sec',
     '60000': '1 min', '120000': '2 min', '300000': '5 min', '600000': '10 min',
@@ -451,10 +451,16 @@ export function SettingsForm({
       screensaver_transition?: string
       screensaver_photo_order?: string
     }).then((result) => {
-      if (result.error) toast.error('Failed to save')
-      else toast.success('Saved')
+      if (result.error) {
+        toast.error('Failed to save')
+      } else {
+        // The layout that feeds `household.settings` is not re-rendered, so
+        // hand the saved values to the live idle timer directly.
+        applyScreensaverSettings(updates as Parameters<typeof applyScreensaverSettings>[0])
+        toast.success('Saved')
+      }
     })
-  }, [household.id])
+  }, [household.id, applyScreensaverSettings])
 
   // Generic debounced autosave helpers
   const basicsTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -880,12 +886,9 @@ export function SettingsForm({
                 {msToIdleLabel[ssIdleTimeout] ?? 'Select timeout'}
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="120000">2 minutes</SelectItem>
-                <SelectItem value="300000">5 minutes</SelectItem>
-                <SelectItem value="600000">10 minutes</SelectItem>
-                <SelectItem value="900000">15 minutes</SelectItem>
-                <SelectItem value="1800000">30 minutes</SelectItem>
-                <SelectItem value="0">Never</SelectItem>
+                {IDLE_TIMEOUT_OPTIONS.map((o) => (
+                  <SelectItem key={o.value} value={String(o.value)}>{o.longLabel}</SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>

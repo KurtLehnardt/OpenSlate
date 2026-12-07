@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { useScreensaverContext, type TransitionStyle, type ScreensaverPhoto } from '@/lib/hooks/use-screensaver'
 import { useHousehold } from '@/lib/hooks/use-household'
 import { warnTransformFallback } from '@/lib/image-transform'
+import { isScreensaverDebugEnabled } from '@/lib/screensaver-idle'
 import { Volume2, VolumeX } from 'lucide-react'
 
 // ---------------------------------------------------------------------------
@@ -45,6 +46,119 @@ function ClockOverlay({ timezone }: { timezone: string }) {
       }}
     >
       {time}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Empty state: no photos to show (no photos uploaded, or none could be loaded).
+// A large clock and date, so the display visibly entered screensaver mode
+// instead of looking like nothing happened.
+// ---------------------------------------------------------------------------
+function ClockFallback({ timezone }: { timezone: string }) {
+  // Only mounted once the screensaver is active, i.e. never during SSR.
+  const [now, setNow] = useState<Date>(() => new Date())
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), 1000)
+    return () => clearInterval(id)
+  }, [])
+
+  const time = new Intl.DateTimeFormat('en-US', {
+    timeZone: timezone,
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  }).format(now)
+  const date = new Intl.DateTimeFormat('en-US', {
+    timeZone: timezone,
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+  }).format(now)
+
+  return (
+    <div
+      data-testid="screensaver-empty-state"
+      style={{
+        position: 'absolute',
+        inset: 0,
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: '0.75rem',
+        color: 'rgba(255,255,255,0.9)',
+        textAlign: 'center',
+        padding: '1rem',
+      }}
+    >
+      <div
+        style={{
+          fontSize: 'clamp(5rem, 22vw, 14rem)',
+          fontWeight: 200,
+          fontVariantNumeric: 'tabular-nums',
+          letterSpacing: '0.03em',
+          lineHeight: 1,
+        }}
+      >
+        {time}
+      </div>
+      <div style={{ fontSize: 'clamp(1.25rem, 4vw, 2.5rem)', fontWeight: 300, opacity: 0.8 }}>
+        {date}
+      </div>
+      <div style={{ marginTop: '1.5rem', fontSize: '0.875rem', fontWeight: 300, opacity: 0.35 }}>
+        No photos for the screensaver. Add photos in Photos to see a slideshow here.
+      </div>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Development debug indicator: seconds until the screensaver starts.
+// Shown when NODE_ENV is development or the URL has ?debugScreensaver=1.
+// ---------------------------------------------------------------------------
+function ScreensaverDebug() {
+  const { isActive, idleTimeoutMs, getSecondsUntilIdle, photos } = useScreensaverContext()
+  const [enabled, setEnabled] = useState(false)
+  const [seconds, setSeconds] = useState<number | null>(null)
+
+  useEffect(() => {
+    const tick = () => {
+      setEnabled(isScreensaverDebugEnabled(window.location.search, process.env.NODE_ENV))
+      setSeconds(getSecondsUntilIdle())
+    }
+    tick()
+    const id = setInterval(tick, 500)
+    return () => clearInterval(id)
+  }, [getSecondsUntilIdle])
+
+  if (!enabled) return null
+
+  let status: string
+  if (idleTimeoutMs === null) status = 'disabled (timeout: never)'
+  else if (isActive) status = 'ACTIVE'
+  else status = `idle in ${seconds ?? '?'}s`
+
+  return (
+    <div
+      data-testid="screensaver-debug"
+      aria-hidden
+      style={{
+        position: 'fixed',
+        top: 'calc(env(safe-area-inset-top, 0px) + 0.5rem)',
+        left: '0.5rem',
+        zIndex: 100000,
+        pointerEvents: 'none',
+        background: 'rgba(0,0,0,0.75)',
+        color: '#7CFC9A',
+        font: '12px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace',
+        padding: '0.25rem 0.5rem',
+        borderRadius: '0.375rem',
+      }}
+    >
+      screensaver: {status}
+      {idleTimeoutMs !== null ? ` / timeout ${Math.round(idleTimeoutMs / 1000)}s` : ''} / photos {photos.length}
     </div>
   )
 }
@@ -347,7 +461,14 @@ export function Screensaver() {
     dismiss()
   }, [dismiss])
 
-  if (!isActive) return <div style={{ display: 'none' }} aria-hidden />
+  if (!isActive) {
+    return (
+      <>
+        <div style={{ display: 'none' }} aria-hidden />
+        <ScreensaverDebug />
+      </>
+    )
+  }
 
   const hasPhotos = photos.length > 0
   const photoA = photos[slotAIndex] as ScreensaverPhoto | undefined
@@ -419,23 +540,10 @@ export function Screensaver() {
             )}
           </>
         ) : (
-          <div
-            style={{
-              position: 'absolute',
-              inset: 0,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: 'rgba(255,255,255,0.15)',
-              fontSize: '1.125rem',
-              fontWeight: 300,
-            }}
-          >
-            No photos for screensaver. Add photos to a screensaver album in Photos.
-          </div>
+          <ClockFallback timezone={household.timezone} />
         )}
 
-        <ClockOverlay timezone={household.timezone} />
+        {hasPhotos && <ClockOverlay timezone={household.timezone} />}
 
         {/* Tap hint */}
         <div
@@ -453,6 +561,8 @@ export function Screensaver() {
           Tap anywhere to dismiss
         </div>
       </div>
+
+      <ScreensaverDebug />
 
       {/* Ken Burns animation keyframes */}
       <style>{`

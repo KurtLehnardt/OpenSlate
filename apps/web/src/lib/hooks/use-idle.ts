@@ -1,49 +1,51 @@
 'use client'
 
 import { useState, useEffect, useCallback, useRef } from 'react'
+import { createIdleTimer, bindIdleActivity, type IdleTimer } from '@/lib/screensaver-idle'
 
 /**
- * Returns `true` when the user has been idle (no interaction) for `timeoutMs`.
- * Tracks: touchstart, mousemove, mousedown, keydown, scroll.
- * SSR-safe — always returns `false` on the server.
+ * React binding for `createIdleTimer`.
+ *
+ * `timeoutMs` of `null` disables idle detection. Changing the timeout (a
+ * settings change, a re-render with a new value) updates the live timer in
+ * place rather than recreating it, so the countdown is never silently restarted.
+ * SSR-safe: nothing runs until the effect, so the server always sees `false`.
  */
-export function useIdle(timeoutMs: number): { isIdle: boolean; reset: () => void } {
+export function useIdle(timeoutMs: number | null): {
+  isIdle: boolean
+  reset: () => void
+  getSecondsUntilIdle: () => number | null
+} {
   const [isIdle, setIsIdle] = useState(false)
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  const reset = useCallback(() => {
-    setIsIdle(false)
-    if (timerRef.current) clearTimeout(timerRef.current)
-    timerRef.current = setTimeout(() => setIsIdle(true), timeoutMs)
-  }, [timeoutMs])
+  const timerRef = useRef<IdleTimer | null>(null)
+  const initialTimeoutRef = useRef(timeoutMs)
 
   useEffect(() => {
-    if (typeof window === 'undefined') return
-
-    const events: Array<keyof DocumentEventMap> = [
-      'touchstart',
-      'mousemove',
-      'mousedown',
-      'keydown',
-      'scroll',
-    ]
-
-    // Start the initial timer
-    reset()
-
-    const handler = () => reset()
-
-    for (const evt of events) {
-      document.addEventListener(evt, handler, { passive: true })
-    }
+    const timer = createIdleTimer({
+      timeoutMs: initialTimeoutRef.current,
+      onIdle: () => setIsIdle(true),
+      onActive: () => setIsIdle(false),
+    })
+    timerRef.current = timer
+    timer.start()
+    const unbind = bindIdleActivity(timer, { target: window, document })
 
     return () => {
-      for (const evt of events) {
-        document.removeEventListener(evt, handler)
-      }
-      if (timerRef.current) clearTimeout(timerRef.current)
+      unbind()
+      timer.stop()
+      timerRef.current = null
     }
-  }, [reset])
+  }, [])
 
-  return { isIdle, reset }
+  useEffect(() => {
+    timerRef.current?.setTimeoutMs(timeoutMs)
+  }, [timeoutMs])
+
+  const reset = useCallback(() => {
+    timerRef.current?.activity()
+  }, [])
+
+  const getSecondsUntilIdle = useCallback(() => timerRef.current?.secondsUntilIdle() ?? null, [])
+
+  return { isIdle, reset, getSecondsUntilIdle }
 }
