@@ -14,6 +14,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { Stack } from 'expo-router';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useListDetailQuery } from '../../hooks/queries/useListsQuery';
 import {
@@ -25,6 +26,14 @@ import {
 import { ListItemRow } from './ListItemRow';
 import { useAppTheme } from '../../theme';
 import type { ListItem } from '@skylite/shared';
+import {
+  DEFAULT_LIST_TYPE,
+  LIST_TYPES,
+  LIST_TYPE_ICONS,
+  LIST_TYPE_LABELS,
+  listTypeOf,
+  type ListType,
+} from '../../lib/list-types';
 
 interface ListDetailProps {
   id: string | undefined;
@@ -129,6 +138,31 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
     setEditingName(false);
   };
 
+  const listType: ListType = (list && listTypeOf(list)) ?? DEFAULT_LIST_TYPE;
+
+  const handleChangeType = () => {
+    if (!id || !list) return;
+    Alert.alert('List type', 'Only shopping lists are offered when adding recipe ingredients or sending items to a store.', [
+      ...LIST_TYPES.map((t) => ({
+        text: t === listType ? `${LIST_TYPE_LABELS[t]} (current)` : LIST_TYPE_LABELS[t],
+        onPress: () => {
+          if (t === listType) return;
+          updateList.mutate(
+            { id, list_type: t },
+            {
+              onError: (err) =>
+                Alert.alert(
+                  'Could not change the list type',
+                  err instanceof Error ? err.message : 'Please try again.'
+                ),
+            }
+          );
+        },
+      })),
+      { text: 'Cancel', style: 'cancel' as const },
+    ]);
+  };
+
   const handleMoveItem = useCallback(
     (index: number, direction: 'up' | 'down') => {
       if (!list || !id) return;
@@ -180,6 +214,19 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
       <Text style={[styles.headerTitle, embedded && styles.embeddedTitle]} numberOfLines={1}>
         {list?.name ?? 'List'}
       </Text>
+    </TouchableOpacity>
+  );
+
+  const typeButton = (
+    <TouchableOpacity
+      onPress={handleChangeType}
+      style={styles.typeButton}
+      accessibilityRole="button"
+      accessibilityLabel={`List type: ${LIST_TYPE_LABELS[listType]}. Tap to change`}
+      disabled={!list}
+    >
+      <MaterialCommunityIcons name={LIST_TYPE_ICONS[listType]} size={18} color={accent} />
+      <Text style={[styles.typeButtonText, { color: accent }]}>{LIST_TYPE_LABELS[listType]}</Text>
     </TouchableOpacity>
   );
 
@@ -250,6 +297,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
       <View style={styles.container}>
         <View style={styles.embeddedHeader}>
           <View style={styles.embeddedTitleWrap}>{title}</View>
+          {typeButton}
           {deleteButton}
         </View>
         {addBar}
@@ -268,7 +316,12 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
         <Stack.Screen
           options={{
             headerTitle: () => title,
-            headerRight: () => deleteButton,
+            headerRight: () => (
+              <View style={styles.headerActions}>
+                {typeButton}
+                {deleteButton}
+              </View>
+            ),
           }}
         />
         {items}
@@ -321,6 +374,22 @@ const styles = StyleSheet.create({
   },
   embeddedTitle: {
     fontSize: 20,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  typeButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    minHeight: 44,
+    justifyContent: 'center',
+  },
+  typeButtonText: {
+    fontSize: 15,
+    fontWeight: '500',
   },
   deleteButton: {
     paddingHorizontal: 12,

@@ -18,6 +18,7 @@ import { useAppTheme, colors as palette } from '../../theme';
 import { useContentStyle } from '../../components/layout/ScreenContainer';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
 import { sidePadding } from '../../lib/layout';
+import { GROCERIES_LIST_NAME, groceriesTarget } from '../../lib/list-types';
 import type { Recipe, RecipeIngredient } from '@skylite/shared';
 
 export default function RecipeDetailScreen() {
@@ -65,61 +66,86 @@ export default function RecipeDetailScreen() {
     ]);
   };
 
-  const handleAddIngredientsToList = () => {
-    const defaultList = lists?.find((l) => l.is_default) ?? lists?.[0];
-    if (!defaultList) {
-      Alert.alert('No Lists', 'Create a list first to add ingredients.');
-      return;
-    }
+  /**
+   * Adds the ingredients to `target`, or (null) to a new Groceries shopping
+   * list created in the same transaction. Either every ingredient lands on
+   * the list or none does (and no list is created).
+   */
+  const addIngredients = async (
+    target: { id: string; name: string } | null,
+    ingredients: RecipeIngredient[]
+  ) => {
+    if (addingToList || !household?.id) return;
+    setAddingToList(true);
+    try {
+      // Inside tx only the tx-bound repos are used.
+      const repos = await getRepos();
+      const { listId, listName, added } = await repos.tx(async (r) => {
+        const list =
+          target ??
+          (await r.lists.create({
+            household_id: household.id,
+            name: GROCERIES_LIST_NAME,
+            list_type: 'shopping',
+          }));
+        const existing = await r.listItems.list(list.id);
+        const start = existing.reduce((max, it) => Math.max(max, it.sort_order), -1) + 1;
+        let count = 0;
+        for (const ingredient of ingredients) {
+          const text = [ingredient.quantity, ingredient.unit, ingredient.item]
+            .filter(Boolean)
+            .join(' ');
+          if (!text) continue;
+          await r.listItems.create({ list_id: list.id, text, sort_order: start + count });
+          count++;
+        }
+        return { listId: list.id, listName: list.name, added: count };
+      });
 
+      queryClient.invalidateQueries({ queryKey: ['lists', household?.id] });
+      queryClient.invalidateQueries({ queryKey: ['list-detail', listId] });
+      Alert.alert('Added', `${added} ingredients added to "${listName}".`);
+    } catch (err) {
+      Alert.alert(
+        'Could not add ingredients',
+        err instanceof Error ? err.message : 'Please try again.'
+      );
+    } finally {
+      setAddingToList(false);
+    }
+  };
+
+  const handleAddIngredientsToList = () => {
     const ingredients = parseIngredients(recipe?.ingredients);
     if (ingredients.length === 0) {
       Alert.alert('No Ingredients', 'This recipe has no ingredients to add.');
       return;
     }
 
+    // Lists not loaded (still loading, or the query failed): never offer to
+    // create a Groceries list, which could duplicate one that already exists.
+    if (lists === undefined) return;
+
+    // Only shopping lists ever receive ingredients: never a to-do or other list.
+    const target = groceriesTarget(lists);
+    if (!target) {
+      Alert.alert(
+        'No Shopping List',
+        `Ingredients only go to shopping lists. Create a "${GROCERIES_LIST_NAME}" shopping list and add ${ingredients.length} ingredients to it?`,
+        [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Create', onPress: () => addIngredients(null, ingredients) },
+        ]
+      );
+      return;
+    }
+
     Alert.alert(
       'Add to List',
-      `Add ${ingredients.length} ingredients to "${defaultList.name}"?`,
+      `Add ${ingredients.length} ingredients to "${target.name}"?`,
       [
         { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Add',
-          onPress: async () => {
-            if (addingToList) return;
-            setAddingToList(true);
-            try {
-              // One transaction: either every ingredient lands on the list or
-              // none does. Inside tx only the tx-bound repos are used.
-              const repos = await getRepos();
-              const added = await repos.tx(async (r) => {
-                const existing = await r.listItems.list(defaultList.id);
-                const start = existing.reduce((max, it) => Math.max(max, it.sort_order), -1) + 1;
-                let count = 0;
-                for (const ingredient of ingredients) {
-                  const text = [ingredient.quantity, ingredient.unit, ingredient.item]
-                    .filter(Boolean)
-                    .join(' ');
-                  if (!text) continue;
-                  await r.listItems.create({ list_id: defaultList.id, text, sort_order: start + count });
-                  count++;
-                }
-                return count;
-              });
-
-              queryClient.invalidateQueries({ queryKey: ['lists', household?.id] });
-              queryClient.invalidateQueries({ queryKey: ['list-detail', defaultList.id] });
-              Alert.alert('Added', `${added} ingredients added to "${defaultList.name}".`);
-            } catch (err) {
-              Alert.alert(
-                'Could not add ingredients',
-                err instanceof Error ? err.message : 'Please try again.'
-              );
-            } finally {
-              setAddingToList(false);
-            }
-          },
-        },
+        { text: 'Add', onPress: () => addIngredients(target, ingredients) },
       ]
     );
   };
@@ -141,6 +167,8 @@ export default function RecipeDetailScreen() {
   }
 
   const ingredients = parseIngredients(recipe.ingredients);
+  // Disabled while adding and until the lists have loaded.
+  const addDisabled = addingToList || lists === undefined;
   const instructions = parseInstructions(recipe.instructions);
 
   return (
@@ -218,12 +246,12 @@ export default function RecipeDetailScreen() {
       {/* Bottom action */}
       <View style={[styles.addToListWrapper, { paddingHorizontal: sidePadding(breakpoint) }]}>
       <TouchableOpacity
-        style={[styles.addToListButton, { backgroundColor: accent }, addingToList && styles.addToListDisabled]}
+        style={[styles.addToListButton, { backgroundColor: accent }, addDisabled && styles.addToListDisabled]}
         onPress={handleAddIngredientsToList}
-        disabled={addingToList}
+        disabled={addDisabled}
         accessibilityRole="button"
         accessibilityLabel="Add ingredients to shopping list"
-        accessibilityState={{ disabled: addingToList, busy: addingToList }}
+        accessibilityState={{ disabled: addDisabled, busy: addingToList }}
       >
         {addingToList ? (
           <ActivityIndicator size="small" color="#FFF" />

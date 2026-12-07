@@ -47,6 +47,7 @@
 import { assertTimeZone } from './repos/households'
 import { isWallClock } from '../wallclock'
 import { isDateKey, pantryNameKey } from '../pantry-key'
+import { isListType } from '../list-types'
 import { emitAll } from './bus'
 import type { Driver, SqlParams, SqlValue } from './driver'
 import { KV_KEYS, ensureFreshInstallSecureReset } from './kv'
@@ -124,6 +125,11 @@ export const BACKUP_UPGRADES: Readonly<Record<number, (tables: Record<string, un
   // missing table restores as empty and the missing column as NULL (an
   // unlinked event), which is exactly what v1 data means. Nothing to rewrite.
   2: (tables) => tables,
+  // v3 added lists.list_type. A v1 or v2 backup has no such column: its lists
+  // restore with the column default, 'shopping', which is what every list was
+  // before v3 (the same thing the v3 migration does to an installed database).
+  // Nothing to rewrite.
+  3: (tables) => tables,
 }
 
 const quoteIdent = (name: string) => `"${name}"`
@@ -219,6 +225,9 @@ function checkSemantics(table: string, row: BackupRow): void {
     if (key === '') throw damaged('a pantry item has an empty name')
     row.name_key = key
   }
+  if (table === 'lists' && has(row, 'list_type') && !isListType(row.list_type)) {
+    throw damaged('a list has an unknown type')
+  }
   if (table === 'households' && has(row, 'timezone')) {
     try {
       assertTimeZone(row.timezone)
@@ -258,8 +267,8 @@ function upgradeTables(from: number, tables: Record<string, unknown>): Record<st
  * the columns PRAGMA table_info reports), so nothing from the file reaches SQL
  * except as a bound parameter. Every value is checked against its column's
  * declared type, plus the rules SQL cannot express (timezone, exdates,
- * reminder range, pantry expiry dates; pantry name_key is recomputed from
- * name and must be unique); CHECK / NOT NULL / UNIQUE / FK are enforced by SQLite at
+ * reminder range, pantry expiry dates, list types; pantry name_key is
+ * recomputed from name and must be unique); CHECK / NOT NULL / UNIQUE / FK are enforced by SQLite at
  * import time.
  *
  * Resolves a normalised copy (the parsed input can be dropped right away) and

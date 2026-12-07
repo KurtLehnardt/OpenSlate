@@ -20,6 +20,8 @@ const { createRepos } = await import('./repos/index')
 
 const V1_ONLY = MIGRATIONS.filter((m) => m.v === 1)
 const V2_STEP = MIGRATIONS.find((m) => m.v === 2)!
+/** The steps up to v2: these tests pin the v1 -> v2 upgrade, whatever later steps exist. */
+const UP_TO_V2 = MIGRATIONS.filter((m) => m.v <= 2)
 
 /** Every table that existed at v1, ordered so parents come first. */
 const V1_TABLES = [
@@ -149,11 +151,11 @@ describe('schema v2 on a fresh database', () => {
   let db: TestDb
   beforeEach(async () => {
     db = track(openNodeDriver())
-    await runMigrations(db)
+    await runMigrations(db, UP_TO_V2)
   })
 
   it('reaches user_version 2 with the pantry table, meal link and every trigger', async () => {
-    expect(SCHEMA_VERSION).toBe(2)
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(2)
     expect(V2_STEP.name).toBe('pantry_and_meal_events')
     expect(await userVersion(db)).toBe(2)
     expect(await columns(db, 'pantry_items')).toEqual([
@@ -221,7 +223,7 @@ describe('upgrading a populated v1 database to v2', () => {
     expect(await tableExists(db, 'pantry_items')).toBe(false)
     expect(await columns(db, 'events')).not.toContain('meal_id')
 
-    expect(await runMigrations(db)).toBe(2)
+    expect(await runMigrations(db, UP_TO_V2)).toBe(2)
     expect(await userVersion(db)).toBe(2)
 
     const after = await snapshotV1(db)
@@ -243,7 +245,7 @@ describe('upgrading a populated v1 database to v2', () => {
 
   it('logs new pantry items and meal-linked events after the upgrade', async () => {
     const db = await v1Database()
-    await runMigrations(db)
+    await runMigrations(db, UP_TO_V2)
     const high = (await db.get<{ s: number }>('SELECT max(seq) AS s FROM change_log'))!.s
 
     await db.run(`INSERT INTO pantry_items (id, household_id, name, name_key, quantity, unit, expires_on)
@@ -282,13 +284,13 @@ describe('upgrading a populated v1 database to v2', () => {
 
       const reopened = track(openNodeDriver(file))
       expect(await userVersion(reopened)).toBe(1)
-      expect(await runMigrations(reopened)).toBe(2)
+      expect(await runMigrations(reopened, UP_TO_V2)).toBe(2)
       reopened.close()
       open.splice(open.indexOf(reopened), 1)
 
       const again = track(openNodeDriver(file))
       expect(await userVersion(again)).toBe(2)
-      expect(await runMigrations(again)).toBe(2) // idempotent
+      expect(await runMigrations(again, UP_TO_V2)).toBe(2) // idempotent
       const after = await snapshotV1(again)
       expect(after.events).toEqual(before.events.map((r) => ({ ...r, meal_id: null })))
       expect(after.meals).toEqual(before.meals)
@@ -309,7 +311,7 @@ describe('v2 constraints and cascades', () => {
   let db: TestDb
   beforeEach(async () => {
     db = await v1Database()
-    await runMigrations(db)
+    await runMigrations(db, UP_TO_V2)
   })
 
   it('deleting a meal cascades to its linked event and logs a D for both', async () => {
@@ -461,7 +463,7 @@ describe('an interrupted v2 migration', () => {
     )
     await expectStillV1(db, before, logBefore, au)
 
-    expect(await runMigrations(db)).toBe(2)
+    expect(await runMigrations(db, UP_TO_V2)).toBe(2)
     expect(await db.all('PRAGMA foreign_key_check')).toEqual([])
     expect(await changeLog(db)).toEqual(logBefore)
   })

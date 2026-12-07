@@ -10,7 +10,9 @@
  * (V1_SYNCED_TABLES, V1_LOCAL_TOUCHED_TABLES, installSyncTriggersV1), never
  * from SYNCED_TABLES / installSyncTriggers, which later steps extend. A
  * golden test (migrations-v1-golden.test.ts) pins v1's sqlite_master to the
- * schema that shipped (lib/db/testing/v1-schema.json).
+ * schema that shipped (lib/db/testing/v1-schema.json); v2 has shipped too and
+ * is pinned the same way (v2-schema.json), as is v3 (v3-schema.json), in
+ * migrations-v3.test.ts.
  *
  * Conventions (v1):
  *   - ids: TEXT uuid v4 (generated in JS by lib/utils generateId)
@@ -475,10 +477,34 @@ async function installV2Triggers(t: Driver): Promise<void> {
   await installSyncTriggers(t, 'events')
 }
 
+/**
+ * v3: list types (shopping, to-do, other).
+ *
+ * lists.list_type is added in place with ADD COLUMN, not a table rebuild:
+ * SQLite accepts a NOT NULL column with a constant default and a CHECK, and
+ * the change only appends to the stored CREATE TABLE text. Existing rows read
+ * the default, so every list that existed before v3 becomes a shopping list
+ * (today's behaviour). No row is copied, deleted or rewritten, so no cascade
+ * fires, no updated_at is touched and nothing is logged.
+ *
+ * Every list type keeps the checklist behaviour; only shopping lists are
+ * offered to flows that send items to a store or groceries (lib/list-types).
+ */
+const V3 = `
+ALTER TABLE lists ADD COLUMN list_type TEXT NOT NULL DEFAULT 'shopping'
+  CONSTRAINT lists_list_type CHECK (list_type IN ('shopping', 'todo', 'other'));
+`
+
+async function installV3Triggers(t: Driver): Promise<void> {
+  // lists gained a column: regenerate its no-op guard so it covers list_type.
+  await installSyncTriggers(t, 'lists')
+}
+
 /** Ordered, append-only. */
 export const MIGRATIONS: readonly Migration[] = [
   { v: 1, name: 'initial', sql: V1, run: installV1Triggers },
   { v: 2, name: 'pantry_and_meal_events', sql: V2, run: installV2Triggers },
+  { v: 3, name: 'list_types', sql: V3, run: installV3Triggers },
 ]
 
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v
