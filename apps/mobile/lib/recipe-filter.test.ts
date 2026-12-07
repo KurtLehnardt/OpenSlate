@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { filterRecipes, recipeTagOptions } from './recipe-filter'
+import { activeTagSelection, filterRecipes, recipeTagOptions } from './recipe-filter'
 
 const recipes = [
   { id: '1', title: 'Chicken Pasta', description: 'Creamy weeknight dinner', tags: ['Dinner', 'Pasta'] },
@@ -57,5 +57,41 @@ describe('filterRecipes', () => {
     const copy = JSON.parse(JSON.stringify(recipes))
     filterRecipes(recipes, 'x', ['dinner'])
     expect(recipes).toEqual(copy)
+  })
+})
+
+describe('filterRecipes ingredients and accents', () => {
+  const list = [
+    { id: 'a', title: 'Tacos', description: '', tags: [], ingredients: [{ item: 'Jalapeño', quantity: '1', unit: '' }] },
+    { id: 'b', title: 'Soup', description: '', tags: [], ingredients: JSON.stringify([{ item: 'chicken stock' }]) },
+    { id: 'c', title: 'Cafe Cake', description: 'Crème brûlée style', tags: ['Dessert'], ingredients: 'not json' },
+    { id: 'd', title: 'Bare', description: '', tags: [], ingredients: null },
+  ]
+
+  it('matches ingredient text, from an array or a JSON string', () => {
+    expect(ids(filterRecipes(list, 'chicken', []))).toEqual(['b'])
+    expect(ids(filterRecipes(list, 'JALAPEÑO', []))).toEqual(['a'])
+  })
+
+  it('ignores accents on both sides', () => {
+    expect(ids(filterRecipes(list, 'jalapeno', []))).toEqual(['a'])
+    expect(ids(filterRecipes(list, 'creme brulee', []))).toEqual(['c'])
+    expect(ids(filterRecipes(list, 'crème', []))).toEqual(['c'])
+  })
+
+  it('tolerates malformed ingredients', () => {
+    expect(ids(filterRecipes(list, 'bare', []))).toEqual(['d'])
+  })
+})
+
+describe('activeTagSelection', () => {
+  it('drops selected tags that no longer exist, case-insensitively', () => {
+    expect(activeTagSelection(['pasta', 'Sweet'], ['Pasta'])).toEqual(['pasta'])
+    expect(activeTagSelection(['Gone'], ['Pasta'])).toEqual([])
+  })
+
+  it('returns the same array when nothing was dropped', () => {
+    const sel = ['Pasta']
+    expect(activeTagSelection(sel, ['pasta', 'Sweet'])).toBe(sel)
   })
 })

@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -9,14 +9,14 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native';
-import { Stack, useRouter } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { useAppTheme, spacing, MIN_TAP_TARGET } from '../../theme';
 import { useContentStyle } from '../../components/layout/ScreenContainer';
 import { ChipSelect } from '../../components/ui/ChipSelect';
 import { RecipeManagerRow } from '../../components/meals/RecipeManagerRow';
 import { useRecipesQuery } from '../../hooks/queries/useRecipesQuery';
 import { useDeleteRecipe } from '../../hooks/mutations/useMealMutations';
-import { filterRecipes, recipeTagOptions } from '../../lib/recipe-filter';
+import { activeTagSelection, filterRecipes, recipeTagOptions } from '../../lib/recipe-filter';
 import type { Recipe } from '@skylite/shared';
 
 /**
@@ -29,14 +29,20 @@ export default function AllRecipesScreen() {
   const { accent, colors } = useAppTheme();
   const contentStyle = useContentStyle('list');
   const { data: recipes, isLoading } = useRecipesQuery();
-  const deleteRecipe = useDeleteRecipe();
+  // mutateAsync is stable; the mutation object is not, which would defeat React.memo on the rows.
+  const { mutateAsync: deleteRecipeAsync } = useDeleteRecipe();
   const [search, setSearch] = useState('');
   const [tags, setTags] = useState<string[]>([]);
 
   const all = useMemo(() => recipes ?? [], [recipes]);
   const tagOptions = useMemo(() => recipeTagOptions(all), [all]);
-  const visible = useMemo(() => filterRecipes(all, search, tags), [all, search, tags]);
-  const filtering = search.trim() !== '' || tags.length > 0;
+  // A tag whose last recipe is gone must stop filtering (its chip is gone too).
+  const activeTags = useMemo(() => activeTagSelection(tags, tagOptions), [tags, tagOptions]);
+  useEffect(() => {
+    if (activeTags !== tags) setTags([...activeTags]);
+  }, [activeTags, tags]);
+  const visible = useMemo(() => filterRecipes(all, search, activeTags), [all, search, activeTags]);
+  const filtering = search.trim() !== '' || activeTags.length > 0;
 
   const handleOpen = useCallback((r: Recipe) => router.push(`/recipe/${r.id}`), [router]);
   const handleEdit = useCallback(
@@ -52,7 +58,7 @@ export default function AllRecipesScreen() {
           style: 'destructive',
           onPress: async () => {
             try {
-              await deleteRecipe.mutateAsync(r.id);
+              await deleteRecipeAsync(r.id);
             } catch (err) {
               Alert.alert(
                 'Could not delete recipe',
@@ -63,7 +69,7 @@ export default function AllRecipesScreen() {
         },
       ]);
     },
-    [deleteRecipe]
+    [deleteRecipeAsync]
   );
 
   // An element (not a component function) so the search field is not remounted
@@ -97,7 +103,7 @@ export default function AllRecipesScreen() {
       {tagOptions.length > 0 ? (
         <ChipSelect
           options={tagOptions}
-          selected={tags}
+          selected={activeTags}
           multi
           onChange={setTags}
           allowAdd={false}
@@ -110,7 +116,6 @@ export default function AllRecipesScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <Stack.Screen options={{ title: 'All recipes' }} />
       {isLoading ? (
         <View style={styles.center}>
           <ActivityIndicator size="large" color={accent} />
