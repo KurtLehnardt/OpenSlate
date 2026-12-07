@@ -1,5 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator } from 'react-native'
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  StyleSheet,
+  ScrollView,
+  ActivityIndicator,
+  Keyboard,
+  Platform,
+  useWindowDimensions,
+} from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
@@ -14,13 +25,10 @@ import { MEMBER_COLORS, nextMemberColor } from '../../lib/member-colors'
 import { ROLE_LABELS } from '../../lib/household/member-picker'
 import { notificationScheduler, type PermissionState } from '../../lib/notifications/scheduler'
 import {
-  canonicalTimeZone,
-  filterTimeZones,
   finishOnboarding,
   onboardingResumeStep,
   OnboardingValidationError,
   saveOnboarding,
-  timeZoneOptions,
   validateHouseholdName,
   validateMembers,
   WIZARD_STEPS,
@@ -28,6 +36,15 @@ import {
   type MemberRole,
   type WizardStep,
 } from '../../lib/onboarding/setup'
+import {
+  canonicalTimeZone,
+  commonZones,
+  pickerMaxHeight,
+  SEARCH_RESULT_LIMIT,
+  searchZones,
+  timeZoneOptions,
+  zoneLabel,
+} from '../../lib/timezones'
 import { deviceTimeZone } from '../../lib/wallclock'
 import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
 
@@ -44,8 +61,20 @@ const STEP_TITLES: Record<WizardStep, string> = {
   notifications: 'Reminders',
 }
 
-/** Zones listed under the timezone search box at once. */
-const TZ_RESULTS = 30
+/** Height of the on-screen keyboard (0 when hidden), so the picker can stay above it. */
+function useKeyboardHeight(): number {
+  const [height, setHeight] = useState(0)
+  useEffect(() => {
+    const show = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow'
+    const hide = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide'
+    const subs = [
+      Keyboard.addListener(show, (e) => setHeight(e.endCoordinates?.height ?? 0)),
+      Keyboard.addListener(hide, () => setHeight(0)),
+    ]
+    return () => subs.forEach((sub) => sub.remove())
+  }, [])
+  return height
+}
 
 /**
  * First-run wizard. Nothing is written until Finish: then the household and
@@ -64,6 +93,9 @@ export default function OnboardingScreen() {
   const [householdName, setHouseholdName] = useState(household?.name ?? '')
   const [timezone, setTimezone] = useState(() => household?.timezone ?? deviceTimeZone())
   const [tzQuery, setTzQuery] = useState('')
+  const [tzSearching, setTzSearching] = useState(false)
+  const keyboardHeight = useKeyboardHeight()
+  const { height: windowHeight } = useWindowDimensions()
   const [nameError, setNameError] = useState<string | null>(null)
 
   const existing = household ? storedMembers : []
@@ -108,8 +140,21 @@ export default function OnboardingScreen() {
   const [pinSaving, setPinSaving] = useState(false)
   const [pinAlreadySet, setPinAlreadySet] = useState(false)
 
-  const zones = useMemo(() => timeZoneOptions(deviceTimeZone()), [])
-  const tzMatches = useMemo(() => filterTimeZones(zones, tzQuery, TZ_RESULTS), [zones, tzQuery])
+  // Short fixed list (device zone first); the full Intl list is only searched.
+  const allZones = useMemo(() => timeZoneOptions(deviceTimeZone()), [])
+  const commonList = useMemo(() => {
+    const list = commonZones(deviceTimeZone())
+    // A zone chosen through search (or saved earlier) stays visible, selected.
+    return timezone && !list.includes(timezone) && canonicalTimeZone(timezone) ? [timezone, ...list] : list
+  }, [timezone])
+  const tzMatches = useMemo(() => searchZones(tzQuery, SEARCH_RESULT_LIMIT, allZones), [allZones, tzQuery])
+  const tzMaxHeight = pickerMaxHeight(windowHeight, keyboardHeight, MIN_TAP_TARGET)
+  const chooseTimezone = (z: string) => {
+    setTimezone(z)
+    setTzSearching(false)
+    setTzQuery('')
+    if (nameError) setNameError(null)
+  }
   const tzValid = canonicalTimeZone(timezone) !== null
 
   useEffect(() => {
@@ -277,8 +322,40 @@ export default function OnboardingScreen() {
     </TouchableOpacity>
   )
 
+  const tzRow = (z: string, selected: boolean) => (
+    <TouchableOpacity
+      key={z}
+      style={[styles.tzRow, selected && { backgroundColor: colors.primaryLight }]}
+      onPress={() => chooseTimezone(z)}
+      accessibilityRole="radio"
+      accessibilityLabel={zoneLabel(z)}
+      accessibilityState={{ selected, checked: selected }}
+    >
+      <Text style={styles.tzRowText}>{zoneLabel(z)}</Text>
+      {selected ? <Ionicons name="checkmark" size={18} color={accent} /> : null}
+    </TouchableOpacity>
+  )
+
   const renderHousehold = () => (
     <>
+      <TouchableOpacity
+        style={styles.restoreLink}
+        onPress={restoreFromBackup}
+        disabled={restoring || saving}
+        accessibilityRole="button"
+        accessibilityLabel="Restore from a backup"
+        accessibilityHint="Replaces setup with a backup file"
+        accessibilityState={{ disabled: restoring || saving, busy: restoring }}
+      >
+        {restoring ? (
+          <ActivityIndicator color={accent} />
+        ) : (
+          <Text style={styles.restorePrompt}>
+            Have a backup? <Text style={[styles.restoreNote, { color: accent }]}>Restore from a backup</Text>
+          </Text>
+        )}
+      </TouchableOpacity>
+
       <Text style={styles.label}>Household name</Text>
       <TextInput
         style={styles.input}
@@ -298,58 +375,74 @@ export default function OnboardingScreen() {
       <Text style={styles.label}>Timezone</Text>
       <View style={[styles.selectedTz, !tzValid && styles.invalidBorder]}>
         <Ionicons name="globe-outline" size={18} color={colors.textTertiary} />
-        <Text style={styles.selectedTzText} accessibilityLabel={`Selected timezone ${timezone}`}>
-          {timezone.replace(/_/g, ' ')}
+        <Text
+          style={styles.selectedTzText}
+          accessibilityLabel={`Selected timezone ${zoneLabel(timezone)}`}
+        >
+          {zoneLabel(timezone)}
         </Text>
       </View>
-      <TextInput
-        style={styles.input}
-        value={tzQuery}
-        onChangeText={setTzQuery}
-        placeholder="Search timezones (city or region)"
-        accessibilityLabel="Search timezones"
-        autoCapitalize="none"
-        autoCorrect={false}
-      />
-      <View style={styles.tzList}>
-        {tzMatches.length === 0 ? <Text style={styles.hint}>No timezone matches "{tzQuery}".</Text> : null}
-        {tzMatches.map((z) => {
-          const selected = z === timezone
-          return (
-            <TouchableOpacity
-              key={z}
-              style={[styles.tzRow, selected && { backgroundColor: colors.primaryLight }]}
-              onPress={() => {
-                setTimezone(z)
-                if (nameError) setNameError(null)
-              }}
-              accessibilityRole="radio"
-              accessibilityLabel={z.replace(/_/g, ' ')}
-              accessibilityState={{ selected, checked: selected }}
-            >
-              <Text style={styles.tzRowText}>{z.replace(/_/g, ' ')}</Text>
-              {selected ? <Ionicons name="checkmark" size={18} color={accent} /> : null}
-            </TouchableOpacity>
-          )
-        })}
-      </View>
+      {tzSearching ? (
+        <>
+          <TextInput
+            style={[styles.input, styles.tzSearchInput]}
+            value={tzQuery}
+            onChangeText={setTzQuery}
+            placeholder="Type a city or region"
+            accessibilityLabel="Search timezones by city or region"
+            autoCapitalize="none"
+            autoCorrect={false}
+            autoFocus
+            returnKeyType="search"
+            clearButtonMode="while-editing"
+          />
+          <ScrollView
+            style={[styles.tzList, { maxHeight: tzMaxHeight }]}
+            nestedScrollEnabled
+            keyboardShouldPersistTaps="handled"
+          >
+            {tzQuery.trim() === '' ? (
+              <Text style={styles.tzEmpty}>Type a city or region, like Denver or Europe.</Text>
+            ) : tzMatches.length === 0 ? (
+              <Text style={styles.tzEmpty}>No timezone matches "{tzQuery.trim()}".</Text>
+            ) : null}
+            {tzMatches.map((z) => tzRow(z, z === timezone))}
+          </ScrollView>
+          <TouchableOpacity
+            style={styles.tzBack}
+            onPress={() => {
+              setTzSearching(false)
+              setTzQuery('')
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Back to common timezones"
+          >
+            <Text style={[styles.tzBackText, { color: accent }]}>Back to common timezones</Text>
+          </TouchableOpacity>
+        </>
+      ) : (
+        <ScrollView
+          style={[styles.tzList, { maxHeight: tzMaxHeight }]}
+          nestedScrollEnabled
+          keyboardShouldPersistTaps="handled"
+          accessibilityRole="radiogroup"
+          accessibilityLabel="Timezone"
+        >
+          {commonList.map((z) => tzRow(z, z === timezone))}
+          <TouchableOpacity
+            style={styles.tzRow}
+            onPress={() => setTzSearching(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Search other timezones"
+          >
+            <Text style={[styles.tzRowText, { color: accent }]}>Search other timezones...</Text>
+            <Ionicons name="search" size={18} color={accent} />
+          </TouchableOpacity>
+        </ScrollView>
+      )}
 
       {nameError ? <Text style={styles.error}>{nameError}</Text> : null}
       {primary('Next', nextFromHousehold)}
-
-      <TouchableOpacity
-        style={styles.restoreLink}
-        onPress={restoreFromBackup}
-        disabled={restoring || saving}
-        accessibilityRole="button"
-        accessibilityLabel="Restore from a backup"
-      >
-        {restoring ? (
-          <ActivityIndicator color={accent} />
-        ) : (
-          <Text style={[styles.restoreNote, { color: accent }]}>Have a backup? Restore from a backup file</Text>
-        )}
-      </TouchableOpacity>
     </>
   )
 
@@ -618,7 +711,7 @@ const styles = StyleSheet.create({
     borderColor: '#E0E0E0',
     backgroundColor: '#F3F4F6',
   },
-  selectedTzText: { fontSize: 16, fontWeight: '600', color: '#111827' },
+  selectedTzText: { flexShrink: 1, fontSize: 16, fontWeight: '600', color: '#111827' },
   invalidBorder: { borderColor: '#DC2626' },
   tzList: {
     marginTop: 8,
@@ -632,15 +725,21 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
     paddingHorizontal: 14,
     minHeight: MIN_TAP_TARGET,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: '#E5E7EB',
   },
-  tzRowText: { fontSize: 15, color: '#111827' },
+  tzRowText: { flexShrink: 1, fontSize: 15, color: '#111827' },
   hint: { fontSize: 13, color: '#6B7280', marginTop: 2 },
-  restoreLink: { marginTop: 16, minHeight: MIN_TAP_TARGET, alignItems: 'center', justifyContent: 'center' },
-  restoreNote: { textAlign: 'center', fontSize: 15, fontWeight: '600' },
+  restoreLink: { minHeight: MIN_TAP_TARGET, justifyContent: 'center', alignSelf: 'flex-start', maxWidth: '100%' },
+  restorePrompt: { fontSize: 15, color: '#4B5563' },
+  restoreNote: { fontSize: 15, fontWeight: '600', textDecorationLine: 'underline' },
+  tzSearchInput: { marginTop: 0 },
+  tzEmpty: { fontSize: 14, color: '#6B7280', padding: 14 },
+  tzBack: { minHeight: MIN_TAP_TARGET, justifyContent: 'center', alignSelf: 'flex-start' },
+  tzBackText: { fontSize: 15, fontWeight: '600' },
   error: { fontSize: 14, color: '#DC2626', marginTop: 12 },
   primaryButton: {
     marginTop: 24,
