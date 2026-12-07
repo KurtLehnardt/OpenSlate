@@ -235,9 +235,11 @@ export async function updateScreensaverSettings(
 
   if (error) return { error: error.message }
 
-  // Don't revalidatePath here — screensaver settings are read client-side
-  // from the household context. A full layout revalidation would reset the
-  // settings form state, causing dropdowns to flash/disappear.
+  // Don't revalidatePath here: a full layout revalidation would reset the
+  // settings form state, causing dropdowns to flash/disappear. The caller
+  // pushes the new values into the screensaver provider (applySettings), and
+  // the provider re-reads them from GET /api/screensaver, so the idle timer
+  // does not depend on the layout being re-rendered.
   return { success: true }
 }
 

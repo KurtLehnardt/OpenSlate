@@ -1,32 +1,91 @@
 'use client'
 
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useRef, useSyncExternalStore } from 'react'
 import { useScreensaverContext, type TransitionStyle, type ScreensaverPhoto } from '@/lib/hooks/use-screensaver'
 import { useHousehold } from '@/lib/hooks/use-household'
 import { warnTransformFallback } from '@/lib/image-transform'
+import { isScreensaverDebugEnabled, isTapShieldActive } from '@/lib/screensaver-idle'
+import { formatTime, getTimeFormat, type TimeFormat } from '@/lib/time-format'
 import { Volume2, VolumeX } from 'lucide-react'
+
+// ---------------------------------------------------------------------------
+// prefers-reduced-motion
+// ---------------------------------------------------------------------------
+const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
+
+function subscribeReducedMotion(onChange: () => void) {
+  if (typeof window === 'undefined' || !window.matchMedia) return () => {}
+  const mq = window.matchMedia(REDUCED_MOTION_QUERY)
+  mq.addEventListener('change', onChange)
+  return () => mq.removeEventListener('change', onChange)
+}
+
+function usePrefersReducedMotion(): boolean {
+  return useSyncExternalStore(
+    subscribeReducedMotion,
+    () => (typeof window !== 'undefined' && !!window.matchMedia
+      ? window.matchMedia(REDUCED_MOTION_QUERY).matches
+      : false),
+    () => false
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Tap shield: a transparent layer over the page for a moment after the
+// screensaver goes away, so the tap that dismissed it does not also click
+// whatever was underneath (iOS fires the click after the overlay is gone).
+// ---------------------------------------------------------------------------
+function TapShield({ until }: { until: number }) {
+  const [visible, setVisible] = useState(() => isTapShieldActive(until, Date.now()))
+
+  useEffect(() => {
+    if (!visible) return
+    const remaining = Math.max(0, until - Date.now())
+    const id = setTimeout(() => setVisible(false), remaining)
+    // Belt and braces: a click already targeted at an element below the shield
+    // (touchstart landed before it mounted) is swallowed in the capture phase.
+    const swallow = (e: Event) => {
+      if (!isTapShieldActive(until, Date.now())) return
+      e.stopPropagation()
+      e.preventDefault()
+    }
+    window.addEventListener('click', swallow, true)
+    return () => {
+      clearTimeout(id)
+      window.removeEventListener('click', swallow, true)
+    }
+  }, [visible, until])
+
+  if (!visible) return null
+  return (
+    <div
+      data-testid="screensaver-tap-shield"
+      aria-hidden
+      style={{
+        position: 'fixed',
+        inset: 0,
+        zIndex: 99997,
+        background: 'transparent',
+        touchAction: 'none',
+      }}
+    />
+  )
+}
 
 // ---------------------------------------------------------------------------
 // Clock overlay
 // ---------------------------------------------------------------------------
-function ClockOverlay({ timezone }: { timezone: string }) {
+function ClockOverlay({ timezone, timeFormat }: { timezone: string; timeFormat: TimeFormat }) {
   const [time, setTime] = useState('')
 
   useEffect(() => {
     function tick() {
-      setTime(
-        new Intl.DateTimeFormat('en-US', {
-          timeZone: timezone,
-          hour: 'numeric',
-          minute: '2-digit',
-          hour12: true,
-        }).format(new Date())
-      )
+      setTime(formatTime(new Date(), timeFormat, timezone))
     }
     tick()
     const id = setInterval(tick, 1000)
     return () => clearInterval(id)
-  }, [timezone])
+  }, [timezone, timeFormat])
 
   return (
     <div
@@ -50,6 +109,123 @@ function ClockOverlay({ timezone }: { timezone: string }) {
 }
 
 // ---------------------------------------------------------------------------
+// Empty state: no photos to show (no photos uploaded, or none could be loaded).
+// A large clock and date, so the display visibly entered screensaver mode
+// instead of looking like nothing happened.
+// ---------------------------------------------------------------------------
+function ClockFallback({ timezone, timeFormat }: { timezone: string; timeFormat: TimeFormat }) {
+  // Only mounted once the screensaver is active, i.e. never during SSR.
+  const [now, setNow] = useState<Date>(() => new Date())
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), 1000)
+    return () => clearInterval(id)
+  }, [])
+
+  const time = formatTime(now, timeFormat, timezone)
+  const date = new Intl.DateTimeFormat('en-US', {
+    timeZone: timezone,
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+  }).format(now)
+
+  return (
+    <div
+      data-testid="screensaver-empty-state"
+      style={{
+        position: 'absolute',
+        inset: 0,
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: '0.75rem',
+        color: 'rgba(255,255,255,0.9)',
+        textAlign: 'center',
+        padding: '1rem',
+      }}
+    >
+      <div
+        style={{
+          fontSize: 'clamp(5rem, 22vw, 14rem)',
+          fontWeight: 200,
+          fontVariantNumeric: 'tabular-nums',
+          letterSpacing: '0.03em',
+          lineHeight: 1,
+        }}
+      >
+        {time}
+      </div>
+      <div style={{ fontSize: 'clamp(1.25rem, 4vw, 2.5rem)', fontWeight: 300, opacity: 0.8 }}>
+        {date}
+      </div>
+      <div style={{ marginTop: '1.5rem', fontSize: '0.875rem', fontWeight: 300, opacity: 0.35 }}>
+        No photos for the screensaver. Add photos in Photos to see a slideshow here.
+      </div>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
+// Development debug indicator: seconds until the screensaver starts.
+// Shown when NODE_ENV is development or the URL has ?debugScreensaver=1.
+// ---------------------------------------------------------------------------
+const subscribeNever = () => () => {}
+
+function ScreensaverDebug() {
+  const { isActive, idleTimeoutMs, getSecondsUntilIdle, photos } = useScreensaverContext()
+  // Read once; false on the server so hydration matches.
+  const enabled = useSyncExternalStore(
+    subscribeNever,
+    () => isScreensaverDebugEnabled(window.location.search, process.env.NODE_ENV),
+    () => false
+  )
+  const [seconds, setSeconds] = useState<number | null>(null)
+
+  // Tick only while the indicator is actually shown.
+  useEffect(() => {
+    if (!enabled) return
+    const tick = () => setSeconds(getSecondsUntilIdle())
+    const first = setTimeout(tick, 0)
+    const id = setInterval(tick, 500)
+    return () => {
+      clearTimeout(first)
+      clearInterval(id)
+    }
+  }, [enabled, getSecondsUntilIdle])
+
+  if (!enabled) return null
+
+  let status: string
+  if (idleTimeoutMs === null) status = 'disabled (timeout: never)'
+  else if (isActive) status = 'ACTIVE'
+  else status = `idle in ${seconds ?? '?'}s`
+
+  return (
+    <div
+      data-testid="screensaver-debug"
+      aria-hidden
+      style={{
+        position: 'fixed',
+        top: 'calc(env(safe-area-inset-top, 0px) + 0.5rem)',
+        left: '0.5rem',
+        zIndex: 100000,
+        pointerEvents: 'none',
+        background: 'rgba(0,0,0,0.75)',
+        color: '#7CFC9A',
+        font: '12px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace',
+        padding: '0.25rem 0.5rem',
+        borderRadius: '0.375rem',
+      }}
+    >
+      screensaver: {status}
+      {idleTimeoutMs !== null ? ` / timeout ${Math.round(idleTimeoutMs / 1000)}s` : ''} / photos {photos.length}
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
 // Photo slide — uses z-index layering for transitions
 // ---------------------------------------------------------------------------
 function PhotoSlide({
@@ -63,6 +239,7 @@ function PhotoSlide({
   transition: TransitionStyle
   zIndex: number
 }) {
+  const reducedMotion = usePrefersReducedMotion()
   /**
    * The URL whose transformed rendition failed, if any.
    *
@@ -104,6 +281,19 @@ function PhotoSlide({
     backgroundPosition: 'center',
     backgroundRepeat: 'no-repeat',
     zIndex,
+  }
+
+  // Reduced motion: no sliding, no Ken Burns pan/zoom, no animated crossfade.
+  if (reducedMotion) {
+    return (
+      <div
+        style={{
+          ...baseStyle,
+          opacity: visible ? 1 : 0,
+          transition: 'none',
+        }}
+      />
+    )
   }
 
   if (transition === 'fade') {
@@ -247,8 +437,9 @@ function VideoSlide({
 // The "active" slot fades in on top while the other fades out underneath.
 // ---------------------------------------------------------------------------
 export function Screensaver() {
-  const { isActive, dismiss, photos, transition, interval } = useScreensaverContext()
+  const { isActive, dismiss, photos, transition, interval, tapShieldUntil } = useScreensaverContext()
   const { household } = useHousehold()
+  const timeFormat = getTimeFormat(household.settings)
 
   const [activeSlot, setActiveSlot] = useState<'a' | 'b'>('a')
   const [slotAIndex, setSlotAIndex] = useState(0)
@@ -347,7 +538,15 @@ export function Screensaver() {
     dismiss()
   }, [dismiss])
 
-  if (!isActive) return <div style={{ display: 'none' }} aria-hidden />
+  if (!isActive) {
+    return (
+      <>
+        <div style={{ display: 'none' }} aria-hidden />
+        <TapShield key={tapShieldUntil} until={tapShieldUntil} />
+        <ScreensaverDebug />
+      </>
+    )
+  }
 
   const hasPhotos = photos.length > 0
   const photoA = photos[slotAIndex] as ScreensaverPhoto | undefined
@@ -419,23 +618,10 @@ export function Screensaver() {
             )}
           </>
         ) : (
-          <div
-            style={{
-              position: 'absolute',
-              inset: 0,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: 'rgba(255,255,255,0.15)',
-              fontSize: '1.125rem',
-              fontWeight: 300,
-            }}
-          >
-            No photos for screensaver. Add photos to a screensaver album in Photos.
-          </div>
+          <ClockFallback timezone={household.timezone} timeFormat={timeFormat} />
         )}
 
-        <ClockOverlay timezone={household.timezone} />
+        {hasPhotos && <ClockOverlay timezone={household.timezone} timeFormat={timeFormat} />}
 
         {/* Tap hint */}
         <div
@@ -453,6 +639,8 @@ export function Screensaver() {
           Tap anywhere to dismiss
         </div>
       </div>
+
+      <ScreensaverDebug />
 
       {/* Ken Burns animation keyframes */}
       <style>{`
