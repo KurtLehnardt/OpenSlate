@@ -151,16 +151,6 @@ export default function MoreScreen() {
       ],
     },
     {
-      title: 'Rewards',
-      items: [
-        {
-          label: 'Rewards',
-          subtitle: 'Star balance and redemptions',
-          route: '/rewards',
-        },
-      ],
-    },
-    {
       title: 'About',
       items: [
         {
