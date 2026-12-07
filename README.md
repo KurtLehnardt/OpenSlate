@@ -301,6 +301,7 @@ Required for a working app:
 | `SUPABASE_SERVICE_ROLE_KEY` | Server | Creating a household during onboarding, AI usage metering and invites fail. | Supabase, Project Settings > API Keys: the secret key (`sb_secret_...`) or the legacy `service_role` key |
 | `NEXT_PUBLIC_APP_URL` | Public | Invite links point at `http://localhost:3000`. OAuth redirects and Stripe return URLs break. | Your production address with no trailing slash, for example `https://YOUR-APP.vercel.app` |
 | `ENCRYPTION_KEY` | Server | The parental lock, and every Google, Outlook and Kroger connection, stop working with "ENCRYPTION_KEY environment variable is not set". | Make one: `openssl rand -hex 32` (64 hex characters) |
+| `METERING_HEALTH_ALLOWED_USER_IDS` | Server | Optional. Nothing breaks without it. When set to a comma-separated list of user ids, only those users can open `/api/health/metering`. Set it on a hosted deployment shared by many households; leave it unset for a single household. | Supabase, Authentication > Users (the user id column) |
 | `CRON_SECRET` | Server | Every `/api/cron/*` route refuses to run, so reminders and syncs stop. | Make one: `openssl rand -hex 32`. Store the same value in Supabase Vault (see scheduled jobs above). |
 | `ANTHROPIC_API_KEY` | Server | Every AI feature fails with "ANTHROPIC_API_KEY not configured". Not needed if you set `AI_PROVIDER=openai-compatible`. | [console.anthropic.com](https://console.anthropic.com), API Keys |
 

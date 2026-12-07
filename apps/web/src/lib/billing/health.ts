@@ -27,10 +27,7 @@ interface ProbeResult {
 /** The slice of the Supabase client this check needs. */
 export interface MeteringProbeClient {
   from(table: string): {
-    select(
-      columns: string,
-      options: { count: 'exact'; head: true }
-    ): { limit(n: number): PromiseLike<ProbeResult> }
+    select(columns: string): { limit(n: number): PromiseLike<ProbeResult> }
   }
 }
 
@@ -44,10 +41,19 @@ export async function checkMeteringHealth(admin: unknown): Promise<MeteringHealt
   await Promise.all(
     METERING_TABLES.map(async (table) => {
       try {
-        const { error, status } = await client
-          .from(table)
-          .select('*', { count: 'exact', head: true })
-          .limit(1)
+        // A real GET, not HEAD. For a missing table PostgREST answers a HEAD with
+        // a 404 and no body, and postgrest-js turns that into status 204 with
+        // error null, i.e. a healthy-looking result. A GET carries the JSON
+        // error body (PGRST205) that the classifier needs. `household_id`
+        // exists on every probed table.
+        const { error, status } = await client.from(table).select('household_id').limit(1)
+        // postgrest-js maps a 404 with an EMPTY body (a proxy or gateway in
+        // front of PostgREST, or a HEAD) to status 204 with error null. A GET
+        // on a table that exists answers 200, so 204 here means "not found".
+        if (!error && status === 204) {
+          missing.push(table)
+          return
+        }
         const cls = classifyMeteringError(error ? { ...error, status: error.status ?? status } : null)
         if (cls === 'tables_missing') missing.push(table)
         else if (cls === 'key_invalid') keyInvalid = true

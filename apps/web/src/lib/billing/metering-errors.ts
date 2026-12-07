@@ -46,7 +46,10 @@ export const METERING_TRANSIENT_MESSAGE =
   'Usage tracking is temporarily unavailable. Please try again in a moment.'
 
 const KEY_PATTERN = /invalid api key|invalid jwt|jwt expired|jwt malformed|no api key|invalid token|bad_jwt/i
-const MISSING_PATTERN = /could not find the table|schema cache|relation .* does not exist/i
+// Deliberately narrow. "schema cache" alone is NOT a missing-table signal:
+// PGRST002 ("Could not query the database for the schema cache. Retrying.") is
+// a transient 503 while PostgREST reloads.
+const MISSING_PATTERN = /could not find the table|relation .* does not exist/i
 
 export function classifyMeteringError(
   error: MeteringDbError | null | undefined
@@ -57,14 +60,20 @@ export function classifyMeteringError(
   const text = `${error.message ?? ''} ${error.details ?? ''} ${error.hint ?? ''}`
   const status = error.status ?? null
 
-  // PGRST205: table not in PostgREST's schema cache. 42P01: undefined_table.
-  if (code === 'PGRST205' || code === '42P01' || MISSING_PATTERN.test(text)) {
-    return 'tables_missing'
+  // Codes first. PGRST205: table not in PostgREST's schema cache. 42P01:
+  // undefined_table.
+  if (code === 'PGRST205' || code === '42P01') return 'tables_missing'
+  if (code === '42501') return 'permission'
+
+  // PGRST001/PGRST002: PostgREST cannot reach or has not loaded the database.
+  // Any 5xx is the server's problem, not the configuration's. All transient.
+  if (code === 'PGRST001' || code === 'PGRST002' || (status !== null && status >= 500)) {
+    return 'other'
   }
 
-  if (code === '42501' || /permission denied|row-level security/i.test(text)) {
-    return 'permission'
-  }
+  if (MISSING_PATTERN.test(text)) return 'tables_missing'
+
+  if (/permission denied|row-level security/i.test(text)) return 'permission'
 
   if (
     status === 401 ||

@@ -110,11 +110,11 @@ export async function reserveUsage(
   for (let attempt = 0; attempt < MAX_CAS_RETRIES; attempt++) {
     const { rows: counters, error: readError } = await readCounters(admin, householdId, period)
     if (readError) {
-      // A read error still yields no rows, as before, and the write below fails
-      // the call closed. The one change: a setup-class cause (tables missing,
-      // key rejected) is logged and reported here instead of being swallowed.
-      const setup = meteringSetupError(logMeteringError('read usage counters', readError), category)
-      if (setup) return { ok: false, error: setup }
+      // FAIL CLOSED on any read error. Continuing with empty counters would
+      // show the budget check $0 of spend, so an over-budget household could be
+      // handed a reservation. A setup-class cause (tables missing, key
+      // rejected) gets the setup message; anything else is transient.
+      return { ok: false, error: failureFor('read usage counters', readError, category) }
     }
     const current = counters.find((c) => c.category === category)
 

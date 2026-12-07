@@ -91,7 +91,8 @@ export default async function SettingsPage({
           Manage your household configuration
         </p>
       </div>
-      {metering && !metering.ok && (
+      {metering &&
+        (metering.missing.length > 0 || metering.keyInvalid || metering.permissionDenied) && (
         <div
           role="alert"
           className="rounded-md border border-destructive/50 bg-destructive/10 p-4 text-sm"

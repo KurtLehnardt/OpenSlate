@@ -24,7 +24,7 @@ const membersRows: { current: unknown[] } = { current: [] }
 const authUser: { current: { id: string } | null } = { current: { id: 'user-1' } }
 const cookieValue: { current: string | undefined } = { current: undefined }
 
-type Chain = PromiseLike<unknown> & Record<'select' | 'eq' | 'is' | 'limit' | 'insert' | 'update', () => Chain>
+type Chain = PromiseLike<unknown> & Record<'select' | 'eq' | 'is' | 'limit' | 'insert' | 'update' | 'order', () => Chain>
 
 function chain(table: string): Chain {
   const resolve = () => {
@@ -36,7 +36,7 @@ function chain(table: string): Chain {
     then: (ok: (v: unknown) => unknown, bad?: (e: unknown) => unknown) =>
       Promise.resolve(resolve()).then(ok, bad),
   } as Chain
-  for (const m of ['select', 'eq', 'is', 'limit', 'insert', 'update'] as const) c[m] = () => c
+  for (const m of ['select', 'eq', 'is', 'limit', 'insert', 'update', 'order'] as const) c[m] = () => c
   return c
 }
 
@@ -99,6 +99,17 @@ describe('classifyMeteringError', () => {
     expect(classifyMeteringError(RLS)).toBe('permission')
   })
 
+  it('treats PGRST001, PGRST002 and any 5xx as transient, not tables_missing', () => {
+    // PGRST002 says "schema cache" but is a 503 blip while PostgREST reloads.
+    expect(
+      classifyMeteringError({ code: 'PGRST002', message: 'Could not query the database for the schema cache. Retrying.' })
+    ).toBe('other')
+    expect(classifyMeteringError({ message: 'Could not query the database for the schema cache. Retrying.' })).toBe('other')
+    expect(classifyMeteringError({ code: 'PGRST001', message: 'Database client error' })).toBe('other')
+    expect(classifyMeteringError({ message: 'Bad gateway', status: 502 })).toBe('other')
+    expect(classifyMeteringError({ code: 'PGRST205', message: 'x', status: 503 })).toBe('tables_missing')
+  })
+
   it('maps everything else to other, and null to null', () => {
     expect(classifyMeteringError(BLIP)).toBe('other')
     expect(classifyMeteringError({ message: 'TypeError: fetch failed' })).toBe('other')
@@ -144,6 +155,28 @@ describe('reserveUsage diagnostics', () => {
     if (result.ok) return
     expect(result.error.code).toBe(METERING_NOT_CONFIGURED)
     expect(logged()).toContain(METERING_PERMISSION_LOG)
+  })
+
+  it('transient READ error fails closed too: no reservation, so budget cannot be bypassed', async () => {
+    tables.usage_counters = () => ({ error: BLIP })
+    const result = await reserveUsage('hh-1', 'ai_recipes')
+
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error.code).toBe('USAGE_LIMIT')
+    expect(result.error.message).toBe(METERING_TRANSIENT_MESSAGE)
+    expect(logged()).toContain('[usage] failed to read usage counters')
+  })
+
+  it('PGRST002 on read is transient, not "not set up"', async () => {
+    tables.usage_counters = () => ({
+      error: { code: 'PGRST002', message: 'Could not query the database for the schema cache. Retrying.' },
+    })
+    const result = await reserveUsage('hh-1', 'ai_recipes')
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.error.code).toBe('USAGE_LIMIT')
+    expect(logged()).not.toContain(METERING_TABLES_MISSING_LOG)
   })
 
   it('transient write error keeps the old USAGE_LIMIT "temporarily unavailable" message', async () => {
@@ -232,6 +265,48 @@ describe('GET /api/health/metering', () => {
     ]
     const res = await GET(req('?householdId=hh-1'))
     expect(res.status).toBe(404)
+  })
+
+  it('falls back to the first membership when no household is selected', async () => {
+    membersRows.current = [
+      { household_id: 'hh-1', role: 'member' },
+      { household_id: 'hh-2', role: 'admin' },
+    ]
+    expect((await GET(req())).status).toBe(404)
+    membersRows.current = [
+      { household_id: 'hh-1', role: 'admin' },
+      { household_id: 'hh-2', role: 'member' },
+    ]
+    expect((await GET(req())).status).toBe(200)
+  })
+
+  it('uses the selected-household cookie', async () => {
+    membersRows.current = [
+      { household_id: 'hh-1', role: 'member' },
+      { household_id: 'hh-2', role: 'admin' },
+    ]
+    cookieValue.current = 'hh-2'
+    expect((await GET(req())).status).toBe(200)
+  })
+
+  describe('METERING_HEALTH_ALLOWED_USER_IDS', () => {
+    afterEach(() => {
+      delete process.env.METERING_HEALTH_ALLOWED_USER_IDS
+    })
+
+    it('denies a household admin who is not on the allowlist', async () => {
+      process.env.METERING_HEALTH_ALLOWED_USER_IDS = 'someone-else, another'
+      membersRows.current = [{ household_id: 'hh-1', role: 'admin' }]
+      expect((await GET(req('?householdId=hh-1'))).status).toBe(404)
+    })
+
+    it('admits an allowlisted household admin, and still requires admin', async () => {
+      process.env.METERING_HEALTH_ALLOWED_USER_IDS = 'someone-else, user-1'
+      membersRows.current = [{ household_id: 'hh-1', role: 'admin' }]
+      expect((await GET(req('?householdId=hh-1'))).status).toBe(200)
+      membersRows.current = [{ household_id: 'hh-1', role: 'member' }]
+      expect((await GET(req('?householdId=hh-1'))).status).toBe(404)
+    })
   })
 
   it('returns 200 and the result for an admin when healthy', async () => {
