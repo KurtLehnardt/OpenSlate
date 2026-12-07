@@ -24,7 +24,8 @@ import { KV_KEYS, kvGet } from '../../lib/db/kv'
 import { isBackupStale } from '../../lib/db/backup'
 import { backupFlow, eraseFlow, NOT_ADMIN_MESSAGE } from '../../lib/backup/flows'
 import { deleteFileQuietly, writeCacheFile } from '../../lib/backup/cache-files'
-import { isAdminMember } from '../../lib/pin-guard'
+import { showAdminControls } from '../../lib/pin-guard'
+import { usePinSet } from '../../hooks/useAdminGate'
 import { logError } from '../../lib/logger'
 import { HOME_PATH, ONBOARDING_PATH } from '../../lib/shell/route'
 
@@ -38,9 +39,9 @@ function formatDate(iso: string | null): string {
 
 /**
  * Backup & Restore. "Back up now" is open to every profile (it changes
- * nothing). Restore and erase are admin-only and PIN-gated; the gates live in
- * lib/backup/flows and re-check the role right before writing, so a deep link
- * here from a child profile cannot act.
+ * nothing). Restore and erase are gated in lib/backup/flows: by the parental
+ * PIN when one is set (any profile), else by an admin profile, re-checked
+ * right before writing, so a deep link here from a child profile cannot act.
  */
 export default function DataSettingsScreen() {
   const { accent, colors } = useAppTheme()
@@ -51,7 +52,9 @@ export default function DataSettingsScreen() {
   const memberRef = useRef(currentMember)
   memberRef.current = currentMember
   const currentMemberNow = useCallback(() => memberRef.current, [])
-  const isAdmin = isAdminMember(currentMember)
+  // With a PIN set, any profile may restore or erase after the PIN (issue #96).
+  const pinSet = usePinSet()
+  const isAdmin = showAdminControls(currentMember, pinSet === true)
   // Outside onboarding (always, on this screen) restore and erase need an admin.
   const requireAdmin = !!household && onboardingComplete
 

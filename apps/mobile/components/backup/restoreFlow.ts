@@ -1,6 +1,6 @@
 /**
  * The real platform pieces for lib/backup/flows (React Native Alert,
- * expo-document-picker, expo-file-system, the root PIN prompt).
+ * expo-document-picker, expo-file-system, the PIN gate with its unlock window).
  */
 import { Alert } from 'react-native'
 import * as DocumentPicker from 'expo-document-picker'
@@ -10,7 +10,8 @@ import { deleteFileQuietly, sweepBackupCacheFiles } from '../../lib/backup/cache
 import type { EraseDeps, FlowUi, Gate, GateDeps, RestoreDeps } from '../../lib/backup/flows'
 import { restoreFlow } from '../../lib/backup/flows'
 import type { ImportResult } from '../../lib/db/backup'
-import { requestPin } from '../../lib/pin-guard'
+import { hasAdminAccessNow, requireAdminAccess } from '../../lib/pin-guard'
+import { hasPinOrUnknown } from '../../lib/pin'
 import { logError } from '../../lib/logger'
 import { cancelScheduledNotifications } from '../../hooks/useNotificationScheduler'
 
@@ -42,7 +43,9 @@ export function appRestoreDeps(currentMember: GateDeps['currentMember']): Restor
   return {
     ...appUi,
     currentMember,
-    requestPin,
+    isPinSet: hasPinOrUnknown,
+    requestPin: (title) => requireAdminAccess(title),
+    hasAdminAccessNow: () => hasAdminAccessNow(),
     getDb,
     pickFile: async () => {
       const picked = await DocumentPicker.getDocumentAsync({
@@ -63,7 +66,9 @@ export function appEraseDeps(currentMember: GateDeps['currentMember']): EraseDep
   return {
     ...appUi,
     currentMember,
-    requestPin,
+    isPinSet: hasPinOrUnknown,
+    requestPin: (title) => requireAdminAccess(title),
+    hasAdminAccessNow: () => hasAdminAccessNow(),
     getDb,
     cancelNotifications: cancelScheduledNotifications,
     sweepCaches: () => void sweepBackupCacheFiles(),

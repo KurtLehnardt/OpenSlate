@@ -19,11 +19,10 @@ export type Household = HouseholdRecord
 
 /**
  * Asked before the device switches to another member. Resolve false to keep
- * the current member (e.g. a parental PIN prompt that was cancelled or
- * failed); a guard that throws counts as false. Called only for a real
- * switch: never when `to` is already the current member. lib/pin.ts is
- * expected to supply one that prompts for the PIN when `to.role === 'admin'`
- * and a PIN is set.
+ * the current member; a guard that throws counts as false. Called only for a
+ * real switch: never when `to` is already the current member. The app
+ * installs none: switching profiles never asks for the parental PIN (issue
+ * #96); the PIN guards admin areas and actions only (lib/pin-guard.ts).
  */
 export type MemberSwitchGuard = SwitchGuard
 
@@ -31,9 +30,14 @@ interface HouseholdContextType {
   household: Household | null
   /** Active members, sort_order asc. */
   members: Member[]
-  /** The member using this device: kv current_member_id, else the first admin. */
+  /** The member using this device: kv current_member_id, else the first member. */
   currentMember: Member | null
-  isAdmin: boolean
+  /**
+   * A profile has been chosen on this device before (kv current_member_id is
+   * set). The start-up picker shows only when this is false and there are
+   * several members (lib/household/current-member.ts needsMemberPicker).
+   */
+  memberChosen: boolean
   /**
    * The household's IANA timezone; every wall-clock string is in it. Pass it
    * explicitly to lib/wallclock helpers. The device zone before onboarding.
@@ -73,9 +77,9 @@ const HouseholdContext = createContext<HouseholdContextType>({
   household: null,
   members: [],
   currentMember: null,
-  isAdmin: false,
   timezone: deviceTimeZone(),
   onboardingComplete: false,
+  memberChosen: false,
   loading: true,
   isLoading: true,
   error: null,
@@ -87,7 +91,10 @@ const HouseholdContext = createContext<HouseholdContextType>({
 
 interface HouseholdProviderProps {
   children: React.ReactNode
-  /** Optional hook point for the parental PIN; see MemberSwitchGuard. */
+  /**
+   * Optional switch guard. The app installs none: switching profiles never
+   * asks for the parental PIN (issue #96); the PIN guards admin areas only.
+   */
   canSwitchMember?: MemberSwitchGuard
 }
 
@@ -98,6 +105,7 @@ export function HouseholdProvider({ children, canSwitchMember }: HouseholdProvid
   const [members, setMembers] = useState<Member[]>([])
   const [currentMember, setCurrentMemberState] = useState<Member | null>(null)
   const [onboardingComplete, setOnboardingComplete] = useState(false)
+  const [memberChosen, setMemberChosen] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<Error | null>(null)
 
@@ -120,6 +128,7 @@ export function HouseholdProvider({ children, canSwitchMember }: HouseholdProvid
       setMembers((prev) => (sameVersions(prev, snapshot.members) ? prev : snapshot.members))
       setCurrentMemberState((prev) => (sameVersion(prev, snapshot.currentMember) ? prev : snapshot.currentMember))
       setOnboardingComplete(snapshot.onboardingComplete)
+      setMemberChosen(snapshot.memberChosen)
       failing.current = false
       setError(null)
     } catch (err) {
@@ -192,9 +201,9 @@ export function HouseholdProvider({ children, canSwitchMember }: HouseholdProvid
       household,
       members,
       currentMember,
-      isAdmin: currentMember?.role === 'admin',
       timezone: household?.timezone ?? deviceTimeZone(),
       onboardingComplete,
+      memberChosen,
       loading,
       isLoading: loading,
       error,
@@ -203,7 +212,7 @@ export function HouseholdProvider({ children, canSwitchMember }: HouseholdProvid
       retry,
       setCurrentMember,
     }),
-    [household, members, currentMember, onboardingComplete, loading, error, refresh, retry, setCurrentMember]
+    [household, members, currentMember, onboardingComplete, memberChosen, loading, error, refresh, retry, setCurrentMember]
   )
 
   return <HouseholdContext.Provider value={value}>{children}</HouseholdContext.Provider>

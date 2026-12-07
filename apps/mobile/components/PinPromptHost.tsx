@@ -5,9 +5,9 @@ import { registerPinPrompter, type PinPromptControl } from '../lib/pin-guard'
 
 /**
  * Mount once near the root. Renders the single ParentalLock that
- * lib/pin-guard's requestPin() opens (used by the member-switch guard, which
- * runs outside any screen). Callers must make sure no other modal is up when
- * they ask (MemberPickerSheet closes itself first). Every request settles only
+ * lib/pin-guard's requestPin() opens, through requireAdminAccess (admin
+ * screens and actions, issue #96). Callers must make sure no other modal is up
+ * when they ask (form sheets use hasAdminAccessNow instead). Every request settles only
  * after the lock's modal is gone: unlock and cancel via ParentalLock (which
  * calls back after dismissal), and a timeout (abort) by hiding the lock and
  * resolving after the dismissal animation. Key presses restart the request's

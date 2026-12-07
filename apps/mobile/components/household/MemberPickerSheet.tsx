@@ -9,18 +9,16 @@ import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
 interface MemberPickerSheetProps {
   visible: boolean
   onClose: () => void
-  /** Called with the outcome of a switch (false: denied, cancelled, timed out or failed). */
-  onSwitchResult?: (ok: boolean) => void
 }
 
 /**
  * "Who is using the iPad?" Switches this device's current member through
- * HouseholdContext.setCurrentMember, which consults the canSwitchMember guard
- * (the parental PIN, lib/pin-guard.ts). The guard shows its own modal, and iOS
- * presents one modal at a time, so the sheet closes FIRST and the switch runs
- * after the sheet has been dismissed.
+ * HouseholdContext.setCurrentMember. Switching never asks for the parental
+ * PIN (issue #96). The sheet still closes FIRST and the switch runs after it
+ * has been dismissed, so a switch guard (if one is ever installed) could show
+ * its own modal: iOS presents one modal at a time.
  */
-export function MemberPickerSheet({ visible, onClose, onSwitchResult }: MemberPickerSheetProps) {
+export function MemberPickerSheet({ visible, onClose }: MemberPickerSheetProps) {
   const { members, currentMember, setCurrentMember } = useHousehold()
   const { accent, colors } = useAppTheme()
   const [switchingTo, setSwitchingTo] = useState<string | null>(null)
@@ -37,14 +35,12 @@ export function MemberPickerSheet({ visible, onClose, onSwitchResult }: MemberPi
     setSwitchingTo(id)
     afterDismiss.arm(() => {
       void (async () => {
-        let ok = false
         try {
-          ok = await setCurrentMember(id)
+          await setCurrentMember(id)
         } catch {
-          ok = false
+          // setCurrentMember reports its own errors; nothing to undo here.
         } finally {
           setSwitchingTo(null)
-          onSwitchResult?.(ok)
         }
       })()
     })

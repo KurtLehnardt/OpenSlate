@@ -4,18 +4,10 @@ import { KV_KEYS, kvGet, kvSet } from '../db/kv'
 import { runMigrations } from '../db/migrations'
 import { openNodeDriver } from '../db/testing/node-driver'
 
-vi.mock('expo-secure-store', () => ({
-  deleteItemAsync: async () => undefined,
-  getItemAsync: async () => {
-    throw new Error('Keychain locked')
-  },
-}))
-
-const noPin = async () => false
-const pinSet = async () => true
+vi.mock('expo-secure-store', () => ({ deleteItemAsync: async () => undefined }))
 
 const { createRepos } = await import('../db/repos')
-const { clearCurrentMemberId, coldStartKeepsAdmin, createMemberSwitcher, loadHouseholdSnapshot, resetColdStartCheckForTests, resolveCurrentMember, sameVersion, sameVersions, setCurrentMemberId } =
+const { createMemberSwitcher, loadHouseholdSnapshot, needsMemberPicker, resolveCurrentMember, sameVersion, sameVersions, setCurrentMemberId } =
   await import('./current-member')
 type MemberRecord = Awaited<ReturnType<typeof repos.members.create>>
 const { nextMemberColor, MEMBER_COLORS } = await import('../member-colors')
@@ -28,7 +20,6 @@ let unsubscribe: () => void
 const flush = () => new Promise<void>((r) => setTimeout(r, 0))
 
 beforeEach(async () => {
-  resetColdStartCheckForTests()
   db = openNodeDriver()
   await runMigrations(db)
   repos = createRepos(db)
@@ -51,98 +42,79 @@ async function seed() {
   return { h, kid, mum, dad }
 }
 
-describe('current member', () => {
-  it('without a PIN, defaults to the first admin in list order when nothing is stored', async () => {
-    const { mum } = await seed()
-    const snap = await loadHouseholdSnapshot(repos, db, noPin)
+describe('current member (issue #96: profiles never involve the PIN)', () => {
+  it('defaults to the first member in list order when nothing is stored, whatever the roles', async () => {
+    await seed()
+    const snap = await loadHouseholdSnapshot(repos, db)
     expect(snap.members.map((m) => m.name)).toEqual(['Kid', 'Mum', 'Dad'])
-    expect(snap.currentMember?.id).toBe(mum.id)
+    expect(snap.currentMember?.name).toBe('Kid')
+    expect(snap.memberChosen).toBe(false)
   })
 
-  it('follows reorder: the first admin is by sort_order, not creation', async () => {
+  it('follows reorder: the first member is by sort_order, not creation', async () => {
     const { kid, mum, dad } = await seed()
     await repos.members.reorder([dad.id, kid.id, mum.id])
-    expect((await loadHouseholdSnapshot(repos, db, noPin)).currentMember?.id).toBe(dad.id)
+    expect((await loadHouseholdSnapshot(repos, db)).currentMember?.id).toBe(dad.id)
   })
 
-  it('without a PIN, uses the stored member and falls back to the first admin once it is soft-deleted', async () => {
-    const { kid, mum } = await seed()
-    await kvSet(db, KV_KEYS.currentMemberId, kid.id)
-    expect((await loadHouseholdSnapshot(repos, db, noPin)).currentMember?.id).toBe(kid.id)
-    await repos.members.softDelete(kid.id)
-    expect((await loadHouseholdSnapshot(repos, db, noPin)).currentMember?.id).toBe(mum.id)
-  })
-
-  it('falls back to the first member when there is no admin, null when empty', () => {
-    const m = (id: string, role: 'admin' | 'member' | 'child') => ({ id, role })
-    expect(resolveCurrentMember([m('a', 'child'), m('b', 'member')], 'gone')?.id).toBe('a')
-    expect(resolveCurrentMember([], null)).toBeNull()
-  })
-
-  it('with a PIN set, never falls back to an admin', async () => {
-    const { kid, mum } = await seed()
-    // Nothing stored: the first non-admin, not Mum.
-    expect((await loadHouseholdSnapshot(repos, db, pinSet)).currentMember?.id).toBe(kid.id)
-    // Stored admin still active: kept (it was chosen through the PIN).
+  it('restores the last used profile on every launch, admin or not', async () => {
+    const { mum, kid } = await seed()
     await kvSet(db, KV_KEYS.currentMemberId, mum.id)
-    expect((await loadHouseholdSnapshot(repos, db, pinSet)).currentMember?.id).toBe(mum.id)
-    // Stored member soft-deleted: back to a non-admin.
-    await repos.members.softDelete(mum.id)
-    expect((await loadHouseholdSnapshot(repos, db, pinSet)).currentMember?.id).toBe(kid.id)
-    // Stale id: same.
-    await kvSet(db, KV_KEYS.currentMemberId, 'no-such-member')
-    expect((await loadHouseholdSnapshot(repos, db, pinSet)).currentMember?.id).toBe(kid.id)
-  })
-
-  it('with a PIN set and only admins, resolves null so the member picker is shown', () => {
-    const m = (id: string, role: 'admin' | 'member' | 'child') => ({ id, role })
-    expect(resolveCurrentMember([m('a', 'admin'), m('b', 'admin')], null, true)).toBeNull()
-    expect(resolveCurrentMember([m('a', 'admin'), m('b', 'member')], 'gone', true)?.id).toBe('b')
-  })
-
-  it('treats an unreadable Keychain as PIN set (default check never falls back to an admin)', async () => {
-    const { kid } = await seed()
+    const snap = await loadHouseholdSnapshot(repos, db)
+    expect(snap.currentMember?.id).toBe(mum.id)
+    expect(snap.memberChosen).toBe(true)
+    await kvSet(db, KV_KEYS.currentMemberId, kid.id)
     expect((await loadHouseholdSnapshot(repos, db)).currentMember?.id).toBe(kid.id)
   })
 
-  it('auto-lock: clearing the stored admin drops to a non-admin when a PIN is set', async () => {
+  it('a stored profile that was removed falls back to the first member, still counted as chosen', async () => {
     const { kid, mum } = await seed()
     await kvSet(db, KV_KEYS.currentMemberId, mum.id)
-    expect(await clearCurrentMemberId(db)).toBe(true)
-    expect(await clearCurrentMemberId(db)).toBe(false)
-    expect((await loadHouseholdSnapshot(repos, db, pinSet)).currentMember?.id).toBe(kid.id)
+    await repos.members.softDelete(mum.id)
+    const snap = await loadHouseholdSnapshot(repos, db)
+    expect(snap.currentMember?.id).toBe(kid.id)
+    expect(snap.memberChosen).toBe(true)
+    await kvSet(db, KV_KEYS.currentMemberId, 'no-such-member')
+    expect((await loadHouseholdSnapshot(repos, db)).currentMember?.id).toBe(kid.id)
   })
 
-  it('after the cold-start check, does not consult the PIN when the stored member is valid', async () => {
-    const { mum } = await seed()
-    await loadHouseholdSnapshot(repos, db, noPin) // this process's cold-start check
-    await kvSet(db, KV_KEYS.currentMemberId, mum.id)
-    const check = vi.fn(pinSet)
-    expect((await loadHouseholdSnapshot(repos, db, check)).currentMember?.id).toBe(mum.id)
-    expect(check).not.toHaveBeenCalled()
+  it('resolveCurrentMember: stored, else first, else null', () => {
+    const m = (id: string) => ({ id })
+    expect(resolveCurrentMember([m('a'), m('b')], 'b')?.id).toBe('b')
+    expect(resolveCurrentMember([m('a'), m('b')], 'gone')?.id).toBe('a')
+    expect(resolveCurrentMember([m('a')], null)?.id).toBe('a')
+    expect(resolveCurrentMember([], null)).toBeNull()
+  })
+
+  it('needsMemberPicker: only when none was ever chosen and there are several members', () => {
+    expect(needsMemberPicker(false, 2)).toBe(true)
+    expect(needsMemberPicker(false, 1)).toBe(false)
+    expect(needsMemberPicker(false, 0)).toBe(false)
+    expect(needsMemberPicker(true, 5)).toBe(false) // chosen before (even if since removed)
   })
 
   it('snapshot before onboarding is empty', async () => {
-    expect(await loadHouseholdSnapshot(repos, db, noPin)).toEqual({
+    expect(await loadHouseholdSnapshot(repos, db)).toEqual({
       household: null,
       members: [],
       currentMember: null,
       onboardingComplete: false,
+      memberChosen: false,
     })
   })
 
   it('snapshot reports kv onboarding_complete', async () => {
     await seed()
-    expect((await loadHouseholdSnapshot(repos, db, noPin)).onboardingComplete).toBe(false)
+    expect((await loadHouseholdSnapshot(repos, db)).onboardingComplete).toBe(false)
     await kvSet(db, KV_KEYS.onboardingComplete, '1')
-    expect((await loadHouseholdSnapshot(repos, db, noPin)).onboardingComplete).toBe(true)
+    expect((await loadHouseholdSnapshot(repos, db)).onboardingComplete).toBe(true)
   })
 
   it('loading a snapshot never writes (no emit), so refetch-on-bus cannot loop', async () => {
     await seed()
     await flush()
     emitted.length = 0
-    await loadHouseholdSnapshot(repos, db, noPin)
+    await loadHouseholdSnapshot(repos, db)
     await flush()
     expect(emitted).toEqual([])
   })
@@ -165,7 +137,7 @@ describe('current member', () => {
     expect(await setCurrentMemberId(db, mum.id)).toBe(true)
     await flush()
     expect(emitted).toEqual(['kv'])
-    expect((await loadHouseholdSnapshot(repos, db, noPin)).currentMember?.id).toBe(mum.id)
+    expect((await loadHouseholdSnapshot(repos, db)).currentMember?.id).toBe(mum.id)
   })
 })
 
@@ -180,8 +152,9 @@ describe('nextMemberColor', () => {
 describe('createMemberSwitcher (setCurrentMember)', () => {
   async function setup(guard?: (to: MemberRecord, from: MemberRecord | null) => boolean | Promise<boolean>) {
     const { kid, mum } = await seed()
-    const snap = await loadHouseholdSnapshot(repos, db, noPin)
-    const state = { members: snap.members, currentMember: snap.currentMember }
+    const snap = await loadHouseholdSnapshot(repos, db)
+    // Start as Mum (the generic switcher; the app installs no guard, issue #96).
+    const state = { members: snap.members, currentMember: snap.members.find((m) => m.id === mum.id) ?? null }
     const applied: string[] = []
     const errors: unknown[] = []
     const switchTo = createMemberSwitcher({
@@ -265,78 +238,12 @@ describe('sameVersion / sameVersions', () => {
   })
   it('a refetch with nothing changed compares equal; an update does not', async () => {
     const { kid } = await seed()
-    const a = await loadHouseholdSnapshot(repos, db, noPin)
-    const b = await loadHouseholdSnapshot(repos, db, noPin)
+    const a = await loadHouseholdSnapshot(repos, db)
+    const b = await loadHouseholdSnapshot(repos, db)
     expect(sameVersion(a.household, b.household) && sameVersions(a.members, b.members)).toBe(true)
     await new Promise((r) => setTimeout(r, 2)) // updated_at has millisecond resolution
     await repos.members.update(kid.id, { name: 'Kiddo' })
-    const c = await loadHouseholdSnapshot(repos, db, noPin)
+    const c = await loadHouseholdSnapshot(repos, db)
     expect(sameVersions(a.members, c.members)).toBe(false)
-  })
-})
-
-describe('cold start with a stored admin', () => {
-  const MIN = 60_000
-  const now = Date.parse('2026-12-06T12:00:00Z')
-
-  async function coldStart(awayMs: number | null, pin: () => Promise<boolean>) {
-    const { kid, mum } = await seed()
-    await kvSet(db, KV_KEYS.currentMemberId, mum.id)
-    if (awayMs != null) await kvSet(db, KV_KEYS.backgroundedAt, new Date(now - awayMs).toISOString())
-    resetColdStartCheckForTests() // the app process was killed and relaunched
-    const snap = await loadHouseholdSnapshot(repos, db, pin, now)
-    return { snap, kid, mum }
-  }
-
-  it('after 5 minutes away with a PIN set, does not restore the admin', async () => {
-    const { snap, kid } = await coldStart(5 * MIN, pinSet)
-    expect(snap.currentMember?.id).toBe(kid.id)
-    expect(await kvGet(db, KV_KEYS.currentMemberId)).toBeNull()
-  })
-
-  it('after 30 seconds away with a PIN set, restores the admin', async () => {
-    const { snap, mum } = await coldStart(30_000, pinSet)
-    expect(snap.currentMember?.id).toBe(mum.id)
-  })
-
-  it('with no PIN set, always restores the admin', async () => {
-    const { snap, mum } = await coldStart(60 * MIN, noPin)
-    expect(snap.currentMember?.id).toBe(mum.id)
-  })
-
-  it('with no saved background time (foreground crash), does not restore the admin', async () => {
-    const { snap, kid } = await coldStart(null, pinSet)
-    expect(snap.currentMember?.id).toBe(kid.id)
-  })
-
-  it('checks once per process: an admin chosen later (through the PIN) is kept', async () => {
-    const { mum } = await coldStart(5 * MIN, pinSet)
-    await kvSet(db, KV_KEYS.currentMemberId, mum.id)
-    expect((await loadHouseholdSnapshot(repos, db, pinSet, now)).currentMember?.id).toBe(mum.id)
-  })
-
-  it('coldStartKeepsAdmin: window edges and a clock moved back', () => {
-    const k = (pinSet: boolean, at: number | null, windowMs?: number) =>
-      coldStartKeepsAdmin({ pinSet, backgroundedAtMs: at, nowMs: now, windowMs })
-    expect(k(true, now - 2 * MIN + 1)).toBe(true)
-    expect(k(true, now - 2 * MIN)).toBe(false)
-    expect(k(true, now + 1_000)).toBe(false) // background time in the future
-    expect(k(true, null)).toBe(false)
-    expect(k(false, null)).toBe(true)
-    expect(k(true, now - 10_000, 5_000)).toBe(false)
-  })
-})
-
-describe('cold start: members chosen in this process', () => {
-  it('a member set by setCurrentMemberId or after an empty first snapshot is not dropped', async () => {
-    // Fresh launch before onboarding: no household yet.
-    await loadHouseholdSnapshot(repos, db, pinSet)
-    const { mum } = await seed()
-    await kvSet(db, KV_KEYS.currentMemberId, mum.id)
-    expect((await loadHouseholdSnapshot(repos, db, pinSet)).currentMember?.id).toBe(mum.id)
-
-    resetColdStartCheckForTests()
-    await setCurrentMemberId(db, mum.id)
-    expect((await loadHouseholdSnapshot(repos, db, pinSet)).currentMember?.id).toBe(mum.id)
   })
 })

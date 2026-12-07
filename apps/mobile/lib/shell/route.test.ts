@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { decideShellRoute, HOME_PATH, ONBOARDING_PATH, ROOT_PATH, shellRedirect } from './route'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { decideShellRoute, HOME_PATH, indexRedirect, INITIAL_TAB_ROUTE, ONBOARDING_PATH, ROOT_PATH, shellRedirect, TAB_ORDER } from './route'
 
 const base = { loading: false, error: null, hasHousehold: true, onboardingComplete: true }
 
@@ -56,5 +58,24 @@ describe('shellRedirect', () => {
     expect(shellRedirect('ready', 'onboarding')).toBe(HOME_PATH)
     expect(shellRedirect('ready', '(tabs)')).toBeNull()
     expect(shellRedirect('ready', 'event')).toBeNull()
+  })
+})
+
+describe('launch lands on the calendar (issue #96)', () => {
+  it('a ready app redirects from the index straight to the Calendar tab', () => {
+    expect(HOME_PATH).toBe('/(tabs)/calendar')
+    expect(indexRedirect('ready')).toBe(HOME_PATH)
+    expect(indexRedirect('onboarding')).toBe(ONBOARDING_PATH)
+    expect(indexRedirect('loading')).toBeNull()
+    expect(indexRedirect('error')).toBeNull()
+  })
+
+  it('the tab layout starts on the calendar and lists the tabs in order', () => {
+    expect(INITIAL_TAB_ROUTE).toBe('calendar/index')
+    expect(TAB_ORDER).toEqual(['calendar', 'tasks', 'lists', 'meals', 'more'])
+    const layout = readFileSync(resolve(import.meta.dirname, '../../app/(tabs)/_layout.tsx'), 'utf8')
+    expect(layout).toMatch(/unstable_settings = \{ initialRouteName: INITIAL_TAB_ROUTE \}/)
+    const order = [...layout.matchAll(/name="(\w+)\/index"/g)].map((m) => m[1])
+    expect(order).toEqual([...TAB_ORDER])
   })
 })

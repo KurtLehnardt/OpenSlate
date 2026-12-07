@@ -6,85 +6,22 @@ vi.mock('expo-secure-store', () => ({
 }))
 
 const {
-  ADMIN_AUTO_LOCK_MS,
+  ADMIN_UNLOCK_BACKGROUND_MS,
+  ADMIN_UNLOCK_WINDOW_MS,
   canManagePin,
-  createMemberSwitchGuard,
+  createUnlockWindow,
   decideActionGate,
+  decideGateAnswer,
+  decideScreenGate,
+  keepAllowedOnBlur,
+  hasAdminAccessNow,
   isAdminMember,
-  memberSwitchNeedsPin,
   pinBanners,
   registerPinPrompter,
   requestPin,
-  shouldAutoLock,
-  shouldCloseAdminForm,
+  requireAdminAccess,
+  showAdminControls,
 } = await import('./pin-guard')
-
-type Role = 'admin' | 'member' | 'child'
-const m = (role: Role, name = role) => ({ id: name, name, role }) as never
-
-describe('memberSwitchNeedsPin', () => {
-  it('never needs the PIN when none is set', () => {
-    expect(memberSwitchNeedsPin({ role: 'admin' }, { role: 'child' }, false)).toBe(false)
-    expect(memberSwitchNeedsPin({ role: 'admin' }, null, false)).toBe(false)
-  })
-
-  it.each<[Role, Role | null, boolean]>([
-    ['admin', 'child', true],
-    ['admin', 'member', true],
-    ['admin', null, true],
-    ['member', 'child', true], // a child switching up
-    ['child', 'member', false],
-    ['child', 'child', false],
-    ['member', 'member', false],
-    ['child', null, false],
-    ['member', null, false],
-    ['admin', 'admin', false], // already an admin
-    ['child', 'admin', false],
-  ])('to %s from %s -> %s', (to, from, expected) => {
-    expect(memberSwitchNeedsPin({ role: to }, from ? { role: from } : null, true)).toBe(expected)
-  })
-})
-
-describe('createMemberSwitchGuard', () => {
-  it('allows without asking when no PIN is needed', async () => {
-    const ask = vi.fn(async () => false)
-    const guard = createMemberSwitchGuard({ isPinSet: async () => false, ask })
-    expect(await guard(m('admin'), m('child'))).toBe(true)
-    expect(ask).not.toHaveBeenCalled()
-  })
-
-  it('asks for the PIN and follows the answer', async () => {
-    const guard = (answer: boolean) => createMemberSwitchGuard({ isPinSet: async () => true, ask: async () => answer })
-    expect(await guard(true)(m('admin'), m('child'))).toBe(true)
-    expect(await guard(false)(m('admin'), m('child'))).toBe(false)
-  })
-
-  it('denies, never throws, when anything fails', async () => {
-    const throwingCheck = createMemberSwitchGuard({
-      isPinSet: async () => {
-        throw new Error('keychain')
-      },
-      ask: async () => true,
-    })
-    await expect(throwingCheck(m('admin'), m('child'))).resolves.toBe(false)
-    const throwingAsk = createMemberSwitchGuard({
-      isPinSet: async () => true,
-      ask: async () => {
-        throw new Error('modal')
-      },
-    })
-    await expect(throwingAsk(m('admin'), m('child'))).resolves.toBe(false)
-  })
-
-  it('defaults to the registered prompt host', async () => {
-    const guard = createMemberSwitchGuard({ isPinSet: async () => true })
-    expect(await guard(m('admin'), m('child'))).toBe(false) // no host: deny
-    const unregister = registerPinPrompter(async () => true)
-    expect(await guard(m('admin'), m('child'))).toBe(true)
-    unregister()
-    expect(await guard(m('admin'), m('child'))).toBe(false)
-  })
-})
 
 describe('requestPin timeout', () => {
   it('denies and aborts the host after the timeout, even if it never settles (grace cap)', async () => {
@@ -212,11 +149,6 @@ describe('decideActionGate', () => {
     expect(decideActionGate(true)).toBe('verify')
     expect(decideActionGate(false)).toBe('open')
   })
-
-  it('matches the member-switch rule: no PIN gates nothing', () => {
-    expect(memberSwitchNeedsPin({ role: 'admin' }, { role: 'child' }, false)).toBe(false)
-    expect(decideActionGate(false)).toBe('open')
-  })
 })
 
 describe('canManagePin', () => {
@@ -245,23 +177,206 @@ describe('pinBanners', () => {
   })
 })
 
-describe('shouldAutoLock', () => {
-  it('drops an admin after the threshold only when a PIN is set', () => {
-    expect(ADMIN_AUTO_LOCK_MS).toBe(120_000)
-    expect(shouldAutoLock({ pinSet: true, isAdmin: true, awayMs: 120_000 })).toBe(true)
-    expect(shouldAutoLock({ pinSet: true, isAdmin: true, awayMs: 119_999 })).toBe(false)
-    expect(shouldAutoLock({ pinSet: false, isAdmin: true, awayMs: 1e9 })).toBe(false)
-    expect(shouldAutoLock({ pinSet: true, isAdmin: false, awayMs: 1e9 })).toBe(false)
-    expect(shouldAutoLock({ pinSet: true, isAdmin: true, awayMs: 10_000, thresholdMs: 5_000 })).toBe(true)
+describe('unlock window (in memory, monotonic)', () => {
+  const clock = { mono: 0, wall: 1_750_000_000_000 }
+  const make = () => {
+    clock.mono = 0
+    clock.wall = 1_750_000_000_000
+    return createUnlockWindow({ mono: () => clock.mono, wall: () => clock.wall })
+  }
+  const tick = (ms: number) => {
+    clock.mono += ms
+    clock.wall += ms
+  }
+
+  it('defaults: 5 minutes, closed by 2 minutes in the background', () => {
+    expect(ADMIN_UNLOCK_WINDOW_MS).toBe(300_000)
+    expect(ADMIN_UNLOCK_BACKGROUND_MS).toBe(120_000)
+  })
+
+  it('starts closed (a cold start is always locked), opens on grant, expires after the window', () => {
+    const w = make()
+    expect(w.isOpen()).toBe(false)
+    w.grant()
+    tick(ADMIN_UNLOCK_WINDOW_MS - 1)
+    expect(w.isOpen()).toBe(true)
+    tick(1)
+    expect(w.isOpen()).toBe(false)
+  })
+
+  it('each admin action extends an open window; extend never opens a closed one', () => {
+    const w = make()
+    w.extend()
+    expect(w.isOpen()).toBe(false)
+    w.grant()
+    tick(4 * 60_000)
+    w.extend()
+    tick(4 * 60_000)
+    expect(w.isOpen()).toBe(true)
+    tick(60_000)
+    expect(w.isOpen()).toBe(false)
+  })
+
+  it('closes after 2 minutes or more in the background, not after less', () => {
+    const w = make()
+    w.grant()
+    w.backgrounded()
+    tick(119_999)
+    w.foregrounded()
+    expect(w.isOpen()).toBe(true)
+    w.backgrounded()
+    tick(120_000)
+    w.foregrounded()
+    expect(w.isOpen()).toBe(false)
+  })
+
+  it('a wall clock moved back while away does not keep it open (larger measure wins)', () => {
+    const w = make()
+    w.grant()
+    w.backgrounded()
+    clock.mono += 150_000
+    clock.wall -= 3_600_000
+    w.foregrounded()
+    expect(w.isOpen()).toBe(false)
+  })
+
+  it('a wall clock moved forward never extends it (expiry is monotonic)', () => {
+    const w = make()
+    w.grant()
+    clock.wall += 24 * 3_600_000
+    clock.mono += ADMIN_UNLOCK_WINDOW_MS
+    expect(w.isOpen()).toBe(false)
+  })
+
+  it('close() locks at once', () => {
+    const w = make()
+    w.grant()
+    w.close()
+    expect(w.isOpen()).toBe(false)
   })
 })
 
-describe('shouldCloseAdminForm', () => {
-  it('closes an open admin form once the profile is no longer an admin', () => {
-    expect(shouldCloseAdminForm({ visible: true, saving: false, member: { role: 'child' } })).toBe(true)
-    expect(shouldCloseAdminForm({ visible: true, saving: false, member: null })).toBe(true)
-    expect(shouldCloseAdminForm({ visible: true, saving: false, member: { role: 'admin' } })).toBe(false)
-    expect(shouldCloseAdminForm({ visible: false, saving: false, member: { role: 'child' } })).toBe(false)
-    expect(shouldCloseAdminForm({ visible: true, saving: true, member: { role: 'child' } })).toBe(false)
+describe('requireAdminAccess', () => {
+  const setup = (pinSet: boolean | 'throws', answer: boolean | 'throws' = true) => {
+    const window = createUnlockWindow({ mono: () => now.mono, wall: () => now.mono })
+    const ask = vi.fn(async () => {
+      if (answer === 'throws') throw new Error('modal')
+      return answer
+    })
+    const isPinSet = async () => {
+      if (pinSet === 'throws') throw new Error('keychain')
+      return pinSet
+    }
+    return { window, ask, deps: { window, ask, isPinSet } }
+  }
+  const now = { mono: 0 }
+
+  it('no PIN set: open without asking, whichever profile', async () => {
+    const { ask, deps } = setup(false)
+    expect(await requireAdminAccess('Household settings', {}, deps)).toBe(true)
+    expect(ask).not.toHaveBeenCalled()
+  })
+
+  it('no PIN set: destructive actions still need an admin profile', async () => {
+    const { ask, deps } = setup(false)
+    expect(await requireAdminAccess('Erase', { destructive: { member: { role: 'admin' } } }, deps)).toBe(true)
+    expect(await requireAdminAccess('Erase', { destructive: { member: { role: 'child' } } }, deps)).toBe(false)
+    expect(await requireAdminAccess('Erase', { destructive: { member: null } }, deps)).toBe(false)
+    expect(ask).not.toHaveBeenCalled()
+  })
+
+  it('PIN set: asks once, then the window lets further actions through without asking', async () => {
+    const { ask, window, deps } = setup(true)
+    expect(await requireAdminAccess('Household settings', {}, deps)).toBe(true)
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect(window.isOpen()).toBe(true)
+    now.mono += 60_000
+    expect(await requireAdminAccess('Add member', {}, deps)).toBe(true)
+    expect(ask).toHaveBeenCalledTimes(1)
+  })
+
+  it('PIN set: whichever profile is selected, a destructive action needs only the PIN', async () => {
+    const { ask, deps } = setup(true)
+    expect(await requireAdminAccess('Erase', { destructive: { member: { role: 'child' } } }, deps)).toBe(true)
+    expect(ask).toHaveBeenCalledTimes(1)
+  })
+
+  it('PIN set: asks again after the window expires', async () => {
+    const { ask, deps } = setup(true)
+    await requireAdminAccess('a', {}, deps)
+    now.mono += ADMIN_UNLOCK_WINDOW_MS
+    await requireAdminAccess('b', {}, deps)
+    expect(ask).toHaveBeenCalledTimes(2)
+  })
+
+  it('deny or cancel: false, and the window stays closed', async () => {
+    const { window, deps } = setup(true, false)
+    expect(await requireAdminAccess('a', {}, deps)).toBe(false)
+    expect(window.isOpen()).toBe(false)
+  })
+
+  it('never throws: a failing prompt or Keychain denies', async () => {
+    await expect(requireAdminAccess('a', {}, setup(true, 'throws').deps)).resolves.toBe(false)
+    await expect(requireAdminAccess('a', {}, setup('throws').deps)).resolves.toBe(false)
+  })
+
+  it('defaults to the registered prompt host; no host denies', async () => {
+    const window = createUnlockWindow({ mono: () => 0, wall: () => 0 })
+    const isPinSet = async () => true
+    expect(await requireAdminAccess('a', {}, { window, isPinSet })).toBe(false)
+    const un = registerPinPrompter(async () => true)
+    expect(await requireAdminAccess('a', {}, { window, isPinSet })).toBe(true)
+    un()
+  })
+})
+
+describe('hasAdminAccessNow (inside a form sheet: never prompts)', () => {
+  it('true with no PIN; with a PIN only while the window is open (and extends it)', async () => {
+    let mono = 0
+    const window = createUnlockWindow({ mono: () => mono, wall: () => mono })
+    expect(await hasAdminAccessNow({ window, isPinSet: async () => false })).toBe(true)
+    expect(await hasAdminAccessNow({ window, isPinSet: async () => true })).toBe(false)
+    window.grant()
+    mono += ADMIN_UNLOCK_WINDOW_MS - 1
+    expect(await hasAdminAccessNow({ window, isPinSet: async () => true })).toBe(true)
+    mono += ADMIN_UNLOCK_WINDOW_MS - 1 // extended by the previous call
+    expect(window.isOpen()).toBe(true)
+    expect(
+      await hasAdminAccessNow({
+        window,
+        isPinSet: async () => {
+          throw new Error('x')
+        },
+      }),
+    ).toBe(false)
+  })
+})
+
+describe('decideScreenGate / showAdminControls', () => {
+  it('admin screens prompt only with a PIN set and the window closed', () => {
+    expect(decideScreenGate(false, false)).toBe('allow')
+    expect(decideScreenGate(true, true)).toBe('allow')
+    expect(decideScreenGate(true, false)).toBe('prompt')
+  })
+
+  it('admin controls show for admins, and for every profile once a PIN is set', () => {
+    expect(showAdminControls({ role: 'admin' }, false)).toBe(true)
+    expect(showAdminControls({ role: 'child' }, false)).toBe(false)
+    expect(showAdminControls({ role: 'child' }, true)).toBe(true)
+    expect(showAdminControls(null, true)).toBe(true)
+  })
+})
+
+describe('useAdminGate decisions', () => {
+  it('applies a PIN answer only to the current run; a stale run ignores it', () => {
+    expect(decideGateAnswer(true, false)).toBe('allow')
+    expect(decideGateAnswer(false, false)).toBe('deny')
+    expect(decideGateAnswer(true, true)).toBe('ignore')
+    expect(decideGateAnswer(false, true)).toBe('ignore')
+  })
+
+  it('hides admin content on blur unless the unlock window is open', () => {
+    expect(keepAllowedOnBlur(true)).toBe(true)
+    expect(keepAllowedOnBlur(false)).toBe(false)
   })
 })

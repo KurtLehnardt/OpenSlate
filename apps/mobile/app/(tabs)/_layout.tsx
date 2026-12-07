@@ -5,6 +5,10 @@ import { useTheme } from '../../contexts/ThemeContext'
 import { TabContentWidthContext } from '../../contexts/TabContentWidthContext'
 import { RailTabBar } from '../../components/layout/RailTabBar'
 import { RAIL_WIDTH, contentWidth, useSidebar } from '../../lib/tab-shell'
+import { INITIAL_TAB_ROUTE } from '../../lib/shell/route'
+
+// Launch lands on the Calendar tab (issue #96); see lib/shell/route.ts.
+export const unstable_settings = { initialRouteName: INITIAL_TAB_ROUTE }
 
 export default function TabLayout() {
   const { accent } = useTheme()

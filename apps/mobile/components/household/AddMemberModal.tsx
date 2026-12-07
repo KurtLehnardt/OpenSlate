@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useState } from 'react'
 import {
   View,
   Text,
@@ -15,7 +15,8 @@ import { Ionicons } from '@expo/vector-icons'
 import { getRepos } from '../../lib/db/client'
 import { MEMBER_COLORS, nextMemberColor } from '../../lib/member-colors'
 import { useHousehold, type Member } from '../../contexts/HouseholdContext'
-import { isAdminMember, shouldCloseAdminForm } from '../../lib/pin-guard'
+import { ADMIN_ACCESS_EXPIRED_MESSAGE, ADMIN_ACCESS_EXPIRED_TITLE, hasAdminAccessNow } from '../../lib/pin-guard'
+import { createSubmitGuard } from '../../lib/submit-guard'
 import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
 
 type Role = Member['role']
@@ -39,16 +40,15 @@ interface AddMemberModalProps {
  * role. No account, invite or email is involved.
  */
 export function AddMemberModal({ visible, onClose, onAdded }: AddMemberModalProps) {
-  const { household, currentMember, members } = useHousehold()
+  const { household, members } = useHousehold()
   const { accent, colors } = useAppTheme()
 
   const [name, setName] = useState('')
   const [color, setColor] = useState<string>(MEMBER_COLORS[0])
   const [role, setRole] = useState<Role>('member')
   const [saving, setSaving] = useState(false)
-  // State updates are async: a second Return on a hardware keyboard can run
-  // handleSave again before `saving` re-renders. The ref closes that gap.
-  const submitting = useRef(false)
+  // One save at a time, taken before the first await (lib/submit-guard.ts).
+  const [submit] = useState(createSubmitGuard)
 
   // Fresh form each time the sheet opens (React's "adjust state on prop
   // change" pattern); the colour defaults to one no member uses yet.
@@ -65,37 +65,32 @@ export function AddMemberModal({ visible, onClose, onAdded }: AddMemberModalProp
   const trimmed = name.trim()
   const canSave = !!trimmed && !saving
 
-  // Admin-only: close if the profile stops being an admin while open (auto-lock).
-  const mustClose = shouldCloseAdminForm({ visible, saving, member: currentMember })
-  useEffect(() => {
-    if (mustClose) onClose()
-  }, [mustClose, onClose])
-
-  const handleSave = async () => {
-    if (!canSave || submitting.current) return
-    // Re-checked on submit, not only when the form opened.
-    if (!isAdminMember(currentMember)) {
-      onClose()
-      return
-    }
-    if (!household) {
-      Alert.alert('No Household', 'Set up a household before adding members.')
-      return
-    }
-    submitting.current = true
-    setSaving(true)
-    try {
-      const repos = await getRepos()
-      const member = await repos.members.create({ household_id: household.id, name: trimmed, color, role })
-      onAdded?.(member)
-      onClose()
-    } catch (err) {
-      Alert.alert('Could not add member', err instanceof Error ? err.message : 'Please try again.')
-    } finally {
-      submitting.current = false
-      setSaving(false)
-    }
-  }
+  const handleSave = () =>
+    submit.run(async () => {
+      if (!canSave) return
+      // Re-checked on submit (issue #96): the unlock window may have expired
+      // while the form was open. No PIN prompt here: it cannot be shown over
+      // this sheet, so close and ask the user to start again.
+      if (!(await hasAdminAccessNow())) {
+        Alert.alert(ADMIN_ACCESS_EXPIRED_TITLE, ADMIN_ACCESS_EXPIRED_MESSAGE, [{ text: 'OK', onPress: onClose }])
+        return
+      }
+      if (!household) {
+        Alert.alert('No Household', 'Set up a household before adding members.')
+        return
+      }
+      setSaving(true)
+      try {
+        const repos = await getRepos()
+        const member = await repos.members.create({ household_id: household.id, name: trimmed, color, role })
+        onAdded?.(member)
+        onClose()
+      } catch (err) {
+        Alert.alert('Could not add member', err instanceof Error ? err.message : 'Please try again.')
+      } finally {
+        setSaving(false)
+      }
+    })
 
   const handleClose = () => {
     if (saving) return

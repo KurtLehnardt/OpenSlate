@@ -29,7 +29,22 @@ export function decideShellRoute(s: ShellState): ShellRoute {
 }
 
 export const ONBOARDING_PATH = '/onboarding'
+/**
+ * Where a ready app lands: the Calendar tab (the first tab), with the last
+ * used profile restored and no picker or PIN prompt (issue #96).
+ */
 export const HOME_PATH = '/(tabs)/calendar'
+/** The tab layout's initial route (app/(tabs)/_layout.tsx unstable_settings). */
+export const INITIAL_TAB_ROUTE = 'calendar/index'
+/** Tab order, first to last. */
+export const TAB_ORDER = ['calendar', 'tasks', 'lists', 'meals', 'more'] as const
+
+/** app/index.tsx: where to redirect at launch, or null to render (loading / error). */
+export function indexRedirect(route: ShellRoute): string | null {
+  if (route === 'onboarding') return ONBOARDING_PATH
+  if (route === 'ready') return HOME_PATH
+  return null
+}
 /** app/index.tsx renders the error screen. */
 export const ROOT_PATH = '/'
 

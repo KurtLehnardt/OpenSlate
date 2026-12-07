@@ -103,7 +103,7 @@ export function PinNoticeBanner({ suggestPin = false }: PinNoticeBannerProps) {
         <View style={[styles.banner, { backgroundColor: colors.primaryLight, borderColor: colors.border }]}>
           <Text style={[styles.title, { color: colors.textPrimary }]}>No parental PIN set</Text>
           <Text style={[styles.body, { color: colors.textSecondary }]}>
-            Without a PIN anyone can switch to a parent profile and use parent-only actions.
+            Without a PIN, household settings, members, reward approval and data restore are open to every profile.
           </Text>
           <View style={styles.actions}>
             <TouchableOpacity
