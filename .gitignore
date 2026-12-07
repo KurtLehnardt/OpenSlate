@@ -54,3 +54,4 @@ apps/mobile/android/
 apps/mobile/ios/
 .claude/worktrees/
 .claude/scheduled_tasks.lock
+apps/web/public/ocr/

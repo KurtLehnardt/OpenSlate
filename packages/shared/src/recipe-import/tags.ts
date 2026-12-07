@@ -1,0 +1,208 @@
+/**
+ * Tag suggestions for an imported recipe.
+ *
+ * Pure keyword rules over the title, ingredients and steps. The output is always
+ * a subset of COMMON_RECIPE_TAGS (the same list the mobile recipe form offers as
+ * default chips), in that list's order, so the UI can pre-select matching chips.
+ *
+ * The rules lean cautious on dietary tags: Gluten-free is only suggested when
+ * the text says so, and Vegetarian/Vegan only when the ingredient list is known
+ * and contains no meat, fish or (for vegan) animal product.
+ */
+
+import { durationToMinutes } from './text'
+
+export const COMMON_RECIPE_TAGS = [
+  'Breakfast',
+  'Lunch',
+  'Dinner',
+  'Snack',
+  'Dessert',
+  'Quick',
+  'Vegetarian',
+  'Vegan',
+  'Gluten-free',
+  'Kid-friendly',
+  'Healthy',
+  'Comfort food',
+  'Slow cooker',
+  'Grill',
+] as const
+
+export type CommonRecipeTag = (typeof COMMON_RECIPE_TAGS)[number]
+
+export interface TaggableRecipe {
+  title?: string | null
+  /** Plain lines, or structured ingredients as the web form stores them. */
+  ingredients?: ReadonlyArray<string | { item?: string; quantity?: string; unit?: string }> | null
+  steps?: ReadonlyArray<string> | null
+  /** Minutes as a number, or text such as "15 minutes". */
+  prepTime?: string | number | null
+  cookTime?: string | number | null
+  totalTime?: string | number | null
+  /** Keywords or categories supplied by a source (for example a recipe web page). */
+  keywords?: ReadonlyArray<string> | null
+}
+
+const MEAT = [
+  'chicken', 'beef', 'pork', 'bacon', 'sausage', 'turkey', 'ham', 'lamb', 'steak', 'veal', 'duck',
+  'brisket', 'ribs', 'rib roast', 'pepperoni', 'salami', 'prosciutto', 'chorizo', 'hot dogs?',
+  'meatballs?', 'meatloaf', 'ground meat', 'mince', 'venison', 'bison', 'pancetta', 'bratwurst',
+  'gelatin', 'lard', 'bone broth', 'bouillon', 'pot roast', 'roast beef', 'pulled pork',
+]
+const FISH = [
+  'salmon', 'tuna', 'shrimp', 'prawns?', 'cod', 'tilapia', 'fish', 'crab', 'lobster', 'anchov(?:y|ies)',
+  'scallops?', 'clams?', 'mussels?', 'halibut', 'trout', 'sardines?', 'oysters?', 'haddock', 'mahi',
+  'swordfish', 'calamari', 'squid', 'seafood', 'worcestershire',
+]
+const STOCK = ['chicken (?:stock|broth)', 'beef (?:stock|broth)', 'fish (?:stock|broth|sauce)']
+
+const ANIMAL_PRODUCTS = [
+  'eggs?', 'milk', 'butter', 'cheese', 'cream', 'yogurt', 'yoghurt', 'honey', 'mayo', 'mayonnaise',
+  'parmesan', 'ghee', 'whey', 'buttermilk', 'sour cream', 'casein', 'custard', 'mozzarella',
+  'cheddar', 'feta', 'ricotta', 'half and half', 'half-and-half', 'ice cream',
+]
+
+/** Plant based things whose names contain an animal product word. */
+const PLANT_PHRASES = new RegExp(
+  [
+    '(?:coconut|almond|soy|soya|oat|rice|cashew|hemp|plant)\\s+(?:milk|cream|yogurt|yoghurt|butter)',
+    '(?:peanut|nut|cocoa|apple|sunflower|seed|vegan|shea)\\s+butter',
+    'butter\\s*beans?', 'butternut', 'buttercup', 'eggplants?', 'cream of tartar', 'vegan\\s+(?:cheese|mayo|mayonnaise|egg)s?',
+    'nutritional yeast', 'coconut cream', 'egg(?:less)?\\s+replacer', 'flax\\s*eggs?', 'chia\\s*eggs?',
+  ].join('|'),
+  'gi'
+)
+
+function anyOf(words: string[]): RegExp {
+  return new RegExp(`\\b(?:${words.join('|')})\\b`, 'i')
+}
+
+const RE = {
+  meat: anyOf([...MEAT, ...STOCK]),
+  fish: anyOf(FISH),
+  animal: anyOf(ANIMAL_PRODUCTS),
+  vegetarianWord: /\b(?:vegetarian|meatless|veggie)\b/i,
+  veganWord: /\bvegan\b/i,
+  glutenFreeWord: /\bgluten[\s-]?free\b/i,
+
+  slowCooker: /\b(?:slow[\s-]?cooker|crock[\s-]?pot|slow[\s-]cook(?:ed|ing)?)\b/i,
+  grill: /\b(?:grill|grilled|grilling|barbecue|barbecued|bbq|barbeque)\b/i,
+
+  breakfastTitle: /\b(?:breakfast|brunch|pancakes?|waffles?|oatmeal|porridge|omelet+e?s?|scrambled|frittata|french toast|granola|muffins?|scones?|bagels?|crepes?|hash browns?|eggs?|quiche|cereal|smoothie bowl|overnight oats|benedict|shakshuka)\b/i,
+  breakfastIngredient: /\b(?:pancake mix|oatmeal|rolled oats|old[\s-]fashioned oats|steel[\s-]cut oats|granola|maple syrup)\b/i,
+  dessertTitle: /\b(?:cakes?|cookies?|brownies?|pies?|cobbler|pudding|ice cream|cheesecake|fudge|cupcakes?|frosting|icing|tarts?|custard|mousse|candy|truffles?|dessert|sorbet|gelato|macarons?|biscotti|crisp|crumble|popsicles?|donuts?|doughnuts?|blondies|meringue|sundae|shortbread|baklava|tiramisu|s'mores|trifle)\b/i,
+  dessertSweet: /\b(?:cocoa|chocolate chips?|chocolate|vanilla extract|powdered sugar|confectioners'? sugar|frosting|icing|whipped cream|marshmallows?|sprinkles)\b/i,
+  sugar: /\bsugar\b/i,
+  snackTitle: /\b(?:snacks?|dips?|hummus|popcorn|trail mix|energy (?:bites|balls)|chips|granola bars?|nachos|guacamole|salsa|appetizers?|finger food|bites|pretzels?|jerky|bruschetta|deviled eggs?|crackers?|party mix|spread)\b/i,
+  lunchTitle: /\b(?:sandwich(?:es)?|wraps?|salads?|soups?|panini|quesadillas?|sub|subs|blt|grilledcheese|lunch|burritos?|pita|bowls?|club|slaw)\b/i,
+  dinnerTitle: /\b(?:dinner|casserole|roast|stew|chili|curry|stir[\s-]?fry|lasagna|steak|tacos?|burgers?|pot roast|meatloaf|pizza|enchiladas?|fajitas?|risotto|pasta|spaghetti|fettuccine|alfredo|noodles?|paella|jambalaya|gumbo|chops?|kebabs?|pot pie|shepherd'?s pie|stroganoff|pad thai|ramen|mac and cheese|macaroni|biryani|fried rice|meatballs?|schnitzel|bake)\b/i,
+  pastaOrRice: /\b(?:pasta|spaghetti|penne|fettuccine|linguine|macaroni|rigatoni|lasagna|noodles?|rice|orzo|ziti|tortellini|ravioli|couscous|quinoa)\b/i,
+  quickWord: /\b(?:quick|speedy|fast|easy)\b/i,
+  minuteTitle: /\b(\d{1,2})[\s-]?(?:minute|min)s?\b/i,
+  healthy: /\b(?:healthy|low[\s-]fat|low[\s-]cal(?:orie)?|nutritious|wholesome|skinny|clean[\s-]eating|light and healthy|heart[\s-]healthy|high[\s-]protein)\b/i,
+  kid: /\b(?:kid[\s-]?friendly|kids?|children'?s?|family[\s-]friendly|picky eaters?|mac and cheese|macaroni and cheese|nuggets?|chicken tenders?|chicken fingers?|grilledcheese|grilled cheese|pb\s?(?:&|and)\s?j|peanut butter and jelly|hot dogs?|corn dogs?|fish sticks|pancakes?|waffles?|quesadillas?|pizza|spaghetti|meatballs?|french toast|sloppy joes?|tater tots?)\b/i,
+  comfort: /\b(?:comfort|casserole|pot roast|meatloaf|pot pie|stew|chili|chicken noodle|mashed potatoes|lasagna|biscuits and gravy|shepherd'?s pie|chicken and dumplings|mac and cheese|macaroni and cheese|gumbo|stroganoff|fried chicken|pot luck|potluck|hearty)\b/i,
+}
+
+const HEALTHY_SKIP = /\b(?:high[\s-]protein)\b/i
+
+function ingredientText(ing: NonNullable<TaggableRecipe['ingredients']>[number]): string {
+  if (typeof ing === 'string') return ing
+  return [ing.quantity, ing.unit, ing.item].filter(Boolean).join(' ')
+}
+
+function totalMinutes(r: TaggableRecipe): number | undefined {
+  const total = durationToMinutes(r.totalTime)
+  if (total !== undefined) return total
+  const prep = durationToMinutes(r.prepTime)
+  const cook = durationToMinutes(r.cookTime)
+  // A prep time alone says nothing about how long the dish takes to cook.
+  if (cook === undefined) return undefined
+  return cook + (prep ?? 0)
+}
+
+/** Suggest tags from COMMON_RECIPE_TAGS. Never throws; returns [] for an empty recipe. */
+export function suggestTags(recipe: TaggableRecipe): CommonRecipeTag[] {
+  const title = (recipe.title ?? '').toString()
+  const ingredientLines = (recipe.ingredients ?? []).map(ingredientText).filter((s) => s.trim())
+  const steps = (recipe.steps ?? []).filter((s) => typeof s === 'string')
+  const keywords = (recipe.keywords ?? []).join(' ')
+
+  const ingredientsRaw = ingredientLines.join('\n')
+  // Remove plant based phrases so "almond milk" does not count as dairy.
+  const ingredientsText = ingredientsRaw.replace(PLANT_PHRASES, ' ')
+  const all = [title, ingredientsRaw, steps.join(' '), keywords].join('\n')
+  const allLower = all.toLowerCase().replace(/grilled cheese/g, 'grilledcheese sandwich')
+  const titleKeywords = `${title}\n${keywords}`
+  const titleLower = titleKeywords.toLowerCase().replace(/grilled cheese/g, 'grilledcheese sandwich')
+
+  const hasIngredients = ingredientLines.length > 0
+  const hasMeat = RE.meat.test(ingredientsText) || RE.meat.test(title)
+  const hasFish = RE.fish.test(ingredientsText) || RE.fish.test(title)
+  const hasAnimal = RE.animal.test(ingredientsText)
+  const out = new Set<CommonRecipeTag>()
+
+  // Equipment
+  if (RE.slowCooker.test(allLower)) out.add('Slow cooker')
+  if (RE.grill.test(allLower)) out.add('Grill')
+
+  // Course
+  const isDessert =
+    RE.dessertTitle.test(titleLower) ||
+    (!hasMeat && !hasFish && RE.sugar.test(ingredientsRaw) && RE.dessertSweet.test(ingredientsRaw) && !/\b(?:chili|sauce|salad|soup|stew)\b/i.test(title))
+  const isSnack = RE.snackTitle.test(titleLower)
+  const explicitBreakfast = /\b(?:breakfast|brunch)\b/i.test(titleLower)
+
+  if (isDessert) out.add('Dessert')
+  if (isSnack) out.add('Snack')
+
+  const breakfastByTitle = RE.breakfastTitle.test(titleLower)
+  const breakfastByIngredients =
+    RE.breakfastIngredient.test(ingredientsRaw) ||
+    (/\beggs?\b/i.test(ingredientsRaw) && /\b(?:bacon|sausage|ham|hash browns?|toast)\b/i.test(ingredientsRaw) && !RE.pastaOrRice.test(ingredientsRaw))
+  if (explicitBreakfast || (!isDessert && !isSnack && (breakfastByTitle || (breakfastByIngredients && !/\b(?:cookies?|bars?)\b/i.test(title))))) {
+    out.add('Breakfast')
+  }
+
+  if (!isDessert && RE.lunchTitle.test(titleLower)) out.add('Lunch')
+  if (/\blunch\b/i.test(titleLower)) out.add('Lunch')
+
+  const mainDish = hasMeat || hasFish
+  const dinnerByTitle = RE.dinnerTitle.test(titleLower)
+  const pastaRiceMeat = RE.pastaOrRice.test(allLower) && mainDish
+  const meatMain = mainDish && ingredientLines.length >= 4 && !isDessert && !isSnack && !out.has('Breakfast')
+  if (/\bdinner\b/i.test(titleLower) || ((dinnerByTitle || pastaRiceMeat || meatMain) && !isDessert && !isSnack && !(out.has('Breakfast') && !dinnerByTitle))) {
+    out.add('Dinner')
+  }
+
+  // Speed
+  const minutes = totalMinutes(recipe)
+  const minuteTitle = titleLower.match(RE.minuteTitle)
+  if (
+    (minutes !== undefined && minutes < 30) ||
+    (minuteTitle && Number(minuteTitle[1]) < 30) ||
+    /\b(?:quick|speedy)\b/i.test(title)
+  ) {
+    out.add('Quick')
+  }
+
+  // Diet
+  if (RE.veganWord.test(allLower)) {
+    out.add('Vegan')
+    out.add('Vegetarian')
+  }
+  if (RE.vegetarianWord.test(allLower) && !hasMeat && !hasFish) out.add('Vegetarian')
+  if (hasIngredients && !hasMeat && !hasFish) {
+    out.add('Vegetarian')
+    if (!hasAnimal && ingredientLines.length >= 3) out.add('Vegan')
+  }
+  if (RE.glutenFreeWord.test(allLower)) out.add('Gluten-free')
+
+  // Character
+  if (RE.healthy.test(allLower) && !(HEALTHY_SKIP.test(allLower) && !/\bhealthy\b/i.test(allLower))) out.add('Healthy')
+  if (RE.kid.test(titleLower)) out.add('Kid-friendly')
+  if (RE.comfort.test(titleLower) && !out.has('Snack')) out.add('Comfort food')
+
+  return COMMON_RECIPE_TAGS.filter((t) => out.has(t))
+}

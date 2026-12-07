@@ -43,6 +43,16 @@ const nextConfig: NextConfig = {
     imageSizes: [64, 128, 256, 384],
     minimumCacheTTL: 60 * 60 * 24 * 30,
   },
+  async headers() {
+    return [
+      {
+        // Self-hosted OCR engine, worker and English data (see scripts/copy-ocr-assets.mjs).
+        // Same-origin, large and rarely changing: let the browser keep them.
+        source: '/ocr/:path*',
+        headers: [{ key: 'Cache-Control', value: 'public, max-age=2592000, stale-while-revalidate=86400' }],
+      },
+    ]
+  },
   experimental: {
     serverActions: {
       bodySizeLimit: '10mb',
