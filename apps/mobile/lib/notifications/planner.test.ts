@@ -191,7 +191,7 @@ describe('event reminders', () => {
     const event = plan.find((n) => n.data.kind === 'event')!
     const digest = plan.find((n) => n.data.kind === 'digest')!
     expect(event.data.url).toBe('/event/abc~20260116T090000')
-    expect(digest.data.url).toBe('/(tabs)/tasks')
+    expect(digest.data.url).toBe('/(tabs)/tasks?segment=tasks')
   })
 
   it('is empty when reminders are off', () => {
@@ -224,7 +224,7 @@ describe('daily digest', () => {
     // 08:00 NY has passed today; Jan 16..22 -> only those <= now+7d (Jan 22 15:00Z) count: 16..22 = 7 days.
     expect(plan).toHaveLength(7)
     expect(iso(plan[0])).toBe('2026-01-16T13:00:00.000Z')
-    expect(plan[0].data).toEqual({ kind: 'digest', day: '2026-01-16', url: '/(tabs)/tasks' })
+    expect(plan[0].data).toEqual({ kind: 'digest', day: '2026-01-16', url: '/(tabs)/tasks?segment=tasks' })
     expect(plan[0].body).toBe('2 tasks: Dishes, Trash')
   })
 

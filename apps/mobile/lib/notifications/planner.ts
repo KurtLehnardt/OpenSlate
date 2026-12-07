@@ -312,7 +312,7 @@ export function planNotifications(input: PlanInput): PlannedNotification[] {
         fireAt: fire,
         title: 'Tasks for today',
         body: digestBody(due),
-        data: { kind: 'digest', day, url: '/(tabs)/tasks' },
+        data: { kind: 'digest', day, url: '/(tabs)/tasks?segment=tasks' },
       })
     }
   }

@@ -6,25 +6,27 @@ import { breakpoint, getColumns, maxContentWidth, sidePadding } from '../../../l
 import { useContentStyle } from '../../../components/layout/ScreenContainer';
 import { useTasksQuery, useStarBalances } from '../../../hooks/queries/useTasksQuery';
 import { useHousehold } from '../../../contexts/HouseholdContext';
-import { useLocalSearchParams } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { RewardsView } from '../../../components/rewards/RewardsView';
 import {
   SEGMENTS,
   buildStarChips,
   chipA11yLabel,
+  chipBalanceLabel,
+  emptyTasksCopy,
+  filterTasks,
   parseSegment,
-  primaryAction,
   resolveMemberFilter,
-  toggleMemberFilter,
+  selectFilter,
+  toggleMemberChip,
+  type TaskFilter,
   type TasksSegment,
 } from '../../../lib/tasks-segment';
 import { useAppTheme, MIN_TAP_TARGET } from '../../../theme';
 import { TaskCard, TASK_CARD_SHADOW_BLEED } from '../../../components/tasks/TaskCard';
 import { TaskForm } from '../../../components/tasks/TaskForm';
 import type { TaskWithCompletions } from '../../../hooks/queries/useTasksQuery';
-
-type Filter = 'mine' | 'all' | string;
 
 /** Minimum task card width; more columns appear as the screen widens. */
 const MIN_CARD_WIDTH = 340;
@@ -36,17 +38,25 @@ export default function TasksScreen() {
   const { currentMember, members } = useHousehold();
   const { data: balances } = useStarBalances();
   const { accent, colors } = useAppTheme();
-  const [filter, setFilter] = useState<Filter>('all');
+  const [filterState, setFilterState] = useState<{ filter: TaskFilter; memberId: string | null }>({
+    filter: 'all',
+    memberId: null,
+  });
+  const { filter } = filterState;
   // Segment lives in component state: the tab screen stays mounted, so the
-  // choice survives switching tabs for the session. ?segment=rewards opens it
-  // directly (deep links).
+  // choice survives switching tabs for the session. A ?segment= param (deep
+  // link, notification tap) sets it, then is cleared so that the same link
+  // works again later.
+  const router = useRouter();
   const { segment: segmentParam } = useLocalSearchParams<{ segment?: string }>();
   const [segment, setSegment] = useState<TasksSegment>(() => parseSegment(segmentParam));
   useEffect(() => {
-    if (segmentParam !== undefined) setSegment(parseSegment(segmentParam));
-  }, [segmentParam]);
-  const [memberFilterId, setMemberFilterId] = useState<string | null>(null);
-  const memberFilter = resolveMemberFilter(memberFilterId, members.map((m) => m.id));
+    if (segmentParam === undefined) return;
+    setSegment(parseSegment(segmentParam));
+    router.setParams({ segment: undefined });
+  }, [segmentParam, router]);
+  const memberFilter = resolveMemberFilter(filterState.memberId, members.map((m) => m.id));
+  const activeFilters = useMemo(() => ({ filter, memberId: memberFilter }), [filter, memberFilter]);
   const starChips = useMemo(
     () => buildStarChips(members, balances, currentMember?.id),
     [members, balances, currentMember?.id]
@@ -77,19 +87,10 @@ export default function TasksScreen() {
     return Array.from(cats) as string[];
   }, [tasks]);
 
-  const filteredTasks = useMemo(() => {
-    if (!tasks) return [];
-    let out = tasks;
-    if (filter === 'mine') {
-      out = out.filter((t) => t.assigned_member_id === currentMember?.id);
-    } else if (filter !== 'all') {
-      // Filter by category
-      out = out.filter((t) => t.category === filter);
-    }
-    // Star chip filter composes with the filter bar.
-    if (memberFilter) out = out.filter((t) => t.assigned_member_id === memberFilter);
-    return out;
-  }, [tasks, filter, currentMember?.id, memberFilter]);
+  const filteredTasks = useMemo(
+    () => (tasks ? filterTasks(tasks, activeFilters, currentMember?.id) : []),
+    [tasks, activeFilters, currentMember?.id]
+  );
 
   // Stable identities: TaskCard is memoised, so a fresh arrow here would
   // re-render every row on each filter change and on the 60s clock tick.
@@ -118,12 +119,15 @@ export default function TasksScreen() {
     [handleEdit, cellWidth]
   );
 
-  const renderEmpty = () => (
-    <View style={styles.empty}>
-      <Text style={styles.emptyText}>No tasks yet</Text>
-      <Text style={styles.emptySubtext}>Tap + to create your first task</Text>
-    </View>
-  );
+  const renderEmpty = () => {
+    const copy = emptyTasksCopy(activeFilters);
+    return (
+      <View style={styles.empty}>
+        <Text style={styles.emptyText}>{copy.title}</Text>
+        <Text style={styles.emptySubtext}>{copy.subtitle}</Text>
+      </View>
+    );
+  };
 
   return (
     <SafeAreaView style={{flex: 1}} edges={['top']}>
@@ -177,7 +181,7 @@ export default function TasksScreen() {
                     key={chip.memberId}
                     style={chipStyle}
                     accessible
-                    accessibilityLabel={`${chip.name}${chip.isCurrent ? ' (you)' : ''}, ${chip.stars} ${chip.stars === 1 ? 'star' : 'stars'}`}
+                    accessibilityLabel={chipBalanceLabel(chip)}
                   >
                     {body}
                   </View>
@@ -187,7 +191,7 @@ export default function TasksScreen() {
                 <TouchableOpacity
                   key={chip.memberId}
                   style={chipStyle}
-                  onPress={() => setMemberFilterId(toggleMemberFilter(memberFilter, chip.memberId))}
+                  onPress={() => setFilterState((s) => toggleMemberChip({ ...s, memberId: memberFilter }, chip.memberId))}
                   accessibilityRole="button"
                   accessibilityLabel={chipA11yLabel(chip, selected)}
                   accessibilityState={{ selected }}
@@ -200,10 +204,20 @@ export default function TasksScreen() {
         </View>
       )}
 
-      {segment === 'rewards' ? (
+      {/* Both segments stay mounted (scroll position survives switching); the
+          hidden one is display:none and out of the accessibility tree. */}
+      <View
+        style={segment === 'rewards' ? styles.body : styles.hidden}
+        accessibilityElementsHidden={segment !== 'rewards'}
+        importantForAccessibility={segment === 'rewards' ? 'auto' : 'no-hide-descendants'}
+      >
         <RewardsView embedded />
-      ) : (
-      <>
+      </View>
+      <View
+        style={segment === 'tasks' ? styles.body : styles.hidden}
+        accessibilityElementsHidden={segment !== 'tasks'}
+        importantForAccessibility={segment === 'tasks' ? 'auto' : 'no-hide-descendants'}
+      >
       {/* Filter bar: scrolls sideways when the categories outgrow the width. */}
       <View style={styles.filterBarWrap}>
         <ScrollView
@@ -214,7 +228,7 @@ export default function TasksScreen() {
         >
           <TouchableOpacity
             style={[styles.filterChip, filter === 'mine' && { backgroundColor: accent }]}
-            onPress={() => setFilter('mine')}
+            onPress={() => setFilterState((s) => selectFilter(s, 'mine'))}
             accessibilityRole="tab"
             accessibilityLabel="My Tasks"
             accessibilityState={{ selected: filter === 'mine' }}
@@ -223,7 +237,7 @@ export default function TasksScreen() {
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.filterChip, filter === 'all' && { backgroundColor: accent }]}
-            onPress={() => setFilter('all')}
+            onPress={() => setFilterState((s) => selectFilter(s, 'all'))}
             accessibilityRole="tab"
             accessibilityLabel="All tasks"
             accessibilityState={{ selected: filter === 'all' }}
@@ -234,7 +248,7 @@ export default function TasksScreen() {
             <TouchableOpacity
               key={cat}
               style={[styles.filterChip, filter === cat && { backgroundColor: accent }]}
-              onPress={() => setFilter(cat)}
+              onPress={() => setFilterState((s) => selectFilter(s, cat))}
               accessibilityRole="tab"
               accessibilityLabel={`Category: ${cat}`}
               accessibilityState={{ selected: filter === cat }}
@@ -258,19 +272,16 @@ export default function TasksScreen() {
         refreshControl={<RefreshControl refreshing={isLoading} onRefresh={refetch} />}
       />
 
-      {/* FAB: Tasks segment only. Rewards has its own admin-gated Create Reward button. */}
-      {primaryAction(segment, false) === 'add-task' && (
-        <TouchableOpacity
-          style={[styles.fab, { backgroundColor: accent }]}
-          onPress={() => { setEditingTask(null); setShowForm(true); }}
-          accessibilityRole="button"
-          accessibilityLabel="Create new task"
-        >
-          <Text style={styles.fabText}>+</Text>
-        </TouchableOpacity>
-      )}
-      </>
-      )}
+      {/* FAB lives in the Tasks body, so it never floats over Rewards (which has its own admin-gated Create Reward button). */}
+      <TouchableOpacity
+        style={[styles.fab, { backgroundColor: accent }]}
+        onPress={() => { setEditingTask(null); setShowForm(true); }}
+        accessibilityRole="button"
+        accessibilityLabel="Create new task"
+      >
+        <Text style={styles.fabText}>+</Text>
+      </TouchableOpacity>
+      </View>
 
       <TaskForm visible={showForm} onClose={handleCloseForm} editTask={editingTask} />
     </View>
@@ -282,6 +293,12 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#F8F9FA',
+  },
+  body: {
+    flex: 1,
+  },
+  hidden: {
+    display: 'none',
   },
   segmentWrap: {
     backgroundColor: '#FFF',
