@@ -145,7 +145,14 @@ const BODY_PAIRS = [
   ['textSecondary', 'background'],
   ['textSecondary', 'surface'],
   ['textOnAccent', 'primary'],
+  // What the tab bar and rail actually render (app/(tabs)/_layout.tsx, RailTabBar):
+  // inactive label, active label, and the bar's own text.
+  ['textSecondary', 'tabBar'],
+  ['tabBarActive', 'tabBar'],
   ['tabBarForeground', 'tabBar'],
+  // Primary-colored text (links, "+ Add") on the page and on cards.
+  ['primary', 'background'],
+  ['primary', 'surface'],
 ] as const
 
 /**
@@ -161,6 +168,24 @@ const KNOWN_LOW_CONTRAST: ReadonlyArray<{ theme: string; fg: string; bg: string;
     fg: 'textSecondary',
     bg: 'surface',
     note: 'web --muted-foreground oklch(0.55 0 0) on --card oklch(0.97 0.008 90) is 4.48:1; passes on --background (4.80:1)',
+  },
+  {
+    theme: 'pastel',
+    fg: 'textSecondary',
+    bg: 'tabBar',
+    note: 'inactive tab label: web --muted-foreground on --sidebar (light teal) is 4.14:1; the best inactive token available (textTertiary is 2.0:1)',
+  },
+  {
+    theme: 'pastel',
+    fg: 'tabBarActive',
+    bg: 'tabBar',
+    note: 'active tab label: web --primary teal on --sidebar light teal is 3.96:1 (passes the 3:1 icon check below)',
+  },
+  {
+    theme: 'pastel',
+    fg: 'primary',
+    bg: 'surface',
+    note: 'primary-colored text on cards: web --primary on --card is 4.28:1; passes on --background (4.59:1)',
   },
 ]
 

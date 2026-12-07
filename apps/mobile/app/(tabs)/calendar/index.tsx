@@ -48,7 +48,7 @@ function getWeekStart(date: Date): Date {
 export default function CalendarScreen() {
   const router = useRouter()
   const { household, members } = useHousehold()
-  const { accent } = useAppTheme()
+  const { accent, colors } = useAppTheme()
   const { breakpoint: bp } = useBreakpoint()
   const [calendarWidth, onCalendarLayout] = useLayoutWidth()
 
@@ -171,7 +171,7 @@ export default function CalendarScreen() {
             accessibilityRole="button"
             accessibilityState={{ selected: viewType === tab.key }}
           >
-            <Text style={[styles.viewTabText, viewType === tab.key && styles.viewTabTextActive]}>
+            <Text style={[styles.viewTabText, viewType === tab.key && [styles.viewTabTextActive, { color: colors.textOnAccent }]]}>
               {tab.label}
             </Text>
           </TouchableOpacity>
@@ -266,7 +266,7 @@ export default function CalendarScreen() {
         accessibilityLabel="Create new event"
         accessibilityRole="button"
       >
-        <Text style={styles.fabText}>+</Text>
+        <Text style={[styles.fabText, { color: colors.textOnAccent }]}>+</Text>
       </TouchableOpacity>
 
       {/* Event Form Modal */}

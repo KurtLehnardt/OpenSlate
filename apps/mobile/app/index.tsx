@@ -27,10 +27,10 @@ export default function Index() {
     }
     return (
       <View style={[styles.center, { backgroundColor: colors.background }]}>
-        <Text style={styles.title} accessibilityRole="header">
+        <Text style={[styles.title, { color: colors.textPrimary }]} accessibilityRole="header">
           OpenSlate could not open its data
         </Text>
-        <Text style={styles.message}>
+        <Text style={[styles.message, { color: colors.textSecondary }]}>
           Your household data is stored on this device and could not be loaded. Nothing has been deleted. Try
           again; if this keeps happening, restart the app.
         </Text>
@@ -47,7 +47,7 @@ export default function Index() {
           accessibilityLabel="Retry"
           accessibilityState={{ disabled: retrying, busy: retrying }}
         >
-          {retrying ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Retry</Text>}
+          {retrying ? <ActivityIndicator color={colors.textOnAccent} /> : <Text style={[styles.buttonText, { color: colors.textOnAccent }]}>Retry</Text>}
         </TouchableOpacity>
       </View>
     )

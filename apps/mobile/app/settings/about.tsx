@@ -18,7 +18,7 @@ export default function AboutScreen() {
       {/* App Info */}
       <View style={styles.card}>
         <View style={[styles.appLogo, { backgroundColor: accent }]}>
-          <Text style={styles.logoText}>S</Text>
+          <Text style={[styles.logoText, { color: colors.textOnAccent }]}>S</Text>
         </View>
         <Text style={styles.appName}>OpenSlate</Text>
         <Text style={styles.versionText}>Version {appVersion}{buildNumber ? ` (${buildNumber})` : ''}</Text>

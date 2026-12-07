@@ -25,7 +25,7 @@ export function RailTabBar({ state, descriptors, navigation, insets }: RailTabBa
     const { options } = descriptors[route.key]
     const focused = state.routes[state.index]?.key === route.key
     const active = options.tabBarActiveTintColor ?? colors.tabBarActive
-    const inactive = options.tabBarInactiveTintColor ?? colors.textTertiary
+    const inactive = options.tabBarInactiveTintColor ?? colors.textSecondary
     const color = focused ? active : inactive
     const label = typeof options.tabBarLabel === 'string' ? options.tabBarLabel : (options.title ?? '')
 

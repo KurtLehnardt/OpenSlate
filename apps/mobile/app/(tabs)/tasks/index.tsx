@@ -146,7 +146,7 @@ export default function TasksScreen() {
                 accessibilityLabel={seg.a11yLabel}
                 accessibilityState={{ selected }}
               >
-                <Text style={[styles.segmentText, selected && styles.segmentTextActive]}>{seg.label}</Text>
+                <Text style={[styles.segmentText, selected && [styles.segmentTextActive, { color: colors.textOnAccent }]]}>{seg.label}</Text>
               </TouchableOpacity>
             );
           })}
@@ -233,7 +233,7 @@ export default function TasksScreen() {
             accessibilityLabel="My Tasks"
             accessibilityState={{ selected: filter === 'mine' }}
           >
-            <Text style={[styles.filterText, filter === 'mine' && styles.filterTextActive]}>My Tasks</Text>
+            <Text style={[styles.filterText, filter === 'mine' && [styles.filterTextActive, { color: colors.textOnAccent }]]}>My Tasks</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.filterChip, filter === 'all' && { backgroundColor: accent }]}
@@ -242,7 +242,7 @@ export default function TasksScreen() {
             accessibilityLabel="All tasks"
             accessibilityState={{ selected: filter === 'all' }}
           >
-            <Text style={[styles.filterText, filter === 'all' && styles.filterTextActive]}>All</Text>
+            <Text style={[styles.filterText, filter === 'all' && [styles.filterTextActive, { color: colors.textOnAccent }]]}>All</Text>
           </TouchableOpacity>
           {categories.map((cat) => (
             <TouchableOpacity
@@ -253,7 +253,7 @@ export default function TasksScreen() {
               accessibilityLabel={`Category: ${cat}`}
               accessibilityState={{ selected: filter === cat }}
             >
-              <Text style={[styles.filterText, filter === cat && styles.filterTextActive]}>{cat}</Text>
+              <Text style={[styles.filterText, filter === cat && [styles.filterTextActive, { color: colors.textOnAccent }]]}>{cat}</Text>
             </TouchableOpacity>
           ))}
         </ScrollView>
@@ -279,7 +279,7 @@ export default function TasksScreen() {
         accessibilityRole="button"
         accessibilityLabel="Create new task"
       >
-        <Text style={styles.fabText}>+</Text>
+        <Text style={[styles.fabText, { color: colors.textOnAccent }]}>+</Text>
       </TouchableOpacity>
       </View>
 

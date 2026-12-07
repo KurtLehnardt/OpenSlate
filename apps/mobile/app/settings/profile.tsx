@@ -20,7 +20,7 @@ import { changedFields } from '../../lib/form-sync'
 
 export default function ProfileScreen() {
   const { currentMember } = useHousehold()
-  const { accent } = useAppTheme()
+  const { accent, colors } = useAppTheme()
   const { isSplit } = useTwoPane()
   // Follows local member updates while the form is clean; keeps the user's
   // edits while it is dirty.
@@ -143,7 +143,7 @@ export default function ProfileScreen() {
         {saving ? (
           <ActivityIndicator color="#fff" />
         ) : (
-          <Text style={styles.saveButtonText}>Save Changes</Text>
+          <Text style={[styles.saveButtonText, { color: colors.textOnAccent }]}>Save Changes</Text>
         )}
       </TouchableOpacity>
     </ScrollView>

@@ -3,7 +3,8 @@ import { View, Text, TouchableOpacity, StyleSheet, ScrollView } from 'react-nati
 import { Ionicons } from '@expo/vector-icons'
 import { useTheme } from '../../contexts/ThemeContext'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
-import { THEME_LIST, THEMES, useAppTheme, type ThemeMode } from '../../theme'
+import { THEMES, useAppTheme, type ThemeMode } from '../../theme'
+import { selectableModes } from '../../lib/theme-flags'
 import type { Palette } from '../../theme'
 
 /** A theme card's mini preview: page, card, primary button, text lines. */
@@ -16,7 +17,7 @@ function Swatch({ palette }: { palette: Palette }) {
       </View>
       <View style={previewStyles.row}>
         <View style={[previewStyles.pill, { backgroundColor: palette.primary }]} />
-        <View style={[previewStyles.dot, { backgroundColor: palette.accent }]} />
+        <View style={[previewStyles.dot, { backgroundColor: palette.primary }]} />
         <View style={[previewStyles.dot, { backgroundColor: palette.danger }]} />
       </View>
     </View>
@@ -70,27 +71,25 @@ export default function AppearanceScreen() {
         },
         cardSelected: { borderColor: colors.primary },
         labelRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 10 },
-        label: { flexShrink: 1, fontSize: 15, fontWeight: '600', color: colors.textPrimary },
+        label: { flex: 1, flexShrink: 1, paddingRight: 4, fontSize: 15, fontWeight: '600', color: colors.textPrimary },
         hint: { fontSize: 12, color: colors.textSecondary, marginTop: 2 },
         footnote: { fontSize: 13, color: colors.textSecondary, marginTop: 20, lineHeight: 18 },
       }),
     [colors],
   )
 
-  const options: { mode: ThemeMode; label: string; hint: string; preview: React.ReactNode }[] = [
-    ...THEME_LIST.map((t) => ({
-      mode: t.name as ThemeMode,
-      label: t.label,
-      hint: t.isDark ? 'Dark' : 'Light',
-      preview: <Swatch palette={t.palette} />,
-    })),
-    { mode: 'auto', label: 'Auto', hint: 'Follows the device', preview: <AutoSwatch /> },
-  ]
+  const options: { mode: ThemeMode; label: string; hint: string; preview: React.ReactNode }[] = selectableModes().map(
+    (m) => {
+      if (m === 'auto') return { mode: m, label: 'Auto', hint: 'Follows the device', preview: <AutoSwatch /> }
+      const t = THEMES[m]
+      return { mode: m, label: t.label, hint: t.isDark ? 'Dark' : 'Light', preview: <Swatch palette={t.palette} /> }
+    },
+  )
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={[contentStyle, { paddingBottom: 32 }]}>
       <Text style={styles.sectionTitle}>Theme</Text>
-      <View style={styles.grid}>
+      <View style={styles.grid} accessibilityRole="radiogroup">
         {options.map((o) => {
           const selected = mode === o.mode
           return (
@@ -98,7 +97,7 @@ export default function AppearanceScreen() {
               key={o.mode}
               style={[styles.card, selected && styles.cardSelected]}
               onPress={() => setMode(o.mode)}
-              accessibilityRole="button"
+              accessibilityRole="radio"
               accessibilityLabel={`${o.label} theme`}
               accessibilityHint={o.hint}
               accessibilityState={{ selected }}
@@ -106,7 +105,7 @@ export default function AppearanceScreen() {
             >
               {o.preview}
               <View style={styles.labelRow}>
-                <Text style={styles.label} numberOfLines={1}>
+                <Text style={styles.label}>
                   {o.label}
                 </Text>
                 {selected && <Ionicons name="checkmark-circle" size={20} color={colors.primary} />}

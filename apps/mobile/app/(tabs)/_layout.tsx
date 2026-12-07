@@ -36,7 +36,7 @@ export default function TabLayout() {
         tabBar={sidebar ? (props) => <RailTabBar {...props} /> : undefined}
         screenOptions={{
           tabBarActiveTintColor: colors.tabBarActive,
-          tabBarInactiveTintColor: colors.textTertiary,
+          tabBarInactiveTintColor: colors.textSecondary,
           tabBarStyle: { backgroundColor: colors.tabBar, borderColor: colors.tabBarBorder },
           headerShown: false,
           tabBarPosition: sidebar ? 'left' : 'bottom',
