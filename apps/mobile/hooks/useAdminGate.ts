@@ -1,7 +1,13 @@
 import { useCallback, useRef, useState } from 'react'
 import { useFocusEffect, useRouter } from 'expo-router'
 import { hasPinOrUnknown } from '../lib/pin'
-import { adminUnlock, decideScreenGate, requireAdminAccess } from '../lib/pin-guard'
+import {
+  adminUnlock,
+  decideGateAnswer,
+  decideScreenGate,
+  keepAllowedOnBlur,
+  requireAdminAccess,
+} from '../lib/pin-guard'
 import { logError } from '../lib/logger'
 
 export interface AdminGateOptions {
@@ -22,6 +28,13 @@ export interface AdminGateOptions {
  * without a prompt. `allowed` stays false until then, so the screen can hide
  * its content. `pinSet` is null until known.
  *
+ * Each run has a generation number; blur (or `active` turning false) starts a
+ * new generation, so an older run's answer is ignored (decideGateAnswer). A
+ * newer run that starts while the PIN prompt is still up waits on that same
+ * prompt instead of asking again, so a split-view rotation mid-prompt cannot
+ * leave the pane on a spinner. On blur the content is hidden again unless the
+ * unlock window is open (keepAllowedOnBlur).
+ *
  * Actions inside the screen still call requireAdminAccess (or
  * hasAdminAccessNow inside a sheet), so the window applies to them too.
  */
@@ -30,16 +43,18 @@ export function useAdminGate(reason: string, options: AdminGateOptions = {}): { 
   const router = useRouter()
   const [allowed, setAllowed] = useState(false)
   const [pinSet, setPinSet] = useState<boolean | null>(null)
-  const prompting = useRef(false)
+  const generation = useRef(0)
+  const inflight = useRef<Promise<boolean> | null>(null)
   const onDenyRef = useRef(onDeny)
   onDenyRef.current = onDeny
 
   const check = useCallback(() => {
     if (!active) return undefined
-    let current = true
+    const mine = ++generation.current
+    const stale = () => generation.current !== mine
     ;(async () => {
       const set = await hasPinOrUnknown()
-      if (!current) return
+      if (stale()) return
       setPinSet(set)
       if (decideScreenGate(set, adminUnlock.isOpen()) === 'allow') {
         adminUnlock.extend()
@@ -47,16 +62,15 @@ export function useAdminGate(reason: string, options: AdminGateOptions = {}): { 
         return
       }
       setAllowed(false)
-      if (prompting.current) return
-      prompting.current = true
-      let ok = false
-      try {
-        ok = await requireAdminAccess(reason)
-      } finally {
-        prompting.current = false
+      if (!inflight.current) {
+        inflight.current = requireAdminAccess(reason).finally(() => {
+          inflight.current = null
+        })
       }
-      if (!current) return
-      if (ok) {
+      const ok = await inflight.current
+      const outcome = decideGateAnswer(ok, stale())
+      if (outcome === 'ignore') return
+      if (outcome === 'allow') {
         setAllowed(true)
         return
       }
@@ -65,7 +79,8 @@ export function useAdminGate(reason: string, options: AdminGateOptions = {}): { 
       else router.replace('/(tabs)/more' as never)
     })().catch((err) => logError('admin-gate', err))
     return () => {
-      current = false
+      generation.current++
+      if (!keepAllowedOnBlur(adminUnlock.isOpen())) setAllowed(false)
     }
   }, [active, reason, router])
 

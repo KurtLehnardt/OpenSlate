@@ -129,7 +129,7 @@ export default function SecuritySettingsScreen() {
       clearFields()
       setNotice({
         tone: 'ok',
-        text: 'Parental PIN removed. Until a new PIN is set, parent-only areas are open to admin profiles without a PIN.',
+        text: 'Parental PIN removed. Until a new PIN is set, parent-only areas are open to anyone using this iPad.',
       })
     })
   }
@@ -214,9 +214,10 @@ export default function SecuritySettingsScreen() {
             children, and only enrol parents' fingerprints.
           </Text>
           <Text style={[styles.body, { color: colors.textSecondary }]}>
-            After 5 wrong PINs, entry is locked for a minute, then longer. To stop the lock being worked around
-            with the clock, you can also lock Date & Time in Settings &gt; Screen Time &gt; Content &amp; Privacy
-            Restrictions.
+            After 5 wrong PINs, entry is locked for a minute, then longer. A correct PIN keeps parent areas
+            open for 5 minutes, or until the app has been in the background for 2 minutes. These timers use
+            the iPad's clock, which a child could change if the iPad has no passcode, so set a passcode and lock
+            Date & Time in Settings &gt; Screen Time &gt; Content &amp; Privacy Restrictions.
           </Text>
         </View>
 

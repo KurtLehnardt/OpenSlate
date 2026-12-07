@@ -492,8 +492,9 @@ export default function OnboardingScreen() {
       <>
         <Text style={styles.body}>
           A 4-6 digit PIN protects parent-only areas: household settings, adding or removing members,
-          approving and creating rewards, and backup restore. Switching profiles never asks for it. It is
-          stored only on this iPad. This step is optional: without a PIN nothing is locked.
+          approving and creating rewards, restoring a backup, erasing all data and the PIN settings.
+          Switching profiles never asks for it. It is stored only on this iPad. This step is optional:
+          without a PIN nothing is locked, except that only a parent profile can restore or erase.
         </Text>
         <Text style={styles.hint}>
           Anyone who knows the iPad passcode (or has a fingerprint enrolled in Touch ID) can reset this PIN, so

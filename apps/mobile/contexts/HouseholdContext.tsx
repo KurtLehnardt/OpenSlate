@@ -19,11 +19,10 @@ export type Household = HouseholdRecord
 
 /**
  * Asked before the device switches to another member. Resolve false to keep
- * the current member (e.g. a parental PIN prompt that was cancelled or
- * failed); a guard that throws counts as false. Called only for a real
- * switch: never when `to` is already the current member. lib/pin.ts is
- * expected to supply one that prompts for the PIN when `to.role === 'admin'`
- * and a PIN is set.
+ * the current member; a guard that throws counts as false. Called only for a
+ * real switch: never when `to` is already the current member. The app
+ * installs none: switching profiles never asks for the parental PIN (issue
+ * #96); the PIN guards admin areas and actions only (lib/pin-guard.ts).
  */
 export type MemberSwitchGuard = SwitchGuard
 
@@ -39,7 +38,6 @@ interface HouseholdContextType {
    * several members (lib/household/current-member.ts needsMemberPicker).
    */
   memberChosen: boolean
-  isAdmin: boolean
   /**
    * The household's IANA timezone; every wall-clock string is in it. Pass it
    * explicitly to lib/wallclock helpers. The device zone before onboarding.
@@ -79,7 +77,6 @@ const HouseholdContext = createContext<HouseholdContextType>({
   household: null,
   members: [],
   currentMember: null,
-  isAdmin: false,
   timezone: deviceTimeZone(),
   onboardingComplete: false,
   memberChosen: false,
@@ -204,7 +201,6 @@ export function HouseholdProvider({ children, canSwitchMember }: HouseholdProvid
       household,
       members,
       currentMember,
-      isAdmin: currentMember?.role === 'admin',
       timezone: household?.timezone ?? deviceTimeZone(),
       onboardingComplete,
       memberChosen,

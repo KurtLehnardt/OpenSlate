@@ -11,7 +11,9 @@ const {
   canManagePin,
   createUnlockWindow,
   decideActionGate,
+  decideGateAnswer,
   decideScreenGate,
+  keepAllowedOnBlur,
   hasAdminAccessNow,
   isAdminMember,
   pinBanners,
@@ -362,5 +364,19 @@ describe('decideScreenGate / showAdminControls', () => {
     expect(showAdminControls({ role: 'child' }, false)).toBe(false)
     expect(showAdminControls({ role: 'child' }, true)).toBe(true)
     expect(showAdminControls(null, true)).toBe(true)
+  })
+})
+
+describe('useAdminGate decisions', () => {
+  it('applies a PIN answer only to the current run; a stale run ignores it', () => {
+    expect(decideGateAnswer(true, false)).toBe('allow')
+    expect(decideGateAnswer(false, false)).toBe('deny')
+    expect(decideGateAnswer(true, true)).toBe('ignore')
+    expect(decideGateAnswer(false, true)).toBe('ignore')
+  })
+
+  it('hides admin content on blur unless the unlock window is open', () => {
+    expect(keepAllowedOnBlur(true)).toBe(true)
+    expect(keepAllowedOnBlur(false)).toBe(false)
   })
 })

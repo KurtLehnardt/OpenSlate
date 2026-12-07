@@ -177,7 +177,17 @@ const defaultClock: UnlockWindowClock = {
   wall: () => Date.now(),
 }
 
-/** In-memory only: a new process (cold start) always starts locked. */
+/**
+ * In-memory only: a new process (cold start) always starts locked.
+ *
+ * Residual risk: the window counts down on the steady clock (performance.now),
+ * which pauses while the device sleeps, so an iPad that sleeps with the app
+ * in front keeps the remaining time; and the background check also reads the
+ * wall clock, which a child can set back on an iPad without a passcode. Both
+ * are bounded by the 5-minute window and the 2-minute background rule. The
+ * Security screen tells parents to set a passcode and lock Date & Time with
+ * Screen Time (Content & Privacy Restrictions).
+ */
 export function createUnlockWindow(
   clock: UnlockWindowClock = defaultClock,
   windowMs = ADMIN_UNLOCK_WINDOW_MS,
@@ -273,8 +283,9 @@ export async function hasAdminAccessNow(deps: Omit<AdminAccessDeps, 'ask'> = {})
   }
 }
 
+export const ADMIN_ACCESS_EXPIRED_TITLE = 'Parental PIN needed'
 export const ADMIN_ACCESS_EXPIRED_MESSAGE =
-  'The parental PIN unlock has expired. Close this form, try again and enter the PIN.'
+  'The parental PIN unlock has expired, so nothing was changed. Start again and enter the PIN.'
 
 /**
  * Show admin controls (Add, Remove, Save, Approve, New reward)? To admins, and
@@ -290,4 +301,19 @@ export function showAdminControls(member: WithRole | null | undefined, pinSet: b
  */
 export function decideScreenGate(pinSet: boolean, windowOpen: boolean): 'allow' | 'prompt' {
   return !pinSet || windowOpen ? 'allow' : 'prompt'
+}
+
+/**
+ * useAdminGate: what to do with a PIN answer. A run whose screen lost focus
+ * or whose pane was hidden meanwhile is stale: its answer is ignored (the
+ * newer run waits on the same prompt and applies it instead).
+ */
+export function decideGateAnswer(ok: boolean, stale: boolean): 'ignore' | 'allow' | 'deny' {
+  if (stale) return 'ignore'
+  return ok ? 'allow' : 'deny'
+}
+
+/** useAdminGate cleanup: keep the content shown on blur only while the window is open. */
+export function keepAllowedOnBlur(windowOpen: boolean): boolean {
+  return windowOpen
 }

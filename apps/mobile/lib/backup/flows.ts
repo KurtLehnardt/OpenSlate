@@ -32,7 +32,7 @@ import {
   type ImportResult,
 } from '../db/backup'
 import { KV_KEYS, kvSet } from '../db/kv'
-import { isAdminMember } from '../pin-guard'
+import { ADMIN_ACCESS_EXPIRED_MESSAGE, ADMIN_ACCESS_EXPIRED_TITLE, isAdminMember } from '../pin-guard'
 
 export interface FlowUi {
   /** Two-button confirmation; resolves true for the destructive button. */
@@ -48,6 +48,12 @@ export interface GateDeps {
   isPinSet(): Promise<boolean>
   /** Ask for the PIN (requireAdminAccess: honours the unlock window). */
   requestPin(title: string): Promise<boolean>
+  /**
+   * The unlock window is still open (hasAdminAccessNow: never prompts). The
+   * re-check right before a write, so a PIN entered earlier cannot be used
+   * by someone else after the window closed (idle, or 2+ minutes away).
+   */
+  hasAdminAccessNow(): Promise<boolean>
 }
 
 export interface Gate {
@@ -111,12 +117,24 @@ export async function passGate(deps: GateDeps & FlowUi, gate: Gate, title: strin
 }
 
 /**
- * The re-check right before the write. With a PIN set the PIN was entered a
- * moment ago (the unlock window is open), so nothing more is asked; with no
- * PIN the role is read again (a profile switch while confirming is caught).
+ * The re-check right before the write. With a PIN set: the unlock window must
+ * still be open (a parent who entered the PIN and left the picker or a
+ * confirmation open does not hand the action to whoever finds it later);
+ * otherwise nothing is written and the user is told to start again. With no
+ * PIN: the role is read again (a profile switch while confirming is caught).
  */
 async function stillAllowed(deps: GateDeps & FlowUi, gate: Gate): Promise<boolean> {
-  if (gate.pin && (await pinSetSafe(deps))) return true
+  if (gate.pin && (await pinSetSafe(deps))) {
+    let open = false
+    try {
+      open = await deps.hasAdminAccessNow()
+    } catch {
+      open = false
+    }
+    if (open) return true
+    await deps.alert(ADMIN_ACCESS_EXPIRED_TITLE, ADMIN_ACCESS_EXPIRED_MESSAGE)
+    return false
+  }
   return adminOk(deps, gate)
 }
 

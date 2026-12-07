@@ -10,7 +10,7 @@ import { deleteFileQuietly, sweepBackupCacheFiles } from '../../lib/backup/cache
 import type { EraseDeps, FlowUi, Gate, GateDeps, RestoreDeps } from '../../lib/backup/flows'
 import { restoreFlow } from '../../lib/backup/flows'
 import type { ImportResult } from '../../lib/db/backup'
-import { requireAdminAccess } from '../../lib/pin-guard'
+import { hasAdminAccessNow, requireAdminAccess } from '../../lib/pin-guard'
 import { hasPinOrUnknown } from '../../lib/pin'
 import { logError } from '../../lib/logger'
 import { cancelScheduledNotifications } from '../../hooks/useNotificationScheduler'
@@ -45,6 +45,7 @@ export function appRestoreDeps(currentMember: GateDeps['currentMember']): Restor
     currentMember,
     isPinSet: hasPinOrUnknown,
     requestPin: (title) => requireAdminAccess(title),
+    hasAdminAccessNow: () => hasAdminAccessNow(),
     getDb,
     pickFile: async () => {
       const picked = await DocumentPicker.getDocumentAsync({
@@ -67,6 +68,7 @@ export function appEraseDeps(currentMember: GateDeps['currentMember']): EraseDep
     currentMember,
     isPinSet: hasPinOrUnknown,
     requestPin: (title) => requireAdminAccess(title),
+    hasAdminAccessNow: () => hasAdminAccessNow(),
     getDb,
     cancelNotifications: cancelScheduledNotifications,
     sweepCaches: () => void sweepBackupCacheFiles(),

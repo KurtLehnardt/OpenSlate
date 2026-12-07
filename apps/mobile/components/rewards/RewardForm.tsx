@@ -14,7 +14,8 @@ import {
 import { Ionicons } from '@expo/vector-icons'
 import { getRepos } from '../../lib/db/client'
 import { useHousehold } from '../../contexts/HouseholdContext'
-import { ADMIN_ACCESS_EXPIRED_MESSAGE, hasAdminAccessNow } from '../../lib/pin-guard'
+import { ADMIN_ACCESS_EXPIRED_MESSAGE, ADMIN_ACCESS_EXPIRED_TITLE, hasAdminAccessNow } from '../../lib/pin-guard'
+import { createSubmitGuard } from '../../lib/submit-guard'
 import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
 import { useContentStyle } from '../layout/ScreenContainer'
 
@@ -47,6 +48,8 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
   const [starCost, setStarCost] = useState(5)
   const [imageUrl, setImageUrl] = useState('')
   const [saving, setSaving] = useState(false)
+  // One save at a time, taken before the first await (lib/submit-guard.ts).
+  const [submit] = useState(createSubmitGuard)
 
   useEffect(() => {
     if (visible) {
@@ -57,7 +60,6 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
     }
   }, [visible])
 
-
   const clampCost = (value: number) =>
     Math.min(MAX_STAR_COST, Math.max(MIN_STAR_COST, Math.floor(value)))
 
@@ -66,13 +68,14 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
     setStarCost(Number.isFinite(parsed) ? clampCost(parsed) : MIN_STAR_COST)
   }
 
-  const handleSave = async () => {
-    if (saving) return
+  const handleSave = () => submit.run(saveReward)
+
+  const saveReward = async () => {
     // Re-checked on submit (issue #96): the unlock window may have expired
     // while the form was open. No PIN prompt here: it cannot be shown over
     // this sheet, so close and ask the user to start again.
     if (!(await hasAdminAccessNow())) {
-      Alert.alert('Parental PIN needed', ADMIN_ACCESS_EXPIRED_MESSAGE, [{ text: 'OK', onPress: onClose }])
+      Alert.alert(ADMIN_ACCESS_EXPIRED_TITLE, ADMIN_ACCESS_EXPIRED_MESSAGE, [{ text: 'OK', onPress: onClose }])
       return
     }
     if (!title.trim()) {

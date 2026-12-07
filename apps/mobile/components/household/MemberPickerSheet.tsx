@@ -9,8 +9,6 @@ import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
 interface MemberPickerSheetProps {
   visible: boolean
   onClose: () => void
-  /** Called with the outcome of a switch (false: denied, cancelled, timed out or failed). */
-  onSwitchResult?: (ok: boolean) => void
 }
 
 /**
@@ -20,7 +18,7 @@ interface MemberPickerSheetProps {
  * has been dismissed, so a switch guard (if one is ever installed) could show
  * its own modal: iOS presents one modal at a time.
  */
-export function MemberPickerSheet({ visible, onClose, onSwitchResult }: MemberPickerSheetProps) {
+export function MemberPickerSheet({ visible, onClose }: MemberPickerSheetProps) {
   const { members, currentMember, setCurrentMember } = useHousehold()
   const { accent, colors } = useAppTheme()
   const [switchingTo, setSwitchingTo] = useState<string | null>(null)
@@ -37,14 +35,12 @@ export function MemberPickerSheet({ visible, onClose, onSwitchResult }: MemberPi
     setSwitchingTo(id)
     afterDismiss.arm(() => {
       void (async () => {
-        let ok = false
         try {
-          ok = await setCurrentMember(id)
+          await setCurrentMember(id)
         } catch {
-          ok = false
+          // setCurrentMember reports its own errors; nothing to undo here.
         } finally {
           setSwitchingTo(null)
-          onSwitchResult?.(ok)
         }
       })()
     })

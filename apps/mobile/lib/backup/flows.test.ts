@@ -10,6 +10,7 @@ vi.mock('expo-secure-store', () => ({
 }))
 
 const { backupFlow, eraseFlow, restoreFlow, NOT_ADMIN_TITLE, ERASE_SECURE_FAILED } = await import('./flows')
+const { ADMIN_ACCESS_EXPIRED_TITLE } = await import('../pin-guard')
 const { exportJson } = await import('../db/backup')
 const { KV_KEYS, kvGet } = await import('../db/kv')
 
@@ -33,7 +34,7 @@ async function seed(name = 'Home') {
 }
 
 /** Records every interaction in `calls`, in order. */
-function makeUi(opts: { confirm?: boolean[]; pin?: boolean; pinSet?: boolean; role?: () => Role | null }) {
+function makeUi(opts: { confirm?: boolean[]; pin?: boolean; pinSet?: boolean; accessNow?: () => boolean; role?: () => Role | null }) {
   const confirms = [...(opts.confirm ?? [])]
   return {
     currentMember: () => {
@@ -41,6 +42,10 @@ function makeUi(opts: { confirm?: boolean[]; pin?: boolean; pinSet?: boolean; ro
       return role ? { role } : null
     },
     isPinSet: vi.fn(async () => opts.pinSet ?? true),
+    hasAdminAccessNow: vi.fn(async () => {
+      calls.push('access-now')
+      return opts.accessNow ? opts.accessNow() : true
+    }),
     requestPin: vi.fn(async (title: string) => {
       calls.push(`pin:${title}`)
       return opts.pin ?? true
@@ -98,6 +103,7 @@ describe('restoreFlow', () => {
       'read:file:///cache/DocumentPicker/x.json',
       'delete:file:///cache/DocumentPicker/x.json',
       'confirm:Replace all data on this iPad?',
+      'access-now', // the unlock window is re-checked right before the write
       'alert:Restore complete',
     ])
     expect(String(ui.confirm.mock.calls[0][1])).toMatch(/1 members/)
@@ -130,6 +136,23 @@ describe('restoreFlow', () => {
     expect(await restoreFlow(deps, { requireAdmin: true, pin: true })).toBeNull()
     expect(calls).toEqual([`alert:${NOT_ADMIN_TITLE}`])
     expect(ui.requestPin).not.toHaveBeenCalled()
+    expect(await householdName()).toBe('Home')
+  })
+
+  it('PIN set: the unlock window closed before the write (picker left open) aborts without writing', async () => {
+    await seed()
+    const ui = makeUi({ role: () => 'child', confirm: [true], accessNow: () => false })
+    expect(await restoreFlow(restoreDeps(ui, await backupText()), { requireAdmin: true, pin: true })).toBeNull()
+    expect(calls.slice(-2)).toEqual(['access-now', `alert:${ADMIN_ACCESS_EXPIRED_TITLE}`])
+    expect(await householdName()).toBe('Home')
+  })
+
+  it('PIN set: a throwing window check also aborts', async () => {
+    await seed()
+    const ui = makeUi({ confirm: [true] })
+    ui.hasAdminAccessNow.mockRejectedValueOnce(new Error('x'))
+    expect(await restoreFlow(restoreDeps(ui, await backupText()), { requireAdmin: true, pin: true })).toBeNull()
+    expect(calls.at(-1)).toBe(`alert:${ADMIN_ACCESS_EXPIRED_TITLE}`)
     expect(await householdName()).toBe('Home')
   })
 
@@ -224,6 +247,7 @@ describe('eraseFlow', () => {
       'pin:Erase all data',
       'confirm:Erase all data?',
       'confirm:Are you absolutely sure?',
+      'access-now', // the unlock window is re-checked right before the write
       'cancel-notifications',
       'sweep',
     ])
@@ -244,6 +268,22 @@ describe('eraseFlow', () => {
     expect(await eraseFlow(deps, { stale: false })).not.toBeNull()
     expect(calls[0]).toBe('pin:Erase all data')
     expect(await householdName()).toBeNull()
+  })
+
+  it('PIN set: the unlock window closed during the confirmations aborts without erasing', async () => {
+    await seed()
+    const deps = eraseDeps(makeUi({ confirm: [true, true], accessNow: () => false }))
+    expect(await eraseFlow(deps, { stale: false })).toBeNull()
+    expect(calls.slice(-2)).toEqual(['access-now', `alert:${ADMIN_ACCESS_EXPIRED_TITLE}`])
+    expect(deps.cancelNotifications).not.toHaveBeenCalled()
+    expect(await householdName()).toBe('Home')
+  })
+
+  it('no PIN set: the window is not consulted; the role re-check still applies', async () => {
+    await seed()
+    const ui = makeUi({ confirm: [true, true], pinSet: false })
+    expect(await eraseFlow(eraseDeps(ui), { stale: false })).not.toBeNull()
+    expect(ui.hasAdminAccessNow).not.toHaveBeenCalled()
   })
 
   it('no PIN set: a child profile is blocked', async () => {
