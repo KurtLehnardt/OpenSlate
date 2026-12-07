@@ -1,4 +1,4 @@
-import type { RecipeIngredient } from '@skylite/shared'
+import type { RecipeIngredient } from '@openslate/shared'
 
 /** One entry per non-empty line; surrounding whitespace trimmed. */
 export function splitLines(text: string): string[] {

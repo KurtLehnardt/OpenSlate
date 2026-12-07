@@ -28,9 +28,9 @@ const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const BASELINE_FILE = '.github/lint-baseline.json'
 
 const PACKAGES = [
-  { name: '@skylite/web', dir: 'apps/web' },
-  { name: '@skylite/mobile', dir: 'apps/mobile' },
-  { name: '@skylite/shared', dir: 'packages/shared' },
+  { name: '@openslate/web', dir: 'apps/web' },
+  { name: '@openslate/mobile', dir: 'apps/mobile' },
+  { name: '@openslate/shared', dir: 'packages/shared' },
 ]
 
 function lint(dir) {

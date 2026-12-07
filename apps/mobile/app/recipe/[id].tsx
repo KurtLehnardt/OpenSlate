@@ -18,7 +18,7 @@ import { useAppTheme, colors as palette } from '../../theme';
 import { useContentStyle } from '../../components/layout/ScreenContainer';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
 import { sidePadding } from '../../lib/layout';
-import type { Recipe, RecipeIngredient } from '@skylite/shared';
+import type { Recipe, RecipeIngredient } from '@openslate/shared';
 
 export default function RecipeDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();

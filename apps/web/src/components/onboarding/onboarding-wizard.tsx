@@ -239,7 +239,7 @@ export function OnboardingWizard({
             </div>
             <div className="space-y-2">
               <CardTitle className="text-3xl font-bold">
-                Welcome to Skylite!
+                Welcome to OpenSlate!
               </CardTitle>
               <p className="text-muted-foreground text-lg">
                 Your family&apos;s smart calendar

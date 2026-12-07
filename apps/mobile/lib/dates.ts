@@ -1,4 +1,4 @@
-import { toHouseholdTime } from '@skylite/shared'
+import { toHouseholdTime } from '@openslate/shared'
 
 /**
  * Calendar-day helpers for the mobile app.

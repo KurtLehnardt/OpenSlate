@@ -24,9 +24,9 @@ import {
   formatDateForInput,
   formatTimeForInput,
   roundTo5Min,
-} from '@skylite/shared'
-import { DURATION_OPTIONS } from '@skylite/shared'
-import type { EditMode } from '@skylite/shared'
+} from '@openslate/shared'
+import { DURATION_OPTIONS } from '@openslate/shared'
+import type { EditMode } from '@openslate/shared'
 
 interface Member {
   id: string

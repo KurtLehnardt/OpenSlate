@@ -24,7 +24,7 @@ import {
 } from '../../hooks/mutations/useListMutations';
 import { ListItemRow } from './ListItemRow';
 import { useAppTheme } from '../../theme';
-import type { ListItem } from '@skylite/shared';
+import type { ListItem } from '@openslate/shared';
 
 interface ListDetailProps {
   id: string | undefined;

@@ -1,5 +1,5 @@
 /**
- * Canonical `data-testid` values for the Skylite web app.
+ * Canonical `data-testid` values for the OpenSlate web app.
  *
  * IMPORTANT: none of these attributes exist in the components yet. The app
  * currently ships zero `data-testid` attributes, so the E2E suite falls back to

@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
-import type { Json, MealType } from '@skylite/shared';
+import type { Json, MealType } from '@openslate/shared';
 
 export function usePlanMeal() {
   const queryClient = useQueryClient();

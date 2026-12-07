@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { EventRecord } from './db/rows'
 import { RRule } from 'rrule'
-import { expandRecurringEvents, type Event } from '@skylite/shared'
+import { expandRecurringEvents, type Event } from '@openslate/shared'
 import {
   expandEventRows,
   fastForwardSeries,

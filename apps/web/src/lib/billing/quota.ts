@@ -64,7 +64,7 @@ export type QuotaDecision =
  * `monthlyAiCostBudgetUsd` is the business guard, and it is the one that
  * matters: the PRD sized its call allowances against an assumed $0.01-$0.05 per
  * call, but a 16k-token meal plan bills up to ~$0.25, so the advertised
- * Skylite+ allowance alone is worth more provider spend than the plan's
+ * OpenSlate+ allowance alone is worth more provider spend than the plan's
  * revenue. See the commentary on TIER_LIMITS.
  *
  * The cost budget is checked against spend ALREADY recorded, because the cost

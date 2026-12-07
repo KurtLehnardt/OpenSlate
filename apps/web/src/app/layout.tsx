@@ -28,7 +28,7 @@ const dmSans = DM_Sans({
 });
 
 export const metadata: Metadata = {
-  title: "Skylite - Family Calendar",
+  title: "OpenSlate - Family Calendar",
   description: "A smart family calendar that keeps everyone in sync",
 };
 

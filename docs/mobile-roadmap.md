@@ -1,8 +1,8 @@
-# Skylite Mobile App — Technical Roadmap (v2)
+# OpenSlate Mobile App — Technical Roadmap (v2)
 
 ## Product Vision
 
-Skylite is a large-format digital family calendar displayed in the home. The mobile apps (iOS + Android) serve as companion devices that let household members:
+OpenSlate is a large-format digital family calendar displayed in the home. The mobile apps (iOS + Android) serve as companion devices that let household members:
 - View and manage the shared family calendar
 - Create, edit, and delete events with recurrence support
 - Sync external calendars (Google, Outlook)
@@ -192,7 +192,7 @@ Push notifications include deep link URLs for direct navigation to the relevant 
 - Extract `types/database.ts`, `types/events.ts` (new EventInstance, CalendarView types)
 - Extract `utils/recurrence.ts`, `utils/time.ts`, `utils/timezone.ts` (new)
 - Extract `constants/colors.ts`, `constants/index.ts`
-- Update `apps/web/` imports to use `@skylite/shared`
+- Update `apps/web/` imports to use `@openslate/shared`
 
 ### 1.3 Expo App Scaffold
 - Initialize Expo project with TypeScript template
@@ -434,7 +434,7 @@ ALTER TABLE push_subscriptions ALTER COLUMN endpoint DROP NOT NULL;
   - Today widget: next 3-5 events via App Group shared data
   - Tap → deep link to event
 - Live Activities for ongoing events (v1.1 if complex)
-- Siri Shortcuts: "Add event to Skylite" (v1.1)
+- Siri Shortcuts: "Add event to OpenSlate" (v1.1)
 - Haptic feedback on all interactive elements
 
 ### 5.3 Android-Specific Features

@@ -1,5 +1,5 @@
 /**
- * The token vocabulary of the Skylite mobile app (`Palette`) and the original
+ * The token vocabulary of the OpenSlate mobile app (`Palette`) and the original
  * classic-blue light palette, kept for the two places that cannot call a hook
  * (ErrorBoundary is a class component) and as the shape reference.
  *

@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
-import type { List, ListItem } from '@skylite/shared';
+import type { List, ListItem } from '@openslate/shared';
 
 export interface ListWithItems extends List {
   items: ListItem[];

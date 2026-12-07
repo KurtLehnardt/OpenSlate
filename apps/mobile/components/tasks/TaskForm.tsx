@@ -19,7 +19,7 @@ import { useTasksQuery } from '../../hooks/queries/useTasksQuery';
 import { ScreenContainer } from '../layout/ScreenContainer';
 import { ChipSelect } from '../ui/ChipSelect';
 import { DEFAULT_TASK_CATEGORIES, canonicalOption, commitNewOptions, mergeOptions } from '../../lib/chips';
-import type { Task } from '@skylite/shared';
+import type { Task } from '@openslate/shared';
 
 interface TaskFormProps {
   visible: boolean;

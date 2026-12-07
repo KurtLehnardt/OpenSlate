@@ -42,13 +42,13 @@ jobs:
       # Invoked through `exec` rather than a package script: apps/web has no
       # `typecheck` script yet, and this job should not wait for one.
       - name: Typecheck web
-        run: pnpm --filter @skylite/web exec tsc --noEmit
+        run: pnpm --filter @openslate/web exec tsc --noEmit
 
       - name: Typecheck mobile
-        run: pnpm --filter @skylite/mobile exec tsc --noEmit
+        run: pnpm --filter @openslate/mobile exec tsc --noEmit
 
       - name: Typecheck shared
-        run: pnpm --filter @skylite/shared exec tsc --noEmit
+        run: pnpm --filter @openslate/shared exec tsc --noEmit
 
   unit:
     name: Unit tests
@@ -58,13 +58,13 @@ jobs:
       - uses: ./.github/actions/setup
 
       - name: Vitest (web)
-        run: pnpm --filter @skylite/web exec vitest run
+        run: pnpm --filter @openslate/web exec vitest run
 
       - name: Vitest (shared)
-        run: pnpm --filter @skylite/shared exec vitest run
+        run: pnpm --filter @openslate/shared exec vitest run
 
       - name: Vitest (mobile)
-        run: pnpm --filter @skylite/mobile exec vitest run
+        run: pnpm --filter @openslate/mobile exec vitest run
 
   build-web:
     name: Build web
@@ -81,7 +81,7 @@ jobs:
       - uses: ./.github/actions/setup
 
       - name: next build
-        run: pnpm --filter @skylite/web build
+        run: pnpm --filter @openslate/web build
 
   build-mobile:
     name: Build mobile

@@ -57,7 +57,7 @@ test.describe('Auth gate', () => {
   test('the login page itself stays reachable', async ({ page }) => {
     await page.goto('/login')
     await expect(page).toHaveURL(/\/login/)
-    await expect(page.getByText('Welcome to Skylite')).toBeVisible()
+    await expect(page.getByText('Welcome to OpenSlate')).toBeVisible()
   })
 
   test('the signup page stays reachable', async ({ page }) => {

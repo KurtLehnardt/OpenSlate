@@ -110,14 +110,14 @@ export interface TierLimits {
  *   recipe        max_tokens  4096   ~$0.06 typical   ~$0.07 at the ceiling
  *   magic import  max_tokens  4096   ~$0.05 typical   ~$0.07 at the ceiling
  *
- * The PRD's Skylite+ allowance of 30 meal plans + 30 recipes + 50 imports is
+ * The PRD's OpenSlate+ allowance of 30 meal plans + 30 recipes + 50 imports is
  * therefore about $7.90 of provider spend per month against $7.99 of revenue —
  * $7.46 after Stripe's 2.9% + $0.30 — i.e. gross-margin negative BEFORE
  * Supabase, Vercel and support. At the ceiling it is $12.70. The PRD's
  * "unlimited" Family Pro is unbounded by construction.
  *
  * Meal planning is the single line that does this, at roughly 2x the cost of
- * every other call combined, so the Skylite+ meal-plan allowance is advertised
+ * every other call combined, so the OpenSlate+ meal-plan allowance is advertised
  * at 15 rather than the PRD's 30 — the number a household can actually reach
  * inside the $2.50 budget instead of one the budget revokes two thirds of the
  * way through. Advertising a number the budget will not honour is the thing
@@ -182,7 +182,7 @@ export const TIER_LIMITS: Readonly<Record<Tier, TierLimits>> = {
     maxRecurringTasks: Number.POSITIVE_INFINITY,
     groceryProviders: ['kroger', 'instacart', 'walmart'],
 
-    label: 'Skylite+',
+    label: 'OpenSlate+',
   },
 
   pro: {
@@ -243,7 +243,7 @@ export function limitsFor(tier: Tier): TierLimits {
 /**
  * The tier a household is actually entitled to right now.
  *
- * A `canceled` Skylite+ row still says tier 'plus' — Stripe keeps the tier on
+ * A `canceled` OpenSlate+ row still says tier 'plus' — Stripe keeps the tier on
  * the subscription object — so reading `tier` alone would keep a cancelled
  * household on a paid plan forever. Entitlement is (tier, status) together.
  */

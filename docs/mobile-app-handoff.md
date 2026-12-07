@@ -1,4 +1,4 @@
-# Skylite Mobile App — Verification & Handoff Prompt
+# OpenSlate Mobile App — Verification & Handoff Prompt
 
 Use this prompt to onboard a new Claude session to verify and continue the mobile app work.
 
@@ -6,15 +6,15 @@ Use this prompt to onboard a new Claude session to verify and continue the mobil
 
 ## Prompt
 
-You are picking up an in-progress mobile app build for Skylite, a family calendar product. Your job is to verify the current state, identify any issues, and continue development.
+You are picking up an in-progress mobile app build for OpenSlate, a family calendar product. Your job is to verify the current state, identify any issues, and continue development.
 
-### What is Skylite?
-Skylite is a large-format digital family calendar displayed on a wall in the home. It runs as a Next.js web app deployed on Vercel. The mobile app (iOS + Android) is a companion that lets household members manage the calendar from their phones.
+### What is OpenSlate?
+OpenSlate is a large-format digital family calendar displayed on a wall in the home. It runs as a Next.js web app deployed on Vercel. The mobile app (iOS + Android) is a companion that lets household members manage the calendar from their phones.
 
 ### What has been built
 A complete React Native + Expo mobile app was built across Phases 1-5 by a swarm of parallel Claude agents. The work lives on branch `build/mobile-app-foundation` and is open as PR #11.
 
-**PR:** https://github.com/KurtLehnardt/skylite/pull/11
+**PR:** https://github.com/KurtLehnardt/OpenSlate/pull/11
 
 **Branch:** `build/mobile-app-foundation` (39 commits ahead of main, 70 mobile app files)
 
@@ -22,7 +22,7 @@ A complete React Native + Expo mobile app was built across Phases 1-5 by a swarm
 
 ### Architecture
 - **Monorepo:** pnpm workspaces + Turborepo — web app at `apps/web/`, mobile at `apps/mobile/`
-- **Shared package:** `@skylite/shared` — database types, recurrence utils, timezone helpers, time utils, constants, deep links
+- **Shared package:** `@openslate/shared` — database types, recurrence utils, timezone helpers, time utils, constants, deep links
 - **Mobile framework:** React Native 0.76+ with Expo SDK 52, Expo Router, New Architecture enabled
 - **Data layer:** Supabase client → TanStack Query → SQLite offline cache
 - **Offline:** SQLite mutation queue as single source of truth (TanStack Query reads from SQLite, never manages independent optimistic state)
@@ -34,7 +34,7 @@ A complete React Native + Expo mobile app was built across Phases 1-5 by a swarm
 
 **Phase 1 — Foundation:**
 - Monorepo setup (pnpm + Turborepo)
-- `@skylite/shared` package (types, recurrence, timezone, time, constants)
+- `@openslate/shared` package (types, recurrence, timezone, time, constants)
 - Expo scaffold with tab navigation (Calendar, Tasks, Lists, Meals, More)
 - Supabase client with chunked SecureStore adapter (Android 2KB workaround)
 - Auth/Household contexts, Realtime hook, SQLite cache, offline queue

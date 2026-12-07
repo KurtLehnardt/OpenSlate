@@ -14,7 +14,7 @@ import { appUrl, getStripe, priceIdFor } from '@/lib/billing/stripe'
 /**
  * POST /api/billing/checkout
  *
- * Creates a Stripe Checkout session for Skylite+ or Family Pro (PRD FR-1) and
+ * Creates a Stripe Checkout session for OpenSlate+ or Family Pro (PRD FR-1) and
  * returns its URL. The caller redirects; no card data touches this app, which
  * is what keeps it in PCI SAQ-A (NFR-4).
  *

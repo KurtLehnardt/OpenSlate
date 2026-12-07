@@ -80,7 +80,7 @@ import type {
   TaskCompletionRecord,
   TaskRecord,
 } from '../rows'
-import type { Json } from '@skylite/shared'
+import type { Json } from '@openslate/shared'
 
 /** The member an event belongs to, joined in by events.listRange. */
 export interface EventMember {

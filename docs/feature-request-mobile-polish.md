@@ -49,7 +49,7 @@
   - Optionally: a way to send the web app URL to another household member via share sheet
 - **Remove** device pairing routes (`app/devices/`) or repurpose as the info screen above
 
-**Rationale:** The Skylite architecture already syncs data through Supabase. The web app is accessed via browser — there's no native device to "pair." The QR code flow adds confusion without functionality.
+**Rationale:** The OpenSlate architecture already syncs data through Supabase. The web app is accessed via browser — there's no native device to "pair." The QR code flow adds confusion without functionality.
 
 **Files to modify:**
 - `apps/mobile/app/(tabs)/more/index.tsx` — change menu item from "Pair New Device" to "Wall Display"

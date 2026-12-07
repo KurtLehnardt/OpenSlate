@@ -1,4 +1,4 @@
-# PRD: Skylite Monetization Layer
+# PRD: OpenSlate Monetization Layer
 
 **Author:** Product
 **Status:** Approved
@@ -9,9 +9,9 @@
 
 ## 1. Problem Statement
 
-Skylite is a functioning family hub (calendar, meals, tasks, grocery, photos, AI) with zero revenue infrastructure. Households use the product daily but there is no mechanism to capture value, gate premium features, or meter costly AI usage. Without monetization, the product cannot fund ongoing AI costs (~$0.01-$0.05 per call), infrastructure scaling, or growth.
+OpenSlate is a functioning family hub (calendar, meals, tasks, grocery, photos, AI) with zero revenue infrastructure. Households use the product daily but there is no mechanism to capture value, gate premium features, or meter costly AI usage. Without monetization, the product cannot fund ongoing AI costs (~$0.01-$0.05 per call), infrastructure scaling, or growth.
 
-**Target user:** The household billing admin — typically a parent (age 30-45) who manages the family's Skylite account and makes purchase decisions. Secondary: all household members who interact with gated features.
+**Target user:** The household billing admin — typically a parent (age 30-45) who manages the family's OpenSlate account and makes purchase decisions. Secondary: all household members who interact with gated features.
 
 ---
 
@@ -35,7 +35,7 @@ Skylite is a functioning family hub (calendar, meals, tasks, grocery, photos, AI
 
 ### Stripe Subscription Integration
 
-**FR-1:** The system MUST integrate Stripe Checkout to create subscriptions for Skylite+ ($7.99/mo, $69.99/yr) and Family Pro ($14.99/mo, $129.99/yr).
+**FR-1:** The system MUST integrate Stripe Checkout to create subscriptions for OpenSlate+ ($7.99/mo, $69.99/yr) and Family Pro ($14.99/mo, $129.99/yr).
 *Acceptance: A free-tier household admin can complete checkout and see their plan reflected in the app within 10 seconds of payment.*
 
 **FR-2:** The system MUST expose a Stripe Customer Portal link from the household settings page, allowing the billing admin to update payment method, view invoices, and cancel.
@@ -47,7 +47,7 @@ Skylite is a functioning family hub (calendar, meals, tasks, grocery, photos, AI
 **FR-4:** The system MUST verify Stripe webhook signatures using the endpoint secret before processing any event.
 *Acceptance: Requests with invalid or missing signatures return 400 and are not processed.*
 
-**FR-5:** The system MUST support a 14-day free trial for Skylite+ and Family Pro. Trial starts when the user provides a payment method via Stripe Checkout.
+**FR-5:** The system MUST support a 14-day free trial for OpenSlate+ and Family Pro. Trial starts when the user provides a payment method via Stripe Checkout.
 *Acceptance: During trial, household has full tier access. After 14 days, Stripe charges automatically. If payment fails, Stripe retries per its configured dunning schedule (default: 3 attempts over ~3 weeks). After Stripe exhausts retries and fires `customer.subscription.deleted`, the household reverts to free tier within 60 seconds of webhook receipt.*
 
 ### Tier-Based Feature Gating
@@ -56,7 +56,7 @@ Skylite is a functioning family hub (calendar, meals, tasks, grocery, photos, AI
 *Acceptance: A free-tier household calling a gated server action receives a structured error `{ code: 'TIER_LIMIT', feature: string, currentTier: string, requiredTier: string }` and no mutation occurs. For resources that exceed free-tier limits after a downgrade (e.g., household has 8 members but free allows 5), existing data MUST remain readable but new additions MUST be blocked.*
 
 **FR-7:** Client components MUST render upgrade prompts (not error states) when a user encounters a tier limit. The prompt MUST link to the pricing page.
-*Acceptance: When a free user tries to add a 6th member, they see an inline upgrade card with the Skylite+ price, not a generic error.*
+*Acceptance: When a free user tries to add a 6th member, they see an inline upgrade card with the OpenSlate+ price, not a generic error.*
 
 **FR-8:** The system MUST support a `subscriptions` table in Supabase that is the authoritative source of truth for tier state, queryable via RLS by any authenticated household member. The existing `households.is_premium` column MUST be maintained as a denormalized read-through cache (updated by the same webhook handler that updates `subscriptions`). If the two disagree, `subscriptions.tier` wins. All feature-gating logic MUST read from `subscriptions`, not `is_premium`.
 *Acceptance: `SELECT tier FROM subscriptions WHERE household_id = X` returns the current tier for any household member's session. Existing `is_premium` checks in photos/actions.ts are migrated to use subscriptions.*
@@ -77,7 +77,7 @@ Skylite is a functioning family hub (calendar, meals, tasks, grocery, photos, AI
 
 *Acceptance: After calling generateRecipe, a row exists in usage_events with event_type='ai_recipe' within the same transaction boundary. Count query for the limit category matches actual calls 1:1.*
 
-**FR-10:** The system MUST enforce monthly usage limits per tier: Free (3 AI meal plans + 3 AI recipes + 5 Magic Imports), Skylite+ (30+30+50), Family Pro (unlimited).
+**FR-10:** The system MUST enforce monthly usage limits per tier: Free (3 AI meal plans + 3 AI recipes + 5 Magic Imports), OpenSlate+ (30+30+50), Family Pro (unlimited).
 *Acceptance: A free-tier household's 4th generateRecipe call in a calendar month returns `{ code: 'USAGE_LIMIT', feature: 'ai_recipe', used: 3, limit: 3 }` and does not call the Anthropic API.*
 
 **FR-11:** The system MUST expose current usage counts to the client via a `getUsageSummary(householdId)` function that returns used/limit for each metered feature for the current billing period.
@@ -93,11 +93,11 @@ Skylite is a functioning family hub (calendar, meals, tasks, grocery, photos, AI
 
 ### Pricing Page
 
-**FR-14:** The system MUST render a public pricing page at `/pricing` comparing Free, Skylite+, and Family Pro with feature matrix, toggle for monthly/annual pricing, and CTA buttons.
+**FR-14:** The system MUST render a public pricing page at `/pricing` comparing Free, OpenSlate+, and Family Pro with feature matrix, toggle for monthly/annual pricing, and CTA buttons.
 *Acceptance: Page loads in < 2s (LCP), is accessible (WCAG 2.1 AA), and works without JavaScript for the content (JS required for checkout CTA).*
 
 **FR-15:** The pricing page MUST show the annual price with the per-month equivalent and a "Save 27%" badge.
-*Acceptance: Annual Skylite+ shows "$69.99/year ($5.83/mo)" with a savings badge.*
+*Acceptance: Annual OpenSlate+ shows "$69.99/year ($5.83/mo)" with a savings badge.*
 
 ### Referral Program
 
@@ -399,7 +399,7 @@ export const TIER_LIMITS = {
 1. User signs up (existing flow) -> household created -> subscription row auto-created with `tier: 'free'`, `stripe_customer_id: NULL` (Stripe Customer is created lazily at first checkout, not at signup).
 2. User uses product normally. Usage recorded in `usage_events`.
 3. User hits a limit (e.g., 4th AI recipe in a month).
-4. Server action returns `USAGE_LIMIT` error. Client renders upgrade modal with "Start 14-day free trial of Skylite+" CTA.
+4. Server action returns `USAGE_LIMIT` error. Client renders upgrade modal with "Start 14-day free trial of OpenSlate+" CTA.
 5. User clicks CTA -> redirected to Stripe Checkout (trial mode, payment method required).
 6. User completes checkout -> Stripe sends `checkout.session.completed` webhook.
 7. Webhook handler updates `subscriptions` row: `tier: 'plus', status: 'trialing', trial_end: now()+14d`.
@@ -408,7 +408,7 @@ export const TIER_LIMITS = {
 10. Day 14: Stripe charges card. Webhook `invoice.paid` -> status changes to 'active'.
 11. If payment fails: Stripe retries per its schedule. After final failure, `customer.subscription.deleted` -> tier reverts to 'free'.
 
-### Flow 2: Upgrade from Skylite+ to Family Pro
+### Flow 2: Upgrade from OpenSlate+ to Family Pro
 
 1. Billing admin visits Settings > Billing > "Upgrade to Family Pro" button.
 2. Button links to Stripe Customer Portal (or a custom upgrade page that calls `stripe.subscriptions.update()` via server action).
@@ -421,7 +421,7 @@ export const TIER_LIMITS = {
 1. Billing admin visits Settings > Billing > "Manage Billing" -> Stripe Customer Portal.
 2. User cancels. Stripe sets `cancel_at_period_end: true`.
 3. Webhook `customer.subscription.updated` fires. Handler sets `cancel_at_period_end: true` in DB.
-4. App shows: "Your Skylite+ plan is active until [date]. After that, you'll be on the free plan."
+4. App shows: "Your OpenSlate+ plan is active until [date]. After that, you'll be on the free plan."
 5. At period end, Stripe fires `customer.subscription.deleted`. Handler sets `tier: 'free'`.
 6. If user exceeds free limits (e.g., has 8 members), existing data is preserved but no new members can be added. A banner shows "Upgrade to manage all 8 members."
 
@@ -431,7 +431,7 @@ export const TIER_LIMITS = {
 2. User clicks "Generate Recipe."
 3. Server action calls `checkUsage('ai_recipe')` -> returns `{ allowed: false, used: 3, limit: 3 }`.
 4. Server action returns error without calling Anthropic API.
-5. Client renders contextual modal: "You've used all 3 AI recipes this month. Upgrade to Skylite+ for 30/month. [Start free trial]"
+5. Client renders contextual modal: "You've used all 3 AI recipes this month. Upgrade to OpenSlate+ for 30/month. [Start free trial]"
 6. User can also see usage dashboard in Settings > Usage showing all meter states.
 
 ### Flow 5: Referral

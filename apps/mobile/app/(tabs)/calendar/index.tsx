@@ -8,7 +8,7 @@ import {
 } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
-import { formatDateForInput } from '@skylite/shared'
+import { formatDateForInput } from '@openslate/shared'
 import { useHousehold } from '../../../contexts/HouseholdContext'
 import { useAppTheme } from '../../../theme'
 import { useEventsQuery } from '../../../hooks/queries/useEventsQuery'

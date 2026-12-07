@@ -1,7 +1,7 @@
-import type { Database as SharedDatabase } from '@skylite/shared'
+import type { Database as SharedDatabase } from '@openslate/shared'
 
 /**
- * The generated schema in `@skylite/shared` declares `Functions: never`, so
+ * The generated schema in `@openslate/shared` declares `Functions: never`, so
  * every `supabase.rpc(...)` call would be rejected once the client is typed.
  *
  * This module layers the Postgres functions the mobile app actually calls on

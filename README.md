@@ -1,6 +1,8 @@
-# Skylite
+# OpenSlate
 
 This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+
+OpenSlate was previously named Skylite. Existing on-device storage keys and database names, the `skylite://` URL scheme, and deployed service addresses retain their original names for compatibility. Changing these requires a migration and corresponding service configuration.
 
 ## Table of contents
 
@@ -38,8 +40,8 @@ OpenSlate is a local-first family organizer for iPad and iPhone: calendar, tasks
 1. Clone and install dependencies:
 
    ```bash
-   git clone https://github.com/KurtLehnardt/skylite.git
-   cd skylite
+   git clone https://github.com/KurtLehnardt/OpenSlate.git
+   cd OpenSlate
    pnpm install
    ```
 
@@ -117,7 +119,7 @@ If you have a backup, use "Have a backup? Restore from a backup file" on the Wel
 ### Known limitations
 
 - No sync between devices yet. Each device has its own data; move data with backup and restore.
-- Optional features such as AI meal planning, Kroger and grocery cart, and calendar sync are planned but not built. See [open issues labeled `ai`, `kroger`, `cart`](https://github.com/KurtLehnardt/skylite/issues?q=is%3Aissue+is%3Aopen+label%3Aai%2Ckroger%2Ccart) and the [mobile issue list](https://github.com/KurtLehnardt/skylite/issues?q=is%3Aissue+is%3Aopen+label%3Amobile).
+- Optional features such as AI meal planning, Kroger and grocery cart, and calendar sync are planned but not built. See [open issues labeled `ai`, `kroger`, `cart`](https://github.com/KurtLehnardt/OpenSlate/issues?q=is%3Aissue+is%3Aopen+label%3Aai%2Ckroger%2Ccart) and the [mobile issue list](https://github.com/KurtLehnardt/OpenSlate/issues?q=is%3Aissue+is%3Aopen+label%3Amobile).
 - Not on the App Store or TestFlight yet. There is no prebuilt IPA, so installing means building from source.
 - Only a paid-account install on an iPad has been verified by the maintainer.
 
@@ -132,7 +134,7 @@ If you have a backup, use "Have a backup? Restore from a backup file" on the Wel
 
 ### Report a problem
 
-Open an issue at [github.com/KurtLehnardt/skylite/issues](https://github.com/KurtLehnardt/skylite/issues/new). Include the iOS version, device model, Xcode version and the last lines of `${TMPDIR:-/tmp}/openslate-ios-install/xcodebuild.log` if the build failed. Do not paste Team IDs or backup files.
+Open an issue at [github.com/KurtLehnardt/OpenSlate/issues](https://github.com/KurtLehnardt/OpenSlate/issues/new). Include the iOS version, device model, Xcode version and the last lines of `${TMPDIR:-/tmp}/openslate-ios-install/xcodebuild.log` if the build failed. Do not paste Team IDs or backup files.
 
 ## Getting Started
 

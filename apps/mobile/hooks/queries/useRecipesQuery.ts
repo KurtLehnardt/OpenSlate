@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
-import type { Recipe } from '@skylite/shared';
+import type { Recipe } from '@openslate/shared';
 
 export function useRecipesQuery() {
   const { household } = useHousehold();

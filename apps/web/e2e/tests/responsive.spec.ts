@@ -40,7 +40,7 @@ authTest.describe('Responsive — Desktop layout', () => {
     const sidebar = page.locator('aside')
     await expect(sidebar).toBeVisible({ timeout: 10000 })
 
-    await expect(sidebar.getByText('Skylite Calendar')).toBeVisible()
+    await expect(sidebar.getByText('OpenSlate Calendar')).toBeVisible()
   })
 
   authTest('sidebar shows logout button', async ({ authenticatedPage: page }) => {

@@ -139,7 +139,7 @@ describe('unit economics', () => {
     expect(worstCase).toBeGreaterThan(0.2)
   })
 
-  it("the PRD's Skylite+ allowance costs more than Skylite+ earns", () => {
+  it("the PRD's OpenSlate+ allowance costs more than OpenSlate+ earns", () => {
     // The PRD's allowance -- 30 meal plans + 30 recipes + 50 imports -- each at
     // its max_tokens ceiling. TIER_LIMITS now advertises 15 meal plans rather
     // than the PRD's 30, and the allowance is still underwater at that.
@@ -156,7 +156,7 @@ describe('unit economics', () => {
     expect(allowanceCost).toBeGreaterThan(revenue)
   })
 
-  it('the cost budget, not the call allowance, is what keeps Skylite+ profitable', () => {
+  it('the cost budget, not the call allowance, is what keeps OpenSlate+ profitable', () => {
     const revenue = TIER_PRICING.plus.month / 100
     // Leave room for Stripe's 2.9% + $0.30 and for everything else.
     expect(TIER_LIMITS.plus.monthlyAiCostBudgetUsd).toBeLessThan(revenue * 0.5)
@@ -364,7 +364,7 @@ describe('buildUsageSummary', () => {
   })
 
   it('never reports negative remaining after a downgrade', () => {
-    // 40 calls made on Skylite+, then downgraded to free.
+    // 40 calls made on OpenSlate+, then downgraded to free.
     const summary = buildUsageSummary('free', [{ category: 'ai_recipes', call_count: 40, cost_usd: 2 }], at)
     expect(summary.ai_recipes.remaining).toBe(0)
     expect(summary.ai_recipes.used).toBe(40)

@@ -47,7 +47,7 @@ test.describe('Auth -- Login page', () => {
     // or the form remains on the login page (not redirected).
     // In test mode the server action calls real Supabase which returns an error.
     const hasError = await loginPage.errorMessage.isVisible({ timeout: 8000 }).catch(() => false)
-    const stillOnLogin = await page.getByText('Welcome to Skylite').isVisible()
+    const stillOnLogin = await page.getByText('Welcome to OpenSlate').isVisible()
     // At minimum, we should still be on the login page
     expect(hasError || stillOnLogin).toBeTruthy()
   })

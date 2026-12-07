@@ -1,6 +1,6 @@
-# Running Skylite's AI features on a local model
+# Running OpenSlate's AI features on a local model
 
-Skylite's AI features default to the Anthropic API. They can instead be pointed
+OpenSlate's AI features default to the Anthropic API. They can instead be pointed
 at a model you run yourself, which makes inference free at the point of use.
 This document covers how, what it costs you in quality, and where it does not
 work at all.
@@ -146,7 +146,7 @@ Practical guidance:
   Q4_K_M. Prefer **Q8_0 or better** if you have the memory.
 - **On vLLM, prefer the `xgrammar` backend.** On nested schemas with a 32B
   model, xgrammar measured 97.1% schema accuracy against outlines' 76.4% — and
-  Skylite's meal-plan schema is deeply nested.
+  OpenSlate's meal-plan schema is deeply nested.
 
 ### On "gemma4"
 

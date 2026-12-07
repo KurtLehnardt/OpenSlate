@@ -1,13 +1,13 @@
 {
-  "@skylite/web": {
+  "@openslate/web": {
     "errors": 64,
     "warnings": 39
   },
-  "@skylite/mobile": {
+  "@openslate/mobile": {
     "errors": 0,
     "warnings": 0
   },
-  "@skylite/shared": {
+  "@openslate/shared": {
     "errors": 0,
     "warnings": 0
   }

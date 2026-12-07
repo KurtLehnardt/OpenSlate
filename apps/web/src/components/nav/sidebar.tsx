@@ -45,7 +45,7 @@ export function Sidebar() {
         ) : (
           <h1 className="text-lg font-bold">{household.name}</h1>
         )}
-        <p className="text-xs text-muted-foreground">Skylite Calendar</p>
+        <p className="text-xs text-muted-foreground">OpenSlate Calendar</p>
       </div>
 
       <nav className="flex-1 p-2 space-y-1">

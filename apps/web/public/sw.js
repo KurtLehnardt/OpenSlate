@@ -53,7 +53,7 @@ self.addEventListener('activate', (event) => {
 })
 
 self.addEventListener('push', (event) => {
-  const data = event.data?.json() || { title: 'Skylite', body: 'New notification' }
+  const data = event.data?.json() || { title: 'OpenSlate', body: 'New notification' }
   event.waitUntil(
     self.registration.showNotification(data.title, {
       body: data.body,
