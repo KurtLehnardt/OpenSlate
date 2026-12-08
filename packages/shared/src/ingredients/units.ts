@@ -80,6 +80,7 @@ export function canonicalUnit(word: string | null | undefined): CanonicalUnit | 
   const w = word.trim().replace(/\.$/, '').replace(/\s+/g, ' ')
   if (w === 'T') return 'tbsp'
   if (w === 't') return 'tsp'
+  if (w.length > 20) return null
   const lower = w.toLowerCase().replace(/^fl\. ?/, 'fl ')
   return ALIASES.get(lower) ?? null
 }
@@ -110,6 +111,18 @@ export function convertQuantity(quantity: number, from: CanonicalUnit, to: Canon
   return clean((quantity * a.size) / b.size)
 }
 
+/** Largest quantity handled; bigger values are treated as unspecified. */
+const MAX_QUANTITY = 1e12
+
+/** A quantity that is not a finite number above 0 (and below MAX_QUANTITY) counts as unspecified. */
+function validQuantity(q: number | null): number | null {
+  return typeof q === 'number' && Number.isFinite(q) && q > 0 && q < MAX_QUANTITY ? q : null
+}
+
+function sanitize(m: Measure): Measure {
+  return { quantity: validQuantity(m.quantity), unit: m.unit }
+}
+
 /**
  * Merge two amounts of the same ingredient.
  *
@@ -121,10 +134,14 @@ export function convertQuantity(quantity: number, from: CanonicalUnit, to: Canon
  *   absorbed by the other amount. Two unspecified amounts give one.
  * - Anything else (cups + cans, oz + cloves) cannot be added: both are
  *   returned, as separate lines.
+ * - A quantity that is not a finite number above 0 (NaN, Infinity, 0,
+ *   negative, 1e12 or more) is treated as unspecified (null).
  *
  * Returns one measure when merged, two otherwise.
  */
-export function mergeQuantities(a: Measure, b: Measure): Measure[] {
+export function mergeQuantities(first: Measure, second: Measure): Measure[] {
+  const a = sanitize(first)
+  const b = sanitize(second)
   if (a.quantity === null && b.quantity === null) {
     return a.unit === b.unit || b.unit === null ? [{ ...a }] : a.unit === null ? [{ ...b }] : [{ ...a }, { ...b }]
   }
@@ -176,9 +193,14 @@ const FRACTIONS: ReadonlyArray<[number, string]> = [
   [5 / 8, '5/8'], [2 / 3, '2/3'], [3 / 4, '3/4'], [7 / 8, '7/8'], [1, ''],
 ]
 
+/** toFixed without trailing zeros, using a character loop (no end-anchored regex). */
 function trimDecimal(n: number, places: number): string {
   const fixed = n.toFixed(places)
-  return places > 0 ? fixed.replace(/\.?0+$/, '') : fixed
+  if (places === 0) return fixed
+  let end = fixed.length
+  while (end > 0 && fixed[end - 1] === '0') end--
+  if (end > 0 && fixed[end - 1] === '.') end--
+  return fixed.slice(0, end)
 }
 
 /**
@@ -226,11 +248,13 @@ export function formatUnit(unit: CanonicalUnit, quantity: number | null = 1): st
 }
 
 /**
- * "1 1/8 cups", "2 cloves", "1/2", "250 g". A null, negative or non-finite
- * quantity prints only the unit (or '' without one).
+ * "1 1/8 cups", "2 cloves", "1/2", "250 g". A null, negative, non-finite or
+ * huge (1e12 or more) quantity prints only the unit (or '' without one), so
+ * the output never uses exponent notation.
  */
 export function formatQuantity(quantity: number | null, unit: CanonicalUnit | null): string {
-  if (quantity === null || !Number.isFinite(quantity) || quantity < 0) {
+  // Below MAX_QUANTITY toFixed and String never use exponent notation.
+  if (quantity === null || !Number.isFinite(quantity) || quantity < 0 || quantity >= MAX_QUANTITY) {
     return unit === null ? '' : formatUnit(unit, 1)
   }
   const { text, value } = formatNumber(quantity, unit)

@@ -16,11 +16,20 @@ export type {
 export {
   parseIngredientLine,
   parseRecipeIngredient,
+  ingredientMatchKey,
   ingredientKey,
+  pantryCoversIngredient,
   formatIngredient,
+  MAX_LINE_LENGTH,
   type IngredientInput,
 } from './parse'
-export { normalizeIngredientName, singularizeWord } from './normalize'
+export {
+  ingredientStorageKey,
+  normalizeIngredientName,
+  singularizeWord,
+  INGREDIENT_KEY_VERSION,
+  MAX_NAME_LENGTH,
+} from './normalize'
 export {
   canonicalUnit,
   unitFamily,

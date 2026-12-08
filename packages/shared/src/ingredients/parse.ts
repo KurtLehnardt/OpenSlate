@@ -1,12 +1,15 @@
 /**
  * Parse one free-text ingredient line ("2 (14 oz) cans diced tomatoes,
  * drained") into an amount, a canonical unit, a clean name and a note.
- *
- * Rules worth knowing:
+ * See README.md in this folder for the full rules; the main ones:
  *
  * - Quantities: integers, decimals (1.5, .5, 1,5), fractions (1/2), mixed
  *   numbers (1 1/2, 1-1/2), unicode fractions (½, 1½), number words (one to
- *   twelve, a, an, half, a couple of) and "dozen".
+ *   twelve, a, an, half, a couple of) and "dozen". Number words count only
+ *   at the start of a line and not in a protected name ("half and half",
+ *   "five spice powder", "seven grain bread"). A comma followed by exactly
+ *   three digits is a thousands separator (1,250 g = 1250 g); followed by
+ *   one or two digits it is a decimal comma (1,5 kg = 1.5 kg).
  * - Ranges ("2-3", "2 to 3", "2 or 3"): quantity is the LOWER bound, the
  *   upper bound is in quantityMax and the range text is kept in the note.
  *   The lower bound is what a recipe minimally needs, so it is the one used
@@ -14,29 +17,56 @@
  * - Packs: "2 (14 oz) cans", "2 14-oz cans", "1 can (14 oz)" and
  *   "2 x 400g tins" multiply out to 28 oz / 800 g; the pack text goes to the
  *   note.
- * - "1 cup plus 2 tbsp" adds up within a unit family.
+ * - Compound amounts add up within a unit family: "1 cup plus 2 tbsp",
+ *   "1 lb 4 oz", "1 cup + 1 tbsp + 1 tsp".
+ * - Dual units ("200g/7oz", "1 cup (240ml)"): the first amount is used and
+ *   the alternative goes to the note.
+ * - Vague amounts ("a little", "a splash of", "a knob of", "some", "a few
+ *   sprigs of") give quantity null and go to the note.
+ * - Multipliers: "2x eggs" and "eggs x2" are 2 eggs.
  * - Everything after the first comma (outside parentheses), the contents of
- *   parentheses, prep and size words (chopped, fresh, large...), and phrases
+ *   parentheses, prep and size words (chopped, large, melted...), and phrases
  *   such as "to taste", "for serving" and "or margarine" go to the note.
+ *   Words that change the product (ground, crushed, diced, shredded, dried,
+ *   fresh before a herb...) stay in the item.
  * - optional is true when the line says "optional" anywhere.
+ * - Only the first MAX_LINE_LENGTH (1000) characters are parsed; raw always
+ *   keeps the whole line.
  * - It never throws. A line with no recognisable quantity keeps its whole
  *   cleaned text as the item with quantity null; a line with nothing usable
- *   is returned with the raw text as the item.
+ *   is returned with the (capped, trimmed) raw text as the item.
  *
- * All regexes are sticky or anchored and have no nested quantifiers, so the
- * work is linear in the line length (see the adversarial tests).
+ * Linear time: every regex is sticky or anchored at the start, none has a
+ * quantified class anchored only at the end or a nested quantifier, and
+ * trimming, parentheses and commas are handled with character loops (see
+ * the adversarial tests, run at 10 KB and 100 KB).
  */
-import { normalizeIngredientName, singularizeWord, splitDescriptors, trimConnectives, DESCRIPTORS } from './normalize'
+import {
+  CONNECTIVES,
+  ingredientStorageKey,
+  isPrepCompound,
+  normalizeIngredientName,
+  singularizeWord,
+  splitPrepWords,
+  trimConnectives,
+} from './normalize'
 import type { CanonicalUnit, ParseOptions, ParsedIngredient } from './types'
 import { canonicalUnit, convertQuantity, formatQuantity, unitFamily } from './units'
 
-const VULGAR_FRACTION = /[¼-¾⅐-⅞]/g
+export const MAX_LINE_LENGTH = 1000
+
+const VULGAR_FRACTION = /[\u00BC-\u00BE\u2150-\u215E]/g
+
+function isWordChar(c: string | undefined): boolean {
+  return c !== undefined && /[\p{L}\p{N}]/u.test(c)
+}
 
 function prepare(line: string): string {
   return line
-    .replace(VULGAR_FRACTION, (f) => ` ${f.normalize('NFKC').replace('⁄', '/')} `)
-    .replace(/⁄/g, '/')
-    .replace(/[‐-―−]/g, '-')
+    .slice(0, MAX_LINE_LENGTH)
+    .replace(VULGAR_FRACTION, (f) => ` ${f.normalize('NFKC').replace('\u2044', '/')} `)
+    .replace(/\u2044/g, '/')
+    .replace(/[\u2010-\u2015\u2212]/g, '-')
     .replace(/\s+/g, ' ')
     .trim()
     .replace(/^(?:[^\p{L}\p{N}(.]|\.(?!\d))+/u, '')
@@ -46,14 +76,13 @@ function prepare(line: string): string {
 function ocrRepair(s: string): string {
   let out = s
   // "l/2 cup" -> "1/2 cup"; "l 1/2 cups" / "I cup" -> "1 ..." when a number or unit follows.
-  const lead = /^[lI|](?=\/\d)/.exec(out)
-  if (lead) out = `1${out.slice(1)}`
+  if (/^[lI|](?=\/\d)/.test(out)) out = `1${out.slice(1)}`
   else {
-    const m = /^[lI|] (\S+)/.exec(out)
+    const m = /^[lI|] ([^ ]{1,20})/.exec(out)
     if (m && (/^\d/.test(m[1]) || canonicalUnit(m[1]) !== null)) out = `1${out.slice(1)}`
   }
-  // "1O oz" -> "10 oz": a letter O inside the first numeric token.
-  const first = /^\d[\dOo]*(?=\s|$)/.exec(out)
+  // "1O oz" -> "10 oz": a letter O inside the first numeric token (short tokens only).
+  const first = /^\d[\dOo]{0,6}(?= |$)/.exec(out)
   if (first) out = first[0].replace(/[Oo]/g, '0') + out.slice(first[0].length)
   return out
 }
@@ -73,7 +102,18 @@ const NUMBER_WORDS: Record<string, number> = {
   eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, half: 0.5,
 }
 
-const WORD_RE = /(a couple of|a couple|couple of|[a-z]+)\b/iy
+const WORD_RE = /(a couple of|a couple|couple of|[a-z]{1,12})\b/iy
+
+/**
+ * Names that start with a number word but are not amounts. A number word is
+ * an amount only at the start of the line and not before one of these, nor
+ * before "and", "or" or "of" ("half and half").
+ */
+const PROTECTED_LEADS = [
+  'half and half', 'half-and-half', 'half & half', 'five spice', 'five-spice',
+  'seven grain', 'seven-grain', 'three bean', 'four cheese', 'three cheese',
+  'one pot', 'seven up', 'half moon', 'twelve grain', 'nine grain',
+]
 const NUM_RE = /(\d+)(?: (\d+)\/(\d+)|-(\d+)\/(\d+)|\/(\d+)|([.,])(\d+))?|\.(\d+)/y
 const RANGE_SEP_RE = / ?(?:-|to|or) ?/iy
 const SPACE_RE = / */y
@@ -84,8 +124,11 @@ function skipSpaces(s: string, pos: number): number {
   return SPACE_RE.lastIndex
 }
 
+/** Largest quantity accepted; anything bigger is not an amount (and could print in exponent form). */
+const MAX_QUANTITY = 1e9
+
 function finite(n: number): number | null {
-  return Number.isFinite(n) && n >= 0 ? n : null
+  return Number.isFinite(n) && n >= 0 && n < MAX_QUANTITY ? n : null
 }
 
 /** One number at pos (no range, no lookahead check). */
@@ -121,8 +164,11 @@ function amountBoundary(s: string, pos: number): boolean {
   const c = s[pos]
   if (c === ' ' || c === '(' || c === '-') return true
   if (/\p{L}/u.test(c)) {
+    // Glued "9fl oz"
+    FL_OZ_RE.lastIndex = pos
+    if (FL_OZ_RE.exec(s)) return true
     // Glued unit ("400g", "2tbsp") or multiplier ("2x").
-    const w = /\p{L}+/uy
+    const w = /\p{L}{1,20}/uy
     w.lastIndex = pos
     const word = w.exec(s)![0]
     return canonicalUnit(word) !== null || word === 'x' || word === 'X'
@@ -140,6 +186,9 @@ function readAmount(s: string, pos: number): Amount | null {
     const word = wm[1].toLowerCase()
     if (word.startsWith('a couple') || word === 'couple of') first = { value: 2, end: WORD_RE.lastIndex }
     else if (word in NUMBER_WORDS) {
+      const ahead = s.slice(start, start + 16).toLowerCase()
+      for (const p of PROTECTED_LEADS) if (ahead.startsWith(p) && !isWordChar(ahead[p.length])) return null
+      if (word !== 'a' && word !== 'an' && /^ (?:and|or|of|&)(?: |$)/i.test(s.slice(WORD_RE.lastIndex, WORD_RE.lastIndex + 5))) return null
       first = { value: NUMBER_WORDS[word], end: WORD_RE.lastIndex }
       // "half a cup", "half an onion"
       if (word === 'half') {
@@ -188,7 +237,7 @@ interface UnitMatch {
 }
 
 const FL_OZ_RE = /(?:fl\.? ?oz\.?|fluid ounces?|fl\.? ounces?)(?!\p{L})/iuy
-const UNIT_WORD_RE = /(\p{L}+)(\.)?/uy
+const UNIT_WORD_RE = /(\p{L}{1,20})(\.)?(?!\p{L})/uy
 
 function readUnit(s: string, pos: number, allowHyphen = false): UnitMatch | null {
   let p = skipSpaces(s, pos)
@@ -209,7 +258,11 @@ const PRE_UNIT = new Set([
   'large', 'small', 'medium', 'heaping', 'heaped', 'scant', 'level', 'generous',
   'rounded', 'good', 'big', 'full', 'extra-large', 'thick', 'thin', 'extra',
 ])
-const INCH_RE = /^\d+(?:[./]\d+)?-?(?:inch|inches|in|cm)$/
+const INCH_RE = /^\d{1,3}(?:[./]\d{1,3})?-?(?:inch|inches|in|cm)$/
+
+function isInchToken(t: string): boolean {
+  return t.length <= 16 && INCH_RE.test(t)
+}
 
 function readModifiedUnit(s: string, pos: number): { unit: UnitMatch; modifiers: string[] } | null {
   const direct = readUnit(s, pos, true)
@@ -217,12 +270,12 @@ function readModifiedUnit(s: string, pos: number): { unit: UnitMatch; modifiers:
   const modifiers: string[] = []
   let p = pos
   for (let k = 0; k < 2; k++) {
-    const w = /\s*(\S+)/y
+    const w = / ?([^ ]{1,20})(?= |$)/y
     w.lastIndex = p
     const m = w.exec(s)
     if (!m) return null
     const word = m[1].toLowerCase()
-    if (!PRE_UNIT.has(word) && !INCH_RE.test(word)) return null
+    if (!PRE_UNIT.has(word) && !isInchToken(word)) return null
     modifiers.push(word)
     p = w.lastIndex
     const u = readUnit(s, p)
@@ -269,7 +322,7 @@ function readPack(s: string, pos: number): { value: number; unit: CanonicalUnit;
   const multiplied = x.exec(s) !== null
   if (multiplied) p = x.lastIndex
   const amt = readAmount(s, p)
-  if (!amt || /^(?:a|an|one|half)\b/i.test(s.slice(amt.start, amt.start + 4))) return null
+  if (!amt || !/[\d.]/.test(s[amt.start] ?? '')) return null
   const u = readUnit(s, amt.end, true)
   if (!u || !isMeasure(u.unit)) return null
   const c = readUnit(s, u.end)
@@ -326,43 +379,77 @@ const CUT_PHRASES = [
   ' or to taste', ' or as needed', ' or ', ' - ',
 ]
 
-/** One name word with stray symbols removed; '' when it has no letter or digit. */
+const TOKEN_EXTRA = "'’&%./-"
+
+/**
+ * One name word with stray symbols removed; '' when it has no letter or
+ * digit. Character loops, not trim regexes: a regex like /[^a-z]+$/ is
+ * quadratic on a long run of symbols.
+ */
 function cleanToken(t: string): string {
-  const c = t
-    .replace(/[^\p{L}\p{N}'’&%./-]/gu, '')
-    .replace(/^[^\p{L}\p{N}]+/u, '')
-    .replace(/[^\p{L}\p{N}%]+$/u, '')
-  return /[\p{L}\p{N}]/u.test(c) ? c : ''
+  let c = ''
+  let hasWord = false
+  for (const ch of t) {
+    if (isWordChar(ch)) {
+      c += ch
+      hasWord = true
+    } else if (TOKEN_EXTRA.includes(ch)) c += ch
+  }
+  if (!hasWord) return ''
+  let a = 0
+  let b = c.length
+  while (a < b && !isWordChar(c[a])) a++
+  while (b > a && !isWordChar(c[b - 1]) && c[b - 1] !== '%') b--
+  return c.slice(a, b)
 }
 
 /** Lowercase name text made of cleaned words. */
 function cleanName(text: string): string {
-  return text.toLowerCase().split(' ').map(cleanToken).filter(Boolean).join(' ')
-}
-
-function isDescriptorToken(t: string): boolean {
-  if (INCH_RE.test(t)) return true
-  if (!t.includes('-')) return false
-  const parts = t.split('-').filter(Boolean)
-  return parts.length > 0 && parts.every((p) => DESCRIPTORS.has(p))
+  const out: string[] = []
+  for (const t of text.toLowerCase().split(' ')) {
+    const c = cleanToken(t)
+    if (c) out.push(c)
+  }
+  return out.join(' ')
 }
 
 /**
- * Name words with prep and size words split off. words is empty when
- * nothing but descriptors and connectives remain.
+ * Name words with prep and size words split off (see PREP_WORDS). words is
+ * empty when nothing but prep words and connectives remain.
  */
 function processName(text: string): { words: string[]; dropped: string[] } {
   const tokens = cleanName(text).split(' ').filter(Boolean)
-  const hyphenDropped: string[] = []
+  const compoundDropped: string[] = []
   const rest: string[] = []
-  for (const t of tokens) (isDescriptorToken(t) ? hyphenDropped : rest).push(t)
-  const { kept, dropped } = splitDescriptors(rest)
+  for (const t of tokens) (isInchToken(t) || isPrepCompound(t) ? compoundDropped : rest).push(t)
+  const { kept, dropped } = splitPrepWords(rest)
   const words = trimConnectives(kept)
   if (words.length === 0 || words.every((w) => CONNECTIVES.has(w))) return { words: [], dropped: [] }
-  return { words, dropped: [...hyphenDropped, ...dropped] }
+  return { words, dropped: [...compoundDropped, ...dropped] }
 }
 
-const CONNECTIVES = new Set(['and', 'or', 'of', 'plus', 'with', '&', 'a', 'an', 'the'])
+/** "Eggs x2", "eggs × 2": a trailing multiplier. Character scan from the end. */
+function trailingMultiplier(head: string): { count: number; rest: string } | null {
+  let i = head.length
+  while (i > 0 && head[i - 1] === ' ') i--
+  const digitsEnd = i
+  while (i > 0 && i > digitsEnd - 4 && head[i - 1] >= '0' && head[i - 1] <= '9') i--
+  if (i === digitsEnd || (i > 0 && head[i - 1] >= '0' && head[i - 1] <= '9')) return null
+  const count = Number(head.slice(i, digitsEnd))
+  if (i > 0 && head[i - 1] === ' ') i--
+  const x = head[i - 1]
+  if (x !== 'x' && x !== 'X' && x !== '×') return null
+  i--
+  if (i === 0 || head[i - 1] !== ' ' || count <= 0) return null
+  return { count, rest: head.slice(0, i).trim() }
+}
+
+/** Vague amounts: no quantity, the phrase goes to the note. */
+const VAGUE_RE =
+  /(a little bit of|a little|a splash of|a splash|a knob of|a knob|a drizzle of|a drizzle|a squeeze of|a squeeze|a sprinkle of|a sprinkling of|a bit of|a few|some|several|a good amount of)(?= |$)/iy
+
+/** Count units that mean "one" with no amount before them: "Pinch of salt" (but not "can of beans"). */
+const LONE_UNITS = new Set<CanonicalUnit>(['pinch', 'dash', 'handful', 'sprig', 'bunch'])
 
 /** Trailing words that are really the unit ("3 garlic cloves"). */
 const TRAILING_UNITS = new Set<CanonicalUnit>(['clove', 'stalk', 'sprig'])
@@ -370,7 +457,7 @@ const TRAILING_UNITS = new Set<CanonicalUnit>(['clove', 'stalk', 'sprig'])
 // ---------------------------------------------------------------------------
 
 function blank(raw: string): ParsedIngredient {
-  return { quantity: null, unit: null, item: raw.trim(), raw }
+  return { quantity: null, unit: null, item: raw.slice(0, MAX_LINE_LENGTH).trim(), raw }
 }
 
 /** Parse one ingredient line. Never throws. */
@@ -395,6 +482,12 @@ function parse(raw: string, options: ParseOptions): ParsedIngredient {
 
   const lead: string[] = []
   let pos = 0
+
+  // "1. 2 cups rice", "3) 1 onion", "2. Salt": a list number before the line.
+  const numbering = /\d{1,2}[.)] /y
+  if (numbering.exec(s) && (readAmount(s, numbering.lastIndex) || /[\p{L}(]/u.test(s[numbering.lastIndex] ?? ''))) {
+    pos = numbering.lastIndex
+  }
 
   // "Juice of 1 lemon", "zest of 2 limes": the fruit is the ingredient.
   const juice = /(?:the )?((?:finely )?(?:grated )?(?:juice and zest|zest and juice|juice|zest)) of /iy
@@ -423,10 +516,23 @@ function parse(raw: string, options: ParseOptions): ParsedIngredient {
   let unitText = ''
   let packNote = ''
   let rangeNote = ''
+  let dualNote = ''
   const modifierNotes: string[] = []
 
-  const amount = readAmount(s, pos)
-  if (amount) {
+  VAGUE_RE.lastIndex = pos
+  const vague = VAGUE_RE.exec(s)
+  const amount = vague ? null : readAmount(s, pos)
+  if (vague) {
+    // "a few sprigs of thyme": the unit belongs to the vague phrase.
+    let end = VAGUE_RE.lastIndex
+    const u = readUnit(s, end)
+    if (u) end = u.end
+    lead.push(s.slice(pos, end).replace(/ of$/i, '').trim().toLowerCase())
+    pos = end
+    const of = / of(?= )/iy
+    of.lastIndex = pos
+    if (of.exec(s)) pos = of.lastIndex
+  } else if (amount) {
     quantity = amount.value
     quantityMax = amount.max
     if (amount.max !== undefined) rangeNote = s.slice(amount.start, amount.end).trim()
@@ -439,6 +545,10 @@ function parse(raw: string, options: ParseOptions): ParsedIngredient {
       packNote = s.slice(amount.start, pack.end).trim()
       pos = pack.end
     } else {
+      // "2x eggs", "2 x eggs"
+      const times = / ?[x×](?= )/iy
+      times.lastIndex = pos
+      if (times.exec(s)) pos = times.lastIndex
       let mu = readModifiedUnit(s, pos)
       // "1 (2-inch) piece ginger": a non-size parenthesis between amount and unit.
       if (!mu) {
@@ -476,17 +586,30 @@ function parse(raw: string, options: ParseOptions): ParsedIngredient {
             pos = size.end
           }
         }
-        // "1 cup plus 2 tbsp"
-        const plus = / ?(?:plus|\+) ?/iy
-        plus.lastIndex = pos
-        if (unit !== null && isMeasure(unit) && plus.exec(s)) {
-          const amt2 = readAmount(s, plus.lastIndex)
+        // "1 cup plus 2 tbsp", "1 lb 4 oz", "1 cup + 1 tbsp + 1 tsp"
+        for (let k = 0; k < 4 && unit !== null && isMeasure(unit); k++) {
+          const sep = / ?(?:(?:plus|\+|and) ?)?/iy
+          sep.lastIndex = pos
+          sep.exec(s)
+          const p2 = skipSpaces(s, sep.lastIndex)
+          if (!/[\d.]/.test(s[p2] ?? '')) break
+          const amt2 = readAmount(s, p2)
           const u2 = amt2 ? readUnit(s, amt2.end) : null
           const add = amt2 && u2 ? convertQuantity(amt2.value, u2.unit, unit) : null
-          if (amt2 && u2 && add !== null) {
-            quantity += add
-            if (quantityMax !== undefined) quantityMax += add
-            pos = u2.end
+          if (!amt2 || !u2 || add === null) break
+          quantity += add
+          if (quantityMax !== undefined) quantityMax += add
+          pos = u2.end
+        }
+        // "200g/7oz", "1 tbsp / 15ml": keep the first, note the alternative.
+        const slash = / ?\/ ?/y
+        slash.lastIndex = pos
+        if (slash.exec(s)) {
+          const alt = readAmount(s, slash.lastIndex)
+          const altUnit = alt ? readUnit(s, alt.end, true) : null
+          if (alt && altUnit) {
+            dualNote = s.slice(alt.start, altUnit.end).trim()
+            pos = altUnit.end
           }
         }
       }
@@ -503,7 +626,7 @@ function parse(raw: string, options: ParseOptions): ParsedIngredient {
     // "Pinch of salt", "Handful of spinach": the unit word alone means one.
     const u = readUnit(s, pos)
     const of = / of /iy
-    if (u && unitFamily(u.unit) === 'count') {
+    if (u && LONE_UNITS.has(u.unit)) {
       of.lastIndex = u.end
       if (of.exec(s)) {
         quantity = 1
@@ -515,7 +638,7 @@ function parse(raw: string, options: ParseOptions): ParsedIngredient {
   }
 
   // Skip "of" and an article after the amount ("2 cups of flour", "1/2 a lemon").
-  if (quantity !== null) {
+  if (quantity !== null && !vague) {
     const of = / ?(?:of|a|an)(?= )/iy
     of.lastIndex = pos
     if (of.exec(s)) pos = of.lastIndex
@@ -538,6 +661,15 @@ function parse(raw: string, options: ParseOptions): ParsedIngredient {
     const at = Math.max(0, cut - 1)
     cutNote = head.slice(at).trim().replace(/^-\s*/, '')
     head = head.slice(0, at).trim()
+  }
+
+  // "Eggs x2"
+  if (quantity === null) {
+    const mult = trailingMultiplier(head)
+    if (mult && mult.rest) {
+      quantity = mult.count
+      head = mult.rest
+    }
   }
 
   const name = processName(head)
@@ -575,14 +707,14 @@ function parse(raw: string, options: ParseOptions): ParsedIngredient {
   }
   if (!item) return blank(raw)
 
-  const note = [...lead, packNote, packNote ? '' : rangeNote, descriptorNote, parenNote, cutNote, tailNote]
+  const note = [...lead, packNote, packNote ? '' : rangeNote, dualNote, descriptorNote, parenNote, cutNote, tailNote]
     .map((n) => n.trim())
     .filter((n) => /[\p{L}\p{N}]/u.test(n))
     .join(', ')
 
   const out: ParsedIngredient = { quantity, unit, item, raw }
   if (note) out.note = note
-  if (/\boptional\b/i.test(raw)) out.optional = true
+  if (/\boptional\b/i.test(s)) out.optional = true
   if (quantityMax !== undefined) out.quantityMax = quantityMax
   return out
 }
@@ -617,16 +749,44 @@ export function parseRecipeIngredient(input: IngredientInput | string | null | u
 }
 
 /**
- * The stable key of an ingredient for pantry matching and grocery merging:
- * the line is parsed, then its item normalised (singular, synonyms, no prep
- * words). For a plain name with no amount, commas or parentheses this equals
- * normalizeIngredientName(name), which is also the pantry name_key.
+ * The MATCH key of a recipe ingredient (line or stored object): the line is
+ * parsed, then its item passed to normalizeIngredientName. For matching and
+ * grocery merging only; never store it (see normalize.ts). Versioned by
+ * INGREDIENT_KEY_VERSION.match.
  *
- *   ingredientKey('3 scallions, thinly sliced') === 'green onion'
- *   ingredientKey({ item: 'Tomatoes', quantity: '2', unit: '' }) === 'tomato'
+ * For a plain name that does not start with an amount or unit and has no
+ * comma, parentheses, "or" alternative or trailing phrase such as "to
+ * taste", this equals normalizeIngredientName(name) (the tests check it on
+ * a fixture list, including "half and half" and "five spice powder").
+ *
+ *   ingredientMatchKey('3 scallions, thinly sliced') === 'green onion'
+ *   ingredientMatchKey({ item: 'Tomatoes', quantity: '2', unit: '' }) === 'tomato'
  */
-export function ingredientKey(input: IngredientInput | string | null | undefined): string {
+export function ingredientMatchKey(input: IngredientInput | string | null | undefined): string {
   return normalizeIngredientName(parseRecipeIngredient(input).item)
+}
+
+/** Alias of ingredientMatchKey. */
+export const ingredientKey = ingredientMatchKey
+
+/**
+ * The pantry coverage rule (see normalize.ts): true when the pantry item
+ * named pantryName covers the recipe ingredient.
+ *
+ *   pantryCoversIngredient('Large eggs', '2 eggs') === true
+ *   pantryCoversIngredient('Kosher salt', 'salt') === true
+ *   pantryCoversIngredient('Salt', '1 tsp kosher salt') === false
+ *   pantryCoversIngredient('Tomatoes', '1 can diced tomatoes') === false
+ */
+export function pantryCoversIngredient(pantryName: string, recipe: IngredientInput | string | null | undefined): boolean {
+  const item = parseRecipeIngredient(recipe).item
+  const pantryStorage = ingredientStorageKey(pantryName)
+  const recipeStorage = ingredientStorageKey(item)
+  if (!pantryStorage || !recipeStorage) return false
+  if (pantryStorage === recipeStorage) return true
+  if (normalizeIngredientName(pantryName) !== normalizeIngredientName(item)) return false
+  const pantryWords = new Set(pantryStorage.split(' '))
+  return recipeStorage.split(' ').every((w) => pantryWords.has(w))
 }
 
 /**

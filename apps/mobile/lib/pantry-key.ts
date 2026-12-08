@@ -2,24 +2,27 @@
  * Pantry name keys and date keys.
  *
  * pantry_items.name_key is derived from the item's display name with
- * pantryNameKey(), never supplied by the user or trusted from a backup, and
- * is unique per household (UNIQUE (household_id, name_key)). Keys are for
- * comparison, not display.
+ * pantryNameKey(), never supplied by the user or trusted from a backup (the
+ * backup importer recomputes it), and is unique per household
+ * (UNIQUE (household_id, name_key)). Keys are for comparison, not display.
  *
- * pantryNameKey delegates to the shared ingredient normaliser
- * (normalizeIngredientName in @skylite/shared), the same function that
- * ingredientKey() applies to a parsed recipe line, so a pantry item and a
- * recipe ingredient that name the same thing get the same key: "Spring
- * onions" in the pantry matches "3 scallions, thinly sliced" in a recipe.
+ * pantryNameKey delegates to the shared STORAGE key (ingredientStorageKey in
+ * @skylite/shared), which is conservative: two names share a key only when
+ * they are the same product ("Spring onions" / "scallions"), never when a
+ * word changes the product ("ground ginger" / "fresh ginger", "kosher salt" /
+ * "sea salt"). Matching recipe lines against the pantry uses the separate
+ * match key and the coverage rule in pantryCoversIngredient.
+ *
+ * The key is versioned by INGREDIENT_KEY_VERSION.storage: a change to the
+ * algorithm bumps it and needs a migration that re-keys pantry_items.
  */
-import { normalizeIngredientName } from '@skylite/shared'
+import { ingredientStorageKey } from '@skylite/shared'
 
 /**
  * The pantry key of a name: diacritics removed, lowercase, apostrophes
  * dropped, any other punctuation treated as a space, whitespace collapsed,
- * each word singularised, synonyms mapped to one name and prep or size words
- * (fresh, large, chopped...) dropped. '' when the name has no letters or
- * digits.
+ * each word singularised and true synonyms mapped to one name. '' when the
+ * name has no letters or digits.
  *
  *   pantryNameKey('  Brown   EGGS ') === 'brown egg'
  *   pantryNameKey('Jalapeños') === pantryNameKey('jalapeno')
@@ -28,7 +31,7 @@ import { normalizeIngredientName } from '@skylite/shared'
  *   pantryNameKey('Scallions') === 'green onion'
  */
 export function pantryNameKey(name: string): string {
-  return normalizeIngredientName(name)
+  return ingredientStorageKey(name)
 }
 
 const DATE_KEY_RE = /^(\d{4})-(\d{2})-(\d{2})$/

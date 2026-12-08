@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ingredientKey, normalizeIngredientName } from '@skylite/shared'
+import { ingredientStorageKey, pantryCoversIngredient } from '@skylite/shared'
 import { assertDateKey, isDateKey, pantryNameKey } from './pantry-key'
 
 describe('pantryNameKey', () => {
@@ -62,37 +62,36 @@ describe('pantryNameKey', () => {
   })
 })
 
-describe('pantryNameKey matches the shared ingredient key', () => {
-  // Plain pantry names (no amount, comma or parentheses): the pantry key and
-  // the key of the same text as a recipe line must be equal, or pantry
-  // matching silently misses.
+describe('pantryNameKey is the shared storage key', () => {
   const NAMES = [
-    'Eggs', 'Large eggs', 'Brown Eggs', 'Tomatoes', 'Cherry tomatoes', 'Potatoes', 'Berries',
-    'Blueberries', 'Bay leaves', 'Spring onions', 'Scallions', 'Green onion', 'Fresh coriander',
-    'Cilantro', 'Capsicum', 'Red bell pepper', 'Courgette', 'Zucchini', 'Aubergine', 'Chickpeas',
-    'Garbanzo beans', "Confectioners' sugar", 'Icing sugar', 'Powdered sugar', 'Plain flour',
-    'All-purpose flour', 'Caster sugar', 'Brown sugar', 'Double cream', 'Heavy cream', 'Kosher salt',
-    'Salt', 'Black pepper', 'Extra-virgin olive oil', 'Olive oil', 'Garlic', 'Garlic cloves',
-    'Ground beef', 'Ground cinnamon', 'Molasses', 'Hummus', 'Couscous', 'Asparagus', 'Lentils',
-    'Jalapeños', 'Crème fraîche', 'Greek yoghurt', 'Prawns', 'Rice', 'Brown rice', 'Oat milk',
-    'Milk', 'Butter', 'Unsalted butter', 'Chocolate chips', "Baker's chocolate", 'Half-and-half',
-    'Cookies', 'Pies', 'Peaches', 'Radishes', 'Avocados', 'Swiss cheese', 'Parmesan', 'Fresh basil',
-    'Dried oregano', 'Soy sauce', 'Honey',
+    'Eggs', 'Large eggs', 'Brown Eggs', 'Tomatoes', 'Diced tomatoes', 'Crushed tomatoes', 'Berries',
+    'Bay leaves', 'Spring onions', 'Scallions', 'Fresh coriander', 'Cilantro', 'Capsicum', 'Courgette',
+    'Aubergine', 'Garbanzo beans', "Confectioners' sugar", 'Plain flour', 'All-purpose flour',
+    'Kosher salt', 'Sea salt', 'Ground ginger', 'Fresh ginger', 'Ground mustard', 'Mustard',
+    'Crushed red pepper', 'Red pepper', 'Light brown sugar', 'Dark brown sugar', 'Fresh mozzarella',
+    'Shredded mozzarella', 'Molasses', 'Hummus', 'Jalapeños', 'Crème fraîche', "Baker's chocolate",
+    'Half-and-half', 'Five spice powder', 'Thick-cut bacon', 'Chillies', 'Kiwis',
   ]
 
   it.each(NAMES)('%s', (name) => {
     const key = pantryNameKey(name)
-    expect(key).toBe(normalizeIngredientName(name))
-    expect(key).toBe(ingredientKey(name))
+    expect(key).toBe(ingredientStorageKey(name))
     expect(pantryNameKey(key)).toBe(key)
   })
 
-  it('matches recipe lines to pantry items', () => {
-    expect(ingredientKey('3 scallions, thinly sliced')).toBe(pantryNameKey('Spring onions'))
-    expect(ingredientKey('2 (14 oz) cans diced tomatoes, drained')).toBe(pantryNameKey('Tomatoes'))
-    expect(ingredientKey('1/4 cup chopped fresh coriander')).toBe(pantryNameKey('Cilantro'))
-    expect(ingredientKey('2 large eggs, beaten')).toBe(pantryNameKey('Eggs'))
-    expect(ingredientKey({ item: 'flour', quantity: '2', unit: 'cups' })).toBe(pantryNameKey('Flour'))
+  it('never merges different products (the UNIQUE (household_id, name_key) constraint)', () => {
+    for (const [a, b] of [
+      ['ground ginger', 'fresh ginger'], ['ground mustard', 'mustard'], ['crushed red pepper', 'red pepper'],
+      ['diced tomatoes', 'tomatoes'], ['crushed tomatoes', 'tomatoes'], ['light brown sugar', 'dark brown sugar'],
+      ['kosher salt', 'sea salt'], ['fresh mozzarella', 'shredded mozzarella'],
+    ]) expect(pantryNameKey(a), `${a} / ${b}`).not.toBe(pantryNameKey(b))
+  })
+
+  it('the coverage rule matches recipe lines to pantry items', () => {
+    expect(pantryCoversIngredient('Spring onions', '3 scallions, thinly sliced')).toBe(true)
+    expect(pantryCoversIngredient('Eggs', '2 large eggs, beaten')).toBe(true)
+    expect(pantryCoversIngredient('Tomatoes', '2 (14 oz) cans diced tomatoes')).toBe(false)
+    expect(pantryCoversIngredient('Flour', { item: 'flour', quantity: '2', unit: 'cups' })).toBe(true)
   })
 })
 

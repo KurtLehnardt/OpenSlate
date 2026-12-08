@@ -2,6 +2,11 @@ import { describe, expect, it } from 'vitest'
 import {
   addMeasure,
   canonicalUnit,
+  ingredientMatchKey,
+  ingredientStorageKey,
+  INGREDIENT_KEY_VERSION,
+  MAX_LINE_LENGTH,
+  pantryCoversIngredient,
   convertQuantity,
   formatIngredient,
   formatQuantity,
@@ -91,7 +96,7 @@ const PARSE_CASES: Array<[string, Expected]> = [
   ['1–2 jalapeños, seeded', { quantity: 1, quantityMax: 2, unit: null, item: 'jalapeños' }],
 
   // Packs multiply out
-  ['2 (14 oz) cans diced tomatoes, drained', { quantity: 28, unit: 'oz', item: 'tomatoes', note: '2 (14 oz) cans, diced, drained' }],
+  ['2 (14 oz) cans diced tomatoes, drained', { quantity: 28, unit: 'oz', item: 'diced tomatoes', note: '2 (14 oz) cans, drained' }],
   ['(14 oz) can tomatoes', { quantity: 14, unit: 'oz', item: 'tomatoes' }],
   ['1 (15-ounce) can black beans, rinsed', { quantity: 15, unit: 'oz', item: 'black beans' }],
   ['1 14-oz can coconut milk', { quantity: 14, unit: 'oz', item: 'coconut milk', note: '1 14-oz can' }],
@@ -105,13 +110,14 @@ const PARSE_CASES: Array<[string, Expected]> = [
   // Prep words, descriptors, notes
   ['1 large onion, finely chopped', { quantity: 1, unit: null, item: 'onion', note: 'large, finely chopped' }],
   ['2 large eggs, beaten', { quantity: 2, item: 'eggs', note: 'large, beaten' }],
-  ['1 lb boneless skinless chicken breasts, cut into 1-inch pieces', { quantity: 1, unit: 'lb', item: 'chicken breasts', note: 'boneless skinless, cut into 1-inch pieces' }],
-  ['2 bone-in chicken thighs', { quantity: 2, item: 'chicken thighs', note: 'bone-in' }],
-  ['1/4 cup chopped fresh parsley', { quantity: 0.25, unit: 'cup', item: 'parsley', note: 'chopped fresh' }],
+  ['1 lb boneless skinless chicken breasts, cut into 1-inch pieces', { quantity: 1, unit: 'lb', item: 'boneless skinless chicken breasts', note: 'cut into 1-inch pieces' }],
+  ['2 bone-in chicken thighs', { quantity: 2, item: 'bone-in chicken thighs', note: undefined }],
+  ['1/4 cup chopped fresh parsley', { quantity: 0.25, unit: 'cup', item: 'fresh parsley', note: 'chopped' }],
+  ['2 fresh tomatoes, chopped', { quantity: 2, item: 'tomatoes', note: 'fresh, chopped' }],
   ['1 cup packed brown sugar', { quantity: 1, unit: 'cup', item: 'brown sugar', note: 'packed' }],
   ['1/2 cup butter, melted and cooled', { quantity: 0.5, unit: 'cup', item: 'butter', note: 'melted and cooled' }],
-  ['1 1/2 tsp ground cumin', { quantity: 1.5, unit: 'tsp', item: 'cumin', note: 'ground' }],
-  ['3 cups grated parmesan cheese, divided', { quantity: 3, unit: 'cup', item: 'parmesan cheese', note: 'grated, divided' }],
+  ['1 1/2 tsp ground cumin', { quantity: 1.5, unit: 'tsp', item: 'ground cumin', note: undefined }],
+  ['3 cups grated parmesan cheese, divided', { quantity: 3, unit: 'cup', item: 'grated parmesan cheese', note: 'divided' }],
   ['2 medium zucchini, sliced', { quantity: 2, item: 'zucchini', note: 'medium, sliced' }],
   ['1 heaping tbsp cocoa powder', { quantity: 1, unit: 'tbsp', item: 'cocoa powder', note: 'heaping' }],
   ['1 (2-inch) piece ginger, grated', { quantity: 1, unit: 'piece', item: 'ginger', note: '2-inch, grated' }],
@@ -127,8 +133,8 @@ const PARSE_CASES: Array<[string, Expected]> = [
   // No quantity, to taste, optional, for serving
   ['Salt and pepper to taste', { quantity: null, unit: null, item: 'salt and pepper', note: 'to taste' }],
   ['salt', { quantity: null, unit: null, item: 'salt', note: undefined }],
-  ['Freshly ground black pepper', { quantity: null, item: 'black pepper', note: 'freshly ground' }],
-  ['fresh parsley, for garnish (optional)', { quantity: null, item: 'parsley', optional: true }],
+  ['Freshly ground black pepper', { quantity: null, item: 'ground black pepper', note: 'freshly' }],
+  ['fresh parsley, for garnish (optional)', { quantity: null, item: 'fresh parsley', optional: true }],
   ['1/2 cup walnuts (optional)', { quantity: 0.5, unit: 'cup', item: 'walnuts', note: 'optional', optional: true }],
   ['Optional: 1 tsp chili flakes', { optional: true }],
   ['Lime wedges, for serving', { quantity: null, item: 'lime wedges', note: 'for serving' }],
@@ -149,7 +155,7 @@ const PARSE_CASES: Array<[string, Expected]> = [
   ['400 ml tin coconut milk', { quantity: 400, unit: 'ml', item: 'coconut milk', note: '400 ml tin' }],
   ['1 tbsp harissa', { quantity: 1, unit: 'tbsp', item: 'harissa' }],
   ['150g couscous', { quantity: 150, unit: 'g', item: 'couscous' }],
-  ['2 cups cooked quinoa', { quantity: 2, unit: 'cup', item: 'quinoa', note: 'cooked' }],
+  ['2 cups cooked quinoa', { quantity: 2, unit: 'cup', item: 'cooked quinoa' }],
   ['1 tbsp miso paste', { quantity: 1, unit: 'tbsp', item: 'miso paste' }],
   ['2 tsp herbes de Provence', { quantity: 2, unit: 'tsp', item: 'herbes de provence' }],
   ['4 Jalapeños', { quantity: 4, item: 'jalapeños' }],
@@ -250,7 +256,8 @@ describe('singularizeWord', () => {
     ['boxes', 'box'], ['glasses', 'glass'], ['quiches', 'quiche'], ['cheeses', 'cheese'],
     ['sauces', 'sauce'], ['eggs', 'egg'], ['lentils', 'lentil'], ['chickpeas', 'chickpea'],
     ['peas', 'pea'], ['chilies', 'chili'], ['chillies', 'chili'], ['avocados', 'avocado'],
-    ['oats', 'oat'],
+    ['oats', 'oat'], ['kiwis', 'kiwi'], ['salamis', 'salami'], ['paninis', 'panini'],
+    ['chiles', 'chili'], ['sloes', 'sloe'], ['raviolis', 'ravioli'],
   ])('%s -> %s', (plural, single) => {
     expect(singularizeWord(plural)).toBe(single)
     expect(singularizeWord(single)).toBe(single)
@@ -292,12 +299,17 @@ describe('normalizeIngredientName and ingredientKey', () => {
     ['extra-virgin olive oil', 'olive oil'],
     ['garlic cloves', 'garlic'],
     ['ground beef', 'ground beef'],
-    ['ground cinnamon', 'cinnamon'],
+    ['ground cinnamon', 'ground cinnamon'],
     ['Jalapeños', 'jalapeno'],
     ['Crème fraîche', 'creme fraiche'],
     ['bay leaves', 'bay leaf'],
     ['medium grain rice', 'medium grain rice'],
-    ['finely chopped fresh parsley', 'parsley'],
+    ['finely chopped fresh parsley', 'fresh parsley'],
+    ['finely chopped onion', 'onion'],
+    ['thick-cut bacon', 'thick-cut bacon'],
+    ['half-and-half', 'half and half'],
+    ['pecan halves', 'pecan'],
+    ['broccoli florets', 'broccoli'],
     ['molasses', 'molasses'],
     ['Hummus', 'hummus'],
     ['', ''],
@@ -309,15 +321,15 @@ describe('normalizeIngredientName and ingredientKey', () => {
 
   it.each([
     ['3 scallions, thinly sliced', 'green onion'],
-    ['2 (14 oz) cans diced tomatoes, drained', 'tomato'],
+    ['2 (14 oz) cans diced tomatoes, drained', 'diced tomato'],
     ['1/4 cup chopped fresh coriander', 'cilantro'],
     ['2-3 cloves garlic, minced', 'garlic'],
     ['3 garlic cloves', 'garlic'],
     ['1 cup packed light brown sugar', 'brown sugar'],
     ['2 cups plain flour, sifted', 'all purpose flour'],
-    ['Freshly ground black pepper', 'black pepper'],
+    ['Freshly ground black pepper', 'ground black pepper'],
     ['1 lb ground beef', 'ground beef'],
-    ['1 tsp ground cumin', 'cumin'],
+    ['1 tsp ground cumin', 'ground cumin'],
     ['2 Large Eggs', 'egg'],
     ['2 courgettes, grated', 'zucchini'],
   ])('ingredientKey(%j) === %j', (line, key) => {
@@ -485,7 +497,7 @@ describe('formatQuantity', () => {
   })
 
   it('formatIngredient writes a parsable line', () => {
-    expect(formatIngredient(parseIngredientLine('2 (14 oz) cans diced tomatoes, drained'))).toBe('28 oz tomatoes, 2 (14 oz) cans, diced, drained')
+    expect(formatIngredient(parseIngredientLine('2 (14 oz) cans diced tomatoes, drained'))).toBe('28 oz diced tomatoes, 2 (14 oz) cans, drained')
     expect(formatIngredient(parseIngredientLine('salt'))).toBe('salt')
   })
 })
@@ -527,17 +539,25 @@ const REALISTIC = PARSE_CASES.map(([line]) => line)
 /** Plausible lines from a small grammar: amount, unit, descriptors, name, parenthesis, tail, stray noise. */
 const G = {
   qty: ['', '1', '2', '3', '1/2', '1 1/2', '½', '1¼', '¾', '2-3', '0.5', '1.25', 'a', 'one', 'two', '1 to 2', '12', '250', '1,5'],
-  unit: ['', '', 'cup', 'cups', 'tbsp', 'Tbsp.', 'T', 'tsp', 't', 'oz', 'fl oz', 'lb', 'lbs', 'g', 'kg', 'ml', 'l', 'can', 'cans', '(14 oz) can', '14-oz can', 'clove', 'cloves', 'pinch', 'bunch', 'sprigs', 'slices', 'stick', 'large', 'heaping tbsp'],
-  desc: ['', '', 'chopped', 'fresh', 'large', 'finely chopped', 'ground', 'packed', 'boneless skinless', 'small', 'diced', 'melted', 'extra-large'],
-  name: ['flour', 'all-purpose flour', 'sugar', 'brown sugar', 'tomatoes', 'cherry tomatoes', 'garlic', 'onion', 'red onions', 'chicken breasts', 'beef', 'cumin', 'scallions', 'coriander', 'olive oil', 'eggs', 'butter', 'milk', 'black beans', 'bay leaves', 'parsley', 'salt', 'black pepper', 'molasses', 'hummus', 'jalapeños', 'crème fraîche', 'rice', 'coconut milk', 'garlic cloves', 'celery stalks', 'lemon', 'zucchini', 'whole cloves', 'water'],
-  paren: ['', '', '', '(optional)', '(about 2 cups)', '(14 oz)', '(long grain)', '(see note)'],
+  unit: ['', '', 'cup', 'cups', 'tbsp', 'Tbsp.', 'T', 'tsp', 't', 'oz', 'fl oz', 'lb', 'lbs', 'g', 'kg', 'ml', 'l', 'can', 'cans', '(14 oz) can', '14-oz can', 'clove', 'cloves', 'pinch', 'bunch', 'sprigs', 'slices', 'stick', 'large', 'heaping tbsp', 'g/7oz', 'lb 4 oz', 'cup + 1 tbsp', 'tbsp / 15 ml'],
+  desc: ['', '', 'chopped', 'fresh', 'large', 'finely chopped', 'ground', 'packed', 'boneless skinless', 'small', 'diced', 'melted', 'extra-large', 'crushed', 'shredded', 'thick-cut'],
+  name: ['flour', 'all-purpose flour', 'sugar', 'brown sugar', 'tomatoes', 'cherry tomatoes', 'garlic', 'onion', 'red onions', 'chicken breasts', 'beef', 'cumin', 'scallions', 'coriander', 'olive oil', 'eggs', 'butter', 'milk', 'black beans', 'bay leaves', 'parsley', 'salt', 'black pepper', 'molasses', 'hummus', 'jalapeños', 'crème fraîche', 'rice', 'coconut milk', 'garlic cloves', 'celery stalks', 'lemon', 'zucchini', 'whole cloves', 'water', 'half and half', 'five spice powder', 'pecan halves', 'kiwis', 'ginger', 'mozzarella', 'bacon'],
+  paren: ['', '', '', '(optional)', '(about 2 cups)', '(14 oz)', '(long grain)', '(see note)', '(240ml)'],
   tail: ['', '', ', chopped', ', divided', ', to taste', ', for serving', ', drained and rinsed', ', cut into 1-inch pieces', ', optional', ' to taste', ' for garnish', ' or margarine'],
   noise: ['', '', '', '', '•', '~', '*', '.', '▢', '  ', '\t'],
+  vague: ['a little', 'some', 'a few', 'a splash of', 'a knob of'],
 }
 
 function grammarLine(r: () => number): string {
   const pick = (a: readonly string[]) => a[Math.floor(r() * a.length)]
-  return [pick(G.noise), pick(G.qty), pick(G.unit), pick(G.desc), pick(G.name), pick(G.paren)].join(' ') + pick(G.tail) + pick(G.noise)
+  const shape = r()
+  // Vague amounts take no unit; a trailing multiplier takes no amount.
+  if (shape < 0.1) return [pick(G.noise), pick(G.vague), pick(G.desc), pick(G.name), pick(G.paren)].join(' ') + pick(G.tail) + pick(G.noise)
+  if (shape < 0.15) return [pick(G.noise), pick(G.desc), pick(G.name), pick(G.paren), 'x2'].join(' ')
+  if (shape < 0.2) return [pick(G.noise), '1.', pick(G.qty), pick(G.unit), pick(G.name)].join(' ')
+  const qty = pick(G.qty)
+  const unit = qty ? pick(G.unit) : ''
+  return [pick(G.noise), qty, unit, pick(G.desc), pick(G.name), pick(G.paren)].join(' ') + pick(G.tail) + pick(G.noise)
 }
 
 describe('properties', () => {
@@ -591,23 +611,278 @@ describe('properties', () => {
     expect(perLine).toBeLessThan(1)
   })
 
-  it('has no catastrophic backtracking on 10 KB adversarial lines', () => {
-    const size = 10 * 1024
+  it.each([10 * 1024, 100 * 1024])('has no catastrophic backtracking on %i-char adversarial input', (size) => {
     const fill = (unit: string) => unit.repeat(Math.ceil(size / unit.length)).slice(0, size)
     const adversarial = [
-      fill('('), fill(')'), fill('1 '), fill('/'), fill('1/'), fill('1-'), fill('1 1/'), fill('1,'),
-      fill('1.'), fill('a '), fill('of '), fill(' '), fill('x'), fill('1x'), fill('fl '), fill('fl. oz'),
-      fill('(1 '), fill('1 (14 oz) '), fill('½'), fill('- '), fill(', '), fill('chopped '), fill('to '),
-      `1${fill('0')}`, `${fill('1 ')}cup flour`, `1 cup ${fill('(')}flour`, fill('é'), fill('ab-'),
+      fill('-'), fill('.'), fill("'"), fill('&'), fill('/'), fill('('), fill(')'), fill(' '), fill('1 '),
+      fill('1/'), fill('1-'), fill('1 1/'), fill('1,'), fill('1.'), fill('a '), fill('of '), fill('x'), fill('1x'),
+      fill('fl '), fill('fl. oz'), fill('(1 '), fill('1 (14 oz) '), fill('½'), fill('- '), fill(', '),
+      fill('chopped '), fill('to '), fill('é'), fill('ab-'), fill('-.'), fill("'&/"), fill('a-'), fill('%'),
+      `a${fill('-')}a`, `a${fill('.')}a`, `a${fill("'")}a`, `a${fill('&')}a`, `a${fill('/')}a`, `a${fill('(')}a`,
+      `1${fill('0')}`, `${fill('1 ')}cup flour`, `1 cup ${fill('(')}flour`, `1 cup ${fill('-')}x flour`,
+      `1 cup a${fill('-')}a`, `eggs ${fill(' ')}x2`, `${fill('a')}s`, `${fill('half ')}and half`,
     ]
     for (const line of adversarial) {
       const start = performance.now()
       parseIngredientLine(line)
       parseIngredientLine(line, { ocrRepair: true })
-      ingredientKey(line)
+      ingredientMatchKey(line)
+      ingredientStorageKey(line)
+      normalizeIngredientName(line)
+      canonicalUnit(line)
+      pantryCoversIngredient(line, line)
       const ms = performance.now() - start
       expect(ms, JSON.stringify(line.slice(0, 12))).toBeLessThan(50)
     }
+  })
+
+  it('parses only the first MAX_LINE_LENGTH characters but keeps raw whole', () => {
+    const line = `2 cups flour ${'x'.repeat(5000)}`
+    const got = parseIngredientLine(line)
+    expect(MAX_LINE_LENGTH).toBe(1000)
+    expect(got.raw).toBe(line)
+    expect(got.quantity).toBe(2)
+    expect(got.item.length).toBeLessThanOrEqual(MAX_LINE_LENGTH)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Storage key versus match key
+
+describe('ingredientStorageKey (pantry identity)', () => {
+  // Every pair names two different products, so a pantry may hold both:
+  // their storage keys must differ (pantry_items is UNIQUE on name_key).
+  const DISTINCT: Array<[string, string]> = [
+    // Collisions the review found
+    ['ground ginger', 'fresh ginger'],
+    ['ground mustard', 'mustard'],
+    ['crushed red pepper', 'red pepper'],
+    ['diced tomatoes', 'tomatoes'],
+    ['crushed tomatoes', 'tomatoes'],
+    ['light brown sugar', 'dark brown sugar'],
+    ['kosher salt', 'sea salt'],
+    ['fresh mozzarella', 'shredded mozzarella'],
+    // More realistic pairs
+    ['dried oregano', 'fresh oregano'],
+    ['smoked paprika', 'paprika'],
+    ['sweet paprika', 'smoked paprika'],
+    ['unsalted butter', 'salted butter'],
+    ['whole milk', 'skim milk'],
+    ['brown rice', 'white rice'],
+    ['cooked rice', 'rice'],
+    ['rolled oats', 'steel cut oats'],
+    ['dark chocolate', 'milk chocolate'],
+    ['coconut milk', 'milk'],
+    ['almond milk', 'oat milk'],
+    ['sour cream', 'heavy cream'],
+    ['double cream', 'heavy cream'],
+    ['cream cheese', 'cream'],
+    ['red onion', 'onion'],
+    ['garlic powder', 'garlic'],
+    ['onion powder', 'onion'],
+    ['chicken breast', 'chicken thigh'],
+    ['ground beef', 'beef'],
+    ['ground turkey', 'turkey'],
+    ['chicken stock', 'chicken broth'],
+    ['black beans', 'kidney beans'],
+    ['tomato paste', 'tomato sauce'],
+    ['lemon juice', 'lemon'],
+    ['baking powder', 'baking soda'],
+    ['bread flour', 'all-purpose flour'],
+    ['self-raising flour', 'plain flour'],
+    ['cornmeal', 'cornstarch'],
+    ['rice vinegar', 'white wine vinegar'],
+    ['dried cranberries', 'cranberries'],
+    ['frozen peas', 'peas'],
+    ['toasted sesame oil', 'sesame oil'],
+    ['sweetened condensed milk', 'evaporated milk'],
+    ['ground cinnamon', 'cinnamon sticks'],
+    ['whole cloves', 'ground cloves'],
+    ['extra-virgin olive oil', 'olive oil'],
+    ['grated parmesan', 'parmesan'],
+    ['boneless skinless chicken thighs', 'chicken thighs'],
+    ['large eggs', 'eggs'],
+    ['coriander seeds', 'cilantro'],
+  ]
+
+  it('has at least 38 distinct pairs', () => expect(DISTINCT.length).toBeGreaterThanOrEqual(38))
+
+  it.each(DISTINCT)('%s / %s stay distinct', (a, b) => {
+    expect(ingredientStorageKey(a)).not.toBe(ingredientStorageKey(b))
+  })
+
+  // True equivalents only: these must share a storage key.
+  it.each([
+    ['Scallions', 'green onion'], ['spring onions', 'green onions'], ['coriander leaves', 'cilantro'],
+    ['fresh coriander', 'cilantro'], ['garbanzo beans', 'chickpeas'], ['courgette', 'zucchini'],
+    ['aubergine', 'eggplant'], ['capsicum', 'bell pepper'], ["confectioners' sugar", 'icing sugar'],
+    ['plain flour', 'all-purpose flour'], ['caster sugar', 'superfine sugar'], ['yoghurt', 'yogurt'],
+    ['Tomatoes', 'tomato'], ['Berries', 'berry'], ['Jalapeños', 'jalapeno'], ['half-and-half', 'half and half'],
+    ['chillies', 'chiles'], ['garlic cloves', 'garlic'],
+  ])('%s = %s', (a, b) => {
+    expect(ingredientStorageKey(a)).toBe(ingredientStorageKey(b))
+  })
+
+  it('keeps product words, folds case, diacritics and punctuation', () => {
+    expect(ingredientStorageKey('  Kosher   SALT ')).toBe('kosher salt')
+    expect(ingredientStorageKey('Crème fraîche')).toBe('creme fraiche')
+    expect(ingredientStorageKey('Rice, white (long grain)')).toBe('rice white long grain')
+    expect(ingredientStorageKey('thick-cut bacon')).toBe('thick cut bacon')
+    expect(ingredientStorageKey('')).toBe('')
+    expect(ingredientStorageKey(null)).toBe('')
+  })
+
+  it('is idempotent', () => {
+    for (const [a, b] of DISTINCT) {
+      expect(ingredientStorageKey(ingredientStorageKey(a))).toBe(ingredientStorageKey(a))
+      expect(ingredientStorageKey(ingredientStorageKey(b))).toBe(ingredientStorageKey(b))
+    }
+  })
+})
+
+describe('match key', () => {
+  it('never drops ground, crushed, diced, shredded, or fresh before a herb, ginger or cheese', () => {
+    for (const [a, b] of [
+      ['ground ginger', 'ginger'], ['crushed red pepper', 'red pepper'], ['diced tomatoes', 'tomatoes'],
+      ['shredded mozzarella', 'mozzarella'], ['fresh ginger', 'ginger'], ['fresh basil', 'basil'],
+      ['fresh mozzarella', 'mozzarella'], ['ground mustard', 'mustard'], ['ground ginger', 'fresh ginger'],
+    ]) expect(normalizeIngredientName(a), `${a} / ${b}`).not.toBe(normalizeIngredientName(b))
+  })
+
+  it('folds near-equivalents and prep words', () => {
+    expect(normalizeIngredientName('kosher salt')).toBe('salt')
+    expect(normalizeIngredientName('light brown sugar')).toBe(normalizeIngredientName('dark brown sugar'))
+    expect(normalizeIngredientName('extra-virgin olive oil')).toBe('olive oil')
+    expect(normalizeIngredientName('double cream')).toBe('heavy cream')
+    expect(normalizeIngredientName('large finely chopped onions')).toBe('onion')
+    expect(normalizeIngredientName('fresh tomatoes')).toBe('tomato')
+  })
+
+  it('ingredientKey is ingredientMatchKey', () => {
+    expect(ingredientKey).toBe(ingredientMatchKey)
+  })
+
+  it('equals normalizeIngredientName for plain names (behavioural check of the documented claim)', () => {
+    const names = [
+      'Eggs', 'Large eggs', 'half and half', 'Half-and-half', 'five spice powder', 'Five-spice powder',
+      'seven grain bread', 'can of beans', 'Tomatoes', 'Spring onions', 'Kosher salt', 'ground ginger',
+      'fresh basil', 'thick-cut bacon', 'pecan halves', 'chillies', 'kiwis', 'sloes', 'All-purpose flour',
+      'Crème fraîche', 'Diced tomatoes', 'cherry tomatoes', 'bay leaves', 'pinch', 'one pot pasta',
+    ]
+    for (const n of names) expect(ingredientMatchKey(n), n).toBe(normalizeIngredientName(n))
+  })
+})
+
+describe('pantryCoversIngredient (P4/P6 coverage rule)', () => {
+  it.each<[string, string, boolean]>([
+    ['Eggs', '2 large eggs, beaten', true],
+    ['Large eggs', '2 eggs', true],
+    ['Spring onions', '3 scallions, thinly sliced', true],
+    ['Kosher salt', 'salt', true],
+    ['Salt', '1 tsp kosher salt', false],
+    ['Tomatoes', '2 (14 oz) cans diced tomatoes', false],
+    ['Diced tomatoes', '1 can (14 oz) diced tomatoes', true],
+    ['Ginger', '1 tsp ground ginger', false],
+    ['Ground ginger', '1 tbsp fresh ginger, grated', false],
+    ['Mozzarella', '1 cup shredded mozzarella', false],
+    ['Shredded mozzarella', '1 cup shredded mozzarella', true],
+    ['Light brown sugar', '1 cup packed brown sugar', true],
+    ['Brown sugar', '1 cup packed dark brown sugar', false],
+    ['Flour', '2 cups flour', true],
+    ['Plain flour', '2 cups all-purpose flour', true],
+    ['', 'salt', false],
+  ])('%j covers %j: %s', (pantry, line, covered) => {
+    expect(pantryCoversIngredient(pantry, line)).toBe(covered)
+  })
+})
+
+describe('key versions', () => {
+  it('starts at version 1 for both keys', () => {
+    expect(INGREDIENT_KEY_VERSION).toEqual({ storage: 1, match: 1 })
+  })
+
+  // Golden keys: if one of these changes, the key algorithm changed. Bump
+  // INGREDIENT_KEY_VERSION and add a re-key migration before updating them.
+  it.each([
+    ['Brown Eggs', 'brown egg', 'brown egg'],
+    ['Spring Onions', 'green onion', 'green onion'],
+    ['Kosher salt', 'kosher salt', 'salt'],
+    ['Diced tomatoes', 'diced tomato', 'diced tomato'],
+    ['Large eggs', 'large egg', 'egg'],
+    ['Chopped fresh basil', 'chopped fresh basil', 'fresh basil'],
+    ["Confectioners' sugar", 'powdered sugar', 'powdered sugar'],
+    ['Jalapeños', 'jalapeno', 'jalapeno'],
+  ])('%s -> storage %j, match %j', (name, storage, match) => {
+    expect(ingredientStorageKey(name)).toBe(storage)
+    expect(normalizeIngredientName(name)).toBe(match)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Review follow-ups: dual units, vague and compound amounts, multipliers, names
+
+describe('more line shapes', () => {
+  it.each<[string, Expected, string]>([
+    ['200g/7oz plain flour', { quantity: 200, unit: 'g', item: 'plain flour', note: '7oz' }, 'all purpose flour'],
+    ['200 g / 7 oz plain flour', { quantity: 200, unit: 'g', item: 'plain flour', note: '7 oz' }, 'all purpose flour'],
+    ['250ml/9fl oz double cream', { quantity: 250, unit: 'ml', item: 'double cream', note: '9fl oz' }, 'heavy cream'],
+    ['1 tbsp/15ml olive oil', { quantity: 1, unit: 'tbsp', item: 'olive oil', note: '15ml' }, 'olive oil'],
+    ['1 cup/240ml milk', { quantity: 1, unit: 'cup', item: 'milk', note: '240ml' }, 'milk'],
+    ['1 cup (240ml) milk', { quantity: 1, unit: 'cup', item: 'milk', note: '240ml' }, 'milk'],
+    ['a little oil', { quantity: null, unit: null, item: 'oil', note: 'a little' }, 'oil'],
+    ['a splash of milk', { quantity: null, unit: null, item: 'milk', note: 'a splash' }, 'milk'],
+    ['a knob of butter', { quantity: null, unit: null, item: 'butter', note: 'a knob' }, 'butter'],
+    ['a few sprigs of thyme', { quantity: null, unit: null, item: 'thyme', note: 'a few sprigs' }, 'thyme'],
+    ['some salt', { quantity: null, unit: null, item: 'salt', note: 'some' }, 'salt'],
+    ['a handful of spinach', { quantity: 1, unit: 'handful', item: 'spinach' }, 'spinach'],
+    ['a dash of hot sauce', { quantity: 1, unit: 'dash', item: 'hot sauce' }, 'hot sauce'],
+    ['1 lb 4 oz pork', { quantity: 1.25, unit: 'lb', item: 'pork' }, 'pork'],
+    ['1 cup + 1 tbsp + 1 tsp sugar', { quantity: 1 + 1 / 16 + 1 / 48, unit: 'cup', item: 'sugar' }, 'sugar'],
+    ['2x eggs', { quantity: 2, unit: null, item: 'eggs' }, 'egg'],
+    ['2 x eggs', { quantity: 2, unit: null, item: 'eggs' }, 'egg'],
+    ['Eggs x2', { quantity: 2, unit: null, item: 'eggs' }, 'egg'],
+    ['eggs × 2', { quantity: 2, unit: null, item: 'eggs' }, 'egg'],
+    ['half and half', { quantity: null, item: 'half and half' }, 'half and half'],
+    ['five spice powder', { quantity: null, item: 'five spice powder' }, 'five spice powder'],
+    ['seven grain bread', { quantity: null, item: 'seven grain bread' }, 'seven grain bread'],
+    ['can of beans', { quantity: null, unit: null, item: 'can of beans' }, 'can of bean'],
+    ['1 tsp five-spice powder', { quantity: 1, unit: 'tsp', item: 'five-spice powder' }, 'five spice powder'],
+    ['1. 2 cups rice', { quantity: 2, unit: 'cup', item: 'rice' }, 'rice'],
+    ['3) 1 onion', { quantity: 1, unit: null, item: 'onion' }, 'onion'],
+    ['1,250 g flour', { quantity: 1250, unit: 'g', item: 'flour' }, 'flour'],
+    ['1,25 kg flour', { quantity: 1.25, unit: 'kg', item: 'flour' }, 'flour'],
+    ['4 slices thick-cut bacon', { quantity: 4, unit: 'slice', item: 'thick-cut bacon' }, 'thick-cut bacon'],
+    ['1 cup pecan halves', { quantity: 1, unit: 'cup', item: 'pecan halves' }, 'pecan'],
+    ['3 kiwis', { quantity: 3, item: 'kiwis' }, 'kiwi'],
+    ['2 chiles, sliced', { quantity: 2, item: 'chiles' }, 'chili'],
+  ])('%s', (line, expected, key) => {
+    const got = parseIngredientLine(line)
+    for (const [k, v] of Object.entries(expected) as Array<[keyof Expected, unknown]>) {
+      if (k === 'quantity' && typeof v === 'number') expect(got.quantity, k).toBeCloseTo(v, 9)
+      else expect(got[k], k).toEqual(v)
+    }
+    expect(ingredientMatchKey(line)).toBe(key)
+  })
+})
+
+describe('guards', () => {
+  it('mergeQuantities treats non-finite, zero and negative amounts as unspecified', () => {
+    expect(mergeQuantities({ quantity: Number.NaN, unit: 'cup' }, { quantity: 1, unit: 'cup' })).toEqual([{ quantity: 1, unit: 'cup' }])
+    expect(mergeQuantities({ quantity: Infinity, unit: 'cup' }, { quantity: 2, unit: 'tbsp' })).toEqual([{ quantity: 2, unit: 'tbsp' }])
+    expect(mergeQuantities({ quantity: -1, unit: 'g' }, { quantity: 0, unit: 'g' })).toEqual([{ quantity: null, unit: 'g' }])
+  })
+
+  it('formatQuantity never prints exponent notation', () => {
+    for (const q of [1e21, 1e12, 1e-7, 5e-324, Number.MAX_VALUE, 123456789.123]) {
+      for (const u of [null, 'g', 'kg', 'cup', 'tsp'] as Array<CanonicalUnit | null>) {
+        expect(formatQuantity(q, u), `${q} ${u}`).not.toMatch(/e[+-]?\d/i)
+      }
+    }
+    expect(formatQuantity(1e-7, 'g')).toBe('0.1 g')
+  })
+
+  it('rejects absurd quantities while parsing', () => {
+    expect(parseIngredientLine(`${'9'.repeat(30)} g flour`).quantity).toBeNull()
   })
 })
 
