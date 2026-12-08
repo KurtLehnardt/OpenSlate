@@ -3,6 +3,7 @@
  * per-segment primary action and the member star chips. No react-native
  * import, so it stays unit-testable under plain node.
  */
+import { assignedIds } from './member-assign'
 
 export type TasksSegment = 'tasks' | 'rewards'
 
@@ -100,7 +101,14 @@ export function resolveMemberFilter(current: string | null, memberIds: readonly 
 
 interface FilterableTask {
   assigned_member_id: string | null
+  /** Every member of the task (schema v4); falls back to assigned_member_id when absent. */
+  memberIds?: readonly string[] | null
   category: string | null
+}
+
+/** True when `memberId` is one of the task's members (any of them, not only the first). */
+function hasMember(t: FilterableTask, memberId: string): boolean {
+  return assignedIds(t, t.assigned_member_id).includes(memberId)
 }
 
 /** Tasks matching the filter bar entry and the member chip together. */
@@ -110,9 +118,10 @@ export function filterTasks<T extends FilterableTask>(
   currentMemberId: string | null | undefined,
 ): T[] {
   let out = tasks.slice()
-  if (state.filter === 'mine') out = out.filter((t) => !!currentMemberId && t.assigned_member_id === currentMemberId)
+  if (state.filter === 'mine') out = out.filter((t) => !!currentMemberId && hasMember(t, currentMemberId))
   else if (state.filter !== 'all') out = out.filter((t) => t.category === state.filter)
-  if (state.memberId) out = out.filter((t) => t.assigned_member_id === state.memberId)
+  const memberId = state.memberId
+  if (memberId) out = out.filter((t) => hasMember(t, memberId))
   return out
 }
 

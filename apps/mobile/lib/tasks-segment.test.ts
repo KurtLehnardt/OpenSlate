@@ -143,3 +143,23 @@ describe('chip labels', () => {
     )
   })
 })
+
+describe('filterTasks with several members (schema v4)', () => {
+  const tasks = [
+    { id: 'a', assigned_member_id: 'ann', memberIds: ['ann', 'bo'], category: 'kitchen' },
+    { id: 'b', assigned_member_id: 'bo', memberIds: ['bo'], category: null },
+    { id: 'c', assigned_member_id: null, memberIds: [], category: 'kitchen' },
+    { id: 'd', assigned_member_id: 'cy', category: null }, // no memberIds: the legacy column counts
+  ]
+  const ids = (xs: { id: string }[]) => xs.map((x) => x.id)
+
+  it('a member chip matches every task that member is in, not only the first member', () => {
+    expect(ids(filterTasks(tasks, { filter: 'all', memberId: 'bo' }, null))).toEqual(['a', 'b'])
+    expect(ids(filterTasks(tasks, { filter: 'all', memberId: 'cy' }, null))).toEqual(['d'])
+  })
+
+  it("'mine' includes shared tasks, and combines with categories as before", () => {
+    expect(ids(filterTasks(tasks, { filter: 'mine', memberId: null }, 'bo'))).toEqual(['a', 'b'])
+    expect(ids(filterTasks(tasks, { filter: 'kitchen', memberId: 'bo' }, null))).toEqual(['a'])
+  })
+})
