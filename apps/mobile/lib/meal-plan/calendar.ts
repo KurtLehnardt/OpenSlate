@@ -52,9 +52,26 @@ function plainObject(v: unknown): Record<string, unknown> | null {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
 }
 
-/** The slot's 'HH:mm' from a households.settings object, or the default. Never throws. */
-export function mealSlotTime(settings: unknown, slot: MealSlot): string {
-  const times = plainObject(plainObject(plainObject(settings)?.meal_plan)?.meal_times)
+/**
+ * households.settings as the callers hold it: the decoded object, or the JSON
+ * text of it (the raw column). Text is parsed; text that is not JSON, and any
+ * other value, gives the default times.
+ */
+export type HouseholdSettings = object | string | null | undefined
+
+function settingsObject(settings: HouseholdSettings): object | null {
+  if (typeof settings !== 'string') return settings && typeof settings === 'object' ? settings : null
+  try {
+    const parsed: unknown = JSON.parse(settings)
+    return parsed && typeof parsed === 'object' ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+/** The slot's 'HH:mm' from a households.settings object (or its JSON text), or the default. Never throws. */
+export function mealSlotTime(settings: HouseholdSettings, slot: MealSlot): string {
+  const times = plainObject(plainObject(plainObject(settingsObject(settings))?.meal_plan)?.meal_times)
   const t = times && Object.prototype.hasOwnProperty.call(times, slot) ? times[slot] : undefined
   return typeof t === 'string' && HH_MM.test(t) ? t : DEFAULT_MEAL_TIMES[slot]
 }
@@ -103,11 +120,11 @@ export function mealEventTitle(meal: Pick<CalendarMeal, 'title' | 'meal_type'>):
 }
 
 /**
- * The calendar event of one meal. `settings` is households.settings (any
- * value: a missing or malformed meal_times gives the defaults). Throws when
- * `meal_type` is not a meal slot or `date` is not a real date.
+ * The calendar event of one meal. `settings` is households.settings, as the
+ * decoded object or its JSON text (a missing or malformed meal_times gives the
+ * defaults). Throws when `meal_type` is not a meal slot or `date` is not a real date.
  */
-export function mealCalendarEvent(meal: CalendarMeal, settings?: unknown): MealCalendarEvent {
+export function mealCalendarEvent(meal: CalendarMeal, settings?: HouseholdSettings): MealCalendarEvent {
   if (!isMealSlot(meal.meal_type)) {
     throw new Error(`mealCalendarEvent needs a meal_type of ${MEAL_SLOTS.join(', ')}; got ${JSON.stringify(meal.meal_type)}`)
   }
@@ -116,6 +133,6 @@ export function mealCalendarEvent(meal: CalendarMeal, settings?: unknown): MealC
 }
 
 /** `mealCalendarEvent` for each meal, in the same order. One bad meal throws, as a whole. */
-export function mealCalendarEvents(meals: readonly CalendarMeal[], settings?: unknown): MealCalendarEvent[] {
+export function mealCalendarEvents(meals: readonly CalendarMeal[], settings?: HouseholdSettings): MealCalendarEvent[] {
   return meals.map((m) => mealCalendarEvent(m, settings))
 }

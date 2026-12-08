@@ -37,7 +37,7 @@ describe('mealSlotTime', () => {
   it.each([
     ['undefined settings', undefined],
     ['null settings', null],
-    ['settings that is a string', 'x'],
+    ['settings that is a string that is not JSON', 'x'],
     ['settings that is an array', []],
     ['empty settings', {}],
     ['meal_plan without meal_times', { meal_plan: { slots: ['dinner'] } }],
@@ -56,6 +56,18 @@ describe('mealSlotTime', () => {
     ['an inherited property name', settingsWith(Object.create({ dinner: '19:00' }))],
   ])('falls back to the default for %s', (_name, settings) => {
     expect(mealSlotTime(settings, 'dinner')).toBe('18:00')
+  })
+
+  it('reads settings given as JSON text, as the raw column holds it', () => {
+    const text = JSON.stringify(settingsWith({ dinner: '19:30', snack: '16:00' }))
+    expect(mealSlotTime(text, 'dinner')).toBe('19:30')
+    expect(mealSlotTime(text, 'snack')).toBe('16:00')
+    expect(mealSlotTime(text, 'lunch')).toBe('12:00')
+    expect(mealCalendarEvent({ date: '2026-12-09', meal_type: 'dinner', title: 'X' }, text).start_time).toBe('2026-12-09T19:30:00')
+  })
+
+  it.each(['', 'not json', '"dinner"', '[]', '5', 'null', '{"meal_plan":'])('JSON text %j gives the defaults', (text) => {
+    expect(mealSlotTime(text, 'dinner')).toBe('18:00')
   })
 
   it('falls back per slot, keeping the valid ones', () => {
