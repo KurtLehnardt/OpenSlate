@@ -19,6 +19,7 @@
  *   - the title is the meal's title, trimmed, and a blank one becomes the slot
  *     name: mealEventTitle.
  * This file only takes the settings as an object or JSON text and maps meals.
+ * The household time zone is required: P6 must pass households.timezone.
  */
 import { isMealSlot, MEAL_SLOTS, mealEventTimes, mealEventTitle, mealSlotTime } from '../meal-event-time'
 
@@ -59,11 +60,17 @@ export interface MealCalendarEvent {
 /**
  * The calendar event of one meal. `settings` is households.settings, as the
  * decoded object or its JSON text (a missing or malformed meal_times gives the
- * defaults). `tz` is households.timezone: pass it so a slot time inside a DST
- * jump is resolved as upsertForMeal does; without it times are used as written.
- * Throws when `meal_type` is not a meal slot or `date` is not a real date.
+ * defaults). `tz` is REQUIRED: it is households.timezone, and P6 (apply.ts)
+ * must pass it, as wallclock.ts does for every other wall-clock call (there is
+ * no silent device-zone default). It is what resolves a slot time inside a DST
+ * jump the way upsertForMeal does, so an event never ends before it starts; an
+ * unknown zone name keeps the time as written. Throws when `tz` is missing or
+ * empty, `meal_type` is not a meal slot, or `date` is not a real date.
  */
-export function mealCalendarEvent(meal: CalendarMeal, settings?: HouseholdSettings, tz?: string): MealCalendarEvent {
+export function mealCalendarEvent(meal: CalendarMeal, settings: HouseholdSettings, tz: string): MealCalendarEvent {
+  if (typeof tz !== 'string' || tz === '') {
+    throw new Error(`mealCalendarEvent requires the household time zone (pass households.timezone); got ${JSON.stringify(tz)}`)
+  }
   if (!isMealSlot(meal.meal_type)) {
     throw new Error(`mealCalendarEvent needs a meal_type of ${MEAL_SLOTS.join(', ')}; got ${JSON.stringify(meal.meal_type)}`)
   }
@@ -72,6 +79,6 @@ export function mealCalendarEvent(meal: CalendarMeal, settings?: HouseholdSettin
 }
 
 /** `mealCalendarEvent` for each meal, in the same order. One bad meal throws, as a whole. */
-export function mealCalendarEvents(meals: readonly CalendarMeal[], settings?: HouseholdSettings, tz?: string): MealCalendarEvent[] {
+export function mealCalendarEvents(meals: readonly CalendarMeal[], settings: HouseholdSettings, tz: string): MealCalendarEvent[] {
   return meals.map((m) => mealCalendarEvent(m, settings, tz))
 }
