@@ -25,7 +25,7 @@ export const colors = {
   accentLight: '#EEF2FF',
 
   /** Success green */
-  success: '#059669',
+  success: '#047857',
   successLight: '#ECFDF5',
 
   /** Warning amber */
@@ -47,6 +47,18 @@ export const colors = {
   textDisabled: '#D1D5DB',
   /** Text drawn on top of an accent-filled surface */
   textOnAccent: '#FFFFFF',
+  /** Text on a `danger` fill (destructive buttons). Picked per theme for 4.5:1. */
+  textOnDanger: '#FFFFFF',
+  /** Text on a `success` fill. */
+  textOnSuccess: '#FFFFFF',
+  /** Text on a `warning` fill. */
+  textOnWarning: '#050505',
+  /** Text or icon on a `taskComplete` fill. */
+  textOnTaskComplete: '#050505',
+  /** Danger as TEXT (errors, destructive labels) on page, card and its tint: 4.5:1. `danger` itself is a fill/icon color. */
+  dangerText: '#B91C1C',
+  /** Success as TEXT on page, card and its tint: 4.5:1. */
+  successText: '#047857',
 
   /** Background colors */
   background: '#F8F9FA',

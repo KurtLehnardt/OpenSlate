@@ -24,6 +24,16 @@ The parser returns `{ quantity, unit, item, note?, raw, optional?, quantityMax? 
 - **OCR repair** (`l cup` read as `1 cup`, `1O oz` read as `10 oz`) runs only when you pass `{ ocrRepair: true }`, because `l` is also the litre unit.
 - **Stored recipes:** `parseRecipeIngredient` accepts the mobile shape (the whole line in `item`) and the structured web shape (`{ item, quantity, unit }`).
 
+## Section headings: `isSectionHeader(line)`
+
+A recipe list sometimes holds headings (`For the sauce:`, `**Dough**`, `To serve`). They name a group, not an ingredient. `isSectionHeader` is deliberately narrow, because a real ingredient taken for a heading would silently go missing from the shopping list. A line with no digit and at least one letter is a heading only when:
+
+- it has heading markup: `**x**`, `__x__`, `~~x~~`, `# x`, `-- x --`, `=== x ===` (a single bullet, `- Sauce` or `* Sauce`, is not markup); or
+- it starts with the word `for` and the rest is plain words (`For the sauce:`, `For frying`), with or without a colon; or
+- it is a phrase that is never food: `to serve`, `to garnish`, `for serving`, `optional`, `ingredients`, `dry ingredients`, `assembly`...
+
+So bare `Sauce`, `Dressing`, `Frosting`, `Dough`, `Glaze`, `Icing`, `Crust`, `Batter`, `Marinade`, and `Sauce:`, `Salt:`, `Eggs:`, `Butter:`, `Water:`, `Cheese:` are ingredients. `parseIngredientLine` drops a trailing colon from the item (`Salt:` is item `Salt`). `parseIngredientLine` does not know the context, so it still parses a heading as a line; the meal planner is what sets headings aside (`RecipeCoverage.headings`): they never count for coverage or shopping, but the ingredient exclusion still reads their text.
+
 ## Name keys
 
 | Function | Version | Use |

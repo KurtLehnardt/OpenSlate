@@ -10,7 +10,7 @@ import {
   type LayoutChangeEvent,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
-import { useAppTheme } from '../../theme'
+import { useAppTheme, readableOnLoose, type Palette } from '../../theme'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { usePaneWidth } from '../layout/PaneWidthContext'
 import {
@@ -141,6 +141,7 @@ export default function MonthView({
     setGridHeight((prev) => (prev === h ? prev : h))
   }, [])
   const { accent, colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
   const translateX = useRef(new Animated.Value(0)).current
 
   const year = currentMonth.getFullYear()
@@ -445,7 +446,13 @@ export default function MonthView({
                       bar.continuesBefore ? ', continued from previous week' : ''
                     }${bar.continuesAfter ? ', continues next week' : ''}`}
                   >
-                    <Text style={[styles.multiDayBarText, { fontSize: smallFont }]} numberOfLines={1}>
+                    <Text
+                      style={[
+                        styles.multiDayBarText,
+                        { fontSize: smallFont, color: readableOnLoose(getEventColor(bar.event, accent)) },
+                      ]}
+                      numberOfLines={1}
+                    >
                       {bar.continuesBefore ? `… ${bar.event.title}` : bar.event.title}
                     </Text>
                   </TouchableOpacity>
@@ -505,7 +512,13 @@ export default function MonthView({
                             { backgroundColor: getEventColor(event, accent) },
                           ]}
                         >
-                          <Text style={styles.titleChipText} numberOfLines={1}>
+                          <Text
+                            style={[
+                              styles.titleChipText,
+                              { color: readableOnLoose(getEventColor(event, accent)) },
+                            ]}
+                            numberOfLines={1}
+                          >
                             {event.title}
                           </Text>
                         </View>
@@ -540,10 +553,10 @@ export default function MonthView({
   )
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
   },
   header: {
     flexDirection: 'row',
@@ -561,7 +574,7 @@ const styles = StyleSheet.create({
   monthTitle: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#111',
+    color: colors.textPrimary,
   },
   dayHeaders: {
     flexDirection: 'row',
@@ -575,7 +588,7 @@ const styles = StyleSheet.create({
   dayHeaderText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#666',
+    color: colors.textSecondary,
   },
   gridArea: {
     flex: 1,
@@ -608,7 +621,7 @@ const styles = StyleSheet.create({
   },
   multiDayBarText: {
     fontSize: 9,
-    color: '#fff',
+    color: colors.textOnAccent,
     fontWeight: '600',
   },
   dayCell: {
@@ -623,7 +636,7 @@ const styles = StyleSheet.create({
   dayNumber: {
     fontSize: 14,
     fontWeight: '500',
-    color: '#333',
+    color: colors.textPrimary,
   },
   dotContainer: {
     flexDirection: 'row',
@@ -642,7 +655,7 @@ const styles = StyleSheet.create({
   },
   titleChipText: {
     fontSize: 11,
-    color: '#fff',
+    color: colors.textOnAccent,
     fontWeight: '600',
   },
   eventDot: {
@@ -652,7 +665,7 @@ const styles = StyleSheet.create({
   },
   moreText: {
     fontSize: 9,
-    color: '#999',
+    color: colors.textTertiary,
     marginTop: 1,
   },
 })

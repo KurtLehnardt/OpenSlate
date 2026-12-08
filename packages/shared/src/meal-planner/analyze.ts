@@ -1,5 +1,6 @@
 import {
   ingredientStorageKey,
+  isSectionHeader,
   normalizeIngredientName,
   pantryCoversIngredient,
   parseIngredientLine,
@@ -330,6 +331,8 @@ export interface ParsedLine extends CoverageLine {
   optional: boolean
   /** True when the line has no ingredient name. */
   unparseable: boolean
+  /** True for a section heading typed into the list ("For the sauce:"). Not an ingredient: it never counts for coverage or shopping, but the exclusion scan still reads it. */
+  header: boolean
   /** Words of the match key, for word-bounded exclusion checks. */
   keyWords: string[]
   /** Words of the storage key, to find candidate pantry items. */
@@ -379,8 +382,10 @@ export interface AnalyzedLine extends ParsedLine {
 
 export interface AnalyzedRecipe {
   recipe: PlannerRecipe
-  /** Non-blank lines. */
+  /** Non-blank lines that are ingredient lines (headings are in `headings`). */
   lines: AnalyzedLine[]
+  /** Section headings typed into the list. Read by the exclusion scan only. */
+  headings: AnalyzedLine[]
   unparseable: string[]
   /** Match key of the main ingredient, or '' when there is none. */
   mainKey: string
@@ -449,6 +454,7 @@ export function createAnalyzer(pantry: readonly PlannerPantryItem[], parseCache:
         key,
         optional: parsed.optional === true,
         unparseable,
+        header: isSectionHeader(raw),
         keyWords,
         storageWords: unparseable ? [] : ingredientStorageKey(parsed.item).split(' '),
         perishable: !unparseable && isPerishable(keyWords),
@@ -490,7 +496,7 @@ export function createAnalyzer(pantry: readonly PlannerPantryItem[], parseCache:
     const cached = lineCache.get(raw)
     if (cached !== undefined) return cached
     const base = parseLine(raw)
-    const result: AnalyzedLine | null = base ? Object.assign({}, base, { coverers: base.unparseable ? NO_COVERERS : coverersOf(base), source: base }) : null
+    const result: AnalyzedLine | null = base ? Object.assign({}, base, { coverers: base.unparseable || base.header ? NO_COVERERS : coverersOf(base), source: base }) : null
     lineCache.set(raw, result)
     return result
   }
@@ -501,12 +507,17 @@ export function createAnalyzer(pantry: readonly PlannerPantryItem[], parseCache:
     const cached = recipeCache.get(recipe)
     if (cached) return cached
     const lines: AnalyzedLine[] = []
+    const headings: AnalyzedLine[] = []
     const unparseable: string[] = []
     const rawLines = Array.isArray(recipe.ingredients) ? recipe.ingredients : []
     for (const raw of rawLines) {
       if (typeof raw !== 'string') continue
       const a = analyzeLine(raw)
       if (!a) continue
+      if (a.header) {
+        headings.push(a)
+        continue
+      }
       lines.push(a)
       if (a.unparseable) unparseable.push(raw)
     }
@@ -534,7 +545,7 @@ export function createAnalyzer(pantry: readonly PlannerPantryItem[], parseCache:
     const servings =
       typeof recipe.servings === 'number' && Number.isFinite(recipe.servings) && recipe.servings > 0 ? recipe.servings : null
     const titleKey = typeof recipe.title === 'string' ? recipe.title.toLowerCase() : ''
-    const out: AnalyzedRecipe = { recipe, lines, unparseable, mainKey, tags, servings, titleKey }
+    const out: AnalyzedRecipe = { recipe, lines, headings, unparseable, mainKey, tags, servings, titleKey }
     recipeCache.set(recipe, out)
     return out
   }
@@ -626,6 +637,7 @@ export function createAnalyzer(pantry: readonly PlannerPantryItem[], parseCache:
         covered,
         missing,
         unparseable: a.unparseable.slice(),
+        headings: a.headings.map((h) => h.line),
         optional,
         coverage: required === 0 ? 0 : covered.length / required,
       },
@@ -656,7 +668,7 @@ export function createAnalyzer(pantry: readonly PlannerPantryItem[], parseCache:
         for (const v of t.variants) if (containsWords(titleWords, v)) return { term: t.term, text: title }
       }
     }
-    for (const l of a.lines) {
+    for (const l of [...a.lines, ...a.headings]) {
       const src = l.source
       // Long lines are not scanned word by word (the tokeniser reads 1000 characters): they count as a hit.
       if (src.line.length > MAX_SCAN_LENGTH) return { term: terms[0].term, text: `${l.line.slice(0, 40)}...` }

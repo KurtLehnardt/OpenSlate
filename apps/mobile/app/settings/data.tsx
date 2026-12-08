@@ -150,7 +150,7 @@ export default function DataSettingsScreen() {
 
   return (
     <ScrollView style={{ flex: 1, backgroundColor: colors.background }} contentContainerStyle={[contentStyle, styles.content]}>
-      <View style={[styles.card, { backgroundColor: colors.surface }]}>
+      <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.black }]}>
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>Backup</Text>
         <Text style={[styles.body, { color: colors.textPrimary }]}>
           Last backup: <Text style={styles.bold}>{formatDate(lastBackupAt)}</Text>
@@ -195,7 +195,7 @@ export default function DataSettingsScreen() {
         </View>
       )}
 
-      <View style={[styles.card, { backgroundColor: colors.surface }]}>
+      <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.black }]}>
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>Restore</Text>
         <Text style={[styles.hint, { color: colors.textSecondary }]}>
           Replaces all data on this iPad with a backup file. You will see what the backup contains before anything is
@@ -219,8 +219,8 @@ export default function DataSettingsScreen() {
         </TouchableOpacity>
       </View>
 
-      <View style={[styles.card, { backgroundColor: colors.surface }]}>
-        <Text style={[styles.sectionTitle, { color: colors.danger }]}>Danger zone</Text>
+      <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.black }]}>
+        <Text style={[styles.sectionTitle, { color: colors.dangerText }]}>Danger zone</Text>
         <Text style={[styles.hint, { color: colors.textSecondary }]}>
           Deletes all data on this iPad and starts setup again. This cannot be undone.
         </Text>
@@ -232,11 +232,11 @@ export default function DataSettingsScreen() {
           accessibilityLabel="Erase all data"
         >
           {busy === 'erase' ? (
-            <ActivityIndicator color={colors.textOnAccent} />
+            <ActivityIndicator color={colors.textOnDanger} />
           ) : (
             <>
-              <Ionicons name="trash-outline" size={20} color={colors.textOnAccent} style={styles.icon} />
-              <Text style={[styles.buttonText, { color: colors.textOnAccent }]}>Erase all data</Text>
+              <Ionicons name="trash-outline" size={20} color={colors.textOnDanger} style={styles.icon} />
+              <Text style={[styles.buttonText, { color: colors.textOnDanger }]}>Erase all data</Text>
             </>
           )}
         </TouchableOpacity>
@@ -252,7 +252,6 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: 16,
     gap: 12,
-    shadowColor: '#000',
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.05,
     shadowRadius: 4,

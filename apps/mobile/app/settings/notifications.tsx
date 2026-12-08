@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   View,
   Text,
@@ -16,7 +16,7 @@ import { getRepos } from '../../lib/db/client'
 import type { NotificationPrefsRecord } from '../../lib/db/rows'
 import { notificationScheduler, type PermissionState } from '../../lib/notifications/scheduler'
 import { rescheduleNotifications } from '../../hooks/useNotificationScheduler'
-import { useAppTheme } from '../../theme'
+import { useAppTheme, type Palette } from '../../theme'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
 import { useTwoPane } from '../../components/layout/TwoPane'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
@@ -79,6 +79,8 @@ function PermissionBanner({
   permission: PermissionState | null
   onAllow: () => void
 }) {
+  const { colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
   if (permission === null || permission === 'granted') return null
   const text =
     permission === 'denied'
@@ -115,6 +117,7 @@ function PermissionBanner({
 
 export default function NotificationPreferencesScreen() {
   const { accent, colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
   const { width: windowWidth } = useBreakpoint()
   const wrapChips = breakpointFor(usePaneWidth() ?? windowWidth) !== 'compact'
   const { isSplit } = useTwoPane()
@@ -383,7 +386,7 @@ export default function NotificationPreferencesScreen() {
   )
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
   },
@@ -395,6 +398,7 @@ const styles = StyleSheet.create({
   paneTitle: {
     fontSize: 28,
     fontWeight: '700',
+    color: colors.textPrimary,
     marginBottom: 20,
   },
   centered: {
@@ -412,7 +416,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   banner: {
-    backgroundColor: '#FEF3C7',
+    backgroundColor: colors.warningLight,
     borderRadius: 12,
     padding: 16,
     marginBottom: 16,
@@ -420,7 +424,7 @@ const styles = StyleSheet.create({
   },
   bannerText: {
     fontSize: 15,
-    color: '#92400E',
+    color: colors.goldText,
   },
   bannerButton: {
     alignSelf: 'flex-start',
@@ -428,19 +432,19 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 16,
     borderRadius: 20,
-    backgroundColor: '#F59E0B',
+    backgroundColor: colors.warning,
   },
   bannerButtonText: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#fff',
+    color: colors.textOnWarning,
   },
   section: {
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
     borderRadius: 12,
     padding: 16,
     marginBottom: 16,
-    shadowColor: '#000',
+    shadowColor: colors.black,
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.05,
     shadowRadius: 4,
@@ -449,6 +453,7 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 17,
     fontWeight: '700',
+    color: colors.textPrimary,
     marginBottom: 12,
   },
   row: {
@@ -459,23 +464,23 @@ const styles = StyleSheet.create({
   },
   label: {
     fontSize: 15,
-    color: '#333',
+    color: colors.textPrimary,
   },
   subLabel: {
     fontSize: 13,
-    color: '#888',
+    color: colors.textSecondary,
     marginBottom: 8,
   },
   hint: {
     fontSize: 13,
-    color: '#888',
+    color: colors.textSecondary,
     marginTop: 4,
   },
   optionGroup: {
     marginTop: 12,
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: '#f0f0f0',
+    borderTopColor: colors.borderLight,
   },
   chipRow: {
     flexDirection: 'row',
@@ -486,7 +491,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: 20,
-    backgroundColor: '#f0f0f0',
+    backgroundColor: colors.surfaceSecondary,
     minHeight: 44,
     justifyContent: 'center',
   },
@@ -494,17 +499,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 16,
-    backgroundColor: '#f0f0f0',
+    backgroundColor: colors.surfaceSecondary,
     minHeight: 44,
     justifyContent: 'center',
   },
   chipText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#666',
+    color: colors.textSecondary,
   },
   chipTextActive: {
-    color: '#fff',
+    color: colors.textOnAccent,
   },
   timeRow: {
     gap: 16,

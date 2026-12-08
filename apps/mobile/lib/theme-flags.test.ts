@@ -4,14 +4,14 @@ import { THEME_MODES } from '../theme/themes'
 import { BETA_THEME_MODES, THEMES_BETA_ENABLED, effectiveMode, selectableModes } from './theme-flags'
 
 describe('theme beta flag', () => {
-  it('ships with Dark and Auto hidden', () => {
-    expect(THEMES_BETA_ENABLED).toBe(false)
+  it('ships with Dark and Auto offered', () => {
+    expect(THEMES_BETA_ENABLED).toBe(true)
     expect([...BETA_THEME_MODES]).toEqual(['dark', 'auto'])
   })
 
-  it('offers only the light-family themes while hidden', () => {
+  it('offers every mode by default, and only the light-family themes with the flag off', () => {
+    expect([...selectableModes()]).toEqual([...THEME_MODES])
     expect([...selectableModes(false)]).toEqual(['light', 'high-contrast', 'sepia', 'pastel'])
-    expect([...selectableModes()]).toEqual([...selectableModes(THEMES_BETA_ENABLED)])
   })
 
   it('offers every mode when enabled', () => {

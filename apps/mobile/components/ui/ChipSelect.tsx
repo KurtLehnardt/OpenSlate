@@ -50,7 +50,7 @@ export function ChipSelect({
   groupLabel,
   allowAdd = true,
 }: ChipSelectProps) {
-  const { accent, colors } = useAppTheme();
+  const { accent, colors, isDark } = useAppTheme();
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -134,7 +134,11 @@ export function ChipSelect({
           <TextInput
             style={[
               styles.input,
-              { backgroundColor: colors.surface, borderColor: error ? colors.danger : colors.borderInput },
+              {
+                backgroundColor: colors.surface,
+                borderColor: error ? colors.danger : colors.borderInput,
+                color: colors.textPrimary,
+              },
             ]}
             value={draft}
             onChangeText={changeDraft}
@@ -142,6 +146,7 @@ export function ChipSelect({
             submitBehavior="submit"
             placeholder={addLabel}
             placeholderTextColor={colors.textTertiary}
+            keyboardAppearance={isDark ? 'dark' : 'light'}
             accessibilityLabel={addLabel}
             maxLength={MAX_OPTION_LENGTH + 10}
             returnKeyType="done"
@@ -167,7 +172,7 @@ export function ChipSelect({
         </View>
       )}
       {adding && error && (
-        <Text style={[styles.error, { color: colors.danger }]} accessibilityRole="alert">
+        <Text style={[styles.error, { color: colors.dangerText }]} accessibilityRole="alert">
           {error}
         </Text>
       )}

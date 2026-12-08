@@ -1,4 +1,4 @@
-import { addMeasure, formatQuantity, singularizeWord, unitFamily, type Measure } from '../ingredients'
+import { addMeasure, formatQuantity, ingredientMatchKey, singularizeWord, unitFamily, type Measure } from '../ingredients'
 import type { RecipeCoverage, ShoppingItem } from './types'
 
 export interface ShoppingSource {
@@ -57,6 +57,22 @@ function nounFor(name: string, m: Measure): string {
 }
 
 /**
+ * The list line of a measure: "3 eggs", "1 1/8 cups flour". The name is
+ * pluralised or singularised for a bare count, but only when the line still
+ * reads back as the same ingredient (`ingredientMatchKey(line) === key`).
+ * "2 tofus" does not (the key of "tofus" is "tofus", not "tofu"), so such a name
+ * is written the way the recipe wrote it ("2 tofu"). A list line that read back
+ * as another ingredient would make a second run add it again (P6 relies on the
+ * key of a line to find it on the list).
+ */
+function lineFor(name: string, key: string, m: Measure): string {
+  const amount = formatQuantity(m.quantity, m.unit)
+  const adjusted = [amount, nounFor(name, m)].filter(Boolean).join(' ')
+  if (adjusted === `${amount} ${name}`.trim() || ingredientMatchKey(adjusted) === key) return adjusted
+  return [amount, name].filter(Boolean).join(' ')
+}
+
+/**
  * Merge the missing lines of several recipes into one shopping list, grouped
  * by ingredient match key. Quantities of the same unit family add up through
  * `addMeasure` (which uses `mergeQuantities`); amounts that cannot be added
@@ -88,7 +104,7 @@ export function buildShoppingList(sources: readonly ShoppingSource[]): ShoppingI
       key,
       name: g.name,
       measures,
-      lines: measures.map((m) => [formatQuantity(m.quantity, m.unit), nounFor(g.name, m)].filter(Boolean).join(' ')),
+      lines: measures.map((m) => lineFor(g.name, key, m)),
       recipeIds: [...g.recipeIds].sort(compare),
     })
   }

@@ -48,7 +48,7 @@ import {
   zoneLabel,
 } from '../../lib/timezones'
 import { deviceTimeZone } from '../../lib/wallclock'
-import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
+import { useAppTheme, readableOnLoose, MIN_TAP_TARGET, type Palette } from '../../theme'
 
 const ROLE_HINTS: Record<MemberRole, string> = {
   admin: 'Manages members, rewards and settings',
@@ -88,6 +88,7 @@ function useKeyboardHeight(): number {
 export default function OnboardingScreen() {
   const { household, members: storedMembers, refresh, currentMember } = useHousehold()
   const { accent, colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
   const contentStyle = useContentStyle('form', 24)
 
   // Decided once: the gate only routes here after the household loaded.
@@ -352,7 +353,7 @@ export default function OnboardingScreen() {
       accessibilityLabel={label}
       accessibilityState={{ disabled: !!opts.disabled, busy: !!opts.busy }}
     >
-      {opts.busy ? <ActivityIndicator color="#fff" /> : <Text style={styles.primaryButtonText}>{label}</Text>}
+      {opts.busy ? <ActivityIndicator color={colors.textOnAccent} /> : <Text style={styles.primaryButtonText}>{label}</Text>}
     </TouchableOpacity>
   )
 
@@ -400,6 +401,7 @@ export default function OnboardingScreen() {
           if (nameError) setNameError(null)
         }}
         placeholder="e.g. The Smith Family"
+        placeholderTextColor={colors.textTertiary}
         accessibilityLabel="Household name"
         autoCapitalize="words"
         returnKeyType="next"
@@ -426,6 +428,7 @@ export default function OnboardingScreen() {
               value={tzQuery}
               onChangeText={setTzQuery}
               placeholder="Type a city or region"
+              placeholderTextColor={colors.textTertiary}
               accessibilityLabel="Search timezones by city or region"
               autoCapitalize="none"
               autoCorrect={false}
@@ -491,7 +494,7 @@ export default function OnboardingScreen() {
   const memberRow = (key: string, m: { name: string; color: string; role: MemberRole }, onRemove?: () => void) => (
     <View key={key} style={styles.memberRow}>
       <View style={[styles.avatar, { backgroundColor: m.color }]}>
-        <Text style={styles.avatarText}>{(m.name[0] ?? '?').toUpperCase()}</Text>
+        <Text style={[styles.avatarText, { color: readableOnLoose(m.color) }]}>{(m.name[0] ?? '?').toUpperCase()}</Text>
       </View>
       <View style={styles.memberText}>
         <Text style={styles.memberName}>{m.name}</Text>
@@ -530,6 +533,7 @@ export default function OnboardingScreen() {
             if (membersError) setMembersError(null)
           }}
           placeholder="Name"
+          placeholderTextColor={colors.textTertiary}
           accessibilityLabel="Member name"
           autoCapitalize="words"
           autoCorrect={false}
@@ -722,24 +726,25 @@ export default function OnboardingScreen() {
   )
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   safe: { flex: 1 },
   content: { paddingVertical: 24, paddingBottom: 48 },
   topBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
   iconButton: { minWidth: MIN_TAP_TARGET, minHeight: MIN_TAP_TARGET, alignItems: 'center', justifyContent: 'center' },
-  stepCount: { fontSize: 13, color: '#888' },
-  title: { fontSize: 28, fontWeight: '700', color: '#111827', marginBottom: 4 },
-  subtitle: { fontSize: 17, color: '#4B5563', marginBottom: 8 },
-  body: { fontSize: 16, color: '#4B5563', lineHeight: 22, marginVertical: 12 },
-  label: { fontSize: 14, fontWeight: '600', color: '#333', marginBottom: 6, marginTop: 16 },
+  stepCount: { fontSize: 13, color: colors.textSecondary },
+  title: { fontSize: 28, fontWeight: '700', color: colors.textPrimary, marginBottom: 4 },
+  subtitle: { fontSize: 17, color: colors.textSecondary, marginBottom: 8 },
+  body: { fontSize: 16, color: colors.textSecondary, lineHeight: 22, marginVertical: 12 },
+  label: { fontSize: 14, fontWeight: '600', color: colors.textPrimary, marginBottom: 6, marginTop: 16 },
   input: {
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
+    color: colors.textPrimary,
     borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 12,
     fontSize: 16,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: colors.border,
     minHeight: MIN_TAP_TARGET,
   },
   selectedTz: {
@@ -751,17 +756,17 @@ const styles = StyleSheet.create({
     minHeight: MIN_TAP_TARGET,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
-    backgroundColor: '#F3F4F6',
+    borderColor: colors.border,
+    backgroundColor: colors.surfaceSecondary,
   },
-  selectedTzText: { flexShrink: 1, fontSize: 16, fontWeight: '600', color: '#111827' },
-  invalidBorder: { borderColor: '#DC2626' },
+  selectedTzText: { flexShrink: 1, fontSize: 16, fontWeight: '600', color: colors.textPrimary },
+  invalidBorder: { borderColor: colors.danger },
   tzList: {
     marginTop: 8,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
-    backgroundColor: '#FFF',
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
     overflow: 'hidden',
   },
   tzRow: {
@@ -772,12 +777,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     minHeight: MIN_TAP_TARGET,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: colors.borderLight,
   },
-  tzRowText: { flexShrink: 1, fontSize: 15, color: '#111827' },
-  hint: { fontSize: 13, color: '#6B7280', marginTop: 2 },
+  tzRowText: { flexShrink: 1, fontSize: 15, color: colors.textPrimary },
+  hint: { fontSize: 13, color: colors.textSecondary, marginTop: 2 },
   restoreLink: { minHeight: MIN_TAP_TARGET, justifyContent: 'center', alignSelf: 'flex-start', maxWidth: '100%' },
-  restorePrompt: { fontSize: 15, color: '#4B5563' },
+  restorePrompt: { fontSize: 15, color: colors.textSecondary },
   restoreNote: { fontSize: 15, fontWeight: '600', textDecorationLine: 'underline' },
   tzSearchInput: { marginTop: 0 },
   tzSearchRow: {
@@ -790,13 +795,13 @@ const styles = StyleSheet.create({
     minHeight: MIN_TAP_TARGET,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
-    backgroundColor: '#FFF',
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
   },
-  tzEmpty: { fontSize: 14, color: '#6B7280', padding: 14 },
+  tzEmpty: { fontSize: 14, color: colors.textSecondary, padding: 14 },
   tzBack: { minHeight: MIN_TAP_TARGET, justifyContent: 'center', alignSelf: 'flex-start' },
   tzBackText: { fontSize: 15, fontWeight: '600' },
-  error: { fontSize: 14, color: '#DC2626', marginTop: 12 },
+  error: { fontSize: 14, color: colors.dangerText, marginTop: 12 },
   primaryButton: {
     marginTop: 24,
     minHeight: 48,
@@ -804,7 +809,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  primaryButtonText: { color: '#fff', fontSize: 17, fontWeight: '600' },
+  primaryButtonText: { color: colors.textOnAccent, fontSize: 17, fontWeight: '600' },
   secondaryButton: {
     marginTop: 16,
     minHeight: MIN_TAP_TARGET,
@@ -816,10 +821,10 @@ const styles = StyleSheet.create({
   secondaryButtonText: { fontSize: 16, fontWeight: '600' },
   disabled: { opacity: 0.4 },
   card: {
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     padding: 16,
     marginTop: 12,
   },
@@ -827,27 +832,27 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     padding: 12,
     marginTop: 8,
   },
   avatar: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-  avatarText: { color: '#fff', fontSize: 18, fontWeight: '700' },
+  avatarText: { fontSize: 18, fontWeight: '700' },
   memberText: { flex: 1 },
-  memberName: { fontSize: 16, fontWeight: '600', color: '#1A1A1A' },
+  memberName: { fontSize: 16, fontWeight: '600', color: colors.textPrimary },
   colorGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
   colorSwatch: { width: MIN_TAP_TARGET, height: MIN_TAP_TARGET, borderRadius: MIN_TAP_TARGET / 2 },
-  colorSwatchSelected: { borderWidth: 3, borderColor: '#1a1a1a' },
+  colorSwatchSelected: { borderWidth: 3, borderColor: colors.textPrimary },
   roleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: colors.border,
     padding: 12,
     marginBottom: 8,
     minHeight: MIN_TAP_TARGET,
