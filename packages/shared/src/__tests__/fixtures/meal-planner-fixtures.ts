@@ -114,6 +114,8 @@ const STAPLES = ['salt', 'black pepper', 'olive oil', 'garlic', 'onion', 'soy sa
 const TAGS = ['italian', 'mexican', 'asian', 'indian', 'american', 'mediterranean', 'soup', 'salad', 'bowl', 'bake']
 const MEAL = ['dinner', 'dinner', 'dinner', 'lunch', 'breakfast']
 const UNITS = ['cup', 'cups', 'tbsp', 'tsp', 'oz', 'lb', 'g', 'can', 'clove', '']
+const NOTES = ['optional', 'for serving', 'or substitute', 'divided', 'room temperature', 'such as']
+const NON_MEAL = ['dessert', 'Side', 'drink', 'Side Dish', 'DESSERT']
 
 /** `count` generated recipes with 6 to 11 lines each, mixed units and some ugly lines. */
 export function generateRecipes(count: number, seed = 1): PlannerRecipe[] {
@@ -131,8 +133,12 @@ export function generateRecipes(count: number, seed = 1): PlannerRecipe[] {
       lines.push(`${amount} ${unit} ${pick(pool)}${rnd() < 0.3 ? ', chopped' : ''}`.replace(/\s+/g, ' '))
     }
     if (rnd() < 0.05) lines.push('to taste')
-    const tags = [pick(MEAL), pick(TAGS)]
-    if (rnd() < 0.3) tags.push('vegetarian')
+    // Notes and "or" alternatives: an ingredient can hide in them.
+    if (rnd() < 0.4) lines.push(`2 tbsp ${pick(STAPLES)} or ${pick(VEG)}`)
+    if (rnd() < 0.3) lines.push(`1 cup ${pick(VEG)} (${pick(VEG)} or ${pick(STAPLES)})`)
+    if (rnd() < 0.3) lines.push(`${pick(['1', '2'])} ${pick(STAPLES)}, ${pick(NOTES)} ${pick(VEG)}`)
+    const tags = rnd() < 0.08 ? [pick(NON_MEAL)] : [pick(MEAL), pick(TAGS)]
+    if (rnd() < 0.3) tags.push(pick(['vegetarian', 'Gluten Free', 'gluten_free']))
     out.push({
       id: `gen-${String(i).padStart(4, '0')}`,
       title: `Generated recipe ${i}`,

@@ -6,13 +6,25 @@ export { planMeals, DEFAULT_WEIGHTS, DEFAULT_NO_REPEAT_DAYS, NON_VARIETY_TAGS, P
 export { buildShoppingList, type ShoppingSource } from './shopping'
 export { createRng, hashString, keyedRandom, seedToInt } from './rng'
 export { dateRange, dayNumber, dayToDate, isWeekday, MAX_PLAN_DAYS } from './dates'
-export { NON_MAIN_INGREDIENTS, createParseCache, type ParseCache } from './analyze'
+export {
+  ALLERGEN_ALIASES,
+  EXCLUSION_SYNONYMS,
+  NON_MAIN_INGREDIENTS,
+  NON_MEAL_TAGS,
+  NOT_FRESH_WORDS,
+  PERISHABLE_CATEGORIES,
+  TAG_IMPLICATIONS,
+  createParseCache,
+  normalizeTag,
+  type ParseCache,
+} from './analyze'
 export { PLAN_SLOTS } from './types'
 export type {
   CoverageLine,
   CoveredLine,
   DateString,
   EatenMeal,
+  ExcludedRecipe,
   MealPlan,
   PlanInput,
   PlanOptions,

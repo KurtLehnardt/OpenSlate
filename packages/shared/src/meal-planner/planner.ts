@@ -1,10 +1,10 @@
-import { containsWords, createAnalyzer, normalizeTag, type AnalyzedRecipe } from './analyze'
+import { createAnalyzer, exclusionVariants, NON_MEAL_TAGS, normalizeTag, type AnalyzedRecipe } from './analyze'
 import { dateRange, dayNumber, isWeekday, MAX_PLAN_DAYS } from './dates'
 import { keyedRandom } from './rng'
 import { buildShoppingList, type ShoppingSource } from './shopping'
-import { normalizeIngredientName } from '../ingredients'
 import {
   PLAN_SLOTS,
+  type ExcludedRecipe,
   type MealPlan,
   type PlanInput,
   type PlanReason,
@@ -32,7 +32,13 @@ export const PLANNER_VERSION = 1
  *   recency     +0.5  x min(1, days since eaten / 14); never eaten counts as 14+
  *   mainRepeat  -1.5  when the main ingredient matches a meal on the same or an adjacent day
  *   tagRepeat   -1.0  when a non-dietary tag matches a meal on the same or an adjacent day
+ *   sharedPerishables +0.4 x min(1, n / 2), where n is the number of perishable ingredients
+ *                     (fresh herbs, dairy, fresh produce) the pantry lacks that a meal planned
+ *                     within 6 days also lacks: one purchase serves both
  *   jitter      +0 to 0.2, seeded and keyed by (seed, date, slot, recipe id)
+ *
+ * The slot then takes a seeded weighted draw among the 3 best scores, with
+ * weight = (score - lowest of the three) + 0.1, keyed by (seed, date, slot).
  */
 export const DEFAULT_WEIGHTS: Readonly<ScoreWeights> = Object.freeze({
   pantry: 3,
@@ -42,7 +48,11 @@ export const DEFAULT_WEIGHTS: Readonly<ScoreWeights> = Object.freeze({
   recency: 0.5,
   mainRepeat: 1.5,
   tagRepeat: 1,
+  sharedPerishables: 0.4,
+  sharedPerishableDays: 6,
   jitter: 0.2,
+  topPicks: 3,
+  pickEpsilon: 0.1,
   expiryHorizonDays: 5,
   recencyHorizonDays: 14,
 })
@@ -75,13 +85,39 @@ interface Meal {
   varietyTags: readonly string[]
 }
 
-function mergeWeights(w: Partial<ScoreWeights> | undefined): ScoreWeights {
-  const out = { ...DEFAULT_WEIGHTS }
-  if (w) {
-    for (const k of Object.keys(out) as Array<keyof ScoreWeights>) {
-      const v = w[k]
-      if (typeof v === 'number' && Number.isFinite(v)) out[k] = v
+interface Scored {
+  c: Candidate
+  parts: ScoreBreakdown
+  /** Days to the nearest use of the recipe (Infinity when never used). */
+  gap: number
+}
+
+/** True when x is ranked before y: higher score, then title, then id (so input order never matters). */
+function ranksBefore(x: Scored, y: Scored): boolean {
+  if (x.parts.total !== y.parts.total) return x.parts.total > y.parts.total
+  if (x.c.a.titleKey !== y.c.a.titleKey) return x.c.a.titleKey < y.c.a.titleKey
+  return x.c.id < y.c.id
+}
+
+/** Validate the weights: finite and at least 0 (recencyHorizonDays at least 1, topPicks a whole number of at least 1). Bad values are clamped or replaced by the default, with a warning. */
+function resolveWeights(given: Partial<ScoreWeights> | undefined, warn: (w: PlanWarning) => void): ScoreWeights {
+  const out: ScoreWeights = { ...DEFAULT_WEIGHTS }
+  if (!given || typeof given !== 'object') return out
+  for (const k of Object.keys(DEFAULT_WEIGHTS) as Array<keyof ScoreWeights>) {
+    const v = given[k]
+    if (v === undefined) continue
+    if (typeof v !== 'number' || !Number.isFinite(v)) {
+      warn({ code: 'invalid_input', message: `Weight "${k}" is not a finite number; the default ${DEFAULT_WEIGHTS[k]} is used.` })
+      continue
     }
+    let x = v
+    const min = k === 'recencyHorizonDays' || k === 'topPicks' ? 1 : 0
+    if (x < min) {
+      warn({ code: 'invalid_input', message: `Weight "${k}" must be at least ${min}; ${min} is used.` })
+      x = min
+    }
+    if (k === 'topPicks') x = Math.floor(x)
+    out[k] = x
   }
   return out
 }
@@ -91,12 +127,22 @@ function compare(a: string, b: string): number {
 }
 
 function emptyPlan(input: PlanInput, warnings: PlanWarning[]): MealPlan {
-  return { slots: [], shoppingList: [], warnings, seed: input?.seed, plannerVersion: PLANNER_VERSION }
+  return { slots: [], shoppingList: [], warnings, excluded: [], seed: input?.seed, plannerVersion: PLANNER_VERSION }
 }
 
+/**
+ * Slots a recipe fits. A recipe with meal-slot tags fits exactly those slots.
+ * Without one, a recipe tagged only dessert, side or drink fits none (it is not
+ * a meal), and any other recipe fits lunch and dinner.
+ */
 function fitsSlots(tags: ReadonlySet<string>): Record<PlanSlot, boolean> {
   let any = false
   for (const s of PLAN_SLOTS) if (tags.has(s)) any = true
+  if (!any) {
+    for (const t of tags) {
+      if (NON_MEAL_TAGS.has(t)) return { breakfast: false, lunch: false, dinner: false, snack: false }
+    }
+  }
   return {
     breakfast: tags.has('breakfast'),
     lunch: any ? tags.has('lunch') : true,
@@ -113,7 +159,7 @@ const FAIL_TEXT: Record<Fail, (n: number, slot: PlanSlot) => string> = {
   excluded_id: (n) => `${n} excluded by id`,
   tag_excluded: (n) => `${n} with an excluded tag`,
   include_tags: (n) => `${n} missing a required tag`,
-  ingredient_excluded: (n) => `${n} with an excluded ingredient`,
+  ingredient_excluded: (n) => `${n} possibly containing an excluded ingredient`,
   slot_fit: (n, slot) => `${n} not for ${slot}`,
   prep_time: (n) => `${n} over the weekday prep limit`,
   repeat: (n) => `${n} too recent to repeat`,
@@ -126,8 +172,9 @@ const FAIL_TEXT: Record<Fail, (n: number, slot: PlanSlot) => string> = {
  * warnings and empty slots.
  *
  * The planner is greedy: dates run in order and slots run breakfast, lunch,
- * dinner, snack within a date. Each slot takes the eligible recipe with the
- * best score (see DEFAULT_WEIGHTS), ties going to the lower recipe id.
+ * dinner, snack within a date. Each slot scores every eligible recipe (see
+ * DEFAULT_WEIGHTS), then takes a seeded weighted draw among the best three.
+ * Ties go to the lower title, then the lower id.
  */
 export function planMeals(input: PlanInput): MealPlan {
   try {
@@ -146,7 +193,7 @@ function plan(input: PlanInput): MealPlan {
     return emptyPlan(input, [{ code: 'invalid_input', message: 'Input is missing.' }])
   }
   const seed = input.seed
-  const weights = mergeWeights(input.options?.weights)
+  const weights = resolveWeights(input.options?.weights, warn)
   const enforceSlotFit = input.options?.enforceSlotFit !== false
   const allowRepeatFallback = input.options?.allowRepeatFallback !== false
   const constraints = input.constraints ?? {}
@@ -155,10 +202,10 @@ function plan(input: PlanInput): MealPlan {
   const startDay = dayNumber(input.startDate)
   const endDay = dayNumber(input.endDate)
   if (startDay === null || endDay === null) {
-    return emptyPlan(input, [{ code: 'invalid_input', message: 'startDate and endDate must be real YYYY-MM-DD dates.' }])
+    return emptyPlan(input, [{ code: 'invalid_input', message: 'startDate and endDate must be real YYYY-MM-DD dates.' }, ...warnings])
   }
   if (endDay < startDay) {
-    return emptyPlan(input, [{ code: 'invalid_input', message: 'endDate is before startDate.' }])
+    return emptyPlan(input, [{ code: 'invalid_input', message: 'endDate is before startDate.' }, ...warnings])
   }
   const dates = dateRange(input.startDate, input.endDate)
   if (endDay - startDay + 1 > MAX_PLAN_DAYS) {
@@ -187,26 +234,47 @@ function plan(input: PlanInput): MealPlan {
         ? Math.max(0, Math.floor(constraints.noRepeatDays))
         : DEFAULT_NO_REPEAT_DAYS
 
-  // --- recipes (deduplicated by id, sorted by id so input order never matters)
+  // --- recipes. Duplicate ids are rejected with a warning: the one with the smallest JSON text is kept, so the choice never depends on input order.
   const analyzer = createAnalyzer(Array.isArray(input.pantry) ? input.pantry : [], input.options?.parseCache)
   const byId = new Map<string, PlannerRecipe>()
+  const signatures = new Map<string, string>()
+  const signature = (r: PlannerRecipe): string => {
+    try {
+      return JSON.stringify(r)
+    } catch {
+      return ''
+    }
+  }
+  const dupes = new Set<string>()
   for (const r of Array.isArray(input.recipes) ? input.recipes : []) {
     if (!r || typeof r.id !== 'string' || r.id === '') continue
-    if (byId.has(r.id)) {
-      warn({ code: 'duplicate_recipe_id', message: `Recipe id "${r.id}" appears twice; the first one is used.`, recipeId: r.id })
+    const known = byId.get(r.id)
+    if (!known) {
+      byId.set(r.id, r)
       continue
     }
-    byId.set(r.id, r)
+    dupes.add(r.id)
+    let kept = signatures.get(r.id)
+    if (kept === undefined) kept = signature(known)
+    const mine = signature(r)
+    if (mine < kept) {
+      byId.set(r.id, r)
+      kept = mine
+    }
+    signatures.set(r.id, kept)
+  }
+  for (const id of [...dupes].sort(compare)) {
+    warn({ code: 'duplicate_recipe_id', message: `Recipe id "${id}" appears more than once; one copy is used.`, recipeId: id })
   }
   const sortedIds = [...byId.keys()].sort(compare)
 
   const includeTags = (constraints.includeTags ?? []).map(normalizeTag).filter(Boolean)
   const excludeTags = new Set((constraints.excludeTags ?? []).map(normalizeTag).filter(Boolean))
   const excludeIds = new Set(constraints.excludeRecipeIds ?? [])
-  const excludeIngredientWords = (constraints.excludeIngredients ?? [])
-    .map((n) => normalizeIngredientName(n))
-    .filter(Boolean)
-    .map((k) => k.split(' '))
+  const excludeTerms = (constraints.excludeIngredients ?? [])
+    .filter((t): t is string => typeof t === 'string')
+    .map((term) => ({ term, variants: exclusionVariants(term) }))
+    .filter((t) => t.variants.length > 0)
   const maxPrep =
     typeof constraints.maxWeekdayPrepMinutes === 'number' && Number.isFinite(constraints.maxWeekdayPrepMinutes)
       ? constraints.maxWeekdayPrepMinutes
@@ -215,19 +283,33 @@ function plan(input: PlanInput): MealPlan {
 
   const candidates: Candidate[] = []
   const candidateById = new Map<string, Candidate>()
+  const excluded: ExcludedRecipe[] = []
   for (const id of sortedIds) {
     const recipe = byId.get(id)!
     const a = analyzer.analyzeRecipe(recipe)
     let staticFail: Fail | null = null
-    if (excludeIds.has(id)) staticFail = 'excluded_id'
-    else if (a.tags.size > 0 && [...a.tags].some((t) => excludeTags.has(t))) staticFail = 'tag_excluded'
-    else if (includeTags.some((t) => !a.tags.has(t))) staticFail = 'include_tags'
-    else if (
-      excludeIngredientWords.length > 0 &&
-      a.lines.some((l) => excludeIngredientWords.some((w) => containsWords(l.keyWords, w)))
-    ) {
-      staticFail = 'ingredient_excluded'
+    let reason = ''
+    if (excludeIds.has(id)) {
+      staticFail = 'excluded_id'
+      reason = 'Excluded by you'
+    } else {
+      const badTag = a.tags.size > 0 ? [...a.tags].find((t) => excludeTags.has(t)) : undefined
+      const missingTag = includeTags.find((t) => !a.tags.has(t))
+      if (badTag !== undefined) {
+        staticFail = 'tag_excluded'
+        reason = `Has the excluded tag "${badTag}"`
+      } else if (missingTag !== undefined) {
+        staticFail = 'include_tags'
+        reason = `Missing the required tag "${missingTag}"`
+      } else {
+        const hit = analyzer.findExcluded(a, excludeTerms)
+        if (hit) {
+          staticFail = 'ingredient_excluded'
+          reason = `Possibly contains ${hit.term} ("${hit.text}")`
+        }
+      }
     }
+    if (staticFail !== null) excluded.push({ recipeId: id, code: staticFail as ExcludedRecipe['code'], reason })
     const rating = typeof recipe.rating === 'number' && Number.isFinite(recipe.rating) ? Math.min(5, Math.max(1, recipe.rating)) : 3
     const c: Candidate = {
       a,
@@ -255,17 +337,17 @@ function plan(input: PlanInput): MealPlan {
     if (m) m.push(meal)
     else meals.set(day, [meal])
   }
-  const locked = new Map<string, string>() // `${day}|${slot}` -> recipeId
+  const locked = new Map<string, string | null>() // `${day}|${slot}` -> recipeId (null: kept empty)
   for (const p of constraints.alreadyPlanned ?? []) {
     const day = dayNumber(p?.date)
-    if (day === null || !(PLAN_SLOTS as readonly string[]).includes(p.slot) || typeof p.recipeId !== 'string') {
+    if (day === null || !(PLAN_SLOTS as readonly string[]).includes(p.slot) || (typeof p.recipeId !== 'string' && p.recipeId !== null)) {
       warn({ code: 'invalid_input', message: 'An alreadyPlanned entry is malformed and was ignored.' })
       continue
     }
     const k = `${day}|${p.slot}`
     if (locked.has(k)) continue
     locked.set(k, p.recipeId)
-    addUse(p.recipeId, day)
+    if (p.recipeId !== null) addUse(p.recipeId, day)
   }
   for (const e of constraints.recentlyEaten ?? []) {
     const day = dayNumber(e?.date)
@@ -294,13 +376,30 @@ function plan(input: PlanInput): MealPlan {
 
   // --- greedy planning
   const usedPantry = new Set<number>()
+  const perishableDays = new Map<string, number[]>() // missing perishable key -> days of planned meals that lack it
   const outSlots: PlannedSlot[] = []
   const sources: Array<ShoppingSource & { locked: boolean }> = []
   const unparseableWarned = new Set<string>()
   let emptyCount = 0
   const horizon = weights.expiryHorizonDays
+  const includeLocked = input.options?.includeAlreadyPlannedInShoppingList === true
 
   const scaleFor = (a: AnalyzedRecipe): number => (scaleTo !== null && a.servings !== null ? scaleTo / a.servings : 1)
+
+  /** An item that expires within the horizon is counted once per plan, whether a locked or a planned meal used it. */
+  const noteUsed = (indexes: readonly number[], day: number) => {
+    for (const i of indexes) {
+      const e = analyzer.expiresDayOf(i)
+      if (e !== null && e - day <= horizon) usedPantry.add(i)
+    }
+  }
+  const notePerishables = (a: AnalyzedRecipe, day: number) => {
+    for (const key of analyzer.perishableMissing(a, day)) {
+      const list = perishableDays.get(key)
+      if (list) list.push(day)
+      else perishableDays.set(key, [day])
+    }
+  }
 
   const noteUnparseable = (a: AnalyzedRecipe) => {
     if (a.unparseable.length > 0 && !unparseableWarned.has(a.recipe.id)) {
@@ -319,14 +418,19 @@ function plan(input: PlanInput): MealPlan {
     const weekday = isWeekday(day)
     for (const slot of slots) {
       const lockedId = locked.get(`${day}|${slot}`)
+      if (lockedId === null) {
+        outSlots.push({ date, slot, recipeId: null, source: 'locked', reasons: [{ code: 'locked', text: 'Kept empty by you' }] })
+        continue
+      }
       if (lockedId !== undefined) {
         const c = candidateById.get(lockedId)
         const reasons: PlanReason[] = [{ code: 'locked', text: 'Already planned' }]
         const entry: PlannedSlot = { date, slot, recipeId: lockedId, source: 'locked', reasons }
         if (c) {
-          const { coverage, usedPantry: used } = analyzer.coverageAt(c.a, day)
+          const { coverage, usedPantry: used } = analyzer.coverageAt(c.a, day, usedPantry)
           entry.coverage = coverage
-          for (const i of used) usedPantry.add(i)
+          noteUsed(used, day)
+          if (includeLocked) notePerishables(c.a, day)
           sources.push({ coverage, scale: scaleFor(c.a), locked: true })
         } else {
           warn({ code: 'unknown_recipe', message: `Already planned recipe "${lockedId}" is not in the recipe list.`, date, slot, recipeId: lockedId })
@@ -341,7 +445,7 @@ function plan(input: PlanInput): MealPlan {
         continue
       }
 
-      // Hard filters, scoring and selection in one pass.
+      // Hard filters, scoring and the top picks in one pass.
       const tally: Partial<Record<Fail, number>> = {}
       const bump = (f: Fail) => {
         tally[f] = (tally[f] ?? 0) + 1
@@ -351,15 +455,10 @@ function plan(input: PlanInput): MealPlan {
         const m = meals.get(d)
         if (m) for (const x of m) dayMeals.push(x)
       }
+      const checkShared = weights.sharedPerishables > 0 && perishableDays.size > 0
 
-      let best: Candidate | null = null
-      let bestScore = -Infinity
-      let bestParts: ScoreBreakdown | null = null
-      let bestGap = 0
-      let relaxedBest: Candidate | null = null
-      let relaxedScore = -Infinity
-      let relaxedParts: ScoreBreakdown | null = null
-      let relaxedGap = -1
+      const top: Scored[] = []
+      let relaxed: Scored | null = null
 
       for (const c of candidates) {
         if (c.staticFail !== null) {
@@ -398,36 +497,63 @@ function plan(input: PlanInput): MealPlan {
         }
         const mainRepeat = mainHit ? -weights.mainRepeat : 0
         const tagRepeat = tagHit ? -weights.tagRepeat : 0
+        let shared = 0
+        if (checkShared) {
+          for (const key of analyzer.perishableMissing(c.a, day)) {
+            const days = perishableDays.get(key)
+            if (days && days.some((d) => Math.abs(d - day) <= weights.sharedPerishableDays)) shared++
+          }
+        }
+        const sharedPerishables = weights.sharedPerishables * Math.min(1, shared / 2)
         const jitter = weights.jitter * keyedRandom(seed, `${date}|${slot}|${c.id}`)
-        const total = pantry + expiring + favorite + rating + recency + mainRepeat + tagRepeat + jitter
-        const parts: ScoreBreakdown = { total, pantry, expiring, favorite, rating, recency, mainRepeat, tagRepeat, jitter }
+        const total = pantry + expiring + favorite + rating + recency + mainRepeat + tagRepeat + sharedPerishables + jitter
+        const scored: Scored = {
+          c,
+          gap,
+          parts: { total, pantry, expiring, favorite, rating, recency, mainRepeat, tagRepeat, sharedPerishables, jitter },
+        }
 
         if (repeatBlocked) {
-          // Fallback pool: the recipe whose nearest use is farthest away, then the best score.
-          if (gap > relaxedGap || (gap === relaxedGap && total > relaxedScore)) {
-            relaxedBest = c
-            relaxedScore = total
-            relaxedParts = parts
-            relaxedGap = gap
+          // Fallback pool: the recipe whose nearest use is farthest away, then the better rank.
+          if (relaxed === null || scored.gap > relaxed.gap || (scored.gap === relaxed.gap && ranksBefore(scored, relaxed))) relaxed = scored
+        } else {
+          // Keep the best `topPicks`, ordered by rank.
+          let pos = top.length
+          while (pos > 0 && ranksBefore(scored, top[pos - 1])) pos--
+          if (pos < weights.topPicks) {
+            top.splice(pos, 0, scored)
+            if (top.length > weights.topPicks) top.pop()
           }
-        } else if (total > bestScore) {
-          // Candidates run in id order, so a tie keeps the lower id.
-          best = c
-          bestScore = total
-          bestParts = parts
-          bestGap = gap
         }
       }
 
-      let relaxed = false
-      if (best === null && relaxedBest !== null) {
-        best = relaxedBest
-        bestParts = relaxedParts
-        bestGap = relaxedGap
-        relaxed = true
+      let chosen: Scored | null = null
+      let rank = 0
+      let isRelaxed = false
+      if (top.length > 0) {
+        if (top.length > 1) {
+          // Seeded weighted draw: weight = score - lowest score of the top picks + epsilon.
+          const floor = top[top.length - 1].parts.total
+          const w = top.map((t) => t.parts.total - floor + weights.pickEpsilon)
+          let sum = 0
+          for (const x of w) sum += x
+          let u = keyedRandom(seed, `${date}|${slot}|pick`) * sum
+          rank = top.length - 1
+          for (let i = 0; i < w.length; i++) {
+            if (u < w[i]) {
+              rank = i
+              break
+            }
+            u -= w[i]
+          }
+        }
+        chosen = top[rank]
+      } else if (relaxed !== null) {
+        chosen = relaxed
+        isRelaxed = true
       }
 
-      if (best === null || bestParts === null) {
+      if (chosen === null) {
         emptyCount++
         const parts = (Object.keys(tally) as Fail[]).sort().map((f) => FAIL_TEXT[f](tally[f]!, slot))
         outSlots.push({
@@ -440,36 +566,46 @@ function plan(input: PlanInput): MealPlan {
         continue
       }
 
-      const { coverage, usedPantry: usedIdx } = analyzer.coverageAt(best.a, day)
+      const best = chosen.c
+      const bestParts = chosen.parts
+      const { coverage, usedPantry: usedIdx } = analyzer.coverageAt(best.a, day, usedPantry)
       const reasons: PlanReason[] = []
       const required = coverage.covered.length + coverage.missing.length
       if (required > 0) {
         reasons.push({ code: 'pantry_coverage', text: `Pantry covers ${coverage.covered.length} of ${required} ingredients` })
       }
       const expiringNames: string[] = []
+      const expiringSeen = new Set<string>()
       coverage.covered.forEach((l, k) => {
-        if (l.expiresInDays !== null && l.expiresInDays <= horizon && !usedPantry.has(usedIdx[k]) && !expiringNames.includes(l.pantryItem)) {
+        const name = l.pantryItem.toLowerCase()
+        if (l.expiresInDays !== null && l.expiresInDays <= horizon && !usedPantry.has(usedIdx[k]) && !expiringSeen.has(name)) {
+          expiringSeen.add(name)
           expiringNames.push(`${l.pantryItem} (${l.expiresInDays === 0 ? 'expires that day' : `expires in ${plural(l.expiresInDays, 'day')}`})`)
         }
       })
       if (expiringNames.length > 0) reasons.push({ code: 'expiring', text: `Uses ${expiringNames.slice(0, 3).join(', ')}` })
+      if (bestParts.sharedPerishables > 0) {
+        const keys = analyzer
+          .perishableMissing(best.a, day)
+          .filter((key) => (perishableDays.get(key) ?? []).some((d) => Math.abs(d - day) <= weights.sharedPerishableDays))
+        reasons.push({ code: 'shared_perishables', text: `Shares ${keys.slice(0, 3).join(', ')} with a nearby meal, so one purchase serves both` })
+      }
       if (best.a.recipe.favorite === true) reasons.push({ code: 'favorite', text: 'A favorite' })
       if (best.rating >= 4) reasons.push({ code: 'rating', text: `Rated ${best.rating} of 5` })
-      if (bestGap === Infinity || bestGap >= weights.recencyHorizonDays) reasons.push({ code: 'recency', text: 'Not eaten lately' })
+      if (chosen.gap === Infinity || chosen.gap >= weights.recencyHorizonDays) reasons.push({ code: 'recency', text: 'Not eaten lately' })
       if (bestParts.mainRepeat < 0) reasons.push({ code: 'repeat_main', text: `Same main ingredient (${best.a.mainKey}) as a nearby meal` })
       else if (dayMeals.length > 0) reasons.push({ code: 'variety', text: 'Different main ingredient from nearby meals' })
       if (bestParts.tagRepeat < 0) reasons.push({ code: 'repeat_tag', text: 'Shares a tag with a nearby meal' })
-      if (relaxed) {
+      if (rank > 0) reasons.push({ code: 'seeded_pick', text: `Seeded pick: ranked ${rank + 1} of the best ${top.length}` })
+      if (isRelaxed) {
         reasons.push({
           code: 'repeat_fallback',
-          text: `Repeats a recipe from ${plural(bestGap, 'day')} away because no other recipe was eligible`,
+          text: `Repeats a recipe from ${plural(chosen.gap, 'day')} away because no other recipe was eligible`,
         })
         warn({ code: 'repeat_relaxed', message: `"${best.a.recipe.title}" repeats within ${plural(noRepeat, 'day')} on ${date} (${slot}): no other recipe was eligible.`, date, slot, recipeId: best.id })
       }
-      for (const i of usedIdx) {
-        const e = analyzer.expiresDayOf(i)
-        if (e !== null && e - day <= horizon) usedPantry.add(i)
-      }
+      noteUsed(usedIdx, day)
+      notePerishables(best.a, day)
       noteUnparseable(best.a)
       addUse(best.id, day)
       sources.push({ coverage, scale: scaleFor(best.a), locked: false })
@@ -481,7 +617,6 @@ function plan(input: PlanInput): MealPlan {
     warn({ code: 'slots_empty', message: `${plural(emptyCount, 'slot')} could not be filled; each empty slot says why.` })
   }
 
-  const includeLocked = input.options?.includeAlreadyPlannedInShoppingList === true
   const shoppingList = buildShoppingList(sources.filter((s) => includeLocked || !s.locked))
-  return { slots: outSlots, shoppingList, warnings, seed, plannerVersion: PLANNER_VERSION }
+  return { slots: outSlots, shoppingList, warnings, excluded, seed, plannerVersion: PLANNER_VERSION }
 }

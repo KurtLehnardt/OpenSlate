@@ -24,6 +24,15 @@ export interface PlannerRecipe {
   rating?: number | null
 }
 
+/**
+ * A pantry item. THE PANTRY IS PRESENCE ONLY (the contract P5 and P6 build on):
+ * an item is either there or not. Quantity and unit are never read, so
+ * "1 egg" in the pantry covers "12 eggs" in a recipe, and a meal that uses an
+ * item does not use it up for the next meal. The shopping list therefore holds
+ * only ingredients the pantry lacks entirely, not shortfalls of quantity.
+ * Several entries with the same name (two cartons of eggs with different
+ * expiry dates) are fine: the soonest-expiring usable one is used.
+ */
 export interface PlannerPantryItem {
   /** Item name as stored ("Large eggs"). Matching goes through `pantryCoversIngredient`. */
   name: string
@@ -35,7 +44,8 @@ export interface PlannerPantryItem {
 export interface PlannedMeal {
   date: DateString
   slot: PlanSlot
-  recipeId: string
+  /** null keeps the slot empty on purpose (a night out): it is not planned over. */
+  recipeId: string | null
 }
 
 /** A recipe eaten on a past date. Feeds the repeat window, recency and variety. */
@@ -45,11 +55,18 @@ export interface EatenMeal {
 }
 
 export interface PlannerConstraints {
-  /** Recipe must carry ALL of these tags (dietary needs: vegetarian, gluten-free). */
+  /** Recipe must carry ALL of these tags (dietary needs: vegetarian, gluten-free). Case, spaces, hyphens and underscores are folded, and `TAG_IMPLICATIONS` apply (a vegan recipe is vegetarian and dairy-free). */
   includeTags?: readonly string[]
-  /** Recipe must carry NONE of these tags. */
+  /** Recipe must carry NONE of these tags (implied tags count too). */
   excludeTags?: readonly string[]
-  /** Recipe must not contain any of these ingredients (word-bounded match on the ingredient name: "peanut" also excludes "peanut butter", never "eggplant" for "egg"). */
+  /**
+   * Recipe must not possibly contain any of these. A CONVENIENCE FILTER, NOT AN
+   * ALLERGY GUARANTEE: it reads free text and will miss hidden sources. It
+   * prefers false positives. A term matches when it (or a synonym, or an
+   * entry of `ALLERGEN_ALIASES`) appears as a whole word, singular or plural,
+   * anywhere in the raw ingredient line (alternatives, notes and parentheses
+   * included), in its ingredient name or key, or in the recipe title.
+   */
   excludeIngredients?: readonly string[]
   /** Monday to Friday only: recipes with a known prep time above this are not allowed. */
   maxWeekdayPrepMinutes?: number | null
@@ -78,8 +95,16 @@ export interface ScoreWeights {
   mainRepeat: number
   /** Penalty when a non-dietary tag matches a meal on the same or an adjacent day. */
   tagRepeat: number
+  /** Maximum bonus when the recipe's missing perishables (fresh herbs, dairy, fresh produce) are also missing from a meal planned within `sharedPerishableDays`, so one purchase serves both. */
+  sharedPerishables: number
+  /** Days either side of a slot within which a shared perishable counts. */
+  sharedPerishableDays: number
   /** Upper bound of the seeded jitter that separates near ties. */
   jitter: number
+  /** The pick is a seeded weighted draw among the best this many candidates. 1 always takes the best. */
+  topPicks: number
+  /** Added to every top-pick weight (score minus the lowest of the top picks), so the lowest still has a chance. */
+  pickEpsilon: number
   /** Items that expire within this many days of the slot date earn the expiring bonus. */
   expiryHorizonDays: number
   /** Days after which a recipe counts as fully "not eaten lately". */
@@ -153,6 +178,7 @@ export interface ScoreBreakdown {
   recency: number
   mainRepeat: number
   tagRepeat: number
+  sharedPerishables: number
   jitter: number
 }
 
@@ -167,6 +193,8 @@ export interface PlanReason {
     | 'repeat_main'
     | 'repeat_tag'
     | 'repeat_fallback'
+  | 'shared_perishables'
+  | 'seeded_pick'
     | 'locked'
     | 'no_recipes'
     | 'no_eligible_recipe'
@@ -187,12 +215,19 @@ export interface PlannedSlot {
   coverage?: RecipeCoverage
 }
 
+/** A recipe removed by a constraint that does not depend on the slot. For the UI ("Possibly contains peanut"). */
+export interface ExcludedRecipe {
+  recipeId: string
+  code: 'excluded_id' | 'tag_excluded' | 'include_tags' | 'ingredient_excluded'
+  reason: string
+}
+
 export interface ShoppingItem {
   /** Match key of the ingredient: the grouping key. */
   key: string
-  /** Display name, from the first line that named it. */
+  /** Display name: the match key ("diced tomato"). */
   name: string
-  /** Amounts that could not be added together stay separate ("2 cups" and "1 can"). */
+  /** Amounts that could not be added together stay separate ("2 cups" and "1 can"). Counts and containers are rounded up to whole units; a range uses its upper bound. */
   measures: Measure[]
   /** The measures as text, with the name: "1 1/8 cups flour". */
   lines: string[]
@@ -225,6 +260,8 @@ export interface MealPlan {
   /** Missing ingredients of the planned slots, merged and grouped by match key, sorted by key. Input for P5. */
   shoppingList: ShoppingItem[]
   warnings: PlanWarning[]
+  /** Recipes removed by tag, id or ingredient constraints, sorted by id, each with a reason for the UI. */
+  excluded: ExcludedRecipe[]
   seed: number | string
   /** Bumps when scoring or output semantics change. */
   plannerVersion: number

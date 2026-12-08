@@ -25,9 +25,13 @@ export function createRng(seed: number): () => number {
   }
 }
 
-/** A seed (number or text) as an unsigned 32-bit integer. */
+/**
+ * A seed (number or text) as an unsigned 32-bit integer. Safe integers map to
+ * themselves (modulo 2^32). Anything else, such as 0.25 or 0.75 or "reroll-3",
+ * is hashed from its text, so fractional seeds never collapse to 0.
+ */
 export function seedToInt(seed: number | string): number {
-  if (typeof seed === 'number' && Number.isFinite(seed)) return Math.trunc(seed) >>> 0
+  if (typeof seed === 'number' && Number.isSafeInteger(seed)) return seed >>> 0
   return hashString(String(seed))
 }
 

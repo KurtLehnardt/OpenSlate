@@ -10,11 +10,13 @@ import {
   isWeekday,
   keyedRandom,
   planMeals,
+  seedToInt,
   type MealPlan,
   type PlanInput,
   type PlannerRecipe,
   type PlanSlot,
 } from '../meal-planner'
+import { findHermes, runInHermes } from './fixtures/hermes-harness'
 import { generatePantry, generateRecipes, PANTRY, RECIPES } from './fixtures/meal-planner-fixtures'
 
 // 2026-12-07 is a Monday.
@@ -183,7 +185,7 @@ describe('output shape', () => {
       expect(s.source).toBe('planned')
       expect(s.reasons.length).toBeGreaterThan(0)
       expect(s.score!.total).toBeCloseTo(
-        s.score!.pantry + s.score!.expiring + s.score!.favorite + s.score!.rating + s.score!.recency + s.score!.mainRepeat + s.score!.tagRepeat + s.score!.jitter,
+        s.score!.pantry + s.score!.expiring + s.score!.favorite + s.score!.rating + s.score!.recency + s.score!.mainRepeat + s.score!.tagRepeat + s.score!.sharedPerishables + s.score!.jitter,
         9,
       )
       expect(s.score!.jitter).toBeGreaterThanOrEqual(0)
@@ -316,7 +318,7 @@ describe('scoring', () => {
     { id: 'b', title: 'B', ingredients: ['1 lb pork loin', '2 cups noodles'], tags: ['dinner'], servings: 4, ...b },
   ]
   const one = (recipes: PlannerRecipe[], over: Partial<PlanInput> = {}) =>
-    planMeals(base({ recipes, pantry: [], startDate: '2026-12-07', endDate: '2026-12-07', constraints: { noRepeatDays: 0 }, ...over, options: { weights: { jitter: 0 }, ...over.options } }))
+    planMeals(base({ recipes, pantry: [], startDate: '2026-12-07', endDate: '2026-12-07', constraints: { noRepeatDays: 0 }, ...over, options: { weights: { jitter: 0, topPicks: 1 }, ...over.options } }))
 
   it('prefers the recipe the pantry covers more', () => {
     const p = one(two({}, {}), { pantry: [{ name: 'Chicken thighs' }, { name: 'Rice' }] })
@@ -345,7 +347,7 @@ describe('scoring', () => {
   it('an expiring item earns its bonus once per plan', () => {
     const recipes = two({ ingredients: ['1 lb chicken thighs'] }, { ingredients: ['1 lb chicken thighs'] })
     const p = planMeals(
-      base({ recipes, pantry: [{ name: 'Chicken thighs', expiresOn: '2026-12-08' }], startDate: '2026-12-07', endDate: '2026-12-08', constraints: { noRepeatDays: 0 }, options: { weights: { jitter: 0 } } }),
+      base({ recipes, pantry: [{ name: 'Chicken thighs', expiresOn: '2026-12-08' }], startDate: '2026-12-07', endDate: '2026-12-08', constraints: { noRepeatDays: 0 }, options: { weights: { jitter: 0, topPicks: 1 } } }),
     )
     expect(p.slots[0].score!.expiring).toBeGreaterThan(0)
     expect(p.slots[1].score!.expiring).toBe(0)
@@ -367,10 +369,10 @@ describe('scoring', () => {
       { id: 'a2', title: 'Chicken soup', ingredients: ['1 lb chicken thighs', '2 carrots'], tags: ['dinner'], favorite: true },
       { id: 'b1', title: 'Pork chops', ingredients: ['1 lb pork loin', '1 cup rice'], tags: ['dinner'] },
     ]
-    const p = planMeals(base({ recipes, pantry: [], startDate: '2026-12-07', endDate: '2026-12-08', constraints: { noRepeatDays: 7 }, options: { weights: { jitter: 0 } } }))
+    const p = planMeals(base({ recipes, pantry: [], startDate: '2026-12-07', endDate: '2026-12-08', constraints: { noRepeatDays: 7 }, options: { weights: { jitter: 0, topPicks: 1 } } }))
     expect(ids(p)).toEqual(['a1', 'b1'])
     expect(p.slots[1].reasons.map((r) => r.code)).toContain('variety')
-    const gap = planMeals(base({ recipes, pantry: [], startDate: '2026-12-07', endDate: '2026-12-09', constraints: { noRepeatDays: 7, excludeRecipeIds: ['b1'] }, options: { weights: { jitter: 0 } } }))
+    const gap = planMeals(base({ recipes, pantry: [], startDate: '2026-12-07', endDate: '2026-12-09', constraints: { noRepeatDays: 7, excludeRecipeIds: ['b1'] }, options: { weights: { jitter: 0, topPicks: 1 } } }))
     expect(gap.slots[1].score!.mainRepeat).toBe(-DEFAULT_WEIGHTS.mainRepeat)
     expect(gap.slots[1].reasons.map((r) => r.code)).toContain('repeat_main')
   })
@@ -381,7 +383,7 @@ describe('scoring', () => {
       { id: 'b', title: 'B', ingredients: ['1 lb pork'], tags: ['dinner', 'italian', 'vegetarian'] },
       { id: 'c', title: 'C', ingredients: ['1 lb shrimp'], tags: ['dinner', 'thai', 'vegetarian'] },
     ]
-    const p = planMeals(base({ recipes, pantry: [], startDate: '2026-12-07', endDate: '2026-12-08', constraints: { noRepeatDays: 7 }, options: { weights: { jitter: 0, pantry: 0 } } }))
+    const p = planMeals(base({ recipes, pantry: [], startDate: '2026-12-07', endDate: '2026-12-08', constraints: { noRepeatDays: 7 }, options: { weights: { jitter: 0, topPicks: 1, pantry: 0 } } }))
     expect(ids(p)).toEqual(['a', 'c'])
     expect(p.slots[1].score!.tagRepeat).toBe(0)
   })
@@ -392,7 +394,7 @@ describe('scoring', () => {
     expect(ids(p)).toEqual(['b'])
   })
 
-  it('jitter stays below the maximum and breaks exact ties by seed, then by id', () => {
+  it('jitter stays below the maximum, and a seed changes the pick between equal recipes', () => {
     const recipes = two({}, {})
     const picks = new Set<string | null>()
     for (let i = 0; i < 30; i++) {
@@ -401,13 +403,20 @@ describe('scoring', () => {
       picks.add(p.slots[0].recipeId)
     }
     expect(picks).toEqual(new Set(['a', 'b']))
-    const tie = planMeals(base({ recipes: [{ ...recipes[1], id: 'z' }, { ...recipes[0], id: 'm' }, { ...recipes[0], id: 'b' }], pantry: [], startDate: '2026-12-07', endDate: '2026-12-07', constraints: { noRepeatDays: 0 }, options: { weights: { jitter: 0 } } }))
-    // m and b score the same as each other; the lower id wins the exact tie.
-    expect(['b', 'm', 'z']).toContain(ids(tie)[0])
+  })
+
+  it('exact ties go to the lower title, then the lower id, whatever the input order', () => {
+    const mk = (id: string, title: string): PlannerRecipe => ({ id, title, ingredients: ['1 lb pork loin'], tags: ['dinner'], servings: 4 })
+    const run = (recipes: PlannerRecipe[]) =>
+      ids(planMeals(base({ recipes, pantry: [], startDate: '2026-12-07', endDate: '2026-12-07', constraints: { noRepeatDays: 0 }, options: { weights: { jitter: 0, topPicks: 1 } } })))
+    const byTitle = [mk('z', 'Apple pie'), mk('m', 'Beef stew'), mk('b', 'Cake')]
+    for (const order of [byTitle, [...byTitle].reverse(), [byTitle[1], byTitle[2], byTitle[0]]]) expect(run(order)).toEqual(['z'])
+    const sameTitle = [mk('q', 'Stew'), mk('c', 'Stew'), mk('k', 'Stew')]
+    for (const order of [sameTitle, [...sameTitle].reverse()]) expect(run(order)).toEqual(['c'])
   })
 
   it('custom weights override the defaults', () => {
-    const p = one(two({ favorite: true }, {}), { options: { weights: { jitter: 0, favorite: 10 } } })
+    const p = one(two({ favorite: true }, {}), { options: { weights: { jitter: 0, topPicks: 1, favorite: 10 } } })
     expect(p.slots[0].score!.favorite).toBe(10)
   })
 })
@@ -541,7 +550,7 @@ describe('edge cases', () => {
 
   it('repeat fallback picks the least recently used recipe', () => {
     const recipes: PlannerRecipe[] = ['a', 'b', 'c'].map((id) => ({ id, title: id, ingredients: ['1 egg'], tags: ['dinner'] }))
-    const p = planMeals(base({ recipes, constraints: { noRepeatDays: 7 }, options: { weights: { jitter: 0 } } }))
+    const p = planMeals(base({ recipes, constraints: { noRepeatDays: 7 }, options: { weights: { jitter: 0, topPicks: 1 } } }))
     // After a, b, c the oldest use is a, then b, then c.
     expect(ids(p).slice(3)).toEqual(['a', 'b', 'c', 'a'])
   })
@@ -629,7 +638,7 @@ describe('edge cases', () => {
 describe('properties over random inputs', () => {
   it('every invariant holds for 60 random problems', () => {
     const rnd = lcg(2026)
-    const TAGS = ['vegetarian', 'quick', 'italian', 'mexican', 'asian', 'soup', 'vegan']
+    const TAGS = ['vegetarian', 'quick', 'italian', 'mexican', 'asian', 'soup', 'vegan', 'gluten-free']
     const SLOTS: PlanSlot[] = ['breakfast', 'lunch', 'dinner', 'snack']
     for (let n = 0; n < 60; n++) {
       const recipes = generateRecipes(5 + Math.floor(rnd() * 60), n + 100)
@@ -672,14 +681,18 @@ describe('properties over random inputs', () => {
         }
         const r = byId.get(s.recipeId)!
         const tags = r.tags ?? []
-        for (const t of includeTags) expect(tags).toContain(t)
-        for (const t of excludeTags) expect(tags).not.toContain(t)
+        const folded = tags.map((t) => t.toLowerCase().replace(/[-_\s]+/g, '-'))
+        for (const t of includeTags) expect(folded).toContain(t)
+        for (const t of excludeTags) expect(folded).not.toContain(t)
         for (const x of excludeIngredients) expect(r.ingredients.some((l) => new RegExp(`\\b${x}\\b`).test(l))).toBe(false)
         const day = dayNumber(s.date)!
         if (maxPrep !== null && isWeekday(day) && r.prepMinutes != null) expect(r.prepMinutes).toBeLessThanOrEqual(maxPrep)
-        const mealTags = tags.filter((t) => SLOTS.includes(t as PlanSlot))
+        const mealTags = tags.map((t) => t.toLowerCase()).filter((t) => SLOTS.includes(t as PlanSlot))
         if (mealTags.length > 0) expect(mealTags).toContain(s.slot)
-        else expect(['lunch', 'dinner']).toContain(s.slot)
+        else {
+          expect(['lunch', 'dinner']).toContain(s.slot)
+          expect(tags.some((t) => ['dessert', 'side', 'drink', 'side dish'].includes(t.toLowerCase()))).toBe(false)
+        }
         if (noRepeat > 0 && !relaxed.has(`${s.date}|${s.slot}`)) {
           for (const u of useDays.get(s.recipeId) ?? []) expect(Math.abs(u - day), `${s.recipeId} ${s.date}`).toBeGreaterThanOrEqual(noRepeat)
         }
@@ -727,4 +740,324 @@ describe('performance', () => {
     console.info(`planMeals reroll with warm parse cache: best of 3 = ${best.toFixed(1)} ms`)
     expect(best).toBeLessThan(100)
   })
+})
+
+describe('seeds', () => {
+  it('fractional seeds do not collapse to 0', () => {
+    const ints = [0, 0.25, 0.5, 0.75, 0.999, 1.5].map(seedToInt)
+    expect(new Set(ints).size).toBe(ints.length)
+    expect(seedToInt(0.25)).not.toBe(seedToInt(0))
+    expect(seedToInt(7)).toBe(7)
+    expect(seedToInt(-1)).toBe(4294967295)
+    expect(seedToInt(2 ** 60)).toBe(seedToInt(2 ** 60))
+    expect(seedToInt(NaN)).toBe(seedToInt(NaN))
+    expect(seedToInt(Infinity)).not.toBe(seedToInt(-Infinity))
+    expect(keyedRandom(0.25, 'k')).not.toBe(keyedRandom(0.5, 'k'))
+    expect(keyedRandom(0.25, 'k')).not.toBe(keyedRandom(0, 'k'))
+  })
+
+  it('fractional seeds give different plans, and unusual seeds never throw', () => {
+    const plans = new Set([0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9].map((seed) => JSON.stringify(ids(planMeals(base({ seed }))))))
+    expect(plans.size).toBeGreaterThan(2)
+    for (const seed of [NaN, Infinity, -0, 2 ** 70, '', '🍅']) {
+      expect(codes(planMeals(base({ seed })))).not.toContain('internal_error')
+    }
+  })
+})
+
+describe('seeded weighted pick among the best three', () => {
+  const rec = (id: string, extra: Partial<PlannerRecipe>): PlannerRecipe => ({ id, title: id, ingredients: ['1 lb pork loin'], tags: ['dinner'], servings: 4, ...extra })
+  // Scores with jitter 0 and an empty pantry: a 1.5, b 1.0, c 0, d -0.5.
+  const recipes = [rec('a', { favorite: true, rating: 5 }), rec('b', { favorite: true }), rec('c', {}), rec('d', { rating: 1 })]
+  const pickOver = (n: number, weights: object = {}) => {
+    const counts: Record<string, number> = { a: 0, b: 0, c: 0, d: 0 }
+    for (let i = 0; i < n; i++) {
+      const p = planMeals(base({ recipes, pantry: [], seed: `w${i}`, startDate: '2026-12-07', endDate: '2026-12-07', constraints: { noRepeatDays: 0 }, options: { weights: { jitter: 0, ...weights } } }))
+      counts[p.slots[0].recipeId!]++
+    }
+    return counts
+  }
+
+  it('draws from the top three with probability that follows the score', () => {
+    const c = pickOver(600)
+    expect(c.d).toBe(0)
+    expect(c.a).toBeGreaterThan(c.b)
+    expect(c.b).toBeGreaterThan(c.c)
+    expect(c.c).toBeGreaterThan(0)
+    // Weights are 1.6, 1.1 and 0.1 of 2.8 in total.
+    expect(c.a / 600).toBeGreaterThan(0.48)
+    expect(c.a / 600).toBeLessThan(0.66)
+    expect(c.c / 600).toBeLessThan(0.1)
+  })
+
+  it('topPicks 1 always takes the best, and 2 never takes the third', () => {
+    expect(pickOver(100, { topPicks: 1 })).toEqual({ a: 100, b: 0, c: 0, d: 0 })
+    const two = pickOver(200, { topPicks: 2 })
+    expect(two.c + two.d).toBe(0)
+    expect(two.a).toBeGreaterThan(0)
+    expect(two.b).toBeGreaterThan(0)
+  })
+
+  it('says so in the reasons when the pick is not the best', () => {
+    const p = planMeals(base({ recipes, pantry: [], seed: 'w1', startDate: '2026-12-07', endDate: '2026-12-07', constraints: { noRepeatDays: 0 }, options: { weights: { jitter: 0 } } }))
+    const seeded = p.slots[0].reasons.find((r) => r.code === 'seeded_pick')
+    expect(seeded === undefined).toBe(p.slots[0].recipeId === 'a')
+  })
+
+  it('rerolls give at least 5 distinct plans out of 20 seeds on the fixture week', () => {
+    const plans = new Set<string>()
+    for (let i = 0; i < 20; i++) plans.add(JSON.stringify(ids(planMeals(base({ seed: `reroll-${i}` })))))
+    expect(plans.size).toBeGreaterThanOrEqual(5)
+  })
+
+  it('rerolls stay varied with several slots a day', () => {
+    const plans = new Set<string>()
+    for (let i = 0; i < 20; i++) plans.add(JSON.stringify(ids(planMeals(base({ seed: `reroll-${i}`, slots: ['lunch', 'dinner'] })))))
+    expect(plans.size).toBeGreaterThanOrEqual(5)
+  })
+})
+
+describe('shared perishables', () => {
+  const dish = (id: string, title: string, lines: string[]): PlannerRecipe => ({ id, title, ingredients: lines, tags: ['dinner'], servings: 4 })
+  const recipes = [
+    dish('a', 'Zesty chicken', ['1 lb chicken thighs', '1 cup fresh basil']),
+    dish('b', 'Pork with basil', ['1 lb pork loin', '1/4 cup fresh basil']),
+    dish('c', 'Aardvark beef', ['1 lb beef chuck', '1 cup rice']),
+  ]
+  const week = (weights: object, extra: Partial<PlanInput> = {}) =>
+    planMeals(base({ recipes, pantry: [], startDate: '2026-12-07', endDate: '2026-12-08', constraints: { noRepeatDays: 7, excludeRecipeIds: [] }, options: { weights: { jitter: 0, topPicks: 1, favorite: 0, ...weights } }, ...extra }))
+
+  it('prefers the meal that shares a missing perishable with a planned one', () => {
+    const favored = recipes.map((r) => (r.id === 'a' ? { ...r, favorite: true } : r))
+    const p = planMeals(base({ recipes: favored, pantry: [], startDate: '2026-12-07', endDate: '2026-12-08', constraints: { noRepeatDays: 7 }, options: { weights: { jitter: 0, topPicks: 1 } } }))
+    expect(ids(p)).toEqual(['a', 'b'])
+    expect(p.slots[1].score!.sharedPerishables).toBeGreaterThan(0)
+    expect(p.slots[1].reasons.find((r) => r.code === 'shared_perishables')!.text).toMatch(/fresh basil/)
+    expect(p.slots[0].score!.sharedPerishables).toBe(0)
+  })
+
+  it('does nothing when the weight is 0, or the pantry has the herb', () => {
+    const favored = recipes.map((r) => (r.id === 'a' ? { ...r, favorite: true } : r))
+    const off = planMeals(base({ recipes: favored, pantry: [], startDate: '2026-12-07', endDate: '2026-12-08', constraints: { noRepeatDays: 7 }, options: { weights: { jitter: 0, topPicks: 1, sharedPerishables: 0 } } }))
+    expect(ids(off)).toEqual(['a', 'c'])
+    const stocked = planMeals(base({ recipes: favored, pantry: [{ name: 'Fresh basil' }], startDate: '2026-12-07', endDate: '2026-12-08', constraints: { noRepeatDays: 7 }, options: { weights: { jitter: 0, topPicks: 1 } } }))
+    expect(stocked.slots.every((s) => s.score!.sharedPerishables === 0)).toBe(true)
+  })
+
+  it('only counts meals within the window', () => {
+    const favored = recipes.map((r) => (r.id === 'a' ? { ...r, favorite: true } : r))
+    const far = planMeals(base({ recipes: favored, pantry: [], startDate: '2026-12-07', endDate: '2026-12-20', slots: ['dinner'], constraints: { noRepeatDays: 7, alreadyPlanned: [] }, options: { weights: { jitter: 0, topPicks: 1, sharedPerishableDays: 0 } } }))
+    expect(far.slots.every((s) => s.score!.sharedPerishables === 0)).toBe(true)
+  })
+
+  it('ignores canned, dried and ground forms, and weights 0 gives a zero term', () => {
+    const r = [
+      dish('a', 'A', ['1 can diced tomatoes', '1 tsp dried basil', '1 tbsp ground ginger', '1 cup coconut milk', '2 tbsp peanut butter']),
+      dish('b', 'B', ['1 can diced tomatoes', '1 tsp dried basil', '1 tbsp ground ginger', '1 cup coconut milk', '2 tbsp peanut butter']),
+    ]
+    const p = planMeals(base({ recipes: r, pantry: [], startDate: '2026-12-07', endDate: '2026-12-08', constraints: { noRepeatDays: 0 }, options: { weights: { jitter: 0, topPicks: 1 } } }))
+    expect(p.slots.every((s) => s.score!.sharedPerishables === 0)).toBe(true)
+    expect(week({ sharedPerishables: 0 }).slots.every((s) => s.score!.sharedPerishables === 0)).toBe(true)
+  })
+})
+
+describe('pantry is presence only', () => {
+  it('a pantry item covers any quantity and is not used up by a meal', () => {
+    const recipes: PlannerRecipe[] = [
+      { id: 'a', title: 'A', ingredients: ['12 eggs'], tags: ['dinner'] },
+      { id: 'b', title: 'B', ingredients: ['2 dozen eggs'], tags: ['dinner'] },
+    ]
+    const p = planMeals(base({ recipes, pantry: [{ name: 'Egg', quantity: 1 } as never], startDate: '2026-12-07', endDate: '2026-12-08', constraints: { noRepeatDays: 7 } }))
+    expect(p.slots.every((s) => s.coverage!.coverage === 1)).toBe(true)
+    expect(p.shoppingList).toEqual([])
+  })
+})
+
+describe('locks, duplicates and expiry bookkeeping', () => {
+  it('a null lock keeps the slot empty on purpose and is not planned over', () => {
+    const p = planMeals(base({ slots: ['dinner'], constraints: { alreadyPlanned: [{ date: '2026-12-08', slot: 'dinner', recipeId: null }] } }))
+    const slot = p.slots.find((s) => s.date === '2026-12-08')!
+    expect(slot).toMatchObject({ source: 'locked', recipeId: null })
+    expect(slot.reasons[0].text).toBe('Kept empty by you')
+    expect(p.slots.filter((s) => s.source === 'planned')).toHaveLength(6)
+    expect(codes(p)).not.toContain('slots_empty')
+    expect(codes(p)).not.toContain('invalid_input')
+  })
+
+  it('duplicate ids warn once and keep one copy whatever the input order', () => {
+    const a: PlannerRecipe = { id: 'x', title: 'Zebra stew', ingredients: ['1 lb beef'], tags: ['dinner'] }
+    const b: PlannerRecipe = { id: 'x', title: 'Apple stew', ingredients: ['2 apples'], tags: ['dinner'] }
+    const one = planMeals(base({ recipes: [a, b], pantry: [], startDate: '2026-12-07', endDate: '2026-12-07' }))
+    const two = planMeals(base({ recipes: [b, a], pantry: [], startDate: '2026-12-07', endDate: '2026-12-07' }))
+    expect(two).toEqual(one)
+    expect(one.warnings.filter((w) => w.code === 'duplicate_recipe_id')).toHaveLength(1)
+    expect(one.slots[0].coverage!.missing.map((l) => l.key)).toEqual(['apple'])
+  })
+
+  it('a locked meal counts an expiring item once, but an item outside the horizon stays available later', () => {
+    const recipes: PlannerRecipe[] = [
+      { id: 'a', title: 'A', ingredients: ['2 fennel'], tags: ['dinner'] },
+      { id: 'b', title: 'B', ingredients: ['1 lb beef'], tags: ['dinner'] },
+    ]
+    const locks = Array.from({ length: 28 }, (_, i) => ({
+      date: new Date(Date.UTC(2026, 11, 7 + i)).toISOString().slice(0, 10),
+      slot: 'dinner' as const,
+      recipeId: i === 0 ? 'a' : null,
+    }))
+    const p = planMeals(
+      base({ recipes, pantry: [{ name: 'Fennel', expiresOn: '2027-01-05' }], startDate: '2026-12-07', endDate: '2027-01-04', constraints: { noRepeatDays: 0, alreadyPlanned: locks }, options: { weights: { jitter: 0, topPicks: 1 } } }),
+    )
+    const last = p.slots[p.slots.length - 1]
+    expect(last).toMatchObject({ date: '2027-01-04', source: 'planned', recipeId: 'a' })
+    expect(last.score!.expiring).toBeGreaterThan(0)
+  })
+
+  it('an expiring item used by an earlier meal inside the horizon is not rewarded twice', () => {
+    const recipes: PlannerRecipe[] = [{ id: 'a', title: 'A', ingredients: ['2 fennel'], tags: ['dinner'] }]
+    const p = planMeals(base({ recipes, pantry: [{ name: 'Fennel', expiresOn: '2026-12-09' }], startDate: '2026-12-07', endDate: '2026-12-08', constraints: { noRepeatDays: 0, alreadyPlanned: [{ date: '2026-12-07', slot: 'dinner', recipeId: 'a' }] } }))
+    expect(p.slots[1].score!.expiring).toBe(0)
+  })
+
+  it('names an expiring pantry item once in the reasons', () => {
+    const recipes: PlannerRecipe[] = [{ id: 'a', title: 'A', ingredients: ['6 eggs', '2 eggs, beaten', '1 egg yolk'], tags: ['dinner'] }]
+    const p = planMeals(base({ recipes, pantry: [{ name: 'Eggs', expiresOn: '2026-12-08' }], startDate: '2026-12-07', endDate: '2026-12-07' }))
+    const text = p.slots[0].reasons.find((r) => r.code === 'expiring')!.text
+    expect(text.match(/Eggs/g)).toHaveLength(1)
+  })
+
+  it('several cartons of the same item are used one after the other', () => {
+    const recipes: PlannerRecipe[] = [{ id: 'a', title: 'A', ingredients: ['6 eggs'], tags: ['dinner'] }]
+    const cartons = [{ name: 'Eggs', expiresOn: '2026-12-08' }, { name: 'Eggs', expiresOn: '2026-12-09' }, { name: 'Eggs', expiresOn: '2026-12-06' }]
+    const p = planMeals(base({ recipes, pantry: cartons, startDate: '2026-12-07', endDate: '2026-12-08', constraints: { noRepeatDays: 0 }, options: { weights: { jitter: 0, topPicks: 1 } } }))
+    expect(p.slots[0].coverage!.covered[0].expiresInDays).toBe(1)
+    expect(p.slots[0].score!.expiring).toBeGreaterThan(0)
+    // The second day takes the other carton (expires 12-09) and earns the bonus again; the expired carton never counts.
+    expect(p.slots[1].coverage!.covered[0].expiresInDays).toBe(1)
+    expect(p.slots[1].score!.expiring).toBeGreaterThan(0)
+  })
+})
+
+describe('weight validation', () => {
+  const run = (weights: object) => planMeals(base({ options: { weights } }))
+  it.each([
+    [{ pantry: -1 }, 'pantry'],
+    [{ favorite: NaN }, 'favorite'],
+    [{ jitter: Infinity }, 'jitter'],
+    [{ recencyHorizonDays: 0 }, 'recencyHorizonDays'],
+    [{ topPicks: 0.5 }, 'topPicks'],
+    [{ expiring: '2' }, 'expiring'],
+  ])('%j warns about %s and still plans', (weights, name) => {
+    const p = run(weights)
+    expect(p.warnings.some((w) => w.code === 'invalid_input' && w.message.includes(`"${name}"`))).toBe(true)
+    expect(p.slots.every((s) => s.source === 'planned' && Number.isFinite(s.score!.total))).toBe(true)
+  })
+
+  it('clamps to the minimum and floors topPicks', () => {
+    expect(run({ pantry: -5, jitter: 0 }).slots[0].score!.pantry).toBe(0)
+    const recencyOne = run({ recencyHorizonDays: 0 }).slots[0].score!
+    expect(recencyOne.recency).toBeCloseTo(DEFAULT_WEIGHTS.recency, 9)
+    expect(run({ topPicks: 2.9 }).warnings.filter((w) => w.code === 'invalid_input')).toHaveLength(0)
+  })
+
+  it('valid weights produce no warnings', () => {
+    expect(codes(run({ pantry: 0, topPicks: 1, jitter: 0 }))).toEqual([])
+  })
+})
+
+describe('shopping quantities', () => {
+  const r = (id: string, lines: string[], servings = 4): PlannerRecipe => ({ id, title: id, ingredients: lines, tags: ['dinner'], servings })
+  const shop = (recipes: PlannerRecipe[], householdSize = 4) =>
+    planMeals(base({ recipes, pantry: [], startDate: '2026-12-07', endDate: '2026-12-07', householdSize, constraints: { noRepeatDays: 0 } })).shoppingList
+
+  it('uses the top of a range', () => {
+    expect(shop([r('a', ['2-3 cloves garlic'])])[0].measures).toEqual([{ quantity: 3, unit: 'clove' }])
+  })
+
+  it('rounds counts and containers up, not measured amounts', () => {
+    const list = shop([r('a', ['1 can diced tomatoes', '1 cup rice', '2 eggs', '250 g spinach'], 4)], 6)
+    const by = (k: string) => list.find((i) => i.key === k)!.measures
+    expect(by('diced tomato')).toEqual([{ quantity: 2, unit: 'can' }])
+    expect(by('egg')).toEqual([{ quantity: 3, unit: null }])
+    expect(by('rice')).toEqual([{ quantity: 1.5, unit: 'cup' }])
+    expect(by('spinach')).toEqual([{ quantity: 375, unit: 'g' }])
+  })
+
+  it('names the item from the match key, not the first raw line', () => {
+    const list = shop([r('a', ['2 Large Eggs, beaten']), ])
+    expect(list[0].key).toBe('egg')
+    expect(list[0].name).toBe('egg')
+    expect(list[0].lines).toEqual(['2 egg'])
+  })
+
+  it('a bare unspecified amount stays unspecified', () => {
+    expect(shop([r('a', ['salt to taste'])])[0].measures).toEqual([{ quantity: null, unit: null }])
+  })
+})
+
+describe('host timezone', () => {
+  // The shared vitest config pins TZ=America/Chicago. The planner reads no local time (dates are strings and calendar maths uses Date.UTC), so the plan must not depend on it.
+  it('gives the same plan in every timezone, across daylight-saving changes', () => {
+    const original = process.env.TZ
+    const zones = ['UTC', 'America/Chicago', 'Pacific/Auckland', 'Pacific/Kiritimati', 'Asia/Kolkata', 'America/St_Johns', 'Pacific/Pago_Pago']
+    const offsets = new Set<number>()
+    const results: string[] = []
+    try {
+      for (const tz of zones) {
+        process.env.TZ = tz
+        offsets.add(new Date(2026, 6, 1).getTimezoneOffset())
+        for (const [startDate, endDate] of [['2026-10-01', '2026-10-10'], ['2026-10-28', '2026-11-04'], ['2026-03-25', '2026-04-05'], ['2026-12-28', '2027-01-04']]) {
+          results.push(JSON.stringify(planMeals(base({ startDate, endDate, slots: ['breakfast', 'dinner'] }))))
+        }
+      }
+    } finally {
+      if (original === undefined) delete process.env.TZ
+      else process.env.TZ = original
+    }
+    expect(offsets.size).toBeGreaterThan(3) // the zone really changed
+    const per = results.length / zones.length
+    for (let i = 0; i < per; i++) {
+      for (let z = 1; z < zones.length; z++) expect(results[z * per + i]).toBe(results[i])
+    }
+  })
+
+  it('dateRange and isWeekday ignore the host timezone around midnight', () => {
+    const original = process.env.TZ
+    try {
+      for (const tz of ['Pacific/Kiritimati', 'Pacific/Pago_Pago']) {
+        process.env.TZ = tz
+        expect(dateRange('2026-12-31', '2027-01-01')).toEqual(['2026-12-31', '2027-01-01'])
+        expect(isWeekday(dayNumber('2026-12-12')!)).toBe(false)
+        expect(isWeekday(dayNumber('2026-12-14')!)).toBe(true)
+      }
+    } finally {
+      if (original === undefined) delete process.env.TZ
+      else process.env.TZ = original
+    }
+  })
+})
+
+const hermes = findHermes()
+describe.skipIf(!hermes)('Hermes engine (the VM the Expo app runs)', () => {
+  const planInput = (n: number, days: number): PlanInput => ({
+    recipes: generateRecipes(n),
+    pantry: generatePantry(60),
+    startDate: '2026-12-07',
+    endDate: `2026-12-${String(6 + days).padStart(2, '0')}`,
+    slots: ['breakfast', 'lunch', 'dinner', 'snack'],
+    householdSize: 4,
+    seed: 'hermes',
+    constraints: { excludeIngredients: ['peanut', 'cilantro'], maxWeekdayPrepMinutes: 60 },
+  })
+
+  it('gives the byte-identical plan as Node for the same input and seed', () => {
+    const input = planInput(120, 7)
+    const run = runInHermes(hermes!, input, 1)
+    expect(run.planJson).toBe(JSON.stringify(planMeals(input)))
+  }, 120_000)
+
+  it('plans 200 recipes x 28 slots with a warm parse cache in well under 100 ms (budget 50 ms on a laptop)', () => {
+    const run = runInHermes(hermes!, planInput(200, 7), 3)
+    console.info(`Hermes, 200 recipes x 28 slots: cold ${run.coldMs} ms, warm parse cache ${run.warmMs} ms`)
+    expect(run.warmMs).toBeLessThan(100)
+  }, 120_000)
 })
