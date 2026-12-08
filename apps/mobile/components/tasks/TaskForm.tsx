@@ -19,12 +19,14 @@ import { useTasksQuery } from '../../hooks/queries/useTasksQuery';
 import { ScreenContainer } from '../layout/ScreenContainer';
 import { ChipSelect } from '../ui/ChipSelect';
 import { DEFAULT_TASK_CATEGORIES, canonicalOption, commitNewOptions, mergeOptions } from '../../lib/chips';
+import { assignedIds, toggleMemberId } from '../../lib/member-assign';
 import type { Task } from '@skylite/shared';
 
 interface TaskFormProps {
   visible: boolean;
   onClose: () => void;
-  editTask?: Task | null;
+  /** The task being edited; memberIds (schema v4) is read when present. */
+  editTask?: (Task & { memberIds?: string[] | null }) | null;
 }
 
 const RECURRENCE_OPTIONS = ['none', 'daily', 'weekly', 'monthly'] as const;
@@ -42,7 +44,8 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
   const [category, setCategory] = useState('');
   // Text still sitting in the category '+' input; committed on Save.
   const categoryDraft = React.useRef('');
-  const [assignedMemberId, setAssignedMemberId] = useState('');
+  // Every assigned member, primary first (schema v4: several members per task).
+  const [assignedMemberIds, setAssignedMemberIds] = useState<string[]>([]);
   const [starValue, setStarValue] = useState(1);
   const [recurrence, setRecurrence] = useState<string>('none');
 
@@ -59,7 +62,7 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
       setTitle(editTask?.title ?? '');
       setDescription(editTask?.description ?? '');
       setCategory(editTask?.category ?? '');
-      setAssignedMemberId(editTask?.assigned_member_id ?? '');
+      setAssignedMemberIds(editTask ? assignedIds(editTask, editTask.assigned_member_id) : []);
       setStarValue(editTask?.star_value ?? 1);
       setRecurrence(editTask?.recurrence ?? 'none');
     }
@@ -87,7 +90,8 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
       description: description.trim() || undefined,
       // Chip spelling, so 'chores' and 'Chores' never become two filters.
       category: chosen.trim() ? canonicalOption(chosen, categoryOptions) : undefined,
-      assigned_member_id: assignedMemberId || undefined,
+      assigned_member_id: assignedMemberIds[0],
+      memberIds: assignedMemberIds,
       star_value: starValue,
       recurrence: recurrence === 'none' ? undefined : recurrence,
     };
@@ -116,7 +120,7 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
     setDescription('');
     setCategory('');
     categoryDraft.current = '';
-    setAssignedMemberId('');
+    setAssignedMemberIds([]);
     setStarValue(1);
     setRecurrence('none');
   };
@@ -209,46 +213,63 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
               groupLabel="Category"
             />
 
-            {/* Assigned Member */}
-            <Text style={styles.label}>Assign To</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.memberPicker}>
+            {/* Assigned Members: several can share one task */}
+            <Text style={styles.label} nativeID="task-assign-label">
+              Assign To
+            </Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.memberPicker}
+              accessibilityLabel="Assign to, choose one or more members"
+            >
               <TouchableOpacity
                 style={[
                   styles.memberChip,
-                  !assignedMemberId && { backgroundColor: accent, borderColor: accent },
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                  assignedMemberIds.length === 0 && { backgroundColor: accent, borderColor: accent },
                 ]}
-                onPress={() => setAssignedMemberId('')}
+                onPress={() => setAssignedMemberIds([])}
                 accessibilityRole="button"
-                accessibilityLabel="Unassigned"
-                accessibilityState={{ selected: !assignedMemberId }}
+                accessibilityLabel="Anyone, no member assigned"
+                accessibilityState={{ selected: assignedMemberIds.length === 0 }}
               >
-                <Text style={[styles.memberChipText, !assignedMemberId && styles.memberChipTextSelected]}>
+                <Text
+                  style={[
+                    styles.memberChipText,
+                    { color: colors.textPrimary },
+                    assignedMemberIds.length === 0 && { color: colors.textOnAccent },
+                  ]}
+                >
                   Anyone
                 </Text>
               </TouchableOpacity>
-              {members.map((member) => (
-                <TouchableOpacity
-                  key={member.id}
-                  style={[
-                    styles.memberChip,
-                    assignedMemberId === member.id && { backgroundColor: accent, borderColor: accent },
-                  ]}
-                  onPress={() => setAssignedMemberId(member.id)}
-                  accessibilityRole="button"
-                  accessibilityLabel={member.name}
-                  accessibilityState={{ selected: assignedMemberId === member.id }}
-                >
-                  <View style={[styles.chipDot, { backgroundColor: member.color ?? colors.textTertiary }]} />
-                  <Text
+              {members.map((member) => {
+                const on = assignedMemberIds.includes(member.id);
+                return (
+                  <TouchableOpacity
+                    key={member.id}
                     style={[
-                      styles.memberChipText,
-                      assignedMemberId === member.id && styles.memberChipTextSelected,
+                      styles.memberChip,
+                      { backgroundColor: colors.surface, borderColor: colors.border },
+                      on && { backgroundColor: accent, borderColor: accent },
                     ]}
+                    onPress={() => setAssignedMemberIds((ids) => toggleMemberId(ids, member.id))}
+                    accessibilityRole="checkbox"
+                    accessibilityLabel={`Assign to ${member.name}`}
+                    accessibilityState={{ checked: on }}
                   >
-                    {member.name}
-                  </Text>
-                </TouchableOpacity>
-              ))}
+                    {on ? (
+                      <Ionicons name="checkmark" size={14} color={colors.textOnAccent} style={styles.chipCheck} />
+                    ) : (
+                      <View style={[styles.chipDot, { backgroundColor: member.color ?? colors.textTertiary }]} />
+                    )}
+                    <Text style={[styles.memberChipText, { color: colors.textPrimary }, on && { color: colors.textOnAccent }]}>
+                      {member.name}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
             </ScrollView>
 
             {/* Star Value */}
@@ -381,24 +402,22 @@ const styles = StyleSheet.create({
   memberPicker: {
     flexDirection: 'row',
   },
+  // Colors come from useAppTheme at render time.
   memberChip: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 20,
-    backgroundColor: '#FFF',
     borderWidth: 1,
-    borderColor: '#E0E0E0',
     marginRight: 8,
     minHeight: 44,
   },
   memberChipText: {
     fontSize: 14,
-    color: '#333',
   },
-  memberChipTextSelected: {
-    color: '#FFF',
+  chipCheck: {
+    marginRight: 6,
   },
   chipDot: {
     width: 8,

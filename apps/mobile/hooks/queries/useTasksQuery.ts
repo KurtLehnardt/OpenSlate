@@ -2,12 +2,13 @@ import { useQuery } from '@tanstack/react-query';
 import { getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { householdDayWindow, isCompletedToday } from '../../lib/taskDay';
-import type { TaskCompletionRecord, TaskRecord } from '../../lib/db/rows';
-import type { StarBalance } from '../../lib/db/repos/types';
+import type { TaskCompletionRecord } from '../../lib/db/rows';
+import type { StarBalance, TaskWithMembers } from '../../lib/db/repos/types';
 
 export type { StarBalance };
 
-export interface TaskWithCompletions extends TaskRecord {
+/** A task with every member (memberIds, schema v4) and today's completions. */
+export interface TaskWithCompletions extends TaskWithMembers {
   /** Completions since the start of the household's current day (newest first). */
   completions: TaskCompletionRecord[];
   isCompletedToday: boolean;

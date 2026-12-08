@@ -10,6 +10,8 @@ type CreateTaskInput = {
   description?: string;
   category?: string;
   assigned_member_id?: string;
+  /** Every member (schema v4), primary first. */
+  memberIds?: string[];
   star_value?: number;
   recurrence?: string;
 };
@@ -32,6 +34,7 @@ export function useCreateTask() {
         description: input.description ?? null,
         category: input.category ?? null,
         assigned_member_id: input.assigned_member_id ?? null,
+        memberIds: input.memberIds,
         star_value: input.star_value ?? 1,
         recurrence: input.recurrence ?? null,
       });

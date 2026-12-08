@@ -7,6 +7,8 @@ import type { TaskWithCompletions } from '../../hooks/queries/useTasksQuery';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { useCompleteTask, useDeleteTask } from '../../hooks/mutations/useTaskMutations';
 import { useAppTheme } from '../../theme';
+import { assignedIds, joinNames, membersFor } from '../../lib/member-assign';
+import { MemberAvatarStack } from '../household/MemberAvatarStack';
 
 /** Stars rendered as icons before falling back to a "xN" multiplier. */
 const MAX_STAR_ICONS = 5;
@@ -29,7 +31,12 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
   // alone is not enough: it is still false on the synchronous second call.
   const isCompleting = useRef(false);
 
-  const assignedMember = members.find((m) => m.id === task.assigned_member_id);
+  // Every member of the task (schema v4), primary first.
+  const assigned = React.useMemo(
+    () => membersFor(assignedIds(task, task.assigned_member_id), members),
+    [task, members]
+  );
+  const assignedMember = assigned[0];
 
   /**
    * Idempotent. Both the swipe gesture (`onSwipeableOpen`) and the revealed
@@ -124,7 +131,7 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
 
   const accessibilityLabel = [
     task.title,
-    assignedMember ? `assigned to ${assignedMember.name}` : 'unassigned',
+    assigned.length > 0 ? `assigned to ${joinNames(assigned.map((m) => m.name))}` : 'unassigned',
     `${starValue} star${starValue !== 1 ? 's' : ''}`,
     task.isCompletedToday ? 'completed today' : 'not completed',
   ].join(', ');
@@ -173,10 +180,13 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
         </View>
 
         <View style={styles.footer}>
-          {assignedMember && (
-            <Text style={styles.assignee} numberOfLines={1}>
-              {assignedMember.name}
-            </Text>
+          {assigned.length > 0 && (
+            <View style={styles.assignees}>
+              <MemberAvatarStack members={assigned} size={20} />
+              <Text style={styles.assignee} numberOfLines={1}>
+                {joinNames(assigned.map((m) => m.name))}
+              </Text>
+            </View>
           )}
           {task.category && (
             <View style={styles.categoryBadge}>
@@ -267,7 +277,14 @@ const styles = StyleSheet.create({
     marginTop: 8,
     gap: 8,
   },
+  assignees: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
+  },
   assignee: {
+    flexShrink: 1,
     fontSize: 13,
     color: '#666',
   },
