@@ -17,7 +17,7 @@ import {
 } from './types'
 
 /** Bumps when scoring or output semantics change. */
-export const PLANNER_VERSION = 1
+export const PLANNER_VERSION = 2
 
 /**
  * Default scoring weights. A candidate's score is the sum of:

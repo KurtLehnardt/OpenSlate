@@ -74,6 +74,20 @@ export function mealEventTimes(date: string, time: string, tz?: string): { start
   return { start, end: shiftWallClock(start, MEAL_EVENT_MINUTES * 60_000) }
 }
 
+const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+
+/**
+ * The title of a meal's calendar event: the meal's title, trimmed. A title that
+ * is empty or only spaces becomes the slot name ("Dinner"), or "Meal" for an
+ * unknown slot. Every place that writes a meal event (events.upsertForMeal and
+ * the planning helpers in lib/meal-plan) uses this one rule.
+ */
+export function mealEventTitle(meal: { title?: unknown; meal_type?: unknown }): string {
+  const title = typeof meal.title === 'string' ? meal.title.trim() : ''
+  if (title !== '') return title
+  return isMealSlot(meal.meal_type) ? capitalize(meal.meal_type) : 'Meal'
+}
+
 /** Whole days from date key `from` to date key `to` ('YYYY-MM-DD', UTC arithmetic: DST cannot interfere). */
 export function dateKeyDiffDays(from: string, to: string): number {
   const ms = (k: string) => {

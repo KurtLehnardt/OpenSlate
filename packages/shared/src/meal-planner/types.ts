@@ -166,6 +166,8 @@ export interface RecipeCoverage {
   missing: CoverageLine[]
   /** Lines with no ingredient name (blank lines are skipped, not listed here). */
   unparseable: string[]
+  /** Section headings typed into the list ("For the sauce:"), as written. They are not ingredients: never covered, missing or shopped. The exclusion check still reads them. */
+  headings: string[]
   /** Optional lines ("garnish, optional"). They never count as missing and never reach the shopping list. */
   optional: Array<CoverageLine & { covered: boolean }>
   /** covered / (covered + missing), 0 to 1. 0 when there are no required lines. */
