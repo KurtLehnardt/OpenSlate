@@ -3,6 +3,7 @@ import {
   addMeasure,
   canonicalUnit,
   ingredientMatchKey,
+  isSectionHeader,
   ingredientStorageKey,
   INGREDIENT_KEY_VERSION,
   MAX_LINE_LENGTH,
@@ -23,6 +24,7 @@ import {
 } from '../ingredients'
 // The package entry point re-exports the module.
 import * as shared from '../index'
+import { REVIEW_HEADINGS, REVIEW_INGREDIENT_LINES } from './fixtures/ingredient-lines'
 
 type Expected = Partial<Omit<ParsedIngredient, 'raw'>>
 
@@ -998,5 +1000,73 @@ describe('package entry point', () => {
     expect(shared.parseIngredientLine).toBe(parseIngredientLine)
     expect(shared.ingredientKey).toBe(ingredientKey)
     expect(shared.mergeQuantities).toBe(mergeQuantities)
+  })
+})
+
+describe('words that are also properties of every object', () => {
+  const WORDS = ['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'valueOf', 'isPrototypeOf']
+
+  it.each(WORDS)('%s parses and keys as a plain word', (w) => {
+    for (const line of [w, `2 ${w}`, `1 cup ${w}`, `3 ${w} flour`, `2 cups ${w}, chopped`, `half ${w}`, `${w}s`]) {
+      expect(() => parseIngredientLine(line)).not.toThrow()
+      expect(typeof parseIngredientLine(line).item).toBe('string')
+      expect(typeof ingredientMatchKey(line)).toBe('string')
+      expect(typeof ingredientStorageKey(line)).toBe('string')
+      expect(typeof pantryCoversIngredient(w, line)).toBe('boolean')
+    }
+    expect(typeof normalizeIngredientName(w)).toBe('string')
+    expect(singularizeWord(w.toLowerCase())).toBe(w.toLowerCase())
+  })
+
+  it('a number-word lookup does not treat them as numbers', () => {
+    expect(parseIngredientLine('constructor').quantity).toBeNull()
+    expect(parseIngredientLine('constructor flour').quantity).toBeNull()
+    expect(parseIngredientLine('toString soup').quantity).toBeNull()
+  })
+
+  it('pantry coverage works for them', () => {
+    expect(pantryCoversIngredient('constructor', '2 constructor')).toBe(true)
+    expect(pantryCoversIngredient('toString', '2 constructor')).toBe(false)
+  })
+})
+
+describe('isSectionHeader', () => {
+  // The 79 tricky lines of the review (41 that an earlier rule took for headings, 38 that it kept) and the markup cases,
+  // in fixtures/ingredient-lines.ts. Bare words and "Word:" are ingredients. A heading needs markup, "for ...", or a phrase that is never food.
+  const HEADINGS = REVIEW_HEADINGS
+  const INGREDIENTS = REVIEW_INGREDIENT_LINES
+  it('has the 79 lines of the review', () => {
+    expect(new Set([...HEADINGS, ...INGREDIENTS]).size).toBeGreaterThan(79)
+  })
+
+  it.each(HEADINGS)('%j is a heading', (line) => {
+    expect(isSectionHeader(line)).toBe(true)
+  })
+
+  it.each(INGREDIENTS)('%j is not a heading', (line) => {
+    expect(isSectionHeader(line)).toBe(false)
+  })
+
+  it.each([['Salt:', 'Salt', 'salt'], ['Eggs:', 'Eggs', 'egg'], ['Butter:', 'Butter', 'butter'], ['Water:', 'Water', 'water'], ['Cheese:', 'Cheese', 'cheese'], ['Sauce:', 'Sauce', 'sauce'], ['Salt and pepper:', 'Salt and pepper', 'salt and pepper'], ['Dough: ', 'Dough', 'dough']])(
+    '%j is an ingredient with the colon dropped from its name',
+    (line, item, key) => {
+      expect(parseIngredientLine(line).item).toBe(item)
+      expect(ingredientMatchKey(line)).toBe(key)
+    }
+  )
+
+  it('is false for non-strings and very long lines', () => {
+    for (const v of [null, undefined, 5, {}, []]) expect(isSectionHeader(v)).toBe(false)
+    expect(isSectionHeader(`${'a'.repeat(5000)}:`)).toBe(false)
+    expect(isSectionHeader(`**${'a'.repeat(5000)}**`)).toBe(false)
+  })
+
+  it('is fast on adversarial lines', () => {
+    const t = performance.now()
+    for (const line of [' '.repeat(100_000) + 'x', ':'.repeat(100_000), '*'.repeat(100_000), '- '.repeat(50_000), `for ${'a '.repeat(50_000)}`]) {
+      isSectionHeader(line)
+      parseIngredientLine(line)
+    }
+    expect(performance.now() - t).toBeLessThan(500)
   })
 })

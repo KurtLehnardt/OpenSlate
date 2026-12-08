@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_MEAL_TIMES, MEAL_EVENT_MINUTES, mealEventTimes, mealSlotTime } from '../../meal-event-time'
+import { DEFAULT_MEAL_TIMES, MEAL_EVENT_MINUTES, mealEventTimes, mealEventTitle, mealSlotTime } from '../../meal-event-time'
 import { parseWallClock, toWallClock } from '../../wallclock'
 import { runMigrations } from '../migrations'
 import { openNodeDriver } from '../testing/node-driver'
@@ -293,6 +293,38 @@ describe('events.upsertForMeal', () => {
     await repos.events.remove(e!.id)
     expect(await repos.meals.get(m.id)).not.toBeNull()
     expect((await repos.events.upsertForMeal(m.id))!.id).not.toBe(e!.id)
+  })
+})
+
+describe('events.upsertForMeal: the title rule (trimmed; blank becomes the slot name)', () => {
+  it.each([
+    ['  Pasta  ', 'dinner', 'Pasta'],
+    ['\tTacos\n', 'lunch', 'Tacos'],
+    ['', 'dinner', 'Dinner'],
+    ['   ', 'breakfast', 'Breakfast'],
+    ['', 'snack', 'Snack'],
+    ['', 'lunch', 'Lunch'],
+  ] as const)('a new event for title %j in the %s slot is titled %j', async (title, slot, expected) => {
+    const e = await repos.events.upsertForMeal((await meal('2026-12-09', slot, title)).id)
+    expect(e!.title).toBe(expected)
+  })
+
+  it('a replan that makes the title blank or padded updates the event title by the same rule, and nothing else', async () => {
+    const m = await meal('2026-12-09', 'dinner', 'Pasta')
+    const created = await repos.events.upsertForMeal(m.id)
+    await repos.meals.update(m.id, { title: '   ' })
+    const blank = await repos.events.upsertForMeal(m.id)
+    expect(blank).toMatchObject({ id: created!.id, title: 'Dinner', start_time: created!.start_time, end_time: created!.end_time })
+    await repos.meals.update(m.id, { title: '  Tacos ' })
+    const padded = await repos.events.upsertForMeal(m.id)
+    expect(padded).toMatchObject({ id: created!.id, title: 'Tacos', start_time: created!.start_time })
+  })
+
+  it('the stored title is the same one lib/meal-event-time.mealEventTitle gives', async () => {
+    for (const [title, slot] of [[' A ', 'dinner'], ['', 'lunch'], ['  ', 'snack']] as const) {
+      const e = await repos.events.upsertForMeal((await meal('2026-12-10', slot, title)).id)
+      expect(e!.title).toBe(mealEventTitle({ title, meal_type: slot }))
+    }
   })
 })
 
