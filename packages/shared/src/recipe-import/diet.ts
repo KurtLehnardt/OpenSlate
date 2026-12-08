@@ -22,7 +22,7 @@ export const MAX_DIET_SCAN_CHARS = 100_000
 const BLOCKS_BOTH = [
   // meat
   'chicken', 'beef', 'pork', 'bacon', 'sausage', 'turkey', 'ham', 'lamb', 'steak', 'veal', 'duck', 'goose', 'quail', 'rabbit',
-  'venison', 'bison', 'pheasant', 'brisket', 'ribs', 'sirloin', 'ribeye', 'tenderloin', 'porterhouse', 'chuck', 'oxtail',
+  'venison', 'bison', 'pheasant', 'brisket', 'rib', 'sirloin', 'flank', 'pot roast', 'rump roast', 'arm roast', 'shoulder roast', 'chuck roast', 'prime roast', 'ribeye', 'tenderloin', 'porterhouse', 'chuck', 'oxtail',
   'hamburger', 'pepperoni', 'salami', 'prosciutto', 'chorizo', 'pancetta', 'bratwurst', 'kielbasa', 'andouille', 'mortadella',
   'bologna', 'pastrami', 'frankfurter', 'jerky', 'lardon', 'meatball', 'meatloaf', 'meat', 'mince', 'drumstick', 'liver',
   'mutton', 'goat', 'guanciale', 'hotdog', 'wiener', 'giblet', 'gizzard', 'tripe', 'baloney', 'capon',
@@ -46,13 +46,21 @@ const BLOCKS_VEGAN = [
   'mascarpone', 'brie', 'gouda', 'halloumi', 'lactose', 'caseinate',
 ]
 
-/** A word before one of these makes milk, cheese, butter, egg and so on plant based ("almond milk", "vegan mayo", "flax egg"). */
-const PLANT_BEFORE = new Set([
-  'coconut', 'almond', 'soy', 'soya', 'oat', 'rice', 'cashew', 'hemp', 'pea', 'hazelnut', 'macadamia', 'flax', 'chia', 'plant', 'vegan',
-  'nut', 'peanut', 'cocoa', 'shea', 'apple', 'sunflower', 'seed', 'sesame', 'free', 'imitation', 'faux', 'cacao', 'vegetable', 'veggie',
-])
+/**
+ * Plant based forms are only the exact phrases of `ALLERGEN_SAFE_FORMS` ("coconut milk",
+ * "oat milk", "almond butter", "cream of tartar"...), plus a dairy or egg word right
+ * after one of these ("vegan mayo", "flax egg", "plant based milk"). Nothing else:
+ * "coconut custard", "apple cheddar", "vegetable cream cheese" and "cage-free eggs"
+ * are still animal products.
+ */
+const VEGAN_BEFORE = new Set(['vegan', 'flax', 'chia'])
+/** "dairy free milk", "egg-free mayo": "free" only counts after the allergen itself. */
+const FREE_OF = new Set(['dairy', 'milk', 'egg', 'casein'])
 /** The word after "egg" in "egg replacer", "egg plant". */
-const PLANT_AFTER_EGG = new Set(['replacer', 'replacement', 'substitute', 'plant', 'plants', 'free'])
+const PLANT_AFTER_EGG = new Set(['replacer', 'replacement', 'substitute', 'plant', 'plants'])
+/** A celery rib is not a rib. */
+const isCeleryRib = (t: string[], i: number) =>
+  t[i - 1] === 'celery' || t[i + 1] === 'celery' || (t[i + 1] === 'of' && t[i + 2] === 'celery')
 /** "goat cheese" and "goat milk" are not meat (cheese is still not vegan). */
 const GOAT_DAIRY = new Set(['cheese', 'cheeses', 'milk', 'yogurt', 'yoghurt', 'butter', 'curd'])
 
@@ -130,13 +138,21 @@ export function scanDiet(texts: readonly string[], titleCount = 1): DietEvidence
           if (!inTitle) result.blocksVegan = true
           continue
         }
+        if ((w === 'rib' || w === 'ribs') && isCeleryRib(t, i)) continue
         result.blocksVegetarian = true
         result.blocksVegan = true
         return result
       }
       if (inTitle) continue
+      if (t[i + 1] === 'free' && FREE_OF.has(w)) {
+        // "dairy-free", "egg free mayo": skip the claim and the product it describes.
+        i += 1
+        if (VEGAN_ONLY.has(t[i + 1] ?? '')) i += 1
+        continue
+      }
       if (VEGAN_ONLY.has(w) || (two && VEGAN_ONLY.has(two)) || (three && VEGAN_ONLY.has(three))) {
-        if (i > 0 && PLANT_BEFORE.has(t[i - 1])) continue
+        if (i > 0 && VEGAN_BEFORE.has(t[i - 1])) continue
+        if (i > 1 && t[i - 1] === 'based' && t[i - 2] === 'plant') continue
         if ((w === 'egg' || w === 'eggs') && PLANT_AFTER_EGG.has(t[i + 1] ?? '')) continue
         result.blocksVegan = true
       }

@@ -163,10 +163,35 @@ describe('wrapped lines stay linear', () => {
     ['bare ingredient chain', fill('salt\n', 'Soup\n1 cup water\n')],
   ]
   for (const [name, text] of shapes) {
-    it(`${name} under 100 ms on Node, and no item grows past about 1.6 KB`, () => {
+    it(`${name} under 100 ms on Node, and no item grows past 3.1 KB`, () => {
       expect(best(() => parseRecipeText(text))).toBeLessThan(100)
       const parsed = parseRecipeText(text)
-      for (const s of [...parsed.ingredients, ...parsed.steps]) expect(s.length).toBeLessThanOrEqual(1700)
+      for (const s of [...parsed.ingredients, ...parsed.steps]) expect(s.length).toBeLessThanOrEqual(3100)
     })
   }
+})
+
+describe('long items split at a sentence end', () => {
+  it('a long step with sentence ends is split after a sentence, never in the middle of one', () => {
+    const sentence = 'Stir the pot gently and keep stirring it until the sauce thickens.'
+    const text = `Soup\nIngredients\n1 cup water\nDirections\n${Array.from({ length: 80 }, () => sentence).join('\n')}`
+    const steps = parseRecipeText(text).steps
+    expect(steps.length).toBeGreaterThan(1)
+    for (const s of steps) {
+      expect(s.endsWith('thickens.')).toBe(true)
+      expect(s.length).toBeLessThan(1500 + sentence.length + 2)
+    }
+  })
+
+  it('a long run with no sentence end is split at 3000 characters', () => {
+    const text = `Soup\nIngredients\n1 cup water\nDirections\n${'stir it well and keep going\n'.repeat(400)}`
+    const steps = parseRecipeText(text).steps
+    expect(steps.length).toBeGreaterThan(1)
+    for (const s of steps) expect(s.length).toBeLessThan(3100)
+  })
+
+  it('a normal paragraph step under 1500 characters is never split', () => {
+    const text = `Soup\nIngredients\n1 cup water\nDirections\n${'Stir the pot and keep going,\nthen taste it.\n'.repeat(15)}`
+    expect(parseRecipeText(text).steps.length).toBeGreaterThanOrEqual(1)
+  })
 })

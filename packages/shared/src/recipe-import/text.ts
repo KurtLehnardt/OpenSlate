@@ -127,7 +127,7 @@ const WS = ' \t\n\r\f\v'
 /** Longest input parsed (100 KB of text); anything beyond is ignored with a warning. */
 export const MAX_INPUT_CHARS = 100_000
 /** Most non-blank lines read; a recipe has a few dozen, so this only stops pathological input. */
-export const MAX_INPUT_LINES = 4000
+export const MAX_INPUT_LINES = 2000
 /** Most ingredient lines and most steps kept; a real recipe has far fewer. */
 export const MAX_LIST_ITEMS = 300
 /** Lines longer than this skip the noise-line pattern checks. */
@@ -604,12 +604,20 @@ const ING_OPEN_END = /(?:[,(\-/]|\b(?:and|or|plus|with|of|for|cut|into|about|at|
 
 /**
  * Merging wrapped lines. Every check below reads only the end of the item built so
- * far (`TAIL` characters), and an item stops growing at `MAX_JOIN` characters (the
- * next line starts a new one). Without both, a long run of wrapped lines costs
+ * far (`TAIL` characters), and an item stops growing at `SOFT_JOIN` characters (at
+ * the next sentence end) or `HARD_JOIN` characters (anywhere); the next line starts a new one. Without both, a long run of wrapped lines costs
  * quadratic time: each new line would rescan, and copy, everything before it.
  */
 const TAIL = 200
-const MAX_JOIN = 1500
+/** An item this long is split at the next sentence end. */
+const SOFT_JOIN = 1500
+/** An item this long is split wherever the line break falls. */
+const HARD_JOIN = 3000
+
+/** True when a merged item has grown enough that the next wrapped line should start a new one. */
+function joinFull(prev: string): boolean {
+  return prev.length >= HARD_JOIN || (prev.length >= SOFT_JOIN && endsTerminal(prev))
+}
 
 function tailOf(s: string): string {
   return s.length > TAIL ? s.slice(-TAIL) : s
@@ -633,7 +641,7 @@ function joinText(a: string, b: string): string {
 }
 
 function ingredientContinues(prev: string, line: string): boolean {
-  if (prev.length > MAX_JOIN) return false
+  if (joinFull(prev)) return false
   if (hasLeadingQuantity(line) || UNIT_FIRST.test(line)) return false
   if (unbalancedParen(prev)) return true
   if (/^[a-z(]/.test(line) && ING_OPEN_END.test(prev.length > 40 ? prev.slice(-40) : prev)) return true
@@ -714,7 +722,7 @@ function buildSteps(lines: Line[]): string[] {
       continues = !endsTerminal(prev) || /^[a-z]/.test(text)
     }
 
-    if (continues && prev.length <= MAX_JOIN) out[out.length - 1] = joinText(prev, text)
+    if (continues && !joinFull(prev)) out[out.length - 1] = joinText(prev, text)
     else out.push(text)
   }
   return out.filter(Boolean)
