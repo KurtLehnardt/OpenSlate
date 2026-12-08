@@ -32,10 +32,6 @@ const ALLOWLIST: Record<string, { count: number; reason: string }> = {
     count: 17,
     reason: 'reward icon colors, one per icon (data, stored with the reward); text on them uses readableOn()',
   },
-  'lib/household/member-picker.ts': {
-    count: 1,
-    reason: 'neutral fallback for a member with no stored color (data fallback in a pure function with no theme access)',
-  },
 }
 
 const HEX = /#[0-9a-fA-F]{3,8}\b/g
@@ -52,8 +48,28 @@ function walk(dir: string): string[] {
     .filter((full) => statSync(full).isFile())
 }
 
-function stripComments(src: string): string {
-  return src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`\w])\/\/.*$/gm, '$1')
+/** Drop // and block comments, leaving strings alone (so '/*' inside 'image/*' is not a comment). */
+export function stripComments(src: string): string {
+  let out = ''
+  let i = 0
+  while (i < src.length) {
+    const c = src[i]
+    if (c === '"' || c === "'" || c === '`') {
+      let j = i + 1
+      while (j < src.length && src[j] !== c) j += src[j] === '\\' ? 2 : 1
+      out += src.slice(i, j + 1)
+      i = j + 1
+    } else if (c === '/' && src[i + 1] === '/') {
+      while (i < src.length && src[i] !== '\n') i++
+    } else if (c === '/' && src[i + 1] === '*') {
+      const end = src.indexOf('*/', i + 2)
+      i = end < 0 ? src.length : end + 2
+    } else {
+      out += c
+      i++
+    }
+  }
+  return out
 }
 
 export function findColorLiterals(src: string): string[] {
@@ -111,8 +127,36 @@ describe('no hard-coded colors outside theme/', () => {
     expect(findColorLiterals(`c: 'white', d: "Black"`)).toHaveLength(2)
   })
 
+  it('does not mistake /* inside a string for a comment', () => {
+    expect(findColorLiterals(`const a = 'image/*'; const b = '#fff'`)).toEqual(['#fff'])
+    expect(stripComments(`x = 'image/*' // note\ny = 1`)).toBe(`x = 'image/*' \ny = 1`)
+  })
+
   it('ignores comments, transparent, tokens and plain words', () => {
     expect(findColorLiterals(`// #fff\n/* rgba(0,0,0,1) '#000' */\nx: 'transparent', y: colors.white, z: 'whitespace', n: '#1'`)).toEqual([])
     expect(findColorLiterals(`fetch('https://x.test/#abc')`)).toEqual(['#abc'])
+  })
+})
+
+describe('no static palette imports', () => {
+  // `colors` from theme/colors.ts is the light palette constant: reading it in a component ignores the
+  // active theme. Components read the palette from useAppTheme(); only theme/ imports it.
+  const STATIC_PALETTE = /import\s*\{[^}]*\bcolors\b[^}]*\}\s*from\s*['"][^'"]*theme(?:\/colors)?['"]/
+
+  it('no file outside theme/ imports the static colors constant', () => {
+    const offenders: string[] = []
+    for (const dir of SCAN_DIRS) {
+      for (const file of walk(join(ROOT, dir))) {
+        if (STATIC_PALETTE.test(stripComments(readFileSync(file, 'utf8')))) offenders.push(relative(ROOT, file))
+      }
+    }
+    expect(offenders, 'use `const { colors } = useAppTheme()`').toEqual([])
+  })
+
+  it('the pattern matches what it is meant to', () => {
+    expect(STATIC_PALETTE.test(`import { colors } from '../theme'`)).toBe(true)
+    expect(STATIC_PALETTE.test(`import { useAppTheme, colors as palette } from '../../theme'`)).toBe(true)
+    expect(STATIC_PALETTE.test(`import { colors } from '../../theme/colors'`)).toBe(true)
+    expect(STATIC_PALETTE.test(`import { useAppTheme, type Palette } from '../../theme'`)).toBe(false)
   })
 })
