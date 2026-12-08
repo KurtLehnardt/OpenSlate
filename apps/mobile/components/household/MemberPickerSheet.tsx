@@ -4,7 +4,7 @@ import { Ionicons } from '@expo/vector-icons'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { memberPickerItems } from '../../lib/household/member-picker'
 import { createAfterDismiss } from '../../lib/after-dismiss'
-import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
+import { useAppTheme, readableOnLoose, MIN_TAP_TARGET, type Palette } from '../../theme'
 
 interface MemberPickerSheetProps {
   visible: boolean
@@ -21,6 +21,7 @@ interface MemberPickerSheetProps {
 export function MemberPickerSheet({ visible, onClose }: MemberPickerSheetProps) {
   const { members, currentMember, setCurrentMember } = useHousehold()
   const { accent, colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
   const [switchingTo, setSwitchingTo] = useState<string | null>(null)
   const items = useMemo(() => memberPickerItems(members, currentMember?.id), [members, currentMember?.id])
   const [afterDismiss] = useState(() => createAfterDismiss())
@@ -87,7 +88,7 @@ export function MemberPickerSheet({ visible, onClose }: MemberPickerSheetProps) 
               accessibilityState={{ selected: item.isCurrent, checked: item.isCurrent, busy: switchingTo === item.id }}
             >
               <View style={[styles.avatar, { backgroundColor: item.color }]}>
-                <Text style={styles.avatarText}>{item.initial}</Text>
+                <Text style={[styles.avatarText, { color: readableOnLoose(item.color) }]}>{item.initial}</Text>
               </View>
               <View style={styles.rowText}>
                 <Text style={styles.name}>{item.name}</Text>
@@ -106,8 +107,8 @@ export function MemberPickerSheet({ visible, onClose }: MemberPickerSheetProps) 
   )
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F8F9FA' },
+const makeStyles = (colors: Palette) => StyleSheet.create({
+  container: { flex: 1, backgroundColor: colors.background },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -116,30 +117,30 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'ios' ? 16 : 12,
     paddingBottom: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#E0E0E0',
-    backgroundColor: '#FFF',
+    borderBottomColor: colors.border,
+    backgroundColor: colors.surface,
   },
   headerSide: { minWidth: 72, minHeight: MIN_TAP_TARGET, justifyContent: 'center' },
   headerRight: { alignItems: 'flex-end' },
-  headerTitle: { fontSize: 17, fontWeight: '600', color: '#1A1A1A' },
+  headerTitle: { fontSize: 17, fontWeight: '600', color: colors.textPrimary },
   doneText: { fontSize: 16, fontWeight: '600' },
   list: { padding: 16, width: '100%', maxWidth: 560, alignSelf: 'center' },
-  empty: { fontSize: 15, color: '#888', textAlign: 'center', marginTop: 24 },
+  empty: { fontSize: 15, color: colors.textSecondary, textAlign: 'center', marginTop: 24 },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: colors.border,
     padding: 12,
     marginBottom: 8,
     minHeight: MIN_TAP_TARGET + 12,
   },
   avatar: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
-  avatarText: { color: '#fff', fontSize: 18, fontWeight: '700' },
+  avatarText: { fontSize: 18, fontWeight: '700' },
   rowText: { flex: 1 },
-  name: { fontSize: 16, fontWeight: '600', color: '#1A1A1A' },
-  role: { fontSize: 13, color: '#888', marginTop: 2 },
+  name: { fontSize: 16, fontWeight: '600', color: colors.textPrimary },
+  role: { fontSize: 13, color: colors.textSecondary, marginTop: 2 },
 })

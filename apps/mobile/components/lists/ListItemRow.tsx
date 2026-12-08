@@ -1,9 +1,9 @@
-import React, { useRef, useCallback } from 'react';
+import React, { useRef, useCallback, useMemo } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Swipeable } from 'react-native-gesture-handler';
 import { Ionicons } from '@expo/vector-icons';
 import { useToggleItem, useDeleteItem } from '../../hooks/mutations/useListMutations';
-import { useAppTheme, MIN_TAP_TARGET } from '../../theme';
+import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme';
 import type { ListItem } from '@skylite/shared';
 
 interface ListItemRowProps {
@@ -20,6 +20,7 @@ function ListItemRowComponent({ item, listId, index, onMove, isFirst, isLast }: 
   const toggleItem = useToggleItem();
   const deleteItem = useDeleteItem();
   const { accent, colors } = useAppTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const swipeableRef = useRef<Swipeable>(null);
 
   const handleToggle = useCallback(() => {
@@ -42,7 +43,7 @@ function ListItemRowComponent({ item, listId, index, onMove, isFirst, isLast }: 
         <Text style={styles.deleteActionText}>Delete</Text>
       </TouchableOpacity>
     ),
-    [handleDelete]
+    [handleDelete, styles]
   );
 
   return (
@@ -99,15 +100,15 @@ function ListItemRowComponent({ item, listId, index, onMove, isFirst, isLast }: 
 /** Memoised so a keystroke in the list's "add item" field doesn't re-render every row. */
 export const ListItemRow = React.memo(ListItemRowComponent);
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 10,
     paddingHorizontal: 16,
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#F0F0F0',
+    borderBottomColor: colors.borderLight,
     minHeight: 48,
   },
   checkbox: {
@@ -121,19 +122,19 @@ const styles = StyleSheet.create({
     height: 22,
     borderRadius: 6,
     borderWidth: 2,
-    borderColor: '#CCC',
+    borderColor: colors.borderInput,
     justifyContent: 'center',
     alignItems: 'center',
   },
   text: {
     flex: 1,
     fontSize: 16,
-    color: '#1A1A1A',
+    color: colors.textPrimary,
     marginLeft: 4,
   },
   textChecked: {
     textDecorationLine: 'line-through',
-    color: '#AAA',
+    color: colors.textTertiary,
   },
   reorderButtons: {
     flexDirection: 'row',
@@ -148,13 +149,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   deleteAction: {
-    backgroundColor: '#FF3B30',
+    backgroundColor: colors.danger,
     justifyContent: 'center',
     alignItems: 'center',
     width: 80,
   },
   deleteActionText: {
-    color: '#FFF',
+    color: colors.textOnDanger,
     fontWeight: '600',
     fontSize: 14,
   },
