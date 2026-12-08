@@ -3,6 +3,7 @@ import {
   addMeasure,
   canonicalUnit,
   ingredientMatchKey,
+  isSectionHeader,
   ingredientStorageKey,
   INGREDIENT_KEY_VERSION,
   MAX_LINE_LENGTH,
@@ -1025,5 +1026,27 @@ describe('words that are also properties of every object', () => {
   it('pantry coverage works for them', () => {
     expect(pantryCoversIngredient('constructor', '2 constructor')).toBe(true)
     expect(pantryCoversIngredient('toString', '2 constructor')).toBe(false)
+  })
+})
+
+describe('isSectionHeader', () => {
+  it.each([
+    'For the sauce:', 'for the sauce:', 'Sauce:', 'SAUCE:', 'Sauce', 'sauce', 'Dressing', 'Marinade', 'Toppings', 'Topping:', 'Filling', 'Crust:', 'Dough',
+    'Glaze', 'Frosting', 'Icing', 'Batter', 'Garnish', 'To serve', 'For serving', 'For garnish', 'For the dough', 'For the crust', 'For a quick pickle',
+    '## Sauce', '**Sauce**', '**For the sauce:**', '-- Sauce --', '=== Dough ===', '  Sauce  ', 'Cake:', 'Optional:', 'Ingredients', 'soy sauce:', 'Wet ingredients:',
+  ])('%j is a heading', (line) => {
+    expect(isSectionHeader(line)).toBe(true)
+  })
+
+  it.each([
+    '1 cup sauce', '2 tbsp dressing', 'tomato sauce', 'hot sauce', 'soy sauce', 'salsa', 'salt', 'flour', '1 lb beef', 'for the crust: 2 cups flour',
+    '2 cups flour, for dusting', 'Sauce 2 tbsp', '', '   ', '-', '---', '#', ':', '1.', 'half-and-half', 'forbidden rice', 'for the 3 sauces', 'butter, for greasing',
+  ])('%j is not a heading', (line) => {
+    expect(isSectionHeader(line)).toBe(false)
+  })
+
+  it('is false for non-strings and very long lines', () => {
+    for (const v of [null, undefined, 5, {}, []]) expect(isSectionHeader(v)).toBe(false)
+    expect(isSectionHeader(`${'a'.repeat(5000)}:`)).toBe(false)
   })
 })

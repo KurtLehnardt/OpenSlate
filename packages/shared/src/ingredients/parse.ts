@@ -485,6 +485,32 @@ function blank(raw: string): ParsedIngredient {
   return { quantity: null, unit: null, item: raw.slice(0, MAX_LINE_LENGTH).trim(), raw }
 }
 
+const HEADER_WORDS: ReadonlySet<string> = new Set([
+  'sauce', 'sauces', 'dressing', 'marinade', 'topping', 'toppings', 'filling', 'fillings', 'garnish', 'garnishes', 'crust', 'dough',
+  'glaze', 'frosting', 'icing', 'batter', 'assembly', 'ingredients', 'to serve', 'to garnish', 'to finish', 'for serving', 'for garnish',
+])
+
+/**
+ * True for a recipe's section heading that was typed in the ingredient list:
+ * "For the sauce:", "Sauce", "**Dough**", "-- Topping --", "To serve". Such a line
+ * names a group of ingredients, not an ingredient, so it must never be bought.
+ *
+ * A heading is a line that, once surrounding marks (# * - = _ ~ and spaces) are
+ * removed, ends in a colon; or is one of a short list of heading words (`sauce`,
+ * `dressing`, `marinade`, `topping`, `filling`, `garnish`, `crust`, `dough`,
+ * `glaze`, `frosting`, `icing`, `batter`, `to serve`...); or reads "for the X" /
+ * "for X" with no digit. A line with an amount is never a heading ("1 cup sauce",
+ * "for the crust: 2 cups flour"). Never throws.
+ */
+export function isSectionHeader(line: unknown): boolean {
+  if (typeof line !== 'string' || line.length > MAX_LINE_LENGTH) return false
+  const text = line.replace(/^[\s#*\-=_~]+|[\s#*\-=_~]+$/g, '')
+  if (text === '' || /\d/.test(text)) return false
+  if (text.endsWith(':')) return /\p{L}/u.test(text)
+  const lower = text.toLowerCase()
+  return HEADER_WORDS.has(lower) || /^for (?:the |a |an )?[\p{L}' -]+$/u.test(lower)
+}
+
 /** Parse one ingredient line. Never throws. */
 export function parseIngredientLine(line: unknown, options: ParseOptions = {}): ParsedIngredient {
   let raw: string

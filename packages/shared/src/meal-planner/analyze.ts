@@ -1,5 +1,6 @@
 import {
   ingredientStorageKey,
+  isSectionHeader,
   normalizeIngredientName,
   pantryCoversIngredient,
   parseIngredientLine,
@@ -438,7 +439,8 @@ export function createAnalyzer(pantry: readonly PlannerPantryItem[], parseCache:
     const cached = parseCache.get(raw)
     if (cached !== undefined) return cached
     let result: ParsedLine | null = null
-    if (raw.trim() !== '') {
+    // A section heading typed into the list ('For the sauce:') is not an ingredient: skipped, like a blank line.
+    if (raw.trim() !== '' && !isSectionHeader(raw)) {
       const parsed: ParsedIngredient = parseIngredientLine(raw)
       const key = normalizeIngredientName(parsed.item)
       const unparseable = parsed.item === '' || key === ''

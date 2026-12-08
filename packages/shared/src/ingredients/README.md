@@ -24,6 +24,10 @@ The parser returns `{ quantity, unit, item, note?, raw, optional?, quantityMax? 
 - **OCR repair** (`l cup` read as `1 cup`, `1O oz` read as `10 oz`) runs only when you pass `{ ocrRepair: true }`, because `l` is also the litre unit.
 - **Stored recipes:** `parseRecipeIngredient` accepts the mobile shape (the whole line in `item`) and the structured web shape (`{ item, quantity, unit }`).
 
+## Section headings: `isSectionHeader(line)`
+
+A recipe list sometimes holds headings (`For the sauce:`, `Sauce`, `**Dough**`, `-- Topping --`, `To serve`). They name a group, not an ingredient. `isSectionHeader` is true for a line that ends in a colon (after removing surrounding `# * - = _ ~` and spaces), is one of a short word list (sauce, dressing, marinade, topping, filling, garnish, crust, dough, glaze, frosting, icing, batter, to serve...), or reads `for (the) X`, and has no digit. A line with an amount is never a heading. `parseIngredientLine` still parses such a line (it does not know the context); the meal planner and grocery list skip headings like blank lines.
+
 ## Name keys
 
 | Function | Version | Use |

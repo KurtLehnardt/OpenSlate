@@ -146,4 +146,4 @@ Most of the cold time is parsing ingredient lines, and in Hermes (an interpreter
 - `dates.ts`: calendar maths.
 - `types.ts`: the public types.
 
-Changing a weight, a word list or the selection rule changes plans. Bump `PLANNER_VERSION` when you do, so callers can tell stored plans apart.
+Changing a weight, a word list or the selection rule changes plans. Bump `PLANNER_VERSION` when you do, so callers can tell stored plans apart. Version 2: section headings in an ingredient list (`isSectionHeader`) are skipped like blank lines, so they no longer count as missing ingredients or unparseable lines.

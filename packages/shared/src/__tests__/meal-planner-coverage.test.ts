@@ -49,6 +49,14 @@ describe('shoppingSources', () => {
     expect(s.coverage.unparseable).toEqual(['!!!'])
   })
 
+  it('section headings are skipped like blank lines: not missing, not unparseable', () => {
+    const r: PlannerRecipe = { id: 'h', title: 'H', ingredients: ['For the sauce:', '1 cup flour', 'Sauce', '**Dough**', '-- Topping --', '2 eggs', 'To serve', 'For the dough'] }
+    const [s] = shoppingSources([{ recipe: r }], [], null)
+    expect(s.coverage.missing.map((m) => m.key)).toEqual(['flour', 'egg'])
+    expect(s.coverage.unparseable).toEqual([])
+    expect(buildShoppingList([s]).flatMap((i) => i.lines)).toEqual(['2 eggs', '1 cup flour'])
+  })
+
   it('treats a pantry item as expired only on a date after it expires', () => {
     const pantry = [{ name: 'Eggs', expiresOn: '2026-12-10' }]
     const missingKeys = (date?: string) => shoppingSources([{ recipe: pasta, date }], pantry, null)[0].coverage.missing.map((m) => m.key)
