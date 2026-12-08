@@ -225,11 +225,11 @@ export interface EventsRepo extends CrudRepo<EventRecord, EventCreate> {
    * (02:30 becomes 03:30) and the end is counted from that (see
    * lib/meal-event-time.ts).
    *
-   * Existing event (replan): the title follows the meal. Times, reminder,
-   * description, member and everything else the user edited stay, except that
-   * when the meal's date is no longer the event's date, start and end move by
-   * the whole days between them and keep their time of day. Emits 'events' only
-   * when the event was created or something changed.
+   * Existing event (replan): ONLY the title follows the meal. Times, reminder,
+   * description, member and everything else the user edited stay, including a
+   * move the user made on the calendar. (A change of the meal's date moves the
+   * event in meals.update, see MealsRepo.) Emits 'events' only when the event
+   * was created or its title changed.
    *
    * Deleting the meal deletes the event (events.meal_id ON DELETE CASCADE,
    * logged as a 'D'); see MealsRepo.remove. Resolves the event, or null when
@@ -382,6 +382,13 @@ type MealCreate = Pick<MealRecord, 'household_id' | 'date' | 'meal_type' | 'titl
  * remove(id) also deletes the meal's linked calendar event, if any
  * (events.meal_id ON DELETE CASCADE, logged as a 'D'), so it emits 'events'
  * as well as 'meals'.
+ *
+ * update(id, patch): when patch.date changes the meal's date, the linked event
+ * (if any) moves in the same transaction by the whole days between the old and
+ * the new date: start and end keep their time of day, including a time the
+ * user edited, and a null end stays null (wall-clock arithmetic, so a DST
+ * change does not matter). Emits 'meals', and 'events' when the event moved.
+ * Any other patch leaves the event alone.
  */
 export interface MealsRepo extends CrudRepo<MealRecord, MealCreate> {
   /**

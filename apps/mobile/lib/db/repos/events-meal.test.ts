@@ -135,31 +135,88 @@ describe('events.upsertForMeal', () => {
     expect((await log('events')).map((l) => l.op)).toEqual(['I', 'U', 'U'])
   })
 
-  it('when the meal moves to another day, the event follows by whole days and keeps its time of day', async () => {
+  it('a calendar move the user made survives the next replan (upsertForMeal only updates the title)', async () => {
+    const m = await meal('2026-12-09')
+    const created = await repos.events.upsertForMeal(m.id)
+    // the user drags the event to another day and time on the calendar
+    await repos.events.update(created!.id, { start_time: '2026-12-14T09:30:00', end_time: '2026-12-14T10:15:00' })
+    await meal('2026-12-09', 'dinner', 'Tacos') // the planner replans the slot
+    const e = await repos.events.upsertForMeal(m.id)
+    expect(e).toMatchObject({
+      id: created!.id,
+      title: 'Tacos',
+      start_time: '2026-12-14T09:30:00',
+      end_time: '2026-12-14T10:15:00',
+    })
+    // and again, with nothing changed
+    expect(await repos.events.upsertForMeal(m.id)).toEqual(e)
+  })
+
+  it('when the meal date changes, meals.update moves the event by whole days and keeps its time of day', async () => {
     const m = await meal('2026-12-09')
     const created = await repos.events.upsertForMeal(m.id)
     await repos.events.update(created!.id, { start_time: '2026-12-09T20:15:00', end_time: '2026-12-09T21:30:00' })
     await repos.meals.update(m.id, { date: '2026-12-12' })
-    const moved = await repos.events.upsertForMeal(m.id)
-    expect(moved).toMatchObject({ id: created!.id, start_time: '2026-12-12T20:15:00', end_time: '2026-12-12T21:30:00' })
-    // backwards, across a month end and a DST change (the shift is by calendar day, not 24 hours)
+    expect(await repos.events.get(created!.id)).toMatchObject({
+      start_time: '2026-12-12T20:15:00',
+      end_time: '2026-12-12T21:30:00',
+    })
+    // the following replan does not undo it
+    expect(await repos.events.upsertForMeal(m.id)).toMatchObject({ start_time: '2026-12-12T20:15:00' })
+    // backwards, across a DST change and a month end (by calendar day, not 24 hours)
     await repos.meals.update(m.id, { date: '2026-03-08' })
-    const back = await repos.events.upsertForMeal(m.id)
-    expect(back).toMatchObject({ start_time: '2026-03-08T20:15:00', end_time: '2026-03-08T21:30:00' })
+    expect(await repos.events.get(created!.id)).toMatchObject({ start_time: '2026-03-08T20:15:00', end_time: '2026-03-08T21:30:00' })
     await repos.meals.update(m.id, { date: '2026-04-01' })
-    expect((await repos.events.upsertForMeal(m.id))!.start_time).toBe('2026-04-01T20:15:00')
+    expect((await repos.events.get(created!.id))!.start_time).toBe('2026-04-01T20:15:00')
   })
 
-  it('moving the meal keeps an end time that is null, and a title change rides along', async () => {
+  it('the event keeps the offset to the meal when the user had moved it, and a null end stays null', async () => {
     const m = await meal('2026-12-09')
     const created = await repos.events.upsertForMeal(m.id)
-    await repos.events.update(created!.id, { end_time: null })
+    await repos.events.update(created!.id, { start_time: '2026-12-11T09:00:00', end_time: null })
     await repos.meals.update(m.id, { date: '2026-12-10', title: 'Moved' })
-    expect(await repos.events.upsertForMeal(m.id)).toMatchObject({
-      title: 'Moved',
-      start_time: '2026-12-10T18:00:00',
-      end_time: null,
-    })
+    expect(await repos.events.get(created!.id)).toMatchObject({ start_time: '2026-12-12T09:00:00', end_time: null })
+    // the title is the replan's job, not update's
+    expect((await repos.events.get(created!.id))!.title).toBe('Pasta')
+    expect((await repos.events.upsertForMeal(m.id))!.title).toBe('Moved')
+  })
+
+  it('meals.update leaves the event alone when the date does not change, or there is no event', async () => {
+    const m = await meal('2026-12-09')
+    const created = await repos.events.upsertForMeal(m.id)
+    await repos.meals.update(m.id, { title: 'Other', date: '2026-12-09' })
+    await repos.meals.update(m.id, { meal_type: 'lunch' })
+    expect(await repos.events.get(created!.id)).toEqual(created)
+    const bare = await meal('2026-12-20', 'snack')
+    expect(await repos.meals.update(bare.id, { date: '2026-12-21' })).toMatchObject({ date: '2026-12-21' })
+    expect(await db.all('SELECT id FROM events')).toHaveLength(1)
+    expect(await repos.meals.update('nope', { date: '2026-12-21' })).toBeNull()
+  })
+
+  it('moving the meal and its event is one transaction: a slot clash changes neither', async () => {
+    const a = await meal('2026-12-09')
+    const created = await repos.events.upsertForMeal(a.id)
+    await meal('2026-12-10') // the slot a would move into
+    await expect(repos.meals.update(a.id, { date: '2026-12-10' })).rejects.toThrow(/UNIQUE/)
+    expect((await repos.meals.get(a.id))!.date).toBe('2026-12-09')
+    expect(await repos.events.get(created!.id)).toEqual(created)
+  })
+
+  it('meals.update emits events only when the event moved', async () => {
+    const m = await meal('2026-12-09')
+    await repos.events.upsertForMeal(m.id)
+    const { subscribe } = await import('../bus')
+    await new Promise((r) => setTimeout(r, 5))
+    const seen: string[] = []
+    const off = subscribe((t) => seen.push(t))
+    await repos.meals.update(m.id, { title: 'Tacos' })
+    await new Promise((r) => setTimeout(r, 5))
+    expect(seen).toEqual(['meals'])
+    seen.length = 0
+    await repos.meals.update(m.id, { date: '2026-12-11' })
+    await new Promise((r) => setTimeout(r, 5))
+    off()
+    expect(seen.sort()).toEqual(['events', 'meals'])
   })
 
   it('a replan that changes nothing does not emit events', async () => {

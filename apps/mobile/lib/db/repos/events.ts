@@ -8,8 +8,7 @@ import { emit } from '../bus'
 import { decodeRow, decodeRows, encodeRow, type EventRecord } from '../rows'
 import { assertWallClock } from '../../wallclock'
 import { generateId } from '../../utils'
-import { dateKeyDiffDays, isMealSlot, mealEventTimes, mealSlotTime } from '../../meal-event-time'
-import { shiftWallClock } from '../../recurrence'
+import { isMealSlot, mealEventTimes, mealSlotTime } from '../../meal-event-time'
 import type { EventMember, EventView, EventsRepo, Patch } from './types'
 
 type Raw = Record<string, unknown>
@@ -191,19 +190,6 @@ export function createEventsRepo(d: Driver): EventsRepo {
           hh?.timezone ?? undefined
         )
         const before = await t.get<Raw>('SELECT * FROM events WHERE meal_id = ?', [mealId])
-        if (before) {
-          // The meal moved to another day: the event follows by the same number
-          // of days and keeps the time of day the user may have edited.
-          const days = dateKeyDiffDays((before.start_time as string).slice(0, 10), meal.date as string)
-          if (days !== 0) {
-            const ms = days * 86_400_000
-            await t.run('UPDATE events SET start_time = ?, end_time = ? WHERE id = ?', [
-              shiftWallClock(before.start_time as string, ms),
-              before.end_time == null ? null : shiftWallClock(before.end_time as string, ms),
-              before.id as string,
-            ])
-          }
-        }
         // The conflict target repeats the partial index's WHERE (events_meal).
         // Only the title is updated: a replan must keep times the user edited.
         await t.run(
