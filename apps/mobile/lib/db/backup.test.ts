@@ -848,13 +848,72 @@ describe('schema v2 backups (pantry_items, events.meal_id)', () => {
       ])
     })
 
-    it('refuses text with a NUL character (iOS would cut it) and changes nothing', async () => {
+    it('strips NUL from free-text columns, counts the stripped fields and still restores', async () => {
       await seedRich(db)
       await seedV2(db)
       const backup = await exportJson(db)
       backup.tables.pantry_items![0].name = 'Ri\u0000ce'
+      backup.tables.pantry_items![0].category = 'gr\u0000\u0000ains'
+      backup.tables.households![0].name = '\u0000Home'
+      backup.tables.events![2].description = 'line1\u0000\nline2'
+      backup.tables.events![2].title = 'Hol\u0000iday'
+      const validated = await validateBackup(db, backup)
+      expect(validated.strippedFields).toBe(5)
+      const result = await importBackup(db, validated)
+      expect(result.strippedFields).toBe(5)
+      expect(await db.get(`SELECT name, name_key, category FROM pantry_items WHERE id = 'p1'`)).toEqual({
+        name: 'Rice',
+        name_key: 'rice',
+        category: 'grains',
+      })
+      expect((await db.get<{ name: string }>('SELECT name FROM households'))!.name).toBe('Home')
+      expect(await db.get(`SELECT title, description FROM events WHERE id = 'e3'`)).toEqual({
+        title: 'Holiday',
+        description: 'line1\nline2',
+      })
+      // a backup without NUL reports 0, from the raw object and from text
+      expect((await importBackup(db, await exportJson(db))).strippedFields).toBe(0)
+    })
+
+    it('a name that is only NUL becomes empty: fine for a title, damaged for a pantry item', async () => {
+      await seedRich(db)
+      await seedV2(db)
+      const a = await exportJson(db)
+      a.tables.events![2].title = '\u0000'
+      expect((await importBackup(db, a)).strippedFields).toBe(1)
+      const b = await exportJson(db)
+      b.tables.pantry_items![0].name = '\u0000\u0000'
+      await expect(importBackup(db, b)).rejects.toThrow(/empty name/)
+    })
+
+    it('stripping can make pantry names collide, which are then merged', async () => {
+      await seedRich(db)
+      await seedV2(db)
+      const backup = await exportJson(db)
+      backup.tables.pantry_items![1].name = 'Ri\u0000ce'
+      backup.tables.pantry_items![1].name_key = 'milk'
+      const { counts, strippedFields } = await importBackup(db, backup)
+      expect(strippedFields).toBe(1)
+      expect(counts.pantry_items).toBe(1)
+    })
+
+    it.each([
+      ['an id', (b: BackupFile) => void (b.tables.pantry_items![0].id = 'p\u00001'), /pantry_items\.id contains a NUL/],
+      ['a foreign key', (b: BackupFile) => void (b.tables.pantry_items![0].household_id = 'h\u00001'), /household_id contains a NUL/],
+      ['a date', (b: BackupFile) => void (b.tables.pantry_items![0].expires_on = '2027-01-31\u0000'), /expires_on contains a NUL/],
+      ['an event time', (b: BackupFile) => void (b.tables.events![2].start_time = '2026-12-25T00:00:00\u0000'), /start_time contains a NUL/],
+      ['a timestamp', (b: BackupFile) => void (b.tables.pantry_items![0].created_at = '2026-01-01\u0000'), /created_at contains a NUL/],
+      ['an enum', (b: BackupFile) => void (b.tables.members![0].role = 'ad\u0000min'), /members\.role contains a NUL/],
+      ['the timezone', (b: BackupFile) => void (b.tables.households![0].timezone = 'America/\u0000Denver'), /timezone contains a NUL/],
+      ['a kv key', (b: BackupFile) => void (b.tables.kv![0].key = 'current\u0000_member_id'), /kv\.key contains a NUL/],
+    ])('still refuses NUL in %s and changes nothing', async (_n, mutate, message) => {
+      await seedRich(db)
+      await seedV2(db)
+      await kvSet(db, KV_KEYS.currentMemberId, 'm1')
+      const backup = await exportJson(db)
+      mutate(backup)
       const before = await snapshot(db)
-      await expect(importBackup(db, backup)).rejects.toThrow(/NUL/)
+      await expect(importBackup(db, backup)).rejects.toThrow(message)
       expect(await snapshot(db)).toEqual(before)
     })
 

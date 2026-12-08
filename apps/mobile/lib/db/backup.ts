@@ -103,6 +103,8 @@ export type BackupCounts = Record<BackupTable | 'kv', number>
 export interface ValidatedBackup {
   backup: BackupFile
   counts: BackupCounts
+  /** Free-text values (names, titles, notes) that had a NUL character stripped; see FREE_TEXT_COLUMNS. */
+  strippedFields: number
 }
 const validated = new WeakSet<object>()
 
@@ -199,8 +201,29 @@ export function backupFileName(now: Date = new Date()): string {
 
 const damaged = (what: string) => new BackupError(`This backup is damaged: ${what}.`)
 
-/** Storage-class check against the column's declared type. */
-function checkType(table: string, col: ColumnInfo, v: unknown): string | number | null {
+/**
+ * The free-text columns, where a NUL character (U+0000) is stripped instead of
+ * failing the restore: the driver refuses NUL in bound text (iOS would cut the
+ * value at it), and a stray NUL in a name or a note is not worth losing the
+ * whole backup. Every other text column (ids, keys, dates and times, enums,
+ * JSON, urls, colors, zones) must not contain NUL: stripping there would
+ * change what the value means, so the backup is refused as damaged.
+ */
+const FREE_TEXT_COLUMNS: Readonly<Record<string, readonly string[]>> = {
+  households: ['name'],
+  members: ['name'],
+  events: ['title', 'description', 'location'],
+  tasks: ['title', 'description', 'category'],
+  lists: ['name'],
+  list_items: ['text'],
+  recipes: ['title', 'description'],
+  meals: ['title'],
+  rewards: ['title', 'description'],
+  pantry_items: ['name', 'quantity', 'unit', 'category'],
+}
+
+/** Storage-class check against the column's declared type. `onStrip` is told about each NUL-stripped value. */
+function checkType(table: string, col: ColumnInfo, v: unknown, onStrip: () => void): string | number | null {
   if (v === null) return null
   if (col.type === 'INTEGER') {
     if (typeof v === 'number' && Number.isSafeInteger(v)) return v
@@ -208,9 +231,10 @@ function checkType(table: string, col: ColumnInfo, v: unknown): string | number 
   }
   if (col.type === 'TEXT') {
     if (typeof v !== 'string') throw damaged(`${table}.${col.name} must be text`)
-    // The driver refuses NUL in bound text (iOS cuts the value there).
-    if (v.includes('\u0000')) throw damaged(`${table}.${col.name} contains a NUL character`)
-    return v
+    if (!v.includes('\u0000')) return v
+    if (!FREE_TEXT_COLUMNS[table]?.includes(col.name)) throw damaged(`${table}.${col.name} contains a NUL character`)
+    onStrip()
+    return v.replaceAll('\u0000', '')
   }
   // No other declared types exist in the schema; refuse rather than guess.
   throw damaged(`${table}.${col.name} has an unsupported type`)
@@ -359,6 +383,8 @@ export async function validateBackup(d: Driver, input: unknown): Promise<Validat
 
   const tables: BackupTables = {}
   const counts = {} as BackupCounts
+  let strippedFields = 0
+  const onStrip = () => void strippedFields++
   let total = 0
 
   for (const table of [...BACKUP_TABLES, 'kv'] as const) {
@@ -385,7 +411,7 @@ export async function validateBackup(d: Driver, input: unknown): Promise<Validat
       else if (sig !== shape) throw damaged(`${table} rows have different columns`)
 
       const row: BackupRow = {}
-      for (const c of cols) row[c] = checkType(table, columns.get(c)!, r[c])
+      for (const c of cols) row[c] = checkType(table, columns.get(c)!, r[c], onStrip)
       // Device-specific and unknown kv keys are ignored, never restored.
       if (table === 'kv' && !(BACKUP_KV_KEYS as readonly string[]).includes(row.key as string)) continue
       checkSemantics(table, row)
@@ -414,6 +440,7 @@ export async function validateBackup(d: Driver, input: unknown): Promise<Validat
       tables,
     },
     counts,
+    strippedFields,
   }
   validated.add(result)
   return result
@@ -439,6 +466,8 @@ const upsertKv = (t: Driver, key: string, value: string) =>
 
 export interface ImportResult {
   counts: BackupCounts
+  /** Free-text values restored with a NUL character stripped (see FREE_TEXT_COLUMNS). */
+  strippedFields: number
   /**
    * False when the old parental PIN could not be wiped from the Keychain yet.
    * The data is restored either way; kv secure_reset_pending stays set, so
@@ -460,7 +489,7 @@ export interface ImportResult {
  * to the replaced data) and calls emitAll().
  */
 export async function importBackup(d: Driver, input: ValidatedBackup | unknown): Promise<ImportResult> {
-  const { backup, counts } =
+  const { backup, counts, strippedFields } =
     typeof input === 'object' && input !== null && validated.has(input)
       ? (input as ValidatedBackup)
       : await validateBackup(d, input)
@@ -494,7 +523,7 @@ export async function importBackup(d: Driver, input: ValidatedBackup | unknown):
   })
 
   try {
-    return { counts, secureCleared: await ensureFreshInstallSecureReset(d) }
+    return { counts, strippedFields, secureCleared: await ensureFreshInstallSecureReset(d) }
   } finally {
     emitAll()
   }

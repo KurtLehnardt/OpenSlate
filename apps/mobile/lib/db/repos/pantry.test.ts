@@ -337,7 +337,51 @@ describe('pantry repo: modes, update and the critic scenarios', () => {
     expect((await log('pantry_items')).map((l) => `${l.op}:${l.row_id}`).slice(-2)).toEqual(['D:new', 'U:old'])
     // renaming the older item onto the newer one keeps the older id as well
     await db.exec(`INSERT INTO pantry_items (id, household_id, name, name_key, created_at) VALUES ('z', 'h1', 'Milk', 'milk', '2026-03-01T00:00:00.000Z')`)
-    expect(await repos.pantry.update('z', { name: 'Eggs', quantity: '4' })).toMatchObject({ id: 'old', quantity: '12' })
+    // stated values win over the fold: 4, not 8 + 4
+    expect(await repos.pantry.update('z', { name: 'Eggs', quantity: '4' })).toMatchObject({ id: 'old', quantity: '4' })
+  })
+
+  it("a rename that folds applies the edited item's stated values over the fold (critic's probe)", async () => {
+    await db.exec(`
+      INSERT INTO pantry_items (id, household_id, name, name_key, quantity, category, expires_on, is_staple, created_at, updated_at) VALUES
+        ('eggs', 'h1', 'Eggs', 'egg', '6', 'dairy', '2026-12-25', 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
+        ('milk', 'h1', 'Milk', 'milk', '3', 'fridge', '2026-12-01', 1, '2026-02-01T00:00:00.000Z', '2026-02-01T00:00:00.000Z');
+      INSERT INTO kv (key, value) VALUES ('${KV_KEYS.pantryKeyVersion}', '${INGREDIENT_KEY_VERSION.storage}');
+    `)
+    const r = await repos.pantry.update('milk', {
+      name: 'Eggs',
+      quantity: '0',
+      category: null,
+      expires_on: '2027-03-01',
+      is_staple: false,
+    })
+    expect(r).toMatchObject({
+      id: 'eggs',
+      name: 'Eggs',
+      name_key: 'egg',
+      quantity: '0',
+      category: null,
+      expires_on: '2027-03-01',
+      is_staple: false,
+    })
+    expect(await rows()).toHaveLength(1)
+  })
+
+  it('a rename that folds keeps the merged values the patch did not state', async () => {
+    await db.exec(`
+      INSERT INTO pantry_items (id, household_id, name, name_key, quantity, unit, category, expires_on, is_staple, created_at, updated_at) VALUES
+        ('eggs', 'h1', 'Eggs', 'egg', '6', 'jar', 'dairy', '2026-12-25', 0, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'),
+        ('milk', 'h1', 'Milk', 'milk', '2', 'jar', NULL, '2026-12-20', 1, '2026-02-01T00:00:00.000Z', '2026-02-01T00:00:00.000Z');
+      INSERT INTO kv (key, value) VALUES ('${KV_KEYS.pantryKeyVersion}', '${INGREDIENT_KEY_VERSION.storage}');
+    `)
+    expect(await repos.pantry.update('milk', { name: 'Eggs', is_staple: false })).toMatchObject({
+      id: 'eggs',
+      quantity: '8',
+      unit: 'jar',
+      category: 'dairy',
+      expires_on: '2026-12-20',
+      is_staple: false,
+    })
   })
 
   it('update emits pantry_items, nothing for an unknown id', async () => {

@@ -440,9 +440,11 @@ export interface PantryRepo {
    * category or expires_on, omitted fields are kept. A quantity given without
    * a unit keeps the unit; clearing the quantity clears the unit unless one is
    * given. A `name` renames it and recomputes name_key; when the new key is
-   * another item's the two are folded into one (amounts add when compatible,
-   * the edited item's stated values win, the oldest keeps its id and name) and
-   * the survivor is returned. Same validation as upsert. Null for an unknown id.
+   * another item's the two are folded into one (the oldest keeps its id and
+   * name; fields the patch leaves out are merged, amounts adding when
+   * compatible) and then every value the patch states is applied on top, so it
+   * wins: a stated quantity (0 included), a null category or expiry, a stated
+   * expiry or staple flag are what is stored. The survivor is returned. Same validation as upsert. Null for an unknown id.
    */
   update(id: string, patch: PantryItemPatch): Promise<PantryItemRecord | null>
   /** Delete one item; false for an unknown id. */

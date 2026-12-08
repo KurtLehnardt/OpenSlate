@@ -198,14 +198,16 @@ export function createPantryRepo(d: Driver): PantryRepo {
           await writeFields(t, id, fields)
           return (await getIn(t, id))!
         }
-        // The new name is another item's: they are one item now. The patched row
-        // counts as the latest edit, so its stated values win; the oldest keeps
-        // its id and name (see pantry-keys.ts).
+        // The new name is another item's: they are one item now. Fold the two
+        // (the oldest keeps its id and name; see pantry-keys.ts), then apply the
+        // patch's stated values on top, so what the caller set is what is stored
+        // (quantity 0, a cleared category, a replaced expiry, staple off) and
+        // the fold only decides what the patch left out.
         const mine = { ...cur, name: newName, name_key: newKey, ...fields, updated_at: '\uffff' }
         const { survivor, fields: merged, losers } = foldDuplicates([decodeRow('pantry_items', other), mine], (r) => r)
         for (const l of losers) await t.run('DELETE FROM pantry_items WHERE id = ?', [l.id])
         await t.run('UPDATE pantry_items SET name = ?, name_key = ? WHERE id = ?', [survivor.name, newKey, survivor.id])
-        await writeFields(t, survivor.id, merged)
+        await writeFields(t, survivor.id, setPantryFields(merged, given))
         return (await getIn(t, survivor.id))!
       })
       if (item) emit('pantry_items')
