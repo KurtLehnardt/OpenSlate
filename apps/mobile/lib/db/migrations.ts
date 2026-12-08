@@ -575,14 +575,20 @@ CREATE INDEX task_members_member ON task_members (member_id);
 
 /**
  * v4 back-fill and triggers. The back-fill runs before the triggers exist, so
- * it is not logged (runMigrations would delete the rows anyway).
+ * it is not logged (runMigrations would delete the rows anyway). A legacy
+ * value that names no member (only possible if foreign keys were ever off) is
+ * skipped rather than failing the step: a failing step would leave the
+ * device stuck at v3 on every launch, and the value stays in the legacy
+ * column, so nothing is lost.
  */
 async function runV4(t: Driver): Promise<void> {
   await t.exec(`
 INSERT INTO event_members (id, event_id, member_id, created_at, updated_at)
-  SELECT ${SQL_UUID_V4}, id, member_id, created_at, created_at FROM events WHERE member_id IS NOT NULL;
+  SELECT ${SQL_UUID_V4}, e.id, e.member_id, e.created_at, e.created_at
+    FROM events e WHERE e.member_id IN (SELECT id FROM members);
 INSERT INTO task_members (id, task_id, member_id, created_at, updated_at)
-  SELECT ${SQL_UUID_V4}, id, assigned_member_id, created_at, created_at FROM tasks WHERE assigned_member_id IS NOT NULL;
+  SELECT ${SQL_UUID_V4}, t.id, t.assigned_member_id, t.created_at, t.created_at
+    FROM tasks t WHERE t.assigned_member_id IN (SELECT id FROM members);
 `)
   await installSyncTriggers(t, 'event_members')
   await installSyncTriggers(t, 'task_members')
