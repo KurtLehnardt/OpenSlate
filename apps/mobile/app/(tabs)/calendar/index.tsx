@@ -10,7 +10,7 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
 import { formatDateForInput } from '@skylite/shared'
 import { useHousehold } from '../../../contexts/HouseholdContext'
-import { useAppTheme } from '../../../theme'
+import { useAppTheme, type Palette } from '../../../theme'
 import { useEventsQuery } from '../../../hooks/queries/useEventsQuery'
 import { useCreateEvent } from '../../../hooks/mutations/useEventMutations'
 import MonthView from '../../../components/calendar/MonthView'
@@ -49,6 +49,7 @@ export default function CalendarScreen() {
   const router = useRouter()
   const { household, members } = useHousehold()
   const { accent, colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
   const { breakpoint: bp } = useBreakpoint()
   const [calendarWidth, onCalendarLayout] = useLayoutWidth()
 
@@ -300,14 +301,14 @@ export default function CalendarScreen() {
   )
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
   },
   viewSwitcherBar: {
     borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: colors.border,
   },
   viewSwitcher: {
     flexDirection: 'row',
@@ -323,17 +324,17 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 8,
     alignItems: 'center',
-    backgroundColor: '#F3F4F6',
+    backgroundColor: colors.surfaceSecondary,
     minHeight: 44,
     justifyContent: 'center',
   },
   viewTabText: {
     fontSize: 13,
     fontWeight: '500',
-    color: '#6B7280',
+    color: colors.textSecondary,
   },
   viewTabTextActive: {
-    color: '#fff',
+    color: colors.textOnAccent,
     fontWeight: '600',
   },
   calendarContainer: {
@@ -343,7 +344,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: 24,
     left: 20,
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
     borderWidth: 1,
     borderRadius: 20,
     paddingHorizontal: 16,
@@ -351,7 +352,7 @@ const styles = StyleSheet.create({
     minHeight: 44,
     justifyContent: 'center',
     elevation: 4,
-    shadowColor: '#000',
+    shadowColor: colors.black,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.15,
     shadowRadius: 4,
@@ -370,30 +371,30 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     elevation: 6,
-    shadowColor: '#000',
+    shadowColor: colors.black,
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.25,
     shadowRadius: 6,
   },
   fabText: {
     fontSize: 28,
-    color: '#fff',
+    color: colors.textOnAccent,
     fontWeight: '400',
     lineHeight: 30,
   },
   modalContainer: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
   },
   modalHeader: {
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: colors.border,
   },
   modalTitle: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#111',
+    color: colors.textPrimary,
   },
 })

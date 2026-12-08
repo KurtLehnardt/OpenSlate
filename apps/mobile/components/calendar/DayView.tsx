@@ -8,7 +8,7 @@ import {
   PanResponder,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
-import { useAppTheme } from '../../theme'
+import { useAppTheme, readableOnLoose, withAlpha, type Palette } from '../../theme'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { useLayoutWidth } from '../../hooks/useLayoutWidth'
 import { calendarFontSize, dayColumnWidth } from '../../lib/calendar-layout'
@@ -138,6 +138,7 @@ export default function DayView({
   const [containerWidth, onContainerLayout] = useLayoutWidth()
   const { breakpoint: bp } = useBreakpoint()
   const { accent, colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
   const eventAreaWidth = useMemo(
     () => dayColumnWidth(containerWidth, TIME_GUTTER_WIDTH + 16, 1),
     [containerWidth]
@@ -298,7 +299,12 @@ export default function DayView({
               accessibilityLabel={`${event.title}, all day`}
               accessibilityRole="button"
             >
-              <Text style={styles.allDayChipText} numberOfLines={1}>{event.title}</Text>
+              <Text
+                style={[styles.allDayChipText, { color: readableOnLoose(getEventColor(event, accent)) }]}
+                numberOfLines={1}
+              >
+                {event.title}
+              </Text>
             </TouchableOpacity>
           ))}
         </View>
@@ -336,6 +342,9 @@ export default function DayView({
               ? ', continues next day'
               : ''
 
+            const blockColor = getEventColor(event, accent)
+            const onBlock = readableOnLoose(blockColor)
+
             return (
               <TouchableOpacity
                 key={event.id}
@@ -346,7 +355,7 @@ export default function DayView({
                     left,
                     width: colWidth - 4,
                     height,
-                    backgroundColor: getEventColor(event, accent),
+                    backgroundColor: blockColor,
                   },
                   continuesBefore && styles.continuesBefore,
                   continuesAfter && styles.continuesAfter,
@@ -355,16 +364,19 @@ export default function DayView({
                 accessibilityLabel={`${event.title}, ${formatTimeRange(start, end)}${memberName ? `, ${memberName}` : ''}${continuation}`}
                 accessibilityRole="button"
               >
-                <Text style={styles.eventTitle} numberOfLines={1}>
+                <Text style={[styles.eventTitle, { color: onBlock }]} numberOfLines={1}>
                   {continuesBefore ? `… ${event.title}` : event.title}
                 </Text>
                 {height > 36 && (
-                  <Text style={styles.eventTime} numberOfLines={1}>
+                  <Text style={[styles.eventTime, { color: withAlpha(onBlock, 0.85) }]} numberOfLines={1}>
                     {formatTimeRange(start, end)}
                   </Text>
                 )}
                 {height > 52 && event.members?.name && (
-                  <Text style={[styles.eventMember, { fontSize: memberFont }]} numberOfLines={1}>
+                  <Text
+                    style={[styles.eventMember, { fontSize: memberFont, color: withAlpha(onBlock, 0.75) }]}
+                    numberOfLines={1}
+                  >
                     {event.members.name}
                   </Text>
                 )}
@@ -388,10 +400,10 @@ export default function DayView({
   )
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
   },
   header: {
     flexDirection: 'row',
@@ -400,7 +412,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: colors.border,
   },
   navButton: {
     minWidth: 44,
@@ -411,7 +423,7 @@ const styles = StyleSheet.create({
   headerText: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#111',
+    color: colors.textPrimary,
   },
   allDaySection: {
     flexDirection: 'row',
@@ -419,13 +431,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: colors.border,
     flexWrap: 'wrap',
     gap: 4,
   },
   allDayLabel: {
     fontSize: 11,
-    color: '#999',
+    color: colors.textTertiary,
     marginRight: 8,
   },
   allDayChip: {
@@ -437,7 +449,7 @@ const styles = StyleSheet.create({
   },
   allDayChipText: {
     fontSize: 12,
-    color: '#fff',
+    color: colors.textOnAccent,
     fontWeight: '600',
   },
   scrollArea: {
@@ -460,13 +472,13 @@ const styles = StyleSheet.create({
   },
   hourLabel: {
     fontSize: 11,
-    color: '#999',
+    color: colors.textTertiary,
     marginTop: -7,
   },
   hourLine: {
     flex: 1,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#E5E7EB',
+    borderTopColor: colors.border,
   },
   eventBlock: {
     position: 'absolute',
@@ -474,7 +486,7 @@ const styles = StyleSheet.create({
     padding: 6,
     overflow: 'hidden',
     borderLeftWidth: 4,
-    borderLeftColor: 'rgba(0,0,0,0.15)',
+    borderLeftColor: withAlpha(colors.black, 0.15),
   },
   continuesBefore: {
     borderTopLeftRadius: 0,
@@ -487,16 +499,16 @@ const styles = StyleSheet.create({
   eventTitle: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#fff',
+    color: colors.textOnAccent,
   },
   eventTime: {
     fontSize: 11,
-    color: 'rgba(255,255,255,0.85)',
+    color: withAlpha(colors.textOnAccent, 0.85),
     marginTop: 2,
   },
   eventMember: {
     fontSize: 10,
-    color: 'rgba(255,255,255,0.75)',
+    color: withAlpha(colors.textOnAccent, 0.75),
     marginTop: 1,
   },
   currentTimeLine: {
