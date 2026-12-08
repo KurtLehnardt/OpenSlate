@@ -133,7 +133,7 @@ const RE = {
 
   breakfastTitle: /\b(?:breakfast|brunch|pancakes?|waffles?|oatmeal|porridge|omelet+e?s?|scrambled|frittata|french toast|granola|muffins?|scones?|bagels?|crepes?|hash browns?|eggs?|quiche|cereal|smoothie bowl|overnight oats|benedict|shakshuka)\b/i,
   breakfastIngredient: /\b(?:pancake mix|oatmeal|rolled oats|old[\s-]fashioned oats|steel[\s-]cut oats|granola|maple syrup)\b/i,
-  dessertTitle: /\b(?:cakes?|cookies?|brownies?|pies?|cobbler|pudding|ice cream|cheesecake|fudge|cupcakes?|frosting|icing|tarts?|custard|mousse|candy|truffles?|dessert|sorbet|gelato|macarons?|biscotti|crisp|crumble|popsicles?|donuts?|doughnuts?|blondies|meringue|sundae|shortbread|baklava|tiramisu|s'mores|trifle)\b/i,
+  dessertTitle: /\b(?:banana bread|zucchini bread|pumpkin bread|coffee cake|cakes?|cookies?|brownies?|pies?|cobbler|pudding|ice cream|cheesecake|fudge|cupcakes?|frosting|icing|tarts?|custard|mousse|candy|truffles?|dessert|sorbet|gelato|macarons?|biscotti|crisp|crumble|popsicles?|donuts?|doughnuts?|blondies|meringue|sundae|shortbread|baklava|tiramisu|s'mores|trifle)\b/i,
   dessertSweet: /\b(?:cocoa|chocolate chips?|chocolate|vanilla extract|powdered sugar|confectioners'? sugar|frosting|icing|whipped cream|marshmallows?|sprinkles)\b/i,
   sugar: /\bsugar\b/i,
   snackTitle: /\b(?:snacks?|dips?|hummus|popcorn|trail mix|energy (?:bites|balls)|chips|granola bars?|nachos|guacamole|salsa|appetizers?|finger food|bites|pretzels?|jerky|bruschetta|deviled eggs?|crackers?|party mix|spread)\b/i,
@@ -264,7 +264,7 @@ function suggestTagsUnsafe(recipe: TaggableRecipe): CommonRecipeTag[] {
   const mainDish = hasMeat || hasFish
   const dinnerByTitle = RE.dinnerTitle.test(titleLower)
   const pastaRiceMeat = RE.pastaOrRice.test(allLower) && mainDish
-  const meatMain = mainDish && ingredientLines.length >= 4 && !isDessert && !isSnack && !out.has('Breakfast')
+  const meatMain = mainDish && ingredientLines.length >= 3 && !isDessert && !isSnack && !out.has('Breakfast')
   if (/\bdinner\b/i.test(titleLower) || ((dinnerByTitle || pastaRiceMeat || meatMain) && !isDessert && !isSnack && !(out.has('Breakfast') && !dinnerByTitle))) {
     out.add('Dinner')
   }

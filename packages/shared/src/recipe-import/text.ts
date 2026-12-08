@@ -90,7 +90,15 @@ function normalizePunctuation(s: string): string {
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
 }
 
-const hasLetterOrDigit = (s: string) => /[A-Za-z0-9]/.test(s)
+/**
+ * A letter or digit in any script the importer meets: Latin (with accents),
+ * Greek, Cyrillic, Hebrew, Arabic, Indic, Thai, CJK and Hangul. Written as
+ * ranges, not \p{L}, so it also compiles on engines without Unicode property escapes.
+ */
+const WORD_CHAR = 'A-Za-z0-9\\u00C0-\\u024F\\u0370-\\u1FFF\\u3040-\\uD7FF\\uF900-\\uFDFF\\uFE70-\\uFEFF'
+const WORD_CHAR_RE = new RegExp(`[${WORD_CHAR}]`)
+const WORD_CHARS_RE = new RegExp(`[${WORD_CHAR}]`, 'g')
+const hasLetterOrDigit = (s: string) => WORD_CHAR_RE.test(s)
 
 /**
  * Regex safety: every pattern in this file is linear (no nested or adjacent
@@ -109,6 +117,8 @@ const WS = ' \t\n\r\f\v'
 
 /** Longest input parsed (100 KB of text); anything beyond is ignored with a warning. */
 export const MAX_INPUT_CHARS = 100_000
+/** Most non-blank lines read; a recipe has a few dozen, so this only stops pathological input. */
+export const MAX_INPUT_LINES = 4000
 /** Most ingredient lines and most steps kept; a real recipe has far fewer. */
 export const MAX_LIST_ITEMS = 300
 /** Lines longer than this skip the noise-line pattern checks. */
@@ -153,10 +163,13 @@ const DURATION = `${DURATION_ITEM}(?:(?:\\s*(?:and|,|&)\\s*|\\s+)${DURATION_ITEM
 const TIME_LABEL = '(prep(?:aration)?|cook(?:ing)?|bake|baking|total|ready in|active)(?:\\s+time)?'
 const SERVE_LABEL = '(serves|servings?|yields?|makes|portions?|serving size)'
 
+// Headings in a few other languages (Spanish, French, German, Italian, Portuguese,
+// Russian, Arabic, Japanese) so a foreign recipe still splits into sections. Only
+// the headings are translated; ingredient and step lines are language independent.
 const INGREDIENT_HEADING =
-  /^(?:ingredients?|ingredient list|what you(?:'ll| will)? need|you(?:'ll| will) need|shopping list|for the (?:recipe|dish))\s*:?\s*$/i
+  /^(?:ingredients?|ingredient list|what you(?:'ll| will)? need|you(?:'ll| will) need|shopping list|for the (?:recipe|dish)|ingredientes|ingr[e\u00E9]dients|zutaten|ingredienti|\u0438\u043D\u0433\u0440\u0435\u0434\u0438\u0435\u043D\u0442\u044B|\u0627\u0644\u0645\u0643\u0648\u0646\u0627\u062A|\u6750\u6599)\s*[:\uFF1A]?\s*$/i
 const STEPS_HEADING =
-  /^(?:instructions?|directions?|method|preparation|procedure|steps?|how to make(?: it)?|cooking instructions|cooking directions|to make|to prepare|preparation steps|instructions? and directions?)\s*:?\s*$/i
+  /^(?:instructions?|directions?|method|preparation|procedure|steps?|how to make(?: it)?|cooking instructions|cooking directions|to make|to prepare|preparation steps|instructions? and directions?|preparaci[o\u00F3]n|elaboraci[o\u00F3]n|instrucciones|procedimiento|modo de preparo|modo de preparaci[o\u00F3]n|pr[e\u00E9]paration|zubereitung|anleitung|preparazione|procedimento|\u043F\u0440\u0438\u0433\u043E\u0442\u043E\u0432\u043B\u0435\u043D\u0438\u0435|\u0627\u0644\u0637\u0631\u064A\u0642\u0629|\u0637\u0631\u064A\u0642\u0629 \u0627\u0644\u062A\u062D\u0636\u064A\u0631|\u4F5C\u308A\u65B9)\s*[:\uFF1A]?\s*$/i
 const OTHER_HEADING =
   /^(?:notes?|chef'?s notes?|cook'?s notes?|tips?|hints?|nutrition(?: facts| information| info)?|nutritional information|storage|storing|variations?|substitutions?|equipment|source|about|description|history|comments?|reviews?|related|you may also like|serving suggestions?)\s*:?\s*$/i
 
@@ -218,6 +231,8 @@ const KEEP_HYPHEN_PREFIX = new Set([
 
 function cleanLine(raw: string): string {
   let s = normalizePunctuation(raw)
+  // Markdown bold: "**Prep time:** 5 minutes" -> "Prep time: 5 minutes"
+  if (s.indexOf('**') >= 0) s = s.replace(/\*\*([^*]{1,200})\*\*/g, '$1')
   s = s.replace(/\t+/g, ' ')
   // Stray separators OCR invents between columns: " | ", "~~", "__", "=="
   s = s.replace(/(^|\s)[|~_=\\^]+(?=\s|$)/g, ' ')
@@ -235,8 +250,22 @@ function isNoise(line: string): boolean {
   if (line.length > MAX_NOISE_CHECK_LINE) return false
   if (NOISE_LINE.test(line)) return true
   // A lone one or two letter token that is not a number ("a", "e", "ll")
-  if (line.length <= 2 && !/\d/.test(line)) return true
+  // (Not for other scripts: "塩" is a word, and "材料" is a heading.)
+  if (line.length <= 2 && /^[\x20-\x7E]+$/.test(line) && !/\d/.test(line)) return true
   return false
+}
+
+/**
+ * A cookbook page's running head, kept apart from its page number by a wide gap
+ * ("THE FAMILY KITCHEN          142"). Only ALL CAPS text counts, so a quantity
+ * column ("2        cups") is never taken for one.
+ */
+function isRunningHead(raw: string): boolean {
+  if (raw.length > 120) return false
+  const m = raw.match(/^\s*(?:(\d{1,4})\s{3,}([^\d\s][^\d]*)|([^\d\s][^\d]*?)\s{3,}(\d{1,4}))\s*$/)
+  if (!m) return false
+  const text = (m[2] ?? m[3] ?? '').trim()
+  return text.length >= 3 && /[A-Z]/.test(text) && !/[a-z]/.test(text)
 }
 
 interface Line {
@@ -245,15 +274,22 @@ interface Line {
   afterBlank: boolean
 }
 
-function prepareLines(text: string): Line[] {
+function prepareLines(text: string): { lines: Line[]; truncated: boolean } {
   const rawLines = text.replace(/\r\n?/g, '\n').split('\n')
   const lines: Line[] = []
   let blank = false
+  let read = 0
+  let truncated = false
   for (const raw of rawLines) {
+    if (isRunningHead(raw)) continue
     const cleaned = cleanLine(raw)
     if (!cleaned) {
       blank = true
       continue
+    }
+    if (++read > MAX_INPUT_LINES) {
+      truncated = true
+      break
     }
     if (isNoise(cleaned)) continue
     lines.push({ text: cleaned, afterBlank: blank })
@@ -284,7 +320,7 @@ function prepareLines(text: string): Line[] {
     }
     joined.push({ ...line })
   }
-  return joined
+  return { lines: joined, truncated }
 }
 
 // ---------------------------------------------------------------------------
@@ -364,6 +400,25 @@ function looksLikeIngredient(line: string): boolean {
   if (UNIT_FIRST.test(s)) return true
   if (TASTE_LINE.test(s) && s.length <= 60 && !/[.!?]$/.test(s)) return true
   return false
+}
+
+/** First words of a method step. A line that starts with one is never a bare ingredient. */
+const STEP_VERBS = new Set(
+  ('add bake beat blend boil bring broil brown brush chill chop combine cook cool cover cream cube cut dice dissolve divide drain drizzle ' +
+    'drop enjoy fill finish flip fold freeze fry garnish grate grease grill heat knead let line marinate mash melt microwave mince mix peel ' +
+    'pierce place pour preheat press prick put reduce refrigerate remove repeat rest rinse roast roll rub saute sear season serve set shape ' +
+    'sift simmer slice soak spread sprinkle squeeze steam stir store strain stuff take taste thread toss top transfer turn wash whisk wrap').split(' ')
+)
+
+/**
+ * A short line with no verb and no end punctuation ("salt", "olive oil", "fresh basil")
+ * that sits right after the ingredient lines of a recipe without headings.
+ */
+function looksLikeBareIngredient(line: string): boolean {
+  if (line.length > 40 || wordCount(line) > 4) return false
+  if (/[.!?:;]$/.test(line) || NUMBERED_RE.test(line)) return false
+  const first = line.split(/\s+/, 1)[0].toLowerCase()
+  return !STEP_VERBS.has(first) && hasLetterOrDigit(line)
 }
 
 function looksLikeStepSentence(line: string): boolean {
@@ -505,7 +560,7 @@ function cleanTitle(raw: string): string {
 
 function looksLikeTitle(line: string): boolean {
   if (line.length < 3 || line.length > 100) return false
-  if ((line.match(/[A-Za-z]/g) ?? []).length < 3) return false
+  if ((line.match(WORD_CHARS_RE) ?? []).length < 3) return false
   if (SKIP_TITLE_LINE.test(line)) return false
   if (headingOf(line)) return false
   if (hasLeadingQuantity(line) && (quantityThenUnit(line) || /^\d/.test(line))) return false
@@ -519,7 +574,7 @@ function looksLikeTitle(line: string): boolean {
 // ---------------------------------------------------------------------------
 
 const ING_CONTINUATION_START = /^(?:[,;)\]]|and\b|or\b|plus\b|divided\b|to taste\b|optional\b|about\b|for\b|cut\b|sliced\b|chopped\b|diced\b|minced\b|melted\b|softened\b|at room\b|cooked\b|drained\b|rinsed\b|peeled\b|beaten\b|crushed\b|grated\b|finely\b|thinly\b|roughly\b|\()/i
-const ING_OPEN_END = /(?:[,(\-/]|\b(?:and|or|plus|with|of|for|cut|into|about|at|to)\b)$/i
+const ING_OPEN_END = /(?:[,(\-/]|\b(?:and|or|plus|with|of|for|cut|into|about|at|to)\b|\d[-\s]?(?:inch(?:es)?|cm|mm))$/i
 
 function unbalancedParen(s: string): boolean {
   const open = (s.match(/\(/g) ?? []).length
@@ -657,7 +712,10 @@ function parseRecipeTextUnsafe(text: string, options: ParseRecipeTextOptions): P
     return result
   }
 
-  const lines = prepareLines(source)
+  const { lines, truncated } = prepareLines(source)
+  if (truncated && !warnings.some((w) => w.includes('very long'))) {
+    warnings.push('The text is very long; only the first part was read.')
+  }
   if (lines.length === 0) {
     warnings.push('No readable text was found.')
     return result
@@ -746,11 +804,22 @@ function parseRecipeTextUnsafe(text: string, options: ParseRecipeTextOptions): P
     // No headings at all: classify line by line.
     warnings.push('No Ingredients or Instructions headings found; sorted lines by their look.')
     let firstIngredient = -1
-    const classified = preRest.map((l, i) => {
+    const classified: Array<{ l: Line; ing: boolean }> = []
+    // True while the previous line is an ingredient or the wrapped end of one.
+    let inRun = false
+    preRest.forEach((l, i) => {
       const t = stripBullet(l.text)
-      const ing = looksLikeIngredient(t)
+      let ing = looksLikeIngredient(t)
+      let continuation = false
+      if (!ing && inRun) {
+        const prevText = normalizeFractions(stripBullet(preRest[i - 1].text))
+        continuation = !l.afterBlank && ingredientContinues(prevText, t)
+        // "salt" or "olive oil" on its own line, straight after the ingredient lines.
+        if (!continuation && looksLikeBareIngredient(t)) ing = true
+      }
       if (ing && firstIngredient < 0) firstIngredient = i
-      return { l, ing }
+      inRun = ing || continuation
+      classified.push({ l, ing })
     })
     let skipped = 0
     classified.forEach(({ l, ing }, i) => {
