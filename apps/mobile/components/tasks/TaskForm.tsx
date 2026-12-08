@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useHousehold } from '../../contexts/HouseholdContext';
-import { useAppTheme } from '../../theme';
+import { useAppTheme, type Palette } from '../../theme';
 import { useCreateTask, useUpdateTask } from '../../hooks/mutations/useTaskMutations';
 import { useTasksQuery } from '../../hooks/queries/useTasksQuery';
 import { ScreenContainer } from '../layout/ScreenContainer';
@@ -32,6 +32,7 @@ const RECURRENCE_OPTIONS = ['none', 'daily', 'weekly', 'monthly'] as const;
 export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
   const { members } = useHousehold();
   const { accent, colors } = useAppTheme();
+  const styles = React.useMemo(() => makeStyles(colors), [colors]);
   const createTask = useCreateTask();
   const updateTask = useUpdateTask();
   const [saving, setSaving] = useState(false);
@@ -179,6 +180,7 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
               value={title}
               onChangeText={setTitle}
               placeholder="Task title"
+              placeholderTextColor={colors.textTertiary}
               accessibilityLabel="Task title"
               autoFocus
             />
@@ -190,6 +192,7 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
               value={description}
               onChangeText={setDescription}
               placeholder="Optional description"
+              placeholderTextColor={colors.textTertiary}
               accessibilityLabel="Task description"
               multiline
               numberOfLines={3}
@@ -312,10 +315,10 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F8F9FA',
+    backgroundColor: colors.background,
   },
   header: {
     flexDirection: 'row',
@@ -325,8 +328,8 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'ios' ? 16 : 12,
     paddingBottom: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#E0E0E0',
-    backgroundColor: '#FFF',
+    borderBottomColor: colors.border,
+    backgroundColor: colors.surface,
   },
   headerButton: {
     minWidth: 44,
@@ -337,18 +340,18 @@ const styles = StyleSheet.create({
   headerTitle: {
     fontSize: 17,
     fontWeight: '600',
-    color: '#1A1A1A',
+    color: colors.textPrimary,
   },
   cancelText: {
     fontSize: 16,
-    color: '#666',
+    color: colors.textSecondary,
   },
   saveText: {
     fontSize: 16,
     fontWeight: '600',
   },
   saveTextDisabled: {
-    color: '#CCC',
+    color: colors.textDisabled,
   },
   // Horizontal padding comes from ScreenContainer (16pt on phones, as before).
   form: {
@@ -360,19 +363,20 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#333',
+    color: colors.textPrimary,
     marginBottom: 6,
     marginTop: 16,
   },
   input: {
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 12,
     fontSize: 16,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: colors.border,
     minHeight: 44,
+    color: colors.textPrimary,
   },
   textArea: {
     height: 80,
@@ -387,18 +391,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 20,
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: colors.border,
     marginRight: 8,
     minHeight: 44,
   },
   memberChipText: {
     fontSize: 14,
-    color: '#333',
+    color: colors.textPrimary,
   },
   memberChipTextSelected: {
-    color: '#FFF',
+    color: colors.textOnAccent,
   },
   chipDot: {
     width: 8,
@@ -415,9 +419,9 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: colors.border,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -434,17 +438,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 20,
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: colors.border,
     minHeight: 44,
     justifyContent: 'center',
   },
   recurrenceChipText: {
     fontSize: 14,
-    color: '#333',
+    color: colors.textPrimary,
   },
   recurrenceChipTextSelected: {
-    color: '#FFF',
+    color: colors.textOnAccent,
   },
 });

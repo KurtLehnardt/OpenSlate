@@ -1,8 +1,8 @@
-import React from 'react'
+import React, { useMemo } from 'react'
 import { useRouter } from 'expo-router'
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Linking } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
-import { useAppTheme } from '../../theme'
+import { useAppTheme, type Palette } from '../../theme'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { getAppVersionInfo } from '../../lib/app-info'
 import { PRIVACY_URL } from '../../lib/constants'
@@ -10,6 +10,7 @@ import { PRIVACY_URL } from '../../lib/constants'
 export default function AboutScreen() {
   const router = useRouter()
   const { accent, colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
   const contentStyle = useContentStyle('form')
   const { version: appVersion, build: buildNumber } = getAppVersionInfo()
 
@@ -60,10 +61,10 @@ export default function AboutScreen() {
   )
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F9FAFB',
+    backgroundColor: colors.background,
   },
   // Side padding comes from useContentStyle.
   content: {
@@ -71,13 +72,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   card: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderRadius: 16,
     padding: 24,
     alignItems: 'center',
     width: '100%',
     marginBottom: 16,
-    shadowColor: '#000',
+    shadowColor: colors.black,
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.05,
     shadowRadius: 3,
@@ -94,30 +95,30 @@ const styles = StyleSheet.create({
   logoText: {
     fontSize: 28,
     fontWeight: '700',
-    color: '#FFFFFF',
+    color: colors.textOnAccent,
   },
   appName: {
     fontSize: 22,
     fontWeight: '700',
-    color: '#111827',
+    color: colors.textPrimary,
     marginBottom: 4,
   },
   versionText: {
     fontSize: 14,
-    color: '#6B7280',
+    color: colors.textSecondary,
     marginBottom: 16,
   },
   localNote: {
     fontSize: 14,
-    color: '#6B7280',
+    color: colors.textSecondary,
     textAlign: 'center',
   },
   linksCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderRadius: 16,
     width: '100%',
     marginBottom: 24,
-    shadowColor: '#000',
+    shadowColor: colors.black,
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.05,
     shadowRadius: 3,
@@ -133,16 +134,16 @@ const styles = StyleSheet.create({
   },
   linkText: {
     fontSize: 16,
-    color: '#111827',
+    color: colors.textPrimary,
   },
   linkDivider: {
     height: StyleSheet.hairlineWidth,
-    backgroundColor: '#E5E7EB',
+    backgroundColor: colors.border,
     marginHorizontal: 16,
   },
   footer: {
     fontSize: 13,
-    color: '#9CA3AF',
+    color: colors.textTertiary,
     textAlign: 'center',
   },
 })

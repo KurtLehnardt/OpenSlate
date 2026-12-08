@@ -1,17 +1,14 @@
 /**
- * Dark and Auto are built (theme/themes.ts) but hidden from Settings >
- * Appearance while most screens still paint hard-coded light colors: on Dark
- * they give unreadable controls (white label on the light-gray primary, dark
- * text on the dark page). The registry, parseThemeMode and kv storage keep
- * accepting every mode so unhiding is one flag.
- *
- * To unhide (tracked in the follow-up issue "Convert hard-coded hex colors to
- * theme tokens"): convert the hard-coded colors, set this to true, and flip
- * `userInterfaceStyle` in app.config.ts to 'automatic'.
+ * Dark and Auto are offered in Settings > Appearance. They were hidden while
+ * most screens painted hard-coded light colors; every screen now reads its
+ * colors from useAppTheme(), and theme/no-color-literals.test.ts keeps it that
+ * way. The flag stays as a kill switch: setting it to false hides Dark and Auto
+ * again and replaces a stored hidden mode with the default (effectiveMode).
+ * The registry, parseThemeMode and kv storage accept every mode either way.
  */
 import { DEFAULT_THEME_MODE, THEME_MODES, type ThemeMode } from '../theme/themes'
 
-export const THEMES_BETA_ENABLED = false
+export const THEMES_BETA_ENABLED = true
 
 /** Modes that stay hidden until THEMES_BETA_ENABLED. */
 export const BETA_THEME_MODES: readonly ThemeMode[] = ['dark', 'auto']

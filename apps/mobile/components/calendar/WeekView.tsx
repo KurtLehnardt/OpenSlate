@@ -7,7 +7,7 @@ import {
   StyleSheet,
   PanResponder,
 } from 'react-native'
-import { useAppTheme } from '../../theme'
+import { useAppTheme, readableOnLoose, withAlpha, type Palette } from '../../theme'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { useLayoutWidth } from '../../hooks/useLayoutWidth'
 import { calendarFontSize, dayColumnWidth } from '../../lib/calendar-layout'
@@ -145,6 +145,7 @@ export default function WeekView({
   const [containerWidth, onContainerLayout] = useLayoutWidth()
   const { breakpoint: bp } = useBreakpoint()
   const { accent, colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
   const dayColWidth = useMemo(
     () => dayColumnWidth(containerWidth, TIME_GUTTER_WIDTH),
     [containerWidth]
@@ -336,7 +337,13 @@ export default function WeekView({
                   accessibilityLabel={`${event.title}, all day`}
                   accessibilityRole="button"
                 >
-                  <Text style={[styles.allDayChipText, { fontSize: labelFont }]} numberOfLines={1}>
+                  <Text
+                    style={[
+                      styles.allDayChipText,
+                      { fontSize: labelFont, color: readableOnLoose(getEventColor(event, accent)) },
+                    ]}
+                    numberOfLines={1}
+                  >
                     {event.title}
                   </Text>
                 </TouchableOpacity>
@@ -386,6 +393,8 @@ export default function WeekView({
               const start = new Date(event.start_time)
               const end = event.end_time ? new Date(event.end_time) : null
               const memberName = event.members?.name || ''
+              const eventColor = getEventColor(event, accent)
+              const onEvent = readableOnLoose(eventColor)
               const continuation = continuesBefore
                 ? ', continued from previous day'
                 : continuesAfter
@@ -402,7 +411,7 @@ export default function WeekView({
                       left,
                       width: colWidth - 2,
                       height,
-                      backgroundColor: getEventColor(event, accent),
+                      backgroundColor: eventColor,
                     },
                     // Square off the edge that runs into the day boundary so the
                     // block reads as continuing rather than ending there.
@@ -413,11 +422,17 @@ export default function WeekView({
                   accessibilityLabel={`${event.title}, ${formatTimeRange(start, end)}${memberName ? `, ${memberName}` : ''}${continuation}`}
                   accessibilityRole="button"
                 >
-                  <Text style={styles.eventBlockTitle} numberOfLines={1}>
+                  <Text style={[styles.eventBlockTitle, { color: onEvent }]} numberOfLines={1}>
                     {continuesBefore ? `… ${event.title}` : event.title}
                   </Text>
                   {height > minHeightForTime && (
-                    <Text style={[styles.eventBlockTime, { fontSize: smallFont }]} numberOfLines={1}>
+                    <Text
+                      style={[
+                        styles.eventBlockTime,
+                        { fontSize: smallFont, color: withAlpha(onEvent, 0.85) },
+                      ]}
+                      numberOfLines={1}
+                    >
                       {formatTimeRange(start, end)}
                     </Text>
                   )}
@@ -449,15 +464,15 @@ export default function WeekView({
   )
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
   },
   headerRow: {
     flexDirection: 'row',
     borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: colors.border,
   },
   timeGutterHeader: {
     width: TIME_GUTTER_WIDTH,
@@ -473,18 +488,18 @@ const styles = StyleSheet.create({
   dayHeaderText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#666',
+    color: colors.textSecondary,
   },
   allDayRow: {
     flexDirection: 'row',
     borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: colors.border,
     minHeight: 32,
     paddingVertical: 2,
   },
   allDayLabel: {
     fontSize: 10,
-    color: '#999',
+    color: colors.textTertiary,
   },
   allDayCol: {
     flex: 1,
@@ -500,7 +515,6 @@ const styles = StyleSheet.create({
   },
   allDayChipText: {
     fontSize: 10,
-    color: '#fff',
     fontWeight: '600',
   },
   scrollArea: {
@@ -523,13 +537,13 @@ const styles = StyleSheet.create({
   },
   hourLabel: {
     fontSize: 10,
-    color: '#999',
+    color: colors.textTertiary,
     marginTop: -6,
   },
   hourLine: {
     flex: 1,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#E5E7EB',
+    borderTopColor: colors.border,
   },
   dayColumnsContainer: {
     position: 'absolute',
@@ -543,7 +557,7 @@ const styles = StyleSheet.create({
     top: 0,
     bottom: 0,
     borderLeftWidth: StyleSheet.hairlineWidth,
-    borderLeftColor: '#F3F4F6',
+    borderLeftColor: colors.borderLight,
   },
   hourSlot: {
     position: 'absolute',
@@ -557,7 +571,7 @@ const styles = StyleSheet.create({
     padding: 4,
     overflow: 'hidden',
     borderLeftWidth: 3,
-    borderLeftColor: 'rgba(0,0,0,0.15)',
+    borderLeftColor: withAlpha(colors.black, 0.15),
   },
   continuesBefore: {
     borderTopLeftRadius: 0,
@@ -570,11 +584,9 @@ const styles = StyleSheet.create({
   eventBlockTitle: {
     fontSize: 11,
     fontWeight: '600',
-    color: '#fff',
   },
   eventBlockTime: {
     fontSize: 9,
-    color: 'rgba(255,255,255,0.85)',
     marginTop: 1,
   },
   currentTimeLine: {
@@ -587,12 +599,12 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: '#EF4444',
+    backgroundColor: colors.currentTime,
     marginLeft: -4,
   },
   currentTimeBar: {
     flex: 1,
     height: 2,
-    backgroundColor: '#EF4444',
+    backgroundColor: colors.currentTime,
   },
 })

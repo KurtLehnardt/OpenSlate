@@ -89,12 +89,11 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   orientation: 'default',
   icon: './assets/images/icon.png',
   scheme: 'skylite',
-  // Pinned light: THEMES_BETA_ENABLED (lib/theme-flags.ts) is false, so only the
-  // light-family themes are selectable, and most screens still paint hard-coded
-  // light colors. The PR that unhides Dark and Auto MUST flip this to 'automatic'
-  // (ThemeProvider already calls Appearance.setColorScheme to keep native chrome
-  // in step with the chosen theme) and needs a native rebuild.
-  userInterfaceStyle: 'light',
+  // 'automatic': the OS appearance reaches the app, so Auto and the Dark theme
+  // work (ThemeProvider calls Appearance.setColorScheme to keep native chrome in
+  // step with the chosen theme). Changing this is a native config change: it
+  // needs a native rebuild (the normal install script does it), not an OTA update.
+  userInterfaceStyle: 'automatic',
   ios: {
     supportsTablet: true,
     // Explicit rather than relying on the default: multitasking (Split View,
@@ -209,8 +208,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
        * screen and looked oversized on iPad). A centred
        * white S on the app-icon blue, fixed at 200pt wide, so it is the same
        * on phones and every iPad size. No `dark` variant: it would be identical,
-       * and expo-prebuild warns that a `dark` splash conflicts with the pinned
-       * `userInterfaceStyle: 'light'` above, so one splash serves both modes.
+       * and expo-prebuild would need a `dark` splash entry to differ, so one splash
+       * serves both modes.
        */
       'expo-splash-screen',
       {

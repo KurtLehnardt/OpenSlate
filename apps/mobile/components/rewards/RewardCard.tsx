@@ -1,7 +1,7 @@
-import React from 'react'
+import React, { useMemo } from 'react'
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
-import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
+import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme'
 import { RewardImage } from './RewardImage'
 
 interface RewardCardProps {
@@ -24,6 +24,7 @@ function RewardCardComponent({
   redeemDisabled = false,
 }: RewardCardProps) {
   const { accent, colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
   const canAfford = currentBalance >= starCost
   const disabled = redeemDisabled || !canAfford
 
@@ -81,15 +82,15 @@ function RewardCardComponent({
 /** Memoised — the rewards list re-renders on every balance refresh. */
 export const RewardCard = React.memo(RewardCardComponent)
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   card: {
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
     borderRadius: 12,
     marginBottom: 12,
     flex: 1,
     flexDirection: 'row',
     overflow: 'hidden',
-    shadowColor: '#000',
+    shadowColor: colors.black,
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.05,
     shadowRadius: 4,
@@ -109,11 +110,11 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#1a1a1a',
+    color: colors.textPrimary,
   },
   description: {
     fontSize: 13,
-    color: '#888',
+    color: colors.textSecondary,
     marginTop: 2,
   },
   footer: {
@@ -125,7 +126,7 @@ const styles = StyleSheet.create({
   costBadge: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FEF3C7',
+    backgroundColor: colors.warningLight,
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 12,
@@ -134,7 +135,7 @@ const styles = StyleSheet.create({
   costText: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#92400E',
+    color: colors.goldText,
   },
   redeemButton: {
     paddingHorizontal: 16,
@@ -144,14 +145,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   redeemDisabled: {
-    backgroundColor: '#E5E7EB',
+    backgroundColor: colors.surfaceSecondary,
   },
   redeemText: {
-    color: '#fff',
+    color: colors.textOnAccent,
     fontSize: 13,
     fontWeight: '600',
   },
   redeemTextDisabled: {
-    color: '#9CA3AF',
+    color: colors.textTertiary,
   },
 })

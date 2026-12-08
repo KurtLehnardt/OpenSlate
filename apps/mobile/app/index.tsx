@@ -35,7 +35,7 @@ export default function Index() {
           again; if this keeps happening, restart the app.
         </Text>
         {error?.message ? (
-          <Text style={styles.detail} selectable>
+          <Text style={[styles.detail, { color: colors.textTertiary }]} selectable>
             {error.message}
           </Text>
         ) : null}
@@ -70,20 +70,17 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 22,
     fontWeight: '700',
-    color: '#111827',
     textAlign: 'center',
     marginBottom: 12,
   },
   message: {
     fontSize: 16,
-    color: '#4B5563',
     textAlign: 'center',
     maxWidth: 480,
     lineHeight: 22,
   },
   detail: {
     fontSize: 13,
-    color: '#9CA3AF',
     textAlign: 'center',
     maxWidth: 480,
     marginTop: 12,
@@ -98,7 +95,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   buttonText: {
-    color: '#fff',
     fontSize: 16,
     fontWeight: '600',
   },
