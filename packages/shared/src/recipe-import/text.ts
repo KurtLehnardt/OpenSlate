@@ -14,11 +14,23 @@
  * - OCR noise is cleaned up before parsing: stray symbols, hyphenated line
  *   breaks, lines wrapped mid ingredient or mid sentence, "l cup" for "1 cup".
  * - It never throws. Anything it could not find is reported in `warnings`.
+ * - Input is capped at MAX_INPUT_CHARS (100 KB of text) and every pass is linear.
+ * - Each ingredient line is also split by the shared `parseIngredientLine`
+ *   (`parsedIngredients`, same order and length as `ingredients`). The original
+ *   line stays in `ParsedIngredient.raw`, so a line that does not parse is never lost.
  */
+
+import { parseIngredientLine, type ParsedIngredient } from '../ingredients'
 
 export interface ParsedRecipeText {
   title: string
+  /** Cleaned ingredient lines as written (quantity, unit and item still joined). */
   ingredients: string[]
+  /**
+   * The same lines split by the shared ingredient parser, one entry per entry
+   * of `ingredients`. `raw` holds the line; `item` is empty when parsing found no name.
+   */
+  parsedIngredients: ParsedIngredient[]
   steps: string[]
   servings?: string
   prepTime?: string
@@ -95,8 +107,10 @@ function trimEndChars(s: string, chars: string): string {
 }
 const WS = ' \t\n\r\f\v'
 
-/** Longest input parsed; anything beyond is ignored with a warning. */
-export const MAX_INPUT_CHARS = 200000
+/** Longest input parsed (100 KB of text); anything beyond is ignored with a warning. */
+export const MAX_INPUT_CHARS = 100_000
+/** Most ingredient lines and most steps kept; a real recipe has far fewer. */
+export const MAX_LIST_ITEMS = 300
 /** Lines longer than this skip the noise-line pattern checks. */
 const MAX_NOISE_CHECK_LINE = 300
 /** Longest duration text durationToMinutes will look at. */
@@ -605,9 +619,33 @@ function buildSteps(lines: Line[]): string[] {
 // Public API
 // ---------------------------------------------------------------------------
 
-export function parseRecipeText(text: string): ParsedRecipeText {
+export interface ParseRecipeTextOptions {
+  /**
+   * The text came from OCR. Ingredient lines are split with the shared parser's
+   * OCR repair on ("l cup" read as "1 cup", "1O oz" as "10 oz"). Off by default
+   * because `l` is also the litre unit.
+   */
+  ocr?: boolean
+}
+
+/** Never throws: any failure returns an empty recipe with a warning. */
+export function parseRecipeText(text: string, options: ParseRecipeTextOptions = {}): ParsedRecipeText {
+  try {
+    return parseRecipeTextUnsafe(text, options)
+  } catch {
+    return {
+      title: '',
+      ingredients: [],
+      parsedIngredients: [],
+      steps: [],
+      warnings: ['The text could not be read.'],
+    }
+  }
+}
+
+function parseRecipeTextUnsafe(text: string, options: ParseRecipeTextOptions): ParsedRecipeText {
   const warnings: string[] = []
-  const result: ParsedRecipeText = { title: '', ingredients: [], steps: [], warnings }
+  const result: ParsedRecipeText = { title: '', ingredients: [], parsedIngredients: [], steps: [], warnings }
   let source = typeof text === 'string' ? text : ''
   if (source.length > MAX_INPUT_CHARS) {
     source = source.slice(0, MAX_INPUT_CHARS)
@@ -742,6 +780,12 @@ export function parseRecipeText(text: string): ParsedRecipeText {
 
   result.ingredients = buildIngredients(ingLines)
   result.steps = buildSteps(stepLines)
+  if (result.ingredients.length > MAX_LIST_ITEMS || result.steps.length > MAX_LIST_ITEMS) {
+    warnings.push(`A recipe has at most ${MAX_LIST_ITEMS} ingredients and ${MAX_LIST_ITEMS} steps; the rest was dropped.`)
+    result.ingredients = result.ingredients.slice(0, MAX_LIST_ITEMS)
+    result.steps = result.steps.slice(0, MAX_LIST_ITEMS)
+  }
+  result.parsedIngredients = result.ingredients.map((line) => parseIngredientLine(line, options.ocr ? { ocrRepair: true } : undefined))
 
   if (result.ingredients.length === 0) warnings.push('No ingredients were found.')
   if (result.steps.length === 0) warnings.push('No instructions were found.')

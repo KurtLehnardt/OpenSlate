@@ -10,6 +10,7 @@
  * and contains no meat, fish or (for vegan) animal product.
  */
 
+import { ALLERGEN_ALIASES, ALLERGEN_SAFE_FORMS } from '../meal-planner'
 import { durationToMinutes } from './text'
 
 export const COMMON_RECIPE_TAGS = [
@@ -95,9 +96,27 @@ const PLANT_PHRASES = new RegExp(
   'gi'
 )
 
-function anyOf(words: string[]): RegExp {
+function anyOf(words: readonly string[]): RegExp {
   return new RegExp(`\\b(?:${words.join('|')})\\b`, 'i')
 }
+
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/**
+ * The meal planner's allergen alias groups, reused as extra evidence that a recipe
+ * is not vegetarian or vegan: fish and shellfish (so "mussels", "scampi" and
+ * "surimi" count even though MEAT and FISH above do not list them), and dairy and
+ * egg (parmesan, halloumi, aioli...). Plural forms are matched (`s?`, `es?`).
+ * The group's own safe forms (plant milks, "cream of tartar", "butter beans") are
+ * blanked out before scanning, the same way the planner does.
+ */
+const aliasWords = (...groups: string[]): string[] =>
+  groups.flatMap((g) => [g, ...(ALLERGEN_ALIASES[g] ?? [])]).map((w) => `${escapeRe(w)}(?:e?s)?`)
+const ANIMAL_FISH_ALIAS = anyOf(aliasWords('fish', 'shellfish'))
+const ANIMAL_DAIRY_EGG_ALIAS = anyOf(aliasWords('dairy', 'egg'))
+const DAIRY_SAFE_PHRASES = new RegExp(`\\b(?:${ALLERGEN_SAFE_FORMS.dairy.phrases.map((p) => `${escapeRe(p)}s?`).join('|')})\\b`, 'gi')
 
 const RE = {
   meat: anyOf([...MEAT, ...STOCK]),
@@ -172,16 +191,42 @@ function totalMinutes(r: TaggableRecipe): number | undefined {
   return cook + (prep ?? 0)
 }
 
-/** Suggest tags from COMMON_RECIPE_TAGS. Never throws; returns [] for an empty recipe. */
+/** Most lines, and most characters per line, that suggestTags reads (keeps it linear on huge input). */
+const MAX_TAG_LINES = 500
+const MAX_TAG_LINE_CHARS = 2000
+
+function limited(list: unknown): string[] {
+  if (!Array.isArray(list)) return []
+  const out: string[] = []
+  for (const item of list.slice(0, MAX_TAG_LINES)) {
+    const text = typeof item === 'string' ? item : item && typeof item === 'object' ? ingredientText(item as { item?: string; quantity?: string; unit?: string }) : ''
+    if (typeof text === 'string' && text.trim()) out.push(text.slice(0, MAX_TAG_LINE_CHARS))
+  }
+  return out
+}
+
+/**
+ * Suggest tags from COMMON_RECIPE_TAGS, in that list's order. Never throws and
+ * returns [] for an empty or malformed recipe. Reads at most 500 lines per list
+ * and 2000 characters per line. The keyword rules are listed in README.md.
+ */
 export function suggestTags(recipe: TaggableRecipe): CommonRecipeTag[] {
-  const title = (recipe.title ?? '').toString()
-  const ingredientLines = (recipe.ingredients ?? []).map(ingredientText).filter((s) => s.trim())
-  const steps = (recipe.steps ?? []).filter((s) => typeof s === 'string')
-  const keywords = (recipe.keywords ?? []).join(' ')
+  try {
+    return suggestTagsUnsafe(recipe ?? {})
+  } catch {
+    return []
+  }
+}
+
+function suggestTagsUnsafe(recipe: TaggableRecipe): CommonRecipeTag[] {
+  const title = (typeof recipe.title === 'string' ? recipe.title : '').slice(0, MAX_TAG_LINE_CHARS)
+  const ingredientLines = limited(recipe.ingredients)
+  const steps = limited(recipe.steps)
+  const keywords = limited(recipe.keywords).join(' ')
 
   const ingredientsRaw = ingredientLines.join('\n')
   // Remove plant based phrases so "almond milk" does not count as dairy.
-  const ingredientsText = ingredientsRaw.replace(PLANT_PHRASES, ' ')
+  const ingredientsText = ingredientsRaw.replace(PLANT_PHRASES, ' ').replace(DAIRY_SAFE_PHRASES, ' ')
   const all = [title, ingredientsRaw, steps.join(' '), keywords].join('\n')
   const allLower = all.toLowerCase().replace(/grilled cheese/g, 'grilledcheese sandwich')
   const titleKeywords = `${title}\n${keywords}`
@@ -241,9 +286,11 @@ export function suggestTags(recipe: TaggableRecipe): CommonRecipeTag[] {
   // negated, and nothing in the ingredients or steps contradicts it. The UI leaves
   // them switched off until the user turns them on.
   const claimText = `${title}\n${keywords}`
-  const bodyText = `${ingredientsText}\n${steps.join(' ')}`
-  const contradictsVegetarian = RE.meat.test(bodyText) || RE.fish.test(bodyText) || RE.hiddenAnimal.test(bodyText) || RE.meat.test(title) || RE.fish.test(title)
-  const contradictsVegan = contradictsVegetarian || RE.animal.test(bodyText)
+  const bodyText = `${ingredientsText}\n${steps.join(' ').replace(PLANT_PHRASES, ' ').replace(DAIRY_SAFE_PHRASES, ' ')}`
+  const contradictsVegetarian =
+    RE.meat.test(bodyText) || RE.fish.test(bodyText) || RE.hiddenAnimal.test(bodyText) || RE.meat.test(title) || RE.fish.test(title) ||
+    ANIMAL_FISH_ALIAS.test(bodyText) || ANIMAL_FISH_ALIAS.test(title)
+  const contradictsVegan = contradictsVegetarian || RE.animal.test(bodyText) || ANIMAL_DAIRY_EGG_ALIAS.test(bodyText)
   const claimsVegan = hasClaim(claimText, RE.veganWord)
   const claimsVegetarian = claimsVegan || hasClaim(claimText, RE.vegetarianWord)
   if (claimsVegan && !contradictsVegan) {
