@@ -45,6 +45,12 @@ export const KV_KEYS = {
    * and assertSecureReady refuses PIN writes until the clear is verified.
    */
   secureResetPending: 'secure_reset_pending',
+  /**
+   * INGREDIENT_KEY_VERSION.storage the pantry name_keys were made with
+   * (lib/db/pantry-keys.ts). Device-local; not in BACKUP_KV_KEYS (a restore
+   * recomputes the keys and stamps the running version).
+   */
+  pantryKeyVersion: 'pantry.keyVersion',
 } as const
 
 export type KvKey = (typeof KV_KEYS)[keyof typeof KV_KEYS]

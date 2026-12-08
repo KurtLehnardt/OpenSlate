@@ -8,6 +8,7 @@ import { emit } from '../bus'
 import { decodeRow, decodeRows, encodeRow, type EventRecord } from '../rows'
 import { assertWallClock } from '../../wallclock'
 import { generateId } from '../../utils'
+import { isMealSlot, mealEventTimes, mealSlotTime } from '../../meal-event-time'
 import type { EventMember, EventView, EventsRepo, Patch } from './types'
 
 type Raw = Record<string, unknown>
@@ -165,6 +166,37 @@ export function createEventsRepo(d: Driver): EventsRepo {
       ])
       if (res.changes > 0) emit('events')
       return res.changes
+    },
+
+    async upsertForMeal(mealId) {
+      const result = await d.tx(async (t) => {
+        const meal = await t.get<Raw>('SELECT household_id, date, meal_type, title FROM meals WHERE id = ?', [mealId])
+        if (!meal) return null
+        if (!isMealSlot(meal.meal_type)) return null
+        const hh = await t.get<{ settings: string | null }>('SELECT settings FROM households WHERE id = ?', [
+          meal.household_id as string,
+        ])
+        let settings: unknown = null
+        try {
+          settings = hh?.settings ? JSON.parse(hh.settings) : null
+        } catch {
+          settings = null
+        }
+        const { start, end } = mealEventTimes(meal.date as string, mealSlotTime(settings, meal.meal_type))
+        // The conflict target repeats the partial index's WHERE (events_meal).
+        // Only the title is updated: a replan must keep times the user edited.
+        await t.run(
+          `INSERT INTO events (id, household_id, title, start_time, end_time, reminder_minutes, meal_id)
+           VALUES (?, ?, ?, ?, ?, NULL, ?)
+           ON CONFLICT (meal_id) WHERE meal_id IS NOT NULL
+           DO UPDATE SET title = excluded.title`,
+          [generateId(), meal.household_id as string, meal.title as string, start, end, mealId]
+        )
+        const raw = await t.get<Raw>('SELECT * FROM events WHERE meal_id = ?', [mealId])
+        return decodeRow('events', raw!)
+      })
+      if (result) emit('events')
+      return result
     },
   }
 }

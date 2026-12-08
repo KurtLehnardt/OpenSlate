@@ -47,6 +47,8 @@
 import { assertTimeZone } from './repos/households'
 import { isWallClock } from '../wallclock'
 import { isDateKey, pantryNameKey } from '../pantry-key'
+import { INGREDIENT_KEY_VERSION } from '@skylite/shared'
+import { PANTRY_KEY_VERSION_KV, byAge, mergeDuplicateFields, type PantryFields } from './pantry-keys'
 import { isListType } from '../list-types'
 import { emitAll } from './bus'
 import type { Driver, SqlParams, SqlValue } from './driver'
@@ -261,6 +263,53 @@ function upgradeTables(from: number, tables: Record<string, unknown>): Record<st
 }
 
 /**
+ * Pantry rows whose recomputed name_key collides (two names that are the same
+ * product, or a backup made with another key version) are merged into one,
+ * in place: the oldest row survives (keeps its id and name) and the others
+ * are folded in with the pantry merge rule (lib/db/pantry-keys.ts). Only the
+ * columns the backup carries are touched.
+ */
+function mergePantryCollisions(rows: BackupRow[]): void {
+  const groups = new Map<string, BackupRow[]>()
+  for (const r of rows) {
+    const k = `${String(r.household_id)}\u0000${String(r.name_key)}`
+    const g = groups.get(k)
+    if (g) g.push(r)
+    else groups.set(k, [r])
+  }
+  if (groups.size === rows.length) return
+  const drop = new Set<BackupRow>()
+  const fieldsOf = (r: BackupRow): PantryFields => ({
+    quantity: (r.quantity ?? null) as string | null,
+    unit: (r.unit ?? null) as string | null,
+    category: (r.category ?? null) as string | null,
+    expires_on: (r.expires_on ?? null) as string | null,
+    is_staple: r.is_staple === 1 || (r.is_staple as unknown) === true,
+  })
+  for (const g of groups.values()) {
+    if (g.length < 2) continue
+    g.sort(byAge)
+    const [survivor, ...rest] = g
+    let merged = fieldsOf(survivor)
+    for (const dup of rest) {
+      merged = mergeDuplicateFields(merged, fieldsOf(dup))
+      drop.add(dup)
+      if (has(survivor, 'updated_at') && String(dup.updated_at ?? '') > String(survivor.updated_at ?? '')) {
+        survivor.updated_at = dup.updated_at
+      }
+    }
+    if (has(survivor, 'quantity')) survivor.quantity = merged.quantity
+    if (has(survivor, 'unit')) survivor.unit = merged.unit
+    if (has(survivor, 'category')) survivor.category = merged.category
+    if (has(survivor, 'expires_on')) survivor.expires_on = merged.expires_on
+    if (has(survivor, 'is_staple')) survivor.is_staple = merged.is_staple ? 1 : 0
+  }
+  const kept = rows.filter((r) => !drop.has(r))
+  rows.length = 0
+  rows.push(...kept)
+}
+
+/**
  * Check a backup (JSON text or an already-parsed object) against the format,
  * the schema version and the live schema, without writing anything. Table and
  * column names are only ever accepted from the whitelist (BACKUP_TABLES plus
@@ -268,7 +317,7 @@ function upgradeTables(from: number, tables: Record<string, unknown>): Record<st
  * except as a bound parameter. Every value is checked against its column's
  * declared type, plus the rules SQL cannot express (timezone, exdates,
  * reminder range, pantry expiry dates, list types; pantry name_key is
- * recomputed from name and must be unique); CHECK / NOT NULL / UNIQUE / FK are enforced by SQLite at
+ * recomputed from name and rows that collide are merged); CHECK / NOT NULL / UNIQUE / FK are enforced by SQLite at
  * import time.
  *
  * Resolves a normalised copy (the parsed input can be dropped right away) and
@@ -343,14 +392,7 @@ export async function validateBackup(d: Driver, input: unknown): Promise<Validat
       checkSemantics(table, row)
       rows.push(row)
     }
-    if (table === 'pantry_items') {
-      const seen = new Set<string>()
-      for (const r of rows) {
-        const k = `${String(r.household_id)}\u0000${String(r.name_key)}`
-        if (seen.has(k)) throw damaged('two pantry items have the same name')
-        seen.add(k)
-      }
-    }
+    if (table === 'pantry_items') mergePantryCollisions(rows)
     tables[table] = rows
     counts[table] = rows.length
   }
@@ -448,6 +490,8 @@ export async function importBackup(d: Driver, input: ValidatedBackup | unknown):
     }
     await upsertKv(t, KV_KEYS.onboardingComplete, '1')
     await upsertKv(t, KV_KEYS.secureResetPending, '1')
+    // Restored pantry keys were recomputed with the running key version.
+    await upsertKv(t, PANTRY_KEY_VERSION_KV, String(INGREDIENT_KEY_VERSION.storage))
   })
 
   try {

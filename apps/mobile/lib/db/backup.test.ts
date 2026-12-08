@@ -797,8 +797,81 @@ describe('schema v2 backups (pantry_items, events.meal_id)', () => {
     ])
   })
 
+  describe('name_key collisions are merged, not rejected', () => {
+    const iso = (n: number) => `2026-0${n}-01T00:00:00.000Z`
+    const pantryRow = (over: Record<string, unknown>) => ({
+      id: 'x',
+      household_id: 'h1',
+      name: 'Rice',
+      name_key: 'rice',
+      quantity: null,
+      unit: null,
+      category: null,
+      expires_on: null,
+      is_staple: 0,
+      created_at: iso(1),
+      updated_at: iso(1),
+      ...over,
+    })
+
+    it('merges rows that collide after recomputing the key; the oldest keeps its id and name', async () => {
+      await seedRich(db)
+      await seedV2(db)
+      const backup = await exportJson(db)
+      backup.tables.pantry_items = [
+        pantryRow({ id: 'r2', name: 'Scallions', name_key: 'old-a', quantity: '2', unit: 'bunch', expires_on: '2027-01-10', created_at: iso(2), updated_at: iso(5) }),
+        pantryRow({ id: 'r1', name: 'Green onions', name_key: 'old-b', quantity: '1', unit: 'bunch', expires_on: '2027-01-20', is_staple: 1, created_at: iso(1), updated_at: iso(3) }),
+        pantryRow({ id: 'r3', name: 'spring onion', name_key: 'green onion', category: 'veg', created_at: iso(3) }),
+        pantryRow({ id: 'm1', name: 'Milk', name_key: 'milk', quantity: 'a pinch' }),
+      ] as never
+      const { counts } = await importBackup(db, backup)
+      expect(counts.pantry_items).toBe(2)
+      expect(
+        await db.all('SELECT id, name, name_key, quantity, unit, category, expires_on, is_staple, updated_at FROM pantry_items ORDER BY id')
+      ).toEqual([
+        { id: 'm1', name: 'Milk', name_key: 'milk', quantity: 'a pinch', unit: null, category: null, expires_on: null, is_staple: 0, updated_at: iso(1) },
+        { id: 'r1', name: 'Green onions', name_key: 'green onion', quantity: '3', unit: 'bunch', category: 'veg', expires_on: '2027-01-10', is_staple: 1, updated_at: iso(5) },
+      ])
+    })
+
+    it('stamps the key version so the startup check does not run a second re-key', async () => {
+      await seedRich(db)
+      const backup = await exportJson(db)
+      backup.tables.pantry_items = [pantryRow({ id: 'a', name_key: 'stale' })] as never
+      await db.run(`DELETE FROM kv WHERE key = 'pantry.keyVersion'`)
+      await importBackup(db, backup)
+      const { INGREDIENT_KEY_VERSION } = await import('@skylite/shared')
+      expect(await db.get(`SELECT value FROM kv WHERE key = 'pantry.keyVersion'`)).toEqual({
+        value: String(INGREDIENT_KEY_VERSION.storage),
+      })
+      const { ensurePantryKeys } = await import('./pantry-keys')
+      expect(await ensurePantryKeys(db)).toEqual({ rekeyed: 0, merged: 0 })
+    })
+
+    it('merges when the file carries only some pantry columns', async () => {
+      await seedRich(db)
+      const backup = await exportJson(db)
+      backup.tables.pantry_items = [
+        { id: 'a', household_id: 'h1', name: 'Eggs', name_key: 'eggs', created_at: iso(1), updated_at: iso(1) },
+        { id: 'b', household_id: 'h1', name: 'Egg', name_key: 'egg', created_at: iso(2), updated_at: iso(2) },
+      ] as never
+      await importBackup(db, backup)
+      expect(await db.all('SELECT id, name_key FROM pantry_items')).toEqual([{ id: 'a', name_key: 'egg' }])
+    })
+
+    it('the collision changes are logged: an I per surviving row', async () => {
+      await seedRich(db)
+      const backup = await exportJson(db)
+      backup.tables.pantry_items = [pantryRow({ id: 'a' }), pantryRow({ id: 'b', name: 'RICE' })] as never
+      await importBackup(db, backup)
+      const ops = await db.all<{ op: string; row_id: string }>(
+        `SELECT op, row_id FROM change_log WHERE table_name = 'pantry_items' AND op = 'I' ORDER BY seq`
+      )
+      expect(ops.map((o) => o.row_id)).toEqual(['a'])
+    })
+  })
+
   it.each([
-    ['two names with the same key', (b: BackupFile) => void (b.tables.pantry_items![1].name = 'RICE'), /same name/],
     ['a name with no letters or digits', (b: BackupFile) => void (b.tables.pantry_items![1].name = '!!!'), /empty name/],
     ['an impossible expiry date', (b: BackupFile) => void (b.tables.pantry_items![0].expires_on = '2027-02-29'), /invalid expiry date/],
   ])('rejects %s and changes nothing', async (_name, mutate, message) => {

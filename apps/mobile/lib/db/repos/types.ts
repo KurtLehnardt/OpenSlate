@@ -74,6 +74,8 @@ import type {
   MealRecord,
   MemberRecord,
   NotificationPrefsRecord,
+  PantryItemCreate,
+  PantryItemRecord,
   RecipeRecord,
   RewardRecord,
   RewardRedemptionRecord,
@@ -204,6 +206,31 @@ export interface EventsRepo extends CrudRepo<EventRecord, EventCreate> {
    * path. Resolves the number of rows deleted and emits 'events' when > 0.
    */
   removeSeriesOverridesFrom(seriesId: string, fromWallClock: string): Promise<number>
+  /**
+   * Create or update THE calendar event of a meal (at most one per meal: the
+   * unique partial index events_meal), in one statement with
+   * ON CONFLICT (meal_id) DO UPDATE.
+   *
+   * New event: household of the meal; title = the meal's title; start_time =
+   * the meal's date + the slot's time from households.settings.meal_plan
+   * .meal_times[meal_type] ('HH:mm', defaults breakfast 08:00, lunch 12:00,
+   * snack 15:00, dinner 18:00, also used when the setting is missing or
+   * malformed); end_time = start + 45 minutes; reminder_minutes NULL.
+   * Times are household wall clock strings (see wallclock.ts): the date and
+   * the slot time are joined as written and the 45 minutes are wall-clock
+   * minutes, like the rest of the app (lib/recurrence.ts shiftWallClock), so
+   * they are the same on a DST-change day and in every device timezone. A
+   * slot time that the household's DST jump skips is stored as written; the
+   * calendar resolves it the way wallclock.parseWallClock does.
+   *
+   * Existing event (replan): ONLY the title follows the meal. Times,
+   * reminder, description, member and everything else the user edited stay.
+   *
+   * Deleting the meal deletes the event (events.meal_id ON DELETE CASCADE,
+   * logged as a 'D'); see MealsRepo.remove. Resolves the event, or null when
+   * the meal does not exist. Emits 'events'.
+   */
+  upsertForMeal(mealId: string): Promise<EventRecord | null>
 }
 
 // --- Tasks & stars -----------------------------------------------------------
@@ -366,6 +393,42 @@ export interface MealsRepo extends CrudRepo<MealRecord, MealCreate> {
   upsertSlot(input: MealCreate): Promise<MealRecord>
 }
 
+// --- Pantry -------------------------------------------------------------------
+
+/**
+ * One item per (household, name_key); name_key = pantryNameKey(name) is
+ * derived here, never supplied. Merge rule, key version and re-key: see
+ * lib/db/pantry-keys.ts.
+ */
+export interface PantryRepo {
+  get(id: string): Promise<PantryItemRecord | null>
+  /** name asc (case-insensitive), then id. */
+  list(householdId: string): Promise<PantryItemRecord[]>
+  /**
+   * Add the item, or fold it into the existing item with the same name_key
+   * (one transaction): quantity and unit add when both are plain numbers in
+   * compatible units and otherwise the new amount replaces the old; the
+   * earlier expiry wins; category and is_staple are the new ones when given;
+   * the existing display name stays. Resolves the stored row.
+   * Validates and throws on: a blank or over-long name (200), a name with no
+   * letter or digit, quantity over 40 characters or a number that is not
+   * finite and >= 0 (free text such as "a pinch" is fine), unit over 40,
+   * category over 60, expires_on that is not a real 'YYYY-MM-DD' date,
+   * is_staple that is not a boolean. Stamps kv 'pantry.keyVersion' on the
+   * first write (and re-keys first if it differs).
+   */
+  upsert(input: PantryItemCreate): Promise<PantryItemRecord>
+  /** Delete one item; false for an unknown id. */
+  remove(id: string): Promise<boolean>
+  /**
+   * Items that expire on or before `today` + `days` (expired ones included,
+   * they need attention first), expires_on asc then name. `today` is the
+   * household's current date 'YYYY-MM-DD' (the repo never converts time
+   * zones); `days` is a whole number 0..3650.
+   */
+  expiringSoon(householdId: string, days: number, today: string): Promise<PantryItemRecord[]>
+}
+
 // --- Rewards ------------------------------------------------------------------
 
 type RewardCreate = Pick<RewardRecord, 'household_id' | 'title' | 'star_cost'> &
@@ -446,6 +509,7 @@ export interface RepoSet {
   listItems: ListItemsRepo
   recipes: RecipesRepo
   meals: MealsRepo
+  pantry: PantryRepo
   rewards: RewardsRepo
   redemptions: RedemptionsRepo
   notificationPrefs: NotificationPrefsRepo
