@@ -38,6 +38,12 @@ export interface ParsedRecipeText {
   /** Extra, optional: only present when the text states a total time. */
   totalTime?: string
   warnings: string[]
+  /**
+   * True when part of the text was never read (input over the length or line limit,
+   * or more than MAX_LIST_ITEMS ingredients or steps). Pass it on to `suggestTags`,
+   * which then suggests no diet tag.
+   */
+  truncated: boolean
 }
 
 // ---------------------------------------------------------------------------
@@ -68,18 +74,21 @@ const UNICODE_FRACTIONS: Record<string, string> = {
 const FRACTION_CHARS = Object.keys(UNICODE_FRACTIONS).join('')
 const FRACTION_CLASS = `[${FRACTION_CHARS}]`
 
+const MIXED_FRACTION_RE = new RegExp(`(\\d)\\s?(${FRACTION_CLASS})`, 'g')
+const ANY_FRACTION_RE = new RegExp(FRACTION_CLASS, 'g')
+
 /** "1½" -> "1 1/2", "½" -> "1/2", "1⁄2" -> "1/2". */
 function normalizeFractions(s: string): string {
   let out = s.replace(/\u2044/g, '/')
-  out = out.replace(new RegExp(`(\\d)\\s?(${FRACTION_CLASS})`, 'g'), (_m, d: string, f: string) => {
-    return `${d} ${UNICODE_FRACTIONS[f]}`
-  })
-  out = out.replace(new RegExp(FRACTION_CLASS, 'g'), (f) => UNICODE_FRACTIONS[f])
+  out = out.replace(MIXED_FRACTION_RE, (_m, d: string, f: string) => `${d} ${UNICODE_FRACTIONS[f]}`)
+  out = out.replace(ANY_FRACTION_RE, (f) => UNICODE_FRACTIONS[f])
   return out
 }
 
 function normalizePunctuation(s: string): string {
   return s
+    // Direction marks and embeddings OCR and web copy leave around right-to-left text.
+    .replace(/[\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '')
     .replace(/[\u00A0\u2000-\u200B\u202F\u205F\u3000\uFEFF]/g, ' ')
     .replace(/[\u2018\u2019\u201B\u2032]/g, "'")
     .replace(/[\u201C\u201D\u201F\u2033]/g, '"')
@@ -257,15 +266,18 @@ function isNoise(line: string): boolean {
 
 /**
  * A cookbook page's running head, kept apart from its page number by a wide gap
- * ("THE FAMILY KITCHEN          142"). Only ALL CAPS text counts, so a quantity
- * column ("2        cups") is never taken for one.
+ * ("THE FAMILY KITCHEN          142"). Only the very first or last line of the text
+ * can be one, only ALL CAPS text counts, and never a line that starts with a
+ * quantity or unit ("2    LB GROUND BEEF") or is a label such as "MAKES    24".
  */
-function isRunningHead(raw: string): boolean {
-  if (raw.length > 120) return false
+function isRunningHead(raw: string, atEdge: boolean): boolean {
+  if (!atEdge || raw.length > 120) return false
   const m = raw.match(/^\s*(?:(\d{1,4})\s{3,}([^\d\s][^\d]*)|([^\d\s][^\d]*?)\s{3,}(\d{1,4}))\s*$/)
   if (!m) return false
   const text = (m[2] ?? m[3] ?? '').trim()
-  return text.length >= 3 && /[A-Z]/.test(text) && !/[a-z]/.test(text)
+  if (text.length < 3 || !/[A-Z]/.test(text) || /[a-z]/.test(text)) return false
+  if (UNIT_RE.test(text) || UNIT_FIRST.test(text) || QTY_WORD_START.test(text)) return false
+  return !LABEL_START_RE.test(text)
 }
 
 interface Line {
@@ -280,8 +292,13 @@ function prepareLines(text: string): { lines: Line[]; truncated: boolean } {
   let blank = false
   let read = 0
   let truncated = false
-  for (const raw of rawLines) {
-    if (isRunningHead(raw)) continue
+  let first = 0
+  while (first < rawLines.length && rawLines[first].trim() === '') first++
+  let last = rawLines.length - 1
+  while (last > first && rawLines[last].trim() === '') last--
+  for (let r = 0; r < rawLines.length; r++) {
+    const raw = rawLines[r]
+    if (isRunningHead(raw, r === first || r === last)) continue
     const cleaned = cleanLine(raw)
     if (!cleaned) {
       blank = true
@@ -407,7 +424,9 @@ const STEP_VERBS = new Set(
   ('add bake beat blend boil bring broil brown brush chill chop combine cook cool cover cream cube cut dice dissolve divide drain drizzle ' +
     'drop enjoy fill finish flip fold freeze fry garnish grate grease grill heat knead let line marinate mash melt microwave mince mix peel ' +
     'pierce place pour preheat press prick put reduce refrigerate remove repeat rest rinse roast roll rub saute sear season serve set shape ' +
-    'sift simmer slice soak spread sprinkle squeeze steam stir store strain stuff take taste thread toss top transfer turn wash whisk wrap').split(' ')
+    'sift simmer slice soak spread sprinkle squeeze steam stir store strain stuff take taste thread toss top transfer turn wash whisk wrap ' +
+    // connectives that open a step
+    'then next once now after afterwards meanwhile finally first second third lastly later also when while before until continue keep').split(' ')
 )
 
 /**
@@ -439,6 +458,9 @@ function isGroupLabel(line: string): boolean {
 
 type Heading = 'ingredients' | 'steps' | 'other'
 
+/** A short bracketed group at the end of a heading, in ASCII, fullwidth or CJK brackets. */
+const HEADING_SUFFIX = /[(\uFF08[\u3010\u300C][^()\uFF08\uFF09[\]\u3010\u3011\u300C\u300D]{0,40}[)\uFF09\]\u3011\u300D]\s*$/
+
 function headingOf(line: string): { kind: Heading; rest: string } | null {
   const bare = trimEndChars(
     line
@@ -447,9 +469,12 @@ function headingOf(line: string): { kind: Heading; rest: string } | null {
     WS + '#*_=-~'
   )
   if (!bare) return null
-  if (INGREDIENT_HEADING.test(bare)) return { kind: 'ingredients', rest: '' }
-  if (STEPS_HEADING.test(bare)) return { kind: 'steps', rest: '' }
-  if (OTHER_HEADING.test(bare)) return { kind: 'other', rest: '' }
+  // A bracketed suffix does not change the heading: "Ingredients (serves 4)", "材料（2人分）".
+  const bracket = bare.length <= 80 ? bare.match(HEADING_SUFFIX) : null
+  const head = bracket ? trimEndChars(bare.slice(0, bracket.index), WS) : bare
+  if (INGREDIENT_HEADING.test(head)) return { kind: 'ingredients', rest: '' }
+  if (STEPS_HEADING.test(head)) return { kind: 'steps', rest: '' }
+  if (OTHER_HEADING.test(head)) return { kind: 'other', rest: '' }
   // "Ingredients: 2 cups flour, 1 egg" style: heading words then a colon and content.
   const inline = bare.match(/^(ingredients?|directions?|instructions?|method|preparation)\s*:\s*(\S.*)$/i)
   if (inline) {
@@ -470,6 +495,7 @@ interface Meta {
   totalTime?: string
 }
 
+const LABEL_START_RE = new RegExp(`^(?:${TIME_LABEL}|${SERVE_LABEL})\\b`, 'i')
 const TIME_FIELD_RE = new RegExp(`\\b${TIME_LABEL}\\s*(?:[:\\-]\\s*)?(${DURATION})`, 'gi')
 const SERVE_FIELD_RE = new RegExp(
   `\\b${SERVE_LABEL}\\s*(?:[:\\-]\\s*)?(\\d+(?:\\s*(?:-|to)\\s*\\d+)?(?:\\s+(?!(?:prep|cook|total|bake)\\b)[A-Za-z][A-Za-z-]*(?:\\s+[A-Za-z-]+)?)?|(?:a|one|two|three|four|five|six|eight|ten|twelve)\\s+dozen(?:\\s+[A-Za-z]+)?)`,
@@ -526,7 +552,7 @@ function extractMeta(rawLine: string, meta: Meta): boolean {
   if (!matched) return false
 
   const leftover = rest.replace(/[\s|,;:&\u2022/()-]+/g, ' ').trim()
-  const startsWithLabel = new RegExp(`^(?:${TIME_LABEL}|${SERVE_LABEL})\\b`, 'i').test(line)
+  const startsWithLabel = LABEL_START_RE.test(line)
   const metaOnly = leftover.replace(/\b(?:and|time)\b/gi, '').trim().length < 3
   if (!metaOnly && !(startsWithLabel && /:/.test(line))) return false
 
@@ -576,25 +602,49 @@ function looksLikeTitle(line: string): boolean {
 const ING_CONTINUATION_START = /^(?:[,;)\]]|and\b|or\b|plus\b|divided\b|to taste\b|optional\b|about\b|for\b|cut\b|sliced\b|chopped\b|diced\b|minced\b|melted\b|softened\b|at room\b|cooked\b|drained\b|rinsed\b|peeled\b|beaten\b|crushed\b|grated\b|finely\b|thinly\b|roughly\b|\()/i
 const ING_OPEN_END = /(?:[,(\-/]|\b(?:and|or|plus|with|of|for|cut|into|about|at|to)\b|\d[-\s]?(?:inch(?:es)?|cm|mm))$/i
 
+/**
+ * Merging wrapped lines. Every check below reads only the end of the item built so
+ * far (`TAIL` characters), and an item stops growing at `MAX_JOIN` characters (the
+ * next line starts a new one). Without both, a long run of wrapped lines costs
+ * quadratic time: each new line would rescan, and copy, everything before it.
+ */
+const TAIL = 200
+const MAX_JOIN = 1500
+
+function tailOf(s: string): string {
+  return s.length > TAIL ? s.slice(-TAIL) : s
+}
+
 function unbalancedParen(s: string): boolean {
-  const open = (s.match(/\(/g) ?? []).length
-  const close = (s.match(/\)/g) ?? []).length
-  return open > close
+  let depth = 0
+  const t = tailOf(s)
+  for (let i = 0; i < t.length; i++) {
+    const c = t.charAt(i)
+    if (c === '(') depth++
+    else if (c === ')' && depth > 0) depth--
+  }
+  return depth > 0
 }
 
 function joinText(a: string, b: string): string {
-  return /[-/]$/.test(a) && !/\s[-/]$/.test(a) ? a + b : `${a} ${b}`
+  const last = a.charAt(a.length - 1)
+  const before = a.charAt(a.length - 2)
+  return (last === '-' || last === '/') && !/\s/.test(before) ? a + b : `${a} ${b}`
 }
 
 function ingredientContinues(prev: string, line: string): boolean {
+  if (prev.length > MAX_JOIN) return false
   if (hasLeadingQuantity(line) || UNIT_FIRST.test(line)) return false
   if (unbalancedParen(prev)) return true
-  if (ING_OPEN_END.test(prev) && /^[a-z(]/.test(line)) return true
+  if (/^[a-z(]/.test(line) && ING_OPEN_END.test(prev.length > 40 ? prev.slice(-40) : prev)) return true
   if (ING_CONTINUATION_START.test(line) && /^[a-z,;)(\]]/.test(line)) return true
   return false
 }
 
-const TERMINAL = /[.!?:"')\]]$/
+/** True when the text ends a sentence: . ! ? : or a closing quote or bracket. */
+function endsTerminal(s: string): boolean {
+  return '.!?:"\')]'.indexOf(s.charAt(s.length - 1)) >= 0
+}
 
 // ---------------------------------------------------------------------------
 // Section builders
@@ -655,16 +705,16 @@ function buildSteps(lines: Line[]): string[] {
     if (anyMarked) {
       // Numbered or bulleted text: an unmarked line continues the step, unless a
       // blank line and a finished sentence say a new unmarked step starts.
-      continues = !(l.afterBlank && TERMINAL.test(prev) && /^[A-Z0-9]/.test(text))
+      continues = !(l.afterBlank && endsTerminal(prev) && /^[A-Z0-9]/.test(text))
     } else if (anyBlank) {
       // Paragraph per step: a blank line starts a step, a plain line break does not.
       continues = !l.afterBlank
     } else {
       // No markers, no blank lines: a step ends where the sentence ends.
-      continues = !TERMINAL.test(prev) || /^[a-z]/.test(text)
+      continues = !endsTerminal(prev) || /^[a-z]/.test(text)
     }
 
-    if (continues) out[out.length - 1] = joinText(prev, text)
+    if (continues && prev.length <= MAX_JOIN) out[out.length - 1] = joinText(prev, text)
     else out.push(text)
   }
   return out.filter(Boolean)
@@ -694,16 +744,18 @@ export function parseRecipeText(text: string, options: ParseRecipeTextOptions = 
       parsedIngredients: [],
       steps: [],
       warnings: ['The text could not be read.'],
+      truncated: true,
     }
   }
 }
 
 function parseRecipeTextUnsafe(text: string, options: ParseRecipeTextOptions): ParsedRecipeText {
   const warnings: string[] = []
-  const result: ParsedRecipeText = { title: '', ingredients: [], parsedIngredients: [], steps: [], warnings }
+  const result: ParsedRecipeText = { title: '', ingredients: [], parsedIngredients: [], steps: [], warnings, truncated: false }
   let source = typeof text === 'string' ? text : ''
   if (source.length > MAX_INPUT_CHARS) {
     source = source.slice(0, MAX_INPUT_CHARS)
+    result.truncated = true
     warnings.push('The text is very long; only the first part was read.')
   }
 
@@ -712,10 +764,11 @@ function parseRecipeTextUnsafe(text: string, options: ParseRecipeTextOptions): P
     return result
   }
 
-  const { lines, truncated } = prepareLines(source)
-  if (truncated && !warnings.some((w) => w.includes('very long'))) {
+  const { lines, truncated: linesCut } = prepareLines(source)
+  if (linesCut && !warnings.some((w) => w.includes('very long'))) {
     warnings.push('The text is very long; only the first part was read.')
   }
+  if (linesCut) result.truncated = true
   if (lines.length === 0) {
     warnings.push('No readable text was found.')
     return result
@@ -850,6 +903,7 @@ function parseRecipeTextUnsafe(text: string, options: ParseRecipeTextOptions): P
   result.ingredients = buildIngredients(ingLines)
   result.steps = buildSteps(stepLines)
   if (result.ingredients.length > MAX_LIST_ITEMS || result.steps.length > MAX_LIST_ITEMS) {
+    result.truncated = true
     warnings.push(`A recipe has at most ${MAX_LIST_ITEMS} ingredients and ${MAX_LIST_ITEMS} steps; the rest was dropped.`)
     result.ingredients = result.ingredients.slice(0, MAX_LIST_ITEMS)
     result.steps = result.steps.slice(0, MAX_LIST_ITEMS)

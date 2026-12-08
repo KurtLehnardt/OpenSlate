@@ -17,8 +17,9 @@ Returns `{ title, ingredients, parsedIngredients, steps, servings?, prepTime?, c
 
 ### Limits (all tested)
 
-- Input is capped at `MAX_INPUT_CHARS` (100,000 characters), only the first `MAX_INPUT_LINES` (4000) non-blank lines are read, and at most `MAX_LIST_ITEMS` (300) ingredients and 300 steps are returned. A warning says when text was left out.
-- Every pass is linear: no nested or overlapping quantifiers, end-anchored trims are loops, and long lines skip the line pattern checks. `__tests__/recipe-import-fixtures.test.ts` feeds 100 KB of 28 adversarial shapes and requires each to parse and tag in under 100 ms (best of three runs).
+- Input is capped at `MAX_INPUT_CHARS` (100,000 characters), only the first `MAX_INPUT_LINES` (4000) non-blank lines are read, and at most `MAX_LIST_ITEMS` (300) ingredients and 300 steps are returned. A warning says when text was left out, and `truncated` is set to `true` (pass it to `suggestTags`).
+- Work grows in proportion to the input. The patterns avoid nested or overlapping quantifiers, end-anchored trims are loops, and long lines skip the line pattern checks. Merging wrapped lines is the one place that could go quadratic (each new line rescanning and copying the item built so far), so those checks read only the last 40 to 200 characters of the item, and an item stops growing at 1500 characters (`MAX_JOIN`); the next wrapped line starts a new one.
+- `__tests__/recipe-import-fixtures.test.ts` and `recipe-import-review.test.ts` feed 100 KB adversarial shapes (28 and 6) to Node and require each to parse and tag in under 100 ms (best of three runs). `recipe-import-hermes.test.ts` runs 30 shapes in the real Hermes VM that the Expo app uses, where regexes and string concatenation are several times slower, with a budget of 500 ms each. It is skipped, with a printed warning, when the `hermes` CLI is not installed (react-native ships it for macOS only).
 
 ## `suggestTags(recipe)`
 
@@ -43,11 +44,12 @@ Returns tags from `COMMON_RECIPE_TAGS` (Breakfast, Lunch, Dinner, Snack, Dessert
 
 These sit next to the meal planner's dietary exclusions, so a wrong tag is worse than a missing one.
 
-- **Vegetarian / Vegan** are suggested only when the title or keywords say so (`vegetarian`, `meatless`, `veggie`, `vegan`), the mention is not negated (`not vegan`, `non-vegetarian`, `vegan option`, `vegan: no`), and nothing in the ingredients or steps contradicts it. A missing meat word is never taken as proof.
-- **Never Vegetarian or Vegan** when the title, ingredients or steps contain meat, poultry, cured meat, fish, shellfish, fish sauce, gelatin, lard and similar (`MEAT`, `FISH`, `HIDDEN_ANIMAL` in `tags.ts`), or any word of the meal planner's `fish` and `shellfish` allergen alias groups (`ALLERGEN_ALIASES`: mussels, scampi, surimi, dashi...).
-- **Never Vegan** also when there is dairy or egg: the local `ANIMAL_PRODUCTS` list plus the meal planner's `dairy` and `egg` alias groups (parmesan, halloumi, mascarpone, aioli, meringue...).
-- Plant based forms do not count as animal products: coconut, almond, soy and oat milk, peanut butter, cream of tartar, butter beans and the rest of `ALLERGEN_SAFE_FORMS.dairy.phrases`, plus the local `PLANT_PHRASES`.
-- **Gluten-free** only when the title or keywords say so and no wheat, flour, bread, pasta, soy sauce, beer... appears in the ingredients or steps (gluten-free versions and naturally gluten free flours excepted).
+- **Vegetarian / Vegan** are suggested only when the title or keywords say so (`vegetarian`, `meatless`, `veggie`, `vegan`), the mention is not negated or hedged (`not vegan`, `non-vegetarian`, `vegan option`, `vegan-ish`, `vegan: no`), and nothing in the recipe contradicts it. A missing meat word is never taken as proof.
+- **The contradiction scan reads the whole recipe.** `diet.ts` does one pass over every word of the title, ingredients and steps (no per-line or per-list cap), looking words and short phrases up in sets. It finds meat, poultry, cured meat, fish, shellfish, fish sauce, gelatin, jello, lard and similar, plus every word of the meal planner's `fish` and `shellfish` allergen alias groups (`ALLERGEN_ALIASES`: mussels, scampi, surimi, dashi...). That blocks both Vegetarian and Vegan. Goat is meat, but goat cheese and goat milk only block Vegan.
+- **Never Vegan** also when there is dairy, egg or honey: the local list plus the meal planner's `dairy` and `egg` alias groups (parmesan, halloumi, mascarpone, aioli, meringue, Nutella...). Dairy and egg words in the title do not count, so "Vegan Buttermilk Pancakes" can still be tagged.
+- Plant based forms do not count: the meal planner's `ALLERGEN_SAFE_FORMS.dairy.phrases` (coconut, almond, soy and oat milk, peanut butter, cream of tartar, butter beans...), and any milk, cheese, butter, cream or egg word right after a plant word (`vegan mayo`, `flax egg`, `cashew cheese`).
+- **Fails closed.** If the recipe was cut (`truncated: true` from `parseRecipeText`, which the web import passes on), or has more than 100,000 characters to scan, no Vegetarian, Vegan or Gluten-free tag is suggested at all.
+- **Gluten-free** only when the title or keywords say so, no line was cut by the per-line cap, and no wheat, flour, bread, pasta, soy sauce, beer... appears in the ingredients or steps (gluten-free versions and naturally gluten free flours excepted). A line over 2000 characters, or a list over 500 lines, counts as a cut line.
 - `DIETARY_TAGS` and `isDietaryTag` let a UI leave these three off until the user turns them on. The web import does this.
 
 ### Reference lists

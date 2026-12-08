@@ -10,8 +10,8 @@
  * and contains no meat, fish or (for vegan) animal product.
  */
 
-import { ALLERGEN_ALIASES, ALLERGEN_SAFE_FORMS } from '../meal-planner'
 import { durationToMinutes } from './text'
+import { scanDiet } from './diet'
 
 export const COMMON_RECIPE_TAGS = [
   'Breakfast',
@@ -53,6 +53,12 @@ export interface TaggableRecipe {
   totalTime?: string | number | null
   /** Keywords or categories supplied by a source (for example a recipe web page). */
   keywords?: ReadonlyArray<string> | null
+  /**
+   * True when the text this recipe came from was cut (parseRecipeText sets it when
+   * it hit its input or list limits). Part of the recipe was never read, so no
+   * Vegetarian, Vegan or Gluten-free tag is suggested.
+   */
+  truncated?: boolean
 }
 
 const MEAT = [
@@ -67,8 +73,6 @@ const MEAT = [
   'meatballs?', 'meatloaf', 'meat', 'mince', 'minced (?:beef|pork|lamb)', 'ground (?:meat|beef|pork|lamb|turkey|chicken|chuck|sirloin)',
   'drumsticks?', 'chicken wings?', 'liver', 'foie gras', 'bone marrow', 'bone broth', '(?:chicken|beef) bouillon',
 ]
-/** Not a main ingredient, but still rules out Vegetarian and Vegan. */
-const HIDDEN_ANIMAL = ['gelatine?', 'lard', 'suet', 'tallow', 'schmaltz', 'marshmallows?', 'rennet', 'isinglass']
 const FISH = [
   'salmon', 'tuna', 'shrimp', 'prawns?', 'cod', 'tilapia', 'fish', 'crab', 'lobster', 'anchov(?:y|ies)',
   'scallops?', 'clams?', 'mussels?', 'halibut', 'trout', 'sardines?', 'oysters?', 'haddock', 'mahi',
@@ -77,13 +81,6 @@ const FISH = [
   'dashi', 'katsuobushi', 'caviar', 'roe', 'worcestershire', 'fish sauce', 'oyster sauce', 'shrimp paste',
 ]
 const STOCK = ['chicken (?:stock|broth)', 'beef (?:stock|broth)', 'fish (?:stock|broth)', 'meat (?:stock|broth)']
-
-const ANIMAL_PRODUCTS = [
-  'eggs?', 'egg whites?', 'yolks?', 'milk', 'butter', 'cheese', 'cream', 'cream cheese', 'creme fraiche',
-  'yogurt', 'yoghurt', 'kefir', 'honey', 'mayo', 'mayonnaise', 'parmesan', 'ghee', 'whey', 'buttermilk',
-  'sour cream', 'casein', 'custard', 'mozzarella', 'cheddar', 'feta', 'ricotta', 'paneer', 'half and half',
-  'half-and-half', 'ice cream', 'curds?', 'creamer', 'collagen',
-]
 
 /** Plant based things whose names contain an animal product word. */
 const PLANT_PHRASES = new RegExp(
@@ -100,29 +97,9 @@ function anyOf(words: readonly string[]): RegExp {
   return new RegExp(`\\b(?:${words.join('|')})\\b`, 'i')
 }
 
-function escapeRe(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-}
-
-/**
- * The meal planner's allergen alias groups, reused as extra evidence that a recipe
- * is not vegetarian or vegan: fish and shellfish (so "mussels", "scampi" and
- * "surimi" count even though MEAT and FISH above do not list them), and dairy and
- * egg (parmesan, halloumi, aioli...). Plural forms are matched (`s?`, `es?`).
- * The group's own safe forms (plant milks, "cream of tartar", "butter beans") are
- * blanked out before scanning, the same way the planner does.
- */
-const aliasWords = (...groups: string[]): string[] =>
-  groups.flatMap((g) => [g, ...(ALLERGEN_ALIASES[g] ?? [])]).map((w) => `${escapeRe(w)}(?:e?s)?`)
-const ANIMAL_FISH_ALIAS = anyOf(aliasWords('fish', 'shellfish'))
-const ANIMAL_DAIRY_EGG_ALIAS = anyOf(aliasWords('dairy', 'egg'))
-const DAIRY_SAFE_PHRASES = new RegExp(`\\b(?:${ALLERGEN_SAFE_FORMS.dairy.phrases.map((p) => `${escapeRe(p)}s?`).join('|')})\\b`, 'gi')
-
 const RE = {
   meat: anyOf([...MEAT, ...STOCK]),
-  hiddenAnimal: anyOf(HIDDEN_ANIMAL),
   fish: anyOf(FISH),
-  animal: anyOf([...ANIMAL_PRODUCTS, ...HIDDEN_ANIMAL]),
   vegetarianWord: /\b(?:vegetarian|meatless|veggie)\b/gi,
   veganWord: /\bvegan\b/gi,
   glutenFreeWord: /\bgluten[\s-]?free\b/gi,
@@ -151,7 +128,7 @@ const HEALTHY_SKIP = /\b(?:high[\s-]protein)\b/i
 
 /** A mention that is negated or hypothetical does not count as a claim. */
 const NEGATED_BEFORE = /(?:\b(?:not|no|non|never|without|isn'?t|aren'?t|wasn'?t|nothing)\b[\s-]*(?:(?:a|really|strictly|quite|fully|entirely|100%)\s+)?|\b(?:for|make|making|made|into|as)\s+(?:a|an|it|this|them)?\s*|\bnot\s+(?:a\s+)?)$/i
-const HYPOTHETICAL_AFTER = /^[\s-]*(?:version|option|variation|variant|adaptation|alternative|substitut|swap|friendly option|if\b|only\b if)/i
+const HYPOTHETICAL_AFTER = /^[\s-]*(?:ish\b|style\b|inspired|version|option|variation|variant|adaptation|alternative|substitut|swap|friendly option|if\b|only\b if)/i
 
 function hasClaim(text: string, wordRe: RegExp): boolean {
   const re = new RegExp(wordRe.source, 'gi')
@@ -195,6 +172,17 @@ function totalMinutes(r: TaggableRecipe): number | undefined {
 const MAX_TAG_LINES = 500
 const MAX_TAG_LINE_CHARS = 2000
 
+/** Every text of a list, whole (strings, or structured ingredients as the web form stores them). */
+function texts(list: unknown): string[] {
+  if (!Array.isArray(list)) return []
+  const out: string[] = []
+  for (const item of list) {
+    const text = typeof item === 'string' ? item : item && typeof item === 'object' ? ingredientText(item as { item?: string; quantity?: string; unit?: string }) : ''
+    if (typeof text === 'string' && text) out.push(text)
+  }
+  return out
+}
+
 function limited(list: unknown): string[] {
   if (!Array.isArray(list)) return []
   const out: string[] = []
@@ -223,10 +211,16 @@ function suggestTagsUnsafe(recipe: TaggableRecipe): CommonRecipeTag[] {
   const ingredientLines = limited(recipe.ingredients)
   const steps = limited(recipe.steps)
   const keywords = limited(recipe.keywords).join(' ')
+  // Was any text cut by the line and length caps above?
+  const cut =
+    (Array.isArray(recipe.ingredients) && recipe.ingredients.length > MAX_TAG_LINES) ||
+    (Array.isArray(recipe.steps) && recipe.steps.length > MAX_TAG_LINES) ||
+    (typeof recipe.title === 'string' && recipe.title.length > MAX_TAG_LINE_CHARS) ||
+    [...texts(recipe.ingredients), ...texts(recipe.steps)].some((t) => t.length > MAX_TAG_LINE_CHARS)
 
   const ingredientsRaw = ingredientLines.join('\n')
   // Remove plant based phrases so "almond milk" does not count as dairy.
-  const ingredientsText = ingredientsRaw.replace(PLANT_PHRASES, ' ').replace(DAIRY_SAFE_PHRASES, ' ')
+  const ingredientsText = ingredientsRaw.replace(PLANT_PHRASES, ' ')
   const all = [title, ingredientsRaw, steps.join(' '), keywords].join('\n')
   const allLower = all.toLowerCase().replace(/grilled cheese/g, 'grilledcheese sandwich')
   const titleKeywords = `${title}\n${keywords}`
@@ -286,19 +280,24 @@ function suggestTagsUnsafe(recipe: TaggableRecipe): CommonRecipeTag[] {
   // negated, and nothing in the ingredients or steps contradicts it. The UI leaves
   // them switched off until the user turns them on.
   const claimText = `${title}\n${keywords}`
-  const bodyText = `${ingredientsText}\n${steps.join(' ').replace(PLANT_PHRASES, ' ').replace(DAIRY_SAFE_PHRASES, ' ')}`
-  const contradictsVegetarian =
-    RE.meat.test(bodyText) || RE.fish.test(bodyText) || RE.hiddenAnimal.test(bodyText) || RE.meat.test(title) || RE.fish.test(title) ||
-    ANIMAL_FISH_ALIAS.test(bodyText) || ANIMAL_FISH_ALIAS.test(title)
-  const contradictsVegan = contradictsVegetarian || RE.animal.test(bodyText) || ANIMAL_DAIRY_EGG_ALIAS.test(bodyText)
+  const bodyText = `${ingredientsText}\n${steps.join(' ').replace(PLANT_PHRASES, ' ')}`
+  // The contradiction scan reads EVERY word of the whole recipe (no per-line cap).
+  // If the recipe was cut anywhere, or is too big to scan, it fails closed: no diet tag.
+  const diet = scanDiet([title, ...texts(recipe.ingredients), ...texts(recipe.steps)])
+  const unread = recipe.truncated === true || diet.overBudget
+  const contradictsVegetarian = diet.blocksVegetarian
+  const contradictsVegan = diet.blocksVegan
   const claimsVegan = hasClaim(claimText, RE.veganWord)
   const claimsVegetarian = claimsVegan || hasClaim(claimText, RE.vegetarianWord)
-  if (claimsVegan && !contradictsVegan) {
-    out.add('Vegan')
-    out.add('Vegetarian')
+  if (!unread) {
+    if (claimsVegan && !contradictsVegan) {
+      out.add('Vegan')
+      out.add('Vegetarian')
+    }
+    if (claimsVegetarian && !contradictsVegetarian) out.add('Vegetarian')
+    // Gluten words are read from the capped text, so a cut line means "unknown".
+    if (hasClaim(claimText, RE.glutenFreeWord) && !cut && !containsGluten(bodyText)) out.add('Gluten-free')
   }
-  if (claimsVegetarian && !contradictsVegetarian) out.add('Vegetarian')
-  if (hasClaim(claimText, RE.glutenFreeWord) && !containsGluten(bodyText)) out.add('Gluten-free')
 
   // Character
   if (RE.healthy.test(allLower) && !(HEALTHY_SKIP.test(allLower) && !/\bhealthy\b/i.test(allLower))) out.add('Healthy')
