@@ -10,7 +10,7 @@
  *   --card                     surface            (cards, sheets, rows)
  *   --muted                    surfaceSecondary
  *   --foreground               textPrimary
- *   --muted-foreground         textSecondary
+ *   --muted-foreground         textSecondary      (nudged to 4.5:1 on background, card, muted and sidebar)
  *   --primary                  primary            (also the app-wide `accent`)
  *   --primary-foreground       textOnAccent
  *   --secondary                primaryLight       (tinted fill behind primary things)
@@ -142,7 +142,7 @@ export function buildPalette(name: ThemeName, tokens: WebTokens = WEB_THEME_TOKE
   const accent = hex('accent')
   const danger = hex('destructive')
   const border = hex('border')
-  const mutedForeground = hex('muted-foreground')
+  const rawMutedForeground = hex('muted-foreground')
   const tint = (color: string) => mixHex(color, background, isDark ? 0.82 : 0.9)
   const sem = SEMANTIC[name]
   const primarySelected = mixHex(secondary, primary, 0.15)
@@ -151,6 +151,15 @@ export function buildPalette(name: ThemeName, tokens: WebTokens = WEB_THEME_TOKE
   // Text-grade variants: the fill colors above stay as the web / semantic tables
   // have them; these are nudged only as far as needed for 4.5:1 on the page, the
   // card, the muted surface and the color's own tint.
+  // Secondary text sits on the page, cards, the muted surface (chips, segments) and the
+  // tab bar. The web value is 3.87:1 on Pastel's muted surface and 4.35:1 on Light's, so it is
+  // nudged only as far as needed (Dark and High Contrast already pass and are untouched).
+  const mutedForeground = ensureContrast(
+    rawMutedForeground,
+    [background, surface, surfaceSecondary, hex('sidebar')],
+    4.5,
+    isDark ? 'lighten' : 'darken',
+  )
   const textGrade = (color: string) =>
     ensureContrast(color, [background, surface, surfaceSecondary, tint(color)], 4.5, isDark ? 'lighten' : 'darken')
   const dangerText = textGrade(danger)

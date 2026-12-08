@@ -27,6 +27,9 @@ const TEXT_PAIRS: ReadonlyArray<readonly [Key, Key]> = [
   ['textPrimary', 'purpleLight'],
   ['textPrimary', 'tabBar'],
   ['textSecondary', 'background'],
+  ['textSecondary', 'surface'],
+  ['textSecondary', 'surfaceSecondary'],
+  ['textSecondary', 'tabBar'],
   // Text on filled controls.
   ['textOnAccent', 'primary'],
   ['textOnAccent', 'purple'],
