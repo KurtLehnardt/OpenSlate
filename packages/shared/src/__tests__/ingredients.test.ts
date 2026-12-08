@@ -1030,23 +1030,67 @@ describe('words that are also properties of every object', () => {
 })
 
 describe('isSectionHeader', () => {
-  it.each([
-    'For the sauce:', 'for the sauce:', 'Sauce:', 'SAUCE:', 'Sauce', 'sauce', 'Dressing', 'Marinade', 'Toppings', 'Topping:', 'Filling', 'Crust:', 'Dough',
-    'Glaze', 'Frosting', 'Icing', 'Batter', 'Garnish', 'To serve', 'For serving', 'For garnish', 'For the dough', 'For the crust', 'For a quick pickle',
-    '## Sauce', '**Sauce**', '**For the sauce:**', '-- Sauce --', '=== Dough ===', '  Sauce  ', 'Cake:', 'Optional:', 'Ingredients', 'soy sauce:', 'Wet ingredients:',
-  ])('%j is a heading', (line) => {
+  // The 79 tricky lines of the review (41 that an earlier rule took for headings, 38 that it kept) and the markup cases.
+  // Bare words and "Word:" are ingredients. A heading needs markup, "for ...", or a phrase that is never food.
+  const HEADINGS = [
+    'Optional:', 'To serve:', 'For the cake', 'For frying', 'For greasing', 'For the kids', 'For dusting', 'For a crowd', 'for the pan',
+    'Ingredients', 'Assembly', 'To garnish', 'For serving', 'For the sauce:', 'for the sauce:', 'For the dough', 'For the crust', 'For the peanut sauce:',
+    'To serve', 'To finish', 'Dry ingredients:', 'Wet ingredients', 'Optional toppings:', 'FOR THE SAUCE:',
+    // markup
+    '**Sauce**', '**Sauce:**', '**For the sauce:**', '## Sauce', '# Dough', '### Topping', '-- Sauce --', '--Sauce', '=== Dough ===', '__Dressing__', '~~Glaze~~',
+    '- **Sauce**', '  **Frosting**  ',
+  ]
+  const INGREDIENTS = [
+    // bare words
+    'Sauce', 'sauce', 'Dressing', 'Topping', 'Filling', 'Frosting', 'Icing', 'Glaze', 'Dough', 'Crust', 'Batter', 'Marinade', 'Toppings', 'Garnish', 'ICING', 'GLAZE',
+    // bullets are not markup
+    '- Dressing', '* Sauce', '• Sauce', '  Sauce  ',
+    // a colon alone is not a heading
+    'Salt:', 'Pepper:', 'Cheese:', 'Eggs:', 'Water:', 'Butter:', 'Salt and pepper:', 'Frosting:', 'Icing:', 'Dough:', 'Sauce:', 'Marinade:', 'Crust:', 'Topping:', 'Cake:', 'soy sauce:', 'SAUCE:',
+    // the 38 that were always ingredients
+    'Garnish: parsley', '1 cup Sauce:', 'Sauce.', 'Dressing (store-bought)', 'Frosting, store-bought', 'Store-bought frosting', 'Pizza dough', 'Pie crust', 'Salad dressing',
+    'Ranch dressing', 'Hot sauce', 'Fish sauce', 'BBQ sauce', 'Fortune cookies', 'Forbidden rice', 'Cooking spray', 'Gravy', 'Pesto', 'Salsa', 'Broth', 'Syrup', 'Sprinkles',
+    'Streusel', 'Crumble', 'Crumb topping', 'Whipped topping', 'Cool Whip topping', 'Glaze: 1 cup powdered sugar', 'Icing sugar', 'Sauce for dipping', 'Dipping sauce',
+    'To taste: salt', 'Salt, to taste', 'Lemon wedges, to serve', 'Glaze (optional)', 'Topping (optional)', 'Dressing, optional',
+    // amounts
+    '1 cup sauce', '2 tbsp dressing', 'tomato sauce', 'soy sauce', 'salt', 'flour', '1 lb beef', 'for the crust: 2 cups flour', '2 cups flour, for dusting', 'Sauce 2 tbsp',
+    'butter, for greasing', 'Fish sauce dressing:', 'Egg wash:', '**2 cups flour**', '## 1 cup sauce',
+    // nothing to read
+    '', '   ', '-', '---', '#', '##', ':', '1.', '**', '****', '-- --', 'half-and-half', 'for', 'for ', 'for 2 tbsp', 'forbidden rice',
+  ]
+
+  it('has the 79 lines of the review', () => {
+    expect(new Set([...HEADINGS, ...INGREDIENTS]).size).toBeGreaterThan(79)
+  })
+
+  it.each(HEADINGS)('%j is a heading', (line) => {
     expect(isSectionHeader(line)).toBe(true)
   })
 
-  it.each([
-    '1 cup sauce', '2 tbsp dressing', 'tomato sauce', 'hot sauce', 'soy sauce', 'salsa', 'salt', 'flour', '1 lb beef', 'for the crust: 2 cups flour',
-    '2 cups flour, for dusting', 'Sauce 2 tbsp', '', '   ', '-', '---', '#', ':', '1.', 'half-and-half', 'forbidden rice', 'for the 3 sauces', 'butter, for greasing',
-  ])('%j is not a heading', (line) => {
+  it.each(INGREDIENTS)('%j is not a heading', (line) => {
     expect(isSectionHeader(line)).toBe(false)
   })
+
+  it.each([['Salt:', 'Salt', 'salt'], ['Eggs:', 'Eggs', 'egg'], ['Butter:', 'Butter', 'butter'], ['Water:', 'Water', 'water'], ['Cheese:', 'Cheese', 'cheese'], ['Sauce:', 'Sauce', 'sauce'], ['Salt and pepper:', 'Salt and pepper', 'salt and pepper'], ['Dough: ', 'Dough', 'dough']])(
+    '%j is an ingredient with the colon dropped from its name',
+    (line, item, key) => {
+      expect(parseIngredientLine(line).item).toBe(item)
+      expect(ingredientMatchKey(line)).toBe(key)
+    }
+  )
 
   it('is false for non-strings and very long lines', () => {
     for (const v of [null, undefined, 5, {}, []]) expect(isSectionHeader(v)).toBe(false)
     expect(isSectionHeader(`${'a'.repeat(5000)}:`)).toBe(false)
+    expect(isSectionHeader(`**${'a'.repeat(5000)}**`)).toBe(false)
+  })
+
+  it('is fast on adversarial lines', () => {
+    const t = performance.now()
+    for (const line of [' '.repeat(100_000) + 'x', ':'.repeat(100_000), '*'.repeat(100_000), '- '.repeat(50_000), `for ${'a '.repeat(50_000)}`]) {
+      isSectionHeader(line)
+      parseIngredientLine(line)
+    }
+    expect(performance.now() - t).toBeLessThan(500)
   })
 })

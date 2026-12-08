@@ -485,30 +485,42 @@ function blank(raw: string): ParsedIngredient {
   return { quantity: null, unit: null, item: raw.slice(0, MAX_LINE_LENGTH).trim(), raw }
 }
 
-const HEADER_WORDS: ReadonlySet<string> = new Set([
-  'sauce', 'sauces', 'dressing', 'marinade', 'topping', 'toppings', 'filling', 'fillings', 'garnish', 'garnishes', 'crust', 'dough',
-  'glaze', 'frosting', 'icing', 'batter', 'assembly', 'ingredients', 'to serve', 'to garnish', 'to finish', 'for serving', 'for garnish',
+/** Words and phrases that are never food, so they are a heading with or without markup or a colon. */
+const HEADING_PHRASES: ReadonlySet<string> = new Set([
+  'ingredients', 'optional', 'assembly', 'to serve', 'to garnish', 'to finish', 'to decorate', 'optional toppings', 'optional garnish',
+  'dry ingredients', 'wet ingredients', 'sauce ingredients', 'for serving', 'for garnish',
 ])
+
+const HEADING_MARK_START = /^\s*(?:#{1,6}(?=\s|$)|\*\*|__|-{2,}|={2,}|~~)/
+const HEADING_MARK_END = /(?:\*\*|__|-{2,}|={2,}|~~)\s*$/
 
 /**
  * True for a recipe's section heading that was typed in the ingredient list:
- * "For the sauce:", "Sauce", "**Dough**", "-- Topping --", "To serve". Such a line
- * names a group of ingredients, not an ingredient, so it must never be bought.
+ * "For the sauce:", "**Sauce**", "## Dough", "-- Topping --", "To serve". Such a
+ * line names a group of ingredients, not an ingredient, so it is never bought.
  *
- * A heading is a line that, once surrounding marks (# * - = _ ~ and spaces) are
- * removed, ends in a colon; or is one of a short list of heading words (`sauce`,
- * `dressing`, `marinade`, `topping`, `filling`, `garnish`, `crust`, `dough`,
- * `glaze`, `frosting`, `icing`, `batter`, `to serve`...); or reads "for the X" /
- * "for X" with no digit. A line with an amount is never a heading ("1 cup sauce",
- * "for the crust: 2 cups flour"). Never throws.
+ * It is deliberately narrow, because a real ingredient wrongly taken for a
+ * heading would silently go missing from the shopping list. A line (with no
+ * digit, and at least one letter) is a heading only when:
+ *  - it has heading markup: `**x**`, `__x__`, `~~x~~`, `# x`, `-- x --`, `=== x ===`
+ *    (a single bullet, `- Sauce` or `* Sauce`, is not markup); or
+ *  - it starts with the word "for" and the rest is plain words ("For the
+ *    sauce:", "For frying", "for the pan"), with or without a colon; or
+ *  - it is a phrase that is never food: `to serve`, `to garnish`, `for serving`,
+ *    `optional`, `ingredients`, `dry ingredients`, `assembly`...
+ * So bare `Sauce`, `Dressing`, `Frosting`, `Dough`, `Glaze`, `Icing`, `Crust`,
+ * `Batter`, `Marinade`, and `Sauce:`, `Salt:`, `Eggs:`, `Butter:`, `Water:`,
+ * `Cheese:` are ingredients (a trailing colon is dropped from the item). A
+ * line with an amount is never a heading ("1 cup sauce", "for the crust: 2
+ * cups flour"). Never throws.
  */
 export function isSectionHeader(line: unknown): boolean {
   if (typeof line !== 'string' || line.length > MAX_LINE_LENGTH) return false
-  const text = line.replace(/^[\s#*\-=_~]+|[\s#*\-=_~]+$/g, '')
-  if (text === '' || /\d/.test(text)) return false
-  if (text.endsWith(':')) return /\p{L}/u.test(text)
-  const lower = text.toLowerCase()
-  return HEADER_WORDS.has(lower) || /^for (?:the |a |an )?[\p{L}' -]+$/u.test(lower)
+  const core = line.replace(/^[\s#*\-=_~]+|[\s#*\-=_~]+$/g, '').replace(/[\s:]+$/, '')
+  if (core === '' || /\d/.test(core) || !/\p{L}/u.test(core)) return false
+  if (HEADING_MARK_START.test(line) || HEADING_MARK_END.test(line)) return true
+  const lower = core.toLowerCase()
+  return HEADING_PHRASES.has(lower) || /^for\s[\p{L}' -]+$/u.test(lower)
 }
 
 /** Parse one ingredient line. Never throws. */
@@ -519,11 +531,19 @@ export function parseIngredientLine(line: unknown, options: ParseOptions = {}): 
   } catch {
     raw = ''
   }
+  let out: ParsedIngredient
   try {
-    return parse(raw, options)
+    out = parse(raw, options)
   } catch {
-    return blank(raw)
+    out = blank(raw)
   }
+  // "Salt:" and "Eggs:" are ingredients, not headings: the colon is not part of the name.
+  if (out.item.endsWith(':')) {
+    let end = out.item.length
+    while (end > 0 && (out.item[end - 1] === ':' || out.item[end - 1] === ' ')) end--
+    out = { ...out, item: out.item.slice(0, end) }
+  }
+  return out
 }
 
 function parse(raw: string, options: ParseOptions): ParsedIngredient {
