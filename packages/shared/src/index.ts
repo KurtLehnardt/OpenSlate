@@ -26,3 +26,4 @@ export * from './recipe-import'
 
 // Ingredient parser, normaliser and unit conversion (meal planning, pantry, grocery)
 export * from './ingredients'
+export * from './meal-planner'
