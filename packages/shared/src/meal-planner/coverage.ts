@@ -20,7 +20,9 @@ export interface CoverageRequest {
  * are already planned, without running the planner again.
  *
  * Pass the same `parseCache` between calls to skip parsing repeated lines.
- * Never throws on odd recipes: a non-string line is skipped.
+ * Odd input is skipped, not thrown on: a request that is null or has no recipe,
+ * a recipe whose ingredients are not an array, a non-string line, and a
+ * `requests` or `pantry` that is not an array.
  */
 export function shoppingSources(
   requests: readonly CoverageRequest[],
@@ -31,8 +33,9 @@ export function shoppingSources(
   const analyzer = createAnalyzer(Array.isArray(pantry) ? pantry : [], parseCache)
   const scaleTo = typeof householdSize === 'number' && Number.isFinite(householdSize) && householdSize > 0 ? householdSize : null
   const sources: ShoppingSource[] = []
-  for (const { recipe, date } of requests) {
-    if (!recipe) continue
+  for (const request of Array.isArray(requests) ? requests : []) {
+    if (!request || typeof request !== 'object' || !request.recipe) continue
+    const { recipe, date } = request
     const a = analyzer.analyzeRecipe(recipe)
     const day = dayNumber(date) ?? Number.NEGATIVE_INFINITY
     const { coverage } = analyzer.coverageAt(a, day)

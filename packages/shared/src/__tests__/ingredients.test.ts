@@ -1000,3 +1000,30 @@ describe('package entry point', () => {
     expect(shared.mergeQuantities).toBe(mergeQuantities)
   })
 })
+
+describe('words that are also properties of every object', () => {
+  const WORDS = ['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'valueOf', 'isPrototypeOf']
+
+  it.each(WORDS)('%s parses and keys as a plain word', (w) => {
+    for (const line of [w, `2 ${w}`, `1 cup ${w}`, `3 ${w} flour`, `2 cups ${w}, chopped`, `half ${w}`, `${w}s`]) {
+      expect(() => parseIngredientLine(line)).not.toThrow()
+      expect(typeof parseIngredientLine(line).item).toBe('string')
+      expect(typeof ingredientMatchKey(line)).toBe('string')
+      expect(typeof ingredientStorageKey(line)).toBe('string')
+      expect(typeof pantryCoversIngredient(w, line)).toBe('boolean')
+    }
+    expect(typeof normalizeIngredientName(w)).toBe('string')
+    expect(singularizeWord(w.toLowerCase())).toBe(w.toLowerCase())
+  })
+
+  it('a number-word lookup does not treat them as numbers', () => {
+    expect(parseIngredientLine('constructor').quantity).toBeNull()
+    expect(parseIngredientLine('constructor flour').quantity).toBeNull()
+    expect(parseIngredientLine('toString soup').quantity).toBeNull()
+  })
+
+  it('pantry coverage works for them', () => {
+    expect(pantryCoversIngredient('constructor', '2 constructor')).toBe(true)
+    expect(pantryCoversIngredient('toString', '2 constructor')).toBe(false)
+  })
+})

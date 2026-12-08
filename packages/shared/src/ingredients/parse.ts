@@ -187,7 +187,7 @@ function readAmount(s: string, pos: number): Amount | null {
   if (wm && (s[WORD_RE.lastIndex] === undefined || s[WORD_RE.lastIndex] === ' ')) {
     const word = wm[1].toLowerCase()
     if (word.startsWith('a couple') || word === 'couple of') first = { value: 2, end: WORD_RE.lastIndex }
-    else if (word in NUMBER_WORDS) {
+    else if (Object.prototype.hasOwnProperty.call(NUMBER_WORDS, word)) {
       const ahead = s.slice(start, start + 16).toLowerCase()
       for (const p of PROTECTED_LEADS) if (ahead.startsWith(p) && !isWordChar(ahead[p.length])) return null
       if (word !== 'a' && word !== 'an' && /^ (?:and|or|of|&)(?: |$)/i.test(s.slice(WORD_RE.lastIndex, WORD_RE.lastIndex + 5))) return null

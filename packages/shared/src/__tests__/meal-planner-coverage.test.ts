@@ -62,4 +62,27 @@ describe('shoppingSources', () => {
     const odd = { id: 'x', title: 'X', ingredients: [1, null, 'salt'] } as unknown as PlannerRecipe
     expect(() => shoppingSources([{ recipe: odd }, { recipe: undefined as never }], undefined as never, null)).not.toThrow()
   })
+
+  it.each([null, undefined, 5, 'x', {}])('skips a request that is %j', (bad) => {
+    const out = shoppingSources([bad as never, { recipe: soup }, bad as never], [], null)
+    expect(out.map((s) => s.coverage.recipeId)).toEqual(['soup'])
+  })
+
+  it('a requests value that is not an array gives no sources', () => {
+    expect(shoppingSources(null as never, [], null)).toEqual([])
+    expect(shoppingSources(undefined as never, [], null)).toEqual([])
+  })
+
+  // Words that are also properties of every object.
+  it.each(['__proto__', 'constructor', 'toString', 'hasOwnProperty', 'valueOf', 'isPrototypeOf'])('an ingredient called %s does not throw and is bought as written', (word) => {
+    const lines = [word, `2 ${word}`, `1 cup ${word}`, `3 ${word} flour`, `2 ${word}s, chopped`]
+    const recipe: PlannerRecipe = { id: 'p', title: 'P', ingredients: lines }
+    const items = buildShoppingList(shoppingSources([{ recipe }], [{ name: word }, { name: 'Flour' }], 4))
+    expect(Array.isArray(items)).toBe(true)
+    for (const i of items) {
+      expect(typeof i.key).toBe('string')
+      expect(i.lines.every((l) => typeof l === 'string')).toBe(true)
+    }
+    expect(() => planMeals({ recipes: [recipe], pantry: [], startDate: '2026-12-09', endDate: '2026-12-09', slots: ['dinner'], householdSize: 4, seed: 1 })).not.toThrow()
+  })
 })
