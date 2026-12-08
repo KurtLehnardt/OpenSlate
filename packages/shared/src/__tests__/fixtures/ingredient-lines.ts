@@ -32,7 +32,7 @@ function crossProduct(names: readonly string[]): string[] {
 export function realIngredientLines(): string[] {
   const lines = new Set<string>()
   for (const r of [...RECIPES, ...generateRecipes(2000, 3)]) for (const l of r.ingredients) lines.add(l)
-  for (const f of RECIPE_FIXTURES) for (const l of parseRecipeText(f.text).ingredients) lines.add(typeof l === 'string' ? l : l.item)
+  for (const f of RECIPE_FIXTURES) for (const l of parseRecipeText(f.text).ingredients) lines.add(l)
   for (const l of crossProduct(TRICKY_NAMES)) lines.add(l)
   return [...lines].filter((l) => l.trim() !== '')
 }
