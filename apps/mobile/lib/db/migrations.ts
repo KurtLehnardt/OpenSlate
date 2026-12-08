@@ -540,20 +540,27 @@ async function installV3Triggers(t: Driver): Promise<void> {
  * (ON CONFLICT (event_id, member_id) / (task_id, member_id)), not by id.
  *
  * The legacy columns events.member_id and tasks.assigned_member_id STAY, and
- * are KEPT IN SYNC by the repositories, not deprecated. The join table is the
- * source of truth for "who is in this"; the legacy column mirrors its primary
- * member (the first id given to setMembers, as the web app's member_id is the
- * first of member_ids), or NULL when there are none. Reasons to keep them in
- * sync until a later cleanup migration drops them: code that still reads the
- * single column (notification text, the reward and task screens, the
- * calendar's colour fallback) keeps working unchanged; rolling back to an
- * app build that predates v4 is impossible for the database (a newer
- * user_version is refused), but the legacy column means a v4 database still
- * carries every primary assignment in the v3 shape; and the cleanup step can
- * check the two agree before dropping anything. Deleting the primary member
- * nulls the legacy column (ON DELETE SET NULL, v1) while the other join rows
- * stay: readers use the join table first and the legacy column only as a
- * fallback, so that never hides a member.
+ * are KEPT IN SYNC by the repositories (lib/db/repos/assignees.ts), not
+ * deprecated. The join table is the source of truth for "who is in this";
+ * the legacy column mirrors its primary member (the first id given to
+ * setMembers, as the web app's member_id is the first of member_ids), or NULL
+ * when there are none. Why keep them in sync until a later cleanup migration
+ * drops them:
+ *   - Readers not yet converted (the calendar views colour an event by
+ *     events.member_id's member; the meal planner and notification code read
+ *     the row as a whole) keep working unchanged.
+ *   - Rollback: steps are forward-only, but v4 only ADDS tables, so an app
+ *     build from before v4 (installed by hand; the App Store does not
+ *     downgrade) still opens a v4 database: runMigrations skips every step
+ *     at or below user_version, the old code ignores the two new tables and
+ *     reads the legacy columns, which hold every primary member. Only the
+ *     extra members are invisible to it. (Member changes made by such a build
+ *     touch the legacy column alone; the v4 code then still reads the join
+ *     table, so a later cleanup migration must reconcile the two before it
+ *     drops anything.)
+ * Deleting the primary member nulls the legacy column (ON DELETE SET NULL,
+ * v1) while the other join rows stay: readers use the join table first and
+ * the legacy column only as a fallback, so that never hides a member.
  */
 const V4 = `
 CREATE TABLE event_members (
