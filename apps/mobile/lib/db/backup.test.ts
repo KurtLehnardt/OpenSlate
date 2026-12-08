@@ -834,6 +834,30 @@ describe('schema v2 backups (pantry_items, events.meal_id)', () => {
       ])
     })
 
+    it('folds colliding rows by updated_at: the latest edit wins a replaced amount and the category; the oldest id survives', async () => {
+      await seedRich(db)
+      const backup = await exportJson(db)
+      backup.tables.pantry_items = [
+        pantryRow({ id: 'a', name: 'Eggs', quantity: '2', unit: 'can', category: 'old', created_at: iso(1), updated_at: iso(6) }),
+        pantryRow({ id: 'b', name: 'Egg', quantity: '9', unit: 'jar', category: 'new', created_at: iso(2), updated_at: iso(8) }),
+        pantryRow({ id: 'c', name: 'EGG', quantity: '1', unit: 'bag', created_at: iso(3), updated_at: iso(3) }),
+      ] as never
+      await importBackup(db, backup)
+      expect(await db.all('SELECT id, name, name_key, quantity, unit, category FROM pantry_items')).toEqual([
+        { id: 'a', name: 'Eggs', name_key: 'egg', quantity: '9', unit: 'jar', category: 'new' },
+      ])
+    })
+
+    it('refuses text with a NUL character (iOS would cut it) and changes nothing', async () => {
+      await seedRich(db)
+      await seedV2(db)
+      const backup = await exportJson(db)
+      backup.tables.pantry_items![0].name = 'Ri\u0000ce'
+      const before = await snapshot(db)
+      await expect(importBackup(db, backup)).rejects.toThrow(/NUL/)
+      expect(await snapshot(db)).toEqual(before)
+    })
+
     it('stamps the key version so the startup check does not run a second re-key', async () => {
       await seedRich(db)
       const backup = await exportJson(db)

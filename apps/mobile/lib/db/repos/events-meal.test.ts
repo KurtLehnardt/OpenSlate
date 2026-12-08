@@ -135,6 +135,52 @@ describe('events.upsertForMeal', () => {
     expect((await log('events')).map((l) => l.op)).toEqual(['I', 'U', 'U'])
   })
 
+  it('when the meal moves to another day, the event follows by whole days and keeps its time of day', async () => {
+    const m = await meal('2026-12-09')
+    const created = await repos.events.upsertForMeal(m.id)
+    await repos.events.update(created!.id, { start_time: '2026-12-09T20:15:00', end_time: '2026-12-09T21:30:00' })
+    await repos.meals.update(m.id, { date: '2026-12-12' })
+    const moved = await repos.events.upsertForMeal(m.id)
+    expect(moved).toMatchObject({ id: created!.id, start_time: '2026-12-12T20:15:00', end_time: '2026-12-12T21:30:00' })
+    // backwards, across a month end and a DST change (the shift is by calendar day, not 24 hours)
+    await repos.meals.update(m.id, { date: '2026-03-08' })
+    const back = await repos.events.upsertForMeal(m.id)
+    expect(back).toMatchObject({ start_time: '2026-03-08T20:15:00', end_time: '2026-03-08T21:30:00' })
+    await repos.meals.update(m.id, { date: '2026-04-01' })
+    expect((await repos.events.upsertForMeal(m.id))!.start_time).toBe('2026-04-01T20:15:00')
+  })
+
+  it('moving the meal keeps an end time that is null, and a title change rides along', async () => {
+    const m = await meal('2026-12-09')
+    const created = await repos.events.upsertForMeal(m.id)
+    await repos.events.update(created!.id, { end_time: null })
+    await repos.meals.update(m.id, { date: '2026-12-10', title: 'Moved' })
+    expect(await repos.events.upsertForMeal(m.id)).toMatchObject({
+      title: 'Moved',
+      start_time: '2026-12-10T18:00:00',
+      end_time: null,
+    })
+  })
+
+  it('a replan that changes nothing does not emit events', async () => {
+    const m = await meal('2026-12-09')
+    await repos.events.upsertForMeal(m.id)
+    const { subscribe } = await import('../bus')
+    await new Promise((r) => setTimeout(r, 5))
+    const seen: string[] = []
+    const off = subscribe((t) => seen.push(t))
+    await repos.events.upsertForMeal(m.id)
+    await new Promise((r) => setTimeout(r, 5))
+    expect(seen).toEqual([])
+    await repos.meals.update(m.id, { title: 'Tacos' })
+    await new Promise((r) => setTimeout(r, 5))
+    seen.length = 0
+    await repos.events.upsertForMeal(m.id)
+    await new Promise((r) => setTimeout(r, 5))
+    off()
+    expect(seen).toEqual(['events'])
+  })
+
   it('returns null for an unknown meal and creates nothing', async () => {
     expect(await repos.events.upsertForMeal('nope')).toBeNull()
     expect(await db.all('SELECT id FROM events')).toEqual([])
@@ -246,12 +292,30 @@ describe('meal event times and DST', () => {
     expect(e).toMatchObject({ start_time: `${date}T${time}:00`, end_time: end })
   })
 
-  it('a slot time inside a skipped hour is stored as written and still valid wall clock', async () => {
+  it.each([
+    ['America/New_York', '2026-03-08', '02:30', '2026-03-08T03:30:00', '2026-03-08T04:15:00'],
+    ['America/New_York', '2026-03-08', '02:00', '2026-03-08T03:00:00', '2026-03-08T03:45:00'],
+    ['Pacific/Auckland', '2026-09-27', '02:30', '2026-09-27T03:30:00', '2026-09-27T04:15:00'],
+  ])('%s %s: a slot at %s inside the skipped hour is resolved forward and ends 45 minutes after that', async (zone, date, time, start, end) => {
+    await setZone(zone)
+    await setSettings({ meal_plan: { meal_times: { snack: time } } })
+    const e = await repos.events.upsertForMeal((await meal(date, 'snack')).id)
+    expect(e).toMatchObject({ start_time: start, end_time: end })
+    // It never ends before it starts, and it is a real 45 minute span in the zone.
+    expect(parseWallClock(end, zone).getTime() - parseWallClock(start, zone).getTime()).toBe(45 * 60_000)
+  })
+
+  it('an existing time in an ordinary hour of the same day is untouched by the gap rule', async () => {
     await setZone('America/New_York')
-    await setSettings({ meal_plan: { meal_times: { snack: '02:30' } } })
+    await setSettings({ meal_plan: { meal_times: { snack: '03:00' } } })
     const e = await repos.events.upsertForMeal((await meal('2026-03-08', 'snack')).id)
-    expect(e).toMatchObject({ start_time: '2026-03-08T02:30:00', end_time: '2026-03-08T03:15:00' })
-    // The calendar resolves it like Date does (moved forward by the jump): 03:30 EDT.
-    expect(toWallClock(parseWallClock(e!.start_time, 'America/New_York'), 'America/New_York')).toBe('2026-03-08T03:30:00')
+    expect(e).toMatchObject({ start_time: '2026-03-08T03:00:00', end_time: '2026-03-08T03:45:00' })
+  })
+
+  it('an unknown household zone keeps the time as written instead of failing', async () => {
+    await db.exec('PRAGMA ignore_check_constraints = ON')
+    await db.run(`UPDATE households SET timezone = 'Not/AZone' WHERE id = 'h1'`)
+    const e = await repos.events.upsertForMeal((await meal('2026-03-08')).id)
+    expect(e).toMatchObject({ start_time: '2026-03-08T18:00:00', end_time: '2026-03-08T18:45:00' })
   })
 })

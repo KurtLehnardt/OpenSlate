@@ -8,7 +8,8 @@ import { emit } from '../bus'
 import { decodeRow, decodeRows, encodeRow, type EventRecord } from '../rows'
 import { assertWallClock } from '../../wallclock'
 import { generateId } from '../../utils'
-import { isMealSlot, mealEventTimes, mealSlotTime } from '../../meal-event-time'
+import { dateKeyDiffDays, isMealSlot, mealEventTimes, mealSlotTime } from '../../meal-event-time'
+import { shiftWallClock } from '../../recurrence'
 import type { EventMember, EventView, EventsRepo, Patch } from './types'
 
 type Raw = Record<string, unknown>
@@ -169,20 +170,40 @@ export function createEventsRepo(d: Driver): EventsRepo {
     },
 
     async upsertForMeal(mealId) {
+      let changed = false
       const result = await d.tx(async (t) => {
         const meal = await t.get<Raw>('SELECT household_id, date, meal_type, title FROM meals WHERE id = ?', [mealId])
         if (!meal) return null
         if (!isMealSlot(meal.meal_type)) return null
-        const hh = await t.get<{ settings: string | null }>('SELECT settings FROM households WHERE id = ?', [
-          meal.household_id as string,
-        ])
+        const hh = await t.get<{ settings: string | null; timezone: string | null }>(
+          'SELECT settings, timezone FROM households WHERE id = ?',
+          [meal.household_id as string]
+        )
         let settings: unknown = null
         try {
           settings = hh?.settings ? JSON.parse(hh.settings) : null
         } catch {
           settings = null
         }
-        const { start, end } = mealEventTimes(meal.date as string, mealSlotTime(settings, meal.meal_type))
+        const { start, end } = mealEventTimes(
+          meal.date as string,
+          mealSlotTime(settings, meal.meal_type),
+          hh?.timezone ?? undefined
+        )
+        const before = await t.get<Raw>('SELECT * FROM events WHERE meal_id = ?', [mealId])
+        if (before) {
+          // The meal moved to another day: the event follows by the same number
+          // of days and keeps the time of day the user may have edited.
+          const days = dateKeyDiffDays((before.start_time as string).slice(0, 10), meal.date as string)
+          if (days !== 0) {
+            const ms = days * 86_400_000
+            await t.run('UPDATE events SET start_time = ?, end_time = ? WHERE id = ?', [
+              shiftWallClock(before.start_time as string, ms),
+              before.end_time == null ? null : shiftWallClock(before.end_time as string, ms),
+              before.id as string,
+            ])
+          }
+        }
         // The conflict target repeats the partial index's WHERE (events_meal).
         // Only the title is updated: a replan must keep times the user edited.
         await t.run(
@@ -193,9 +214,11 @@ export function createEventsRepo(d: Driver): EventsRepo {
           [generateId(), meal.household_id as string, meal.title as string, start, end, mealId]
         )
         const raw = await t.get<Raw>('SELECT * FROM events WHERE meal_id = ?', [mealId])
+        // updated_at moves only when a column really changed (the sync trigger's guard).
+        changed = !before || JSON.stringify(before) !== JSON.stringify(raw)
         return decodeRow('events', raw!)
       })
-      if (result) emit('events')
+      if (result && changed) emit('events')
       return result
     },
   }

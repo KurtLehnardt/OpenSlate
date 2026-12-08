@@ -10,50 +10,12 @@
 import * as SecureStore from 'expo-secure-store'
 import { logError, logWarn } from '../logger'
 import { emit } from './bus'
+import { KV_KEYS, type KvKey } from './kv-keys'
 import type { Driver } from './driver'
 
-export const KV_KEYS = {
-  /** The member using this device (the "who am I" picker). */
-  currentMemberId: 'current_member_id',
-  /** '1' once onboarding has finished. */
-  onboardingComplete: 'onboarding_complete',
-  /**
-   * The chosen color theme: a theme name or 'auto' (theme/themes.ts ThemeMode).
-   * Device preference; not in BACKUP_KV_KEYS, so backups do not carry it.
-   */
-  themeMode: 'theme_mode',
-  /** UTC ISO-8601 time of the last successful backup. */
-  lastBackupAt: 'last_backup_at',
-  /** Seeded by migration v1; identifies this device to a future sync engine. Do not remove. */
-  deviceId: 'device_id',
-  /**
-   * '1' once ensureFreshInstallSecureReset() has cleared SECURE_KEYS for this
-   * database. Absent means the database is new (first run, reinstall).
-   */
-  secureResetDone: 'secure_reset_done',
-  /**
-   * UNUSED since issue #96 (the cold-start admin check was removed: the app
-   * always restores the last used profile). Kept so existing values are
-   * harmless and backup import still resets it.
-   */
-  backgroundedAt: 'backgrounded_at',
-  /**
-   * '1' while an explicit Keychain wipe is owed: set INSIDE the restore and
-   * erase-all transactions (lib/db/backup.ts), so the request survives a
-   * crash or a Keychain failure after the commit. While it is set,
-   * ensureFreshInstallSecureReset clears SECURE_KEYS even after onboarding,
-   * and assertSecureReady refuses PIN writes until the clear is verified.
-   */
-  secureResetPending: 'secure_reset_pending',
-  /**
-   * INGREDIENT_KEY_VERSION.storage the pantry name_keys were made with
-   * (lib/db/pantry-keys.ts). Device-local; not in BACKUP_KV_KEYS (a restore
-   * recomputes the keys and stamps the running version).
-   */
-  pantryKeyVersion: 'pantry.keyVersion',
-} as const
+export { KV_KEYS }
 
-export type KvKey = (typeof KV_KEYS)[keyof typeof KV_KEYS]
+export type { KvKey }
 
 /**
  * expo-secure-store key names (allowed characters: letters, digits, '.', '-',

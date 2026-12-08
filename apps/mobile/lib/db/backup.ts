@@ -48,7 +48,7 @@ import { assertTimeZone } from './repos/households'
 import { isWallClock } from '../wallclock'
 import { isDateKey, pantryNameKey } from '../pantry-key'
 import { INGREDIENT_KEY_VERSION } from '@skylite/shared'
-import { PANTRY_KEY_VERSION_KV, byAge, mergeDuplicateFields, type PantryFields } from './pantry-keys'
+import { foldDuplicates, type PantryFields } from './pantry-keys'
 import { isListType } from '../list-types'
 import { emitAll } from './bus'
 import type { Driver, SqlParams, SqlValue } from './driver'
@@ -207,8 +207,10 @@ function checkType(table: string, col: ColumnInfo, v: unknown): string | number 
     throw damaged(`${table}.${col.name} must be a whole number`)
   }
   if (col.type === 'TEXT') {
-    if (typeof v === 'string') return v
-    throw damaged(`${table}.${col.name} must be text`)
+    if (typeof v !== 'string') throw damaged(`${table}.${col.name} must be text`)
+    // The driver refuses NUL in bound text (iOS cuts the value there).
+    if (v.includes('\u0000')) throw damaged(`${table}.${col.name} contains a NUL character`)
+    return v
   }
   // No other declared types exist in the schema; refuse rather than guess.
   throw damaged(`${table}.${col.name} has an unsupported type`)
@@ -272,7 +274,7 @@ function upgradeTables(from: number, tables: Record<string, unknown>): Record<st
 function mergePantryCollisions(rows: BackupRow[]): void {
   const groups = new Map<string, BackupRow[]>()
   for (const r of rows) {
-    const k = `${String(r.household_id)}\u0000${String(r.name_key)}`
+    const k = JSON.stringify([r.household_id, r.name_key])
     const g = groups.get(k)
     if (g) g.push(r)
     else groups.set(k, [r])
@@ -288,21 +290,18 @@ function mergePantryCollisions(rows: BackupRow[]): void {
   })
   for (const g of groups.values()) {
     if (g.length < 2) continue
-    g.sort(byAge)
-    const [survivor, ...rest] = g
-    let merged = fieldsOf(survivor)
-    for (const dup of rest) {
-      merged = mergeDuplicateFields(merged, fieldsOf(dup))
+    const { survivor, fields, losers } = foldDuplicates(g, fieldsOf)
+    for (const dup of losers) {
       drop.add(dup)
       if (has(survivor, 'updated_at') && String(dup.updated_at ?? '') > String(survivor.updated_at ?? '')) {
         survivor.updated_at = dup.updated_at
       }
     }
-    if (has(survivor, 'quantity')) survivor.quantity = merged.quantity
-    if (has(survivor, 'unit')) survivor.unit = merged.unit
-    if (has(survivor, 'category')) survivor.category = merged.category
-    if (has(survivor, 'expires_on')) survivor.expires_on = merged.expires_on
-    if (has(survivor, 'is_staple')) survivor.is_staple = merged.is_staple ? 1 : 0
+    if (has(survivor, 'quantity')) survivor.quantity = fields.quantity
+    if (has(survivor, 'unit')) survivor.unit = fields.unit
+    if (has(survivor, 'category')) survivor.category = fields.category
+    if (has(survivor, 'expires_on')) survivor.expires_on = fields.expires_on
+    if (has(survivor, 'is_staple')) survivor.is_staple = fields.is_staple ? 1 : 0
   }
   const kept = rows.filter((r) => !drop.has(r))
   rows.length = 0
@@ -491,7 +490,7 @@ export async function importBackup(d: Driver, input: ValidatedBackup | unknown):
     await upsertKv(t, KV_KEYS.onboardingComplete, '1')
     await upsertKv(t, KV_KEYS.secureResetPending, '1')
     // Restored pantry keys were recomputed with the running key version.
-    await upsertKv(t, PANTRY_KEY_VERSION_KV, String(INGREDIENT_KEY_VERSION.storage))
+    await upsertKv(t, KV_KEYS.pantryKeyVersion, String(INGREDIENT_KEY_VERSION.storage))
   })
 
   try {

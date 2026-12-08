@@ -75,6 +75,7 @@ import type {
   MemberRecord,
   NotificationPrefsRecord,
   PantryItemCreate,
+  PantryItemPatch,
   PantryItemRecord,
   RecipeRecord,
   RewardRecord,
@@ -220,15 +221,19 @@ export interface EventsRepo extends CrudRepo<EventRecord, EventCreate> {
    * the slot time are joined as written and the 45 minutes are wall-clock
    * minutes, like the rest of the app (lib/recurrence.ts shiftWallClock), so
    * they are the same on a DST-change day and in every device timezone. A
-   * slot time that the household's DST jump skips is stored as written; the
-   * calendar resolves it the way wallclock.parseWallClock does.
+   * slot time that the household's DST jump skips is resolved forward
+   * (02:30 becomes 03:30) and the end is counted from that (see
+   * lib/meal-event-time.ts).
    *
-   * Existing event (replan): ONLY the title follows the meal. Times,
-   * reminder, description, member and everything else the user edited stay.
+   * Existing event (replan): the title follows the meal. Times, reminder,
+   * description, member and everything else the user edited stay, except that
+   * when the meal's date is no longer the event's date, start and end move by
+   * the whole days between them and keep their time of day. Emits 'events' only
+   * when the event was created or something changed.
    *
    * Deleting the meal deletes the event (events.meal_id ON DELETE CASCADE,
    * logged as a 'D'); see MealsRepo.remove. Resolves the event, or null when
-   * the meal does not exist. Emits 'events'.
+   * the meal does not exist.
    */
   upsertForMeal(mealId: string): Promise<EventRecord | null>
 }
@@ -400,24 +405,46 @@ export interface MealsRepo extends CrudRepo<MealRecord, MealCreate> {
  * derived here, never supplied. Merge rule, key version and re-key: see
  * lib/db/pantry-keys.ts.
  */
+/** upsert input: the create fields plus how an existing item is changed. */
+export type PantryUpsertInput = PantryItemCreate & { mode?: 'add' | 'set' }
+
 export interface PantryRepo {
   get(id: string): Promise<PantryItemRecord | null>
   /** name asc (case-insensitive), then id. */
   list(householdId: string): Promise<PantryItemRecord[]>
   /**
-   * Add the item, or fold it into the existing item with the same name_key
-   * (one transaction): quantity and unit add when both are plain numbers in
-   * compatible units and otherwise the new amount replaces the old; the
-   * earlier expiry wins; category and is_staple are the new ones when given;
-   * the existing display name stays. Resolves the stored row.
-   * Validates and throws on: a blank or over-long name (200), a name with no
-   * letter or digit, quantity over 40 characters or a number that is not
+   * Add the item, or change the existing item with the same name_key (one
+   * transaction). `mode` says how:
+   *   'add' (default, "I bought some"): quantity and unit ADD when both are
+   *     plain numbers in compatible units (a bare number counts in the
+   *     existing unit: "2 kg" plus "3" is 5 kg) and otherwise the new amount
+   *     replaces the old; the EARLIER expiry wins; category and is_staple are
+   *     the new ones when given.
+   *   'set' ("this is what I have"): every given field replaces the stored
+   *     one (quantity 0, a lower amount and a later expiry included); null
+   *     clears quantity, unit, category or expiry; an omitted field is kept.
+   * The existing display name stays in both modes. A supplied `id` is used
+   * only for a new item, and ignored when already taken. Resolves the stored
+   * row. Validates and throws on: a blank or over-long name (200), a name with
+   * no letter or digit, quantity over 40 characters or a number that is not
    * finite and >= 0 (free text such as "a pinch" is fine), unit over 40,
    * category over 60, expires_on that is not a real 'YYYY-MM-DD' date,
-   * is_staple that is not a boolean. Stamps kv 'pantry.keyVersion' on the
-   * first write (and re-keys first if it differs).
+   * is_staple that is not a boolean, NUL in any text, a mode other than the
+   * two. Stamps kv 'pantry.keyVersion' on the first write (and re-keys first
+   * if it differs).
    */
-  upsert(input: PantryItemCreate): Promise<PantryItemRecord>
+  upsert(input: PantryUpsertInput): Promise<PantryItemRecord>
+  /**
+   * Edit one item with the 'set' semantics above: each given field replaces
+   * (quantity 0 and lower amounts included), null clears quantity, unit,
+   * category or expires_on, omitted fields are kept. A quantity given without
+   * a unit keeps the unit; clearing the quantity clears the unit unless one is
+   * given. A `name` renames it and recomputes name_key; when the new key is
+   * another item's the two are folded into one (amounts add when compatible,
+   * the edited item's stated values win, the oldest keeps its id and name) and
+   * the survivor is returned. Same validation as upsert. Null for an unknown id.
+   */
+  update(id: string, patch: PantryItemPatch): Promise<PantryItemRecord | null>
   /** Delete one item; false for an unknown id. */
   remove(id: string): Promise<boolean>
   /**

@@ -7,14 +7,17 @@
  * minutes are wall-clock minutes (shiftWallClock, as lib/recurrence.ts does
  * for event durations), so the result is identical on a DST-change day and on
  * every device. A slot time the household's DST jump skips (02:30 on the
- * spring-forward night) is kept as written.
+ * spring-forward night) is resolved the way the calendar will show it
+ * (parseWallClock moves it forward by the jump: 03:30), and the end is
+ * counted from that resolved start (04:15), so the event never ends before it
+ * starts. Without a zone (or with an unknown one) nothing is resolved.
  *
  * Slot times come from households.settings.meal_plan.meal_times
  * ({ breakfast, lunch, dinner, snack }: 'HH:mm', written by the meal planning
  * settings screen). A missing, non-object or malformed entry falls back to the
  * default for that slot.
  */
-import { assertWallClock } from './wallclock'
+import { assertWallClock, parseWallClock, toWallClock } from './wallclock'
 import { shiftWallClock } from './recurrence'
 
 export const MEAL_SLOTS = ['breakfast', 'lunch', 'dinner', 'snack'] as const
@@ -50,12 +53,32 @@ export function mealSlotTime(settings: unknown, slot: MealSlot): string {
   return DEFAULT_MEAL_TIMES[slot]
 }
 
-/** { start, end } wall-clock strings for a meal on `date` ('YYYY-MM-DD') at `time` ('HH:mm'). */
-export function mealEventTimes(date: string, time: string): { start: string; end: string } {
+/**
+ * { start, end } wall-clock strings for a meal on `date` ('YYYY-MM-DD') at
+ * `time` ('HH:mm'). `tz` is the household timezone, used only to resolve a
+ * start time that its DST jump skips.
+ */
+export function mealEventTimes(date: string, time: string, tz?: string): { start: string; end: string } {
   if (!DATE.test(date) || !HH_MM.test(time)) {
     throw new Error(`mealEventTimes needs a date 'YYYY-MM-DD' and a time 'HH:mm'; got ${date} and ${time}`)
   }
-  const start = `${date}T${time}:00`
+  let start = `${date}T${time}:00`
   assertWallClock(start, 'meal event start')
+  if (tz) {
+    try {
+      start = toWallClock(parseWallClock(start, tz), tz)
+    } catch {
+      // unknown zone or an engine without Intl zones: keep the time as written
+    }
+  }
   return { start, end: shiftWallClock(start, MEAL_EVENT_MINUTES * 60_000) }
+}
+
+/** Whole days from date key `from` to date key `to` ('YYYY-MM-DD', UTC arithmetic: DST cannot interfere). */
+export function dateKeyDiffDays(from: string, to: string): number {
+  const ms = (k: string) => {
+    const [y, m, d] = k.split('-').map(Number)
+    return Date.UTC(y, m - 1, d)
+  }
+  return Math.round((ms(to) - ms(from)) / 86_400_000)
 }
