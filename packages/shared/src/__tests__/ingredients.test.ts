@@ -102,7 +102,7 @@ const PARSE_CASES: Array<[string, Expected]> = [
   ['1 14-oz can coconut milk', { quantity: 14, unit: 'oz', item: 'coconut milk', note: '1 14-oz can' }],
   ['One 28-ounce can whole tomatoes', { quantity: 28, unit: 'oz', item: 'whole tomatoes' }],
   ['1 can (14 oz) coconut milk', { quantity: 14, unit: 'oz', item: 'coconut milk', note: '1 can (14 oz)' }],
-  ['2 x 400g tins chopped tomatoes', { quantity: 800, unit: 'g', item: 'tomatoes' }],
+  ['2 x 400g tins chopped tomatoes', { quantity: 800, unit: 'g', item: 'chopped tomatoes' }],
   ['2 (8 oz) packages cream cheese', { quantity: 16, unit: 'oz', item: 'cream cheese' }],
   ['2-3 (14 oz) cans beans', { quantity: 28, quantityMax: 42, unit: 'oz', item: 'beans' }],
   ['1 cup plus 2 tbsp sugar', { quantity: 1.125, unit: 'cup', item: 'sugar' }],
@@ -302,7 +302,9 @@ describe('normalizeIngredientName and ingredientKey', () => {
     ['ground cinnamon', 'ground cinnamon'],
     ['Jalapeños', 'jalapeno'],
     ['Crème fraîche', 'creme fraiche'],
-    ['bay leaves', 'bay leaf'],
+    ['bay leaves', 'bay'],
+    ['basil leaves', 'basil'],
+    ["Reese's Pieces", "reese's piece"],
     ['medium grain rice', 'medium grain rice'],
     ['finely chopped fresh parsley', 'fresh parsley'],
     ['finely chopped onion', 'onion'],
@@ -570,7 +572,7 @@ describe('properties', () => {
       expect(() => ingredientKey(line), line).not.toThrow()
       expect(got!.raw).toBe(line)
       expect(typeof got!.item).toBe('string')
-      if (line.trim()) expect(got!.item.length, JSON.stringify(line)).toBeGreaterThan(0)
+      if (line.trim()) expect(got!.item.length > 0 || (got!.quantity !== null && got!.unit !== null), JSON.stringify(line)).toBe(true)
       if (got!.quantity !== null) expect(Number.isFinite(got!.quantity), line).toBe(true)
       expect(() => formatIngredient(got!), line).not.toThrow()
     }
@@ -883,6 +885,111 @@ describe('guards', () => {
 
   it('rejects absurd quantities while parsing', () => {
     expect(parseIngredientLine(`${'9'.repeat(30)} g flour`).quantity).toBeNull()
+  })
+})
+
+describe('round 2 review follow-ups', () => {
+  it.each<[string, Expected, string]>([
+    ['1 x 400g tin chopped tomatoes', { quantity: 400, unit: 'g', item: 'chopped tomatoes' }, 'chopped tomato'],
+    ['1 (14 oz) can chopped tomatoes', { quantity: 14, unit: 'oz', item: 'chopped tomatoes' }, 'chopped tomato'],
+    ['4 chopped tomatoes', { quantity: 4, unit: null, item: 'chopped tomatoes' }, 'chopped tomato'],
+    ['1 can sliced peaches', { quantity: 1, unit: 'can', item: 'sliced peaches' }, 'peach'],
+    ['2 peaches, sliced', { quantity: 2, unit: null, item: 'peaches', note: 'sliced' }, 'peach'],
+    ['1 cup chopped onion', { quantity: 1, unit: 'cup', item: 'onion', note: 'chopped' }, 'onion'],
+    ['1 cup fresh breadcrumbs', { quantity: 1, unit: 'cup', item: 'fresh breadcrumbs' }, 'fresh breadcrumb'],
+    ['1kg/2lb 4oz potatoes', { quantity: 1, unit: 'kg', item: 'potatoes', note: '2lb 4oz' }, 'potato'],
+    ['1 lb and 4 oz', { quantity: 1.25, unit: 'lb', item: '' }, ''],
+    ['2 cloves', { quantity: 2, unit: null, item: 'cloves' }, 'clove'],
+    ["1 cup Reese's Pieces", { quantity: 1, unit: 'cup', item: "reese's pieces" }, "reese's piece"],
+    ['a handful of basil leaves', { quantity: 1, unit: 'handful', item: 'basil leaves' }, 'basil'],
+  ])('%s', (line, expected, key) => {
+    const got = parseIngredientLine(line)
+    for (const [k, v] of Object.entries(expected) as Array<[keyof Expected, unknown]>) {
+      if (k === 'quantity' && typeof v === 'number') expect(got.quantity, k).toBeCloseTo(v, 9)
+      else expect(got[k], k).toEqual(v)
+    }
+    expect(ingredientMatchKey(line)).toBe(key)
+  })
+
+  it.each<[string, string, boolean]>([
+    // Chopped tomatoes are the canned product.
+    ['Tomatoes', '1 x 400g tin chopped tomatoes', false],
+    ['Tomatoes', '1 (14 oz) can chopped tomatoes', false],
+    ['Chopped tomatoes', '4 tomatoes', false],
+    ['Chopped tomatoes', '1 x 400g tin chopped tomatoes', true],
+    ['Tomatoes', '4 tomatoes, chopped', true],
+    // A bare spice covers its ground form, for spices that are used ground by default.
+    ['Cumin', '1 tsp ground cumin', true],
+    ['Cinnamon', '1/2 tsp ground cinnamon', true],
+    ['Paprika', '1 tsp ground paprika', true],
+    ['Nutmeg', 'pinch of ground nutmeg', true],
+    ['Cloves', '1/4 tsp ground cloves', true],
+    ['Allspice', '1/4 tsp ground allspice', true],
+    ['Turmeric', '1 tsp ground turmeric', true],
+    ['Cardamom', '1/2 tsp ground cardamom', true],
+    ['Black pepper', 'freshly ground black pepper', true],
+    ['Black pepper', '1/2 tsp fresh ground black pepper', true],
+    // ...never ginger or mustard, and never the reverse.
+    ['Ginger', '1 tsp ground ginger', false],
+    ['Mustard', '1 tsp ground mustard', false],
+    ['Ground cumin', '1 tsp cumin seeds', false],
+    ['Ground ginger', '1 tbsp fresh ginger, grated', false],
+    // A bare herb covers its fresh form, not the other way round.
+    ['Parsley', '1/4 cup chopped fresh parsley', true],
+    ['Basil', 'fresh basil, for serving', true],
+    ['Thyme', '2 tsp fresh thyme leaves', false],
+    ['Fresh parsley', '1 tsp parsley', false],
+    ['Cilantro', '1/4 cup chopped fresh cilantro', true],
+    ['Ginger', '1 tbsp fresh ginger', false],
+  ])('%j covers %j: %s', (pantry, line, covered) => {
+    expect(pantryCoversIngredient(pantry, line)).toBe(covered)
+  })
+
+  it('drops leaf and leaves in the match key only', () => {
+    expect(normalizeIngredientName('bay leaves')).toBe('bay')
+    expect(ingredientStorageKey('bay leaves')).toBe('bay leaf')
+    expect(normalizeIngredientName('coriander leaves')).toBe('cilantro')
+  })
+})
+
+describe('golden storage keys (a change here needs a key version bump and a re-key migration)', () => {
+  // One name per STORAGE_SYNONYMS entry.
+  it.each([
+    ['scallions', 'green onion'], ['spring onion', 'green onion'], ['salad onions', 'green onion'],
+    ['coriander leaves', 'cilantro'], ['fresh coriander', 'cilantro'], ['coriander leaf', 'cilantro'],
+    ['chinese parsley', 'cilantro'], ['coriander stems', 'cilantro stem'], ['coriander stalks', 'cilantro stem'],
+    ['capsicum', 'bell pepper'], ['red capsicum', 'red bell pepper'], ['green capsicum', 'green bell pepper'],
+    ['yellow capsicum', 'yellow bell pepper'], ['courgettes', 'zucchini'], ['aubergine', 'eggplant'],
+    ['garbanzo beans', 'chickpea'], ['garbanzos', 'chickpea'], ['chick peas', 'chickpea'],
+    ["confectioners' sugar", 'powdered sugar'], ['confectioner sugar', 'powdered sugar'], ['icing sugar', 'powdered sugar'],
+    ['plain flour', 'all purpose flour'], ['AP flour', 'all purpose flour'], ['caster sugar', 'superfine sugar'],
+    ['castor sugar', 'superfine sugar'], ['corn starch', 'cornstarch'], ['cornflour', 'cornstarch'],
+    ['rocket', 'arugula'], ['roquette', 'arugula'], ['prawns', 'shrimp'],
+    ['bicarbonate of soda', 'baking soda'], ['bicarb soda', 'baking soda'], ['bicarb', 'baking soda'],
+    ['sodium bicarbonate', 'baking soda'], ['yoghurt', 'yogurt'], ['yogourt', 'yogurt'], ['beetroot', 'beet'],
+    ['mangetout', 'snow pea'], ['minced beef', 'ground beef'], ['beef mince', 'ground beef'],
+    ['minced pork', 'ground pork'], ['pork mince', 'ground pork'], ['garlic cloves', 'garlic'], ['EVOO', 'olive oil'],
+  ])('synonym %j -> %j', (name, key) => {
+    expect(ingredientStorageKey(name)).toBe(key)
+  })
+
+  // Every NOT_PLURAL entry.
+  it.each([
+    'molasses', 'hummus', 'asparagus', 'couscous', 'swiss', 'brussels', 'grits', 'citrus', 'octopus',
+    'hibiscus', 'cactus', 'bass', 'herbes', 'jus', 'anise', 'series', 'species', 'chess', 'watercress',
+    'cress', 'lemongrass', 'mars', 'gas', 'harissa', 'bitters', 'schnapps', 'pastis',
+  ])('not plural: %s', (word) => {
+    expect(ingredientStorageKey(word)).toBe(word)
+  })
+
+  // Every IRREGULAR entry.
+  it.each([
+    ['leaves', 'leaf'], ['loaves', 'loaf'], ['halves', 'half'], ['knives', 'knife'], ['calves', 'calf'],
+    ['geese', 'goose'], ['mice', 'mouse'], ['teeth', 'tooth'], ['feet', 'foot'], ['chile', 'chili'],
+    ['chiles', 'chili'], ['chilies', 'chili'], ['chillies', 'chili'], ['chilis', 'chili'], ['chilli', 'chili'],
+    ['chillis', 'chili'],
+  ])('irregular %s -> %s', (word, key) => {
+    expect(ingredientStorageKey(word)).toBe(key)
   })
 })
 

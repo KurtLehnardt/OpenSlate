@@ -20,13 +20,13 @@ import { ingredientStorageKey } from '@skylite/shared'
 
 /**
  * The pantry key of a name: diacritics removed, lowercase, apostrophes
- * dropped, any other punctuation treated as a space, whitespace collapsed,
+ * dropped (except a possessive 's), any other punctuation treated as a space, whitespace collapsed,
  * each word singularised and true synonyms mapped to one name. '' when the
  * name has no letters or digits.
  *
  *   pantryNameKey('  Brown   EGGS ') === 'brown egg'
  *   pantryNameKey('Jalapeños') === pantryNameKey('jalapeno')
- *   pantryNameKey("Baker's chocolate") === 'baker chocolate'
+ *   pantryNameKey("Baker's chocolate") === "baker's chocolate"   (possessive kept)
  *   pantryNameKey('half-and-half') === 'half and half'
  *   pantryNameKey('Scallions') === 'green onion'
  */

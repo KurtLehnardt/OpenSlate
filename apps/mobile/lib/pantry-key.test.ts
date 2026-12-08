@@ -9,7 +9,9 @@ describe('pantryNameKey', () => {
   })
 
   it('drops apostrophes and treats other punctuation as a space', () => {
-    expect(pantryNameKey("Baker's chocolate")).toBe('baker chocolate')
+    // A possessive 's stays part of its word (a brand: "Reese's Pieces").
+    expect(pantryNameKey("Baker's chocolate")).toBe("baker's chocolate")
+    expect(pantryNameKey("Reese's Pieces")).toBe("reese's piece")
     expect(pantryNameKey('half-and-half')).toBe('half and half')
     expect(pantryNameKey('Salt & pepper!')).toBe('salt pepper')
     expect(pantryNameKey('Rice, white (long grain)')).toBe(pantryNameKey('rice white long grain'))

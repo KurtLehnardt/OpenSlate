@@ -43,6 +43,8 @@
  */
 import {
   CONNECTIVES,
+  FRESH_HERBS,
+  GROUND_DEFAULT_SPICES,
   ingredientStorageKey,
   isPrepCompound,
   normalizeIngredientName,
@@ -305,6 +307,29 @@ function readParenSize(s: string, pos: number): { value: number; unit: Canonical
   return { value: amt.value, unit: u.unit, end: close + 1 }
 }
 
+/**
+ * More amounts in the same unit family after pos ("plus 2 tbsp", "4 oz",
+ * "+ 1 tsp"), up to four: the total in `unit` and where they end.
+ */
+function readCompound(s: string, pos: number, unit: CanonicalUnit): { added: number; end: number } {
+  let added = 0
+  let end = pos
+  for (let k = 0; k < 4; k++) {
+    const sep = / ?(?:(?:plus|\+|and) ?)?/iy
+    sep.lastIndex = end
+    sep.exec(s)
+    const p2 = skipSpaces(s, sep.lastIndex)
+    if (!/[\d.]/.test(s[p2] ?? '')) break
+    const amt2 = readAmount(s, p2)
+    const u2 = amt2 ? readUnit(s, amt2.end) : null
+    const add = amt2 && u2 ? convertQuantity(amt2.value, u2.unit, unit) : null
+    if (!amt2 || !u2 || add === null) break
+    added += add
+    end = u2.end
+  }
+  return { added, end }
+}
+
 /** A count unit that is a container a size can apply to. */
 const CONTAINERS = new Set<CanonicalUnit>(['can', 'jar', 'package', 'bag', 'box', 'bottle', 'stick'])
 
@@ -417,12 +442,12 @@ function cleanName(text: string): string {
  * Name words with prep and size words split off (see PREP_WORDS). words is
  * empty when nothing but prep words and connectives remain.
  */
-function processName(text: string): { words: string[]; dropped: string[] } {
+function processName(text: string, keepForms = false): { words: string[]; dropped: string[] } {
   const tokens = cleanName(text).split(' ').filter(Boolean)
   const compoundDropped: string[] = []
   const rest: string[] = []
   for (const t of tokens) (isInchToken(t) || isPrepCompound(t) ? compoundDropped : rest).push(t)
-  const { kept, dropped } = splitPrepWords(rest)
+  const { kept, dropped } = splitPrepWords(rest, keepForms)
   const words = trimConnectives(kept)
   if (words.length === 0 || words.every((w) => CONNECTIVES.has(w))) return { words: [], dropped: [] }
   return { words, dropped: [...compoundDropped, ...dropped] }
@@ -587,29 +612,22 @@ function parse(raw: string, options: ParseOptions): ParsedIngredient {
           }
         }
         // "1 cup plus 2 tbsp", "1 lb 4 oz", "1 cup + 1 tbsp + 1 tsp"
-        for (let k = 0; k < 4 && unit !== null && isMeasure(unit); k++) {
-          const sep = / ?(?:(?:plus|\+|and) ?)?/iy
-          sep.lastIndex = pos
-          sep.exec(s)
-          const p2 = skipSpaces(s, sep.lastIndex)
-          if (!/[\d.]/.test(s[p2] ?? '')) break
-          const amt2 = readAmount(s, p2)
-          const u2 = amt2 ? readUnit(s, amt2.end) : null
-          const add = amt2 && u2 ? convertQuantity(amt2.value, u2.unit, unit) : null
-          if (!amt2 || !u2 || add === null) break
-          quantity += add
-          if (quantityMax !== undefined) quantityMax += add
-          pos = u2.end
+        if (isMeasure(unit)) {
+          const more = readCompound(s, pos, unit)
+          quantity += more.added
+          if (quantityMax !== undefined) quantityMax += more.added
+          pos = more.end
         }
-        // "200g/7oz", "1 tbsp / 15ml": keep the first, note the alternative.
+        // "200g/7oz", "1kg/2lb 4oz": keep the first, note the alternative.
         const slash = / ?\/ ?/y
         slash.lastIndex = pos
         if (slash.exec(s)) {
           const alt = readAmount(s, slash.lastIndex)
           const altUnit = alt ? readUnit(s, alt.end, true) : null
           if (alt && altUnit) {
-            dualNote = s.slice(alt.start, altUnit.end).trim()
-            pos = altUnit.end
+            const altEnd = isMeasure(altUnit.unit) ? readCompound(s, altUnit.end, altUnit.unit).end : altUnit.end
+            dualNote = s.slice(alt.start, altEnd).trim()
+            pos = altEnd
           }
         }
       }
@@ -672,7 +690,10 @@ function parse(raw: string, options: ParseOptions): ParsedIngredient {
     }
   }
 
-  const name = processName(head)
+  // Canned goods: "1 (14 oz) can chopped tomatoes", "1 can sliced peaches" keep their form word.
+  // The pack may also be in the comma tail, as formatIngredient writes it ("28 oz ..., 2 (14 oz) cans").
+  const canned = unit === 'can' || /\b(?:cans?|tins?)\b/i.test(packNote) || /\b(?:cans?|tins?)\b/i.test(tail)
+  const name = processName(head, canned)
   let nameWords = name.words
   let descriptorNote = [...modifierNotes, ...name.dropped].join(' ')
 
@@ -693,7 +714,7 @@ function parse(raw: string, options: ParseOptions): ParsedIngredient {
   if (!item) {
     // Nothing left for a name: borrow from what would have been the note.
     const borrow = (text: string): boolean => {
-      const n = processName(text)
+      const n = processName(text, canned)
       if (!n.words.length) return false
       item = n.words.join(' ')
       if (n.dropped.length) descriptorNote = [descriptorNote, ...n.dropped].filter(Boolean).join(' ')
@@ -703,9 +724,11 @@ function parse(raw: string, options: ParseOptions): ParsedIngredient {
     else if (borrow(parenNote)) parenNote = ''
     else if ((item = descriptorNote)) descriptorNote = ''
     else if (borrow(cutNote)) cutNote = ''
-    else if ((item = cleanName(unitText))) unit = null
+    // "2 cloves" alone is the spice; "1 lb and 4 oz" alone has no name.
+    else if (unit !== null && !isMeasure(unit) && (item = cleanName(unitText))) unit = null
   }
-  if (!item) return blank(raw)
+  // An amount with no name ("1 lb and 4 oz") keeps the amount and an empty item.
+  if (!item && (quantity === null || unit === null)) return blank(raw)
 
   const note = [...lead, packNote, packNote ? '' : rangeNote, dualNote, descriptorNote, parenNote, cutNote, tailNote]
     .map((n) => n.trim())
@@ -784,6 +807,9 @@ export function pantryCoversIngredient(pantryName: string, recipe: IngredientInp
   const recipeStorage = ingredientStorageKey(item)
   if (!pantryStorage || !recipeStorage) return false
   if (pantryStorage === recipeStorage) return true
+  // Safe direction: a bare spice covers its ground form, a bare herb its fresh form.
+  if (GROUND_DEFAULT_SPICES.has(pantryStorage) && recipeStorage === `ground ${pantryStorage}`) return true
+  if (FRESH_HERBS.has(pantryStorage) && recipeStorage === `fresh ${pantryStorage}`) return true
   if (normalizeIngredientName(pantryName) !== normalizeIngredientName(item)) return false
   const pantryWords = new Set(pantryStorage.split(' '))
   return recipeStorage.split(' ').every((w) => pantryWords.has(w))

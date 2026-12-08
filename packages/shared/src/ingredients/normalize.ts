@@ -5,7 +5,8 @@
  *   Identity of a pantry item. pantry_items has UNIQUE (household_id,
  *   name_key), so two names may share a storage key only when they are the
  *   same product. Conservative: diacritics folded, lowercase, apostrophes
- *   dropped, other punctuation and whitespace collapsed to one space, each
+ *   dropped (a possessive 's is kept as part of its word: "reese's"), other
+ *   punctuation and whitespace collapsed to one space, each
  *   word singularised, and synonyms applied ONLY for true equivalents
  *   (scallion = green onion, courgette = zucchini, garbanzo = chickpea...).
  *   Every word that can change the product is kept: ground, crushed, diced,
@@ -31,6 +32,10 @@
  *   So "Large eggs" in the pantry covers "2 eggs", and "Kosher salt" covers
  *   "salt", but "Salt" does not cover "1 tsp kosher salt" and "Tomatoes"
  *   never covers "diced tomatoes" (their match keys differ).
+ *   Two safe-direction exceptions: a bare pantry spice whose usual form is
+ *   ground (GROUND_DEFAULT_SPICES: cumin, cinnamon, black pepper...; never
+ *   ginger or mustard) covers "ground <spice>", and a bare pantry herb
+ *   (FRESH_HERBS) covers "fresh <herb>". The reverse is not assumed.
  *
  * KEY STABILITY: storage keys are persisted (pantry_items.name_key, and
  * recomputed on backup restore). Any change to either algorithm that can
@@ -43,6 +48,16 @@
  * length first. Every step is linear in the input: no regex here has a
  * quantified class anchored only at the end or a nested quantifier.
  */
+
+/** Spices sold and used ground by default: the bare name covers "ground ...". Never ginger or mustard. */
+export const GROUND_DEFAULT_SPICES = new Set([
+  'cumin', 'cinnamon', 'paprika', 'nutmeg', 'clove', 'allspice', 'turmeric', 'cardamom', 'black pepper',
+])
+
+/** Herbs whose bare pantry name covers "fresh ...". */
+export const FRESH_HERBS = new Set([
+  'basil', 'parsley', 'cilantro', 'mint', 'dill', 'thyme', 'rosemary', 'sage', 'oregano', 'chive', 'tarragon', 'marjoram',
+])
 
 export const INGREDIENT_KEY_VERSION = { storage: 1, match: 1 } as const
 
@@ -86,10 +101,11 @@ function endsWithAny(word: string, suffixes: readonly string[]): boolean {
   return false
 }
 
-/** Singularise one lowercase word. Idempotent. */
+/** Singularise one lowercase word. Idempotent. A possessive ("reese's") is returned unchanged. */
 export function singularizeWord(word: string): string {
   const irregular = IRREGULAR[word]
   if (irregular) return irregular
+  if (word.includes("'")) return word
   if (word.length <= 3 || NOT_PLURAL.has(word) || !word.endsWith('s')) return word
   if (endsWithAny(word, ['ss', 'us'])) return word
   if (word.endsWith('ies')) return IE_SINGULAR.has(word) ? word.slice(0, -1) : `${word.slice(0, -3)}y`
@@ -134,8 +150,15 @@ function tokenize(name: string, keepHyphens: boolean): string[] {
     if (t) tokens.push(t)
     cur = ''
   }
-  for (const c of folded) {
-    if (c === "'" || c === '’' || c === '‘' || c === '`') continue
+  const chars = Array.from(folded)
+  for (let i = 0; i < chars.length; i++) {
+    const c = chars[i]
+    if (c === "'" || c === '’' || c === '‘' || c === '`') {
+      // A possessive 's stays part of its word ("reese's"), so the word is
+      // neither split nor singularised; any other apostrophe is dropped.
+      if (cur && chars[i + 1] === 's' && !isWordChar(chars[i + 2])) cur += "'"
+      continue
+    }
     if (isWordChar(c) || (keepHyphens && c === '-')) cur += c
     else flush()
   }
@@ -276,8 +299,17 @@ const FRESH_KEEPS = new Set([
   'basil', 'parsley', 'cilantro', 'coriander', 'mint', 'dill', 'thyme', 'rosemary',
   'sage', 'oregano', 'chive', 'tarragon', 'marjoram', 'herb', 'bay', 'lemongrass',
   'ginger', 'turmeric', 'cheese', 'mozzarella', 'ricotta', 'burrata', 'parmesan',
-  'yeast', 'pasta', 'chili', 'garlic',
+  'yeast', 'pasta', 'chili', 'garlic', 'breadcrumb',
 ])
+
+/**
+ * "chopped" is kept before these: chopped tomatoes are the canned product
+ * (the UK name for diced tomatoes), not fresh tomatoes cut up.
+ */
+const CHOPPED_KEEPS = new Set(['tomato'])
+
+/** Prep words that name the product form of canned goods ("1 can sliced peaches"). */
+export const FORM_WORDS = new Set(['chopped', 'sliced', 'halved', 'quartered', 'cubed', 'peeled', 'pitted', 'whole'])
 
 /** Size words stay in "medium grain rice". */
 const SIZE_WORDS = new Set(['large', 'small', 'medium', 'jumbo'])
@@ -292,9 +324,10 @@ export function isPrepCompound(token: string): boolean {
 /**
  * Split words into kept and dropped prep words (order kept). If every word
  * would be dropped, keeps them all. Words in a compound (group !== null) are
- * never dropped on their own.
+ * never dropped on their own. keepForms keeps FORM_WORDS (used for canned
+ * goods, where "sliced peaches" is the product).
  */
-export function splitPrepWords<T extends string | Word>(words: readonly T[]): { kept: T[]; dropped: T[] } {
+export function splitPrepWords<T extends string | Word>(words: readonly T[], keepForms = false): { kept: T[]; dropped: T[] } {
   const text = (x: T | undefined) => (x === undefined ? undefined : typeof x === 'string' ? x : (x as Word).w)
   const inCompound = (x: T) => typeof x !== 'string' && (x as Word).group !== null
   const kept: T[] = []
@@ -316,6 +349,8 @@ export function splitPrepWords<T extends string | Word>(words: readonly T[]): { 
       !PREP_WORDS.has(w) ||
       ONLY_IN_PHRASE.has(w) ||
       (w === 'fresh' && next !== undefined && FRESH_KEEPS.has(singularizeWord(next))) ||
+      (w === 'chopped' && next !== undefined && CHOPPED_KEEPS.has(singularizeWord(next))) ||
+      (keepForms && FORM_WORDS.has(w)) ||
       (SIZE_WORDS.has(w) && next === 'grain')
     ;(keep ? kept : dropped).push(x)
     i++
@@ -336,8 +371,8 @@ export function trimConnectives<T extends string | Word>(words: T[]): T[] {
   return words.slice(start, end)
 }
 
-/** Trailing words the match key drops: "pecan halves" -> pecan, "broccoli florets" -> broccoli. */
-const TRAILING_MATCH_DROPS = new Set(['half', 'piece', 'floret'])
+/** Trailing words the match key drops: "pecan halves" -> pecan, "broccoli florets" -> broccoli, "basil leaves" -> basil. */
+const TRAILING_MATCH_DROPS = new Set(['half', 'piece', 'floret', 'leaf'])
 
 // ---------------------------------------------------------------------------
 // Keys
@@ -386,7 +421,10 @@ export function normalizeIngredientName(name: unknown): string {
   if (words.length >= 2) {
     const last = words[words.length - 1]
     const prev = words[words.length - 2]
-    if (last.group === null && TRAILING_MATCH_DROPS.has(last.w) && !CONNECTIVES.has(prev.w)) words = words.slice(0, -1)
+    // ...but not after a connective ("half and half") or a possessive brand ("reese's pieces").
+    if (last.group === null && TRAILING_MATCH_DROPS.has(last.w) && !CONNECTIVES.has(prev.w) && !prev.w.includes("'")) {
+      words = words.slice(0, -1)
+    }
   }
   if (words.length === 0) return ''
   words = applySynonyms(words, MATCH_MAP, wrap)

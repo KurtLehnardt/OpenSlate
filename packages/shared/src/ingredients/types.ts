@@ -38,7 +38,10 @@ export interface Measure {
 }
 
 export interface ParsedIngredient extends Measure {
-  /** Cleaned, lowercase ingredient name ("cherry tomatoes"). Never empty unless raw is blank. */
+  /**
+   * Cleaned, lowercase ingredient name ("cherry tomatoes"). Empty only when
+   * raw is blank or the line is an amount with no name ("1 lb and 4 oz").
+   */
   item: string
   /** Prep words, sizes, parenthetical text, ranges and anything after the first comma. */
   note?: string

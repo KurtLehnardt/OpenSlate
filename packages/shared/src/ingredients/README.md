@@ -12,13 +12,15 @@ The parser returns `{ quantity, unit, item, note?, raw, optional?, quantityMax? 
 - **Number words** count as an amount only at the start of a line. They are never an amount in a protected name (`half and half`, `five spice powder`, `seven grain bread`...) or when followed by `and`, `or` or `of`.
 - **Ranges** (`2-3`, `2 to 3`, `2 or 3`): `quantity` is the lower bound, `quantityMax` is the upper bound, and the range text stays in `note`. The lower bound is what the recipe minimally needs, so pantry coverage uses it.
 - **Packs:** `2 (14 oz) cans`, `2 14-oz cans`, `1 can (14 oz)`, `2 x 400g tins` and `14 oz can` are multiplied out (28 oz, 800 g...). The pack text goes to `note`.
-- **Compound amounts** add up within one unit family: `1 cup plus 2 tbsp`, `1 lb 4 oz`, `1 cup + 1 tbsp + 1 tsp`.
-- **Dual units:** `200g/7oz`, `1 tbsp / 15ml` and `1 cup (240ml)` keep the first amount. The alternative goes to `note`.
+- **Compound amounts** add up within one unit family: `1 cup plus 2 tbsp`, `1 lb 4 oz`, `1 cup + 1 tbsp + 1 tsp`. A line that is only an amount (`1 lb and 4 oz`) keeps the amount with an empty `item`.
+- **Dual units:** `200g/7oz`, `1kg/2lb 4oz`, `1 tbsp / 15ml` and `1 cup (240ml)` keep the first amount. The alternative, including any compound part, goes to `note`.
 - **Vague amounts:** `a little`, `a splash of`, `a knob of`, `a few (sprigs of)`, `some`... give `quantity: null`, and the phrase goes to `note`. `a pinch of`, `a dash of` and `a handful of` are real units, so their quantity is 1.
 - **Multipliers:** `2x eggs` and `Eggs x2` are both 2 eggs.
 - **List numbers:** `1. 2 cups rice` and `3) 1 onion` drop the list number.
 - **What goes to `note`:** the text after the first comma (outside parentheses), the contents of parentheses, prep and size words (chopped, minced, large, melted, packed...), and phrases such as `to taste`, `for serving` and `or margarine`.
-- **What stays in `item`:** words that change the product, such as ground, crushed, diced, shredded, grated, dried, cooked, boneless, and fresh before a herb, ginger, a cheese, yeast or pasta.
+- **What stays in `item`:** words that change the product, such as ground, crushed, diced, shredded, grated, dried, cooked, boneless, and fresh before a herb, ginger, a cheese, yeast, pasta or breadcrumbs.
+  - `chopped` stays before `tomato`, because chopped tomatoes are the canned product (the UK name for diced tomatoes).
+  - For canned goods (a can or tin pack in the line, or in its comma tail), form words such as chopped, sliced, halved and pitted stay too: `1 can sliced peaches`.
 - **OCR repair** (`l cup` read as `1 cup`, `1O oz` read as `10 oz`) runs only when you pass `{ ocrRepair: true }`, because `l` is also the litre unit.
 - **Stored recipes:** `parseRecipeIngredient` accepts the mobile shape (the whole line in `item`) and the structured web shape (`{ item, quantity, unit }`).
 
@@ -30,8 +32,8 @@ The parser returns `{ quantity, unit, item, note?, raw, optional?, quantityMax? 
 | `normalizeIngredientName(name)` | `INGREDIENT_KEY_VERSION.match` | Match key of a name. |
 | `ingredientMatchKey(line)` (alias `ingredientKey`) | `INGREDIENT_KEY_VERSION.match` | Match key of a recipe line: the line is parsed first. |
 
-- **Storage key** is conservative. It folds case, diacritics, punctuation and plurals, and maps only true synonyms (scallion and green onion, courgette and zucchini, garbanzo and chickpea...). It keeps every word that can change the product. `kosher salt`, `sea salt`, `ground ginger`, `fresh ginger`, `diced tomatoes` and `tomatoes` all have different storage keys.
-- **Match key** is aggressive, and is only for matching and grocery merging. It also maps near-equivalents (kosher salt to salt, light brown sugar to brown sugar, double cream to heavy cream) and drops prep and size words. It never drops ground, crushed, diced, shredded, grated or dried, nor fresh before a herb, ginger, a cheese, yeast or pasta.
+- **Storage key** is conservative. It folds case, diacritics, punctuation and plurals (a possessive `'s` stays part of its word, so `Reese's Pieces` keys as `reese's piece`), and maps only true synonyms (scallion and green onion, courgette and zucchini, garbanzo and chickpea...). It keeps every word that can change the product. `kosher salt`, `sea salt`, `ground ginger`, `fresh ginger`, `diced tomatoes` and `tomatoes` all have different storage keys.
+- **Match key** is aggressive, and is only for matching and grocery merging. It also maps near-equivalents (kosher salt to salt, light brown sugar to brown sugar, double cream to heavy cream), drops prep and size words, and drops a trailing `half`, `piece`, `floret` or `leaf` (so `bay leaves` gives `bay` and `pecan halves` gives `pecan`). It never drops ground, crushed, diced, shredded, grated or dried, nor fresh before a herb, ginger, a cheese, yeast or pasta.
 
 ### Pantry coverage rule (P4 #77, P6 #79): `pantryCoversIngredient(pantryName, recipe)`
 
@@ -40,11 +42,16 @@ A pantry item covers a recipe ingredient when either of these holds:
 - their storage keys are equal; or
 - their match keys are equal AND the recipe item is not more specific than the pantry item. "Not more specific" means every word of the recipe item's storage key also appears in the pantry item's storage key.
 
-For example, `Large eggs` covers `2 eggs` and `Kosher salt` covers `salt`. `Salt` does not cover `kosher salt`, and `Tomatoes` never covers `diced tomatoes`.
+For example, `Large eggs` covers `2 eggs` and `Kosher salt` covers `salt`. `Salt` does not cover `kosher salt`, and `Tomatoes` never covers `diced tomatoes` or `chopped tomatoes`.
+
+There are two exceptions, both in the safe direction (the reverse is never assumed):
+
+- A bare pantry spice that is used ground by default (`GROUND_DEFAULT_SPICES`: cumin, cinnamon, paprika, nutmeg, cloves, allspice, turmeric, cardamom, black pepper) covers its ground form. `Cumin` covers `ground cumin` and `Black pepper` covers `freshly ground black pepper`. This never applies to ginger or mustard.
+- A bare pantry herb (`FRESH_HERBS`) covers its fresh form: `Parsley` covers `chopped fresh parsley`.
 
 ### Stability rule
 
-Storage keys are persisted. Any change that can change a key (the algorithm, a word list or a synonym table) must bump `INGREDIENT_KEY_VERSION` and ship a migration that re-keys `pantry_items`, re-keying by name and then resolving any new UNIQUE collisions. Match keys are not stored, but they are versioned the same way so that a future cache can be invalidated. The golden-key tests in `__tests__/ingredients.test.ts` fail when a key changes.
+Storage keys are persisted. Any change that can change a key (the algorithm, a word list or a synonym table) must bump `INGREDIENT_KEY_VERSION` and ship a migration that re-keys `pantry_items`, re-keying by name and then resolving any new UNIQUE collisions. Match keys are not stored, but they are versioned the same way so that a future cache can be invalidated. The golden-key tests in `__tests__/ingredients.test.ts` cover every synonym, not-plural and irregular entry, so they fail when a storage key changes.
 
 ## Units: `convertQuantity`, `mergeQuantities`, `addMeasure`, `formatQuantity`
 
