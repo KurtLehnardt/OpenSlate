@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { TouchableOpacity, Text, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
+import { useAppTheme, withAlpha, type Palette } from '../../theme';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
 import type { MealWithRecipe } from '../../hooks/queries/useMealsQuery';
 import type { MealType } from '@skylite/shared';
@@ -16,6 +17,8 @@ function MealCellComponent({ meal, date, mealType, onAddMeal }: MealCellProps) {
   const router = useRouter();
   const { breakpoint } = useBreakpoint();
   const roomy = breakpoint !== 'compact';
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
 
   const handlePress = () => {
     if (meal?.recipe_id) {
@@ -56,7 +59,7 @@ function MealCellComponent({ meal, date, mealType, onAddMeal }: MealCellProps) {
  *  week change, picker toggle and keystroke in the custom-meal field. */
 export const MealCell = React.memo(MealCellComponent);
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   cell: {
     flex: 1,
     minHeight: 56,
@@ -73,24 +76,24 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
   emptyCell: {
-    backgroundColor: '#F0F0F0',
+    backgroundColor: colors.surfaceSecondary,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: colors.border,
     borderStyle: 'dashed',
   },
   filledCell: {
-    backgroundColor: '#E8F5E9',
+    backgroundColor: colors.successLight,
     borderWidth: 1,
-    borderColor: '#A5D6A7',
+    borderColor: withAlpha(colors.success, 0.4),
   },
   addText: {
     fontSize: 14,
-    color: '#999',
+    color: colors.textTertiary,
   },
   mealTitle: {
     fontSize: 13,
     fontWeight: '500',
-    color: '#2E7D32',
+    color: colors.successText,
     textAlign: 'center',
   },
 });
