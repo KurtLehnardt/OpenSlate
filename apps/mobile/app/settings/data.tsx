@@ -150,7 +150,7 @@ export default function DataSettingsScreen() {
 
   return (
     <ScrollView style={{ flex: 1, backgroundColor: colors.background }} contentContainerStyle={[contentStyle, styles.content]}>
-      <View style={[styles.card, { backgroundColor: colors.surface }]}>
+      <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.black }]}>
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>Backup</Text>
         <Text style={[styles.body, { color: colors.textPrimary }]}>
           Last backup: <Text style={styles.bold}>{formatDate(lastBackupAt)}</Text>
@@ -195,7 +195,7 @@ export default function DataSettingsScreen() {
         </View>
       )}
 
-      <View style={[styles.card, { backgroundColor: colors.surface }]}>
+      <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.black }]}>
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>Restore</Text>
         <Text style={[styles.hint, { color: colors.textSecondary }]}>
           Replaces all data on this iPad with a backup file. You will see what the backup contains before anything is
@@ -219,7 +219,7 @@ export default function DataSettingsScreen() {
         </TouchableOpacity>
       </View>
 
-      <View style={[styles.card, { backgroundColor: colors.surface }]}>
+      <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.black }]}>
         <Text style={[styles.sectionTitle, { color: colors.danger }]}>Danger zone</Text>
         <Text style={[styles.hint, { color: colors.textSecondary }]}>
           Deletes all data on this iPad and starts setup again. This cannot be undone.
@@ -252,7 +252,6 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: 16,
     gap: 12,
-    shadowColor: '#000',
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.05,
     shadowRadius: 4,
