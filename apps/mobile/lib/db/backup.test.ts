@@ -156,6 +156,9 @@ async function snapshot(d: Driver): Promise<Record<string, unknown[]>> {
   return out
 }
 
+/** Tables added by v4; a v1-v3 database or backup has neither. */
+const isV4JoinTable = (t: string) => t === 'event_members' || t === 'task_members'
+
 async function count(d: Driver, table: string): Promise<number> {
   return (await d.get<{ n: number }>(`SELECT count(*) AS n FROM "${table}"`))!.n
 }
@@ -685,7 +688,7 @@ describe('schema v2 backups (pantry_items, events.meal_id)', () => {
       await seedRich(v1)
       const tables: Record<string, unknown[]> = {}
       for (const t of BACKUP_TABLES) {
-        if (t === 'pantry_items') continue
+        if (t === 'pantry_items' || isV4JoinTable(t)) continue
         tables[t] = await v1.all(`SELECT * FROM "${t}" ORDER BY rowid`)
       }
       tables.kv = await v1.all(`SELECT key, value FROM kv WHERE key = 'current_member_id'`)
@@ -718,7 +721,8 @@ describe('schema v2 backups (pantry_items, events.meal_id)', () => {
     expect(counts).toMatchObject({ households: 1, events: 3, pantry_items: 0 })
     expect(await count(db, 'pantry_items')).toBe(0) // the old device's pantry was replaced
     for (const t of BACKUP_TABLES) {
-      if (t === 'pantry_items') continue
+      // The v4 join tables are back-filled from a v1 backup; see the v4 tests.
+      if (t === 'pantry_items' || isV4JoinTable(t)) continue
       const restored = await db.all<Record<string, unknown>>(`SELECT * FROM "${t}" ORDER BY rowid`)
       // v1 rows gain the later columns' defaults: an unlinked event (v2), a shopping list (v3).
       const expected =
@@ -1021,7 +1025,7 @@ describe('schema v3 backups (lists.list_type)', () => {
       await v2.run(`INSERT INTO lists (id, household_id, name, sort_order) VALUES ('l2', 'h1', 'Chores', 1)`)
       await v2.run(`INSERT INTO pantry_items (id, household_id, name, name_key) VALUES ('p1', 'h1', 'Rice', 'rice')`)
       const tables: Record<string, Record<string, unknown>[]> = {}
-      for (const t of BACKUP_TABLES) tables[t] = await v2.all(`SELECT * FROM "${t}" ORDER BY rowid`)
+      for (const t of BACKUP_TABLES) if (!isV4JoinTable(t)) tables[t] = await v2.all(`SELECT * FROM "${t}" ORDER BY rowid`)
       tables.kv = await v2.all(`SELECT key, value FROM kv WHERE key = 'current_member_id'`)
       expect(tables.lists).toHaveLength(2)
       for (const l of tables.lists) expect(l).not.toHaveProperty('list_type')
@@ -1032,11 +1036,11 @@ describe('schema v3 backups (lists.list_type)', () => {
     }
   }
 
-  it('exports at schemaVersion 3 with every list type; BACKUP_UPGRADES[3] is the identity', async () => {
+  it('exports every list type at the current schemaVersion; BACKUP_UPGRADES[3] is the identity', async () => {
     await seedRich(db)
     await seedTypes(db)
     const backup = await exportJson(db)
-    expect(backup.schemaVersion).toBe(3)
+    expect(backup.schemaVersion).toBe(SCHEMA_VERSION)
     expect(backup.tables.lists!.map((l) => [l.id, l.list_type])).toEqual([
       ['l1', 'shopping'],
       ['l2', 'todo'],
@@ -1071,6 +1075,7 @@ describe('schema v3 backups (lists.list_type)', () => {
     const { counts } = await importBackup(db, JSON.stringify(backup))
     expect(counts).toMatchObject({ households: 1, lists: 2, list_items: 2, pantry_items: 1 })
     for (const t of BACKUP_TABLES) {
+      if (isV4JoinTable(t)) continue // back-filled from a v2 backup; see the v4 tests
       const restored = await db.all<Record<string, unknown>>(`SELECT * FROM "${t}" ORDER BY rowid`)
       const expected = t === 'lists' ? rows[t].map((r) => ({ ...r, list_type: 'shopping' })) : rows[t]
       expect(restored, t).toEqual(expected)

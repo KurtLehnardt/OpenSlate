@@ -20,6 +20,8 @@ vi.mock('react-native-get-random-values', () => ({}))
 const { createRepos } = await import('./repos/index')
 
 const UP_TO_V2 = MIGRATIONS.filter((m) => m.v <= 2)
+/** v3 is no longer the newest step: these tests pin the upgrade to exactly v3. */
+const UP_TO_V3 = MIGRATIONS.filter((m) => m.v <= 3)
 const V3_STEP = MIGRATIONS.find((m) => m.v === 3)!
 
 /** Every table that existed at v2, parents first. */
@@ -146,7 +148,7 @@ async function v2Database(location?: string): Promise<TestDb> {
 
 const freshV3 = async () => {
   const d = track(openNodeDriver())
-  await runMigrations(d)
+  await runMigrations(d, UP_TO_V3)
   return d
 }
 
@@ -173,8 +175,8 @@ describe('v2 and v3 golden schemas', () => {
     expect(strip(await schemaObjects(d))).toEqual(strip(V2_SCHEMA.objects))
   })
 
-  it('a fresh install produces exactly the v3 golden sqlite_master', async () => {
-    expect(SCHEMA_VERSION).toBe(3)
+  it("the current code's steps up to v3 still produce exactly the v3 golden sqlite_master", async () => {
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(3)
     expect(V3_STEP.name).toBe('list_types')
     const d = await freshV3()
     expect(strip(await schemaObjects(d))).toEqual(strip(V3_SCHEMA.objects))
@@ -205,7 +207,7 @@ describe('upgrading a populated v2 database to v3', () => {
     expect(before.lists).toHaveLength(4)
     expect(before.list_items).toHaveLength(6)
 
-    expect(await runMigrations(db)).toBe(3)
+    expect(await runMigrations(db, UP_TO_V3)).toBe(3)
     expect(await userVersion(db)).toBe(3)
 
     const after = await snapshotV2(db)
@@ -225,7 +227,7 @@ describe('upgrading a populated v2 database to v3', () => {
 
   it('ends with exactly the schema of a fresh v3 install (every name and SQL, triggers included)', async () => {
     const db = await v2Database()
-    await runMigrations(db)
+    await runMigrations(db, UP_TO_V3)
     const fresh = await freshV3()
     expect(await schemaByName(db)).toEqual(await schemaByName(fresh))
     expect(await triggerSql(db, 'lists_au')).toBe(await triggerSql(fresh, 'lists_au'))
@@ -242,12 +244,12 @@ describe('upgrading a populated v2 database to v3', () => {
 
       const reopened = track(openNodeDriver(file))
       expect(await userVersion(reopened)).toBe(2)
-      expect(await runMigrations(reopened)).toBe(3)
+      expect(await runMigrations(reopened, UP_TO_V3)).toBe(3)
       untrack(reopened)
 
       const again = track(openNodeDriver(file))
       expect(await userVersion(again)).toBe(3)
-      expect(await runMigrations(again)).toBe(3) // idempotent
+      expect(await runMigrations(again, UP_TO_V3)).toBe(3) // idempotent
       const after = await snapshotV2(again)
       expect(after.lists).toEqual(before.lists.map((r) => ({ ...r, list_type: 'shopping' })))
       expect(after.list_items).toEqual(before.list_items)
@@ -267,7 +269,7 @@ describe('upgrading a populated v2 database to v3', () => {
       INSERT INTO households (id, name) VALUES ('h1', 'Home');
       INSERT INTO lists (id, household_id, name) VALUES ('l1', 'h1', 'Groceries');
     `)
-    expect(await runMigrations(d)).toBe(3)
+    expect(await runMigrations(d, UP_TO_V3)).toBe(3)
     expect(await d.get(`SELECT list_type FROM lists WHERE id = 'l1'`)).toEqual({ list_type: 'shopping' })
   })
 })
@@ -279,7 +281,7 @@ describe('upgrading a populated v2 database to v3', () => {
 describe('lists.list_type after the upgrade', () => {
   it('the regenerated lists guard covers list_type: a type change logs U and bumps updated_at', async () => {
     const db = await v2Database()
-    await runMigrations(db)
+    await runMigrations(db, UP_TO_V3)
     const sql = await triggerSql(db, 'lists_au')
     for (const col of await columns(db, 'lists')) {
       expect(sql).toContain(`OLD."${col}"`)
@@ -303,7 +305,7 @@ describe('lists.list_type after the upgrade', () => {
 
   it('a new list without a type is a shopping list; inserts and deletes are still logged', async () => {
     const db = await v2Database()
-    await runMigrations(db)
+    await runMigrations(db, UP_TO_V3)
     const high = (await db.get<{ s: number }>('SELECT max(seq) AS s FROM change_log'))!.s
     await db.run(`INSERT INTO lists (id, household_id, name) VALUES ('n1', 'h1', 'New')`)
     await db.run(`INSERT INTO lists (id, household_id, name, list_type) VALUES ('n2', 'h1', 'Errands', 'other')`)
@@ -342,7 +344,7 @@ describe('lists.list_type after the upgrade', () => {
 
   it('decodes list_type and the repos read and write it on an upgraded database', async () => {
     const db = await v2Database()
-    await runMigrations(db)
+    await runMigrations(db, UP_TO_V3)
     const repos = createRepos(db)
     const lists = await repos.lists.list('h1')
     expect(lists.map((l) => [l.id, l.list_type])).toEqual([
@@ -394,7 +396,7 @@ describe('an interrupted v3 migration', () => {
     await expect(runMigrations(db, [...UP_TO_V2, failing])).rejects.toThrow('Migration v3 (list_types) failed: power cut')
     await expectStillV2(db, before, logBefore, schema)
 
-    expect(await runMigrations(db)).toBe(3)
+    expect(await runMigrations(db, UP_TO_V3)).toBe(3)
     expect(await changeLog(db)).toEqual(logBefore)
     expect((await snapshotV2(db)).lists).toEqual(before.lists.map((r) => ({ ...r, list_type: 'shopping' })))
   })

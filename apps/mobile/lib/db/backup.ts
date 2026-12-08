@@ -50,6 +50,7 @@ import { isDateKey, pantryNameKey } from '../pantry-key'
 import { INGREDIENT_KEY_VERSION } from '@skylite/shared'
 import { foldDuplicates, type PantryFields } from './pantry-keys'
 import { isListType } from '../list-types'
+import { generateId } from '../utils'
 import { emitAll } from './bus'
 import type { Driver, SqlParams, SqlValue } from './driver'
 import { KV_KEYS, ensureFreshInstallSecureReset } from './kv'
@@ -63,6 +64,8 @@ export const BACKUP_FORMAT = 'openslate-backup'
  * references meals through meal_id since v2) comes after meals. events also
  * references itself (recurrence_parent_id); the import defers FK checks to the
  * end of its transaction, so the order of rows inside a table does not matter.
+ * event_members and task_members (v4) come last: they reference events, tasks
+ * and members.
  */
 export const BACKUP_TABLES = SYNCED_TABLES
 export type BackupTable = (typeof BACKUP_TABLES)[number]
@@ -134,6 +137,56 @@ export const BACKUP_UPGRADES: Readonly<Record<number, (tables: Record<string, un
   // before v3 (the same thing the v3 migration does to an installed database).
   // Nothing to rewrite.
   3: (tables) => tables,
+  // v4 added event_members and task_members, the full member set of an event
+  // or a task. A v1-v3 backup has neither table, only the single member in
+  // events.member_id / tasks.assigned_member_id. Without a rewrite those
+  // assignments would restore into the legacy columns only, so the step adds
+  // one join row per assigned event and task: exactly what the v4 migration
+  // back-fills on an installed database. Rows are only read when they have the
+  // expected shape; anything else is left for validateBackup to reject.
+  4: (tables) => ({
+    ...tables,
+    event_members: backfillMembers(tables.events, 'member_id', 'event_id', tables.event_members),
+    task_members: backfillMembers(tables.tasks, 'assigned_member_id', 'task_id', tables.task_members),
+  }),
+}
+
+/**
+ * Join rows for the v4 upgrade: one { id, parentKey, member_id } per parent
+ * row whose `legacyCol` is a string, after any rows `existing` already holds
+ * (kept as they are). A parent list that is not an array is returned as-is.
+ */
+function backfillMembers(
+  parents: unknown,
+  legacyCol: string,
+  parentKey: 'event_id' | 'task_id',
+  existing: unknown
+): unknown {
+  if (existing !== undefined && !Array.isArray(existing)) return existing
+  const out: unknown[] = Array.isArray(existing) ? [...existing] : []
+  if (!Array.isArray(parents)) return out
+  const seen = new Set(
+    out.filter(isPlainObject).map((r) => JSON.stringify([r[parentKey], r.member_id]))
+  )
+  for (const p of parents) {
+    if (!isPlainObject(p) || typeof p.id !== 'string' || typeof p[legacyCol] !== 'string') continue
+    const pair = JSON.stringify([p.id, p[legacyCol]])
+    if (seen.has(pair)) continue
+    seen.add(pair)
+    const row: Record<string, unknown> = { id: generateId(), [parentKey]: p.id, member_id: p[legacyCol] }
+    if (typeof p.created_at === 'string') {
+      row.created_at = p.created_at
+      row.updated_at = p.created_at
+    }
+    out.push(row)
+  }
+  return out
+}
+
+/** Join tables: the parent column of each, for the duplicate-pair check. */
+const JOIN_PARENT: Readonly<Record<string, 'event_id' | 'task_id'>> = {
+  event_members: 'event_id',
+  task_members: 'task_id',
 }
 
 const quoteIdent = (name: string) => `"${name}"`
@@ -333,6 +386,23 @@ function mergePantryCollisions(rows: BackupRow[]): void {
 }
 
 /**
+ * A join table may name the same (parent, member) pair once (UNIQUE). A
+ * repeated pair carries no extra meaning, so later copies are dropped instead
+ * of failing the restore; the first row (and its id) is kept.
+ */
+function dropDuplicatePairs(rows: BackupRow[], parentKey: 'event_id' | 'task_id'): void {
+  const seen = new Set<string>()
+  const kept = rows.filter((r) => {
+    const k = JSON.stringify([r[parentKey], r.member_id])
+    if (seen.has(k)) return false
+    seen.add(k)
+    return true
+  })
+  rows.length = 0
+  rows.push(...kept)
+}
+
+/**
  * Check a backup (JSON text or an already-parsed object) against the format,
  * the schema version and the live schema, without writing anything. Table and
  * column names are only ever accepted from the whitelist (BACKUP_TABLES plus
@@ -340,7 +410,8 @@ function mergePantryCollisions(rows: BackupRow[]): void {
  * except as a bound parameter. Every value is checked against its column's
  * declared type, plus the rules SQL cannot express (timezone, exdates,
  * reminder range, pantry expiry dates, list types; pantry name_key is
- * recomputed from name and rows that collide are merged); CHECK / NOT NULL / UNIQUE / FK are enforced by SQLite at
+ * recomputed from name and rows that collide are merged; a repeated
+ * event_members / task_members pair is dropped); CHECK / NOT NULL / UNIQUE / FK are enforced by SQLite at
  * import time.
  *
  * Resolves a normalised copy (the parsed input can be dropped right away) and
@@ -418,6 +489,7 @@ export async function validateBackup(d: Driver, input: unknown): Promise<Validat
       rows.push(row)
     }
     if (table === 'pantry_items') mergePantryCollisions(rows)
+    if (has(JOIN_PARENT, table)) dropDuplicatePairs(rows, JOIN_PARENT[table])
     tables[table] = rows
     counts[table] = rows.length
   }
