@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import {
   View,
   Text,
@@ -19,7 +19,7 @@ import { requireAdminAccess, showAdminControls } from '../../lib/pin-guard'
 import { primaryAction } from '../../lib/tasks-segment'
 import { usePinSet } from '../../hooks/useAdminGate'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
+import { useAppTheme, MIN_TAP_TARGET, withAlpha, type Palette } from '../../theme'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { useLayoutWidth } from '../../hooks/useLayoutWidth'
 import { breakpoint as toBreakpoint, getColumns, maxContentWidth, sidePadding } from '../../lib/layout'
@@ -42,6 +42,7 @@ interface RewardsViewProps {
 export function RewardsView({ embedded = false }: RewardsViewProps) {
   const { currentMember, members } = useHousehold()
   const { accent, colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
   const insets = useSafeAreaInsets()
   const bottomInset = embedded ? 0 : insets.bottom
   const [listWidth, onListLayout] = useLayoutWidth()
@@ -235,7 +236,7 @@ export function RewardsView({ embedded = false }: RewardsViewProps) {
                           accessibilityRole="button"
                           accessibilityLabel={`Approve ${rewardTitle(r.reward_id)} for ${memberName(r.member_id)}`}
                         >
-                          <Text style={styles.decisionText}>Approve</Text>
+                          <Text style={[styles.decisionText, { color: colors.textOnSuccess }]}>Approve</Text>
                         </TouchableOpacity>
                         <TouchableOpacity
                           style={[styles.decisionButton, { backgroundColor: colors.danger }]}
@@ -243,7 +244,7 @@ export function RewardsView({ embedded = false }: RewardsViewProps) {
                           accessibilityRole="button"
                           accessibilityLabel={`Reject ${rewardTitle(r.reward_id)} for ${memberName(r.member_id)}`}
                         >
-                          <Text style={styles.decisionText}>Reject</Text>
+                          <Text style={[styles.decisionText, { color: colors.textOnDanger }]}>Reject</Text>
                         </TouchableOpacity>
                       </View>
                     </View>
@@ -315,10 +316,10 @@ export function RewardsView({ embedded = false }: RewardsViewProps) {
   )
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f8f9fa',
+    backgroundColor: colors.background,
   },
   centered: {
     flex: 1,
@@ -332,7 +333,7 @@ const styles = StyleSheet.create({
   },
   balanceLabel: {
     fontSize: 14,
-    color: 'rgba(255,255,255,0.8)',
+    color: withAlpha(colors.textOnAccent, 0.8),
     fontWeight: '500',
   },
   balanceRow: {
@@ -344,7 +345,7 @@ const styles = StyleSheet.create({
   balanceValue: {
     fontSize: 36,
     fontWeight: '800',
-    color: '#fff',
+    color: colors.textOnAccent,
   },
   listWrapper: {
     flex: 1,
@@ -362,7 +363,7 @@ const styles = StyleSheet.create({
     fontSize: 17,
     fontWeight: '700',
     marginBottom: 12,
-    color: '#333',
+    color: colors.textPrimary,
   },
   emptyState: {
     alignItems: 'center',
@@ -371,12 +372,12 @@ const styles = StyleSheet.create({
   emptyTitle: {
     fontSize: 18,
     fontWeight: '600',
-    color: '#333',
+    color: colors.textPrimary,
     marginBottom: 8,
   },
   emptySubtitle: {
     fontSize: 14,
-    color: '#888',
+    color: colors.textSecondary,
     textAlign: 'center',
     paddingHorizontal: 40,
   },
@@ -397,12 +398,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   decisionText: {
-    color: '#fff',
+    color: colors.textOnAccent,
     fontSize: 13,
     fontWeight: '600',
   },
   historyItem: {
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
     borderRadius: 10,
     padding: 14,
     marginBottom: 8,
@@ -416,11 +417,11 @@ const styles = StyleSheet.create({
   historyTitle: {
     fontSize: 15,
     fontWeight: '600',
-    color: '#333',
+    color: colors.textPrimary,
   },
   historyMeta: {
     fontSize: 12,
-    color: '#888',
+    color: colors.textSecondary,
     marginTop: 2,
   },
   statusBadge: {
@@ -453,7 +454,7 @@ const styles = StyleSheet.create({
     elevation: 6,
   },
   createButtonText: {
-    color: '#fff',
+    color: colors.textOnAccent,
     fontSize: 16,
     fontWeight: '700',
   },

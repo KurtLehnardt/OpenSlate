@@ -18,7 +18,7 @@ import { isCompletedToday } from '../../lib/taskDay'
 import { useCompleteTask, useDeleteTask } from '../../hooks/mutations/useTaskMutations'
 import { TaskForm } from '../../components/tasks/TaskForm'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
-import { useAppTheme } from '../../theme'
+import { useAppTheme, readableOnLoose, type Palette } from '../../theme'
 
 const MAX_STAR_ICONS = 5
 const HISTORY_LIMIT = 20
@@ -35,6 +35,7 @@ export default function TaskDetailScreen() {
   const queryClient = useQueryClient()
   const { members, timezone: householdTimezone } = useHousehold()
   const { accent, colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
   const completeTask = useCompleteTask()
   const deleteTask = useDeleteTask()
   const [showEdit, setShowEdit] = useState(false)
@@ -163,7 +164,10 @@ export default function TaskDetailScreen() {
         <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
           {/* Banner */}
           <View style={[styles.banner, { backgroundColor: taskColor }]}>
-            <Text style={styles.bannerTitle} accessibilityRole="header">
+            <Text
+              style={[styles.bannerTitle, { color: readableOnLoose(taskColor) }]}
+              accessibilityRole="header"
+            >
               {task.title}
             </Text>
             <View
@@ -175,7 +179,9 @@ export default function TaskDetailScreen() {
                 <Ionicons key={i} name="star" size={16} color={colors.gold} />
               ))}
               {starValue > MAX_STAR_ICONS && (
-                <Text style={styles.bannerStarOverflow}>x{starValue}</Text>
+                <Text style={[styles.bannerStarOverflow, { color: readableOnLoose(taskColor) }]}>
+                  x{starValue}
+                </Text>
               )}
             </View>
           </View>
@@ -289,7 +295,12 @@ export default function TaskDetailScreen() {
               accessibilityRole="button"
               accessibilityState={{ disabled: completedToday || completeTask.isPending }}
             >
-              <Text style={styles.primaryButtonText}>
+              <Text
+                style={[
+                  styles.primaryButtonText,
+                  !completedToday && { color: colors.textOnTaskComplete },
+                ]}
+              >
                 {completedToday ? 'Completed Today' : 'Mark Done'}
               </Text>
             </TouchableOpacity>
@@ -321,20 +332,20 @@ export default function TaskDetailScreen() {
   )
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
   },
   loadingContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
   },
   errorText: {
     fontSize: 16,
-    color: '#6B7280',
+    color: colors.textSecondary,
     marginBottom: 16,
   },
   backButton: {
@@ -348,7 +359,7 @@ const styles = StyleSheet.create({
   },
   formColumn: {
     paddingHorizontal: 0,
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
   },
   scroll: {
     flex: 1,
@@ -364,7 +375,7 @@ const styles = StyleSheet.create({
   bannerTitle: {
     fontSize: 24,
     fontWeight: '700',
-    color: '#fff',
+    color: colors.textOnAccent,
   },
   bannerStars: {
     flexDirection: 'row',
@@ -375,28 +386,28 @@ const styles = StyleSheet.create({
   bannerStarOverflow: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#fff',
+    color: colors.textOnAccent,
     marginLeft: 4,
   },
   section: {
     paddingHorizontal: 20,
     paddingVertical: 14,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#F3F4F6',
+    borderBottomColor: colors.borderLight,
   },
   sectionLabel: {
     fontSize: 12,
-    color: '#9CA3AF',
+    color: colors.textTertiary,
     marginBottom: 4,
     letterSpacing: 0.5,
   },
   sectionValue: {
     fontSize: 16,
-    color: '#111',
+    color: colors.textPrimary,
   },
   sectionBody: {
     fontSize: 15,
-    color: '#374151',
+    color: colors.textSecondary,
     lineHeight: 22,
   },
   statusRow: {
@@ -405,7 +416,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   statusText: {
-    color: '#6B7280',
+    color: colors.textSecondary,
   },
   memberRow: {
     flexDirection: 'row',
@@ -419,7 +430,7 @@ const styles = StyleSheet.create({
   },
   emptyHistory: {
     fontSize: 15,
-    color: '#9CA3AF',
+    color: colors.textTertiary,
   },
   historyRow: {
     flexDirection: 'row',
@@ -432,12 +443,12 @@ const styles = StyleSheet.create({
   },
   historyWho: {
     fontSize: 15,
-    color: '#111',
+    color: colors.textPrimary,
     fontWeight: '500',
   },
   historyWhen: {
     fontSize: 13,
-    color: '#6B7280',
+    color: colors.textSecondary,
     marginTop: 1,
   },
   historyStars: {
@@ -457,12 +468,12 @@ const styles = StyleSheet.create({
     minHeight: 48,
   },
   primaryButtonText: {
-    color: '#fff',
+    color: colors.textOnAccent,
     fontSize: 16,
     fontWeight: '600',
   },
   deleteButton: {
-    backgroundColor: '#FEE2E2',
+    backgroundColor: colors.dangerLight,
     borderRadius: 10,
     paddingVertical: 14,
     alignItems: 'center',
@@ -470,7 +481,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
   },
   deleteButtonText: {
-    color: '#DC2626',
+    color: colors.dangerText,
     fontSize: 16,
     fontWeight: '600',
   },

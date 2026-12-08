@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   View,
   Text,
@@ -18,7 +18,7 @@ import { getRepos } from '../../lib/db/client'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { ADMIN_ACCESS_EXPIRED_MESSAGE, ADMIN_ACCESS_EXPIRED_TITLE, hasAdminAccessNow } from '../../lib/pin-guard'
 import { createSubmitGuard } from '../../lib/submit-guard'
-import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
+import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme'
 import { useContentStyle } from '../layout/ScreenContainer'
 import { generateId } from '../../lib/utils'
 import {
@@ -75,6 +75,7 @@ type Choice =
 export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
   const { household } = useHousehold()
   const { accent, colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
   const contentStyle = useContentStyle('form')
 
   const [title, setTitle] = useState('')
@@ -259,6 +260,7 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
             value={title}
             onChangeText={setTitle}
             placeholder="e.g. Movie night pick"
+            placeholderTextColor={colors.textTertiary}
             accessibilityLabel="Reward title"
             autoFocus
           />
@@ -269,6 +271,7 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
             value={description}
             onChangeText={setDescription}
             placeholder="Optional description"
+            placeholderTextColor={colors.textTertiary}
             accessibilityLabel="Reward description"
             multiline
             numberOfLines={3}
@@ -409,10 +412,10 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
   )
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F8F9FA',
+    backgroundColor: colors.background,
   },
   header: {
     flexDirection: 'row',
@@ -422,8 +425,8 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'ios' ? 16 : 12,
     paddingBottom: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#E0E0E0',
-    backgroundColor: '#FFF',
+    borderBottomColor: colors.border,
+    backgroundColor: colors.surface,
   },
   headerButton: {
     minWidth: MIN_TAP_TARGET,
@@ -434,18 +437,18 @@ const styles = StyleSheet.create({
   headerTitle: {
     fontSize: 17,
     fontWeight: '600',
-    color: '#1A1A1A',
+    color: colors.textPrimary,
   },
   cancelText: {
     fontSize: 16,
-    color: '#666',
+    color: colors.textSecondary,
   },
   saveText: {
     fontSize: 16,
     fontWeight: '600',
   },
   saveTextDisabled: {
-    color: '#CCC',
+    color: colors.textTertiary,
   },
   form: {
     flex: 1,
@@ -457,18 +460,19 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#333',
+    color: colors.textPrimary,
     marginBottom: 6,
     marginTop: 16,
   },
   input: {
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 12,
     fontSize: 16,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: colors.border,
+    color: colors.textPrimary,
     minHeight: MIN_TAP_TARGET,
   },
   textArea: {
@@ -491,11 +495,11 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 2,
     borderColor: 'transparent',
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
   },
   iconLabel: {
     fontSize: 12,
-    color: '#333',
+    color: colors.textPrimary,
     textAlign: 'center',
   },
   pictureButton: {
@@ -507,7 +511,7 @@ const styles = StyleSheet.create({
     minHeight: MIN_TAP_TARGET,
     borderRadius: 10,
     borderWidth: 1,
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
   },
   pictureButtonText: {
     fontSize: 16,
@@ -532,7 +536,7 @@ const styles = StyleSheet.create({
   },
   removeText: {
     fontSize: 16,
-    color: '#B91C1C',
+    color: colors.dangerText,
   },
   stepper: {
     flexDirection: 'row',
@@ -543,23 +547,23 @@ const styles = StyleSheet.create({
     width: MIN_TAP_TARGET,
     height: MIN_TAP_TARGET,
     borderRadius: 22,
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: colors.border,
     justifyContent: 'center',
     alignItems: 'center',
   },
   costInput: {
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: colors.border,
     paddingHorizontal: 14,
     minHeight: MIN_TAP_TARGET,
     minWidth: 80,
     fontSize: 16,
     textAlign: 'center',
-    color: '#1A1A1A',
+    color: colors.textPrimary,
   },
   presetRow: {
     flexDirection: 'row',
@@ -572,17 +576,17 @@ const styles = StyleSheet.create({
     gap: 4,
     paddingHorizontal: 14,
     borderRadius: 20,
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: colors.border,
     minHeight: MIN_TAP_TARGET,
   },
   presetText: {
     fontSize: 14,
-    color: '#333',
+    color: colors.textPrimary,
     fontWeight: '600',
   },
   presetTextSelected: {
-    color: '#FFF',
+    color: colors.textOnAccent,
   },
 })

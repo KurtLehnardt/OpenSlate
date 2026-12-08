@@ -19,7 +19,7 @@ import { TwoPane, useTwoPane } from '../../../components/layout/TwoPane';
 import { useContentStyle } from '../../../components/layout/ScreenContainer';
 import { DETAIL_MIN_WIDTH } from '../../../lib/layout';
 import { resolveSelection, selectionAfterDelete } from '../../../lib/selection';
-import { useAppTheme } from '../../../theme';
+import { useAppTheme, type Palette } from '../../../theme';
 import { ChipSelect } from '../../../components/ui/ChipSelect';
 import {
   DEFAULT_LIST_TYPE,
@@ -80,6 +80,7 @@ function ListsMaster({
   hasAnyList,
 }: ListsMasterProps) {
   const { accent, colors } = useAppTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const contentStyle = useContentStyle('list');
   const { isSplit } = useTwoPane();
 
@@ -171,6 +172,8 @@ interface ListsDetailPaneProps {
  * mounted, so phones and unsplit iPads behave as plain push navigation.
  */
 function ListsDetailPane({ ids, isLoading, selectedId, everSplit, onDeleted }: ListsDetailPaneProps) {
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const { isSplit } = useTwoPane();
   const activeId = isSplit || everSplit ? resolveSelection(ids, selectedId) : null;
 
@@ -198,6 +201,7 @@ export default function ListsScreen() {
   const { data: lists, isLoading, refetch } = useListsQuery();
   const createList = useCreateList();
   const { accent, colors } = useAppTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const [showNewList, setShowNewList] = useState(false);
   const [newListName, setNewListName] = useState('');
   const [newListType, setNewListType] = useState<ListType>(DEFAULT_LIST_TYPE);
@@ -293,6 +297,7 @@ export default function ListsScreen() {
               value={newListName}
               onChangeText={setNewListName}
               placeholder="List name"
+              placeholderTextColor={colors.textTertiary}
               accessibilityLabel="List name"
               autoFocus
               onSubmitEditing={handleCreateList}
@@ -334,14 +339,14 @@ export default function ListsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#F8F9FA',
+    backgroundColor: colors.background,
   },
   container: {
     flex: 1,
-    backgroundColor: '#F8F9FA',
+    backgroundColor: colors.background,
   },
   listContent: {
     paddingVertical: 8,
@@ -358,11 +363,11 @@ const styles = StyleSheet.create({
   emptyText: {
     fontSize: 18,
     fontWeight: '600',
-    color: '#999',
+    color: colors.textTertiary,
   },
   emptySubtext: {
     fontSize: 14,
-    color: '#BBB',
+    color: colors.textTertiary,
     marginTop: 4,
   },
   fab: {
@@ -374,7 +379,7 @@ const styles = StyleSheet.create({
     borderRadius: 28,
     justifyContent: 'center',
     alignItems: 'center',
-    shadowColor: '#000',
+    shadowColor: colors.black,
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.25,
     shadowRadius: 5,
@@ -383,18 +388,18 @@ const styles = StyleSheet.create({
   },
   fabText: {
     fontSize: 28,
-    color: '#FFF',
+    color: colors.textOnAccent,
     fontWeight: '300',
     marginTop: -2,
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.4)',
+    backgroundColor: colors.overlay,
     justifyContent: 'center',
     alignItems: 'center',
   },
   modalContent: {
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderRadius: 16,
     padding: 24,
     width: '85%',
@@ -403,23 +408,24 @@ const styles = StyleSheet.create({
   modalTitle: {
     fontSize: 18,
     fontWeight: '600',
-    color: '#1A1A1A',
+    color: colors.textPrimary,
     marginBottom: 16,
   },
   modalInput: {
-    backgroundColor: '#F8F9FA',
+    backgroundColor: colors.background,
     borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 12,
     fontSize: 16,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: colors.border,
+    color: colors.textPrimary,
     minHeight: 44,
   },
   modalLabel: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#666',
+    color: colors.textSecondary,
     marginTop: 16,
     marginBottom: 8,
   },
@@ -441,11 +447,11 @@ const styles = StyleSheet.create({
   },
   modalButtonCancel: {
     fontSize: 16,
-    color: '#666',
+    color: colors.textSecondary,
   },
   modalButtonPrimaryText: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#FFF',
+    color: colors.textOnAccent,
   },
 });
