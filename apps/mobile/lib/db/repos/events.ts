@@ -5,11 +5,12 @@
  */
 import type { Driver, SqlValue } from '../driver'
 import { emit } from '../bus'
-import { decodeRow, decodeRows, encodeRow, type EventRecord } from '../rows'
+import { decodeRow, encodeRow, type EventRecord } from '../rows'
 import { assertWallClock } from '../../wallclock'
 import { generateId } from '../../utils'
 import { isMealSlot, mealEventTimes, mealSlotTime } from '../../meal-event-time'
-import type { EventMember, EventView, EventsRepo, Patch } from './types'
+import { EVENT_ASSIGNEES as A, assignedMembersSql, decodeAssigned, memberSetFromInput, normaliseMemberIds, writeMembers } from './assignees'
+import type { EventMember, EventView, EventWithMembers, EventsRepo, Patch } from './types'
 
 type Raw = Record<string, unknown>
 
@@ -31,16 +32,31 @@ const normaliseExdates = (xs: readonly string[]) => [...new Set(xs)].sort()
 /** Range filter: overlaps [start, end), a zero-length event when start <= start_time < end. */
 const OVERLAPS = `(e.start_time < ? AND (e.start_time >= ? OR (e.end_time IS NOT NULL AND e.end_time > ?)))`
 
+/** Every event column plus its members (one correlated subquery, so a list stays one query). */
+const SELECT_WITH_MEMBERS = `SELECT p.*, ${assignedMembersSql(A)} AS assigned FROM events p`
+
+function withMembers(raw: Raw): EventWithMembers {
+  return { ...decodeRow('events', raw), memberIds: decodeAssigned(raw.assigned, raw.member_id as string | null).map((m) => m.id) }
+}
+
 function toView(raw: Raw): EventView {
   const member: EventMember | null =
     raw.m_id == null ? null : { id: raw.m_id as string, name: raw.m_name as string, color: raw.m_color as string }
-  return { ...decodeRow('events', raw), member }
+  const members = decodeAssigned(raw.assigned, raw.member_id as string | null, member)
+  return { ...decodeRow('events', raw), member, memberIds: members.map((m) => m.id), members }
+}
+
+/** The columns of a create/patch, without the member set (which is not a column). */
+function columnsOnly<T extends { memberIds?: unknown }>(input: T): Omit<T, 'memberIds'> {
+  const rest = { ...input }
+  delete rest.memberIds
+  return rest
 }
 
 export function createEventsRepo(d: Driver): EventsRepo {
-  const get = async (id: string): Promise<EventRecord | null> => {
-    const raw = await d.get<Raw>('SELECT * FROM events WHERE id = ?', [id])
-    return raw ? decodeRow('events', raw) : null
+  const get = async (id: string): Promise<EventWithMembers | null> => {
+    const raw = await d.get<Raw>(`${SELECT_WITH_MEMBERS} WHERE p.id = ?`, [id])
+    return raw ? withMembers(raw) : null
   }
 
   return {
@@ -48,48 +64,96 @@ export function createEventsRepo(d: Driver): EventsRepo {
 
     async create(input) {
       assertEventTimes(input)
+      if (input.memberIds != null) normaliseMemberIds(input.memberIds)
       const exdates = input.exdates ? normaliseExdates(input.exdates) : undefined
-      const row = encodeRow('events', { ...input, exdates, id: input.id ?? generateId() } as Partial<EventRecord>)
+      const members = memberSetFromInput(input, input.member_id, undefined)
+      const fields = columnsOnly(input)
+      // The legacy column is written by writeMembers, after the row exists.
+      if (members !== undefined) delete (fields as Partial<EventRecord>).member_id
+      const row = encodeRow('events', { ...fields, exdates, id: input.id ?? generateId() } as Partial<EventRecord>)
       const cols = Object.keys(row)
-      await d.run(
-        `INSERT INTO events (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`,
-        cols.map((c) => row[c])
-      )
+      await d.tx(async (t) => {
+        await t.run(
+          `INSERT INTO events (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`,
+          cols.map((c) => row[c])
+        )
+        if (members !== undefined && members.length > 0) await writeMembers(t, A, row.id as string, members)
+      })
       emit('events')
+      if (members !== undefined && members.length > 0) emit('event_members')
       return (await get(row.id as string))!
     },
 
-    async update(id, patch: Patch<EventRecord>) {
+    async update(id, patch: Patch<EventWithMembers>) {
       assertEventTimes(patch)
-      const rest: Partial<EventRecord> = { ...patch }
+      if (patch.memberIds != null) normaliseMemberIds(patch.memberIds)
+      const rest: Partial<EventRecord> = columnsOnly(patch)
       delete (rest as { id?: string }).id
       delete (rest as { created_at?: string }).created_at
       delete rest.updated_at
       if (rest.exdates) rest.exdates = normaliseExdates(rest.exdates)
+      const touchesMembers = patch.memberIds != null || patch.member_id !== undefined
+      // writeMembers owns the legacy column whenever the set is written.
+      const legacy = rest.member_id
+      delete rest.member_id
       const row = encodeRow('events', rest)
       const cols = Object.keys(row)
-      if (cols.length === 0) return get(id)
-      const res = await d.run(`UPDATE events SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, [
-        ...cols.map((c) => row[c]),
-        id,
-      ])
-      if (res.changes === 0) return null
-      emit('events')
+      if (cols.length === 0 && !touchesMembers) return get(id)
+      const outcome = await d.tx(async (t) => {
+        const current = await t.get<{ member_id: string | null }>('SELECT member_id FROM events WHERE id = ?', [id])
+        if (!current) return null
+        let rowChanged = false
+        if (cols.length > 0) {
+          await t.run(`UPDATE events SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, [
+            ...cols.map((c) => row[c]),
+            id,
+          ])
+          rowChanged = true
+        }
+        const members = touchesMembers ? memberSetFromInput(patch, legacy, current.member_id) : undefined
+        const membersChanged = members !== undefined && (await writeMembers(t, A, id, members))
+        return { rowChanged, membersChanged }
+      })
+      if (!outcome) return null
+      if (outcome.rowChanged || outcome.membersChanged) emit('events')
+      if (outcome.membersChanged) emit('event_members')
+      return get(id)
+    },
+
+    async setMembers(id, memberIds) {
+      const ids = normaliseMemberIds(memberIds)
+      const changed = await d.tx(async (t) => {
+        if (!(await t.get('SELECT 1 FROM events WHERE id = ?', [id]))) return null
+        return writeMembers(t, A, id, ids)
+      })
+      if (changed === null) return null
+      if (changed) {
+        emit('events')
+        emit('event_members')
+      }
       return get(id)
     },
 
     async remove(id) {
-      // Overrides go with their master (recurrence_parent_id ON DELETE CASCADE).
+      // Overrides go with their master (recurrence_parent_id ON DELETE CASCADE),
+      // and member rows with their event (event_members ON DELETE CASCADE).
       const res = await d.run('DELETE FROM events WHERE id = ?', [id])
-      if (res.changes > 0) emit('events')
+      if (res.changes > 0) {
+        emit('events')
+        emit('event_members')
+      }
       return res.changes > 0
     },
 
-    async list(householdId) {
-      const raws = await d.all<Raw>('SELECT * FROM events WHERE household_id = ? ORDER BY created_at DESC, id', [
-        householdId,
-      ])
-      return decodeRows('events', raws)
+    async list(householdId, opts) {
+      const memberId = opts?.memberId
+      const raws = await d.all<Raw>(
+        `${SELECT_WITH_MEMBERS} WHERE p.household_id = ?${
+          memberId === undefined ? '' : ' AND EXISTS (SELECT 1 FROM event_members j WHERE j.event_id = p.id AND j.member_id = ?)'
+        } ORDER BY p.created_at DESC, p.id`,
+        memberId === undefined ? [householdId] : [householdId, memberId]
+      )
+      return raws.map(withMembers)
     },
 
     async listRange(householdId, start, end) {
@@ -107,7 +171,7 @@ export function createEventsRepo(d: Driver): EventsRepo {
         end, start, start, // overrides in range
       ]
       const raws = await d.all<Raw>(
-        `SELECT e.*, m.id AS m_id, m.name AS m_name, m.color AS m_color
+        `SELECT e.*, m.id AS m_id, m.name AS m_name, m.color AS m_color, ${assignedMembersSql(A, 'e')} AS assigned
            FROM events e
            LEFT JOIN members m ON m.id = e.member_id
           WHERE e.household_id = ?
@@ -143,19 +207,18 @@ export function createEventsRepo(d: Driver): EventsRepo {
           masterId,
           occurrenceStart,
         ])
-        const updated = await t.get<Raw>('SELECT * FROM events WHERE id = ?', [masterId])
-        return decodeRow('events', updated!)
+        const updated = await t.get<Raw>(`${SELECT_WITH_MEMBERS} WHERE p.id = ?`, [masterId])
+        return withMembers(updated!)
       })
       if (result) emit('events')
       return result
     },
 
     async listSeriesOverrides(seriesId) {
-      const raws = await d.all<Raw>(
-        'SELECT * FROM events WHERE recurrence_parent_id = ? ORDER BY original_start, id',
-        [seriesId]
-      )
-      return decodeRows('events', raws)
+      const raws = await d.all<Raw>(`${SELECT_WITH_MEMBERS} WHERE p.recurrence_parent_id = ? ORDER BY p.original_start, p.id`, [
+        seriesId,
+      ])
+      return raws.map(withMembers)
     },
 
     async removeSeriesOverridesFrom(seriesId, fromWallClock) {
@@ -202,7 +265,7 @@ export function createEventsRepo(d: Driver): EventsRepo {
         const raw = await t.get<Raw>('SELECT * FROM events WHERE meal_id = ?', [mealId])
         // updated_at moves only when a column really changed (the sync trigger's guard).
         changed = !before || JSON.stringify(before) !== JSON.stringify(raw)
-        return decodeRow('events', raw!)
+        return withMembers((await t.get<Raw>(`${SELECT_WITH_MEMBERS} WHERE p.id = ?`, [raw!.id as string]))!)
       })
       if (result && changed) emit('events')
       return result

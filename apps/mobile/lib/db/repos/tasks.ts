@@ -3,7 +3,8 @@ import { emit } from '../bus'
 import type { TaskCompletionRecord, TaskRecord } from '../rows'
 import { generateId } from '../../utils'
 import { insertCompletion, normalizeInstant } from './task-completions'
-import type { TasksRepo } from './types'
+import { TASK_ASSIGNEES as A, assignedMembersSql, decodeAssigned, memberSetFromInput, normaliseMemberIds, writeMembers } from './assignees'
+import type { TaskWithMembers, TasksRepo } from './types'
 
 const COLUMNS = 'id, household_id, assigned_member_id, title, description, category, recurrence, star_value, created_at, updated_at'
 
@@ -12,7 +13,19 @@ const WRITABLE = ['household_id', 'assigned_member_id', 'title', 'description', 
 
 const COMPLETION_COLUMNS = ['id', 'task_id', 'member_id', 'completed_at', 'stars_earned', 'created_at', 'updated_at'] as const
 
-type JoinedRow = TaskRecord & { [K in (typeof COMPLETION_COLUMNS)[number] as `c_${K}`]: TaskCompletionRecord[K] | null }
+/** The task's members as JSON (assignedMembersSql); the alias must be `t`. */
+const ASSIGNED = `${assignedMembersSql(A, 't')} AS assigned`
+
+const MEMBER_FILTER = ' AND EXISTS (SELECT 1 FROM task_members j WHERE j.task_id = t.id AND j.member_id = ?)'
+
+type WithAssigned = TaskRecord & { assigned: string | null }
+
+function withMembers(row: WithAssigned): TaskWithMembers {
+  const { assigned, ...task } = row
+  return { ...task, memberIds: decodeAssigned(assigned, task.assigned_member_id).map((m) => m.id) }
+}
+
+type JoinedRow = WithAssigned & { [K in (typeof COMPLETION_COLUMNS)[number] as `c_${K}`]: TaskCompletionRecord[K] | null }
 
 function pick(input: object, keys: readonly string[]): [string[], (string | number | null)[]] {
   const cols: string[] = []
@@ -28,11 +41,18 @@ function pick(input: object, keys: readonly string[]): [string[], (string | numb
 
 export function createTasksRepo(d: Driver): TasksRepo {
   const repo: TasksRepo = {
-    get: (id) => d.get<TaskRecord>(`SELECT ${COLUMNS} FROM tasks WHERE id = ?`, [id]),
+    async get(id) {
+      const row = await d.get<WithAssigned>(`SELECT ${COLUMNS}, ${ASSIGNED} FROM tasks t WHERE id = ?`, [id])
+      return row ? withMembers(row) : null
+    },
 
     async create(input) {
       const id = input.id ?? generateId()
-      const [cols, vals] = pick(input, WRITABLE)
+      if (input.memberIds != null) normaliseMemberIds(input.memberIds)
+      const members = memberSetFromInput(input, input.assigned_member_id, undefined)
+      // The legacy column is written by writeMembers, after the row exists.
+      const writable = members === undefined ? WRITABLE : WRITABLE.filter((k) => k !== 'assigned_member_id')
+      const [cols, vals] = pick(input, writable)
       // created_at / updated_at only when given; the schema defaults them.
       for (const k of ['created_at', 'updated_at'] as const) {
         const v = (input as Partial<TaskRecord>)[k]
@@ -41,21 +61,54 @@ export function createTasksRepo(d: Driver): TasksRepo {
           vals.push(normalizeInstant(v, k))
         }
       }
-      await d.run(
-        `INSERT INTO tasks (id, ${cols.join(', ')}) VALUES (?, ${cols.map(() => '?').join(', ')})`,
-        [id, ...vals]
-      )
+      await d.tx(async (t) => {
+        await t.run(
+          `INSERT INTO tasks (id, ${cols.join(', ')}) VALUES (?, ${cols.map(() => '?').join(', ')})`,
+          [id, ...vals]
+        )
+        if (members !== undefined && members.length > 0) await writeMembers(t, A, id, members)
+      })
       emit('tasks')
+      if (members !== undefined && members.length > 0) emit('task_members')
       return (await repo.get(id))!
     },
 
-    /** Undefined fields in the patch are left alone; null clears a nullable column. */
+    /**
+     * Undefined fields in the patch are left alone; null clears a nullable
+     * column. memberIds / assigned_member_id follow the rules on TasksRepo.
+     */
     async update(id, patch) {
-      const [cols, vals] = pick(patch, WRITABLE)
-      if (cols.length === 0) return repo.get(id)
-      const { changes } = await d.run(`UPDATE tasks SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, [...vals, id])
-      if (changes === 0) return null
-      emit('tasks')
+      if (patch.memberIds != null) normaliseMemberIds(patch.memberIds)
+      const touchesMembers = patch.memberIds != null || patch.assigned_member_id !== undefined
+      const [cols, vals] = pick(patch, WRITABLE.filter((k) => k !== 'assigned_member_id'))
+      if (cols.length === 0 && !touchesMembers) return repo.get(id)
+      const outcome = await d.tx(async (t) => {
+        const current = await t.get<{ assigned_member_id: string | null }>('SELECT assigned_member_id FROM tasks WHERE id = ?', [id])
+        if (!current) return null
+        if (cols.length > 0) {
+          await t.run(`UPDATE tasks SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, [...vals, id])
+        }
+        const members = touchesMembers ? memberSetFromInput(patch, patch.assigned_member_id, current.assigned_member_id) : undefined
+        const membersChanged = members !== undefined && (await writeMembers(t, A, id, members))
+        return { rowChanged: cols.length > 0, membersChanged }
+      })
+      if (!outcome) return null
+      if (outcome.rowChanged || outcome.membersChanged) emit('tasks')
+      if (outcome.membersChanged) emit('task_members')
+      return repo.get(id)
+    },
+
+    async setMembers(id, memberIds) {
+      const ids = normaliseMemberIds(memberIds)
+      const changed = await d.tx(async (t) => {
+        if (!(await t.get('SELECT 1 FROM tasks WHERE id = ?', [id]))) return null
+        return writeMembers(t, A, id, ids)
+      })
+      if (changed === null) return null
+      if (changed) {
+        emit('tasks')
+        emit('task_members')
+      }
       return repo.get(id)
     },
 
@@ -69,29 +122,45 @@ export function createTasksRepo(d: Driver): TasksRepo {
       if (changes === 0) return false
       emit('tasks')
       emit('task_completions')
+      emit('task_members') // member rows cascade with the task
       return true
     },
 
-    list: (householdId) =>
-      d.all<TaskRecord>(`SELECT ${COLUMNS} FROM tasks WHERE household_id = ? ORDER BY created_at DESC, id`, [householdId]),
+    async list(householdId, opts) {
+      const memberId = opts?.memberId
+      const rows = await d.all<WithAssigned>(
+        `SELECT ${COLUMNS}, ${ASSIGNED} FROM tasks t WHERE household_id = ?${memberId === undefined ? '' : MEMBER_FILTER}
+          ORDER BY created_at DESC, id`,
+        memberId === undefined ? [householdId] : [householdId, memberId]
+      )
+      return rows.map(withMembers)
+    },
 
     async listWithCompletions(householdId, opts) {
       const since = opts?.completionsSinceIso === undefined ? undefined : normalizeInstant(opts.completionsSinceIso, 'completionsSinceIso')
+      const memberId = opts?.memberId
+      const params: string[] = []
+      if (since !== undefined) params.push(since)
+      params.push(householdId)
+      if (memberId !== undefined) params.push(memberId)
       const rows = await d.all<JoinedRow>(
-        `SELECT ${COLUMNS.split(', ').map((c) => `t.${c}`).join(', ')},
+        `SELECT ${COLUMNS.split(', ').map((c) => `t.${c}`).join(', ')}, ${ASSIGNED},
                 ${COMPLETION_COLUMNS.map((c) => `c.${c} AS c_${c}`).join(', ')}
            FROM tasks t
            LEFT JOIN task_completions c ON c.task_id = t.id${since === undefined ? '' : ' AND c.completed_at >= ?'}
-          WHERE t.household_id = ?
+          WHERE t.household_id = ?${memberId === undefined ? '' : MEMBER_FILTER}
           ORDER BY t.created_at DESC, t.id, c.completed_at DESC, c.id`,
-        since === undefined ? [householdId] : [since, householdId]
+        params
       )
-      const out: (TaskRecord & { completions: TaskCompletionRecord[] })[] = []
+      const out: (TaskWithMembers & { completions: TaskCompletionRecord[] })[] = []
       let current: (typeof out)[number] | undefined
       for (const row of rows) {
         if (!current || current.id !== row.id) {
-          const { id, household_id, assigned_member_id, title, description, category, recurrence, star_value, created_at, updated_at } = row
-          current = { id, household_id, assigned_member_id, title, description, category, recurrence, star_value, created_at, updated_at, completions: [] }
+          const { id, household_id, assigned_member_id, title, description, category, recurrence, star_value, created_at, updated_at, assigned } = row
+          current = {
+            ...withMembers({ id, household_id, assigned_member_id, title, description, category, recurrence, star_value, created_at, updated_at, assigned }),
+            completions: [],
+          }
           out.push(current)
         }
         if (row.c_id !== null) {
