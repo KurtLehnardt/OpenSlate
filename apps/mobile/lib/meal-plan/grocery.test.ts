@@ -1,4 +1,5 @@
-import { planMeals, type PlannerRecipe } from '@skylite/shared'
+import { ingredientMatchKey, planMeals, type PlannerRecipe } from '@skylite/shared'
+import { realIngredientLines } from '../../../../packages/shared/src/__tests__/fixtures/ingredient-lines'
 import { describe, expect, it } from 'vitest'
 import { groceryAdditions, type GroceryInput, type GroceryResult } from './grocery'
 
@@ -67,7 +68,7 @@ describe('pantry', () => {
 
   it('a pantry that covers everything gives an empty list, not an error', () => {
     const res = run({ recipes: [r], pantry: [{ name: 'Flour' }, { name: 'Eggs' }, { name: 'Onion' }] })
-    expect(res).toEqual({ ok: true, additions: [], lines: [], skipped: [] })
+    expect(res).toEqual({ ok: true, additions: [], lines: [], skipped: [], unparseable: [] })
   })
 
   it('uses the coverage rule: salt does not cover kosher salt, kosher salt covers salt', () => {
@@ -83,7 +84,7 @@ describe('pantry', () => {
   })
 
   it('no meals gives an empty list', () => {
-    expect(run({ recipes: [] })).toEqual({ ok: true, additions: [], lines: [], skipped: [] })
+    expect(run({ recipes: [] })).toEqual({ ok: true, additions: [], lines: [], skipped: [], unparseable: [] })
   })
 })
 
@@ -157,6 +158,38 @@ describe('unparseable and optional lines', () => {
   })
 })
 
+describe('unparseable lines and section headings', () => {
+  it('lists lines that name no ingredient, once per recipe, and does not add them', () => {
+    const a = recipe('a', ['1 lb and 4 oz', '2 onions', '!!!', '1 lb and 4 oz'])
+    const res = run({ recipes: [a, a, recipe('b', ['!!!'])] })
+    expect(res).toMatchObject({
+      ok: true,
+      lines: ['4 onions'],
+      unparseable: [
+        { recipeId: 'a', line: '1 lb and 4 oz' },
+        { recipeId: 'a', line: '!!!' },
+        { recipeId: 'b', line: '!!!' },
+      ],
+    })
+  })
+
+  it.each(['For the sauce:', 'for the sauce', 'Sauce', 'SAUCE:', '**Dough**', '-- Topping --', 'To serve', 'Marinade:', 'For the crust'])(
+    'the heading %j never becomes a list line, and is not reported as unparseable',
+    (heading) => {
+      const res = run({ recipes: [recipe('a', [heading, '2 onions', 'For the sauce:', 'Sauce'])] })
+      expect(res).toMatchObject({ ok: true, lines: ['2 onions'], unparseable: [] })
+    }
+  )
+
+  it('a real sauce ingredient is still bought', () => {
+    expect(lines({ recipes: [recipe('a', ['1 cup tomato sauce', 'For the sauce:', '2 tbsp hot sauce'])] })).toEqual(['2 tbsp hot sauce', '1 cup tomato sauce'])
+  })
+
+  it('no unparseable lines gives an empty array', () => {
+    expect(run({ recipes: [recipe('a', ['2 onions'])] })).toMatchObject({ unparseable: [] })
+  })
+})
+
 describe('the target list', () => {
   const r = recipe('a', ['2 eggs'])
 
@@ -204,11 +237,33 @@ describe('items already on the list', () => {
     const got = res.ok ? res.lines : []
     expect(got).not.toContain(blocked)
     expect(got).toHaveLength(2)
-    expect(res).toMatchObject({ ok: true, skipped: [{ reason: 'on_list' }] })
+    expect(res).toMatchObject({ ok: true, skipped: [{ reason: 'on_list', existing: [existing.text] }] })
   })
 
   it('leaves the rest of the recipe to be added', () => {
     expect(lines({ recipes: [r], items: [item('flour'), item('eggs')] })).toEqual(['1 can diced tomatoes'])
+  })
+
+  it.each([
+    ['list says less than needed', [item('2 cups flour')], [recipe('a', ['3 cups flour'])], ['3 cups flour'], ['2 cups flour']],
+    ['needs merged over two recipes', [item('2 cups flour')], [recipe('a', ['2 cups flour']), recipe('b', ['1 cup flour'])], ['3 cups flour'], ['2 cups flour']],
+    ['an unquantified list item', [item('flour')], [recipe('a', ['3 cups flour'])], ['3 cups flour'], ['flour']],
+    ['two list items for one ingredient', [item('1 cup flour'), item('Flour, sifted')], [recipe('a', ['3 cups flour'])], ['3 cups flour'], ['1 cup flour', 'Flour, sifted']],
+    ['list says more than needed', [item('5 cups flour')], [recipe('a', ['3 cups flour'])], ['3 cups flour'], ['5 cups flour']],
+    ['amounts that cannot merge', [item('rice')], [recipe('a', ['1 cup rice']), recipe('b', ['1 package rice'])], ['1 cup rice', '1 package rice'], ['rice']],
+  ])('a shortfall is reported, not lost: %s', (_name, items, recipes, needed, existing) => {
+    const res = run({ recipes, items })
+    expect(res).toMatchObject({ ok: true, additions: [], lines: [], skipped: [{ key: expect.any(String), reason: 'on_list', needed, existing }] })
+  })
+
+  it('does not top up the existing item', () => {
+    const res = run({ recipes: [recipe('a', ['3 cups flour'])], items: [item('2 cups flour')] })
+    expect(res.ok && res.additions).toEqual([])
+  })
+
+  it('a staple skip carries no needed or existing', () => {
+    const res = run({ recipes: [recipe('a', ['1 tsp salt'])], staples: ['salt'] })
+    expect(res.ok && res.skipped).toEqual([{ key: 'salt', name: 'salt', reason: 'staple' }])
   })
 
   it('a checked item (already bought) does not block a new line', () => {
@@ -239,6 +294,7 @@ describe('never adds a duplicate', () => {
       additions: [],
       lines: [],
       skipped: expect.arrayContaining([expect.objectContaining({ reason: 'on_list' })]),
+      unparseable: [],
     })
   })
 
@@ -252,6 +308,42 @@ describe('never adds a duplicate', () => {
   it('the same meal twice is merged, not listed twice', () => {
     const r = recipe('a', ['1 cup flour'])
     expect(lines({ recipes: [r, r] })).toEqual(['2 cups flour'])
+  })
+})
+
+describe('idempotent over many real recipe lines', () => {
+  const LINES = realIngredientLines()
+  const chunks = (per: number): PlannerRecipe[] => {
+    const out: PlannerRecipe[] = []
+    for (let i = 0; i < LINES.length; i += per) out.push(recipe(`r${i}`, LINES.slice(i, i + per), 2))
+    return out
+  }
+
+  it.each([
+    ['small recipes, household 4', 8, 4],
+    ['small recipes, household as written', 8, null],
+    ['one huge merged list, household 3', 400, 3],
+  ])('%s: the second run adds nothing', (_name, per, householdSize) => {
+    const recipes = chunks(per)
+    const meals = recipes.map((r) => ({ recipe: r }))
+    const first = groceryAdditions({ meals, pantry: [], householdSize, list: SHOPPING, items: [] })
+    if (!first.ok) throw new Error('first run failed')
+    expect(LINES.length).toBeGreaterThan(10_000)
+    expect(first.lines.length).toBeGreaterThan(1000)
+    // Put the lines on the list exactly as P6 will: one unchecked item per line.
+    const items = first.lines.map((text) => item(text))
+    const second = groceryAdditions({ meals, pantry: [], householdSize, list: SHOPPING, items })
+    expect(second).toMatchObject({ ok: true, additions: [], lines: [] })
+    // And with another household size: the key decides, not the amount.
+    const third = groceryAdditions({ meals, pantry: [], householdSize: 9, list: SHOPPING, items })
+    expect(third).toMatchObject({ ok: true, additions: [], lines: [] })
+  })
+
+  it('every list line reads back as its own key', () => {
+    const first = groceryAdditions({ meals: chunks(8).map((r) => ({ recipe: r })), pantry: [], householdSize: 3, list: SHOPPING, items: [] })
+    if (!first.ok) throw new Error('first run failed')
+    const bad = first.additions.filter((a) => ingredientMatchKey(a.text) !== a.key).map((a) => a.text)
+    expect(bad.slice(0, 20)).toEqual([])
   })
 })
 

@@ -90,6 +90,20 @@ export interface GrocerySkip {
   /** Ingredient name as written in the first recipe that needs it. */
   name: string
   reason: 'staple' | 'on_list'
+  /**
+   * What the meals need, as list lines ("3 cups flour"). Only for reason
+   * 'on_list'. When the list already says less, #80 can show "need 3 cups, list
+   * says 2 cups". Nothing is added or topped up automatically.
+   */
+  needed?: string[]
+  /** The text of the unchecked list items that cover the ingredient ("2 cups flour"). Only for reason 'on_list'. */
+  existing?: string[]
+}
+
+/** A recipe line that could not be read as an ingredient (it names nothing). Never added to the list. */
+export interface GroceryUnparseable {
+  recipeId: string
+  line: string
 }
 
 export type GroceryErrorCode = 'list_missing' | 'list_not_shopping'
@@ -110,6 +124,8 @@ export type GroceryResult =
       lines: string[]
       /** Ingredients left out because a staple or an unchecked list item covers them. Pantry-covered ones are not listed. */
       skipped: GrocerySkip[]
+      /** Lines of the recipes that name no ingredient ("1 lb and 4 oz", "!!!"), once per recipe. Section headings ("For the sauce:") are not listed: they are not lines at all. */
+      unparseable: GroceryUnparseable[]
     }
   | { ok: false; error: GroceryError }
 
@@ -121,6 +137,9 @@ export type GroceryResult =
  * Duplicates: an ingredient is left out when an UNCHECKED item of the list has
  * the same match key (`ingredientMatchKey`, so "Flour" matches "2 cups flour
  * sifted"). The existing item is not topped up: it already says "buy flour".
+ * It is not silent either: the skip carries `needed` (what the meals need) and
+ * `existing` (what the list says), so a shortfall (list says 2 cups, meals
+ * need 3) can be shown. The caller decides what to do about it.
  * Because the lines this returns end up on the list, running it again with the
  * updated list adds nothing (P6 relies on that to stay idempotent). A checked
  * item means it was bought, so a new line is allowed.
@@ -148,39 +167,50 @@ export function groceryAdditions(input: GroceryInput): GroceryResult {
   const staples = (input.staples ?? []).filter((s): s is string => typeof s === 'string' && s.trim() !== '')
   const isStaple = (m: CoverageLine) => staples.some((s) => pantryCoversIngredient(s, m.line))
 
-  const onList = new Set<string>()
+  // Unchecked items on the list, by match key: their text, for the shortfall report.
+  const onList = new Map<string, string[]>()
   for (const item of input.items ?? []) {
     if (!item || item.checked || typeof item.text !== 'string') continue
     const key = ingredientMatchKey(item.text)
-    if (key !== '') onList.add(key)
+    if (key === '') continue
+    const texts = onList.get(key)
+    if (texts) texts.push(item.text)
+    else onList.set(key, [item.text])
   }
 
   const skipped = new Map<string, GrocerySkip>()
-  const note = (m: CoverageLine, reason: GrocerySkip['reason']) => {
-    if (!skipped.has(m.key)) skipped.set(m.key, { key: m.key, name: m.parsed.item || m.key, reason })
-  }
+  const unparseable: GroceryUnparseable[] = []
+  const seenUnparseable = new Set<string>()
 
-  const sources = shoppingSources(input.meals ?? [], input.pantry ?? [], input.householdSize, input.parseCache).map((s) => ({
-    scale: s.scale,
-    coverage: {
-      ...s.coverage,
-      missing: s.coverage.missing.filter((m) => {
-        if (isStaple(m)) {
-          note(m, 'staple')
+  // Staples come out before merging, so they never change the amounts of the other items.
+  const sources = shoppingSources(input.meals ?? [], input.pantry ?? [], input.householdSize, input.parseCache).map((s) => {
+    for (const line of s.coverage.unparseable) {
+      const id = `${s.coverage.recipeId}\u0000${line}`
+      if (seenUnparseable.has(id)) continue
+      seenUnparseable.add(id)
+      unparseable.push({ recipeId: s.coverage.recipeId, line })
+    }
+    return {
+      scale: s.scale,
+      coverage: {
+        ...s.coverage,
+        missing: s.coverage.missing.filter((m) => {
+          if (!isStaple(m)) return true
+          if (!skipped.has(m.key)) skipped.set(m.key, { key: m.key, name: m.parsed.item || m.key, reason: 'staple' })
           return false
-        }
-        if (onList.has(m.key)) {
-          note(m, 'on_list')
-          return false
-        }
-        return true
-      }),
-    },
-  }))
+        }),
+      },
+    }
+  })
 
   const additions: GroceryAddition[] = []
   const seen = new Set<string>()
   for (const item of buildShoppingList(sources)) {
+    const existing = onList.get(item.key)
+    if (existing) {
+      skipped.set(item.key, { key: item.key, name: item.name, reason: 'on_list', needed: [...item.lines], existing: [...existing] })
+      continue
+    }
     for (const text of item.lines) {
       if (text === '' || seen.has(text)) continue
       seen.add(text)
@@ -192,5 +222,6 @@ export function groceryAdditions(input: GroceryInput): GroceryResult {
     additions,
     lines: additions.map((a) => a.text),
     skipped: [...skipped.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)),
+    unparseable,
   }
 }
