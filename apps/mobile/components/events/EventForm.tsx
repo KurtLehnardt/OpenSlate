@@ -16,7 +16,7 @@ import {
 import { Ionicons } from '@expo/vector-icons'
 import { useQuery } from '@tanstack/react-query'
 import { getRepos } from '../../lib/db/client'
-import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
+import { useAppTheme, readableOnLoose, MIN_TAP_TARGET, type Palette } from '../../theme'
 import { assignedIds, toggleMemberId } from '../../lib/member-assign'
 import { ScreenContainer } from '../layout/ScreenContainer'
 import {
@@ -109,6 +109,7 @@ export default function EventForm({
   onCancel,
 }: EventFormProps) {
   const { accent, colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
   const isEditing = !!initialValues?.id
 
   // Buttons that open the recurring-edit action sheet. On iPad the sheet is a
@@ -635,12 +636,12 @@ export default function EventForm({
                     accessibilityRole="checkbox"
                     accessibilityState={{ checked: on }}
                   >
-                    <Text style={[styles.memberInitialText, { color: colors.textOnAccent }]}>
+                    <Text style={[styles.memberInitialText, { color: readableOnLoose(member.color || accent) }]}>
                       {member.name.charAt(0).toUpperCase()}
                     </Text>
                     {on ? (
                       <View style={[styles.memberCheck, { backgroundColor: accent, borderColor: colors.surface }]}>
-                        <Ionicons name="checkmark" size={10} color={colors.textOnAccent} />
+                        <Ionicons name="checkmark" size={10} color={readableOnLoose(accent)} />
                       </View>
                     ) : null}
                   </TouchableOpacity>
@@ -798,22 +799,23 @@ export default function EventForm({
  * shrink a Modal, so the form still needs a KeyboardAvoidingView there. iOS
  * renders the children unwrapped and relies on automaticallyAdjustKeyboardInsets.
  */
+const keyboardAvoiderStyles = StyleSheet.create({
+  root: { flex: 1 },
+})
+
 function AndroidKeyboardAvoider({ children }: { children: React.ReactNode }) {
   if (Platform.OS !== 'android') return <>{children}</>
   return (
-    <KeyboardAvoidingView style={styles.keyboardAvoider} behavior="height" keyboardVerticalOffset={100}>
+    <KeyboardAvoidingView style={keyboardAvoiderStyles.root} behavior="height" keyboardVerticalOffset={100}>
       {children}
     </KeyboardAvoidingView>
   )
 }
 
-const styles = StyleSheet.create({
-  keyboardAvoider: {
-    flex: 1,
-  },
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
   },
   scroll: {
     flex: 1,
@@ -829,18 +831,18 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#374151',
+    color: colors.textPrimary,
     marginBottom: 6,
   },
   textInput: {
     borderWidth: 1,
-    borderColor: '#D1D5DB',
+    borderColor: colors.borderInput,
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 15,
-    color: '#111',
-    backgroundColor: '#F9FAFB',
+    color: colors.textPrimary,
+    backgroundColor: colors.background,
   },
   textArea: {
     minHeight: 80,
@@ -855,17 +857,17 @@ const styles = StyleSheet.create({
   },
   pickerButton: {
     borderWidth: 1,
-    borderColor: '#D1D5DB',
+    borderColor: colors.borderInput,
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 10,
-    backgroundColor: '#F9FAFB',
+    backgroundColor: colors.background,
     minHeight: 44,
     justifyContent: 'center',
   },
   pickerButtonText: {
     fontSize: 15,
-    color: '#111',
+    color: colors.textPrimary,
   },
   datePickerScroll: {
     marginTop: 8,
@@ -875,37 +877,37 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 8,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: colors.surfaceSecondary,
     marginRight: 6,
     minHeight: MIN_TAP_TARGET,
     justifyContent: 'center',
   },
   dateChipText: {
     fontSize: 13,
-    color: '#374151',
+    color: colors.textSecondary,
   },
   dateChipTextActive: {
-    color: '#fff',
+    color: colors.textOnAccent,
     fontWeight: '600',
   },
   timePickerScroll: {
     maxHeight: 160,
     marginTop: 8,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     borderRadius: 8,
   },
   timeOption: {
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#F3F4F6',
+    borderBottomColor: colors.borderLight,
     minHeight: 44,
     justifyContent: 'center',
   },
   timeOptionText: {
     fontSize: 15,
-    color: '#374151',
+    color: colors.textSecondary,
   },
   durationRow: {
     flexDirection: 'row',
@@ -914,28 +916,28 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 20,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: colors.surfaceSecondary,
     marginRight: 8,
     minHeight: MIN_TAP_TARGET,
     justifyContent: 'center',
   },
   durationChipText: {
     fontSize: 13,
-    color: '#374151',
+    color: colors.textSecondary,
     fontWeight: '500',
   },
   durationChipTextActive: {
-    color: '#fff',
+    color: colors.textOnAccent,
     fontWeight: '600',
   },
   memberRow: {
     flexDirection: 'row',
   },
-  // Colors come from useAppTheme at render time.
   memberAvatar: {
     width: 44,
     height: 44,
     borderRadius: 22,
+    backgroundColor: colors.border,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 10,
@@ -948,6 +950,7 @@ const styles = StyleSheet.create({
   memberInitialText: {
     fontSize: 16,
     fontWeight: '700',
+    color: colors.textOnAccent,
   },
   memberCheck: {
     position: 'absolute',
@@ -963,7 +966,7 @@ const styles = StyleSheet.create({
   optionsList: {
     marginTop: 8,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     borderRadius: 8,
     overflow: 'hidden',
   },
@@ -971,13 +974,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#F3F4F6',
+    borderBottomColor: colors.borderLight,
     minHeight: 44,
     justifyContent: 'center',
   },
   optionItemText: {
     fontSize: 15,
-    color: '#374151',
+    color: colors.textSecondary,
   },
   actions: {
     marginTop: 24,
@@ -991,12 +994,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   saveButtonText: {
-    color: '#fff',
+    color: colors.textOnAccent,
     fontSize: 16,
     fontWeight: '600',
   },
   deleteButton: {
-    backgroundColor: '#FEE2E2',
+    backgroundColor: colors.dangerLight,
     borderRadius: 10,
     paddingVertical: 14,
     alignItems: 'center',
@@ -1004,7 +1007,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   deleteButtonText: {
-    color: '#DC2626',
+    color: colors.dangerText,
     fontSize: 16,
     fontWeight: '600',
   },
@@ -1015,7 +1018,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   cancelButtonText: {
-    color: '#6B7280',
+    color: colors.textSecondary,
     fontSize: 16,
   },
 })

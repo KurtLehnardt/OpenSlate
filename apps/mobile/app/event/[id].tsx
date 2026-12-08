@@ -19,7 +19,7 @@ import { useUpdateEvent, useDeleteEvent } from '../../hooks/mutations/useEventMu
 import EventForm from '../../components/events/EventForm'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
 import { assignedIds, assigneesLabel, membersFor } from '../../lib/member-assign'
-import { useAppTheme } from '../../theme'
+import { useAppTheme, readableOnLoose, type Palette } from '../../theme'
 
 function formatDate(iso: string): string {
   const d = new Date(iso)
@@ -58,7 +58,8 @@ export default function EventDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const router = useRouter()
   const { members } = useHousehold()
-  const { accent } = useAppTheme()
+  const { colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
   const queryClient = useQueryClient()
   const updateEvent = useUpdateEvent()
   const deleteEvent = useDeleteEvent()
@@ -87,8 +88,8 @@ export default function EventDetailScreen() {
   const memberInfo = assigned[0] ?? null
 
   const eventColor = useMemo(() => {
-    return event?.color_override || memberInfo?.color || '#3B82F6'
-  }, [event, memberInfo])
+    return event?.color_override || memberInfo?.color || colors.primary
+  }, [event, memberInfo, colors.primary])
 
   /*
    * `EventForm` fires `onSave` / `onDelete` without awaiting them, so nothing
@@ -153,7 +154,7 @@ export default function EventDetailScreen() {
   if (isLoading) {
     return (
       <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#3B82F6" />
+        <ActivityIndicator size="large" color={colors.primary} />
       </View>
     )
   }
@@ -180,7 +181,10 @@ export default function EventDetailScreen() {
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
         {/* Color banner */}
         <View style={[styles.banner, { backgroundColor: eventColor }]}>
-          <Text style={styles.bannerTitle} accessibilityRole="header">
+          <Text
+            style={[styles.bannerTitle, { color: readableOnLoose(eventColor) }]}
+            accessibilityRole="header"
+          >
             {event.title}
           </Text>
         </View>
@@ -215,7 +219,7 @@ export default function EventDetailScreen() {
             <Text style={styles.sectionLabel}>Assigned To</Text>
             {assigned.map((m) => (
               <View key={m.id} style={styles.memberRow}>
-                <View style={[styles.memberDot, { backgroundColor: m.color || accent }]} />
+                <View style={[styles.memberDot, { backgroundColor: m.color || colors.primary }]} />
                 <Text style={styles.sectionValue}>{m.name}</Text>
               </View>
             ))}
@@ -306,10 +310,10 @@ export default function EventDetailScreen() {
   )
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
   },
   loadingContainer: {
     flex: 1,
@@ -319,11 +323,11 @@ const styles = StyleSheet.create({
   },
   errorText: {
     fontSize: 16,
-    color: '#6B7280',
+    color: colors.textSecondary,
     marginBottom: 16,
   },
   backButton: {
-    backgroundColor: '#3B82F6',
+    backgroundColor: colors.primary,
     borderRadius: 8,
     paddingHorizontal: 20,
     paddingVertical: 10,
@@ -331,14 +335,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   backButtonText: {
-    color: '#fff',
+    color: colors.textOnAccent,
     fontSize: 15,
     fontWeight: '600',
   },
   // Content sits flush to the capped column; sections carry their own padding.
   content: {
     paddingHorizontal: 0,
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
   },
   scroll: {
     flex: 1,
@@ -354,24 +358,24 @@ const styles = StyleSheet.create({
   bannerTitle: {
     fontSize: 24,
     fontWeight: '700',
-    color: '#fff',
+    color: colors.textOnAccent,
   },
   section: {
     paddingHorizontal: 20,
     paddingVertical: 14,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#F3F4F6',
+    borderBottomColor: colors.borderLight,
   },
   sectionLabel: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#9CA3AF',
+    color: colors.textTertiary,
     marginBottom: 4,
     textTransform: 'uppercase',
   },
   sectionValue: {
     fontSize: 16,
-    color: '#111',
+    color: colors.textPrimary,
   },
   memberRow: {
     flexDirection: 'row',
@@ -385,7 +389,7 @@ const styles = StyleSheet.create({
   },
   descriptionText: {
     fontSize: 15,
-    color: '#374151',
+    color: colors.textSecondary,
     lineHeight: 22,
   },
   actions: {
@@ -393,7 +397,7 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   editButton: {
-    backgroundColor: '#3B82F6',
+    backgroundColor: colors.primary,
     borderRadius: 10,
     paddingVertical: 14,
     alignItems: 'center',
@@ -401,23 +405,23 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   editButtonText: {
-    color: '#fff',
+    color: colors.textOnAccent,
     fontSize: 16,
     fontWeight: '600',
   },
   modalContainer: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
   },
   modalHeader: {
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: colors.border,
   },
   modalTitle: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#111',
+    color: colors.textPrimary,
   },
 })

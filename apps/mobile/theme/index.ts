@@ -10,3 +10,4 @@ export {
   type ThemeMode,
   type ThemeName,
 } from './themes'
+export { readableOn, readableOnLoose, withAlpha } from './color-math'

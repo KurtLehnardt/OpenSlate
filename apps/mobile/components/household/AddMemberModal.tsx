@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import {
   View,
   Text,
@@ -17,7 +17,7 @@ import { MEMBER_COLORS, nextMemberColor } from '../../lib/member-colors'
 import { useHousehold, type Member } from '../../contexts/HouseholdContext'
 import { ADMIN_ACCESS_EXPIRED_MESSAGE, ADMIN_ACCESS_EXPIRED_TITLE, hasAdminAccessNow } from '../../lib/pin-guard'
 import { createSubmitGuard } from '../../lib/submit-guard'
-import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
+import { useAppTheme, readableOnLoose, MIN_TAP_TARGET, type Palette } from '../../theme'
 
 type Role = Member['role']
 
@@ -42,6 +42,7 @@ interface AddMemberModalProps {
 export function AddMemberModal({ visible, onClose, onAdded }: AddMemberModalProps) {
   const { household, members } = useHousehold()
   const { accent, colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
 
   const [name, setName] = useState('')
   const [color, setColor] = useState<string>(MEMBER_COLORS[0])
@@ -134,13 +135,14 @@ export function AddMemberModal({ visible, onClose, onAdded }: AddMemberModalProp
         >
           <View style={styles.preview}>
             <View style={[styles.avatar, { backgroundColor: color }]}>
-              <Text style={styles.avatarInitial}>{(trimmed[0] ?? '?').toUpperCase()}</Text>
+              <Text style={[styles.avatarInitial, { color: readableOnLoose(color) }]}>{(trimmed[0] ?? '?').toUpperCase()}</Text>
             </View>
           </View>
 
           <Text style={styles.label}>Name</Text>
           <TextInput
             style={styles.input}
+            placeholderTextColor={colors.textTertiary}
             value={name}
             onChangeText={setName}
             placeholder="Name"
@@ -196,10 +198,10 @@ export function AddMemberModal({ visible, onClose, onAdded }: AddMemberModalProp
   )
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F8F9FA',
+    backgroundColor: colors.background,
   },
   header: {
     flexDirection: 'row',
@@ -209,8 +211,8 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'ios' ? 16 : 12,
     paddingBottom: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#E0E0E0',
-    backgroundColor: '#FFF',
+    borderBottomColor: colors.border,
+    backgroundColor: colors.surface,
   },
   headerButton: {
     minWidth: 72,
@@ -223,18 +225,18 @@ const styles = StyleSheet.create({
   headerTitle: {
     fontSize: 17,
     fontWeight: '600',
-    color: '#1A1A1A',
+    color: colors.textPrimary,
   },
   cancelText: {
     fontSize: 16,
-    color: '#666',
+    color: colors.textSecondary,
   },
   saveText: {
     fontSize: 16,
     fontWeight: '600',
   },
   saveTextDisabled: {
-    opacity: 0.4,
+    color: colors.textDisabled,
   },
   form: {
     flex: 1,
@@ -260,23 +262,23 @@ const styles = StyleSheet.create({
   avatarInitial: {
     fontSize: 30,
     fontWeight: '700',
-    color: '#fff',
   },
   label: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#333',
+    color: colors.textPrimary,
     marginBottom: 6,
     marginTop: 16,
   },
   input: {
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 12,
     fontSize: 16,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: colors.border,
+    color: colors.textPrimary,
     minHeight: MIN_TAP_TARGET,
   },
   colorGrid: {
@@ -291,16 +293,16 @@ const styles = StyleSheet.create({
   },
   colorSwatchSelected: {
     borderWidth: 3,
-    borderColor: '#1a1a1a',
+    borderColor: colors.textPrimary,
   },
   roleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: colors.border,
     padding: 14,
     marginBottom: 8,
     minHeight: MIN_TAP_TARGET,
@@ -311,11 +313,11 @@ const styles = StyleSheet.create({
   roleLabel: {
     fontSize: 15,
     fontWeight: '600',
-    color: '#1A1A1A',
+    color: colors.textPrimary,
   },
   roleHint: {
     fontSize: 12,
-    color: '#888',
+    color: colors.textSecondary,
     marginTop: 2,
   },
 })

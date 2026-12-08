@@ -1,7 +1,7 @@
 import React from 'react'
 import { StyleSheet, Text, View } from 'react-native'
 import { assigneesLabel, visibleAvatars, type AssignableMember } from '../../lib/member-assign'
-import { useAppTheme } from '../../theme'
+import { readableOnLoose, useAppTheme } from '../../theme'
 
 interface MemberAvatarStackProps {
   /** The members to show, primary first. */
@@ -36,7 +36,7 @@ export function MemberAvatarStack({ members, size = 24, max = 3 }: MemberAvatarS
           key={m.id}
           style={[styles.avatar, circle, { backgroundColor: m.color || colors.textTertiary }, i > 0 && { marginLeft: -size / 3 }]}
         >
-          <Text style={[styles.initial, font, { color: colors.textOnAccent }]}>{m.name.charAt(0).toUpperCase()}</Text>
+          <Text style={[styles.initial, font, { color: readableOnLoose(m.color, colors.textOnAccent) }]}>{m.name.charAt(0).toUpperCase()}</Text>
         </View>
       ))}
       {extra > 0 ? (

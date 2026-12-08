@@ -1,4 +1,4 @@
-import React, { useRef, useCallback } from 'react';
+import React, { useRef, useCallback, useMemo } from 'react';
 import { View, Text, StyleSheet, Animated, TouchableOpacity, ActionSheetIOS, Platform, Alert, findNodeHandle } from 'react-native';
 import { Swipeable } from 'react-native-gesture-handler';
 import { Ionicons } from '@expo/vector-icons';
@@ -6,7 +6,7 @@ import * as Haptics from 'expo-haptics';
 import type { TaskWithCompletions } from '../../hooks/queries/useTasksQuery';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { useCompleteTask, useDeleteTask } from '../../hooks/mutations/useTaskMutations';
-import { useAppTheme } from '../../theme';
+import { useAppTheme, type Palette } from '../../theme';
 import { assignedIds, joinNames, membersFor } from '../../lib/member-assign';
 import { MemberAvatarStack } from '../household/MemberAvatarStack';
 
@@ -21,6 +21,7 @@ interface TaskCardProps {
 function TaskCardComponent({ task, onEdit }: TaskCardProps) {
   const { members } = useHousehold();
   const { colors } = useAppTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const completeTask = useCompleteTask();
   const deleteTask = useDeleteTask();
   const swipeableRef = useRef<Swipeable>(null);
@@ -116,7 +117,7 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
         <Text style={styles.completeActionText}>Done</Text>
       </TouchableOpacity>
     ),
-    [handleComplete, colors.taskComplete]
+    [handleComplete, colors.taskComplete, styles]
   );
 
   const starScale = starAnim.interpolate({
@@ -174,7 +175,7 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
               <Ionicons key={i} name="star" size={14} color={colors.warning} />
             ))}
             {starValue > MAX_STAR_ICONS && (
-              <Text style={[styles.starOverflow, { color: colors.warning }]}>x{starValue}</Text>
+              <Text style={[styles.starOverflow, { color: colors.goldText }]}>x{starValue}</Text>
             )}
           </Animated.View>
         </View>
@@ -214,18 +215,18 @@ export const TASK_CARD_SHADOW_BLEED = 4;
 
 export const TaskCard = React.memo(TaskCardComponent);
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   // Small horizontal margin so the Swipeable container (overflow: hidden)
   // does not clip the card's side shadows. The Tasks screen subtracts it from
   // its side padding and adds it to the cell width, so the visible card lines
   // up as before (16pt side inset on phones).
   card: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderRadius: 12,
     padding: 16,
     marginHorizontal: TASK_CARD_SHADOW_BLEED,
     marginVertical: 6,
-    shadowColor: '#000',
+    shadowColor: colors.black,
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.1,
     shadowRadius: 3,
@@ -253,12 +254,12 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#1A1A1A',
+    color: colors.textPrimary,
     flex: 1,
   },
   titleCompleted: {
     textDecorationLine: 'line-through',
-    color: '#999',
+    color: colors.textTertiary,
   },
   stars: {
     flexDirection: 'row',
@@ -286,27 +287,27 @@ const styles = StyleSheet.create({
   assignee: {
     flexShrink: 1,
     fontSize: 13,
-    color: '#666',
+    color: colors.textSecondary,
   },
   categoryBadge: {
-    backgroundColor: '#E8F0FE',
+    backgroundColor: colors.primaryLight,
     borderRadius: 8,
     paddingHorizontal: 8,
     paddingVertical: 2,
   },
   categoryText: {
     fontSize: 12,
-    color: '#1967D2',
+    color: colors.primaryDark,
   },
   recurrenceBadge: {
-    backgroundColor: '#FEF3E0',
+    backgroundColor: colors.warningLight,
     borderRadius: 8,
     paddingHorizontal: 8,
     paddingVertical: 2,
   },
   recurrenceText: {
     fontSize: 12,
-    color: '#E65100',
+    color: colors.goldText,
   },
   completeAction: {
     justifyContent: 'center',
@@ -317,7 +318,7 @@ const styles = StyleSheet.create({
     marginRight: TASK_CARD_SHADOW_BLEED,
   },
   completeActionText: {
-    color: '#FFF',
+    color: colors.textOnTaskComplete,
     fontWeight: '600',
     fontSize: 14,
   },

@@ -4,6 +4,7 @@
  */
 export { planMeals, DEFAULT_WEIGHTS, DEFAULT_NO_REPEAT_DAYS, NON_VARIETY_TAGS, PLANNER_VERSION } from './planner'
 export { buildShoppingList, type ShoppingSource } from './shopping'
+export { shoppingSources, type CoverageRequest } from './coverage'
 export { createRng, hashString, keyedRandom, seedToInt } from './rng'
 export { dateRange, dayNumber, dayToDate, isWeekday, MAX_PLAN_DAYS } from './dates'
 export {

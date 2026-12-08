@@ -23,7 +23,7 @@ import {
   type TaskFilter,
   type TasksSegment,
 } from '../../../lib/tasks-segment';
-import { useAppTheme, MIN_TAP_TARGET } from '../../../theme';
+import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../../theme';
 import { TaskCard, TASK_CARD_SHADOW_BLEED } from '../../../components/tasks/TaskCard';
 import { TaskForm } from '../../../components/tasks/TaskForm';
 import type { TaskWithCompletions } from '../../../hooks/queries/useTasksQuery';
@@ -38,6 +38,7 @@ export default function TasksScreen() {
   const { currentMember, members } = useHousehold();
   const { data: balances } = useStarBalances();
   const { accent, colors } = useAppTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const [filterState, setFilterState] = useState<{ filter: TaskFilter; memberId: string | null }>({
     filter: 'all',
     memberId: null,
@@ -289,10 +290,10 @@ export default function TasksScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F8F9FA',
+    backgroundColor: colors.background,
   },
   body: {
     flex: 1,
@@ -301,13 +302,13 @@ const styles = StyleSheet.create({
     display: 'none',
   },
   segmentWrap: {
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     paddingTop: 12,
   },
   segmented: {
     flexDirection: 'row',
     alignSelf: 'flex-start',
-    backgroundColor: '#F0F0F0',
+    backgroundColor: colors.surfaceSecondary,
     borderRadius: 12,
     padding: 3,
     gap: 3,
@@ -322,15 +323,15 @@ const styles = StyleSheet.create({
   },
   segmentText: {
     fontSize: 15,
-    color: '#666',
+    color: colors.textSecondary,
     fontWeight: '500',
   },
   segmentTextActive: {
-    color: '#FFF',
+    color: colors.textOnAccent,
     fontWeight: '700',
   },
   chipsWrap: {
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
   },
   chipsBar: {
     flexDirection: 'row',
@@ -345,8 +346,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     borderRadius: 22,
     borderWidth: 1.5,
-    borderColor: '#E0E0E0',
-    backgroundColor: '#FAFAFA',
+    borderColor: colors.border,
+    backgroundColor: colors.background,
   },
   chipDot: {
     width: 12,
@@ -355,18 +356,18 @@ const styles = StyleSheet.create({
   },
   chipName: {
     fontSize: 14,
-    color: '#333',
+    color: colors.textPrimary,
     maxWidth: 140,
   },
   chipStars: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#92400E',
+    color: colors.goldText,
   },
   filterBarWrap: {
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#E0E0E0',
+    borderBottomColor: colors.border,
   },
   filterBar: {
     flexDirection: 'row',
@@ -377,16 +378,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 6,
     borderRadius: 16,
-    backgroundColor: '#F0F0F0',
+    backgroundColor: colors.surfaceSecondary,
     minHeight: 44,
     justifyContent: 'center',
   },
   filterText: {
     fontSize: 14,
-    color: '#666',
+    color: colors.textSecondary,
   },
   filterTextActive: {
-    color: '#FFF',
+    color: colors.textOnAccent,
     fontWeight: '600',
   },
   listContent: {
@@ -406,11 +407,11 @@ const styles = StyleSheet.create({
   emptyText: {
     fontSize: 18,
     fontWeight: '600',
-    color: '#999',
+    color: colors.textTertiary,
   },
   emptySubtext: {
     fontSize: 14,
-    color: '#BBB',
+    color: colors.textTertiary,
     marginTop: 4,
   },
   fab: {
@@ -422,7 +423,7 @@ const styles = StyleSheet.create({
     borderRadius: 28,
     justifyContent: 'center',
     alignItems: 'center',
-    shadowColor: '#000',
+    shadowColor: colors.black,
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.25,
     shadowRadius: 5,
@@ -430,7 +431,7 @@ const styles = StyleSheet.create({
   },
   fabText: {
     fontSize: 28,
-    color: '#FFF',
+    color: colors.textOnAccent,
     fontWeight: '300',
     marginTop: -2,
   },

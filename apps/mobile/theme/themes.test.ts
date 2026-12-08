@@ -165,18 +165,6 @@ const BODY_PAIRS = [
 const KNOWN_LOW_CONTRAST: ReadonlyArray<{ theme: string; fg: string; bg: string; note: string }> = [
   {
     theme: 'pastel',
-    fg: 'textSecondary',
-    bg: 'surface',
-    note: 'web --muted-foreground oklch(0.55 0 0) on --card oklch(0.97 0.008 90) is 4.48:1; passes on --background (4.80:1)',
-  },
-  {
-    theme: 'pastel',
-    fg: 'textSecondary',
-    bg: 'tabBar',
-    note: 'inactive tab label: web --muted-foreground on --sidebar (light teal) is 4.14:1; the best inactive token available (textTertiary is 2.0:1)',
-  },
-  {
-    theme: 'pastel',
     fg: 'tabBarActive',
     bg: 'tabBar',
     note: 'active tab label: web --primary teal on --sidebar light teal is 3.96:1 (passes the 3:1 icon check below)',

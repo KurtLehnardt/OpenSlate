@@ -103,8 +103,8 @@ function endsWithAny(word: string, suffixes: readonly string[]): boolean {
 
 /** Singularise one lowercase word. Idempotent. A possessive ("reese's") is returned unchanged. */
 export function singularizeWord(word: string): string {
-  const irregular = IRREGULAR[word]
-  if (irregular) return irregular
+  // Own properties only: "constructor", "__proto__" and "toString" are words too.
+  if (Object.prototype.hasOwnProperty.call(IRREGULAR, word)) return IRREGULAR[word]
   if (word.includes("'")) return word
   if (word.length <= 3 || NOT_PLURAL.has(word) || !word.endsWith('s')) return word
   if (endsWithAny(word, ['ss', 'us'])) return word

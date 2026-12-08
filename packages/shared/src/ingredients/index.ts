@@ -16,6 +16,7 @@ export type {
 export {
   parseIngredientLine,
   parseRecipeIngredient,
+  isSectionHeader,
   ingredientMatchKey,
   ingredientKey,
   pantryCoversIngredient,

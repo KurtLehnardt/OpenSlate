@@ -1,11 +1,11 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Keyboard } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
 import Constants from 'expo-constants'
 import { Ionicons } from '@expo/vector-icons'
 import { useHousehold } from '../../../contexts/HouseholdContext'
-import { useAppTheme } from '../../../theme'
+import { useAppTheme, type Palette } from '../../../theme'
 import { ScreenContainer } from '../../../components/layout/ScreenContainer'
 import { TwoPane, useTwoPane } from '../../../components/layout/TwoPane'
 import { MemberPickerSheet } from '../../../components/household/MemberPickerSheet'
@@ -65,6 +65,7 @@ export default function MoreScreen() {
   const router = useRouter()
   const { currentMember, household } = useHousehold()
   const { colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
   const [showMemberPicker, setShowMemberPicker] = useState(false)
   const [selected, setSelected] = useState<DetailKey>('profile')
   // Detail screens mount on first visit and then stay mounted (hidden), so
@@ -271,7 +272,7 @@ export default function MoreScreen() {
   )
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
   },
@@ -290,6 +291,7 @@ const styles = StyleSheet.create({
     display: 'none',
   },
   screenTitle: {
+    color: colors.textPrimary,
     fontSize: 28,
     fontWeight: '700',
     marginBottom: 20,
@@ -300,17 +302,17 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#888',
+    color: colors.textSecondary,
     textTransform: 'uppercase',
     letterSpacing: 0.5,
     marginBottom: 8,
     marginLeft: 4,
   },
   sectionCard: {
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
     borderRadius: 12,
     overflow: 'hidden',
-    shadowColor: '#000',
+    shadowColor: colors.black,
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.05,
     shadowRadius: 4,
@@ -326,7 +328,7 @@ const styles = StyleSheet.create({
   },
   menuItemBorder: {
     borderBottomWidth: 1,
-    borderBottomColor: '#f0f0f0',
+    borderBottomColor: colors.borderLight,
   },
   menuItemContent: {
     flex: 1,
@@ -334,14 +336,14 @@ const styles = StyleSheet.create({
   menuItemLabel: {
     fontSize: 16,
     fontWeight: '500',
-    color: '#1a1a1a',
+    color: colors.textPrimary,
   },
   destructiveLabel: {
-    color: '#DC2626',
+    color: colors.dangerText,
   },
   menuItemSubtitle: {
     fontSize: 13,
-    color: '#888',
+    color: colors.textSecondary,
     marginTop: 2,
   },
   placeholderItem: {

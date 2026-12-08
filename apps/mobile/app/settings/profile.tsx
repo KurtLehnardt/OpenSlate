@@ -12,7 +12,7 @@ import {
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { getRepos } from '../../lib/db/client'
 import { MEMBER_COLORS } from '../../lib/member-colors'
-import { useAppTheme } from '../../theme'
+import { useAppTheme, readableOnLoose, type Palette } from '../../theme'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
 import { useTwoPane } from '../../components/layout/TwoPane'
 import { useSyncedForm } from '../../hooks/useSyncedForm'
@@ -21,6 +21,7 @@ import { changedFields } from '../../lib/form-sync'
 export default function ProfileScreen() {
   const { currentMember } = useHousehold()
   const { accent, colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
   const { isSplit } = useTwoPane()
   // Follows local member updates while the form is clean; keeps the user's
   // edits while it is dirty.
@@ -84,7 +85,7 @@ export default function ProfileScreen() {
       {/* Avatar placeholder */}
       <View style={styles.avatarSection}>
         <View style={[styles.avatar, { backgroundColor: color }]}>
-          <Text style={styles.avatarInitial}>
+          <Text style={[styles.avatarInitial, { color: readableOnLoose(color) }]}>
             {(name || currentMember?.name || '?')[0].toUpperCase()}
           </Text>
         </View>
@@ -106,6 +107,7 @@ export default function ProfileScreen() {
           value={name}
           onChangeText={setName}
           placeholder="Your name"
+          placeholderTextColor={colors.textTertiary}
           autoCapitalize="words"
           accessibilityLabel="Your name"
         />
@@ -141,7 +143,7 @@ export default function ProfileScreen() {
         accessibilityRole="button"
       >
         {saving ? (
-          <ActivityIndicator color="#fff" />
+          <ActivityIndicator color={colors.textOnAccent} />
         ) : (
           <Text style={[styles.saveButtonText, { color: colors.textOnAccent }]}>Save Changes</Text>
         )}
@@ -151,7 +153,7 @@ export default function ProfileScreen() {
   )
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
   },
@@ -163,6 +165,7 @@ const styles = StyleSheet.create({
   paneTitle: {
     fontSize: 28,
     fontWeight: '700',
+    color: colors.textPrimary,
     marginBottom: 20,
   },
   avatarSection: {
@@ -179,7 +182,7 @@ const styles = StyleSheet.create({
   avatarInitial: {
     fontSize: 36,
     fontWeight: '700',
-    color: '#fff',
+    color: colors.white,
   },
   changeAvatarButton: {
     marginTop: 12,
@@ -197,17 +200,18 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#555',
+    color: colors.textPrimary,
     marginBottom: 8,
   },
   input: {
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#ddd',
+    borderColor: colors.border,
     borderRadius: 12,
     padding: 14,
     fontSize: 16,
     minHeight: 48,
+    color: colors.textPrimary,
   },
   colorGrid: {
     flexDirection: 'row',
@@ -221,7 +225,7 @@ const styles = StyleSheet.create({
   },
   colorSwatchSelected: {
     borderWidth: 3,
-    borderColor: '#1a1a1a',
+    borderColor: colors.textPrimary,
   },
   saveButton: {
     padding: 16,
@@ -235,7 +239,7 @@ const styles = StyleSheet.create({
     opacity: 0.5,
   },
   saveButtonText: {
-    color: '#fff',
+    color: colors.textOnAccent,
     fontSize: 16,
     fontWeight: '700',
   },

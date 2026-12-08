@@ -18,7 +18,7 @@ import { getRepos } from '../../lib/db/client'
 import type { Patch } from '../../lib/db/repos/types'
 import type { HouseholdRecord } from '../../lib/db/rows'
 import { deviceTimeZone } from '../../lib/wallclock'
-import { useAppTheme } from '../../theme'
+import { useAppTheme, readableOnLoose, type Palette } from '../../theme'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
 import { useTwoPane } from '../../components/layout/TwoPane'
 import { useSyncedForm } from '../../hooks/useSyncedForm'
@@ -65,6 +65,7 @@ export default function HouseholdSettingsScreen({ embedded }: HouseholdSettingsP
   const pinSet = usePinSet()
   const isAdmin = showAdminControls(currentMember, pinSet === true)
   const { accent, colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
   const { width: windowWidth } = useBreakpoint()
   // Chips wrap from medium up; compact keeps the horizontal scroller.
   const wrapChips = breakpointFor(usePaneWidth() ?? windowWidth) !== 'compact'
@@ -178,6 +179,18 @@ export default function HouseholdSettingsScreen({ embedded }: HouseholdSettingsP
     }
   }
 
+  /** The badge label color: the text-grade variant of roleColor. */
+  const roleTextColor = (role: string) => {
+    switch (role) {
+      case 'admin':
+        return accent
+      case 'child':
+        return colors.goldText
+      default:
+        return colors.successText
+    }
+  }
+
   const confirmRemove = (member: Member) => {
     Alert.alert(
       `Remove ${member.name}?`,
@@ -212,7 +225,7 @@ export default function HouseholdSettingsScreen({ embedded }: HouseholdSettingsP
         accessibilityLabel={`${item.name}, ${roleLabel(item.role)}`}
       >
         <View style={[styles.memberAvatar, { backgroundColor: item.color ?? colors.textTertiary }]}>
-          <Text style={styles.memberInitial}>{(item.name.trim()[0] ?? '?').toUpperCase()}</Text>
+          <Text style={[styles.memberInitial, { color: readableOnLoose(item.color ?? colors.textTertiary) }]}>{(item.name.trim()[0] ?? '?').toUpperCase()}</Text>
         </View>
         <View style={styles.memberInfo}>
           <Text style={styles.memberName}>
@@ -221,7 +234,7 @@ export default function HouseholdSettingsScreen({ embedded }: HouseholdSettingsP
           </Text>
         </View>
         <View style={[styles.roleBadge, { backgroundColor: roleColor(item.role) + '20' }]}>
-          <Text style={[styles.roleText, { color: roleColor(item.role) }]}>
+          <Text style={[styles.roleText, { color: roleTextColor(item.role) }]}>
             {roleLabel(item.role)}
           </Text>
         </View>
@@ -233,7 +246,7 @@ export default function HouseholdSettingsScreen({ embedded }: HouseholdSettingsP
           accessibilityLabel={`Remove ${item.name}`}
           accessibilityRole="button"
         >
-          <Text style={[styles.removeText, { color: colors.danger }]}>Remove</Text>
+          <Text style={[styles.removeText, { color: colors.dangerText }]}>Remove</Text>
         </TouchableOpacity>
       )}
     </View>
@@ -303,6 +316,7 @@ export default function HouseholdSettingsScreen({ embedded }: HouseholdSettingsP
           value={name}
           onChangeText={setName}
           placeholder="Family name"
+          placeholderTextColor={colors.textTertiary}
           editable={isAdmin}
           accessibilityLabel="Household name"
         />
@@ -361,7 +375,7 @@ export default function HouseholdSettingsScreen({ embedded }: HouseholdSettingsP
           accessibilityRole="button"
         >
           {saving ? (
-            <ActivityIndicator color="#fff" />
+            <ActivityIndicator color={colors.textOnAccent} />
           ) : (
             <Text style={[styles.saveButtonText, { color: colors.textOnAccent }]}>Save Settings</Text>
           )}
@@ -398,7 +412,7 @@ export default function HouseholdSettingsScreen({ embedded }: HouseholdSettingsP
   )
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
   },
@@ -411,6 +425,7 @@ const styles = StyleSheet.create({
   paneTitle: {
     fontSize: 28,
     fontWeight: '700',
+    color: colors.textPrimary,
     marginBottom: 20,
   },
   field: {
@@ -419,21 +434,22 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#555',
+    color: colors.textPrimary,
     marginBottom: 8,
   },
   input: {
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#ddd',
+    borderColor: colors.border,
     borderRadius: 12,
     padding: 14,
     fontSize: 16,
     minHeight: 48,
+    color: colors.textPrimary,
   },
   readOnly: {
-    backgroundColor: '#f0f0f0',
-    color: '#888',
+    backgroundColor: colors.surfaceSecondary,
+    color: colors.textSecondary,
   },
   chipRow: {
     flexDirection: 'row',
@@ -444,7 +460,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderRadius: 20,
-    backgroundColor: '#f0f0f0',
+    backgroundColor: colors.surfaceSecondary,
     minHeight: 44,
     justifyContent: 'center',
   },
@@ -454,10 +470,10 @@ const styles = StyleSheet.create({
   chipText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#666',
+    color: colors.textSecondary,
   },
   chipTextActive: {
-    color: '#fff',
+    color: colors.textOnAccent,
   },
   saveButton: {
     padding: 16,
@@ -471,7 +487,7 @@ const styles = StyleSheet.create({
     opacity: 0.5,
   },
   saveButtonText: {
-    color: '#fff',
+    color: colors.textOnAccent,
     fontSize: 16,
     fontWeight: '700',
   },
@@ -487,6 +503,7 @@ const styles = StyleSheet.create({
   sectionTitle: {
     fontSize: 17,
     fontWeight: '700',
+    color: colors.textPrimary,
   },
   inviteButton: {
     paddingHorizontal: 16,
@@ -500,7 +517,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   memberRow: {
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
     borderRadius: 12,
     padding: 14,
     marginBottom: 8,
@@ -518,7 +535,7 @@ const styles = StyleSheet.create({
   memberInitial: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#fff',
+    color: colors.white,
   },
   memberInfo: {
     flex: 1,
@@ -526,7 +543,7 @@ const styles = StyleSheet.create({
   memberName: {
     fontSize: 15,
     fontWeight: '600',
-    color: '#1a1a1a',
+    color: colors.textPrimary,
   },
   memberMain: {
     flex: 1,

@@ -7,7 +7,7 @@ import {
   StyleSheet,
   ActivityIndicator,
 } from 'react-native'
-import { useAppTheme } from '../../theme'
+import { useAppTheme, type Palette } from '../../theme'
 import { MemberAvatarStack } from '../household/MemberAvatarStack'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { calendarFontSize, eventsOnDay } from '../../lib/calendar-layout'
@@ -114,6 +114,7 @@ export default function ScheduleView({
   householdTimezone,
 }: ScheduleViewProps) {
   const { accent, colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
   const { breakpoint: bp } = useBreakpoint()
   const badgeFont = calendarFontSize(10, bp)
 
@@ -186,7 +187,7 @@ export default function ScheduleView({
         </View>
       )
     },
-    [accent, colors.primaryLight, badgeFont]
+    [accent, colors.primaryLight, badgeFont, styles]
   )
 
   const renderItem = useCallback(
@@ -223,7 +224,7 @@ export default function ScheduleView({
         </TouchableOpacity>
       )
     },
-    [onSelectEvent, accent]
+    [onSelectEvent, accent, styles]
   )
 
   const renderFooter = useCallback(() => {
@@ -233,7 +234,7 @@ export default function ScheduleView({
         <ActivityIndicator size="small" color={accent} />
       </View>
     )
-  }, [isLoadingMore, accent])
+  }, [isLoadingMore, accent, styles])
 
   return (
     <SectionList
@@ -251,10 +252,10 @@ export default function ScheduleView({
   )
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
   },
   contentContainer: {
     paddingBottom: 80,
@@ -264,14 +265,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingVertical: 10,
-    backgroundColor: '#F9FAFB',
+    backgroundColor: colors.background,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: colors.border,
   },
   sectionHeaderText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#374151',
+    color: colors.textSecondary,
   },
   todayBadge: {
     marginLeft: 8,
@@ -281,7 +282,7 @@ const styles = StyleSheet.create({
   },
   todayBadgeText: {
     fontSize: 10,
-    color: '#fff',
+    color: colors.textOnAccent,
     fontWeight: '700',
   },
   eventItem: {
@@ -290,7 +291,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#F3F4F6',
+    borderBottomColor: colors.borderLight,
     minHeight: 56,
   },
   colorDot: {
@@ -304,17 +305,17 @@ const styles = StyleSheet.create({
   },
   eventTime: {
     fontSize: 12,
-    color: '#6B7280',
+    color: colors.textSecondary,
     marginBottom: 2,
   },
   eventTitle: {
     fontSize: 15,
     fontWeight: '500',
-    color: '#111',
+    color: colors.textPrimary,
   },
   eventLocation: {
     fontSize: 12,
-    color: '#9CA3AF',
+    color: colors.textTertiary,
     marginTop: 2,
   },
   avatars: {
@@ -327,7 +328,7 @@ const styles = StyleSheet.create({
   },
   emptyText: {
     fontSize: 13,
-    color: '#D1D5DB',
+    color: colors.textDisabled,
     fontStyle: 'italic',
   },
   loadingFooter: {

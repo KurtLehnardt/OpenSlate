@@ -8,7 +8,7 @@ import { emit } from '../bus'
 import { decodeRow, encodeRow, type EventRecord } from '../rows'
 import { assertWallClock } from '../../wallclock'
 import { generateId } from '../../utils'
-import { isMealSlot, mealEventTimes, mealSlotTime } from '../../meal-event-time'
+import { isMealSlot, mealEventTimes, mealEventTitle, mealSlotTime } from '../../meal-event-time'
 import { EVENT_ASSIGNEES as A, assignedMembersSql, decodeAssigned, memberSetFromInput, normaliseMemberIds, writeMembers } from './assignees'
 import type { EventMember, EventView, EventWithMembers, EventsRepo, Patch } from './types'
 
@@ -255,12 +255,14 @@ export function createEventsRepo(d: Driver): EventsRepo {
         const before = await t.get<Raw>('SELECT * FROM events WHERE meal_id = ?', [mealId])
         // The conflict target repeats the partial index's WHERE (events_meal).
         // Only the title is updated: a replan must keep times the user edited.
+        // The title is the meal's title, trimmed; a blank one becomes the slot name.
+        const title = mealEventTitle({ title: meal.title, meal_type: meal.meal_type })
         await t.run(
           `INSERT INTO events (id, household_id, title, start_time, end_time, reminder_minutes, meal_id)
            VALUES (?, ?, ?, ?, ?, NULL, ?)
            ON CONFLICT (meal_id) WHERE meal_id IS NOT NULL
            DO UPDATE SET title = excluded.title`,
-          [generateId(), meal.household_id as string, meal.title as string, start, end, mealId]
+          [generateId(), meal.household_id as string, title, start, end, mealId]
         )
         const raw = await t.get<Raw>('SELECT * FROM events WHERE meal_id = ?', [mealId])
         // updated_at moves only when a column really changed (the sync trigger's guard).

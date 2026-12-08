@@ -15,7 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useHousehold } from '../../../contexts/HouseholdContext';
-import { useAppTheme } from '../../../theme';
+import { useAppTheme, withAlpha, type Palette } from '../../../theme';
 import { ScreenContainer } from '../../../components/layout/ScreenContainer';
 import { useBreakpoint } from '../../../hooks/useBreakpoint';
 import { useLayoutWidth } from '../../../hooks/useLayoutWidth';
@@ -37,6 +37,7 @@ export default function MealsScreen() {
   const router = useRouter();
   const { household, isLoading: householdLoading, timezone } = useHousehold();
   const { accent, colors } = useAppTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const { breakpoint: bp } = useBreakpoint();
   const roomy = bp !== 'compact';
   const [pickerWidth, onPickerLayout] = useLayoutWidth();
@@ -229,6 +230,7 @@ export default function MealsScreen() {
               value={customTitle}
               onChangeText={setCustomTitle}
               placeholder="Or type a meal name..."
+              placeholderTextColor={colors.textTertiary}
               accessibilityLabel="Custom meal name"
               onSubmitEditing={handleCustomMeal}
             />
@@ -270,7 +272,7 @@ export default function MealsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   noSidePadding: {
     paddingHorizontal: 0,
   },
@@ -280,9 +282,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingVertical: 12,
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#E0E0E0',
+    borderBottomColor: colors.border,
   },
   weekNavButton: {
     width: 44,
@@ -293,7 +295,7 @@ const styles = StyleSheet.create({
   weekLabel: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#1A1A1A',
+    color: colors.textPrimary,
   },
   grid: {
     flex: 1,
@@ -302,9 +304,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 8,
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#E0E0E0',
+    borderBottomColor: colors.border,
   },
   mealTypeHeader: {
     flex: 1,
@@ -314,13 +316,13 @@ const styles = StyleSheet.create({
   mealTypeText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#666',
+    color: colors.textSecondary,
   },
   dayRow: {
     flexDirection: 'row',
     paddingVertical: 6,
     borderBottomWidth: 1,
-    borderBottomColor: '#F0F0F0',
+    borderBottomColor: colors.borderLight,
   },
   dayLabel: {
     width: 48,
@@ -337,18 +339,18 @@ const styles = StyleSheet.create({
   dayName: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#999',
+    color: colors.textTertiary,
   },
   dayNameToday: {
-    color: '#FFF',
+    color: colors.textOnAccent,
   },
   dayDate: {
     fontSize: 16,
     fontWeight: '700',
-    color: '#333',
+    color: colors.textPrimary,
   },
   dayDateToday: {
-    color: '#FFF',
+    color: colors.textOnAccent,
   },
   generateButtonCompact: {
     alignSelf: 'stretch',
@@ -367,13 +369,13 @@ const styles = StyleSheet.create({
     minHeight: 48,
   },
   generateButtonText: {
-    color: '#FFF',
+    color: colors.textOnAccent,
     fontSize: 16,
     fontWeight: '600',
   },
   pickerContainer: {
     flex: 1,
-    backgroundColor: '#F8F9FA',
+    backgroundColor: colors.background,
   },
   pickerCell: {
     flex: 1,
@@ -385,9 +387,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingVertical: 12,
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#E0E0E0',
+    borderBottomColor: colors.border,
   },
   pickerCloseButton: {
     width: 60,
@@ -396,12 +398,12 @@ const styles = StyleSheet.create({
   },
   pickerCloseText: {
     fontSize: 16,
-    color: '#666',
+    color: colors.textSecondary,
   },
   pickerTitle: {
     fontSize: 17,
     fontWeight: '600',
-    color: '#1A1A1A',
+    color: colors.textPrimary,
   },
   customMealRow: {
     flexDirection: 'row',
@@ -410,13 +412,14 @@ const styles = StyleSheet.create({
   },
   customMealInput: {
     flex: 1,
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 10,
     fontSize: 16,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: colors.border,
+    color: colors.textPrimary,
     minHeight: 44,
   },
   customMealButton: {
@@ -426,22 +429,22 @@ const styles = StyleSheet.create({
     minHeight: 44,
   },
   customMealButtonDisabled: {
-    backgroundColor: '#B0D4FF',
+    backgroundColor: withAlpha(colors.primary, 0.4),
   },
   customMealButtonText: {
-    color: '#FFF',
+    color: colors.textOnAccent,
     fontWeight: '600',
     fontSize: 16,
   },
   pickerError: {
     fontSize: 14,
-    color: '#C62828',
+    color: colors.dangerText,
     paddingHorizontal: 16,
   },
   pickerSectionTitle: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#666',
+    color: colors.textSecondary,
     paddingHorizontal: 16,
     paddingTop: 8,
     paddingBottom: 4,
@@ -452,24 +455,24 @@ const styles = StyleSheet.create({
   },
   emptyText: {
     fontSize: 16,
-    color: '#999',
+    color: colors.textTertiary,
   },
   noHouseholdContainer: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 32,
-    backgroundColor: '#F8F9FA',
+    backgroundColor: colors.background,
   },
   noHouseholdTitle: {
     fontSize: 22,
     fontWeight: '700',
-    color: '#1A1A1A',
+    color: colors.textPrimary,
     marginBottom: 12,
   },
   noHouseholdText: {
     fontSize: 16,
-    color: '#666',
+    color: colors.textSecondary,
     textAlign: 'center',
     lineHeight: 22,
     marginBottom: 24,
@@ -483,7 +486,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   noHouseholdButtonText: {
-    color: '#FFF',
+    color: colors.textOnAccent,
     fontSize: 16,
     fontWeight: '600',
   },
