@@ -2,6 +2,8 @@ import type { Driver } from './driver'
 import { openExpoDriver } from './expo-driver'
 import { ensureFreshInstallSecureReset } from './kv'
 import { compactChangeLog, runMigrations } from './migrations'
+import { ensurePantryKeys } from './pantry-keys'
+import { logError } from '../logger'
 import { createRepos } from './repos'
 import type { RepoHooks, Repos } from './repos/types'
 
@@ -27,6 +29,15 @@ async function open(): Promise<Driver> {
   // A fresh database (first run, reinstall) must not inherit the PIN and
   // lockout state the Keychain kept from an earlier install.
   await ensureFreshInstallSecureReset(d)
+  // Pantry name_keys follow INGREDIENT_KEY_VERSION.storage: re-key and merge
+  // duplicates in one transaction when the stored version differs. A failure
+  // rolls back and must not stop the app from opening; the next pantry write
+  // runs the same check.
+  try {
+    await ensurePantryKeys(d)
+  } catch (err) {
+    logError('db.pantry-keys', err)
+  }
   await compactChangeLog(d)
   return d
 }

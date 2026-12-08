@@ -74,6 +74,9 @@ import type {
   MealRecord,
   MemberRecord,
   NotificationPrefsRecord,
+  PantryItemCreate,
+  PantryItemPatch,
+  PantryItemRecord,
   RecipeRecord,
   RewardRecord,
   RewardRedemptionRecord,
@@ -204,6 +207,35 @@ export interface EventsRepo extends CrudRepo<EventRecord, EventCreate> {
    * path. Resolves the number of rows deleted and emits 'events' when > 0.
    */
   removeSeriesOverridesFrom(seriesId: string, fromWallClock: string): Promise<number>
+  /**
+   * Create or update THE calendar event of a meal (at most one per meal: the
+   * unique partial index events_meal), in one statement with
+   * ON CONFLICT (meal_id) DO UPDATE.
+   *
+   * New event: household of the meal; title = the meal's title; start_time =
+   * the meal's date + the slot's time from households.settings.meal_plan
+   * .meal_times[meal_type] ('HH:mm', defaults breakfast 08:00, lunch 12:00,
+   * snack 15:00, dinner 18:00, also used when the setting is missing or
+   * malformed); end_time = start + 45 minutes; reminder_minutes NULL.
+   * Times are household wall clock strings (see wallclock.ts): the date and
+   * the slot time are joined as written and the 45 minutes are wall-clock
+   * minutes, like the rest of the app (lib/recurrence.ts shiftWallClock), so
+   * they are the same on a DST-change day and in every device timezone. A
+   * slot time that the household's DST jump skips is resolved forward
+   * (02:30 becomes 03:30) and the end is counted from that (see
+   * lib/meal-event-time.ts).
+   *
+   * Existing event (replan): ONLY the title follows the meal. Times, reminder,
+   * description, member and everything else the user edited stay, including a
+   * move the user made on the calendar. (A change of the meal's date moves the
+   * event in meals.update, see MealsRepo.) Emits 'events' only when the event
+   * was created or its title changed.
+   *
+   * Deleting the meal deletes the event (events.meal_id ON DELETE CASCADE,
+   * logged as a 'D'); see MealsRepo.remove. Resolves the event, or null when
+   * the meal does not exist.
+   */
+  upsertForMeal(mealId: string): Promise<EventRecord | null>
 }
 
 // --- Tasks & stars -----------------------------------------------------------
@@ -350,6 +382,13 @@ type MealCreate = Pick<MealRecord, 'household_id' | 'date' | 'meal_type' | 'titl
  * remove(id) also deletes the meal's linked calendar event, if any
  * (events.meal_id ON DELETE CASCADE, logged as a 'D'), so it emits 'events'
  * as well as 'meals'.
+ *
+ * update(id, patch): when patch.date changes the meal's date, the linked event
+ * (if any) moves in the same transaction by the whole days between the old and
+ * the new date: start and end keep their time of day, including a time the
+ * user edited, and a null end stays null (wall-clock arithmetic, so a DST
+ * change does not matter). Emits 'meals', and 'events' when the event moved.
+ * Any other patch leaves the event alone.
  */
 export interface MealsRepo extends CrudRepo<MealRecord, MealCreate> {
   /**
@@ -364,6 +403,66 @@ export interface MealsRepo extends CrudRepo<MealRecord, MealCreate> {
    * 'U'; an empty slot is inserted.
    */
   upsertSlot(input: MealCreate): Promise<MealRecord>
+}
+
+// --- Pantry -------------------------------------------------------------------
+
+/**
+ * One item per (household, name_key); name_key = pantryNameKey(name) is
+ * derived here, never supplied. Merge rule, key version and re-key: see
+ * lib/db/pantry-keys.ts.
+ */
+/** upsert input: the create fields plus how an existing item is changed. */
+export type PantryUpsertInput = PantryItemCreate & { mode?: 'add' | 'set' }
+
+export interface PantryRepo {
+  get(id: string): Promise<PantryItemRecord | null>
+  /** name asc (case-insensitive), then id. */
+  list(householdId: string): Promise<PantryItemRecord[]>
+  /**
+   * Add the item, or change the existing item with the same name_key (one
+   * transaction). `mode` says how:
+   *   'add' (default, "I bought some"): quantity and unit ADD when both are
+   *     plain numbers in compatible units (a bare number counts in the
+   *     existing unit: "2 kg" plus "3" is 5 kg) and otherwise the new amount
+   *     replaces the old; the EARLIER expiry wins; category and is_staple are
+   *     the new ones when given.
+   *   'set' ("this is what I have"): every given field replaces the stored
+   *     one (quantity 0, a lower amount and a later expiry included); null
+   *     clears quantity, unit, category or expiry; an omitted field is kept.
+   * The existing display name stays in both modes. A supplied `id` is used
+   * only for a new item, and ignored when already taken. Resolves the stored
+   * row. Validates and throws on: a blank or over-long name (200), a name with
+   * no letter or digit, quantity over 40 characters or a number that is not
+   * finite and >= 0 (free text such as "a pinch" is fine), unit over 40,
+   * category over 60, expires_on that is not a real 'YYYY-MM-DD' date,
+   * is_staple that is not a boolean, NUL in any text, a mode other than the
+   * two. Stamps kv 'pantry.keyVersion' on the first write (and re-keys first
+   * if it differs).
+   */
+  upsert(input: PantryUpsertInput): Promise<PantryItemRecord>
+  /**
+   * Edit one item with the 'set' semantics above: each given field replaces
+   * (quantity 0 and lower amounts included), null clears quantity, unit,
+   * category or expires_on, omitted fields are kept. A quantity given without
+   * a unit keeps the unit; clearing the quantity clears the unit unless one is
+   * given. A `name` renames it and recomputes name_key; when the new key is
+   * another item's the two are folded into one (the oldest keeps its id and
+   * name; fields the patch leaves out are merged, amounts adding when
+   * compatible) and then every value the patch states is applied on top, so it
+   * wins: a stated quantity (0 included), a null category or expiry, a stated
+   * expiry or staple flag are what is stored. The survivor is returned. Same validation as upsert. Null for an unknown id.
+   */
+  update(id: string, patch: PantryItemPatch): Promise<PantryItemRecord | null>
+  /** Delete one item; false for an unknown id. */
+  remove(id: string): Promise<boolean>
+  /**
+   * Items that expire on or before `today` + `days` (expired ones included,
+   * they need attention first), expires_on asc then name. `today` is the
+   * household's current date 'YYYY-MM-DD' (the repo never converts time
+   * zones); `days` is a whole number 0..3650.
+   */
+  expiringSoon(householdId: string, days: number, today: string): Promise<PantryItemRecord[]>
 }
 
 // --- Rewards ------------------------------------------------------------------
@@ -446,6 +545,7 @@ export interface RepoSet {
   listItems: ListItemsRepo
   recipes: RecipesRepo
   meals: MealsRepo
+  pantry: PantryRepo
   rewards: RewardsRepo
   redemptions: RedemptionsRepo
   notificationPrefs: NotificationPrefsRepo

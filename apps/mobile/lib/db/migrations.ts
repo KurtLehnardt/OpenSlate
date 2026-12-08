@@ -78,6 +78,19 @@
  *   delete the change_log rows they produced (all inside one tx), and carry
  *   the server's updated_at explicitly so the touch trigger leaves it alone.
  *   kv 'device_id' identifies this device to the sync engine.
+ *   Apply each remote batch in ONE transaction (every row, and the deletion of
+ *   the change_log rows those writes produced). Partly applied batches would
+ *   leave rows that reference parents the batch has not delivered yet, and
+ *   would let the echo-removal miss rows, so a failure must roll back the whole
+ *   batch and the batch be retried.
+ *   Recompute pantry_items.name_key from `name` (pantryNameKey, lib/pantry-key)
+ *   when applying remote pantry rows; never trust the remote value. Another
+ *   device may run another INGREDIENT_KEY_VERSION.storage, and a stale key
+ *   would break the UNIQUE (household_id, name_key). Rows whose recomputed keys
+ *   collide must be folded with the pantry merge rule (lib/db/pantry-keys.ts,
+ *   foldDuplicates), as backup restore does. A re-key on this device keeps its
+ *   change_log rows on purpose (see pantry-keys.ts), so the cloud copy
+ *   converges.
  *
  * `compactChangeLog()` (run at startup) folds the log down to the latest row
  * per (table_name, row_id) once it grows past a threshold.

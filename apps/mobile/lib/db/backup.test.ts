@@ -797,8 +797,164 @@ describe('schema v2 backups (pantry_items, events.meal_id)', () => {
     ])
   })
 
+  describe('name_key collisions are merged, not rejected', () => {
+    const iso = (n: number) => `2026-0${n}-01T00:00:00.000Z`
+    const pantryRow = (over: Record<string, unknown>) => ({
+      id: 'x',
+      household_id: 'h1',
+      name: 'Rice',
+      name_key: 'rice',
+      quantity: null,
+      unit: null,
+      category: null,
+      expires_on: null,
+      is_staple: 0,
+      created_at: iso(1),
+      updated_at: iso(1),
+      ...over,
+    })
+
+    it('merges rows that collide after recomputing the key; the oldest keeps its id and name', async () => {
+      await seedRich(db)
+      await seedV2(db)
+      const backup = await exportJson(db)
+      backup.tables.pantry_items = [
+        pantryRow({ id: 'r2', name: 'Scallions', name_key: 'old-a', quantity: '2', unit: 'bunch', expires_on: '2027-01-10', created_at: iso(2), updated_at: iso(5) }),
+        pantryRow({ id: 'r1', name: 'Green onions', name_key: 'old-b', quantity: '1', unit: 'bunch', expires_on: '2027-01-20', is_staple: 1, created_at: iso(1), updated_at: iso(3) }),
+        pantryRow({ id: 'r3', name: 'spring onion', name_key: 'green onion', category: 'veg', created_at: iso(3) }),
+        pantryRow({ id: 'm1', name: 'Milk', name_key: 'milk', quantity: 'a pinch' }),
+      ] as never
+      const { counts } = await importBackup(db, backup)
+      expect(counts.pantry_items).toBe(2)
+      expect(
+        await db.all('SELECT id, name, name_key, quantity, unit, category, expires_on, is_staple, updated_at FROM pantry_items ORDER BY id')
+      ).toEqual([
+        { id: 'm1', name: 'Milk', name_key: 'milk', quantity: 'a pinch', unit: null, category: null, expires_on: null, is_staple: 0, updated_at: iso(1) },
+        { id: 'r1', name: 'Green onions', name_key: 'green onion', quantity: '3', unit: 'bunch', category: 'veg', expires_on: '2027-01-10', is_staple: 1, updated_at: iso(5) },
+      ])
+    })
+
+    it('folds colliding rows by updated_at: the latest edit wins a replaced amount and the category; the oldest id survives', async () => {
+      await seedRich(db)
+      const backup = await exportJson(db)
+      backup.tables.pantry_items = [
+        pantryRow({ id: 'a', name: 'Eggs', quantity: '2', unit: 'can', category: 'old', created_at: iso(1), updated_at: iso(6) }),
+        pantryRow({ id: 'b', name: 'Egg', quantity: '9', unit: 'jar', category: 'new', created_at: iso(2), updated_at: iso(8) }),
+        pantryRow({ id: 'c', name: 'EGG', quantity: '1', unit: 'bag', created_at: iso(3), updated_at: iso(3) }),
+      ] as never
+      await importBackup(db, backup)
+      expect(await db.all('SELECT id, name, name_key, quantity, unit, category FROM pantry_items')).toEqual([
+        { id: 'a', name: 'Eggs', name_key: 'egg', quantity: '9', unit: 'jar', category: 'new' },
+      ])
+    })
+
+    it('strips NUL from free-text columns, counts the stripped fields and still restores', async () => {
+      await seedRich(db)
+      await seedV2(db)
+      const backup = await exportJson(db)
+      backup.tables.pantry_items![0].name = 'Ri\u0000ce'
+      backup.tables.pantry_items![0].category = 'gr\u0000\u0000ains'
+      backup.tables.households![0].name = '\u0000Home'
+      backup.tables.events![2].description = 'line1\u0000\nline2'
+      backup.tables.events![2].title = 'Hol\u0000iday'
+      const validated = await validateBackup(db, backup)
+      expect(validated.strippedFields).toBe(5)
+      const result = await importBackup(db, validated)
+      expect(result.strippedFields).toBe(5)
+      expect(await db.get(`SELECT name, name_key, category FROM pantry_items WHERE id = 'p1'`)).toEqual({
+        name: 'Rice',
+        name_key: 'rice',
+        category: 'grains',
+      })
+      expect((await db.get<{ name: string }>('SELECT name FROM households'))!.name).toBe('Home')
+      expect(await db.get(`SELECT title, description FROM events WHERE id = 'e3'`)).toEqual({
+        title: 'Holiday',
+        description: 'line1\nline2',
+      })
+      // a backup without NUL reports 0, from the raw object and from text
+      expect((await importBackup(db, await exportJson(db))).strippedFields).toBe(0)
+    })
+
+    it('a name that is only NUL becomes empty: fine for a title, damaged for a pantry item', async () => {
+      await seedRich(db)
+      await seedV2(db)
+      const a = await exportJson(db)
+      a.tables.events![2].title = '\u0000'
+      expect((await importBackup(db, a)).strippedFields).toBe(1)
+      const b = await exportJson(db)
+      b.tables.pantry_items![0].name = '\u0000\u0000'
+      await expect(importBackup(db, b)).rejects.toThrow(/empty name/)
+    })
+
+    it('stripping can make pantry names collide, which are then merged', async () => {
+      await seedRich(db)
+      await seedV2(db)
+      const backup = await exportJson(db)
+      backup.tables.pantry_items![1].name = 'Ri\u0000ce'
+      backup.tables.pantry_items![1].name_key = 'milk'
+      const { counts, strippedFields } = await importBackup(db, backup)
+      expect(strippedFields).toBe(1)
+      expect(counts.pantry_items).toBe(1)
+    })
+
+    it.each([
+      ['an id', (b: BackupFile) => void (b.tables.pantry_items![0].id = 'p\u00001'), /pantry_items\.id contains a NUL/],
+      ['a foreign key', (b: BackupFile) => void (b.tables.pantry_items![0].household_id = 'h\u00001'), /household_id contains a NUL/],
+      ['a date', (b: BackupFile) => void (b.tables.pantry_items![0].expires_on = '2027-01-31\u0000'), /expires_on contains a NUL/],
+      ['an event time', (b: BackupFile) => void (b.tables.events![2].start_time = '2026-12-25T00:00:00\u0000'), /start_time contains a NUL/],
+      ['a timestamp', (b: BackupFile) => void (b.tables.pantry_items![0].created_at = '2026-01-01\u0000'), /created_at contains a NUL/],
+      ['an enum', (b: BackupFile) => void (b.tables.members![0].role = 'ad\u0000min'), /members\.role contains a NUL/],
+      ['the timezone', (b: BackupFile) => void (b.tables.households![0].timezone = 'America/\u0000Denver'), /timezone contains a NUL/],
+      ['a kv key', (b: BackupFile) => void (b.tables.kv![0].key = 'current\u0000_member_id'), /kv\.key contains a NUL/],
+    ])('still refuses NUL in %s and changes nothing', async (_n, mutate, message) => {
+      await seedRich(db)
+      await seedV2(db)
+      await kvSet(db, KV_KEYS.currentMemberId, 'm1')
+      const backup = await exportJson(db)
+      mutate(backup)
+      const before = await snapshot(db)
+      await expect(importBackup(db, backup)).rejects.toThrow(message)
+      expect(await snapshot(db)).toEqual(before)
+    })
+
+    it('stamps the key version so the startup check does not run a second re-key', async () => {
+      await seedRich(db)
+      const backup = await exportJson(db)
+      backup.tables.pantry_items = [pantryRow({ id: 'a', name_key: 'stale' })] as never
+      await db.run(`DELETE FROM kv WHERE key = 'pantry.keyVersion'`)
+      await importBackup(db, backup)
+      const { INGREDIENT_KEY_VERSION } = await import('@skylite/shared')
+      expect(await db.get(`SELECT value FROM kv WHERE key = 'pantry.keyVersion'`)).toEqual({
+        value: String(INGREDIENT_KEY_VERSION.storage),
+      })
+      const { ensurePantryKeys } = await import('./pantry-keys')
+      expect(await ensurePantryKeys(db)).toEqual({ rekeyed: 0, merged: 0 })
+    })
+
+    it('merges when the file carries only some pantry columns', async () => {
+      await seedRich(db)
+      const backup = await exportJson(db)
+      backup.tables.pantry_items = [
+        { id: 'a', household_id: 'h1', name: 'Eggs', name_key: 'eggs', created_at: iso(1), updated_at: iso(1) },
+        { id: 'b', household_id: 'h1', name: 'Egg', name_key: 'egg', created_at: iso(2), updated_at: iso(2) },
+      ] as never
+      await importBackup(db, backup)
+      expect(await db.all('SELECT id, name_key FROM pantry_items')).toEqual([{ id: 'a', name_key: 'egg' }])
+    })
+
+    it('the collision changes are logged: an I per surviving row', async () => {
+      await seedRich(db)
+      const backup = await exportJson(db)
+      backup.tables.pantry_items = [pantryRow({ id: 'a' }), pantryRow({ id: 'b', name: 'RICE' })] as never
+      await importBackup(db, backup)
+      const ops = await db.all<{ op: string; row_id: string }>(
+        `SELECT op, row_id FROM change_log WHERE table_name = 'pantry_items' AND op = 'I' ORDER BY seq`
+      )
+      expect(ops.map((o) => o.row_id)).toEqual(['a'])
+    })
+  })
+
   it.each([
-    ['two names with the same key', (b: BackupFile) => void (b.tables.pantry_items![1].name = 'RICE'), /same name/],
     ['a name with no letters or digits', (b: BackupFile) => void (b.tables.pantry_items![1].name = '!!!'), /empty name/],
     ['an impossible expiry date', (b: BackupFile) => void (b.tables.pantry_items![0].expires_on = '2027-02-29'), /invalid expiry date/],
   ])('rejects %s and changes nothing', async (_name, mutate, message) => {

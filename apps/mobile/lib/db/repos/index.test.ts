@@ -36,7 +36,7 @@ describe('createRepos', () => {
     expect(Object.keys(repos).sort()).toEqual(
       [
         'balances', 'events', 'households', 'listItems', 'lists', 'meals', 'members', 'notificationPrefs',
-        'recipes', 'redemptions', 'rewards', 'taskCompletions', 'tasks', 'tx',
+        'pantry', 'recipes', 'redemptions', 'rewards', 'taskCompletions', 'tasks', 'tx',
       ].sort()
     )
     for (const key of ['run', 'all', 'get', 'exec', 'batch', 'driver', 'db']) expect(key in repos).toBe(false)
