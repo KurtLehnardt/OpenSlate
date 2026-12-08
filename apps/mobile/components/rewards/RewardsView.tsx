@@ -144,6 +144,18 @@ export function RewardsView({ embedded = false }: RewardsViewProps) {
     }
   }
 
+  /** The badge label color: the text-grade variant of statusColor. */
+  const statusTextColor = (status: string) => {
+    switch (status) {
+      case 'approved':
+        return colors.successText
+      case 'rejected':
+        return colors.dangerText
+      default:
+        return colors.goldText
+    }
+  }
+
   const statusLabel = (status: string) => {
     switch (status) {
       case 'approved':
@@ -277,7 +289,7 @@ export function RewardsView({ embedded = false }: RewardsViewProps) {
                         { backgroundColor: statusColor(r.status) + '20' },
                       ]}
                     >
-                      <Text style={[styles.statusText, { color: statusColor(r.status) }]}>
+                      <Text style={[styles.statusText, { color: statusTextColor(r.status) }]}>
                         {statusLabel(r.status)}
                       </Text>
                     </View>

@@ -331,7 +331,7 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
                   <Ionicons
                     name="star"
                     size={13}
-                    color={selected ? colors.white : colors.warning}
+                    color={selected ? colors.textOnAccent : colors.warning}
                   />
                   <Text style={[styles.presetText, selected && styles.presetTextSelected]}>
                     {preset}
@@ -448,7 +448,7 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     fontWeight: '600',
   },
   saveTextDisabled: {
-    color: colors.textTertiary,
+    color: colors.textDisabled,
   },
   form: {
     flex: 1,

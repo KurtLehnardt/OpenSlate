@@ -236,7 +236,7 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     fontWeight: '600',
   },
   saveTextDisabled: {
-    opacity: 0.4,
+    color: colors.textDisabled,
   },
   form: {
     flex: 1,

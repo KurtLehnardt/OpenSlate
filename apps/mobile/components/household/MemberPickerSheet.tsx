@@ -23,7 +23,10 @@ export function MemberPickerSheet({ visible, onClose }: MemberPickerSheetProps) 
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const [switchingTo, setSwitchingTo] = useState<string | null>(null)
-  const items = useMemo(() => memberPickerItems(members, currentMember?.id), [members, currentMember?.id])
+  const items = useMemo(
+    () => memberPickerItems(members, currentMember?.id, colors.textTertiary),
+    [members, currentMember?.id, colors.textTertiary],
+  )
   const [afterDismiss] = useState(() => createAfterDismiss())
   useEffect(() => () => afterDismiss.cancel(), [afterDismiss])
 

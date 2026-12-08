@@ -291,6 +291,7 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     display: 'none',
   },
   screenTitle: {
+    color: colors.textPrimary,
     fontSize: 28,
     fontWeight: '700',
     marginBottom: 20,

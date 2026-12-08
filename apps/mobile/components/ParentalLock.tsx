@@ -294,11 +294,11 @@ export function ParentalLock({ visible, title: modalTitle = 'Security PIN', onUn
             </View>
 
             {locked ? (
-              <Text style={[styles.message, { color: colors.danger }]} accessibilityLiveRegion="polite">
+              <Text style={[styles.message, { color: colors.dangerText }]} accessibilityLiveRegion="polite">
                 Too many wrong PINs. Try again in {formatWait((unlockAt ?? 0) - now)}.
               </Text>
             ) : message ? (
-              <Text style={[styles.message, { color: colors.danger }]} accessibilityLiveRegion="polite">{message}</Text>
+              <Text style={[styles.message, { color: colors.dangerText }]} accessibilityLiveRegion="polite">{message}</Text>
             ) : (
               <View style={styles.messageSpacer} />
             )}

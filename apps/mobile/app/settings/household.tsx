@@ -179,6 +179,18 @@ export default function HouseholdSettingsScreen({ embedded }: HouseholdSettingsP
     }
   }
 
+  /** The badge label color: the text-grade variant of roleColor. */
+  const roleTextColor = (role: string) => {
+    switch (role) {
+      case 'admin':
+        return accent
+      case 'child':
+        return colors.goldText
+      default:
+        return colors.successText
+    }
+  }
+
   const confirmRemove = (member: Member) => {
     Alert.alert(
       `Remove ${member.name}?`,
@@ -222,7 +234,7 @@ export default function HouseholdSettingsScreen({ embedded }: HouseholdSettingsP
           </Text>
         </View>
         <View style={[styles.roleBadge, { backgroundColor: roleColor(item.role) + '20' }]}>
-          <Text style={[styles.roleText, { color: roleColor(item.role) }]}>
+          <Text style={[styles.roleText, { color: roleTextColor(item.role) }]}>
             {roleLabel(item.role)}
           </Text>
         </View>
@@ -234,7 +246,7 @@ export default function HouseholdSettingsScreen({ embedded }: HouseholdSettingsP
           accessibilityLabel={`Remove ${item.name}`}
           accessibilityRole="button"
         >
-          <Text style={[styles.removeText, { color: colors.danger }]}>Remove</Text>
+          <Text style={[styles.removeText, { color: colors.dangerText }]}>Remove</Text>
         </TouchableOpacity>
       )}
     </View>
@@ -422,7 +434,7 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   label: {
     fontSize: 14,
     fontWeight: '600',
-    color: colors.textSecondary,
+    color: colors.textPrimary,
     marginBottom: 8,
   },
   input: {

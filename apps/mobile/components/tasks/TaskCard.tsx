@@ -168,7 +168,7 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
               <Ionicons key={i} name="star" size={14} color={colors.warning} />
             ))}
             {starValue > MAX_STAR_ICONS && (
-              <Text style={[styles.starOverflow, { color: colors.warning }]}>x{starValue}</Text>
+              <Text style={[styles.starOverflow, { color: colors.goldText }]}>x{starValue}</Text>
             )}
           </Animated.View>
         </View>

@@ -425,7 +425,7 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   modalLabel: {
     fontSize: 14,
     fontWeight: '600',
-    color: colors.textSecondary,
+    color: colors.textPrimary,
     marginTop: 16,
     marginBottom: 8,
   },

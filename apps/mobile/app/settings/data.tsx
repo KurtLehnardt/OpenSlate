@@ -220,7 +220,7 @@ export default function DataSettingsScreen() {
       </View>
 
       <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.black }]}>
-        <Text style={[styles.sectionTitle, { color: colors.danger }]}>Danger zone</Text>
+        <Text style={[styles.sectionTitle, { color: colors.dangerText }]}>Danger zone</Text>
         <Text style={[styles.hint, { color: colors.textSecondary }]}>
           Deletes all data on this iPad and starts setup again. This cannot be undone.
         </Text>
@@ -232,11 +232,11 @@ export default function DataSettingsScreen() {
           accessibilityLabel="Erase all data"
         >
           {busy === 'erase' ? (
-            <ActivityIndicator color={colors.textOnAccent} />
+            <ActivityIndicator color={colors.textOnDanger} />
           ) : (
             <>
-              <Ionicons name="trash-outline" size={20} color={colors.textOnAccent} style={styles.icon} />
-              <Text style={[styles.buttonText, { color: colors.textOnAccent }]}>Erase all data</Text>
+              <Ionicons name="trash-outline" size={20} color={colors.textOnDanger} style={styles.icon} />
+              <Text style={[styles.buttonText, { color: colors.textOnDanger }]}>Erase all data</Text>
             </>
           )}
         </TouchableOpacity>

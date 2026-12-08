@@ -199,7 +199,7 @@ export default function TaskDetailScreen() {
                 style={[
                   styles.sectionValue,
                   styles.statusText,
-                  completedToday && { color: colors.success },
+                  completedToday && { color: colors.successText },
                 ]}
               >
                 {completedToday ? 'Completed today' : 'Not completed today'}
@@ -287,7 +287,7 @@ export default function TaskDetailScreen() {
             <TouchableOpacity
               style={[
                 styles.primaryButton,
-                { backgroundColor: completedToday ? colors.borderInput : colors.taskComplete },
+                { backgroundColor: completedToday ? colors.surfaceSecondary : colors.taskComplete },
               ]}
               onPress={handleComplete}
               disabled={completedToday || completeTask.isPending}
@@ -298,7 +298,7 @@ export default function TaskDetailScreen() {
               <Text
                 style={[
                   styles.primaryButtonText,
-                  !completedToday && { color: colors.textOnTaskComplete },
+                  { color: completedToday ? colors.textPrimary : colors.textOnTaskComplete },
                 ]}
               >
                 {completedToday ? 'Completed Today' : 'Mark Done'}

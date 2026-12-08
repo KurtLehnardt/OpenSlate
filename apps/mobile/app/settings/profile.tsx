@@ -200,7 +200,7 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   label: {
     fontSize: 14,
     fontWeight: '600',
-    color: colors.textSecondary,
+    color: colors.textPrimary,
     marginBottom: 8,
   },
   input: {

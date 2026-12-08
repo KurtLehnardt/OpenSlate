@@ -62,7 +62,7 @@ function ListItemRowComponent({ item, listId, index, onMove, isFirst, isLast }: 
               item.checked && { backgroundColor: accent, borderColor: accent },
             ]}
           >
-            {item.checked && <Ionicons name="checkmark" size={14} color={colors.white} />}
+            {item.checked && <Ionicons name="checkmark" size={14} color={colors.textOnAccent} />}
           </View>
         </TouchableOpacity>
 
