@@ -17,6 +17,7 @@ import { Ionicons } from '@expo/vector-icons'
 import { useQuery } from '@tanstack/react-query'
 import { getRepos } from '../../lib/db/client'
 import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
+import { assignedIds, toggleMemberId } from '../../lib/member-assign'
 import { ScreenContainer } from '../layout/ScreenContainer'
 import {
   generate5MinIntervals,
@@ -49,6 +50,8 @@ interface EventFormProps {
     location?: string | null
     description?: string | null
     member_id?: string | null
+    /** Every member (schema v4), primary first; falls back to member_id. */
+    memberIds?: string[] | null
     color_override?: string | null
     recurrence_rule?: string | null
     reminder_minutes?: number | null
@@ -136,7 +139,10 @@ export default function EventForm({
   )
   const [location, setLocation] = useState(initialValues?.location || '')
   const [description, setDescription] = useState(initialValues?.description || '')
-  const [memberId, setMemberId] = useState<string | undefined>(initialValues?.member_id ?? undefined)
+  // Every assigned member, primary first (schema v4: several members per event).
+  const [memberIds, setMemberIds] = useState<string[]>(() =>
+    initialValues ? assignedIds(initialValues, initialValues.member_id) : []
+  )
   const [recurrenceRule, setRecurrenceRule] = useState<string | null>(
     initialValues?.recurrence_rule || null
   )
@@ -276,14 +282,15 @@ export default function EventForm({
           all_day: allDay,
           location: location.trim() || undefined,
           description: description.trim() || undefined,
-          member_id: memberId,
+          member_id: memberIds[0],
+          memberIds,
           recurrence_rule: recurrenceRule || undefined,
           reminder_minutes: reminderMinutes || undefined,
         },
         editMode
       )
     },
-    [title, allDay, startDate, startTime, endDate, endTime, location, description, memberId, recurrenceRule, reminderMinutes, onSave]
+    [title, allDay, startDate, startTime, endDate, endTime, location, description, memberIds, recurrenceRule, reminderMinutes, onSave]
   )
 
   const handleDelete = useCallback(
@@ -590,41 +597,55 @@ export default function EventForm({
           />
         </View>
 
-        {/* Member Picker */}
+        {/* Member Picker: several members can share one event */}
         {members.length > 0 && (
           <View style={styles.field}>
             <Text style={styles.label}>Assign To</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.memberRow}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.memberRow}
+              accessibilityLabel="Assign to, choose one or more members"
+            >
               <TouchableOpacity
                 style={[
                   styles.memberAvatar,
-                  !memberId && [styles.memberAvatarActive, { borderColor: accent }],
+                  { backgroundColor: colors.surfaceSecondary },
+                  memberIds.length === 0 && [styles.memberAvatarActive, { borderColor: accent }],
                 ]}
-                onPress={() => setMemberId(undefined)}
-                accessibilityLabel="Unassigned"
+                onPress={() => setMemberIds([])}
+                accessibilityLabel="Nobody, no member assigned"
                 accessibilityRole="button"
-                accessibilityState={{ selected: !memberId }}
+                accessibilityState={{ selected: memberIds.length === 0 }}
               >
                 <Ionicons name="person-outline" size={20} color={colors.textSecondary} />
               </TouchableOpacity>
-              {members.map((member) => (
-                <TouchableOpacity
-                  key={member.id}
-                  style={[
-                    styles.memberAvatar,
-                    { backgroundColor: member.color || accent },
-                    memberId === member.id && [styles.memberAvatarActive, { borderColor: accent }],
-                  ]}
-                  onPress={() => setMemberId(member.id)}
-                  accessibilityLabel={`Assign to ${member.name}`}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: memberId === member.id }}
-                >
-                  <Text style={styles.memberInitialText}>
-                    {member.name.charAt(0).toUpperCase()}
-                  </Text>
-                </TouchableOpacity>
-              ))}
+              {members.map((member) => {
+                const on = memberIds.includes(member.id)
+                return (
+                  <TouchableOpacity
+                    key={member.id}
+                    style={[
+                      styles.memberAvatar,
+                      { backgroundColor: member.color || accent },
+                      on && [styles.memberAvatarActive, { borderColor: accent }],
+                    ]}
+                    onPress={() => setMemberIds((ids) => toggleMemberId(ids, member.id))}
+                    accessibilityLabel={`Assign to ${member.name}`}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: on }}
+                  >
+                    <Text style={[styles.memberInitialText, { color: colors.textOnAccent }]}>
+                      {member.name.charAt(0).toUpperCase()}
+                    </Text>
+                    {on ? (
+                      <View style={[styles.memberCheck, { backgroundColor: accent, borderColor: colors.surface }]}>
+                        <Ionicons name="checkmark" size={10} color={colors.textOnAccent} />
+                      </View>
+                    ) : null}
+                  </TouchableOpacity>
+                )
+              })}
             </ScrollView>
           </View>
         )}
@@ -910,11 +931,11 @@ const styles = StyleSheet.create({
   memberRow: {
     flexDirection: 'row',
   },
+  // Colors come from useAppTheme at render time.
   memberAvatar: {
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: '#E5E7EB',
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 10,
@@ -927,7 +948,17 @@ const styles = StyleSheet.create({
   memberInitialText: {
     fontSize: 16,
     fontWeight: '700',
-    color: '#fff',
+  },
+  memberCheck: {
+    position: 'absolute',
+    right: -4,
+    bottom: -4,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   optionsList: {
     marginTop: 8,

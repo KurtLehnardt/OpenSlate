@@ -18,6 +18,8 @@ import { useHousehold } from '../../contexts/HouseholdContext'
 import { useUpdateEvent, useDeleteEvent } from '../../hooks/mutations/useEventMutations'
 import EventForm from '../../components/events/EventForm'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
+import { assignedIds, assigneesLabel, membersFor } from '../../lib/member-assign'
+import { useAppTheme } from '../../theme'
 
 function formatDate(iso: string): string {
   const d = new Date(iso)
@@ -56,6 +58,7 @@ export default function EventDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const router = useRouter()
   const { members } = useHousehold()
+  const { accent } = useAppTheme()
   const queryClient = useQueryClient()
   const updateEvent = useUpdateEvent()
   const deleteEvent = useDeleteEvent()
@@ -76,10 +79,12 @@ export default function EventDetailScreen() {
     return !!event?.recurrence_rule || !!event?.series_id
   }, [event])
 
-  const memberInfo = useMemo(() => {
-    if (!event?.member_id) return null
-    return members.find((m) => m.id === event.member_id) || null
-  }, [event, members])
+  // Every member of the event (schema v4), primary first.
+  const assigned = useMemo(
+    () => (event ? membersFor(assignedIds(event, event.member_id), members) : []),
+    [event, members]
+  )
+  const memberInfo = assigned[0] ?? null
 
   const eventColor = useMemo(() => {
     return event?.color_override || memberInfo?.color || '#3B82F6'
@@ -201,13 +206,19 @@ export default function EventDetailScreen() {
         )}
 
         {/* Assigned member */}
-        {memberInfo && (
-          <View style={styles.section}>
+        {assigned.length > 0 && (
+          <View
+            style={styles.section}
+            accessible
+            accessibilityLabel={assigneesLabel(assigned.map((m) => m.name))}
+          >
             <Text style={styles.sectionLabel}>Assigned To</Text>
-            <View style={styles.memberRow}>
-              <View style={[styles.memberDot, { backgroundColor: memberInfo.color || '#3B82F6' }]} />
-              <Text style={styles.sectionValue}>{memberInfo.name}</Text>
-            </View>
+            {assigned.map((m) => (
+              <View key={m.id} style={styles.memberRow}>
+                <View style={[styles.memberDot, { backgroundColor: m.color || accent }]} />
+                <Text style={styles.sectionValue}>{m.name}</Text>
+              </View>
+            ))}
           </View>
         )}
 
@@ -274,6 +285,7 @@ export default function EventDetailScreen() {
               location: event.location,
               description: event.description,
               member_id: event.member_id,
+              memberIds: event.memberIds,
               color_override: event.color_override,
               recurrence_rule: event.recurrence_rule,
               reminder_minutes: event.reminder_minutes,
