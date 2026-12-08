@@ -1,4 +1,4 @@
-import { buildShoppingList, planMeals, type PlannerRecipe } from '@skylite/shared'
+import { planMeals, type PlannerRecipe } from '@skylite/shared'
 import { describe, expect, it } from 'vitest'
 import { groceryAdditions, type GroceryInput, type GroceryResult } from './grocery'
 
@@ -201,8 +201,9 @@ describe('items already on the list', () => {
     ['with a note', item('3 eggs, large'), '3 eggs'],
   ])('an unchecked item (%s) blocks the same ingredient', (_name, existing, blocked) => {
     const res = run({ recipes: [r], items: [existing] })
-    expect(res.ok && res.lines).not.toContain(blocked)
-    expect(res.ok && res.lines).toHaveLength(2)
+    const got = res.ok ? res.lines : []
+    expect(got).not.toContain(blocked)
+    expect(got).toHaveLength(2)
     expect(res).toMatchObject({ ok: true, skipped: [{ reason: 'on_list' }] })
   })
 
@@ -231,7 +232,7 @@ describe('never adds a duplicate', () => {
   it('is idempotent: applying the result and running again adds nothing', () => {
     const recipes = [recipe('a', ['1 cup flour', '2 eggs', '1 cup rice']), recipe('b', ['2 tbsp flour', '1 package rice', '1 onion'])]
     const first = run({ recipes })
-    expect(first.ok && first.lines.length).toBeGreaterThan(0)
+    expect(first.ok ? first.lines.length : 0).toBeGreaterThan(0)
     const items = (first.ok ? first.lines : []).map((text) => item(text))
     expect(run({ recipes, items })).toEqual({
       ok: true,
@@ -243,8 +244,9 @@ describe('never adds a duplicate', () => {
 
   it('never returns two lines with the same text', () => {
     const res = run({ recipes: [recipe('a', ['2 eggs']), recipe('b', ['2 eggs']), recipe('c', ['an egg'])] })
-    expect(res.ok && res.lines).toEqual(['5 eggs'])
-    expect(new Set(res.ok && res.lines).size).toBe(res.ok && res.lines.length)
+    const got = res.ok ? res.lines : []
+    expect(got).toEqual(['5 eggs'])
+    expect(new Set(got).size).toBe(got.length)
   })
 
   it('the same meal twice is merged, not listed twice', () => {
@@ -264,7 +266,6 @@ describe('agrees with planMeals', () => {
     const meals = plan.slots.map((s) => ({ recipe: recipes.find((r) => r.id === s.recipeId)!, date: s.date }))
     expect(meals).toHaveLength(2)
     const res = groceryAdditions({ meals, pantry, householdSize: 4, list: SHOPPING, items: [] })
-    expect(res.ok && res.lines).toEqual(plan.shoppingList.flatMap((i) => i.lines))
-    expect(buildShoppingList).toBeTypeOf('function')
+    expect(res.ok ? res.lines : null).toEqual(plan.shoppingList.flatMap((i) => i.lines))
   })
 })
