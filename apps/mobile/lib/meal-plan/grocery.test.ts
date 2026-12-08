@@ -1,5 +1,5 @@
 import { ingredientMatchKey, planMeals, type PlannerRecipe } from '@skylite/shared'
-import { realIngredientLines } from '../../../../packages/shared/src/__tests__/fixtures/ingredient-lines'
+import { realIngredientLines, REVIEW_HEADINGS, REVIEW_INGREDIENT_LINES } from '../../../../packages/shared/src/__tests__/fixtures/ingredient-lines'
 import { describe, expect, it } from 'vitest'
 import { groceryAdditions, type GroceryInput, type GroceryResult } from './grocery'
 
@@ -68,7 +68,7 @@ describe('pantry', () => {
 
   it('a pantry that covers everything gives an empty list, not an error', () => {
     const res = run({ recipes: [r], pantry: [{ name: 'Flour' }, { name: 'Eggs' }, { name: 'Onion' }] })
-    expect(res).toEqual({ ok: true, additions: [], lines: [], skipped: [], unparseable: [] })
+    expect(res).toEqual({ ok: true, additions: [], lines: [], skipped: [], unparseable: [], headings: [] })
   })
 
   it('uses the coverage rule: salt does not cover kosher salt, kosher salt covers salt', () => {
@@ -84,7 +84,7 @@ describe('pantry', () => {
   })
 
   it('no meals gives an empty list', () => {
-    expect(run({ recipes: [] })).toEqual({ ok: true, additions: [], lines: [], skipped: [], unparseable: [] })
+    expect(run({ recipes: [] })).toEqual({ ok: true, additions: [], lines: [], skipped: [], unparseable: [], headings: [] })
   })
 })
 
@@ -173,13 +173,57 @@ describe('unparseable lines and section headings', () => {
     })
   })
 
-  it.each(['For the sauce:', 'for the sauce', 'Sauce', 'SAUCE:', '**Dough**', '-- Topping --', 'To serve', 'Marinade:', 'For the crust'])(
-    'the heading %j never becomes a list line, and is not reported as unparseable',
+  it.each(['For the sauce:', 'for the sauce', '**Dough**', '-- Topping --', 'To serve', '## Marinade', 'For the crust', 'For frying'])(
+    'the heading %j never becomes a list line, is not unparseable, and is listed as a heading',
     (heading) => {
-      const res = run({ recipes: [recipe('a', [heading, '2 onions', 'For the sauce:', 'Sauce'])] })
+      const res = run({ recipes: [recipe('a', [heading, '2 onions', 'For the sauce:'])] })
       expect(res).toMatchObject({ ok: true, lines: ['2 onions'], unparseable: [] })
+      expect(res.ok && res.headings.map((h) => h.line)).toEqual(heading === 'For the sauce:' ? ['For the sauce:'] : [heading, 'For the sauce:'])
+      expect(res.ok && res.headings.every((h) => h.recipeId === 'a')).toBe(true)
     }
   )
+
+  it('lists each heading once per recipe', () => {
+    const a = recipe('a', ['For the sauce:', '1 onion'])
+    const res = run({ recipes: [a, a, recipe('b', ['For the sauce:', '1 onion'])] })
+    expect(res.ok && res.headings).toEqual([
+      { recipeId: 'a', line: 'For the sauce:' },
+      { recipeId: 'b', line: 'For the sauce:' },
+    ])
+  })
+
+  it.each(['Sauce', 'Dressing', 'Frosting', 'Dough', 'Glaze', 'Icing', 'Crust', 'Batter', 'Marinade', '- Dressing', '* Sauce'])(
+    'the bare word %j is an ingredient and is bought',
+    (word) => {
+      const res = run({ recipes: [recipe('a', [word])] })
+      expect(res).toMatchObject({ ok: true, headings: [], unparseable: [] })
+      expect(res.ok && res.lines).toHaveLength(1)
+    }
+  )
+
+  it.each([['Salt:', 'Salt'], ['Eggs:', 'Eggs'], ['Butter:', 'Butter'], ['Water:', 'Water'], ['Cheese:', 'Cheese']])('%j is an ingredient with the colon dropped', (line, text) => {
+    const res = run({ recipes: [recipe('a', [line])] })
+    expect(res).toMatchObject({ ok: true, lines: [text], headings: [] })
+  })
+
+  it('a pantry item covers a bare ingredient word, and a staple too', () => {
+    expect(run({ recipes: [recipe('a', ['Dressing', 'Frosting'])], pantry: [{ name: 'Dressing' }], staples: ['Frosting'] })).toMatchObject({ lines: [] })
+  })
+
+  it('never silently drops a line of the review: every ingredient line is bought or reported, no heading is bought', () => {
+    for (const line of REVIEW_INGREDIENT_LINES) {
+      const res = run({ recipes: [recipe('a', [line])] })
+      if (!res.ok) throw new Error('unexpected error')
+      if (line.trim() === '' || !/\p{L}/u.test(line)) continue // nothing to read: skipped like a blank line
+      if (/optional/i.test(line)) continue // optional lines are never shopped, by design
+      expect(res.headings, JSON.stringify(line)).toEqual([])
+      expect(res.additions.length + res.unparseable.length, JSON.stringify(line)).toBeGreaterThanOrEqual(1)
+    }
+    for (const line of REVIEW_HEADINGS) {
+      const res = run({ recipes: [recipe('a', [line, '1 onion'])] })
+      expect(res, JSON.stringify(line)).toMatchObject({ ok: true, lines: ['1 onion'], unparseable: [], headings: [{ recipeId: 'a', line }] })
+    }
+  })
 
   it('a real sauce ingredient is still bought', () => {
     expect(lines({ recipes: [recipe('a', ['1 cup tomato sauce', 'For the sauce:', '2 tbsp hot sauce'])] })).toEqual(['2 tbsp hot sauce', '1 cup tomato sauce'])
@@ -295,6 +339,7 @@ describe('never adds a duplicate', () => {
       lines: [],
       skipped: expect.arrayContaining([expect.objectContaining({ reason: 'on_list' })]),
       unparseable: [],
+      headings: [],
     })
   })
 

@@ -36,3 +36,35 @@ export function realIngredientLines(): string[] {
   for (const l of crossProduct(TRICKY_NAMES)) lines.add(l)
   return [...lines].filter((l) => l.trim() !== '')
 }
+
+/**
+ * Lines of the review of PR #158. HEADINGS are section headings typed into an ingredient list (markup, "for ...", a phrase that is never food).
+ * INGREDIENT lines must never be taken for one: bare words, "Word:", bullets, lines with amounts, and a few lines with nothing to read.
+ */
+export const REVIEW_HEADINGS: readonly string[] = [
+  'Optional:', 'To serve:', 'For the cake', 'For frying', 'For greasing', 'For the kids', 'For dusting', 'For a crowd', 'for the pan',
+  'Ingredients', 'Assembly', 'To garnish', 'For serving', 'For the sauce:', 'for the sauce:', 'For the dough', 'For the crust', 'For the peanut sauce:',
+  'To serve', 'To finish', 'Dry ingredients:', 'Wet ingredients', 'Optional toppings:', 'FOR THE SAUCE:',
+  // markup
+  '**Sauce**', '**Sauce:**', '**For the sauce:**', '## Sauce', '# Dough', '### Topping', '-- Sauce --', '--Sauce', '=== Dough ===', '__Dressing__', '~~Glaze~~',
+  '- **Sauce**', '  **Frosting**  ',
+]
+export const REVIEW_INGREDIENT_LINES: readonly string[] = [
+  // bare words
+  'Sauce', 'sauce', 'Dressing', 'Topping', 'Filling', 'Frosting', 'Icing', 'Glaze', 'Dough', 'Crust', 'Batter', 'Marinade', 'Toppings', 'Garnish', 'ICING', 'GLAZE',
+  // bullets are not markup
+  '- Dressing', '* Sauce', '• Sauce', '  Sauce  ',
+  // a colon alone is not a heading
+  'Salt:', 'Pepper:', 'Cheese:', 'Eggs:', 'Water:', 'Butter:', 'Salt and pepper:', 'Frosting:', 'Icing:', 'Dough:', 'Sauce:', 'Marinade:', 'Crust:', 'Topping:', 'Cake:', 'soy sauce:', 'SAUCE:',
+  // the 38 that were always ingredients
+  'Garnish: parsley', '1 cup Sauce:', 'Sauce.', 'Dressing (store-bought)', 'Frosting, store-bought', 'Store-bought frosting', 'Pizza dough', 'Pie crust', 'Salad dressing',
+  'Ranch dressing', 'Hot sauce', 'Fish sauce', 'BBQ sauce', 'Fortune cookies', 'Forbidden rice', 'Cooking spray', 'Gravy', 'Pesto', 'Salsa', 'Broth', 'Syrup', 'Sprinkles',
+  'Streusel', 'Crumble', 'Crumb topping', 'Whipped topping', 'Cool Whip topping', 'Glaze: 1 cup powdered sugar', 'Icing sugar', 'Sauce for dipping', 'Dipping sauce',
+  'To taste: salt', 'Salt, to taste', 'Lemon wedges, to serve', 'Glaze (optional)', 'Topping (optional)', 'Dressing, optional',
+  // amounts
+  '1 cup sauce', '2 tbsp dressing', 'tomato sauce', 'soy sauce', 'salt', 'flour', '1 lb beef', 'for the crust: 2 cups flour', '2 cups flour, for dusting', 'Sauce 2 tbsp',
+  'butter, for greasing', 'Fish sauce dressing:', 'Egg wash:', '**2 cups flour**', '## 1 cup sauce',
+  // nothing to read
+  '', '   ', '-', '---', '#', '##', ':', '1.', '**', '****', '-- --', 'half-and-half', 'for', 'for ', 'for 2 tbsp', 'forbidden rice',
+]
+

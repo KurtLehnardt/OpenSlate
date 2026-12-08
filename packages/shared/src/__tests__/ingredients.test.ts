@@ -24,6 +24,7 @@ import {
 } from '../ingredients'
 // The package entry point re-exports the module.
 import * as shared from '../index'
+import { REVIEW_HEADINGS, REVIEW_INGREDIENT_LINES } from './fixtures/ingredient-lines'
 
 type Expected = Partial<Omit<ParsedIngredient, 'raw'>>
 
@@ -1030,35 +1031,10 @@ describe('words that are also properties of every object', () => {
 })
 
 describe('isSectionHeader', () => {
-  // The 79 tricky lines of the review (41 that an earlier rule took for headings, 38 that it kept) and the markup cases.
-  // Bare words and "Word:" are ingredients. A heading needs markup, "for ...", or a phrase that is never food.
-  const HEADINGS = [
-    'Optional:', 'To serve:', 'For the cake', 'For frying', 'For greasing', 'For the kids', 'For dusting', 'For a crowd', 'for the pan',
-    'Ingredients', 'Assembly', 'To garnish', 'For serving', 'For the sauce:', 'for the sauce:', 'For the dough', 'For the crust', 'For the peanut sauce:',
-    'To serve', 'To finish', 'Dry ingredients:', 'Wet ingredients', 'Optional toppings:', 'FOR THE SAUCE:',
-    // markup
-    '**Sauce**', '**Sauce:**', '**For the sauce:**', '## Sauce', '# Dough', '### Topping', '-- Sauce --', '--Sauce', '=== Dough ===', '__Dressing__', '~~Glaze~~',
-    '- **Sauce**', '  **Frosting**  ',
-  ]
-  const INGREDIENTS = [
-    // bare words
-    'Sauce', 'sauce', 'Dressing', 'Topping', 'Filling', 'Frosting', 'Icing', 'Glaze', 'Dough', 'Crust', 'Batter', 'Marinade', 'Toppings', 'Garnish', 'ICING', 'GLAZE',
-    // bullets are not markup
-    '- Dressing', '* Sauce', '• Sauce', '  Sauce  ',
-    // a colon alone is not a heading
-    'Salt:', 'Pepper:', 'Cheese:', 'Eggs:', 'Water:', 'Butter:', 'Salt and pepper:', 'Frosting:', 'Icing:', 'Dough:', 'Sauce:', 'Marinade:', 'Crust:', 'Topping:', 'Cake:', 'soy sauce:', 'SAUCE:',
-    // the 38 that were always ingredients
-    'Garnish: parsley', '1 cup Sauce:', 'Sauce.', 'Dressing (store-bought)', 'Frosting, store-bought', 'Store-bought frosting', 'Pizza dough', 'Pie crust', 'Salad dressing',
-    'Ranch dressing', 'Hot sauce', 'Fish sauce', 'BBQ sauce', 'Fortune cookies', 'Forbidden rice', 'Cooking spray', 'Gravy', 'Pesto', 'Salsa', 'Broth', 'Syrup', 'Sprinkles',
-    'Streusel', 'Crumble', 'Crumb topping', 'Whipped topping', 'Cool Whip topping', 'Glaze: 1 cup powdered sugar', 'Icing sugar', 'Sauce for dipping', 'Dipping sauce',
-    'To taste: salt', 'Salt, to taste', 'Lemon wedges, to serve', 'Glaze (optional)', 'Topping (optional)', 'Dressing, optional',
-    // amounts
-    '1 cup sauce', '2 tbsp dressing', 'tomato sauce', 'soy sauce', 'salt', 'flour', '1 lb beef', 'for the crust: 2 cups flour', '2 cups flour, for dusting', 'Sauce 2 tbsp',
-    'butter, for greasing', 'Fish sauce dressing:', 'Egg wash:', '**2 cups flour**', '## 1 cup sauce',
-    // nothing to read
-    '', '   ', '-', '---', '#', '##', ':', '1.', '**', '****', '-- --', 'half-and-half', 'for', 'for ', 'for 2 tbsp', 'forbidden rice',
-  ]
-
+  // The 79 tricky lines of the review (41 that an earlier rule took for headings, 38 that it kept) and the markup cases,
+  // in fixtures/ingredient-lines.ts. Bare words and "Word:" are ingredients. A heading needs markup, "for ...", or a phrase that is never food.
+  const HEADINGS = REVIEW_HEADINGS
+  const INGREDIENTS = REVIEW_INGREDIENT_LINES
   it('has the 79 lines of the review', () => {
     expect(new Set([...HEADINGS, ...INGREDIENTS]).size).toBeGreaterThan(79)
   })

@@ -106,6 +106,12 @@ export interface GroceryUnparseable {
   line: string
 }
 
+/** A section heading typed into a recipe's ingredient list ("For the sauce:", "**Dough**"). Never added to the list. */
+export interface GroceryHeading {
+  recipeId: string
+  line: string
+}
+
 export type GroceryErrorCode = 'list_missing' | 'list_not_shopping'
 
 export interface GroceryError {
@@ -124,8 +130,10 @@ export type GroceryResult =
       lines: string[]
       /** Ingredients left out because a staple or an unchecked list item covers them. Pantry-covered ones are not listed. */
       skipped: GrocerySkip[]
-      /** Lines of the recipes that name no ingredient ("1 lb and 4 oz", "!!!"), once per recipe. Section headings ("For the sauce:") are not listed: they are not lines at all. */
+      /** Lines of the recipes that name no ingredient ("1 lb and 4 oz", "!!!"), once per recipe. Section headings are in `headings`. */
       unparseable: GroceryUnparseable[]
+      /** Section headings of the recipes, once per recipe, as written, so the review sheet can show what was left out. They are headings (markup, "for ...", or "to serve"), not ingredients; a bare word such as Sauce is an ingredient and is bought. */
+      headings: GroceryHeading[]
     }
   | { ok: false; error: GroceryError }
 
@@ -181,6 +189,8 @@ export function groceryAdditions(input: GroceryInput): GroceryResult {
   const skipped = new Map<string, GrocerySkip>()
   const unparseable: GroceryUnparseable[] = []
   const seenUnparseable = new Set<string>()
+  const headings: GroceryHeading[] = []
+  const seenHeadings = new Set<string>()
 
   // Staples come out before merging, so they never change the amounts of the other items.
   const sources = shoppingSources(input.meals ?? [], input.pantry ?? [], input.householdSize, input.parseCache).map((s) => {
@@ -189,6 +199,12 @@ export function groceryAdditions(input: GroceryInput): GroceryResult {
       if (seenUnparseable.has(id)) continue
       seenUnparseable.add(id)
       unparseable.push({ recipeId: s.coverage.recipeId, line })
+    }
+    for (const line of s.coverage.headings) {
+      const id = `${s.coverage.recipeId}\u0000${line}`
+      if (seenHeadings.has(id)) continue
+      seenHeadings.add(id)
+      headings.push({ recipeId: s.coverage.recipeId, line })
     }
     return {
       scale: s.scale,
@@ -223,5 +239,6 @@ export function groceryAdditions(input: GroceryInput): GroceryResult {
     lines: additions.map((a) => a.text),
     skipped: [...skipped.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)),
     unparseable,
+    headings,
   }
 }

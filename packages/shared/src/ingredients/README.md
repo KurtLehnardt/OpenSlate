@@ -26,7 +26,13 @@ The parser returns `{ quantity, unit, item, note?, raw, optional?, quantityMax? 
 
 ## Section headings: `isSectionHeader(line)`
 
-A recipe list sometimes holds headings (`For the sauce:`, `Sauce`, `**Dough**`, `-- Topping --`, `To serve`). They name a group, not an ingredient. `isSectionHeader` is true for a line that ends in a colon (after removing surrounding `# * - = _ ~` and spaces), is one of a short word list (sauce, dressing, marinade, topping, filling, garnish, crust, dough, glaze, frosting, icing, batter, to serve...), or reads `for (the) X`, and has no digit. A line with an amount is never a heading. `parseIngredientLine` still parses such a line (it does not know the context); the meal planner and grocery list skip headings like blank lines.
+A recipe list sometimes holds headings (`For the sauce:`, `**Dough**`, `To serve`). They name a group, not an ingredient. `isSectionHeader` is deliberately narrow, because a real ingredient taken for a heading would silently go missing from the shopping list. A line with no digit and at least one letter is a heading only when:
+
+- it has heading markup: `**x**`, `__x__`, `~~x~~`, `# x`, `-- x --`, `=== x ===` (a single bullet, `- Sauce` or `* Sauce`, is not markup); or
+- it starts with the word `for` and the rest is plain words (`For the sauce:`, `For frying`), with or without a colon; or
+- it is a phrase that is never food: `to serve`, `to garnish`, `for serving`, `optional`, `ingredients`, `dry ingredients`, `assembly`...
+
+So bare `Sauce`, `Dressing`, `Frosting`, `Dough`, `Glaze`, `Icing`, `Crust`, `Batter`, `Marinade`, and `Sauce:`, `Salt:`, `Eggs:`, `Butter:`, `Water:`, `Cheese:` are ingredients. `parseIngredientLine` drops a trailing colon from the item (`Salt:` is item `Salt`). `parseIngredientLine` does not know the context, so it still parses a heading as a line; the meal planner is what sets headings aside (`RecipeCoverage.headings`): they never count for coverage or shopping, but the ingredient exclusion still reads their text.
 
 ## Name keys
 
