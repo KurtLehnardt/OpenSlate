@@ -2,53 +2,36 @@
  * Pantry name keys and date keys.
  *
  * pantry_items.name_key is derived from the item's display name with
- * pantryNameKey(), never supplied by the user or trusted from a backup, and
- * is unique per household (UNIQUE (household_id, name_key)). It only has to
- * make the singular and plural of the same thing collide ("Egg" / "eggs",
- * "Tomatoes" / "tomato", "Berry" / "berries"), so keys are not meant to be
- * shown. Kept deliberately small: the ingredient parser task extends it.
+ * pantryNameKey(), never supplied by the user or trusted from a backup (the
+ * backup importer recomputes it), and is unique per household
+ * (UNIQUE (household_id, name_key)). Keys are for comparison, not display.
+ *
+ * pantryNameKey delegates to the shared STORAGE key (ingredientStorageKey in
+ * @skylite/shared), which is conservative: two names share a key only when
+ * they are the same product ("Spring onions" / "scallions"), never when a
+ * word changes the product ("ground ginger" / "fresh ginger", "kosher salt" /
+ * "sea salt"). Matching recipe lines against the pantry uses the separate
+ * match key and the coverage rule in pantryCoversIngredient.
+ *
+ * The key is versioned by INGREDIENT_KEY_VERSION.storage: a change to the
+ * algorithm bumps it and needs a migration that re-keys pantry_items.
  */
-
-/** Words ending in s that are not plurals (or whose singular also ends in s). */
-const KEEP_S = /(?:ss|us|is|ous)$/
-
-/** Singularise one lowercase word. Both forms of a pair must map to the same key. */
-function singular(word: string): string {
-  if (word.length <= 3) return word
-  // berries -> berrie, berry -> berrie, cookies -> cookie: the -y and -ies
-  // forms meet at -ie, so 'berry' and 'berries' share a key.
-  if (word.endsWith('ies')) return word.slice(0, -1)
-  if (/[^aeiou]y$/.test(word)) return `${word.slice(0, -1)}ie`
-  // tomatoes -> tomato, potatoes -> potato
-  if (word.endsWith('oes')) return word.slice(0, -2)
-  // boxes -> box, peaches -> peach, radishes -> radish, glasses -> glass
-  if (/(?:x|z|ch|sh|ss)es$/.test(word)) return word.slice(0, -2)
-  if (word.endsWith('s') && !KEEP_S.test(word)) return word.slice(0, -1)
-  return word
-}
+import { ingredientStorageKey } from '@skylite/shared'
 
 /**
  * The pantry key of a name: diacritics removed, lowercase, apostrophes
- * dropped, any other punctuation treated as a space, whitespace collapsed,
- * and each word singularised. '' when the name has no letters or digits.
+ * dropped (except a possessive 's), any other punctuation treated as a space, whitespace collapsed,
+ * each word singularised and true synonyms mapped to one name. '' when the
+ * name has no letters or digits.
  *
  *   pantryNameKey('  Brown   EGGS ') === 'brown egg'
  *   pantryNameKey('Jalapeños') === pantryNameKey('jalapeno')
- *   pantryNameKey("Baker's chocolate") === 'baker chocolate'
+ *   pantryNameKey("Baker's chocolate") === "baker's chocolate"   (possessive kept)
  *   pantryNameKey('half-and-half') === 'half and half'
+ *   pantryNameKey('Scallions') === 'green onion'
  */
 export function pantryNameKey(name: string): string {
-  return name
-    .normalize('NFKD')
-    .replace(/\p{M}+/gu, '')
-    .toLowerCase()
-    .replace(/['’]/g, '')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim()
-    .split(' ')
-    .filter(Boolean)
-    .map(singular)
-    .join(' ')
+  return ingredientStorageKey(name)
 }
 
 const DATE_KEY_RE = /^(\d{4})-(\d{2})-(\d{2})$/
