@@ -61,39 +61,91 @@ export const TAG_IMPLICATIONS: Readonly<Record<string, readonly string[]>> = Obj
 
 /**
  * Tags that mark a recipe as not a meal: a recipe with one of them and no
- * meal-slot tag (breakfast, lunch, dinner, snack) is never planned for lunch
- * or dinner. Compared after `normalizeTag`.
+ * meal-slot tag (breakfast, lunch, dinner, snack) fits no slot, so it is never
+ * planned as lunch or dinner (or as a snack). Compared after `normalizeTag`.
+ * An explicit meal-slot tag always wins: a recipe tagged "smoothie" and
+ * "breakfast" is a breakfast, "dessert" and "dinner" is a dinner.
  */
 export const NON_MEAL_TAGS: ReadonlySet<string> = new Set([
   'dessert', 'desserts', 'side', 'sides', 'side-dish', 'side-dishes', 'drink', 'drinks', 'beverage', 'beverages',
+  'appetizer', 'appetizers', 'starter', 'starters', 'sauce', 'sauces', 'dip', 'dips', 'condiment', 'condiments',
+  'smoothie', 'smoothies', 'cocktail', 'cocktails',
 ])
 
 // ---------------------------------------------------------------------------
 // Excluded ingredients
 
+const PEANUT = ['groundnut', 'arachis', 'satay', 'mixed nut', 'trail mix']
+const SESAME = ['tahini', 'tahina', 'benne', 'hummus', "za'atar", 'zaatar', 'halva', 'halvah', 'gomasio', 'sesame oil']
+const DAIRY = [
+  'milk', 'butter', 'cream', 'cheese', 'yogurt', 'yoghurt', 'ghee', 'whey', 'buttermilk', 'half-and-half', 'creme fraiche', 'crème fraîche',
+  'mascarpone', 'pecorino', 'parmesan', 'ricotta', 'mozzarella', 'cheddar', 'feta', 'brie', 'sour cream', 'custard', 'ice cream', 'kefir',
+  'paneer', 'casein', 'caseinate', 'lactose', 'gouda', 'gruyere', 'provolone', 'halloumi', 'burrata', 'queso', 'parmigiano', 'romano', 'asiago',
+  'gorgonzola', 'camembert', 'stilton', 'emmental', 'manchego', 'quark', 'skyr', 'dulce de leche',
+]
+const GLUTEN = [
+  'wheat', 'flour', 'barley', 'rye', 'bread', 'pasta', 'soy sauce', 'spaghetti', 'noodle', 'couscous', 'breadcrumb', 'tortilla', 'macaroni',
+  'penne', 'panko', 'pizza dough', 'crouton', 'naan', 'pita', 'bulgur', 'semolina', 'seitan', 'farro', 'spelt', 'cracker', 'biscuit', 'cake',
+  'pastry', 'puff pastry', 'phyllo', 'filo', 'ramen', 'udon', 'orzo', 'lasagna', 'lasagne', 'fettuccine', 'linguine', 'rigatoni', 'ravioli',
+  'gnocchi', 'malt', 'beer', 'bagel', 'bun', 'pretzel', 'dumpling', 'wonton', 'crust', 'graham', 'bran', 'durum', 'kamut', 'einkorn', 'soba',
+  'tempura', 'dough', 'batter', 'cookie', 'muffin', 'doughnut', 'donut', 'waffle', 'pancake', 'crepe', 'scone', 'brioche', 'baguette',
+  'ciabatta', 'roll',
+]
+const EGG = ['mayonnaise', 'mayo', 'aioli', 'meringue', 'hollandaise', 'custard', 'eggnog', 'souffle', 'quiche', 'frittata', 'omelet', 'omelette']
+const SHELLFISH = [
+  'shrimp', 'prawn', 'crab', 'lobster', 'scallop', 'crayfish', 'langoustine', 'scampi', 'crawfish', 'mussel', 'clam', 'oyster', 'squid',
+  'calamari', 'octopus', 'abalone', 'cockle', 'krill', 'seafood',
+]
+const TREE_NUT = [
+  'nut', 'almond', 'cashew', 'walnut', 'pecan', 'pistachio', 'hazelnut', 'macadamia', 'brazil nut', 'pine nut', 'chestnut', 'praline', 'marzipan',
+  'nutella', 'frangipane', 'pesto', 'baklava', 'nougat', 'amaretto', 'filbert', 'gianduja',
+]
+const FISH = [
+  'salmon', 'tuna', 'cod', 'anchovy', 'sardine', 'tilapia', 'halibut', 'trout', 'mackerel', 'haddock', 'fish sauce', 'worcestershire',
+  'swordfish', 'pollock', 'snapper', 'catfish', 'herring', 'bass', 'perch', 'eel', 'caviar', 'roe', 'surimi', 'seafood', 'bonito', 'dashi',
+]
+const SOY = ['soy sauce', 'tofu', 'edamame', 'miso', 'tempeh', 'tamari', 'soybean', 'soya', 'shoyu', 'teriyaki', 'hoisin', 'natto', 'bean curd', 'yuba', 'okara']
+
 /**
- * What an excluded term also means. The list is explicit and small. An excluded
- * term (compared singular, lowercase) also excludes every entry listed for it,
- * and nothing is expanded anywhere else. Use these as the excluded terms for
- * common allergens: peanut, sesame, dairy, gluten, egg, shellfish. Each entry
- * starts with the core list (peanut: groundnut, arachis; sesame: tahini; dairy:
- * milk, butter, cream, cheese, yogurt, ghee, whey; gluten: wheat, flour, barley,
- * rye, bread, pasta, soy sauce; egg: mayonnaise; shellfish: shrimp, prawn, crab,
- * lobster, scallop) and then adds the common names that would otherwise slip
- * through (parmesan is not "cheese" to a word match, spaghetti is not "pasta").
+ * What an excluded term also means. The tables are explicit, and nothing is
+ * expanded anywhere else. An excluded term (compared singular, lowercase) also
+ * excludes every entry listed for it. Use the group names as the excluded terms
+ * for common allergens: peanut, sesame, dairy, gluten, egg, shellfish, tree nut,
+ * fish and soy. `milk` is another name for `dairy`, `wheat` for `gluten`, and
+ * `nut`, `nuts`, `tree nut` and `tree nuts` for `tree nut`.
  *
- * Notes: "gluten" lists flour and soy sauce, so it also excludes rice flour and
- * gluten-free soy sauce (false positives are accepted). "dairy" lists milk,
- * butter, cream, cheese, yogurt, ghee and whey, so coconut milk and cream of
- * tartar are excluded too. This is a convenience filter, not an allergy guarantee.
+ * Each list starts with the core names and adds the foods a word match would
+ * otherwise miss (hummus is not "tahini", parmesan is not "cheese", spaghetti is
+ * not "pasta"). Over-matching is accepted: "gluten" lists flour, beer and soy
+ * sauce, so it also removes rice flour in a recipe that says "flour or rice
+ * flour". Excluding a term that is not a group name expands nothing.
+ *
+ * For these group terms (and only these) the scan skips the safe forms in
+ * `ALLERGEN_SAFE_FORMS`: "X-free" phrases and plant milks. An alternative that
+ * names the allergen is still excluded ("butter or margarine" excludes dairy).
+ *
+ * This is a convenience filter, not an allergy guarantee.
  */
 export const ALLERGEN_ALIASES: Readonly<Record<string, readonly string[]>> = Object.freeze({
-  peanut: ['groundnut', 'arachis'],
-  sesame: ['tahini'],
-  dairy: ['milk', 'butter', 'cream', 'cheese', 'yogurt', 'ghee', 'whey', 'buttermilk', 'parmesan', 'mozzarella', 'cheddar', 'feta', 'ricotta'],
-  gluten: ['wheat', 'flour', 'barley', 'rye', 'bread', 'pasta', 'soy sauce', 'spaghetti', 'noodle', 'couscous', 'breadcrumb', 'tortilla', 'macaroni'],
-  egg: ['mayonnaise'],
-  shellfish: ['shrimp', 'prawn', 'crab', 'lobster', 'scallop', 'clam', 'mussel', 'oyster', 'crawfish'],
+  peanut: PEANUT,
+  sesame: SESAME,
+  dairy: DAIRY,
+  milk: DAIRY,
+  gluten: GLUTEN,
+  wheat: GLUTEN,
+  egg: EGG,
+  shellfish: SHELLFISH,
+  'tree nut': TREE_NUT,
+  nut: TREE_NUT,
+  fish: FISH,
+  soy: SOY,
+  soya: SOY,
+})
+
+/** The group a term belongs to (milk is dairy, wheat is gluten, nut is tree nut), or undefined when the term is not an allergen group. */
+const GROUP_OF: Readonly<Record<string, string>> = Object.freeze({
+  peanut: 'peanut', sesame: 'sesame', dairy: 'dairy', milk: 'dairy', gluten: 'gluten', wheat: 'gluten', egg: 'egg',
+  shellfish: 'shellfish', 'tree nut': 'tree nut', nut: 'tree nut', fish: 'fish', soy: 'soy', soya: 'soy',
 })
 
 /**
@@ -105,11 +157,60 @@ export const EXCLUSION_SYNONYMS: Readonly<Record<string, readonly string[]>> = O
   cilantro: ['coriander'],
 })
 
+function product(first: readonly string[], second: readonly string[]): string[] {
+  const out: string[] = []
+  for (const a of first) for (const b of second) out.push(`${a} ${b}`)
+  return out
+}
+
+/**
+ * What a group term does NOT match, per group. Two kinds:
+ *
+ * - `free`: words that, written before "free", make the rest of the clause safe
+ *   ("gluten-free pasta", "dairy free cheese shreds", "peanut-free granola"). A clause
+ *   that is only "gluten-free" (as in "pasta, gluten-free") makes the previous clause safe.
+ *   The safe stretch ends at "and", "plus" or "with", and at a comma, bracket or "or".
+ * - `phrases`: ingredients that are not the allergen although they contain its name
+ *   (oat, coconut, almond, soy and rice milk, peanut butter, cream of tartar, rice noodles).
+ *
+ * "gluten-free soy sauce" is safe for gluten but not for soy.
+ */
+export const ALLERGEN_SAFE_FORMS: Readonly<Record<string, { free: readonly string[]; phrases: readonly string[] }>> = Object.freeze({
+  peanut: { free: ['peanut'], phrases: [] },
+  sesame: { free: ['sesame'], phrases: [] },
+  dairy: {
+    free: ['dairy', 'milk'],
+    phrases: [
+      ...product(['coconut', 'oat', 'almond', 'soy', 'soya', 'rice', 'cashew', 'hemp', 'pea', 'hazelnut', 'macadamia', 'flax'], ['milk', 'cream', 'yogurt', 'yoghurt', 'cheese', 'butter']),
+      ...product(['peanut', 'nut', 'cocoa', 'shea', 'apple', 'sunflower', 'seed', 'sesame'], ['butter']),
+      'cream of tartar', 'cream of coconut', 'butter bean', 'butter lettuce',
+    ],
+  },
+  gluten: {
+    free: ['gluten', 'wheat'],
+    phrases: product(
+      ['rice', 'corn', 'almond', 'coconut', 'chickpea', 'tapioca', 'cassava', 'millet', 'sorghum', 'quinoa', 'lentil', 'glass', 'shirataki', 'konjac', 'sweet potato'],
+      ['noodle', 'pasta', 'flour', 'cake', 'cracker', 'tortilla'],
+    ),
+  },
+  egg: { free: ['egg'], phrases: [] },
+  shellfish: { free: ['shellfish'], phrases: [] },
+  'tree nut': { free: ['nut'], phrases: [] },
+  fish: { free: ['fish'], phrases: [] },
+  soy: { free: ['soy', 'soya'], phrases: [] },
+})
+
 /** Lines longer than this are not scanned word by word: they count as a possible hit for any exclusion. */
 export const MAX_SCAN_LENGTH = MAX_NAME_LENGTH
 
 function wordsOf(text: string): string[] {
   return nameWords(text).map(singularizeWord)
+}
+
+/** The allergen group an excluded term names, or undefined. */
+export function allergenGroup(term: string): string | undefined {
+  const base = wordsOf(term).join(' ')
+  return base === '' ? undefined : own(GROUP_OF, base)
 }
 
 /** The word sequences that stand for an excluded term: the term, its synonyms and aliases, and the keys the ingredient module gives them. */
@@ -128,6 +229,60 @@ export function exclusionVariants(term: string): string[][] {
     if (extra) for (const e of extra) add(e)
   }
   return [...out.values()]
+}
+
+// Compiled safe forms: word sequences and "free" words per group.
+const SAFE_COMPILED = new Map<string, { free: ReadonlySet<string>; phrases: string[][] }>()
+for (const [group, forms] of Object.entries(ALLERGEN_SAFE_FORMS)) {
+  SAFE_COMPILED.set(group, { free: new Set(forms.free), phrases: forms.phrases.map(wordsOf).filter((w) => w.length > 0) })
+}
+
+const FREE_STOP_WORDS = new Set(['and', 'or', 'plus', 'with', 'but', 'instead'])
+
+/** The text as clauses of words: split at commas, semicolons, brackets, slashes and "or", so each alternative is read on its own. */
+function clausesOf(text: string): string[][] {
+  const out: string[][] = []
+  for (const part of text.split(/[,;()[\]/]|\bor\b/i)) {
+    const words = wordsOf(part)
+    if (words.length > 0) out.push(words)
+  }
+  return out
+}
+
+/** Clauses with the safe forms of a group blanked out (blank words match nothing). */
+function safeClauses(text: string, group: string): string[][] {
+  const forms = SAFE_COMPILED.get(group)
+  const clauses = clausesOf(text)
+  if (!forms) return clauses
+  const freeOnly: boolean[] = []
+  const masked = clauses.map((words) => {
+    const w = words.slice()
+    for (const phrase of forms.phrases) {
+      for (let i = 0; i + phrase.length <= w.length; i++) {
+        let ok = true
+        for (let j = 0; j < phrase.length; j++) {
+          if (w[i + j] !== phrase[j]) {
+            ok = false
+            break
+          }
+        }
+        if (ok) for (let j = 0; j < phrase.length; j++) w[i + j] = ''
+      }
+    }
+    let only = false
+    for (let k = 1; k < w.length; k++) {
+      if (w[k] !== 'free' || !forms.free.has(w[k - 1])) continue
+      let end = k + 1
+      while (end < w.length && !FREE_STOP_WORDS.has(w[end])) end++
+      for (let j = k - 1; j < end; j++) w[j] = ''
+      if (words.length <= 3 && k === words.length - 1) only = true
+    }
+    freeOnly.push(only)
+    return w
+  })
+  // "pasta, gluten-free": a clause that is only the "free" phrase makes the one before it safe.
+  for (let i = 1; i < masked.length; i++) if (freeOnly[i]) masked[i - 1] = masked[i - 1].map(() => '')
+  return masked
 }
 
 // ---------------------------------------------------------------------------
@@ -182,7 +337,24 @@ export interface ParsedLine extends CoverageLine {
   /** True when the match key names a perishable (fresh herb, dairy, fresh produce). */
   perishable: boolean
   /** Word lists the exclusion scan reads, filled on first use (kept with the parse so rerolls skip it). */
-  scan?: string[][] | 'too-long'
+  scan?: string[][]
+  /** The same, per allergen group, with the group's safe forms blanked out. */
+  groupScan?: Map<string, string[][]>
+}
+
+/** An excluded term ready to scan for. `group` is set when the term names an allergen group. */
+export interface ExclusionTerm {
+  term: string
+  variants: string[][]
+  group?: string
+}
+
+/** Build the scan form of an excluded term. Null when the term has no words. */
+export function exclusionTerm(term: string): ExclusionTerm | null {
+  const variants = exclusionVariants(term)
+  if (variants.length === 0) return null
+  const group = allergenGroup(term)
+  return group === undefined ? { term, variants } : { term, variants, group }
 }
 
 /**
@@ -232,16 +404,30 @@ function own<T>(obj: Readonly<Record<string, T>>, key: string): T | undefined {
 }
 
 export function createAnalyzer(pantry: readonly PlannerPantryItem[], parseCache: ParseCache = createParseCache()) {
-  const entries: PantryEntry[] = []
-  const byWord = new Map<string, number[]>()
+  // Pantry items are put in a canonical order (soonest expiry, then storage key, then name), so
+  // no choice between items ever depends on their position in the input.
+  const prepared: Array<{ name: string; storage: string; expiresDay: number | null }> = []
   for (const item of pantry) {
     if (!item || typeof item.name !== 'string') continue
     const storage = ingredientStorageKey(item.name)
     if (!storage) continue
+    prepared.push({ name: item.name, storage, expiresDay: item.expiresOn == null ? null : dayNumber(item.expiresOn) })
+  }
+  prepared.sort((x, y) => {
+    if (x.expiresDay !== y.expiresDay) {
+      if (x.expiresDay === null) return 1
+      if (y.expiresDay === null) return -1
+      return x.expiresDay - y.expiresDay
+    }
+    if (x.storage !== y.storage) return x.storage < y.storage ? -1 : 1
+    return x.name < y.name ? -1 : x.name > y.name ? 1 : 0
+  })
+  const entries: PantryEntry[] = []
+  const byWord = new Map<string, number[]>()
+  for (const item of prepared) {
     const idx = entries.length
-    const expiresDay = item.expiresOn == null ? null : dayNumber(item.expiresOn)
-    entries.push({ name: item.name, expiresDay })
-    for (const w of new Set(storage.split(' '))) {
+    entries.push({ name: item.name, expiresDay: item.expiresDay })
+    for (const w of new Set(item.storage.split(' '))) {
       const list = byWord.get(w)
       if (list) list.push(idx)
       else byWord.set(w, [idx])
@@ -291,14 +477,8 @@ export function createAnalyzer(pantry: readonly PlannerPantryItem[], parseCache:
     }
     const found: number[] = []
     for (const i of candidates) if (pantryCoversIngredient(entries[i].name, base.line)) found.push(i)
-    found.sort((a, b) => {
-      const ea = entries[a].expiresDay
-      const eb = entries[b].expiresDay
-      if (ea === eb) return a - b
-      if (ea === null) return 1
-      if (eb === null) return -1
-      return ea - eb
-    })
+    // Entries are already in canonical order, so index order is expiry, storage key, name.
+    found.sort((a, b) => a - b)
     itemIds.set(item, coverersByItem.length)
     coverersByItem.push(found.length === 0 ? NO_COVERERS : found)
     return found.length === 0 ? NO_COVERERS : found
@@ -459,26 +639,41 @@ export function createAnalyzer(pantry: readonly PlannerPantryItem[], parseCache:
 
   /**
    * Whether the recipe possibly contains an excluded term. Returns the term as
-   * the caller wrote it and the text that matched, or null. Scans the raw line
-   * (alternatives, notes, parentheses), the ingredient name and key, and the title.
+   * the caller wrote it and the text that matched, or null. A term that is not an
+   * allergen group scans the raw line (alternatives, notes, parentheses), the
+   * ingredient name and keys, and the title. A group term (peanut, dairy, gluten...)
+   * scans the raw line and the title clause by clause, skipping the safe forms in
+   * `ALLERGEN_SAFE_FORMS`.
    */
-  function findExcluded(a: AnalyzedRecipe, terms: ReadonlyArray<{ term: string; variants: string[][] }>): { term: string; text: string } | null {
+  function findExcluded(a: AnalyzedRecipe, terms: ReadonlyArray<ExclusionTerm>): { term: string; text: string } | null {
     if (terms.length === 0) return null
-    const title = typeof a.recipe.title === 'string' ? wordsOf(a.recipe.title) : []
-    for (const t of terms) for (const v of t.variants) if (containsWords(title, v)) return { term: t.term, text: a.recipe.title }
+    const title = typeof a.recipe.title === 'string' ? a.recipe.title : ''
+    const titleWords = wordsOf(title)
+    for (const t of terms) {
+      if (t.group) {
+        for (const clause of safeClauses(title, t.group)) for (const v of t.variants) if (containsWords(clause, v)) return { term: t.term, text: title }
+      } else {
+        for (const v of t.variants) if (containsWords(titleWords, v)) return { term: t.term, text: title }
+      }
+    }
     for (const l of a.lines) {
       const src = l.source
-      if (src.scan === undefined) {
-        // Long lines are not scanned word by word (the tokeniser reads 1000 characters): they count as a hit.
-        src.scan =
-          src.line.length > MAX_SCAN_LENGTH
-            ? 'too-long'
-            : [wordsOf(src.line), src.keyWords, src.storageWords, src.unparseable ? [] : wordsOf(src.parsed.item)]
-      }
-      if (src.scan === 'too-long') return { term: terms[0].term, text: `${l.line.slice(0, 40)}...` }
+      // Long lines are not scanned word by word (the tokeniser reads 1000 characters): they count as a hit.
+      if (src.line.length > MAX_SCAN_LENGTH) return { term: terms[0].term, text: `${l.line.slice(0, 40)}...` }
       for (const t of terms) {
-        for (const v of t.variants) {
-          for (const rep of src.scan) if (containsWords(rep, v)) return { term: t.term, text: l.line }
+        if (t.group) {
+          if (src.groupScan === undefined) src.groupScan = new Map()
+          let clauses = src.groupScan.get(t.group)
+          if (clauses === undefined) {
+            clauses = safeClauses(src.line, t.group)
+            src.groupScan.set(t.group, clauses)
+          }
+          for (const clause of clauses) for (const v of t.variants) if (containsWords(clause, v)) return { term: t.term, text: l.line }
+        } else {
+          if (src.scan === undefined) {
+            src.scan = [wordsOf(src.line), src.keyWords, src.storageWords, src.unparseable ? [] : wordsOf(src.parsed.item)]
+          }
+          for (const v of t.variants) for (const rep of src.scan) if (containsWords(rep, v)) return { term: t.term, text: l.line }
         }
       }
     }

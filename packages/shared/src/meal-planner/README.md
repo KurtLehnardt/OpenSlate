@@ -27,11 +27,11 @@ An item is either in the pantry or not. The planner reads `name` and `expiresOn`
 - A meal does not use up the pantry for the next meal. Two recipes that both need the same pantry item are both fully covered by it.
 - The shopping list holds only ingredients the pantry lacks entirely. It never holds a shortfall ("you have 1 egg and need 12").
 
-P5 (grocery list) and P6 (apply plan) must treat `shoppingList` that way, and must not assume stock is tracked. Several entries with the same name (two cartons of eggs with different expiry dates) are fine: cartons that have not expired are used soonest-expiring first, and a carton already counted for an earlier meal's expiry bonus is passed over for the next one.
+P5 (grocery list) and P6 (apply plan) must treat `shoppingList` that way, and must not assume stock is tracked. Several entries with the same name (two cartons of eggs with different expiry dates) are fine: cartons that have not expired are used soonest-expiring first, and a carton already counted for an earlier meal's expiry bonus is passed over for the next one. Entries that tie on expiry are told apart by storage key and then by name, never by their position in the input.
 
 ## Determinism
 
-The same input and seed give the same plan, on every engine. Nothing reads `Math.random` or the clock. Dates are `YYYY-MM-DD` strings and all calendar maths uses `Date.UTC`, so the plan does not depend on the host timezone. (The shared vitest config pins `America/Chicago`; the tests also set `process.env.TZ` to seven other zones around daylight-saving changes and compare the plans.) The order of `recipes` and `pantry` does not change the result: recipes are sorted by id first, ties go to the lower title and then the lower id, and every random number depends only on `(seed, date, slot, recipe id)`, never on how many numbers were drawn before. The test suite also runs the planner in the real Hermes VM that ships with React Native and requires the identical JSON.
+The same input and seed give the same plan, on every engine. Nothing reads `Math.random` or the clock. Dates are `YYYY-MM-DD` strings and all calendar maths uses `Date.UTC`, so the plan does not depend on the host timezone. (The shared vitest config pins `America/Chicago`; the tests also set `process.env.TZ` to seven other zones around daylight-saving changes and compare the plans.) The order of `recipes` and `pantry` does not change the result, down to the last field: recipes are sorted by id first, pantry items are put in a canonical order (soonest expiry, then storage key, then name) before any choice between them, ties between recipes go to the lower title and then the lower id, and every random number depends only on `(seed, date, slot, recipe id)`, never on how many numbers were drawn before. A test reverses and shuffles both inputs and compares the full output. On macOS the test suite also runs the planner in the real Hermes VM that ships with React Native and requires the identical JSON. **The Hermes check runs only on macOS**: react-native ships the `hermes` CLI for macOS only, so on Linux CI those tests are skipped (the run prints a console warning saying why) and the planner is checked on Node only. Run `pnpm --filter @skylite/shared exec vitest run meal-planner` on a Mac before changing anything the Expo app depends on.
 
 Seeds: a safe integer is used as is (modulo 2^32). Any other seed, including 0.25 or 0.75, is hashed from its text with FNV-1a, so fractional seeds do not collapse to 0.
 
@@ -41,7 +41,7 @@ Duplicate recipe ids are rejected with a `duplicate_recipe_id` warning. One copy
 
 A recipe that fails any of these is never picked.
 
-- **Slot fit.** A recipe tagged with meal slots (`breakfast`, `lunch`, `dinner`, `snack`) fits only those slots. Without a meal-slot tag, a recipe tagged only `dessert`, `side` or `drink` (also plural, `side dish`, `beverage`; see `NON_MEAL_TAGS`) fits no slot at all, so a dessert is never planned as dinner. Any other recipe fits lunch and dinner. Turn all of this off with `options.enforceSlotFit: false`.
+- **Slot fit.** A recipe tagged with meal slots (`breakfast`, `lunch`, `dinner`, `snack`) fits only those slots. Without a meal-slot tag, a recipe tagged `dessert`, `side`, `drink`, `appetizer`, `starter`, `sauce`, `dip`, `condiment`, `smoothie` or `cocktail` (also plural, `side dish`, `beverage`; see `NON_MEAL_TAGS`) fits no slot at all, so a dessert is never planned as dinner. **An explicit meal-slot tag always wins**: a recipe tagged `smoothie` and `breakfast` is a breakfast, `starter` and `dinner` is a dinner, and it fits only the slots it names. Any other recipe fits lunch and dinner. Turn all of this off with `options.enforceSlotFit: false`.
 - **Tags.** Case, spaces, hyphens and underscores fold to one hyphen (`Gluten free`, `gluten_free` and `Gluten-Free` are one tag). `includeTags`: the recipe has all of them. `excludeTags`: it has none. Tags imply others (`TAG_IMPLICATIONS`): vegan implies vegetarian and dairy-free, for include and exclude alike. Nothing else is implied, and it does not run backwards.
 - **excludeIngredients.** See the next section.
 - **excludeRecipeIds.**
@@ -61,8 +61,27 @@ A recipe is removed when an excluded term appears as a whole word, singular or p
 
 A term is also expanded through two explicit tables, and nothing else is expanded:
 
-- `ALLERGEN_ALIASES`: `peanut` also means groundnut and arachis; `sesame` means tahini; `dairy` means milk, butter, cream, cheese, yogurt, ghee and whey (plus buttermilk, parmesan, mozzarella, cheddar, feta and ricotta, which a word match would otherwise miss); `gluten` means wheat, flour, barley, rye, bread, pasta and soy sauce (plus spaghetti, noodle, couscous, breadcrumb, tortilla and macaroni); `egg` means mayonnaise; `shellfish` means shrimp, prawn, crab, lobster and scallop (plus clam, mussel, oyster and crawfish). The expansion goes one way: excluding `tahini` does not exclude `sesame`. Note that `gluten` lists flour and soy sauce, so it also removes rice flour and gluten-free soy sauce.
+- `ALLERGEN_ALIASES`. The group names are `peanut`, `sesame`, `dairy`, `gluten`, `egg`, `shellfish`, `tree nut`, `fish` and `soy`. `milk` is another name for `dairy`, `wheat` for `gluten`, `nut`, `nuts`, `tree nut` and `tree nuts` for `tree nut`, and `soya` for `soy`. Each group lists the foods that contain the allergen, for example:
+  - `peanut`: groundnut, arachis, satay.
+  - `sesame`: tahini, hummus, za'atar, halva, gomasio, sesame oil.
+  - `dairy`: milk, butter, cream, cheese, yogurt, ghee, whey, half-and-half, crème fraîche, mascarpone, pecorino, parmesan, ricotta, mozzarella, cheddar, feta, brie, sour cream, custard, ice cream, kefir, paneer, casein, lactose and more cheeses.
+  - `gluten`: wheat, flour, barley, rye, bread, pasta (penne, spaghetti, macaroni and the rest), panko, pizza dough, croutons, naan, pita, tortilla, couscous, bulgur, semolina, seitan, farro, spelt, breadcrumbs, cracker, biscuit, cake, pastry, puff pastry, phyllo, filo, noodles, ramen, udon, orzo, lasagna, gnocchi, malt, beer, soy sauce and more baked goods.
+  - `egg`: mayonnaise, mayo, aioli, meringue, hollandaise, custard.
+  - `shellfish`: shrimp, prawn, crab, lobster, scallop, crayfish, langoustine, scampi, crawfish, mussel, clam, oyster, squid, calamari, octopus.
+  - `tree nut`: nut, almond, cashew, walnut, pecan, pistachio, hazelnut, macadamia, brazil nut, pine nut, praline, marzipan, nutella, frangipane, pesto.
+  - `fish`: salmon, tuna, cod, anchovy, sardine, tilapia, halibut, trout, mackerel, haddock, fish sauce, worcestershire.
+  - `soy`: soy sauce, tofu, edamame, miso, tempeh, tamari, soybean.
+
+  The exact lists are in `analyze.ts`, and a test excludes every listed alias. The expansion goes one way: excluding `tahini` does not exclude `sesame`, and a term that is not a group name expands nothing. Over-matching is accepted: `gluten` lists flour, beer and soy sauce, so a recipe with "flour or rice flour" is removed.
 - `EXCLUSION_SYNONYMS`: `coriander` and `cilantro` mean each other (the ingredient module keeps the spice and the herb apart).
+
+For the group terms only, the scan reads the raw line and the title one clause at a time (split at commas, semicolons, brackets, slashes and "or") and skips the safe forms in `ALLERGEN_SAFE_FORMS`, so these stay in:
+
+- "X-free" phrases for the same group: `gluten-free pasta`, `1 cup gluten free all-purpose flour`, `dairy-free cheese shreds`, `peanut-free granola`, `egg-free mayo`, and a trailing `pasta, gluten-free`. The safe stretch ends at "and", "plus" or "with". It is per group: `gluten-free soy sauce` is safe for gluten and still removed for soy.
+- Plant milks and look-alikes for dairy: coconut, oat, almond, soy, rice, cashew and hemp milk, cream, yogurt, cheese and butter; peanut, nut, cocoa, shea and apple butter; cream of tartar; butter beans.
+- For gluten: rice, corn, almond, coconut, chickpea and other flours, noodles, pasta and tortillas (rice noodles, corn tortillas, almond flour).
+
+An alternative that names the allergen is still removed: `butter or margarine` and `1 cup oat milk, 2 tbsp butter` both exclude dairy, and `gluten-free pasta or regular pasta` excludes gluten. A test file of more than 100 hand-written lines (not derived from the table) checks every group, with 30 safe lines that must stay.
 
 A line longer than 1000 characters is not scanned word by word and counts as a hit. Each removed recipe is listed in `plan.excluded` with a reason such as `Possibly contains peanut ("1 tbsp oil (peanut or canola)")`. When every recipe is removed, the empty slot says how many were removed by an ingredient.
 
@@ -96,7 +115,7 @@ Each planned or locked slot carries a `RecipeCoverage` computed for its own date
 - `optional`: lines marked optional. They never count as missing and never reach the shopping list.
 - `coverage`: covered / (covered + missing), 0 when there are no required lines.
 
-`shoppingList` merges the `missing` lines of the planned slots, grouped by match key and sorted by key. Each item is named by its match key (`egg`, `diced tomato`), not by the first raw line that mentioned it. For each line the amount is the top of a range (`2-3 cloves` buys 3), scaled by `householdSize / servings` (unscaled when the recipe has no servings), then added with `addMeasure`, which uses `mergeQuantities`: `1 cup flour` and `2 tbsp flour` become `1 1/8 cups flour`, and amounts that cannot be added (`1 cup rice`, `1 package rice`) stay as separate measures. After merging, bare counts and containers (eggs, cans, cloves, bunches) are rounded up to whole units, while measured amounts (cups, grams) keep their fraction. Each item lists the recipes that need it. `buildShoppingList` is exported for P5.
+`shoppingList` merges the `missing` lines of the planned slots, grouped by match key and sorted by key. The match key (`egg`, `diced tomato`) is for grouping only. Each item's display name is the parsed ingredient name of the first line that mentioned it (`eggs`, `diced tomatoes`), and the item's `lines` pluralise a bare count above 1 (`3 eggs`, `2 avocados`, `3 tomatoes`) and singularise a count of 1 (`1 egg`). Containers and measured amounts keep the name as written (`1 can diced tomatoes`, `2 cups rice`). For each line the amount is the top of a range (`2-3 cloves` buys 3), scaled by `householdSize / servings` (unscaled when the recipe has no servings), then added with `addMeasure`, which uses `mergeQuantities`: `1 cup flour` and `2 tbsp flour` become `1 1/8 cups flour`, and amounts that cannot be added (`1 cup rice`, `1 package rice`) stay as separate measures. After merging, bare counts and containers (eggs, cans, cloves, bunches) are rounded up to whole units, while measured amounts (cups, grams) keep their fraction. Each item lists the recipes that need it. `buildShoppingList` is exported for P5.
 
 ## Edge cases
 
@@ -113,8 +132,8 @@ Measured on an Apple laptop. Hermes numbers come from the `hermes` CLI of the in
 |---|---|---|
 | 500 recipes x 60 slots, cold (parsing included, best of 3) | about 30 ms (about 75 ms for the very first call in a process) | not measured |
 | 500 recipes x 60 slots, warm parse cache | about 12 ms | not measured |
-| 200 recipes x 28 slots, cold | 23 to 33 ms | 117 ms (173 ms with two excluded ingredients) |
-| 200 recipes x 28 slots, warm parse cache | 4 to 5 ms | 20 ms (32 ms with two excluded ingredients) |
+| 200 recipes x 28 slots, cold | 23 to 33 ms | 117 ms (about 220 ms with two excluded ingredients) |
+| 200 recipes x 28 slots, warm parse cache | 4 to 5 ms | 20 ms (about 35 ms with two excluded ingredients) |
 
 Most of the cold time is parsing ingredient lines, and in Hermes (an interpreter, no JIT) the first call costs a few times more than in Node. Pass `options.parseCache` (`createParseCache()`) to keep parsed lines between calls: a reroll then skips parsing and takes well under 50 ms. Coverage against the pantry is cached per ingredient name inside a plan, so recipes that share an ingredient share the pantry lookups. Plan the first time while a loading state is showing, and keep one parse cache for the life of the sheet. The test budgets are 100 ms on Node (cold) and 100 ms on Hermes (warm), with 50 ms as the goal for a warm 200 x 28 plan on Hermes.
 

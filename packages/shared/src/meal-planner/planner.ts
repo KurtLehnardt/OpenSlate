@@ -1,4 +1,4 @@
-import { createAnalyzer, exclusionVariants, NON_MEAL_TAGS, normalizeTag, type AnalyzedRecipe } from './analyze'
+import { createAnalyzer, exclusionTerm, NON_MEAL_TAGS, normalizeTag, type AnalyzedRecipe, type ExclusionTerm } from './analyze'
 import { dateRange, dayNumber, isWeekday, MAX_PLAN_DAYS } from './dates'
 import { keyedRandom } from './rng'
 import { buildShoppingList, type ShoppingSource } from './shopping'
@@ -273,8 +273,8 @@ function plan(input: PlanInput): MealPlan {
   const excludeIds = new Set(constraints.excludeRecipeIds ?? [])
   const excludeTerms = (constraints.excludeIngredients ?? [])
     .filter((t): t is string => typeof t === 'string')
-    .map((term) => ({ term, variants: exclusionVariants(term) }))
-    .filter((t) => t.variants.length > 0)
+    .map((term) => exclusionTerm(term))
+    .filter((t): t is ExclusionTerm => t !== null)
   const maxPrep =
     typeof constraints.maxWeekdayPrepMinutes === 'number' && Number.isFinite(constraints.maxWeekdayPrepMinutes)
       ? constraints.maxWeekdayPrepMinutes

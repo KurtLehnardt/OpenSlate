@@ -8,6 +8,8 @@ export { createRng, hashString, keyedRandom, seedToInt } from './rng'
 export { dateRange, dayNumber, dayToDate, isWeekday, MAX_PLAN_DAYS } from './dates'
 export {
   ALLERGEN_ALIASES,
+  ALLERGEN_SAFE_FORMS,
+  allergenGroup,
   EXCLUSION_SYNONYMS,
   NON_MAIN_INGREDIENTS,
   NON_MEAL_TAGS,

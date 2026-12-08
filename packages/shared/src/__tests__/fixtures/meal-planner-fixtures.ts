@@ -115,7 +115,7 @@ const TAGS = ['italian', 'mexican', 'asian', 'indian', 'american', 'mediterranea
 const MEAL = ['dinner', 'dinner', 'dinner', 'lunch', 'breakfast']
 const UNITS = ['cup', 'cups', 'tbsp', 'tsp', 'oz', 'lb', 'g', 'can', 'clove', '']
 const NOTES = ['optional', 'for serving', 'or substitute', 'divided', 'room temperature', 'such as']
-const NON_MEAL = ['dessert', 'Side', 'drink', 'Side Dish', 'DESSERT']
+const NON_MEAL = ['dessert', 'Side', 'drink', 'Side Dish', 'DESSERT', 'Appetizer', 'dip', 'Smoothie', 'cocktail']
 
 /** `count` generated recipes with 6 to 11 lines each, mixed units and some ugly lines. */
 export function generateRecipes(count: number, seed = 1): PlannerRecipe[] {

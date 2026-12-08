@@ -65,7 +65,10 @@ export interface PlannerConstraints {
    * prefers false positives. A term matches when it (or a synonym, or an
    * entry of `ALLERGEN_ALIASES`) appears as a whole word, singular or plural,
    * anywhere in the raw ingredient line (alternatives, notes and parentheses
-   * included), in its ingredient name or key, or in the recipe title.
+   * included), in its ingredient name or key, or in the recipe title. Group
+   * names (peanut, sesame, dairy, gluten, egg, shellfish, tree nut, fish, soy)
+   * expand to the foods that contain them and skip "X-free" phrases and plant
+   * milks (`ALLERGEN_SAFE_FORMS`); an alternative that names the allergen still counts.
    */
   excludeIngredients?: readonly string[]
   /** Monday to Friday only: recipes with a known prep time above this are not allowed. */
@@ -223,9 +226,9 @@ export interface ExcludedRecipe {
 }
 
 export interface ShoppingItem {
-  /** Match key of the ingredient: the grouping key. */
+  /** Match key of the ingredient: the grouping key only ("egg", "diced tomato"). */
   key: string
-  /** Display name: the match key ("diced tomato"). */
+  /** Display name: the parsed ingredient name of the first line that mentioned it, as written ("eggs", "diced tomatoes"). `lines` pluralise it for counts above 1. */
   name: string
   /** Amounts that could not be added together stay separate ("2 cups" and "1 can"). Counts and containers are rounded up to whole units; a range uses its upper bound. */
   measures: Measure[]

@@ -691,7 +691,7 @@ describe('properties over random inputs', () => {
         if (mealTags.length > 0) expect(mealTags).toContain(s.slot)
         else {
           expect(['lunch', 'dinner']).toContain(s.slot)
-          expect(tags.some((t) => ['dessert', 'side', 'drink', 'side dish'].includes(t.toLowerCase()))).toBe(false)
+          expect(tags.some((t) => ['dessert', 'side', 'drink', 'side dish', 'appetizer', 'dip', 'smoothie'].includes(t.toLowerCase()))).toBe(false)
         }
         if (noRepeat > 0 && !relaxed.has(`${s.date}|${s.slot}`)) {
           for (const u of useDays.get(s.recipeId) ?? []) expect(Math.abs(u - day), `${s.recipeId} ${s.date}`).toBeGreaterThanOrEqual(noRepeat)
@@ -937,6 +937,51 @@ describe('locks, duplicates and expiry bookkeeping', () => {
   })
 })
 
+describe('pantry ties do not depend on input position', () => {
+  const eggRecipes: PlannerRecipe[] = [
+    { id: 'a', title: 'Omelette', ingredients: ['3 eggs', '1/2 cup spinach'], tags: ['dinner'] },
+    { id: 'b', title: 'Frittata', ingredients: ['6 eggs', '1 cup spinach'], tags: ['dinner'] },
+    { id: 'c', title: 'Shakshuka', ingredients: ['4 eggs', '1 can crushed tomatoes'], tags: ['dinner'] },
+  ]
+  const tied = [
+    { name: 'Large eggs', expiresOn: '2026-12-09' },
+    { name: 'Eggs', expiresOn: '2026-12-09' },
+    { name: 'Brown eggs', expiresOn: '2026-12-09' },
+    { name: 'eggs', expiresOn: '2026-12-09' },
+    { name: 'Spinach', expiresOn: '2026-12-08' },
+    { name: 'Baby spinach', expiresOn: '2026-12-08' },
+  ]
+
+  it('picks the carton by storage key, then name', () => {
+    const p = planMeals(base({ recipes: [eggRecipes[0]], pantry: tied, startDate: '2026-12-07', endDate: '2026-12-07' }))
+    // Large eggs and eggs and Eggs all cover "3 eggs" and expire the same day: storage key "egg" comes before "large egg", then "Eggs" before "eggs".
+    expect(p.slots[0].coverage!.covered.map((c) => c.pantryItem)).toEqual(['Eggs', 'Spinach'])
+  })
+
+  it('same storage key: the name decides', () => {
+    const p = planMeals(base({ recipes: [eggRecipes[0]], pantry: [{ name: 'eggs' }, { name: 'Eggs' }], startDate: '2026-12-07', endDate: '2026-12-07' }))
+    expect(p.slots[0].coverage!.covered[0].pantryItem).toBe('Eggs')
+  })
+
+  it('reversing or shuffling the pantry and recipes gives the FULL same output', () => {
+    const rnd = lcg(5)
+    for (const seed of ['t1', 't2', 't3', 4]) {
+      const input = base({ recipes: eggRecipes, pantry: tied, seed, slots: ['lunch', 'dinner'], constraints: { noRepeatDays: 0 } })
+      const plan = planMeals(input)
+      expect(planMeals({ ...input, pantry: [...tied].reverse(), recipes: [...eggRecipes].reverse() })).toEqual(plan)
+      for (let i = 0; i < 5; i++) expect(planMeals({ ...input, pantry: shuffled(tied, rnd), recipes: shuffled(eggRecipes, rnd) })).toEqual(plan)
+    }
+    for (let n = 0; n < 15; n++) {
+      const recipes = generateRecipes(40, n + 1)
+      const pantry = [...generatePantry(25, n + 9), ...PANTRY]
+      const input = base({ recipes, pantry, slots: ['lunch', 'dinner'], seed: `g${n}`, constraints: { excludeIngredients: ['peanut', 'dairy'] } })
+      const plan = planMeals(input)
+      expect(planMeals({ ...input, pantry: [...pantry].reverse(), recipes: [...recipes].reverse() })).toEqual(plan)
+      expect(planMeals({ ...input, pantry: shuffled(pantry, rnd), recipes: shuffled(recipes, rnd) })).toEqual(plan)
+    }
+  })
+})
+
 describe('weight validation', () => {
   const run = (weights: object) => planMeals(base({ options: { weights } }))
   it.each([
@@ -982,11 +1027,38 @@ describe('shopping quantities', () => {
     expect(by('spinach')).toEqual([{ quantity: 375, unit: 'g' }])
   })
 
-  it('names the item from the match key, not the first raw line', () => {
-    const list = shop([r('a', ['2 Large Eggs, beaten']), ])
+  it('keeps the match key for grouping and shows the name as written, pluralised for counts above 1', () => {
+    const list = shop([r('a', ['2 Large Eggs, beaten'])])
     expect(list[0].key).toBe('egg')
-    expect(list[0].name).toBe('egg')
-    expect(list[0].lines).toEqual(['2 egg'])
+    expect(list[0].name).toBe('eggs')
+    expect(list[0].lines).toEqual(['2 eggs'])
+  })
+
+  it('pluralises a merged count: 1 egg and 2 eggs are 3 eggs, 1 avocado and 1 avocado are 2 avocados', () => {
+    const eggs = shop([r('a', ['1 egg'])])
+    expect(eggs[0].lines).toEqual(['1 egg'])
+    const two = planMeals(base({ recipes: [r('a', ['1 egg', '1 avocado']), r('b', ['2 eggs', '1 avocado'])], pantry: [], startDate: '2026-12-07', endDate: '2026-12-08', constraints: { noRepeatDays: 7 } })).shoppingList
+    expect(two.find((i) => i.key === 'egg')!.lines).toEqual(['3 eggs'])
+    expect(two.find((i) => i.key === 'avocado')!.lines).toEqual(['2 avocados'])
+  })
+
+  it.each([
+    [['3 tomatoes'], '3 tomatoes'],
+    [['2 potato'], '2 potatoes'],
+    [['2 strawberry'], '2 strawberries'],
+    [['2 peach'], '2 peaches'],
+    [['2 loaf'], '2 loaves'],
+    [['2 asparagus'], '2 asparagus'],
+    [['1 tomatoes'], '1 tomato'],
+  ])('%j reads as "%s"', (lines, expected) => {
+    expect(shop([r('a', lines)])[0].lines).toEqual([expected])
+  })
+
+  it('leaves containers and measured amounts as written', () => {
+    expect(shop([r('a', ['1 can diced tomatoes'])])[0].lines).toEqual(['1 can diced tomatoes'])
+    expect(shop([r('a', ['2 cans diced tomatoes'])])[0].lines).toEqual(['2 cans diced tomatoes'])
+    expect(shop([r('a', ['2 cups rice'])])[0].lines).toEqual(['2 cups rice'])
+    expect(shop([r('a', ['3 cloves garlic'])])[0].lines).toEqual(['3 cloves garlic'])
   })
 
   it('a bare unspecified amount stays unspecified', () => {
@@ -1037,6 +1109,12 @@ describe('host timezone', () => {
 })
 
 const hermes = findHermes()
+if (!hermes) {
+  console.warn(
+    '[meal-planner] SKIPPED: the Hermes determinism and timing tests need the `hermes` CLI from react-native/sdks/hermesc. ' +
+      `None was found for ${process.platform} (react-native ships it for macOS only, so on Linux CI the planner is checked on Node only).`,
+  )
+}
 describe.skipIf(!hermes)('Hermes engine (the VM the Expo app runs)', () => {
   const planInput = (n: number, days: number): PlanInput => ({
     recipes: generateRecipes(n),
