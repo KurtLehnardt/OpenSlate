@@ -47,6 +47,8 @@
 import { assertTimeZone } from './repos/households'
 import { isWallClock } from '../wallclock'
 import { isDateKey, pantryNameKey } from '../pantry-key'
+import { INGREDIENT_KEY_VERSION } from '@skylite/shared'
+import { foldDuplicates, type PantryFields } from './pantry-keys'
 import { isListType } from '../list-types'
 import { emitAll } from './bus'
 import type { Driver, SqlParams, SqlValue } from './driver'
@@ -101,6 +103,8 @@ export type BackupCounts = Record<BackupTable | 'kv', number>
 export interface ValidatedBackup {
   backup: BackupFile
   counts: BackupCounts
+  /** Free-text values (names, titles, notes) that had a NUL character stripped; see FREE_TEXT_COLUMNS. */
+  strippedFields: number
 }
 const validated = new WeakSet<object>()
 
@@ -197,16 +201,40 @@ export function backupFileName(now: Date = new Date()): string {
 
 const damaged = (what: string) => new BackupError(`This backup is damaged: ${what}.`)
 
-/** Storage-class check against the column's declared type. */
-function checkType(table: string, col: ColumnInfo, v: unknown): string | number | null {
+/**
+ * The free-text columns, where a NUL character (U+0000) is stripped instead of
+ * failing the restore: the driver refuses NUL in bound text (iOS would cut the
+ * value at it), and a stray NUL in a name or a note is not worth losing the
+ * whole backup. Every other text column (ids, keys, dates and times, enums,
+ * JSON, urls, colors, zones) must not contain NUL: stripping there would
+ * change what the value means, so the backup is refused as damaged.
+ */
+const FREE_TEXT_COLUMNS: Readonly<Record<string, readonly string[]>> = {
+  households: ['name'],
+  members: ['name'],
+  events: ['title', 'description', 'location'],
+  tasks: ['title', 'description', 'category'],
+  lists: ['name'],
+  list_items: ['text'],
+  recipes: ['title', 'description'],
+  meals: ['title'],
+  rewards: ['title', 'description'],
+  pantry_items: ['name', 'quantity', 'unit', 'category'],
+}
+
+/** Storage-class check against the column's declared type. `onStrip` is told about each NUL-stripped value. */
+function checkType(table: string, col: ColumnInfo, v: unknown, onStrip: () => void): string | number | null {
   if (v === null) return null
   if (col.type === 'INTEGER') {
     if (typeof v === 'number' && Number.isSafeInteger(v)) return v
     throw damaged(`${table}.${col.name} must be a whole number`)
   }
   if (col.type === 'TEXT') {
-    if (typeof v === 'string') return v
-    throw damaged(`${table}.${col.name} must be text`)
+    if (typeof v !== 'string') throw damaged(`${table}.${col.name} must be text`)
+    if (!v.includes('\u0000')) return v
+    if (!FREE_TEXT_COLUMNS[table]?.includes(col.name)) throw damaged(`${table}.${col.name} contains a NUL character`)
+    onStrip()
+    return v.replaceAll('\u0000', '')
   }
   // No other declared types exist in the schema; refuse rather than guess.
   throw damaged(`${table}.${col.name} has an unsupported type`)
@@ -261,6 +289,50 @@ function upgradeTables(from: number, tables: Record<string, unknown>): Record<st
 }
 
 /**
+ * Pantry rows whose recomputed name_key collides (two names that are the same
+ * product, or a backup made with another key version) are merged into one,
+ * in place: the oldest row survives (keeps its id and name) and the others
+ * are folded in with the pantry merge rule (lib/db/pantry-keys.ts). Only the
+ * columns the backup carries are touched.
+ */
+function mergePantryCollisions(rows: BackupRow[]): void {
+  const groups = new Map<string, BackupRow[]>()
+  for (const r of rows) {
+    const k = JSON.stringify([r.household_id, r.name_key])
+    const g = groups.get(k)
+    if (g) g.push(r)
+    else groups.set(k, [r])
+  }
+  if (groups.size === rows.length) return
+  const drop = new Set<BackupRow>()
+  const fieldsOf = (r: BackupRow): PantryFields => ({
+    quantity: (r.quantity ?? null) as string | null,
+    unit: (r.unit ?? null) as string | null,
+    category: (r.category ?? null) as string | null,
+    expires_on: (r.expires_on ?? null) as string | null,
+    is_staple: r.is_staple === 1 || (r.is_staple as unknown) === true,
+  })
+  for (const g of groups.values()) {
+    if (g.length < 2) continue
+    const { survivor, fields, losers } = foldDuplicates(g, fieldsOf)
+    for (const dup of losers) {
+      drop.add(dup)
+      if (has(survivor, 'updated_at') && String(dup.updated_at ?? '') > String(survivor.updated_at ?? '')) {
+        survivor.updated_at = dup.updated_at
+      }
+    }
+    if (has(survivor, 'quantity')) survivor.quantity = fields.quantity
+    if (has(survivor, 'unit')) survivor.unit = fields.unit
+    if (has(survivor, 'category')) survivor.category = fields.category
+    if (has(survivor, 'expires_on')) survivor.expires_on = fields.expires_on
+    if (has(survivor, 'is_staple')) survivor.is_staple = fields.is_staple ? 1 : 0
+  }
+  const kept = rows.filter((r) => !drop.has(r))
+  rows.length = 0
+  rows.push(...kept)
+}
+
+/**
  * Check a backup (JSON text or an already-parsed object) against the format,
  * the schema version and the live schema, without writing anything. Table and
  * column names are only ever accepted from the whitelist (BACKUP_TABLES plus
@@ -268,7 +340,7 @@ function upgradeTables(from: number, tables: Record<string, unknown>): Record<st
  * except as a bound parameter. Every value is checked against its column's
  * declared type, plus the rules SQL cannot express (timezone, exdates,
  * reminder range, pantry expiry dates, list types; pantry name_key is
- * recomputed from name and must be unique); CHECK / NOT NULL / UNIQUE / FK are enforced by SQLite at
+ * recomputed from name and rows that collide are merged); CHECK / NOT NULL / UNIQUE / FK are enforced by SQLite at
  * import time.
  *
  * Resolves a normalised copy (the parsed input can be dropped right away) and
@@ -311,6 +383,8 @@ export async function validateBackup(d: Driver, input: unknown): Promise<Validat
 
   const tables: BackupTables = {}
   const counts = {} as BackupCounts
+  let strippedFields = 0
+  const onStrip = () => void strippedFields++
   let total = 0
 
   for (const table of [...BACKUP_TABLES, 'kv'] as const) {
@@ -337,20 +411,13 @@ export async function validateBackup(d: Driver, input: unknown): Promise<Validat
       else if (sig !== shape) throw damaged(`${table} rows have different columns`)
 
       const row: BackupRow = {}
-      for (const c of cols) row[c] = checkType(table, columns.get(c)!, r[c])
+      for (const c of cols) row[c] = checkType(table, columns.get(c)!, r[c], onStrip)
       // Device-specific and unknown kv keys are ignored, never restored.
       if (table === 'kv' && !(BACKUP_KV_KEYS as readonly string[]).includes(row.key as string)) continue
       checkSemantics(table, row)
       rows.push(row)
     }
-    if (table === 'pantry_items') {
-      const seen = new Set<string>()
-      for (const r of rows) {
-        const k = `${String(r.household_id)}\u0000${String(r.name_key)}`
-        if (seen.has(k)) throw damaged('two pantry items have the same name')
-        seen.add(k)
-      }
-    }
+    if (table === 'pantry_items') mergePantryCollisions(rows)
     tables[table] = rows
     counts[table] = rows.length
   }
@@ -373,6 +440,7 @@ export async function validateBackup(d: Driver, input: unknown): Promise<Validat
       tables,
     },
     counts,
+    strippedFields,
   }
   validated.add(result)
   return result
@@ -398,6 +466,8 @@ const upsertKv = (t: Driver, key: string, value: string) =>
 
 export interface ImportResult {
   counts: BackupCounts
+  /** Free-text values restored with a NUL character stripped (see FREE_TEXT_COLUMNS). */
+  strippedFields: number
   /**
    * False when the old parental PIN could not be wiped from the Keychain yet.
    * The data is restored either way; kv secure_reset_pending stays set, so
@@ -419,7 +489,7 @@ export interface ImportResult {
  * to the replaced data) and calls emitAll().
  */
 export async function importBackup(d: Driver, input: ValidatedBackup | unknown): Promise<ImportResult> {
-  const { backup, counts } =
+  const { backup, counts, strippedFields } =
     typeof input === 'object' && input !== null && validated.has(input)
       ? (input as ValidatedBackup)
       : await validateBackup(d, input)
@@ -448,10 +518,12 @@ export async function importBackup(d: Driver, input: ValidatedBackup | unknown):
     }
     await upsertKv(t, KV_KEYS.onboardingComplete, '1')
     await upsertKv(t, KV_KEYS.secureResetPending, '1')
+    // Restored pantry keys were recomputed with the running key version.
+    await upsertKv(t, KV_KEYS.pantryKeyVersion, String(INGREDIENT_KEY_VERSION.storage))
   })
 
   try {
-    return { counts, secureCleared: await ensureFreshInstallSecureReset(d) }
+    return { counts, strippedFields, secureCleared: await ensureFreshInstallSecureReset(d) }
   } finally {
     emitAll()
   }
