@@ -28,7 +28,7 @@ export function findHermes(): string | null {
 }
 
 /** Transpile the planner and the ingredient module it uses to one CommonJS script (ES2019, no bundler). */
-function bundle(entry: string): string {
+export function bundle(entry: string): string {
   const modules: Record<string, { code: string; deps: Record<string, string> }> = {}
   const resolveSpec = (from: string, spec: string): string => {
     const base = resolve(dirname(from), spec)
@@ -111,4 +111,25 @@ print(JSON.stringify({ plan: __first, cold: __cold, warm: __warm }));
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+}
+
+/**
+ * Run `body` in Hermes after the module at `entry` (an absolute path under src/) is
+ * loaded as `__entry`. `body` talks back with `print`. Returns the printed lines.
+ */
+export function runBodyInHermes(hermes: string, entry: string, body: string, timeoutMs = 300_000): string[] {
+  const dir = mkdtempSync(join(tmpdir(), 'hermes-body-'))
+  try {
+    const file = join(dir, 'script.js')
+    writeFileSync(file, `${bundle(entry)}\n${body}\n`)
+    const out = execFileSync(hermes, [file], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: timeoutMs })
+    return out.split('\n').filter(Boolean)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+/** Absolute path of a file under packages/shared/src. */
+export function srcPath(rel: string): string {
+  return join(SRC, rel)
 }

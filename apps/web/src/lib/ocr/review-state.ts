@@ -77,6 +77,7 @@ export function initReviewState(rawText: string): ReviewState {
     prepTime: parsed.prepTime,
     cookTime: parsed.cookTime,
     totalTime: parsed.totalTime,
+    truncated: parsed.truncated,
   })
   return {
     rawText,
