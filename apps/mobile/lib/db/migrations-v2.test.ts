@@ -163,7 +163,8 @@ describe('schema v2 on a fresh database', () => {
       'created_at', 'updated_at',
     ])
     expect((await columns(db, 'events')).at(-1)).toBe('meal_id')
-    for (const table of SYNCED_TABLES) {
+    // event_members / task_members arrive in v4; this database stops at v2.
+    for (const table of SYNCED_TABLES.filter((t) => t !== 'event_members' && t !== 'task_members')) {
       for (const s of ['ai', 'au', 'ad']) expect(await triggerSql(db, `${table}_${s}`), `${table}_${s}`).toBeTruthy()
     }
     expect(SYNCED_TABLES).toContain('pantry_items')

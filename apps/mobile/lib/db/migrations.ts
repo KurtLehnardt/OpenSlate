@@ -12,7 +12,7 @@
  * golden test (migrations-v1-golden.test.ts) pins v1's sqlite_master to the
  * schema that shipped (lib/db/testing/v1-schema.json); v2 has shipped too and
  * is pinned the same way (v2-schema.json), as is v3 (v3-schema.json), in
- * migrations-v3.test.ts.
+ * migrations-v3.test.ts, and v4 (v4-schema.json) in migrations-v4.test.ts.
  *
  * Conventions (v1):
  *   - ids: TEXT uuid v4 (generated in JS by lib/utils generateId)
@@ -145,6 +145,8 @@ export const SYNCED_TABLES = [
   'rewards',
   'reward_redemptions',
   'pantry_items',
+  'event_members',
+  'task_members',
 ] as const
 
 export type SyncedTable = (typeof SYNCED_TABLES)[number]
@@ -513,11 +515,98 @@ async function installV3Triggers(t: Driver): Promise<void> {
   await installSyncTriggers(t, 'lists')
 }
 
+/**
+ * v4: several members per event and per task (event_members, task_members),
+ * as the web app has them (supabase/migrations/00026_multi_member_events.sql).
+ *
+ * Two new tables only; no existing table is rebuilt or altered, so no row of
+ * an existing table is copied, deleted or rewritten, no cascade fires and no
+ * updated_at is touched. The step does not need fkOff.
+ *
+ * Shape: a TEXT uuid `id` primary key plus UNIQUE (parent, member_id), not a
+ * composite primary key. change_log identifies a row by one TEXT id (row_id),
+ * installSyncTriggers needs `id` and `updated_at`, the backup validator keys
+ * rows by `id`, and the web tables have the same id + UNIQUE pair. The UNIQUE
+ * index also serves lookups by parent; a second index serves "by member"
+ * (filters, and the FK check when a member is deleted). Both foreign keys
+ * cascade: deleting an event, a task or a member removes its join rows, and
+ * each removal is logged as a 'D' by the join table's delete trigger.
+ *
+ * Back-fill: one join row for every event with a member_id and every task
+ * with an assigned_member_id, so every existing assignment reads the same
+ * through the new tables. The ids are random (like every other id), so two
+ * devices that run this step get different ids for the same pair: a future
+ * sync engine must apply remote join rows by the (parent, member_id) pair
+ * (ON CONFLICT (event_id, member_id) / (task_id, member_id)), not by id.
+ *
+ * The legacy columns events.member_id and tasks.assigned_member_id STAY, and
+ * are KEPT IN SYNC by the repositories (lib/db/repos/assignees.ts), not
+ * deprecated. The join table is the source of truth for "who is in this";
+ * the legacy column mirrors its primary member (the first id given to
+ * setMembers, as the web app's member_id is the first of member_ids), or NULL
+ * when there are none. Why keep them in sync until a later cleanup migration
+ * drops them:
+ *   - Readers not yet converted (the calendar views colour an event by
+ *     events.member_id's member; the meal planner and notification code read
+ *     the row as a whole) keep working unchanged.
+ *   - Rollback: steps are forward-only, but v4 only ADDS tables, so an app
+ *     build from before v4 (installed by hand; the App Store does not
+ *     downgrade) still opens a v4 database: runMigrations skips every step
+ *     at or below user_version, the old code ignores the two new tables and
+ *     reads the legacy columns, which hold every primary member. Only the
+ *     extra members are invisible to it. (Member changes made by such a build
+ *     touch the legacy column alone; the v4 code then still reads the join
+ *     table, so a later cleanup migration must reconcile the two before it
+ *     drops anything.)
+ * Deleting the primary member nulls the legacy column (ON DELETE SET NULL,
+ * v1) while the other join rows stay: readers use the join table first and
+ * the legacy column only as a fallback, so that never hides a member.
+ */
+const V4 = `
+CREATE TABLE event_members (
+  id TEXT PRIMARY KEY,
+  event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,${timestamps},
+  UNIQUE (event_id, member_id)
+);
+CREATE INDEX event_members_member ON event_members (member_id);
+
+CREATE TABLE task_members (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,${timestamps},
+  UNIQUE (task_id, member_id)
+);
+CREATE INDEX task_members_member ON task_members (member_id);
+`
+
+/**
+ * v4 back-fill and triggers. The back-fill runs before the triggers exist, so
+ * it is not logged (runMigrations would delete the rows anyway). A legacy
+ * value that names no member (only possible if foreign keys were ever off) is
+ * skipped rather than failing the step: a failing step would leave the
+ * device stuck at v3 on every launch, and the value stays in the legacy
+ * column, so nothing is lost.
+ */
+async function runV4(t: Driver): Promise<void> {
+  await t.exec(`
+INSERT INTO event_members (id, event_id, member_id, created_at, updated_at)
+  SELECT ${SQL_UUID_V4}, e.id, e.member_id, e.created_at, e.created_at
+    FROM events e WHERE e.member_id IN (SELECT id FROM members);
+INSERT INTO task_members (id, task_id, member_id, created_at, updated_at)
+  SELECT ${SQL_UUID_V4}, t.id, t.assigned_member_id, t.created_at, t.created_at
+    FROM tasks t WHERE t.assigned_member_id IN (SELECT id FROM members);
+`)
+  await installSyncTriggers(t, 'event_members')
+  await installSyncTriggers(t, 'task_members')
+}
+
 /** Ordered, append-only. */
 export const MIGRATIONS: readonly Migration[] = [
   { v: 1, name: 'initial', sql: V1, run: installV1Triggers },
   { v: 2, name: 'pantry_and_meal_events', sql: V2, run: installV2Triggers },
   { v: 3, name: 'list_types', sql: V3, run: installV3Triggers },
+  { v: 4, name: 'multi_member', sql: V4, run: runV4 },
 ]
 
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v

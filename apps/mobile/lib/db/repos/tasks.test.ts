@@ -368,7 +368,7 @@ describe('bus', () => {
     seen.length = 0
     await repos.tasks.remove(t.id)
     await flush()
-    expect(seen.sort()).toEqual(['task_completions', 'tasks'])
+    expect(seen.sort()).toEqual(['task_completions', 'task_members', 'tasks'])
     off()
   })
 })
