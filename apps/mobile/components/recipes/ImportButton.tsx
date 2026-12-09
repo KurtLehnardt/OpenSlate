@@ -1,10 +1,12 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { Alert, Modal, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import { useRouter } from 'expo-router'
 import { MIN_TAP_TARGET, spacing, useAppTheme, type Palette } from '../../theme'
 import { visibleImportSources, type ImportSourceId } from '../../lib/recipe-import/sources'
 import { setPendingDraft } from '../../lib/recipe-import/draft'
 import { draftFromText } from '../../lib/recipe-import/review'
+import { runAfterMenuClosed } from '../../lib/recipe-import/menu-flow'
+import { createAfterDismiss } from '../../lib/after-dismiss'
 import { pickRecipeText } from './importFile'
 
 interface ImportButtonProps {
@@ -20,6 +22,9 @@ export function ImportButton({ host, confirmStart }: ImportButtonProps) {
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const [open, setOpen] = useState(false)
+  // The picker and the paste screen must wait until the menu Modal is gone.
+  const [afterDismiss] = useState(() => createAfterDismiss())
+  useEffect(() => () => afterDismiss.cancel(), [afterDismiss])
   const sources = visibleImportSources()
 
   const deliver = (text: string) => {
@@ -32,9 +37,7 @@ export function ImportButton({ host, confirmStart }: ImportButtonProps) {
     if (host === 'manager') router.push('/recipe/new?import=1')
   }
 
-  const choose = async (id: ImportSourceId) => {
-    setOpen(false)
-    if (confirmStart && !(await confirmStart())) return
+  const perform = async (id: ImportSourceId) => {
     if (id === 'paste') {
       router.push({ pathname: '/recipe/import', params: { host } })
     } else if (id === 'file') {
@@ -44,25 +47,41 @@ export function ImportButton({ host, confirmStart }: ImportButtonProps) {
     }
   }
 
+  const choose = (id: ImportSourceId) => runAfterMenuClosed(afterDismiss, () => setOpen(false), () => void perform(id))
+
+  // Any "replace what you typed?" question comes before the menu opens, so no
+  // alert is ever shown while the menu is closing.
+  const openMenu = async () => {
+    if (confirmStart && !(await confirmStart())) return
+    setOpen(true)
+  }
+
   return (
     <>
       <TouchableOpacity
         style={[styles.button, { borderColor: accent }]}
-        onPress={() => setOpen(true)}
+        onPress={() => void openMenu()}
         accessibilityRole="button"
         accessibilityLabel="Import a recipe"
         accessibilityHint="Choose how to import"
       >
         <Text style={[styles.buttonText, { color: accent }]}>Import</Text>
       </TouchableOpacity>
-      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <Pressable
-          style={styles.backdrop}
-          onPress={() => setOpen(false)}
-          accessibilityRole="button"
-          accessibilityLabel="Close import menu"
-        >
-          <View style={styles.sheet} accessibilityViewIsModal>
+      <Modal
+        visible={open}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setOpen(false)}
+        onDismiss={() => afterDismiss.dismissed()}
+      >
+        <View style={styles.backdrop} accessibilityViewIsModal>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setOpen(false)}
+            accessibilityRole="button"
+            accessibilityLabel="Close import menu"
+          />
+          <View style={styles.sheet}>
             <Text style={styles.title} accessibilityRole="header">
               Import a recipe
             </Text>
@@ -88,7 +107,7 @@ export function ImportButton({ host, confirmStart }: ImportButtonProps) {
               <Text style={styles.cancelText}>Cancel</Text>
             </TouchableOpacity>
           </View>
-        </Pressable>
+        </View>
       </Modal>
     </>
   )
