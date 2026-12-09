@@ -9,7 +9,7 @@ import {
   ActivityIndicator,
   Alert,
 } from 'react-native';
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { Stack, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { getRepos } from '../../lib/db/client';
 import { useCreateRecipe, useUpdateRecipe } from '../../hooks/mutations/useMealMutations';
@@ -26,13 +26,17 @@ import {
 } from '../../lib/chips';
 import { ingredientsFromText, ingredientsToText, splitLines } from '../../lib/recipe-form';
 import type { RecipeIngredient } from '@skylite/shared';
+import { ImportButton } from '../../components/recipes/ImportButton';
+import { hasPendingDraft, subscribePendingDraft, takePendingDraft } from '../../lib/recipe-import/draft';
+import { TRUNCATED_NOTICE, formHasContent, stillUnparsed, type ImportDraft } from '../../lib/recipe-import/review';
+import { guardRemove } from '../../lib/recipe-import/discard-guard';
 
 /**
  * Manual recipe form. `/recipe/new` creates; `/recipe/new?edit=<id>` edits an
  * existing recipe (reached from the Edit button on the recipe screen).
  */
 export default function RecipeFormScreen() {
-  const { edit } = useLocalSearchParams<{ edit?: string }>();
+  const { edit, import: importParam } = useLocalSearchParams<{ edit?: string; import?: string }>();
   const router = useRouter();
   const { accent, colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -56,6 +60,65 @@ export default function RecipeFormScreen() {
   const { data: allRecipes } = useRecipesQuery();
   const [saving, setSaving] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  // Import review: the form holds an imported draft that is not saved yet.
+  const navigation = useNavigation();
+  const [imported, setImported] = useState(false);
+  const [unparsedLines, setUnparsedLines] = useState<string[]>([]);
+  const [truncated, setTruncated] = useState(false);
+  const savedRef = useRef(false);
+  const guard = imported;
+
+  // Picks up a draft from the paste screen, the file picker or the manager's
+  // Import button. Nothing is stored until Save.
+  useEffect(() => {
+    if (edit) return;
+    const apply = () => {
+      const draft: ImportDraft | null = takePendingDraft();
+      if (!draft) return;
+      setTitle(draft.title);
+      setDescription(draft.description);
+      setIngredients(draft.ingredients);
+      setInstructions(draft.instructions);
+      setTags(distinctOptions(draft.tags));
+      setUnparsedLines(draft.unparsedLines);
+      setTruncated(draft.truncated);
+      setImported(true);
+    };
+    // Only a screen opened as the review (import=1) takes a waiting draft on
+    // mount; a plain New recipe never turns into a review by itself. Drafts set
+    // while the form is open (paste screen, file picker) arrive by subscription.
+    if (importParam === '1' && hasPendingDraft()) apply();
+    return subscribePendingDraft(apply);
+  }, [edit, importParam]);
+
+  // Back, the Cancel button and the swipe down all ask before an imported
+  // recipe is thrown away.
+  useEffect(() => {
+    if (!guard) return;
+    return navigation.addListener('beforeRemove', (e) => {
+      guardRemove(
+        { imported: true, saved: savedRef.current },
+        e,
+        (discard) =>
+          Alert.alert('Discard this recipe?', 'The imported recipe has not been saved.', [
+            { text: 'Keep editing', style: 'cancel' },
+            { text: 'Discard', style: 'destructive', onPress: discard },
+          ]),
+        () => navigation.dispatch(e.data.action)
+      );
+    });
+  }, [guard, navigation]);
+
+  const stillUnparsedLines = useMemo(() => stillUnparsed(unparsedLines, ingredients), [unparsedLines, ingredients]);
+
+  const confirmReplace = () =>
+    new Promise<boolean>((resolve) => {
+      if (!formHasContent({ title, description, ingredients, instructions, tags })) return resolve(true);
+      Alert.alert('Replace this recipe?', 'Importing replaces what is in the form.', [
+        { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+        { text: 'Replace', style: 'destructive', onPress: () => resolve(true) },
+      ]);
+    });
 
   // Prefill once when editing.
   useEffect(() => {
@@ -102,8 +165,9 @@ export default function RecipeFormScreen() {
       if (edit) {
         await updateRecipe.mutateAsync({ id: edit, ...input });
       } else {
-        await createRecipe.mutateAsync({ ...input, source: 'manual' });
+        await createRecipe.mutateAsync({ ...input, source: imported ? 'imported' : 'manual' });
       }
+      savedRef.current = true;
       router.back();
     } catch (err) {
       Alert.alert('Could not save recipe', err instanceof Error ? err.message : 'Please try again.');
@@ -122,13 +186,29 @@ export default function RecipeFormScreen() {
 
   return (
     <View style={styles.container}>
-      <Stack.Screen options={{ title: edit ? 'Edit Recipe' : 'New Recipe' }} />
+      <Stack.Screen options={{ title: edit ? 'Edit Recipe' : imported ? 'Review Import' : 'New Recipe', gestureEnabled: !guard }} />
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={[contentStyle, styles.scrollContent]}
         keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets
       >
+        {!edit ? (
+          <View style={styles.importRow}>
+            <ImportButton host="form" confirmStart={confirmReplace} />
+          </View>
+        ) : null}
+
+        {imported ? (
+          <View style={styles.notice} accessibilityRole="summary">
+            <Text style={styles.noticeTitle}>Imported recipe</Text>
+            <Text style={styles.noticeText}>
+              Check everything below. Nothing is saved until you tap Save Recipe; Cancel discards it.
+            </Text>
+            {truncated ? <Text style={styles.noticeWarn}>{TRUNCATED_NOTICE}</Text> : null}
+          </View>
+        ) : null}
+
         <Text style={styles.label}>Title</Text>
         <TextInput
           style={styles.input}
@@ -161,6 +241,17 @@ export default function RecipeFormScreen() {
           accessibilityLabel="Ingredients, one per line"
           multiline
         />
+        {imported && stillUnparsedLines.length > 0 ? (
+          <View style={styles.notice} accessibilityLabel={`${stillUnparsedLines.length} ingredient lines need a check`}>
+            <Text style={styles.noticeTitle}>Check these lines</Text>
+            <Text style={styles.noticeText}>The importer could not tell the amount and name apart. Fix them above if needed.</Text>
+            {stillUnparsedLines.map((l, i) => (
+              <Text key={`${i}-${l}`} style={styles.noticeLine}>
+                {l}
+              </Text>
+            ))}
+          </View>
+        ) : null}
 
         <Text style={styles.label}>Instructions (one step per line)</Text>
         <TextInput
@@ -196,6 +287,16 @@ export default function RecipeFormScreen() {
         >
           {saving ? <ActivityIndicator color={colors.textOnAccent} /> : <Text style={styles.saveButtonText}>Save Recipe</Text>}
         </TouchableOpacity>
+        {imported ? (
+          <TouchableOpacity
+            style={styles.cancelButton}
+            onPress={() => router.back()}
+            accessibilityRole="button"
+            accessibilityLabel="Cancel import and discard"
+          >
+            <Text style={styles.cancelButtonText}>Cancel</Text>
+          </TouchableOpacity>
+        ) : null}
       </ScrollView>
     </View>
   );
@@ -229,5 +330,21 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     minHeight: 48,
   },
   saveButtonDisabled: { opacity: 0.5 },
+  importRow: { flexDirection: 'row', justifyContent: 'flex-end' },
+  notice: {
+    backgroundColor: colors.surface,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: 12,
+    marginTop: 12,
+    gap: 4,
+  },
+  noticeTitle: { fontSize: 14, fontWeight: '700', color: colors.textPrimary },
+  noticeText: { fontSize: 14, color: colors.textSecondary },
+  noticeWarn: { fontSize: 14, fontWeight: '600', color: colors.dangerText },
+  noticeLine: { fontSize: 14, color: colors.textPrimary },
+  cancelButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', marginTop: 8 },
+  cancelButtonText: { fontSize: 16, fontWeight: '600', color: colors.textSecondary },
   saveButtonText: { color: colors.textOnAccent, fontSize: 16, fontWeight: '600' },
 });

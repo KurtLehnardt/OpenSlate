@@ -50,6 +50,7 @@ import { isDateKey, pantryNameKey } from '../pantry-key'
 import { INGREDIENT_KEY_VERSION } from '@skylite/shared'
 import { foldDuplicates, type PantryFields } from './pantry-keys'
 import { isListType } from '../list-types'
+import { generateId } from '../utils'
 import { emitAll } from './bus'
 import type { Driver, SqlParams, SqlValue } from './driver'
 import { KV_KEYS, ensureFreshInstallSecureReset } from './kv'
@@ -63,6 +64,8 @@ export const BACKUP_FORMAT = 'openslate-backup'
  * references meals through meal_id since v2) comes after meals. events also
  * references itself (recurrence_parent_id); the import defers FK checks to the
  * end of its transaction, so the order of rows inside a table does not matter.
+ * event_members and task_members (v4) come last: they reference events, tasks
+ * and members.
  */
 export const BACKUP_TABLES = SYNCED_TABLES
 export type BackupTable = (typeof BACKUP_TABLES)[number]
@@ -75,10 +78,17 @@ export const BACKUP_KV_KEYS = [KV_KEYS.currentMemberId] as const
 
 /** Upper bound on the backup text the importer will parse (characters). */
 export const MAX_BACKUP_CHARS = 16 * 1024 * 1024
-/** Upper bound on rows in any one table. */
+/** Upper bound on rows in any one table (the v4 join tables have their own). */
 export const MAX_ROWS_PER_TABLE = 50_000
-/** Upper bound on rows across the whole backup. */
+/**
+ * Upper bound on rows across the whole backup, join tables not counted: a
+ * household near the limits with a few members per event or task must not
+ * have its backup refused because of the join rows (MAX_BACKUP_CHARS still
+ * bounds the file as a whole).
+ */
 export const MAX_TOTAL_ROWS = 100_000
+/** Upper bound on rows in each v4 join table (event_members, task_members). */
+export const MAX_JOIN_ROWS_PER_TABLE = 10 * MAX_ROWS_PER_TABLE
 /** Largest accepted events.reminder_minutes: four weeks. */
 export const MAX_REMINDER_MINUTES = 4 * 7 * 24 * 60
 
@@ -134,6 +144,69 @@ export const BACKUP_UPGRADES: Readonly<Record<number, (tables: Record<string, un
   // before v3 (the same thing the v3 migration does to an installed database).
   // Nothing to rewrite.
   3: (tables) => tables,
+  // v4 added event_members and task_members, the full member set of an event
+  // or a task. A v1-v3 backup has neither table, only the single member in
+  // events.member_id / tasks.assigned_member_id. Without a rewrite those
+  // assignments would restore into the legacy columns only, so the step adds
+  // one join row per assigned event and task: exactly what the v4 migration
+  // back-fills on an installed database. Rows are only read when they have the
+  // expected shape; anything else is left for validateBackup to reject.
+  4: (tables) => withLegacyMembersJoined(tables),
+}
+
+/**
+ * One join row for every event and task whose legacy single-member column
+ * names a member that has no join row yet. For a v1-v3 backup that is the
+ * v4 back-fill; validateBackup also runs it on every backup, so a v4 backup
+ * whose legacy column was changed without its join rows (an app build from
+ * before v4 restored onto, or a hand edit) restores reconciled, the same
+ * rule the repositories apply on read (lib/db/repos/assignees.ts).
+ * Idempotent.
+ */
+function withLegacyMembersJoined(tables: Record<string, unknown>): Record<string, unknown> {
+  return {
+    ...tables,
+    event_members: backfillMembers(tables.events, 'member_id', 'event_id', tables.event_members),
+    task_members: backfillMembers(tables.tasks, 'assigned_member_id', 'task_id', tables.task_members),
+  }
+}
+
+/**
+ * Join rows for the v4 upgrade: one { id, parentKey, member_id } per parent
+ * row whose `legacyCol` is a string, after any rows `existing` already holds
+ * (kept as they are). A parent list that is not an array is returned as-is.
+ */
+function backfillMembers(
+  parents: unknown,
+  legacyCol: string,
+  parentKey: 'event_id' | 'task_id',
+  existing: unknown
+): unknown {
+  if (existing !== undefined && !Array.isArray(existing)) return existing
+  const out: unknown[] = Array.isArray(existing) ? [...existing] : []
+  if (!Array.isArray(parents)) return out
+  const seen = new Set(
+    out.filter(isPlainObject).map((r) => JSON.stringify([r[parentKey], r.member_id]))
+  )
+  for (const p of parents) {
+    if (!isPlainObject(p) || typeof p.id !== 'string' || typeof p[legacyCol] !== 'string') continue
+    const pair = JSON.stringify([p.id, p[legacyCol]])
+    if (seen.has(pair)) continue
+    seen.add(pair)
+    const row: Record<string, unknown> = { id: generateId(), [parentKey]: p.id, member_id: p[legacyCol] }
+    if (typeof p.created_at === 'string') {
+      row.created_at = p.created_at
+      row.updated_at = p.created_at
+    }
+    out.push(row)
+  }
+  return out
+}
+
+/** Join tables: the parent column of each, for the duplicate-pair check. */
+const JOIN_PARENT: Readonly<Record<string, 'event_id' | 'task_id'>> = {
+  event_members: 'event_id',
+  task_members: 'task_id',
 }
 
 const quoteIdent = (name: string) => `"${name}"`
@@ -333,6 +406,23 @@ function mergePantryCollisions(rows: BackupRow[]): void {
 }
 
 /**
+ * A join table may name the same (parent, member) pair once (UNIQUE). A
+ * repeated pair carries no extra meaning, so later copies are dropped instead
+ * of failing the restore; the first row (and its id) is kept.
+ */
+function dropDuplicatePairs(rows: BackupRow[], parentKey: 'event_id' | 'task_id'): void {
+  const seen = new Set<string>()
+  const kept = rows.filter((r) => {
+    const k = JSON.stringify([r[parentKey], r.member_id])
+    if (seen.has(k)) return false
+    seen.add(k)
+    return true
+  })
+  rows.length = 0
+  rows.push(...kept)
+}
+
+/**
  * Check a backup (JSON text or an already-parsed object) against the format,
  * the schema version and the live schema, without writing anything. Table and
  * column names are only ever accepted from the whitelist (BACKUP_TABLES plus
@@ -340,7 +430,8 @@ function mergePantryCollisions(rows: BackupRow[]): void {
  * except as a bound parameter. Every value is checked against its column's
  * declared type, plus the rules SQL cannot express (timezone, exdates,
  * reminder range, pantry expiry dates, list types; pantry name_key is
- * recomputed from name and rows that collide are merged); CHECK / NOT NULL / UNIQUE / FK are enforced by SQLite at
+ * recomputed from name and rows that collide are merged; a repeated
+ * event_members / task_members pair is dropped); CHECK / NOT NULL / UNIQUE / FK are enforced by SQLite at
  * import time.
  *
  * Resolves a normalised copy (the parsed input can be dropped right away) and
@@ -375,7 +466,7 @@ export async function validateBackup(d: Driver, input: unknown): Promise<Validat
   }
 
   if (!isPlainObject(raw.tables)) throw damaged('it has no tables')
-  const srcTables = upgradeTables(schemaVersion, raw.tables)
+  const srcTables = withLegacyMembersJoined(upgradeTables(schemaVersion, raw.tables))
   const known = new Set<string>([...BACKUP_TABLES, 'kv'])
   for (const name of Object.keys(srcTables)) {
     if (!known.has(name)) throw damaged(`unknown table "${name.slice(0, 40)}"`)
@@ -390,14 +481,18 @@ export async function validateBackup(d: Driver, input: unknown): Promise<Validat
   for (const table of [...BACKUP_TABLES, 'kv'] as const) {
     const src = has(srcTables, table) ? srcTables[table] : []
     if (!Array.isArray(src)) throw damaged(`${table} is not a list of rows`)
-    if (src.length > MAX_ROWS_PER_TABLE) throw new BackupError(`This backup has too many ${table} rows.`)
-    total += src.length
+    const isJoin = has(JOIN_PARENT, table)
+    if (src.length > (isJoin ? MAX_JOIN_ROWS_PER_TABLE : MAX_ROWS_PER_TABLE)) {
+      throw new BackupError(`This backup has too many ${table} rows.`)
+    }
+    if (!isJoin) total += src.length
     if (total > MAX_TOTAL_ROWS) throw new BackupError('This backup has too many rows.')
 
     const columns = await columnsOf(d, table)
     const keyCol = table === 'kv' ? 'key' : 'id'
     let shape: string | null = null
     const rows: BackupRow[] = []
+    const keys = new Set<string>()
 
     for (const r of src) {
       if (!isPlainObject(r)) throw damaged(`a ${table} row is not an object`)
@@ -406,6 +501,9 @@ export async function validateBackup(d: Driver, input: unknown): Promise<Validat
         if (!columns.has(c)) throw damaged(`unknown column "${c.slice(0, 40)}" in ${table}`)
       }
       if (typeof r[keyCol] !== 'string') throw damaged(`a ${table} row has no ${keyCol}`)
+      // A repeated id would fail the INSERT with a raw UNIQUE error; say so plainly.
+      if (keys.has(r[keyCol] as string)) throw damaged(`two ${table} rows have the same ${keyCol}`)
+      keys.add(r[keyCol] as string)
       const sig = [...cols].sort().join(',')
       if (shape === null) shape = sig
       else if (sig !== shape) throw damaged(`${table} rows have different columns`)
@@ -418,6 +516,7 @@ export async function validateBackup(d: Driver, input: unknown): Promise<Validat
       rows.push(row)
     }
     if (table === 'pantry_items') mergePantryCollisions(rows)
+    if (has(JOIN_PARENT, table)) dropDuplicatePairs(rows, JOIN_PARENT[table])
     tables[table] = rows
     counts[table] = rows.length
   }

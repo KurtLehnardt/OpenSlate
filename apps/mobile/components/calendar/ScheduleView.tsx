@@ -7,7 +7,8 @@ import {
   StyleSheet,
   ActivityIndicator,
 } from 'react-native'
-import { useAppTheme, readableOnLoose, type Palette } from '../../theme'
+import { useAppTheme, type Palette } from '../../theme'
+import { MemberAvatarStack } from '../household/MemberAvatarStack'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { calendarFontSize, eventsOnDay } from '../../lib/calendar-layout'
 
@@ -20,6 +21,8 @@ interface CalendarEvent {
   location?: string
   color_override?: string
   members?: { name: string; color: string } | null
+  /** Every member (schema v4), primary first. */
+  assignees?: { id: string; name: string; color: string }[]
   isSynced?: boolean
 }
 
@@ -202,7 +205,7 @@ export default function ScheduleView({
         <TouchableOpacity
           style={styles.eventItem}
           onPress={() => onSelectEvent(event)}
-          accessibilityLabel={`${event.title}, ${formatTimeRange(event)}${event.location ? `, at ${event.location}` : ''}`}
+          accessibilityLabel={`${event.title}, ${formatTimeRange(event)}${event.location ? `, at ${event.location}` : ''}${event.members?.name ? `, ${event.members.name}` : ''}`}
           accessibilityRole="button"
         >
           <View style={[styles.colorDot, { backgroundColor: getEventColor(event, accent) }]} />
@@ -213,18 +216,11 @@ export default function ScheduleView({
               <Text style={styles.eventLocation} numberOfLines={1}>{event.location}</Text>
             )}
           </View>
-          {event.members?.name && (
-            <View style={[styles.memberAvatar, { backgroundColor: event.members.color || accent }]}>
-              <Text
-                style={[
-                  styles.memberInitial,
-                  { color: readableOnLoose(event.members.color || accent) },
-                ]}
-              >
-                {event.members.name.charAt(0).toUpperCase()}
-              </Text>
+          {event.assignees && event.assignees.length > 0 ? (
+            <View style={styles.avatars}>
+              <MemberAvatarStack members={event.assignees} size={28} />
             </View>
-          )}
+          ) : null}
         </TouchableOpacity>
       )
     },
@@ -322,17 +318,8 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     color: colors.textTertiary,
     marginTop: 2,
   },
-  memberAvatar: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
+  avatars: {
     marginLeft: 12,
-  },
-  memberInitial: {
-    fontSize: 12,
-    fontWeight: '700',
   },
   emptyItem: {
     paddingHorizontal: 16,
