@@ -17,7 +17,7 @@ import { Ionicons } from '@expo/vector-icons'
 import { useQuery } from '@tanstack/react-query'
 import { getRepos } from '../../lib/db/client'
 import { useAppTheme, readableOnLoose, MIN_TAP_TARGET, type Palette } from '../../theme'
-import { assignedIds, toggleMemberId } from '../../lib/member-assign'
+import { pickerInitialIds, toggleMemberId } from '../../lib/member-assign'
 import { ScreenContainer } from '../layout/ScreenContainer'
 import {
   generate5MinIntervals,
@@ -142,7 +142,8 @@ export default function EventForm({
   const [description, setDescription] = useState(initialValues?.description || '')
   // Every assigned member, primary first (schema v4: several members per event).
   const [memberIds, setMemberIds] = useState<string[]>(() =>
-    initialValues ? assignedIds(initialValues, initialValues.member_id) : []
+    // Soft-deleted members are not in the picker: leave them out of the state.
+    initialValues ? pickerInitialIds(initialValues, initialValues.member_id, members) : []
   )
   const [recurrenceRule, setRecurrenceRule] = useState<string | null>(
     initialValues?.recurrence_rule || null

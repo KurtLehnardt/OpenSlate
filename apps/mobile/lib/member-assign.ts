@@ -28,6 +28,21 @@ export function assignedIds(record: { memberIds?: readonly string[] | null }, le
   return legacy ? [legacy] : []
 }
 
+/**
+ * The ids a picker starts with when a form opens: assignedIds, minus members
+ * that are no longer active (soft-deleted, or removed). A picker cannot show
+ * them, so keeping them would make the user unable to see or untick them;
+ * saving the form then drops them from the record.
+ */
+export function pickerInitialIds(
+  record: { memberIds?: readonly string[] | null },
+  legacy: string | null | undefined,
+  active: readonly { id: string }[]
+): string[] {
+  const ok = new Set(active.map((m) => m.id))
+  return assignedIds(record, legacy).filter((id) => ok.has(id))
+}
+
 /** The members behind `ids`, in that order; ids with no (or a removed) member are skipped. */
 export function membersFor<M extends { id: string }>(ids: readonly string[], members: readonly M[]): M[] {
   const byId = new Map(members.map((m) => [m.id, m]))

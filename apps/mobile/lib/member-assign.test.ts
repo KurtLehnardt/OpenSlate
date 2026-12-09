@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { assignedIds, assigneesLabel, joinNames, membersFor, toggleMemberId, visibleAvatars } from './member-assign'
+import { assignedIds, assigneesLabel, joinNames, membersFor, pickerInitialIds, toggleMemberId, visibleAvatars } from './member-assign'
 
 describe('member-assign', () => {
   it('toggleMemberId appends or removes without reordering', () => {
@@ -14,6 +14,13 @@ describe('member-assign', () => {
     expect(assignedIds({ memberIds: [] }, 'a')).toEqual(['a'])
     expect(assignedIds({}, null)).toEqual([])
     expect(assignedIds({ memberIds: null }, undefined)).toEqual([])
+  })
+
+  it('pickerInitialIds drops members that are no longer active, keeping the order', () => {
+    const active = [{ id: 'a' }, { id: 'c' }]
+    expect(pickerInitialIds({ memberIds: ['c', 'gone', 'a'] }, 'c', active)).toEqual(['c', 'a'])
+    expect(pickerInitialIds({}, 'gone', active)).toEqual([])
+    expect(pickerInitialIds({ memberIds: [] }, 'a', active)).toEqual(['a'])
   })
 
   it('membersFor keeps the id order and skips unknown ids', () => {

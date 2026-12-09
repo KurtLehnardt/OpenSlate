@@ -19,7 +19,7 @@ import { useTasksQuery } from '../../hooks/queries/useTasksQuery';
 import { ScreenContainer } from '../layout/ScreenContainer';
 import { ChipSelect } from '../ui/ChipSelect';
 import { DEFAULT_TASK_CATEGORIES, canonicalOption, commitNewOptions, mergeOptions } from '../../lib/chips';
-import { assignedIds, toggleMemberId } from '../../lib/member-assign';
+import { pickerInitialIds, toggleMemberId } from '../../lib/member-assign';
 import type { Task } from '@skylite/shared';
 
 interface TaskFormProps {
@@ -63,7 +63,8 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
       setTitle(editTask?.title ?? '');
       setDescription(editTask?.description ?? '');
       setCategory(editTask?.category ?? '');
-      setAssignedMemberIds(editTask ? assignedIds(editTask, editTask.assigned_member_id) : []);
+      // Soft-deleted members are not in the picker: leave them out of the state.
+      setAssignedMemberIds(editTask ? pickerInitialIds(editTask, editTask.assigned_member_id, members) : []);
       setStarValue(editTask?.star_value ?? 1);
       setRecurrence(editTask?.recurrence ?? 'none');
     }
