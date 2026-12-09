@@ -106,9 +106,59 @@ interface FilterableTask {
   category: string | null
 }
 
-/** True when `memberId` is one of the task's members (any of them, not only the first). */
+/**
+ * True when the task shows under a member filter for `memberId`: the member
+ * is one of its members (any of them, not only the first), or the task has
+ * no member at all, so anyone may do it (as on the web, issue #161).
+ */
 function hasMember(t: FilterableTask, memberId: string): boolean {
-  return assignedIds(t, t.assigned_member_id).includes(memberId)
+  const ids = assignedIds(t, t.assigned_member_id)
+  return ids.length === 0 || ids.includes(memberId)
+}
+
+export interface CompletionState {
+  /** True when the card should read as done for the viewer and offer no "Mark Done". */
+  done: boolean
+  /** True for a task with several members: each completes it separately. */
+  shared: boolean
+  /** Shared tasks: how many of its members are done today, and of how many. */
+  doneCount: number
+  total: number
+}
+
+/**
+ * Today's completion state of a task as the viewer (the device's current
+ * member) sees it.
+ *
+ * - A task with no member or one member: done when anyone completed it today
+ *   (unchanged behaviour).
+ * - A task with several members (schema v4): each member completes it
+ *   separately and earns its stars once per household day; the repo already
+ *   allows one completion per member per day (tasks.complete onceSinceIso).
+ *   It is done for the viewer when the viewer completed it, so one child's
+ *   tick never blocks the others. Without a viewer it is done only when every
+ *   member is.
+ *
+ * `completedTodayBy` lists the members with a completion in the current
+ * household day.
+ */
+export function completionState(
+  task: FilterableTask & { isCompletedToday: boolean; completedTodayBy?: readonly string[] | null },
+  viewerId: string | null | undefined,
+): CompletionState {
+  const ids = assignedIds(task, task.assigned_member_id)
+  if (ids.length <= 1) {
+    return { done: task.isCompletedToday, shared: false, doneCount: task.isCompletedToday ? 1 : 0, total: ids.length }
+  }
+  const by = new Set(task.completedTodayBy ?? [])
+  const doneCount = ids.filter((id) => by.has(id)).length
+  const done = viewerId ? by.has(viewerId) : doneCount === ids.length
+  return { done, shared: true, doneCount, total: ids.length }
+}
+
+/** "1 of 3 done" for a shared task's card and its accessibility label. */
+export function sharedProgressLabel(state: CompletionState): string {
+  return `${state.doneCount} of ${state.total} done`
 }
 
 /** Tasks matching the filter bar entry and the member chip together. */

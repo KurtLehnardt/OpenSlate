@@ -8,6 +8,7 @@ import { useHousehold } from '../../contexts/HouseholdContext';
 import { useCompleteTask, useDeleteTask } from '../../hooks/mutations/useTaskMutations';
 import { useAppTheme, type Palette } from '../../theme';
 import { assignedIds, joinNames, membersFor } from '../../lib/member-assign';
+import { completionState, sharedProgressLabel } from '../../lib/tasks-segment';
 import { MemberAvatarStack } from '../household/MemberAvatarStack';
 
 /** Stars rendered as icons before falling back to a "xN" multiplier. */
@@ -19,7 +20,7 @@ interface TaskCardProps {
 }
 
 function TaskCardComponent({ task, onEdit }: TaskCardProps) {
-  const { members } = useHousehold();
+  const { members, currentMember } = useHousehold();
   const { colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const completeTask = useCompleteTask();
@@ -38,6 +39,10 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
     [task, members]
   );
   const assignedMember = assigned[0];
+  // Shared tasks (several members) are completed per member: one child's tick
+  // must not block the others (lib/tasks-segment completionState).
+  const completion = completionState(task, currentMember?.id);
+  const done = completion.done;
 
   /**
    * Idempotent. Both the swipe gesture (`onSwipeableOpen`) and the revealed
@@ -45,7 +50,7 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
    * swiping open then tapping awarded the stars twice.
    */
   const handleComplete = useCallback(() => {
-    if (isCompleting.current || completeTask.isPending || task.isCompletedToday) return;
+    if (isCompleting.current || completeTask.isPending || done) return;
     isCompleting.current = true;
 
     // Fire-and-forget: a rejected haptic must never block the mutation.
@@ -65,7 +70,7 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
       },
     });
     swipeableRef.current?.close();
-  }, [completeTask, task, starAnim]);
+  }, [completeTask, task, starAnim, done]);
 
   const handleDelete = useCallback(() => {
     Alert.alert('Delete Task', `Are you sure you want to delete "${task.title}"?`, [
@@ -75,7 +80,7 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
   }, [deleteTask, task.id, task.title]);
 
   const handlePress = useCallback(() => {
-    const options = task.isCompletedToday
+    const options = done
       ? ['Edit', 'Delete', 'Cancel']
       : ['Mark Done', 'Edit', 'Delete', 'Cancel'];
     const cancelIndex = options.length - 1;
@@ -95,7 +100,7 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
     } else {
       // Android: use Alert as a simple action menu
       const buttons = [];
-      if (!task.isCompletedToday) {
+      if (!done) {
         buttons.push({ text: 'Mark Done', onPress: handleComplete });
       }
       buttons.push({ text: 'Edit', onPress: () => onEdit?.(task) });
@@ -134,13 +139,14 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
     task.title,
     assigned.length > 0 ? `assigned to ${joinNames(assigned.map((m) => m.name))}` : 'unassigned',
     `${starValue} star${starValue !== 1 ? 's' : ''}`,
-    task.isCompletedToday ? 'completed today' : 'not completed',
+    done ? 'completed today' : 'not completed',
+    ...(completion.shared ? [sharedProgressLabel(completion)] : []),
   ].join(', ');
 
   return (
     <Swipeable
       ref={swipeableRef}
-      renderRightActions={task.isCompletedToday ? undefined : renderRightActions}
+      renderRightActions={done ? undefined : renderRightActions}
       overshootRight={false}
       onSwipeableOpen={(direction) => {
         if (direction === 'right') handleComplete();
@@ -148,7 +154,7 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
     >
       <TouchableOpacity
         ref={cardRef}
-        style={[styles.card, task.isCompletedToday && styles.cardCompleted]}
+        style={[styles.card, done && styles.cardCompleted]}
         onPress={handlePress}
         activeOpacity={0.7}
         accessible
@@ -162,7 +168,7 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
                 style={[styles.colorDot, { backgroundColor: assignedMember.color ?? colors.textTertiary }]}
               />
             )}
-            <Text style={[styles.title, task.isCompletedToday && styles.titleCompleted]} numberOfLines={1}>
+            <Text style={[styles.title, done && styles.titleCompleted]} numberOfLines={1}>
               {task.title}
             </Text>
           </View>
@@ -199,6 +205,7 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
               <Text style={styles.recurrenceText}>{task.recurrence}</Text>
             </View>
           )}
+          {completion.shared && <Text style={styles.progress}>{sharedProgressLabel(completion)}</Text>}
         </View>
       </TouchableOpacity>
     </Swipeable>
@@ -277,6 +284,10 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     alignItems: 'center',
     marginTop: 8,
     gap: 8,
+  },
+  progress: {
+    fontSize: 12,
+    color: colors.textSecondary,
   },
   assignees: {
     flexDirection: 'row',

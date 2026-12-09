@@ -21,6 +21,7 @@ import { TaskForm } from '../../components/tasks/TaskForm'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
 import { useAppTheme, readableOnLoose, type Palette } from '../../theme'
 import { assignedIds, assigneesLabel, membersFor } from '../../lib/member-assign'
+import { completionState, sharedProgressLabel } from '../../lib/tasks-segment'
 
 const MAX_STAR_ICONS = 5
 const HISTORY_LIMIT = 20
@@ -35,7 +36,7 @@ export default function TaskDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const router = useRouter()
   const queryClient = useQueryClient()
-  const { members, timezone: householdTimezone } = useHousehold()
+  const { members, currentMember, timezone: householdTimezone } = useHousehold()
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const completeTask = useCompleteTask()
@@ -74,14 +75,17 @@ export default function TaskDetailScreen() {
 
   // Same day boundary the tasks list uses (lib/taskDay.ts): the household's
   // calendar day, so the list and this screen always agree.
-  const completedToday = useMemo(
-    () =>
-      isCompletedToday(
-        completions.map((c) => c.completed_at),
-        householdTimezone
-      ),
-    [completions, householdTimezone]
-  )
+  // A shared task (several members) is completed per member: done here means
+  // done by this device's current member (lib/tasks-segment completionState).
+  const completion = useMemo(() => {
+    const today = completions.filter((c) => isCompletedToday([c.completed_at], householdTimezone))
+    if (!task) return null
+    return completionState(
+      { ...task, isCompletedToday: today.length > 0, completedTodayBy: today.map((c) => c.member_id) },
+      currentMember?.id
+    )
+  }, [completions, householdTimezone, task, currentMember?.id])
+  const completedToday = completion?.done ?? false
 
   const memberName = useCallback(
     (memberId: string) => members.find((m) => m.id === memberId)?.name ?? 'Someone',
@@ -207,6 +211,7 @@ export default function TaskDetailScreen() {
                 ]}
               >
                 {completedToday ? 'Completed today' : 'Not completed today'}
+                {completion?.shared ? ` (${sharedProgressLabel(completion)})` : ''}
               </Text>
             </View>
           </View>

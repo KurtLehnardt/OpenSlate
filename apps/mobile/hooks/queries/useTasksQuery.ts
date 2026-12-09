@@ -12,6 +12,8 @@ export interface TaskWithCompletions extends TaskWithMembers {
   /** Completions since the start of the household's current day (newest first). */
   completions: TaskCompletionRecord[];
   isCompletedToday: boolean;
+  /** Members with a completion in the household's current day (per-member completion of shared tasks). */
+  completedTodayBy: string[];
 }
 
 export function useTasksQuery() {
@@ -35,6 +37,13 @@ export function useTasksQuery() {
           task.completions.map((c) => c.completed_at),
           householdTimezone
         ),
+        completedTodayBy: [
+          ...new Set(
+            task.completions
+              .filter((c) => isCompletedToday([c.completed_at], householdTimezone))
+              .map((c) => c.member_id)
+          ),
+        ],
       }));
     },
     enabled: !!household?.id,

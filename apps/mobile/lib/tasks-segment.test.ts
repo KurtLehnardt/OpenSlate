@@ -5,6 +5,8 @@ import {
   chipBalanceLabel,
   emptyTasksCopy,
   filterTasks,
+  completionState,
+  sharedProgressLabel,
   hasActiveFilter,
   parseSegment,
   primaryAction,
@@ -99,15 +101,15 @@ describe('filterTasks', () => {
     expect(ids({ filter: 'all', memberId: null })).toEqual(['1', '2', '3', '4'])
   })
 
-  it('filters mine and categories', () => {
-    expect(ids({ filter: 'mine', memberId: null })).toEqual(['1', '3'])
+  it('filters mine (unassigned tasks are anyone\'s, so they show too) and categories', () => {
+    expect(ids({ filter: 'mine', memberId: null })).toEqual(['1', '3', '4'])
     expect(ids({ filter: 'Chores', memberId: null })).toEqual(['1', '2'])
     expect(ids({ filter: 'mine', memberId: null }, null)).toEqual([])
   })
 
   it('combines a category with a member', () => {
     expect(ids({ filter: 'Chores', memberId: 'b' })).toEqual(['2'])
-    expect(ids({ filter: 'all', memberId: 'a' })).toEqual(['1', '3'])
+    expect(ids({ filter: 'all', memberId: 'a' })).toEqual(['1', '3', '4'])
   })
 
   it('does not mutate the input', () => {
@@ -153,13 +155,38 @@ describe('filterTasks with several members (schema v4)', () => {
   ]
   const ids = (xs: { id: string }[]) => xs.map((x) => x.id)
 
-  it('a member chip matches every task that member is in, not only the first member', () => {
-    expect(ids(filterTasks(tasks, { filter: 'all', memberId: 'bo' }, null))).toEqual(['a', 'b'])
-    expect(ids(filterTasks(tasks, { filter: 'all', memberId: 'cy' }, null))).toEqual(['d'])
+  it('a member chip matches every task that member is in, not only the first member, plus unassigned tasks', () => {
+    expect(ids(filterTasks(tasks, { filter: 'all', memberId: 'bo' }, null))).toEqual(['a', 'b', 'c'])
+    expect(ids(filterTasks(tasks, { filter: 'all', memberId: 'cy' }, null))).toEqual(['c', 'd'])
   })
 
-  it("'mine' includes shared tasks, and combines with categories as before", () => {
-    expect(ids(filterTasks(tasks, { filter: 'mine', memberId: null }, 'bo'))).toEqual(['a', 'b'])
-    expect(ids(filterTasks(tasks, { filter: 'kitchen', memberId: 'bo' }, null))).toEqual(['a'])
+  it("'mine' includes shared and unassigned tasks, and combines with categories as before", () => {
+    expect(ids(filterTasks(tasks, { filter: 'mine', memberId: null }, 'bo'))).toEqual(['a', 'b', 'c'])
+    expect(ids(filterTasks(tasks, { filter: 'kitchen', memberId: 'bo' }, null))).toEqual(['a', 'c'])
+  })
+})
+
+describe('completionState (per-member completion of shared tasks)', () => {
+  const shared = { assigned_member_id: 'ann', memberIds: ['ann', 'bo'], category: null }
+
+  it('a shared task is done for the member who completed it and still open for the others', () => {
+    const t = { ...shared, isCompletedToday: true, completedTodayBy: ['ann'] }
+    expect(completionState(t, 'ann')).toEqual({ done: true, shared: true, doneCount: 1, total: 2 })
+    expect(completionState(t, 'bo')).toEqual({ done: false, shared: true, doneCount: 1, total: 2 })
+    expect(sharedProgressLabel(completionState(t, 'bo'))).toBe('1 of 2 done')
+  })
+
+  it('without a viewer a shared task is done only when every member is; a non-member completion does not count', () => {
+    expect(completionState({ ...shared, isCompletedToday: true, completedTodayBy: ['ann'] }, null).done).toBe(false)
+    expect(completionState({ ...shared, isCompletedToday: true, completedTodayBy: ['ann', 'bo'] }, null).done).toBe(true)
+    expect(completionState({ ...shared, isCompletedToday: true, completedTodayBy: ['cy'] }, 'ann')).toMatchObject({ done: false, doneCount: 0 })
+  })
+
+  it('single-member and unassigned tasks keep per-task completion', () => {
+    const one = { assigned_member_id: 'ann', memberIds: ['ann'], category: null, completedTodayBy: ['bo'] }
+    expect(completionState({ ...one, isCompletedToday: true }, 'ann')).toEqual({ done: true, shared: false, doneCount: 1, total: 1 })
+    expect(completionState({ ...one, isCompletedToday: false }, 'ann').done).toBe(false)
+    const none = { assigned_member_id: null, memberIds: [], category: null }
+    expect(completionState({ ...none, isCompletedToday: true }, 'bo')).toMatchObject({ done: true, shared: false })
   })
 })
