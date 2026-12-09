@@ -117,12 +117,25 @@ describe('full apply', () => {
     expect(await counts()).toMatchObject({ meals: 3, events: 3 })
   })
 
-  it('emits each changed table once after the commit', async () => {
+  it('emits each changed table once after the commit, and nothing after the commit when nothing changed', async () => {
     const bus = await import('../db/bus')
-    const spy = vi.spyOn(bus, 'emit')
-    await applyMealPlan(week(), { repos, groceries: { listId: 'groc' } })
-    const after = spy.mock.calls.map((c) => c[0])
-    expect(after.slice(-3).sort()).toEqual(['events', 'list_items', 'meals'])
+    const emitted: { table: string; committed: boolean }[] = []
+    let committed = false
+    const spy = vi.spyOn(bus, 'emit').mockImplementation((table: string) => void emitted.push({ table, committed }))
+    // The repositories emit as they write, inside the transaction; apply's own emits come after it.
+    const afterCommit = { ...repos, tx: async <T,>(fn: (r: Repos) => Promise<T>) => {
+      const out = await repos.tx(fn)
+      committed = true
+      return out
+    } } as Repos
+    await applyMealPlan(week(), { repos: afterCommit, groceries: { listId: 'groc' } })
+    const post = emitted.filter((e) => e.committed).map((e) => e.table)
+    expect([...post].sort()).toEqual(['events', 'list_items', 'meals'])
+
+    emitted.length = 0
+    committed = false
+    await applyMealPlan(week(), { repos: afterCommit, groceries: { listId: 'groc' } })
+    expect(emitted.filter((e) => e.committed)).toEqual([])
     spy.mockRestore()
   })
 })
@@ -268,6 +281,73 @@ describe('locks and user meals', () => {
   it('skips a slot whose recipe was deleted', async () => {
     const res = await applyMealPlan(plan([slot('2026-12-07', 'dinner', 'gone')]), { repos })
     expect(res).toMatchObject({ ok: true, summary: { skipped: [{ reason: 'recipe_missing' }] } })
+  })
+})
+
+describe('critic fixes', () => {
+  it('a locked slot of the previous plan is not ours: the user meal there is kept', async () => {
+    const grandma = await repos.meals.create({ household_id: 'h1', date: '2026-12-07', meal_type: 'dinner', title: 'Grandma pasta', recipe_id: 'pasta' })
+    const a = plan([slot('2026-12-07', 'dinner', 'pasta', 'locked')])
+    const b = plan([slot('2026-12-07', 'dinner', 'stew')], 's2')
+    const res = await applyMealPlan(b, { repos, previous: a })
+    expect(res).toMatchObject({ ok: true, summary: { meals: { skipped: 1, replaced: 0 }, skipped: [{ reason: 'existing_meal' }] } })
+    expect(await repos.meals.get(grandma.id)).toEqual(grandma)
+  })
+
+  it('an event the user renamed keeps its title when the plan is re-applied: no writes, no change_log rows', async () => {
+    await applyMealPlan(week(), { repos })
+    const [ev] = await repos.events.list('h1')
+    await repos.events.update(ev.id, { title: 'Taco night!' })
+    const before = await counts()
+    const res = await applyMealPlan(week(), { repos })
+    expect(res).toMatchObject({ ok: true, summary: { events: { created: 0, updated: 0, unchanged: 3 } } })
+    expect((await repos.events.get(ev.id))!.title).toBe('Taco night!')
+    expect(await counts()).toEqual(before)
+  })
+
+  it('an unchanged meal whose event was deleted gets its event back', async () => {
+    await applyMealPlan(week(), { repos })
+    const [ev] = await repos.events.list('h1')
+    await repos.events.remove(ev.id)
+    const res = await applyMealPlan(week(), { repos })
+    expect(res).toMatchObject({ ok: true, summary: { events: { created: 1, unchanged: 2 } } })
+    expect((await counts()).events).toBe(3)
+  })
+
+  it('finds the events of the applied meals even when the user moved them', async () => {
+    await applyMealPlan(week(), { repos })
+    const [ev] = await repos.events.list('h1')
+    await repos.events.update(ev.id, { start_time: '2027-02-01T10:00:00', end_time: '2027-02-01T10:45:00' })
+    const res = await applyMealPlan(week(), { repos })
+    expect(res).toMatchObject({ ok: true, summary: { events: { created: 0, unchanged: 3 } } })
+    expect((await counts()).events).toBe(3)
+  })
+
+  it('a replaced slot says what it replaced', async () => {
+    const mine = await repos.meals.create({ household_id: 'h1', date: '2026-12-07', meal_type: 'dinner', title: 'Takeout' })
+    const res = await applyMealPlan(plan([slot('2026-12-07', 'dinner', 'pasta')]), { repos, replace: true })
+    expect(res).toMatchObject({
+      ok: true,
+      summary: { slots: [{ status: 'replaced', mealId: mine.id, title: 'Pasta', previousRecipeId: null, previousTitle: 'Takeout' }] },
+    })
+  })
+
+  it('includeLocked also buys for locked slots', async () => {
+    const p = plan([slot('2026-12-07', 'dinner', 'pasta', 'locked'), slot('2026-12-08', 'dinner', 'salad')])
+    await applyMealPlan(p, { repos, groceries: { listId: 'groc' } })
+    expect(await itemTexts()).toEqual(['1 head lettuce'])
+    await applyMealPlan(p, { repos, groceries: { listId: 'groc', includeLocked: true } })
+    expect(await itemTexts()).toEqual(['1 head lettuce', '2 cups flour', '3 eggs'])
+    expect((await counts()).meals).toBe(1) // the locked meal itself is still not written
+  })
+
+  it('rejects a replace slot that is not a canonical date and a meal slot, and writes nothing', async () => {
+    const p = plan([slot('2026-12-07', 'dinner', 'pasta')])
+    for (const bad of [{ date: '2026-12-7', slot: 'dinner' }, { date: '2026-12-07', slot: 'supper' }]) {
+      const res = await applyMealPlan(p, { repos, replace: [bad as never] })
+      expect(res).toMatchObject({ ok: false, error: { code: 'invalid_plan' } })
+    }
+    expect((await counts()).meals).toBe(0)
   })
 })
 

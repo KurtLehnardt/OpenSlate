@@ -46,7 +46,7 @@
  * so a listener that refetches then is certain to see the committed rows.
  */
 import { ingredientsToText } from '../recipe-form'
-import type { MealPlan, PlannerPantryItem, PlannerRecipe, PlanSlot } from '@skylite/shared'
+import { PLAN_SLOTS, type MealPlan, type PlannerPantryItem, type PlannerRecipe, type PlanSlot } from '@skylite/shared'
 import { emit } from '../db/bus'
 import type { Repos } from '../db/repos/types'
 import type { EventRecord, ListItemRecord, MealRecord, RecipeRecord } from '../db/rows'
@@ -79,6 +79,13 @@ export interface ApplyOptions {
     householdSize?: number | null
     /** Also buy for meals that were already in place (unchanged). Default false: only meals created or changed by this call. */
     includeUnchanged?: boolean
+    /**
+     * Also buy for the plan's `locked` slots (meals already planned or locked
+     * by the user, whose recipe is known). Default false, like `planMeals`, whose
+     * own shopping list leaves already planned slots out. #80: pass true when the
+     * user wants the whole week's groceries and not only the new proposals.
+     */
+    includeLocked?: boolean
   }
   /**
    * Let the plan overwrite meals the user entered: true for every slot, or the
@@ -121,6 +128,9 @@ export interface AppliedSlot extends SlotRef {
   recipeId: string | null
   /** The meal's title after the apply (for a kept meal, the user's). */
   title?: string
+  /** For a replaced slot: the recipe and the title the meal had before (recipe null for a meal typed in by hand). */
+  previousRecipeId?: string | null
+  previousTitle?: string
   reason?: SkipReason
 }
 
@@ -220,7 +230,21 @@ async function applyInTx(r: Repos, plan: MealPlan, options: ApplyOptions, touche
     if (!check.ok) throw new Rejected(check.error)
   }
 
-  const recipeIds = [...new Set(plan.slots.flatMap((s) => (s.source === 'planned' && s.recipeId ? [s.recipeId] : [])))]
+  // Replace slots must be real: a date such as 2026-12-7 would silently match nothing.
+  if (Array.isArray(options.replace)) {
+    for (const x of options.replace) {
+      if (!x || typeof x.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(x.date) || !(PLAN_SLOTS as readonly string[]).includes(x.slot)) {
+        return reject('invalid_plan', `replace has an entry that is not a YYYY-MM-DD date and a meal slot: ${JSON.stringify(x)}.`)
+      }
+    }
+  }
+
+  const wantLocked = wantGroceries?.includeLocked === true
+  const recipeIds = [
+    ...new Set(
+      plan.slots.flatMap((s) => ((s.source === 'planned' || (wantLocked && s.source === 'locked')) && s.recipeId ? [s.recipeId] : []))
+    ),
+  ]
   const recipes = new Map((await r.recipes.getMany(recipeIds)).map((x) => [x.id, x]))
 
   // A slot that would be written, checked for date, meal type and time zone now (throws on a bad slot).
@@ -243,8 +267,10 @@ async function applyInTx(r: Repos, plan: MealPlan, options: ApplyOptions, touche
       existing.set(slotKey(m.date, m.meal_type), m)
     }
   }
+  // Only what the planner PLANNED is ours. A locked slot of the previous plan is a meal the user
+  // (or an earlier plan) had before, so it is never treated as written by this feature.
   const previousRecipe = new Map<string, string | null>(
-    (options.previous?.slots ?? []).map((s) => [slotKey(s.date, s.slot), s.recipeId])
+    (options.previous?.slots ?? []).filter((s) => s.source === 'planned').map((s) => [slotKey(s.date, s.slot), s.recipeId])
   )
   const replaceAll = options.replace === true
   const replaceSlots = new Set(Array.isArray(options.replace) ? options.replace.map((x) => slotKey(x.date, x.slot)) : [])
@@ -291,16 +317,22 @@ async function applyInTx(r: Repos, plan: MealPlan, options: ApplyOptions, touche
       recipe_id: recipe.id,
     })
     touched.add('meals')
-    slots.push({ ...base, status: meal ? 'replaced' : 'created', mealId: written.id, title: written.title })
+    slots.push(
+      meal
+        ? { ...base, status: 'replaced', mealId: written.id, title: written.title, previousRecipeId: meal.recipe_id, previousTitle: meal.title }
+        : { ...base, status: 'created', mealId: written.id, title: written.title }
+    )
     changed.push({ meal: written, recipe })
   }
 
   // --- Calendar events ----------------------------------------------------------------------------
   const events = { created: 0, updated: 0, unchanged: 0 }
   if (options.calendar !== false) {
+    const applied = [...changed, ...unchanged]
     const before = new Map<string, EventRecord>()
-    for (const e of await r.events.list(householdId)) if (e.meal_id) before.set(e.meal_id, e)
-    for (const { meal } of [...changed, ...unchanged]) {
+    for (const e of await r.events.listForMeals(applied.map((x) => x.meal.id))) if (e.meal_id) before.set(e.meal_id, e)
+    for (const { meal } of changed) {
+      // A created or replaced meal: the event follows its title (upsertForMeal keeps times the user set).
       const after = await r.events.upsertForMeal(meal.id)
       if (!after) continue
       const old = before.get(meal.id)
@@ -309,18 +341,38 @@ async function applyInTx(r: Repos, plan: MealPlan, options: ApplyOptions, touche
       else events.unchanged++
       if (!old || old.title !== after.title) touched.add('events')
     }
+    for (const { meal } of unchanged) {
+      // A meal already in place: only a missing event is created. An existing one is left exactly as it is,
+      // because upsertForMeal would reset a title the user changed on the calendar.
+      if (before.has(meal.id)) {
+        events.unchanged++
+        continue
+      }
+      if (await r.events.upsertForMeal(meal.id)) {
+        events.created++
+        touched.add('events')
+      }
+    }
   }
 
   // --- Groceries ----------------------------------------------------------------------------------
   let groceries: ApplySummary['groceries'] = null
   if (wantGroceries) {
-    const buyFor = wantGroceries.includeUnchanged ? [...changed, ...unchanged] : changed
+    const buyFor: { date: string; recipe: RecipeRecord }[] = (wantGroceries.includeUnchanged ? [...changed, ...unchanged] : changed).map(
+      ({ meal, recipe }) => ({ date: meal.date, recipe })
+    )
+    if (wantLocked) {
+      for (const sl of plan.slots) {
+        const recipe = sl.source === 'locked' && sl.recipeId ? recipes.get(sl.recipeId) : undefined
+        if (recipe) buyFor.push({ date: sl.date, recipe })
+      }
+    }
     const pantryRows = await r.pantry.list(householdId)
     const pantry: PlannerPantryItem[] = pantryRows.map((p) => ({ name: p.name, expiresOn: p.expires_on }))
     const staples = pantryRows.filter((p) => p.is_staple).map((p) => p.name)
     const items = await r.listItems.list(wantGroceries.listId)
     const result = groceryAdditions({
-      meals: buyFor.map(({ meal, recipe }) => ({ recipe: toPlannerRecipe(recipe), date: meal.date })),
+      meals: buyFor.map(({ date, recipe }) => ({ recipe: toPlannerRecipe(recipe), date })),
       pantry,
       staples,
       householdSize: wantGroceries.householdSize,
