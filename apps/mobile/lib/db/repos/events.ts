@@ -9,7 +9,16 @@ import { decodeRow, encodeRow, type EventRecord } from '../rows'
 import { assertWallClock } from '../../wallclock'
 import { generateId } from '../../utils'
 import { isMealSlot, mealEventTimes, mealEventTitle, mealSlotTime } from '../../meal-event-time'
-import { EVENT_ASSIGNEES as A, assignedMembersSql, decodeAssigned, memberSetFromInput, normaliseMemberIds, writeMembers } from './assignees'
+import {
+  EVENT_ASSIGNEES as A,
+  assignedMembersSql,
+  decodeAssigned,
+  hasMemberSql,
+  memberSetFromInput,
+  normaliseMemberIds,
+  reconcileLegacy,
+  writeMembers,
+} from './assignees'
 import type { EventMember, EventView, EventWithMembers, EventsRepo, Patch } from './types'
 
 type Raw = Record<string, unknown>
@@ -68,8 +77,10 @@ export function createEventsRepo(d: Driver): EventsRepo {
       const exdates = input.exdates ? normaliseExdates(input.exdates) : undefined
       const members = memberSetFromInput(input, input.member_id, undefined)
       const fields = columnsOnly(input)
-      // The legacy column is written by writeMembers, after the row exists.
-      if (members !== undefined) delete (fields as Partial<EventRecord>).member_id
+      // The legacy column is written in the INSERT itself (the primary
+      // member), so writeMembers only adds join rows: no extra 'U' is logged
+      // and a caller-supplied updated_at is kept.
+      if (members !== undefined) (fields as Partial<EventRecord>).member_id = members[0] ?? null
       const row = encodeRow('events', { ...fields, exdates, id: input.id ?? generateId() } as Partial<EventRecord>)
       const cols = Object.keys(row)
       await d.tx(async (t) => {
@@ -111,7 +122,10 @@ export function createEventsRepo(d: Driver): EventsRepo {
           rowChanged = true
         }
         const members = touchesMembers ? memberSetFromInput(patch, legacy, current.member_id) : undefined
-        const membersChanged = members !== undefined && (await writeMembers(t, A, id, members))
+        // No new set: persist the read-side reconciliation (a legacy member
+        // with no join row, e.g. set by an app build from before v4).
+        const membersChanged =
+          members !== undefined ? await writeMembers(t, A, id, members) : await reconcileLegacy(t, A, id)
         return { rowChanged, membersChanged }
       })
       if (!outcome) return null
@@ -149,9 +163,9 @@ export function createEventsRepo(d: Driver): EventsRepo {
       const memberId = opts?.memberId
       const raws = await d.all<Raw>(
         `${SELECT_WITH_MEMBERS} WHERE p.household_id = ?${
-          memberId === undefined ? '' : ' AND EXISTS (SELECT 1 FROM event_members j WHERE j.event_id = p.id AND j.member_id = ?)'
+          memberId === undefined ? '' : ` AND ${hasMemberSql(A)}`
         } ORDER BY p.created_at DESC, p.id`,
-        memberId === undefined ? [householdId] : [householdId, memberId]
+        memberId === undefined ? [householdId] : [householdId, memberId, memberId]
       )
       return raws.map(withMembers)
     },

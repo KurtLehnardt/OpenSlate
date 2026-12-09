@@ -3,7 +3,16 @@ import { emit } from '../bus'
 import type { TaskCompletionRecord, TaskRecord } from '../rows'
 import { generateId } from '../../utils'
 import { insertCompletion, normalizeInstant } from './task-completions'
-import { TASK_ASSIGNEES as A, assignedMembersSql, decodeAssigned, memberSetFromInput, normaliseMemberIds, writeMembers } from './assignees'
+import {
+  TASK_ASSIGNEES as A,
+  assignedMembersSql,
+  decodeAssigned,
+  hasMemberSql,
+  memberSetFromInput,
+  normaliseMemberIds,
+  reconcileLegacy,
+  writeMembers,
+} from './assignees'
 import type { TaskWithMembers, TasksRepo } from './types'
 
 const COLUMNS = 'id, household_id, assigned_member_id, title, description, category, recurrence, star_value, created_at, updated_at'
@@ -16,7 +25,8 @@ const COMPLETION_COLUMNS = ['id', 'task_id', 'member_id', 'completed_at', 'stars
 /** The task's members as JSON (assignedMembersSql); the alias must be `t`. */
 const ASSIGNED = `${assignedMembersSql(A, 't')} AS assigned`
 
-const MEMBER_FILTER = ' AND EXISTS (SELECT 1 FROM task_members j WHERE j.task_id = t.id AND j.member_id = ?)'
+/** Member filter (two placeholders: the member id twice); legacy-only rows match too. */
+const MEMBER_FILTER = ` AND ${hasMemberSql(A, 't')}`
 
 type WithAssigned = TaskRecord & { assigned: string | null }
 
@@ -50,9 +60,13 @@ export function createTasksRepo(d: Driver): TasksRepo {
       const id = input.id ?? generateId()
       if (input.memberIds != null) normaliseMemberIds(input.memberIds)
       const members = memberSetFromInput(input, input.assigned_member_id, undefined)
-      // The legacy column is written by writeMembers, after the row exists.
-      const writable = members === undefined ? WRITABLE : WRITABLE.filter((k) => k !== 'assigned_member_id')
-      const [cols, vals] = pick(input, writable)
+      // The legacy column is written in the INSERT itself (the primary
+      // member), so writeMembers only adds join rows: no extra 'U' is logged
+      // and a caller-supplied updated_at is kept.
+      const [cols, vals] = pick(
+        members === undefined ? input : { ...input, assigned_member_id: members[0] ?? null },
+        WRITABLE
+      )
       // created_at / updated_at only when given; the schema defaults them.
       for (const k of ['created_at', 'updated_at'] as const) {
         const v = (input as Partial<TaskRecord>)[k]
@@ -89,7 +103,9 @@ export function createTasksRepo(d: Driver): TasksRepo {
           await t.run(`UPDATE tasks SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, [...vals, id])
         }
         const members = touchesMembers ? memberSetFromInput(patch, patch.assigned_member_id, current.assigned_member_id) : undefined
-        const membersChanged = members !== undefined && (await writeMembers(t, A, id, members))
+        // No new set: persist the read-side reconciliation (see assignees.ts).
+        const membersChanged =
+          members !== undefined ? await writeMembers(t, A, id, members) : await reconcileLegacy(t, A, id)
         return { rowChanged: cols.length > 0, membersChanged }
       })
       if (!outcome) return null
@@ -131,7 +147,7 @@ export function createTasksRepo(d: Driver): TasksRepo {
       const rows = await d.all<WithAssigned>(
         `SELECT ${COLUMNS}, ${ASSIGNED} FROM tasks t WHERE household_id = ?${memberId === undefined ? '' : MEMBER_FILTER}
           ORDER BY created_at DESC, id`,
-        memberId === undefined ? [householdId] : [householdId, memberId]
+        memberId === undefined ? [householdId] : [householdId, memberId, memberId]
       )
       return rows.map(withMembers)
     },
@@ -142,7 +158,7 @@ export function createTasksRepo(d: Driver): TasksRepo {
       const params: string[] = []
       if (since !== undefined) params.push(since)
       params.push(householdId)
-      if (memberId !== undefined) params.push(memberId)
+      if (memberId !== undefined) params.push(memberId, memberId)
       const rows = await d.all<JoinedRow>(
         `SELECT ${COLUMNS.split(', ').map((c) => `t.${c}`).join(', ')}, ${ASSIGNED},
                 ${COMPLETION_COLUMNS.map((c) => `c.${c} AS c_${c}`).join(', ')}

@@ -2,11 +2,19 @@
  * The member sets of events and tasks (schema v4: event_members,
  * task_members), shared by the events and tasks repositories.
  *
- * The join table is the source of truth. The legacy single-member column
- * (events.member_id, tasks.assigned_member_id) is kept in sync as a mirror of
- * the PRIMARY member: the first id given to setMembers, or NULL when the set
- * is empty (see the v4 notes in migrations.ts). Reads put the primary first,
+ * The join table holds the member set. The legacy single-member column
+ * (events.member_id, tasks.assigned_member_id) is kept in sync as the
+ * PRIMARY member: the first id given to setMembers, or NULL when the set is
+ * empty (see the v4 notes in migrations.ts). Reads put the primary first,
  * then the others in household order (members.sort_order, then id).
+ *
+ * Reconciliation: an app build from before v4 (or a hand-edited backup) can
+ * change the legacy column without touching the join table. Every read
+ * therefore treats a legacy member that is missing from the join rows as the
+ * primary member, in front of the join rows (nothing is hidden, nothing is
+ * dropped), and the next write of that row persists the reconciled set
+ * (reconcileLegacy / writeMembers). Backup restore applies the same rule
+ * (lib/db/backup.ts).
  */
 import type { Driver, SqlValue } from '../driver'
 import { generateId } from '../../utils'
@@ -64,11 +72,40 @@ export function normaliseMemberIds(ids: unknown, what = 'memberIds'): string[] {
  * json_group_array does not promise an order.
  */
 export function assignedMembersSql(t: AssigneeTable, alias = 'p'): string {
+  // The legacy member is included even without a join row (reconciliation,
+  // see the header): it is the primary member either way.
   return `(SELECT json_group_array(json_object(
              'id', m.id, 'name', m.name, 'color', m.color, 'sort_order', m.sort_order,
              'primary', m.id IS ${alias}.${t.legacy}))
-           FROM ${t.join} j JOIN members m ON m.id = j.member_id
-          WHERE j.${t.parentKey} = ${alias}.id)`
+           FROM members m
+          WHERE m.id IN (SELECT j.member_id FROM ${t.join} j WHERE j.${t.parentKey} = ${alias}.id)
+             OR m.id = ${alias}.${t.legacy})`
+}
+
+/**
+ * SQL condition (alias `p`): the row has `?` among its members, through a
+ * join row or the legacy column (a row reconciled on read, see the header).
+ * It has two placeholders: bind the member id twice.
+ */
+export function hasMemberSql(t: AssigneeTable, alias = 'p'): string {
+  return `(EXISTS (SELECT 1 FROM ${t.join} j WHERE j.${t.parentKey} = ${alias}.id AND j.member_id = ?) OR ${alias}.${t.legacy} = ?)`
+}
+
+/**
+ * Persist the read-side reconciliation for one row: when the legacy column
+ * names a member of the household with no join row, add that join row.
+ * Resolves whether a row was added. Call inside the write's transaction.
+ */
+export async function reconcileLegacy(d: Driver, t: AssigneeTable, parentId: string): Promise<boolean> {
+  const { changes } = await d.run(
+    `INSERT INTO ${t.join} (id, ${t.parentKey}, member_id)
+     SELECT ?, p.id, p.${t.legacy} FROM ${t.parent} p
+       JOIN members m ON m.id = p.${t.legacy} AND m.household_id = p.household_id
+      WHERE p.id = ?
+        AND NOT EXISTS (SELECT 1 FROM ${t.join} j WHERE j.${t.parentKey} = p.id AND j.member_id = p.${t.legacy})`,
+    [generateId(), parentId]
+  )
+  return changes > 0
 }
 
 interface RawAssigned {
@@ -81,9 +118,10 @@ interface RawAssigned {
 
 /**
  * Decode the assignedMembersSql column: primary first, then sort_order, then
- * id. When the join table is empty but the legacy column is set (a row
- * written outside the repositories), the legacy member is used, so a member
- * is never hidden; `legacyMember` supplies its name and color when known.
+ * id. The SQL already includes the legacy member (reconciliation). When the
+ * legacy column names no member row at all, its id is still listed first, so
+ * a member is never hidden; `legacyMember` supplies its name and color when
+ * known.
  */
 export function decodeAssigned(
   json: unknown,
@@ -107,8 +145,8 @@ export function decodeAssigned(
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
   })
   const out = raw.map(({ id, name, color }) => ({ id, name, color }))
-  if (out.length === 0 && legacyId) {
-    out.push(legacyMember ?? { id: legacyId, name: '', color: '' })
+  if (legacyId && !out.some((m) => m.id === legacyId)) {
+    out.unshift(legacyMember ?? { id: legacyId, name: '', color: '' })
   }
   return out
 }

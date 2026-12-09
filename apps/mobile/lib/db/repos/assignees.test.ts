@@ -135,7 +135,8 @@ describe('events with several members', () => {
     // The schema has one household, so an "other household" member can only be simulated with a dangling id.
     await expect(repos.events.setMembers(e.id, ['ann', 'ghost'])).rejects.toThrow(/household/)
     await expect(repos.events.update(e.id, { title: 'changed', memberIds: ['ghost'] })).rejects.toThrow(/household/)
-    await expect(event({ title: 'New', memberIds: ['ghost'] })).rejects.toThrow(/household/)
+    // create writes the primary in the INSERT, so an unknown id fails the foreign key first.
+    await expect(event({ title: 'New', memberIds: ['ghost'] })).rejects.toThrow(/household|FOREIGN KEY/)
     expect(await repos.events.get(e.id)).toMatchObject({ title: 'Soccer', member_id: 'ann', memberIds: ['ann'] })
     expect((await repos.events.list('h1')).map((x) => x.title)).toEqual(['Soccer'])
   })
@@ -270,5 +271,85 @@ describe('tasks with several members', () => {
     await repos.tasks.remove(t.id)
     expect(await joinRows('task_members')).toEqual([])
     expect(await db.get('SELECT task_id FROM task_completions WHERE id = ?', [c.id])).toEqual({ task_id: null })
+  })
+})
+
+describe('reconciling the legacy column (an app build from before v4 edited it)', () => {
+  /** What a pre-v4 build does: it only knows the legacy column. */
+  const oldBuildSets = (table: 'events' | 'tasks', id: string, memberId: string | null) =>
+    db.run(`UPDATE ${table} SET ${table === 'events' ? 'member_id' : 'assigned_member_id'} = ? WHERE id = ?`, [memberId, id])
+
+  it("critic's scenario: the old build reassigns, the new build shows the new member first and its next save keeps it", async () => {
+    const e = await event({ memberIds: ['ann', 'bo'] })
+    await oldBuildSets('events', e.id, 'cy')
+
+    // Read: cy is the primary, the join members follow.
+    expect((await repos.events.get(e.id))!).toMatchObject({ member_id: 'cy', memberIds: ['cy', 'ann', 'bo'] })
+    const [view] = await repos.events.listRange('h1', '2026-12-01T00:00:00', '2026-12-02T00:00:00')
+    expect(view.member).toEqual({ id: 'cy', name: 'Cy', color: '#00f' }) // calendar colour follows cy
+    expect(view.members.map((m) => m.id)).toEqual(['cy', 'ann', 'bo'])
+    expect((await repos.events.list('h1', { memberId: 'cy' })).map((x) => x.id)).toEqual([e.id])
+
+    // A save that does not touch members persists the reconciled set.
+    await repos.events.update(e.id, { title: 'Renamed' })
+    expect((await joinRows('event_members')).map((r) => r.m)).toEqual(['ann', 'bo', 'cy'])
+
+    // A form save sends the reconciled set it loaded: cy is kept, not overwritten by the stale primary.
+    const loaded = (await repos.events.get(e.id))!.memberIds
+    expect(await repos.events.update(e.id, { memberIds: loaded })).toMatchObject({ member_id: 'cy', memberIds: ['cy', 'ann', 'bo'] })
+  })
+
+  it('the same holds for tasks, including the filters', async () => {
+    const t = await task({ memberIds: ['ann'] })
+    await oldBuildSets('tasks', t.id, 'bo')
+    expect(await repos.tasks.get(t.id)).toMatchObject({ assigned_member_id: 'bo', memberIds: ['bo', 'ann'] })
+    expect((await repos.tasks.list('h1', { memberId: 'bo' })).map((x) => x.id)).toEqual([t.id])
+    expect((await repos.tasks.listWithCompletions('h1', { memberId: 'bo' })).map((x) => x.id)).toEqual([t.id])
+    await repos.tasks.update(t.id, { star_value: 4 })
+    expect((await joinRows('task_members')).map((r) => r.m)).toEqual(['ann', 'bo'])
+  })
+
+  it('a legacy-only row (no join rows at all) matches the member filter', async () => {
+    const e = await event({ memberIds: [] })
+    await oldBuildSets('events', e.id, 'ann')
+    expect((await repos.events.list('h1', { memberId: 'ann' })).map((x) => x.id)).toEqual([e.id])
+    expect((await repos.events.list('h1', { memberId: 'bo' })).map((x) => x.id)).toEqual([])
+  })
+
+  it('an old build clearing the legacy column leaves the join members, the first becoming the display primary', async () => {
+    const e = await event({ memberIds: ['bo', 'cy'] })
+    await oldBuildSets('events', e.id, null)
+    expect(await repos.events.get(e.id)).toMatchObject({ member_id: null, memberIds: ['bo', 'cy'] })
+  })
+})
+
+describe('create writes the legacy column in the INSERT', () => {
+  it('logs exactly one I for the parent and one I per member, and keeps a given updated_at', async () => {
+    await db.run('DELETE FROM change_log')
+    const t = await repos.tasks.create({
+      household_id: 'h1',
+      title: 'Shared',
+      memberIds: ['ann', 'bo'],
+      created_at: '2026-01-01T00:00:00.000Z',
+      updated_at: '2026-01-02T00:00:00.000Z',
+    } as never)
+    expect(t.updated_at).toBe('2026-01-02T00:00:00.000Z')
+    expect(t.assigned_member_id).toBe('ann')
+    expect(await db.all('SELECT table_name, op FROM change_log ORDER BY seq')).toEqual([
+      { table_name: 'tasks', op: 'I' },
+      { table_name: 'task_members', op: 'I' },
+      { table_name: 'task_members', op: 'I' },
+    ])
+    await db.run('DELETE FROM change_log')
+    await event({ memberIds: ['bo'] })
+    expect(await db.all('SELECT table_name, op FROM change_log ORDER BY seq')).toEqual([
+      { table_name: 'events', op: 'I' },
+      { table_name: 'event_members', op: 'I' },
+    ])
+  })
+
+  it('a member of another household still rolls the whole create back', async () => {
+    await expect(event({ memberIds: ['ghost'] })).rejects.toThrow()
+    expect(await repos.events.list('h1')).toEqual([])
   })
 })
