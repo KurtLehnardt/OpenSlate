@@ -1,0 +1,92 @@
+import React, { useMemo, useState } from 'react'
+import { Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
+import { MIN_TAP_TARGET, spacing, useAppTheme, type Palette } from '../../theme'
+import { useContentStyle } from '../../components/layout/ScreenContainer'
+import { setPendingDraft } from '../../lib/recipe-import/draft'
+import { draftFromText } from '../../lib/recipe-import/review'
+
+/**
+ * Paste text import. The paste itself uses the system menu (touch and hold in
+ * the box, then Paste): no clipboard module is installed. Continue parses the
+ * text and opens the recipe form filled in; nothing is saved here.
+ */
+export default function ImportPasteScreen() {
+  const { host } = useLocalSearchParams<{ host?: string }>()
+  const router = useRouter()
+  const { accent, colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
+  const contentStyle = useContentStyle('form')
+  const [text, setText] = useState('')
+  const canContinue = text.trim().length > 0
+
+  const handleContinue = () => {
+    if (!canContinue) return
+    const draft = draftFromText(text)
+    if (draft.empty) {
+      Alert.alert('No recipe found', 'Could not find a title, ingredients or steps in that text.')
+      return
+    }
+    setPendingDraft(draft)
+    // From the form, the form is still open underneath and picks the draft up.
+    if (host === 'form') router.back()
+    else router.replace('/recipe/new?import=1')
+  }
+
+  return (
+    <View style={styles.container}>
+      <Stack.Screen options={{ title: 'Paste recipe' }} />
+      <ScrollView
+        contentContainerStyle={[contentStyle, styles.content]}
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
+      >
+        <Text style={styles.help}>
+          Paste a recipe below: touch and hold in the box, then choose Paste. You can edit everything on the next screen
+          before saving.
+        </Text>
+        <TextInput
+          style={styles.input}
+          value={text}
+          onChangeText={setText}
+          placeholder="Paste the recipe text here"
+          placeholderTextColor={colors.textTertiary}
+          accessibilityLabel="Recipe text to import"
+          multiline
+          autoFocus
+          textAlignVertical="top"
+        />
+        <TouchableOpacity
+          style={[styles.button, { backgroundColor: accent }, !canContinue && styles.disabled]}
+          onPress={handleContinue}
+          disabled={!canContinue}
+          accessibilityRole="button"
+          accessibilityLabel="Continue to review"
+          accessibilityState={{ disabled: !canContinue }}
+        >
+          <Text style={styles.buttonText}>Continue</Text>
+        </TouchableOpacity>
+      </ScrollView>
+    </View>
+  )
+}
+
+const makeStyles = (colors: Palette) =>
+  StyleSheet.create({
+    container: { flex: 1, backgroundColor: colors.background },
+    content: { paddingVertical: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md },
+    help: { fontSize: 14, color: colors.textSecondary },
+    input: {
+      backgroundColor: colors.surface,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: colors.border,
+      color: colors.textPrimary,
+      fontSize: 16,
+      padding: 14,
+      minHeight: 320,
+    },
+    button: { minHeight: 48, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+    disabled: { opacity: 0.5 },
+    buttonText: { color: colors.textOnAccent, fontSize: 16, fontWeight: '600' },
+  })

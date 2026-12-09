@@ -13,6 +13,7 @@ import { useRouter } from 'expo-router';
 import { useAppTheme, spacing, MIN_TAP_TARGET } from '../../theme';
 import { useContentStyle } from '../../components/layout/ScreenContainer';
 import { ChipSelect } from '../../components/ui/ChipSelect';
+import { ImportButton } from '../../components/recipes/ImportButton';
 import { RecipeManagerRow } from '../../components/meals/RecipeManagerRow';
 import { useRecipesQuery } from '../../hooks/queries/useRecipesQuery';
 import { useDeleteRecipe } from '../../hooks/mutations/useMealMutations';
@@ -99,6 +100,7 @@ export default function AllRecipesScreen() {
         >
           <Text style={[styles.newButtonText, { color: colors.textOnAccent }]}>+ New recipe</Text>
         </TouchableOpacity>
+        <ImportButton host="manager" />
       </View>
       {tagOptions.length > 0 ? (
         <ChipSelect
