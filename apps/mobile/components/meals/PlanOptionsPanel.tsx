@@ -15,6 +15,8 @@ const SLOT_OPTIONS = PLAN_SLOTS.map(slotLabel);
 interface Props {
   options: ReviewOptions;
   onChange: (patch: Partial<ReviewOptions>) => void;
+  /** The week shown has days before today: offer to plan them too. */
+  showPastOption?: boolean;
 }
 
 /** A labelled on/off row. The whole row is the 44pt target. */
@@ -52,7 +54,7 @@ export function ToggleRow({
         onValueChange={onValueChange}
         disabled={disabled}
         trackColor={{ false: colors.border, true: accent }}
-        thumbColor={colors.surface}
+        thumbColor={value ? colors.textOnAccent : colors.textSecondary}
         accessible={false}
         importantForAccessibility="no"
         pointerEvents="none"
@@ -65,7 +67,7 @@ export function ToggleRow({
  * Week, slots and constraints. The diet and excluded-ingredient chips are local
  * toggles until the meal planning settings (#82) can supply them.
  */
-export function PlanOptionsPanel({ options, onChange }: Props) {
+export function PlanOptionsPanel({ options, onChange, showPastOption = false }: Props) {
   const { accent, colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
 
@@ -84,6 +86,15 @@ export function PlanOptionsPanel({ options, onChange }: Props) {
           <Ionicons name="chevron-forward" size={22} color={accent} />
         </TouchableOpacity>
       </View>
+
+      {showPastOption ? (
+        <ToggleRow
+          label="Include days that have passed"
+          hint="Off: only today and later get meals, events and groceries."
+          value={options.includePast}
+          onValueChange={(includePast) => onChange({ includePast })}
+        />
+      ) : null}
 
       <Text style={styles.heading}>Meals to plan</Text>
       <ChipSelect

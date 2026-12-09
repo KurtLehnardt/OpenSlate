@@ -217,7 +217,8 @@ export default function MealsScreen() {
         <Text style={styles.generateButtonText}>All recipes</Text>
       </TouchableOpacity>
 
-      <PlanWeekSheet visible={showPlanWeek} onClose={() => setShowPlanWeek(false)} startDate={startDate} />
+      {/* Mounted only while open, so nothing from a cancelled visit survives. */}
+      {showPlanWeek ? <PlanWeekSheet visible onClose={() => setShowPlanWeek(false)} startDate={startDate} /> : null}
 
       {/* Meal picker modal */}
       <Modal visible={showPicker} animationType="slide" presentationStyle="pageSheet" onRequestClose={closePicker}>

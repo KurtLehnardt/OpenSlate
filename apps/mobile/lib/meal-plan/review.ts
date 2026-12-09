@@ -86,6 +86,8 @@ export interface ReviewData {
   /** Meals already in the week (any meal type), by slot. */
   existing: ReadonlyMap<SlotKey, ExistingMeal>
   householdSize: number
+  /** Today in the household time zone (`YYYY-MM-DD`). Days before it are past. Null: nothing is past. */
+  today?: string | null
   /** Keeps parsed ingredient lines between plans, so a Shuffle or Swap skips parsing. */
   parseCache?: ParseCache
 }
@@ -106,6 +108,8 @@ export interface ReviewOptions {
   listId: string | null
   /** Also buy for meals already planned that week. */
   includeExisting: boolean
+  /** Plan days before today too. Default false: no past meals, events or groceries. */
+  includePast: boolean
 }
 
 export interface ReviewState {
@@ -140,6 +144,7 @@ export function initialOptions(startDate: string, listId: string | null = null):
     groceries: true,
     listId,
     includeExisting: false,
+    includePast: false,
   }
 }
 
@@ -148,6 +153,22 @@ export function initialState(options: ReviewOptions): ReviewState {
 }
 
 export const weekEnd = (startDate: string): string => addDaysToKey(startDate, 6)
+
+/** First day the planner fills: today when the week has started and past days are off. */
+export function planStart(options: Pick<ReviewOptions, 'startDate' | 'includePast'>, today?: string | null): string {
+  return !options.includePast && today && today > options.startDate ? today : options.startDate
+}
+
+/** True when `date` is before today and past days are not included. */
+export const isPastDate = (date: string, options: Pick<ReviewOptions, 'includePast'>, today?: string | null): boolean =>
+  !options.includePast && !!today && date < today
+
+/** True when the week shown has days before today (the "include past days" option makes sense). */
+export const weekHasPast = (startDate: string, today?: string | null): boolean => !!today && today > startDate
+
+/** Milliseconds a re-plan waits after a change, so a burst of chip taps plans once. The first plan does not wait. */
+export const PLAN_DEBOUNCE_MS = 250
+export const debounceDelay = (state: Pick<ReviewState, 'plan'>): number => (state.plan === null ? 0 : PLAN_DEBOUNCE_MS)
 
 /** Every slot the sheet plans, in date then meal order. */
 export function slotRefs(options: Pick<ReviewOptions, 'startDate' | 'slots'>): SlotRef[] {
@@ -159,6 +180,8 @@ export function slotRefs(options: Pick<ReviewOptions, 'startDate' | 'slots'>): S
 // --- Reducer ----------------------------------------------------------------------------------------------
 
 export type ReviewAction =
+  /** The sheet opened: every decision of an earlier visit (a cancelled Replace, a lock) is dropped. */
+  | { type: 'open'; startDate: string }
   | { type: 'options'; patch: Partial<ReviewOptions> }
   | { type: 'shuffle' }
   | { type: 'planned'; plan: MealPlan }
@@ -174,6 +197,7 @@ export type ReviewAction =
 function planningChanged(a: ReviewOptions, b: ReviewOptions): boolean {
   return (
     a.startDate !== b.startDate ||
+    a.includePast !== b.includePast ||
     a.slots.join() !== b.slots.join() ||
     a.diet.join('\u0000') !== b.diet.join('\u0000') ||
     a.excludeIngredients.join('\u0000') !== b.excludeIngredients.join('\u0000')
@@ -189,6 +213,8 @@ const toggled = <T extends Record<string, unknown>>(m: T, key: string, value: un
 
 export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewState {
   switch (action.type) {
+    case 'open':
+      return initialState(initialOptions(action.startDate))
     case 'options': {
       const options = { ...state.options, ...action.patch }
       if (!planningChanged(state.options, options)) return { ...state, options }
@@ -236,6 +262,8 @@ export function planKey(state: ReviewState, data: ReviewData): string {
   const existing = [...data.existing].map(([k, m]) => `${k}=${m.recipeId ?? m.title}`).sort()
   return JSON.stringify([
     o.startDate,
+    o.includePast,
+    data.today ?? null,
     o.slots,
     o.diet,
     o.excludeIngredients,
@@ -248,13 +276,26 @@ export function planKey(state: ReviewState, data: ReviewData): string {
   ])
 }
 
+/** Meals of days before the planned range that still count for repeats and variety. */
+export function pastMeals(state: ReviewState, data: ReviewData): { date: string; recipeId: string }[] {
+  const from = planStart(state.options, data.today)
+  const out: { date: string; recipeId: string }[] = []
+  for (const [key, meal] of data.existing) {
+    const date = key.split('|')[0]
+    if (date < from && meal.recipeId) out.push({ date, recipeId: meal.recipeId })
+  }
+  return out
+}
+
 /** Slots held fixed while planning: existing meals not opened, pinned proposals, skipped slots. */
 export function fixedMeals(state: ReviewState, data: ReviewData): PlannedMeal[] {
   const out: PlannedMeal[] = []
   const planned = new Map((state.plan?.slots ?? []).map((s) => [slotKey(s.date, s.slot), s]))
+  const from = planStart(state.options, data.today)
   for (const [key, meal] of data.existing) {
     if (state.opened[key]) continue
     const [date, slot] = key.split('|')
+    if (date < from) continue
     out.push({ date, slot: slot as PlanSlot, recipeId: meal.recipeId })
   }
   for (const key of Object.keys(state.pinned)) {
@@ -274,7 +315,7 @@ function baseInput(state: ReviewState, data: ReviewData): Omit<PlanInput, 'seed'
   return {
     recipes: data.recipes,
     pantry: data.pantry,
-    startDate: o.startDate,
+    startDate: planStart(o, data.today),
     endDate: weekEnd(o.startDate),
     slots: o.slots,
     householdSize: data.householdSize,
@@ -292,12 +333,14 @@ export function planWeekInput(state: ReviewState, data: ReviewData): PlanInput {
   return {
     ...baseInput(state, data),
     seed: `week-${state.seed}`,
-    constraints: { ...constraintsOf(state), alreadyPlanned: fixedMeals(state, data) },
+    constraints: { ...constraintsOf(state), alreadyPlanned: fixedMeals(state, data), recentlyEaten: pastMeals(state, data) },
   }
 }
 
 /** Run the planner and put the user's pins back as proposals (the planner returns them as locked). */
 export function planWeek(state: ReviewState, data: ReviewData): MealPlan {
+  // The whole week is past: nothing to plan.
+  if (planStart(state.options, data.today) > weekEnd(state.options.startDate)) return emptyPlan(state)
   const plan = planMeals(planWeekInput(state, data))
   const before = new Map((state.plan?.slots ?? []).map((s) => [slotKey(s.date, s.slot), s]))
   const slots = plan.slots.map((s) => {
@@ -338,7 +381,7 @@ export function swapSlot(state: ReviewState, key: SlotKey, data: ReviewData): Sw
   const next = planMeals({
     ...baseInput(state, data),
     seed: `swap-${state.seed}-${key}-${avoid.length}`,
-    constraints: { ...constraintsOf(state), excludeRecipeIds: avoid, alreadyPlanned: held },
+    constraints: { ...constraintsOf(state), excludeRecipeIds: avoid, alreadyPlanned: held, recentlyEaten: pastMeals(state, data) },
   })
   const fresh = next.slots.find((s) => slotKey(s.date, s.slot) === key)
   if (!fresh || fresh.source !== 'planned' || !fresh.recipeId || fresh.recipeId === current.recipeId) {
@@ -358,9 +401,8 @@ function emptyPlan(state: ReviewState): MealPlan {
 // --- Rows -----------------------------------------------------------------------------------------------------
 
 export type RowAction =
-  /** Pin this proposal (it stays through Shuffle) and unpin it. */
+  /** Pin this proposal (it stays through Shuffle). One toggle: selected when locked, pressing it again unpins. */
   | 'lock'
-  | 'unlock'
   /** Another recipe for this slot. */
   | 'swap'
   /** Keep the meal that is already here (undo Replace). */
@@ -373,7 +415,6 @@ export type RowAction =
 
 export const ACTION_LABELS: Readonly<Record<RowAction, string>> = {
   lock: 'Lock',
-  unlock: 'Unlock',
   swap: 'Swap',
   keep: 'Keep my meal',
   replace: 'Replace',
@@ -389,12 +430,16 @@ export function actionA11yLabel(row: Pick<PlanRow, 'day' | 'slot' | 'title'>, ac
 /** One accessible sentence for a whole row: "Tue 8 dinner: Pasta, locked. Pantry covers 3 of 5". */
 export function rowA11ySummary(row: PlanRow): string {
   const what =
-    row.status === 'kept' ? `${row.title}, already planned` : row.status === 'skipped' ? 'left empty' : row.title ?? 'nothing planned'
-  const extra = [row.locked && row.status !== 'kept' ? 'locked' : null, row.replacesTitle ? `replaces ${row.replacesTitle}` : null, row.coverage]
+    row.status === 'kept'
+      ? `${row.title}, already planned`
+      : row.status === 'skipped'
+        ? 'left empty'
+        : row.title ?? 'nothing planned'
+  const extra = [row.status === 'past' ? 'past, not planned' : null, row.locked && row.status !== 'kept' ? 'locked' : null, row.replacesTitle ? `replaces ${row.replacesTitle}` : null, row.coverage]
   return [`${row.day} ${row.slot}: ${what}`, ...extra.filter(Boolean)].join(', ')
 }
 
-export type RowStatus = 'proposal' | 'replacing' | 'kept' | 'empty' | 'skipped'
+export type RowStatus = 'proposal' | 'replacing' | 'kept' | 'empty' | 'skipped' | 'past'
 
 export interface PlanRow {
   key: SlotKey
@@ -415,6 +460,8 @@ export interface PlanRow {
   coverage: string | null
   locked: boolean
   actions: RowAction[]
+  /** Buttons in `actions` that are shown but cannot be pressed now (Swap and Leave empty while locked), so focus stays put. */
+  disabled: RowAction[]
 }
 
 const coverageText = (entry: PlannedSlot): string | null => {
@@ -430,7 +477,27 @@ export function buildRows(state: ReviewState, data: ReviewData): PlanRow[] {
   const titles = new Map(data.recipes.map((r) => [r.id, r.title]))
   const plan = state.plan
   if (!plan) return []
-  return plan.slots.map((entry): PlanRow => {
+  const past: PlanRow[] = slotRefs(state.options)
+    .filter((r) => isPastDate(r.date, state.options, data.today))
+    .map((r) => {
+      const key = slotKey(r.date, r.slot)
+      return {
+        key,
+        date: r.date,
+        slot: r.slot,
+        day: dayLabel(r.date),
+        slotText: slotLabel(r.slot),
+        status: 'past' as const,
+        title: data.existing.get(key)?.title ?? null,
+        replacesTitle: null,
+        reasons: [],
+        coverage: null,
+        locked: false,
+        actions: [],
+        disabled: [],
+      }
+    })
+  const planned = plan.slots.map((entry): PlanRow => {
     const key = slotKey(entry.date, entry.slot)
     const existing = data.existing.get(key) ?? null
     const base = { key, date: entry.date, slot: entry.slot, day: dayLabel(entry.date), slotText: slotLabel(entry.slot) }
@@ -444,6 +511,7 @@ export function buildRows(state: ReviewState, data: ReviewData): PlanRow[] {
         coverage: null,
         locked: true,
         actions: ['replace'],
+        disabled: [],
       }
     }
     const proposal = entry.source === 'planned' && entry.recipeId ? entry : null
@@ -453,18 +521,21 @@ export function buildRows(state: ReviewState, data: ReviewData): PlanRow[] {
         ...base,
         status: skipped ? 'skipped' : 'empty',
         title: null,
-        replacesTitle: existing?.title ?? null,
+        replacesTitle: null,
         reasons: skipped ? ['Left empty'] : entry.reasons.map((r) => r.text),
         coverage: null,
         locked: false,
         actions: existing ? ['keep'] : [skipped ? 'unskip' : 'skip'],
+        disabled: [],
       }
     }
     const locked = !!state.pinned[key]
     const same = existing && existing.recipeId === proposal.recipeId
-    const actions: RowAction[] = locked ? ['unlock'] : ['lock', 'swap']
+    // Lock is one toggle; Swap and Leave empty stay in place but cannot be pressed while locked.
+    const actions: RowAction[] = ['lock', 'swap']
     if (existing) actions.push('keep')
-    else if (!locked) actions.push('skip')
+    else actions.push('skip')
+    const disabled: RowAction[] = locked ? actions.filter((a) => a === 'swap' || a === 'skip') : []
     return {
       ...base,
       status: existing ? 'replacing' : 'proposal',
@@ -474,8 +545,10 @@ export function buildRows(state: ReviewState, data: ReviewData): PlanRow[] {
       coverage: coverageText(proposal),
       locked,
       actions,
+      disabled,
     }
   })
+  return [...past, ...planned]
 }
 
 /** Rows grouped by day, in plan order, for the preview. */

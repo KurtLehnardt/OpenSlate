@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, Modal, ActivityIndicator, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAppTheme, spacing, MIN_TAP_TARGET, type Palette } from '../../theme';
@@ -14,6 +14,7 @@ import {
   type ResultLines,
   type ReviewOptions,
   type RowAction,
+  weekHasPast,
   type SlotKey,
 } from '../../lib/meal-plan/review';
 import { PlanSlotRow } from './PlanSlotRow';
@@ -51,19 +52,26 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
 
   const [result, setResult] = useState<ResultLines | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // A second tap before the first Apply finishes must not apply twice (isPending is a render value).
+  const submittingRef = useRef(false);
 
+  // A sheet that closes, or opens again, shows no earlier result or error.
   useEffect(() => {
-    if (!visible) {
-      setResult(null);
-      setError(null);
-    }
+    setResult(null);
+    setError(null);
+    submittingRef.current = false;
   }, [visible]);
+
+  // Cancel waits while Apply runs: closing then would hide a write that is still going.
+  const close = useCallback(() => {
+    if (submittingRef.current) return;
+    onClose();
+  }, [onClose]);
 
   const onAction = useCallback(
     (key: SlotKey, action: RowAction) => {
       switch (action) {
         case 'lock':
-        case 'unlock':
           dispatch({ type: 'toggleLock', key });
           break;
         case 'swap':
@@ -83,7 +91,8 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
   );
 
   const onApply = async () => {
-    if (!assembled || !applyOptions || apply.isPending) return;
+    if (!assembled || !applyOptions || submittingRef.current) return;
+    submittingRef.current = true;
     setError(null);
     try {
       const outcome = await apply.mutateAsync({ plan: assembled, options: applyOptions });
@@ -94,6 +103,8 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
       setResult(formatSummary(outcome.summary, targetList?.name));
     } catch {
       setError('Could not apply the plan. Nothing was changed. Please try again.');
+    } finally {
+      submittingRef.current = false;
     }
   };
 
@@ -128,7 +139,12 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
         </View>
       ) : null}
       {state.notice ? (
-        <TouchableOpacity onPress={() => dispatch({ type: 'dismissNotice' })} accessibilityRole="button" accessibilityLabel={`${state.notice} Tap to dismiss.`}>
+        <TouchableOpacity
+          style={styles.noticeButton}
+          onPress={() => dispatch({ type: 'dismissNotice' })}
+          accessibilityRole="button"
+          accessibilityLabel={`${state.notice} Tap to dismiss.`}
+        >
           <Text style={[styles.notice, { color: colors.dangerText }]} accessibilityLiveRegion="polite">
             {state.notice}
           </Text>
@@ -164,7 +180,9 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
   const shopping = (
     <PlanShoppingSummary options={state.options} onChange={onChange} lists={shoppingLists} preview={preview} busy={busy} />
   );
-  const options = <PlanOptionsPanel options={state.options} onChange={onChange} />;
+  const options = (
+    <PlanOptionsPanel options={state.options} onChange={onChange} showPastOption={weekHasPast(state.options.startDate, data.today)} />
+  );
 
   const applyBar = (
     <View style={styles.applyBar}>
@@ -197,11 +215,18 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
       visible={visible}
       animationType="slide"
       presentationStyle={wide ? 'fullScreen' : 'pageSheet'}
-      onRequestClose={onClose}
+      onRequestClose={close}
     >
       <SafeAreaView style={styles.container} edges={wide ? ['top', 'bottom'] : ['bottom']}>
         <View style={styles.header}>
-          <TouchableOpacity style={styles.headerButton} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close">
+          <TouchableOpacity
+            style={[styles.headerButton, apply.isPending && styles.dim]}
+            onPress={close}
+            disabled={apply.isPending}
+            accessibilityRole="button"
+            accessibilityLabel={result ? 'Close' : 'Cancel'}
+            accessibilityState={{ disabled: apply.isPending }}
+          >
             <Text style={styles.headerButtonText}>{result ? 'Close' : 'Cancel'}</Text>
           </TouchableOpacity>
           <Text style={styles.title} accessibilityRole="header">
@@ -211,7 +236,7 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
         </View>
 
         {result ? (
-          <PlanResultView result={result} onDone={onClose} />
+          <PlanResultView result={result} onDone={close} />
         ) : wide ? (
           <>
             <View style={styles.panes}>
@@ -276,6 +301,7 @@ const makeStyles = (colors: Palette) =>
     busy: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
     muted: { fontSize: 14, color: colors.textSecondary },
     notice: { fontSize: 14 },
+    noticeButton: { minHeight: MIN_TAP_TARGET, justifyContent: 'center' },
     dayGroup: { gap: spacing.sm, marginTop: spacing.sm },
     dayTitle: { fontSize: 14, fontWeight: '600', color: colors.textSecondary },
     leftOut: { gap: 4, marginTop: spacing.md },

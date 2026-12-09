@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
+import { householdTodayKey } from '../lib/dates';
 import { createParseCache } from '@skylite/shared';
 import { useHousehold } from '../contexts/HouseholdContext';
 import { useMealsQuery } from './queries/useMealsQuery';
@@ -11,6 +12,7 @@ import {
   assemblePlan,
   buildApplyOptions,
   buildRows,
+  debounceDelay,
   emptyPreview,
   initialOptions,
   initialState,
@@ -43,7 +45,7 @@ const nextTick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
  * `active` false (sheet closed) keeps the hook idle and loads nothing new.
  */
 export function useMealPlanReview(startDate: string, active: boolean) {
-  const { members } = useHousehold();
+  const { members, timezone } = useHousehold();
   const recipesQuery = useRecipesQuery();
   const pantryQuery = usePantryQuery();
   const listsQuery = useListsQuery();
@@ -72,10 +74,11 @@ export function useMealPlanReview(startDate: string, active: boolean) {
     return map;
   }, [mealsQuery.data]);
   const householdSize = Math.max(1, members.length);
+  const today = householdTodayKey(timezone);
 
   const data: ReviewData = useMemo(
-    () => ({ recipes, pantry: pantryItems, staples, existing, householdSize, parseCache: parseCache.current }),
-    [recipes, pantryItems, staples, existing, householdSize]
+    () => ({ recipes, pantry: pantryItems, staples, existing, householdSize, today, parseCache: parseCache.current }),
+    [recipes, pantryItems, staples, existing, householdSize, today]
   );
   const loaded =
     recipesQuery.data !== undefined && pantry !== undefined && mealsQuery.data !== undefined && listsQuery.data !== undefined;
@@ -85,9 +88,10 @@ export function useMealPlanReview(startDate: string, active: boolean) {
   latest.current = { state, data };
   const request = useRef(0);
 
-  // Open the sheet on the week the tab shows.
+  // Every time the sheet opens, start clean on the week the tab shows. A Replace or a lock from a visit
+  // that was cancelled must never come back (the 'open' action drops all of it).
   useEffect(() => {
-    if (active) dispatch({ type: 'options', patch: { startDate } });
+    if (active) dispatch({ type: 'open', startDate });
   }, [active, startDate]);
 
   // Default target list: the default shopping list; drop one that no longer exists or is not shopping.
@@ -105,8 +109,12 @@ export function useMealPlanReview(startDate: string, active: boolean) {
     const mine = ++request.current;
     dispatch({ type: 'busy' });
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // A burst of chip taps plans once: the timer is cleared when the key changes again.
+    const delay = debounceDelay(latest.current.state);
     void (async () => {
-      await nextTick();
+      if (delay > 0) await new Promise<void>((resolve) => (timer = setTimeout(resolve, delay)));
+      else await nextTick();
       if (cancelled || mine !== request.current) return;
       try {
         const { state: s, data: d } = latest.current;
@@ -117,6 +125,7 @@ export function useMealPlanReview(startDate: string, active: boolean) {
     })();
     return () => {
       cancelled = true;
+      if (timer) clearTimeout(timer);
     };
   }, [key]);
 
