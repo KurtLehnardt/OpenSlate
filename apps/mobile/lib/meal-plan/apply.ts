@@ -1,0 +1,409 @@
+/**
+ * Apply a meal plan (meal planning P6, issue #79): write a `MealPlan` from
+ * `planMeals` to the local database in ONE transaction.
+ *
+ * In that one `repos.tx`:
+ *   1. every planned slot becomes a meals row (`meals.upsertSlot`);
+ *   2. when `calendar` is on, each applied meal gets its linked calendar event
+ *      (`events.upsertForMeal`);
+ *   3. when `groceries` is given, the ingredients still to buy are added to the
+ *      chosen shopping list as list items (`groceryAdditions`, lib/meal-plan/grocery.ts).
+ * Anything that throws rolls ALL of it back (meals, events and list items), and
+ * the error is rethrown. Nothing is written for an expected problem (a list
+ * that is not a shopping list, an invalid plan): those come back as a typed
+ * `{ ok: false, error }` before the first write.
+ *
+ * What is never overwritten
+ *   - A slot the plan marks `locked` (`source: 'locked'`) or `empty` is not
+ *     touched. The planner already treats those as "leave alone".
+ *   - A meal already in the slot that is not the planned recipe is the user's:
+ *     it is kept and reported as skipped (`existing_meal`), unless `replace`
+ *     allows it (`replace: true` for every slot, or a list of slots), or it is
+ *     what the `previous` plan put there (an edit of a plan applied before).
+ *     The schema has no column that says who wrote a meal, so "ours" can only
+ *     be told from `previous`; no seed or planner version is stored (the issue
+ *     does not ask for it, and meals has no column for it).
+ *   - An existing meal with the same recipe is `unchanged`: not written, and its
+ *     title (which the user may have edited) is left alone.
+ *   - Applying never deletes a meal, an event or a list item.
+ *
+ * Idempotent: applying the same plan again changes nothing. Meals are
+ * `unchanged`; `events.upsertForMeal` keeps an existing event (it only follows
+ * the title); grocery lines are added only for meals that were created or
+ * changed by THIS call (`groceries.includeUnchanged` opts in to the rest), and
+ * even then `groceryAdditions` leaves out whatever an unchecked item of the list
+ * already covers. Applying an edited plan therefore only changes what changed.
+ *
+ * Time zone: calendar times are the household's wall clock. The household's
+ * `timezone` and `settings` are read inside the transaction and passed to
+ * `mealCalendarEvent` (lib/meal-plan/calendar.ts), which validates every slot
+ * (meal type, real date, time inside a DST gap resolved forward) before the first
+ * write; `events.upsertForMeal` uses the same rules to write the event.
+ *
+ * Events on the change bus: the repositories emit as they write (the bus
+ * coalesces them into one flush per tick, and a flush after a rollback is only a
+ * harmless refetch). After the commit this emits each changed table once more,
+ * so a listener that refetches then is certain to see the committed rows.
+ */
+import { ingredientsToText } from '../recipe-form'
+import { PLAN_SLOTS, type MealPlan, type PlannerPantryItem, type PlannerRecipe, type PlanSlot } from '@skylite/shared'
+import { emit } from '../db/bus'
+import type { Repos } from '../db/repos/types'
+import type { EventRecord, ListItemRecord, MealRecord, RecipeRecord } from '../db/rows'
+import {
+  groceryAdditions,
+  type GroceryAddition,
+  type GroceryError,
+  type GroceryHeading,
+  type GrocerySkip,
+  type GroceryUnparseable,
+} from './grocery'
+import { mealCalendarEvent, type HouseholdSettings } from './calendar'
+
+/** A slot of the plan: `YYYY-MM-DD` plus meal slot. */
+export interface SlotRef {
+  date: string
+  slot: PlanSlot
+}
+
+export interface ApplyOptions {
+  /** The repositories. The whole apply runs in `repos.tx` (a savepoint when already inside one). */
+  repos: Repos
+  /** Create or update the linked calendar event of each applied meal. Default true. */
+  calendar?: boolean
+  /** Add the ingredients still to buy to this shopping list. Omit to leave groceries alone. */
+  groceries?: {
+    /** The target list. It must be a shopping list of the household, else the typed grocery error comes back and nothing is written. */
+    listId: string
+    /** People to feed; quantities scale by householdSize / servings (recipes carry no servings locally, so they are used as written). */
+    householdSize?: number | null
+    /** Also buy for meals that were already in place (unchanged). Default false: only meals created or changed by this call. */
+    includeUnchanged?: boolean
+    /**
+     * Also buy for the plan's `locked` slots (meals already planned or locked
+     * by the user, whose recipe is known). Default false, like `planMeals`, whose
+     * own shopping list leaves already planned slots out. #80: pass true when the
+     * user wants the whole week's groceries and not only the new proposals.
+     */
+    includeLocked?: boolean
+  }
+  /**
+   * Let the plan overwrite meals the user entered: true for every slot, or the
+   * slots to overwrite (the review sheet passes the ones the user unlocked).
+   * Default: never.
+   */
+  replace?: boolean | readonly SlotRef[]
+  /**
+   * The plan applied earlier. A slot whose meal still has the recipe that plan
+   * put there is ours and follows an edit; any other meal in a slot is the user's.
+   */
+  previous?: MealPlan | null
+}
+
+export type ApplyErrorCode = 'household_missing' | 'invalid_plan' | GroceryError['code']
+
+export interface ApplyError {
+  code: ApplyErrorCode
+  message: string
+  /** The type of the list, for list_not_shopping. */
+  listType?: string | null
+}
+
+export type SkipReason =
+  /** The plan keeps this slot as it is (a meal planned before, locked by the user). */
+  | 'locked'
+  /** The planner found nothing for the slot, or a night out was chosen on purpose. */
+  | 'empty'
+  /** A meal the user entered is in the slot and `replace` does not allow overwriting it. */
+  | 'existing_meal'
+  /** The recipe of the slot no longer exists. */
+  | 'recipe_missing'
+
+export type SlotStatus = 'created' | 'replaced' | 'unchanged' | 'skipped'
+
+export interface AppliedSlot extends SlotRef {
+  status: SlotStatus
+  /** Present unless the slot was skipped for a reason other than existing_meal. */
+  mealId?: string
+  recipeId: string | null
+  /** The meal's title after the apply (for a kept meal, the user's). */
+  title?: string
+  /** For a replaced slot: the recipe and the title the meal had before (recipe null for a meal typed in by hand). */
+  previousRecipeId?: string | null
+  previousTitle?: string
+  reason?: SkipReason
+}
+
+export type EventStatus = 'created' | 'updated' | 'unchanged'
+
+export interface ApplySummary {
+  plannerVersion: number
+  seed: number | string
+  /** One entry per slot of the plan, in plan order. */
+  slots: AppliedSlot[]
+  meals: { created: number; replaced: number; unchanged: number; skipped: number }
+  /** The skipped slots with their reasons, for the review sheet. */
+  skipped: AppliedSlot[]
+  /** Counts of calendar events. All zero when `calendar` is off. */
+  events: { created: number; updated: number; unchanged: number }
+  /** Null when `groceries` was not asked for. */
+  groceries: null | {
+    listId: string
+    /** The items written to the list (rows), in order. */
+    added: ListItemRecord[]
+    /** Ingredients left out because a staple or an unchecked list item covers them. */
+    skipped: GrocerySkip[]
+    /** The skips with reason on_list: what the list says vs what the meals need, so a shortfall can be shown. Nothing is topped up. */
+    shortfalls: GrocerySkip[]
+    unparseable: GroceryUnparseable[]
+    headings: GroceryHeading[]
+    /** The planned plan's own additions (text, key, recipes), as returned by groceryAdditions. */
+    additions: GroceryAddition[]
+  }
+}
+
+export type ApplyResult = { ok: true; summary: ApplySummary } | { ok: false; error: ApplyError }
+
+const slotKey = (date: string, slot: string) => `${date}\u0000${slot}`
+
+/** The recipe row as the planner and the grocery helper read it. Recipes carry no servings locally. */
+export function toPlannerRecipe(r: Pick<RecipeRecord, 'id' | 'title' | 'ingredients' | 'tags'>): PlannerRecipe {
+  const stored = Array.isArray(r.ingredients) ? r.ingredients : []
+  const lines = stored.flatMap((entry) => {
+    if (typeof entry === 'string') return [entry]
+    if (entry && typeof entry === 'object') {
+      const { item, quantity, unit } = entry as { item?: unknown; quantity?: unknown; unit?: unknown }
+      if (typeof item !== 'string') return []
+      return ingredientsToText([
+        { item, quantity: typeof quantity === 'string' ? quantity : '', unit: typeof unit === 'string' ? unit : '' },
+      ]).split('\n')
+    }
+    return []
+  })
+  return { id: r.id, title: r.title, ingredients: lines, tags: Array.isArray(r.tags) ? r.tags : [] }
+}
+
+/** Thrown inside the transaction for an expected problem: rolls back, then is returned as `{ ok: false }`. */
+class Rejected extends Error {
+  constructor(readonly error: ApplyError) {
+    super(error.message)
+  }
+}
+
+export async function applyMealPlan(plan: MealPlan, options: ApplyOptions): Promise<ApplyResult> {
+  const { repos } = options
+  const touched = new Set<string>()
+  try {
+    const summary = await repos.tx((r) => applyInTx(r, plan, options, touched))
+    for (const table of touched) emit(table)
+    return { ok: true, summary }
+  } catch (err) {
+    if (err instanceof Rejected) return { ok: false, error: err.error }
+    throw err
+  }
+}
+
+async function applyInTx(r: Repos, plan: MealPlan, options: ApplyOptions, touched: Set<string>): Promise<ApplySummary> {
+  const reject = (code: ApplyErrorCode, message: string): never => {
+    throw new Rejected({ code, message })
+  }
+
+  const household = await r.households.get()
+  if (!household) return reject('household_missing', 'There is no household to plan meals for.')
+  const householdId = household.id
+
+  // --- Validate everything before the first write -------------------------------------------------
+  const seen = new Set<string>()
+  for (const s of plan.slots) {
+    const key = slotKey(s.date, s.slot)
+    if (seen.has(key)) return reject('invalid_plan', `The plan has two entries for ${s.slot} on ${s.date}.`)
+    seen.add(key)
+  }
+
+  const wantGroceries = options.groceries
+  let list: Awaited<ReturnType<Repos['lists']['get']>> = null
+  if (wantGroceries) {
+    const found = await r.lists.get(wantGroceries.listId)
+    list = found && found.household_id === householdId ? found : null
+    // The typed error comes from the grocery helper, which owns the rule.
+    const check = groceryAdditions({ meals: [], pantry: [], list, items: [] })
+    if (!check.ok) throw new Rejected(check.error)
+  }
+
+  // Replace slots must be real: a date such as 2026-12-7 would silently match nothing.
+  if (Array.isArray(options.replace)) {
+    for (const x of options.replace) {
+      if (!x || typeof x.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(x.date) || !(PLAN_SLOTS as readonly string[]).includes(x.slot)) {
+        return reject('invalid_plan', `replace has an entry that is not a YYYY-MM-DD date and a meal slot: ${JSON.stringify(x)}.`)
+      }
+    }
+  }
+
+  const wantLocked = wantGroceries?.includeLocked === true
+  const recipeIds = [
+    ...new Set(
+      plan.slots.flatMap((s) => ((s.source === 'planned' || (wantLocked && s.source === 'locked')) && s.recipeId ? [s.recipeId] : []))
+    ),
+  ]
+  const recipes = new Map((await r.recipes.getMany(recipeIds)).map((x) => [x.id, x]))
+
+  // A slot that would be written, checked for date, meal type and time zone now (throws on a bad slot).
+  for (const s of plan.slots) {
+    if (s.source !== 'planned' || !s.recipeId) continue
+    const recipe = recipes.get(s.recipeId)
+    if (!recipe) continue
+    try {
+      mealCalendarEvent({ date: s.date, meal_type: s.slot, title: recipe.title }, household.settings as HouseholdSettings, household.timezone)
+    } catch (err) {
+      return reject('invalid_plan', err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  // --- Meals --------------------------------------------------------------------------------------
+  const dates = plan.slots.map((s) => s.date).sort()
+  const existing = new Map<string, MealRecord>()
+  if (dates.length > 0) {
+    for (const m of await r.meals.listRange(householdId, dates[0], dates[dates.length - 1])) {
+      existing.set(slotKey(m.date, m.meal_type), m)
+    }
+  }
+  // Only what the planner PLANNED is ours. A locked slot of the previous plan is a meal the user
+  // (or an earlier plan) had before, so it is never treated as written by this feature.
+  const previousRecipe = new Map<string, string | null>(
+    (options.previous?.slots ?? []).filter((s) => s.source === 'planned').map((s) => [slotKey(s.date, s.slot), s.recipeId])
+  )
+  const replaceAll = options.replace === true
+  const replaceSlots = new Set(Array.isArray(options.replace) ? options.replace.map((x) => slotKey(x.date, x.slot)) : [])
+
+  const slots: AppliedSlot[] = []
+  /** The meals this call created or changed, and the ones that were already right. */
+  const changed: { meal: MealRecord; recipe: RecipeRecord }[] = []
+  const unchanged: { meal: MealRecord; recipe: RecipeRecord }[] = []
+
+  for (const s of plan.slots) {
+    const key = slotKey(s.date, s.slot)
+    const base = { date: s.date, slot: s.slot, recipeId: s.recipeId }
+    if (s.source === 'locked') {
+      slots.push({ ...base, status: 'skipped', reason: 'locked' })
+      continue
+    }
+    if (s.source !== 'planned' || !s.recipeId) {
+      slots.push({ ...base, status: 'skipped', reason: 'empty' })
+      continue
+    }
+    const recipe = recipes.get(s.recipeId)
+    if (!recipe) {
+      slots.push({ ...base, status: 'skipped', reason: 'recipe_missing' })
+      continue
+    }
+    const meal = existing.get(key)
+    if (meal && meal.recipe_id === recipe.id) {
+      slots.push({ ...base, status: 'unchanged', mealId: meal.id, title: meal.title })
+      unchanged.push({ meal, recipe })
+      continue
+    }
+    if (meal) {
+      const ours = meal.recipe_id !== null && previousRecipe.get(key) === meal.recipe_id
+      if (!ours && !replaceAll && !replaceSlots.has(key)) {
+        slots.push({ ...base, status: 'skipped', reason: 'existing_meal', mealId: meal.id, title: meal.title })
+        continue
+      }
+    }
+    const written = await r.meals.upsertSlot({
+      household_id: householdId,
+      date: s.date,
+      meal_type: s.slot,
+      title: recipe.title,
+      recipe_id: recipe.id,
+    })
+    touched.add('meals')
+    slots.push(
+      meal
+        ? { ...base, status: 'replaced', mealId: written.id, title: written.title, previousRecipeId: meal.recipe_id, previousTitle: meal.title }
+        : { ...base, status: 'created', mealId: written.id, title: written.title }
+    )
+    changed.push({ meal: written, recipe })
+  }
+
+  // --- Calendar events ----------------------------------------------------------------------------
+  const events = { created: 0, updated: 0, unchanged: 0 }
+  if (options.calendar !== false) {
+    const applied = [...changed, ...unchanged]
+    const before = new Map<string, EventRecord>()
+    for (const e of await r.events.listForMeals(applied.map((x) => x.meal.id))) if (e.meal_id) before.set(e.meal_id, e)
+    for (const { meal } of changed) {
+      // A created or replaced meal: the event follows its title (upsertForMeal keeps times the user set).
+      const after = await r.events.upsertForMeal(meal.id)
+      if (!after) continue
+      const old = before.get(meal.id)
+      if (!old) events.created++
+      else if (old.title !== after.title) events.updated++
+      else events.unchanged++
+      if (!old || old.title !== after.title) touched.add('events')
+    }
+    for (const { meal } of unchanged) {
+      // A meal already in place: only a missing event is created. An existing one is left exactly as it is,
+      // because upsertForMeal would reset a title the user changed on the calendar.
+      if (before.has(meal.id)) {
+        events.unchanged++
+        continue
+      }
+      if (await r.events.upsertForMeal(meal.id)) {
+        events.created++
+        touched.add('events')
+      }
+    }
+  }
+
+  // --- Groceries ----------------------------------------------------------------------------------
+  let groceries: ApplySummary['groceries'] = null
+  if (wantGroceries) {
+    const buyFor: { date: string; recipe: RecipeRecord }[] = (wantGroceries.includeUnchanged ? [...changed, ...unchanged] : changed).map(
+      ({ meal, recipe }) => ({ date: meal.date, recipe })
+    )
+    if (wantLocked) {
+      for (const sl of plan.slots) {
+        const recipe = sl.source === 'locked' && sl.recipeId ? recipes.get(sl.recipeId) : undefined
+        if (recipe) buyFor.push({ date: sl.date, recipe })
+      }
+    }
+    const pantryRows = await r.pantry.list(householdId)
+    const pantry: PlannerPantryItem[] = pantryRows.map((p) => ({ name: p.name, expiresOn: p.expires_on }))
+    const staples = pantryRows.filter((p) => p.is_staple).map((p) => p.name)
+    const items = await r.listItems.list(wantGroceries.listId)
+    const result = groceryAdditions({
+      meals: buyFor.map(({ date, recipe }) => ({ recipe: toPlannerRecipe(recipe), date })),
+      pantry,
+      staples,
+      householdSize: wantGroceries.householdSize,
+      list,
+      items,
+    })
+    if (!result.ok) throw new Rejected(result.error)
+    const added: ListItemRecord[] = []
+    for (const line of result.lines) {
+      added.push(await r.listItems.create({ list_id: wantGroceries.listId, text: line }))
+    }
+    if (added.length > 0) touched.add('list_items')
+    groceries = {
+      listId: wantGroceries.listId,
+      added,
+      additions: result.additions,
+      skipped: result.skipped,
+      shortfalls: result.skipped.filter((x) => x.reason === 'on_list'),
+      unparseable: result.unparseable,
+      headings: result.headings,
+    }
+  }
+
+  const count = (status: SlotStatus) => slots.filter((s) => s.status === status).length
+  return {
+    plannerVersion: plan.plannerVersion,
+    seed: plan.seed,
+    slots,
+    meals: { created: count('created'), replaced: count('replaced'), unchanged: count('unchanged'), skipped: count('skipped') },
+    skipped: slots.filter((s) => s.status === 'skipped'),
+    events,
+    groceries,
+  }
+}

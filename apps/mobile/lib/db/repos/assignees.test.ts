@@ -353,3 +353,13 @@ describe('create writes the legacy column in the INSERT', () => {
     expect(await repos.events.list('h1')).toEqual([])
   })
 })
+
+describe('events.listForMeals (merged from #195) carries members', () => {
+  it('returns memberIds like every other read', async () => {
+    await db.exec(`INSERT INTO meals (id, household_id, date, meal_type, title) VALUES ('ml1', 'h1', '2026-12-06', 'dinner', 'Tacos')`)
+    const e = (await repos.events.upsertForMeal('ml1'))!
+    expect(e.memberIds).toEqual([])
+    await repos.events.setMembers(e.id, ['bo', 'ann'])
+    expect((await repos.events.listForMeals(['ml1'])).map((x) => [x.id, x.memberIds])).toEqual([[e.id, ['bo', 'ann']]])
+  })
+})

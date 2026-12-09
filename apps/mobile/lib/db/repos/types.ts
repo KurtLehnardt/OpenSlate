@@ -277,6 +277,14 @@ export interface EventsRepo extends CrudRepo<EventWithMembers, EventCreate> {
    * the meal does not exist.
    */
   upsertForMeal(mealId: string): Promise<EventWithMembers | null>
+  /**
+   * The calendar events linked to these meals (at most one each), wherever the
+   * user moved them, each with its members (memberIds, as every other read).
+   * One query per 500 ids; unknown ids and meals without an event are
+   * skipped; no particular order. Resolves [] for no ids without touching the
+   * database. Writes nothing and emits nothing.
+   */
+  listForMeals(mealIds: readonly string[]): Promise<EventWithMembers[]>
 }
 
 // --- Tasks & stars -----------------------------------------------------------
