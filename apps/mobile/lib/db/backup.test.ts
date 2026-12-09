@@ -27,6 +27,7 @@ const {
   MAX_REMINDER_MINUTES,
   BackupError,
   MAX_ROWS_PER_TABLE,
+  MAX_TOTAL_ROWS,
   backupFileName,
   eraseAll,
   exportJson,
@@ -142,6 +143,20 @@ async function seedRich(d: Driver, prefix = ''): Promise<void> {
     await t.run(`INSERT INTO reward_redemptions (id, reward_id, member_id, stars_spent) VALUES (?, NULL, ?, 2)`, [id('rd2'), id('m2')])
     await t.run(`INSERT INTO notification_prefs (id, event_reminder_minutes, task_digest) VALUES ('device', 30, 0)`)
   })
+  // On a v4 database the repositories keep a join row for every legacy
+  // assignment; seed that state too (older schemas have no join tables).
+  if (await d.get(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'event_members'`)) {
+    await d.run(
+      `INSERT INTO event_members (id, event_id, member_id, created_at, updated_at)
+       SELECT 'em-' || id, id, member_id, created_at, created_at FROM events WHERE member_id IS NOT NULL AND id LIKE ?`,
+      [`${prefix}%`]
+    )
+    await d.run(
+      `INSERT INTO task_members (id, task_id, member_id, created_at, updated_at)
+       SELECT 'tm-' || id, id, assigned_member_id, created_at, created_at FROM tasks WHERE assigned_member_id IS NOT NULL AND id LIKE ?`,
+      [`${prefix}%`]
+    )
+  }
   await kvSet(d, KV_KEYS.onboardingComplete, '1')
   await kvSet(d, KV_KEYS.currentMemberId, id('m1'))
   await kvSet(d, KV_KEYS.secureResetDone, '1')
@@ -278,7 +293,8 @@ describe('importBackup', () => {
       await other.run('DELETE FROM change_log')
       await importBackup(other, backup)
       const ops = await other.all<{ op: string; n: number }>(`SELECT op, count(*) AS n FROM change_log GROUP BY op ORDER BY op`)
-      const synced = 1 + 3 + 3 + 2 + 2 + 1 + 2 + 1 + 2 + 2 + 2 // rows in SYNCED_TABLES per seed
+      // rows in SYNCED_TABLES per seed (the last two: event_members, task_members)
+      const synced = 1 + 3 + 3 + 2 + 2 + 1 + 2 + 1 + 2 + 2 + 2 + 2 + 1
       expect(ops).toEqual([
         { op: 'D', n: synced },
         { op: 'I', n: synced },
@@ -1154,19 +1170,13 @@ describe('schema v4 backups (event_members, task_members)', () => {
   /** Several members per event and task, on top of seedRich, written the way the repos write them. */
   async function seedMulti(d: Driver, prefix = ''): Promise<void> {
     const id = (s: string) => `${prefix}${s}`
+    // seedRich already joined the single assignments (e1, e2 and t1 to m2).
     await d.run(
-      `INSERT INTO event_members (id, event_id, member_id) VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?), (?, ?, ?)`,
-      [id('em-1'), id('e1'), id('m2'), id('em-2'), id('e1'), id('m1'), id('em-3'), id('e3'), id('m1'), id('em-4'), id('e3'), id('m3')]
+      `INSERT INTO event_members (id, event_id, member_id) VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?)`,
+      [id('em-2'), id('e1'), id('m1'), id('em-3'), id('e3'), id('m1'), id('em-4'), id('e3'), id('m3')]
     )
     await d.run(`UPDATE events SET member_id = ? WHERE id = ?`, [id('m1'), id('e3')])
-    await d.run(`INSERT INTO task_members (id, task_id, member_id) VALUES (?, ?, ?), (?, ?, ?)`, [
-      id('tm-1'),
-      id('t1'),
-      id('m2'),
-      id('tm-2'),
-      id('t1'),
-      id('m1'),
-    ])
+    await d.run(`INSERT INTO task_members (id, task_id, member_id) VALUES (?, ?, ?)`, [id('tm-2'), id('t1'), id('m1')])
   }
 
   /** A backup written by a database at a shipped older schema. */
@@ -1193,7 +1203,7 @@ describe('schema v4 backups (event_members, task_members)', () => {
     const backup = await exportJson(db)
     expect(SCHEMA_VERSION).toBe(4)
     expect(backup.schemaVersion).toBe(4)
-    expect(backup.tables.event_members).toHaveLength(4)
+    expect(backup.tables.event_members).toHaveLength(5)
     expect(backup.tables.task_members).toHaveLength(2)
     expect(Object.keys(backup.tables.event_members![0]).sort()).toEqual(['created_at', 'event_id', 'id', 'member_id', 'updated_at'])
   })
@@ -1209,7 +1219,7 @@ describe('schema v4 backups (event_members, task_members)', () => {
       await seedRich(other, 'x-')
       await seedMulti(other, 'x-')
       const { counts } = await importBackup(other, text)
-      expect(counts).toMatchObject({ event_members: 4, task_members: 2, events: 3, tasks: 2 })
+      expect(counts).toMatchObject({ event_members: 5, task_members: 2, events: 3, tasks: 2 })
       expect(await snapshot(other)).toEqual(before)
       expect(await other.all('PRAGMA foreign_key_check')).toEqual([])
       // The cascade is live after the restore.
@@ -1271,7 +1281,7 @@ describe('schema v4 backups (event_members, task_members)', () => {
     try {
       await runMigrations(other)
       const { counts } = await importBackup(other, JSON.stringify(backup))
-      expect(counts.event_members).toBe(4)
+      expect(counts.event_members).toBe(5)
       expect(await other.get(`SELECT count(*) AS n FROM event_members WHERE id = 'dup'`)).toEqual({ n: 0 })
     } finally {
       other.close()
@@ -1305,6 +1315,80 @@ describe('schema v4 backups (event_members, task_members)', () => {
     const backup = await exportJson(db)
     backup.tables.task_members = [{ id: 'j1', task_id: 't1', member_id: 'm1', role: 'helper' }]
     await expect(validateBackup(db, JSON.stringify(backup))).rejects.toThrow(/unknown column "role" in task_members/)
+  })
+
+  it('restores a v4 backup whose legacy column moved without its join rows reconciled (that member first, nobody dropped)', async () => {
+    const src = openNodeDriver()
+    let backup: Awaited<ReturnType<typeof exportJson>>
+    try {
+      await runMigrations(src)
+      await seedRich(src)
+      await seedMulti(src)
+      // An app build from before v4 reassigned e3 (join: m1, m3) to m2.
+      await src.run(`UPDATE events SET member_id = 'm2' WHERE id = 'e3'`)
+      backup = await exportJson(src)
+    } finally {
+      src.close()
+    }
+    await importBackup(db, JSON.stringify(backup))
+    expect(await db.all(`SELECT member_id AS m FROM event_members WHERE event_id = 'e3' ORDER BY m`)).toEqual([
+      { m: 'm1' },
+      { m: 'm2' },
+      { m: 'm3' },
+    ])
+    expect(await db.get(`SELECT member_id FROM events WHERE id = 'e3'`)).toEqual({ member_id: 'm2' })
+  })
+
+  it('join rows do not count toward the total row limit', async () => {
+    const backup = await currentBackup()
+    // Fill events to the per-table limit and tasks up to exactly the total limit.
+    const ev = backup.tables.events![2]
+    const tk = backup.tables.tasks![1]
+    backup.tables.events = [
+      ...backup.tables.events!,
+      ...Array.from({ length: MAX_ROWS_PER_TABLE - backup.tables.events!.length }, (_, i) => ({ ...ev, id: `ev${i}` })),
+    ]
+    const used = Object.entries(backup.tables).reduce((n, [t, rows]) => n + (t === 'tasks' ? 0 : (rows?.length ?? 0)), 0)
+    const joins = (backup.tables.event_members?.length ?? 0) + (backup.tables.task_members?.length ?? 0)
+    const taskCount = MAX_TOTAL_ROWS - (used - joins)
+    expect(taskCount).toBeLessThanOrEqual(MAX_ROWS_PER_TABLE)
+    backup.tables.tasks = [
+      ...backup.tables.tasks!,
+      ...Array.from({ length: taskCount - backup.tables.tasks!.length }, (_, i) => ({ ...tk, id: `tk${i}` })),
+    ]
+    backup.tables.event_members = [
+      ...(backup.tables.event_members ?? []),
+      ...Array.from({ length: 500 }, (_, i) => ({
+        id: `j${i}`,
+        event_id: `ev${i}`,
+        member_id: 'm1',
+        created_at: '2026-01-01T00:00:00.000Z',
+        updated_at: '2026-01-01T00:00:00.000Z',
+      })),
+    ]
+    const { counts } = await validateBackup(db, backup)
+    expect(counts.event_members).toBe(500 + 2)
+    // One more non-join row is over the limit.
+    backup.tables.tasks.push({ ...tk, id: 'one-too-many' })
+    await expect(validateBackup(db, backup)).rejects.toThrow('This backup has too many rows.')
+  }, 60_000)
+
+  it.each(['event_members', 'events'] as const)('a repeated %s id is a BackupError, not a raw UNIQUE error', async (table) => {
+    const src = openNodeDriver()
+    let backup: Awaited<ReturnType<typeof exportJson>>
+    try {
+      await runMigrations(src)
+      await seedRich(src)
+      await seedMulti(src)
+      backup = await exportJson(src)
+    } finally {
+      src.close()
+    }
+    const rows = backup.tables[table]!
+    rows.push({ ...rows[1], id: rows[0].id })
+    const err = await validateBackup(db, JSON.stringify(backup)).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(BackupError)
+    expect((err as Error).message).toMatch(new RegExp(`two ${table} rows have the same id`))
   })
 
   it('a backup from a newer app (schemaVersion 5) fails cleanly with an update message and changes nothing', async () => {

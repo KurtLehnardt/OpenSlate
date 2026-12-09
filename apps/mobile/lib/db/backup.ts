@@ -78,10 +78,17 @@ export const BACKUP_KV_KEYS = [KV_KEYS.currentMemberId] as const
 
 /** Upper bound on the backup text the importer will parse (characters). */
 export const MAX_BACKUP_CHARS = 16 * 1024 * 1024
-/** Upper bound on rows in any one table. */
+/** Upper bound on rows in any one table (the v4 join tables have their own). */
 export const MAX_ROWS_PER_TABLE = 50_000
-/** Upper bound on rows across the whole backup. */
+/**
+ * Upper bound on rows across the whole backup, join tables not counted: a
+ * household near the limits with a few members per event or task must not
+ * have its backup refused because of the join rows (MAX_BACKUP_CHARS still
+ * bounds the file as a whole).
+ */
 export const MAX_TOTAL_ROWS = 100_000
+/** Upper bound on rows in each v4 join table (event_members, task_members). */
+export const MAX_JOIN_ROWS_PER_TABLE = 10 * MAX_ROWS_PER_TABLE
 /** Largest accepted events.reminder_minutes: four weeks. */
 export const MAX_REMINDER_MINUTES = 4 * 7 * 24 * 60
 
@@ -144,11 +151,24 @@ export const BACKUP_UPGRADES: Readonly<Record<number, (tables: Record<string, un
   // one join row per assigned event and task: exactly what the v4 migration
   // back-fills on an installed database. Rows are only read when they have the
   // expected shape; anything else is left for validateBackup to reject.
-  4: (tables) => ({
+  4: (tables) => withLegacyMembersJoined(tables),
+}
+
+/**
+ * One join row for every event and task whose legacy single-member column
+ * names a member that has no join row yet. For a v1-v3 backup that is the
+ * v4 back-fill; validateBackup also runs it on every backup, so a v4 backup
+ * whose legacy column was changed without its join rows (an app build from
+ * before v4 restored onto, or a hand edit) restores reconciled, the same
+ * rule the repositories apply on read (lib/db/repos/assignees.ts).
+ * Idempotent.
+ */
+function withLegacyMembersJoined(tables: Record<string, unknown>): Record<string, unknown> {
+  return {
     ...tables,
     event_members: backfillMembers(tables.events, 'member_id', 'event_id', tables.event_members),
     task_members: backfillMembers(tables.tasks, 'assigned_member_id', 'task_id', tables.task_members),
-  }),
+  }
 }
 
 /**
@@ -446,7 +466,7 @@ export async function validateBackup(d: Driver, input: unknown): Promise<Validat
   }
 
   if (!isPlainObject(raw.tables)) throw damaged('it has no tables')
-  const srcTables = upgradeTables(schemaVersion, raw.tables)
+  const srcTables = withLegacyMembersJoined(upgradeTables(schemaVersion, raw.tables))
   const known = new Set<string>([...BACKUP_TABLES, 'kv'])
   for (const name of Object.keys(srcTables)) {
     if (!known.has(name)) throw damaged(`unknown table "${name.slice(0, 40)}"`)
@@ -461,14 +481,18 @@ export async function validateBackup(d: Driver, input: unknown): Promise<Validat
   for (const table of [...BACKUP_TABLES, 'kv'] as const) {
     const src = has(srcTables, table) ? srcTables[table] : []
     if (!Array.isArray(src)) throw damaged(`${table} is not a list of rows`)
-    if (src.length > MAX_ROWS_PER_TABLE) throw new BackupError(`This backup has too many ${table} rows.`)
-    total += src.length
+    const isJoin = has(JOIN_PARENT, table)
+    if (src.length > (isJoin ? MAX_JOIN_ROWS_PER_TABLE : MAX_ROWS_PER_TABLE)) {
+      throw new BackupError(`This backup has too many ${table} rows.`)
+    }
+    if (!isJoin) total += src.length
     if (total > MAX_TOTAL_ROWS) throw new BackupError('This backup has too many rows.')
 
     const columns = await columnsOf(d, table)
     const keyCol = table === 'kv' ? 'key' : 'id'
     let shape: string | null = null
     const rows: BackupRow[] = []
+    const keys = new Set<string>()
 
     for (const r of src) {
       if (!isPlainObject(r)) throw damaged(`a ${table} row is not an object`)
@@ -477,6 +501,9 @@ export async function validateBackup(d: Driver, input: unknown): Promise<Validat
         if (!columns.has(c)) throw damaged(`unknown column "${c.slice(0, 40)}" in ${table}`)
       }
       if (typeof r[keyCol] !== 'string') throw damaged(`a ${table} row has no ${keyCol}`)
+      // A repeated id would fail the INSERT with a raw UNIQUE error; say so plainly.
+      if (keys.has(r[keyCol] as string)) throw damaged(`two ${table} rows have the same ${keyCol}`)
+      keys.add(r[keyCol] as string)
       const sig = [...cols].sort().join(',')
       if (shape === null) shape = sig
       else if (sig !== shape) throw damaged(`${table} rows have different columns`)
