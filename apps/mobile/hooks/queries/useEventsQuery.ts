@@ -3,6 +3,7 @@ import { useHousehold } from '../../contexts/HouseholdContext'
 import { getRepos } from '../../lib/db/client'
 import type { EventView } from '../../lib/db/repos/types'
 import { expandEventRows, rangeBoundToWallClock, type Occurrence } from '../../lib/recurrence'
+import { joinNames } from '../../lib/member-assign'
 
 /**
  * Shape consumed by the calendar views, which declare nullable columns as
@@ -33,7 +34,15 @@ export interface CalendarEventData {
   created_at?: string
   updated_at?: string
   isSynced?: boolean
+  /**
+   * The event's people for compact labels: `name` joins every member's name
+   * ("Ann and Bo"), `color` is the primary member's. Null when nobody.
+   */
   members?: { name: string; color: string } | null
+  /** Every member of the event (schema v4), primary first. */
+  memberIds?: string[]
+  /** The same members with name and color, for avatar stacks. */
+  assignees?: { id: string; name: string; color: string }[]
   series_id?: string
   occurrence_start?: string
   [key: string]: unknown
@@ -65,7 +74,12 @@ export function toCalendarEvent(e: Occurrence<EventView>): CalendarEventData {
     series_id: nullToUndefined(e.series_id),
     occurrence_start: nullToUndefined(e.occurrence_start),
     isSynced: false,
-    members: e.member ? { name: e.member.name, color: e.member.color } : null,
+    members:
+      e.members.length > 0
+        ? { name: joinNames(e.members.map((m) => m.name)), color: e.member?.color ?? e.members[0].color }
+        : null,
+    memberIds: e.memberIds,
+    assignees: e.members,
   }
 }
 

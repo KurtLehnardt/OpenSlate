@@ -102,6 +102,23 @@ export function useDeleteItem() {
   });
 }
 
+/** Removes every checked item of one list in a single statement; resolves to how many were removed. */
+export function useClearChecked() {
+  const queryClient = useQueryClient();
+  const { household } = useHousehold();
+
+  return useMutation({
+    mutationFn: async ({ listId }: { listId: string }) => {
+      const repos = await getRepos();
+      return repos.listItems.clearChecked(listId);
+    },
+    onSuccess: (_removed, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['lists', household?.id] });
+      queryClient.invalidateQueries({ queryKey: ['list-detail', variables.listId] });
+    },
+  });
+}
+
 /**
  * `items` is the FULL ordered list of the list's items: the repo renumbers
  * 0..n-1 in the order given by `sort_order` (the values only order the

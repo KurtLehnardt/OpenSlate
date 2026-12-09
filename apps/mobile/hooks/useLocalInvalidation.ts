@@ -42,6 +42,9 @@ export const LOCAL_TABLE_QUERY_KEYS: Readonly<Record<string, readonly string[]>>
   members: ['events', 'event', 'tasks', 'task', 'star-balances', 'rewards', 'reward-redemptions'],
   notification_prefs: ['notification-prefs'],
   pantry_items: ['pantry'],
+  // Schema v4 member sets: read as part of events and tasks.
+  event_members: ['events', 'event'],
+  task_members: ['tasks', 'task'],
 }
 
 /**

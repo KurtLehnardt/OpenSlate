@@ -11,7 +11,8 @@ import {
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Ionicons } from '@expo/vector-icons'
-import type { TaskCompletionRecord, TaskRecord } from '../../lib/db/rows'
+import type { TaskCompletionRecord } from '../../lib/db/rows'
+import type { TaskWithMembers } from '../../lib/db/repos/types'
 import { getRepos } from '../../lib/db/client'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { isCompletedToday } from '../../lib/taskDay'
@@ -19,6 +20,8 @@ import { useCompleteTask, useDeleteTask } from '../../hooks/mutations/useTaskMut
 import { TaskForm } from '../../components/tasks/TaskForm'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
 import { useAppTheme, readableOnLoose, type Palette } from '../../theme'
+import { assignedIds, assigneesLabel, membersFor } from '../../lib/member-assign'
+import { completionState, sharedProgressLabel } from '../../lib/tasks-segment'
 
 const MAX_STAR_ICONS = 5
 const HISTORY_LIMIT = 20
@@ -33,7 +36,7 @@ export default function TaskDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const router = useRouter()
   const queryClient = useQueryClient()
-  const { members, timezone: householdTimezone } = useHousehold()
+  const { members, currentMember, timezone: householdTimezone } = useHousehold()
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const completeTask = useCompleteTask()
@@ -42,7 +45,7 @@ export default function TaskDetailScreen() {
 
   const { data: task, isLoading } = useQuery({
     queryKey: ['task', id],
-    queryFn: async (): Promise<TaskRecord | null> => {
+    queryFn: async (): Promise<TaskWithMembers | null> => {
       if (!id) return null
       return (await getRepos()).tasks.get(id)
     },
@@ -58,10 +61,12 @@ export default function TaskDetailScreen() {
     enabled: !!id,
   })
 
-  const assignedMember = useMemo(
-    () => members.find((m) => m.id === task?.assigned_member_id),
-    [members, task?.assigned_member_id]
+  // Every member of the task (schema v4), primary first.
+  const assigned = useMemo(
+    () => (task ? membersFor(assignedIds(task, task.assigned_member_id), members) : []),
+    [members, task]
   )
+  const assignedMember = assigned[0]
 
   const taskColor = assignedMember?.color || accent
 
@@ -70,14 +75,17 @@ export default function TaskDetailScreen() {
 
   // Same day boundary the tasks list uses (lib/taskDay.ts): the household's
   // calendar day, so the list and this screen always agree.
-  const completedToday = useMemo(
-    () =>
-      isCompletedToday(
-        completions.map((c) => c.completed_at),
-        householdTimezone
-      ),
-    [completions, householdTimezone]
-  )
+  // A shared task (several members) is completed per member: done here means
+  // done by this device's current member (lib/tasks-segment completionState).
+  const completion = useMemo(() => {
+    const today = completions.filter((c) => isCompletedToday([c.completed_at], householdTimezone))
+    if (!task) return null
+    return completionState(
+      { ...task, isCompletedToday: today.length > 0, completedTodayBy: today.map((c) => c.member_id) },
+      currentMember?.id
+    )
+  }, [completions, householdTimezone, task, currentMember?.id])
+  const completedToday = completion?.done ?? false
 
   const memberName = useCallback(
     (memberId: string) => members.find((m) => m.id === memberId)?.name ?? 'Someone',
@@ -203,6 +211,7 @@ export default function TaskDetailScreen() {
                 ]}
               >
                 {completedToday ? 'Completed today' : 'Not completed today'}
+                {completion?.shared ? ` (${sharedProgressLabel(completion)})` : ''}
               </Text>
             </View>
           </View>
@@ -216,15 +225,14 @@ export default function TaskDetailScreen() {
 
           <View style={styles.section}>
             <Text style={styles.sectionLabel}>ASSIGNED TO</Text>
-            {assignedMember ? (
-              <View style={styles.memberRow}>
-                <View
-                  style={[
-                    styles.memberDot,
-                    { backgroundColor: assignedMember.color ?? colors.textTertiary },
-                  ]}
-                />
-                <Text style={styles.sectionValue}>{assignedMember.name}</Text>
+            {assigned.length > 0 ? (
+              <View accessible accessibilityLabel={assigneesLabel(assigned.map((m) => m.name))}>
+                {assigned.map((m) => (
+                  <View key={m.id} style={styles.memberRow}>
+                    <View style={[styles.memberDot, { backgroundColor: m.color ?? colors.textTertiary }]} />
+                    <Text style={styles.sectionValue}>{m.name}</Text>
+                  </View>
+                ))}
               </View>
             ) : (
               <Text style={styles.sectionValue}>Anyone</Text>

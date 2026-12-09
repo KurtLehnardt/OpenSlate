@@ -97,7 +97,24 @@ export interface EventMember {
  * name and color (null when the event has no member). Soft-deleted members
  * are still joined, so their past events keep a name.
  */
-export type EventView = EventRecord & { member: EventMember | null }
+export type EventView = EventRecord & {
+  /** The primary member (events.member_id), joined. */
+  member: EventMember | null
+  /** Every member of the event (schema v4, event_members): primary first, then household order. */
+  memberIds: string[]
+  /** The same members with name and color, in the same order. */
+  members: EventMember[]
+}
+
+/**
+ * An event with its member set (schema v4). `memberIds` is read from
+ * event_members, primary first, then members.sort_order; member_id mirrors
+ * memberIds[0] (see lib/db/repos/assignees.ts).
+ */
+export type EventWithMembers = EventRecord & { memberIds: string[] }
+
+/** A task with its member set (schema v4, task_members); assigned_member_id mirrors memberIds[0]. */
+export type TaskWithMembers = TaskRecord & { memberIds: string[] }
 
 /** A list with all of its items (sort_order asc). */
 export type ListWithItems = ListRecord & { items: ListItemRecord[] }
@@ -166,20 +183,44 @@ export interface MembersRepo extends CrudRepo<MemberRecord, MemberCreate> {
 // --- Calendar ---------------------------------------------------------------
 
 type EventCreate = Pick<EventRecord, 'household_id' | 'title' | 'start_time'> &
-  Partial<Omit<EventRecord, 'household_id' | 'title' | 'start_time' | 'created_at' | 'updated_at'>>
+  Partial<Omit<EventRecord, 'household_id' | 'title' | 'start_time' | 'created_at' | 'updated_at'>> & {
+    memberIds?: string[] | null
+  }
 
 /**
  * create/update validate start_time, end_time and original_start (and every
  * exdates entry) with assertWallClock and throw on anything else.
+ *
+ * Members (schema v4): create and update take `memberIds`, the whole set,
+ * primary first; member_id is then derived from it (memberIds[0] or null) and
+ * any member_id passed alongside is ignored. A create or patch that only has
+ * the legacy member_id (code written before v4) keeps working: an unchanged
+ * member_id leaves the set alone, any other value makes the set just that
+ * member (or empty for null). Every member must belong to the event's
+ * household, or the write throws and changes nothing.
  */
-export interface EventsRepo extends CrudRepo<EventRecord, EventCreate> {
-  /** Every event of the household, created_at desc. */
-  list(householdId: string): Promise<EventRecord[]>
+export interface EventsRepo extends CrudRepo<EventWithMembers, EventCreate> {
+  /**
+   * Every event of the household with its members, created_at desc, in one
+   * query. `memberId` keeps only events that member is in.
+   */
+  list(householdId: string, opts?: { memberId?: string }): Promise<EventWithMembers[]>
+  /**
+   * Replace the event's member set (one transaction): memberIds[0] becomes
+   * the primary (member_id), an empty array clears both. Resolves the event,
+   * or null when it does not exist. Emits 'events' and 'event_members' when
+   * something changed.
+   */
+  setMembers(id: string, memberIds: readonly string[]): Promise<EventWithMembers | null>
   /**
    * Single events overlapping [start, end) plus every recurring master (and
    * its overrides) that could produce an occurrence there, each with its
    * member joined (one query), start_time asc. `start`/`end` are wall-clock
    * strings, validated with assertWallClock. Expansion happens in the caller.
+   * Each view carries every member (memberIds, members). There is no member
+   * filter here on purpose: a series and its overrides must be expanded
+   * together, so callers filter the expanded occurrences
+   * (lib/member-filter.ts).
    */
   listRange(householdId: string, start: string, end: string): Promise<EventView[]>
   /**
@@ -194,13 +235,13 @@ export interface EventsRepo extends CrudRepo<EventRecord, EventCreate> {
    * recurring master (recurrence_rule NULL). An override already stored for
    * that occurrence is deleted in the same transaction.
    */
-  addExdate(masterId: string, occurrenceStart: string): Promise<EventRecord | null>
+  addExdate(masterId: string, occurrenceStart: string): Promise<EventWithMembers | null>
   /**
    * The override rows of a series (recurrence_parent_id = seriesId), each
    * replacing one occurrence (identified by original_start), original_start
    * asc. Empty for an unknown id.
    */
-  listSeriesOverrides(seriesId: string): Promise<EventRecord[]>
+  listSeriesOverrides(seriesId: string): Promise<EventWithMembers[]>
   /**
    * Delete the series' overrides whose original_start >= fromWallClock
    * (validated with assertWallClock); the "this and following" edit/delete
@@ -235,27 +276,45 @@ export interface EventsRepo extends CrudRepo<EventRecord, EventCreate> {
    * logged as a 'D'); see MealsRepo.remove. Resolves the event, or null when
    * the meal does not exist.
    */
-  upsertForMeal(mealId: string): Promise<EventRecord | null>
+  upsertForMeal(mealId: string): Promise<EventWithMembers | null>
+  /**
+   * The calendar events linked to these meals (at most one each), wherever the
+   * user moved them, each with its members (memberIds, as every other read).
+   * One query per 500 ids; unknown ids and meals without an event are
+   * skipped; no particular order. Resolves [] for no ids without touching the
+   * database. Writes nothing and emits nothing.
+   */
+  listForMeals(mealIds: readonly string[]): Promise<EventWithMembers[]>
 }
 
 // --- Tasks & stars -----------------------------------------------------------
 
 type TaskCreate = Pick<TaskRecord, 'household_id' | 'title'> &
-  Partial<Omit<TaskRecord, 'household_id' | 'title' | 'created_at' | 'updated_at'>>
+  Partial<Omit<TaskRecord, 'household_id' | 'title' | 'created_at' | 'updated_at'>> & {
+    memberIds?: string[] | null
+  }
 
-export interface TasksRepo extends CrudRepo<TaskRecord, TaskCreate> {
-  /** created_at desc. */
-  list(householdId: string): Promise<TaskRecord[]>
+/**
+ * Members (schema v4) follow the same rules as EventsRepo: `memberIds` is the
+ * whole set, assigned_member_id mirrors memberIds[0], and a legacy
+ * assigned_member_id-only write still works.
+ */
+export interface TasksRepo extends CrudRepo<TaskWithMembers, TaskCreate> {
+  /** created_at desc, with members. `memberId` keeps only tasks that member is in. */
+  list(householdId: string, opts?: { memberId?: string }): Promise<TaskWithMembers[]>
+  /** Replace the task's member set; see EventsRepo.setMembers. */
+  setMembers(id: string, memberIds: readonly string[]): Promise<TaskWithMembers | null>
   /**
-   * Tasks (created_at desc) with their completions (completed_at desc)
-   * attached, in one query. `completionsSinceIso` (UTC ISO) limits the
+   * Tasks (created_at desc) with their members and completions (completed_at
+   * desc) attached, in one query. `completionsSinceIso` (UTC ISO) limits the
    * attached completions to completed_at >= it (e.g. today's, for a daily
-   * chore board); every task is returned either way.
+   * chore board); every task is returned either way. `memberId` keeps only
+   * tasks that member is in.
    */
   listWithCompletions(
     householdId: string,
-    opts?: { completionsSinceIso?: string }
-  ): Promise<(TaskRecord & { completions: TaskCompletionRecord[] })[]>
+    opts?: { completionsSinceIso?: string; memberId?: string }
+  ): Promise<(TaskWithMembers & { completions: TaskCompletionRecord[] })[]>
   /**
    * Record a completion. stars_earned is always the task's CURRENT
    * star_value, read in the same statement (INSERT ... SELECT star_value FROM

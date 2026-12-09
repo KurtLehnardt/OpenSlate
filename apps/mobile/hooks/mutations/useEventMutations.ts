@@ -22,6 +22,8 @@ export function useCreateEvent() {
       location?: string
       description?: string
       member_id?: string
+      /** Every member (schema v4), primary first. */
+      memberIds?: string[]
       color_override?: string
       recurrence_rule?: string
       reminder_minutes?: number
