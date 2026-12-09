@@ -408,3 +408,26 @@ describe('meal event times and DST', () => {
     expect(e).toMatchObject({ start_time: '2026-03-08T18:00:00', end_time: '2026-03-08T18:45:00' })
   })
 })
+
+describe('events.listForMeals', () => {
+  it('returns the events of the given meals wherever they were moved, and nothing for others', async () => {
+    const a = await meal('2026-12-09', 'dinner', 'A')
+    const b = await meal('2026-12-10', 'dinner', 'B')
+    const c = await meal('2026-12-11', 'dinner', 'C')
+    const ea = (await repos.events.upsertForMeal(a.id))!
+    const eb = (await repos.events.upsertForMeal(b.id))!
+    await repos.events.upsertForMeal(c.id)
+    await repos.events.update(eb.id, { start_time: '2027-01-01T09:00:00', end_time: '2027-01-01T09:45:00' })
+    const got = await repos.events.listForMeals([a.id, b.id, 'nope', a.id])
+    expect(got.map((e) => e.id).sort()).toEqual([ea.id, eb.id].sort())
+    expect(await repos.events.listForMeals([])).toEqual([])
+  })
+
+  it('handles more ids than one chunk', async () => {
+    const m = await meal('2026-12-09')
+    const e = (await repos.events.upsertForMeal(m.id))!
+    const ids = Array.from({ length: 1200 }, (_, i) => `x${i}`)
+    ids.push(m.id)
+    expect((await repos.events.listForMeals(ids)).map((x) => x.id)).toEqual([e.id])
+  })
+})
