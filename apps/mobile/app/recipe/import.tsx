@@ -1,9 +1,9 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { spacing, useAppTheme, type Palette } from '../../theme'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
-import { setPendingDraft } from '../../lib/recipe-import/draft'
+import { clearPendingDraft, hasPendingDraft, setPendingDraft } from '../../lib/recipe-import/draft'
 import { draftFromText } from '../../lib/recipe-import/review'
 
 /**
@@ -19,6 +19,15 @@ export default function ImportPasteScreen() {
   const contentStyle = useContentStyle('form')
   const [text, setText] = useState('')
   const canContinue = text.trim().length > 0
+  const continued = useRef(false)
+
+  // Leaving without Continue must not leave a draft behind for a later screen.
+  useEffect(
+    () => () => {
+      if (!continued.current) clearPendingDraft()
+    },
+    []
+  )
 
   const handleContinue = () => {
     if (!canContinue) return
@@ -27,15 +36,33 @@ export default function ImportPasteScreen() {
       Alert.alert('No recipe found', 'Could not find a title, ingredients or steps in that text.')
       return
     }
+    continued.current = true
     setPendingDraft(draft)
-    // From the form, the form is still open underneath and picks the draft up.
-    if (host === 'form') router.back()
+    // From the form, the form is open underneath and takes the draft at once.
+    // If nobody took it (this screen was opened by a link), open the review.
+    if (host === 'form' && !hasPendingDraft()) router.back()
     else router.replace('/recipe/new?import=1')
   }
 
   return (
     <View style={styles.container}>
-      <Stack.Screen options={{ title: 'Paste recipe' }} />
+      <Stack.Screen
+        options={{
+          title: 'Paste recipe',
+          headerRight: () => (
+            <TouchableOpacity
+              style={styles.headerButton}
+              onPress={handleContinue}
+              disabled={!canContinue}
+              accessibilityRole="button"
+              accessibilityLabel="Continue to review"
+              accessibilityState={{ disabled: !canContinue }}
+            >
+              <Text style={[styles.headerButtonText, { color: canContinue ? accent : colors.textDisabled }]}>Continue</Text>
+            </TouchableOpacity>
+          ),
+        }}
+      />
       <ScrollView
         contentContainerStyle={[contentStyle, styles.content]}
         keyboardShouldPersistTaps="handled"
@@ -56,16 +83,6 @@ export default function ImportPasteScreen() {
           autoFocus
           textAlignVertical="top"
         />
-        <TouchableOpacity
-          style={[styles.button, { backgroundColor: accent }, !canContinue && styles.disabled]}
-          onPress={handleContinue}
-          disabled={!canContinue}
-          accessibilityRole="button"
-          accessibilityLabel="Continue to review"
-          accessibilityState={{ disabled: !canContinue }}
-        >
-          <Text style={styles.buttonText}>Continue</Text>
-        </TouchableOpacity>
       </ScrollView>
     </View>
   )
@@ -84,9 +101,9 @@ const makeStyles = (colors: Palette) =>
       color: colors.textPrimary,
       fontSize: 16,
       padding: 14,
-      minHeight: 320,
+      minHeight: 200,
+      maxHeight: 360,
     },
-    button: { minHeight: 48, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
-    disabled: { opacity: 0.5 },
-    buttonText: { color: colors.textOnAccent, fontSize: 16, fontWeight: '600' },
+    headerButton: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.sm },
+    headerButtonText: { fontSize: 17, fontWeight: '600' },
   })

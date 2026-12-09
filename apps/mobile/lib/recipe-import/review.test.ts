@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { COMMON_RECIPE_TAGS, type ParsedRecipeText } from '@skylite/shared'
 import { DEFAULT_RECIPE_TAGS } from '../chips'
-import { draftFromParsed, draftFromText, shouldConfirmDiscard } from './review'
+import { draftFromParsed, draftFromText, formHasContent, stillUnparsed } from './review'
 
 const LASAGNA = `Easy Chicken Pasta
 Serves 4
@@ -105,10 +105,26 @@ describe('draftFromParsed', () => {
   })
 })
 
-describe('shouldConfirmDiscard', () => {
-  it('asks only for an imported recipe that is not saved', () => {
-    expect(shouldConfirmDiscard({ imported: true, saved: false })).toBe(true)
-    expect(shouldConfirmDiscard({ imported: true, saved: true })).toBe(false)
-    expect(shouldConfirmDiscard({ imported: false, saved: false })).toBe(false)
+describe('stillUnparsed', () => {
+  it('drops lines the user has fixed or removed', () => {
+    const lines = ['1 lb and 4 oz', 'zest of ??']
+    expect(stillUnparsed(lines, '2 cups flour\n1 lb and 4 oz\nzest of ??')).toEqual(lines)
+    expect(stillUnparsed(lines, '2 cups flour\n1 lb butter\n  zest of ??  ')).toEqual(['zest of ??'])
+    expect(stillUnparsed(lines, '')).toEqual([])
+  })
+})
+
+describe('formHasContent', () => {
+  const empty = { title: '', description: '', ingredients: '', instructions: '', tags: [] as string[] }
+  it('is false for a blank form', () => {
+    expect(formHasContent(empty)).toBe(false)
+    expect(formHasContent({ ...empty, title: '  ' })).toBe(false)
+  })
+  it('counts every field, description and tags included', () => {
+    expect(formHasContent({ ...empty, title: 'A' })).toBe(true)
+    expect(formHasContent({ ...empty, description: 'Serves 4' })).toBe(true)
+    expect(formHasContent({ ...empty, ingredients: 'salt' })).toBe(true)
+    expect(formHasContent({ ...empty, instructions: 'Stir' })).toBe(true)
+    expect(formHasContent({ ...empty, tags: ['Dinner'] })).toBe(true)
   })
 })

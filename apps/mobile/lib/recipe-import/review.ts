@@ -72,7 +72,30 @@ export function draftFromText(text: string, options: { ocr?: boolean } = {}): Im
   return draftFromParsed(parseRecipeText(text, options))
 }
 
-/** Back navigation asks before discarding an imported, not yet saved recipe. */
-export function shouldConfirmDiscard(state: { imported: boolean; saved: boolean }): boolean {
-  return state.imported && !state.saved
+/** The unparsed lines still present in the ingredients text, so a fixed line stops being flagged. */
+export function stillUnparsed(unparsedLines: readonly string[], ingredientsText: string): string[] {
+  const present = new Set(
+    ingredientsText
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean)
+  )
+  return unparsedLines.filter((l) => present.has(l))
+}
+
+/** True when the form holds anything the user typed or imported (used before an import replaces it). */
+export function formHasContent(f: {
+  title: string
+  description: string
+  ingredients: string
+  instructions: string
+  tags: readonly string[]
+}): boolean {
+  return (
+    f.title.trim() !== '' ||
+    f.description.trim() !== '' ||
+    f.ingredients.trim() !== '' ||
+    f.instructions.trim() !== '' ||
+    f.tags.length > 0
+  )
 }

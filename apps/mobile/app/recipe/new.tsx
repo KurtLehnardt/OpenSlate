@@ -28,14 +28,15 @@ import { ingredientsFromText, ingredientsToText, splitLines } from '../../lib/re
 import type { RecipeIngredient } from '@skylite/shared';
 import { ImportButton } from '../../components/recipes/ImportButton';
 import { hasPendingDraft, subscribePendingDraft, takePendingDraft } from '../../lib/recipe-import/draft';
-import { TRUNCATED_NOTICE, shouldConfirmDiscard, type ImportDraft } from '../../lib/recipe-import/review';
+import { TRUNCATED_NOTICE, formHasContent, stillUnparsed, type ImportDraft } from '../../lib/recipe-import/review';
+import { guardRemove } from '../../lib/recipe-import/discard-guard';
 
 /**
  * Manual recipe form. `/recipe/new` creates; `/recipe/new?edit=<id>` edits an
  * existing recipe (reached from the Edit button on the recipe screen).
  */
 export default function RecipeFormScreen() {
-  const { edit } = useLocalSearchParams<{ edit?: string }>();
+  const { edit, import: importParam } = useLocalSearchParams<{ edit?: string; import?: string }>();
   const router = useRouter();
   const { accent, colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -65,7 +66,7 @@ export default function RecipeFormScreen() {
   const [unparsedLines, setUnparsedLines] = useState<string[]>([]);
   const [truncated, setTruncated] = useState(false);
   const savedRef = useRef(false);
-  const guard = shouldConfirmDiscard({ imported, saved: savedRef.current });
+  const guard = imported;
 
   // Picks up a draft from the paste screen, the file picker or the manager's
   // Import button. Nothing is stored until Save.
@@ -83,27 +84,36 @@ export default function RecipeFormScreen() {
       setTruncated(draft.truncated);
       setImported(true);
     };
-    if (hasPendingDraft()) apply();
+    // Only a screen opened as the review (import=1) takes a waiting draft on
+    // mount; a plain New recipe never turns into a review by itself. Drafts set
+    // while the form is open (paste screen, file picker) arrive by subscription.
+    if (importParam === '1' && hasPendingDraft()) apply();
     return subscribePendingDraft(apply);
-  }, [edit]);
+  }, [edit, importParam]);
 
   // Back, the Cancel button and the swipe down all ask before an imported
   // recipe is thrown away.
   useEffect(() => {
     if (!guard) return;
     return navigation.addListener('beforeRemove', (e) => {
-      if (savedRef.current) return;
-      e.preventDefault();
-      Alert.alert('Discard this recipe?', 'The imported recipe has not been saved.', [
-        { text: 'Keep editing', style: 'cancel' },
-        { text: 'Discard', style: 'destructive', onPress: () => navigation.dispatch(e.data.action) },
-      ]);
+      guardRemove(
+        { imported: true, saved: savedRef.current },
+        e,
+        (discard) =>
+          Alert.alert('Discard this recipe?', 'The imported recipe has not been saved.', [
+            { text: 'Keep editing', style: 'cancel' },
+            { text: 'Discard', style: 'destructive', onPress: discard },
+          ]),
+        () => navigation.dispatch(e.data.action)
+      );
     });
   }, [guard, navigation]);
 
+  const stillUnparsedLines = useMemo(() => stillUnparsed(unparsedLines, ingredients), [unparsedLines, ingredients]);
+
   const confirmReplace = () =>
     new Promise<boolean>((resolve) => {
-      if (!imported && !title.trim() && !ingredients.trim() && !instructions.trim()) return resolve(true);
+      if (!formHasContent({ title, description, ingredients, instructions, tags })) return resolve(true);
       Alert.alert('Replace this recipe?', 'Importing replaces what is in the form.', [
         { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
         { text: 'Replace', style: 'destructive', onPress: () => resolve(true) },
@@ -231,11 +241,11 @@ export default function RecipeFormScreen() {
           accessibilityLabel="Ingredients, one per line"
           multiline
         />
-        {imported && unparsedLines.length > 0 ? (
-          <View style={styles.notice} accessibilityLabel={`${unparsedLines.length} ingredient lines need a check`}>
+        {imported && stillUnparsedLines.length > 0 ? (
+          <View style={styles.notice} accessibilityLabel={`${stillUnparsedLines.length} ingredient lines need a check`}>
             <Text style={styles.noticeTitle}>Check these lines</Text>
             <Text style={styles.noticeText}>The importer could not tell the amount and name apart. Fix them above if needed.</Text>
-            {unparsedLines.map((l, i) => (
+            {stillUnparsedLines.map((l, i) => (
               <Text key={`${i}-${l}`} style={styles.noticeLine}>
                 {l}
               </Text>
