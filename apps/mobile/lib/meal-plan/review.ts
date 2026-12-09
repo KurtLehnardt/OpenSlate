@@ -371,6 +371,29 @@ export type RowAction =
   | 'skip'
   | 'unskip'
 
+export const ACTION_LABELS: Readonly<Record<RowAction, string>> = {
+  lock: 'Lock',
+  unlock: 'Unlock',
+  swap: 'Swap',
+  keep: 'Keep my meal',
+  replace: 'Replace',
+  skip: 'Leave empty',
+  unskip: 'Plan it',
+}
+
+/** Screen reader label of a row button: "Swap Tue 8 dinner, Pasta". */
+export function actionA11yLabel(row: Pick<PlanRow, 'day' | 'slot' | 'title'>, action: RowAction): string {
+  return `${ACTION_LABELS[action]} ${row.day} ${row.slot}${row.title ? `, ${row.title}` : ''}`
+}
+
+/** One accessible sentence for a whole row: "Tue 8 dinner: Pasta, locked. Pantry covers 3 of 5". */
+export function rowA11ySummary(row: PlanRow): string {
+  const what =
+    row.status === 'kept' ? `${row.title}, already planned` : row.status === 'skipped' ? 'left empty' : row.title ?? 'nothing planned'
+  const extra = [row.locked && row.status !== 'kept' ? 'locked' : null, row.replacesTitle ? `replaces ${row.replacesTitle}` : null, row.coverage]
+  return [`${row.day} ${row.slot}: ${what}`, ...extra.filter(Boolean)].join(', ')
+}
+
 export type RowStatus = 'proposal' | 'replacing' | 'kept' | 'empty' | 'skipped'
 
 export interface PlanRow {

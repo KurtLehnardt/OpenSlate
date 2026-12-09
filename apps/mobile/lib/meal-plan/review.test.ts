@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { createParseCache, PLANNER_VERSION, type MealPlan, type PlannerRecipe } from '@skylite/shared'
 import type { ApplySummary } from './apply'
 import {
+  ACTION_LABELS,
+  actionA11yLabel,
+  rowA11ySummary,
   assemblePlan,
   buildApplyOptions,
   buildRows,
@@ -451,4 +454,17 @@ it('assemblePlan does not change the working plan', () => {
   expect(JSON.stringify(s.plan)).toBe(snapshot)
   const plan = s.plan as MealPlan
   expect(plan.slots).toHaveLength(7)
+})
+
+describe('row labels', () => {
+  it('words buttons and rows for a screen reader', () => {
+    const d = data({ [TUE]: { id: 'm', recipeId: 'stew', title: 'Stew' } })
+    let s = planned(d)
+    const rows = buildRows(s, d)
+    expect(actionA11yLabel(rows[0], 'swap')).toBe(`Swap Mon 7 dinner, ${rows[0].title}`)
+    expect(rowA11ySummary(rows[1])).toBe('Tue 8 dinner: Stew, already planned')
+    s = reviewReducer(s, { type: 'toggleLock', key: MON })
+    expect(rowA11ySummary(buildRows(s, d)[0])).toMatch(/^Mon 7 dinner: .+, locked/)
+    expect(ACTION_LABELS.keep).toBe('Keep my meal')
+  })
 })
