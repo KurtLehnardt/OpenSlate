@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect, useRef } from 'react';
+import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -11,6 +11,7 @@ import {
   Platform,
   KeyboardAvoidingView,
   Keyboard,
+  AccessibilityInfo,
   useWindowDimensions,
 } from 'react-native';
 import { Stack } from 'expo-router';
@@ -19,12 +20,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useListDetailQuery } from '../../hooks/queries/useListsQuery';
 import {
   useAddItem,
+  useClearChecked,
   useDeleteList,
   useUpdateList,
   useReorderItems,
 } from '../../hooks/mutations/useListMutations';
 import { ListItemRow } from './ListItemRow';
-import { useAppTheme } from '../../theme';
+import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme';
 import type { ListItem } from '@skylite/shared';
 import {
   DEFAULT_LIST_TYPE,
@@ -34,6 +36,16 @@ import {
   listTypeOf,
   type ListType,
 } from '../../lib/list-types';
+import {
+  clearCheckedAccessibilityLabel,
+  clearCheckedLabel,
+  clearCheckedPrompt,
+  clearedMessage,
+  countChecked,
+} from '../../lib/list-clear';
+
+/** How long the "Removed N items" confirmation stays up. */
+const NOTICE_MS = 3000;
 
 interface ListDetailProps {
   id: string | undefined;
@@ -63,7 +75,8 @@ function stackHeaderHeight(topInset: number, landscape: boolean): number {
 }
 
 export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps) {
-  const { accent } = useAppTheme();
+  const { accent, colors } = useAppTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const { data: list, isLoading, refetch } = useListDetailQuery(id);
@@ -71,6 +84,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
   const deleteList = useDeleteList();
   const updateList = useUpdateList();
   const reorderItems = useReorderItems();
+  const clearChecked = useClearChecked();
 
   const [newItemText, setNewItemText] = useState('');
   const [editingName, setEditingName] = useState(false);
@@ -80,6 +94,8 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
   // starts), i.e. the real header height. null until measured.
   const [measuredOffset, setMeasuredOffset] = useState<number | null>(null);
   const frameRef = useRef<View>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // While the keyboard covers the home indicator the add bar's bottom inset is
   // dead space; drop it then and restore it when the keyboard goes away.
@@ -96,6 +112,13 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
       hide.remove();
     };
   }, []);
+
+  useEffect(
+    () => () => {
+      if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    },
+    []
+  );
 
   const measureFrame = useCallback(() => {
     // KeyboardAvoidingView is a class component without measureInWindow, so
@@ -122,6 +145,39 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
             await deleteList.mutateAsync(id);
             onDeleted?.(id);
           }
+        },
+      },
+    ]);
+  };
+
+  const checkedCount = countChecked(list?.items ?? []);
+  const clearLabel = clearCheckedLabel(checkedCount);
+
+  const showNotice = (message: string) => {
+    setNotice(message);
+    // Android: the notice's live region already speaks it; announcing too would read it twice.
+    if (Platform.OS !== 'android') AccessibilityInfo.announceForAccessibility(message);
+    if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    noticeTimer.current = setTimeout(() => setNotice(null), NOTICE_MS);
+  };
+
+  const handleClearChecked = () => {
+    if (!id || checkedCount === 0) return;
+    const { title, message } = clearCheckedPrompt(checkedCount);
+    Alert.alert(title, message, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: () => {
+          clearChecked.mutate(
+            { listId: id },
+            {
+              onSuccess: (removed) => showNotice(clearedMessage(removed)),
+              onError: (err) =>
+                Alert.alert('Could not clear checked items', err instanceof Error ? err.message : 'Please try again.'),
+            }
+          );
         },
       },
     ]);
@@ -252,6 +308,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
     >
       <TextInput
         style={styles.addInput}
+        placeholderTextColor={colors.textTertiary}
         value={newItemText}
         onChangeText={setNewItemText}
         placeholder="Add item..."
@@ -270,6 +327,31 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
       </TouchableOpacity>
     </View>
   );
+
+  const clearBar =
+    clearLabel || notice ? (
+      <View style={styles.clearBar}>
+        {notice ? (
+          <Text style={styles.notice} accessibilityLiveRegion="polite">
+            {notice}
+          </Text>
+        ) : null}
+        <View style={styles.clearSpacer} />
+        {clearLabel ? (
+          <TouchableOpacity
+            onPress={handleClearChecked}
+            style={[styles.clearButton, clearChecked.isPending && styles.clearButtonDisabled]}
+            accessibilityRole="button"
+            accessibilityLabel={clearCheckedAccessibilityLabel(checkedCount)}
+            accessibilityState={{ disabled: clearChecked.isPending }}
+            disabled={clearChecked.isPending}
+          >
+            <MaterialCommunityIcons name="check-all" size={18} color={colors.dangerText} />
+            <Text style={styles.clearButtonText}>{clearLabel}</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
+    ) : null;
 
   const items = (
     <FlatList
@@ -301,6 +383,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
           {deleteButton}
         </View>
         {addBar}
+        {clearBar}
         {items}
       </View>
     );
@@ -324,6 +407,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
             ),
           }}
         />
+        {clearBar}
         {items}
         {addBar}
       </KeyboardAvoidingView>
@@ -331,20 +415,20 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F8F9FA',
+    backgroundColor: colors.background,
   },
   headerTitle: {
     fontSize: 17,
     fontWeight: '600',
-    color: '#1A1A1A',
+    color: colors.textPrimary,
   },
   headerInput: {
     fontSize: 17,
     fontWeight: '600',
-    color: '#1A1A1A',
+    color: colors.textPrimary,
     borderBottomWidth: 1,
     paddingVertical: 2,
     minWidth: 150,
@@ -361,9 +445,9 @@ const styles = StyleSheet.create({
     paddingLeft: 16,
     paddingRight: 4,
     paddingVertical: 8,
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#E0E0E0',
+    borderBottomColor: colors.border,
   },
   embeddedTitleWrap: {
     flex: 1,
@@ -399,8 +483,43 @@ const styles = StyleSheet.create({
   },
   deleteButtonText: {
     fontSize: 15,
-    color: '#FF3B30',
+    color: colors.dangerText,
     fontWeight: '500',
+  },
+  clearBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: MIN_TAP_TARGET,
+    paddingHorizontal: 12,
+    backgroundColor: colors.surface,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
+  },
+  clearSpacer: {
+    flex: 1,
+  },
+  clearButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 8,
+    minHeight: MIN_TAP_TARGET,
+    minWidth: MIN_TAP_TARGET,
+    justifyContent: 'center',
+  },
+  clearButtonDisabled: {
+    opacity: 0.45,
+  },
+  clearButtonText: {
+    fontSize: 15,
+    fontWeight: '500',
+    color: colors.dangerText,
+  },
+  notice: {
+    flexShrink: 1,
+    fontSize: 14,
+    fontWeight: '500',
+    color: colors.successText,
   },
   emptyContainer: {
     flex: 1,
@@ -414,29 +533,30 @@ const styles = StyleSheet.create({
   emptyText: {
     fontSize: 18,
     fontWeight: '600',
-    color: '#999',
+    color: colors.textTertiary,
   },
   emptySubtext: {
     fontSize: 14,
-    color: '#BBB',
+    color: colors.textTertiary,
     marginTop: 4,
   },
   addBar: {
     flexDirection: 'row',
     padding: 12,
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
   },
   addBarBottom: {
     borderTopWidth: 1,
-    borderTopColor: '#E0E0E0',
+    borderTopColor: colors.border,
   },
   addBarTop: {
     borderBottomWidth: 1,
-    borderBottomColor: '#E0E0E0',
+    borderBottomColor: colors.border,
   },
   addInput: {
     flex: 1,
-    backgroundColor: '#F0F0F0',
+    backgroundColor: colors.surfaceSecondary,
+    color: colors.textPrimary,
     borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -454,7 +574,7 @@ const styles = StyleSheet.create({
     opacity: 0.45,
   },
   addButtonText: {
-    color: '#FFF',
+    color: colors.textOnAccent,
     fontWeight: '600',
     fontSize: 16,
   },

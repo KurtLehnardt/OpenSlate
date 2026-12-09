@@ -1,4 +1,12 @@
-export { parseRecipeText, durationToMinutes, type ParsedRecipeText } from './text'
+export {
+  parseRecipeText,
+  durationToMinutes,
+  MAX_INPUT_CHARS,
+  MAX_INPUT_LINES,
+  MAX_LIST_ITEMS,
+  type ParsedRecipeText,
+  type ParseRecipeTextOptions,
+} from './text'
 export {
   suggestTags,
   COMMON_RECIPE_TAGS,

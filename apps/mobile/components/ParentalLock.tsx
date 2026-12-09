@@ -270,7 +270,7 @@ export function ParentalLock({ visible, title: modalTitle = 'Security PIN', onUn
         afterDismiss.dismissed()
       }}
     >
-      <View style={styles.overlay}>
+      <View style={[styles.overlay, { backgroundColor: colors.overlay }]}>
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
           <View style={[styles.modal, { backgroundColor: colors.surface }]}>
             <Text style={[styles.title, { color: colors.textPrimary }]} accessibilityRole="header">{modalTitle}</Text>
@@ -294,11 +294,11 @@ export function ParentalLock({ visible, title: modalTitle = 'Security PIN', onUn
             </View>
 
             {locked ? (
-              <Text style={[styles.message, { color: colors.danger }]} accessibilityLiveRegion="polite">
+              <Text style={[styles.message, { color: colors.dangerText }]} accessibilityLiveRegion="polite">
                 Too many wrong PINs. Try again in {formatWait((unlockAt ?? 0) - now)}.
               </Text>
             ) : message ? (
-              <Text style={[styles.message, { color: colors.danger }]} accessibilityLiveRegion="polite">{message}</Text>
+              <Text style={[styles.message, { color: colors.dangerText }]} accessibilityLiveRegion="polite">{message}</Text>
             ) : (
               <View style={styles.messageSpacer} />
             )}
@@ -375,7 +375,7 @@ export function ParentalLock({ visible, title: modalTitle = 'Security PIN', onUn
 }
 
 const styles = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)' },
+  overlay: { flex: 1 },
   scroll: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: 16 },
   modal: { borderRadius: 16, padding: 24, width: '100%', maxWidth: 360, alignItems: 'center' },
   title: { fontSize: 20, fontWeight: 'bold', marginBottom: 4 },

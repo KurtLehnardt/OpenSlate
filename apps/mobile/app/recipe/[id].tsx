@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -14,7 +14,7 @@ import { getRepos } from '../../lib/db/client';
 import { useDeleteRecipe } from '../../hooks/mutations/useMealMutations';
 import { useListsQuery } from '../../hooks/queries/useListsQuery';
 import { useHousehold } from '../../contexts/HouseholdContext';
-import { useAppTheme, colors as palette } from '../../theme';
+import { useAppTheme, type Palette } from '../../theme';
 import { useContentStyle } from '../../components/layout/ScreenContainer';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
 import { sidePadding } from '../../lib/layout';
@@ -26,7 +26,8 @@ export default function RecipeDetailScreen() {
   const router = useRouter();
   const queryClient = useQueryClient();
   const { household } = useHousehold();
-  const { accent } = useAppTheme();
+  const { accent, colors } = useAppTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const { breakpoint } = useBreakpoint();
   const sideBySide = breakpoint === 'expanded';
   const contentStyle = useContentStyle('reading');
@@ -254,7 +255,7 @@ export default function RecipeDetailScreen() {
         accessibilityState={{ disabled: addDisabled, busy: addingToList }}
       >
         {addingToList ? (
-          <ActivityIndicator size="small" color="#FFF" />
+          <ActivityIndicator size="small" color={colors.textOnAccent} />
         ) : (
           <Text style={styles.addToListText}>Add Ingredients to List</Text>
         )}
@@ -286,10 +287,10 @@ function parseInstructions(raw: unknown): string[] {
   }
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F8F9FA',
+    backgroundColor: colors.background,
   },
   addToListWrapper: {
     alignItems: 'center',
@@ -301,7 +302,7 @@ const styles = StyleSheet.create({
   },
   errorText: {
     fontSize: 16,
-    color: '#999',
+    color: colors.textTertiary,
   },
   scroll: {
     flex: 1,
@@ -322,7 +323,7 @@ const styles = StyleSheet.create({
   },
   description: {
     fontSize: 16,
-    color: '#666',
+    color: colors.textSecondary,
     lineHeight: 22,
     marginBottom: 12,
   },
@@ -333,19 +334,19 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   tag: {
-    backgroundColor: '#F3E5F5',
+    backgroundColor: colors.purpleLight,
     borderRadius: 8,
     paddingHorizontal: 10,
     paddingVertical: 4,
   },
   tagText: {
     fontSize: 12,
-    color: palette.purple,
+    color: colors.purple,
   },
   sectionTitle: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#1A1A1A',
+    color: colors.textPrimary,
     marginTop: 20,
     marginBottom: 10,
   },
@@ -355,13 +356,13 @@ const styles = StyleSheet.create({
   },
   bullet: {
     fontSize: 16,
-    color: '#666',
+    color: colors.textSecondary,
     marginRight: 8,
     width: 16,
   },
   ingredientText: {
     fontSize: 16,
-    color: '#333',
+    color: colors.textPrimary,
     flex: 1,
   },
   stepRow: {
@@ -371,13 +372,13 @@ const styles = StyleSheet.create({
   stepNumber: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#6B7280',
+    color: colors.textSecondary,
     marginRight: 8,
     width: 24,
   },
   stepText: {
     fontSize: 16,
-    color: '#333',
+    color: colors.textPrimary,
     flex: 1,
     lineHeight: 22,
   },
@@ -397,7 +398,7 @@ const styles = StyleSheet.create({
   },
   deleteButtonText: {
     fontSize: 15,
-    color: '#FF3B30',
+    color: colors.dangerText,
     fontWeight: '500',
   },
   addToListButton: {
@@ -414,7 +415,7 @@ const styles = StyleSheet.create({
     opacity: 0.6,
   },
   addToListText: {
-    color: '#FFF',
+    color: colors.textOnAccent,
     fontSize: 16,
     fontWeight: '600',
   },

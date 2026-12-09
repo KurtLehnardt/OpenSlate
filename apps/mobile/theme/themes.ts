@@ -10,7 +10,7 @@
  *   --card                     surface            (cards, sheets, rows)
  *   --muted                    surfaceSecondary
  *   --foreground               textPrimary
- *   --muted-foreground         textSecondary
+ *   --muted-foreground         textSecondary      (nudged to 4.5:1 on background, card, muted and sidebar)
  *   --primary                  primary            (also the app-wide `accent`)
  *   --primary-foreground       textOnAccent
  *   --secondary                primaryLight       (tinted fill behind primary things)
@@ -27,7 +27,7 @@
  *   --sidebar-border           tabBarBorder
  *
  * DERIVED (the web has no such token; same rule for every theme):
- *   primaryDark      mix(primary, foreground, 35%)        pressed state / header text
+ *   primaryDark      mix(primary, foreground, 35%), nudged to 4.5:1 on primaryLight and primarySelected (pressed state / header text)
  *   primarySelected  mix(secondary, primary, 15%)         selected row
  *   accentLight      mix(accent, background, 90% | 82%)   light themes | dark theme
  *   dangerLight      mix(danger, background, 90% | 82%)
@@ -39,6 +39,9 @@
  *   hues (SEMANTIC_*), tinted into the theme the same way as accentLight.
  *   high-contrast uses the darker SEMANTIC_HIGH_CONTRAST hues.
  *   overlay / overlayDark: black scrims, heavier on the dark theme.
+ *   textOnDanger / textOnSuccess / textOnWarning / textOnTaskComplete: white or
+ *   near-black, whichever reads better on that fill (readableOn).
+ *   dangerText / successText: the fill color nudged to 4.5:1 for use as text.
  *   white / black: constants.
  *
  * Not ported (no mobile use): --popover*, --secondary-foreground,
@@ -50,7 +53,7 @@
  * household sleep schedule first and the device second, and the mobile app has
  * no such schedule.
  */
-import { mixHex, oklchToRgba, compositeOver, rgbaToHex, hexToRgba } from './color-math'
+import { mixHex, oklchToRgba, compositeOver, rgbaToHex, hexToRgba, ensureContrast, readableOn } from './color-math'
 import type { Palette } from './colors'
 import {
   WEB_THEME_NAMES,
@@ -81,7 +84,7 @@ const LABELS: Record<ThemeName, string> = {
 type Semantic = Pick<Palette, 'success' | 'warning' | 'purple' | 'taskComplete' | 'gold' | 'goldText' | 'currentTime'>
 
 const SEMANTIC_LIGHT: Semantic = {
-  success: '#059669',
+  success: '#047857',
   warning: '#F59E0B',
   purple: '#7B1FA2',
   taskComplete: '#34C759',
@@ -139,15 +142,34 @@ export function buildPalette(name: ThemeName, tokens: WebTokens = WEB_THEME_TOKE
   const accent = hex('accent')
   const danger = hex('destructive')
   const border = hex('border')
-  const mutedForeground = hex('muted-foreground')
+  const rawMutedForeground = hex('muted-foreground')
   const tint = (color: string) => mixHex(color, background, isDark ? 0.82 : 0.9)
   const sem = SEMANTIC[name]
+  const primarySelected = mixHex(secondary, primary, 0.15)
+  const surface = hex('card')
+  const surfaceSecondary = hex('muted')
+  // Text-grade variants: the fill colors above stay as the web / semantic tables
+  // have them; these are nudged only as far as needed for 4.5:1 on the page, the
+  // card, the muted surface and the color's own tint.
+  // Secondary text sits on the page, cards, the muted surface (chips, segments) and the
+  // tab bar. The web value is 3.87:1 on Pastel's muted surface and 4.35:1 on Light's, so it is
+  // nudged only as far as needed (Dark and High Contrast already pass and are untouched).
+  const mutedForeground = ensureContrast(
+    rawMutedForeground,
+    [background, surface, surfaceSecondary, hex('sidebar')],
+    4.5,
+    isDark ? 'lighten' : 'darken',
+  )
+  const textGrade = (color: string) =>
+    ensureContrast(color, [background, surface, surfaceSecondary, tint(color)], 4.5, isDark ? 'lighten' : 'darken')
+  const dangerText = textGrade(danger)
+  const successText = textGrade(sem.success)
 
   return {
     primary,
-    primaryDark: mixHex(primary, foreground, 0.35),
+    primaryDark: ensureContrast(mixHex(primary, foreground, 0.35), [secondary, primarySelected], 4.5, isDark ? 'lighten' : 'darken'),
     primaryLight: secondary,
-    primarySelected: mixHex(secondary, primary, 0.15),
+    primarySelected,
 
     accent,
     accentLight: tint(accent),
@@ -169,10 +191,16 @@ export function buildPalette(name: ThemeName, tokens: WebTokens = WEB_THEME_TOKE
     textTertiary: mixHex(mutedForeground, background, 0.4),
     textDisabled: mixHex(mutedForeground, background, 0.65),
     textOnAccent: hex('primary-foreground'),
+    textOnDanger: readableOn(danger),
+    textOnSuccess: readableOn(sem.success),
+    textOnWarning: readableOn(sem.warning),
+    textOnTaskComplete: readableOn(sem.taskComplete),
+    dangerText,
+    successText,
 
     background,
-    surface: hex('card'),
-    surfaceSecondary: hex('muted'),
+    surface,
+    surfaceSecondary,
 
     border,
     borderLight: mixHex(border, background, 0.5),

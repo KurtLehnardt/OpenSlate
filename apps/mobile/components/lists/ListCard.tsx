@@ -1,9 +1,9 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import type { ListWithItems } from '../../hooks/queries/useListsQuery';
-import { useAppTheme } from '../../theme';
+import { useAppTheme, type Palette } from '../../theme';
 import { DEFAULT_LIST_TYPE, LIST_TYPE_ICONS, LIST_TYPE_LABELS, listTypeOf } from '../../lib/list-types';
 
 interface ListCardProps {
@@ -20,7 +20,8 @@ interface ListCardProps {
 
 function ListCardComponent({ list, onPress, selected = false }: ListCardProps) {
   const router = useRouter();
-  const { accent } = useAppTheme();
+  const { accent, colors } = useAppTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
 
   const handlePress = () => {
     if (onPress) {
@@ -53,13 +54,13 @@ function ListCardComponent({ list, onPress, selected = false }: ListCardProps) {
         </Text>
         <View style={styles.metaRow}>
           <View style={styles.typeBadge} accessible={false}>
-            <MaterialCommunityIcons name={LIST_TYPE_ICONS[type]} size={14} color="#666" />
+            <MaterialCommunityIcons name={LIST_TYPE_ICONS[type]} size={14} color={colors.textSecondary} />
             <Text style={styles.typeText}>{typeLabel}</Text>
           </View>
           <Text style={styles.progress}>{progressText}</Text>
         </View>
       </View>
-      <Ionicons name="chevron-forward" size={18} color={selected ? accent : '#CCC'} />
+      <Ionicons name="chevron-forward" size={18} color={selected ? accent : colors.textDisabled} />
     </TouchableOpacity>
   );
 }
@@ -67,11 +68,11 @@ function ListCardComponent({ list, onPress, selected = false }: ListCardProps) {
 /** Memoised — the lists screen re-renders whenever the new-list modal state changes. */
 export const ListCard = React.memo(ListCardComponent);
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   // No horizontal margin: the Lists screen's content style supplies the side
   // padding for the current breakpoint (16pt on phones, as before).
   card: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: colors.surface,
     borderRadius: 12,
     // 14 + the 2pt selection border keeps the old 16pt inset.
     padding: 14,
@@ -79,7 +80,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    shadowColor: '#000',
+    shadowColor: colors.black,
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.1,
     shadowRadius: 3,
@@ -89,7 +90,7 @@ const styles = StyleSheet.create({
     borderColor: 'transparent',
   },
   cardSelected: {
-    backgroundColor: '#F5F8FF',
+    backgroundColor: colors.primaryLight,
   },
   content: {
     flex: 1,
@@ -97,7 +98,7 @@ const styles = StyleSheet.create({
   name: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#1A1A1A',
+    color: colors.textPrimary,
   },
   metaRow: {
     flexDirection: 'row',
@@ -112,14 +113,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     paddingVertical: 1,
     borderRadius: 6,
-    backgroundColor: '#F0F0F0',
+    backgroundColor: colors.surfaceSecondary,
   },
   typeText: {
     fontSize: 12,
-    color: '#666',
+    color: colors.textSecondary,
   },
   progress: {
     fontSize: 13,
-    color: '#888',
+    color: colors.textSecondary,
   },
 });

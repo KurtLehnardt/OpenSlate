@@ -210,6 +210,20 @@ Simmer everything for 20 minutes.`
     for (const t of ['Vegetarian', 'Vegan', 'Gluten-free']) expect(isTagSelected(s, t)).toBe(false)
   })
 
+  it('text over 100 KB gives no diet suggestions, even when the visible part claims Vegan', () => {
+    const long = `${VEGAN}\n${'Stir it well and keep stirring.\n'.repeat(5000)}Then add the anchovies.`
+    expect(long.length).toBeGreaterThan(100_000)
+    const s = initReviewState(long)
+    expect(s.warnings.join(' ')).toContain('very long')
+    expect(s.dietSuggestions).toEqual([])
+    for (const t of ['Vegetarian', 'Vegan', 'Gluten-free']) expect(isTagSelected(s, t)).toBe(false)
+  })
+
+  it('a recipe with more than 300 ingredient lines gives no diet suggestions', () => {
+    const s = initReviewState(`Vegan Soup\nIngredients\n${'1 cup water\n'.repeat(350)}Directions\nSimmer everything for 20 minutes.`)
+    expect(s.dietSuggestions).toEqual([])
+  })
+
   it('non dietary suggestions are still pre-selected', () => {
     expect(isTagSelected(initReviewState(VEGAN), 'Dinner')).toBe(true)
   })
