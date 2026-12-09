@@ -26,6 +26,14 @@ import {
 import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../../theme';
 import { TaskCard, TASK_CARD_SHADOW_BLEED } from '../../../components/tasks/TaskCard';
 import { TaskForm } from '../../../components/tasks/TaskForm';
+import { TaskGroupHeader } from '../../../components/tasks/TaskGroupHeader';
+import { useCollapsedTaskGroups } from '../../../hooks/useCollapsedTaskGroups';
+import {
+  buildTaskListRows,
+  groupTasksByCategory,
+  progressViewerId,
+  type TaskListRow,
+} from '../../../lib/tasks-group';
 import type { TaskWithCompletions } from '../../../hooks/queries/useTasksQuery';
 
 /** Minimum task card width; more columns appear as the screen widens. */
@@ -93,6 +101,15 @@ export default function TasksScreen() {
     [tasks, activeFilters, currentMember?.id]
   );
 
+  // Sections by category. Counts follow the member filter's view of shared
+  // tasks (lib/tasks-group progressViewerId), else the current member's.
+  const groups = useMemo(
+    () => groupTasksByCategory(filteredTasks, progressViewerId(memberFilter, currentMember?.id)),
+    [filteredTasks, memberFilter, currentMember?.id]
+  );
+  const { collapsed, toggle: toggleGroup } = useCollapsedTaskGroups();
+  const listRows = useMemo(() => buildTaskListRows(groups, collapsed, cols), [groups, collapsed, cols]);
+
   // Stable identities: TaskCard is memoised, so a fresh arrow here would
   // re-render every row on each filter change and on the 60s clock tick.
   const handleEdit = useCallback((task: TaskWithCompletions) => {
@@ -105,19 +122,31 @@ export default function TasksScreen() {
     setEditingTask(null);
   }, []);
 
-  const columnWrapperStyle = useMemo(() => ({ gap: COLUMN_GAP - bleed * 2 }), [bleed]);
+  const rowStyle = useMemo(() => ({ flexDirection: 'row' as const, gap: COLUMN_GAP - bleed * 2 }), [bleed]);
+  const headerStyle = useMemo(() => ({ marginHorizontal: bleed }), [bleed]);
 
-  // Fixed-width cells so a lone card in the last row keeps its column width.
+  // A header per section, then its cards in rows of `cols`. Fixed-width cells
+  // so a lone card in the last row keeps its column width.
   const renderItem = useCallback(
-    ({ item }: { item: TaskWithCompletions }) =>
-      cellWidth === undefined ? (
-        <TaskCard task={item} onEdit={handleEdit} />
-      ) : (
-        <View style={{ width: cellWidth }}>
-          <TaskCard task={item} onEdit={handleEdit} />
+    ({ item }: { item: TaskListRow<TaskWithCompletions> }) => {
+      if (item.type === 'header') {
+        return (
+          <View style={headerStyle}>
+            <TaskGroupHeader group={item.group} collapsed={item.collapsed} onToggle={toggleGroup} />
+          </View>
+        );
+      }
+      return (
+        <View style={rowStyle}>
+          {item.tasks.map((task) => (
+            <View key={task.id} style={cellWidth === undefined ? styles.singleCell : { width: cellWidth }}>
+              <TaskCard task={task} onEdit={handleEdit} />
+            </View>
+          ))}
         </View>
-      ),
-    [handleEdit, cellWidth]
+      );
+    },
+    [handleEdit, cellWidth, rowStyle, headerStyle, toggleGroup, styles.singleCell]
   );
 
   const renderEmpty = () => {
@@ -260,15 +289,12 @@ export default function TasksScreen() {
         </ScrollView>
       </View>
 
-      {/* numColumns cannot change on a mounted FlatList: key={cols} remounts it. */}
+      {/* One column of rows: headers and card rows (the grid is built in buildTaskListRows). */}
       <FlatList
-        key={`cols-${cols}`}
-        data={filteredTasks}
+        data={listRows}
         renderItem={renderItem}
-        numColumns={cols}
-        columnWrapperStyle={cols > 1 ? columnWrapperStyle : undefined}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={[contentStyle, listPadding, filteredTasks.length === 0 ? styles.emptyContainer : styles.listContent]}
+        keyExtractor={(item) => item.key}
+        contentContainerStyle={[contentStyle, listPadding, listRows.length === 0 ? styles.emptyContainer : styles.listContent]}
         ListEmptyComponent={isLoading ? null : renderEmpty}
         refreshControl={<RefreshControl refreshing={isLoading} onRefresh={refetch} />}
       />
@@ -389,6 +415,9 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   filterTextActive: {
     color: colors.textOnAccent,
     fontWeight: '600',
+  },
+  singleCell: {
+    flex: 1,
   },
   listContent: {
     paddingTop: 8,
