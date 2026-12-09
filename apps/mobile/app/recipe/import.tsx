@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react'
 import { Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
-import { MIN_TAP_TARGET, spacing, useAppTheme, type Palette } from '../../theme'
+import { spacing, useAppTheme, type Palette } from '../../theme'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { setPendingDraft } from '../../lib/recipe-import/draft'
 import { draftFromText } from '../../lib/recipe-import/review'
