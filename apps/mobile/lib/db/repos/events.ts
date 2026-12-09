@@ -168,6 +168,21 @@ export function createEventsRepo(d: Driver): EventsRepo {
       return res.changes
     },
 
+    async listForMeals(mealIds) {
+      const ids = [...new Set(mealIds)]
+      const out: EventRecord[] = []
+      // Chunked: stay far under SQLite's bound-variable limit.
+      for (let i = 0; i < ids.length; i += 500) {
+        const chunk = ids.slice(i, i + 500)
+        const raws = await d.all<Raw>(
+          `SELECT * FROM events WHERE meal_id IN (${chunk.map(() => '?').join(', ')})`,
+          chunk
+        )
+        out.push(...decodeRows('events', raws))
+      }
+      return out
+    },
+
     async upsertForMeal(mealId) {
       let changed = false
       const result = await d.tx(async (t) => {
