@@ -26,7 +26,8 @@ export function clearCheckedPrompt(n: number): { title: string; message: string 
   }
 }
 
-/** Short confirmation shown after the items are gone. */
+/** Short confirmation shown after the items are gone; says so when the count changed under the user and nothing was left to remove. */
 export function clearedMessage(removed: number): string {
+  if (removed === 0) return 'No checked items to remove'
   return `Removed ${items(removed)}`
 }

@@ -155,7 +155,8 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
 
   const showNotice = (message: string) => {
     setNotice(message);
-    AccessibilityInfo.announceForAccessibility(message);
+    // Android: the notice's live region already speaks it; announcing too would read it twice.
+    if (Platform.OS !== 'android') AccessibilityInfo.announceForAccessibility(message);
     if (noticeTimer.current) clearTimeout(noticeTimer.current);
     noticeTimer.current = setTimeout(() => setNotice(null), NOTICE_MS);
   };
@@ -339,9 +340,10 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
         {clearLabel ? (
           <TouchableOpacity
             onPress={handleClearChecked}
-            style={styles.clearButton}
+            style={[styles.clearButton, clearChecked.isPending && styles.clearButtonDisabled]}
             accessibilityRole="button"
             accessibilityLabel={clearCheckedAccessibilityLabel(checkedCount)}
+            accessibilityState={{ disabled: clearChecked.isPending }}
             disabled={clearChecked.isPending}
           >
             <MaterialCommunityIcons name="check-all" size={18} color={colors.dangerText} />
@@ -487,6 +489,7 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   clearBar: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: MIN_TAP_TARGET,
     paddingHorizontal: 12,
     backgroundColor: colors.surface,
     borderBottomWidth: StyleSheet.hairlineWidth,
@@ -503,6 +506,9 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     minHeight: MIN_TAP_TARGET,
     minWidth: MIN_TAP_TARGET,
     justifyContent: 'center',
+  },
+  clearButtonDisabled: {
+    opacity: 0.45,
   },
   clearButtonText: {
     fontSize: 15,

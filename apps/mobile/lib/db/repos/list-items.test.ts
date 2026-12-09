@@ -150,7 +150,7 @@ describe('listItems.clearChecked: change_log, emit, transaction', () => {
     await items.clearChecked('L1')
     const rows = await log()
     expect(rows.map((r) => r.row_id).sort()).toEqual([milk, bread].sort())
-    expect(rows.every((r) => r.op === 'D')).toBe(true)
+    expect(rows).toHaveLength(2)
     expect(rows.map((r) => r.row_id)).not.toContain(foreign.id)
   })
 

@@ -26,6 +26,7 @@ describe('list clear checked copy', () => {
   it('words the result and the accessibility label', () => {
     expect(clearedMessage(2)).toBe('Removed 2 items')
     expect(clearedMessage(1)).toBe('Removed 1 item')
+    expect(clearedMessage(0)).toBe('No checked items to remove')
     expect(clearCheckedAccessibilityLabel(1)).toBe('Clear checked. Removes 1 item that is checked')
     expect(clearCheckedAccessibilityLabel(4)).toBe('Clear checked. Removes 4 items that are checked')
   })
