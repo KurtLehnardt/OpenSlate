@@ -83,7 +83,17 @@ const COUNT_LABELS: [keyof BackupCounts, string][] = [
   ['meals', 'meals'],
   ['rewards', 'rewards'],
   ['reward_redemptions', 'redemptions'],
+  ['albums', 'photo albums'],
+  ['media', 'photos and videos'],
 ]
+
+/**
+ * Restore confirm note about photo files. Backups carry photo references only
+ * (lib/db/backup.ts); files the restored data does not name are moved to the
+ * photos trash for 30 days, not deleted (lib/backup/orphan-files.ts).
+ */
+export const RESTORE_PHOTOS_NOTE =
+  'Photos not in this backup are kept for 30 days in case you restore a newer backup.'
 
 export function describeCounts(counts: BackupCounts): string {
   return COUNT_LABELS.map(([key, label]) => `${counts[key] ?? 0} ${label}`).join('\n')
@@ -184,7 +194,7 @@ export async function restoreFlow(deps: RestoreDeps, gate: Gate): Promise<Import
       'Replace all data on this iPad?',
       `This backup from ${formatExportedAt(checked.backup.exportedAt)} contains:\n\n${describeCounts(checked.counts)}\n\n` +
         'Everything currently on this iPad will be replaced. The Security PIN is not part of a backup and will ' +
-        'need to be set again.',
+        `need to be set again.\n\n${RESTORE_PHOTOS_NOTE}`,
       'Replace'
     )
     if (!ok) return null
@@ -219,8 +229,8 @@ export interface EraseDeps extends GateDeps, FlowUi, Required<Pick<EraseOptions,
 }
 
 export const ERASE_CACHES_FAILED =
-  'All data was erased, but some temporary files (backup copies or picked pictures) could not be deleted. ' +
-  'They are removed when iOS clears the cache, or when you delete the app.'
+  'All data was erased, but some files (backup copies, reward pictures or photos) could not be deleted. ' +
+  'They are removed the next time OpenSlate starts.'
 
 export const ERASE_SECURE_FAILED =
   'All data was erased, but the Security PIN could not be removed from this iPad (it may be locked). ' +
@@ -237,7 +247,8 @@ export async function eraseFlow(deps: EraseDeps, opts: { stale: boolean }): Prom
   if (!(await passGate(deps, gate, 'Erase all data'))) return null
   const first = await deps.confirm(
     'Erase all data?',
-    'This deletes every member, event, chore, list, meal, recipe and reward on this iPad, and the Security PIN.',
+    'This deletes every member, event, chore, list, meal, recipe, reward, photo album, photo and video on this ' +
+      'iPad, and the Security PIN.',
     'Continue'
   )
   if (!first) return null

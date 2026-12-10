@@ -9,7 +9,8 @@ vi.mock('expo-secure-store', () => ({
   setItemAsync: async (key: string, value: string) => void secure.store.set(key, value),
 }))
 
-const { backupFlow, eraseFlow, restoreFlow, NOT_ADMIN_TITLE, ERASE_SECURE_FAILED, ERASE_CACHES_FAILED } = await import('./flows')
+const { backupFlow, eraseFlow, restoreFlow, NOT_ADMIN_TITLE, ERASE_SECURE_FAILED, ERASE_CACHES_FAILED, RESTORE_PHOTOS_NOTE } =
+  await import('./flows')
 const { ADMIN_ACCESS_EXPIRED_TITLE } = await import('../pin-guard')
 const { exportJson } = await import('../db/backup')
 const { KV_KEYS, kvGet } = await import('../db/kv')
@@ -108,6 +109,16 @@ describe('restoreFlow', () => {
     ])
     expect(String(ui.confirm.mock.calls[0][1])).toMatch(/1 members/)
     expect(await householdName()).toBe('From backup')
+  })
+
+  it('the restore confirm shows photo counts and says photos not in the backup are kept for 30 days', async () => {
+    await seed()
+    const ui = makeUi({ confirm: [false] })
+    await restoreFlow(restoreDeps(ui, await backupText()), { requireAdmin: true, pin: true })
+    const message = String(ui.confirm.mock.calls[0][1])
+    expect(message).toMatch(/\n0 photo albums\n0 photos and videos\n/)
+    expect(message).toContain(RESTORE_PHOTOS_NOTE)
+    expect(RESTORE_PHOTOS_NOTE).toBe('Photos not in this backup are kept for 30 days in case you restore a newer backup.')
   })
 
   it('runs afterRestore once the data is replaced, and never when the restore is cancelled', async () => {
@@ -286,6 +297,7 @@ describe('eraseFlow', () => {
       'sweep',
     ])
     expect(await householdName()).toBeNull()
+    expect(String(deps.confirm.mock.calls[0][1])).toMatch(/photo album, photo and video/)
   })
 
   it('a denied PIN shows nothing else and erases nothing', async () => {
@@ -383,6 +395,7 @@ describe('eraseFlow temporary files', () => {
     const result = await eraseFlow(deps, { stale: false })
     expect(result?.cachesSwept).toBe(false)
     expect(ui.alert).toHaveBeenCalledWith('Some files remain', ERASE_CACHES_FAILED)
+    expect(ERASE_CACHES_FAILED).toMatch(/removed the next time OpenSlate starts/)
   })
 })
 

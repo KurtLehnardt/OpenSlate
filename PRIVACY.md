@@ -1,6 +1,6 @@
 # OpenSlate Privacy Policy
 
-Effective date: 2026-12-07
+Effective date: 2026-12-09
 
 OpenSlate is an open-source family organizer: calendar, tasks and rewards, lists, meals and recipes. This repository holds two separate products:
 
@@ -42,6 +42,7 @@ You type all of this in yourself. None of it is collected from anywhere else.
 - **Lists:** list names and list items.
 - **Meals and recipes:** meal plan entries, recipe titles, descriptions, ingredients, instructions and tags.
 - **Pantry:** item names, quantities, units, categories and expiry dates.
+- **Photos and albums:** album names, which albums the screensaver shows, and for each photo or video its album, size, length, the date it was taken, an optional caption and its order. The photo and video files are copied into the app's own storage on the device and stay there. They are never uploaded anywhere.
 - **Device settings:** which member is using this device, whether setup is finished, your color theme, when you last made a backup, your notification choices (reminder lead time, daily task summary time, quiet hours), and a random device identifier that is created when the database is created. The identifier is never sent anywhere.
 - **Change bookkeeping:** a local log of which rows changed (table, row id, insert/update/delete, time) with no content. It exists for a future sync feature and is erased with everything else.
 
@@ -90,17 +91,17 @@ The source repository still contains older code from an earlier cloud-based desi
 
 ### Backups
 
-- "Back up now" (Settings, Backup & Restore) writes one JSON file with your household data (everything in the list above except the PIN, the lockout state, notification settings, theme, and the random device identifier) and opens the iOS share sheet. Reward pictures you chose from your device are not included in a backup, only a reference to them, so after a restore on another device, or on this one after Erase all data, those rewards show a default icon. **You** choose where it goes: Files, iCloud Drive, AirDrop, Mail, another app, or nowhere.
+- "Back up now" (Settings, Backup & Restore) writes one JSON file with your household data (everything in the list above except the PIN, the lockout state, notification settings, theme, and the random device identifier) and opens the iOS share sheet. Reward pictures you chose from your device are not included in a backup, only a reference to them, so after a restore on another device, or on this one after Erase all data, those rewards show a default icon. Photos and videos stay on the device and are not in backup files either: a backup holds the albums, captions, dates and file names, but not the pictures, unless you use the "Include photos" option once it is added ([#207](https://github.com/KurtLehnardt/OpenSlate/issues/207), planned). After a restore on another device, those photos show a placeholder. **You** choose where it goes: Files, iCloud Drive, AirDrop, Mail, another app, or nowhere.
 - **The backup file is not encrypted.** It contains names (including children's names), events, tasks and other family information in plain text. Anyone who gets the file can read it. Store and share it carefully.
 - OpenSlate keeps a temporary copy in the app's cache folder while the share sheet is open and deletes it afterwards. Erase all data also sweeps any copy left behind by a crash.
-- "Restore from backup" reads a JSON file you pick and replaces the data on the device. A restore also clears the PIN, so you set it again.
+- "Restore from backup" reads a JSON file you pick and replaces the data on the device. A restore also clears the PIN, so you set it again. Photo and video files on the device that the restored backup does not refer to are not deleted. They are moved to a separate folder in the app's storage and kept for 30 days, in case you restore a newer backup that refers to them, and are then deleted.
 - Your iPhone's own system backups (iCloud Backup or a computer backup) may include the app's data, depending on your iOS settings. That is controlled by Apple and by you, not by OpenSlate.
 - Backup sharing is only offered on iPhone and iPad.
 
 ### Erasing your data, and how long data is kept
 
 - OpenSlate keeps your data until you delete it or delete the app. There is no time limit and no automatic upload.
-- **Erase all data** (Settings, Backup & Restore) deletes every row of every table, the device settings, the local change log, the cached backup copies, every reward picture you chose from your device, all scheduled notifications, and every PIN item in the Keychain (PIN hash, wrong-attempt count, lockout timer, reset notice). The app then returns to setup. In the database only the random device identifier is kept, and it never leaves the device. Notifications already delivered stay in Notification Center until you clear them, and iOS may keep cached copies of reward pictures that came from a web address until you delete the app.
+- **Erase all data** (Settings, Backup & Restore) deletes every row of every table, the device settings, the local change log, the cached backup copies, every reward picture you chose from your device, every photo and video in the app (including those kept after a restore), all scheduled notifications, and every PIN item in the Keychain (PIN hash, wrong-attempt count, lockout timer, reset notice). The app then returns to setup. In the database only the random device identifier is kept, and it never leaves the device. Notifications already delivered stay in Notification Center until you clear them, and iOS may keep cached copies of reward pictures that came from a web address until you delete the app.
 - **Deleting the app** removes the database. iOS can keep Keychain items after an app is deleted, so run **Erase all data** before you delete the app. The app handles this: the first time it starts with a new database, it deletes any OpenSlate PIN items left in the Keychain from an earlier install, and checks that they are gone, before it lets you set a PIN. If the Keychain is locked at that moment, the app retries on the next launch.
 - Backup files you made are yours. Delete them wherever you saved them.
 - Nothing is stored anywhere else, so there is nothing for the developer to delete on your behalf.
