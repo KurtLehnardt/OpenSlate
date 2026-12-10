@@ -87,13 +87,17 @@ transaction. Run this statement on its own, and repeat it until it reports
 
 ```sql
 delete from cron.job_run_details
-where runid in (
+where runid = any(array(
   select runid from cron.job_run_details
   where coalesce(end_time, start_time) < now() - interval '7 days'
   order by runid
   limit 20000
-);
+));
 ```
+
+`runid = any(array(...))` makes the planner collect the batch of ids first and then
+delete them through the primary key on `runid`. The `in (subquery)` form can be
+planned as a join that scans the whole table again on every batch.
 
 Then apply `supabase/migrations/00040_purge_cron_history.sql` (paste the whole file
 into the SQL editor, or run it with `psql -v ON_ERROR_STOP=1 -f`).
