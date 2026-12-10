@@ -171,9 +171,31 @@ describe('completionState (per-member completion of shared tasks)', () => {
 
   it('a shared task is done for the member who completed it and still open for the others', () => {
     const t = { ...shared, isCompletedToday: true, completedTodayBy: ['ann'] }
-    expect(completionState(t, 'ann')).toEqual({ done: true, shared: true, doneCount: 1, total: 2 })
-    expect(completionState(t, 'bo')).toEqual({ done: false, shared: true, doneCount: 1, total: 2 })
+    expect(completionState(t, 'ann')).toEqual({ done: true, shared: true, doneCount: 1, total: 2, canComplete: true })
+    expect(completionState(t, 'bo')).toEqual({ done: false, shared: true, doneCount: 1, total: 2, canComplete: true })
     expect(sharedProgressLabel(completionState(t, 'bo'))).toBe('1 of 2 done')
+  })
+
+  it('a viewer who is not a member sees it done only when every member is, and may not complete it', () => {
+    const t = (by: string[]) => ({ ...shared, isCompletedToday: by.length > 0, completedTodayBy: by })
+    expect(completionState(t(['ann']), 'mom')).toMatchObject({ done: false, doneCount: 1, total: 2, canComplete: false })
+    expect(completionState(t(['ann', 'bo']), 'mom')).toMatchObject({ done: true, doneCount: 2, canComplete: false })
+    // A completion by a non-member (recorded before this rule) is ignored in the count.
+    expect(completionState(t(['mom']), 'mom')).toMatchObject({ done: false, doneCount: 0, canComplete: false })
+    expect(completionState(t(['ann', 'bo']), null)).toMatchObject({ done: true, canComplete: false })
+  })
+
+  it('counts only active members (issue #198): a removed member leaves the total', () => {
+    const t = { ...shared, isCompletedToday: true, completedTodayBy: ['ann'] }
+    expect(completionState(t, 'ann', ['ann', 'bo'])).toMatchObject({ doneCount: 1, total: 2 })
+    // bo removed: one member left, so it is no longer shared and ann's completion finishes it.
+    expect(completionState(t, 'ann', ['ann'])).toEqual({ done: true, shared: false, doneCount: 1, total: 1, canComplete: true })
+    // A completion by the removed member does not count; the viewer sees the others.
+    const three = { assigned_member_id: 'ann', memberIds: ['ann', 'bo', 'cy'], category: null, isCompletedToday: true, completedTodayBy: ['bo'] }
+    expect(completionState(three, 'ann', ['ann', 'cy'])).toMatchObject({ shared: true, doneCount: 0, total: 2, done: false })
+    expect(completionState(three, 'mom', ['ann', 'cy'])).toMatchObject({ doneCount: 0, total: 2, done: false, canComplete: false })
+    // Every member removed: behaves like an unassigned task.
+    expect(completionState(three, 'mom', [])).toMatchObject({ shared: false, canComplete: true, done: true })
   })
 
   it('without a viewer a shared task is done only when every member is; a non-member completion does not count', () => {
@@ -184,7 +206,7 @@ describe('completionState (per-member completion of shared tasks)', () => {
 
   it('single-member and unassigned tasks keep per-task completion', () => {
     const one = { assigned_member_id: 'ann', memberIds: ['ann'], category: null, completedTodayBy: ['bo'] }
-    expect(completionState({ ...one, isCompletedToday: true }, 'ann')).toEqual({ done: true, shared: false, doneCount: 1, total: 1 })
+    expect(completionState({ ...one, isCompletedToday: true }, 'ann')).toEqual({ done: true, shared: false, doneCount: 1, total: 1, canComplete: true })
     expect(completionState({ ...one, isCompletedToday: false }, 'ann').done).toBe(false)
     const none = { assigned_member_id: null, memberIds: [], category: null }
     expect(completionState({ ...none, isCompletedToday: true }, 'bo')).toMatchObject({ done: true, shared: false })

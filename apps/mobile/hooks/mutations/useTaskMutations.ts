@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { householdDayWindow } from '../../lib/taskDay';
+import { completionState } from '../../lib/tasks-segment';
 import { buildTaskPatch } from './taskPatch';
 import type { Task } from '@skylite/shared';
 
@@ -82,11 +83,19 @@ export function useDeleteTask() {
 
 export function useCompleteTask() {
   const queryClient = useQueryClient();
-  const { household, currentMember, timezone } = useHousehold();
+  const { household, currentMember, members, timezone } = useHousehold();
 
   return useMutation({
-    mutationFn: async (task: Task) => {
+    mutationFn: async (task: Task & { memberIds?: readonly string[] | null }) => {
       if (!currentMember) throw new Error('No current member');
+      // A shared task is completed by its own members only (lib/tasks-segment
+      // completionState); the UI hides Mark Done, this is the backstop.
+      const { canComplete } = completionState(
+        { ...task, isCompletedToday: false },
+        currentMember.id,
+        members.map((m) => m.id)
+      );
+      if (!canComplete) throw new Error('Only the members assigned to this task can complete it');
       const repos = await getRepos();
       // stars_earned is the task's current star_value, read inside the insert.
       // onceSinceIso: at most one completion per member and household day, so a

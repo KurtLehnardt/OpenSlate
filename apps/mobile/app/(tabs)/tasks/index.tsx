@@ -31,7 +31,7 @@ import { useCollapsedTaskGroups } from '../../../hooks/useCollapsedTaskGroups';
 import {
   buildTaskListRows,
   groupTasksByCategory,
-  progressViewerId,
+  categoryFilterOptions,
   type TaskListRow,
 } from '../../../lib/tasks-group';
 import type { TaskWithCompletions } from '../../../hooks/queries/useTasksQuery';
@@ -89,23 +89,22 @@ export default function TasksScreen() {
   const cellWidth =
     cols > 1 ? (innerWidth - COLUMN_GAP * (cols - 1)) / cols + bleed * 2 : undefined;
 
-  // Collect unique categories from tasks
-  const categories = useMemo(() => {
-    if (!tasks) return [];
-    const cats = new Set(tasks.map((t) => t.category).filter(Boolean));
-    return Array.from(cats) as string[];
-  }, [tasks]);
+  // Filter chips come from the same grouping as the sections (trimmed,
+  // case-insensitive), so a chip and its section always match.
+  const categories = useMemo(() => (tasks ? categoryFilterOptions(tasks) : []), [tasks]);
 
   const filteredTasks = useMemo(
     () => (tasks ? filterTasks(tasks, activeFilters, currentMember?.id) : []),
     [tasks, activeFilters, currentMember?.id]
   );
 
-  // Sections by category. Counts follow the member filter's view of shared
-  // tasks (lib/tasks-group progressViewerId), else the current member's.
+  // Sections by category. Counts use the same rule as the cards: the current
+  // member's view of completion (lib/tasks-segment completionState), never the
+  // member filter, so a header's done count equals the cards shown done.
+  const activeMemberIds = useMemo(() => members.map((m) => m.id), [members]);
   const groups = useMemo(
-    () => groupTasksByCategory(filteredTasks, progressViewerId(memberFilter, currentMember?.id)),
-    [filteredTasks, memberFilter, currentMember?.id]
+    () => groupTasksByCategory(filteredTasks, currentMember?.id, activeMemberIds),
+    [filteredTasks, currentMember?.id, activeMemberIds]
   );
   const { collapsed, toggle: toggleGroup } = useCollapsedTaskGroups();
   const listRows = useMemo(() => buildTaskListRows(groups, collapsed, cols), [groups, collapsed, cols]);

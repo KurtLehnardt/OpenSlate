@@ -9,7 +9,9 @@
  * task starts each day undone).
  */
 import { DEFAULT_TASK_CATEGORIES } from './chips'
-import { completionState } from './tasks-segment'
+import { categoryKey, cleanCategory, completionState } from './tasks-segment'
+
+export { categoryKey }
 
 type CompletableTask = Parameters<typeof completionState>[0]
 
@@ -30,32 +32,9 @@ export interface TaskGroup<T extends GroupableTask> {
   total: number
 }
 
-export const UNCATEGORISED_KEY = 'none'
+/** Key of the Uncategorised group (what categoryKey gives for no category). */
+export const UNCATEGORISED_KEY = categoryKey(null)
 export const UNCATEGORISED_LABEL = 'Uncategorised'
-
-/** A category as the user typed it, trimmed; null when it is empty or blank. */
-function cleanCategory(category: string | null | undefined): string | null {
-  const c = category?.trim()
-  return c ? c : null
-}
-
-/** Group key: case-insensitive, and never equal to UNCATEGORISED_KEY for a real category. */
-export function categoryKey(category: string | null | undefined): string {
-  const c = cleanCategory(category)
-  return c === null ? UNCATEGORISED_KEY : `c:${c.toLowerCase()}`
-}
-
-/**
- * The member whose view of completion the section counts use: the member
- * picked through a star chip when there is one, else the device's current
- * member (the same person the task cards use), else nobody.
- */
-export function progressViewerId(
-  memberFilter: string | null | undefined,
-  currentMemberId: string | null | undefined,
-): string | null {
-  return memberFilter ?? currentMemberId ?? null
-}
 
 /**
  * Group tasks by category and count each group's done tasks.
@@ -68,19 +47,20 @@ export function progressViewerId(
  * spelling of its first task. A group exists only when it has a task, so there
  * are no empty sections, and no tasks gives no groups.
  *
- * Progress rule: a task counts as done when completionState(task, viewerId)
- * says it is done.
+ * Progress rule: ONE rule for cards and headers. A task counts as done when
+ * completionState(task, viewerId, activeMemberIds) says it is done, with the
+ * viewer being the device's current member (never the member filter), so the
+ * header's done count always equals the number of cards shown done.
  * - Unassigned or single-member task: done when anyone completed it today.
- * - Shared task (several members): done when the viewer completed it, so one
- *   child's tick does not finish it for another. Pass the member filter as
- *   the viewer (progressViewerId) and the header shows that member's view;
- *   with no viewer at all it is done only when every member has completed it.
+ * - Shared task: done for a member viewer when they completed it; for a viewer
+ *   who is not one of its active members, done when every active member is.
  * A shared task counts once toward done and total (not once per member); the
  * card's "1 of 3 done" is its own, finer count.
  */
 export function groupTasksByCategory<T extends GroupableTask & { category: string | null }>(
   tasks: readonly T[],
   viewerId: string | null | undefined,
+  activeMemberIds?: readonly string[] | null,
 ): TaskGroup<T>[] {
   const defaultRank = new Map<string, number>(DEFAULT_TASK_CATEGORIES.map((c, i) => [c.toLowerCase(), i]))
   const byKey = new Map<string, TaskGroup<T>>()
@@ -96,7 +76,7 @@ export function groupTasksByCategory<T extends GroupableTask & { category: strin
     }
     group.tasks.push(task)
     group.total += 1
-    if (completionState(task, viewerId).done) group.done += 1
+    if (completionState(task, viewerId, activeMemberIds).done) group.done += 1
   }
 
   const rank = (g: TaskGroup<T>): number => {
@@ -121,12 +101,27 @@ export function groupProgressFraction(group: Pick<TaskGroup<GroupableTask>, 'don
   return group.total === 0 ? 0 : Math.min(1, Math.max(0, group.done / group.total))
 }
 
-/** Accessibility label of a section header: title, progress, and what a tap does. */
+/** Accessibility label of a section header: title, progress, and "collapsed" when it is. */
 export function groupHeaderA11yLabel(
   group: Pick<TaskGroup<GroupableTask>, 'label' | 'done' | 'total'>,
   collapsed: boolean,
 ): string {
-  return `${group.label}, ${groupProgressLabel(group)}, ${collapsed ? 'collapsed' : 'expanded'}`
+  // "expanded" is left out: the header's accessibilityState.expanded makes the
+  // screen reader announce it, so the label only names the collapsed state.
+  return `${group.label}, ${groupProgressLabel(group)}${collapsed ? ', collapsed' : ''}`
+}
+
+/**
+ * The categories for the filter bar, built from the same grouping as the
+ * sections (so chips and sections always agree on spelling, case and order):
+ * default categories, then custom A to Z. Uncategorised has no chip.
+ */
+export function categoryFilterOptions<T extends GroupableTask & { category: string | null }>(
+  tasks: readonly T[],
+): string[] {
+  return groupTasksByCategory(tasks, null)
+    .filter((g) => g.category !== null)
+    .map((g) => g.label)
 }
 
 // --- collapsed sections -----------------------------------------------------

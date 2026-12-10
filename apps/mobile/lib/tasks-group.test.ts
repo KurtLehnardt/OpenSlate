@@ -8,11 +8,10 @@ import {
   groupProgressLabel,
   groupTasksByCategory,
   parseCollapsed,
-  progressViewerId,
   serializeCollapsed,
   toggleCollapsed,
 } from './tasks-group'
-import { filterTasks } from './tasks-segment'
+import { completionState, filterTasks } from './tasks-segment'
 
 interface T {
   id: string
@@ -129,12 +128,15 @@ describe('groupTasksByCategory: progress', () => {
       expect(summary(groupTasksByCategory(tasks, null))).toEqual([['Chores', 1, 2]])
     })
 
-    it('follows the member filter: the filtered member is the viewer', () => {
-      const tasks = [shared(['m2']), shared(['m1'])]
-      const viewer = progressViewerId('m2', 'm1')
-      expect(viewer).toBe('m2')
-      expect(summary(groupTasksByCategory(tasks, viewer))).toEqual([['Chores', 1, 2]])
-      expect(summary(groupTasksByCategory(tasks, progressViewerId(null, 'm1')))).toEqual([['Chores', 1, 2]])
+    it('a parent who is not a member sees a shared task done only when all members are', () => {
+      const tasks = [shared(['m1', 'm2', 'm3']), shared(['m1']), shared([])]
+      expect(summary(groupTasksByCategory(tasks, 'mom'))).toEqual([['Chores', 1, 3]])
+    })
+
+    it('counts only active members: a removed member does not hold the count down', () => {
+      const tasks = [shared(['m1', 'm2'])]
+      expect(summary(groupTasksByCategory(tasks, 'mom', ['m1', 'm2', 'm3']))).toEqual([['Chores', 0, 1]])
+      expect(summary(groupTasksByCategory(tasks, 'mom', ['m1', 'm2']))).toEqual([['Chores', 1, 1]])
     })
   })
 
@@ -147,22 +149,45 @@ describe('groupTasksByCategory: progress', () => {
       task({ category: null, assigned_member_id: 'm2' }),
     ]
 
-    it("counts only the filtered member's tasks, plus unassigned ones", () => {
+    it("counts only the filtered member's tasks, plus unassigned ones, in the current member's view", () => {
       const filtered = filterTasks(tasks, { filter: 'all', memberId: 'm1' }, 'm9')
-      expect(summary(groupTasksByCategory(filtered, progressViewerId('m1', 'm9')))).toEqual([['Chores', 1, 3]])
+      // m9 is not a member: the shared task is not done until both are.
+      expect(summary(groupTasksByCategory(filtered, 'm9'))).toEqual([['Chores', 1, 3]])
     })
 
-    it('uses the filter for the second member too', () => {
-      const filtered = filterTasks(tasks, { filter: 'all', memberId: 'm2' }, 'm9')
-      expect(summary(groupTasksByCategory(filtered, progressViewerId('m2', 'm9')))).toEqual([
-        ['Chores', 2, 3],
+    it('does not change a card or header when the filter picks another member', () => {
+      const filtered = filterTasks(tasks, { filter: 'all', memberId: 'm2' }, 'm1')
+      // Viewer m1 (current member) has not completed the shared task: 1 done (m2's own task is done).
+      expect(summary(groupTasksByCategory(filtered, 'm1'))).toEqual([
+        ['Chores', 1, 3],
         ['Uncategorised', 0, 1],
       ])
     })
 
-    it('narrows to one group under a category filter', () => {
-      const filtered = filterTasks(tasks, { filter: 'Chores', memberId: null }, 'm1')
-      expect(summary(groupTasksByCategory(filtered, 'm1'))).toEqual([['Chores', 2, 4]])
+    it('narrows to one group under a category filter, matching trimmed and case-insensitively', () => {
+      const withCase = [...tasks, task({ category: ' chores ', assigned_member_id: 'm1' })]
+      const filtered = filterTasks(withCase, { filter: 'Chores', memberId: null }, 'm1')
+      expect(summary(groupTasksByCategory(filtered, 'm1'))).toEqual([['Chores', 2, 5]])
+    })
+  })
+
+  describe('header count equals the cards shown done', () => {
+    const viewers = ['m1', 'm2', 'm3', 'mom', null]
+    const tasks = [
+      task({ category: 'Chores', isCompletedToday: true }),
+      task({ category: 'Chores', assigned_member_id: 'm1' }),
+      task({ category: 'Chores', memberIds: ['m1', 'm2'], completedTodayBy: ['m1'], isCompletedToday: true }),
+      task({ category: 'Chores', memberIds: ['m1', 'm2'], completedTodayBy: ['m1', 'm2'], isCompletedToday: true }),
+      task({ category: 'Home', memberIds: ['m2', 'm3', 'gone'], completedTodayBy: ['m2', 'm3'], isCompletedToday: true }),
+      task({ category: null, memberIds: ['m3', 'm1'], completedTodayBy: ['m3'], isCompletedToday: true }),
+    ]
+    const active = ['m1', 'm2', 'm3']
+
+    it.each(viewers)('for viewer %s', (viewer) => {
+      for (const g of groupTasksByCategory(tasks, viewer, active)) {
+        const cardsDone = g.tasks.filter((t) => completionState(t, viewer, active).done).length
+        expect(g.done).toBe(cardsDone)
+      }
     })
   })
 
@@ -200,7 +225,7 @@ describe('progress text', () => {
   })
 
   it('announces title, progress and state', () => {
-    expect(groupHeaderA11yLabel(g, false)).toBe('Chores, 2 of 5 done, expanded')
+    expect(groupHeaderA11yLabel(g, false)).toBe('Chores, 2 of 5 done')
     expect(groupHeaderA11yLabel(g, true)).toBe('Chores, 2 of 5 done, collapsed')
   })
 

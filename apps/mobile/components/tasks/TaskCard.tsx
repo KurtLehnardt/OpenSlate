@@ -8,7 +8,7 @@ import { useHousehold } from '../../contexts/HouseholdContext';
 import { useCompleteTask, useDeleteTask } from '../../hooks/mutations/useTaskMutations';
 import { useAppTheme, type Palette } from '../../theme';
 import { assignedIds, joinNames, membersFor } from '../../lib/member-assign';
-import { completionState, sharedProgressLabel } from '../../lib/tasks-segment';
+import { assignedToHint, completionState, sharedProgressLabel } from '../../lib/tasks-segment';
 import { MemberAvatarStack } from '../household/MemberAvatarStack';
 
 /** Stars rendered as icons before falling back to a "xN" multiplier. */
@@ -41,8 +41,16 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
   const assignedMember = assigned[0];
   // Shared tasks (several members) are completed per member: one child's tick
   // must not block the others (lib/tasks-segment completionState).
-  const completion = completionState(task, currentMember?.id);
+  const activeIds = React.useMemo(() => members.map((m) => m.id), [members]);
+  const completion = completionState(task, currentMember?.id, activeIds);
   const done = completion.done;
+  // A viewer who is not a member of a shared task may not complete it: no
+  // Mark Done, no swipe action, and the card says who it is assigned to.
+  const canComplete = completion.canComplete;
+  const activeAssigned = React.useMemo(
+    () => assigned.filter((m) => activeIds.includes(m.id)),
+    [assigned, activeIds]
+  );
 
   /**
    * Idempotent. Both the swipe gesture (`onSwipeableOpen`) and the revealed
@@ -50,7 +58,7 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
    * swiping open then tapping awarded the stars twice.
    */
   const handleComplete = useCallback(() => {
-    if (isCompleting.current || completeTask.isPending || done) return;
+    if (isCompleting.current || completeTask.isPending || done || !canComplete) return;
     isCompleting.current = true;
 
     // Fire-and-forget: a rejected haptic must never block the mutation.
@@ -70,7 +78,7 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
       },
     });
     swipeableRef.current?.close();
-  }, [completeTask, task, starAnim, done]);
+  }, [completeTask, task, starAnim, done, canComplete]);
 
   const handleDelete = useCallback(() => {
     Alert.alert('Delete Task', `Are you sure you want to delete "${task.title}"?`, [
@@ -80,7 +88,7 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
   }, [deleteTask, task.id, task.title]);
 
   const handlePress = useCallback(() => {
-    const options = done
+    const options = done || !canComplete
       ? ['Edit', 'Delete', 'Cancel']
       : ['Mark Done', 'Edit', 'Delete', 'Cancel'];
     const cancelIndex = options.length - 1;
@@ -100,7 +108,7 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
     } else {
       // Android: use Alert as a simple action menu
       const buttons = [];
-      if (!done) {
+      if (!done && canComplete) {
         buttons.push({ text: 'Mark Done', onPress: handleComplete });
       }
       buttons.push({ text: 'Edit', onPress: () => onEdit?.(task) });
@@ -108,7 +116,7 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
       buttons.push({ text: 'Cancel', style: 'cancel' as const });
       Alert.alert(task.title, undefined, buttons);
     }
-  }, [task, onEdit, handleComplete, handleDelete]);
+  }, [task, onEdit, handleComplete, handleDelete, done, canComplete]);
 
   const renderRightActions = useCallback(
     () => (
@@ -141,12 +149,13 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
     `${starValue} star${starValue !== 1 ? 's' : ''}`,
     done ? 'completed today' : 'not completed',
     ...(completion.shared ? [sharedProgressLabel(completion)] : []),
+    ...(!canComplete ? [assignedToHint(activeAssigned.map((m) => m.name))] : []),
   ].join(', ');
 
   return (
     <Swipeable
       ref={swipeableRef}
-      renderRightActions={done ? undefined : renderRightActions}
+      renderRightActions={done || !canComplete ? undefined : renderRightActions}
       overshootRight={false}
       onSwipeableOpen={(direction) => {
         if (direction === 'right') handleComplete();
@@ -206,6 +215,7 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
             </View>
           )}
           {completion.shared && <Text style={styles.progress}>{sharedProgressLabel(completion)}</Text>}
+          {!canComplete && <Text style={styles.progress}>{assignedToHint(activeAssigned.map((m) => m.name))}</Text>}
         </View>
       </TouchableOpacity>
     </Swipeable>

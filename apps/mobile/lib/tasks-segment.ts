@@ -70,6 +70,18 @@ export function buildStarChips(
   }))
 }
 
+/** A category as the user typed it, trimmed; null when it is empty or blank. */
+export function cleanCategory(category: string | null | undefined): string | null {
+  const c = category?.trim()
+  return c ? c : null
+}
+
+/** Category identity: trimmed and case-insensitive, so "Chores" and "chores " are one category. */
+export function categoryKey(category: string | null | undefined): string {
+  const c = cleanCategory(category)
+  return c === null ? 'none' : `c:${c.toLowerCase()}`
+}
+
 /** Filter bar selection: 'mine', 'all' or a category name. */
 export type TaskFilter = 'mine' | 'all' | string
 
@@ -119,25 +131,40 @@ function hasMember(t: FilterableTask, memberId: string): boolean {
 export interface CompletionState {
   /** True when the card should read as done for the viewer and offer no "Mark Done". */
   done: boolean
-  /** True for a task with several members: each completes it separately. */
+  /** True for a task with several (active) members: each completes it separately. */
   shared: boolean
-  /** Shared tasks: how many of its members are done today, and of how many. */
+  /** Shared tasks: how many of its active members are done today, and of how many. */
   doneCount: number
   total: number
+  /**
+   * False for a shared task when the viewer is not one of its active members:
+   * they may not complete it (see completionState). True for every other task.
+   */
+  canComplete: boolean
 }
 
 /**
  * Today's completion state of a task as the viewer (the device's current
- * member) sees it.
+ * member) sees it. The task cards, the Tasks section headers and the task
+ * detail screen all use this one function, so they always agree.
  *
- * - A task with no member or one member: done when anyone completed it today
- *   (unchanged behaviour).
- * - A task with several members (schema v4): each member completes it
- *   separately and earns its stars once per household day; the repo already
- *   allows one completion per member per day (tasks.complete onceSinceIso).
- *   It is done for the viewer when the viewer completed it, so one child's
- *   tick never blocks the others. Without a viewer it is done only when every
- *   member is.
+ * Members: only ACTIVE members count (issue #198). `activeMemberIds` is the
+ * household's active member list (soft-deleted members are not in it); a task
+ * member outside it is ignored. Omit it to count every listed member. A task
+ * whose members were all removed behaves like an unassigned task.
+ *
+ * - No member or one member: done when anyone completed it today. Anyone may
+ *   complete it (unchanged behaviour).
+ * - Several members (schema v4): each member completes it separately and earns
+ *   its stars once per household day (tasks.complete onceSinceIso).
+ *   - Viewer is one of the members: done when the viewer completed it, so one
+ *     child's tick never blocks the others.
+ *   - Viewer is NOT a member (for example a parent's profile, or no viewer):
+ *     the task is done only when every active member is done, and the viewer
+ *     may not complete it (canComplete is false; the card hides Mark Done and
+ *     says who it is assigned to). A non-member completion would earn stars
+ *     without changing the count, so it is not allowed. Completions already
+ *     recorded by non-members are ignored in the count.
  *
  * `completedTodayBy` lists the members with a completion in the current
  * household day.
@@ -145,15 +172,32 @@ export interface CompletionState {
 export function completionState(
   task: FilterableTask & { isCompletedToday: boolean; completedTodayBy?: readonly string[] | null },
   viewerId: string | null | undefined,
+  activeMemberIds?: readonly string[] | null,
 ): CompletionState {
-  const ids = assignedIds(task, task.assigned_member_id)
+  const all = assignedIds(task, task.assigned_member_id)
+  const active = activeMemberIds ? new Set(activeMemberIds) : null
+  const ids = active ? all.filter((id) => active.has(id)) : all
   if (ids.length <= 1) {
-    return { done: task.isCompletedToday, shared: false, doneCount: task.isCompletedToday ? 1 : 0, total: ids.length }
+    return {
+      done: task.isCompletedToday,
+      shared: false,
+      doneCount: task.isCompletedToday ? 1 : 0,
+      total: ids.length,
+      canComplete: true,
+    }
   }
   const by = new Set(task.completedTodayBy ?? [])
   const doneCount = ids.filter((id) => by.has(id)).length
-  const done = viewerId ? by.has(viewerId) : doneCount === ids.length
-  return { done, shared: true, doneCount, total: ids.length }
+  const viewerIsMember = !!viewerId && ids.includes(viewerId)
+  const done = viewerIsMember ? by.has(viewerId) : doneCount === ids.length
+  return { done, shared: true, doneCount, total: ids.length, canComplete: viewerIsMember }
+}
+
+/** "Assigned to Ann and Ben": hint for a viewer who may not complete a shared task. */
+export function assignedToHint(names: readonly string[]): string {
+  if (names.length === 0) return ''
+  const joined = names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+  return `Assigned to ${joined}`
 }
 
 /** "1 of 3 done" for a shared task's card and its accessibility label. */
@@ -169,7 +213,10 @@ export function filterTasks<T extends FilterableTask>(
 ): T[] {
   let out = tasks.slice()
   if (state.filter === 'mine') out = out.filter((t) => !!currentMemberId && hasMember(t, currentMemberId))
-  else if (state.filter !== 'all') out = out.filter((t) => t.category === state.filter)
+  else if (state.filter !== 'all') {
+    const key = categoryKey(state.filter)
+    out = out.filter((t) => categoryKey(t.category) === key)
+  }
   const memberId = state.memberId
   if (memberId) out = out.filter((t) => hasMember(t, memberId))
   return out
