@@ -9,7 +9,7 @@ describe('overlayWiring', () => {
 })
 
 describe('SCREENSAVER_MODAL_PROPS', () => {
-  it('is a transparent full-screen fade Modal, so it sits above sheets and the PIN prompt', () => {
+  it('is a transparent full-screen fade Modal over the navigation content (not over other modals: those block it)', () => {
     expect(SCREENSAVER_MODAL_PROPS).toMatchObject({
       transparent: true,
       animationType: 'fade',

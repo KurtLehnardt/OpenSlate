@@ -4,6 +4,7 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake'
 import { logError } from '../lib/logger'
 import { createIdleStore, type IdleSnapshot, type IdleStore } from '../lib/screensaver/idle'
 import { isWithinAllowedHours } from '../lib/screensaver/hours'
+import { presentation } from '../lib/screensaver/presented'
 import { idleTimeoutMs, type ScreensaverSettings } from '../lib/screensaver/settings'
 
 /** The expo-keep-awake tag: ours only, so other users of the module are not switched off by us. */
@@ -38,7 +39,8 @@ export function useIdle(settings: ScreensaverSettings, tz: string): UseIdle {
       getConfig: (at) => ({
         timeoutMs: idleTimeoutMs(configRef.current.settings),
         allowed: isWithinAllowedHours(configRef.current.settings, at, configRef.current.tz),
-        blocked: false,
+        // A sheet, a Modal or a modal route is up: no idle, no keep-awake (lib/screensaver/presented.ts).
+        blocked: presentation.isBlocked(),
       }),
     })
   )
@@ -65,6 +67,9 @@ export function useIdle(settings: ScreensaverSettings, tz: string): UseIdle {
     return () => sub.remove()
   }, [store])
 
+  // A presentation coming or going changes the answer now, not at the next tick.
+  useEffect(() => presentation.subscribe(() => store.dispatch('tick')), [store])
+
   // Typing is activity, and nothing goes idle while the keyboard is up.
   useEffect(() => {
     const show = Keyboard.addListener('keyboardDidShow', () => store.dispatch('keyboardShow'))
@@ -75,8 +80,8 @@ export function useIdle(settings: ScreensaverSettings, tz: string): UseIdle {
     }
   }, [store])
 
-  // Hold the screen on only while the store says so: screensaver enabled, app in the foreground and the hour
-  // inside the allowed window. Outside it the normal Auto-Lock runs (battery).
+  // Hold the screen on only while the store says so: screensaver enabled, app in the foreground and nothing
+  // presented (a presented sheet means normal Auto-Lock). The allowed hours do not matter, only the overlay's.
   const keepAwake = snapshot.keepAwake
   useEffect(() => {
     if (!keepAwake) return

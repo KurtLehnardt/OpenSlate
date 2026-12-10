@@ -2,11 +2,15 @@
  * How the overlay is put on screen, as data, so the wiring can be tested
  * without React Native.
  *
- * The overlay is a React Native Modal, not an absolutely positioned View. A
- * View in the app tree sits UNDER every native modal and RN Modal (the PIN
- * prompt, the member picker, form sheets), which would leave a sheet visible
- * over a "screensaver". A transparent over-full-screen Modal is presented
- * above them.
+ * The overlay is a React Native Modal, not an absolutely positioned View, so
+ * it covers the navigation content and the tab bar (a View in the app tree
+ * would sit under native stack headers and sheets' presenting controllers).
+ *
+ * It is NOT presented over other modals. iOS presents one modal view
+ * controller at a time and refuses a second, so while a sheet, another RN
+ * Modal or a modal route is up the idle machine is blocked and the overlay is
+ * never shown (lib/screensaver/presented.ts). Conversely, something asking to
+ * present while the overlay is up dismisses the overlay first.
  *
  * A Modal is its own native window, so touches inside it do NOT reach the
  * root view's onTouchStartCapture (components/display/ScreensaverProvider).

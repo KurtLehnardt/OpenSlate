@@ -1,3 +1,4 @@
+import { usePresented } from '../../hooks/usePresented';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, Modal, ActivityIndicator, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -41,6 +42,7 @@ interface Props {
  * scrolling column in a page sheet.
  */
 export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
+  const modalVisible = usePresented(visible);
   const { accent, colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { breakpoint } = useBreakpoint();
@@ -212,7 +214,7 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
 
   return (
     <Modal
-      visible={visible}
+      visible={modalVisible}
       animationType="slide"
       presentationStyle={wide ? 'fullScreen' : 'pageSheet'}
       onRequestClose={close}

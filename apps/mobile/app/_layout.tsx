@@ -15,6 +15,7 @@ import { useRewardImageSweep } from '../hooks/useRewardImageSweep'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 import { PinPromptHost } from '../components/PinPromptHost'
 import { ScreensaverProvider } from '../components/display/ScreensaverProvider'
+import { presentation } from '../lib/screensaver/presented'
 import { MemberPickerSheet } from '../components/household/MemberPickerSheet'
 import { needsMemberPicker } from '../lib/household/current-member'
 import { logError, logWarn } from '../lib/logger'
@@ -122,7 +123,9 @@ function RootLayoutInner() {
     const responseListener = Notifications.addNotificationResponseReceivedListener((response) => {
       if (!readyRef.current) return
       const target = routeTap(response)
-      if (target) router.push(target as never)
+      // A deep link can open a modal route, which iOS refuses while the screensaver overlay is up: that
+      // request takes the overlay down first and navigates after it is gone.
+      if (target) presentation.requestPresent(() => router.push(target as never))
     })
     return () => {
       responseListener.remove()
@@ -139,7 +142,7 @@ function RootLayoutInner() {
     try {
       const target = routeTap(Notifications.getLastNotificationResponse())
       Notifications.clearLastNotificationResponse()
-      if (target) router.push(target as never)
+      if (target) presentation.requestPresent(() => router.push(target as never))
     } catch (err) {
       logError('notifications', err, { step: 'cold-start-response' })
     }

@@ -1,3 +1,4 @@
+import { usePresented } from '../../hooks/usePresented'
 import React, { useMemo, useState } from 'react'
 import {
   View,
@@ -40,6 +41,7 @@ interface AddMemberModalProps {
  * role. No account, invite or email is involved.
  */
 export function AddMemberModal({ visible, onClose, onAdded }: AddMemberModalProps) {
+  const modalVisible = usePresented(visible)
   const { household, members } = useHousehold()
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
@@ -99,7 +101,7 @@ export function AddMemberModal({ visible, onClose, onAdded }: AddMemberModalProp
   }
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={handleClose}>
+    <Modal visible={modalVisible} animationType="slide" presentationStyle="pageSheet" onRequestClose={handleClose}>
       <View style={styles.container}>
         <View style={styles.header}>
           <TouchableOpacity

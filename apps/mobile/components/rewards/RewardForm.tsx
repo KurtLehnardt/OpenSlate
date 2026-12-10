@@ -1,3 +1,4 @@
+import { usePresented } from '../../hooks/usePresented'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   View,
@@ -73,6 +74,7 @@ type Choice =
  * form behind the parental lock; there is no server-side admin check locally.
  */
 export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
+  const modalVisible = usePresented(visible)
   const { household } = useHousehold()
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
@@ -212,7 +214,7 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
 
   return (
     <Modal
-      visible={visible}
+      visible={modalVisible}
       animationType="slide"
       presentationStyle="pageSheet"
       onRequestClose={handleCancel}
