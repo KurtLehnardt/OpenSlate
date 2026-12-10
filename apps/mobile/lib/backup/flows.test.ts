@@ -461,7 +461,11 @@ describe('backupFlow', () => {
     const deps = backupDeps(true)
     expect(await backupFlow(deps)).toBe(false)
     expect(deps.writeFile).not.toHaveBeenCalled()
-    const message = String(deps.alert.mock.calls[0][1])
-    expect(message).toMatch(/^This backup could not be restored, so it was not made \(This backup is damaged: a photo caption is longer than 500 characters\)/)
+    expect(deps.alert).toHaveBeenCalledWith(
+      'Backup failed',
+      expect.stringMatching(
+        /^This backup could not be restored, so it was not made \(This backup is damaged: a photo caption is longer than 500 characters\)/
+      )
+    )
   })
 })
