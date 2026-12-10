@@ -1,0 +1,160 @@
+/** The import orchestration on real SQL (node driver) with a fake file store. */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { runMigrations } from './db/migrations'
+import { createRepos } from './db/repos'
+import { openNodeDriver } from './db/testing/node-driver'
+import type { Repos } from './db/repos/types'
+import { runPhotoImport, type PhotoImportDeps } from './photo-import-run'
+import type { PickedAsset } from './photo-import'
+import { MAX_MEDIA_ITEMS } from './media'
+
+vi.mock('react-native-get-random-values', () => ({}))
+
+let db: ReturnType<typeof openNodeDriver>
+let repos: Repos
+let files: Set<string>
+let discarded: string[]
+let released: string[]
+let seq: number
+
+const deps = (over: Partial<PhotoImportDeps> = {}): PhotoImportDeps => ({
+  newId: () => `id${++seq}`,
+  readSize: async () => ({ width: 800, height: 600 }),
+  storeFile: (_src, name) => {
+    files.add(name)
+    return name
+  },
+  deleteFile: (name) => files.delete(name),
+  discardTemp: (uri) => void discarded.push(uri),
+  countExisting: async () => (await repos.media.list('h1')).length,
+  createRow: (input) => repos.media.create(input),
+  ...over,
+})
+
+const pick = (n: number, over: Partial<PickedAsset> = {}): PickedAsset[] =>
+  Array.from({ length: n }, (_, i) => ({ uri: `file:///cache/${i}.jpg`, fileName: `p${i}.jpg`, width: 4000, height: 3000, ...over }))
+
+beforeEach(async () => {
+  db = openNodeDriver()
+  await runMigrations(db)
+  released = []
+  repos = createRepos(db, { releaseMediaFile: (n) => void released.push(n) })
+  await db.exec(`INSERT INTO households (id, name) VALUES ('h1', 'Home');`)
+  files = new Set()
+  discarded = []
+  seq = 0
+})
+afterEach(() => db.close())
+
+describe('runPhotoImport', () => {
+  it('copies each file, saves each row in the album with size and date, and discards the temp copies', async () => {
+    const album = await repos.albums.create({ household_id: 'h1', title: 'Trip' })
+    const progress: Array<[number, number]> = []
+    const assets = pick(3).map((a, i) => ({ ...a, exif: { DateTimeOriginal: `2026:12:0${i + 1} 10:00:00`, OffsetTimeOriginal: '+00:00' } }))
+    const r = await runPhotoImport(deps(), assets, { householdId: 'h1', albumId: album.id, onProgress: (d, t) => progress.push([d, t]) })
+    expect(r).toEqual({ imported: 3, total: 3, skipped: [], cancelled: false })
+    const rows = await repos.media.list('h1', { albumId: album.id })
+    expect(rows.map((m) => m.file_name)).toEqual(['id1.jpg', 'id2.jpg', 'id3.jpg'])
+    expect(rows[0]).toMatchObject({ width: 4000, height: 3000, taken_at: '2026-12-01T10:00:00.000Z', type: 'photo', album_id: album.id })
+    expect([...files]).toEqual(['id1.jpg', 'id2.jpg', 'id3.jpg'])
+    expect(discarded).toHaveLength(3)
+    expect(progress[0]).toEqual([0, 3])
+    expect(progress.at(-1)).toEqual([3, 3])
+  })
+
+  it('imports into no album and reads a missing size', async () => {
+    const r = await runPhotoImport(deps(), pick(1, { width: 0, height: 0 }), { householdId: 'h1', albumId: null })
+    expect(r.imported).toBe(1)
+    expect(await repos.media.list('h1', { albumId: null })).toEqual([expect.objectContaining({ width: 800, height: 600 })])
+  })
+
+  it('skips an oversize photo, one that cannot be sized, and keeps going', async () => {
+    const assets = [...pick(1, { width: 5000, height: 100, fileName: 'big.jpg' }), ...pick(1, { fileName: 'ok.jpg' })]
+    const r = await runPhotoImport(deps({ readSize: async () => { throw new Error('nope') } }), [...assets, { uri: 'file:///x.jpg', fileName: 'nosize.jpg' }], {
+      householdId: 'h1',
+      albumId: null,
+    })
+    expect(r.imported).toBe(1)
+    expect(r.skipped.map((s) => s.label)).toEqual(['big.jpg', 'nosize.jpg'])
+    expect(files.size).toBe(1)
+  })
+
+  it('deletes the copied file when the row cannot be saved, and carries on', async () => {
+    let n = 0
+    const r = await runPhotoImport(
+      deps({
+        createRow: async (input) => {
+          if (++n === 2) throw new Error('disk full')
+          return repos.media.create(input)
+        },
+      }),
+      pick(3),
+      { householdId: 'h1', albumId: null }
+    )
+    expect(r.imported).toBe(2)
+    expect(r.skipped).toEqual([{ label: 'p1.jpg', reason: 'disk full' }])
+    expect([...files].sort()).toEqual(['id1.jpg', 'id3.jpg'])
+    expect((await repos.media.list('h1')).map((m) => m.file_name).sort()).toEqual(['id1.jpg', 'id3.jpg'])
+  })
+
+  it('deletes a half-copied file when the copy fails', async () => {
+    const r = await runPhotoImport(
+      deps({
+        storeFile: (_s, name) => {
+          files.add(name)
+          throw new Error('copy failed')
+        },
+      }),
+      pick(1),
+      { householdId: 'h1', albumId: null }
+    )
+    expect(r.imported).toBe(0)
+    expect(files.size).toBe(0)
+    expect(await repos.media.list('h1')).toEqual([])
+  })
+
+  it('stops on Cancel, keeping what was added', async () => {
+    let done = 0
+    const r = await runPhotoImport(deps(), pick(5), {
+      householdId: 'h1',
+      albumId: null,
+      onProgress: (d) => void (done = d),
+      isCancelled: () => done >= 2,
+    })
+    expect(r).toMatchObject({ imported: 2, total: 5, cancelled: true })
+    expect(await repos.media.list('h1')).toHaveLength(2)
+    expect(discarded).toHaveLength(5)
+  })
+
+  it('respects the 20,000 item cap', async () => {
+    const r = await runPhotoImport(deps({ countExisting: async () => MAX_MEDIA_ITEMS - 1 }), pick(3), { householdId: 'h1', albumId: null })
+    expect(r.imported).toBe(1)
+    expect(r.skipped).toHaveLength(2)
+  })
+
+  it('never lets a row name an unsafe file', async () => {
+    const r = await runPhotoImport(deps({ newId: () => '../evil' }), pick(1), { householdId: 'h1', albumId: null })
+    expect(r.imported).toBe(0)
+    expect(files.size).toBe(0)
+  })
+})
+
+describe('deleting through the repos releases the file after commit', () => {
+  it('releases the file names of deleted photos and of an album deleted with its photos', async () => {
+    const album = await repos.albums.create({ household_id: 'h1', title: 'A' })
+    await runPhotoImport(deps(), pick(3), { householdId: 'h1', albumId: album.id })
+    const [first] = await repos.media.list('h1', { albumId: album.id })
+    expect(await repos.media.removeMany([first.id])).toBe(1)
+    expect(released).toEqual([first.file_name])
+    await repos.albums.remove(album.id, { deleteMedia: true })
+    expect(released).toHaveLength(3)
+    expect(await repos.media.list('h1')).toEqual([])
+  })
+  it('keeps the photos when an album is deleted without deleteMedia', async () => {
+    const album = await repos.albums.create({ household_id: 'h1', title: 'A' })
+    await runPhotoImport(deps(), pick(2), { householdId: 'h1', albumId: album.id })
+    await repos.albums.remove(album.id)
+    expect(released).toEqual([])
+    expect(await repos.media.list('h1', { albumId: null })).toHaveLength(2)
+  })
+})

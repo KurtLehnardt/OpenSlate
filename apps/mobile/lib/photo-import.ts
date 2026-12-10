@@ -1,0 +1,261 @@
+/**
+ * Importing photos from the photo library (issue #176), pure helpers.
+ *
+ * The system picker hands back temporary copies; each one is checked here,
+ * then copied into <documents>/photos under a generated name
+ * (lib/photo-import-run.ts). Nothing in this file touches the file system.
+ */
+import { imageExtensionOf } from './reward-image'
+import { MAX_MEDIA_ITEMS, PHOTO_EXTENSIONS, isIsoUtc, toTakenAt } from './media'
+
+/** Most photos one pick can add. The picker enforces it and the plan checks it again. */
+export const MAX_IMPORT_BATCH = 50
+
+/**
+ * Longest side, in pixels, an imported photo may have. The same limit reward
+ * pictures use. A bigger photo is refused, not shrunk: expo-image-manipulator
+ * is not part of the app, and a refused photo is better than a silent copy
+ * that is slow to draw and uses memory (a 4096 px photo is about 64 MB decoded).
+ */
+export const MAX_PHOTO_SIDE = 4096
+
+/** What the picker reports about one chosen item (a subset of ImagePickerAsset). */
+export interface PickedAsset {
+  uri: string
+  fileName?: string | null
+  mimeType?: string | null
+  type?: string | null
+  width?: number | null
+  height?: number | null
+  exif?: Record<string, unknown> | null
+}
+
+/** A picked photo that passed the checks and is ready to copy. */
+export interface ImportItem {
+  uri: string
+  /** Lower-case extension of the stored file ('jpeg' becomes 'jpg'). */
+  ext: string
+  width: number
+  height: number
+  /** ISO-8601 UTC, or null when the photo carries no usable date. */
+  takenAt: string | null
+  /** Shown in messages: the original file name, else 'Photo n'. */
+  label: string
+}
+
+export interface SkippedItem {
+  label: string
+  reason: string
+}
+
+const MIME_EXTENSION: Readonly<Record<string, string>> = {
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/png': 'png',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+  'image/heic': 'heic',
+  'image/heif': 'heif',
+}
+
+/** The photo extension for a picked item (file name first, then MIME type, then the uri), or null. */
+export function photoExtensionOf(asset: Pick<PickedAsset, 'fileName' | 'mimeType' | 'uri'>): string | null {
+  const known = (e: string | null | undefined): string | null => {
+    const v = e?.toLowerCase() ?? null
+    if (!v || !(PHOTO_EXTENSIONS as readonly string[]).includes(v)) return null
+    return v === 'jpeg' ? 'jpg' : v
+  }
+  const fromName = known(asset.fileName ? imageExtensionOf(asset.fileName) : null)
+  if (fromName) return fromName
+  const fromMime = known(asset.mimeType ? MIME_EXTENSION[asset.mimeType.toLowerCase()] : null)
+  if (fromMime) return fromMime
+  return known(imageExtensionOf(asset.uri.split(/[?#]/)[0]))
+}
+
+export type SizeDecision = { action: 'keep' } | { action: 'reject'; reason: string }
+
+export const PHOTO_TOO_LARGE_REASON = `Over ${MAX_PHOTO_SIDE} pixels on the longest side. Make it smaller first.`
+export const PHOTO_UNREADABLE_REASON = 'The picture could not be read.'
+export const PHOTO_TYPE_REASON = 'Only JPG, PNG, GIF, WebP and HEIC pictures can be added.'
+
+/**
+ * Whether a photo of this size is kept as it is or refused. There is no
+ * downscaling step (see MAX_PHOTO_SIDE), so it is keep or reject.
+ */
+export function downscaleDecision(width: number | null | undefined, height: number | null | undefined): SizeDecision {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || !width || !height || width <= 0 || height <= 0) {
+    return { action: 'reject', reason: PHOTO_UNREADABLE_REASON }
+  }
+  return Math.max(width, height) > MAX_PHOTO_SIDE ? { action: 'reject', reason: PHOTO_TOO_LARGE_REASON } : { action: 'keep' }
+}
+
+/** Items the household can still take before it reaches MAX_MEDIA_ITEMS. */
+export function importRoom(existingCount: number): number {
+  return Math.max(0, MAX_MEDIA_ITEMS - Math.max(0, Math.floor(existingCount)))
+}
+
+const EXIF_DATE = /^(\d{4}):(\d{2}):(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/
+const EXIF_OFFSET = /^([+-])(\d{2}):?(\d{2})$/
+const FIRST_YEAR = 1900
+
+function exifString(exif: Record<string, unknown>, key: string): string | null {
+  const direct = exif[key]
+  if (typeof direct === 'string') return direct
+  // iOS nests the Exif block under '{Exif}'.
+  const nested = exif['{Exif}']
+  if (nested && typeof nested === 'object') {
+    const v = (nested as Record<string, unknown>)[key]
+    if (typeof v === 'string') return v
+  }
+  return null
+}
+
+/**
+ * The date a photo was taken, from its EXIF data, as ISO-8601 UTC; null when
+ * missing, unreadable, before 1900 or more than a day in the future. EXIF
+ * stores local wall-clock time ('2026:12:05 17:04:11'); when the photo also
+ * records its UTC offset that is used, otherwise the time is read in the
+ * device's time zone.
+ */
+export function takenAtFromExif(exif: Record<string, unknown> | null | undefined, now: Date = new Date()): string | null {
+  if (!exif || typeof exif !== 'object') return null
+  const raw =
+    exifString(exif, 'DateTimeOriginal') ?? exifString(exif, 'DateTimeDigitized') ?? exifString(exif, 'DateTime')
+  const m = raw ? EXIF_DATE.exec(raw.trim()) : null
+  if (!m) return null
+  const [year, month, day, hour, minute, second] = m.slice(1).map(Number)
+  if (hour > 23 || minute > 59 || second > 59) return null
+  // A date such as February 31 would roll over to March; refuse it.
+  const probe = new Date(Date.UTC(year, month - 1, day))
+  if (probe.getUTCFullYear() !== year || probe.getUTCMonth() !== month - 1 || probe.getUTCDate() !== day) return null
+  const offsetRaw =
+    exifString(exif, 'OffsetTimeOriginal') ?? exifString(exif, 'OffsetTimeDigitized') ?? exifString(exif, 'OffsetTime')
+  const off = offsetRaw ? EXIF_OFFSET.exec(offsetRaw.trim()) : null
+  let ms: number
+  if (off) {
+    const minutes = (off[1] === '-' ? -1 : 1) * (Number(off[2]) * 60 + Number(off[3]))
+    ms = Date.UTC(year, month - 1, day, hour, minute, second) - minutes * 60_000
+  } else {
+    ms = new Date(year, month - 1, day, hour, minute, second).getTime()
+  }
+  if (!Number.isFinite(ms)) return null
+  if (year < FIRST_YEAR || ms > now.getTime() + 24 * 60 * 60 * 1000) return null
+  try {
+    const iso = toTakenAt(ms)
+    return isIsoUtc(iso) ? iso : null
+  } catch {
+    return null
+  }
+}
+
+export type PhotoCheck = { ok: true; item: ImportItem } | { ok: false; skipped: SkippedItem }
+
+/** Check one picked item: a photo type, a readable size within the limit. */
+export function checkPickedPhoto(asset: PickedAsset, index: number, now: Date = new Date()): PhotoCheck {
+  const label = asset.fileName?.trim() || `Photo ${index + 1}`
+  const skip = (reason: string): PhotoCheck => ({ ok: false, skipped: { label, reason } })
+  if (asset.type === 'video') return skip('Videos cannot be added yet.')
+  const ext = photoExtensionOf(asset)
+  if (!ext) return skip(PHOTO_TYPE_REASON)
+  const size = downscaleDecision(asset.width, asset.height)
+  if (size.action === 'reject') return skip(size.reason)
+  return {
+    ok: true,
+    item: {
+      uri: asset.uri,
+      ext,
+      width: Math.round(asset.width as number),
+      height: Math.round(asset.height as number),
+      takenAt: takenAtFromExif(asset.exif, now),
+      label,
+    },
+  }
+}
+
+export interface ImportPlan {
+  items: ImportItem[]
+  skipped: SkippedItem[]
+}
+
+/**
+ * Turn the picker's answer into what to copy and what to skip. At most
+ * MAX_IMPORT_BATCH items and at most `room` (importRoom) are kept; the rest
+ * are skipped with a reason, in the order they were picked.
+ */
+export function planImport(assets: readonly PickedAsset[], room: number, now: Date = new Date()): ImportPlan {
+  const items: ImportItem[] = []
+  const skipped: SkippedItem[] = []
+  assets.forEach((asset, i) => {
+    const label = asset.fileName?.trim() || `Photo ${i + 1}`
+    if (i >= MAX_IMPORT_BATCH) {
+      skipped.push({ label, reason: `Only ${MAX_IMPORT_BATCH} photos can be added at a time.` })
+      return
+    }
+    const checked = checkPickedPhoto(asset, i, now)
+    if (!checked.ok) {
+      skipped.push(checked.skipped)
+      return
+    }
+    if (items.length >= room) {
+      skipped.push({ label, reason: `This household already has ${MAX_MEDIA_ITEMS} photos and videos, the most a backup can hold.` })
+      return
+    }
+    items.push(checked.item)
+  })
+  return { items, skipped }
+}
+
+export interface ImportResult {
+  /** Rows saved. */
+  imported: number
+  /** Items picked, including skipped ones. */
+  total: number
+  skipped: SkippedItem[]
+  /** The user pressed Cancel before every item was done. */
+  cancelled: boolean
+}
+
+/** "Adding 3 of 12" while a batch runs (done = items finished so far). */
+export function importProgressLabel(done: number, total: number): string {
+  const shown = Math.min(Math.max(done + 1, 1), Math.max(total, 1))
+  return `Adding ${shown} of ${total}`
+}
+
+const photoWord = (n: number) => (n === 1 ? '1 photo' : `${n} photos`)
+
+/** Most skipped items listed by name in the summary. */
+const MAX_LISTED = 5
+
+/**
+ * The message shown after an import, or null when nothing needs saying
+ * (everything was added and it was not cancelled).
+ */
+export function importSummary(result: ImportResult): { title: string; message: string } | null {
+  const { imported, skipped, cancelled } = result
+  if (!cancelled && skipped.length === 0) return null
+  const lines: string[] = []
+  lines.push(cancelled ? `Stopped after ${photoWord(imported)}.` : `Added ${photoWord(imported)}.`)
+  if (skipped.length > 0) {
+    lines.push(`${photoWord(skipped.length)} not added:`)
+    for (const s of skipped.slice(0, MAX_LISTED)) lines.push(`${s.label}: ${s.reason}`)
+    if (skipped.length > MAX_LISTED) lines.push(`and ${skipped.length - MAX_LISTED} more.`)
+  }
+  return { title: cancelled ? 'Import cancelled' : imported === 0 ? 'Nothing was added' : 'Some photos were not added', message: lines.join('\n') }
+}
+
+export type PermissionState = { status?: string; canAskAgain?: boolean; granted?: boolean }
+
+/**
+ * What to do before opening the picker, from the photo library permission:
+ *  - 'launch': granted, limited or not asked yet (the system picker itself
+ *    shows only what the user chooses)
+ *  - 'settings': refused; the only way back is the iOS Settings app
+ */
+export function permissionAction(p: PermissionState): 'launch' | 'settings' {
+  if (p.granted) return 'launch'
+  return p.status === 'denied' && p.canAskAgain === false ? 'settings' : 'launch'
+}
+
+export const PERMISSION_DENIED_TITLE = 'Photo access is off'
+export const PERMISSION_DENIED_MESSAGE =
+  'OpenSlate cannot read your photo library. To add photos, turn on Photos for OpenSlate in Settings.'

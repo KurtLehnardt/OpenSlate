@@ -19,12 +19,12 @@
  */
 import { Directory, File, Paths } from 'expo-file-system'
 import type { Driver } from './db/driver'
-import { MEDIA_DIR, isSafeMediaFileName } from './media'
+import { MEDIA_DIR, MEDIA_TRASH_DAYS, isSafeMediaFileName } from './media'
+
+export { MEDIA_TRASH_DAYS }
 
 /** Folder under the app's documents directory for unreferenced photo files. */
 export const MEDIA_TRASH_DIR = 'photos-trash'
-/** Days a file stays in photos-trash before it is purged. */
-export const MEDIA_TRASH_DAYS = 30
 
 const mediaDir = () => new Directory(Paths.document, MEDIA_DIR)
 const trashDir = () => new Directory(Paths.document, MEDIA_TRASH_DIR)
