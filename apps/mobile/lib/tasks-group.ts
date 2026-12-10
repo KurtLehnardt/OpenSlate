@@ -126,27 +126,58 @@ export function categoryFilterOptions<T extends GroupableTask & { category: stri
 
 // --- collapsed sections -----------------------------------------------------
 
-/** Upper bound on remembered keys, so a corrupt or hostile value cannot grow without limit. */
+/**
+ * Upper bound on remembered keys, so a corrupt or hostile value cannot grow
+ * without limit. Over the cap the OLDEST keys go (the stored order is oldest
+ * first), so a section collapsed just now is never the one dropped.
+ */
 export const MAX_COLLAPSED_KEYS = 200
 
-/** The collapsed group keys from a stored value; empty for anything that is not a JSON array of strings. */
+/**
+ * The stored form of a group key: prefixed with the household id, so a
+ * database holding several households keeps their collapsed sections apart.
+ */
+export function collapsedStorageKey(householdId: string, groupKey: string): string {
+  return `${householdId}:${groupKey}`
+}
+
+/** The group keys collapsed for one household (prefix removed). */
+export function collapsedForHousehold(stored: ReadonlySet<string>, householdId: string): Set<string> {
+  const prefix = `${householdId}:`
+  const out = new Set<string>()
+  for (const key of stored) if (key.startsWith(prefix)) out.add(key.slice(prefix.length))
+  return out
+}
+
+/**
+ * Whether a stored key is kept when the household's tasks use `currentGroupKeys`:
+ * another household's keys always stay; this household's stay only while its
+ * group still exists (a deleted category does not leave a key behind).
+ */
+export function keepCollapsedKey(key: string, householdId: string, currentGroupKeys: ReadonlySet<string>): boolean {
+  const prefix = `${householdId}:`
+  return !key.startsWith(prefix) || currentGroupKeys.has(key.slice(prefix.length))
+}
+
+/** The stored keys, oldest first; empty for anything that is not a JSON array of strings. */
 export function parseCollapsed(raw: string | null | undefined): Set<string> {
   if (!raw) return new Set()
   try {
     const parsed: unknown = JSON.parse(raw)
     if (!Array.isArray(parsed)) return new Set()
-    return new Set(parsed.filter((k): k is string => typeof k === 'string' && k.length > 0).slice(0, MAX_COLLAPSED_KEYS))
+    const keys = parsed.filter((k): k is string => typeof k === 'string' && k.length > 0)
+    return new Set(keys.slice(-MAX_COLLAPSED_KEYS))
   } catch {
     return new Set()
   }
 }
 
-/** Stored form of the collapsed keys (sorted, so equal sets give equal text). */
+/** Stored form of the collapsed keys: insertion order (oldest first), the newest MAX_COLLAPSED_KEYS. */
 export function serializeCollapsed(collapsed: ReadonlySet<string>): string {
-  return JSON.stringify([...collapsed].sort().slice(0, MAX_COLLAPSED_KEYS))
+  return JSON.stringify([...collapsed].slice(-MAX_COLLAPSED_KEYS))
 }
 
-/** A new set with `key` collapsed when it was open, open when it was collapsed. */
+/** A new set with `key` collapsed when it was open, open when it was collapsed (a re-collapsed key becomes the newest). */
 export function toggleCollapsed(collapsed: ReadonlySet<string>, key: string): Set<string> {
   const next = new Set(collapsed)
   if (!next.delete(key)) next.add(key)

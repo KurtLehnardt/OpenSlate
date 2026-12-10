@@ -15,6 +15,7 @@ import {
   chipA11yLabel,
   chipBalanceLabel,
   emptyTasksCopy,
+  categoryKey,
   filterTasks,
   parseSegment,
   resolveMemberFilter,
@@ -43,7 +44,7 @@ const COLUMN_GAP = 12;
 
 export default function TasksScreen() {
   const { data: tasks, isLoading, refetch } = useTasksQuery();
-  const { currentMember, members } = useHousehold();
+  const { household, currentMember, members } = useHousehold();
   const { data: balances } = useStarBalances();
   const { accent, colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -106,7 +107,13 @@ export default function TasksScreen() {
     () => groupTasksByCategory(filteredTasks, currentMember?.id, activeMemberIds),
     [filteredTasks, currentMember?.id, activeMemberIds]
   );
-  const { collapsed, toggle: toggleGroup } = useCollapsedTaskGroups();
+  // Group keys of every task (not the filtered list): stored collapsed keys of
+  // categories nobody uses any more are pruned against this.
+  const allGroupKeys = useMemo(
+    () => (tasks ? new Set(tasks.map((t) => categoryKey(t.category))) : null),
+    [tasks]
+  );
+  const { collapsed, toggle: toggleGroup } = useCollapsedTaskGroups(household?.id, allGroupKeys);
   const listRows = useMemo(() => buildTaskListRows(groups, collapsed, cols), [groups, collapsed, cols]);
 
   // Stable identities: TaskCard is memoised, so a fresh arrow here would

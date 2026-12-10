@@ -7,6 +7,11 @@ import {
   groupProgressFraction,
   groupProgressLabel,
   groupTasksByCategory,
+  MAX_COLLAPSED_KEYS,
+  collapsedForHousehold,
+  collapsedStorageKey,
+  keepCollapsedKey,
+  categoryFilterOptions,
   parseCollapsed,
   serializeCollapsed,
   toggleCollapsed,
@@ -236,31 +241,63 @@ describe('progress text', () => {
 })
 
 describe('collapsed set', () => {
-  it('round-trips through the stored form', () => {
-    const set = new Set(['c:school', UNCATEGORISED_KEY])
-    expect(parseCollapsed(serializeCollapsed(set))).toEqual(set)
-  })
-
-  it('serializes equal sets to equal text', () => {
-    expect(serializeCollapsed(new Set(['b', 'a']))).toBe(serializeCollapsed(new Set(['a', 'b'])))
+  it('round-trips through the stored form, keeping order', () => {
+    const set = new Set(['h1:c:school', `h1:${UNCATEGORISED_KEY}`])
+    expect([...parseCollapsed(serializeCollapsed(set))]).toEqual([...set])
   })
 
   it('ignores missing or corrupt values', () => {
     for (const raw of [null, undefined, '', 'nope', '{"a":1}', '"x"', '5']) expect(parseCollapsed(raw).size).toBe(0)
   })
 
-  it('keeps only string keys and bounds the size', () => {
+  it('keeps only string keys', () => {
     expect([...parseCollapsed('["a", 3, null, "", "b"]')]).toEqual(['a', 'b'])
-    const many = JSON.stringify(Array.from({ length: 500 }, (_, i) => `k${i}`))
-    expect(parseCollapsed(many).size).toBe(200)
   })
 
-  it('toggles without changing the input', () => {
+  it('over the cap, drops the oldest keys and keeps the newest', () => {
+    const many = new Set(Array.from({ length: MAX_COLLAPSED_KEYS + 5 }, (_, i) => `k${i}`))
+    const back = [...parseCollapsed(serializeCollapsed(many))]
+    expect(back).toHaveLength(MAX_COLLAPSED_KEYS)
+    expect(back[0]).toBe('k5')
+    expect(back.at(-1)).toBe(`k${MAX_COLLAPSED_KEYS + 4}`)
+    // A section collapsed now, at the cap, is not the one that goes.
+    const full = new Set(Array.from({ length: MAX_COLLAPSED_KEYS }, (_, i) => `k${i}`))
+    const withNew = toggleCollapsed(full, 'c:zoo')
+    expect(parseCollapsed(serializeCollapsed(withNew)).has('c:zoo')).toBe(true)
+    expect(parseCollapsed(serializeCollapsed(withNew)).has('k0')).toBe(false)
+  })
+
+  it('toggles without changing the input; a re-collapsed key becomes the newest', () => {
     const open = new Set<string>()
     const closed = toggleCollapsed(open, 'c:home')
     expect([...closed]).toEqual(['c:home'])
     expect(open.size).toBe(0)
     expect(toggleCollapsed(closed, 'c:home').size).toBe(0)
+    expect([...toggleCollapsed(toggleCollapsed(new Set(['a', 'b']), 'a'), 'a')]).toEqual(['b', 'a'])
+  })
+
+  it('prefixes keys with the household id and reads back only that household', () => {
+    const stored = new Set([
+      collapsedStorageKey('h1', 'c:school'),
+      collapsedStorageKey('h2', 'c:school'),
+      collapsedStorageKey('h1', UNCATEGORISED_KEY),
+    ])
+    expect([...collapsedForHousehold(stored, 'h1')]).toEqual(['c:school', UNCATEGORISED_KEY])
+    expect([...collapsedForHousehold(stored, 'h2')]).toEqual(['c:school'])
+    expect(collapsedForHousehold(stored, 'h3').size).toBe(0)
+  })
+
+  it('prunes keys of categories that no longer exist, only for the household asked', () => {
+    const stored = [
+      collapsedStorageKey('h1', 'c:school'),
+      collapsedStorageKey('h1', 'c:gone'),
+      collapsedStorageKey('h2', 'c:gone'),
+    ]
+    const live = new Set(['c:school'])
+    expect(stored.filter((k) => keepCollapsedKey(k, 'h1', live))).toEqual([
+      collapsedStorageKey('h1', 'c:school'),
+      collapsedStorageKey('h2', 'c:gone'),
+    ])
   })
 })
 
@@ -299,5 +336,29 @@ describe('buildTaskListRows', () => {
 
   it('renders nothing for no groups', () => {
     expect(buildTaskListRows([], new Set(), 3)).toEqual([])
+  })
+})
+
+describe('categoryFilterOptions', () => {
+  it('builds the filter chips from the groups: trimmed, case-insensitive, defaults first', () => {
+    const tasks = [
+      task({ category: 'zoo' }),
+      task({ category: 'Chores' }),
+      task({ category: 'chores ' }),
+      task({ category: ' Zoo' }),
+      task({ category: null }),
+      task({ category: '  ' }),
+    ]
+    expect(categoryFilterOptions(tasks)).toEqual(['Chores', 'zoo'])
+  })
+
+  it('a chip filters to exactly the group it names', () => {
+    const tasks = [task({ category: 'Chores' }), task({ category: 'chores ' }), task({ category: 'Home' })]
+    for (const chip of categoryFilterOptions(tasks)) {
+      const shown = groupTasksByCategory(filterTasks(tasks, { filter: chip, memberId: null }, null), null)
+      expect(shown).toHaveLength(1)
+      expect(shown[0].label).toBe(chip)
+      expect(shown[0].total).toBe(groupTasksByCategory(tasks, null).find((g) => g.label === chip)!.total)
+    }
   })
 })

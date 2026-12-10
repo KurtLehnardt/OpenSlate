@@ -1,49 +1,50 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { getDb } from '../lib/db/client'
 import { logError } from '../lib/logger'
-import { toggleCollapsed } from '../lib/tasks-group'
+import { createCollapsedStore, type CollapsedStore } from '../lib/collapsed-store'
+import { collapsedForHousehold, collapsedStorageKey, keepCollapsedKey } from '../lib/tasks-group'
 import { loadCollapsedGroups, saveCollapsedGroups } from '../lib/tasks-group-state'
 
 /**
- * The Tasks sections the user collapsed, remembered in kv on this device.
- * Starts empty (all open) and fills in once kv is read; a toggle made before
- * that wins over the stored value for its own key and is saved with the rest.
+ * The Tasks sections the user collapsed for this household, remembered in kv
+ * on this device (rules in lib/collapsed-store). `currentGroupKeys` are the
+ * group keys of ALL the household's tasks (not the filtered ones), or null
+ * while tasks are loading; stored keys of this household that no group uses
+ * any more are pruned once it is known.
  */
-export function useCollapsedTaskGroups(): { collapsed: ReadonlySet<string>; toggle: (key: string) => void } {
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
-  const latest = useRef<ReadonlySet<string>>(collapsed)
-  const touched = useRef(new Set<string>())
+export function useCollapsedTaskGroups(
+  householdId: string | undefined,
+  currentGroupKeys: ReadonlySet<string> | null,
+): { collapsed: ReadonlySet<string>; toggle: (groupKey: string) => void } {
+  const [store] = useState<CollapsedStore>(() =>
+    createCollapsedStore({
+      load: async () => loadCollapsedGroups(await getDb()),
+      save: async (keys) => saveCollapsedGroups(await getDb(), keys),
+      onError: (op, err) => logError('tasks', err, { op: `${op}-collapsed` }),
+    })
+  )
+  const [stored, setStored] = useState<ReadonlySet<string>>(() => store.get())
 
   useEffect(() => {
-    let cancelled = false
-    getDb()
-      .then(loadCollapsedGroups)
-      .then((stored) => {
-        if (cancelled) return
-        // Keys toggled before the read finished keep their toggled state.
-        const merged = new Set(stored)
-        for (const key of touched.current) {
-          if (latest.current.has(key)) merged.add(key)
-          else merged.delete(key)
-        }
-        latest.current = merged
-        setCollapsed(merged)
-      })
-      .catch((err) => logError('tasks', err, { op: 'load-collapsed' }))
-    return () => {
-      cancelled = true
-    }
-  }, [])
+    const unsubscribe = store.subscribe(() => setStored(store.get()))
+    void store.start()
+    return unsubscribe
+  }, [store])
 
-  const toggle = useCallback((key: string) => {
-    const next = toggleCollapsed(latest.current, key)
-    touched.current.add(key)
-    latest.current = next
-    setCollapsed(next)
-    getDb()
-      .then((d) => saveCollapsedGroups(d, next))
-      .catch((err) => logError('tasks', err, { op: 'save-collapsed' }))
-  }, [])
+  useEffect(() => {
+    if (!householdId || !currentGroupKeys) return
+    store.prune((key) => keepCollapsedKey(key, householdId, currentGroupKeys))
+  }, [store, householdId, currentGroupKeys])
 
+  const collapsed = useMemo(
+    () => (householdId ? collapsedForHousehold(stored, householdId) : new Set<string>()),
+    [stored, householdId]
+  )
+  const toggle = useCallback(
+    (groupKey: string) => {
+      if (householdId) store.toggle(collapsedStorageKey(householdId, groupKey))
+    },
+    [store, householdId]
+  )
   return { collapsed, toggle }
 }

@@ -25,8 +25,8 @@ describe('collapsed Tasks sections (kv)', () => {
   })
 
   it('saves and loads, overwriting the previous set', async () => {
-    await saveCollapsedGroups(db, new Set(['c:school', 'none']))
-    expect(await loadCollapsedGroups(db)).toEqual(new Set(['c:school', 'none']))
+    await saveCollapsedGroups(db, new Set(['h1:c:school', 'h1:none']))
+    expect(await loadCollapsedGroups(db)).toEqual(new Set(['h1:c:school', 'h1:none']))
     await saveCollapsedGroups(db, new Set())
     expect((await loadCollapsedGroups(db)).size).toBe(0)
     expect(await db.get(`SELECT count(*) AS n FROM kv WHERE key = 'tasks.collapsedGroups'`)).toEqual({ n: 1 })
