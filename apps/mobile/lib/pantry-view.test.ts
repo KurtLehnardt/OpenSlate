@@ -26,6 +26,7 @@ import {
   planEdit,
   plusOneQuantity,
   restoreInput,
+  shouldConfirmLeave,
   restorePlan,
   usedCategories,
   type AddLinePlan,
@@ -328,6 +329,14 @@ describe('unsaved edits', () => {
     expect(isDraftDirty(milk, { ...d, category: '' })).toBe(true)
     expect(isDraftDirty(milk, { ...d, expires_on: '' })).toBe(true)
     expect(isDraftDirty(milk, { ...d, is_staple: true })).toBe(true)
+  })
+})
+
+describe('leaving the editor route', () => {
+  it('asks only for unsaved edits, and not on the exit after a save or delete', () => {
+    expect(shouldConfirmLeave({ dirty: false, leaving: false })).toBe(false)
+    expect(shouldConfirmLeave({ dirty: true, leaving: false })).toBe(true)
+    expect(shouldConfirmLeave({ dirty: true, leaving: true })).toBe(false)
   })
 })
 

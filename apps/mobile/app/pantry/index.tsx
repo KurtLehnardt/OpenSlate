@@ -54,6 +54,8 @@ interface PantryListRow {
 }
 
 interface Section {
+  /** SectionList's own key for the section header and footer. */
+  key: string;
   title: string;
   kind: 'expiring' | 'group';
   data: PantryListRow[];
@@ -301,8 +303,8 @@ function PantryMaster(props: MasterProps) {
     const soon = expiringItems(filtered, today);
     const rows = (kind: Section['kind'], list: PantryItemRecord[]): PantryListRow[] =>
       list.map((item) => ({ key: `${kind}:${item.id}`, item }));
-    if (soon.length > 0) out.push({ title: EXPIRING_TITLE, kind: 'expiring', data: rows('expiring', soon) });
-    for (const g of groupByCategory(filtered)) out.push({ title: g.title, kind: 'group', data: rows('group', g.items) });
+    if (soon.length > 0) out.push({ key: `expiring:${EXPIRING_TITLE}`, title: EXPIRING_TITLE, kind: 'expiring', data: rows('expiring', soon) });
+    for (const g of groupByCategory(filtered)) out.push({ key: `group:${g.title}`, title: g.title, kind: 'group', data: rows('group', g.items) });
     return out;
   }, [filtered, today]);
   const filtering = search.trim() !== '' || staplesOnly;

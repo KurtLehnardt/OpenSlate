@@ -4,6 +4,7 @@ import { useAppTheme, spacing, MIN_TAP_TARGET } from '../../theme';
 import { ChipSelect } from '../ui/ChipSelect';
 import { ExpiryField } from './ExpiryField';
 import { mergeOptions } from '../../lib/chips';
+import { createSubmitGuard } from '../../lib/submit-guard';
 import type { PantryItemRecord } from '../../lib/db/rows';
 import { COMMON_CATEGORIES, draftFromItem, isDraftDirty, planEdit, type EditPlan } from '../../lib/pantry-view';
 
@@ -31,6 +32,8 @@ export function PantryEditor({ item, items, usedCategories, today, onDirtyChange
   const [draftCategory, setDraftCategory] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // One save at a time, taken before the first await (a double tap or Return must not save twice).
+  const [guard] = useState(createSubmitGuard);
   const set = <K extends keyof typeof draft>(key: K, value: (typeof draft)[K]) => {
     setDraft((d) => ({ ...d, [key]: value }));
     if (error) setError(null);
@@ -47,21 +50,21 @@ export function PantryEditor({ item, items, usedCategories, today, onDirtyChange
   const preview = planEdit(item, draft, items);
   const mergeNotice = preview.ok && preview.mergesWith ? preview.mergesWith.name : null;
 
-  const save = async () => {
-    if (busy) return;
-    const plan = planEdit(item, { ...draft, category: draft.category || draftCategory }, items, today);
-    if (!plan.ok) {
-      setError(plan.error);
-      return;
-    }
-    setBusy(true);
-    try {
-      await onSave(item, plan);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save. Please try again.');
-      setBusy(false);
-    }
-  };
+  const save = () =>
+    guard.run(async () => {
+      const plan = planEdit(item, { ...draft, category: draft.category || draftCategory }, items, today);
+      if (!plan.ok) {
+        setError(plan.error);
+        return;
+      }
+      setBusy(true);
+      try {
+        await onSave(item, plan);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not save. Please try again.');
+        setBusy(false);
+      }
+    });
 
   const input = [styles.input, { backgroundColor: colors.surface, borderColor: colors.borderInput, color: colors.textPrimary }];
   const label = [styles.label, { color: colors.textSecondary }];

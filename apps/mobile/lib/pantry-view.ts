@@ -356,6 +356,14 @@ export function isDraftDirty(item: PantryItemRecord, draft: EditDraft): boolean 
   )
 }
 
+/**
+ * Whether leaving the editor route must ask first: it has unsaved edits and
+ * the exit is not the deliberate one after a save or delete.
+ */
+export function shouldConfirmLeave(state: { dirty: boolean; leaving: boolean }): boolean {
+  return state.dirty && !state.leaving
+}
+
 export type EditPlan =
   | {
       ok: true

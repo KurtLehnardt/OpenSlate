@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, Alert, ActivityIndicator, StyleSheet } from 'react-native';
-import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
+import { Stack, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useAppTheme, spacing } from '../../theme';
 import { useContentStyle } from '../../components/layout/ScreenContainer';
 import { PantryEditor } from '../../components/pantry/PantryEditor';
@@ -10,6 +10,7 @@ import { useHouseholdToday } from '../../hooks/useHouseholdToday';
 import {
   deleteConfirmation,
   editConfirmation,
+  shouldConfirmLeave,
   usedCategories as usedCategoriesOf,
   type EditPlan,
 } from '../../lib/pantry-view';
@@ -36,17 +37,21 @@ export default function PantryItemScreen() {
   const today = useHouseholdToday();
   const usedCategories = useMemo(() => usedCategoriesOf(items), [items]);
 
+  // The ref is what the listener reads; the state turns the iOS swipe-back off while there are
+  // unsaved edits (a beforeRemove listener cannot stop that gesture, the same as app/recipe/new.tsx).
   const dirty = useRef(false);
+  const [hasEdits, setHasEdits] = useState(false);
   // Set before a deliberate exit (save, delete), so the unsaved-edits prompt stays out of the way.
   const leaving = useRef(false);
   const setDirty = useCallback((next: boolean) => {
     dirty.current = next;
+    setHasEdits(next);
   }, []);
 
   useEffect(
     () =>
       navigation.addListener('beforeRemove', (e) => {
-        if (leaving.current || !dirty.current) return;
+        if (!shouldConfirmLeave({ dirty: dirty.current, leaving: leaving.current })) return;
         e.preventDefault();
         Alert.alert('Discard changes?', 'This item has edits that are not saved.', [
           { text: 'Keep editing', style: 'cancel' },
@@ -111,6 +116,7 @@ export default function PantryItemScreen() {
   }
   return (
     <View style={[styles.flex, { backgroundColor: colors.background }]}>
+      <Stack.Screen options={{ gestureEnabled: !hasEdits }} />
       <View style={[styles.flex, contentStyle]}>
         <PantryEditor
           key={item.id}
