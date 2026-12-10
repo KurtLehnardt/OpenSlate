@@ -12,6 +12,7 @@ import {
   planEdit,
   plusOneQuantity,
   restoreInput,
+  restorePlan,
 } from '../../pantry-view'
 
 // lib/utils imports the React Native polyfill (Flow source); Node has crypto already.
@@ -150,6 +151,17 @@ describe('Pantry screen flows on the repo', () => {
       category: 'Dry goods',
       expires_on: '2027-01-01',
     })
+  })
+
+  it('Undo after the name was added again merges instead of overwriting', async () => {
+    const old = (await addLine('5 lb rice', { expires_on: '2027-02-01' })).after
+    await repos.pantry.remove(old.id)
+    const fresh = (await addLine('2 lb rice', { expires_on: '2027-03-01' })).after
+    const current = (await repos.pantry.list('h1')).find((i) => i.name_key === old.name_key)
+    const restored = await repos.pantry.upsert(restorePlan(old, current))
+    expect(restored.id).toBe(fresh.id)
+    expect(restored).toMatchObject({ quantity: '7', unit: 'lb', expires_on: '2027-02-01' })
+    expect(await repos.pantry.list('h1')).toHaveLength(1)
   })
 
   it('the screen-side expiring list matches pantry.expiringSoon, expired items included', async () => {

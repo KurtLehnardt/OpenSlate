@@ -144,7 +144,7 @@ export function PantryEditor({ item, items, usedCategories, today, onDirtyChange
         <View style={styles.stapleText}>
           <Text style={[styles.stapleTitle, { color: colors.textPrimary }]}>Staple</Text>
           <Text style={[styles.notice, { color: colors.textSecondary }]}>
-            Always on hand: meal plans never add it to the grocery list and it never counts as expired.
+            Always on hand: recipes that use it count as covered, so it never goes on the grocery list, even past its date.
           </Text>
         </View>
         <Switch

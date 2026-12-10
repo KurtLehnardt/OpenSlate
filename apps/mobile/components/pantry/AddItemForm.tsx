@@ -94,7 +94,7 @@ export function AddItemForm({ today, usedCategories, onAdd, onConfirmed }: AddIt
         accessibilityLabel={open ? 'Hide expiry and category' : 'Show expiry and category'}
         accessibilityState={{ expanded: open }}
       >
-        <Text style={[styles.optionsText, { color: accent }]}>{open ? 'Hide expiry and category' : 'Expiry and category'}</Text>
+        <Text style={[styles.optionsText, { color: colors.textPrimary }]}>{open ? 'Hide expiry and category' : 'Expiry and category'}</Text>
       </TouchableOpacity>
       {open ? (
         <View style={styles.options}>
@@ -142,7 +142,7 @@ const styles = StyleSheet.create({
   addText: { fontSize: 16, fontWeight: '600' },
   disabled: { opacity: 0.5 },
   optionsToggle: { minHeight: MIN_TAP_TARGET, justifyContent: 'center' },
-  optionsText: { fontSize: 14, fontWeight: '600' },
+  optionsText: { fontSize: 14, fontWeight: '600', textDecorationLine: 'underline' },
   options: { gap: spacing.md },
   label: { fontSize: 13, fontWeight: '600', marginBottom: -spacing.xs },
   error: { fontSize: 13 },

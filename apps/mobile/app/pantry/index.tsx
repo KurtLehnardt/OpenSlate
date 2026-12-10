@@ -34,8 +34,7 @@ import {
   filterPantry,
   groupByCategory,
   plusOneQuantity,
-  restoreInput,
-  usedCategories as usedCategoriesOf,
+    usedCategories as usedCategoriesOf,
   usedUpMessage,
   type AddLinePlan,
   type EditPlan,
@@ -48,11 +47,16 @@ const EXPIRING_TITLE = 'Expiring soon';
 /** How long a toast (and its Undo) stays up. */
 const TOAST_MS = 8000;
 
+/** One list row. An item can show in Expiring soon and in its category, so the key names the section too. */
+interface PantryListRow {
+  key: string;
+  item: PantryItemRecord;
+}
+
 interface Section {
   title: string;
-  /** The expiring section is keyed apart, since its items also appear in their category. */
   kind: 'expiring' | 'group';
-  data: PantryItemRecord[];
+  data: PantryListRow[];
 }
 
 /**
@@ -129,12 +133,17 @@ export default function PantryScreen() {
       try {
         await actions.remove(item.id);
         if (selectedId === item.id) setSelectedId(null);
+        let used = false;
         showToast({
           text: usedUpMessage(item),
           undo: () => {
+            // One Undo per removal: a second tap must not merge the item in twice.
+            if (used) return;
+            used = true;
+            setToast(null);
             actions
-              .restore(restoreInput(item))
-              .then(() => setToast(null))
+              .restore(item)
+              .then((back) => showToast({ text: `Restored ${back.name}` }))
               .catch((err) => fail('Could not undo', err));
           },
         });
@@ -290,8 +299,10 @@ function PantryMaster(props: MasterProps) {
   const sections = useMemo<Section[]>(() => {
     const out: Section[] = [];
     const soon = expiringItems(filtered, today);
-    if (soon.length > 0) out.push({ title: EXPIRING_TITLE, kind: 'expiring', data: soon });
-    for (const g of groupByCategory(filtered)) out.push({ title: g.title, kind: 'group', data: g.items });
+    const rows = (kind: Section['kind'], list: PantryItemRecord[]): PantryListRow[] =>
+      list.map((item) => ({ key: `${kind}:${item.id}`, item }));
+    if (soon.length > 0) out.push({ title: EXPIRING_TITLE, kind: 'expiring', data: rows('expiring', soon) });
+    for (const g of groupByCategory(filtered)) out.push({ title: g.title, kind: 'group', data: rows('group', g.items) });
     return out;
   }, [filtered, today]);
   const filtering = search.trim() !== '' || staplesOnly;
@@ -344,7 +355,7 @@ function PantryMaster(props: MasterProps) {
   return (
     <SectionList
       sections={sections}
-      keyExtractor={(item, index) => `${item.id}:${index}`}
+      keyExtractor={(row) => row.key}
       stickySectionHeadersEnabled={false}
       renderSectionHeader={({ section }) => (
         <Text
@@ -357,11 +368,11 @@ function PantryMaster(props: MasterProps) {
           {section.title} ({section.data.length})
         </Text>
       )}
-      renderItem={({ item }) => (
+      renderItem={({ item: row }) => (
         <PantryRow
-          item={item}
+          item={row.item}
           today={today}
-          selected={isSplit && item.id === selectedId}
+          selected={isSplit && row.item.id === selectedId}
           onOpen={open}
           onPlusOne={props.onPlusOne}
           onUsedUp={props.onUsedUp}

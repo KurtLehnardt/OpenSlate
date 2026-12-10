@@ -31,7 +31,9 @@ function PantryRowComponent({ item, today, selected, onOpen, onPlusOne, onUsedUp
 
   const background =
     status === 'expired' ? colors.dangerLight : status === 'soon' || status === 'today' ? colors.warningLight : colors.surface;
-  const expiryColor = status === 'expired' ? colors.dangerText : colors.textSecondary;
+  // Only pairs the contrast test guarantees in every theme: textPrimary and dangerText on the
+  // tinted rows (textSecondary and the accent fall below 4.5 on dangerLight and warningLight).
+  const expiryColor = status === 'expired' ? colors.dangerText : colors.textPrimary;
   const label = expiryLabel(item.expires_on, today);
 
   const renderRight = useCallback(
@@ -71,9 +73,11 @@ function PantryRowComponent({ item, today, selected, onOpen, onPlusOne, onUsedUp
             <Text style={[styles.name, { color: colors.textPrimary }]} numberOfLines={1}>
               {item.name}
             </Text>
-            {item.is_staple ? <Ionicons name="star" size={14} color={colors.goldText} style={styles.star} /> : null}
+            {item.is_staple ? (
+              <Ionicons name="star" size={14} color={status === 'expired' ? colors.dangerText : colors.goldText} style={styles.star} />
+            ) : null}
           </View>
-          {amount ? <Text style={[styles.meta, { color: colors.textSecondary }]}>{amount}</Text> : null}
+          {amount ? <Text style={[styles.meta, { color: colors.textPrimary }]}>{amount}</Text> : null}
           {label ? (
             <Text style={[styles.meta, { color: expiryColor }, status === 'expired' && styles.bold]}>{label}</Text>
           ) : null}
@@ -86,7 +90,7 @@ function PantryRowComponent({ item, today, selected, onOpen, onPlusOne, onUsedUp
           accessibilityLabel={`Add one to ${item.name}`}
           accessibilityState={{ disabled: !canPlusOne }}
         >
-          <Text style={[styles.actionText, { color: accent }]}>+1</Text>
+          <Text style={[styles.actionText, { color: colors.textPrimary }]}>+1</Text>
         </TouchableOpacity>
         <TouchableOpacity
           style={styles.action}
@@ -94,7 +98,7 @@ function PantryRowComponent({ item, today, selected, onOpen, onPlusOne, onUsedUp
           accessibilityRole="button"
           accessibilityLabel={`${item.name}: used up`}
         >
-          <Ionicons name="checkmark-done" size={22} color={colors.successText} />
+          <Ionicons name="checkmark-done" size={22} color={colors.textPrimary} />
         </TouchableOpacity>
       </View>
     </Swipeable>

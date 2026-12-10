@@ -20,7 +20,7 @@ interface PantryToastProps {
  * and is a polite live region; the owner times it out and announces it.
  */
 export function PantryToast({ toast, onDismiss }: PantryToastProps) {
-  const { accent, colors } = useAppTheme();
+  const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
   if (!toast) return null;
   return (
@@ -46,7 +46,7 @@ export function PantryToast({ toast, onDismiss }: PantryToastProps) {
           accessibilityRole="button"
           accessibilityLabel="Undo"
         >
-          <Text style={[styles.actionText, { color: accent }]}>Undo</Text>
+          <Text style={[styles.actionText, styles.underline, { color: colors.textPrimary }]}>Undo</Text>
         </TouchableOpacity>
       ) : null}
       <TouchableOpacity
@@ -81,4 +81,5 @@ const styles = StyleSheet.create({
   text: { flex: 1, fontSize: 14, fontWeight: '600', paddingVertical: spacing.md },
   action: { minHeight: MIN_TAP_TARGET, minWidth: MIN_TAP_TARGET, paddingHorizontal: spacing.sm, justifyContent: 'center' },
   actionText: { fontSize: 14, fontWeight: '600' },
+  underline: { textDecorationLine: 'underline' },
 });

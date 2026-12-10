@@ -467,7 +467,7 @@ export function usedUpMessage(item: Pick<PantryItemRecord, 'name'>): string {
   return `${item.name} used up and removed`
 }
 
-/** The upsert (mode 'set') that puts a removed item back, for Undo. */
+/** The upsert (mode 'set') that puts a removed item back as it was, for Undo. */
 export function restoreInput(item: PantryItemRecord): PantryUpsertInput {
   return {
     household_id: item.household_id,
@@ -480,4 +480,26 @@ export function restoreInput(item: PantryItemRecord): PantryUpsertInput {
     is_staple: item.is_staple,
     mode: 'set',
   }
+}
+
+/**
+ * What Undo should write. When nothing with that name exists any more, the item
+ * comes back exactly as it was (same id, mode 'set'). When the name was added
+ * again in the meantime, restoring in 'set' mode would overwrite the new
+ * row with the old values (5 lb back over a fresh 2 lb), so the old values are
+ * ADDED to it instead: amounts sum when compatible, the earlier expiry wins,
+ * and only what the removed item actually had is stated (a staple flag only
+ * when it was on, so Undo never switches one off).
+ */
+export function restorePlan(item: PantryItemRecord, current: PantryItemRecord | undefined): PantryUpsertInput {
+  if (!current) return restoreInput(item)
+  const input: PantryUpsertInput = { household_id: item.household_id, name: current.name, mode: 'add' }
+  if (item.quantity !== null && item.quantity.trim() !== '') {
+    input.quantity = item.quantity
+    if (item.unit !== null) input.unit = item.unit
+  }
+  if (item.category !== null) input.category = item.category
+  if (item.expires_on !== null) input.expires_on = item.expires_on
+  if (item.is_staple) input.is_staple = true
+  return input
 }

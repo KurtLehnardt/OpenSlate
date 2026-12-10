@@ -2,8 +2,7 @@ import { useCallback, useMemo } from 'react';
 import { getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import type { PantryItemPatch, PantryItemRecord } from '../../lib/db/rows';
-import type { PantryUpsertInput } from '../../lib/db/repos/types';
-import { addConfirmation, findByName, type AddLinePlan } from '../../lib/pantry-view';
+import { addConfirmation, findByName, restorePlan, type AddLinePlan } from '../../lib/pantry-view';
 
 /**
  * Pantry writes. No cache handling here: the repo emits 'pantry_items' on the
@@ -50,10 +49,14 @@ export function usePantryActions() {
     return repos.pantry.remove(id);
   }, []);
 
-  /** Put a removed item back (Undo). */
-  const restore = useCallback(async (input: PantryUpsertInput): Promise<PantryItemRecord> => {
+  /**
+   * Put a removed item back (Undo). Compares with the row that exists NOW: when
+   * the name was added again meanwhile the old values are merged in (see restorePlan).
+   */
+  const restore = useCallback(async (item: PantryItemRecord): Promise<PantryItemRecord> => {
     const repos = await getRepos();
-    return repos.pantry.upsert(input);
+    const current = (await repos.pantry.list(item.household_id)).find((i) => i.name_key === item.name_key);
+    return repos.pantry.upsert(restorePlan(item, current));
   }, []);
 
   return useMemo(() => ({ addLine, plusOne, update, remove, restore }), [addLine, plusOne, update, remove, restore]);

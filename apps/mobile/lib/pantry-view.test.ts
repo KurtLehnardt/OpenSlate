@@ -26,6 +26,7 @@ import {
   planEdit,
   plusOneQuantity,
   restoreInput,
+  restorePlan,
   usedCategories,
   type AddLinePlan,
 } from './pantry-view'
@@ -337,6 +338,26 @@ describe('quick actions', () => {
     expect(plusOneQuantity({ quantity: null })).toBe('1')
     expect(plusOneQuantity({ quantity: '  ' })).toBe('1')
     expect(plusOneQuantity({ quantity: 'a pinch' })).toBeNull()
+  })
+  it('Undo with the name re-added merges in add mode instead of overwriting', () => {
+    const old = item({ name: 'rice', quantity: '5', unit: 'lb', expires_on: '2027-01-01', is_staple: true })
+    const now = item({ name: 'Rice', quantity: '2', unit: 'lb' })
+    expect(restorePlan(old, undefined)).toEqual(restoreInput(old))
+    expect(restorePlan(old, now)).toEqual({
+      household_id: 'h1',
+      name: 'Rice',
+      quantity: '5',
+      unit: 'lb',
+      expires_on: '2027-01-01',
+      is_staple: true,
+      mode: 'add',
+    })
+    const bare = item({ name: 'salt' })
+    expect(restorePlan(bare, item({ name: 'salt', is_staple: true }))).toEqual({
+      household_id: 'h1',
+      name: 'salt',
+      mode: 'add',
+    })
   })
   it('Undo restores every field in set mode with the same id', () => {
     const it1 = item({ name: 'rice', quantity: '2', unit: 'kg', category: 'Dry goods', expires_on: '2027-01-01', is_staple: true })
