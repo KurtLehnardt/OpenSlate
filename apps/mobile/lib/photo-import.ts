@@ -12,12 +12,15 @@ import { MAX_MEDIA_ITEMS, PHOTO_EXTENSIONS, isIsoUtc, toTakenAt } from './media'
 export const MAX_IMPORT_BATCH = 50
 
 /**
- * Longest side, in pixels, an imported photo may have. The same limit reward
- * pictures use. A bigger photo is refused, not shrunk: expo-image-manipulator
- * is not part of the app, and a refused photo is better than a silent copy
- * that is slow to draw and uses memory (a 4096 px photo is about 64 MB decoded).
+ * Longest side, in pixels, a stored photo may have. A bigger photo (a 48 MP
+ * iPhone photo is 8064 x 6048) is shrunk on import with expo-image-manipulator,
+ * keeping its aspect ratio, because a 4096 px photo is already about 64 MB
+ * decoded and the iPad has 2 GB of memory.
  */
 export const MAX_PHOTO_SIDE = 4096
+
+/** JPEG quality of a shrunk photo (0 to 1). */
+export const DOWNSCALE_JPEG_QUALITY = 0.85
 
 /** What the picker reports about one chosen item (a subset of ImagePickerAsset). */
 export interface PickedAsset {
@@ -33,10 +36,13 @@ export interface PickedAsset {
 /** A picked photo that passed the checks and is ready to copy. */
 export interface ImportItem {
   uri: string
-  /** Lower-case extension of the stored file ('jpeg' becomes 'jpg'). */
+  /** Lower-case extension of the stored file ('jpeg' becomes 'jpg'; 'jpg' when downscale is set). */
   ext: string
+  /** The size that is stored: the target size when the photo is shrunk. */
   width: number
   height: number
+  /** Set when the photo is longer than MAX_PHOTO_SIDE: shrink to this size, saved as JPEG. */
+  downscale: { width: number; height: number } | null
   /** ISO-8601 UTC, or null when the photo carries no usable date. */
   takenAt: string | null
   /** Shown in messages: the original file name, else 'Photo n'. */
@@ -72,21 +78,39 @@ export function photoExtensionOf(asset: Pick<PickedAsset, 'fileName' | 'mimeType
   return known(imageExtensionOf(asset.uri.split(/[?#]/)[0]))
 }
 
-export type SizeDecision = { action: 'keep' } | { action: 'reject'; reason: string }
+export type SizeDecision =
+  | { action: 'keep' }
+  | { action: 'downscale'; width: number; height: number }
+  | { action: 'reject'; reason: string }
 
-export const PHOTO_TOO_LARGE_REASON = `Over ${MAX_PHOTO_SIDE} pixels on the longest side. Make it smaller first.`
 export const PHOTO_UNREADABLE_REASON = 'The picture could not be read.'
 export const PHOTO_TYPE_REASON = 'Only JPG, PNG, GIF, WebP and HEIC pictures can be added.'
 
 /**
- * Whether a photo of this size is kept as it is or refused. There is no
- * downscaling step (see MAX_PHOTO_SIDE), so it is keep or reject.
+ * The size with the longest side at most MAX_PHOTO_SIDE and the same aspect
+ * ratio (each side at least 1). A photo that already fits keeps its size.
+ */
+export function downscaleTarget(width: number, height: number): { width: number; height: number } {
+  const longest = Math.max(width, height)
+  if (longest <= MAX_PHOTO_SIDE) return { width, height }
+  const k = MAX_PHOTO_SIDE / longest
+  return {
+    width: Math.max(1, Math.min(MAX_PHOTO_SIDE, Math.round(width * k))),
+    height: Math.max(1, Math.min(MAX_PHOTO_SIDE, Math.round(height * k))),
+  }
+}
+
+/**
+ * What to do with a photo of this size: keep the file as it is (up to
+ * MAX_PHOTO_SIDE), shrink it to the target size, or refuse it because its
+ * size is missing or nonsense (the picture is unreadable).
  */
 export function downscaleDecision(width: number | null | undefined, height: number | null | undefined): SizeDecision {
   if (!Number.isFinite(width) || !Number.isFinite(height) || !width || !height || width <= 0 || height <= 0) {
     return { action: 'reject', reason: PHOTO_UNREADABLE_REASON }
   }
-  return Math.max(width, height) > MAX_PHOTO_SIDE ? { action: 'reject', reason: PHOTO_TOO_LARGE_REASON } : { action: 'keep' }
+  if (Math.max(width, height) <= MAX_PHOTO_SIDE) return { action: 'keep' }
+  return { action: 'downscale', ...downscaleTarget(width, height) }
 }
 
 /** Items the household can still take before it reaches MAX_MEDIA_ITEMS. */
@@ -150,7 +174,7 @@ export function takenAtFromExif(exif: Record<string, unknown> | null | undefined
 
 export type PhotoCheck = { ok: true; item: ImportItem } | { ok: false; skipped: SkippedItem }
 
-/** Check one picked item: a photo type, a readable size within the limit. */
+/** Check one picked item: a photo type and a readable size (a big photo is marked for shrinking). */
 export function checkPickedPhoto(asset: PickedAsset, index: number, now: Date = new Date()): PhotoCheck {
   const label = asset.fileName?.trim() || `Photo ${index + 1}`
   const skip = (reason: string): PhotoCheck => ({ ok: false, skipped: { label, reason } })
@@ -159,13 +183,16 @@ export function checkPickedPhoto(asset: PickedAsset, index: number, now: Date = 
   if (!ext) return skip(PHOTO_TYPE_REASON)
   const size = downscaleDecision(asset.width, asset.height)
   if (size.action === 'reject') return skip(size.reason)
+  const shrunk = size.action === 'downscale'
   return {
     ok: true,
     item: {
       uri: asset.uri,
-      ext,
-      width: Math.round(asset.width as number),
-      height: Math.round(asset.height as number),
+      ext: shrunk ? 'jpg' : ext,
+      width: shrunk ? size.width : Math.round(asset.width as number),
+      height: shrunk ? size.height : Math.round(asset.height as number),
+      downscale: shrunk ? { width: size.width, height: size.height } : null,
+      // Read from the picker's EXIF now, before any conversion drops it.
       takenAt: takenAtFromExif(asset.exif, now),
       label,
     },

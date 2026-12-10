@@ -25,6 +25,7 @@ const deps = (over: Partial<PhotoImportDeps> = {}): PhotoImportDeps => ({
     return name
   },
   deleteFile: (name) => files.delete(name),
+  downscale: async (uri, target) => ({ uri: `file:///cache/shrunk-${++seq}.jpg`, ...target }),
   discardTemp: (uri) => void discarded.push(uri),
   countExisting: async () => (await repos.media.list('h1')).length,
   createRow: (input) => repos.media.create(input),
@@ -68,14 +69,13 @@ describe('runPhotoImport', () => {
     expect(await repos.media.list('h1', { albumId: null })).toEqual([expect.objectContaining({ width: 800, height: 600 })])
   })
 
-  it('skips an oversize photo, one that cannot be sized, and keeps going', async () => {
-    const assets = [...pick(1, { width: 5000, height: 100, fileName: 'big.jpg' }), ...pick(1, { fileName: 'ok.jpg' })]
-    const r = await runPhotoImport(deps({ readSize: async () => { throw new Error('nope') } }), [...assets, { uri: 'file:///x.jpg', fileName: 'nosize.jpg' }], {
+  it('skips a photo that cannot be sized and keeps going', async () => {
+    const r = await runPhotoImport(deps({ readSize: async () => { throw new Error('nope') } }), [...pick(1, { fileName: 'ok.jpg' }), { uri: 'file:///x.jpg', fileName: 'nosize.jpg' }], {
       householdId: 'h1',
       albumId: null,
     })
     expect(r.imported).toBe(1)
-    expect(r.skipped.map((s) => s.label)).toEqual(['big.jpg', 'nosize.jpg'])
+    expect(r.skipped.map((s) => s.label)).toEqual(['nosize.jpg'])
     expect(files.size).toBe(1)
   })
 
@@ -136,6 +136,106 @@ describe('runPhotoImport', () => {
     const r = await runPhotoImport(deps({ newId: () => '../evil' }), pick(1), { householdId: 'h1', albumId: null })
     expect(r.imported).toBe(0)
     expect(files.size).toBe(0)
+  })
+})
+
+describe('large photos are shrunk', () => {
+  const big = (n: number, over: Partial<PickedAsset> = {}) => pick(n, { width: 8064, height: 6048, ...over })
+
+  it('stores the shrunk JPEG, the target size and the EXIF date taken before conversion, then deletes the temp files', async () => {
+    const copied: Array<{ src: string; name: string }> = []
+    const r = await runPhotoImport(
+      deps({
+        downscale: async (uri, target) => {
+          expect(uri).toBe('file:///cache/0.jpg')
+          expect(target).toEqual({ width: 4096, height: 3072 })
+          // The shrunk file carries no EXIF; the date must come from the picker.
+          return { uri: 'file:///cache/shrunk.jpg', width: 4096, height: 3072 }
+        },
+        storeFile: (src, name) => {
+          copied.push({ src, name })
+          files.add(name)
+          return name
+        },
+      }),
+      big(1, { fileName: 'IMG_9000.HEIC', mimeType: 'image/heic', exif: { DateTimeOriginal: '2026:12:05 17:04:11', OffsetTimeOriginal: '+00:00' } }),
+      { householdId: 'h1', albumId: null }
+    )
+    expect(r).toMatchObject({ imported: 1, skipped: [] })
+    expect(copied).toEqual([{ src: 'file:///cache/shrunk.jpg', name: 'id1.jpg' }])
+    const [row] = await repos.media.list('h1')
+    expect(row).toMatchObject({ file_name: 'id1.jpg', width: 4096, height: 3072, taken_at: '2026-12-05T17:04:11.000Z' })
+    expect(discarded).toContain('file:///cache/shrunk.jpg')
+    expect(discarded).toContain('file:///cache/0.jpg')
+  })
+
+  it('does not shrink a photo that fits and copies the original', async () => {
+    const down = vi.fn()
+    const copied: string[] = []
+    await runPhotoImport(
+      deps({ downscale: down, storeFile: (src, name) => (copied.push(src), files.add(name), name) }),
+      pick(1),
+      { householdId: 'h1', albumId: null }
+    )
+    expect(down).not.toHaveBeenCalled()
+    expect(copied).toEqual(['file:///cache/0.jpg'])
+  })
+
+  it('works on one photo at a time: each is shrunk, copied and cleaned up before the next starts', async () => {
+    const log: string[] = []
+    let open = 0
+    let maxOpen = 0
+    const r = await runPhotoImport(
+      deps({
+        downscale: async (uri, target) => {
+          open++
+          maxOpen = Math.max(maxOpen, open)
+          log.push(`down ${uri}`)
+          await new Promise((res) => setTimeout(res, 5))
+          open--
+          return { uri: `${uri}.shrunk`, ...target }
+        },
+        storeFile: (src, name) => (log.push(`store ${src}`), files.add(name), name),
+        discardTemp: (uri) => void log.push(`discard ${uri}`),
+      }),
+      big(3),
+      { householdId: 'h1', albumId: null }
+    )
+    expect(r.imported).toBe(3)
+    expect(maxOpen).toBe(1)
+    // The order for photo 0 is complete before photo 1 is opened.
+    expect(log.indexOf('discard file:///cache/0.jpg.shrunk')).toBeLessThan(log.indexOf('down file:///cache/1.jpg'))
+    expect(log.indexOf('discard file:///cache/1.jpg.shrunk')).toBeLessThan(log.indexOf('down file:///cache/2.jpg'))
+    expect(log.filter((l) => l.startsWith('down '))).toHaveLength(3)
+  })
+
+  it('refuses only a photo that fails to decode, with the unreadable message, and carries on', async () => {
+    let n = 0
+    const r = await runPhotoImport(
+      deps({
+        downscale: async (uri, target) => {
+          if (++n === 2) throw new Error('decode failed')
+          return { uri: `${uri}.shrunk`, ...target }
+        },
+      }),
+      big(3),
+      { householdId: 'h1', albumId: null }
+    )
+    expect(r.imported).toBe(2)
+    expect(r.skipped).toEqual([{ label: 'p1.jpg', reason: 'The picture could not be read.' }])
+    expect(await repos.media.list('h1')).toHaveLength(2)
+    expect(files.size).toBe(2)
+  })
+
+  it('deletes the stored file and the shrunk temp file when the row fails', async () => {
+    const r = await runPhotoImport(
+      deps({ createRow: async () => { throw new Error('disk full') } }),
+      big(1),
+      { householdId: 'h1', albumId: null }
+    )
+    expect(r.imported).toBe(0)
+    expect(files.size).toBe(0)
+    expect(discarded.some((u) => u.includes('shrunk-'))).toBe(true)
   })
 })
 

@@ -4,6 +4,7 @@ import * as ImagePicker from 'expo-image-picker'
 import { File } from 'expo-file-system'
 import { getRepos } from '../lib/db/client'
 import { deleteMediaFile, storeMediaFile } from '../lib/media-files'
+import { downscalePhoto } from '../lib/photo-downscale'
 import {
   MAX_IMPORT_BATCH,
   PERMISSION_DENIED_MESSAGE,
@@ -112,6 +113,7 @@ export function usePhotoImport(householdId: string | undefined): {
         const deps: PhotoImportDeps = {
           newId: generateId,
           readSize,
+          downscale: downscalePhoto,
           storeFile: storeMediaFile,
           deleteFile: deleteMediaFile,
           discardTemp,

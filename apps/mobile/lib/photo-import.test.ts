@@ -2,11 +2,12 @@ import { describe, expect, it } from 'vitest'
 import {
   MAX_IMPORT_BATCH,
   MAX_PHOTO_SIDE,
-  PHOTO_TOO_LARGE_REASON,
+  DOWNSCALE_JPEG_QUALITY,
   PHOTO_TYPE_REASON,
   PHOTO_UNREADABLE_REASON,
   checkPickedPhoto,
   downscaleDecision,
+  downscaleTarget,
   importProgressLabel,
   importRoom,
   importSummary,
@@ -51,20 +52,36 @@ describe('photoExtensionOf', () => {
   })
 })
 
-describe('downscaleDecision', () => {
+describe('downscaleDecision and downscaleTarget', () => {
   it('keeps photos up to 4096 on the longest side', () => {
     expect(downscaleDecision(4096, 3072)).toEqual({ action: 'keep' })
     expect(downscaleDecision(100, MAX_PHOTO_SIDE)).toEqual({ action: 'keep' })
+    expect(downscaleDecision(4032, 3024)).toEqual({ action: 'keep' })
   })
-  it('rejects bigger photos with a clear reason', () => {
-    expect(downscaleDecision(4097, 100)).toEqual({ action: 'reject', reason: PHOTO_TOO_LARGE_REASON })
-    expect(downscaleDecision(8064, 6048)).toEqual({ action: 'reject', reason: PHOTO_TOO_LARGE_REASON })
-    expect(PHOTO_TOO_LARGE_REASON).toContain('4096')
+  it('shrinks bigger photos to 4096 on the longest side, same aspect ratio', () => {
+    expect(downscaleDecision(8064, 6048)).toEqual({ action: 'downscale', width: 4096, height: 3072 })
+    expect(downscaleDecision(6048, 8064)).toEqual({ action: 'downscale', width: 3072, height: 4096 })
+    expect(downscaleDecision(4097, 4097)).toEqual({ action: 'downscale', width: 4096, height: 4096 })
   })
-  it('rejects a missing or nonsense size', () => {
+  it('rounds the short side and never drops it below 1 pixel', () => {
+    expect(downscaleTarget(10000, 3)).toEqual({ width: 4096, height: 1 })
+    expect(downscaleTarget(9001, 5003)).toEqual({ width: 4096, height: 2277 })
+    expect(downscaleTarget(3000, 2000)).toEqual({ width: 3000, height: 2000 })
+  })
+  it('keeps the aspect ratio within a pixel for many sizes', () => {
+    for (const [w, h] of [[8064, 6048], [12000, 9000], [5000, 4999], [4097, 1], [20000, 15000], [7000, 5300]] as const) {
+      const t = downscaleTarget(w, h)
+      expect(Math.max(t.width, t.height)).toBeLessThanOrEqual(MAX_PHOTO_SIDE)
+      expect(Math.abs(t.width / t.height - w / h) / (w / h)).toBeLessThan(1 / Math.min(t.width, t.height) + 1e-9)
+    }
+  })
+  it('refuses only a missing or nonsense size', () => {
     for (const [w, h] of [[0, 0], [null, 10], [10, undefined], [NaN, 5], [-1, 5]] as const) {
       expect(downscaleDecision(w, h)).toEqual({ action: 'reject', reason: PHOTO_UNREADABLE_REASON })
     }
+  })
+  it('saves shrunk photos as JPEG at quality 0.85', () => {
+    expect(DOWNSCALE_JPEG_QUALITY).toBe(0.85)
   })
 })
 
@@ -106,21 +123,45 @@ describe('checkPickedPhoto and planImport', () => {
     const r = checkPickedPhoto(asset({ exif: { DateTimeOriginal: '2026:12:05 17:04:11', OffsetTimeOriginal: '+00:00' } }), 0)
     expect(r).toMatchObject({ ok: true, item: { ext: 'jpg', width: 4032, height: 3024, takenAt: '2026-12-05T17:04:11.000Z', label: 'IMG_0001.JPG' } })
   })
-  it('skips videos, unknown types and oversize photos with a reason', () => {
+  it('skips videos and unknown types with a reason', () => {
     expect(checkPickedPhoto(asset({ type: 'video' }), 0)).toMatchObject({ ok: false })
     expect(checkPickedPhoto(asset({ fileName: 'a.bmp', mimeType: 'image/bmp', uri: 'file:///a.bmp' }), 0)).toEqual({
       ok: false,
       skipped: { label: 'a.bmp', reason: PHOTO_TYPE_REASON },
     })
-    expect(checkPickedPhoto(asset({ width: 9000, height: 6000, fileName: null }), 2)).toEqual({
+  })
+  it('accepts a big photo, marked for shrinking, as a JPEG at the target size, and keeps its EXIF date', () => {
+    const r = checkPickedPhoto(
+      asset({
+        fileName: 'IMG_9000.HEIC',
+        mimeType: 'image/heic',
+        width: 8064,
+        height: 6048,
+        exif: { DateTimeOriginal: '2026:12:05 17:04:11', OffsetTimeOriginal: '+00:00' },
+      }),
+      0
+    )
+    expect(r).toMatchObject({
+      ok: true,
+      item: { ext: 'jpg', width: 4096, height: 3072, downscale: { width: 4096, height: 3072 }, takenAt: '2026-12-05T17:04:11.000Z' },
+    })
+  })
+  it('does not mark a photo that fits', () => {
+    expect(checkPickedPhoto(asset({ fileName: 'a.heic', mimeType: 'image/heic' }), 0)).toMatchObject({
+      ok: true,
+      item: { ext: 'heic', downscale: null },
+    })
+  })
+  it('refuses a photo with no usable size', () => {
+    expect(checkPickedPhoto(asset({ width: 0, height: 0, fileName: null }), 2)).toEqual({
       ok: false,
-      skipped: { label: 'Photo 3', reason: PHOTO_TOO_LARGE_REASON },
+      skipped: { label: 'Photo 3', reason: PHOTO_UNREADABLE_REASON },
     })
   })
   it('keeps picked order and splits good from skipped', () => {
-    const plan = planImport([asset({ fileName: 'a.jpg' }), asset({ width: 5000, fileName: 'big.jpg' }), asset({ fileName: 'c.png', mimeType: 'image/png' })], 100)
+    const plan = planImport([asset({ fileName: 'a.jpg' }), asset({ width: 0, fileName: 'bad.jpg' }), asset({ fileName: 'c.png', mimeType: 'image/png' })], 100)
     expect(plan.items.map((i) => i.label)).toEqual(['a.jpg', 'c.png'])
-    expect(plan.skipped.map((s) => s.label)).toEqual(['big.jpg'])
+    expect(plan.skipped.map((s) => s.label)).toEqual(['bad.jpg'])
   })
   it('keeps at most 50 per pick', () => {
     const many = Array.from({ length: MAX_IMPORT_BATCH + 3 }, (_, i) => asset({ fileName: `p${i}.jpg` }))
