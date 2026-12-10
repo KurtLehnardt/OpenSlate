@@ -149,7 +149,7 @@ export interface RestoreDeps extends GateDeps, FlowUi {
   deleteFile(uri: string): void
   /**
    * Runs once after the data was replaced (the app deletes reward pictures
-   * no restored reward names). A failure is reported to onError and ignored.
+   * and photos no restored row names). A failure is reported to onError and ignored.
    */
   afterRestore?(d: Driver): Promise<unknown>
   onError?(err: unknown): void
