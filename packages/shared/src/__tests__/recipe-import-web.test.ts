@@ -168,6 +168,7 @@ describe('text fallback', () => {
     expect(r.title).toBe("Grandma's Beef Stew")
     expect(r.ingredients).toHaveLength(7)
     expect(r.ingredients.join('\n')).not.toMatch(/anything|Share/)
+    expect(r.steps.join('\n')).not.toMatch(/last night|Thanks for sharing|peas/)
     expect(r.steps).toHaveLength(3)
     expect(r.prepMinutes).toBe(20)
     expect(r.cookMinutes).toBe(120)
@@ -241,6 +242,7 @@ describe('helpers', () => {
     expect(stripTags('a<br>b', true)).toBe('a\nb')
     expect(stripTags('&lt;b&gt;x&lt;/b&gt;')).toBe('<b>x</b>')
     expect(stripTags('open <b never closed')).toBe('open <b never closed')
+    expect(stripTags('<h6>Notes</h6>x')).toBe('Notes x')
   })
   it('resolves addresses', () => {
     expect(resolveWebUrl('/a.jpg', 'https://x.test/p/q?z=1')).toBe('https://x.test/a.jpg')
@@ -249,6 +251,9 @@ describe('helpers', () => {
     expect(resolveWebUrl('data:image/png;base64,AAAA', 'https://x.test/')).toBeUndefined()
     expect(resolveWebUrl('javascript:alert(1)', 'https://x.test/')).toBeUndefined()
     expect(resolveWebUrl('a.jpg', 'not a url')).toBeUndefined()
+    expect(resolveWebUrl('?page=2', 'https://x.test/p/q.html?z=1#top')).toBe('https://x.test/p/q.html?page=2')
+    expect(resolveWebUrl('#frag', 'https://x.test/p/q.html?z=1#top')).toBe('https://x.test/p/q.html?z=1#frag')
+    expect(resolveWebUrl('?a=1', 'https://x.test')).toBe('https://x.test/?a=1')
   })
 })
 
@@ -374,5 +379,22 @@ describe('microdata budget', () => {
     const r = extractRecipeFromHtml(readFileSync(join(DIR, 'microdata.html'), 'utf8'), 'https://a.test/x')
     if (isWebExtractError(r)) throw new Error(r.error)
     expect(r.warnings).toEqual([])
+  })
+})
+
+describe('text decoding and page choice', () => {
+  const ld = (steps: string) =>
+    `<script type="application/ld+json">{"@type":"Recipe","name":"x","recipeIngredient":["a"],"recipeInstructions":${steps}}</script>`
+  it('decodes entities in a multi-line string only once', () => {
+    const r = extractRecipeFromHtml(ld('"Mix &amp;lt;b&amp;gt;well&amp;lt;/b&amp;gt;.\\nBake &amp;amp; serve."'), 'https://a.test/x')
+    if (isWebExtractError(r)) throw new Error(r.error)
+    expect(r.steps).toEqual(['Mix &lt;b&gt;well&lt;/b&gt;.', 'Bake &amp; serve.'])
+  })
+  it('prefers <article> over <main> in the text fallback', () => {
+    const filler = 'A long story about the recipe and how it came to be, told slowly. '.repeat(5)
+    const html = `<body><main><div class="related"><h2>Ingredients</h2><ul><li>9 cups of other</li><li>8 cups of more</li></ul></div>${filler}<article><h1>Real</h1><h2>Ingredients</h2><ul><li>1 cup rice</li><li>2 cups water</li></ul><h2>Directions</h2><ol><li>Boil it.</li></ol>${filler}</article></main></body>`
+    const r = extractRecipeFromHtml(html, 'https://a.test/x')
+    if (isWebExtractError(r)) throw new Error(r.error)
+    expect(r.ingredients).toEqual(['1 cup rice', '2 cups water'])
   })
 })

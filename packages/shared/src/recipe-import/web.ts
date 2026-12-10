@@ -245,7 +245,7 @@ export function stripTags(s: string, keepBreaks = false): string {
     let k = j
     while (k < gt) {
       const ch = s.charCodeAt(k)
-      if (!((ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || (ch >= 48 && ch <= 53))) break
+      if (!((ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || (ch >= 48 && ch <= 54))) break
       k++
     }
     const name = s.slice(j, k).toLowerCase()
@@ -292,7 +292,7 @@ const BLOCK_CLOSES_P = new Set([
 /** Attributes kept; the rest are dropped to save memory. */
 const KEPT_ATTRS = new Set([
   'itemprop', 'itemscope', 'itemtype', 'content', 'src', 'href', 'datetime', 'type', 'property', 'name',
-  'hidden', 'aria-hidden', 'data-src', 'rel',
+  'hidden', 'aria-hidden', 'data-src', 'rel', 'id', 'class',
 ])
 const MAX_ATTRS = 24
 const MAX_ATTR_VALUE = 4000
@@ -566,8 +566,28 @@ const SKIP_TEXT_TAGS = new Set([
 ])
 const CHROME_TAGS = new Set(['nav', 'footer', 'aside', 'form', 'dialog'])
 
+/** A comment section: id comments/respond, or a class such as comments, comment-list or comment-respond. */
+function isCommentSection(e: El): boolean {
+  if (e.tag === 'html' || e.tag === 'body') return false
+  const id = (e.attrs.id ?? '').toLowerCase()
+  if (id === 'comments' || id === 'comment' || id === 'respond' || id === 'disqus_thread' || id.startsWith('comments-') || id.startsWith('comment-section')) return true
+  const cls = e.attrs.class
+  if (!cls) return false
+  for (const token of cls.toLowerCase().split(/\s+/, 12)) {
+    if (token === 'comments' || token === 'comment' || token === 'comment-list' || token === 'comment-respond' || token === 'comments-area' || token === 'comment-section' || token === 'comments-section' || token === 'comment-form' || token === 'comment-wrap' || token === 'respond') return true
+  }
+  return e.tag === 'section' && cls.toLowerCase().indexOf('comment') >= 0
+}
+
 /** Text of an element. Block tags and <br> give line breaks when `lines` is true. */
-function textOf(el: El, lines: boolean, skip: ReadonlySet<string> = SKIP_TEXT_TAGS, cap = 200_000, budget?: Budget): string {
+function textOf(
+  el: El,
+  lines: boolean,
+  skip: ReadonlySet<string> = SKIP_TEXT_TAGS,
+  cap = 200_000,
+  budget?: Budget,
+  dropComments = false,
+): string {
   const out: string[] = []
   let size = 0
   // Iterative walk with explicit "after" markers so block elements get a break on both sides.
@@ -587,6 +607,7 @@ function textOf(el: El, lines: boolean, skip: ReadonlySet<string> = SKIP_TEXT_TA
     if (!spend(budget)) break
     if (skip.has(cur.tag)) continue
     if (cur.attrs.hidden !== undefined || cur.attrs['aria-hidden'] === 'true') continue
+    if (dropComments && cur !== el && isCommentSection(cur)) continue
     const isBlock = lines && BREAK_TAGS.has(cur.tag)
     if (cur.tag === 'br') {
       out.push(lines ? '\n' : ' ')
@@ -634,6 +655,11 @@ function valueText(v: unknown): string {
   return ''
 }
 
+/** A line that was already stripped and decoded; it is not decoded a second time. */
+class Done {
+  constructor(readonly text: string) {}
+}
+
 /** Flattens strings, arrays and objects into text lines, visiting a bounded number of values. */
 function collectLines(v: unknown, keepBreaks: boolean, max = MAX_ITEMS + 1): string[] {
   const out: string[] = []
@@ -642,14 +668,16 @@ function collectLines(v: unknown, keepBreaks: boolean, max = MAX_ITEMS + 1): str
   while (stack.length > 0 && out.length < max && visited < 5000) {
     const cur = stack.pop()
     visited++
-    if (typeof cur === 'string') {
+    if (cur instanceof Done) {
+      out.push(cur.text)
+    } else if (typeof cur === 'string') {
       const t = stripTags(clip(cur, MAX_LINE_CHARS * 20), keepBreaks)
       if (!t) continue
       if (keepBreaks && t.indexOf('\n') >= 0) {
-        // Several lines in one string: keep their order.
+        // Several lines in one string: keep their order, and do not strip or decode them again.
         const parts = t.split('\n')
-        for (let k = parts.length - 1; k >= 0; k--) stack.push(`\u0000${parts[k]}`)
-      } else out.push(t.charCodeAt(0) === 0 ? t.slice(1) : t)
+        for (let k = parts.length - 1; k >= 0; k--) stack.push(new Done(parts[k]))
+      } else out.push(t)
     } else if (typeof cur === 'number') {
       if (Number.isFinite(cur)) out.push(String(cur))
     } else if (Array.isArray(cur)) {
@@ -662,8 +690,7 @@ function collectLines(v: unknown, keepBreaks: boolean, max = MAX_ITEMS + 1): str
       else if (typeof o.description === 'string') stack.push(o.description)
     }
   }
-  // Strings queued with the NUL marker come back unchanged (they were already stripped once).
-  return out.map((s) => (s.charCodeAt(0) === 0 ? s.slice(1) : s))
+  return out
 }
 
 const STEP_NUMBER = /^(?:step\s*)?\d{1,2}\s*[.):-]\s+(?=\S)/i
@@ -770,10 +797,16 @@ export function resolveWebUrl(href: string, base: string): string | undefined {
   if (h.startsWith('//')) return `${origin[1].toLowerCase()}${h}`
   if (/^[a-z][a-z0-9+.-]*:/i.test(h)) return undefined
   if (h.startsWith('/')) return `${origin[1].toLowerCase()}//${origin[2]}${h}`
-  // Relative to the page's directory.
   const afterOrigin = base.slice(origin[0].length)
   const pathEnd = afterOrigin.search(/[?#]/)
   const path = pathEnd < 0 ? afterOrigin : afterOrigin.slice(0, pathEnd)
+  // "?q=1" keeps the page's path; "#x" keeps its path and query.
+  if (h.startsWith('?')) return `${origin[1].toLowerCase()}//${origin[2]}${path || '/'}${h}`
+  if (h.startsWith('#')) {
+    const hashAt = afterOrigin.indexOf('#')
+    return `${origin[1].toLowerCase()}//${origin[2]}${hashAt < 0 ? afterOrigin : afterOrigin.slice(0, hashAt)}${h}`
+  }
+  // Relative to the page's directory.
   const dir = path.slice(0, path.lastIndexOf('/') + 1) || '/'
   return `${origin[1].toLowerCase()}//${origin[2]}${dir}${h}`
 }
@@ -1210,9 +1243,11 @@ function pageTitle(root: El, scope: El): string {
 /** The element holding the page's main content, or the body. */
 function mainScope(root: El): El {
   const body = firstElement(root, (e) => e.tag === 'body') ?? root
-  const candidate =
-    firstElement(body, (e) => e.tag === 'main') ?? firstElement(body, (e) => e.tag === 'article') ?? null
-  if (candidate && textOf(candidate, false, new Set(['script', 'style']), 3000).length >= 200) return candidate
+  // <article> is the post itself; <main> can also hold comments and related posts.
+  for (const tag of ['article', 'main']) {
+    const candidate = firstElement(body, (e) => e.tag === tag)
+    if (candidate && textOf(candidate, false, new Set(['script', 'style']), 3000).length >= 200) return candidate
+  }
   return body
 }
 
@@ -1251,7 +1286,7 @@ function classifyNoRecipe(root: El, paywalledJson: boolean): WebExtractErrorCode
 function fromText(root: El, truncatedPage: boolean): Fields & { truncated: boolean; warnings: string[] } | null {
   const scope = mainScope(root)
   const skip = new Set<string>([...SKIP_TEXT_TAGS, ...CHROME_TAGS])
-  const text = clip(textOf(scope, true, skip, MAX_FALLBACK_TEXT * 2), MAX_FALLBACK_TEXT)
+  const text = clip(textOf(scope, true, skip, MAX_FALLBACK_TEXT * 2, undefined, true), MAX_FALLBACK_TEXT)
   if (!text) return null
   const parsed = parseRecipeText(text)
   if (parsed.ingredients.length < 2 || parsed.steps.length < 1) return null
