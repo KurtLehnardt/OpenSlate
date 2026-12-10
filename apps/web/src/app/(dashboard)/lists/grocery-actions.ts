@@ -49,34 +49,6 @@ async function requireHouseholdMember(householdId: string) {
 // Connection management
 // ---------------------------------------------------------------------------
 
-export async function getGroceryConnection(householdId: string) {
-  const { member, admin } = await requireHouseholdMember(householdId)
-
-  // Read preferred service from household settings
-  const { data: household } = await admin
-    .from('households')
-    .select('settings')
-    .eq('id', householdId)
-    .single()
-  const settings = household?.settings as Record<string, unknown> | null
-  const preferredService = (settings?.preferred_delivery_service as string) ?? 'walmart'
-
-  let query = admin
-    .from('walmart_connections')
-    .select('*')
-    .eq('household_id', householdId)
-    .eq('member_id', member.id)
-    .eq('is_active', true)
-
-  if (preferredService && preferredService !== 'none') {
-    query = query.eq('service_type', preferredService)
-  }
-
-  const { data: connection } = await query.limit(1).single()
-
-  return { connection: connection ?? null }
-}
-
 export async function getHouseholdGroceryConnection(householdId: string) {
   const { admin } = await requireHouseholdMember(householdId)
 
@@ -89,9 +61,11 @@ export async function getHouseholdGroceryConnection(householdId: string) {
   const settings = household?.settings as Record<string, unknown> | null
   const preferredService = (settings?.preferred_delivery_service as string) ?? 'walmart'
 
+  // Only existence is returned, so select only the key: '*' would pull the
+  // encrypted OAuth tokens into the server action for nothing.
   let query = admin
     .from('walmart_connections')
-    .select('*')
+    .select('id')
     .eq('household_id', householdId)
     .eq('is_active', true)
 

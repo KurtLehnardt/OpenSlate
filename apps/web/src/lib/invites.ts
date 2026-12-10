@@ -31,7 +31,8 @@ export async function createInvite({
       expires_at: expiresAt.toISOString(),
       created_by: createdBy,
     })
-    .select()
+    // Not the token: it is already in inviteUrl, and the row need not carry it.
+    .select('id, email, role, expires_at')
     .single()
 
   if (error) throw error

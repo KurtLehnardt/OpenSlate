@@ -31,7 +31,7 @@ async function getKrogerAccessToken(supabase: any, householdId: string): Promise
   // Get stored connection
   const { data: connection } = await supabase
     .from('walmart_connections')
-    .select('*')
+    .select('id, oauth_token, oauth_refresh_token')
     .eq('household_id', householdId)
     .eq('service_type', 'kroger')
     .eq('is_active', true)

@@ -42,6 +42,11 @@ database, and every file from `00014` onward is written to be re-runnable.
 | `00037_parental_lock_web.sql` | **Security (exploited).** The web parental lock shipped `households.parental_lock_pin_hash` + `_salt` to the browser and compared the PIN client-side. Revokes both columns from `anon`/`authenticated` at the column level, CHECKs the digest bcrypt-or-null, and clears legacy PBKDF2 rows. See below |
 | `00038_star_economy_integrity.sql` | **Security (exploited).** Star amounts were client-supplied on both balance tables. Derives `task_completions.stars_earned` from `tasks.star_value` and `reward_redemptions.stars_spent` from `rewards.star_cost`; makes recorded redemption amounts immutable; bounds `tasks.star_value`. See below |
 | `00039_scheduled_jobs.sql` | **Unblocks deployment.** Moves the three `/api/cron/*` schedules out of `vercel.json` (which the Hobby plan rejected, freezing production for 168 days) into `pg_cron` + `pg_net`. Adds `cron_job_runs`, `cron_dispatch()`, `cron_settle_runs()`, `cron_job_health`. See below |
+| `00040_purge_cron_history.sql` | **Disk I/O.** Purges `cron.job_run_details` older than 7 days and schedules `skylite-purge-cron-history` daily to keep it there. See `docs/ops/supabase-io-runbook.md` |
+| `00041_events_reminder_index.sql` | **Disk I/O.** Partial index `idx_events_reminder_start` for the notifications cron query. Build it `CONCURRENTLY` by hand on production first (runbook) |
+| `00042_drop_duplicate_recipes_index.sql` | **Disk I/O.** Drops `idx_recipes_household_id` only when it is identical to `idx_recipes_household`; otherwise skips with a NOTICE. Re-run after any re-run of `00024` |
+| `00043_notifications_cadence.sql` | **Disk I/O.** `skylite-notifications` every 5 minutes instead of every minute; the route opens each reminder window 6 minutes early, so no reminder is late or skipped. Re-run after any re-run of `00039` |
+| `00044_walmart_token_columns.sql` | **Security.** Revokes SELECT on `walmart_connections.oauth_token` and `oauth_refresh_token` from `anon`/`authenticated` with 00037's REVOKE-then-GRANT pattern; no client read them |
 
 ## Chain repair — `00014_walmart_rebrand.sql`
 
