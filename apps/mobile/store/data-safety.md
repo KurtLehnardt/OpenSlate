@@ -17,11 +17,11 @@ Forms reference:
 3. **No analytics, advertising, attribution, crash reporting or tracking SDK is in the app.** `posthog-react-native` is still listed in `apps/mobile/package.json` but nothing imports it, and the compiled app does not contain it. `app.config.ts` documents that the tracking-transparency plugin was removed.
 4. **No over-the-air updates:** `expo-updates` is not a dependency and no `updates` or `runtimeVersion` key is configured.
 5. **Notifications are local.** Nothing calls `getExpoPushTokenAsync`. Remote push registration code (`hooks/usePushRegistration.ts`) exists in the repository but nothing imports it.
-6. **Permissions:** notifications (when the user turns a reminder on) and Face ID (only for "Forgot PIN?"). No location, camera, photo library, microphone, contacts, device calendar or health access.
+6. **Permissions:** notifications (when the user turns a reminder on) and Face ID (only for "Forgot PIN?"). **Photos:** the Photos screen opens the iOS system photo picker (PHPicker) when the user taps Add photos. The picker runs in iOS, the app is not given access to the photo library and receives only the photos the user chooses, which it copies into its own storage on the device. The usage texts for the photo library (`NSPhotoLibraryUsageDescription`) and camera (`NSCameraUsageDescription`) are in the app because the picker module requires them; the app never opens the camera and takes no pictures. No location, microphone, contacts, device calendar or health access.
 7. **Backups are user-made, unencrypted JSON files** shared through the iOS share sheet. They leave the app only where the user sends them.
 8. **Erase all data** deletes every table row, device settings, cached backup copies, scheduled notifications and the PIN Keychain items.
 
-Not in this version, so not declared here: an AI provider, recipe import from a photo or a Pinterest link, grocery or delivery providers, calendar sync, sync to the user's own Supabase project, photo or camera features. See the maintainers' checklist in `PRIVACY.md`.
+Not in this version, so not declared here: an AI provider, recipe import from a photo or a Pinterest link, grocery or delivery providers, calendar sync, sync to the user's own Supabase project, taking photos with the camera, or any other use of the photo library than the system picker for adding photos to albums. See the maintainers' checklist in `PRIVACY.md`.
 
 ---
 
