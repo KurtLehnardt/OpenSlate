@@ -12,6 +12,7 @@ import {
   importRoom,
   importSummary,
   photoExtensionOf,
+  pickerSelectionLimit,
   planImport,
   takenAtFromExif,
   type PickedAsset,
@@ -177,6 +178,20 @@ describe('checkPickedPhoto and planImport', () => {
     expect(importRoom(0)).toBe(MAX_MEDIA_ITEMS)
     expect(importRoom(MAX_MEDIA_ITEMS - 1)).toBe(1)
     expect(importRoom(MAX_MEDIA_ITEMS + 5)).toBe(0)
+  })
+})
+
+describe('pickerSelectionLimit', () => {
+  it('offers at most 50, and at most the room left', () => {
+    expect(pickerSelectionLimit(MAX_MEDIA_ITEMS)).toBe(50)
+    expect(pickerSelectionLimit(50)).toBe(50)
+    expect(pickerSelectionLimit(7)).toBe(7)
+    expect(pickerSelectionLimit(1)).toBe(1)
+  })
+  it('is 0 when the household is full, so the picker is not opened', () => {
+    expect(pickerSelectionLimit(0)).toBe(0)
+    expect(pickerSelectionLimit(importRoom(MAX_MEDIA_ITEMS))).toBe(0)
+    expect(pickerSelectionLimit(-3)).toBe(0)
   })
 })
 

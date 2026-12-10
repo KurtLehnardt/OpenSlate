@@ -2,17 +2,21 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, Image as RNImage } from 'react-native'
 import * as ImagePicker from 'expo-image-picker'
 import { File } from 'expo-file-system'
-import { getRepos } from '../lib/db/client'
 import { deleteMediaFile, storeMediaFile } from '../lib/media-files'
 import { downscalePhoto } from '../lib/photo-downscale'
 import {
-  MAX_IMPORT_BATCH,
+  LIBRARY_FULL_MESSAGE,
+  LIBRARY_FULL_TITLE,
+  importRoom,
+  pickerSelectionLimit,
   importSummary,
   type PickedAsset,
 } from '../lib/photo-import'
 import { runPhotoImport, type PhotoImportDeps } from '../lib/photo-import-run'
 import { generateId } from '../lib/utils'
 import { logError } from '../lib/logger'
+import { releaseImportLock, tryAcquireImportLock } from '../lib/photo-import-lock'
+import { getDb, getRepos } from '../lib/db/client'
 
 export interface ImportProgress {
   done: number
@@ -47,7 +51,7 @@ export function usePhotoImport(householdId: string | undefined): {
   const [progress, setProgress] = useState<ImportProgress | null>(null)
   const [picking, setPicking] = useState(false)
   const cancelled = useRef(false)
-  const running = useRef(false)
+  const holdsLock = useRef(false)
   const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
@@ -60,14 +64,25 @@ export function usePhotoImport(householdId: string | undefined): {
 
   const start = useCallback(
     async (albumId: string | null) => {
-      if (!householdId || running.current) return
-      running.current = true
+      if (!householdId) return
+      if (!tryAcquireImportLock()) {
+        Alert.alert('Already adding photos', 'Wait for the photos that are being added to finish.')
+        return
+      }
+      holdsLock.current = true
       setPicking(true)
       try {
+        // Check the room first: with the household full the picker must not open.
+        const row = await (await getDb()).get<{ n: number }>('SELECT count(*) AS n FROM media WHERE household_id = ?', [householdId])
+        const limit = pickerSelectionLimit(importRoom(row?.n ?? 0))
+        if (limit === 0) {
+          Alert.alert(LIBRARY_FULL_TITLE, LIBRARY_FULL_MESSAGE)
+          return
+        }
         const result = await ImagePicker.launchImageLibraryAsync({
           mediaTypes: ['images'],
           allowsMultipleSelection: true,
-          selectionLimit: MAX_IMPORT_BATCH,
+          selectionLimit: limit,
           orderedSelection: true,
           exif: true,
           quality: 1,
@@ -93,7 +108,8 @@ export function usePhotoImport(householdId: string | undefined): {
           storeFile: storeMediaFile,
           deleteFile: deleteMediaFile,
           discardTemp,
-          countExisting: async () => (await repos.media.list(householdId)).length,
+          countExisting: async () =>
+            ((await (await getDb()).get<{ n: number }>('SELECT count(*) AS n FROM media WHERE household_id = ?', [householdId]))?.n ?? 0),
           createRow: (input) => repos.media.create(input),
           rowExists: async (id) => (await repos.media.get(id)) !== null,
         }
@@ -109,7 +125,10 @@ export function usePhotoImport(householdId: string | undefined): {
         logError('photo-import', err)
         Alert.alert('Could not add photos', err instanceof Error ? err.message : 'Please try again.')
       } finally {
-        running.current = false
+        if (holdsLock.current) {
+          holdsLock.current = false
+          releaseImportLock()
+        }
         if (mounted.current) {
           setPicking(false)
           setProgress(null)

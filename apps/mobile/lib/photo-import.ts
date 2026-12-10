@@ -22,6 +22,18 @@ export const MAX_PHOTO_SIDE = 4096
 /** JPEG quality of a shrunk photo (0 to 1). */
 export const DOWNSCALE_JPEG_QUALITY = 0.85
 
+/**
+ * How many photos the picker may offer: at most MAX_IMPORT_BATCH and at most
+ * the room left in the household. 0 means the household is full and the
+ * picker should not open.
+ */
+export function pickerSelectionLimit(room: number): number {
+  return Math.min(MAX_IMPORT_BATCH, Math.max(0, Math.floor(room)))
+}
+
+export const LIBRARY_FULL_TITLE = 'No room for more photos'
+export const LIBRARY_FULL_MESSAGE = `This household already has ${MAX_MEDIA_ITEMS.toLocaleString('en-US')} photos and videos, the most a backup can hold. Delete some to add more.`
+
 /** What the picker reports about one chosen item (a subset of ImagePickerAsset). */
 export interface PickedAsset {
   uri: string
