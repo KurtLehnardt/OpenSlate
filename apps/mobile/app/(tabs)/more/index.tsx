@@ -134,6 +134,11 @@ export default function MoreScreen() {
           subtitle: 'Accent color',
           route: '/settings/appearance',
         },
+        {
+          label: 'Screensaver',
+          subtitle: 'Idle clock, timeout, hours',
+          route: '/settings/screensaver',
+        },
       ],
     },
     {

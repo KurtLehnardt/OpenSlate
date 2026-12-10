@@ -28,6 +28,7 @@ import { ALL_TABLES, subscribe, type BusListener } from '../lib/db/bus'
  *   ['recipes', householdId]              ['recipe', id]
  *   ['rewards', householdId]              ['reward-redemptions', householdId]
  *   ['notification-prefs']                ['pantry', ...] (pantry screens, a later task)
+ *   ['screensaver-settings']              (kv: hooks/useScreensaverSettings.ts)
  */
 export const LOCAL_TABLE_QUERY_KEYS: Readonly<Record<string, readonly string[]>> = {
   events: ['events', 'event'],
@@ -41,6 +42,8 @@ export const LOCAL_TABLE_QUERY_KEYS: Readonly<Record<string, readonly string[]>>
   reward_redemptions: ['rewards', 'reward-redemptions', 'star-balances'],
   members: ['events', 'event', 'tasks', 'task', 'star-balances', 'rewards', 'reward-redemptions'],
   notification_prefs: ['notification-prefs'],
+  // kv also feeds HouseholdContext (HOUSEHOLD_CONTEXT_TABLES); this key is the screensaver settings (device-local).
+  kv: ['screensaver-settings'],
   pantry_items: ['pantry'],
   // Schema v4 member sets: read as part of events and tasks.
   event_members: ['events', 'event'],

@@ -1,0 +1,67 @@
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { AppState } from 'react-native'
+import { createIdleStore, type IdleSnapshot, type IdleStore } from '../lib/screensaver/idle'
+import { isWithinAllowedHours } from '../lib/screensaver/hours'
+import { idleTimeoutMs, type ScreensaverSettings } from '../lib/screensaver/settings'
+
+export interface UseIdle extends IdleSnapshot {
+  /** Any touch anywhere: attach to the root view's onTouchStartCapture. */
+  onTouch: () => void
+  /** Take the overlay down (the same as a touch: the countdown restarts). */
+  dismiss: () => void
+  /** Show the overlay now, whether or not the screensaver is on (the settings Preview). */
+  preview: () => void
+}
+
+/**
+ * React binding for the idle store (lib/screensaver/idle.ts): the app lifecycle
+ * (AppState background / active) and the coarse tick come in here, and the
+ * store decides. Touches only update a timestamp in the store, so a touch
+ * never re-renders anything unless the overlay appears or goes.
+ *
+ * The store is created once; the current settings and zone are read through a
+ * ref on every event, so a settings change applies on the next tick with no
+ * restart and without losing the countdown.
+ */
+export function useIdle(settings: ScreensaverSettings, tz: string): UseIdle {
+  const configRef = useRef({ settings, tz })
+  configRef.current = { settings, tz }
+
+  const [store] = useState<IdleStore>(() =>
+    createIdleStore({
+      now: Date.now,
+      getConfig: (at) => ({
+        timeoutMs: idleTimeoutMs(configRef.current.settings),
+        allowed: isWithinAllowedHours(configRef.current.settings, at, configRef.current.tz),
+      }),
+    })
+  )
+
+  const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot)
+
+  // The tick runs only while the screensaver is on: with it off nothing can go idle.
+  const timeoutMs = idleTimeoutMs(settings)
+  const running = timeoutMs !== null
+  useEffect(() => {
+    if (running) store.start()
+    else store.stop()
+    // Apply a changed setting now (off: take a showing overlay down; new timeout: re-evaluate).
+    store.dispatch('tick')
+    return () => store.stop()
+  }, [store, running, timeoutMs, settings.hoursMode, settings.fromHour, settings.toHour, tz])
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') store.dispatch('foreground')
+      else if (state === 'background') store.dispatch('background')
+      // 'inactive' (Control Center, app switcher, an incoming call) is neither.
+    })
+    return () => sub.remove()
+  }, [store])
+
+  const onTouch = useCallback(() => store.dispatch('touch'), [store])
+  const dismiss = useCallback(() => store.dispatch('dismiss'), [store])
+  const preview = useCallback(() => store.dispatch('preview'), [store])
+
+  return useMemo(() => ({ ...snapshot, onTouch, dismiss, preview }), [snapshot, onTouch, dismiss, preview])
+}
