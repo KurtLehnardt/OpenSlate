@@ -621,8 +621,10 @@ INSERT INTO task_members (id, task_id, member_id, created_at, updated_at)
  * render time (lib/media-files.ts), as reward pictures do. The CHECK below
  * admits only a bare name of safe characters (no '/', no '..'), a second line
  * of defence behind isSafeMediaFileName (lib/media.ts), which also checks the
- * extension. UNIQUE (file_name): two rows never share a file, so deleting one
- * row's file can never take another row's picture.
+ * extension. A UNIQUE index on file_name COLLATE NOCASE: two rows never share
+ * a file, even on a case-insensitive file system ('A.jpg' and 'a.jpg' are one
+ * file there), so deleting one row's file can never take another row's
+ * picture. NOCASE folds ASCII only, and the CHECK admits ASCII only.
  *
  * Foreign keys and ON DELETE:
  *   - albums.household_id, media.household_id -> households CASCADE (as
@@ -662,7 +664,7 @@ CREATE TABLE media (
   household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
   album_id TEXT REFERENCES albums(id) ON DELETE SET NULL,
   type TEXT NOT NULL DEFAULT 'photo' CHECK (type IN ('photo', 'video')),
-  file_name TEXT NOT NULL UNIQUE
+  file_name TEXT NOT NULL
     CHECK (length(file_name) BETWEEN 1 AND 121 AND file_name GLOB '[A-Za-z0-9]*'
       AND file_name NOT GLOB '*[^A-Za-z0-9._-]*' AND instr(file_name, '..') = 0),
   width INTEGER CHECK (width IS NULL OR width > 0),
@@ -672,6 +674,7 @@ CREATE TABLE media (
   caption TEXT,
   sort_order INTEGER NOT NULL DEFAULT 0,${timestamps}
 );
+CREATE UNIQUE INDEX media_file_name ON media (file_name COLLATE NOCASE);
 CREATE INDEX media_household_taken ON media (household_id, taken_at);
 CREATE INDEX media_album ON media (album_id, sort_order) WHERE album_id IS NOT NULL;
 `

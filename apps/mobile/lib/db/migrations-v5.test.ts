@@ -194,10 +194,10 @@ describe('v5 golden schema', () => {
         'index:albums_cover',
         'index:albums_household',
         'index:media_album',
+        'index:media_file_name',
         'index:media_household_taken',
         'index:sqlite_autoindex_albums_1',
         'index:sqlite_autoindex_media_1',
-        'index:sqlite_autoindex_media_2',
         'table:albums',
         'table:media',
         'trigger:albums_ad',
@@ -482,6 +482,8 @@ describe('the v5 tables', () => {
     await expect(insert('file_name, type, duration_seconds', `'n.mov', 'video', -1`)).rejects.toThrow(/CHECK/)
     await expect(insert('file_name, taken_at', `'n.jpg', '2026-07-04'`)).rejects.toThrow(/CHECK/)
     await expect(insert('file_name', `'x1.jpg'`)).rejects.toThrow(/UNIQUE/)
+    // One file on a case-insensitive file system.
+    await expect(insert('file_name', `'X1.JPG'`)).rejects.toThrow(/UNIQUE/)
     await expect(insert('file_name, album_id', `'n.jpg', 'nope'`)).rejects.toThrow(/FOREIGN KEY/)
     await expect(db.run(`UPDATE albums SET cover_media_id = 'nope' WHERE id = 'a1'`)).rejects.toThrow(/FOREIGN KEY/)
     await expect(db.run(`INSERT INTO albums (id, household_id, title) VALUES ('n', 'nope', 'X')`)).rejects.toThrow(/FOREIGN KEY/)

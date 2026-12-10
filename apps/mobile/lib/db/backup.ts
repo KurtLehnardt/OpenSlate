@@ -610,11 +610,14 @@ export async function validateBackup(d: Driver, input: unknown): Promise<Validat
     }
     if (table === 'pantry_items') mergePantryCollisions(rows)
     if (table === 'media') {
-      // UNIQUE (file_name): say so plainly instead of a raw constraint error.
-      const names = new Set<unknown>()
+      // The UNIQUE index ignores case (a case-insensitive file system holds
+      // 'A.jpg' and 'a.jpg' as one file): say so plainly instead of a raw
+      // constraint error.
+      const names = new Set<string>()
       for (const r of rows) {
-        if (names.has(r.file_name)) throw damaged('two photos name the same file')
-        names.add(r.file_name)
+        const key = String(r.file_name).toLowerCase()
+        if (names.has(key)) throw damaged('two photos name the same file')
+        names.add(key)
       }
     }
     if (has(JOIN_PARENT, table)) dropDuplicatePairs(rows, JOIN_PARENT[table])

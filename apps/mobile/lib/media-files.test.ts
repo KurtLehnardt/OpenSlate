@@ -134,6 +134,14 @@ describe('sweepOrphanMediaFiles never deletes a photo', () => {
     d.close()
   })
 
+  it('compares names without case: a row naming A.jpg keeps the file listed as a.jpg', async () => {
+    const d = await dbWith(['A.jpg'])
+    put(`${DIR}/a.jpg`, `${DIR}/b.jpg`)
+    expect(await sweepOrphanMediaFiles(d, { now: NOW })).toBe(1)
+    expect(files()).toEqual([`${DIR}/a.jpg`, `${TRASH}/${STAMP}/b.jpg`].sort())
+    d.close()
+  })
+
   it('is a no-op without a folder or without orphans (no empty trash folder)', async () => {
     const d = await dbWith(['a.jpg'])
     expect(await sweepOrphanMediaFiles(d, { now: NOW })).toBe(0)
@@ -189,6 +197,14 @@ describe('recoverMediaFromTrash', () => {
     expect(files()).toEqual(
       [`${DIR}/a.jpg`, `${DIR}/b.jpg`, `${DIR}/c.jpg`, `${TRASH}/${older}/a.jpg`, `${TRASH}/${older}/c.jpg`, `${TRASH}/${older}/z.jpg`].sort()
     )
+    d.close()
+  })
+
+  it('compares names without case and brings the file back under the name the row holds', async () => {
+    const d = await dbWith(['IMG_1.HEIC', 'b.jpg'])
+    put(`${DIR}/B.JPG`, `${TRASH}/${STAMP}/img_1.heic`, `${TRASH}/${STAMP}/b.jpg`)
+    expect(await recoverMediaFromTrash(d)).toBe(1)
+    expect(files()).toEqual([`${DIR}/B.JPG`, `${DIR}/IMG_1.HEIC`, `${TRASH}/${STAMP}/b.jpg`].sort())
     d.close()
   })
 

@@ -1573,6 +1573,11 @@ describe('schema v5 backups (albums, media)', () => {
         b.tables.media![0].taken_at = '2026-07-04'
       }, /invalid date/))
 
+    it('two rows naming the same file in different case (one file on a case-insensitive file system)', () =>
+      expectRefused((b) => {
+        b.tables.media![2].file_name = 'X1.JPG'
+      }, /two photos name the same file/))
+
     it('two rows naming the same file', () =>
       expectRefused((b) => {
         b.tables.media![1].file_name = 'x1.jpg'

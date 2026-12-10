@@ -89,7 +89,7 @@ export function storeMediaFile(sourceUri: string, name: string): string {
   if (!dest) throw new Error('Invalid photo file name.')
   const dir = mediaDir()
   if (!dir.exists) dir.create({ intermediates: true, idempotent: true })
-  storedThisSession.add(name)
+  storedThisSession.add(name.toLowerCase())
   new File(sourceUri).copy(dest)
   return name
 }
@@ -122,10 +122,15 @@ export function deleteMediaFolder(): void {
   if (failure) throw failure
 }
 
-/** The file names media rows hold, or a throw (then nothing is moved or deleted). */
+/**
+ * The file names media rows hold, LOWER-CASED, or a throw (then nothing is
+ * moved or deleted). Names are compared without case everywhere here: on a
+ * case-insensitive file system a row naming 'A.jpg' owns the file listed as
+ * 'a.jpg', which must never be swept.
+ */
 async function referencedNames(d: Driver): Promise<Set<string>> {
   const rows = await d.all<{ file_name: string }>('SELECT file_name FROM media')
-  return new Set(rows.map((r) => r.file_name))
+  return new Set(rows.map((r) => r.file_name.toLowerCase()))
 }
 
 /** The plain files in photos/ that no row names and this process did not store. */
@@ -134,7 +139,11 @@ function orphanFiles(keep: Set<string>): File[] {
   if (!dir.exists) return []
   return dir
     .list()
-    .filter((e): e is File => e instanceof File && !keep.has(e.name) && !storedThisSession.has(e.name))
+    .filter((e): e is File => {
+      if (!(e instanceof File)) return false
+      const key = e.name.toLowerCase()
+      return !keep.has(key) && !storedThisSession.has(key)
+    })
 }
 
 /**
@@ -174,20 +183,27 @@ export async function sweepOrphanMediaFiles(d: Driver, opts: { now?: Date } = {}
 export async function recoverMediaFromTrash(d: Driver): Promise<number> {
   const folders = trashFolders()
   if (folders.length === 0) return 0
-  const wanted = new Set<string>()
-  for (const name of await referencedNames(d)) {
-    if (isSafeMediaFileName(name) && !new File(mediaDir(), name).exists) wanted.add(name)
+  const dir = mediaDir()
+  // Lower-cased name -> the name the row holds (the file comes back under it).
+  const wanted = new Map<string, string>()
+  const present = new Set(
+    dir.exists ? dir.list().filter((e): e is File => e instanceof File).map((f) => f.name.toLowerCase()) : []
+  )
+  const rows = await d.all<{ file_name: string }>('SELECT file_name FROM media')
+  for (const { file_name: name } of rows) {
+    const key = name.toLowerCase()
+    if (isSafeMediaFileName(name) && !present.has(key)) wanted.set(key, name)
   }
   if (wanted.size === 0) return 0
-  const dir = mediaDir()
   let n = 0
   for (const { dir: folder } of folders) {
     for (const entry of folder.list()) {
-      if (!(entry instanceof File) || !wanted.has(entry.name)) continue
+      const name = entry instanceof File ? wanted.get(entry.name.toLowerCase()) : undefined
+      if (!name) continue
       if (!dir.exists) dir.create({ intermediates: true, idempotent: true })
       try {
-        entry.move(new File(dir, entry.name))
-        wanted.delete(entry.name)
+        entry.move(new File(dir, name))
+        wanted.delete(name.toLowerCase())
         n++
       } catch {
         // stays in the trash; the next restore or launch retries
