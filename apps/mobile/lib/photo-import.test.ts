@@ -217,15 +217,20 @@ describe('messages', () => {
     expect(importProgressLabel(11, 12)).toBe('Adding 12 of 12')
     expect(importProgressLabel(12, 12)).toBe('Adding 12 of 12')
   })
+  it('reports photos whose row could not be confirmed', () => {
+    const r = importSummary({ imported: 2, uncertain: 1, total: 3, skipped: [], cancelled: false })!
+    expect(r.message).toContain('1 photo could not be confirmed')
+    expect(r.title).toBe('Some photos were not added')
+  })
   it('says nothing after a clean import and summarises problems and cancels', () => {
-    expect(importSummary({ imported: 3, total: 3, skipped: [], cancelled: false })).toBeNull()
-    const partial = importSummary({ imported: 1, total: 3, skipped: [{ label: 'a', reason: 'Too big.' }], cancelled: false })!
+    expect(importSummary({ uncertain: 0, imported: 3, total: 3, skipped: [], cancelled: false })).toBeNull()
+    const partial = importSummary({ uncertain: 0, imported: 1, total: 3, skipped: [{ label: 'a', reason: 'Too big.' }], cancelled: false })!
     expect(partial.title).toBe('Some photos were not added')
     expect(partial.message).toContain('a: Too big.')
-    expect(importSummary({ imported: 2, total: 9, skipped: [], cancelled: true })).toMatchObject({ title: 'Import cancelled' })
-    const none = importSummary({ imported: 0, total: 1, skipped: [{ label: 'a', reason: 'x' }], cancelled: false })!
+    expect(importSummary({ uncertain: 0, imported: 2, total: 9, skipped: [], cancelled: true })).toMatchObject({ title: 'Import cancelled' })
+    const none = importSummary({ uncertain: 0, imported: 0, total: 1, skipped: [{ label: 'a', reason: 'x' }], cancelled: false })!
     expect(none.title).toBe('Nothing was added')
-    const long = importSummary({ imported: 0, total: 8, skipped: Array.from({ length: 8 }, (_, i) => ({ label: `p${i}`, reason: 'x' })), cancelled: false })!
+    const long = importSummary({ uncertain: 0, imported: 0, total: 8, skipped: Array.from({ length: 8 }, (_, i) => ({ label: `p${i}`, reason: 'x' })), cancelled: false })!
     expect(long.message).toContain('and 3 more.')
   })
 })

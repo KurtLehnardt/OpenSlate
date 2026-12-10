@@ -91,6 +91,7 @@ export async function runPhotoImport(
     const wanted = new Set(plan.items.map((it) => it.uri))
     for (const a of assets) if (!wanted.has(a.uri)) discard(deps, a.uri)
     let imported = 0
+    let uncertain = 0
     let cancelled = false
 
     for (let i = 0; i < plan.items.length; i++) {
@@ -138,14 +139,18 @@ export async function runPhotoImport(
         // itself fails keeps the file, because a leftover file is harmless
         // (the launch sweep moves it to photos-trash) and a lost photo is not.
         let rowSaved = false
+        let unknown = false
         if (rowId) {
           try {
             rowSaved = await deps.rowExists(rowId)
           } catch {
-            rowSaved = true
+            unknown = true
           }
         }
-        if (rowSaved) {
+        if (unknown) {
+          // Neither added nor failed as far as we know: say so.
+          uncertain++
+        } else if (rowSaved) {
           imported++
         } else {
           if (name) deps.deleteFile(name)
@@ -158,7 +163,7 @@ export async function runPhotoImport(
       }
     }
     opts.onProgress?.(imported, plan.items.length)
-    return { imported, total: picked.length, skipped, cancelled }
+    return { imported, uncertain, total: picked.length, skipped, cancelled }
   } finally {
     // Anything left (a cancelled batch, or a failure before the loop).
     for (const a of picked) discard(deps, a.uri)

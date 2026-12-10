@@ -54,7 +54,7 @@ describe('runPhotoImport', () => {
     const progress: Array<[number, number]> = []
     const assets = pick(3).map((a, i) => ({ ...a, exif: { DateTimeOriginal: `2026:12:0${i + 1} 10:00:00`, OffsetTimeOriginal: '+00:00' } }))
     const r = await runPhotoImport(deps(), assets, { householdId: 'h1', albumId: album.id, onProgress: (d, t) => progress.push([d, t]) })
-    expect(r).toEqual({ imported: 3, total: 3, skipped: [], cancelled: false })
+    expect(r).toEqual({ imported: 3, uncertain: 0, total: 3, skipped: [], cancelled: false })
     const rows = await repos.media.list('h1', { albumId: album.id })
     expect(rows.map((m) => m.file_name)).toEqual(['id1.jpg', 'id3.jpg', 'id5.jpg'])
     expect(rows[0]).toMatchObject({ width: 4000, height: 3000, taken_at: '2026-12-01T10:00:00.000Z', type: 'photo', album_id: album.id })
@@ -156,7 +156,7 @@ describe('row check before a file is deleted', () => {
     expect(files.size).toBe(1)
     expect(await repos.media.list('h1')).toHaveLength(1)
   })
-  it('keeps the file when the check itself fails', async () => {
+  it('keeps the file and counts the photo as uncertain, not added, when the check itself fails', async () => {
     const r = await runPhotoImport(
       deps({
         createRow: async () => {
@@ -166,11 +166,11 @@ describe('row check before a file is deleted', () => {
           throw new Error('db gone')
         },
       }),
-      pick(1),
+      pick(2),
       { householdId: 'h1', albumId: null }
     )
-    expect(files.size).toBe(1)
-    expect(r.imported).toBe(1)
+    expect(files.size).toBe(2)
+    expect(r).toMatchObject({ imported: 0, uncertain: 2, skipped: [] })
   })
   it('passes the row id it checks, and the file is named from a different id', async () => {
     const ids: string[] = []

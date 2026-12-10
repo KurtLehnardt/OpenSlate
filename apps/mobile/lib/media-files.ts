@@ -20,6 +20,7 @@
 import { Directory, File, Paths } from 'expo-file-system'
 import type { Driver } from './db/driver'
 import { MEDIA_DIR, MEDIA_TRASH_DAYS, isSafeMediaFileName } from './media'
+import { isImportLockHeld } from './photo-import-lock'
 
 export { MEDIA_TRASH_DAYS }
 
@@ -281,10 +282,12 @@ export const PICKER_CACHE_DIRS = ['ImagePicker', 'ImageManipulator'] as const
  * Delete what the photo picker and image manipulator left in <caches>
  * (copies of picked photos, and shrunk copies, whose import was interrupted,
  * e.g. by the app being killed). Run once at launch, before any import can be
- * running. Only plain files directly in those two folders are deleted;
- * resolves how many. Never throws.
+ * running. Skipped (resolves 0) while a photo import holds the import lock:
+ * its picker copies are in use. Only plain files directly in those two folders
+ * are deleted; resolves how many. Never throws.
  */
 export function sweepPickerCache(): number {
+  if (isImportLockHeld()) return 0
   let n = 0
   for (const name of PICKER_CACHE_DIRS) {
     try {

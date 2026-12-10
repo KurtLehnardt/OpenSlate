@@ -32,7 +32,7 @@ interface PhotoThumbProps {
  * 4096 x 3072 photo is about 50 MB decoded, a grid cell a few hundred KB, the
  * viewer one screen. Local files are never copied into expo-image's disk
  * cache (they are already on disk), and the viewer keeps nothing in the memory
- * cache either (the viewer clears it when it closes). That is what keeps a grid
+ * cache either. That is what keeps a grid
  * of 2,000 photos smooth on a 2 GB iPad. expo-image has no size cap setting for
  * its memory cache; iOS empties it on a memory warning.
  */

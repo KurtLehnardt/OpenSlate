@@ -259,6 +259,11 @@ export function planImport(assets: readonly PickedAsset[], room: number, now: Da
 export interface ImportResult {
   /** Rows saved. */
   imported: number
+  /**
+   * Photos whose row could not be confirmed after an error (the check itself
+   * failed). Their files are kept; they may or may not be in the album.
+   */
+  uncertain: number
   /** Items picked, including skipped ones. */
   total: number
   skipped: SkippedItem[]
@@ -282,14 +287,17 @@ const MAX_LISTED = 5
  * (everything was added and it was not cancelled).
  */
 export function importSummary(result: ImportResult): { title: string; message: string } | null {
-  const { imported, skipped, cancelled } = result
-  if (!cancelled && skipped.length === 0) return null
+  const { imported, skipped, cancelled, uncertain } = result
+  if (!cancelled && skipped.length === 0 && uncertain === 0) return null
   const lines: string[] = []
   lines.push(cancelled ? `Stopped after ${photoWord(imported)}.` : `Added ${photoWord(imported)}.`)
   if (skipped.length > 0) {
     lines.push(`${photoWord(skipped.length)} not added:`)
     for (const s of skipped.slice(0, MAX_LISTED)) lines.push(`${s.label}: ${s.reason}`)
     if (skipped.length > MAX_LISTED) lines.push(`and ${skipped.length - MAX_LISTED} more.`)
+  }
+  if (uncertain > 0) {
+    lines.push(`${photoWord(uncertain)} could not be confirmed. Look in the album to see whether they were added.`)
   }
   return { title: cancelled ? 'Import cancelled' : imported === 0 ? 'Nothing was added' : 'Some photos were not added', message: lines.join('\n') }
 }

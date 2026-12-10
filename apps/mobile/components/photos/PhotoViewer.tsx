@@ -15,14 +15,13 @@ import {
   type NativeSyntheticEvent,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
-import { Image as ExpoImage } from 'expo-image'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { usePresented } from '../../hooks/usePresented'
 import { getRepos } from '../../lib/db/client'
 import type { MediaRecord } from '../../lib/db/rows'
 import type { AlbumSummary } from '../../lib/db/repos/types'
 import { MAX_CAPTION_CHARS } from '../../lib/media'
-import { clampIndex, indexAfterRemoval, photoDeleteMessage, validateCaption } from '../../lib/photo-albums'
+import { clampIndex, indexAfterRemoval, photoAccessibilityLabel, photoDeleteMessage, validateCaption } from '../../lib/photo-albums'
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme'
 import { AlbumChooserList } from './AlbumChooser'
 import { PhotoThumb } from './PhotoThumb'
@@ -59,14 +58,6 @@ export function PhotoViewer({ visible, items, startIndex, albums, onClose }: Pho
   const [captionError, setCaptionError] = useState<string | null>(null)
 
   const current = items[clampIndex(index, items.length)]
-
-  // Nothing decoded for the viewer stays in memory after it closes.
-  useEffect(() => {
-    if (!visible) return
-    return () => {
-      void ExpoImage.clearMemoryCache()
-    }
-  }, [visible])
 
   useEffect(() => {
     if (visible) {
@@ -193,9 +184,14 @@ export function PhotoViewer({ visible, items, startIndex, albums, onClose }: Pho
           initialNumToRender={1}
           maxToRenderPerBatch={2}
           removeClippedSubviews
-          renderItem={({ item }) => (
+          renderItem={({ item, index: page }) => (
             <View style={{ width, height }} accessible={false}>
-              <PhotoThumb fileName={item.file_name} fit="contain" style={styles.page} label={item.caption || 'Photo'} />
+              <PhotoThumb
+                fileName={item.file_name}
+                fit="contain"
+                style={styles.page}
+                label={photoAccessibilityLabel(item, page, items.length)}
+              />
             </View>
           )}
         />

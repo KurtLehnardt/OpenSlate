@@ -276,6 +276,22 @@ describe('deleteUnreferencedMediaFiles (finishing an erase)', () => {
   })
 })
 
+describe('sweepPickerCache and the import lock', () => {
+  it('does nothing while an import holds the lock, and sweeps after it is released', async () => {
+    const { tryAcquireImportLock, releaseImportLock } = await import('./photo-import-lock')
+    put('/cache/ImagePicker/a.jpg', '/cache/ImageManipulator/b.jpg')
+    expect(tryAcquireImportLock()).toBe(true)
+    try {
+      expect(sweepPickerCache()).toBe(0)
+      expect(files()).toEqual(['/cache/ImageManipulator/b.jpg', '/cache/ImagePicker/a.jpg'])
+    } finally {
+      releaseImportLock()
+    }
+    expect(sweepPickerCache()).toBe(2)
+    expect(files()).toEqual([])
+  })
+})
+
 describe('sweepPickerCache', () => {
   it('deletes the picker and manipulator copies in <caches> and nothing else', () => {
     put('/cache/ImagePicker/a.jpg', '/cache/ImagePicker/b.heic', '/cache/ImageManipulator/c.jpg', '/cache/other/keep.jpg', `${DIR}/keep.jpg`)
