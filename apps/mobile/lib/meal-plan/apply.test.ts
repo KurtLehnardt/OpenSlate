@@ -463,3 +463,32 @@ describe('time zones', () => {
     expect(await eventTimes()).toEqual(['Pasta 2026-12-07T18:00:00 2026-12-07T18:45:00'])
   })
 })
+
+describe('staples saved in the meal planning settings', () => {
+  it('a staple that exists only in settings is never written to the list', async () => {
+    await repos.households.patchSettings({ meal_plan: { staples: ['Flour'] } })
+    expect(await repos.pantry.list('h1')).toEqual([])
+    const res = await applyMealPlan(week(), { repos, groceries: { listId: 'groc' } })
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    const texts = await itemTexts()
+    expect(texts.some((t) => /flour/i.test(t))).toBe(false)
+    expect(res.summary.groceries!.skipped.filter((x) => x.reason === 'staple').map((x) => x.key)).toContain('flour')
+    // Everything else still lands.
+    expect(texts.some((t) => /egg/i.test(t))).toBe(true)
+    expect(texts.some((t) => /beef/i.test(t))).toBe(true)
+  })
+
+  it('pantry staples still count, and both sources together skip both', async () => {
+    await repos.households.patchSettings({ meal_plan: { staples: ['flour'] } })
+    await repos.pantry.upsert({ household_id: 'h1', name: 'beef', is_staple: true })
+    await applyMealPlan(week(), { repos, groceries: { listId: 'groc' } })
+    const texts = await itemTexts()
+    expect(texts.some((t) => /flour|beef/i.test(t))).toBe(false)
+  })
+
+  it('a household without meal_plan behaves as before (no settings staples)', async () => {
+    await applyMealPlan(week(), { repos, groceries: { listId: 'groc' } })
+    expect((await itemTexts()).some((t) => /flour/i.test(t))).toBe(true)
+  })
+})
