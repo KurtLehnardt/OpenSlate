@@ -51,6 +51,15 @@ export const KV_KEYS = {
    * Device preference (each wall iPad decides for itself); not in BACKUP_KV_KEYS.
    */
   screensaverSettings: 'screensaver.settings',
+  /**
+   * '1' while Erase all data still owes the deletion of its files (photos,
+   * reward pictures, cached backup copies): set INSIDE the erase transaction
+   * (lib/db/backup.ts eraseAll) and cleared once the files are gone. While it
+   * is set, the launch sweep (lib/backup/orphan-files.ts) deletes photo files
+   * no row names instead of moving them to the trash. Device state; not in
+   * BACKUP_KV_KEYS.
+   */
+  fileErasePending: 'file_erase_pending',
 } as const
 
 export type KvKey = (typeof KV_KEYS)[keyof typeof KV_KEYS]

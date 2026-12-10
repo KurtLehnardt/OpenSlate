@@ -21,8 +21,11 @@
  *     were lost) brings back the albums, captions and order, and each row
  *     whose file is missing shows a placeholder (lib/media-files.ts
  *     mediaFileUri resolves null); nothing fails. After a restore the app
- *     deletes every file in photos/ that no restored row names
- *     (sweepOrphanMediaFiles), as it does for reward pictures.
+ *     first moves back from photos-trash every file a restored row names,
+ *     then MOVES every file in photos/ that no restored row names to
+ *     photos-trash, where it is kept for 30 days in case a newer backup is
+ *     restored (lib/backup/orphan-files.ts). Photo files are never deleted
+ *     by a restore; reward pictures no reward names are.
  *   - Any PIN material: the PIN record, lockout state and reset audit live in
  *     SecureStore (SECURE_KEYS in ./kv) and are never read here. A restore and
  *     an erase both wipe SECURE_KEYS, so the PIN has to be set again.
@@ -691,7 +694,11 @@ export interface EraseOptions {
    * invalidates an in-flight reschedule. Without it nothing is cancelled here.
    */
   cancelNotifications?: () => Promise<void>
-  /** Deletes plaintext backup copies from the cache folder (lib/backup/cache-files). */
+  /**
+   * Deletes the files that go with the data: plaintext backup copies, reward
+   * pictures and photos (lib/backup/erase-files). Until it succeeds, kv
+   * file_erase_pending stays set and the next launch finishes the deletion.
+   */
   sweepCaches?: () => void | Promise<void>
 }
 
@@ -726,6 +733,9 @@ export async function eraseAll(d: Driver, opts: EraseOptions = {}): Promise<Eras
     await t.run('DELETE FROM kv WHERE key <> ?', [KV_KEYS.deviceId])
     await t.run('DELETE FROM change_log')
     await upsertKv(t, KV_KEYS.secureResetPending, '1')
+    // Cleared below once the files are gone; until then the next launch
+    // finishes the job (lib/backup/orphan-files.ts).
+    await upsertKv(t, KV_KEYS.fileErasePending, '1')
   })
 
   try {
@@ -741,6 +751,13 @@ export async function eraseAll(d: Driver, opts: EraseOptions = {}): Promise<Eras
       await opts.sweepCaches?.()
     } catch {
       cachesSwept = false
+    }
+    if (cachesSwept && opts.sweepCaches) {
+      try {
+        await d.run('DELETE FROM kv WHERE key = ?', [KV_KEYS.fileErasePending])
+      } catch {
+        // the next launch sweeps again; harmless
+      }
     }
     return { notificationsCancelled, cachesSwept, secureCleared }
   } finally {

@@ -1,91 +1,59 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fakeFs as fs } from './db/testing/fake-fs'
 
 // lib/utils imports the React Native polyfill (Flow source); Node has crypto already.
 vi.mock('react-native-get-random-values', () => ({}))
-
-const fs = vi.hoisted(() => ({
-  files: new Map<string, number>(), // uri -> size
-  dirs: new Set<string>(),
-  failDirDelete: false,
-}))
-
-vi.mock('expo-file-system', () => {
-  const join = (...parts: (string | { uri: string })[]) =>
-    parts
-      .map((p) => (typeof p === 'string' ? p : p.uri))
-      .join('/')
-      .replace(/\/+/g, '/')
-  class File {
-    uri: string
-    constructor(...parts: (string | { uri: string })[]) {
-      this.uri = join(...parts)
-    }
-    get exists() {
-      return fs.files.has(this.uri)
-    }
-    get name() {
-      return this.uri.split('/').pop()!
-    }
-    get size() {
-      return fs.files.get(this.uri) ?? 0
-    }
-    copy(dest: File) {
-      if (!fs.files.has(this.uri)) throw new Error('missing source')
-      fs.files.set(dest.uri, fs.files.get(this.uri)!)
-    }
-    delete() {
-      if (!fs.files.delete(this.uri)) throw new Error('missing')
-    }
-  }
-  class Directory {
-    uri: string
-    constructor(...parts: (string | { uri: string })[]) {
-      this.uri = join(...parts)
-    }
-    get exists() {
-      return fs.dirs.has(this.uri)
-    }
-    create() {
-      fs.dirs.add(this.uri)
-    }
-    list() {
-      const out: (File | Directory)[] = []
-      for (const path of fs.files.keys()) {
-        if (path.startsWith(this.uri + '/') && !path.slice(this.uri.length + 1).includes('/')) out.push(new File(path))
-      }
-      for (const d of fs.dirs) {
-        if (d.startsWith(this.uri + '/')) out.push(new Directory(d))
-      }
-      return out
-    }
-    delete() {
-      if (fs.failDirDelete) throw new Error('EACCES')
-      fs.dirs.delete(this.uri)
-      for (const p of [...fs.files.keys()]) if (p.startsWith(this.uri + '/')) fs.files.delete(p)
-    }
-  }
-  return { File, Directory, Paths: { document: new Directory('/docs') } }
-})
+vi.mock('expo-file-system', async () => (await import('./db/testing/fake-fs')).fakeExpoFileSystem)
 
 const {
+  MEDIA_TRASH_DAYS,
   deleteMediaFile,
   deleteMediaFolder,
+  deleteUnreferencedMediaFiles,
   mediaFileUri,
+  parseTrashStamp,
+  purgeMediaTrash,
+  recoverMediaFromTrash,
   resetMediaSessionForTests,
   storeMediaFile,
   sweepOrphanMediaFiles,
+  trashStamp,
 } = await import('./media-files')
 const { runMigrations } = await import('./db/migrations')
 const { openNodeDriver } = await import('./db/testing/node-driver')
 
 beforeEach(() => {
-  fs.files.clear()
-  fs.dirs.clear()
-  fs.failDirDelete = false
+  fs.reset()
   resetMediaSessionForTests()
 })
 
 const DIR = '/docs/photos'
+const TRASH = '/docs/photos-trash'
+const NOW = new Date('2026-12-09T21:47:41.123Z')
+const STAMP = '20261209T214741123Z'
+const DAY = 24 * 60 * 60 * 1000
+const files = () => [...fs.files.keys()].sort()
+
+async function dbWith(names: string[]) {
+  const d = openNodeDriver()
+  await runMigrations(d)
+  await d.run(`INSERT INTO households (id, name) VALUES ('h1', 'Home')`)
+  for (const [i, n] of names.entries()) {
+    await d.run(`INSERT INTO media (id, household_id, file_name) VALUES (?, 'h1', ?)`, [`m${i}`, n])
+  }
+  return d
+}
+
+function put(...uris: string[]) {
+  for (const u of uris) {
+    fs.files.set(u, 5)
+    let p = u.slice(0, u.lastIndexOf('/'))
+    while (p) {
+      fs.dirs.add(p)
+      p = p.slice(0, p.lastIndexOf('/'))
+    }
+  }
+}
 
 describe('storeMediaFile', () => {
   it('copies into photos/ and creates the folder', () => {
@@ -98,15 +66,14 @@ describe('storeMediaFile', () => {
   it.each(['../x.png', 'a/b.png', 'x.exe', '.hidden.jpg', 'a..b.jpg', ''])('refuses %j before touching the file system', (name) => {
     fs.files.set('/cache/x.png', 10)
     expect(() => storeMediaFile('/cache/x.png', name)).toThrow('Invalid photo file name.')
-    expect([...fs.files.keys()]).toEqual(['/cache/x.png'])
+    expect(files()).toEqual(['/cache/x.png'])
     expect(fs.dirs.size).toBe(0)
   })
 })
 
 describe('mediaFileUri', () => {
   it('resolves an existing file at render time and returns null for a missing or unsafe one', () => {
-    fs.files.set(`${DIR}/a.jpg`, 5)
-    fs.files.set('/docs/secret.jpg', 5)
+    put(`${DIR}/a.jpg`, '/docs/secret.jpg')
     expect(mediaFileUri('a.jpg')).toBe(`${DIR}/a.jpg`)
     expect(mediaFileUri('gone.jpg')).toBeNull() // restored row, file not on this device
     expect(mediaFileUri('../secret.jpg')).toBeNull()
@@ -116,58 +83,72 @@ describe('mediaFileUri', () => {
 
 describe('deletes', () => {
   it('deletes one file by name, never an unsafe name, and never throws for a missing file', () => {
-    fs.files.set(`${DIR}/a.jpg`, 5)
-    fs.files.set('/docs/keep.jpg', 5)
+    put(`${DIR}/a.jpg`, '/docs/keep.jpg')
     expect(deleteMediaFile('../keep.jpg')).toBe(false)
     expect(deleteMediaFile('a.jpg')).toBe(true)
     expect(deleteMediaFile('nope.jpg')).toBe(true)
-    expect([...fs.files.keys()]).toEqual(['/docs/keep.jpg'])
+    expect(files()).toEqual(['/docs/keep.jpg'])
   })
 
-  it('deletes the whole folder (Erase all data), and is a no-op without one', () => {
+  it('Erase all data deletes photos/ and photos-trash/, and is a no-op without them', () => {
     expect(() => deleteMediaFolder()).not.toThrow()
-    fs.dirs.add(DIR)
-    fs.files.set(`${DIR}/a.jpg`, 5)
-    fs.files.set(`${DIR}/b.mov`, 5)
-    fs.files.set('/docs/reward-images/r.png', 5)
+    put(`${DIR}/a.jpg`, `${DIR}/b.mov`, `${TRASH}/${STAMP}/old.jpg`, '/docs/reward-images/r.png')
     deleteMediaFolder()
     expect(fs.dirs.has(DIR)).toBe(false)
-    expect([...fs.files.keys()]).toEqual(['/docs/reward-images/r.png'])
+    expect(fs.dirs.has(TRASH)).toBe(false)
+    expect(files()).toEqual(['/docs/reward-images/r.png'])
   })
 
-  it('reports a folder that cannot be deleted', () => {
-    fs.dirs.add(DIR)
-    fs.failDirDelete = true
+  it('still deletes the trash when photos/ cannot be deleted, then reports it', () => {
+    put(`${DIR}/a.jpg`, `${TRASH}/${STAMP}/old.jpg`)
+    fs.failDirDelete.add(DIR)
     expect(() => deleteMediaFolder()).toThrow(/EACCES/)
+    expect(fs.dirs.has(TRASH)).toBe(false)
   })
 })
 
-describe('sweepOrphanMediaFiles', () => {
-  async function dbWith(names: string[]) {
-    const d = openNodeDriver()
-    await runMigrations(d)
-    await d.run(`INSERT INTO households (id, name) VALUES ('h1', 'Home')`)
-    for (const [i, n] of names.entries()) {
-      await d.run(`INSERT INTO media (id, household_id, file_name) VALUES (?, 'h1', ?)`, [`m${i}`, n])
-    }
-    return d
-  }
+describe('trash stamps', () => {
+  it('round-trips a time and rejects other names', () => {
+    expect(trashStamp(NOW)).toBe(STAMP)
+    expect(parseTrashStamp(STAMP)).toBe(NOW.getTime())
+    for (const bad of ['x', '2026-12-09', '20261309T214741123Z', `${STAMP}.jpg`]) expect(parseTrashStamp(bad), bad).toBeNull()
+  })
+})
 
-  it('deletes files no media row names, keeps the named ones and everything outside the folder', async () => {
+describe('sweepOrphanMediaFiles never deletes a photo', () => {
+  it('moves files no media row names to photos-trash/<stamp>/, keeps named ones and everything outside the folder', async () => {
     const d = await dbWith(['keep.jpg', 'missing.png'])
-    fs.dirs.add(DIR)
+    put(`${DIR}/keep.jpg`, `${DIR}/orphan.jpg`, `${DIR}/old.mov`, `${DIR}/stray.txt`, '/docs/reward-images/r.png')
     fs.dirs.add(`${DIR}/sub`)
-    for (const n of ['keep.jpg', 'orphan.jpg', 'old.mov', 'stray.txt']) fs.files.set(`${DIR}/${n}`, 5)
-    fs.files.set('/docs/reward-images/r.png', 5)
-    expect(await sweepOrphanMediaFiles(d)).toBe(3)
-    expect([...fs.files.keys()].sort()).toEqual([`${DIR}/keep.jpg`, '/docs/reward-images/r.png'])
+    expect(await sweepOrphanMediaFiles(d, { now: NOW })).toBe(3)
+    expect(files()).toEqual(
+      [
+        `${DIR}/keep.jpg`,
+        `${TRASH}/${STAMP}/old.mov`,
+        `${TRASH}/${STAMP}/orphan.jpg`,
+        `${TRASH}/${STAMP}/stray.txt`,
+        '/docs/reward-images/r.png',
+      ].sort()
+    )
     expect(fs.dirs.has(`${DIR}/sub`)).toBe(true)
     d.close()
   })
 
-  it('is a no-op without a folder', async () => {
+  it('is a no-op without a folder or without orphans (no empty trash folder)', async () => {
+    const d = await dbWith(['a.jpg'])
+    expect(await sweepOrphanMediaFiles(d, { now: NOW })).toBe(0)
+    put(`${DIR}/a.jpg`)
+    expect(await sweepOrphanMediaFiles(d, { now: NOW })).toBe(0)
+    expect(fs.dirs.has(TRASH)).toBe(false)
+    d.close()
+  })
+
+  it('leaves a file that cannot be moved where it is', async () => {
     const d = await dbWith([])
-    expect(await sweepOrphanMediaFiles(d)).toBe(0)
+    put(`${DIR}/a.jpg`, `${DIR}/b.jpg`)
+    fs.failMove.add('a.jpg')
+    expect(await sweepOrphanMediaFiles(d, { now: NOW })).toBe(1)
+    expect(files()).toEqual([`${DIR}/a.jpg`, `${TRASH}/${STAMP}/b.jpg`].sort())
     d.close()
   })
 
@@ -175,37 +156,80 @@ describe('sweepOrphanMediaFiles', () => {
     const d = await dbWith([])
     fs.files.set('/cache/p.jpg', 5)
     storeMediaFile('/cache/p.jpg', 'new.jpg')
-    fs.files.set(`${DIR}/crash-leftover.jpg`, 5)
-    expect(await sweepOrphanMediaFiles(d)).toBe(1)
+    put(`${DIR}/crash-leftover.jpg`)
+    expect(await sweepOrphanMediaFiles(d, { now: NOW })).toBe(1)
     expect(fs.files.has(`${DIR}/new.jpg`)).toBe(true)
-    // The next launch (a new session) sweeps it if its row never arrived.
+    // The next launch (a new session) trashes it if its row never arrived.
     resetMediaSessionForTests()
-    expect(await sweepOrphanMediaFiles(d)).toBe(1)
-    expect(fs.files.has(`${DIR}/new.jpg`)).toBe(false)
+    expect(await sweepOrphanMediaFiles(d, { now: NOW })).toBe(1)
+    expect(fs.files.has(`${TRASH}/${STAMP}/new.jpg`)).toBe(true)
     d.close()
   })
 
-  it('after a restore: removes the files of replaced rows and tolerates restored rows whose file is missing', async () => {
-    // The device had a.jpg and b.jpg; the restored backup names b.jpg and c.jpg.
-    const d = await dbWith(['b.jpg', 'c.jpg'])
-    fs.dirs.add(DIR)
-    fs.files.set(`${DIR}/a.jpg`, 5)
-    fs.files.set(`${DIR}/b.jpg`, 5)
-    expect(await sweepOrphanMediaFiles(d)).toBe(1)
-    expect([...fs.files.keys()]).toEqual([`${DIR}/b.jpg`])
-    expect(mediaFileUri('c.jpg')).toBeNull()
-    d.close()
-  })
-
-  it('deletes nothing when the media rows cannot be read', async () => {
-    fs.dirs.add(DIR)
-    fs.files.set(`${DIR}/a.jpg`, 5)
+  it('moves nothing when the media rows cannot be read', async () => {
+    put(`${DIR}/a.jpg`)
     const broken = {
       all: async () => {
         throw new Error('locked')
       },
     } as unknown as Parameters<typeof sweepOrphanMediaFiles>[0]
     await expect(sweepOrphanMediaFiles(broken)).rejects.toThrow(/locked/)
-    expect(fs.files.size).toBe(1)
+    expect(files()).toEqual([`${DIR}/a.jpg`])
+  })
+})
+
+describe('recoverMediaFromTrash', () => {
+  it('moves back every file a row names that photos/ lacks, newest trashed copy first, and leaves the rest', async () => {
+    const d = await dbWith(['a.jpg', 'b.jpg', 'c.jpg'])
+    const older = trashStamp(new Date(NOW.getTime() - 5 * DAY))
+    put(`${DIR}/c.jpg`, `${TRASH}/${STAMP}/a.jpg`, `${TRASH}/${older}/a.jpg`, `${TRASH}/${older}/b.jpg`, `${TRASH}/${older}/c.jpg`, `${TRASH}/${older}/z.jpg`)
+    fs.files.set(`${TRASH}/${STAMP}/a.jpg`, 7) // the newer copy
+    expect(await recoverMediaFromTrash(d)).toBe(2)
+    expect(fs.files.get(`${DIR}/a.jpg`)).toBe(7)
+    expect(files()).toEqual(
+      [`${DIR}/a.jpg`, `${DIR}/b.jpg`, `${DIR}/c.jpg`, `${TRASH}/${older}/a.jpg`, `${TRASH}/${older}/c.jpg`, `${TRASH}/${older}/z.jpg`].sort()
+    )
+    d.close()
+  })
+
+  it('is a no-op without a trash, and ignores folders that are not trash stamps', async () => {
+    const d = await dbWith(['a.jpg'])
+    expect(await recoverMediaFromTrash(d)).toBe(0)
+    put(`${TRASH}/other/a.jpg`)
+    expect(await recoverMediaFromTrash(d)).toBe(0)
+    expect(files()).toEqual([`${TRASH}/other/a.jpg`])
+    d.close()
+  })
+})
+
+describe('purgeMediaTrash', () => {
+  it(`deletes trash folders ${MEDIA_TRASH_DAYS} days old or older and keeps newer ones and unknown entries`, () => {
+    const old = trashStamp(new Date(NOW.getTime() - MEDIA_TRASH_DAYS * DAY))
+    const young = trashStamp(new Date(NOW.getTime() - (MEDIA_TRASH_DAYS * DAY - 1000)))
+    put(`${TRASH}/${old}/a.jpg`, `${TRASH}/${young}/b.jpg`, `${TRASH}/other/c.jpg`)
+    expect(purgeMediaTrash(NOW)).toBe(1)
+    expect(files()).toEqual([`${TRASH}/${young}/b.jpg`, `${TRASH}/other/c.jpg`].sort())
+    expect(purgeMediaTrash(new Date(NOW.getTime() + 60 * DAY))).toBe(1)
+    expect(files()).toEqual([`${TRASH}/other/c.jpg`])
+  })
+
+  it('retries a folder that cannot be deleted next time', () => {
+    const old = trashStamp(new Date(NOW.getTime() - 40 * DAY))
+    put(`${TRASH}/${old}/a.jpg`)
+    fs.failDirDelete.add(`${TRASH}/${old}`)
+    expect(purgeMediaTrash(NOW)).toBe(0)
+    fs.failDirDelete.clear()
+    expect(purgeMediaTrash(NOW)).toBe(1)
+  })
+})
+
+describe('deleteUnreferencedMediaFiles (finishing an erase)', () => {
+  it('deletes unnamed photos and the whole trash, keeping files a row names', async () => {
+    const d = await dbWith(['new.jpg'])
+    put(`${DIR}/new.jpg`, `${DIR}/old.jpg`, `${TRASH}/${STAMP}/older.jpg`)
+    expect(await deleteUnreferencedMediaFiles(d)).toBe(1)
+    expect(files()).toEqual([`${DIR}/new.jpg`])
+    expect(fs.dirs.has(TRASH)).toBe(false)
+    d.close()
   })
 })
