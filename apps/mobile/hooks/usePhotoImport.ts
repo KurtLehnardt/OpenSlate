@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Alert, Image as RNImage, Linking } from 'react-native'
+import { Alert, Image as RNImage } from 'react-native'
 import * as ImagePicker from 'expo-image-picker'
 import { File } from 'expo-file-system'
 import { getRepos } from '../lib/db/client'
@@ -7,10 +7,7 @@ import { deleteMediaFile, storeMediaFile } from '../lib/media-files'
 import { downscalePhoto } from '../lib/photo-downscale'
 import {
   MAX_IMPORT_BATCH,
-  PERMISSION_DENIED_MESSAGE,
-  PERMISSION_DENIED_TITLE,
   importSummary,
-  permissionAction,
   type PickedAsset,
 } from '../lib/photo-import'
 import { runPhotoImport, type PhotoImportDeps } from '../lib/photo-import-run'
@@ -67,35 +64,14 @@ export function usePhotoImport(householdId: string | undefined): {
       running.current = true
       setPicking(true)
       try {
-        const perm = await ImagePicker.getMediaLibraryPermissionsAsync()
-        if (permissionAction(perm) === 'settings') {
-          Alert.alert(PERMISSION_DENIED_TITLE, PERMISSION_DENIED_MESSAGE, [
-            { text: 'Not now', style: 'cancel' },
-            { text: 'Open Settings', onPress: () => void Linking.openSettings() },
-          ])
-          return
-        }
-        let result: ImagePicker.ImagePickerResult
-        try {
-          result = await ImagePicker.launchImageLibraryAsync({
-            mediaTypes: ['images'],
-            allowsMultipleSelection: true,
-            selectionLimit: MAX_IMPORT_BATCH,
-            orderedSelection: true,
-            exif: true,
-            quality: 1,
-          })
-        } catch (err) {
-          // A refusal that only shows when the picker opens.
-          if (err instanceof Error && /permission|authori[sz]/i.test(err.message)) {
-            Alert.alert(PERMISSION_DENIED_TITLE, PERMISSION_DENIED_MESSAGE, [
-              { text: 'Not now', style: 'cancel' },
-              { text: 'Open Settings', onPress: () => void Linking.openSettings() },
-            ])
-            return
-          }
-          throw err
-        }
+        const result = await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ['images'],
+          allowsMultipleSelection: true,
+          selectionLimit: MAX_IMPORT_BATCH,
+          orderedSelection: true,
+          exif: true,
+          quality: 1,
+        })
         if (result.canceled || result.assets.length === 0) return
         const assets: PickedAsset[] = result.assets.map((a) => ({
           uri: a.uri,

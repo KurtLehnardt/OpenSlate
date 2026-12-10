@@ -69,11 +69,11 @@ The database is a SQLite file named `openslate.db` in the app's private storage,
 |---|---|---|
 | Notifications | Local reminders and the daily task summary | Only when you turn a notification option on |
 | Face ID | Confirm it is you for "Forgot PIN?" | Only when you tap "Forgot PIN?" |
-| Photo library | Choose photos to add to an album on the Photos screen | Only when you tap "Add photos". The iOS picker shows only what you choose |
+| Photo picker (not a permission) | Choose photos to add to an album on the Photos screen | Only when you tap "Add photos". The app opens the iOS photo picker and receives only the photos you choose |
 
 The app does not use your location, camera, microphone, contacts, device calendar, health data, or advertising identifier, and it does not ask for those permissions. The app does not take pictures. The camera permission text is in the app only because the photo picker it uses can offer the camera, and the app never opens the camera. Choosing a backup file to restore, or a picture for a reward, uses the iOS file picker, which gives the app only the file you pick.
 
-The app uses your photo library only when you tap "Add photos" on the Photos screen. The iOS picker shows the photos you choose, and the app copies only those into its own storage on the device. The app does not read the rest of your library, and the copies stay on the device. They are never uploaded. If you turn the permission off in iOS Settings, the app cannot add photos, and the photos already added stay in the app.
+The app opens the iOS system photo picker only when you tap "Add photos" on the Photos screen. The picker is a screen run by iOS, so the app does not ask for access to your whole photo library and does not see it. The app receives only the photos you choose, copies those into its own storage on the device, and the copies stay on the device. They are never uploaded. The app only lists the photo library and camera usage texts because iOS requires them for the picker component it uses.
 
 ### What the app sends over the network
 

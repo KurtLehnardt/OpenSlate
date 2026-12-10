@@ -269,20 +269,3 @@ export function importSummary(result: ImportResult): { title: string; message: s
   }
   return { title: cancelled ? 'Import cancelled' : imported === 0 ? 'Nothing was added' : 'Some photos were not added', message: lines.join('\n') }
 }
-
-export type PermissionState = { status?: string; canAskAgain?: boolean; granted?: boolean }
-
-/**
- * What to do before opening the picker, from the photo library permission:
- *  - 'launch': granted, limited or not asked yet (the system picker itself
- *    shows only what the user chooses)
- *  - 'settings': refused; the only way back is the iOS Settings app
- */
-export function permissionAction(p: PermissionState): 'launch' | 'settings' {
-  if (p.granted) return 'launch'
-  return p.status === 'denied' && p.canAskAgain === false ? 'settings' : 'launch'
-}
-
-export const PERMISSION_DENIED_TITLE = 'Photo access is off'
-export const PERMISSION_DENIED_MESSAGE =
-  'OpenSlate cannot read your photo library. To add photos, turn on Photos for OpenSlate in Settings.'

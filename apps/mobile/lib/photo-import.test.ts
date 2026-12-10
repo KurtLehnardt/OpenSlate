@@ -11,7 +11,6 @@ import {
   importProgressLabel,
   importRoom,
   importSummary,
-  permissionAction,
   photoExtensionOf,
   planImport,
   takenAtFromExif,
@@ -197,11 +196,5 @@ describe('messages', () => {
     expect(none.title).toBe('Nothing was added')
     const long = importSummary({ imported: 0, total: 8, skipped: Array.from({ length: 8 }, (_, i) => ({ label: `p${i}`, reason: 'x' })), cancelled: false })!
     expect(long.message).toContain('and 3 more.')
-  })
-  it('only sends a refused permission to Settings', () => {
-    expect(permissionAction({ status: 'denied', canAskAgain: false })).toBe('settings')
-    expect(permissionAction({ status: 'denied', canAskAgain: true })).toBe('launch')
-    expect(permissionAction({ status: 'undetermined', canAskAgain: true })).toBe('launch')
-    expect(permissionAction({ status: 'granted', granted: true })).toBe('launch')
   })
 })
