@@ -117,6 +117,24 @@ describe('Pantry screen flows on the repo', () => {
     expect(await repos.pantry.list('h1')).toHaveLength(1)
   })
 
+  it('a rename-merge keeps the other item\'s amount, category, expiry and staple flag', async () => {
+    const eggs = (await addLine('12 eggs', { category: 'Dairy', expires_on: '2026-12-20' })).after
+    await repos.pantry.update(eggs.id, { is_staple: true })
+    const large = await repos.pantry.upsert({ household_id: 'h1', name: 'brown eggs', quantity: '6' })
+    await db.run(`UPDATE pantry_items SET created_at = '2026-01-01T00:00:00.000Z' WHERE id = ?`, [eggs.id])
+    const all = await repos.pantry.list('h1')
+    const plan = planEdit(large, { ...draftFromItem(large), name: 'Eggs' }, all)
+    if (!plan.ok) throw new Error(plan.error)
+    expect(plan.mergesWith?.id).toBe(eggs.id)
+    expect(plan.patch).toEqual({ name: 'Eggs' })
+    const saved = (await repos.pantry.update(large.id, plan.patch))!
+    expect(editConfirmation(plan, saved)).toBe('Merged into eggs')
+    expect(saved.id).toBe(eggs.id)
+    // Both items had a bare count (no unit), so the amounts add up; nothing else is overwritten.
+    expect(saved).toMatchObject({ name: 'eggs', quantity: '18', category: 'Dairy', expires_on: '2026-12-20', is_staple: true })
+    expect(await repos.pantry.list('h1')).toHaveLength(1)
+  })
+
   it('Used up removes the item and Undo restores it with the same id', async () => {
     const { after } = await addLine('2 lb rice', { category: 'Dry goods', expires_on: '2027-01-01' })
     expect(await repos.pantry.remove(after.id)).toBe(true)

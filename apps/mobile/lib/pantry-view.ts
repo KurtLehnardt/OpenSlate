@@ -21,6 +21,12 @@ import {
 import type { PantryItemPatch, PantryItemRecord } from './db/rows'
 import type { PantryUpsertInput } from './db/repos/types'
 
+/**
+ * One shared collator for every name sort: localeCompare with options builds a
+ * new collator per call, about 40 times slower over a few hundred items.
+ */
+const collator = new Intl.Collator('en', { sensitivity: 'base' })
+
 /** Items expiring within this many days (and every expired one) are "Expiring soon". */
 export const EXPIRING_SOON_DAYS = 7
 
@@ -97,8 +103,8 @@ export function expiringItems(
     .sort(
       (a, b) =>
         (a.expires_on as string).localeCompare(b.expires_on as string) ||
-        a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }) ||
-        a.id.localeCompare(b.id)
+        collator.compare(a.name, b.name) ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
     )
 }
 
@@ -110,7 +116,7 @@ export interface PantryFilter {
 }
 
 const byName = (a: PantryItemRecord, b: PantryItemRecord) =>
-  a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }) || a.id.localeCompare(b.id)
+  collator.compare(a.name, b.name) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
 /** Items matching the search text (name or category, case-insensitive) and the staples switch. */
 export function filterPantry(items: readonly PantryItemRecord[], filter: PantryFilter = {}): PantryItemRecord[] {
@@ -146,7 +152,7 @@ export function groupByCategory(items: readonly PantryItemRecord[]): PantryGroup
     if (group) group.items.push(item)
     else groups.set(key, { title: category, items: [item] })
   }
-  const out = [...groups.values()].sort((a, b) => a.title.localeCompare(b.title, 'en', { sensitivity: 'base' }))
+  const out = [...groups.values()].sort((a, b) => collator.compare(a.title, b.title))
   if (loose.length > 0) out.push({ title: UNCATEGORIZED, items: loose })
   return out
 }
@@ -231,11 +237,27 @@ export function planAddLine(line: string, options: AddLineOptions = {}): AddLine
 }
 
 /**
+ * True when the add REPLACED the old amount instead of summing: the item had a
+ * real amount, and the stored amount is exactly what the line said. Amounts
+ * that cannot be added (cups and pounds, free text) are replaced by the repo.
+ */
+function replacedAmount(
+  plan: Extract<AddLinePlan, { ok: true }>,
+  before: PantryItemRecord,
+  after: PantryItemRecord
+): boolean {
+  const had = before.quantity?.trim() ?? ''
+  if (plan.input.quantity === undefined || had === '' || parseQuantityText(had) === 0) return false
+  return after.quantity === plan.input.quantity && (after.unit ?? null) === (plan.input.unit ?? null)
+}
+
+/**
  * The message after an add. `before` is the item as it was (undefined when the
  * line made a new one), `after` the stored row the upsert returned.
  *
  *   new item:      "Added chicken thighs (2 lb)"
  *   existing item: "Added 2 lb to chicken thighs (now 3 lb)"
+ *   replaced:      "flour is now 1 lb (was 2 cups)"   (the amounts could not be added)
  *   no amount:     "chicken thighs is already in your pantry"
  */
 export function addConfirmation(
@@ -246,6 +268,7 @@ export function addConfirmation(
   const now = itemAmount(after)
   if (!before) return now ? `Added ${after.name} (${now})` : `Added ${after.name}`
   if (!plan.amount) return `${after.name} is already in your pantry`
+  if (replacedAmount(plan, before, after)) return `${after.name} is now ${now} (was ${itemAmount(before)})`
   return now ? `Added ${plan.amount} to ${after.name} (now ${now})` : `Added ${plan.amount} to ${after.name}`
 }
 
@@ -323,15 +346,22 @@ export function planEdit(item: PantryItemRecord, draft: EditDraft, items: readon
   const renamed = name !== item.name
   const key = pantryNameKey(name)
   const mergesWith = renamed && key !== item.name_key ? (items.find((i) => i.id !== item.id && i.name_key === key) ?? null) : null
-  const patch: PantryItemPatch = {
-    quantity,
-    // Always stated, so a blank unit clears the stored one instead of being kept.
-    unit,
-    category,
-    expires_on: expires === '' ? null : expires,
-    is_staple: draft.is_staple,
-  }
+
+  // Only what the user changed is sent. A rename onto another item folds the two
+  // and then applies every stated value on top (see PantryRepo.update), so a
+  // value sent unchanged would overwrite the other item's own category, expiry,
+  // amount or staple flag with this form's stale copy.
+  const patch: PantryItemPatch = {}
   if (renamed) patch.name = name
+  if (quantity !== (item.quantity ?? null) || unit !== (item.unit ?? null)) {
+    // An amount and its unit are one value: they travel together.
+    patch.quantity = quantity
+    patch.unit = unit
+  }
+  if (category !== (item.category ?? null)) patch.category = category
+  const expiresOn = expires === '' ? null : expires
+  if (expiresOn !== item.expires_on) patch.expires_on = expiresOn
+  if (draft.is_staple !== item.is_staple) patch.is_staple = draft.is_staple
   return { ok: true, patch, renamed, mergesWith }
 }
 

@@ -195,6 +195,22 @@ describe('confirmation text', () => {
   it('says so when a bare name matches an existing item', () => {
     expect(addConfirmation(okPlan('chicken thighs'), row(), row())).toBe('chicken thighs is already in your pantry')
   })
+  it('says "is now" when the amounts could not be added', () => {
+    const flour = (over = {}) => item({ name: 'flour', quantity: '2', unit: 'cup', ...over })
+    const p = okPlan('1 lb flour')
+    expect(addConfirmation(p, flour(), flour({ quantity: '1', unit: 'lb' }))).toBe('flour is now 1 lb (was 2 cups)')
+    const pinch = okPlan('2 lb flour')
+    expect(addConfirmation(pinch, flour({ quantity: 'a pinch', unit: null }), flour({ quantity: '2', unit: 'lb' }))).toBe(
+      'flour is now 2 lb (was a pinch)'
+    )
+    // Summed amounts and a zero amount are not replacements.
+    expect(addConfirmation(p, flour({ quantity: '1', unit: 'lb' }), flour({ quantity: '2', unit: 'lb' }))).toBe(
+      'Added 1 lb to flour (now 2 lb)'
+    )
+    expect(addConfirmation(p, flour({ quantity: '0', unit: 'lb' }), flour({ quantity: '1', unit: 'lb' }))).toBe(
+      'Added 1 lb to flour (now 1 lb)'
+    )
+  })
   it('omits the total when the item has no amount', () => {
     expect(addConfirmation(plan, row(), row({ quantity: null, unit: null }))).toBe('Added 2 lb to chicken thighs')
   })
@@ -218,25 +234,22 @@ describe('edit plan', () => {
   }
   it('sets the amount exactly and leaves the name out when unchanged', () => {
     const p = ok({ ...draftFromItem(milk), quantity: '0.5' })
-    expect(p.patch).toEqual({
-      quantity: '0.5',
-      unit: 'l',
-      category: 'Dairy',
-      expires_on: '2026-12-12',
-      is_staple: false,
-    })
+    // Only what changed is sent (the amount and its unit travel together).
+    expect(p.patch).toEqual({ quantity: '0.5', unit: 'l' })
     expect(p.renamed).toBe(false)
+    expect(ok(draftFromItem(milk)).patch).toEqual({})
   })
   it('clears the expiry, the category and the amount with blanks', () => {
     const p = ok({ ...draftFromItem(milk), quantity: '', unit: '', category: '', expires_on: '' })
-    expect(p.patch).toMatchObject({ quantity: null, unit: null, category: null, expires_on: null })
+    expect(p.patch).toEqual({ quantity: null, unit: null, category: null, expires_on: null })
   })
   it('marks a staple', () => {
-    expect(ok({ ...draftFromItem(milk), is_staple: true }).patch.is_staple).toBe(true)
+    expect(ok({ ...draftFromItem(milk), is_staple: true }).patch).toEqual({ is_staple: true })
   })
   it('renames, and reports a collision with another item', () => {
     const p = ok({ ...draftFromItem(milk), name: '  Oat   milk ' })
-    expect(p.patch.name).toBe('Oat milk')
+    // A rename onto another item sends the name only: nothing else is stated, so the target's values survive the fold.
+    expect(p.patch).toEqual({ name: 'Oat milk' })
     expect(p.renamed).toBe(true)
     expect(p.mergesWith?.id).toBe(other.id)
     expect(editConfirmation(p, { ...other, name: 'oat milk' })).toBe('Merged into oat milk')
