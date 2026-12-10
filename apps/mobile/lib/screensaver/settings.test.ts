@@ -149,7 +149,7 @@ describe('idleTimeoutMs', () => {
 describe('KEEP_AWAKE_HINT', () => {
   it('tells people about Guided Access', () => {
     expect(KEEP_AWAKE_HINT).toBe(
-      'Keeps the screen on while OpenSlate is open. If you use Guided Access, set its Display Auto-Lock to Never.'
+      'Keeps the screen on while OpenSlate is open and the screensaver is on. If you use Guided Access, set its Display Auto-Lock to Never.'
     )
   })
 })

@@ -110,4 +110,4 @@ export function idleTimeoutMs(settings: ScreensaverSettings): number | null {
 
 /** Shown under the Enable switch: the screen is held on, and Guided Access has its own Auto-Lock. */
 export const KEEP_AWAKE_HINT =
-  'Keeps the screen on while OpenSlate is open. If you use Guided Access, set its Display Auto-Lock to Never.'
+  'Keeps the screen on while OpenSlate is open and the screensaver is on. If you use Guided Access, set its Display Auto-Lock to Never.'

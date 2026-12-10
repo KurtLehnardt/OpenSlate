@@ -38,6 +38,7 @@ export function useIdle(settings: ScreensaverSettings, tz: string): UseIdle {
       getConfig: (at) => ({
         timeoutMs: idleTimeoutMs(configRef.current.settings),
         allowed: isWithinAllowedHours(configRef.current.settings, at, configRef.current.tz),
+        blocked: false,
       }),
     })
   )
