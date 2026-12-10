@@ -14,6 +14,11 @@ describe('web address policy', () => {
     expect(okUrl('HTTPS://Cooking.Example.COM/a?b=1#comments').url).toBe('https://cooking.example.com/a?b=1')
     expect(okUrl('https://example.com:443/x').url).toBe('https://example.com/x')
     expect(okUrl('https://example.com').url).toBe('https://example.com')
+    expect(okUrl(`https://${'a'.repeat(63)}.example.com/`).ok).toBe(true)
+    expect(okUrl('https://xn--bcher-kva.example/').host).toBe('xn--bcher-kva.example')
+    expect(okUrl('https://xn--r8jz45g.xn--zckzah/').ok).toBe(true)
+    expect(okUrl('https://XN--BCHER-KVA.example/').host).toBe('xn--bcher-kva.example')
+    expect(okUrl('https://my-site.example.com/').ok).toBe(true)
     expect(okUrl('https://m\u00FCnchen-kochen.de/rezept')).toMatchObject({ host: 'xn--mnchen-kochen-wob.de', url: 'https://xn--mnchen-kochen-wob.de/rezept' })
     expect(okUrl('https://\uFF45\uFF58\uFF41\uFF4D\uFF50\uFF4C\uFF45\uFF0Ecom/a').host).toBe('example.com')
     expect(okUrl('https://example\u3002com/a').host).toBe('example.com')
@@ -80,6 +85,16 @@ describe('web address policy', () => {
     'https://example.com\uFF0F@127.0.0.1/',
     'https://example.com\uFF03@127.0.0.1/',
     'https://\u2460\u2461\u2467.0.0.1/',
+    // Label rules: length, hyphens, and xn-- labels that are not real punycode.
+    `https://${'a'.repeat(64)}.example.com/`,
+    `https://example.${'b'.repeat(64)}/`,
+    'https://-bad.example.com/',
+    'https://bad-.example.com/',
+    'https://example.com-/',
+    'https://xn--.example.com/',
+    'https://xn--zz.example.com/',
+    'https://xn--ls8h.example.com\u0000/',
+    'https://xn--a-.example.com/',
     '',
     '   ',
     'not a url',

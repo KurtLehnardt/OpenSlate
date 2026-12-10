@@ -120,6 +120,64 @@ function punycodeEncode(label: string): string | null {
   return out
 }
 
+/** RFC 3492 decoder. Returns null when the input is not valid punycode. */
+function punycodeDecode(input: string): string | null {
+  const out: number[] = []
+  const delim = input.lastIndexOf('-')
+  let b = delim < 0 ? 0 : delim
+  for (let j = 0; j < b; j++) {
+    const c = input.charCodeAt(j)
+    if (c >= 0x80) return null
+    out.push(c)
+  }
+  let n = 128
+  let i = 0
+  let bias = 72
+  let idx = delim > 0 ? delim + 1 : 0
+  while (idx < input.length) {
+    const oldi = i
+    let w = 1
+    for (let k = PUNY_BASE; ; k += PUNY_BASE) {
+      if (idx >= input.length) return null
+      const c = input.charCodeAt(idx++)
+      const digit = c >= 48 && c <= 57 ? c - 22 : c >= 97 && c <= 122 ? c - 97 : c >= 65 && c <= 90 ? c - 65 : -1
+      if (digit < 0 || digit >= PUNY_BASE) return null
+      i += digit * w
+      if (i > 0x7fffffff) return null
+      const t = k <= bias ? PUNY_TMIN : k >= bias + PUNY_TMAX ? PUNY_TMAX : k - bias
+      if (digit < t) break
+      w *= PUNY_BASE - t
+      if (w > 0x7fffffff) return null
+    }
+    const len = out.length + 1
+    bias = punyAdapt(i - oldi, len, oldi === 0)
+    n += Math.floor(i / len)
+    i %= len
+    if (n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff)) return null
+    out.splice(i, 0, n)
+    i++
+  }
+  b = out.length
+  return b === 0 ? null : String.fromCodePoint(...out)
+}
+
+/** True when an `xn--` label is real punycode: it decodes, to something with a non-ASCII character, and encodes back to itself. */
+function isValidPunycodeLabel(label: string): boolean {
+  const payload = label.slice(4)
+  if (payload === '') return false
+  const decoded = punycodeDecode(payload)
+  if (decoded === null || isAscii(decoded)) return false
+  return punycodeEncode(decoded) === payload.toLowerCase()
+}
+
+/** DNS label rules: 1 to 63 characters, no leading or trailing hyphen, and a real `xn--` label if it starts that way. */
+function isValidLabel(label: string): boolean {
+  if (label.length < 1 || label.length > 63) return false
+  if (label.charAt(0) === '-' || label.charAt(label.length - 1) === '-') return false
+  if (label.startsWith('xn--')) return isValidPunycodeLabel(label)
+  return true
+}
+
 /**
  * Host as the platform will resolve it: NFKC, dot look-alikes folded to '.', ignorable
  * characters dropped, lower case, non-ASCII labels in punycode (`xn--`). Returns null
@@ -213,6 +271,7 @@ export function checkWebUrl(input: string): UrlCheck {
   if (ascii === null) return bad('That web address has no valid site name.')
   host = ascii
   while (host.endsWith('.')) host = host.slice(0, -1)
+  if (host !== '' && !host.split('.').every(isValidLabel)) return bad('That web address has no valid site name.')
   if (host === '' || host.indexOf('..') >= 0 || host.charAt(0) === '.') return bad('That web address has no valid site name.')
   // Letters, digits, dots and hyphens (internationalised names are punycode by now).
   if (/[^a-z0-9.-]/.test(host) || host.length > 253) return bad('That web address has no valid site name.')
