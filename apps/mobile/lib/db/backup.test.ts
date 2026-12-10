@@ -4,7 +4,7 @@ import type { BackupFile } from './backup'
 import type { Driver } from './driver'
 import { MIGRATIONS, SCHEMA_VERSION, runMigrations } from './migrations'
 import { openNodeDriver } from './testing/node-driver'
-import { buildShippedV1, buildShippedV2, buildShippedV3 } from './testing/v1-fixture'
+import { buildShippedV1, buildShippedV2, buildShippedV3, buildShippedV4 } from './testing/v1-fixture'
 
 // The Keychain, as a Map. `stuck` keys survive deleteItemAsync without an
 // error, like expo-secure-store's iOS delete when SecItemDelete fails.
@@ -26,6 +26,7 @@ const {
   DEVICE_ONLY_TABLES,
   MAX_REMINDER_MINUTES,
   BackupError,
+  MAX_MEDIA_ROWS,
   MAX_ROWS_PER_TABLE,
   MAX_TOTAL_ROWS,
   backupFileName,
@@ -1405,6 +1406,247 @@ describe('schema v4 backups (event_members, task_members)', () => {
     const err = await importBackup(db, JSON.stringify(backup)).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(BackupError)
     expect((err as Error).message).toMatch(/newer version of OpenSlate \(data version 6; this app supports up to 5\)\. Update the app/)
+    expect(await snapshot(db)).toEqual(before)
+  })
+})
+
+describe('schema v5 backups (albums, media)', () => {
+  /** Albums and items on top of seedRich: a cover (albums and media reference each other), an item in no album, a video, NULL columns. */
+  async function seedPhotos(d: Driver, prefix = ''): Promise<void> {
+    const id = (s: string) => `${prefix}${s}`
+    await d.run(`INSERT INTO albums (id, household_id, title, is_screensaver, sort_order) VALUES (?, ?, 'Summer "26" é', 1, 0), (?, ?, 'Empty', 0, 1)`, [
+      id('a1'),
+      id('h1'),
+      id('a2'),
+      id('h1'),
+    ])
+    await d.run(
+      `INSERT INTO media (id, household_id, album_id, type, file_name, width, height, duration_seconds, taken_at, caption, sort_order) VALUES
+        (?, ?, ?, 'photo', ?, 4032, 3024, NULL, '2026-07-04T16:00:00.000Z', 'Fireworks\nover the lake', 0),
+        (?, ?, ?, 'video', ?, 1920, 1080, 12, NULL, NULL, 1),
+        (?, ?, NULL, 'photo', ?, NULL, NULL, NULL, NULL, NULL, 0)`,
+      [id('x1'), id('h1'), id('a1'), `${prefix}x1.jpg`, id('x2'), id('h1'), id('a1'), `${prefix}x2.mov`, id('x3'), id('h1'), `${prefix}x3.heic`]
+    )
+    await d.run(`UPDATE albums SET cover_media_id = ? WHERE id = ?`, [id('x2'), id('a1')])
+  }
+
+  /** A current backup of seedRich plus seedPhotos, written by another database. */
+  async function photoBackup(): Promise<BackupFile> {
+    const src = openNodeDriver()
+    try {
+      await runMigrations(src)
+      await seedRich(src)
+      await seedPhotos(src)
+      return await exportJson(src)
+    } finally {
+      src.close()
+    }
+  }
+
+  /** A backup written by a database at a shipped older schema (no albums or media). */
+  async function oldBackup(version: 1 | 2 | 3 | 4): Promise<Record<string, unknown>> {
+    const build = { 1: buildShippedV1, 2: buildShippedV2, 3: buildShippedV3, 4: buildShippedV4 }[version]
+    const old = openNodeDriver()
+    try {
+      await build(old)
+      await seedRich(old)
+      const tables: Record<string, unknown[]> = {}
+      for (const t of BACKUP_TABLES) {
+        if (isV5Table(t) || (version < 4 && isV4JoinTable(t)) || (version === 1 && t === 'pantry_items')) continue
+        tables[t] = await old.all(`SELECT * FROM "${t}" ORDER BY rowid`)
+      }
+      tables.kv = await old.all(`SELECT key, value FROM kv WHERE key = 'current_member_id'`)
+      return { format: BACKUP_FORMAT, schemaVersion: version, appVersion: '1.0.0', exportedAt: '2026-12-01T00:00:00.000Z', tables }
+    } finally {
+      old.close()
+    }
+  }
+
+  const photoRows = async (d: Driver) => ({
+    albums: await d.all(`SELECT * FROM albums ORDER BY id`),
+    media: await d.all(`SELECT * FROM media ORDER BY id`),
+  })
+
+  it('exports at schemaVersion 5 with albums and media; a media row carries a file name only, never the file or a path', async () => {
+    const backup = await photoBackup()
+    expect(SCHEMA_VERSION).toBe(5)
+    expect(backup.schemaVersion).toBe(5)
+    expect(backup.tables.albums).toHaveLength(2)
+    expect(backup.tables.media).toHaveLength(3)
+    expect(backup.tables.media!.map((m) => m.file_name)).toEqual(['x1.jpg', 'x2.mov', 'x3.heic'])
+    const text = JSON.stringify(backup)
+    expect(text).not.toMatch(/file:\/\/|base64|\/Documents\/|photos\//i)
+  })
+
+  it('round-trips albums, covers and items exactly, into a database with other photos', async () => {
+    const src = openNodeDriver()
+    let before: Record<string, unknown[]>
+    let backup: BackupFile
+    try {
+      await runMigrations(src)
+      await seedRich(src)
+      await seedPhotos(src)
+      before = await snapshot(src)
+      backup = await exportJson(src)
+    } finally {
+      src.close()
+    }
+    await seedRich(db, 'x-')
+    await seedPhotos(db, 'x-')
+    const { counts } = await importBackup(db, JSON.stringify(backup))
+    expect(counts).toMatchObject({ albums: 2, media: 3 })
+    expect(await snapshot(db)).toEqual(before)
+    expect(await db.all('PRAGMA foreign_key_check')).toEqual([])
+    // The other device's rows are gone (their files go with the orphan sweep).
+    expect(await db.get(`SELECT count(*) AS n FROM media WHERE id LIKE 'x-%'`)).toEqual({ n: 0 })
+    // The cover and the album link are live after the restore.
+    await db.run(`DELETE FROM media WHERE id = 'x2'`)
+    expect(await db.get(`SELECT cover_media_id FROM albums WHERE id = 'a1'`)).toEqual({ cover_media_id: null })
+  })
+
+  it('restores rows whose files are not on this device unchanged (files are never in a backup)', async () => {
+    const backup = await photoBackup()
+    await importBackup(db, backup)
+    expect((await db.all<{ file_name: string }>('SELECT file_name FROM media ORDER BY id')).map((r) => r.file_name)).toEqual([
+      'x1.jpg',
+      'x2.mov',
+      'x3.heic',
+    ])
+  })
+
+  it('BACKUP_UPGRADES[5] is the identity', () => {
+    const t = { households: [], media: 'left for validation' }
+    expect(BACKUP_UPGRADES[5](t)).toBe(t)
+  })
+
+  it.each([1, 2, 3, 4] as const)('restores a v%i backup with no albums or media, replacing the photos on this device', async (v) => {
+    const backup = await oldBackup(v)
+    await seedRich(db, 'x-')
+    await seedPhotos(db, 'x-')
+    const { counts } = await importBackup(db, JSON.stringify(backup))
+    expect(counts).toMatchObject({ households: 1, events: 3, albums: 0, media: 0 })
+    expect(await photoRows(db)).toEqual({ albums: [], media: [] })
+    expect(await db.all(`SELECT id FROM events ORDER BY id`)).toEqual([{ id: 'e1' }, { id: 'e2' }, { id: 'e3' }])
+    expect(await db.all('PRAGMA foreign_key_check')).toEqual([])
+  })
+
+  describe('bad photo rows fail the restore and change nothing', () => {
+    async function expectRefused(mutate: (b: BackupFile) => void, message: RegExp) {
+      const backup = await photoBackup()
+      mutate(backup)
+      await seedRich(db, 'x-')
+      await seedPhotos(db, 'x-')
+      const before = await snapshot(db)
+      const err = await importBackup(db, JSON.stringify(backup)).catch((e: unknown) => e)
+      expect(err).toBeInstanceOf(BackupError)
+      expect((err as Error).message).toMatch(message)
+      expect(await snapshot(db)).toEqual(before)
+    }
+
+    it.each(['../x.jpg', 'a/x.jpg', '/etc/x.jpg', 'x.exe', '..', 'x\\y.jpg', ''])('file name %j', (name) =>
+      expectRefused((b) => {
+        b.tables.media![0].file_name = name
+      }, /invalid file name/))
+
+    it('a photo whose file is a video', () =>
+      expectRefused((b) => {
+        b.tables.media![0].file_name = 'x1.mov'
+      }, /invalid file name/))
+
+    it('a video whose file is a photo', () =>
+      expectRefused((b) => {
+        b.tables.media![1].file_name = 'x2.jpg'
+      }, /invalid file name/))
+
+    it('a NUL in a file name (only free text is stripped)', () =>
+      expectRefused((b) => {
+        b.tables.media![0].file_name = 'x1\u0000.jpg'
+      }, /NUL/))
+
+    it('a date that is not ISO-8601 UTC', () =>
+      expectRefused((b) => {
+        b.tables.media![0].taken_at = '2026-07-04'
+      }, /invalid date/))
+
+    it('two rows naming the same file', () =>
+      expectRefused((b) => {
+        b.tables.media![1].file_name = 'x1.jpg'
+        b.tables.media![1].type = 'photo'
+        b.tables.media![1].duration_seconds = null
+      }, /two photos name the same file/))
+
+    it('an item in an album that is not in the backup', () =>
+      expectRefused((b) => {
+        b.tables.media![2].album_id = 'gone'
+      }, /broken reference.*media/))
+
+    it('a cover that is not in the backup', () =>
+      expectRefused((b) => {
+        b.tables.albums![1].cover_media_id = 'gone'
+      }, /broken reference.*albums/))
+
+    it('an unknown column', () =>
+      expectRefused((b) => {
+        b.tables.media = b.tables.media!.map((m) => ({ ...m, path: '/x' }))
+      }, /unknown column "path" in media/))
+
+    it('a CHECK violation (a photo with a duration)', async () => {
+      const backup = await photoBackup()
+      backup.tables.media![0].duration_seconds = 3
+      await seedRich(db, 'x-')
+      const before = await snapshot(db)
+      await expect(importBackup(db, JSON.stringify(backup))).rejects.toThrow(/CHECK/)
+      expect(await snapshot(db)).toEqual(before)
+    })
+  })
+
+  it('strips a NUL from a caption or an album title and still restores', async () => {
+    const backup = await photoBackup()
+    backup.tables.media![0].caption = 'Fire\u0000works'
+    backup.tables.albums![0].title = 'Sum\u0000mer'
+    const { strippedFields } = await importBackup(db, JSON.stringify(backup))
+    expect(strippedFields).toBe(2)
+    expect(await db.get(`SELECT caption FROM media WHERE id = 'x1'`)).toEqual({ caption: 'Fireworks' })
+    expect(await db.get(`SELECT title FROM albums WHERE id = 'a1'`)).toEqual({ title: 'Summer' })
+  })
+
+  it(`media has its own row limit (${MAX_MEDIA_ROWS}) and does not count toward the total`, async () => {
+    const backup = await photoBackup()
+    const m = backup.tables.media![2]
+    const fill = (n: number) => Array.from({ length: n }, (_, i) => ({ ...m, id: `bulk${i}`, file_name: `bulk${i}.jpg` }))
+    backup.tables.media = fill(MAX_MEDIA_ROWS)
+    // Fill the other tables up to exactly the total limit.
+    const tk = backup.tables.tasks![1]
+    const used = Object.entries(backup.tables).reduce(
+      (n, [t, rows]) => n + (t === 'tasks' || t === 'media' || isV4JoinTable(t) ? 0 : (rows?.length ?? 0)),
+      0
+    )
+    const taskCount = Math.min(MAX_ROWS_PER_TABLE, MAX_TOTAL_ROWS - used)
+    backup.tables.tasks = [...backup.tables.tasks!, ...Array.from({ length: taskCount - 2 }, (_, i) => ({ ...tk, id: `tk${i}` }))]
+    const { counts } = await validateBackup(db, backup)
+    expect(counts.media).toBe(MAX_MEDIA_ROWS)
+    backup.tables.media = fill(MAX_MEDIA_ROWS + 1)
+    await expect(validateBackup(db, backup)).rejects.toThrow('This backup has too many media rows.')
+  }, 60_000)
+
+  it('eraseAll empties albums and media (the photos folder is deleted by the file sweep)', async () => {
+    await seedRich(db)
+    await seedPhotos(db)
+    const sweep = vi.fn()
+    await eraseAll(db, { sweepCaches: sweep })
+    expect(await photoRows(db)).toEqual({ albums: [], media: [] })
+    expect(sweep).toHaveBeenCalledOnce()
+    expect(await count(db, 'change_log')).toBe(0)
+  })
+
+  it('a backup with photos from a newer app fails cleanly and leaves the photos here as they were', async () => {
+    const backup = { ...(await photoBackup()), schemaVersion: SCHEMA_VERSION + 1 }
+    await seedRich(db, 'x-')
+    await seedPhotos(db, 'x-')
+    const before = await snapshot(db)
+    const err = await importBackup(db, JSON.stringify(backup)).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(BackupError)
+    expect((err as Error).message).toMatch(/newer version of OpenSlate \(data version 6; this app supports up to 5\)/)
     expect(await snapshot(db)).toEqual(before)
   })
 })
