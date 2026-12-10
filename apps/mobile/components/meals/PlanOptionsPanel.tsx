@@ -1,15 +1,15 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useRef } from 'react';
 import { View, Text, TouchableOpacity, Switch, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { PlanSlot } from '@skylite/shared';
-import { PLAN_SLOTS } from '@skylite/shared';
+import { PLAN_SLOTS, normalizeTag } from '@skylite/shared';
 import { useAppTheme, spacing, MIN_TAP_TARGET, type Palette } from '../../theme';
 import { ChipSelect } from '../ui/ChipSelect';
 import { addDaysToKey } from '../../lib/meal-week';
+import { mergeOptions } from '../../lib/chips';
+import { ALLERGEN_CHOICES, ALLERGY_DISCLAIMER, DIET_CHOICES } from '../../lib/meal-plan/settings';
 import { slotLabel, weekText, type ReviewOptions } from '../../lib/meal-plan/review';
 
-const DIET_OPTIONS = ['Vegetarian', 'Vegan', 'Gluten-free', 'Dairy-free'];
-const EXCLUDE_OPTIONS = ['Peanut', 'Tree nut', 'Shellfish', 'Egg', 'Soy', 'Fish', 'Sesame'];
 const SLOT_OPTIONS = PLAN_SLOTS.map(slotLabel);
 
 interface Props {
@@ -17,6 +17,13 @@ interface Props {
   onChange: (patch: Partial<ReviewOptions>) => void;
   /** The week shown has days before today: offer to plan them too. */
   showPastOption?: boolean;
+}
+
+/** The default chips plus every selected value ever seen, so a chip does not vanish when it is turned off. */
+function useStickyOptions(defaults: readonly string[], selected: readonly string[]): string[] {
+  const seen = useRef<string[]>([]);
+  seen.current = mergeOptions(defaults, seen.current, selected);
+  return seen.current;
 }
 
 /** A labelled on/off row. The whole row is the 44pt target. */
@@ -64,12 +71,19 @@ export function ToggleRow({
 }
 
 /**
- * Week, slots and constraints. The diet and excluded-ingredient chips are local
- * toggles until the meal planning settings (#82) can supply them.
+ * Week, slots and constraints. Everything but the week starts from the
+ * household's meal planning settings (Settings > Meal planning) when the sheet
+ * opens; a change here applies to this visit only and is not saved.
  */
 export function PlanOptionsPanel({ options, onChange, showPastOption = false }: Props) {
   const { accent, colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+
+  // The settings may hold a diet, ingredient or tag the default chips do not offer: it gets its own chip, which
+  // stays when the user turns it off so it can be turned back on.
+  const dietOptions = useStickyOptions(DIET_CHOICES, options.diet);
+  const excludeOptions = useStickyOptions(ALLERGEN_CHOICES, options.excludeIngredients);
+  const excludeTagOptions = useStickyOptions([], options.excludeTags);
 
   const week = (delta: number) => onChange({ startDate: addDaysToKey(options.startDate, delta * 7) });
 
@@ -113,25 +127,40 @@ export function PlanOptionsPanel({ options, onChange, showPastOption = false }: 
 
       <Text style={styles.heading}>Diet</Text>
       <ChipSelect
-        options={DIET_OPTIONS}
-        selected={options.diet.map((d) => DIET_OPTIONS.find((o) => o.toLowerCase() === d) ?? d)}
+        options={dietOptions}
+        selected={options.diet}
         multi
         allowAdd={false}
         groupLabel="Diet"
         addLabel="Add diet"
-        onChange={(next) => onChange({ diet: next.map((n) => n.toLowerCase()) })}
+        onChange={(next) => onChange({ diet: next.map(normalizeTag).filter((n) => n !== '') })}
       />
 
       <Text style={styles.heading}>Leave out</Text>
       <ChipSelect
-        options={EXCLUDE_OPTIONS}
+        options={excludeOptions}
         selected={options.excludeIngredients}
         multi
         groupLabel="Leave out"
         addLabel="Add ingredient to leave out"
         onChange={(next) => onChange({ excludeIngredients: next })}
       />
-      <Text style={styles.hint}>A time saver, not an allergy check. Hidden ingredients can slip through.</Text>
+      <Text style={styles.hint}>{ALLERGY_DISCLAIMER}</Text>
+
+      {excludeTagOptions.length > 0 ? (
+        <>
+          <Text style={styles.heading}>Skip tags</Text>
+          <ChipSelect
+            options={excludeTagOptions}
+            selected={options.excludeTags}
+            multi
+            allowAdd={false}
+            groupLabel="Skip tag"
+            addLabel="Add tag to skip"
+            onChange={(next) => onChange({ excludeTags: next.map(normalizeTag).filter((n) => n !== '') })}
+          />
+        </>
+      ) : null}
     </View>
   );
 }

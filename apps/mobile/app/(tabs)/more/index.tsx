@@ -113,6 +113,11 @@ export default function MoreScreen() {
           route: '/settings/household',
           detail: 'household',
         },
+        {
+          label: 'Meal planning',
+          subtitle: 'Meal times, diet, staples',
+          route: '/settings/meal-planning',
+        },
       ],
     },
     {
