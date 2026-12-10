@@ -30,6 +30,10 @@ export async function getActivePhotosToken(
   const { data: conn } = await admin
     .from('google_drive_connections')
     .select('id, photos_oauth_token, photos_oauth_refresh_token, photos_connected')
+    // household_id first so the lookup can use the UNIQUE (household_id,
+    // member_id) index instead of scanning the table. Same rows: the member
+    // was checked against householdId above.
+    .eq('household_id', householdId)
     .eq('member_id', memberId)
     .single()
 
