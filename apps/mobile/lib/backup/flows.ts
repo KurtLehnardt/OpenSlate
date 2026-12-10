@@ -24,11 +24,11 @@ import {
   assertRestorable,
   backupFileName,
   eraseAll,
-  exportJson,
+  exportBackup,
   importBackup,
   validateBackup,
   type BackupCounts,
-  type BackupFile,
+  type ExportResult,
   type EraseOptions,
   type EraseResult,
   type ImportResult,
@@ -299,15 +299,25 @@ export interface BackupDeps extends Pick<FlowUi, 'alert'> {
  * the sheet settles) -> record last_backup_at when the share completed.
  * Resolves true when a backup was shared.
  */
+/** Shown when exportBackup cleared references to rows that no longer exist. */
+export function backupNulledMessage(n: number): string {
+  return (
+    `${n} link(s) to items that no longer exist (for example a chore that was deleted) were left out of this ` +
+    'backup so that it can be restored. Nothing on this iPad was changed.'
+  )
+}
+
 export async function backupFlow(deps: BackupDeps): Promise<boolean> {
   try {
     const d = await deps.getDb()
     const now = deps.now()
-    let backup: BackupFile | null = await exportJson(d, { appVersion: deps.appVersion, now })
-    let text: string | null = JSON.stringify(backup)
+    let exported: ExportResult | null = await exportBackup(d, { appVersion: deps.appVersion, now })
+    let text: string | null = JSON.stringify(exported.backup)
     // Never hand out a backup this app would refuse to restore.
-    await assertRestorable(d, backup, text)
-    backup = null
+    await assertRestorable(d, exported, text)
+    const nulled = exported.nulledReferences
+    exported = null
+    if (nulled > 0) await deps.alert('Some broken links were left out', backupNulledMessage(nulled))
     const uri = deps.writeFile(backupFileName(now), text)
     text = null
     let shared: boolean

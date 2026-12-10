@@ -9,11 +9,19 @@ vi.mock('expo-secure-store', () => ({
   setItemAsync: async (key: string, value: string) => void secure.store.set(key, value),
 }))
 
-const { backupFlow, eraseFlow, restoreFlow, NOT_ADMIN_TITLE, ERASE_SECURE_FAILED, ERASE_CACHES_FAILED, RESTORE_PHOTOS_NOTE } =
-  await import('./flows')
+const {
+  backupFlow,
+  backupNulledMessage,
+  eraseFlow,
+  restoreFlow,
+  NOT_ADMIN_TITLE,
+  ERASE_SECURE_FAILED,
+  ERASE_CACHES_FAILED,
+  RESTORE_PHOTOS_NOTE,
+} = await import('./flows')
 const { ADMIN_ACCESS_EXPIRED_TITLE } = await import('../pin-guard')
 const { exportJson } = await import('../db/backup')
-const { BACKUP_TOO_LARGE_MESSAGE, MAX_BACKUP_CHARS } = await import('../db/backup')
+const { BACKUP_TOO_LARGE_MESSAGE, MAX_BACKUP_CHARS, importBackup } = await import('../db/backup')
 const { KV_KEYS, kvGet } = await import('../db/kv')
 
 type Role = 'admin' | 'member' | 'child'
@@ -453,6 +461,44 @@ describe('backupFlow', () => {
     expect(deps.alert).toHaveBeenCalledWith('Backup failed', BACKUP_TOO_LARGE_MESSAGE)
     expect(await kvGet(db, KV_KEYS.lastBackupAt)).toBeNull()
   }, 60_000)
+
+  it('a database with dangling references: the backup it makes restores, or it is refused before anything is written', async () => {
+    await seed()
+    await db.run(`INSERT INTO tasks (id, household_id, title) VALUES ('t1', 'h1', 'Dishes')`)
+    await db.run(`INSERT INTO task_completions (id, task_id, member_id, stars_earned) VALUES ('c1', 't1', 'm2', 1)`)
+    await db.run(`INSERT INTO lists (id, household_id, name) VALUES ('l1', 'h1', 'Groceries')`)
+    await db.run(`INSERT INTO list_items (id, list_id, text) VALUES ('i1', 'l1', 'Milk')`)
+    await db.exec('PRAGMA foreign_keys = OFF')
+    await db.run(`UPDATE task_completions SET task_id = 'gone' WHERE id = 'c1'`)
+    await db.exec('PRAGMA foreign_keys = ON')
+
+    // Nullable: cleared in the file, reported, and the file restores.
+    let written = ''
+    const deps = backupDeps(true)
+    deps.writeFile.mockImplementation((name: string, text: string) => {
+      written = text
+      return `file:///cache/${name}`
+    })
+    expect(await backupFlow(deps)).toBe(true)
+    expect(deps.alert).toHaveBeenCalledWith('Some broken links were left out', backupNulledMessage(1))
+    const fresh = openNodeDriver()
+    try {
+      await runMigrations(fresh)
+      await expect(importBackup(fresh, written)).resolves.toMatchObject({ counts: expect.objectContaining({ task_completions: 1 }) })
+    } finally {
+      fresh.close()
+    }
+
+    // Required: refused before writing or sharing.
+    await db.exec('PRAGMA foreign_keys = OFF')
+    await db.run(`UPDATE list_items SET list_id = 'gone' WHERE id = 'i1'`)
+    await db.exec('PRAGMA foreign_keys = ON')
+    const refused = backupDeps(true)
+    expect(await backupFlow(refused)).toBe(false)
+    expect(refused.writeFile).not.toHaveBeenCalled()
+    expect(refused.share).not.toHaveBeenCalled()
+    expect(refused.alert).toHaveBeenCalledWith('Backup failed', expect.stringMatching(/some data on this iPad is damaged.*Please report this/))
+  })
 
   it('refuses a backup its own restore would reject, with a clear message', async () => {
     await seed()

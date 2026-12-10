@@ -266,12 +266,65 @@ export interface ExportOptions {
   now?: Date
 }
 
+/** A row whose reference names a row that does not exist (PRAGMA foreign_key_check). */
+export interface DanglingReference {
+  table: string
+  /** The row's id. */
+  id: string
+  column: string
+  /** The table it should point into. */
+  parent: string
+  /** The column allows NULL, so the export can clear it. */
+  nullable: boolean
+}
+
+/**
+ * Every broken reference in the backed-up tables, from PRAGMA
+ * foreign_key_check. Only possible if foreign keys were ever off (an old
+ * build, a hand edit), but a backup that carried one would fail to restore.
+ */
+export async function danglingReferences(t: Driver): Promise<DanglingReference[]> {
+  const found = await t.all<{ table: string; rowid: number | null; parent: string; fkid: number }>('PRAGMA foreign_key_check')
+  if (found.length === 0) return []
+  const known = new Set<string>(BACKUP_TABLES)
+  const fkCache = new Map<string, { id: number; from: string }[]>()
+  const notNull = new Map<string, Set<string>>()
+  const out: DanglingReference[] = []
+  for (const f of found) {
+    // Table names come from SQLite itself, checked against the whitelist before use.
+    if (!known.has(f.table) || f.rowid === null) continue
+    if (!fkCache.has(f.table)) {
+      fkCache.set(f.table, await t.all<{ id: number; from: string }>(`PRAGMA foreign_key_list(${quoteIdent(f.table)})`))
+      const cols = await t.all<{ name: string; notnull: number }>(`PRAGMA table_info(${quoteIdent(f.table)})`)
+      notNull.set(f.table, new Set(cols.filter((c) => c.notnull === 1).map((c) => c.name)))
+    }
+    const column = fkCache.get(f.table)!.find((k) => k.id === f.fkid)?.from
+    const row = await t.get<{ id: string }>(`SELECT id FROM ${quoteIdent(f.table)} WHERE rowid = ?`, [f.rowid])
+    if (!column || !row) continue
+    out.push({ table: f.table, id: row.id, column, parent: f.parent, nullable: !notNull.get(f.table)!.has(column) })
+  }
+  return out
+}
+
+export interface ExportResult {
+  backup: BackupFile
+  /** Nullable references to missing rows, cleared in the backup (the device's data is unchanged). */
+  nulledReferences: number
+  /** References to missing rows that cannot be cleared: such a backup cannot be restored. */
+  brokenReferences: DanglingReference[]
+}
+
 /**
  * Read every backed-up table in one transaction (a consistent snapshot) into
- * a BackupFile. Never touches SecureStore.
+ * a BackupFile, with PRAGMA foreign_key_check in the same snapshot. A
+ * reference to a missing row in a column that allows NULL (a completion's
+ * task, a cover photo, an event's series) is cleared in the BACKUP, so the
+ * restore does not fail on it; the device's own data is not changed. One in
+ * a required column is reported in brokenReferences (assertRestorable then
+ * refuses the backup). Never touches SecureStore.
  */
-export async function exportJson(d: Driver, opts: ExportOptions = {}): Promise<BackupFile> {
-  const tables = await d.tx(async (t) => {
+export async function exportBackup(d: Driver, opts: ExportOptions = {}): Promise<ExportResult> {
+  const { tables, dangling } = await d.tx(async (t) => {
     const out: BackupTables = {}
     for (const table of BACKUP_TABLES) {
       out[table] = await t.all<BackupRow>(`SELECT * FROM ${quoteIdent(table)} ORDER BY rowid`)
@@ -281,15 +334,37 @@ export async function exportJson(d: Driver, opts: ExportOptions = {}): Promise<B
       `SELECT key, value FROM kv WHERE key IN (${placeholders}) ORDER BY key`,
       BACKUP_KV_KEYS
     )
-    return out
+    return { tables: out, dangling: await danglingReferences(t) }
   })
-  return {
-    format: BACKUP_FORMAT,
-    schemaVersion: SCHEMA_VERSION,
-    appVersion: opts.appVersion ?? 'unknown',
-    exportedAt: (opts.now ?? new Date()).toISOString(),
-    tables,
+  let nulledReferences = 0
+  const brokenReferences: DanglingReference[] = []
+  for (const ref of dangling) {
+    if (!ref.nullable) {
+      brokenReferences.push(ref)
+      continue
+    }
+    const row = tables[ref.table as BackupTable]?.find((r) => r.id === ref.id)
+    if (row && row[ref.column] !== null) {
+      row[ref.column] = null
+      nulledReferences++
+    }
   }
+  return {
+    backup: {
+      format: BACKUP_FORMAT,
+      schemaVersion: SCHEMA_VERSION,
+      appVersion: opts.appVersion ?? 'unknown',
+      exportedAt: (opts.now ?? new Date()).toISOString(),
+      tables,
+    },
+    nulledReferences,
+    brokenReferences,
+  }
+}
+
+/** exportBackup's file alone (dangling nullable references cleared). */
+export async function exportJson(d: Driver, opts: ExportOptions = {}): Promise<BackupFile> {
+  return (await exportBackup(d, opts)).backup
 }
 
 /** Size of `text` in UTF-8 bytes (the size of the backup file), without allocating a copy. */
@@ -314,23 +389,36 @@ export const BACKUP_TOO_LARGE_MESSAGE =
   'This backup would be too large to restore (more than 16 MB), so it was not made. Delete old events, lists, ' +
   'photos or other things you no longer need, then try again.'
 
+const REPORT_THIS = 'Please report this with More > Report an issue.'
+
 /**
  * Refuse a backup this app could not restore, before it is saved or shared,
- * so no family keeps a backup that fails when they need it: the file (UTF-8
- * bytes, which the restore picker compares with MAX_BACKUP_CHARS, and is
- * never smaller than the character count the importer checks) must fit, and
- * the backup must pass validateBackup (row limits, file names, captions...).
- * Throws BackupError with a message fit to show.
+ * so no family keeps a backup that fails when they need it:
+ *   - no reference to a missing row in a required column (exportBackup's
+ *     PRAGMA foreign_key_check; nullable ones were cleared in the backup),
+ *   - the file (UTF-8 bytes, which the restore picker compares with
+ *     MAX_BACKUP_CHARS, and never fewer than the characters the importer
+ *     counts) must fit,
+ *   - the backup must pass validateBackup (row limits, file names, captions).
+ * CHECK, NOT NULL and UNIQUE hold already: the rows come from the database
+ * that enforces them. Throws BackupError with a message fit to show.
  */
-export async function assertRestorable(d: Driver, backup: BackupFile, text: string): Promise<void> {
+export async function assertRestorable(d: Driver, exported: ExportResult, text: string): Promise<void> {
+  const { backup, brokenReferences } = exported
+  if (brokenReferences.length > 0) {
+    const first = brokenReferences[0]
+    throw new BackupError(
+      `This backup was not made because some data on this iPad is damaged: ${brokenReferences.length} ` +
+        `broken link(s), first in ${first.table}.${first.column} (to ${first.parent}). ${REPORT_THIS}`
+    )
+  }
   if (utf8Length(text) > MAX_BACKUP_CHARS) throw new BackupError(BACKUP_TOO_LARGE_MESSAGE)
   try {
     await validateBackup(d, backup)
   } catch (err) {
     if (!(err instanceof BackupError)) throw err
     throw new BackupError(
-      `This backup could not be restored, so it was not made (${err.message.replace(/\.$/, '')}). ` +
-        'Please report this with More > Report an issue.'
+      `This backup could not be restored, so it was not made (${err.message.replace(/\.$/, '')}). ${REPORT_THIS}`
     )
   }
 }

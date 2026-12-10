@@ -1674,3 +1674,78 @@ describe('utf8Length', () => {
     }
   })
 })
+
+describe('dangling references at export (foreign keys once off)', () => {
+  /** seedRich plus photos, then references to rows that do not exist, written with foreign keys off. */
+  async function damaged(d: Driver, { required }: { required: boolean }) {
+    await seedRich(d)
+    await d.run(`INSERT INTO albums (id, household_id, title) VALUES ('a1', 'h1', 'A')`)
+    await d.run(`INSERT INTO media (id, household_id, album_id, file_name) VALUES ('x1', 'h1', 'a1', 'x1.jpg')`)
+    await d.exec('PRAGMA foreign_keys = OFF')
+    await d.run(`UPDATE task_completions SET task_id = 'gone-task' WHERE id = 'c1'`)
+    await d.run(`UPDATE events SET recurrence_parent_id = 'gone-series' WHERE id = 'e2'`)
+    await d.run(`UPDATE albums SET cover_media_id = 'gone-photo' WHERE id = 'a1'`)
+    await d.run(`UPDATE media SET album_id = 'gone-album' WHERE id = 'x1'`)
+    if (required) await d.run(`UPDATE list_items SET list_id = 'gone-list' WHERE id = 'li1'`)
+    await d.exec('PRAGMA foreign_keys = ON')
+    expect((await d.all('PRAGMA foreign_key_check')).length).toBe(required ? 5 : 4)
+  }
+
+  it('clears nullable ones in the backup only, reports the count, and the backup restores', async () => {
+    const { exportBackup, assertRestorable } = await import('./backup')
+    await damaged(db, { required: false })
+    const before = await snapshot(db)
+    const exported = await exportBackup(db)
+    expect(exported.nulledReferences).toBe(4)
+    expect(exported.brokenReferences).toEqual([])
+    const t = exported.backup.tables
+    expect(t.task_completions!.find((r) => r.id === 'c1')!.task_id).toBeNull()
+    expect(t.events!.find((r) => r.id === 'e2')!.recurrence_parent_id).toBeNull()
+    expect(t.albums![0].cover_media_id).toBeNull()
+    expect(t.media![0].album_id).toBeNull()
+    // The device's own data is not touched.
+    expect(await snapshot(db)).toEqual(before)
+    const text = JSON.stringify(exported.backup)
+    await expect(assertRestorable(db, exported, text)).resolves.toBeUndefined()
+
+    const other = openNodeDriver()
+    try {
+      await runMigrations(other)
+      const { counts } = await importBackup(other, text)
+      expect(counts).toMatchObject({ task_completions: 2, events: 3, albums: 1, media: 1 })
+      expect(await other.all('PRAGMA foreign_key_check')).toEqual([])
+    } finally {
+      other.close()
+    }
+  })
+
+  it('refuses at backup time a required reference to a missing row, which a restore would reject', async () => {
+    const { exportBackup, assertRestorable } = await import('./backup')
+    await damaged(db, { required: true })
+    const exported = await exportBackup(db)
+    expect(exported.brokenReferences).toEqual([
+      { table: 'list_items', id: 'li1', column: 'list_id', parent: 'lists', nullable: false },
+    ])
+    const text = JSON.stringify(exported.backup)
+    const err = await assertRestorable(db, exported, text).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(BackupError)
+    expect((err as Error).message).toMatch(
+      /^This backup was not made because some data on this iPad is damaged: 1 broken link\(s\), first in list_items\.list_id \(to lists\)\. Please report this/
+    )
+    // Proof the refusal is needed: this file would fail at restore time.
+    const other = openNodeDriver()
+    try {
+      await runMigrations(other)
+      await expect(importBackup(other, text)).rejects.toThrow(/broken reference/)
+    } finally {
+      other.close()
+    }
+  })
+
+  it('a clean database has nothing to clear or refuse', async () => {
+    const { exportBackup } = await import('./backup')
+    await seedRich(db)
+    const exported = await exportBackup(db)
+    expect(exported).toMatchObject({ nulledReferences: 0, brokenReferences: [] })
+  })
+})
