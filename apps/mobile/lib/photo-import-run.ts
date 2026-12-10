@@ -38,6 +38,8 @@ export interface PhotoImportDeps {
   /** Items the household already has (media rows). */
   countExisting(): Promise<number>
   createRow(input: MediaCreate): Promise<unknown>
+  /** Whether a media row with this id exists (checked before a file is deleted after createRow threw). */
+  rowExists(id: string): Promise<boolean>
 }
 
 export interface PhotoImportOptions {
@@ -49,6 +51,15 @@ export interface PhotoImportOptions {
   /** Checked before each item; true stops the import (items already added stay). */
   isCancelled?: () => boolean
   now?: Date
+}
+
+/** Delete a temporary copy; best effort (the system clears its cache, and the launch sweep too). */
+function discard(deps: PhotoImportDeps, uri: string): void {
+  try {
+    deps.discardTemp(uri)
+  } catch {
+    // ignore
+  }
 }
 
 const errorText = (err: unknown) => (err instanceof Error && err.message ? err.message : 'It could not be added.')
@@ -76,6 +87,9 @@ export async function runPhotoImport(
 
     const plan = planImport(assets, importRoom(await deps.countExisting()), opts.now)
     const skipped: SkippedItem[] = [...plan.skipped]
+    // Copies of items that will not be imported are not needed any more.
+    const wanted = new Set(plan.items.map((it) => it.uri))
+    for (const a of assets) if (!wanted.has(a.uri)) discard(deps, a.uri)
     let imported = 0
     let cancelled = false
 
@@ -87,6 +101,7 @@ export async function runPhotoImport(
       opts.onProgress?.(i, plan.items.length)
       const item = plan.items[i]
       let name: string | null = null
+      let rowId: string | null = null
       let shrunkUri: string | null = null
       try {
         let source = item.uri
@@ -105,7 +120,9 @@ export async function runPhotoImport(
         }
         name = mediaFileName(deps.newId(), item.ext)
         const stored = deps.storeFile(source, name)
+        rowId = deps.newId()
         await deps.createRow({
+          id: rowId,
           household_id: opts.householdId,
           album_id: opts.albumId,
           type: 'photo',
@@ -116,22 +133,34 @@ export async function runPhotoImport(
         })
         imported++
       } catch (err) {
-        // No row, so a copied (or half-copied) file would be an orphan.
-        if (name) deps.deleteFile(name)
-        skipped.push({ label: item.label, reason: errorText(err) })
+        // createRow can throw after its transaction committed (it reads the
+        // row back). Delete the file only when no row names it; a check that
+        // itself fails keeps the file, because a leftover file is harmless
+        // (the launch sweep moves it to photos-trash) and a lost photo is not.
+        let rowSaved = false
+        if (rowId) {
+          try {
+            rowSaved = await deps.rowExists(rowId)
+          } catch {
+            rowSaved = true
+          }
+        }
+        if (rowSaved) {
+          imported++
+        } else {
+          if (name) deps.deleteFile(name)
+          skipped.push({ label: item.label, reason: errorText(err) })
+        }
       } finally {
-        if (shrunkUri) deps.discardTemp(shrunkUri)
+        // Each temporary copy goes as soon as its photo is done, not at the end of the batch.
+        if (shrunkUri) discard(deps, shrunkUri)
+        discard(deps, item.uri)
       }
     }
     opts.onProgress?.(imported, plan.items.length)
     return { imported, total: picked.length, skipped, cancelled }
   } finally {
-    for (const a of picked) {
-      try {
-        deps.discardTemp(a.uri)
-      } catch {
-        // best effort: the system clears its cache
-      }
-    }
+    // Anything left (a cancelled batch, or a failure before the loop).
+    for (const a of picked) discard(deps, a.uri)
   }
 }

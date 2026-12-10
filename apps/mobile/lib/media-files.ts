@@ -273,3 +273,35 @@ export async function deleteUnreferencedMediaFiles(d: Driver, before: number): P
 export function resetMediaSessionForTests(): void {
   storedThisSession.clear()
 }
+
+/** Folders in the app's caches where the photo picker and the image manipulator leave temporary copies. */
+export const PICKER_CACHE_DIRS = ['ImagePicker', 'ImageManipulator'] as const
+
+/**
+ * Delete what the photo picker and image manipulator left in <caches>
+ * (copies of picked photos, and shrunk copies, whose import was interrupted,
+ * e.g. by the app being killed). Run once at launch, before any import can be
+ * running. Only plain files directly in those two folders are deleted;
+ * resolves how many. Never throws.
+ */
+export function sweepPickerCache(): number {
+  let n = 0
+  for (const name of PICKER_CACHE_DIRS) {
+    try {
+      const dir = new Directory(Paths.cache, name)
+      if (!dir.exists) continue
+      for (const entry of dir.list()) {
+        if (!(entry instanceof File)) continue
+        try {
+          entry.delete()
+          n++
+        } catch {
+          // retried at the next launch
+        }
+      }
+    } catch {
+      // the system clears its caches when it needs the space
+    }
+  }
+  return n
+}

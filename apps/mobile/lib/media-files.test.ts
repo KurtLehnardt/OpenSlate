@@ -17,6 +17,7 @@ const {
   resetMediaSessionForTests,
   storeMediaFile,
   sweepOrphanMediaFiles,
+  sweepPickerCache,
   trashStamp,
 } = await import('./media-files')
 const { runMigrations } = await import('./db/migrations')
@@ -272,5 +273,16 @@ describe('deleteUnreferencedMediaFiles (finishing an erase)', () => {
     await expect(deleteUnreferencedMediaFiles(d, ERASED)).rejects.toThrow(/1 photo file\(s\) or trash folder\(s\) could not be deleted/)
     expect(files()).toEqual([`${DIR}/stuck.jpg`])
     d.close()
+  })
+})
+
+describe('sweepPickerCache', () => {
+  it('deletes the picker and manipulator copies in <caches> and nothing else', () => {
+    put('/cache/ImagePicker/a.jpg', '/cache/ImagePicker/b.heic', '/cache/ImageManipulator/c.jpg', '/cache/other/keep.jpg', `${DIR}/keep.jpg`)
+    expect(sweepPickerCache()).toBe(3)
+    expect(files()).toEqual(['/cache/other/keep.jpg', `${DIR}/keep.jpg`].sort())
+  })
+  it('does nothing when the folder is missing', () => {
+    expect(sweepPickerCache()).toBe(0)
   })
 })

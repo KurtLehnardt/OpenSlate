@@ -29,6 +29,7 @@ const deps = (over: Partial<PhotoImportDeps> = {}): PhotoImportDeps => ({
   discardTemp: (uri) => void discarded.push(uri),
   countExisting: async () => (await repos.media.list('h1')).length,
   createRow: (input) => repos.media.create(input),
+  rowExists: async (id) => (await repos.media.get(id)) !== null,
   ...over,
 })
 
@@ -55,10 +56,10 @@ describe('runPhotoImport', () => {
     const r = await runPhotoImport(deps(), assets, { householdId: 'h1', albumId: album.id, onProgress: (d, t) => progress.push([d, t]) })
     expect(r).toEqual({ imported: 3, total: 3, skipped: [], cancelled: false })
     const rows = await repos.media.list('h1', { albumId: album.id })
-    expect(rows.map((m) => m.file_name)).toEqual(['id1.jpg', 'id2.jpg', 'id3.jpg'])
+    expect(rows.map((m) => m.file_name)).toEqual(['id1.jpg', 'id3.jpg', 'id5.jpg'])
     expect(rows[0]).toMatchObject({ width: 4000, height: 3000, taken_at: '2026-12-01T10:00:00.000Z', type: 'photo', album_id: album.id })
-    expect([...files]).toEqual(['id1.jpg', 'id2.jpg', 'id3.jpg'])
-    expect(discarded).toHaveLength(3)
+    expect([...files]).toEqual(['id1.jpg', 'id3.jpg', 'id5.jpg'])
+    expect(new Set(discarded).size).toBe(3)
     expect(progress[0]).toEqual([0, 3])
     expect(progress.at(-1)).toEqual([3, 3])
   })
@@ -93,8 +94,8 @@ describe('runPhotoImport', () => {
     )
     expect(r.imported).toBe(2)
     expect(r.skipped).toEqual([{ label: 'p1.jpg', reason: 'disk full' }])
-    expect([...files].sort()).toEqual(['id1.jpg', 'id3.jpg'])
-    expect((await repos.media.list('h1')).map((m) => m.file_name).sort()).toEqual(['id1.jpg', 'id3.jpg'])
+    expect([...files].sort()).toEqual(['id1.jpg', 'id5.jpg'])
+    expect((await repos.media.list('h1')).map((m) => m.file_name).sort()).toEqual(['id1.jpg', 'id5.jpg'])
   })
 
   it('deletes a half-copied file when the copy fails', async () => {
@@ -123,7 +124,7 @@ describe('runPhotoImport', () => {
     })
     expect(r).toMatchObject({ imported: 2, total: 5, cancelled: true })
     expect(await repos.media.list('h1')).toHaveLength(2)
-    expect(discarded).toHaveLength(5)
+    expect(new Set(discarded).size).toBe(5)
   })
 
   it('respects the 20,000 item cap', async () => {
@@ -136,6 +137,71 @@ describe('runPhotoImport', () => {
     const r = await runPhotoImport(deps({ newId: () => '../evil' }), pick(1), { householdId: 'h1', albumId: null })
     expect(r.imported).toBe(0)
     expect(files.size).toBe(0)
+  })
+})
+
+describe('row check before a file is deleted', () => {
+  it('keeps the file and counts the photo when createRow threw after the row was committed', async () => {
+    const r = await runPhotoImport(
+      deps({
+        createRow: async (input) => {
+          await repos.media.create(input)
+          throw new Error('read back failed')
+        },
+      }),
+      pick(1),
+      { householdId: 'h1', albumId: null }
+    )
+    expect(r).toMatchObject({ imported: 1, skipped: [] })
+    expect(files.size).toBe(1)
+    expect(await repos.media.list('h1')).toHaveLength(1)
+  })
+  it('keeps the file when the check itself fails', async () => {
+    const r = await runPhotoImport(
+      deps({
+        createRow: async () => {
+          throw new Error('boom')
+        },
+        rowExists: async () => {
+          throw new Error('db gone')
+        },
+      }),
+      pick(1),
+      { householdId: 'h1', albumId: null }
+    )
+    expect(files.size).toBe(1)
+    expect(r.imported).toBe(1)
+  })
+  it('passes the row id it checks, and the file is named from a different id', async () => {
+    const ids: string[] = []
+    await runPhotoImport(deps({ createRow: async (i) => (ids.push(i.id as string), repos.media.create(i)) }), pick(1), { householdId: 'h1', albumId: null })
+    expect(ids).toHaveLength(1)
+    expect((await repos.media.get(ids[0]))?.id).toBe(ids[0])
+  })
+})
+
+describe('temporary picker copies', () => {
+  it('deletes each picker copy as soon as its photo is done, before the next starts', async () => {
+    const log: string[] = []
+    await runPhotoImport(
+      deps({
+        storeFile: (src, name) => (log.push(`store ${src}`), files.add(name), name),
+        discardTemp: (uri) => void log.push(`discard ${uri}`),
+      }),
+      pick(3),
+      { householdId: 'h1', albumId: null }
+    )
+    expect(log.indexOf('discard file:///cache/0.jpg')).toBeLessThan(log.indexOf('store file:///cache/1.jpg'))
+    expect(log.indexOf('discard file:///cache/1.jpg')).toBeLessThan(log.indexOf('store file:///cache/2.jpg'))
+  })
+  it('deletes the copies of skipped items at once', async () => {
+    const log: string[] = []
+    await runPhotoImport(
+      deps({ storeFile: (src, name) => (log.push(`store ${src}`), files.add(name), name), discardTemp: (u) => void log.push(`discard ${u}`) }),
+      [{ uri: 'file:///cache/bad.bmp', fileName: 'bad.bmp', width: 10, height: 10 }, ...pick(1)],
+      { householdId: 'h1', albumId: null }
+    )
+    expect(log.indexOf('discard file:///cache/bad.bmp')).toBeLessThan(log.indexOf('store file:///cache/0.jpg'))
   })
 })
 

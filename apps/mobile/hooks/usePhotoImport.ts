@@ -95,6 +95,7 @@ export function usePhotoImport(householdId: string | undefined): {
           discardTemp,
           countExisting: async () => (await repos.media.list(householdId)).length,
           createRow: (input) => repos.media.create(input),
+          rowExists: async (id) => (await repos.media.get(id)) !== null,
         }
         const outcome = await runPhotoImport(deps, assets, {
           householdId,
