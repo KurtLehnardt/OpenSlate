@@ -65,6 +65,7 @@ export default function RecipeFormScreen() {
   const [imported, setImported] = useState(false);
   const [unparsedLines, setUnparsedLines] = useState<string[]>([]);
   const [truncated, setTruncated] = useState(false);
+  const [notices, setNotices] = useState<string[]>([]);
   const savedRef = useRef(false);
   const guard = imported;
 
@@ -82,6 +83,7 @@ export default function RecipeFormScreen() {
       setTags(distinctOptions(draft.tags));
       setUnparsedLines(draft.unparsedLines);
       setTruncated(draft.truncated);
+      setNotices(draft.notices ?? []);
       setImported(true);
     };
     // Only a screen opened as the review (import=1) takes a waiting draft on
@@ -206,6 +208,11 @@ export default function RecipeFormScreen() {
               Check everything below. Nothing is saved until you tap Save Recipe; Cancel discards it.
             </Text>
             {truncated ? <Text style={styles.noticeWarn}>{TRUNCATED_NOTICE}</Text> : null}
+            {notices.map((n, i) => (
+              <Text key={`${i}-${n}`} style={styles.noticeText}>
+                {n}
+              </Text>
+            ))}
           </View>
         ) : null}
 
