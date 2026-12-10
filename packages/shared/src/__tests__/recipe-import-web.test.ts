@@ -281,6 +281,21 @@ describe('limits and adversarial pages', () => {
     return `<div itemscope itemtype="http://schema.org/Recipe">${open}${'<i itemprop="x"></i>'.repeat(79_800)}${close}</div>`
   }
 
+  const PROP_NAMES = ['name', 'description', 'image', 'recipeYield', 'prepTime', 'cookTime', 'totalTime', 'recipeIngredient', 'recipeInstructions', 'keywords', 'recipeCategory', 'recipeCuisine', 'author', 'datePublished']
+  /** The critic's page: 13 nested Recipe scopes, each with 14 nested props, all over one leaf of ~520k text pieces. */
+  const nestedScopes = (piece: string) => {
+    let open = ''
+    let close = ''
+    for (let i = 0; i < 13; i++) {
+      open += `<div itemscope itemtype="http://schema.org/Recipe">${PROP_NAMES.map((n) => `<div itemprop="${n}">`).join('')}`
+      close = `${PROP_NAMES.map(() => '</div>').join('')}</div>${close}`
+    }
+    return `${open}<p>${piece.repeat(Math.floor((MAX_HTML_CHARS - 20_000) / piece.length))}</p>${close}`
+  }
+  /** One Recipe scope with a single prop that holds ~520k text pieces and no nesting. */
+  const flatPieces = (piece: string) =>
+    `<div itemscope itemtype="http://schema.org/Recipe"><div itemprop="name">${piece.repeat(Math.floor((MAX_HTML_CHARS - 200) / piece.length))}</div></div>`
+
   const SHAPES: Array<[string, () => string]> = [
     ['deeply nested JSON arrays', () => ld('['.repeat(500_000) + ']'.repeat(500_000))],
     ['deeply nested JSON objects', () => ld('{"a":'.repeat(200_000) + '1' + '}'.repeat(200_000))],
@@ -307,6 +322,12 @@ describe('limits and adversarial pages', () => {
     ['microdata chain: 5 property names nested 199 deep over 79.8k empty leaves', () => microChain(['name', 'description', 'recipeYield', 'recipeIngredient', 'recipeInstructions'])],
     ['microdata chain: recipeInstructions nested 199 deep', () => microChain(['recipeInstructions'])],
     ['microdata chain: recipeIngredient nested 199 deep', () => microChain(['recipeIngredient'])],
+    ['13 nested Recipe scopes x 14 nested props over one leaf of text pieces (a<!>)', () => nestedScopes('a<!>')],
+    ['13 nested Recipe scopes x 14 nested props over one leaf of text pieces (a</x>)', () => nestedScopes('a</x>')],
+    ['many children, no nesting: one prop with text pieces (a<!>)', () => flatPieces('a<!>')],
+    ['many children, no nesting: one prop with text pieces (a</x>)', () => flatPieces('a</x>')],
+    ['many children, no nesting: plain page of text pieces', () => `<body><main>${'a<!>'.repeat(MAX_HTML_CHARS / 4 - 20)}</main></body>`],
+    ['many children, no nesting: text pieces and an itemscope with 14 props', () => `<div itemscope itemtype="http://schema.org/Recipe">${PROP_NAMES.map((n) => `<i itemprop="${n}">${'a<!>'.repeat(3000)}</i>`).join('')}</div>${'a<!>'.repeat(MAX_HTML_CHARS / 8)}`],
     ['JSON strings full of tags', () => ld(`{"@type":"Recipe","name":"${'<b>'.repeat(300_000)}","recipeIngredient":["a"],"recipeInstructions":["${'<'.repeat(300_000)}"]}`)],
   ]
 
@@ -379,6 +400,24 @@ describe('microdata budget', () => {
     const r = extractRecipeFromHtml(readFileSync(join(DIR, 'microdata.html'), 'utf8'), 'https://a.test/x')
     if (isWebExtractError(r)) throw new Error(r.error)
     expect(r.warnings).toEqual([])
+  })
+})
+
+describe('comment sections', () => {
+  const page = (cls: string) => `<body><article><h1>Soup</h1><h2>Ingredients</h2><ul><li>1 cup water</li><li>2 tomatoes</li></ul><h2>Directions</h2><ol><li>Boil.</li><li>Blend.</li></ol><section class="${cls}"><h3>Notes</h3><ul><li>3 cups extra stock</li></ul><p>More notes for the cook who wants a thicker soup and enough text to count.</p></section></article></body>`
+  it('drops a section that is clearly comments', () => {
+    for (const cls of ['comments', 'comment-list', 'comments-area', 'post-wrap comments']) {
+      const r = extractRecipeFromHtml(page(cls), 'https://a.test/x')
+      if (isWebExtractError(r)) throw new Error(r.error)
+      expect(r.ingredients, cls).toEqual(['1 cup water', '2 tomatoes'])
+    }
+  })
+  it('keeps a section whose class merely contains the word comment', () => {
+    const filler = 'A long story about the recipe and how it came to be, told slowly. '.repeat(5)
+    const html = `<body><article><h1>Soup</h1><h2>Ingredients</h2><ul><li>1 cup water</li><li>2 tomatoes</li></ul><section class="recipe-comment-box"><h2>Directions</h2><ol><li>Boil the water.</li><li>Blend it smooth.</li></ol></section>${filler}</article></body>`
+    const r = extractRecipeFromHtml(html, 'https://a.test/x')
+    if (isWebExtractError(r)) throw new Error(r.error)
+    expect(r.steps.slice(0, 2)).toEqual(['Boil the water.', 'Blend it smooth.'])
   })
 })
 

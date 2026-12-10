@@ -32,6 +32,8 @@ const MAX_JSON_DEPTH = 40
 const MAX_NODES = 80_000
 /** Deepest element nesting kept as a tree. */
 const MAX_DEPTH = 200
+/** Most tags and text pieces the scanner reads; the rest of a bigger page is ignored. */
+const MAX_TOKENS = 250_000
 /** Most JSON values the Recipe search visits. */
 const JSON_VISIT_BUDGET = 20_000
 /** Most ingredient lines and steps kept. */
@@ -365,7 +367,13 @@ function parseHtml(html: string): ParsedHtml {
   // Text runs from `i`; `from` is where the search for the next '<' resumes, so a '<' that
   // starts no tag stays part of the text (and a page of '<' characters is one string).
   let from = 0
+  let tokens = 0
   while (i < n) {
+    // Text pieces and tags both count: a page of `a<!>a<!>` has no elements but a million pieces.
+    if (++tokens > MAX_TOKENS) {
+      truncated = true
+      break
+    }
     if (from < i) from = i
     const lt = html.indexOf('<', from)
     if (lt < 0) {
@@ -524,21 +532,24 @@ function parseHtml(html: string): ParsedHtml {
 // ---------------------------------------------------------------------------
 
 /**
- * A shared count of element visits. Microdata reading walks the same subtrees
- * many times (one walk per property, and properties can nest), so every walk of
- * one page draws on one budget; when it runs out the walks stop early and the
- * caller keeps what it has collected.
+ * One count of work for a whole parse. Every traversal of the page (the tree walks,
+ * the text reading, the JSON-LD search, the microdata properties) draws on it, so no
+ * page can make the reader do more than PARSE_BUDGET units of work: an element visit
+ * costs one unit, and so does every child an expanded element has (text pieces
+ * included, which is what a page of `a<!>a<!>` is made of). When it runs out the
+ * traversals stop early, the caller keeps what it collected, and the result carries
+ * a "page too complex" notice.
  */
 interface Budget {
   left: number
   exhausted: boolean
 }
 
-/** Element visits allowed for all microdata walks of one page. */
-const MICRODATA_VISIT_BUDGET = 200_000
+/** Units of work allowed for one page. Real recipe pages use a few thousand. */
+const PARSE_BUDGET = 400_000
 
-function spend(b: Budget | undefined): boolean {
-  if (!b) return true
+/** Charges one unit. False (and `exhausted`) when none is left. */
+function spend(b: Budget): boolean {
   if (b.left <= 0) {
     b.exhausted = true
     return false
@@ -547,14 +558,43 @@ function spend(b: Budget | undefined): boolean {
   return true
 }
 
+/**
+ * Runs `fn` with at most `share` (0 to 1) of what is left, so one expensive part of a page
+ * cannot use up the work that the parts after it need. What `fn` spends comes out of `b`;
+ * if `fn` ran out of its share, `b` is marked exhausted so the page gets its notice.
+ */
+function withShare<T>(b: Budget, share: number, fn: (sub: Budget) => T): T {
+  const sub: Budget = { left: Math.floor(b.left * share), exhausted: false }
+  const start = sub.left
+  const result = fn(sub)
+  b.left -= start - sub.left
+  if (sub.exhausted) b.exhausted = true
+  return result
+}
+
+/** Charges up to `n` units and returns how many were granted; fewer than `n` marks the budget exhausted. */
+function spendN(b: Budget, n: number): number {
+  if (n <= 0) return 0
+  if (b.left >= n) {
+    b.left -= n
+    return n
+  }
+  const granted = b.left > 0 ? b.left : 0
+  b.left = 0
+  b.exhausted = true
+  return granted
+}
+
 /** Depth-first walk (parents before children, document order). Return false to skip a subtree. */
-function walk(el: El, visit: (e: El) => boolean | void, budget?: Budget): void {
+function walk(el: El, visit: (e: El) => boolean | void, budget: Budget): void {
   const stack: El[] = [el]
   while (stack.length > 0) {
     if (!spend(budget)) return
     const cur = stack.pop()!
     if (visit(cur) === false) continue
-    for (let k = cur.children.length - 1; k >= 0; k--) {
+    // Every child is charged, strings included: they are looked at too.
+    const allowed = spendN(budget, cur.children.length)
+    for (let k = allowed - 1; k >= 0; k--) {
       const ch = cur.children[k]
       if (typeof ch !== 'string') stack.push(ch)
     }
@@ -566,17 +606,20 @@ const SKIP_TEXT_TAGS = new Set([
 ])
 const CHROME_TAGS = new Set(['nav', 'footer', 'aside', 'form', 'dialog'])
 
-/** A comment section: id comments/respond, or a class such as comments, comment-list or comment-respond. */
+/** Names (an id, or one token of a class) that are clearly a comment section. Nothing that merely contains "comment". */
+const COMMENT_SECTION_NAMES = new Set([
+  'comments', 'comment', 'comment-list', 'comments-area', 'comment-respond', 'comment-form', 'respond', 'disqus_thread',
+])
+
+/** A comment section: an id, or a class token, that is exactly one of COMMENT_SECTION_NAMES. */
 function isCommentSection(e: El): boolean {
   if (e.tag === 'html' || e.tag === 'body') return false
-  const id = (e.attrs.id ?? '').toLowerCase()
-  if (id === 'comments' || id === 'comment' || id === 'respond' || id === 'disqus_thread' || id.startsWith('comments-') || id.startsWith('comment-section')) return true
+  const id = e.attrs.id
+  if (id && COMMENT_SECTION_NAMES.has(id.toLowerCase())) return true
   const cls = e.attrs.class
   if (!cls) return false
-  for (const token of cls.toLowerCase().split(/\s+/, 12)) {
-    if (token === 'comments' || token === 'comment' || token === 'comment-list' || token === 'comment-respond' || token === 'comments-area' || token === 'comment-section' || token === 'comments-section' || token === 'comment-form' || token === 'comment-wrap' || token === 'respond') return true
-  }
-  return e.tag === 'section' && cls.toLowerCase().indexOf('comment') >= 0
+  for (const token of cls.toLowerCase().split(/\s+/, 12)) if (COMMENT_SECTION_NAMES.has(token)) return true
+  return false
 }
 
 /** Text of an element. Block tags and <br> give line breaks when `lines` is true. */
@@ -584,8 +627,8 @@ function textOf(
   el: El,
   lines: boolean,
   skip: ReadonlySet<string> = SKIP_TEXT_TAGS,
-  cap = 200_000,
-  budget?: Budget,
+  cap: number,
+  budget: Budget,
   dropComments = false,
 ): string {
   const out: string[] = []
@@ -614,14 +657,16 @@ function textOf(
       continue
     }
     if (isBlock) stack.push(null)
-    for (let k = cur.children.length - 1; k >= 0; k--) stack.push(cur.children[k])
+    // Every child is charged; once the text cap is reached nothing more is read (the loop ends).
+    const allowed = spendN(budget, cur.children.length)
+    for (let k = allowed - 1; k >= 0; k--) stack.push(cur.children[k])
     if (isBlock) out.push('\n')
   }
   const raw = decodeHtmlEntities(out.join(''))
   return finishText(raw, lines)
 }
 
-function firstElement(root: El, pred: (e: El) => boolean, budget?: Budget): El | null {
+function firstElement(root: El, pred: (e: El) => boolean, budget: Budget): El | null {
   let found: El | null = null
   walk(
     root,
@@ -663,17 +708,21 @@ interface DoneLine {
 }
 
 /** Flattens strings, arrays and objects into text lines, visiting a bounded number of values. */
-function collectLines(v: unknown, keepBreaks: boolean, max = MAX_ITEMS + 1): string[] {
+function collectLines(v: unknown, keepBreaks: boolean, b: Budget, max = MAX_ITEMS + 1): string[] {
   const out: string[] = []
   const stack: unknown[] = [v]
   let visited = 0
   while (stack.length > 0 && out.length < max && visited < 5000) {
     const cur = stack.pop()
     visited++
+    if (!spend(b)) break
     if (cur !== null && typeof cur === 'object' && (cur as DoneLine).mark === DONE_MARK) {
       out.push((cur as DoneLine).text)
     } else if (typeof cur === 'string') {
-      const t = stripTags(clip(cur, MAX_LINE_CHARS * 20), keepBreaks)
+      const piece = clip(cur, MAX_LINE_CHARS * 20)
+      // Stripping a string costs a unit per 64 characters.
+      if (spendN(b, Math.ceil(piece.length / 64)) < Math.ceil(piece.length / 64)) break
+      const t = stripTags(piece, keepBreaks)
       if (!t) continue
       if (keepBreaks && t.indexOf('\n') >= 0) {
         // Several lines in one string: keep their order, and do not strip or decode them again.
@@ -683,7 +732,8 @@ function collectLines(v: unknown, keepBreaks: boolean, max = MAX_ITEMS + 1): str
     } else if (typeof cur === 'number') {
       if (Number.isFinite(cur)) out.push(String(cur))
     } else if (Array.isArray(cur)) {
-      for (let k = Math.min(cur.length, 2000) - 1; k >= 0; k--) stack.push(cur[k])
+      const take = spendN(b, Math.min(cur.length, 2000))
+      for (let k = take - 1; k >= 0; k--) stack.push(cur[k])
     } else if (cur && typeof cur === 'object') {
       const o = cur as Record<string, unknown>
       if (o.itemListElement !== undefined) stack.push(o.itemListElement)
@@ -769,10 +819,10 @@ function yieldText(v: unknown): string | undefined {
   return /^\d+(?:[.,]\d+)?$/.test(chosen) ? `${chosen} servings` : chosen
 }
 
-function listOfStrings(v: unknown, splitCommas: boolean): string[] {
+function listOfStrings(v: unknown, splitCommas: boolean, b: Budget): string[] {
   const out: string[] = []
   const seen = new Set<string>()
-  const lines = collectLines(v, false, 200)
+  const lines = collectLines(v, false, b, 200)
   for (const line of lines) {
     const parts = splitCommas ? line.split(/[,;\n]/) : [line]
     for (const p of parts) {
@@ -928,15 +978,19 @@ interface JsonSearch {
 }
 
 /** Breadth-first search for Recipe objects in parsed JSON-LD, within a visit budget. */
-function findRecipes(roots: unknown[]): JsonSearch {
+function findRecipes(roots: unknown[], b: Budget): JsonSearch {
   const result: JsonSearch = { recipes: [], paywalled: false, byId: new Map() }
   const queue: Array<{ v: unknown; d: number }> = roots.map((v) => ({ v, d: 0 }))
   let visited = 0
   for (let head = 0; head < queue.length && visited < JSON_VISIT_BUDGET; head++) {
     const { v, d } = queue[head]
     visited++
+    if (!spend(b)) break
     if (Array.isArray(v)) {
-      if (d < 12) for (const x of v.slice(0, 500)) queue.push({ v: x, d: d + 1 })
+      if (d < 12) {
+        const take = spendN(b, Math.min(v.length, 500))
+        for (let k = 0; k < take; k++) queue.push({ v: v[k], d: d + 1 })
+      }
       continue
     }
     if (!v || typeof v !== 'object') continue
@@ -949,7 +1003,9 @@ function findRecipes(roots: unknown[]): JsonSearch {
     }
     if (d >= 12) continue
     // Walk the graph, main entities and any nested objects, but not the recipe's own fields.
-    for (const key of Object.keys(o).slice(0, 60)) {
+    const keys = Object.keys(o).slice(0, 60)
+    spendN(b, keys.length)
+    for (const key of keys) {
       if (key === 'recipeIngredient' || key === 'recipeInstructions' || key === 'ingredients') continue
       const child = o[key]
       if (child && typeof child === 'object') queue.push({ v: child, d: d + 1 })
@@ -973,20 +1029,20 @@ interface Fields {
   imageUrl?: string
 }
 
-function fromJsonRecipe(o: Record<string, unknown>, base: string, byId: ReadonlyMap<string, Record<string, unknown>>): Fields {
+function fromJsonRecipe(o: Record<string, unknown>, base: string, byId: ReadonlyMap<string, Record<string, unknown>>, b: Budget): Fields {
   const ingredientSource = o.recipeIngredient ?? o.ingredients
   return {
     title: clip(valueText(o.name) || valueText(o.headline), 300),
     description: clip(stripTags(typeof o.description === 'string' ? clip(o.description, MAX_DESCRIPTION_CHARS * 4) : ''), MAX_DESCRIPTION_CHARS),
-    ingredients: collectLines(ingredientSource, true),
-    steps: collectLines(o.recipeInstructions, true),
+    ingredients: collectLines(ingredientSource, true, b),
+    steps: collectLines(o.recipeInstructions, true, b),
     servings: yieldText(o.recipeYield ?? o.yield),
     prepMinutes: isoDurationToMinutes(o.prepTime),
     cookMinutes: isoDurationToMinutes(o.cookTime),
     totalMinutes: isoDurationToMinutes(o.totalTime),
-    keywords: listOfStrings(o.keywords, true),
-    category: listOfStrings(o.recipeCategory, true),
-    cuisine: listOfStrings(o.recipeCuisine, true),
+    keywords: listOfStrings(o.keywords, true, b),
+    category: listOfStrings(o.recipeCategory, true, b),
+    cuisine: listOfStrings(o.recipeCuisine, true, b),
     imageUrl: imageUrl(o.image, base, byId),
   }
 }
@@ -1032,7 +1088,8 @@ function scopeProps(scope: El, budget: Budget): Array<{ el: El; names: string[] 
   // Entries are elements to enter, or a list of names to leave (closing an element).
   const stack: Array<El | string[]> = []
   const open = new Map<string, number>()
-  for (let k = scope.children.length - 1; k >= 0; k--) {
+  const first = spendN(budget, scope.children.length)
+  for (let k = first - 1; k >= 0; k--) {
     const ch = scope.children[k]
     if (typeof ch !== 'string') stack.push(ch)
   }
@@ -1056,7 +1113,8 @@ function scopeProps(scope: El, budget: Budget): Array<{ el: El; names: string[] 
       }
     }
     if (ownsScope) continue
-    for (let k = cur.children.length - 1; k >= 0; k--) {
+    const allowed = spendN(budget, cur.children.length)
+    for (let k = allowed - 1; k >= 0; k--) {
       const ch = cur.children[k]
       if (typeof ch !== 'string') stack.push(ch)
     }
@@ -1155,34 +1213,6 @@ function fromMicrodata(scope: El, base: string, budget: Budget): Fields {
       .slice(0, MAX_LIST_PROPS)
       .map((p) => p.el)
 
-  const ingredients: string[] = []
-  for (const el of all('recipeingredient', 'ingredients')) {
-    if (budget.exhausted) break
-    // A wrapper (a list) holds several; a leaf holds one.
-    const lis: El[] = []
-    walk(
-      el,
-      (e) => {
-        if (lis.length > MAX_ITEMS) return false
-        if (e !== el && e.tag === 'li') {
-          lis.push(e)
-          return false
-        }
-      },
-      budget,
-    )
-    if (lis.length > 0) for (const li of lis) ingredients.push(textOf(li, false, SKIP_TEXT_TAGS, 2000, budget))
-    else ingredients.push(microValue(el, budget))
-    if (ingredients.length > MAX_ITEMS + 1) break
-  }
-
-  const steps: string[] = []
-  for (const el of all('recipeinstructions', 'instructions')) {
-    if (budget.exhausted) break
-    for (const s of microSteps(el, budget)) steps.push(s)
-    if (steps.length > MAX_ITEMS + 1) break
-  }
-
   const raw = (...names: string[]): string => {
     const el = first(...names)
     return el ? microValue(el, budget) : ''
@@ -1191,20 +1221,66 @@ function fromMicrodata(scope: El, base: string, budget: Budget): Fields {
   const nameEl = first('name')
   const descEl = first('description')
   const yieldEl = first('recipeyield', 'yield')
-  const list = (name: string): string[] => listOfStrings(all(name).map((e) => microValue(e, budget)), true)
+  const list = (name: string): string[] => listOfStrings(all(name).map((e) => microValue(e, budget)), true, budget)
+  // Single values first: they are cheap, and a page that runs out of budget should still keep its title.
+  const title = clip(nameEl ? textOf(nameEl, false, SKIP_TEXT_TAGS, 2000, budget) || microValue(nameEl, budget) : '', 300)
+  const description = clip(descEl ? microValue(descEl, budget) : '', MAX_DESCRIPTION_CHARS)
+  const servings = yieldEl ? yieldText(microValue(yieldEl, budget)) : undefined
+  const prepMinutes = isoDurationToMinutes(raw('preptime'))
+  const cookMinutes = isoDurationToMinutes(raw('cooktime'))
+  const totalMinutes = isoDurationToMinutes(raw('totaltime'))
+  const keywords = list('keywords')
+  const category = list('recipecategory')
+  const cuisine = list('recipecuisine')
+  const image = imgEl ? imageUrl(microValue(imgEl, budget), base) : undefined
+
+  const ingredients: string[] = withShare(budget, 0.4, (sub) => {
+    const out: string[] = []
+    for (const el of all('recipeingredient', 'ingredients')) {
+      if (sub.exhausted) break
+      // A wrapper (a list) holds several; a leaf holds one.
+      const lis: El[] = []
+      walk(
+        el,
+        (e) => {
+          if (lis.length > MAX_ITEMS) return false
+          if (e !== el && e.tag === 'li') {
+            lis.push(e)
+            return false
+          }
+        },
+        sub,
+      )
+      if (lis.length > 0) for (const li of lis) out.push(textOf(li, false, SKIP_TEXT_TAGS, 2000, sub))
+      else out.push(microValue(el, sub))
+      if (out.length > MAX_ITEMS + 1) break
+    }
+    return out
+  })
+
+  const steps: string[] = withShare(budget, 0.6, (sub) => {
+    const out: string[] = []
+    for (const el of all('recipeinstructions', 'instructions')) {
+      if (sub.exhausted) break
+      for (const st of microSteps(el, sub)) out.push(st)
+      if (out.length > MAX_ITEMS + 1) break
+    }
+    return out
+  })
+
   return {
-    title: clip(nameEl ? textOf(nameEl, false, SKIP_TEXT_TAGS, 2000, budget) || microValue(nameEl, budget) : '', 300),
-    description: clip(descEl ? microValue(descEl, budget) : '', MAX_DESCRIPTION_CHARS),
+    title,
+    description,
     ingredients: ingredients.filter(Boolean),
     steps: steps.filter(Boolean),
-    servings: yieldEl ? yieldText(microValue(yieldEl, budget)) : undefined,
-    prepMinutes: isoDurationToMinutes(raw('preptime')),
-    cookMinutes: isoDurationToMinutes(raw('cooktime')),
-    totalMinutes: isoDurationToMinutes(raw('totaltime')),
-    keywords: list('keywords'),
-    category: list('recipecategory'),
-    cuisine: list('recipecuisine'),
-    imageUrl: imgEl ? imageUrl(microValue(imgEl, budget), base) : undefined,
+    servings,
+    prepMinutes,
+    cookMinutes,
+    totalMinutes,
+    keywords,
+    category,
+    cuisine,
+    imageUrl: image,
   }
 }
 
@@ -1212,10 +1288,11 @@ function fromMicrodata(scope: El, base: string, budget: Budget): Fields {
 // Readable text fallback and page classification
 // ---------------------------------------------------------------------------
 
-function metaContent(root: El, key: string): string {
+function metaContent(root: El, key: string, b: Budget): string {
   const hit = firstElement(
     root,
     (e) => e.tag === 'meta' && (e.attrs.property === key || e.attrs.name === key) && !!e.attrs.content,
+    b,
   )
   return hit ? collapseSpace(decodeHtmlEntities(hit.attrs.content)) : ''
 }
@@ -1231,31 +1308,31 @@ function trimSiteName(title: string): string {
   return title.slice(0, cut).trim()
 }
 
-function pageTitle(root: El, scope: El): string {
-  const h1 = firstElement(scope, (e) => e.tag === 'h1') ?? firstElement(root, (e) => e.tag === 'h1')
-  const h1Text = h1 ? textOf(h1, false, SKIP_TEXT_TAGS, 1000) : ''
+function pageTitle(root: El, scope: El, b: Budget): string {
+  const h1 = firstElement(scope, (e) => e.tag === 'h1', b) ?? firstElement(root, (e) => e.tag === 'h1', b)
+  const h1Text = h1 ? textOf(h1, false, SKIP_TEXT_TAGS, 1000, b) : ''
   if (h1Text.length >= 3 && h1Text.length <= 150) return h1Text
-  const og = metaContent(root, 'og:title')
+  const og = metaContent(root, 'og:title', b)
   if (og) return clip(trimSiteName(og), 300)
-  const t = firstElement(root, (e) => e.tag === 'title')
+  const t = firstElement(root, (e) => e.tag === 'title', b)
   const tt = t && typeof t.children[0] === 'string' ? collapseSpace(decodeHtmlEntities(t.children[0])) : ''
   return clip(trimSiteName(tt), 300)
 }
 
 /** The element holding the page's main content, or the body. */
-function mainScope(root: El): El {
-  const body = firstElement(root, (e) => e.tag === 'body') ?? root
+function mainScope(root: El, b: Budget): El {
+  const body = firstElement(root, (e) => e.tag === 'body', b) ?? root
   // <article> is the post itself; <main> can also hold comments and related posts.
   for (const tag of ['article', 'main']) {
-    const candidate = firstElement(body, (e) => e.tag === tag)
-    if (candidate && textOf(candidate, false, new Set(['script', 'style']), 3000).length >= 200) return candidate
+    const candidate = firstElement(body, (e) => e.tag === tag, b)
+    if (candidate && textOf(candidate, false, new Set(['script', 'style']), 3000, b).length >= 200) return candidate
   }
   return body
 }
 
-function visibleTextLength(root: El): number {
-  const body = firstElement(root, (e) => e.tag === 'body') ?? root
-  return textOf(body, false, SKIP_TEXT_TAGS, 20_000).length
+function visibleTextLength(root: El, b: Budget): number {
+  const body = firstElement(root, (e) => e.tag === 'body', b) ?? root
+  return textOf(body, false, SKIP_TEXT_TAGS, 20_000, b).length
 }
 
 const PAYWALL_PHRASES = [
@@ -1271,31 +1348,31 @@ function looksPaywalled(text: string): boolean {
   return false
 }
 
-function hasPasswordField(root: El): boolean {
-  return !!firstElement(root, (e) => e.tag === 'input' && (e.attrs.type ?? '').toLowerCase() === 'password')
+function hasPasswordField(root: El, b: Budget): boolean {
+  return !!firstElement(root, (e) => e.tag === 'input' && (e.attrs.type ?? '').toLowerCase() === 'password', b)
 }
 
 /** Why a page with no recipe could not be read: a sign-in wall, a paywall, or simply no recipe. */
-function classifyNoRecipe(root: El, paywalledJson: boolean): WebExtractErrorCode {
-  const textLen = visibleTextLength(root)
-  if (hasPasswordField(root) && textLen < 4000) return 'needs_login'
-  const body = firstElement(root, (e) => e.tag === 'body') ?? root
-  const text = textOf(body, false, SKIP_TEXT_TAGS, 60_000)
+function classifyNoRecipe(root: El, paywalledJson: boolean, b: Budget): WebExtractErrorCode {
+  const textLen = visibleTextLength(root, b)
+  if (hasPasswordField(root, b) && textLen < 4000) return 'needs_login'
+  const body = firstElement(root, (e) => e.tag === 'body', b) ?? root
+  const text = textOf(body, false, SKIP_TEXT_TAGS, 60_000, b)
   if (paywalledJson || looksPaywalled(text)) return 'paywall'
   return 'not_a_recipe'
 }
 
-function fromText(root: El, truncatedPage: boolean): Fields & { truncated: boolean; warnings: string[] } | null {
-  const scope = mainScope(root)
+function fromText(root: El, truncatedPage: boolean, b: Budget): Fields & { truncated: boolean; warnings: string[] } | null {
+  const scope = mainScope(root, b)
   const skip = new Set<string>([...SKIP_TEXT_TAGS, ...CHROME_TAGS])
-  const text = clip(textOf(scope, true, skip, MAX_FALLBACK_TEXT * 2, undefined, true), MAX_FALLBACK_TEXT)
+  const text = clip(textOf(scope, true, skip, MAX_FALLBACK_TEXT * 2, b, true), MAX_FALLBACK_TEXT)
   if (!text) return null
   const parsed = parseRecipeText(text)
   if (parsed.ingredients.length < 2 || parsed.steps.length < 1) return null
-  const forced = pageTitle(root, scope)
+  const forced = pageTitle(root, scope, b)
   const title = forced || parsed.title
   const mins = (s: string | undefined): number | undefined => (s ? durationToMinutes(s) : undefined)
-  const description = metaContent(root, 'og:description') || metaContent(root, 'description')
+  const description = metaContent(root, 'og:description', b) || metaContent(root, 'description', b)
   return {
     title: clip(title, 300),
     description: clip(description, MAX_DESCRIPTION_CHARS),
@@ -1334,12 +1411,15 @@ export function extractRecipeFromHtml(html: string, url: string): WebExtractResu
 
 function extractUnsafe(html: string, url: string): WebExtractResult {
   const page = parseHtml(html)
+  // One budget for everything read after parsing; see Budget.
+  const budget: Budget = { left: PARSE_BUDGET, exhausted: false }
   const warnings: string[] = []
   if (page.truncated) warnings.push('This page is very large, so only part of it was read.')
   const state = { truncated: page.truncated }
 
   const finish = (f: Fields, source: WebRecipeDraft['source'], extraWarnings: string[] = []): WebExtractResult => {
     const w = [...warnings, ...extraWarnings]
+    if (budget.exhausted) w.push(TOO_COMPLEX_WARNING)
     const ingredients = limitList(f.ingredients, w, 'ingredients', state)
     const steps = limitList(f.steps, w, 'steps', state, cleanStep)
     if (ingredients.length === 0) w.push('No ingredients were found on the page.')
@@ -1370,8 +1450,8 @@ function extractUnsafe(html: string, url: string): WebExtractResult {
     const v = parseJsonBlock(block)
     if (v !== undefined) parsedBlocks.push(v)
   }
-  const found = findRecipes(parsedBlocks)
-  const jsonFields = bestFields(found.recipes.slice(0, 20).map((r) => fromJsonRecipe(r, url, found.byId)))
+  const found = findRecipes(parsedBlocks, budget)
+  const jsonFields = bestFields(found.recipes.slice(0, 20).map((r) => fromJsonRecipe(r, url, found.byId, budget)))
   const paywallWarning = found.paywalled ? ['This page may be behind a paywall, so the recipe may be incomplete.'] : []
   if (jsonFields && (jsonFields.ingredients.length > 0 || jsonFields.steps.length > 0)) {
     return finish(jsonFields, 'json-ld', paywallWarning)
@@ -1379,18 +1459,20 @@ function extractUnsafe(html: string, url: string): WebExtractResult {
 
   // 2. Microdata.
   const scopes: El[] = []
-  walk(page.root, (e) => {
-    if (scopes.length < 20 && e.attrs.itemscope !== undefined && itemTypeIsRecipe(e.attrs.itemtype)) scopes.push(e)
-  })
-  const budget: Budget = { left: MICRODATA_VISIT_BUDGET, exhausted: false }
+  walk(
+    page.root,
+    (e) => {
+      if (scopes.length < 20 && e.attrs.itemscope !== undefined && itemTypeIsRecipe(e.attrs.itemtype)) scopes.push(e)
+    },
+    budget,
+  )
   const microFields = bestFields(scopes.map((s) => fromMicrodata(s, url, budget)))
-  if (budget.exhausted) warnings.push('This page is too complex to read completely, so some of the recipe may be missing.')
   if (microFields && (microFields.ingredients.length > 0 || microFields.steps.length > 0)) {
     return finish(microFields, 'microdata', paywallWarning)
   }
 
   // 3. Readable text.
-  const text = fromText(page.root, page.truncated)
+  const text = fromText(page.root, page.truncated, budget)
   if (text) {
     state.truncated = state.truncated || text.truncated
     return finish(text, 'text', [
@@ -1400,5 +1482,11 @@ function extractUnsafe(html: string, url: string): WebExtractResult {
     ])
   }
 
-  return fail(classifyNoRecipe(page.root, found.paywalled))
+  const why = classifyNoRecipe(page.root, found.paywalled, budget)
+  if (budget.exhausted && why === 'not_a_recipe') {
+    return { error: 'not_a_recipe', message: 'That page is too complex to read, so no recipe could be found on it.' }
+  }
+  return fail(why)
 }
+
+const TOO_COMPLEX_WARNING = 'This page is too complex to read completely, so some of the recipe may be missing.'

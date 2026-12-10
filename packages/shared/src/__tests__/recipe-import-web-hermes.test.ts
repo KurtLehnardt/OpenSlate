@@ -29,6 +29,17 @@ function microChain(names) {
   for (var i = 0; i < 199; i++) { open += '<div itemprop="' + names[i % names.length] + '">'; close += '</div>'; }
   return '<div itemscope itemtype="http://schema.org/Recipe">' + open + '<i itemprop="x"></i>'.repeat(79800) + close + '</div>';
 }
+var PROP_NAMES = ['name', 'description', 'image', 'recipeYield', 'prepTime', 'cookTime', 'totalTime', 'recipeIngredient', 'recipeInstructions', 'keywords', 'recipeCategory', 'recipeCuisine', 'author', 'datePublished'];
+function nestedScopes(piece) {
+  var open = '', close = '', i;
+  var props = PROP_NAMES.map(function (n) { return '<div itemprop="' + n + '">'; }).join('');
+  var closes = PROP_NAMES.map(function () { return '</div>'; }).join('');
+  for (i = 0; i < 13; i++) { open += '<div itemscope itemtype="http://schema.org/Recipe">' + props; close = closes + '</div>' + close; }
+  return open + '<p>' + piece.repeat(Math.floor((MAX - 20000) / piece.length)) + '</p>' + close;
+}
+function flatPieces(piece) {
+  return '<div itemscope itemtype="http://schema.org/Recipe"><div itemprop="name">' + piece.repeat(Math.floor((MAX - 200) / piece.length)) + '</div></div>';
+}
 var shapes = [
   ['deeply nested JSON arrays', function () { return ld('['.repeat(500000) + ']'.repeat(500000)); }],
   ['deeply nested JSON objects', function () { return ld('{"a":'.repeat(200000) + '1' + '}'.repeat(200000)); }],
@@ -47,6 +58,12 @@ var shapes = [
   ['microdata chain: 5 names x 199 + 79.8k leaves', function () { return microChain(['name', 'description', 'recipeYield', 'recipeIngredient', 'recipeInstructions']); }],
   ['microdata chain: recipeInstructions x 199', function () { return microChain(['recipeInstructions']); }],
   ['microdata chain: recipeIngredient x 199', function () { return microChain(['recipeIngredient']); }],
+  ['13 nested scopes x 14 nested props over text pieces (a<!>)', function () { return nestedScopes('a<!>'); }],
+  ['13 nested scopes x 14 nested props over text pieces (a</x>)', function () { return nestedScopes('a</x>'); }],
+  ['many children, no nesting (a<!>)', function () { return flatPieces('a<!>'); }],
+  ['many children, no nesting (a</x>)', function () { return flatPieces('a</x>'); }],
+  ['plain page of text pieces', function () { return '<body><main>' + 'a<!>'.repeat(MAX / 4 - 20) + '</main></body>'; }],
+  ['text pieces and an itemscope with 14 props', function () { return '<div itemscope itemtype="http://schema.org/Recipe">' + PROP_NAMES.map(function (n) { return '<i itemprop="' + n + '">' + 'a<!>'.repeat(3000) + '</i>'; }).join('') + '</div>' + 'a<!>'.repeat(MAX / 8); }],
   ['JSON strings full of tags', function () { return ld('{"@type":"Recipe","name":"' + '<b>'.repeat(300000) + '","recipeIngredient":["a"],"recipeInstructions":["' + '<'.repeat(300000) + '"]}'); }]
 ];
 for (var i = 0; i < shapes.length; i++) {
@@ -72,7 +89,7 @@ describe.skipIf(!hermes)('Hermes engine (the VM the Expo app runs)', () => {
     const results = lines
       .filter((l) => l.startsWith('{"name"'))
       .map((l) => JSON.parse(l) as { name: string; ms: number; len: number })
-    expect(results.length).toBe(18)
+    expect(results.length).toBe(24)
     const sorted = [...results].sort((a, b) => b.ms - a.ms)
     // HERMES_TIMINGS=/path writes every timing there (vitest hides console output of passing tests).
     if (process.env.HERMES_TIMINGS) writeFileSync(process.env.HERMES_TIMINGS, JSON.stringify(sorted, null, 1))
