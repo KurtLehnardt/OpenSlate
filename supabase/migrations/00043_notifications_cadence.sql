@@ -11,21 +11,30 @@
 --
 -- The route (apps/web/src/app/api/cron/notifications/route.ts) does not match
 -- reminders to an exact minute. On every run it selects every event that has a
--- reminder, has not started, and whose reminder time has passed, and it skips
+-- reminder, has not started, and whose reminder window is open, and it skips
 -- any (event, member) pair already recorded in public.sent_notifications
 -- (UNIQUE on event_id, member_id, notification_type). A reminder is therefore
--- caught up by the first run inside its window and never sent twice.
+-- caught up by the first run inside its window and never sent twice. A receipt
+-- is written only after a push actually went out, so a failed send stays
+-- eligible and the next run retries it.
 --
--- The window is as wide as the reminder offset. The UI offers 5, 10, 15, 30
--- and 60 minutes, so the narrowest window equalled the new cadence, with no
--- room for dispatch latency. The same change set therefore widens every window
--- to at least one cadence plus one minute (apps/web/src/lib/reminder-window.ts).
--- Deploy that app change before or together with this migration; see
--- docs/ops/supabase-io-runbook.md for the order.
+-- The same change set opens each window one cadence plus one minute of
+-- dispatch grace (6 minutes) before the stated reminder time
+-- (apps/web/src/lib/reminder-window.ts). With runs every 5 minutes, the first
+-- run in the window always lands at or before the stated time. A reminder of
+-- m minutes therefore arrives between m and m + 6 minutes before the event:
+-- never late, at most about 6 minutes early. The push text states the real
+-- time left. Deploy that app change before or together with this migration;
+-- see docs/ops/supabase-io-runbook.md for the order.
 --
--- Cost: a reminder can arrive up to about 5 minutes after its nominal time,
--- and a 5-minute reminder can arrive up to 6 minutes before the event. The push
--- text now states the real time left.
+-- Fewer retries: a window now holds about (m + 6) / 5 runs instead of m runs
+-- at the old cadence, so a reminder whose push keeps failing is retried fewer
+-- times before the event starts.
+--
+-- Late-created events: an event created, or given a reminder, after its
+-- window has opened is sent on the next run, up to 5 minutes later. One
+-- created less than about 5 minutes before its start may start before any run
+-- sees it, and then gets no reminder.
 --
 -- NOTE: re-running 00039 resets this job to `* * * * *` (00039 upserts the
 -- schedule and asserts the old cadence). Re-run this file after it.

@@ -18,7 +18,7 @@ column-name difference in a catalog view, and the fix is usually small.
 | B | Partial index `idx_events_reminder_start ON public.events (start_time) WHERE reminder_minutes IS NOT NULL`, matching the notifications cron query | `00041_events_reminder_index.sql` |
 | C | Drop `idx_recipes_household_id`, but only if it is identical to `idx_recipes_household` | `00042_drop_duplicate_recipes_index.sql` |
 | D | Remove the unused `getGroceryConnection` server action, which returned encrypted OAuth tokens to the browser; narrow two token-table lookups | web app |
-| E | Run `skylite-notifications` every 5 minutes instead of every minute, and widen short reminder windows in the route so no reminder is skipped | `00043_notifications_cadence.sql` and `apps/web/src/lib/reminder-window.ts` |
+| E | Run `skylite-notifications` every 5 minutes instead of every minute. The route opens each reminder window 6 minutes before the stated reminder time, so no reminder is late or skipped, and writes a receipt only after a push actually went out | `00043_notifications_cadence.sql` and `apps/web/src/lib/reminder-window.ts` |
 
 ## Before you start
 
@@ -178,13 +178,24 @@ Expected: `*/5 * * * *`, `active = true`. Within 10 minutes,
 `select * from public.cron_job_health;` shows a new `last_success_at` for
 `notifications`.
 
-Why no reminder is skipped or sent twice: the route sends a reminder on any run that
-falls between its reminder time and the event start, and `sent_notifications` (unique
-on event, member and type) stops a second run from sending it again. The route now
-widens every reminder window to at least 6 minutes, one cadence plus one minute for
-dispatch latency, so each window always contains a run. Reminders of 10 minutes or
-more arrive up to about 5 minutes after their nominal time; 5-minute reminders arrive
-5 to 6 minutes before the event. The push text states the real time left.
+Why no reminder is late, skipped or sent twice: the route sends a reminder on any run
+inside its window, and `sent_notifications` (unique on event, member and type) stops
+a later run from sending it again. The window opens 6 minutes (one cadence plus one
+minute for dispatch latency) before the stated reminder time and closes when the
+event starts, so the first run in it always lands at or before the stated time. A
+reminder of m minutes arrives between m and m + 6 minutes before the event: never
+late, at most about 6 minutes early. The push text states the real time left.
+
+What else changes:
+
+- A receipt is written only after a push actually went out (or the member has no
+  push subscriptions). A failed send leaves no receipt, so the next run retries it.
+  A window holds about (m + 6) / 5 runs, so there are fewer retries than the m runs
+  the every-minute schedule gave.
+- An event created, or given a reminder, after its window has opened is sent on the
+  next run, up to 5 minutes later than its stated time. An event created less than
+  about 5 minutes before its start may start before any run sees it, and then gets
+  no reminder.
 
 ### Step 7. Verify after 24 hours (read-only)
 
@@ -214,7 +225,7 @@ shows whether autovacuum, the checkpointer or client queries dominate.
 | B | `drop index concurrently if exists public.idx_events_reminder_start;` (run on its own) |
 | C | `create index concurrently if not exists idx_recipes_household_id on public.recipes (household_id);` (run on its own; only needed if something relied on that exact name) |
 | D | Revert the PR's web commit and redeploy. No database change is involved. |
-| E | `select cron.schedule('skylite-notifications', '* * * * *', $q$SELECT public.cron_dispatch('notifications', '/api/cron/notifications')$q$) where exists (select 1 from cron.job where jobname = 'skylite-notifications');` The widened reminder window in the route is safe at either cadence, so the app change does not need reverting. |
+| E | `select cron.schedule('skylite-notifications', '* * * * *', $q$SELECT public.cron_dispatch('notifications', '/api/cron/notifications')$q$) where exists (select 1 from cron.job where jobname = 'skylite-notifications');` The route change is safe at either cadence (at every minute, reminders simply arrive up to 6 minutes early), so it does not need reverting. |
 
 ## Things that can undo these changes
 

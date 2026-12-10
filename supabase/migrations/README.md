@@ -45,7 +45,7 @@ database, and every file from `00014` onward is written to be re-runnable.
 | `00040_purge_cron_history.sql` | **Disk I/O.** Purges `cron.job_run_details` older than 7 days and schedules `skylite-purge-cron-history` daily to keep it there. See `docs/ops/supabase-io-runbook.md` |
 | `00041_events_reminder_index.sql` | **Disk I/O.** Partial index `idx_events_reminder_start` for the notifications cron query. Build it `CONCURRENTLY` by hand on production first (runbook) |
 | `00042_drop_duplicate_recipes_index.sql` | **Disk I/O.** Drops `idx_recipes_household_id` only when it is identical to `idx_recipes_household`; otherwise skips with a NOTICE. Re-run after any re-run of `00024` |
-| `00043_notifications_cadence.sql` | **Disk I/O.** `skylite-notifications` every 5 minutes instead of every minute; the route widens short reminder windows so none is skipped. Re-run after any re-run of `00039` |
+| `00043_notifications_cadence.sql` | **Disk I/O.** `skylite-notifications` every 5 minutes instead of every minute; the route opens each reminder window 6 minutes early, so no reminder is late or skipped. Re-run after any re-run of `00039` |
 
 ## Chain repair — `00014_walmart_rebrand.sql`
 

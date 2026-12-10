@@ -251,7 +251,7 @@ In the Auth providers settings:
 
 ### Web: scheduled jobs (pg_cron)
 
-The three background jobs (`/api/cron/notifications` every minute, `/api/cron/task-digest` every 5 minutes, `/api/cron/calendar-sync` every 15 minutes) do not run on Vercel. Migration `00039` schedules them inside Supabase with `pg_cron` and `pg_net`. Both extensions ship with Supabase. The migration enables them if it can.
+The three background jobs (`/api/cron/notifications`, `/api/cron/task-digest` and `/api/cron/calendar-sync`) do not run on Vercel. Migration `00039` schedules them inside Supabase with `pg_cron` and `pg_net`. Notifications and the task digest run every 5 minutes (migration `00043` slowed notifications from every minute), and calendar sync every 15 minutes. Event reminders are sent up to 6 minutes before their stated time and never after it. Both extensions ship with Supabase. The migration enables them if it can.
 
 The migration holds no secrets. After it runs, store two values in Supabase Vault once, in the SQL editor. The second must equal `CRON_SECRET` in Vercel. Use the production address of your app, not a preview address (see [Web: deploy on Vercel](#web-deploy-on-vercel)):
 
