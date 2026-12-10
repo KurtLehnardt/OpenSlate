@@ -21,12 +21,14 @@ import type { Driver } from '../db/driver'
 import {
   BackupError,
   MAX_BACKUP_CHARS,
+  assertRestorable,
   backupFileName,
   eraseAll,
-  exportJson,
+  exportBackup,
   importBackup,
   validateBackup,
   type BackupCounts,
+  type ExportResult,
   type EraseOptions,
   type EraseResult,
   type ImportResult,
@@ -83,7 +85,17 @@ const COUNT_LABELS: [keyof BackupCounts, string][] = [
   ['meals', 'meals'],
   ['rewards', 'rewards'],
   ['reward_redemptions', 'redemptions'],
+  ['albums', 'photo albums'],
+  ['media', 'photos and videos'],
 ]
+
+/**
+ * Restore confirm note about photo files. Backups carry photo references only
+ * (lib/db/backup.ts); files the restored data does not name are moved to the
+ * photos trash for 30 days, not deleted (lib/backup/orphan-files.ts).
+ */
+export const RESTORE_PHOTOS_NOTE =
+  'Photos not in this backup are kept for 30 days in case you restore a newer backup.'
 
 export function describeCounts(counts: BackupCounts): string {
   return COUNT_LABELS.map(([key, label]) => `${counts[key] ?? 0} ${label}`).join('\n')
@@ -149,7 +161,8 @@ export interface RestoreDeps extends GateDeps, FlowUi {
   deleteFile(uri: string): void
   /**
    * Runs once after the data was replaced (the app deletes reward pictures
-   * no restored reward names). A failure is reported to onError and ignored.
+   * no restored reward names and moves photos no restored row names to the
+   * photos trash for 30 days). A failure is reported to onError and ignored.
    */
   afterRestore?(d: Driver): Promise<unknown>
   onError?(err: unknown): void
@@ -183,7 +196,7 @@ export async function restoreFlow(deps: RestoreDeps, gate: Gate): Promise<Import
       'Replace all data on this iPad?',
       `This backup from ${formatExportedAt(checked.backup.exportedAt)} contains:\n\n${describeCounts(checked.counts)}\n\n` +
         'Everything currently on this iPad will be replaced. The Security PIN is not part of a backup and will ' +
-        'need to be set again.',
+        `need to be set again.\n\n${RESTORE_PHOTOS_NOTE}`,
       'Replace'
     )
     if (!ok) return null
@@ -218,8 +231,8 @@ export interface EraseDeps extends GateDeps, FlowUi, Required<Pick<EraseOptions,
 }
 
 export const ERASE_CACHES_FAILED =
-  'All data was erased, but some temporary files (backup copies or picked pictures) could not be deleted. ' +
-  'They are removed when iOS clears the cache, or when you delete the app.'
+  'All data was erased, but some files (backup copies, reward pictures or photos) could not be deleted. ' +
+  'They are removed the next time OpenSlate starts.'
 
 export const ERASE_SECURE_FAILED =
   'All data was erased, but the Security PIN could not be removed from this iPad (it may be locked). ' +
@@ -236,7 +249,8 @@ export async function eraseFlow(deps: EraseDeps, opts: { stale: boolean }): Prom
   if (!(await passGate(deps, gate, 'Erase all data'))) return null
   const first = await deps.confirm(
     'Erase all data?',
-    'This deletes every member, event, chore, list, meal, recipe and reward on this iPad, and the Security PIN.',
+    'This deletes every member, event, chore, list, meal, recipe, reward, photo album, photo and video on this ' +
+      'iPad, and the Security PIN.',
     'Continue'
   )
   if (!first) return null
@@ -285,11 +299,25 @@ export interface BackupDeps extends Pick<FlowUi, 'alert'> {
  * the sheet settles) -> record last_backup_at when the share completed.
  * Resolves true when a backup was shared.
  */
+/** Shown when exportBackup cleared references to rows that no longer exist. */
+export function backupNulledMessage(n: number): string {
+  return (
+    `${n} link(s) to items that no longer exist (for example a chore that was deleted) were left out of this ` +
+    'backup so that it can be restored. Nothing on this iPad was changed.'
+  )
+}
+
 export async function backupFlow(deps: BackupDeps): Promise<boolean> {
   try {
     const d = await deps.getDb()
     const now = deps.now()
-    let text: string | null = JSON.stringify(await exportJson(d, { appVersion: deps.appVersion, now }))
+    let exported: ExportResult | null = await exportBackup(d, { appVersion: deps.appVersion, now })
+    let text: string | null = JSON.stringify(exported.backup)
+    // Never hand out a backup this app would refuse to restore.
+    await assertRestorable(d, exported, text)
+    const nulled = exported.nulledReferences
+    exported = null
+    if (nulled > 0) await deps.alert('Some broken links were left out', backupNulledMessage(nulled))
     const uri = deps.writeFile(backupFileName(now), text)
     text = null
     let shared: boolean

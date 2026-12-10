@@ -18,6 +18,9 @@ const repoHooks: RepoHooks = {
   releaseRewardImage: (value) => {
     void import('../reward-image-files').then((m) => m.deleteRewardImageValue(value)).catch(() => {})
   },
+  releaseMediaFile: (fileName) => {
+    void import('../media-files').then((m) => m.deleteMediaFile(fileName)).catch(() => {})
+  },
 }
 
 let pending: Promise<Driver> | null = null
