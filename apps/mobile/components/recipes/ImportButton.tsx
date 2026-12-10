@@ -42,6 +42,8 @@ export function ImportButton({ host, confirmStart }: ImportButtonProps) {
   const perform = async (id: ImportSourceId) => {
     if (id === 'paste') {
       router.push({ pathname: '/recipe/import', params: { host } })
+    } else if (id === 'web') {
+      router.push({ pathname: '/recipe/import-link', params: { host } })
     } else if (id === 'file') {
       const result = await pickRecipeText()
       if (result.kind === 'error') Alert.alert('Could not import file', result.message)

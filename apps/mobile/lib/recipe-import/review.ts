@@ -25,6 +25,8 @@ export interface ImportDraft {
   truncated: boolean
   /** True when no title, ingredient or step was found. */
   empty: boolean
+  /** Extra sentences for the review screen (a web import says how it read the page). */
+  notices?: string[]
 }
 
 /** Short notice shown on the review screen when the parser cut the text. */
