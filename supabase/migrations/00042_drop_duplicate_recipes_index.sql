@@ -91,6 +91,10 @@ BEGIN
     RETURN;
   END IF;
 
+  -- DROP INDEX takes an ACCESS EXCLUSIVE lock on recipes. Give up after 5
+  -- seconds rather than queue every recipes read and write behind a
+  -- long-running transaction; re-run later, or use the CONCURRENTLY form.
+  PERFORM set_config('lock_timeout', '5s', true);
   DROP INDEX IF EXISTS public.idx_recipes_household_id;
   RAISE NOTICE '00042: dropped public.idx_recipes_household_id (identical to '
                'public.idx_recipes_household, which is kept).';

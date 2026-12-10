@@ -34,21 +34,37 @@
 --     WHERE reminder_minutes IS NOT NULL;
 --
 -- (see docs/ops/supabase-io-runbook.md). A migration runs inside a transaction,
--- where CONCURRENTLY is not allowed, so this file uses the plain form. Once the
--- index exists, the statement below is a no-op.
+-- where CONCURRENTLY is not allowed, so this file uses the plain form, and only
+-- when no index of that name exists yet. That check matters: even a no-op
+-- CREATE INDEX IF NOT EXISTS takes a SHARE lock on events first, which waits
+-- behind, and then blocks, writes. With the guard, an existing index means no
+-- lock on events at all. If the index does have to be built here, lock_timeout
+-- makes the migration fail after 5 seconds rather than queue writes behind a
+-- long-running transaction.
 --
 -- ROLLBACK:  DROP INDEX CONCURRENTLY IF EXISTS public.idx_events_reminder_start;
 
-CREATE INDEX IF NOT EXISTS idx_events_reminder_start
-  ON public.events (start_time)
-  WHERE reminder_minutes IS NOT NULL;
+DO $$
+BEGIN
+  IF to_regclass('public.idx_events_reminder_start') IS NULL THEN
+    PERFORM set_config('lock_timeout', '5s', true);
+    CREATE INDEX idx_events_reminder_start
+      ON public.events (start_time)
+      WHERE reminder_minutes IS NOT NULL;
+    RAISE NOTICE '00041: created public.idx_events_reminder_start';
+  ELSE
+    RAISE NOTICE '00041: public.idx_events_reminder_start already exists; '
+                 'not touching public.events';
+  END IF;
+END
+$$;
 
 
 -- Assertions. Checks only, no changes.
 --
--- IF NOT EXISTS only checks the name. A CREATE INDEX CONCURRENTLY that failed
+-- The guard above only checks the name. A CREATE INDEX CONCURRENTLY that failed
 -- part-way leaves an INVALID index behind under that name, which the planner
--- never uses and which IF NOT EXISTS would happily accept. Fail loudly instead.
+-- never uses and which the guard would accept. Fail loudly instead.
 DO $$
 DECLARE
   v_valid boolean;

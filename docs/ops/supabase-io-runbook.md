@@ -134,9 +134,14 @@ Expected: one row, `indisvalid = true`, definition ending in
 false, the concurrent build failed part-way. Run
 `drop index concurrently public.idx_events_reminder_start;` and build it again.
 
-Then apply `00041_events_reminder_index.sql`. Expected: the `CREATE INDEX IF NOT
-EXISTS` is a no-op (a "relation already exists, skipping" notice) and the
-assertions pass.
+Then apply `00041_events_reminder_index.sql`. Expected: a `NOTICE` that
+`idx_events_reminder_start` already exists, and the assertions pass. The migration
+checks for the index with `to_regclass` before creating anything, so when the index
+exists it takes no lock on `events` at all. (A plain `CREATE INDEX IF NOT EXISTS`
+would still take a SHARE lock on `events` before deciding to skip, blocking writes
+while it waits.) If you skipped the manual build, the migration builds the index
+itself without `CONCURRENTLY`, blocking writes to `events` for the length of the
+build, and gives up after a 5-second `lock_timeout` if it cannot get the lock.
 
 Re-run the `EXPLAIN (ANALYZE, BUFFERS)` from the appendix. Expected: an `Index Scan`
 or `Bitmap Index Scan` on `idx_events_reminder_start` instead of `Seq Scan on events`,
@@ -161,6 +166,9 @@ Then apply `00042_drop_duplicate_recipes_index.sql`. Expected: a `NOTICE` that i
 skipped because `idx_recipes_household_id` is missing. If you skipped the manual drop
 because Q7 failed, the migration repeats the comparison itself and also skips with a
 `NOTICE` naming the difference. It never drops an index that is not identical.
+If it does drop the index (because you skipped the manual drop and Q7 passed), it
+uses a plain `DROP INDEX`, which locks `recipes` briefly, with a 5-second
+`lock_timeout` so it fails rather than queue behind a long transaction.
 
 Afterwards, Q8 filtered to `recipes` shows `idx_recipes_household` and no
 `idx_recipes_household_id`.
