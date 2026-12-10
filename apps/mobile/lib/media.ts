@@ -90,3 +90,6 @@ export const MAX_CAPTION_CHARS = 500
 
 /** Most media items one household may hold. Backups refuse more (lib/db/backup.ts), so the repository does too. */
 export const MAX_MEDIA_ITEMS = 20_000
+
+/** Days a file stays in photos-trash (lib/media-files.ts) before it is purged. */
+export const MEDIA_TRASH_DAYS = 30
