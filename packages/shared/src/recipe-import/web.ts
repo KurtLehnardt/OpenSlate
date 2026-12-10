@@ -655,9 +655,11 @@ function valueText(v: unknown): string {
   return ''
 }
 
-/** A line that was already stripped and decoded; it is not decoded a second time. */
-class Done {
-  constructor(readonly text: string) {}
+/** Tags a line that was already stripped and decoded, so it is not decoded a second time. No JSON value can carry this object. */
+const DONE_MARK = {}
+interface DoneLine {
+  mark: object
+  text: string
 }
 
 /** Flattens strings, arrays and objects into text lines, visiting a bounded number of values. */
@@ -668,15 +670,15 @@ function collectLines(v: unknown, keepBreaks: boolean, max = MAX_ITEMS + 1): str
   while (stack.length > 0 && out.length < max && visited < 5000) {
     const cur = stack.pop()
     visited++
-    if (cur instanceof Done) {
-      out.push(cur.text)
+    if (cur !== null && typeof cur === 'object' && (cur as DoneLine).mark === DONE_MARK) {
+      out.push((cur as DoneLine).text)
     } else if (typeof cur === 'string') {
       const t = stripTags(clip(cur, MAX_LINE_CHARS * 20), keepBreaks)
       if (!t) continue
       if (keepBreaks && t.indexOf('\n') >= 0) {
         // Several lines in one string: keep their order, and do not strip or decode them again.
         const parts = t.split('\n')
-        for (let k = parts.length - 1; k >= 0; k--) stack.push(new Done(parts[k]))
+        for (let k = parts.length - 1; k >= 0; k--) stack.push({ mark: DONE_MARK, text: parts[k] } as DoneLine)
       } else out.push(t)
     } else if (typeof cur === 'number') {
       if (Number.isFinite(cur)) out.push(String(cur))

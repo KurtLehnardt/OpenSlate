@@ -33,7 +33,12 @@ const BLOCKED_SUFFIXES = ['.local', '.localhost', '.internal', '.lan', '.home.ar
 /** Dot look-alikes that browsers and IDNA treat as a dot: U+3002, U+FF0E, U+FF61 (and U+2024, one dot leader). */
 const DOT_VARIANTS = /[\u3002\uFF0E\uFF61\u2024]/g
 /** Characters URL parsers drop from a host: soft hyphen, zero width characters, word joiner, BOM. */
-const IGNORED_IN_HOST = /[\u00AD\u200B\u200C\u200D\u2060\uFEFF]/g
+const IGNORED_IN_HOST = /\u00AD|\u200B|\u200C|\u200D|\u2060|\uFEFF/g
+
+function isAscii(s: string): boolean {
+  for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) > 0x7f) return false
+  return true
+}
 
 function nfkc(s: string): string {
   try {
@@ -127,13 +132,13 @@ export function normalizeHost(host: string): string | null {
   const labels = h.split('.')
   for (let i = 0; i < labels.length; i++) {
     const label = labels[i]
-    if (/^[\x00-\x7f]*$/.test(label)) continue
+    if (isAscii(label)) continue
     const enc = punycodeEncode(label)
     if (enc === null) return null
     labels[i] = `xn--${enc}`
   }
   const joined = labels.join('.')
-  return /^[\x00-\x7f]*$/.test(joined) ? joined : null
+  return isAscii(joined) ? joined : null
 }
 
 function bad(message: string): UrlCheck {

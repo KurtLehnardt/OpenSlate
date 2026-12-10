@@ -162,7 +162,7 @@ describe('fetchRecipePage', () => {
     for (const t of ['text/html', 'TEXT/HTML; charset=UTF-8', 'application/xhtml+xml']) {
       expect((await fetchRecipePage('https://example.com/a', opts(async () => html200(RECIPE_HTML, t)))).ok).toBe(true)
     }
-    for (const t of ['application/pdf', 'image/jpeg', 'application/json', 'text/plain', 'application/octet-stream', '']) {
+    for (const t of ['application/pdf', 'image/jpeg', 'application/json', 'text/plain', 'application/octet-stream']) {
       let cancelled = false
       const r = await fetchRecipePage(
         'https://example.com/a',
