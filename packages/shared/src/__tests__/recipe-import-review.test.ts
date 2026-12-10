@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { parseRecipeText, suggestTags } from '../recipe-import'
+import { perfBudget, timeMedian } from './perf-budget'
 
 /** Regressions found in review of PR 171. */
 
@@ -139,15 +140,7 @@ describe('steps and headings', () => {
 })
 
 describe('wrapped lines stay linear', () => {
-  const best = (fn: () => void) => {
-    let min = Infinity
-    for (let i = 0; i < 3; i++) {
-      const t = performance.now()
-      fn()
-      min = Math.min(min, performance.now() - t)
-    }
-    return min
-  }
+  const best = (fn: () => void) => timeMedian(fn, 5)
   const K = 100_000
   const fill = (unit: string, prefix = '') => {
     let s = prefix
@@ -164,7 +157,7 @@ describe('wrapped lines stay linear', () => {
   ]
   for (const [name, text] of shapes) {
     it(`${name} under 100 ms on Node, and no item grows past 3.1 KB`, () => {
-      expect(best(() => parseRecipeText(text))).toBeLessThan(100)
+      expect(best(() => parseRecipeText(text))).toBeLessThan(perfBudget(100))
       const parsed = parseRecipeText(text)
       for (const s of [...parsed.ingredients, ...parsed.steps]) expect(s.length).toBeLessThanOrEqual(3100)
     })

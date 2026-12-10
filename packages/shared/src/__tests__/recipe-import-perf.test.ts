@@ -1,21 +1,16 @@
 import { describe, it, expect } from 'vitest'
 import { parseRecipeText, suggestTags, durationToMinutes, splitIngredientLine } from '../recipe-import'
+import { perfBudget, timeMedian } from './perf-budget'
 
 /**
  * Regex safety. A pattern like `\S+@\S+\.\S+` took 1.1 s on 2 KB of "@." and 17 s
  * on 5 KB. Every adversarial shape below must parse in well under a second; the
- * budget is 50 ms (best of three, to ride out a busy CI machine).
+ * budget is 50 ms (median of five, scaled by PERF_BUDGET_SCALE on a busy CI machine).
  */
-const BUDGET_MS = 50
+const BUDGET_MS = perfBudget(50)
 
-function best(fn: () => void, runs = 3): number {
-  let min = Infinity
-  for (let i = 0; i < runs; i++) {
-    const t = performance.now()
-    fn()
-    min = Math.min(min, performance.now() - t)
-  }
-  return min
+function best(fn: () => void, runs = 5): number {
+  return timeMedian(fn, runs)
 }
 
 const N = 5000
@@ -100,6 +95,6 @@ describe('regex safety: adversarial input parses fast', () => {
   })
 
   it('a 5 KB "@." line no longer parses as noise slowly (regression for the reported 17 s case)', () => {
-    expect(best(() => parseRecipeText('@.'.repeat(2500)), 1)).toBeLessThan(BUDGET_MS)
+    expect(best(() => parseRecipeText('@.'.repeat(2500)), 3)).toBeLessThan(BUDGET_MS)
   })
 })
