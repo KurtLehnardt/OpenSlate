@@ -1,0 +1,301 @@
+import { describe, expect, it } from 'vitest'
+import {
+  createIdleStore,
+  initialIdleState,
+  reduceIdle,
+  type IdleConfig,
+  type IdleEvent,
+  type IdleScheduler,
+  type IdleState,
+} from './idle'
+
+const MIN = 60_000
+const T0 = 1_000_000
+const cfg = (over: Partial<IdleConfig> = {}): IdleConfig => ({ timeoutMs: 5 * MIN, allowed: true, ...over })
+
+/** Run events in order, each at its own time, with one config. */
+function run(events: IdleEvent[], config: IdleConfig = cfg(), from: IdleState = initialIdleState(T0)): IdleState {
+  return events.reduce((s, e) => reduceIdle(s, e, config), from)
+}
+const ev = (type: IdleEvent['type'], at: number): IdleEvent => ({ type, at })
+
+describe('reduceIdle: transitions', () => {
+  it('starts active and shows nothing', () => {
+    expect(initialIdleState(T0)).toEqual({ lastActivityAt: T0, inBackground: false, idle: false, previewing: false, shown: false })
+  })
+
+  it('stays active before the timeout and goes idle at it (>=, not >)', () => {
+    expect(run([ev('tick', T0 + 5 * MIN - 1)]).shown).toBe(false)
+    const s = run([ev('tick', T0 + 5 * MIN)])
+    expect(s.idle).toBe(true)
+    expect(s.shown).toBe(true)
+  })
+
+  it('a touch resets the countdown from the touch, not from the start', () => {
+    const s = run([ev('touch', T0 + 4 * MIN), ev('tick', T0 + 8 * MIN)])
+    expect(s.shown).toBe(false)
+    expect(run([ev('touch', T0 + 4 * MIN), ev('tick', T0 + 9 * MIN)]).shown).toBe(true)
+  })
+
+  it('a touch while idle brings the overlay down at once', () => {
+    const idle = run([ev('tick', T0 + 5 * MIN)])
+    const s = reduceIdle(idle, ev('touch', T0 + 5 * MIN + 10), cfg())
+    expect(s).toMatchObject({ idle: false, shown: false, lastActivityAt: T0 + 5 * MIN + 10 })
+  })
+
+  it('dismiss brings the overlay down and restarts the countdown', () => {
+    const idle = run([ev('tick', T0 + 5 * MIN)])
+    const s = reduceIdle(idle, ev('dismiss', T0 + 6 * MIN), cfg())
+    expect(s).toMatchObject({ idle: false, shown: false, lastActivityAt: T0 + 6 * MIN })
+  })
+
+  it('ticks never move lastActivityAt forward', () => {
+    expect(run([ev('tick', T0 + MIN), ev('tick', T0 + 2 * MIN)]).lastActivityAt).toBe(T0)
+  })
+
+  it('a null timeout (screensaver off) never goes idle', () => {
+    const s = run([ev('tick', T0 + 24 * 60 * MIN)], cfg({ timeoutMs: null }))
+    expect(s.idle).toBe(false)
+    expect(s.shown).toBe(false)
+  })
+
+  it('turning the screensaver off while it shows takes it down on the next tick', () => {
+    const shown = run([ev('tick', T0 + 5 * MIN)])
+    expect(shown.shown).toBe(true)
+    const s = reduceIdle(shown, ev('tick', T0 + 5 * MIN + 1000), cfg({ timeoutMs: null }))
+    expect(s).toMatchObject({ idle: false, shown: false })
+  })
+
+  it('idle outside the allowed hours is idle but not shown, and shows when the window opens', () => {
+    const closed = run([ev('tick', T0 + 5 * MIN)], cfg({ allowed: false }))
+    expect(closed).toMatchObject({ idle: true, shown: false })
+    const opened = reduceIdle(closed, ev('tick', T0 + 6 * MIN), cfg({ allowed: true }))
+    expect(opened.shown).toBe(true)
+  })
+
+  it('the window closing while the overlay shows takes it down', () => {
+    const shown = run([ev('tick', T0 + 5 * MIN)])
+    expect(reduceIdle(shown, ev('tick', T0 + 6 * MIN), cfg({ allowed: false })).shown).toBe(false)
+  })
+
+  it('a clock set back counts as activity instead of waiting out a negative gap', () => {
+    const s = run([ev('tick', T0 - 10 * MIN)])
+    expect(s.lastActivityAt).toBe(T0 - 10 * MIN)
+    expect(s.shown).toBe(false)
+    expect(run([ev('tick', T0 - 10 * MIN), ev('tick', T0 - 5 * MIN)]).shown).toBe(true)
+  })
+
+  it('returns the same object when a tick changes nothing', () => {
+    const s = initialIdleState(T0)
+    expect(reduceIdle(s, ev('tick', T0 + 1000), cfg())).toBe(s)
+  })
+})
+
+describe('reduceIdle: preview', () => {
+  it('shows without being idle', () => {
+    const s = run([ev('preview', T0 + 1000)])
+    expect(s).toMatchObject({ previewing: true, idle: false, shown: true })
+  })
+
+  it('shows even when the screensaver is off or outside the hours', () => {
+    expect(run([ev('preview', T0 + 1000)], cfg({ timeoutMs: null, allowed: false })).shown).toBe(true)
+    expect(run([ev('preview', T0 + 1000), ev('tick', T0 + 2000)], cfg({ timeoutMs: null })).shown).toBe(true)
+  })
+
+  it('a touch or dismiss ends it', () => {
+    const p = run([ev('preview', T0 + 1000)])
+    expect(reduceIdle(p, ev('touch', T0 + 2000), cfg())).toMatchObject({ previewing: false, shown: false })
+    expect(reduceIdle(p, ev('dismiss', T0 + 2000), cfg())).toMatchObject({ previewing: false, shown: false })
+  })
+})
+
+describe('reduceIdle: background and foreground', () => {
+  it('never goes idle in the background, however long it stays there', () => {
+    const s = run([ev('background', T0 + MIN), ev('tick', T0 + 60 * MIN)])
+    expect(s).toMatchObject({ inBackground: true, idle: false, shown: false })
+  })
+
+  it('going to the background takes a showing overlay and a preview down', () => {
+    const shown = run([ev('tick', T0 + 5 * MIN)])
+    expect(reduceIdle(shown, ev('background', T0 + 6 * MIN), cfg()).shown).toBe(false)
+    const p = run([ev('preview', T0 + 1000), ev('background', T0 + 2000)])
+    expect(p).toMatchObject({ previewing: false, shown: false })
+  })
+
+  it('foreground is activity: the countdown restarts from the return, with no overlay on the way back', () => {
+    const s = run([ev('background', T0 + MIN), ev('foreground', T0 + 30 * MIN)])
+    expect(s).toMatchObject({ inBackground: false, idle: false, shown: false, lastActivityAt: T0 + 30 * MIN })
+    // The 29 minutes spent away do not count towards the timeout.
+    expect(reduceIdle(s, ev('tick', T0 + 30 * MIN + 4 * MIN), cfg()).shown).toBe(false)
+    expect(reduceIdle(s, ev('tick', T0 + 30 * MIN + 5 * MIN), cfg()).shown).toBe(true)
+  })
+
+  it('foreground while the overlay shows (no background event seen) takes it down', () => {
+    const shown = run([ev('tick', T0 + 5 * MIN)])
+    expect(reduceIdle(shown, ev('foreground', T0 + 9 * MIN), cfg()).shown).toBe(false)
+  })
+
+  it('a touch in the background does not clear the background flag', () => {
+    const s = run([ev('background', T0 + 1000), ev('touch', T0 + 2000), ev('tick', T0 + 60 * MIN)])
+    expect(s.inBackground).toBe(true)
+    expect(s.shown).toBe(false)
+  })
+
+  it('a preview request in the background is ignored', () => {
+    expect(run([ev('background', T0 + 1000), ev('preview', T0 + 2000)]).previewing).toBe(false)
+  })
+})
+
+describe('dismiss never blocks the next idle (web bug, PR #137)', () => {
+  // The web kept a "dismissed" flag that was cleared only on an idle -> active
+  // transition. A Preview is never idle, so after Preview -> dismiss the flag
+  // stayed set and the next real idle period was swallowed.
+  it('Preview, dismiss, then the timeout: it shows again', () => {
+    let s = run([ev('preview', T0 + 1000), ev('dismiss', T0 + 2000)])
+    expect(s.shown).toBe(false)
+    s = reduceIdle(s, ev('tick', T0 + 2000 + 5 * MIN), cfg())
+    expect(s.shown).toBe(true)
+  })
+
+  it('idle, dismiss, idle again, dismiss, idle again', () => {
+    let s = initialIdleState(T0)
+    let t = T0
+    for (let round = 0; round < 3; round++) {
+      t += 5 * MIN
+      s = reduceIdle(s, ev('tick', t), cfg())
+      expect(s.shown, `round ${round} shows`).toBe(true)
+      t += 1000
+      s = reduceIdle(s, ev('dismiss', t), cfg())
+      expect(s.shown, `round ${round} dismissed`).toBe(false)
+    }
+  })
+
+  it('dismiss with nothing showing changes nothing but the countdown start', () => {
+    const s = reduceIdle(initialIdleState(T0), ev('dismiss', T0 + MIN), cfg())
+    expect(s).toMatchObject({ idle: false, shown: false, previewing: false, lastActivityAt: T0 + MIN })
+    expect(reduceIdle(s, ev('tick', T0 + MIN + 5 * MIN), cfg()).shown).toBe(true)
+  })
+
+  it('dismiss while idle outside the hours, then the hours open: it still shows after the next full timeout', () => {
+    let s = run([ev('tick', T0 + 5 * MIN)], cfg({ allowed: false }))
+    s = reduceIdle(s, ev('dismiss', T0 + 6 * MIN), cfg({ allowed: false }))
+    s = reduceIdle(s, ev('tick', T0 + 11 * MIN), cfg({ allowed: true }))
+    expect(s.shown).toBe(true)
+  })
+
+  it('dismiss in the background, foreground, timeout: it shows', () => {
+    let s = run([ev('background', T0 + 1000), ev('dismiss', T0 + 2000), ev('foreground', T0 + 3000)])
+    s = reduceIdle(s, ev('tick', T0 + 3000 + 5 * MIN), cfg())
+    expect(s.shown).toBe(true)
+  })
+
+  it('the state has no field that could outlive a dismissal', () => {
+    const idle = run([ev('tick', T0 + 5 * MIN)])
+    const dismissed = reduceIdle(idle, ev('dismiss', T0 + 6 * MIN), cfg())
+    // Exactly the state a touch at the same moment (or a fresh start) gives.
+    expect(dismissed).toEqual(reduceIdle(initialIdleState(0), ev('touch', T0 + 6 * MIN), cfg()))
+  })
+})
+
+describe('createIdleStore', () => {
+  function setup(config: IdleConfig = cfg()) {
+    let now = T0
+    let tick: (() => void) | null = null
+    let cleared = 0
+    const scheduler: IdleScheduler = {
+      setInterval: (fn) => {
+        tick = fn
+        return 'h'
+      },
+      clearInterval: () => {
+        cleared++
+        tick = null
+      },
+    }
+    let current = config
+    const store = createIdleStore({ now: () => now, getConfig: () => current, scheduler })
+    return {
+      store,
+      advance: (ms: number) => {
+        now += ms
+      },
+      fire: () => tick?.(),
+      setConfig: (c: IdleConfig) => {
+        current = c
+      },
+      cleared: () => cleared,
+    }
+  }
+
+  it('notifies only when the snapshot changes, and the snapshot object is stable otherwise', () => {
+    const h = setup()
+    let calls = 0
+    h.store.subscribe(() => calls++)
+    const first = h.store.getSnapshot()
+    h.store.start()
+    h.advance(MIN)
+    h.fire()
+    h.store.dispatch('touch')
+    expect(calls).toBe(0)
+    expect(h.store.getSnapshot()).toBe(first)
+    h.advance(5 * MIN)
+    h.fire()
+    expect(calls).toBe(1)
+    expect(h.store.getSnapshot()).toEqual({ shown: true, previewing: false })
+    h.fire() // nothing changed
+    expect(calls).toBe(1)
+  })
+
+  it('the tick shows the overlay, a touch hides it, the next timeout shows it again', () => {
+    const h = setup()
+    h.store.start()
+    h.advance(5 * MIN)
+    h.fire()
+    expect(h.store.getSnapshot().shown).toBe(true)
+    h.store.dispatch('touch')
+    expect(h.store.getSnapshot().shown).toBe(false)
+    h.advance(5 * MIN)
+    h.fire()
+    expect(h.store.getSnapshot().shown).toBe(true)
+  })
+
+  it('reads the config on every event, so a settings change applies without a restart', () => {
+    const h = setup(cfg({ timeoutMs: 10 * MIN }))
+    h.store.start()
+    h.advance(5 * MIN)
+    h.fire()
+    expect(h.store.getSnapshot().shown).toBe(false)
+    h.setConfig(cfg({ timeoutMs: 5 * MIN }))
+    h.fire()
+    expect(h.store.getSnapshot().shown).toBe(true)
+  })
+
+  it('a suspended interval delays the overlay but a foreground event catches up at once', () => {
+    const h = setup()
+    h.store.start()
+    h.store.dispatch('background')
+    h.advance(60 * MIN) // no tick fires at all
+    h.store.dispatch('foreground')
+    expect(h.store.getSnapshot().shown).toBe(false)
+    h.advance(5 * MIN)
+    h.fire()
+    expect(h.store.getSnapshot().shown).toBe(true)
+  })
+
+  it('start is idempotent and stop clears the interval', () => {
+    const h = setup()
+    h.store.start()
+    h.store.start()
+    h.store.stop()
+    h.store.stop()
+    expect(h.cleared()).toBe(1)
+  })
+
+  it('preview and dismiss through the store', () => {
+    const h = setup(cfg({ timeoutMs: null }))
+    h.store.dispatch('preview')
+    expect(h.store.getSnapshot()).toEqual({ shown: true, previewing: true })
+    h.store.dispatch('dismiss')
+    expect(h.store.getSnapshot()).toEqual({ shown: false, previewing: false })
+  })
+})
