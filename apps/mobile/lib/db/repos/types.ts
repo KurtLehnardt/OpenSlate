@@ -67,10 +67,12 @@
  * carry no `isSynced` flag; every local event is editable.
  */
 import type {
+  AlbumRecord,
   EventRecord,
   HouseholdRecord,
   ListItemRecord,
   ListRecord,
+  MediaRecord,
   MealRecord,
   MemberRecord,
   NotificationPrefsRecord,
@@ -571,6 +573,106 @@ export interface RedemptionsRepo {
   remove(id: string): Promise<boolean>
 }
 
+// --- Photos (schema v5) ----------------------------------------------------------
+
+export type AlbumCreate = Pick<AlbumRecord, 'household_id' | 'title'> &
+  Partial<Pick<AlbumRecord, 'id' | 'is_screensaver' | 'sort_order'>>
+export type AlbumPatch = Partial<Pick<AlbumRecord, 'title' | 'is_screensaver'>>
+
+/** An album as the album list shows it. */
+export type AlbumSummary = AlbumRecord & {
+  /** Items in the album. */
+  mediaCount: number
+  /**
+   * The album's cover: cover_media_id when it names an item of this album,
+   * else the first photo (then the first item) in album order; null when the
+   * album is empty.
+   */
+  cover: MediaRecord | null
+}
+
+/** A taken-at time as the picker reports it; stored as ISO-8601 UTC (lib/media toTakenAt). */
+export type TakenAtInput = string | number | Date | null
+
+export type MediaCreate = Pick<MediaRecord, 'household_id' | 'file_name'> &
+  Partial<Pick<MediaRecord, 'id' | 'album_id' | 'type' | 'width' | 'height' | 'duration_seconds' | 'caption' | 'sort_order'>> & {
+    taken_at?: TakenAtInput
+  }
+export type MediaPatch = Partial<Pick<MediaRecord, 'width' | 'height' | 'duration_seconds' | 'caption'>> & {
+  taken_at?: TakenAtInput
+}
+
+/**
+ * 'album': hand order (sort_order, then created_at, id).
+ * 'newest' / 'oldest': by taken_at, falling back to created_at for items
+ * without a date, then id.
+ */
+export type MediaOrder = 'album' | 'newest' | 'oldest'
+
+/**
+ * Albums. Deleting an album keeps its items (album_id becomes NULL, as on the
+ * web) unless `deleteMedia` is set: then its items are deleted in the same
+ * transaction and their files are released after the commit
+ * (RepoHooks.releaseMediaFile).
+ */
+export interface AlbumsRepo {
+  get(id: string): Promise<AlbumRecord | null>
+  /** sort_order, then created_at, id; with item counts and covers, in a fixed number of queries. */
+  list(householdId: string): Promise<AlbumSummary[]>
+  /** A new album lands last (sort_order = highest + 1) unless sort_order is given. */
+  create(input: AlbumCreate): Promise<AlbumRecord>
+  /** Rename or mark for the screensaver. Null for an unknown id. */
+  update(id: string, patch: AlbumPatch): Promise<AlbumRecord | null>
+  /** Albums in `orderedIds` first, in that order, then the rest as they were. Unknown ids are ignored. */
+  reorder(householdId: string, orderedIds: readonly string[]): Promise<void>
+  /**
+   * Choose the cover (null: back to "first item"). Throws when the item is
+   * not in this album. Null for an unknown album.
+   */
+  setCover(albumId: string, mediaId: string | null): Promise<AlbumRecord | null>
+  remove(id: string, opts?: { deleteMedia?: boolean }): Promise<boolean>
+}
+
+/**
+ * Photos and videos. A row holds a bare file name (lib/media
+ * isSafeMediaFileName, checked on create; the file is the caller's to copy
+ * first with lib/media-files storeMediaFile). Deleting rows releases their
+ * files after the commit (RepoHooks.releaseMediaFile); a rolled-back delete
+ * releases nothing.
+ */
+export interface MediaRepo {
+  get(id: string): Promise<MediaRecord | null>
+  /**
+   * The household's items. albumId: a string for one album, null for items in
+   * no album, omitted for all. order defaults to 'album' for one album and
+   * 'newest' otherwise.
+   */
+  list(householdId: string, opts?: { albumId?: string | null; order?: MediaOrder }): Promise<MediaRecord[]>
+  /** Items in the household's screensaver albums (is_screensaver = 1); order defaults to 'newest'. */
+  listScreensaver(householdId: string, opts?: { order?: MediaOrder }): Promise<MediaRecord[]>
+  /**
+   * Throws for an unsafe file name or one whose extension does not match the
+   * type, an album of another household, or a household already holding
+   * MAX_MEDIA_ITEMS (lib/media). A new item lands last in its album (or among
+   * the items in no album) unless sort_order is given.
+   */
+  create(input: MediaCreate): Promise<MediaRecord>
+  /** Caption, date, size. The file and album do not change here (moveToAlbum). Null for an unknown id. */
+  update(id: string, patch: MediaPatch): Promise<MediaRecord | null>
+  /**
+   * Move items to an album (null: no album), appended in the given order. An
+   * album cover that is moved away is cleared. Throws, changing nothing, when
+   * the album is unknown or an item belongs to another household. Resolves
+   * how many items moved (items already there and unknown ids are skipped).
+   */
+  moveToAlbum(ids: readonly string[], albumId: string | null): Promise<number>
+  /** Hand order inside one album (null: the items in no album); as AlbumsRepo.reorder. */
+  reorder(householdId: string, albumId: string | null, orderedIds: readonly string[]): Promise<void>
+  remove(id: string): Promise<boolean>
+  /** Resolves how many rows were deleted. */
+  removeMany(ids: readonly string[]): Promise<number>
+}
+
 // --- Device-local --------------------------------------------------------------
 
 export interface NotificationPrefsRepo {
@@ -590,6 +692,11 @@ export interface RepoHooks {
    * picture changed). The app deletes the local file a 'file:' value names.
    */
   releaseRewardImage?: (value: string) => void
+  /**
+   * A media row was deleted (one item, several, or an album with its items).
+   * The app deletes <documents>/photos/<fileName> (lib/media-files).
+   */
+  releaseMediaFile?: (fileName: string) => void
 }
 
 /** The individual repositories. */
@@ -607,6 +714,8 @@ export interface RepoSet {
   pantry: PantryRepo
   rewards: RewardsRepo
   redemptions: RedemptionsRepo
+  albums: AlbumsRepo
+  media: MediaRepo
   notificationPrefs: NotificationPrefsRepo
 }
 
