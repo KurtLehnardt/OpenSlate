@@ -25,6 +25,7 @@ import { useRecipesQuery } from '../../../hooks/queries/useRecipesQuery';
 import { usePlanMeal } from '../../../hooks/mutations/useMealMutations';
 import { MealCell } from '../../../components/meals/MealCell';
 import { RecipeCard } from '../../../components/meals/RecipeCard';
+import { PlanWeekSheet } from '../../../components/meals/PlanWeekSheet';
 import { householdTodayKey } from '../../../lib/dates';
 import { weekDateKeys, weekRangeLabel } from '../../../lib/meal-week';
 import { customPlanInput, planAndClose, recipePlanInput } from '../../../lib/meal-picker';
@@ -57,6 +58,7 @@ export default function MealsScreen() {
   const { data: recipes } = useRecipesQuery();
   const planMeal = usePlanMeal();
 
+  const [showPlanWeek, setShowPlanWeek] = useState(false);
   const [showPicker, setShowPicker] = useState(false);
   const [pickerDate, setPickerDate] = useState('');
   const [pickerMealType, setPickerMealType] = useState<MealType>('dinner');
@@ -195,6 +197,16 @@ export default function MealsScreen() {
         })}
       </ScrollView>
 
+      {/* Plan my week: proposals, review, then one apply (no PIN: planning is not an admin action) */}
+      <TouchableOpacity
+        style={[styles.generateButton, styles.planButton, !roomy && styles.generateButtonCompact, { backgroundColor: accent }]}
+        onPress={() => setShowPlanWeek(true)}
+        accessibilityRole="button"
+        accessibilityLabel="Plan my week"
+      >
+        <Text style={styles.generateButtonText}>Plan my week</Text>
+      </TouchableOpacity>
+
       {/* All recipes manager: search, open, edit, delete, and + New recipe live there */}
       <TouchableOpacity
         style={[styles.generateButton, !roomy && styles.generateButtonCompact, { backgroundColor: colors.purple }]}
@@ -204,6 +216,9 @@ export default function MealsScreen() {
       >
         <Text style={styles.generateButtonText}>All recipes</Text>
       </TouchableOpacity>
+
+      {/* Mounted only while open, so nothing from a cancelled visit survives. */}
+      {showPlanWeek ? <PlanWeekSheet visible onClose={() => setShowPlanWeek(false)} startDate={startDate} /> : null}
 
       {/* Meal picker modal */}
       <Modal visible={showPicker} animationType="slide" presentationStyle="pageSheet" onRequestClose={closePicker}>
@@ -367,6 +382,9 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     paddingVertical: 14,
     alignItems: 'center',
     minHeight: 48,
+  },
+  planButton: {
+    marginBottom: 0,
   },
   generateButtonText: {
     color: colors.textOnAccent,
