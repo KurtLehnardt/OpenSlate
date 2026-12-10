@@ -1,3 +1,4 @@
+import { usePresented } from '../../hooks/usePresented';
 import React, { useState } from 'react';
 import {
   View,
@@ -32,6 +33,7 @@ interface TaskFormProps {
 const RECURRENCE_OPTIONS = ['none', 'daily', 'weekly', 'monthly'] as const;
 
 export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
+  const modalVisible = usePresented(visible);
   const { members } = useHousehold();
   const { accent, colors } = useAppTheme();
   const styles = React.useMemo(() => makeStyles(colors), [colors]);
@@ -134,7 +136,7 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
   };
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={handleCancel}>
+    <Modal visible={modalVisible} animationType="slide" presentationStyle="pageSheet" onRequestClose={handleCancel}>
       <View style={styles.container}>
         <View style={styles.header}>
           <TouchableOpacity

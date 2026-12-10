@@ -1,3 +1,4 @@
+import { usePresented } from '../../../hooks/usePresented';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
@@ -203,6 +204,7 @@ export default function ListsScreen() {
   const { accent, colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const [showNewList, setShowNewList] = useState(false);
+  const newListVisible = usePresented(showNewList);
   const [newListName, setNewListName] = useState('');
   const [newListType, setNewListType] = useState<ListType>(DEFAULT_LIST_TYPE);
   const [filter, setFilter] = useState<ListTypeFilter>('all');
@@ -288,7 +290,7 @@ export default function ListsScreen() {
       />
 
       {/* New list modal */}
-      <Modal visible={showNewList} transparent animationType="fade" onRequestClose={closeNewList}>
+      <Modal visible={newListVisible} transparent animationType="fade" onRequestClose={closeNewList}>
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <Text style={styles.modalTitle}>New List</Text>

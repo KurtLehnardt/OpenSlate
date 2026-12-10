@@ -1,0 +1,155 @@
+import { describe, expect, it } from 'vitest'
+import {
+  HOURS_MODES,
+  IDLE_MINUTES_OPTIONS,
+  KEEP_AWAKE_HINT,
+  NIGHT_WINDOW,
+  SCREENSAVER_DEFAULTS,
+  SCREENSAVER_SOURCES,
+  applyPatch,
+  idleTimeoutMs,
+  normalizeSettings,
+  parseSettings,
+  serializeSettings,
+} from './settings'
+
+describe('defaults', () => {
+  it('is off, 5 minutes, any hour, clock only', () => {
+    expect(SCREENSAVER_DEFAULTS).toEqual({
+      enabled: false,
+      idleMinutes: 5,
+      hoursMode: 'always',
+      fromHour: 21,
+      toHour: 6,
+      source: 'clock',
+    })
+  })
+
+  it('the default idle time is one of the offered options', () => {
+    expect(IDLE_MINUTES_OPTIONS).toContain(SCREENSAVER_DEFAULTS.idleMinutes)
+  })
+
+  it('offers 1, 2, 5, 10, 15 and 30 minutes', () => {
+    expect([...IDLE_MINUTES_OPTIONS]).toEqual([1, 2, 5, 10, 15, 30])
+  })
+
+  it('the night preset matches the stored default window', () => {
+    expect(NIGHT_WINDOW).toEqual({ fromHour: SCREENSAVER_DEFAULTS.fromHour, toHour: SCREENSAVER_DEFAULTS.toHour })
+  })
+
+  it('only the clock source exists until photos land (#175, #176)', () => {
+    expect([...SCREENSAVER_SOURCES]).toEqual(['clock'])
+  })
+})
+
+describe('parseSettings', () => {
+  it('nothing stored: defaults, as a fresh copy', () => {
+    const a = parseSettings(null)
+    expect(a).toEqual(SCREENSAVER_DEFAULTS)
+    a.enabled = true
+    expect(SCREENSAVER_DEFAULTS.enabled).toBe(false)
+  })
+
+  it.each(['', 'not json', '{', 'null', '[]', '"x"', '5', 'true'])('unusable text %j: defaults', (text) => {
+    expect(parseSettings(text)).toEqual(SCREENSAVER_DEFAULTS)
+  })
+
+  it('reads a full valid object', () => {
+    const stored = { enabled: true, idleMinutes: 15, hoursMode: 'custom', fromHour: 22, toHour: 7, source: 'clock' }
+    expect(parseSettings(JSON.stringify(stored))).toEqual(stored)
+  })
+
+  it('each field falls back on its own and the good ones are kept', () => {
+    const s = parseSettings(JSON.stringify({ enabled: true, idleMinutes: 7, hoursMode: 'night', fromHour: 25, toHour: 'x', source: 'clock' }))
+    expect(s).toMatchObject({ enabled: true, idleMinutes: 5, hoursMode: 'night', fromHour: 21, toHour: 6 })
+  })
+
+  it('a missing field takes its default', () => {
+    expect(parseSettings(JSON.stringify({ enabled: true }))).toEqual({ ...SCREENSAVER_DEFAULTS, enabled: true })
+  })
+
+  it.each([
+    ['enabled', 'yes'],
+    ['enabled', 1],
+    ['idleMinutes', 0],
+    ['idleMinutes', -5],
+    ['idleMinutes', 3],
+    ['idleMinutes', '5'],
+    ['idleMinutes', null],
+    ['idleMinutes', 300000],
+    ['hoursMode', 'day'],
+    ['hoursMode', 3],
+    ['source', 'photos'],
+    ['source', 'video'],
+  ])('rejects %s = %j', (field, value) => {
+    const s = parseSettings(JSON.stringify({ ...SCREENSAVER_DEFAULTS, enabled: true, [field]: value }))
+    expect(s[field as keyof typeof s]).toBe(field === 'enabled' ? SCREENSAVER_DEFAULTS.enabled : SCREENSAVER_DEFAULTS[field as keyof typeof SCREENSAVER_DEFAULTS])
+  })
+
+  it.each([-1, 24, 6.5, NaN, '9', null])('rejects hour %j', (hour) => {
+    const s = normalizeSettings({ hoursMode: 'custom', fromHour: hour, toHour: 8 })
+    expect(s.fromHour).toBe(SCREENSAVER_DEFAULTS.fromHour)
+    expect(s.toHour).toBe(8)
+  })
+
+  it('accepts every hour 0-23 and every option', () => {
+    for (let h = 0; h < 24; h++) {
+      expect(normalizeSettings({ fromHour: h, toHour: (h + 5) % 24 })).toMatchObject({ fromHour: h, toHour: (h + 5) % 24 })
+    }
+    for (const m of IDLE_MINUTES_OPTIONS) expect(normalizeSettings({ idleMinutes: m }).idleMinutes).toBe(m)
+    for (const mode of HOURS_MODES) expect(normalizeSettings({ hoursMode: mode }).hoursMode).toBe(mode)
+  })
+
+  it('equal custom hours are ambiguous: both fall back to the defaults', () => {
+    const s = normalizeSettings({ hoursMode: 'custom', fromHour: 9, toHour: 9 })
+    expect(s).toMatchObject({ hoursMode: 'custom', fromHour: 21, toHour: 6 })
+  })
+
+  it('ignores unknown fields and prototype tricks', () => {
+    const s = normalizeSettings(JSON.parse('{"enabled":true,"__proto__":{"enabled":false},"extra":1}'))
+    expect(s).toEqual({ ...SCREENSAVER_DEFAULTS, enabled: true })
+    expect(Object.keys(s).sort()).toEqual(['enabled', 'fromHour', 'hoursMode', 'idleMinutes', 'source', 'toHour'])
+  })
+})
+
+describe('serializeSettings', () => {
+  it('round-trips', () => {
+    const s = { ...SCREENSAVER_DEFAULTS, enabled: true, idleMinutes: 30, hoursMode: 'night' as const }
+    expect(parseSettings(serializeSettings(s))).toEqual(s)
+  })
+
+  it('never writes an invalid value, whatever it is given', () => {
+    const text = serializeSettings({ enabled: 'yes', idleMinutes: 99, hoursMode: 'x', source: 'photos', fromHour: 40, toHour: -2 })
+    expect(JSON.parse(text)).toEqual(SCREENSAVER_DEFAULTS)
+  })
+})
+
+describe('applyPatch', () => {
+  it('changes the named fields and keeps the rest', () => {
+    const next = applyPatch({ ...SCREENSAVER_DEFAULTS, enabled: true }, { idleMinutes: 10 })
+    expect(next).toEqual({ ...SCREENSAVER_DEFAULTS, enabled: true, idleMinutes: 10 })
+  })
+
+  it('checks the patch: an invalid value leaves the field at its default, not at the old value', () => {
+    expect(applyPatch({ ...SCREENSAVER_DEFAULTS, idleMinutes: 30 }, { idleMinutes: 7 }).idleMinutes).toBe(5)
+  })
+})
+
+describe('idleTimeoutMs', () => {
+  it('is null when the screensaver is off, so no idle detection runs', () => {
+    expect(idleTimeoutMs({ ...SCREENSAVER_DEFAULTS, enabled: false })).toBeNull()
+  })
+
+  it('is the idle minutes in ms when on', () => {
+    expect(idleTimeoutMs({ ...SCREENSAVER_DEFAULTS, enabled: true, idleMinutes: 2 })).toBe(120_000)
+    expect(idleTimeoutMs({ ...SCREENSAVER_DEFAULTS, enabled: true, idleMinutes: 30 })).toBe(1_800_000)
+  })
+})
+
+describe('KEEP_AWAKE_HINT', () => {
+  it('tells people about Guided Access', () => {
+    expect(KEEP_AWAKE_HINT).toBe(
+      'Keeps the screen on while OpenSlate is open and the screensaver is on. If you use Guided Access, set its Display Auto-Lock to Never.'
+    )
+  })
+})

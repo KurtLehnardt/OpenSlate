@@ -1,3 +1,4 @@
+import { usePresented } from '../../hooks/usePresented'
 import React, { useEffect, useMemo, useState } from 'react'
 import { Alert, Modal, Pressable, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import { useRouter } from 'expo-router'
@@ -22,6 +23,7 @@ export function ImportButton({ host, confirmStart }: ImportButtonProps) {
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const [open, setOpen] = useState(false)
+  const modalVisible = usePresented(open)
   // The picker and the paste screen must wait until the menu Modal is gone.
   const [afterDismiss] = useState(() => createAfterDismiss())
   useEffect(() => () => afterDismiss.cancel(), [afterDismiss])
@@ -68,7 +70,7 @@ export function ImportButton({ host, confirmStart }: ImportButtonProps) {
         <Text style={[styles.buttonText, { color: accent }]}>Import</Text>
       </TouchableOpacity>
       <Modal
-        visible={open}
+        visible={modalVisible}
         transparent
         animationType="fade"
         onRequestClose={() => setOpen(false)}

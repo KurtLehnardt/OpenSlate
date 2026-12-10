@@ -1,3 +1,4 @@
+import { usePresented } from '../../../hooks/usePresented'
 import React, { useState, useCallback, useMemo } from 'react'
 import {
   View,
@@ -58,6 +59,7 @@ export default function CalendarScreen() {
   const [currentMonth, setCurrentMonth] = useState(new Date())
   const [currentWeekStart, setCurrentWeekStart] = useState(getWeekStart(new Date()))
   const [showEventForm, setShowEventForm] = useState(false)
+  const eventFormVisible = usePresented(showEventForm)
   const [newEventDefaults, setNewEventDefaults] = useState<{
     start_time: string
     end_time: string
@@ -272,7 +274,7 @@ export default function CalendarScreen() {
 
       {/* Event Form Modal */}
       <Modal
-        visible={showEventForm}
+        visible={eventFormVisible}
         animationType="slide"
         presentationStyle="pageSheet"
         onRequestClose={() => setShowEventForm(false)}

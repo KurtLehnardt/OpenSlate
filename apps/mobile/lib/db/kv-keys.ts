@@ -46,6 +46,11 @@ export const KV_KEYS = {
    * group keys (lib/tasks-group.ts). Device preference; not in BACKUP_KV_KEYS.
    */
   tasksCollapsedGroups: 'tasks.collapsedGroups',
+  /**
+   * The screensaver settings: one JSON object (lib/screensaver/settings.ts).
+   * Device preference (each wall iPad decides for itself); not in BACKUP_KV_KEYS.
+   */
+  screensaverSettings: 'screensaver.settings',
 } as const
 
 export type KvKey = (typeof KV_KEYS)[keyof typeof KV_KEYS]

@@ -1,3 +1,4 @@
+import { usePresented } from '../../hooks/usePresented'
 import React, { useEffect, useMemo, useState } from 'react'
 import { View, Text, Modal, TouchableOpacity, ScrollView, StyleSheet, Platform, ActivityIndicator } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
@@ -19,6 +20,7 @@ interface MemberPickerSheetProps {
  * its own modal: iOS presents one modal at a time.
  */
 export function MemberPickerSheet({ visible, onClose }: MemberPickerSheetProps) {
+  const modalVisible = usePresented(visible)
   const { members, currentMember, setCurrentMember } = useHousehold()
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
@@ -57,7 +59,7 @@ export function MemberPickerSheet({ visible, onClose }: MemberPickerSheetProps) 
 
   return (
     <Modal
-      visible={visible}
+      visible={modalVisible}
       animationType="slide"
       presentationStyle="pageSheet"
       onRequestClose={close}
