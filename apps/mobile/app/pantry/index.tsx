@@ -7,6 +7,8 @@ import {
   SectionList,
   StyleSheet,
   Alert,
+  AccessibilityInfo,
+  Platform,
   ActivityIndicator,
   RefreshControl,
 } from 'react-native';
@@ -17,6 +19,7 @@ import { TwoPane, useTwoPane } from '../../components/layout/TwoPane';
 import { useContentStyle } from '../../components/layout/ScreenContainer';
 import { AddItemForm } from '../../components/pantry/AddItemForm';
 import { PantryRow } from '../../components/pantry/PantryRow';
+import { PantryToast, type ToastMessage } from '../../components/pantry/PantryToast';
 import { PantryEditor } from '../../components/pantry/PantryEditor';
 import { usePantryQuery } from '../../hooks/queries/usePantryQuery';
 import { usePantryActions } from '../../hooks/mutations/usePantryMutations';
@@ -41,10 +44,8 @@ import {
 const MASTER_WIDTH = 900 - DETAIL_MIN_WIDTH;
 const EXPIRING_TITLE = 'Expiring soon';
 
-interface Banner {
-  text: string;
-  undo?: () => void;
-}
+/** How long a toast (and its Undo) stays up. */
+const TOAST_MS = 8000;
 
 interface Section {
   title: string;
@@ -70,18 +71,20 @@ export default function PantryScreen() {
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [compactOpen, setCompactOpen] = useState(false);
-  const [banner, setBanner] = useState<Banner | null>(null);
-  const bannerTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
     () => () => {
-      if (bannerTimer.current) clearTimeout(bannerTimer.current);
+      if (toastTimer.current) clearTimeout(toastTimer.current);
     },
     []
   );
-  const showBanner = useCallback((next: Banner) => {
-    if (bannerTimer.current) clearTimeout(bannerTimer.current);
-    setBanner(next);
-    bannerTimer.current = setTimeout(() => setBanner(null), next.undo ? 8000 : 5000);
+  const showToast = useCallback((next: ToastMessage) => {
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    setToast(next);
+    // Android: the toast's live region already speaks it; announcing too would read it twice.
+    if (Platform.OS !== 'android') AccessibilityInfo.announceForAccessibility(next.text);
+    toastTimer.current = setTimeout(() => setToast(null), TOAST_MS);
   }, []);
 
   const selected = useMemo(() => items.find((i) => i.id === selectedId) ?? null, [items, selectedId]);
@@ -116,12 +119,12 @@ export default function PantryScreen() {
           setSelectedId(null);
           setCompactOpen(false);
         }
-        showBanner({
+        showToast({
           text: usedUpMessage(item),
           undo: () => {
             actions
               .restore(restoreInput(item))
-              .then(() => setBanner(null))
+              .then(() => setToast(null))
               .catch((err) => fail('Could not undo', err));
           },
         });
@@ -129,7 +132,7 @@ export default function PantryScreen() {
         fail('Could not remove the item', err);
       }
     },
-    [actions, fail, selectedId, showBanner]
+    [actions, fail, selectedId, showToast]
   );
 
   const handleDelete = useCallback(
@@ -147,7 +150,7 @@ export default function PantryScreen() {
                 setSelectedId(null);
                 setCompactOpen(false);
               }
-              showBanner({ text: `Deleted ${item.name}` });
+              showToast({ text: `Deleted ${item.name}` });
             } catch (err) {
               fail('Could not delete the item', err);
             }
@@ -155,7 +158,7 @@ export default function PantryScreen() {
         },
       ]);
     },
-    [actions, fail, selectedId, showBanner]
+    [actions, fail, selectedId, showToast]
   );
 
   const handleSave = useCallback(
@@ -164,9 +167,9 @@ export default function PantryScreen() {
       if (!saved) throw new Error('That item no longer exists.');
       setSelectedId(saved.id);
       setCompactOpen(false);
-      showBanner({ text: editConfirmation(plan, saved) });
+      showToast({ text: editConfirmation(plan, saved) });
     },
-    [actions, showBanner]
+    [actions, showToast]
   );
 
   const handleOpen = useCallback((item: PantryItemRecord, split: boolean) => {
@@ -206,10 +209,8 @@ export default function PantryScreen() {
             today={today}
             usedCategories={usedCategories}
             selectedId={selectedId}
-            banner={banner}
-            onDismissBanner={() => setBanner(null)}
             onAdd={handleAdd}
-            onConfirmed={(text) => showBanner({ text })}
+            onConfirmed={(text) => showToast({ text })}
             onOpen={handleOpen}
             onPlusOne={handlePlusOne}
             onUsedUp={handleUsedUp}
@@ -228,6 +229,7 @@ export default function PantryScreen() {
           />
         }
       />
+      <PantryToast toast={toast} onDismiss={() => setToast(null)} />
     </SafeAreaView>
   );
 }
@@ -240,8 +242,6 @@ interface MasterProps {
   today: string;
   usedCategories: string[];
   selectedId: string | null;
-  banner: Banner | null;
-  onDismissBanner: () => void;
   onAdd: (plan: Extract<AddLinePlan, { ok: true }>) => Promise<string>;
   onConfirmed: (message: string) => void;
   onOpen: (item: PantryItemRecord, split: boolean) => void;
@@ -252,7 +252,7 @@ interface MasterProps {
 
 /** A separate component so useContentStyle and useTwoPane see the master pane's width. */
 function PantryMaster(props: MasterProps) {
-  const { items, today, selectedId, banner } = props;
+  const { items, today, selectedId } = props;
   const { accent, colors, isDark } = useAppTheme();
   const contentStyle = useContentStyle('list');
   const { isSplit } = useTwoPane();
@@ -279,32 +279,6 @@ function PantryMaster(props: MasterProps) {
         onAdd={props.onAdd}
         onConfirmed={props.onConfirmed}
       />
-      {banner ? (
-        <View
-          style={[styles.banner, { backgroundColor: colors.successLight, borderColor: colors.border }]}
-          accessibilityLiveRegion="polite"
-        >
-          <Text style={[styles.bannerText, { color: colors.successText }]}>{banner.text}</Text>
-          {banner.undo ? (
-            <TouchableOpacity
-              style={styles.bannerAction}
-              onPress={banner.undo}
-              accessibilityRole="button"
-              accessibilityLabel="Undo"
-            >
-              <Text style={[styles.bannerActionText, { color: accent }]}>Undo</Text>
-            </TouchableOpacity>
-          ) : null}
-          <TouchableOpacity
-            style={styles.bannerAction}
-            onPress={props.onDismissBanner}
-            accessibilityRole="button"
-            accessibilityLabel="Dismiss message"
-          >
-            <Text style={[styles.bannerActionText, { color: colors.textSecondary }]}>Dismiss</Text>
-          </TouchableOpacity>
-        </View>
-      ) : null}
       <View style={styles.searchRow}>
         <TextInput
           style={[
@@ -450,16 +424,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   filterText: { fontSize: 14, fontWeight: '600' },
-  banner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingLeft: spacing.md,
-  },
-  bannerText: { flex: 1, fontSize: 14, fontWeight: '600', paddingVertical: spacing.sm },
-  bannerAction: { minHeight: MIN_TAP_TARGET, minWidth: MIN_TAP_TARGET, paddingHorizontal: spacing.sm, justifyContent: 'center' },
-  bannerActionText: { fontSize: 14, fontWeight: '600' },
   sectionTitle: {
     fontSize: 13,
     fontWeight: '700',
@@ -467,5 +431,6 @@ const styles = StyleSheet.create({
     marginTop: spacing.md,
     marginBottom: spacing.sm,
   },
-  listContent: { paddingBottom: spacing.xxl },
+  // Room under the last row for the floating toast.
+  listContent: { paddingBottom: 120 },
 });
