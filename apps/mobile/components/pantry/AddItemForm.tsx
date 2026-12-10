@@ -4,6 +4,7 @@ import { useAppTheme, spacing, MIN_TAP_TARGET } from '../../theme';
 import { ChipSelect } from '../ui/ChipSelect';
 import { ExpiryField } from './ExpiryField';
 import { mergeOptions } from '../../lib/chips';
+import { createSubmitGuard } from '../../lib/submit-guard';
 import { COMMON_CATEGORIES, planAddLine } from '../../lib/pantry-view';
 
 interface AddItemFormProps {
@@ -29,31 +30,33 @@ export function AddItemForm({ today, usedCategories, onAdd, onConfirmed }: AddIt
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // One add at a time, taken before the first await: a double Return would otherwise add twice.
+  const [guard] = useState(createSubmitGuard);
   const options = useMemo(() => mergeOptions(COMMON_CATEGORIES, usedCategories, category), [usedCategories, category]);
 
-  const submit = async () => {
-    if (busy) return;
-    const plan = planAddLine(line, { expires_on: expires, category: category[0] ?? draftCategory });
-    if (!plan.ok) {
-      setError(plan.error);
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      const message = await onAdd(plan);
-      setLine('');
-      setExpires('');
-      setCategory([]);
-      setDraftCategory('');
-      setOpen(false);
-      onConfirmed(message);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not add the item. Please try again.');
-    } finally {
-      setBusy(false);
-    }
-  };
+  const submit = () =>
+    guard.run(async () => {
+      const plan = planAddLine(line, { expires_on: expires, category: category[0] ?? draftCategory });
+      if (!plan.ok) {
+        setError(plan.error);
+        return;
+      }
+      setBusy(true);
+      setError(null);
+      try {
+        const message = await onAdd(plan);
+        setLine('');
+        setExpires('');
+        setCategory([]);
+        setDraftCategory('');
+        setOpen(false);
+        onConfirmed(message);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not add the item. Please try again.');
+      } finally {
+        setBusy(false);
+      }
+    });
 
   return (
     <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>

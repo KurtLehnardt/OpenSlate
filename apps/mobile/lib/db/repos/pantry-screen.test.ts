@@ -95,11 +95,13 @@ describe('Pantry screen flows on the repo', () => {
     expect(await repos.pantry.update(after.id, plan.patch)).toMatchObject({ is_staple: true, category: null })
   })
 
-  it('+1 sets the amount one higher, keeping the unit', async () => {
+  it('+1 is an add of 1: it sums onto the stored amount, in its unit, even from a stale row', async () => {
     const { after } = await addLine('2 cans tomatoes')
-    const next = plusOneQuantity(after)!
-    const saved = (await repos.pantry.update(after.id, { quantity: next }))!
-    expect(saved).toMatchObject({ quantity: '3', unit: 'can' })
+    expect(plusOneQuantity(after)).not.toBeNull()
+    const plusOne = () => repos.pantry.upsert({ household_id: 'h1', name: after.name, quantity: '1', mode: 'add' })
+    expect(await plusOne()).toMatchObject({ quantity: '3', unit: 'can' })
+    // Two quick taps on the same stale row (it still shows 2) both count.
+    expect(await plusOne()).toMatchObject({ quantity: '4', unit: 'can' })
   })
 
   it('a rename onto another item folds the two, and the plan warned of it', async () => {

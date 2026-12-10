@@ -20,7 +20,7 @@ import { PantryRow } from '../../components/pantry/PantryRow';
 import { PantryEditor } from '../../components/pantry/PantryEditor';
 import { usePantryQuery } from '../../hooks/queries/usePantryQuery';
 import { usePantryActions } from '../../hooks/mutations/usePantryMutations';
-import { householdTodayKey } from '../../lib/dates';
+import { useHouseholdToday } from '../../hooks/useHouseholdToday';
 import { DETAIL_MIN_WIDTH } from '../../lib/layout';
 import type { PantryItemRecord } from '../../lib/db/rows';
 import {
@@ -61,12 +61,12 @@ interface Section {
  * No PIN gate: the pantry is not an admin area.
  */
 export default function PantryScreen() {
-  const { household, isLoading: householdLoading, timezone } = useHousehold();
+  const { household, isLoading: householdLoading } = useHousehold();
   const { accent, colors } = useAppTheme();
   const query = usePantryQuery();
   const items = useMemo(() => query.data ?? [], [query.data]);
   const actions = usePantryActions();
-  const today = householdTodayKey(timezone);
+  const today = useHouseholdToday();
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [compactOpen, setCompactOpen] = useState(false);
@@ -98,10 +98,9 @@ export default function PantryScreen() {
 
   const handlePlusOne = useCallback(
     async (item: PantryItemRecord) => {
-      const quantity = plusOneQuantity(item);
-      if (quantity === null) return;
+      if (plusOneQuantity(item) === null) return;
       try {
-        await actions.update(item.id, { quantity });
+        await actions.plusOne(item.name);
       } catch (err) {
         fail('Could not update the item', err);
       }

@@ -26,6 +26,20 @@ export function usePantryActions() {
     [householdId]
   );
 
+  /**
+   * +1 as an add of 1 (mode 'add', so the repo sums onto the amount stored NOW,
+   * in its unit), not a value computed from what the row showed when it was
+   * tapped: two quick taps, or a sync, cannot lose an increment.
+   */
+  const plusOne = useCallback(
+    async (name: string): Promise<PantryItemRecord> => {
+      if (!householdId) throw new Error('No household');
+      const repos = await getRepos();
+      return repos.pantry.upsert({ household_id: householdId, name, quantity: '1', mode: 'add' });
+    },
+    [householdId]
+  );
+
   const update = useCallback(async (id: string, patch: PantryItemPatch): Promise<PantryItemRecord | null> => {
     const repos = await getRepos();
     return repos.pantry.update(id, patch);
@@ -42,5 +56,5 @@ export function usePantryActions() {
     return repos.pantry.upsert(input);
   }, []);
 
-  return useMemo(() => ({ addLine, update, remove, restore }), [addLine, update, remove, restore]);
+  return useMemo(() => ({ addLine, plusOne, update, remove, restore }), [addLine, plusOne, update, remove, restore]);
 }
