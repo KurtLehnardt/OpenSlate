@@ -129,33 +129,113 @@ describe('restore and photo files', () => {
 })
 
 describe('erase all data and photo files', () => {
+  const flag = async () => (await db.get<{ value: string }>(`SELECT value FROM kv WHERE key = ?`, [KV_KEYS.fileErasePending]))?.value ?? null
+  const ERASE = new Date('2026-12-05T08:00:00.000Z')
+  const LATER = new Date(ERASE.getTime() + DAY)
+
+  /** Photos on the device from before the erase. */
+  function oldPhotos(...names: string[]) {
+    for (const n of names) {
+      put(`${DIR}/${n}`)
+      fs.mtimes.set(`${DIR}/${n}`, ERASE.getTime() - DAY)
+    }
+  }
+
   it('deletes photos/ and photos-trash/ and clears the pending flag', async () => {
     await household(db, ['a.jpg'])
     put(`${DIR}/a.jpg`, `${TRASH}/${trashStamp(T0)}/b.jpg`)
-    const result = await eraseAll(db, { sweepCaches: eraseLocalFiles })
+    const result = await eraseAll(db, { sweepCaches: eraseLocalFiles, now: ERASE })
     expect(result.cachesSwept).toBe(true)
     expect(files()).toEqual([])
     expect(fs.dirs.has(DIR) || fs.dirs.has(TRASH)).toBe(false)
-    expect(await db.get(`SELECT value FROM kv WHERE key = ?`, [KV_KEYS.fileErasePending])).toBeNull()
+    expect(await flag()).toBeNull()
   })
 
-  it('when the files cannot be deleted, the next launch deletes them (not trash) and clears the flag', async () => {
+  it('when the files cannot be deleted, the next launch deletes the ones from before the erase and clears the flag', async () => {
     await household(db, ['a.jpg'])
-    put(`${DIR}/a.jpg`, `${TRASH}/${trashStamp(T0)}/b.jpg`, '/cache/openslate-backup-2026-12-01.json')
+    oldPhotos('a.jpg')
+    put(`${TRASH}/${trashStamp(T0)}/b.jpg`, '/cache/openslate-backup-2026-12-01.json')
     fs.failDirDelete.add(DIR)
-    const result = await eraseAll(db, { sweepCaches: eraseLocalFiles })
+    const result = await eraseAll(db, { sweepCaches: eraseLocalFiles, now: ERASE })
     expect(result.cachesSwept).toBe(false)
-    expect(await db.get(`SELECT value FROM kv WHERE key = ?`, [KV_KEYS.fileErasePending])).toEqual({ value: '1' })
+    expect(JSON.parse((await flag())!)).toEqual({ at: ERASE.toISOString(), attempts: 0 })
     expect(files()).toEqual([`${DIR}/a.jpg`])
 
     // Next launch: a new household was set up and already has a photo.
     resetMediaSessionForTests()
     fs.failDirDelete.clear()
     await household(db, ['new.jpg'])
-    put(`${DIR}/new.jpg`, '/cache/openslate-backup-2026-12-02.json')
-    expect(await sweepOrphanFiles(db, { now: T0 })).toMatchObject({ photosRemoved: 1 })
+    put(`${DIR}/new.jpg`)
+    fs.mtimes.set(`${DIR}/new.jpg`, LATER.getTime())
+    expect(await sweepOrphanFiles(db, { now: LATER, mode: 'launch' })).toMatchObject({ photosErased: 1, photosRemoved: 0 })
     expect(files()).toEqual([`${DIR}/new.jpg`])
-    expect(fs.dirs.has(TRASH)).toBe(false)
-    expect(await db.get(`SELECT value FROM kv WHERE key = ?`, [KV_KEYS.fileErasePending])).toBeNull()
+    expect(await flag()).toBeNull()
+  })
+
+  it('a restore never finishes an erase: with the flag stuck, photos the restored backup does not name go to the trash', async () => {
+    // The critic's probe: an erase whose file deletion keeps failing...
+    oldPhotos('stuck.jpg')
+    fs.failDelete.add('stuck.jpg')
+    await eraseAll(db, { sweepCaches: eraseLocalFiles, now: ERASE })
+    expect(await flag()).not.toBeNull()
+    // ...then the family sets up again and adds photos...
+    resetMediaSessionForTests()
+    await household(db, ['n1.jpg', 'n2.jpg'])
+    for (const n of ['n1.jpg', 'n2.jpg']) {
+      put(`${DIR}/${n}`)
+      fs.mtimes.set(`${DIR}/${n}`, LATER.getTime())
+    }
+    // ...then restores an older backup that names only n1.
+    await importBackup(db, await backupWith(['n1.jpg']))
+    const at = new Date(LATER.getTime() + DAY)
+    const result = await sweepOrphanFiles(db, { now: at, mode: 'restore' })
+    expect(result).toMatchObject({ photosErased: 0, photosRemoved: 2 })
+    expect(files()).toEqual([`${DIR}/n1.jpg`, `${TRASH}/${trashStamp(at)}/n2.jpg`, `${TRASH}/${trashStamp(at)}/stuck.jpg`].sort())
+    expect(JSON.parse((await flag())!)).toMatchObject({ attempts: 0 }) // left for the launch
+
+    // The next launch deletes only what predates the erase; n2 stays in the trash.
+    fs.failDelete.clear()
+    resetMediaSessionForTests()
+    const launch = await sweepOrphanFiles(db, { now: new Date(at.getTime() + 1000), mode: 'launch' })
+    expect(launch.photosErased).toBe(0) // stuck.jpg sits in a trash folder made after the erase
+    expect(files()).toEqual([`${DIR}/n1.jpg`, `${TRASH}/${trashStamp(at)}/n2.jpg`, `${TRASH}/${trashStamp(at)}/stuck.jpg`].sort())
+    expect(await flag()).toBeNull()
+  })
+
+  it(`a file that cannot be deleted: each launch counts an attempt, leaves it in place, and gives up (logged) after 3`, async () => {
+    oldPhotos('stuck.jpg', 'ok.jpg')
+    fs.failDelete.add('stuck.jpg')
+    await eraseAll(db, { sweepCaches: eraseLocalFiles, now: ERASE })
+    const log = vi.fn()
+    for (const attempts of [1, 2]) {
+      await expect(sweepOrphanFiles(db, { now: LATER, mode: 'launch', log })).rejects.toThrow(/could not be deleted/)
+      expect(JSON.parse((await flag())!)).toEqual({ at: ERASE.toISOString(), attempts })
+      // Not moved to a newer trash folder, where the erase could no longer reach it.
+      expect(files()).toEqual([`${DIR}/stuck.jpg`])
+    }
+    expect(log).not.toHaveBeenCalled()
+    await expect(sweepOrphanFiles(db, { now: LATER, mode: 'launch', log })).rejects.toThrow(/could not be deleted/)
+    expect(await flag()).toBeNull()
+    expect(log).toHaveBeenCalledWith(expect.any(Error), expect.objectContaining({ attempts: 3, gaveUp: true }))
+    // From now on it is an ordinary unreferenced file: trashed, then purged after 30 days.
+    fs.failDelete.clear()
+    expect(await sweepOrphanFiles(db, { now: LATER, mode: 'launch', log })).toMatchObject({ photosRemoved: 1 })
+  })
+
+  it('an unreadable flag is dropped and logged, and nothing is deleted', async () => {
+    oldPhotos('a.jpg')
+    await db.run(`INSERT INTO kv (key, value) VALUES (?, '1')`, [KV_KEYS.fileErasePending])
+    const log = vi.fn()
+    expect(await sweepOrphanFiles(db, { now: LATER, mode: 'launch', log })).toMatchObject({ photosErased: 0, photosRemoved: 1 })
+    expect(files()).toEqual([`${TRASH}/${trashStamp(LATER)}/a.jpg`])
+    expect(await flag()).toBeNull()
+    expect(log).toHaveBeenCalledOnce()
+  })
+
+  it('without a mode the sweep is a restore sweep and ignores the flag', async () => {
+    oldPhotos('a.jpg')
+    await eraseAll(db, { now: ERASE }) // no file sweeper: the flag stays
+    expect(await sweepOrphanFiles(db, { now: LATER })).toMatchObject({ photosErased: 0, photosRemoved: 1 })
+    expect(await flag()).not.toBeNull()
   })
 })

@@ -234,25 +234,38 @@ export function purgeMediaTrash(now: Date = new Date()): number {
 }
 
 /**
- * Finish an Erase all data whose file part did not complete: delete (not
- * trash) every photo no media row names, and the whole trash. Files a row
- * names (a household set up or restored since) are kept. Resolves how many
- * photo files were deleted.
+ * Finish an Erase all data whose file part did not complete. Deletes (does not
+ * trash) only what existed at the erase: photo files no media row names whose
+ * modification time is before `before` (the erase time, epoch ms), and trash
+ * folders stamped before it. Anything newer, or a file whose time cannot be
+ * read, is kept: it may belong to a household set up or restored since.
+ * Every item is attempted; throws if any could not be deleted. Resolves how
+ * many photo files were deleted.
  */
-export async function deleteUnreferencedMediaFiles(d: Driver): Promise<number> {
-  const orphans = orphanFiles(await referencedNames(d))
+export async function deleteUnreferencedMediaFiles(d: Driver, before: number): Promise<number> {
+  const orphans = orphanFiles(await referencedNames(d)).filter((f) => {
+    const t = f.modificationTime
+    return typeof t === 'number' && Number.isFinite(t) && t < before
+  })
   let n = 0
+  let failed = 0
   for (const f of orphans) {
     try {
       f.delete()
       n++
     } catch {
-      // retried at the next launch (the pending flag stays set)
+      failed++
     }
   }
-  const trash = trashDir()
-  if (trash.exists) trash.delete()
-  if (n < orphans.length) throw new Error('Some photo files could not be deleted.')
+  for (const { dir, at } of trashFolders()) {
+    if (at >= before) continue
+    try {
+      dir.delete()
+    } catch {
+      failed++
+    }
+  }
+  if (failed > 0) throw new Error(`${failed} photo file(s) or trash folder(s) could not be deleted.`)
   return n
 }
 

@@ -52,12 +52,13 @@ export const KV_KEYS = {
    */
   screensaverSettings: 'screensaver.settings',
   /**
-   * '1' while Erase all data still owes the deletion of its files (photos,
-   * reward pictures, cached backup copies): set INSIDE the erase transaction
-   * (lib/db/backup.ts eraseAll) and cleared once the files are gone. While it
-   * is set, the launch sweep (lib/backup/orphan-files.ts) deletes photo files
-   * no row names instead of moving them to the trash. Device state; not in
-   * BACKUP_KV_KEYS.
+   * Set while Erase all data still owes the deletion of its files (photos,
+   * cached backup copies): JSON { at: erase time ISO, attempts }, written
+   * INSIDE the erase transaction (lib/db/backup.ts eraseAll) and cleared once
+   * the files are gone. Only the LAUNCH sweep acts on it
+   * (lib/backup/orphan-files.ts), deleting only files from before `at`; a
+   * restore never does. Given up and logged after 3 failed launches. Device
+   * state; not in BACKUP_KV_KEYS.
    */
   fileErasePending: 'file_erase_pending',
 } as const

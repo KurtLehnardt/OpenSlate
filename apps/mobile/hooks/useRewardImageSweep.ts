@@ -18,7 +18,10 @@ export function useRewardImageSweep(ready: boolean): void {
     done.current = true
     void (async () => {
       try {
-        await sweepOrphanFiles(await getDb())
+        await sweepOrphanFiles(await getDb(), {
+          mode: 'launch',
+          log: (err, context) => logError('files', err, context),
+        })
       } catch (err) {
         logError('rewards', err, { step: 'orphan-picture-sweep' })
       }

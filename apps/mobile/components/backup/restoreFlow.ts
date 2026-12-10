@@ -60,7 +60,8 @@ export function appRestoreDeps(currentMember: GateDeps['currentMember']): Restor
     },
     readText: (uri) => new File(uri).text(),
     deleteFile: (uri) => void deleteFileQuietly(uri),
-    afterRestore: sweepOrphanFiles,
+    // 'restore' never deletes a photo, even while an erase is pending.
+    afterRestore: (d) => sweepOrphanFiles(d, { mode: 'restore' }),
     onError: onError('restore'),
   }
 }

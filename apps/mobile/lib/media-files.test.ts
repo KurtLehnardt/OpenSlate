@@ -240,12 +240,37 @@ describe('purgeMediaTrash', () => {
 })
 
 describe('deleteUnreferencedMediaFiles (finishing an erase)', () => {
-  it('deletes unnamed photos and the whole trash, keeping files a row names', async () => {
-    const d = await dbWith(['new.jpg'])
-    put(`${DIR}/new.jpg`, `${DIR}/old.jpg`, `${TRASH}/${STAMP}/older.jpg`)
-    expect(await deleteUnreferencedMediaFiles(d)).toBe(1)
-    expect(files()).toEqual([`${DIR}/new.jpg`])
-    expect(fs.dirs.has(TRASH)).toBe(false)
+  const ERASED = NOW.getTime()
+
+  it('deletes only unnamed photos and trash folders from before the erase', async () => {
+    const d = await dbWith(['named-old.jpg'])
+    const before = trashStamp(new Date(ERASED - DAY))
+    const after = trashStamp(new Date(ERASED + DAY))
+    put(`${DIR}/named-old.jpg`, `${DIR}/old.jpg`, `${DIR}/new.jpg`, `${TRASH}/${before}/a.jpg`, `${TRASH}/${after}/b.jpg`)
+    fs.mtimes.set(`${DIR}/named-old.jpg`, ERASED - DAY)
+    fs.mtimes.set(`${DIR}/old.jpg`, ERASED - 1)
+    fs.mtimes.set(`${DIR}/new.jpg`, ERASED + 1000) // added after the erase, row not saved (crash)
+    expect(await deleteUnreferencedMediaFiles(d, ERASED)).toBe(1)
+    expect(files()).toEqual([`${DIR}/named-old.jpg`, `${DIR}/new.jpg`, `${TRASH}/${after}/b.jpg`].sort())
+    d.close()
+  })
+
+  it('never deletes a file stored by this session', async () => {
+    const d = await dbWith([])
+    fs.files.set('/cache/p.jpg', 5)
+    storeMediaFile('/cache/p.jpg', 'p.jpg')
+    expect(await deleteUnreferencedMediaFiles(d, ERASED)).toBe(0)
+    expect(fs.files.has(`${DIR}/p.jpg`)).toBe(true)
+    d.close()
+  })
+
+  it('attempts every item and reports a file or folder that cannot be deleted', async () => {
+    const d = await dbWith([])
+    const stamp = trashStamp(new Date(ERASED - DAY))
+    put(`${DIR}/stuck.jpg`, `${DIR}/gone.jpg`, `${TRASH}/${stamp}/a.jpg`)
+    fs.failDelete.add('stuck.jpg')
+    await expect(deleteUnreferencedMediaFiles(d, ERASED)).rejects.toThrow(/1 photo file\(s\) or trash folder\(s\) could not be deleted/)
+    expect(files()).toEqual([`${DIR}/stuck.jpg`])
     d.close()
   })
 })

@@ -749,6 +749,8 @@ export interface EraseOptions {
    * file_erase_pending stays set and the next launch finishes the deletion.
    */
   sweepCaches?: () => void | Promise<void>
+  /** The erase time stored in kv file_erase_pending (tests). */
+  now?: Date
 }
 
 export interface EraseResult {
@@ -783,8 +785,8 @@ export async function eraseAll(d: Driver, opts: EraseOptions = {}): Promise<Eras
     await t.run('DELETE FROM change_log')
     await upsertKv(t, KV_KEYS.secureResetPending, '1')
     // Cleared below once the files are gone; until then the next launch
-    // finishes the job (lib/backup/orphan-files.ts).
-    await upsertKv(t, KV_KEYS.fileErasePending, '1')
+    // finishes the job for files older than this erase (lib/backup/orphan-files.ts).
+    await upsertKv(t, KV_KEYS.fileErasePending, JSON.stringify({ at: (opts.now ?? new Date()).toISOString(), attempts: 0 }))
   })
 
   try {
