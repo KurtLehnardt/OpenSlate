@@ -26,7 +26,7 @@ describe('Reduce Motion on', () => {
 
   it('doubles, with a floor', () => {
     expect(effectiveIntervalMs(10, true)).toBe(REDUCED_MIN_INTERVAL_SECONDS * 1000)
-    expect(effectiveIntervalMs(20, true)).toBe(REDUCED_MIN_INTERVAL_SECONDS * 1000)
+    expect(effectiveIntervalMs(20, true)).toBe(40_000)
     expect(effectiveIntervalMs(30, true)).toBe(60_000)
     expect(effectiveIntervalMs(60, true)).toBe(120_000)
   })
