@@ -10,6 +10,7 @@ import {
   gridRowCount,
   gridRowLayout,
   indexAfterRemoval,
+  photoAccessibilityLabel,
   photoCountLabel,
   photoDeleteMessage,
   photoGridLayout,
@@ -125,5 +126,19 @@ describe('grid row layout (getItemLayout counts rows)', () => {
   it('draws a few rows first and a few per batch', () => {
     expect(GRID_INITIAL_ROWS).toBe(5)
     expect(GRID_BATCH_ROWS).toBe(3)
+  })
+})
+
+describe('photoAccessibilityLabel', () => {
+  const base = { taken_at: '2025-03-12T12:00:00.000Z', created_at: '2026-12-01T12:00:00.000Z', caption: null }
+  it('says the position and the taken date', () => {
+    expect(photoAccessibilityLabel(base, 2, 40, 'en-GB', 'UTC')).toBe('Photo 3 of 40, taken 12 March 2025')
+  })
+  it('adds the caption, and says added when only the import date is known', () => {
+    expect(photoAccessibilityLabel({ ...base, caption: ' Beach day ' }, 0, 1, 'en-GB', 'UTC')).toBe('Photo 1 of 1, taken 12 March 2025, Beach day')
+    expect(photoAccessibilityLabel({ ...base, taken_at: null }, 0, 5, 'en-GB', 'UTC')).toBe('Photo 1 of 5, added 1 December 2026')
+  })
+  it('leaves the date out when it cannot be read', () => {
+    expect(photoAccessibilityLabel({ taken_at: null, created_at: 'nope', caption: null }, 1, 2)).toBe('Photo 2 of 2')
   })
 })

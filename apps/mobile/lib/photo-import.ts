@@ -155,17 +155,29 @@ function exifString(exif: Record<string, unknown>, key: string): string | null {
  */
 export function takenAtFromExif(exif: Record<string, unknown> | null | undefined, now: Date = new Date()): string | null {
   if (!exif || typeof exif !== 'object') return null
-  const raw =
-    exifString(exif, 'DateTimeOriginal') ?? exifString(exif, 'DateTimeDigitized') ?? exifString(exif, 'DateTime')
-  const m = raw ? EXIF_DATE.exec(raw.trim()) : null
+  // Each date has its own offset field; never pair a date with another one's offset.
+  const pairs: Array<[string, string]> = [
+    ['DateTimeOriginal', 'OffsetTimeOriginal'],
+    ['DateTimeDigitized', 'OffsetTimeDigitized'],
+    ['DateTime', 'OffsetTime'],
+  ]
+  let m: RegExpExecArray | null = null
+  let offsetRaw: string | null = null
+  for (const [dateKey, offsetKey] of pairs) {
+    const raw = exifString(exif, dateKey)
+    const found = raw ? EXIF_DATE.exec(raw.trim()) : null
+    if (found) {
+      m = found
+      offsetRaw = exifString(exif, offsetKey)
+      break
+    }
+  }
   if (!m) return null
   const [year, month, day, hour, minute, second] = m.slice(1).map(Number)
   if (hour > 23 || minute > 59 || second > 59) return null
   // A date such as February 31 would roll over to March; refuse it.
   const probe = new Date(Date.UTC(year, month - 1, day))
   if (probe.getUTCFullYear() !== year || probe.getUTCMonth() !== month - 1 || probe.getUTCDate() !== day) return null
-  const offsetRaw =
-    exifString(exif, 'OffsetTimeOriginal') ?? exifString(exif, 'OffsetTimeDigitized') ?? exifString(exif, 'OffsetTime')
   const off = offsetRaw ? EXIF_OFFSET.exec(offsetRaw.trim()) : null
   let ms: number
   if (off) {

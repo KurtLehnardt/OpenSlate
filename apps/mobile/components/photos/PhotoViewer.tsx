@@ -96,11 +96,30 @@ export function PhotoViewer({ visible, items, startIndex, albums, onClose }: Pho
     }
   }, [visible, items.length, index, width, onClose])
 
+  // The caption being typed is saved before the page changes or the viewer closes,
+  // so a swipe never throws it away. The box allows at most MAX_CAPTION_CHARS, so it is always valid.
+  const draftRef = useRef(draft)
+  draftRef.current = draft
+  const currentRef = useRef(current)
+  currentRef.current = current
+  const flushCaption = useCallback(async () => {
+    const item = currentRef.current
+    if (!item) return
+    const check = validateCaption(draftRef.current)
+    if (!check.ok || check.caption === (item.caption ?? null)) return
+    try {
+      await (await getRepos()).media.update(item.id, { caption: check.caption })
+    } catch {
+      // The caption box shows the error next time it is saved on its own.
+    }
+  }, [])
+
   const onScrollEnd = useCallback(
     (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+      void flushCaption()
       setIndex(clampIndex(Math.round(e.nativeEvent.contentOffset.x / Math.max(1, width)), items.length))
     },
-    [width, items.length]
+    [width, items.length, flushCaption]
   )
 
   const saveCaption = async () => {
@@ -182,7 +201,12 @@ export function PhotoViewer({ visible, items, startIndex, albums, onClose }: Pho
         />
 
         <View style={[styles.topBar, { paddingTop: insets.top + 8 }]} pointerEvents="box-none">
-          <TouchableOpacity style={styles.iconButton} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close viewer">
+          <TouchableOpacity style={styles.iconButton} onPress={() => {
+              void flushCaption()
+              onClose()
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Close viewer">
             <Ionicons name="close" size={26} color={colors.white} />
           </TouchableOpacity>
           <View style={styles.counter} accessibilityLiveRegion="polite">
@@ -207,7 +231,7 @@ export function PhotoViewer({ visible, items, startIndex, albums, onClose }: Pho
               placeholder="Add a caption"
               placeholderTextColor={colors.textTertiary}
               multiline
-              maxLength={MAX_CAPTION_CHARS + 50}
+              maxLength={MAX_CAPTION_CHARS}
               returnKeyType="done"
               blurOnSubmit
               accessibilityLabel="Caption"

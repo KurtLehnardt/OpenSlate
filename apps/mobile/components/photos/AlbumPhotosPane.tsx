@@ -13,6 +13,7 @@ import {
   GRID_GAP,
   GRID_INITIAL_ROWS,
   gridRowLayout,
+  photoAccessibilityLabel,
   photoCountLabel,
   photoDeleteMessage,
   photoGridLayout,
@@ -39,13 +40,14 @@ interface CellProps {
   item: MediaRecord
   size: number
   index: number
+  total: number
   selecting: boolean
   selected: boolean
   onPress: (index: number) => void
   onLongPress: (index: number) => void
 }
 
-const Cell = React.memo(function Cell({ item, size, index, selecting, selected, onPress, onLongPress }: CellProps) {
+const Cell = React.memo(function Cell({ item, size, index, total, selecting, selected, onPress, onLongPress }: CellProps) {
   const { colors, accent } = useAppTheme()
   return (
     <TouchableOpacity
@@ -54,7 +56,7 @@ const Cell = React.memo(function Cell({ item, size, index, selecting, selected, 
       onLongPress={() => onLongPress(index)}
       style={{ width: size, height: size, margin: GRID_GAP / 2 }}
       accessibilityRole="imagebutton"
-      accessibilityLabel={item.caption ? `Photo, ${item.caption}` : 'Photo'}
+      accessibilityLabel={photoAccessibilityLabel(item, index, total)}
       accessibilityHint={selecting ? 'Selects or deselects the photo' : 'Opens the photo full screen'}
       accessibilityState={{ selected: selecting ? selected : undefined }}
     >
@@ -336,6 +338,7 @@ export function AlbumPhotosPane({ albumId, onGone, showTitle = true }: AlbumPhot
               <Cell
                 item={item}
                 index={index}
+                total={media.length}
                 size={size}
                 selecting={selecting}
                 selected={selected.has(item.id)}

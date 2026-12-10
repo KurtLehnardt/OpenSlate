@@ -163,3 +163,31 @@ export function gridRowCount(itemCount: number, columns: number): number {
 export function gridRowLayout(rowHeight: number, rowIndex: number): { length: number; offset: number; index: number } {
   return { length: rowHeight, offset: rowHeight * rowIndex, index: rowIndex }
 }
+
+/**
+ * VoiceOver label for a grid cell: 'Photo 3 of 40, taken 12 March 2025, Beach day'.
+ * The date is taken_at, else 'added' with created_at; `index` is 0-based.
+ */
+export function photoAccessibilityLabel(
+  item: { taken_at: string | null; created_at: string; caption: string | null },
+  index: number,
+  total: number,
+  locale?: string,
+  timeZone?: string
+): string {
+  const iso = item.taken_at ?? item.created_at
+  const d = new Date(iso)
+  let date = ''
+  if (!Number.isNaN(d.getTime())) {
+    try {
+      date = d.toLocaleDateString(locale, { year: 'numeric', month: 'long', day: 'numeric', timeZone })
+    } catch {
+      date = ''
+    }
+  }
+  const parts = [`Photo ${index + 1} of ${total}`]
+  if (date) parts.push(`${item.taken_at ? 'taken' : 'added'} ${date}`)
+  const caption = item.caption?.trim()
+  if (caption) parts.push(caption)
+  return parts.join(', ')
+}

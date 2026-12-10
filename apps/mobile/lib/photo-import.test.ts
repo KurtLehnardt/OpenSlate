@@ -105,6 +105,22 @@ describe('takenAtFromExif', () => {
     )
     expect(takenAtFromExif({ DateTime: '2026:01:02 03:04:05', OffsetTime: '+00:00' }, now)).toBe('2026-01-02T03:04:05.000Z')
   })
+  it('prefers DateTimeOriginal, then DateTimeDigitized, then DateTime, each with its own offset', () => {
+    const all = {
+      DateTimeOriginal: '2026:01:01 10:00:00',
+      OffsetTimeOriginal: '+00:00',
+      DateTimeDigitized: '2026:02:02 10:00:00',
+      OffsetTimeDigitized: '+00:00',
+      DateTime: '2026:03:03 10:00:00',
+      OffsetTime: '+00:00',
+    }
+    expect(takenAtFromExif(all, now)).toBe('2026-01-01T10:00:00.000Z')
+    expect(takenAtFromExif({ ...all, DateTimeOriginal: undefined as never }, now)).toBe('2026-02-02T10:00:00.000Z')
+    expect(takenAtFromExif({ ...all, DateTimeOriginal: 'bad', DateTimeDigitized: undefined as never }, now)).toBe('2026-03-03T10:00:00.000Z')
+    // Digitized date with only an Original offset: that offset is not used.
+    const local = new Date(2026, 1, 2, 10, 0, 0).toISOString()
+    expect(takenAtFromExif({ DateTimeDigitized: '2026:02:02 10:00:00', OffsetTimeOriginal: '+09:00' }, now)).toBe(local)
+  })
   it('is null for missing, garbled, impossible, ancient or future dates', () => {
     expect(takenAtFromExif(null, now)).toBeNull()
     expect(takenAtFromExif({}, now)).toBeNull()
