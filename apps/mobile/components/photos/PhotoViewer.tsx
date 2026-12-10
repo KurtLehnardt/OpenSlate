@@ -15,6 +15,7 @@ import {
   type NativeSyntheticEvent,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
+import { Image as ExpoImage } from 'expo-image'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { usePresented } from '../../hooks/usePresented'
 import { getRepos } from '../../lib/db/client'
@@ -58,6 +59,14 @@ export function PhotoViewer({ visible, items, startIndex, albums, onClose }: Pho
   const [captionError, setCaptionError] = useState<string | null>(null)
 
   const current = items[clampIndex(index, items.length)]
+
+  // Nothing decoded for the viewer stays in memory after it closes.
+  useEffect(() => {
+    if (!visible) return
+    return () => {
+      void ExpoImage.clearMemoryCache()
+    }
+  }, [visible])
 
   useEffect(() => {
     if (visible) {

@@ -13,7 +13,10 @@ interface PhotoThumbProps {
   style?: StyleProp<ViewStyle>
   /** 'cover' fills the square; 'contain' shows the whole photo (the viewer). */
   fit?: 'cover' | 'contain'
-  /** Decode at the size of the view instead of the photo's full size (grid cells). */
+  /**
+   * A grid cell or cover: keep the decoded thumbnail in the memory cache so
+   * scrolling back is instant. Otherwise (the viewer) nothing is cached.
+   */
   thumbnail?: boolean
   label?: string
 }
@@ -23,11 +26,15 @@ interface PhotoThumbProps {
  * missing (a row restored from a backup made on another device) or that fails
  * to load shows a quiet placeholder, never an error.
  *
- * expo-image, not React Native's Image, because it caches in memory and on
- * disk and recycles views in long lists. With `thumbnail` it also decodes at
- * the size of the cell (enforceEarlyResizing) instead of decoding the full
- * photo first (a 4032 x 3024 photo is about 49 MB decoded), which is what
- * keeps a grid of 2,000 photos smooth.
+ * expo-image, not React Native's Image, because it caches in memory and
+ * recycles views in long lists. Every photo is decoded at the
+ * size of its view (enforceEarlyResizing), never at full size first: a
+ * 4096 x 3072 photo is about 50 MB decoded, a grid cell a few hundred KB, the
+ * viewer one screen. Local files are never copied into expo-image's disk
+ * cache (they are already on disk), and the viewer keeps nothing in the memory
+ * cache either (the viewer clears it when it closes). That is what keeps a grid
+ * of 2,000 photos smooth on a 2 GB iPad. expo-image has no size cap setting for
+ * its memory cache; iOS empties it on a memory warning.
  */
 function PhotoThumbComponent({ fileName, size, style, fit = 'cover', thumbnail = false, label }: PhotoThumbProps) {
   const { colors } = useAppTheme()
@@ -52,9 +59,9 @@ function PhotoThumbComponent({ fileName, size, style, fit = 'cover', thumbnail =
       source={{ uri }}
       style={box as never}
       contentFit={fit}
-      cachePolicy="memory-disk"
+      cachePolicy={thumbnail ? 'memory' : 'none'}
       recyclingKey={fileName}
-      enforceEarlyResizing={thumbnail}
+      enforceEarlyResizing
       transition={0}
       onError={() => setFailed(true)}
       accessible
