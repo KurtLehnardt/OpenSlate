@@ -1,6 +1,7 @@
 import crypto from 'crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
+import { isReminderDue, minutesUntilStart } from '@/lib/reminder-window'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -71,12 +72,14 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ sent: 0 })
     }
 
-    // Filter events to only those whose reminder window is active
-    const activeEvents = events.filter((event) => {
-      const startTime = new Date(event.start_time)
-      const reminderTime = new Date(startTime.getTime() - event.reminder_minutes! * 60 * 1000)
-      return reminderTime <= now && startTime > now
-    })
+    // Filter events to only those whose reminder window is active. The window
+    // runs from the reminder time to the event start and is caught up by
+    // whichever run lands in it first; sent_notifications stops the later runs
+    // from sending it again. See lib/reminder-window.ts for why short windows
+    // are widened to one cadence plus grace.
+    const activeEvents = events.filter((event) =>
+      isReminderDue(new Date(event.start_time), event.reminder_minutes!, now)
+    )
 
     if (activeEvents.length === 0) {
       return NextResponse.json({ sent: 0 })
@@ -196,7 +199,7 @@ export async function GET(request: NextRequest) {
     }
 
     // Hoisted out of the loop: this ran once per notification, inside the
-    // serial send path, on a cron that fires every minute.
+    // serial send path.
     const { sendToMember } = await import('@/lib/push')
 
     // Chunked so a large fan-out cannot open unbounded sockets at once.
@@ -205,14 +208,17 @@ export async function GET(request: NextRequest) {
     for (let i = 0; i < toSend.length; i += SEND_CONCURRENCY) {
       const chunk = toSend.slice(i, i + SEND_CONCURRENCY)
       const results = await Promise.allSettled(
-        chunk.map(({ event, memberId }) =>
-          sendToMember(memberId, {
+        chunk.map(({ event, memberId }) => {
+          // The actual time left, not reminder_minutes: on a 5-minute cadence
+          // a reminder can go out a few minutes after its nominal time.
+          const minutesLeft = minutesUntilStart(new Date(event.start_time), now)
+          return sendToMember(memberId, {
             title: 'Upcoming Event',
-            body: `${event.title} in ${event.reminder_minutes} minutes`,
+            body: `${event.title} in ${minutesLeft} minute${minutesLeft === 1 ? '' : 's'}`,
             url: '/calendar',
             tag: `event-${event.id}`,
           })
-        )
+        })
       )
 
       results.forEach((result, idx) => {
