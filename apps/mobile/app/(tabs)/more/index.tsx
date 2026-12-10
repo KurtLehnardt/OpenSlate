@@ -127,6 +127,16 @@ export default function MoreScreen() {
       ],
     },
     {
+      title: 'Photos',
+      items: [
+        {
+          label: 'Photos',
+          subtitle: 'Albums and pictures on this iPad',
+          route: '/photos',
+        },
+      ],
+    },
+    {
       title: 'Preferences',
       items: [
         {
