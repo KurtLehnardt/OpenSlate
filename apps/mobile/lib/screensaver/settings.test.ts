@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   HOURS_MODES,
   IDLE_MINUTES_OPTIONS,
+  KEEP_AWAKE_HINT,
   NIGHT_WINDOW,
   SCREENSAVER_DEFAULTS,
   SCREENSAVER_SOURCES,
@@ -142,5 +143,13 @@ describe('idleTimeoutMs', () => {
   it('is the idle minutes in ms when on', () => {
     expect(idleTimeoutMs({ ...SCREENSAVER_DEFAULTS, enabled: true, idleMinutes: 2 })).toBe(120_000)
     expect(idleTimeoutMs({ ...SCREENSAVER_DEFAULTS, enabled: true, idleMinutes: 30 })).toBe(1_800_000)
+  })
+})
+
+describe('KEEP_AWAKE_HINT', () => {
+  it('tells people about Guided Access', () => {
+    expect(KEEP_AWAKE_HINT).toBe(
+      'Keeps the screen on while OpenSlate is open. If you use Guided Access, set its Display Auto-Lock to Never.'
+    )
   })
 })

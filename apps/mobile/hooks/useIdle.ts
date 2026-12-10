@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { AppState } from 'react-native'
+import { AppState, Keyboard } from 'react-native'
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake'
+import { logError } from '../lib/logger'
 import { createIdleStore, type IdleSnapshot, type IdleStore } from '../lib/screensaver/idle'
 import { isWithinAllowedHours } from '../lib/screensaver/hours'
 import { idleTimeoutMs, type ScreensaverSettings } from '../lib/screensaver/settings'
+
+/** The expo-keep-awake tag: ours only, so other users of the module are not switched off by us. */
+const KEEP_AWAKE_TAG = 'openslate-screensaver'
 
 export interface UseIdle extends IdleSnapshot {
   /** Any touch anywhere: attach to the root view's onTouchStartCapture. */
@@ -58,6 +63,27 @@ export function useIdle(settings: ScreensaverSettings, tz: string): UseIdle {
     })
     return () => sub.remove()
   }, [store])
+
+  // Typing is activity, and nothing goes idle while the keyboard is up.
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', () => store.dispatch('keyboardShow'))
+    const hide = Keyboard.addListener('keyboardDidHide', () => store.dispatch('keyboardHide'))
+    return () => {
+      show.remove()
+      hide.remove()
+    }
+  }, [store])
+
+  // Hold the screen on only while the store says so: screensaver enabled, app in the foreground and the hour
+  // inside the allowed window. Outside it the normal Auto-Lock runs (battery).
+  const keepAwake = snapshot.keepAwake
+  useEffect(() => {
+    if (!keepAwake) return
+    activateKeepAwakeAsync(KEEP_AWAKE_TAG).catch((err) => logError('screensaver', err, { op: 'keep-awake-on' }))
+    return () => {
+      deactivateKeepAwake(KEEP_AWAKE_TAG).catch((err) => logError('screensaver', err, { op: 'keep-awake-off' }))
+    }
+  }, [keepAwake])
 
   const onTouch = useCallback(() => store.dispatch('touch'), [store])
   const dismiss = useCallback(() => store.dispatch('dismiss'), [store])

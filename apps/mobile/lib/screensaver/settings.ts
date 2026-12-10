@@ -107,3 +107,7 @@ export function applyPatch(current: ScreensaverSettings, patch: Partial<Screensa
 export function idleTimeoutMs(settings: ScreensaverSettings): number | null {
   return settings.enabled ? settings.idleMinutes * 60_000 : null
 }
+
+/** Shown under the Enable switch: the screen is held on, and Guided Access has its own Auto-Lock. */
+export const KEEP_AWAKE_HINT =
+  'Keeps the screen on while OpenSlate is open. If you use Guided Access, set its Display Auto-Lock to Never.'

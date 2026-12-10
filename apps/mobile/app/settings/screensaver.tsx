@@ -10,6 +10,7 @@ import { requireAdminAccess } from '../../lib/pin-guard'
 import { hourLabel } from '../../lib/screensaver/hours'
 import {
   IDLE_MINUTES_OPTIONS,
+  KEEP_AWAKE_HINT,
   NIGHT_WINDOW,
   type HoursMode,
   type ScreensaverSettings,
@@ -68,15 +69,16 @@ export default function ScreensaverSettingsScreen() {
 
   if (!allowed || loading) return <View style={styles.container} />
 
-  const chip = (label: string, selected: boolean, onPress: () => void, key: string, hint?: string) => (
+  const chip = (label: string, selected: boolean, onPress: () => void, key: string, hint?: string, disabled = false) => (
     <TouchableOpacity
       key={key}
-      style={[styles.chip, selected && { backgroundColor: accent }]}
+      style={[styles.chip, selected && { backgroundColor: accent }, disabled && styles.chipDisabled]}
       onPress={onPress}
+      disabled={disabled}
       accessibilityRole="radio"
       accessibilityLabel={label}
-      accessibilityHint={hint}
-      accessibilityState={{ selected }}
+      accessibilityHint={disabled ? 'Not available: From and Until must differ' : hint}
+      accessibilityState={{ selected, disabled }}
     >
       <Text style={[styles.chipText, selected && { color: colors.textOnAccent }]}>{label}</Text>
     </TouchableOpacity>
@@ -97,6 +99,7 @@ export default function ScreensaverSettingsScreen() {
             accessibilityLabel="Enable screensaver"
           />
         </View>
+        <Text style={styles.hint}>{KEEP_AWAKE_HINT}</Text>
       </View>
 
       <View style={[styles.section, !settings.enabled && styles.dimmed]}>
@@ -122,22 +125,35 @@ export default function ScreensaverSettingsScreen() {
             <Text style={[styles.subLabel, styles.spaced]}>From</Text>
             <View style={styles.chipRow} accessibilityRole="radiogroup">
               {HOURS.map((h) =>
-                chip(hourLabel(h), settings.fromHour === h, () => void change({ fromHour: h }), `from-${h}`, 'First hour it may start')
+                chip(
+                  hourLabel(h),
+                  settings.fromHour === h,
+                  () => void change({ fromHour: h }),
+                  `from-${h}`,
+                  'First hour it may start',
+                  h === settings.toHour
+                )
               )}
             </View>
             <Text style={[styles.subLabel, styles.spaced]}>Until</Text>
             <View style={styles.chipRow} accessibilityRole="radiogroup">
               {HOURS.map((h) =>
-                chip(hourLabel(h), settings.toHour === h, () => void change({ toHour: h }), `to-${h}`, 'First hour it may not start')
+                chip(
+                  hourLabel(h),
+                  settings.toHour === h,
+                  () => void change({ toHour: h }),
+                  `to-${h}`,
+                  'First hour it may not start',
+                  h === settings.fromHour
+                )
               )}
             </View>
             <Text style={styles.hint}>
-              {settings.fromHour === settings.toHour
-                ? 'From and Until must differ.'
-                : settings.fromHour > settings.toHour
-                  ? `Runs overnight, from ${hourLabel(settings.fromHour)} to ${hourLabel(settings.toHour)} the next day.`
-                  : `Runs from ${hourLabel(settings.fromHour)} to ${hourLabel(settings.toHour)}.`}
+              {settings.fromHour > settings.toHour
+                ? `Runs overnight, from ${hourLabel(settings.fromHour)} to ${hourLabel(settings.toHour)} the next day.`
+                : `Runs from ${hourLabel(settings.fromHour)} to ${hourLabel(settings.toHour)}.`}
             </Text>
+            <Text style={styles.hint}>From and Until must differ, so the hour chosen for one is unavailable for the other.</Text>
           </>
         )}
 
@@ -200,6 +216,7 @@ const makeStyles = (colors: Palette) =>
       minHeight: 44,
       justifyContent: 'center',
     },
+    chipDisabled: { opacity: 0.35 },
     chipText: { fontSize: 14, fontWeight: '600', color: colors.textSecondary },
     button: { minHeight: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
     buttonText: { fontSize: 16, fontWeight: '700' },

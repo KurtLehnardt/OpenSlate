@@ -19,9 +19,46 @@ function run(events: IdleEvent[], config: IdleConfig = cfg(), from: IdleState = 
 }
 const ev = (type: IdleEvent['type'], at: number): IdleEvent => ({ type, at })
 
+function setup(config: IdleConfig = cfg()) {
+  let now = T0
+  let tick: (() => void) | null = null
+  let cleared = 0
+  const scheduler: IdleScheduler = {
+    setInterval: (fn) => {
+      tick = fn
+      return 'h'
+    },
+    clearInterval: () => {
+      cleared++
+      tick = null
+    },
+  }
+  let current = config
+  const store = createIdleStore({ now: () => now, getConfig: () => current, scheduler })
+  return {
+    store,
+    advance: (ms: number) => {
+      now += ms
+    },
+    fire: () => tick?.(),
+    setConfig: (c: IdleConfig) => {
+      current = c
+    },
+    cleared: () => cleared,
+  }
+}
+
 describe('reduceIdle: transitions', () => {
   it('starts active and shows nothing', () => {
-    expect(initialIdleState(T0)).toEqual({ lastActivityAt: T0, inBackground: false, idle: false, previewing: false, shown: false })
+    expect(initialIdleState(T0)).toEqual({
+      lastActivityAt: T0,
+      inBackground: false,
+      idle: false,
+      previewing: false,
+      shown: false,
+      keyboardUp: false,
+      keepAwake: false,
+    })
   })
 
   it('stays active before the timeout and goes idle at it (>=, not >)', () => {
@@ -86,8 +123,8 @@ describe('reduceIdle: transitions', () => {
   })
 
   it('returns the same object when a tick changes nothing', () => {
-    const s = initialIdleState(T0)
-    expect(reduceIdle(s, ev('tick', T0 + 1000), cfg())).toBe(s)
+    const s = reduceIdle(initialIdleState(T0), ev('tick', T0 + 1000), cfg()) // the first tick turns keepAwake on
+    expect(reduceIdle(s, ev('tick', T0 + 2000), cfg())).toBe(s)
   })
 })
 
@@ -146,6 +183,85 @@ describe('reduceIdle: background and foreground', () => {
   })
 })
 
+describe('reduceIdle: keyboard', () => {
+  it('never goes idle while the keyboard is up, however long it stays up', () => {
+    const s = run([ev('keyboardShow', T0 + MIN), ev('tick', T0 + 60 * MIN)])
+    expect(s).toMatchObject({ keyboardUp: true, idle: false, shown: false })
+  })
+
+  it('showing the keyboard is activity: the countdown restarts when it goes down', () => {
+    const s = run([ev('keyboardShow', T0 + MIN), ev('keyboardHide', T0 + 30 * MIN)])
+    expect(s).toMatchObject({ keyboardUp: false, lastActivityAt: T0 + 30 * MIN, shown: false })
+    expect(reduceIdle(s, ev('tick', T0 + 30 * MIN + 4 * MIN), cfg()).shown).toBe(false)
+    expect(reduceIdle(s, ev('tick', T0 + 30 * MIN + 5 * MIN), cfg()).shown).toBe(true)
+  })
+
+  it('touches and dismiss keep the keyboard flag as it is', () => {
+    const up = run([ev('keyboardShow', T0 + 1000)])
+    expect(reduceIdle(up, ev('touch', T0 + 2000), cfg()).keyboardUp).toBe(true)
+    expect(reduceIdle(up, ev('dismiss', T0 + 2000), cfg()).keyboardUp).toBe(true)
+  })
+
+  it('the keyboard showing takes a showing overlay down', () => {
+    const shown = run([ev('tick', T0 + 5 * MIN)])
+    expect(reduceIdle(shown, ev('keyboardShow', T0 + 6 * MIN), cfg())).toMatchObject({ shown: false, keyboardUp: true })
+  })
+
+  it('background and foreground reset the flag, so a missed hide event cannot block the screensaver for good', () => {
+    const up = run([ev('keyboardShow', T0 + 1000)])
+    expect(reduceIdle(up, ev('background', T0 + 2000), cfg()).keyboardUp).toBe(false)
+    const back = run([ev('keyboardShow', T0 + 1000), ev('background', T0 + 2000), ev('foreground', T0 + 3000)])
+    expect(back.keyboardUp).toBe(false)
+    expect(reduceIdle(back, ev('tick', T0 + 3000 + 5 * MIN), cfg()).shown).toBe(true)
+  })
+
+  it('keyboard events in the background do not clear the background flag', () => {
+    const s = run([ev('background', T0 + 1000), ev('keyboardShow', T0 + 2000), ev('keyboardHide', T0 + 3000)])
+    expect(s.inBackground).toBe(true)
+  })
+})
+
+describe('reduceIdle: keepAwake (iOS Auto-Lock would beat the idle timeout)', () => {
+  it('on while enabled, in the foreground and inside the allowed hours, whether or not idle', () => {
+    expect(run([ev('tick', T0 + 1000)]).keepAwake).toBe(true)
+    expect(run([ev('touch', T0 + 1000)]).keepAwake).toBe(true)
+    expect(run([ev('tick', T0 + 5 * MIN)]).keepAwake).toBe(true) // while the overlay shows
+  })
+
+  it('off while the screensaver is disabled', () => {
+    expect(run([ev('tick', T0 + 1000)], cfg({ timeoutMs: null })).keepAwake).toBe(false)
+  })
+
+  it('off outside the allowed hours, so the normal Auto-Lock runs', () => {
+    expect(run([ev('tick', T0 + 1000)], cfg({ allowed: false })).keepAwake).toBe(false)
+    const on = run([ev('tick', T0 + 1000)])
+    expect(reduceIdle(on, ev('tick', T0 + 2000), cfg({ allowed: false })).keepAwake).toBe(false)
+    expect(reduceIdle(on, ev('touch', T0 + 2000), cfg({ allowed: false })).keepAwake).toBe(false)
+  })
+
+  it('off in the background, back on when the app returns', () => {
+    const bg = run([ev('tick', T0 + 1000), ev('background', T0 + 2000)])
+    expect(bg.keepAwake).toBe(false)
+    expect(reduceIdle(bg, ev('foreground', T0 + 3000), cfg()).keepAwake).toBe(true)
+  })
+
+  it('a Preview does not keep the screen awake by itself', () => {
+    expect(run([ev('preview', T0 + 1000)], cfg({ timeoutMs: null })).keepAwake).toBe(false)
+  })
+
+  it('the store reports it, and a settings change applies on the next tick', () => {
+    const h = setup(cfg({ timeoutMs: null }))
+    h.store.dispatch('tick')
+    expect(h.store.getSnapshot().keepAwake).toBe(false)
+    h.setConfig(cfg())
+    h.store.dispatch('tick')
+    expect(h.store.getSnapshot().keepAwake).toBe(true)
+    h.setConfig(cfg({ allowed: false }))
+    h.store.dispatch('tick')
+    expect(h.store.getSnapshot().keepAwake).toBe(false)
+  })
+})
+
 describe('dismiss never blocks the next idle (web bug, PR #137)', () => {
   // The web kept a "dismissed" flag that was cleared only on an idle -> active
   // transition. A Preview is never idle, so after Preview -> dismiss the flag
@@ -198,52 +314,26 @@ describe('dismiss never blocks the next idle (web bug, PR #137)', () => {
 })
 
 describe('createIdleStore', () => {
-  function setup(config: IdleConfig = cfg()) {
-    let now = T0
-    let tick: (() => void) | null = null
-    let cleared = 0
-    const scheduler: IdleScheduler = {
-      setInterval: (fn) => {
-        tick = fn
-        return 'h'
-      },
-      clearInterval: () => {
-        cleared++
-        tick = null
-      },
-    }
-    let current = config
-    const store = createIdleStore({ now: () => now, getConfig: () => current, scheduler })
-    return {
-      store,
-      advance: (ms: number) => {
-        now += ms
-      },
-      fire: () => tick?.(),
-      setConfig: (c: IdleConfig) => {
-        current = c
-      },
-      cleared: () => cleared,
-    }
-  }
-
   it('notifies only when the snapshot changes, and the snapshot object is stable otherwise', () => {
     const h = setup()
     let calls = 0
     h.store.subscribe(() => calls++)
-    const first = h.store.getSnapshot()
     h.store.start()
+    h.advance(MIN)
+    h.fire() // the first tick turns keepAwake on
+    expect(calls).toBe(1)
+    const first = h.store.getSnapshot()
     h.advance(MIN)
     h.fire()
     h.store.dispatch('touch')
-    expect(calls).toBe(0)
+    expect(calls).toBe(1)
     expect(h.store.getSnapshot()).toBe(first)
     h.advance(5 * MIN)
     h.fire()
-    expect(calls).toBe(1)
-    expect(h.store.getSnapshot()).toEqual({ shown: true, previewing: false })
+    expect(calls).toBe(2)
+    expect(h.store.getSnapshot()).toEqual({ shown: true, previewing: false, keepAwake: true })
     h.fire() // nothing changed
-    expect(calls).toBe(1)
+    expect(calls).toBe(2)
   })
 
   it('the tick shows the overlay, a touch hides it, the next timeout shows it again', () => {
@@ -294,8 +384,8 @@ describe('createIdleStore', () => {
   it('preview and dismiss through the store', () => {
     const h = setup(cfg({ timeoutMs: null }))
     h.store.dispatch('preview')
-    expect(h.store.getSnapshot()).toEqual({ shown: true, previewing: true })
+    expect(h.store.getSnapshot()).toEqual({ shown: true, previewing: true, keepAwake: false })
     h.store.dispatch('dismiss')
-    expect(h.store.getSnapshot()).toEqual({ shown: false, previewing: false })
+    expect(h.store.getSnapshot()).toEqual({ shown: false, previewing: false, keepAwake: false })
   })
 })

@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useIdle } from '../../hooks/useIdle'
 import { useScreensaverSettings } from '../../hooks/useScreensaverSettings'
+import { overlayWiring } from '../../lib/screensaver/overlay'
 import { deviceTimeZone } from '../../lib/wallclock'
 import { Screensaver } from './Screensaver'
 
@@ -26,7 +27,8 @@ export function useScreensaver(): ScreensaverControls {
  * Limit: a React Native Modal is its own native window, so touches inside one
  * (the PIN prompt, a bottom sheet) may not reach this view. A PIN prompt is
  * short (it times out after a minute) and shorter than any idle timeout the
- * settings offer, so it cannot start the screensaver in practice.
+ * settings offer, so it cannot start the screensaver in practice. The
+ * screensaver overlay is itself such a Modal and dismisses itself.
  */
 export function ScreensaverProvider({ children }: { children: ReactNode }) {
   const { household } = useHousehold()
@@ -39,7 +41,7 @@ export function ScreensaverProvider({ children }: { children: ReactNode }) {
     <ScreensaverContext.Provider value={controls}>
       <View style={styles.root} {...touchCapture(idle.onTouch)}>
         {children}
-        {idle.shown && <Screensaver tz={tz} onDismiss={idle.dismiss} />}
+        {overlayWiring(idle).mounted && <Screensaver tz={tz} onDismiss={idle.dismiss} />}
       </View>
     </ScreensaverContext.Provider>
   )

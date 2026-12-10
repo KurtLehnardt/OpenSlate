@@ -28,6 +28,15 @@ export interface IdleState {
   previewing: boolean
   /** The overlay should be on screen: previewing, or idle inside the allowed hours. */
   shown: boolean
+  /** The on-screen keyboard is up: someone is typing, so nothing goes idle. */
+  keyboardUp: boolean
+  /**
+   * Hold the screen on (see lib/screensaver/keep-awake): the screensaver is
+   * enabled, the app is in the foreground and the hour is inside the allowed
+   * window. iOS Auto-Lock (2 minutes by default) would otherwise lock the
+   * screen before a 5 minute idle timeout could ever show the overlay.
+   */
+  keepAwake: boolean
 }
 
 export type IdleEvent =
@@ -37,6 +46,8 @@ export type IdleEvent =
   | { type: 'tick'; at: number }
   | { type: 'dismiss'; at: number }
   | { type: 'preview'; at: number }
+  | { type: 'keyboardShow'; at: number }
+  | { type: 'keyboardHide'; at: number }
 
 export interface IdleConfig {
   /** null: the screensaver is off, nothing goes idle. */
@@ -46,12 +57,28 @@ export interface IdleConfig {
 }
 
 export function initialIdleState(at: number): IdleState {
-  return { lastActivityAt: at, inBackground: false, idle: false, previewing: false, shown: false }
+  return {
+    lastActivityAt: at,
+    inBackground: false,
+    idle: false,
+    previewing: false,
+    shown: false,
+    keyboardUp: false,
+    keepAwake: false,
+  }
 }
 
 /** The state after the user did something at `at`: a fresh idle countdown, nothing shown. */
-function active(at: number, inBackground: boolean): IdleState {
-  return { lastActivityAt: at, inBackground, idle: false, previewing: false, shown: false }
+function active(at: number, inBackground: boolean, keyboardUp: boolean): IdleState {
+  return {
+    lastActivityAt: at,
+    inBackground,
+    idle: false,
+    previewing: false,
+    shown: false,
+    keyboardUp,
+    keepAwake: false,
+  }
 }
 
 /**
@@ -61,10 +88,19 @@ function active(at: number, inBackground: boolean): IdleState {
  */
 function evaluate(state: IdleState, at: number, config: IdleConfig): IdleState {
   const lastActivityAt = Math.min(state.lastActivityAt, at)
-  const idle = !state.inBackground && config.timeoutMs !== null && at - lastActivityAt >= config.timeoutMs
+  const idle =
+    !state.inBackground && !state.keyboardUp && config.timeoutMs !== null && at - lastActivityAt >= config.timeoutMs
   const shown = !state.inBackground && (state.previewing || (idle && config.allowed))
-  if (lastActivityAt === state.lastActivityAt && idle === state.idle && shown === state.shown) return state
-  return { ...state, lastActivityAt, idle, shown }
+  const keepAwake = !state.inBackground && config.timeoutMs !== null && config.allowed
+  if (
+    lastActivityAt === state.lastActivityAt &&
+    idle === state.idle &&
+    shown === state.shown &&
+    keepAwake === state.keepAwake
+  ) {
+    return state
+  }
+  return { ...state, lastActivityAt, idle, shown, keepAwake }
 }
 
 export function reduceIdle(state: IdleState, event: IdleEvent, config: IdleConfig): IdleState {
@@ -73,13 +109,21 @@ export function reduceIdle(state: IdleState, event: IdleEvent, config: IdleConfi
     case 'dismiss':
       // The same transition on purpose. A touch that lands while the app is in the background (possible during a
       // transition) must not clear that flag: only 'foreground' does.
-      return active(event.at, state.inBackground)
+      return evaluate(active(event.at, state.inBackground, state.keyboardUp), event.at, config)
     case 'foreground':
-      // Coming back counts as activity: the iPad was woken by someone.
-      return active(event.at, false)
+      // Coming back counts as activity: the iPad was woken by someone. The keyboard flag restarts from "down":
+      // iOS hides the keyboard when the app goes away, and a flag that missed its hide event would block the
+      // screensaver for good.
+      return evaluate(active(event.at, false, false), event.at, config)
     case 'background':
       // Nothing runs, nothing shows. A Preview does not survive a trip to the background.
-      return active(event.at, true)
+      return evaluate(active(event.at, true, false), event.at, config)
+    case 'keyboardShow':
+      // Typing is activity, and while the keyboard is up nothing goes idle (a long reply to a task or a recipe
+      // can run past the timeout with no touch at all).
+      return evaluate(active(event.at, state.inBackground, true), event.at, config)
+    case 'keyboardHide':
+      return evaluate(active(event.at, state.inBackground, false), event.at, config)
     case 'preview':
       if (state.inBackground) return state
       return evaluate({ ...state, previewing: true }, event.at, config)
@@ -112,6 +156,8 @@ export interface IdleStoreOptions {
 export interface IdleSnapshot {
   shown: boolean
   previewing: boolean
+  /** Keep the screen on (see IdleState.keepAwake). */
+  keepAwake: boolean
 }
 
 export interface IdleStore {
@@ -132,15 +178,19 @@ export function createIdleStore(options: IdleStoreOptions): IdleStore {
   const scheduler = options.scheduler ?? defaultScheduler
   const tickMs = options.tickMs ?? IDLE_TICK_MS
   let state = initialIdleState(options.now())
-  let snapshot: IdleSnapshot = { shown: false, previewing: false }
+  let snapshot: IdleSnapshot = { shown: false, previewing: false, keepAwake: false }
   let handle: unknown = null
   const listeners = new Set<() => void>()
 
   function dispatch(type: IdleEvent['type']) {
     const at = options.now()
     state = reduceIdle(state, { type, at }, options.getConfig(at))
-    if (state.shown !== snapshot.shown || state.previewing !== snapshot.previewing) {
-      snapshot = { shown: state.shown, previewing: state.previewing }
+    if (
+      state.shown !== snapshot.shown ||
+      state.previewing !== snapshot.previewing ||
+      state.keepAwake !== snapshot.keepAwake
+    ) {
+      snapshot = { shown: state.shown, previewing: state.previewing, keepAwake: state.keepAwake }
       listeners.forEach((l) => l())
     }
   }

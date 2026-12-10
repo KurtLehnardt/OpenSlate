@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Pressable, StyleSheet, Text } from 'react-native'
+import { AccessibilityInfo, Modal, Pressable, StyleSheet, Text } from 'react-native'
+import { setStatusBarHidden } from 'expo-status-bar'
 import { useAppTheme, type Palette } from '../../theme'
 import { formatClock, msToNextMinute } from '../../lib/screensaver/clock'
+import { SCREENSAVER_MODAL_PROPS, overlayAnnouncement } from '../../lib/screensaver/overlay'
 
 interface ScreensaverProps {
   /** The household timezone: the clock and date are shown in it. */
@@ -16,11 +18,13 @@ interface ScreensaverProps {
  * photo layer behind the clock) instead of replacing it. For now it is a
  * large clock and the date on a black screen.
  *
- * Mounted by ScreensaverProvider only while the idle store says "shown". The
- * idle store handles the touch itself (it listens at the root and hides the
- * overlay on the first touch), so the tap never reaches the screen below:
- * nothing underneath saw the touch start. onPress is for accessibility
- * activation, which produces no touch events.
+ * Mounted by ScreensaverProvider only while the idle store says "shown". It is
+ * a transparent over-full-screen Modal so it sits above sheets and the PIN
+ * prompt (lib/screensaver/overlay.ts). A Modal is a separate native window:
+ * the root touch listener never sees touches in it, so the overlay dismisses
+ * itself. The tap that dismisses it begins in this window, so nothing below
+ * sees it. While it shows the status bar is hidden, VoiceOver is told once,
+ * and accessibilityViewIsModal keeps VoiceOver inside it.
  */
 export function Screensaver({ tz, onDismiss }: ScreensaverProps) {
   const { colors } = useAppTheme()
@@ -35,22 +39,42 @@ export function Screensaver({ tz, onDismiss }: ScreensaverProps) {
 
   const { time, date } = formatClock(now, tz)
 
+  // Hide the status bar for as long as the overlay is mounted.
+  useEffect(() => {
+    setStatusBarHidden(true, 'fade')
+    return () => setStatusBarHidden(false, 'fade')
+  }, [])
+
+  // Announce once, when it appears (the text is read from the first render, not each minute).
+  useEffect(() => {
+    AccessibilityInfo.announceForAccessibility(overlayAnnouncement(time, date))
+  }, [])
+
   return (
-    <Pressable
-      style={styles.overlay}
-      onPress={onDismiss}
-      accessibilityRole="button"
-      accessibilityLabel={`Screensaver. ${time}, ${date}`}
-      accessibilityHint="Double tap to dismiss"
-      testID="screensaver-overlay"
+    <Modal
+      {...SCREENSAVER_MODAL_PROPS}
+      supportedOrientations={[...SCREENSAVER_MODAL_PROPS.supportedOrientations]}
+      visible
+      onRequestClose={onDismiss}
     >
-      <Text style={styles.time} adjustsFontSizeToFit numberOfLines={1}>
-        {time}
-      </Text>
-      <Text style={styles.date} numberOfLines={1}>
-        {date}
-      </Text>
-    </Pressable>
+      <Pressable
+        style={styles.overlay}
+        onPress={onDismiss}
+        onTouchEnd={onDismiss}
+        accessibilityViewIsModal
+        accessibilityRole="button"
+        accessibilityLabel={`Screensaver. ${time}, ${date}`}
+        accessibilityHint="Double tap to dismiss"
+        testID="screensaver-overlay"
+      >
+        <Text style={styles.time} adjustsFontSizeToFit numberOfLines={1}>
+          {time}
+        </Text>
+        <Text style={styles.date} numberOfLines={1}>
+          {date}
+        </Text>
+      </Pressable>
+    </Modal>
   )
 }
 
@@ -59,9 +83,7 @@ export function Screensaver({ tz, onDismiss }: ScreensaverProps) {
 const makeStyles = (colors: Palette) =>
   StyleSheet.create({
     overlay: {
-      ...StyleSheet.absoluteFillObject,
-      zIndex: 1000,
-      elevation: 1000,
+      flex: 1,
       backgroundColor: colors.black,
       alignItems: 'center',
       justifyContent: 'center',
