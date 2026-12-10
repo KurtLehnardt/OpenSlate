@@ -66,7 +66,8 @@ describe('the sheet and applyMealPlan together', () => {
     await repos.meals.upsertSlot({ household_id: 'h1', date: '2026-12-09', meal_type: 'dinner', title: 'Leftovers', recipe_id: null })
     await repos.meals.upsertSlot({ household_id: 'h1', date: '2026-12-10', meal_type: 'dinner', title: 'Soup', recipe_id: 'soup' })
     const d = await load()
-    let s = plannedState(d, initialState(initialOptions(START, 'groc')))
+    // Leave out stock, so the planner cannot pick Soup again and the replace is certain.
+    let s = plannedState(d, initialState({ ...initialOptions(START, 'groc'), excludeIngredients: ['stock'] }))
     // open Thursday's soup so the plan may replace it
     const thu = slotKey('2026-12-10', 'dinner')
     s = reviewReducer(s, { type: 'toggleOpen', key: thu })
@@ -83,17 +84,41 @@ describe('the sheet and applyMealPlan together', () => {
     expect(titles.get('2026-12-08')).toBe('Chili')
     expect(titles.get('2026-12-09')).toBe('Leftovers')
     expect(titles.size).toBe(7)
-    expect(res.summary.meals.skipped).toBe(2) // the two kept meals are locked in the assembled plan
-    // the thursday slot was opened: it is replaced or, when the plan picks soup again, unchanged
+    // Two kept meals (Chili, Leftovers) are skipped as locked; Thursday's opened Soup is replaced; the other four days are new.
+    expect(res.summary.meals).toEqual({ created: 4, replaced: 1, unchanged: 0, skipped: 2 })
     const thuSlot = res.summary.slots.find((x) => x.date === '2026-12-10')!
-    expect(['replaced', 'unchanged']).toContain(thuSlot.status)
-    if (thuSlot.status === 'replaced') expect(thuSlot.previousTitle).toBe('Soup')
+    expect(thuSlot).toMatchObject({ status: 'replaced', previousTitle: 'Soup', previousRecipeId: 'soup' })
+    expect(thuSlot.recipeId).not.toBe('soup')
+    expect(titles.get('2026-12-10')).toBe(thuSlot.title)
+    expect(titles.get('2026-12-10')).not.toBe('Soup')
+    expect(formatSummary(res.summary).replaced).toEqual([`Thu 10 dinner: ${thuSlot.title} replaced Soup`])
 
     // what the preview promised is what was written
     const written = (await repos.listItems.list('groc')).map((i) => i.text).sort()
     expect(written).toEqual([...preview.additions].sort())
     const text = formatSummary(res.summary, 'Groceries')
     expect(text.groceries).toBe(`${written.length} ${written.length === 1 ? 'item' : 'items'} added to Groceries`)
+  })
+
+  it('keeps a meal the user cancelled replacing: the sheet opened again has no Replace left', async () => {
+    await repos.meals.upsertSlot({ household_id: 'h1', date: '2026-12-10', meal_type: 'dinner', title: 'Soup', recipe_id: 'soup' })
+    const d = await load()
+    let s = plannedState(d, initialState({ ...initialOptions(START, 'groc'), excludeIngredients: ['stock'] }))
+    s = reviewReducer(s, { type: 'toggleOpen', key: slotKey('2026-12-10', 'dinner') })
+    s = plannedState(d, s)
+    // cancel and reopen
+    s = plannedState(d, reviewReducer(s, { type: 'open', startDate: START }))
+    s = { ...s, options: { ...s.options, listId: 'groc', excludeIngredients: ['stock'] } }
+    s = plannedState(d, s)
+    const plan = assemblePlan(s, d)!
+    const opts = buildApplyOptions(s, plan, d)
+    expect(opts.replace).toBeUndefined()
+    const res = await applyMealPlan(plan, { repos, ...opts })
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.summary.meals).toMatchObject({ replaced: 0, skipped: 1 })
+    const thu = (await repos.meals.listRange('h1', '2026-12-10', '2026-12-10'))[0]
+    expect(thu).toMatchObject({ title: 'Soup', recipe_id: 'soup' })
   })
 
   it('never writes a skipped slot and writes pinned proposals', async () => {
