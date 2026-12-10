@@ -203,6 +203,27 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-web-browser',
     [
       /**
+       * Photos screen (issue #176). Adding this plugin needs a native rebuild.
+       *
+       * Photos are picked with the system picker, which shows only what the
+       * user chooses, and are copied into the app's own storage. The strings
+       * below are what iOS shows when it asks for access to the photo library.
+       * The app does not take pictures: the camera string exists because the
+       * picker module can offer the camera, and iOS requires the text for any
+       * app that links that code. The microphone is declared unused (false) so
+       * no microphone string or Android permission is added.
+       */
+      'expo-image-picker',
+      {
+        photosPermission:
+          'OpenSlate reads the photos you choose so it can copy them into its albums on this iPad. They stay on the iPad and are never uploaded.',
+        cameraPermission:
+          'OpenSlate does not use the camera. iOS requires this text because the photo picker the app uses can offer the camera.',
+        microphonePermission: false,
+      },
+    ],
+    [
+      /**
        * Splash via the config plugin (the legacy top-level `splash` key used the
        * 1024x1024 splash-icon.png at resizeMode 'contain', which scaled with the
        * screen and looked oversized on iPad). A centred

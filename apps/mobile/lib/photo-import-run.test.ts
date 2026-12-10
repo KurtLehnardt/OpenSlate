@@ -119,7 +119,7 @@ describe('runPhotoImport', () => {
       householdId: 'h1',
       albumId: null,
       onProgress: (d) => void (done = d),
-      isCancelled: () => done >= 2,
+      isCancelled: () => done >= 1, // progress reports the index that just started
     })
     expect(r).toMatchObject({ imported: 2, total: 5, cancelled: true })
     expect(await repos.media.list('h1')).toHaveLength(2)

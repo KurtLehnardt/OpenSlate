@@ -69,8 +69,11 @@ The database is a SQLite file named `openslate.db` in the app's private storage,
 |---|---|---|
 | Notifications | Local reminders and the daily task summary | Only when you turn a notification option on |
 | Face ID | Confirm it is you for "Forgot PIN?" | Only when you tap "Forgot PIN?" |
+| Photo library | Choose photos to add to an album on the Photos screen | Only when you tap "Add photos". The iOS picker shows only what you choose |
 
-The app does not use your location, camera, photo library, microphone, contacts, device calendar, health data, or advertising identifier, and it does not ask for those permissions. Choosing a backup file to restore, or a picture for a reward, uses the iOS file picker, which gives the app only the file you pick.
+The app does not use your location, camera, microphone, contacts, device calendar, health data, or advertising identifier, and it does not ask for those permissions. The app does not take pictures. The camera permission text is in the app only because the photo picker it uses can offer the camera, and the app never opens the camera. Choosing a backup file to restore, or a picture for a reward, uses the iOS file picker, which gives the app only the file you pick.
+
+The app uses your photo library only when you tap "Add photos" on the Photos screen. The iOS picker shows the photos you choose, and the app copies only those into its own storage on the device. The app does not read the rest of your library, and the copies stay on the device. They are never uploaded. If you turn the permission off in iOS Settings, the app cannot add photos, and the photos already added stay in the app.
 
 ### What the app sends over the network
 
@@ -136,7 +139,7 @@ These do **not** exist in the current app and nothing in this policy covers them
 - Grocery and delivery providers you connect, such as Kroger, and the shopping cart feature (labels [`kroger`](https://github.com/KurtLehnardt/OpenSlate/issues?q=is%3Aissue+is%3Aopen+label%3Akroger) and [`cart`](https://github.com/KurtLehnardt/OpenSlate/issues?q=is%3Aissue+is%3Aopen+label%3Acart)).
 - Calendar sync with Apple Calendar, Google and other calendars ([#97](https://github.com/KurtLehnardt/OpenSlate/issues/97)). This would add a calendar permission.
 - Optional sync to a Supabase project that you run yourself.
-- Anything that needs the camera or photo library (for example profile pictures) would add those permissions.
+- Anything that needs the camera (for example taking a photo in the app), or reads the photo library for another purpose such as profile pictures, would add to the permissions above.
 
 ---
 
@@ -237,7 +240,7 @@ This policy is only true while the code matches it. Revisit it, in the same pull
 - [ ] Cart feature ([`cart` issues](https://github.com/KurtLehnardt/OpenSlate/issues?q=is%3Aissue+is%3Aopen+label%3Acart)): same as above, plus the disclosure shown before the first send.
 - [ ] Calendar sync ([#97](https://github.com/KurtLehnardt/OpenSlate/issues/97)): add the calendar permission and its reason, say what is read and written, and which accounts.
 - [ ] Optional sync to the user's own Supabase project: say what is uploaded, that it goes to the user's project and not to the developer, and how to turn it off and delete it.
-- [ ] Photo library or camera (for example profile pictures): add the permission, its reason, and where the files are stored.
+- [ ] Camera, or the photo library for any purpose other than adding photos to albums (for example profile pictures): add the permission, its reason, and where the files are stored.
 - [ ] Any analytics, crash reporting, advertising or remote push: this policy's "no analytics" and "no remote push" statements become false. Update it first.
 - [ ] Any new place the app stores data off the device, or any new Keychain item.
 - [ ] Update `apps/mobile/store/data-safety.md` and the App Store privacy answers to match.
