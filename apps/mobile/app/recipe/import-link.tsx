@@ -25,6 +25,8 @@ export default function ImportLinkScreen() {
   const [error, setError] = useState<string | null>(null)
   const canContinue = url.trim().length > 0 && !busy
   const continued = useRef(false)
+  // Set at once on the first tap, before React re-renders, so a double tap starts one fetch.
+  const running = useRef(false)
   const mounted = useRef(true)
   const controller = useRef<AbortController | null>(null)
 
@@ -39,7 +41,7 @@ export default function ImportLinkScreen() {
   )
 
   const handleContinue = async () => {
-    if (!canContinue) return
+    if (!canContinue || running.current) return
     const typed = normalizeWebUrlInput(url)
     // The same check the fetch makes, so a bad address answers at once.
     const check = checkWebUrl(typed)
@@ -48,10 +50,12 @@ export default function ImportLinkScreen() {
       return
     }
     setError(null)
+    running.current = true
     setBusy(true)
     const ac = new AbortController()
     controller.current = ac
     const result = await importRecipeFromLink(typed, ac.signal)
+    running.current = false
     if (!mounted.current) return
     controller.current = null
     setBusy(false)

@@ -294,6 +294,31 @@ describe('fetchRecipePage', () => {
     expect(decodeUtf8(new Uint8Array(0))).toBe('')
   })
 
+  it('a missing content type is decided by looking for html', async () => {
+    const page = (body: string) => async () => resp(200, {}, body)
+    expect((await fetchRecipePage('https://example.com/a', opts(page(RECIPE_HTML)))).ok).toBe(true)
+    expect((await fetchRecipePage('https://example.com/a', opts(page('<!DOCTYPE HTML><p>hi</p>')))).ok).toBe(true)
+    expect(await fetchRecipePage('https://example.com/a', opts(page('%PDF-1.7 binary')))).toMatchObject({ ok: false, error: 'not_a_recipe' })
+    expect(await fetchRecipePage('https://example.com/a', opts(page('{"a":1}')))).toMatchObject({ ok: false, error: 'not_a_recipe' })
+  })
+
+  it('says so when a redirect goes to http or another refused address', async () => {
+    const to = (loc: string) => async () => resp(302, { location: loc })
+    const http = await fetchRecipePage('https://example.com/a', opts(to('http://example.com/b')))
+    expect(http).toMatchObject({ ok: false, error: 'bad_url' })
+    expect(!http.ok && http.message).toMatch(/redirected to an insecure \(http\) address/)
+    const local = await fetchRecipePage('https://example.com/a', opts(to('https://intranet.local/b')))
+    expect(!local.ok && local.message).toMatch(/redirected to an address that cannot be imported/)
+    const direct = await fetchRecipePage('http://example.com/a', opts(to('/b')))
+    expect(!direct.ok && direct.message).toBe('Only secure (https) links can be imported.')
+  })
+
+  it('a query-only redirect keeps the path', async () => {
+    const f = vi.fn<PageFetch>(async (url) => (url === 'https://example.com/p/q' ? resp(302, { location: '?page=2' }) : html200()))
+    const r = await fetchRecipePage('https://example.com/p/q', opts(f))
+    expect(r).toMatchObject({ ok: true, finalUrl: 'https://example.com/p/q?page=2' })
+  })
+
   it('never throws on odd responses', async () => {
     const r = await fetchRecipePage('https://example.com/a', opts(async () => ({ status: 200, headers: { get: () => 'text/html' } })))
     expect(r.ok).toBe(true)

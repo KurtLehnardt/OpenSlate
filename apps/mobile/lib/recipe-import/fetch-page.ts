@@ -102,6 +102,12 @@ export function looksLikeLoginUrl(url: string): boolean {
   return LOGIN_PATH.test(path)
 }
 
+/** For a response with no Content-Type: does the start of the body look like an HTML page? */
+export function looksLikeHtml(bytes: Uint8Array): boolean {
+  const head = latin1(bytes.subarray(0, 1024)).toLowerCase()
+  return head.indexOf('<html') >= 0 || head.indexOf('<!doctype html') >= 0 || head.indexOf('<head') >= 0 || head.indexOf('<body') >= 0
+}
+
 function isHtmlType(contentType: string | null): boolean {
   if (!contentType) return false
   const t = contentType.split(';')[0].trim().toLowerCase()
@@ -159,7 +165,31 @@ function latin1(bytes: Uint8Array): string {
   return out.join('')
 }
 
-/** Bytes to text by the declared charset: UTF-8 (default), or Latin-1 / Windows-1252 as a byte per character. */
+/** Windows-1252 characters for bytes 0x80 to 0x9F (the rest of the range is C1 controls in Latin-1). U+FFFD where undefined. */
+const CP1252_HIGH = [
+  0x20ac, 0xfffd, 0x201a, 0x0192, 0x201e, 0x2026, 0x2020, 0x2021, 0x02c6, 0x2030, 0x0160, 0x2039, 0x0152, 0xfffd, 0x017d, 0xfffd,
+  0xfffd, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2013, 0x2014, 0x02dc, 0x2122, 0x0161, 0x203a, 0x0153, 0xfffd, 0x017e, 0x0178,
+]
+/** ISO 8859-15 differs from Latin-1 at eight positions. */
+const LATIN9: Record<number, number> = { 0xa4: 0x20ac, 0xa6: 0x0160, 0xa8: 0x0161, 0xb4: 0x017d, 0xb8: 0x017e, 0xbc: 0x0152, 0xbd: 0x0153, 0xbe: 0x0178 }
+
+/** Windows-1252 (what browsers use for the "iso-8859-1" and "latin1" labels), or ISO 8859-15. */
+function decodeSingleByte(bytes: Uint8Array, latin9: boolean): string {
+  const out: string[] = []
+  for (let i = 0; i < bytes.length; i += 4000) {
+    const codes: number[] = []
+    const end = Math.min(bytes.length, i + 4000)
+    for (let k = i; k < end; k++) {
+      const b = bytes[k]
+      if (latin9) codes.push(LATIN9[b] ?? b)
+      else codes.push(b >= 0x80 && b <= 0x9f ? CP1252_HIGH[b - 0x80] : b)
+    }
+    out.push(String.fromCharCode.apply(null, codes))
+  }
+  return out.join('')
+}
+
+/** Bytes to text by the declared charset: UTF-8 (default), or Windows-1252 and ISO 8859-15 as a byte per character. */
 export function decodePage(bytes: Uint8Array, contentType: string | null): string {
   let cs = charsetOf(contentType)
   if (!cs) {
@@ -168,7 +198,8 @@ export function decodePage(bytes: Uint8Array, contentType: string | null): strin
     const m = /charset\s*=\s*["']?([a-z0-9_.:-]{1,40})/.exec(head)
     cs = m ? m[1] : ''
   }
-  if (cs === 'iso-8859-1' || cs === 'latin1' || cs === 'windows-1252' || cs === 'iso-8859-15' || cs === 'us-ascii') return latin1(bytes)
+  if (cs === 'iso-8859-15' || cs === 'latin9') return decodeSingleByte(bytes, true)
+  if (cs === 'iso-8859-1' || cs === 'latin1' || cs === 'windows-1252' || cs === 'cp1252' || cs === 'us-ascii') return decodeSingleByte(bytes, false)
   const TD = (globalThis as { TextDecoder?: new (label?: string) => { decode(b: Uint8Array): string } }).TextDecoder
   if (TD) {
     try {
@@ -263,7 +294,13 @@ export async function fetchRecipePage(rawUrl: string, options: FetchPageOptions)
     let current = normalizeWebUrlInput(rawUrl)
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
       const check = checkWebUrl(current)
-      if (!check.ok) return fail(check.reason, check.message)
+      if (!check.ok) {
+        if (hop > 0 && check.reason === 'bad_url') {
+          const insecure = /^http:/i.test(current)
+          return fail('bad_url', insecure ? 'That site redirected to an insecure (http) address. Only secure (https) links can be imported.' : `That site redirected to an address that cannot be imported. ${check.message}`)
+        }
+        return fail(check.reason, check.message)
+      }
       if (hop > 0 && looksLikeLoginUrl(check.url)) return fail('needs_login')
       let resp: PageResponse
       try {
@@ -299,7 +336,9 @@ export async function fetchRecipePage(rawUrl: string, options: FetchPageOptions)
       if (status === 403 || status === 429) return fail('blocked')
       if (status < 200 || status >= 300 || status === 204) return fail('unavailable')
       const type = resp.headers.get('content-type')
-      if (!isHtmlType(type)) {
+      // No content type at all: decide from the first bytes below. Any other non-HTML type is refused now.
+      const noType = !type || type.trim() === ''
+      if (!noType && !isHtmlType(type)) {
         try {
           await resp.body?.getReader().cancel('not html')
         } catch {
@@ -314,6 +353,7 @@ export async function fetchRecipePage(rawUrl: string, options: FetchPageOptions)
         return controller.signal.aborted ? fail(timedOut ? 'timeout' : 'cancelled') : fail('offline')
       }
       if (bytes === 'too_large') return fail('too_large')
+      if (noType && !looksLikeHtml(bytes)) return fail('not_a_recipe', 'That link is not a web page, so no recipe could be read.')
       if (controller.signal.aborted) return fail(timedOut ? 'timeout' : 'cancelled')
       return { ok: true, html: decodePage(bytes, type), finalUrl: check.url, redirects: hop }
     }
