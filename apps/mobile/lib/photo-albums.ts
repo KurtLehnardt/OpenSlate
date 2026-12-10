@@ -94,10 +94,10 @@ export function photoDeleteMessage(count: number): { title: string; message: str
   }
 }
 
-/** Shown on the Photos screen wherever backups are explained (#175 copy requirements). */
+/** Shown on the Photos screen wherever backups are explained (issue 175 copy requirements; the Include photos option is issue 207). */
 export const PHOTOS_STAY_NOTE = 'Photos stay on this iPad. They are never uploaded.'
 export const PHOTOS_BACKUP_NOTE =
-  'Backup files do not include the photos yet, only the albums, captions, dates and file names (see issue #207). ' +
+  'Backup files do not include the photos yet, only the albums, captions, dates and file names, until an Include photos option is added. ' +
   `Restoring an older backup keeps photos it does not list for ${MEDIA_TRASH_DAYS} days, in case you restore a newer one.`
 
 export const PHOTO_MISSING_LABEL = 'Photo not on this iPad'
@@ -113,11 +113,15 @@ export interface GridLayout {
   size: number
 }
 
-/** Square thumbnails filling `width` (the list's width), MIN_THUMB or larger. */
+/**
+ * Square thumbnails filling `width` (the list's width), minThumb or larger.
+ * Each cell carries gap / 2 of margin on every side, so a row is
+ * columns * (size + gap) wide and never overflows.
+ */
 export function photoGridLayout(width: number, minThumb = MIN_THUMB, gap = GRID_GAP): GridLayout {
-  const w = Number.isFinite(width) && width > 0 ? width : minThumb
-  const columns = getColumns(w, minThumb, 8, gap)
-  return { columns, size: Math.max(1, Math.floor((w - gap * (columns - 1)) / columns)) }
+  const w = Number.isFinite(width) && width > 0 ? width : minThumb + gap
+  const columns = Math.min(8, Math.max(1, Math.floor(w / (minThumb + gap))))
+  return { columns, size: Math.max(1, Math.floor(w / columns - gap)) }
 }
 
 /** Album cards per row (cover plus title and count). */
