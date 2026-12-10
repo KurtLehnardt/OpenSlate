@@ -17,6 +17,7 @@ import {
   type PlanSlot,
 } from '../meal-planner'
 import { findHermes, runInHermes } from './fixtures/hermes-harness'
+import { perfBudget, timeMedian } from './perf-budget'
 import { generatePantry, generateRecipes, PANTRY, RECIPES } from './fixtures/meal-planner-fixtures'
 
 // 2026-12-07 is a Monday.
@@ -707,23 +708,20 @@ describe('properties over random inputs', () => {
 })
 
 describe('performance', () => {
-  it('500 recipes x 60 slots plan in under 100 ms on Node (best of 3, no parse cache)', () => {
+  it('500 recipes x 60 slots plan in under 100 ms on Node (median of 5, no parse cache)', () => {
     const recipes = generateRecipes(500)
     const pantry = generatePantry(60)
     const input: PlanInput = { recipes, pantry, startDate: '2026-12-07', endDate: '2026-12-26', slots: ['breakfast', 'lunch', 'dinner'], householdSize: 4, seed: 'perf' }
     expect(dateRange(input.startDate, input.endDate).length * 3).toBe(60)
-    let best = Infinity
     let plan!: MealPlan
-    for (let i = 0; i < 3; i++) {
+    const median = timeMedian(() => {
       // Fresh recipe objects each run so nothing is cached between runs.
-      const t = performance.now()
       plan = planMeals({ ...input, recipes: recipes.map((r) => ({ ...r })) })
-      best = Math.min(best, performance.now() - t)
-    }
-    console.info(`planMeals 500 recipes x 60 slots: best of 3 = ${best.toFixed(1)} ms`)
+    }, 5)
+    console.info(`planMeals 500 recipes x 60 slots: median of 5 = ${median.toFixed(1)} ms`)
     expect(plan.slots).toHaveLength(60)
     expect(plan.slots.every((s) => s.source === 'planned')).toBe(true)
-    expect(best).toBeLessThan(100)
+    expect(median).toBeLessThan(perfBudget(100))
   })
 
   it('a warm parse cache makes a reroll faster', () => {
@@ -731,14 +729,12 @@ describe('performance', () => {
     const input: PlanInput = { recipes, pantry: generatePantry(60), startDate: '2026-12-07', endDate: '2026-12-26', slots: ['breakfast', 'lunch', 'dinner'], householdSize: 4, seed: 1 }
     const parseCache = createParseCache()
     planMeals({ ...input, options: { parseCache } })
-    let best = Infinity
-    for (let i = 0; i < 3; i++) {
-      const t = performance.now()
-      planMeals({ ...input, seed: i + 2, options: { parseCache } })
-      best = Math.min(best, performance.now() - t)
-    }
-    console.info(`planMeals reroll with warm parse cache: best of 3 = ${best.toFixed(1)} ms`)
-    expect(best).toBeLessThan(100)
+    let seed = 1
+    const median = timeMedian(() => {
+      planMeals({ ...input, seed: ++seed, options: { parseCache } })
+    }, 5)
+    console.info(`planMeals reroll with warm parse cache: median of 5 = ${median.toFixed(1)} ms`)
+    expect(median).toBeLessThan(perfBudget(100))
   })
 })
 
@@ -1136,6 +1132,6 @@ describe.skipIf(!hermes)('Hermes engine (the VM the Expo app runs)', () => {
   it('plans 200 recipes x 28 slots with a warm parse cache in well under 100 ms (budget 50 ms on a laptop)', () => {
     const run = runInHermes(hermes!, planInput(200, 7), 3)
     console.info(`Hermes, 200 recipes x 28 slots: cold ${run.coldMs} ms, warm parse cache ${run.warmMs} ms`)
-    expect(run.warmMs).toBeLessThan(100)
+    expect(run.warmMs).toBeLessThan(perfBudget(100))
   }, 120_000)
 })

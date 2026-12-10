@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { perfBudget, timeMedian } from './perf-budget'
 import {
   addMeasure,
   canonicalUnit,
@@ -609,10 +610,11 @@ describe('properties', () => {
     const lines = REALISTIC
     for (const l of lines) parseIngredientLine(l) // warm up
     const rounds = 20
-    const start = performance.now()
-    for (let i = 0; i < rounds; i++) for (const l of lines) ingredientKey(l)
-    const perLine = (performance.now() - start) / (rounds * lines.length)
-    expect(perLine).toBeLessThan(1)
+    const total = timeMedian(() => {
+      for (let i = 0; i < rounds; i++) for (const l of lines) ingredientKey(l)
+    }, 5)
+    const perLine = total / (rounds * lines.length)
+    expect(perLine).toBeLessThan(perfBudget(1))
   })
 
   it.each([10 * 1024, 100 * 1024])('has no catastrophic backtracking on %i-char adversarial input', (size) => {
@@ -627,16 +629,16 @@ describe('properties', () => {
       `1 cup a${fill('-')}a`, `eggs ${fill(' ')}x2`, `${fill('a')}s`, `${fill('half ')}and half`,
     ]
     for (const line of adversarial) {
-      const start = performance.now()
-      parseIngredientLine(line)
-      parseIngredientLine(line, { ocrRepair: true })
-      ingredientMatchKey(line)
-      ingredientStorageKey(line)
-      normalizeIngredientName(line)
-      canonicalUnit(line)
-      pantryCoversIngredient(line, line)
-      const ms = performance.now() - start
-      expect(ms, JSON.stringify(line.slice(0, 12))).toBeLessThan(50)
+      const ms = timeMedian(() => {
+        parseIngredientLine(line)
+        parseIngredientLine(line, { ocrRepair: true })
+        ingredientMatchKey(line)
+        ingredientStorageKey(line)
+        normalizeIngredientName(line)
+        canonicalUnit(line)
+        pantryCoversIngredient(line, line)
+      }, 3)
+      expect(ms, JSON.stringify(line.slice(0, 12))).toBeLessThan(perfBudget(50))
     }
   })
 
@@ -1062,11 +1064,13 @@ describe('isSectionHeader', () => {
   })
 
   it('is fast on adversarial lines', () => {
-    const t = performance.now()
-    for (const line of [' '.repeat(100_000) + 'x', ':'.repeat(100_000), '*'.repeat(100_000), '- '.repeat(50_000), `for ${'a '.repeat(50_000)}`]) {
-      isSectionHeader(line)
-      parseIngredientLine(line)
-    }
-    expect(performance.now() - t).toBeLessThan(500)
+    const lines = [' '.repeat(100_000) + 'x', ':'.repeat(100_000), '*'.repeat(100_000), '- '.repeat(50_000), `for ${'a '.repeat(50_000)}`]
+    const ms = timeMedian(() => {
+      for (const line of lines) {
+        isSectionHeader(line)
+        parseIngredientLine(line)
+      }
+    }, 3)
+    expect(ms).toBeLessThan(perfBudget(500))
   })
 })
