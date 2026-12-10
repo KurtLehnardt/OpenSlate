@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { AppState, Keyboard } from 'react-native'
+import { AppState, Dimensions, Keyboard } from 'react-native'
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake'
 import { logError } from '../lib/logger'
 import { createIdleStore, type IdleSnapshot, type IdleStore } from '../lib/screensaver/idle'
 import { isWithinAllowedHours } from '../lib/screensaver/hours'
+import { keyboardFrameVisible } from '../lib/screensaver/keyboard'
 import { presentation } from '../lib/screensaver/presented'
 import { idleTimeoutMs, type ScreensaverSettings } from '../lib/screensaver/settings'
 
@@ -74,9 +75,15 @@ export function useIdle(settings: ScreensaverSettings, tz: string): UseIdle {
   useEffect(() => {
     const show = Keyboard.addListener('keyboardDidShow', () => store.dispatch('keyboardShow'))
     const hide = Keyboard.addListener('keyboardDidHide', () => store.dispatch('keyboardHide'))
+    // A floating or split keyboard moves and resizes without Did Show / Did Hide, but it sends this.
+    // (A hardware keyboard sends nothing: see lib/screensaver/keyboard.ts.)
+    const frame = Keyboard.addListener('keyboardWillChangeFrame', (e) =>
+      store.dispatch(keyboardFrameVisible(e.endCoordinates, Dimensions.get('screen').height) ? 'keyboardShow' : 'keyboardHide')
+    )
     return () => {
       show.remove()
       hide.remove()
+      frame.remove()
     }
   }, [store])
 
