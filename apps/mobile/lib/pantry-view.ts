@@ -62,6 +62,43 @@ export function daysUntil(key: string, today: string): number {
   return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86_400_000)
 }
 
+/** The date key `years` after `key`; 29 February in a non-leap year becomes 28 February. */
+export function addYearsKey(key: string, years: number): string {
+  const [y, m, d] = key.split('-').map(Number)
+  const moved = new Date(Date.UTC(y + years, m - 1, d))
+  const day = moved.getUTCMonth() === m - 1 ? d : 28
+  return new Date(Date.UTC(y + years, m - 1, day)).toISOString().slice(0, 10)
+}
+
+/** Expiry dates accepted: a year back (an item already past its date) to five years ahead. */
+export const EXPIRY_PAST_YEARS = 1
+export const EXPIRY_FUTURE_YEARS = 5
+
+export function expiryRange(today: string): { min: string; max: string } {
+  return { min: addYearsKey(today, -EXPIRY_PAST_YEARS), max: addYearsKey(today, EXPIRY_FUTURE_YEARS) }
+}
+
+/**
+ * Why a typed expiry cannot be used, or null when it can (including blank).
+ * Needs a real YYYY-MM-DD date inside expiryRange(today); a year typed with
+ * a slip ("2062-12-20") is caught here instead of hiding the item for decades.
+ */
+export function expiryProblem(text: string, today: string): string | null {
+  const t = text.trim()
+  if (t === '') return null
+  if (!isDateKey(t)) return 'Use the date format YYYY-MM-DD, for example 2026-12-20.'
+  const { min, max } = expiryRange(today)
+  if (t < min || t > max) return `Pick a date between ${min} and ${max}.`
+  return null
+}
+
+/** A hint (not an error) for a typed expiry that has already passed, else null. */
+export function expiryHint(text: string, today: string): string | null {
+  const t = text.trim()
+  if (expiryProblem(t, today) !== null || t === '' || t >= today) return null
+  return 'That date has passed, so the item will show as expired.'
+}
+
 export type ExpiryStatus = 'none' | 'ok' | 'soon' | 'today' | 'expired'
 
 /** How urgent an expiry is. 'today' counts as still good (it expires at the end of the day). */
@@ -189,6 +226,8 @@ export interface AddLineOptions {
   expires_on?: string
   /** Optional category as typed; blank is none. */
   category?: string
+  /** The household's today; when given, an expiry outside expiryRange(today) is refused. */
+  today?: string
 }
 
 export type AddLinePlan =
@@ -220,6 +259,8 @@ export function planAddLine(line: string, options: AddLineOptions = {}): AddLine
   if (expires !== '' && !isDateKey(expires)) {
     return { ok: false, error: 'Use the date format YYYY-MM-DD, for example 2026-12-20.' }
   }
+  const rangeError = options.today ? expiryProblem(expires, options.today) : null
+  if (rangeError) return { ok: false, error: rangeError }
   const category = (options.category ?? '').trim().replace(/\s+/g, ' ')
   if (category.length > MAX_PANTRY_CATEGORY) {
     return { ok: false, error: `Keep the category to ${MAX_PANTRY_CATEGORY} characters or fewer.` }
@@ -333,9 +374,15 @@ const blankToNull = (s: string): string | null => {
 /**
  * Validate an edit and build the patch for pantry.update ('set' semantics:
  * the amount is set exactly, a blank field clears it). `items` is the whole
- * pantry, used to detect a rename onto another item's name.
+ * pantry, used to detect a rename onto another item's name. `today` (the
+ * household's) enables the expiry range check.
  */
-export function planEdit(item: PantryItemRecord, draft: EditDraft, items: readonly PantryItemRecord[]): EditPlan {
+export function planEdit(
+  item: PantryItemRecord,
+  draft: EditDraft,
+  items: readonly PantryItemRecord[],
+  today?: string
+): EditPlan {
   const name = draft.name.trim().replace(/\s+/g, ' ')
   if (name === '' || pantryNameKey(name) === '') return { ok: false, error: 'The item needs a name.' }
   if (name.length > MAX_PANTRY_NAME) return { ok: false, error: `Keep the name to ${MAX_PANTRY_NAME} characters or fewer.` }
@@ -356,6 +403,11 @@ export function planEdit(item: PantryItemRecord, draft: EditDraft, items: readon
   const expires = draft.expires_on.trim()
   if (expires !== '' && !isDateKey(expires)) {
     return { ok: false, error: 'Use the date format YYYY-MM-DD, for example 2026-12-20.' }
+  }
+  // An expiry the item already has is never refused (it may be old); a new one must be in range.
+  if (today && expires !== (item.expires_on ?? '')) {
+    const rangeError = expiryProblem(expires, today)
+    if (rangeError) return { ok: false, error: rangeError }
   }
 
   const renamed = name !== item.name

@@ -6,6 +6,10 @@ import {
   UNCATEGORIZED,
   addConfirmation,
   addDaysKey,
+  addYearsKey,
+  expiryHint,
+  expiryProblem,
+  expiryRange,
   daysUntil,
   deleteConfirmation,
   draftFromItem,
@@ -74,6 +78,42 @@ describe('dates', () => {
     expect(expiryLabel('2026-12-11', t)).toBe('Expires tomorrow')
     expect(expiryLabel('2026-12-14', t)).toBe('Expires in 4 days')
     expect(expiryLabel('2027-01-01', t)).toBe('Expires 2027-01-01')
+  })
+})
+
+describe('typed expiry range', () => {
+  const t = '2026-12-10'
+  it('moves a year and handles 29 February', () => {
+    expect(addYearsKey('2028-02-29', 1)).toBe('2029-02-28')
+    expect(addYearsKey('2026-12-10', -1)).toBe('2025-12-10')
+    expect(expiryRange(t)).toEqual({ min: '2025-12-10', max: '2031-12-10' })
+  })
+  it('accepts blank and dates inside the range, past ones with a hint', () => {
+    expect(expiryProblem('', t)).toBeNull()
+    expect(expiryProblem('2026-12-20', t)).toBeNull()
+    expect(expiryProblem('2031-12-10', t)).toBeNull()
+    expect(expiryProblem('2025-12-10', t)).toBeNull()
+    expect(expiryHint('2026-12-20', t)).toBeNull()
+    expect(expiryHint('2026-12-10', t)).toBeNull()
+    expect(expiryHint('2026-12-09', t)).toMatch(/passed/)
+    expect(expiryHint('', t)).toBeNull()
+  })
+  it('refuses a slipped year, a far past date and a bad format', () => {
+    expect(expiryProblem('2062-12-20', t)).toMatch(/between 2025-12-10 and 2031-12-10/)
+    expect(expiryProblem('0026-12-20', t)).toMatch(/between/)
+    expect(expiryProblem('2025-12-09', t)).toMatch(/between/)
+    expect(expiryProblem('12/20/2026', t)).toMatch(/YYYY-MM-DD/)
+    expect(expiryHint('2062-12-20', t)).toBeNull()
+  })
+  it('is enforced by the add line and the edit plan when today is given', () => {
+    expect(planAddLine('milk', { expires_on: '2062-12-20', today: t }).ok).toBe(false)
+    expect(planAddLine('milk', { expires_on: '2062-12-20' }).ok).toBe(true)
+    expect(planAddLine('milk', { expires_on: '2026-12-20', today: t }).ok).toBe(true)
+    const old = item({ name: 'rice', expires_on: '2019-01-01' })
+    // An expiry the item already has is left alone; a changed one is checked.
+    expect(planEdit(old, draftFromItem(old), [old], t).ok).toBe(true)
+    expect(planEdit(old, { ...draftFromItem(old), expires_on: '2062-01-01' }, [old], t).ok).toBe(false)
+    expect(planEdit(old, { ...draftFromItem(old), expires_on: '' }, [old], t).ok).toBe(true)
   })
 })
 

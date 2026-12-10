@@ -36,7 +36,7 @@ export function AddItemForm({ today, usedCategories, onAdd, onConfirmed }: AddIt
 
   const submit = () =>
     guard.run(async () => {
-      const plan = planAddLine(line, { expires_on: expires, category: category[0] ?? draftCategory });
+      const plan = planAddLine(line, { expires_on: expires, category: category[0] ?? draftCategory, today });
       if (!plan.ok) {
         setError(plan.error);
         return;

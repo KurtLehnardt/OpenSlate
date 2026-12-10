@@ -49,7 +49,7 @@ export function PantryEditor({ item, items, usedCategories, today, onDirtyChange
 
   const save = async () => {
     if (busy) return;
-    const plan = planEdit(item, { ...draft, category: draft.category || draftCategory }, items);
+    const plan = planEdit(item, { ...draft, category: draft.category || draftCategory }, items, today);
     if (!plan.ok) {
       setError(plan.error);
       return;
