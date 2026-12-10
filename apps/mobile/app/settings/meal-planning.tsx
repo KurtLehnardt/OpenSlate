@@ -73,8 +73,7 @@ export default function MealPlanningSettingsScreen() {
     if (inFlight.current > 0) return
     draftRef.current = server
     setDraft(server)
-    // serverKey is the value of `server`
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Keyed on serverKey, the value of `server`.
   }, [serverKey])
 
   const change = useCallback(
