@@ -1,0 +1,386 @@
+/**
+ * Pure view-model helpers for the Pantry screen (app/pantry/index.tsx): grouping
+ * and search, the expiring-soon rule, the add-line parse into an upsert plan,
+ * the edit-draft into a patch, and the confirmation texts. No React Native
+ * import, so every rule here is unit-testable under plain node.
+ *
+ * Dates are 'YYYY-MM-DD' keys. "Today" is always the household's today (see
+ * householdTodayKey in lib/dates.ts), never the device's: a pantry item that
+ * expires on the 20th is still fine all day on the 20th in the household's
+ * timezone, whatever the phone's own zone says.
+ */
+import { canonicalUnit, formatQuantity, parseIngredientLine } from '@skylite/shared'
+import { isDateKey, pantryNameKey } from './pantry-key'
+import { formatQuantityText, looksNumeric, parseQuantityText } from './db/pantry-keys'
+import {
+  MAX_PANTRY_CATEGORY,
+  MAX_PANTRY_NAME,
+  MAX_PANTRY_QUANTITY_TEXT,
+  MAX_PANTRY_UNIT,
+} from './db/repos/pantry'
+import type { PantryItemPatch, PantryItemRecord } from './db/rows'
+import type { PantryUpsertInput } from './db/repos/types'
+
+/** Items expiring within this many days (and every expired one) are "Expiring soon". */
+export const EXPIRING_SOON_DAYS = 7
+
+/** Group title for items with no category. */
+export const UNCATEGORIZED = 'Uncategorized'
+
+/** Category chips offered before the household has used any of its own. */
+export const COMMON_CATEGORIES: readonly string[] = [
+  'Produce',
+  'Dairy',
+  'Meat',
+  'Seafood',
+  'Bakery',
+  'Frozen',
+  'Canned',
+  'Dry goods',
+  'Spices',
+  'Drinks',
+]
+
+// --- Dates ----------------------------------------------------------------------
+
+/** The date key `days` after `key` (negative goes back). UTC arithmetic, so DST cannot interfere. */
+export function addDaysKey(key: string, days: number): string {
+  const [y, m, d] = key.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10)
+}
+
+/** Whole days from `today` to `key`: negative once expired, 0 on the day itself. */
+export function daysUntil(key: string, today: string): number {
+  const [y1, m1, d1] = today.split('-').map(Number)
+  const [y2, m2, d2] = key.split('-').map(Number)
+  return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86_400_000)
+}
+
+export type ExpiryStatus = 'none' | 'ok' | 'soon' | 'today' | 'expired'
+
+/** How urgent an expiry is. 'today' counts as still good (it expires at the end of the day). */
+export function expiryStatus(
+  expiresOn: string | null,
+  today: string,
+  days: number = EXPIRING_SOON_DAYS
+): ExpiryStatus {
+  if (!expiresOn) return 'none'
+  const left = daysUntil(expiresOn, today)
+  if (left < 0) return 'expired'
+  if (left === 0) return 'today'
+  return left <= days ? 'soon' : 'ok'
+}
+
+/** "Expired 2 days ago", "Expires today", "Expires tomorrow", "Expires in 5 days", "Expires 2026-12-20". */
+export function expiryLabel(expiresOn: string | null, today: string, days: number = EXPIRING_SOON_DAYS): string {
+  if (!expiresOn) return ''
+  const left = daysUntil(expiresOn, today)
+  if (left < 0) return left === -1 ? 'Expired yesterday' : `Expired ${-left} days ago`
+  if (left === 0) return 'Expires today'
+  if (left === 1) return 'Expires tomorrow'
+  return left <= days ? `Expires in ${left} days` : `Expires ${expiresOn}`
+}
+
+/**
+ * Items that expire on or before today + days, expired ones included, soonest
+ * first then by name. Same rule as pantry.expiringSoon in the repo (which the
+ * integration test checks), computed from the list the screen already holds.
+ */
+export function expiringItems(
+  items: readonly PantryItemRecord[],
+  today: string,
+  days: number = EXPIRING_SOON_DAYS
+): PantryItemRecord[] {
+  const last = addDaysKey(today, days)
+  return items
+    .filter((i) => i.expires_on !== null && i.expires_on <= last)
+    .sort(
+      (a, b) =>
+        (a.expires_on as string).localeCompare(b.expires_on as string) ||
+        a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }) ||
+        a.id.localeCompare(b.id)
+    )
+}
+
+// --- Search, filter and grouping ----------------------------------------------------
+
+export interface PantryFilter {
+  search?: string
+  staplesOnly?: boolean
+}
+
+const byName = (a: PantryItemRecord, b: PantryItemRecord) =>
+  a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }) || a.id.localeCompare(b.id)
+
+/** Items matching the search text (name or category, case-insensitive) and the staples switch. */
+export function filterPantry(items: readonly PantryItemRecord[], filter: PantryFilter = {}): PantryItemRecord[] {
+  const q = (filter.search ?? '').trim().toLowerCase()
+  return items.filter((i) => {
+    if (filter.staplesOnly && !i.is_staple) return false
+    if (!q) return true
+    return i.name.toLowerCase().includes(q) || (i.category ?? '').toLowerCase().includes(q)
+  })
+}
+
+export interface PantryGroup {
+  title: string
+  items: PantryItemRecord[]
+}
+
+/**
+ * Items grouped by category: groups alphabetical (case-insensitive; 'Produce'
+ * and 'produce' are one group, the first spelling seen wins), the uncategorized
+ * group last, items by name inside each group.
+ */
+export function groupByCategory(items: readonly PantryItemRecord[]): PantryGroup[] {
+  const groups = new Map<string, PantryGroup>()
+  const loose: PantryItemRecord[] = []
+  for (const item of [...items].sort(byName)) {
+    const category = (item.category ?? '').trim().replace(/\s+/g, ' ')
+    if (!category) {
+      loose.push(item)
+      continue
+    }
+    const key = category.toLowerCase()
+    const group = groups.get(key)
+    if (group) group.items.push(item)
+    else groups.set(key, { title: category, items: [item] })
+  }
+  const out = [...groups.values()].sort((a, b) => a.title.localeCompare(b.title, 'en', { sensitivity: 'base' }))
+  if (loose.length > 0) out.push({ title: UNCATEGORIZED, items: loose })
+  return out
+}
+
+/** The categories already in use, for the category chips. */
+export function usedCategories(items: readonly PantryItemRecord[]): string[] {
+  return groupByCategory(items)
+    .map((g) => g.title)
+    .filter((t) => t !== UNCATEGORIZED)
+}
+
+// --- Amount text ----------------------------------------------------------------------
+
+/** "2 lb", "1 1/2 cups", "12", "a pinch", or '' when the item has no amount. */
+export function formatStoredAmount(quantity: string | null, unit: string | null): string {
+  const q = quantity?.trim() ?? ''
+  const u = unit?.trim() ?? ''
+  if (q === '') return u
+  const n = parseQuantityText(q)
+  if (n === null) return u ? `${q} ${u}` : q
+  const canonical = u ? canonicalUnit(u) : null
+  if (u && canonical === null) return `${formatQuantity(n, null)} ${u}`
+  return formatQuantity(n, canonical)
+}
+
+/** "2 lb" and so on for one item, or '' for an item without an amount. */
+export const itemAmount = (item: Pick<PantryItemRecord, 'quantity' | 'unit'>): string =>
+  formatStoredAmount(item.quantity, item.unit)
+
+// --- Add line --------------------------------------------------------------------------
+
+export interface AddLineOptions {
+  /** Optional expiry as typed ('YYYY-MM-DD'); blank is no expiry. */
+  expires_on?: string
+  /** Optional category as typed; blank is none. */
+  category?: string
+}
+
+export type AddLinePlan =
+  | {
+      ok: true
+      /** The upsert to run (without household_id), always mode 'add'. */
+      input: Omit<PantryUpsertInput, 'household_id'> & { mode: 'add' }
+      /** What was typed, as an amount: "2 lb" ('' when the line had none). */
+      amount: string
+    }
+  | { ok: false; error: string }
+
+/**
+ * Turn one free-text line ("2 lb chicken thighs") into an upsert in mode 'add'.
+ * The amount, unit and name come from parseIngredientLine; the line's note
+ * (prep words and the like) is dropped, since a pantry holds products. A line
+ * with no amount adds the item without changing an existing amount.
+ */
+export function planAddLine(line: string, options: AddLineOptions = {}): AddLinePlan {
+  if (line.trim() === '') return { ok: false, error: 'Type an item first, for example "2 lb chicken thighs".' }
+  const parsed = parseIngredientLine(line)
+  const name = parsed.item.trim()
+  if (name === '' || pantryNameKey(name) === '') {
+    return { ok: false, error: 'No item name found. Try "2 lb chicken thighs" or just "eggs".' }
+  }
+  if (name.length > MAX_PANTRY_NAME) return { ok: false, error: `Keep the name to ${MAX_PANTRY_NAME} characters or fewer.` }
+
+  const expires = (options.expires_on ?? '').trim()
+  if (expires !== '' && !isDateKey(expires)) {
+    return { ok: false, error: 'Use the date format YYYY-MM-DD, for example 2026-12-20.' }
+  }
+  const category = (options.category ?? '').trim().replace(/\s+/g, ' ')
+  if (category.length > MAX_PANTRY_CATEGORY) {
+    return { ok: false, error: `Keep the category to ${MAX_PANTRY_CATEGORY} characters or fewer.` }
+  }
+
+  const hasAmount = parsed.quantity !== null && Number.isFinite(parsed.quantity) && parsed.quantity > 0
+  const input: Omit<PantryUpsertInput, 'household_id'> & { mode: 'add' } = { name, mode: 'add' }
+  if (hasAmount) {
+    input.quantity = formatQuantityText(parsed.quantity as number)
+    if (parsed.unit) input.unit = parsed.unit
+  }
+  if (expires !== '') input.expires_on = expires
+  if (category !== '') input.category = category
+  return { ok: true, input, amount: hasAmount ? formatQuantity(parsed.quantity, parsed.unit) : '' }
+}
+
+/**
+ * The message after an add. `before` is the item as it was (undefined when the
+ * line made a new one), `after` the stored row the upsert returned.
+ *
+ *   new item:      "Added chicken thighs (2 lb)"
+ *   existing item: "Added 2 lb to chicken thighs (now 3 lb)"
+ *   no amount:     "chicken thighs is already in your pantry"
+ */
+export function addConfirmation(
+  plan: Extract<AddLinePlan, { ok: true }>,
+  before: PantryItemRecord | undefined,
+  after: PantryItemRecord
+): string {
+  const now = itemAmount(after)
+  if (!before) return now ? `Added ${after.name} (${now})` : `Added ${after.name}`
+  if (!plan.amount) return `${after.name} is already in your pantry`
+  return now ? `Added ${plan.amount} to ${after.name} (now ${now})` : `Added ${plan.amount} to ${after.name}`
+}
+
+/** The stored item an add line would land on (same name key), if any. */
+export function findByName(items: readonly PantryItemRecord[], name: string): PantryItemRecord | undefined {
+  const key = pantryNameKey(name)
+  return key === '' ? undefined : items.find((i) => i.name_key === key)
+}
+
+// --- Editing -------------------------------------------------------------------------------
+
+export interface EditDraft {
+  name: string
+  quantity: string
+  unit: string
+  category: string
+  expires_on: string
+  is_staple: boolean
+}
+
+export function draftFromItem(item: PantryItemRecord): EditDraft {
+  return {
+    name: item.name,
+    quantity: item.quantity ?? '',
+    unit: item.unit ?? '',
+    category: item.category ?? '',
+    expires_on: item.expires_on ?? '',
+    is_staple: item.is_staple,
+  }
+}
+
+export type EditPlan =
+  | {
+      ok: true
+      patch: PantryItemPatch
+      renamed: boolean
+      /** The other item the new name folds into (same name key), if any. */
+      mergesWith: PantryItemRecord | null
+    }
+  | { ok: false; error: string }
+
+const blankToNull = (s: string): string | null => {
+  const t = s.trim().replace(/\s+/g, ' ')
+  return t === '' ? null : t
+}
+
+/**
+ * Validate an edit and build the patch for pantry.update ('set' semantics:
+ * the amount is set exactly, a blank field clears it). `items` is the whole
+ * pantry, used to detect a rename onto another item's name.
+ */
+export function planEdit(item: PantryItemRecord, draft: EditDraft, items: readonly PantryItemRecord[]): EditPlan {
+  const name = draft.name.trim().replace(/\s+/g, ' ')
+  if (name === '' || pantryNameKey(name) === '') return { ok: false, error: 'The item needs a name.' }
+  if (name.length > MAX_PANTRY_NAME) return { ok: false, error: `Keep the name to ${MAX_PANTRY_NAME} characters or fewer.` }
+
+  const quantity = blankToNull(draft.quantity)
+  if (quantity !== null) {
+    if (quantity.length > MAX_PANTRY_QUANTITY_TEXT) return { ok: false, error: 'That amount is too long.' }
+    if (looksNumeric(quantity) && parseQuantityText(quantity) === null) {
+      return { ok: false, error: 'Use a number such as 2, 1/2 or 1 1/2, or words such as "a pinch".' }
+    }
+  }
+  const unit = blankToNull(draft.unit)
+  if (unit !== null && unit.length > MAX_PANTRY_UNIT) return { ok: false, error: 'That unit is too long.' }
+  const category = blankToNull(draft.category)
+  if (category !== null && category.length > MAX_PANTRY_CATEGORY) {
+    return { ok: false, error: `Keep the category to ${MAX_PANTRY_CATEGORY} characters or fewer.` }
+  }
+  const expires = draft.expires_on.trim()
+  if (expires !== '' && !isDateKey(expires)) {
+    return { ok: false, error: 'Use the date format YYYY-MM-DD, for example 2026-12-20.' }
+  }
+
+  const renamed = name !== item.name
+  const key = pantryNameKey(name)
+  const mergesWith = renamed && key !== item.name_key ? (items.find((i) => i.id !== item.id && i.name_key === key) ?? null) : null
+  const patch: PantryItemPatch = {
+    quantity,
+    // Always stated, so a blank unit clears the stored one instead of being kept.
+    unit,
+    category,
+    expires_on: expires === '' ? null : expires,
+    is_staple: draft.is_staple,
+  }
+  if (renamed) patch.name = name
+  return { ok: true, patch, renamed, mergesWith }
+}
+
+/** Message after a saved edit. `saved` is the row update() returned (the survivor after a fold). */
+export function editConfirmation(plan: Extract<EditPlan, { ok: true }>, saved: PantryItemRecord): string {
+  if (plan.mergesWith) return `Merged into ${saved.name}`
+  if (plan.renamed) return `Renamed to ${saved.name}`
+  return `Saved ${saved.name}`
+}
+
+/** The confirmation text for deleting an item. */
+export function deleteConfirmation(item: Pick<PantryItemRecord, 'name'>): { title: string; message: string } {
+  return { title: 'Delete item', message: `Delete "${item.name}" from the pantry?` }
+}
+
+// --- Quick actions -----------------------------------------------------------------------
+
+/**
+ * The quantity after "+1": a number goes up by one (in its unit), no amount
+ * becomes 1, and free text ("a pinch") has no sum, so null (the button is off).
+ */
+export function plusOneQuantity(item: Pick<PantryItemRecord, 'quantity'>): string | null {
+  const q = item.quantity?.trim() ?? ''
+  if (q === '') return '1'
+  const n = parseQuantityText(q)
+  if (n === null || n + 1 >= 1e9) return null
+  return formatQuantityText(n + 1)
+}
+
+/**
+ * "Used up" removes the item. The pantry is presence-only for planning (an
+ * item that is listed covers a recipe, even at quantity 0), so zeroing the
+ * amount would keep covering recipes with food that is gone.
+ */
+export function usedUpMessage(item: Pick<PantryItemRecord, 'name'>): string {
+  return `${item.name} used up and removed`
+}
+
+/** The upsert (mode 'set') that puts a removed item back, for Undo. */
+export function restoreInput(item: PantryItemRecord): PantryUpsertInput {
+  return {
+    household_id: item.household_id,
+    id: item.id,
+    name: item.name,
+    quantity: item.quantity,
+    unit: item.unit,
+    category: item.category,
+    expires_on: item.expires_on,
+    is_staple: item.is_staple,
+    mode: 'set',
+  }
+}
