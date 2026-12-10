@@ -9,7 +9,10 @@ import { getRepos } from '../../lib/db/client'
 import type { MediaRecord } from '../../lib/db/rows'
 import { requireAdminAccess } from '../../lib/pin-guard'
 import {
+  GRID_BATCH_ROWS,
   GRID_GAP,
+  GRID_INITIAL_ROWS,
+  gridRowLayout,
   photoCountLabel,
   photoDeleteMessage,
   photoGridLayout,
@@ -333,9 +336,10 @@ export function AlbumPhotosPane({ albumId, onGone, showTitle = true }: AlbumPhot
                 onLongPress={onLongPress}
               />
             )}
-            getItemLayout={(_, i) => ({ length: rowHeight, offset: rowHeight * Math.floor(i / columns), index: i })}
-            initialNumToRender={columns * 5}
-            maxToRenderPerBatch={columns * 3}
+            // With numColumns the list asks for ROW layouts (lib/photo-albums gridRowLayout).
+            getItemLayout={(_, row) => gridRowLayout(rowHeight, row)}
+            initialNumToRender={GRID_INITIAL_ROWS}
+            maxToRenderPerBatch={GRID_BATCH_ROWS}
             updateCellsBatchingPeriod={40}
             windowSize={7}
             removeClippedSubviews

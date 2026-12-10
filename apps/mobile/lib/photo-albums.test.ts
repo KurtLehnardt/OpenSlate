@@ -4,7 +4,11 @@ import {
   PHOTOS_BACKUP_NOTE,
   PHOTOS_STAY_NOTE,
   albumGridLayout,
+  GRID_BATCH_ROWS,
+  GRID_INITIAL_ROWS,
   clampIndex,
+  gridRowCount,
+  gridRowLayout,
   indexAfterRemoval,
   photoCountLabel,
   photoDeleteMessage,
@@ -95,5 +99,31 @@ describe('grid layout', () => {
     expect(indexAfterRemoval(4, 5)).toBe(3)
     expect(indexAfterRemoval(1, 5)).toBe(1)
     expect(indexAfterRemoval(0, 1)).toBe(0)
+  })
+})
+
+describe('grid row layout (getItemLayout counts rows)', () => {
+  it('lays out 2,000 photos at 5 columns as 400 rows, offsets by row', () => {
+    const { columns, size } = { columns: 5, size: 150 }
+    const rowHeight = size + 4
+    const rows = gridRowCount(2000, columns)
+    expect(rows).toBe(400)
+    expect(gridRowLayout(rowHeight, 0)).toEqual({ length: rowHeight, offset: 0, index: 0 })
+    expect(gridRowLayout(rowHeight, 399)).toEqual({ length: rowHeight, offset: rowHeight * 399, index: 399 })
+    // The last row ends exactly at the content height, and rows do not overlap.
+    const last = gridRowLayout(rowHeight, rows - 1)
+    expect(last.offset + last.length).toBe(rowHeight * rows)
+    for (const r of [1, 7, 123, 398]) {
+      expect(gridRowLayout(rowHeight, r).offset).toBe(gridRowLayout(rowHeight, r - 1).offset + rowHeight)
+    }
+  })
+  it('counts partial rows and empty lists', () => {
+    expect(gridRowCount(2001, 5)).toBe(401)
+    expect(gridRowCount(0, 5)).toBe(0)
+    expect(gridRowCount(3, 0)).toBe(3)
+  })
+  it('draws a few rows first and a few per batch', () => {
+    expect(GRID_INITIAL_ROWS).toBe(5)
+    expect(GRID_BATCH_ROWS).toBe(3)
   })
 })

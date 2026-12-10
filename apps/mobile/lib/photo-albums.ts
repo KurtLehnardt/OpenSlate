@@ -145,3 +145,21 @@ export function clampIndex(index: number, length: number): number {
 export function indexAfterRemoval(removed: number, length: number): number {
   return clampIndex(removed, length - 1)
 }
+
+/** Rows drawn first, and rows drawn per batch, in the photo grid (FlatList counts rows, not cells, when numColumns > 1). */
+export const GRID_INITIAL_ROWS = 5
+export const GRID_BATCH_ROWS = 3
+
+/** Rows needed for `itemCount` cells in `columns` columns. */
+export function gridRowCount(itemCount: number, columns: number): number {
+  return itemCount <= 0 ? 0 : Math.ceil(itemCount / Math.max(1, columns))
+}
+
+/**
+ * FlatList getItemLayout for the photo grid. With numColumns > 1 the list
+ * asks for the layout of a ROW, so `rowIndex` is a row number, every row is
+ * `rowHeight` tall, and the offset is rowHeight * rowIndex (not by cell).
+ */
+export function gridRowLayout(rowHeight: number, rowIndex: number): { length: number; offset: number; index: number } {
+  return { length: rowHeight, offset: rowHeight * rowIndex, index: rowIndex }
+}
