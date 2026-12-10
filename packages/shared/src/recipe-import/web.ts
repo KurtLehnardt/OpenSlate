@@ -40,6 +40,9 @@ const MAX_ITEMS = 300
 const MAX_LINE_CHARS = 2000
 const MAX_DESCRIPTION_CHARS = 1000
 const MAX_TAGS = 50
+/** Most microdata properties kept per scope, and most values read for one list property. */
+const MAX_PROPS = 5000
+const MAX_LIST_PROPS = 400
 /** The text fallback hands the parser at most this much text (it reads 100,000 itself). */
 const MAX_FALLBACK_TEXT = 120_000
 
@@ -520,10 +523,35 @@ function parseHtml(html: string): ParsedHtml {
 // Tree helpers
 // ---------------------------------------------------------------------------
 
+/**
+ * A shared count of element visits. Microdata reading walks the same subtrees
+ * many times (one walk per property, and properties can nest), so every walk of
+ * one page draws on one budget; when it runs out the walks stop early and the
+ * caller keeps what it has collected.
+ */
+interface Budget {
+  left: number
+  exhausted: boolean
+}
+
+/** Element visits allowed for all microdata walks of one page. */
+const MICRODATA_VISIT_BUDGET = 200_000
+
+function spend(b: Budget | undefined): boolean {
+  if (!b) return true
+  if (b.left <= 0) {
+    b.exhausted = true
+    return false
+  }
+  b.left--
+  return true
+}
+
 /** Depth-first walk (parents before children, document order). Return false to skip a subtree. */
-function walk(el: El, visit: (e: El) => boolean | void): void {
+function walk(el: El, visit: (e: El) => boolean | void, budget?: Budget): void {
   const stack: El[] = [el]
   while (stack.length > 0) {
+    if (!spend(budget)) return
     const cur = stack.pop()!
     if (visit(cur) === false) continue
     for (let k = cur.children.length - 1; k >= 0; k--) {
@@ -539,7 +567,7 @@ const SKIP_TEXT_TAGS = new Set([
 const CHROME_TAGS = new Set(['nav', 'footer', 'aside', 'form', 'dialog'])
 
 /** Text of an element. Block tags and <br> give line breaks when `lines` is true. */
-function textOf(el: El, lines: boolean, skip: ReadonlySet<string> = SKIP_TEXT_TAGS, cap = 200_000): string {
+function textOf(el: El, lines: boolean, skip: ReadonlySet<string> = SKIP_TEXT_TAGS, cap = 200_000, budget?: Budget): string {
   const out: string[] = []
   let size = 0
   // Iterative walk with explicit "after" markers so block elements get a break on both sides.
@@ -556,6 +584,7 @@ function textOf(el: El, lines: boolean, skip: ReadonlySet<string> = SKIP_TEXT_TA
       size += piece.length
       continue
     }
+    if (!spend(budget)) break
     if (skip.has(cur.tag)) continue
     if (cur.attrs.hidden !== undefined || cur.attrs['aria-hidden'] === 'true') continue
     const isBlock = lines && BREAK_TAGS.has(cur.tag)
@@ -571,15 +600,19 @@ function textOf(el: El, lines: boolean, skip: ReadonlySet<string> = SKIP_TEXT_TA
   return finishText(raw, lines)
 }
 
-function firstElement(root: El, pred: (e: El) => boolean): El | null {
+function firstElement(root: El, pred: (e: El) => boolean, budget?: Budget): El | null {
   let found: El | null = null
-  walk(root, (e) => {
-    if (found) return false
-    if (pred(e)) {
-      found = e
-      return false
-    }
-  })
+  walk(
+    root,
+    (e) => {
+      if (found) return false
+      if (pred(e)) {
+        found = e
+        return false
+      }
+    },
+    budget,
+  )
   return found
 }
 
@@ -953,21 +986,41 @@ function itemTypeIsRecipe(t: string | undefined): boolean {
   return false
 }
 
-/** Elements with an itemprop that belong to this scope (not to a nested itemscope). */
-function scopeProps(scope: El): Array<{ el: El; names: string[] }> {
+/**
+ * Elements with an itemprop that belong to this scope (not to a nested itemscope).
+ * Only the outermost element of each property name is kept: a property nested inside
+ * another of the same name is part of its text, and reading both would walk the same
+ * subtree again and again.
+ */
+function scopeProps(scope: El, budget: Budget): Array<{ el: El; names: string[] }> {
   const props: Array<{ el: El; names: string[] }> = []
-  const stack: El[] = []
+  // Entries are elements to enter, or a list of names to leave (closing an element).
+  const stack: Array<El | string[]> = []
+  const open = new Map<string, number>()
   for (let k = scope.children.length - 1; k >= 0; k--) {
     const ch = scope.children[k]
     if (typeof ch !== 'string') stack.push(ch)
   }
-  while (stack.length > 0 && props.length < 5000) {
+  while (stack.length > 0 && props.length < MAX_PROPS) {
     const cur = stack.pop()!
+    if (Array.isArray(cur)) {
+      for (const n of cur) open.set(n, (open.get(n) ?? 1) - 1)
+      continue
+    }
+    if (!spend(budget)) break
     const ip = cur.attrs.itemprop
-    if (ip) props.push({ el: cur, names: ip.toLowerCase().split(/\s+/).slice(0, 5) })
     // A nested itemscope owns its own properties.
-    if (cur.attrs.itemscope !== undefined && ip !== undefined) continue
-    if (cur.attrs.itemscope !== undefined) continue
+    const ownsScope = cur.attrs.itemscope !== undefined
+    if (ip) {
+      const names = ip.toLowerCase().split(/\s+/).filter(Boolean).slice(0, 5)
+      const outer = names.filter((n) => (open.get(n) ?? 0) === 0)
+      if (outer.length > 0) props.push({ el: cur, names: outer })
+      if (!ownsScope && names.length > 0) {
+        for (const n of names) open.set(n, (open.get(n) ?? 0) + 1)
+        stack.push(names)
+      }
+    }
+    if (ownsScope) continue
     for (let k = cur.children.length - 1; k >= 0; k--) {
       const ch = cur.children[k]
       if (typeof ch !== 'string') stack.push(ch)
@@ -976,65 +1029,84 @@ function scopeProps(scope: El): Array<{ el: El; names: string[] }> {
   return props
 }
 
-function microValue(el: El, lines = false): string {
+function microValue(el: El, budget: Budget, lines = false): string {
   const t = el.tag
   if (t === 'meta') return collapseSpace(decodeHtmlEntities(el.attrs.content ?? ''))
   if (t === 'time' && el.attrs.datetime) return collapseSpace(el.attrs.datetime)
   if (el.attrs.content && !lines) return collapseSpace(decodeHtmlEntities(el.attrs.content))
   if (t === 'img' || t === 'source') return decodeHtmlEntities(el.attrs.src ?? el.attrs['data-src'] ?? '')
   if (t === 'link' || t === 'a') return decodeHtmlEntities(el.attrs.href ?? '')
-  return textOf(el, lines, SKIP_TEXT_TAGS, 20_000)
+  return textOf(el, lines, SKIP_TEXT_TAGS, 20_000, budget)
 }
 
 /** Steps held by a recipeInstructions element: a list, paragraphs, HowToSteps, or plain text. */
-function microSteps(el: El): string[] {
-  const hasScope = firstElement(el, (e) => e !== el && e.attrs.itemscope !== undefined)
+function microSteps(el: El, budget: Budget): string[] {
+  const limit = MAX_ITEMS + 1
+  const hasScope = firstElement(el, (e) => e !== el && e.attrs.itemscope !== undefined, budget)
   if (hasScope) {
     const steps: string[] = []
-    walk(el, (e) => {
-      if (e === el) return
-      const ip = (e.attrs.itemprop ?? '').toLowerCase()
-      if (ip === 'text' || ip === 'step') {
-        steps.push(textOf(e, false, SKIP_TEXT_TAGS, 5000))
-        return false
-      }
-    })
-    if (steps.length === 0) {
-      walk(el, (e) => {
-        if (e === el) return
-        if (e.attrs.itemscope !== undefined) {
-          const t = textOf(e, false, SKIP_TEXT_TAGS, 5000)
-          if (t) steps.push(t)
+    walk(
+      el,
+      (e) => {
+        if (e === el || steps.length >= limit) return
+        const ip = (e.attrs.itemprop ?? '').toLowerCase()
+        if (ip === 'text' || ip === 'step') {
+          steps.push(textOf(e, false, SKIP_TEXT_TAGS, 5000, budget))
           return false
         }
-      })
+      },
+      budget,
+    )
+    if (steps.length === 0) {
+      walk(
+        el,
+        (e) => {
+          if (e === el || steps.length >= limit) return
+          if (e.attrs.itemscope !== undefined) {
+            const t = textOf(e, false, SKIP_TEXT_TAGS, 5000, budget)
+            if (t) steps.push(t)
+            return false
+          }
+        },
+        budget,
+      )
     }
     if (steps.length > 0) return steps
   }
   const items: string[] = []
-  walk(el, (e) => {
-    if (e.tag === 'li') {
-      const t = textOf(e, false, SKIP_TEXT_TAGS, 5000)
-      if (t) items.push(t)
-      return false
-    }
-  })
+  walk(
+    el,
+    (e) => {
+      if (items.length >= limit) return false
+      if (e.tag === 'li') {
+        const t = textOf(e, false, SKIP_TEXT_TAGS, 5000, budget)
+        if (t) items.push(t)
+        return false
+      }
+    },
+    budget,
+  )
   if (items.length > 0) return items
   const paras: string[] = []
-  walk(el, (e) => {
-    if (e !== el && e.tag === 'p') {
-      const t = textOf(e, false, SKIP_TEXT_TAGS, 5000)
-      if (t) paras.push(t)
-      return false
-    }
-  })
+  walk(
+    el,
+    (e) => {
+      if (paras.length >= limit) return false
+      if (e !== el && e.tag === 'p') {
+        const t = textOf(e, false, SKIP_TEXT_TAGS, 5000, budget)
+        if (t) paras.push(t)
+        return false
+      }
+    },
+    budget,
+  )
   if (paras.length > 0) return paras
-  const text = textOf(el, true, SKIP_TEXT_TAGS, 50_000)
+  const text = textOf(el, true, SKIP_TEXT_TAGS, 50_000, budget)
   return text ? text.split('\n') : []
 }
 
-function fromMicrodata(scope: El, base: string): Fields {
-  const props = scopeProps(scope)
+function fromMicrodata(scope: El, base: string, budget: Budget): Fields {
+  const props = scopeProps(scope, budget)
   const first = (...names: string[]): El | undefined => {
     for (const name of names) {
       const hit = props.find((p) => p.names.indexOf(name) >= 0)
@@ -1042,50 +1114,62 @@ function fromMicrodata(scope: El, base: string): Fields {
     }
     return undefined
   }
-  const all = (...names: string[]): El[] => props.filter((p) => names.some((n) => p.names.indexOf(n) >= 0)).map((p) => p.el)
+  const all = (...names: string[]): El[] =>
+    props
+      .filter((p) => names.some((n) => p.names.indexOf(n) >= 0))
+      .slice(0, MAX_LIST_PROPS)
+      .map((p) => p.el)
 
   const ingredients: string[] = []
   for (const el of all('recipeingredient', 'ingredients')) {
+    if (budget.exhausted) break
     // A wrapper (a list) holds several; a leaf holds one.
     const lis: El[] = []
-    walk(el, (e) => {
-      if (e !== el && e.tag === 'li') {
-        lis.push(e)
-        return false
-      }
-    })
-    if (lis.length > 0) for (const li of lis) ingredients.push(textOf(li, false, SKIP_TEXT_TAGS, 2000))
-    else ingredients.push(microValue(el))
+    walk(
+      el,
+      (e) => {
+        if (lis.length > MAX_ITEMS) return false
+        if (e !== el && e.tag === 'li') {
+          lis.push(e)
+          return false
+        }
+      },
+      budget,
+    )
+    if (lis.length > 0) for (const li of lis) ingredients.push(textOf(li, false, SKIP_TEXT_TAGS, 2000, budget))
+    else ingredients.push(microValue(el, budget))
     if (ingredients.length > MAX_ITEMS + 1) break
   }
 
   const steps: string[] = []
   for (const el of all('recipeinstructions', 'instructions')) {
-    for (const s of microSteps(el)) steps.push(s)
+    if (budget.exhausted) break
+    for (const s of microSteps(el, budget)) steps.push(s)
     if (steps.length > MAX_ITEMS + 1) break
   }
 
   const raw = (...names: string[]): string => {
     const el = first(...names)
-    return el ? microValue(el) : ''
+    return el ? microValue(el, budget) : ''
   }
   const imgEl = first('image')
   const nameEl = first('name')
   const descEl = first('description')
   const yieldEl = first('recipeyield', 'yield')
+  const list = (name: string): string[] => listOfStrings(all(name).map((e) => microValue(e, budget)), true)
   return {
-    title: clip(nameEl ? textOf(nameEl, false, SKIP_TEXT_TAGS, 2000) || microValue(nameEl) : '', 300),
-    description: clip(descEl ? microValue(descEl) : '', MAX_DESCRIPTION_CHARS),
+    title: clip(nameEl ? textOf(nameEl, false, SKIP_TEXT_TAGS, 2000, budget) || microValue(nameEl, budget) : '', 300),
+    description: clip(descEl ? microValue(descEl, budget) : '', MAX_DESCRIPTION_CHARS),
     ingredients: ingredients.filter(Boolean),
     steps: steps.filter(Boolean),
-    servings: yieldEl ? yieldText(microValue(yieldEl)) : undefined,
+    servings: yieldEl ? yieldText(microValue(yieldEl, budget)) : undefined,
     prepMinutes: isoDurationToMinutes(raw('preptime')),
     cookMinutes: isoDurationToMinutes(raw('cooktime')),
     totalMinutes: isoDurationToMinutes(raw('totaltime')),
-    keywords: listOfStrings(all('keywords').map((e) => microValue(e)), true),
-    category: listOfStrings(all('recipecategory').map((e) => microValue(e)), true),
-    cuisine: listOfStrings(all('recipecuisine').map((e) => microValue(e)), true),
-    imageUrl: imgEl ? imageUrl(microValue(imgEl), base) : undefined,
+    keywords: list('keywords'),
+    category: list('recipecategory'),
+    cuisine: list('recipecuisine'),
+    imageUrl: imgEl ? imageUrl(microValue(imgEl, budget), base) : undefined,
   }
 }
 
@@ -1261,7 +1345,9 @@ function extractUnsafe(html: string, url: string): WebExtractResult {
   walk(page.root, (e) => {
     if (scopes.length < 20 && e.attrs.itemscope !== undefined && itemTypeIsRecipe(e.attrs.itemtype)) scopes.push(e)
   })
-  const microFields = bestFields(scopes.map((s) => fromMicrodata(s, url)))
+  const budget: Budget = { left: MICRODATA_VISIT_BUDGET, exhausted: false }
+  const microFields = bestFields(scopes.map((s) => fromMicrodata(s, url, budget)))
+  if (budget.exhausted) warnings.push('This page is too complex to read completely, so some of the recipe may be missing.')
   if (microFields && (microFields.ingredients.length > 0 || microFields.steps.length > 0)) {
     return finish(microFields, 'microdata', paywallWarning)
   }

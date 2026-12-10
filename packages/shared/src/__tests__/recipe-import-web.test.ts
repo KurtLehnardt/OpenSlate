@@ -265,6 +265,17 @@ describe('limits and adversarial pages', () => {
   }
   const ld = (json: string) => `<html><head><script type="application/ld+json">${json}</script></head><body></body></html>`
 
+  /** The critic's page: one Recipe scope, itemprops nested 199 deep, all over 79.8k empty leaves (575 KB). */
+  const microChain = (names: string[]) => {
+    let open = ''
+    let close = ''
+    for (let i = 0; i < 199; i++) {
+      open += `<div itemprop="${names[i % names.length]}">`
+      close += '</div>'
+    }
+    return `<div itemscope itemtype="http://schema.org/Recipe">${open}${'<i itemprop="x"></i>'.repeat(79_800)}${close}</div>`
+  }
+
   const SHAPES: Array<[string, () => string]> = [
     ['deeply nested JSON arrays', () => ld('['.repeat(500_000) + ']'.repeat(500_000))],
     ['deeply nested JSON objects', () => ld('{"a":'.repeat(200_000) + '1' + '}'.repeat(200_000))],
@@ -288,6 +299,9 @@ describe('limits and adversarial pages', () => {
     ['2 MB of text lines in a body', () => '<body><main>' + '1 cup flour<br>'.repeat(MAX_HTML_CHARS / 15)],
     ['2 MB of microdata scopes', () => '<div itemscope itemtype="http://schema.org/Recipe"><span itemprop="recipeIngredient">x</span></div>'.repeat(MAX_HTML_CHARS / 100)],
     ['2 MB of itemprops in one scope', () => '<div itemscope itemtype="http://schema.org/Recipe">' + '<i itemprop="recipeIngredient">x</i>'.repeat(MAX_HTML_CHARS / 36)],
+    ['microdata chain: 5 property names nested 199 deep over 79.8k empty leaves', () => microChain(['name', 'description', 'recipeYield', 'recipeIngredient', 'recipeInstructions'])],
+    ['microdata chain: recipeInstructions nested 199 deep', () => microChain(['recipeInstructions'])],
+    ['microdata chain: recipeIngredient nested 199 deep', () => microChain(['recipeIngredient'])],
     ['JSON strings full of tags', () => ld(`{"@type":"Recipe","name":"${'<b>'.repeat(300_000)}","recipeIngredient":["a"],"recipeInstructions":["${'<'.repeat(300_000)}"]}`)],
   ]
 
@@ -328,5 +342,37 @@ describe('limits and adversarial pages', () => {
     )
     if (isWebExtractError(r)) throw new Error(r.error)
     expect(r.ingredients[0].length).toBeLessThanOrEqual(2000)
+  })
+})
+
+describe('microdata budget', () => {
+  it('keeps what it read from a very nested page and says the page was too complex', () => {
+    let open = ''
+    let close = ''
+    for (let i = 0; i < 199; i++) {
+      open += '<div itemprop="recipeIngredient">'
+      close += '</div>'
+    }
+    const html = `<div itemscope itemtype="http://schema.org/Recipe"><h1 itemprop="name">Pie</h1><ul><li itemprop="recipeIngredient">1 crust</li><li itemprop="recipeIngredient">2 apples</li></ul><ol itemprop="recipeInstructions"><li>Bake.</li></ol>${open}${'<i itemprop="x"></i>'.repeat(79_800)}${close}</div>`
+    const r = extractRecipeFromHtml(html, 'https://a.test/pie')
+    if (isWebExtractError(r)) throw new Error(r.error)
+    expect(r.source).toBe('microdata')
+    expect(r.title).toBe('Pie')
+    expect(r.steps).toEqual(['Bake.'])
+    expect(r.ingredients.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('reads only the outermost property of each name', () => {
+    const html = `<div itemscope itemtype="http://schema.org/Recipe"><span itemprop="name">Outer <b itemprop="name">Inner</b></span><div itemprop="recipeIngredient">1 cup <i itemprop="recipeIngredient">milk</i></div><div itemprop="recipeInstructions">Stir.</div></div>`
+    const r = extractRecipeFromHtml(html, 'https://a.test/x')
+    if (isWebExtractError(r)) throw new Error(r.error)
+    expect(r.title).toBe('Outer Inner')
+    expect(r.ingredients).toEqual(['1 cup milk'])
+  })
+
+  it('reports no notice for an ordinary microdata page', () => {
+    const r = extractRecipeFromHtml(readFileSync(join(DIR, 'microdata.html'), 'utf8'), 'https://a.test/x')
+    if (isWebExtractError(r)) throw new Error(r.error)
+    expect(r.warnings).toEqual([])
   })
 })

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { findHermes, runBodyInHermes, srcPath } from './fixtures/hermes-harness'
 
@@ -24,6 +24,11 @@ const FIXTURES = ['wprm.html', 'tasty.html', 'yoast-graph.html', 'allrecipes.htm
 const BODY = `
 var MAX = ${MAX};
 function ld(json) { return '<html><head><script type="application/ld+json">' + json + '</script></head><body></body></html>'; }
+function microChain(names) {
+  var open = '', close = '';
+  for (var i = 0; i < 199; i++) { open += '<div itemprop="' + names[i % names.length] + '">'; close += '</div>'; }
+  return '<div itemscope itemtype="http://schema.org/Recipe">' + open + '<i itemprop="x"></i>'.repeat(79800) + close + '</div>';
+}
 var shapes = [
   ['deeply nested JSON arrays', function () { return ld('['.repeat(500000) + ']'.repeat(500000)); }],
   ['deeply nested JSON objects', function () { return ld('{"a":'.repeat(200000) + '1' + '}'.repeat(200000)); }],
@@ -39,6 +44,9 @@ var shapes = [
   ['2 MB of li items', function () { return '<ul>' + '<li>1 cup of something</li>'.repeat(MAX / 27); }],
   ['2 MB of text lines in a body', function () { return '<body><main>' + '1 cup flour<br>'.repeat(MAX / 16); }],
   ['2 MB of itemprops in one scope', function () { return '<div itemscope itemtype="http://schema.org/Recipe">' + '<i itemprop="recipeIngredient">x</i>'.repeat(MAX / 37); }],
+  ['microdata chain: 5 names x 199 + 79.8k leaves', function () { return microChain(['name', 'description', 'recipeYield', 'recipeIngredient', 'recipeInstructions']); }],
+  ['microdata chain: recipeInstructions x 199', function () { return microChain(['recipeInstructions']); }],
+  ['microdata chain: recipeIngredient x 199', function () { return microChain(['recipeIngredient']); }],
   ['JSON strings full of tags', function () { return ld('{"@type":"Recipe","name":"' + '<b>'.repeat(300000) + '","recipeIngredient":["a"],"recipeInstructions":["' + '<'.repeat(300000) + '"]}'); }]
 ];
 for (var i = 0; i < shapes.length; i++) {
@@ -64,9 +72,11 @@ describe.skipIf(!hermes)('Hermes engine (the VM the Expo app runs)', () => {
     const results = lines
       .filter((l) => l.startsWith('{"name"'))
       .map((l) => JSON.parse(l) as { name: string; ms: number; len: number })
-    expect(results.length).toBe(15)
+    expect(results.length).toBe(18)
     const sorted = [...results].sort((a, b) => b.ms - a.ms)
-    console.info(`Hermes, worst pages: ${sorted.slice(0, 5).map((r) => `${r.name} ${r.ms} ms`).join('; ')}`)
+    // HERMES_TIMINGS=/path writes every timing there (vitest hides console output of passing tests).
+    if (process.env.HERMES_TIMINGS) writeFileSync(process.env.HERMES_TIMINGS, JSON.stringify(sorted, null, 1))
+    console.log(`Hermes, worst pages: ${sorted.slice(0, 5).map((r) => `${r.name} ${r.ms} ms`).join('; ')}`)
     for (const r of results) {
       expect(r.len, r.name).toBeLessThanOrEqual(MAX)
       expect(r.ms, r.name).toBeLessThan(BUDGET_MS)
