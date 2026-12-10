@@ -16,3 +16,4 @@ export {
   type TaggableRecipe,
 } from './tags'
 export { splitIngredientLine, type SplitIngredient } from './ingredient'
+export * from './web'
