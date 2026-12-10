@@ -30,7 +30,7 @@ Deno.serve(async (req) => {
     // Fetch push subscriptions for target members
     const { data: subscriptions } = await supabase
       .from('push_subscriptions')
-      .select('*')
+      .select('platform, expo_push_token')
       .in('member_id', memberIds)
 
     if (!subscriptions || subscriptions.length === 0) {

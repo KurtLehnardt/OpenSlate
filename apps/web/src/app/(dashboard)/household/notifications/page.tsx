@@ -25,7 +25,7 @@ export default async function NotificationsPage() {
 
   const { data: household } = await admin
     .from('households')
-    .select('*')
+    .select('id')
     .eq('id', currentMember.household_id)
     .single()
 

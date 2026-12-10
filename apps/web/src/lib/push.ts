@@ -51,14 +51,27 @@ export async function sendPushNotification(
   }
 }
 
+/** What happened when pushing to one member's subscriptions. */
+export interface MemberSendResult {
+  /** The subscription lookup itself failed; nothing was attempted. */
+  lookupFailed: boolean
+  /** Pushes the push service accepted. */
+  delivered: number
+  /** Pushes that errored (not counting expired 410 subscriptions). */
+  failed: number
+}
+
 /**
  * Send a push notification to all subscriptions for a given member.
  * Automatically deletes expired (410) subscriptions.
+ *
+ * Never rejects. Callers that must not record a delivery that did not happen
+ * (the reminder cron) inspect the returned counts.
  */
 export async function sendToMember(
   memberId: string,
   payload: PushPayload
-): Promise<void> {
+): Promise<MemberSendResult> {
   const admin = createAdminClient()
 
   const { data: subscriptions, error } = await admin
@@ -68,21 +81,34 @@ export async function sendToMember(
 
   if (error) {
     console.error('Failed to fetch push subscriptions for member:', error)
-    return
+    return { lookupFailed: true, delivered: 0, failed: 0 }
   }
 
-  if (!subscriptions || subscriptions.length === 0) return
+  if (!subscriptions || subscriptions.length === 0) {
+    return { lookupFailed: false, delivered: 0, failed: 0 }
+  }
 
   const expiredIds: string[] = []
+  let delivered = 0
+  let failed = 0
 
   await Promise.allSettled(
     subscriptions.map(async (sub) => {
-      const result = await sendPushNotification(
-        { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
-        payload
-      )
-      if (result.gone) {
-        expiredIds.push(sub.id)
+      try {
+        const result = await sendPushNotification(
+          { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+          payload
+        )
+        if (result.gone) {
+          expiredIds.push(sub.id)
+        } else {
+          delivered++
+        }
+      } catch {
+        // Push-service errors are logged by sendPushNotification; a missing
+        // VAPID configuration also lands here. Either way the caller sees it
+        // in `failed`.
+        failed++
       }
     })
   )
@@ -93,6 +119,8 @@ export async function sendToMember(
       .delete()
       .in('id', expiredIds)
   }
+
+  return { lookupFailed: false, delivered, failed }
 }
 
 /**
