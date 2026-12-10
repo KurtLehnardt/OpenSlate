@@ -15,6 +15,7 @@ import {
   chipA11yLabel,
   chipBalanceLabel,
   emptyTasksCopy,
+  categoryKey,
   filterTasks,
   parseSegment,
   resolveMemberFilter,
@@ -26,6 +27,14 @@ import {
 import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../../theme';
 import { TaskCard, TASK_CARD_SHADOW_BLEED } from '../../../components/tasks/TaskCard';
 import { TaskForm } from '../../../components/tasks/TaskForm';
+import { TaskGroupHeader } from '../../../components/tasks/TaskGroupHeader';
+import { useCollapsedTaskGroups } from '../../../hooks/useCollapsedTaskGroups';
+import {
+  buildTaskListRows,
+  groupTasksByCategory,
+  categoryFilterOptions,
+  type TaskListRow,
+} from '../../../lib/tasks-group';
 import type { TaskWithCompletions } from '../../../hooks/queries/useTasksQuery';
 
 /** Minimum task card width; more columns appear as the screen widens. */
@@ -35,7 +44,7 @@ const COLUMN_GAP = 12;
 
 export default function TasksScreen() {
   const { data: tasks, isLoading, refetch } = useTasksQuery();
-  const { currentMember, members } = useHousehold();
+  const { household, currentMember, members } = useHousehold();
   const { data: balances } = useStarBalances();
   const { accent, colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -81,17 +90,31 @@ export default function TasksScreen() {
   const cellWidth =
     cols > 1 ? (innerWidth - COLUMN_GAP * (cols - 1)) / cols + bleed * 2 : undefined;
 
-  // Collect unique categories from tasks
-  const categories = useMemo(() => {
-    if (!tasks) return [];
-    const cats = new Set(tasks.map((t) => t.category).filter(Boolean));
-    return Array.from(cats) as string[];
-  }, [tasks]);
+  // Filter chips come from the same grouping as the sections (trimmed,
+  // case-insensitive), so a chip and its section always match.
+  const categories = useMemo(() => (tasks ? categoryFilterOptions(tasks) : []), [tasks]);
 
   const filteredTasks = useMemo(
     () => (tasks ? filterTasks(tasks, activeFilters, currentMember?.id) : []),
     [tasks, activeFilters, currentMember?.id]
   );
+
+  // Sections by category. Counts use the same rule as the cards: the current
+  // member's view of completion (lib/tasks-segment completionState), never the
+  // member filter, so a header's done count equals the cards shown done.
+  const activeMemberIds = useMemo(() => members.map((m) => m.id), [members]);
+  const groups = useMemo(
+    () => groupTasksByCategory(filteredTasks, currentMember?.id, activeMemberIds),
+    [filteredTasks, currentMember?.id, activeMemberIds]
+  );
+  // Group keys of every task (not the filtered list): stored collapsed keys of
+  // categories nobody uses any more are pruned against this.
+  const allGroupKeys = useMemo(
+    () => (tasks ? new Set(tasks.map((t) => categoryKey(t.category))) : null),
+    [tasks]
+  );
+  const { collapsed, toggle: toggleGroup } = useCollapsedTaskGroups(household?.id, allGroupKeys);
+  const listRows = useMemo(() => buildTaskListRows(groups, collapsed, cols), [groups, collapsed, cols]);
 
   // Stable identities: TaskCard is memoised, so a fresh arrow here would
   // re-render every row on each filter change and on the 60s clock tick.
@@ -105,19 +128,31 @@ export default function TasksScreen() {
     setEditingTask(null);
   }, []);
 
-  const columnWrapperStyle = useMemo(() => ({ gap: COLUMN_GAP - bleed * 2 }), [bleed]);
+  const rowStyle = useMemo(() => ({ flexDirection: 'row' as const, gap: COLUMN_GAP - bleed * 2 }), [bleed]);
+  const headerStyle = useMemo(() => ({ marginHorizontal: bleed }), [bleed]);
 
-  // Fixed-width cells so a lone card in the last row keeps its column width.
+  // A header per section, then its cards in rows of `cols`. Fixed-width cells
+  // so a lone card in the last row keeps its column width.
   const renderItem = useCallback(
-    ({ item }: { item: TaskWithCompletions }) =>
-      cellWidth === undefined ? (
-        <TaskCard task={item} onEdit={handleEdit} />
-      ) : (
-        <View style={{ width: cellWidth }}>
-          <TaskCard task={item} onEdit={handleEdit} />
+    ({ item }: { item: TaskListRow<TaskWithCompletions> }) => {
+      if (item.type === 'header') {
+        return (
+          <View style={headerStyle}>
+            <TaskGroupHeader group={item.group} collapsed={item.collapsed} onToggle={toggleGroup} />
+          </View>
+        );
+      }
+      return (
+        <View style={rowStyle}>
+          {item.tasks.map((task) => (
+            <View key={task.id} style={cellWidth === undefined ? styles.singleCell : { width: cellWidth }}>
+              <TaskCard task={task} onEdit={handleEdit} />
+            </View>
+          ))}
         </View>
-      ),
-    [handleEdit, cellWidth]
+      );
+    },
+    [handleEdit, cellWidth, rowStyle, headerStyle, toggleGroup, styles.singleCell]
   );
 
   const renderEmpty = () => {
@@ -260,15 +295,12 @@ export default function TasksScreen() {
         </ScrollView>
       </View>
 
-      {/* numColumns cannot change on a mounted FlatList: key={cols} remounts it. */}
+      {/* One column of rows: headers and card rows (the grid is built in buildTaskListRows). */}
       <FlatList
-        key={`cols-${cols}`}
-        data={filteredTasks}
+        data={listRows}
         renderItem={renderItem}
-        numColumns={cols}
-        columnWrapperStyle={cols > 1 ? columnWrapperStyle : undefined}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={[contentStyle, listPadding, filteredTasks.length === 0 ? styles.emptyContainer : styles.listContent]}
+        keyExtractor={(item) => item.key}
+        contentContainerStyle={[contentStyle, listPadding, listRows.length === 0 ? styles.emptyContainer : styles.listContent]}
         ListEmptyComponent={isLoading ? null : renderEmpty}
         refreshControl={<RefreshControl refreshing={isLoading} onRefresh={refetch} />}
       />
@@ -389,6 +421,9 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   filterTextActive: {
     color: colors.textOnAccent,
     fontWeight: '600',
+  },
+  singleCell: {
+    flex: 1,
   },
   listContent: {
     paddingTop: 8,

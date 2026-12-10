@@ -21,7 +21,7 @@ import { TaskForm } from '../../components/tasks/TaskForm'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
 import { useAppTheme, readableOnLoose, type Palette } from '../../theme'
 import { assignedIds, assigneesLabel, membersFor } from '../../lib/member-assign'
-import { completionState, sharedProgressLabel } from '../../lib/tasks-segment'
+import { assignedToHint, completionState, sharedProgressLabel } from '../../lib/tasks-segment'
 
 const MAX_STAR_ICONS = 5
 const HISTORY_LIMIT = 20
@@ -82,10 +82,14 @@ export default function TaskDetailScreen() {
     if (!task) return null
     return completionState(
       { ...task, isCompletedToday: today.length > 0, completedTodayBy: today.map((c) => c.member_id) },
-      currentMember?.id
+      currentMember?.id,
+      members.map((m) => m.id)
     )
-  }, [completions, householdTimezone, task, currentMember?.id])
+  }, [completions, householdTimezone, task, currentMember?.id, members])
   const completedToday = completion?.done ?? false
+  // A viewer outside a shared task's members may not complete it (completionState).
+  const canComplete = completion?.canComplete ?? true
+  const blocked = completedToday || !canComplete
 
   const memberName = useCallback(
     (memberId: string) => members.find((m) => m.id === memberId)?.name ?? 'Someone',
@@ -96,7 +100,7 @@ export default function TaskDetailScreen() {
   // the synchronous gap before React re-renders with isPending.
   const isCompleting = useRef(false)
   const handleComplete = useCallback(() => {
-    if (!task || isCompleting.current || completeTask.isPending || completedToday) return
+    if (!task || isCompleting.current || completeTask.isPending || completedToday || !canComplete) return
     isCompleting.current = true
     completeTask.mutate(task, {
       onSettled: () => {
@@ -109,7 +113,7 @@ export default function TaskDetailScreen() {
         )
       },
     })
-  }, [task, completeTask, completedToday])
+  }, [task, completeTask, completedToday, canComplete])
 
   const handleDelete = useCallback(() => {
     if (!task) return
@@ -295,21 +299,27 @@ export default function TaskDetailScreen() {
             <TouchableOpacity
               style={[
                 styles.primaryButton,
-                { backgroundColor: completedToday ? colors.surfaceSecondary : colors.taskComplete },
+                { backgroundColor: blocked ? colors.surfaceSecondary : colors.taskComplete },
               ]}
               onPress={handleComplete}
-              disabled={completedToday || completeTask.isPending}
-              accessibilityLabel={completedToday ? 'Already completed today' : 'Mark task done'}
+              disabled={blocked || completeTask.isPending}
+              accessibilityLabel={
+                completedToday
+                  ? 'Already completed today'
+                  : !canComplete
+                    ? assignedToHint(assigned.map((m) => m.name))
+                    : 'Mark task done'
+              }
               accessibilityRole="button"
-              accessibilityState={{ disabled: completedToday || completeTask.isPending }}
+              accessibilityState={{ disabled: blocked || completeTask.isPending }}
             >
               <Text
                 style={[
                   styles.primaryButtonText,
-                  { color: completedToday ? colors.textPrimary : colors.textOnTaskComplete },
+                  { color: blocked ? colors.textPrimary : colors.textOnTaskComplete },
                 ]}
               >
-                {completedToday ? 'Completed Today' : 'Mark Done'}
+                {completedToday ? 'Completed Today' : !canComplete ? assignedToHint(assigned.map((m) => m.name)) : 'Mark Done'}
               </Text>
             </TouchableOpacity>
 

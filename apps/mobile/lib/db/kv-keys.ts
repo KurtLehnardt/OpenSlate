@@ -41,6 +41,11 @@ export const KV_KEYS = {
    * recomputes the keys and stamps the running version).
    */
   pantryKeyVersion: 'pantry.keyVersion',
+  /**
+   * The Tasks sections the user collapsed on this device: a JSON array of
+   * group keys (lib/tasks-group.ts). Device preference; not in BACKUP_KV_KEYS.
+   */
+  tasksCollapsedGroups: 'tasks.collapsedGroups',
 } as const
 
 export type KvKey = (typeof KV_KEYS)[keyof typeof KV_KEYS]
