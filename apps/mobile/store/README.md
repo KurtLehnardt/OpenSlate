@@ -52,7 +52,7 @@ absent from the copy**:
 
 | Not claimed | Where it actually lives |
 |---|---|
-| Photos, albums, slideshow, screensaver | web only — no photo UI in `apps/mobile` at all |
+| Photo slideshow and screensaver photos | web only. The app has a Photos screen (More > Photos: albums and adding photos with the iOS photo picker), which the listing copy does not claim yet |
 | Weather | web only — no weather code in `apps/mobile` |
 | Google Calendar / Outlook / ICS sync **setup** | web only; the app *displays* already-synced events read-only |
 | Google Photos / Google Drive import | web only |
