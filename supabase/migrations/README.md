@@ -46,6 +46,7 @@ database, and every file from `00014` onward is written to be re-runnable.
 | `00041_events_reminder_index.sql` | **Disk I/O.** Partial index `idx_events_reminder_start` for the notifications cron query. Build it `CONCURRENTLY` by hand on production first (runbook) |
 | `00042_drop_duplicate_recipes_index.sql` | **Disk I/O.** Drops `idx_recipes_household_id` only when it is identical to `idx_recipes_household`; otherwise skips with a NOTICE. Re-run after any re-run of `00024` |
 | `00043_notifications_cadence.sql` | **Disk I/O.** `skylite-notifications` every 5 minutes instead of every minute; the route opens each reminder window 6 minutes early, so no reminder is late or skipped. Re-run after any re-run of `00039` |
+| `00044_walmart_token_columns.sql` | **Security.** Revokes SELECT on `walmart_connections.oauth_token` and `oauth_refresh_token` from `anon`/`authenticated` with 00037's REVOKE-then-GRANT pattern; no client read them |
 
 ## Chain repair — `00014_walmart_rebrand.sql`
 

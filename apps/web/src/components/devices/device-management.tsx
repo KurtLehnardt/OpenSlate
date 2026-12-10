@@ -11,7 +11,7 @@ import {
 } from '@/components/ui/card'
 import { Monitor, Smartphone, Tablet, Laptop, Unlink, Copy, Check } from 'lucide-react'
 import { generatePairingCode, unlinkDevice } from '@/app/(dashboard)/devices/actions'
-import type { DeviceLink } from '@/types/database'
+import type { DeviceListItem } from '@/lib/device-list'
 
 function getDeviceIcon(type: string | null) {
   switch (type) {
@@ -126,7 +126,7 @@ export function DeviceManagement({
   isAdmin,
 }: {
   householdId: string
-  devices: DeviceLink[]
+  devices: DeviceListItem[]
   isAdmin: boolean
 }) {
   const [devices, setDevices] = useState(initialDevices)

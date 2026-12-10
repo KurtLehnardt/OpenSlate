@@ -17,7 +17,7 @@ column-name difference in a catalog view, and the fix is usually small.
 | A | Delete `cron.job_run_details` rows older than 7 days, and schedule `skylite-purge-cron-history` daily at 03:17 UTC to keep it that way | `00040_purge_cron_history.sql` |
 | B | Partial index `idx_events_reminder_start ON public.events (start_time) WHERE reminder_minutes IS NOT NULL`, matching the notifications cron query | `00041_events_reminder_index.sql` |
 | C | Drop `idx_recipes_household_id`, but only if it is identical to `idx_recipes_household` | `00042_drop_duplicate_recipes_index.sql` |
-| D | Remove the unused `getGroceryConnection` server action, which returned encrypted OAuth tokens to the browser; narrow two token-table lookups | web app |
+| D | Stop token columns reaching the browser. Remove the unused `getGroceryConnection` server action, which returned encrypted OAuth tokens; stop the devices page and `getDevices` sending each wall display's `device_token` to the browser; narrow other `select('*')` reads on token tables; and revoke SELECT on the encrypted Walmart/Kroger token columns from `anon` and `authenticated` | web app, two Edge Functions, `00044_walmart_token_columns.sql` |
 | E | Run `skylite-notifications` every 5 minutes instead of every minute. The route opens each reminder window 6 minutes before the stated reminder time, so no reminder is late or skipped, and writes a receipt only after a push actually went out | `00043_notifications_cadence.sql` and `apps/web/src/lib/reminder-window.ts` |
 
 ## Before you start
@@ -177,6 +177,26 @@ uses a plain `DROP INDEX`, which locks `recipes` briefly, with a 5-second
 Afterwards, Q8 filtered to `recipes` shows `idx_recipes_household` and no
 `idx_recipes_household_id`.
 
+### Step 5b. D: revoke the grocery token columns from PostgREST
+
+Any time after step 1; it does not depend on the app deploy, because no client reads
+these columns. Apply `00044_walmart_token_columns.sql`. Expected: `NOTICE: 00044: all
+assertions passed`. Then check:
+
+```sql
+select has_column_privilege('authenticated', 'public.walmart_connections', 'oauth_token', 'SELECT')         as auth_token,
+       has_column_privilege('authenticated', 'public.walmart_connections', 'oauth_refresh_token', 'SELECT') as auth_refresh,
+       has_column_privilege('anon',          'public.walmart_connections', 'oauth_token', 'SELECT')         as anon_token,
+       has_column_privilege('authenticated', 'public.walmart_connections', 'is_active', 'SELECT')           as auth_is_active;
+```
+
+Expected: `false`, `false`, `false`, `true`. Grocery connect, preview and export in
+the web app keep working, because they use the service-role client.
+
+The Edge Functions `kroger-proxy` and `send-push` also had their `select('*')`
+narrowed. Redeploy them (`supabase functions deploy kroger-proxy send-push`) if you
+deploy Edge Functions from this repository; nothing breaks if you do not.
+
 ### Step 6. E: slow the notifications cron to every 5 minutes
 
 Only after step 2 is live. Apply `00043_notifications_cadence.sql`. Expected: no
@@ -236,7 +256,8 @@ shows whether autovacuum, the checkpointer or client queries dominate.
 | A, daily job | `select cron.unschedule(jobid) from cron.job where jobname = 'skylite-purge-cron-history';` (unschedules only if the lookup finds it) |
 | B | `drop index concurrently if exists public.idx_events_reminder_start;` (run on its own) |
 | C | `create index concurrently if not exists idx_recipes_household_id on public.recipes (household_id);` (run on its own; only needed if something relied on that exact name) |
-| D | Revert the PR's web commit and redeploy. No database change is involved. |
+| D, app | Revert the PR's web commits and redeploy. |
+| D, `00044` | `grant select on table public.walmart_connections to authenticated;` restores the table-level grant. The column grants from `00044` then become redundant and can stay. |
 | E | `select cron.schedule('skylite-notifications', '* * * * *', $q$SELECT public.cron_dispatch('notifications', '/api/cron/notifications')$q$) where exists (select 1 from cron.job where jobname = 'skylite-notifications');` The route change is safe at either cadence (at every minute, reminders simply arrive up to 6 minutes early), so it does not need reverting. |
 
 ## Things that can undo these changes
