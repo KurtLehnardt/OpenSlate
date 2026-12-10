@@ -110,7 +110,9 @@ export function createMediaRepo(d: Driver, hooks: RepoHooks = {}): MediaRepo {
         // albums.cover_media_id is ON DELETE SET NULL: a deleted cover falls back to the first item.
         const { changes } = await t.run(`DELETE FROM media WHERE id IN (${ph})`, part)
         deleted += changes
-        names.push(...rows.map((r) => r.file_name))
+        // In the order the caller gave the ids.
+        const byId = new Map(rows.map((r) => [r.id, r.file_name]))
+        for (const id of part) if (byId.has(id)) names.push(byId.get(id)!)
       }
       return deleted
     })

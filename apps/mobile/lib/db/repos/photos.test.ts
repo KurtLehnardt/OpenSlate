@@ -55,7 +55,9 @@ describe('albums', () => {
     const v = await photo({ album_id: a.id, type: 'video', file_name: 'v.mov', duration_seconds: 12 })
     const p1 = await photo({ album_id: a.id })
     const p2 = await photo({ album_id: a.id })
-    let [first, second] = await repos.albums.list('h1')
+    const listed = await repos.albums.list('h1')
+    let first = listed[0]
+    const second = listed[1]
     expect(first).toMatchObject({ id: a.id, mediaCount: 3 })
     expect(first.cover?.id).toBe(p1.id) // the first photo, ahead of an earlier video
     expect(second).toMatchObject({ id: empty.id, mediaCount: 0, cover: null })
