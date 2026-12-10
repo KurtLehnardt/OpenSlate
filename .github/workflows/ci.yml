@@ -53,6 +53,11 @@ jobs:
   unit:
     name: Unit tests
     runs-on: ubuntu-latest
+    env:
+      # Wall-clock test budgets are written for a fast laptop. Shared runners are
+      # slower and noisier, so multiply every budget by 4. Exponential blow-ups
+      # (the ReDoS and adversarial-shape tests) still fail by a wide margin.
+      PERF_BUDGET_SCALE: 4
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup

@@ -135,7 +135,7 @@ Measured on an Apple laptop. Hermes numbers come from the `hermes` CLI of the in
 | 200 recipes x 28 slots, cold | 23 to 33 ms | 117 ms (about 220 ms with two excluded ingredients) |
 | 200 recipes x 28 slots, warm parse cache | 4 to 5 ms | 20 ms (about 35 ms with two excluded ingredients) |
 
-Most of the cold time is parsing ingredient lines, and in Hermes (an interpreter, no JIT) the first call costs a few times more than in Node. Pass `options.parseCache` (`createParseCache()`) to keep parsed lines between calls: a reroll then skips parsing and takes well under 50 ms. Coverage against the pantry is cached per ingredient name inside a plan, so recipes that share an ingredient share the pantry lookups. Plan the first time while a loading state is showing, and keep one parse cache for the life of the sheet. The test budgets are 100 ms on Node (cold) and 100 ms on Hermes (warm), with 50 ms as the goal for a warm 200 x 28 plan on Hermes.
+Most of the cold time is parsing ingredient lines, and in Hermes (an interpreter, no JIT) the first call costs a few times more than in Node. Pass `options.parseCache` (`createParseCache()`) to keep parsed lines between calls: a reroll then skips parsing and takes well under 50 ms. Coverage against the pantry is cached per ingredient name inside a plan, so recipes that share an ingredient share the pantry lookups. Plan the first time while a loading state is showing, and keep one parse cache for the life of the sheet. The test budgets are 100 ms on Node (cold, median of five runs) and 100 ms on Hermes (warm), both multiplied by `PERF_BUDGET_SCALE` (CI sets 4; see `__tests__/README.md`), with 50 ms as the goal for a warm 200 x 28 plan on Hermes.
 
 ## Files
 
