@@ -1558,6 +1558,11 @@ describe('schema v5 backups (albums, media)', () => {
         b.tables.media![1].file_name = 'x2.jpg'
       }, /invalid file name/))
 
+    it('a video file in rows without a type column (they restore as photos)', () =>
+      expectRefused((b) => {
+        b.tables.media = b.tables.media!.map(({ type: _t, duration_seconds: _d, ...m }) => m)
+      }, /invalid file name/))
+
     it('a NUL in a file name (only free text is stripped)', () =>
       expectRefused((b) => {
         b.tables.media![0].file_name = 'x1\u0000.jpg'

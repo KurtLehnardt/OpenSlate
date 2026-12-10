@@ -357,8 +357,11 @@ function checkSemantics(table: string, row: BackupRow): void {
   if (table === 'media') {
     // The file name is joined to the photos folder: only a bare, known name
     // whose extension matches the type ever gets that far. Every media row
-    // has both columns (NOT NULL); a missing one is left to SQLite to reject.
-    if (has(row, 'file_name') && !isSafeMediaFileName(row.file_name, isMediaType(row.type) ? row.type : undefined)) {
+    // has a file name (NOT NULL; a missing one is left to SQLite to reject).
+    // A row without a type column gets the default, 'photo'; an unknown type
+    // is left to the CHECK.
+    const type = has(row, 'type') ? row.type : 'photo'
+    if (has(row, 'file_name') && !isSafeMediaFileName(row.file_name, isMediaType(type) ? type : undefined)) {
       throw damaged('a photo has an invalid file name')
     }
     if (has(row, 'taken_at') && row.taken_at !== null && !isIsoUtc(row.taken_at)) {
