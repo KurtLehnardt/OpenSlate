@@ -21,6 +21,8 @@ import { createMealsRepo } from './meals'
 import { createPantryRepo } from './pantry'
 import { createRewardsRepo } from './rewards'
 import { createRedemptionsRepo } from './redemptions'
+import { createAlbumsRepo } from './albums'
+import { createMediaRepo } from './media'
 import { createNotificationPrefsRepo } from './notification-prefs'
 import type { RepoHooks, RepoSet, Repos } from './types'
 
@@ -28,18 +30,25 @@ export function createRepos(d: Driver, hooks: RepoHooks = {}): Repos {
   return build(d, hooks, null)
 }
 
+/** A release a repository asked for inside repos.tx, run after the commit. */
+type Release = { hook: 'releaseRewardImage' | 'releaseMediaFile'; value: string }
+
 /**
  * `queue` is null outside a transaction. Inside one (repos.tx) hooks must not
  * run yet: an outer rollback restores rows, so a side effect such as deleting
- * a picture file would lose data the rollback brought back. Releases are
- * queued instead and run after the OUTERMOST transaction commits; a rollback
- * (the whole transaction, or a nested savepoint) drops the ones it covers.
+ * a picture or photo file would lose data the rollback brought back. Releases
+ * are queued instead and run after the OUTERMOST transaction commits; a
+ * rollback (the whole transaction, or a nested savepoint) drops the ones it
+ * covers.
  */
-function build(d: Driver, hooks: RepoHooks, queue: string[] | null): Repos {
+function build(d: Driver, hooks: RepoHooks, queue: Release[] | null): Repos {
   const effective: RepoHooks = queue
     ? {
         releaseRewardImage: (value) => {
-          queue.push(value)
+          queue.push({ hook: 'releaseRewardImage', value })
+        },
+        releaseMediaFile: (value) => {
+          queue.push({ hook: 'releaseMediaFile', value })
         },
       }
     : hooks
@@ -57,6 +66,8 @@ function build(d: Driver, hooks: RepoHooks, queue: string[] | null): Repos {
     pantry: createPantryRepo(d),
     rewards: createRewardsRepo(d, effective),
     redemptions: createRedemptionsRepo(d),
+    albums: createAlbumsRepo(d, effective),
+    media: createMediaRepo(d, effective),
     notificationPrefs: createNotificationPrefsRepo(d),
   }
   return {
@@ -72,11 +83,11 @@ function build(d: Driver, hooks: RepoHooks, queue: string[] | null): Repos {
           throw err
         }
       }
-      const own: string[] = []
+      const own: Release[] = []
       const result = await d.tx((t) => fn(build(t, hooks, own)))
-      for (const value of own) {
+      for (const { hook, value } of own) {
         try {
-          hooks.releaseRewardImage?.(value)
+          hooks[hook]?.(value)
         } catch {
           // best effort, as in the repo
         }

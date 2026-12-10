@@ -1,36 +1,50 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const calls = vi.hoisted(() => ({ cache: vi.fn(), images: vi.fn() }))
+const calls = vi.hoisted(() => ({ cache: vi.fn(), images: vi.fn(), photos: vi.fn() }))
 vi.mock('./cache-files', () => ({ sweepBackupCacheFiles: calls.cache }))
 vi.mock('../reward-image-files', () => ({ deleteRewardImagesFolder: calls.images }))
+vi.mock('../media-files', () => ({ deleteMediaFolder: calls.photos }))
 
 const { eraseLocalFiles } = await import('./erase-files')
 
 beforeEach(() => {
   calls.cache.mockReset()
   calls.images.mockReset()
+  calls.photos.mockReset()
 })
 
 describe('eraseLocalFiles', () => {
-  it('sweeps backup copies and deletes the reward-images folder', () => {
+  it('sweeps backup copies and deletes the reward-images and photos folders', () => {
     eraseLocalFiles()
     expect(calls.cache).toHaveBeenCalledOnce()
     expect(calls.images).toHaveBeenCalledOnce()
+    expect(calls.photos).toHaveBeenCalledOnce()
   })
 
-  it('still deletes the pictures when the cache sweep fails, then reports it', () => {
+  it('still deletes the pictures and photos when the cache sweep fails, then reports it', () => {
     calls.cache.mockImplementation(() => {
       throw new Error('EACCES')
     })
     expect(() => eraseLocalFiles()).toThrow(/EACCES/)
     expect(calls.images).toHaveBeenCalledOnce()
+    expect(calls.photos).toHaveBeenCalledOnce()
   })
 
-  it('still sweeps caches when the folder cannot be deleted, then reports it', () => {
+  it('still sweeps caches and photos when the reward folder cannot be deleted, then reports it', () => {
     calls.images.mockImplementation(() => {
       throw new Error('busy')
     })
     expect(() => eraseLocalFiles()).toThrow(/busy/)
     expect(calls.cache).toHaveBeenCalledOnce()
+    expect(calls.photos).toHaveBeenCalledOnce()
+  })
+
+  it('reports a photos folder that cannot be deleted after doing the rest', () => {
+    calls.photos.mockImplementation(() => {
+      throw new Error('locked')
+    })
+    expect(() => eraseLocalFiles()).toThrow(/locked/)
+    expect(calls.cache).toHaveBeenCalledOnce()
+    expect(calls.images).toHaveBeenCalledOnce()
   })
 })

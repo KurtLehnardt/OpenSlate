@@ -13,6 +13,19 @@
  *   - change_log: it is this device's pending-sync state, not user data.
  *   - notification_prefs: device-only settings (whether THIS iPad reminds,
  *     its quiet hours); a restore keeps the device's own row.
+ *   - Photo and video FILES (albums and media, v5). A backup carries the media
+ *     rows, which hold a file name only (media.file_name), never the picture
+ *     itself, the same rule as reward pictures (rewards.image_url 'file:').
+ *     Copying every photo into one JSON document would make backups too large
+ *     to share or restore. A restore onto another device (or after the files
+ *     were lost) brings back the albums, captions and order, and each row
+ *     whose file is missing shows a placeholder (lib/media-files.ts
+ *     mediaFileUri resolves null); nothing fails. After a restore the app
+ *     first moves back from photos-trash every file a restored row names,
+ *     then MOVES every file in photos/ that no restored row names to
+ *     photos-trash, where it is kept for 30 days in case a newer backup is
+ *     restored (lib/backup/orphan-files.ts). Photo files are never deleted
+ *     by a restore; reward pictures no reward names are.
  *   - Any PIN material: the PIN record, lockout state and reset audit live in
  *     SecureStore (SECURE_KEYS in ./kv) and are never read here. A restore and
  *     an erase both wipe SECURE_KEYS, so the PIN has to be set again.
@@ -50,6 +63,7 @@ import { isDateKey, pantryNameKey } from '../pantry-key'
 import { INGREDIENT_KEY_VERSION } from '@skylite/shared'
 import { foldDuplicates, type PantryFields } from './pantry-keys'
 import { isListType } from '../list-types'
+import { MAX_CAPTION_CHARS, MAX_MEDIA_ITEMS, isIsoUtc, isMediaType, isSafeMediaFileName } from '../media'
 import { generateId } from '../utils'
 import { emitAll } from './bus'
 import type { Driver, SqlParams, SqlValue } from './driver'
@@ -64,8 +78,11 @@ export const BACKUP_FORMAT = 'openslate-backup'
  * references meals through meal_id since v2) comes after meals. events also
  * references itself (recurrence_parent_id); the import defers FK checks to the
  * end of its transaction, so the order of rows inside a table does not matter.
- * event_members and task_members (v4) come last: they reference events, tasks
- * and members.
+ * event_members and task_members (v4) come next: they reference events, tasks
+ * and members. albums and media (v5) come last. They reference each other
+ * (media.album_id, and the cover albums.cover_media_id); the import defers FK
+ * checks, so that is fine, and a delete in reverse order removes media first,
+ * which nulls the covers of albums deleted right after.
  */
 export const BACKUP_TABLES = SYNCED_TABLES
 export type BackupTable = (typeof BACKUP_TABLES)[number]
@@ -89,6 +106,13 @@ export const MAX_ROWS_PER_TABLE = 50_000
 export const MAX_TOTAL_ROWS = 100_000
 /** Upper bound on rows in each v4 join table (event_members, task_members). */
 export const MAX_JOIN_ROWS_PER_TABLE = 10 * MAX_ROWS_PER_TABLE
+/**
+ * Upper bound on media rows (v5). Not counted toward MAX_TOTAL_ROWS, so a
+ * large photo library never makes the rest of a backup unrestorable; the
+ * media repository refuses to add more than this, so every backup it can
+ * produce restores.
+ */
+export const MAX_MEDIA_ROWS = MAX_MEDIA_ITEMS
 /** Largest accepted events.reminder_minutes: four weeks. */
 export const MAX_REMINDER_MINUTES = 4 * 7 * 24 * 60
 
@@ -152,6 +176,11 @@ export const BACKUP_UPGRADES: Readonly<Record<number, (tables: Record<string, un
   // back-fills on an installed database. Rows are only read when they have the
   // expected shape; anything else is left for validateBackup to reject.
   4: (tables) => withLegacyMembersJoined(tables),
+  // v5 added albums and media. A v1-v4 backup has neither: both restore as
+  // empty, which is what that data means (the device had no photos). The
+  // orphan sweep after the restore then removes any photo files left on this
+  // device from before. Nothing to rewrite.
+  5: (tables) => tables,
 }
 
 /**
@@ -237,12 +266,65 @@ export interface ExportOptions {
   now?: Date
 }
 
+/** A row whose reference names a row that does not exist (PRAGMA foreign_key_check). */
+export interface DanglingReference {
+  table: string
+  /** The row's id. */
+  id: string
+  column: string
+  /** The table it should point into. */
+  parent: string
+  /** The column allows NULL, so the export can clear it. */
+  nullable: boolean
+}
+
+/**
+ * Every broken reference in the backed-up tables, from PRAGMA
+ * foreign_key_check. Only possible if foreign keys were ever off (an old
+ * build, a hand edit), but a backup that carried one would fail to restore.
+ */
+export async function danglingReferences(t: Driver): Promise<DanglingReference[]> {
+  const found = await t.all<{ table: string; rowid: number | null; parent: string; fkid: number }>('PRAGMA foreign_key_check')
+  if (found.length === 0) return []
+  const known = new Set<string>(BACKUP_TABLES)
+  const fkCache = new Map<string, { id: number; from: string }[]>()
+  const notNull = new Map<string, Set<string>>()
+  const out: DanglingReference[] = []
+  for (const f of found) {
+    // Table names come from SQLite itself, checked against the whitelist before use.
+    if (!known.has(f.table) || f.rowid === null) continue
+    if (!fkCache.has(f.table)) {
+      fkCache.set(f.table, await t.all<{ id: number; from: string }>(`PRAGMA foreign_key_list(${quoteIdent(f.table)})`))
+      const cols = await t.all<{ name: string; notnull: number }>(`PRAGMA table_info(${quoteIdent(f.table)})`)
+      notNull.set(f.table, new Set(cols.filter((c) => c.notnull === 1).map((c) => c.name)))
+    }
+    const column = fkCache.get(f.table)!.find((k) => k.id === f.fkid)?.from
+    const row = await t.get<{ id: string }>(`SELECT id FROM ${quoteIdent(f.table)} WHERE rowid = ?`, [f.rowid])
+    if (!column || !row) continue
+    out.push({ table: f.table, id: row.id, column, parent: f.parent, nullable: !notNull.get(f.table)!.has(column) })
+  }
+  return out
+}
+
+export interface ExportResult {
+  backup: BackupFile
+  /** Nullable references to missing rows, cleared in the backup (the device's data is unchanged). */
+  nulledReferences: number
+  /** References to missing rows that cannot be cleared: such a backup cannot be restored. */
+  brokenReferences: DanglingReference[]
+}
+
 /**
  * Read every backed-up table in one transaction (a consistent snapshot) into
- * a BackupFile. Never touches SecureStore.
+ * a BackupFile, with PRAGMA foreign_key_check in the same snapshot. A
+ * reference to a missing row in a column that allows NULL (a completion's
+ * task, a cover photo, an event's series) is cleared in the BACKUP, so the
+ * restore does not fail on it; the device's own data is not changed. One in
+ * a required column is reported in brokenReferences (assertRestorable then
+ * refuses the backup). Never touches SecureStore.
  */
-export async function exportJson(d: Driver, opts: ExportOptions = {}): Promise<BackupFile> {
-  const tables = await d.tx(async (t) => {
+export async function exportBackup(d: Driver, opts: ExportOptions = {}): Promise<ExportResult> {
+  const { tables, dangling } = await d.tx(async (t) => {
     const out: BackupTables = {}
     for (const table of BACKUP_TABLES) {
       out[table] = await t.all<BackupRow>(`SELECT * FROM ${quoteIdent(table)} ORDER BY rowid`)
@@ -252,14 +334,92 @@ export async function exportJson(d: Driver, opts: ExportOptions = {}): Promise<B
       `SELECT key, value FROM kv WHERE key IN (${placeholders}) ORDER BY key`,
       BACKUP_KV_KEYS
     )
-    return out
+    return { tables: out, dangling: await danglingReferences(t) }
   })
+  let nulledReferences = 0
+  const brokenReferences: DanglingReference[] = []
+  for (const ref of dangling) {
+    if (!ref.nullable) {
+      brokenReferences.push(ref)
+      continue
+    }
+    const row = tables[ref.table as BackupTable]?.find((r) => r.id === ref.id)
+    if (row && row[ref.column] !== null) {
+      row[ref.column] = null
+      nulledReferences++
+    }
+  }
   return {
-    format: BACKUP_FORMAT,
-    schemaVersion: SCHEMA_VERSION,
-    appVersion: opts.appVersion ?? 'unknown',
-    exportedAt: (opts.now ?? new Date()).toISOString(),
-    tables,
+    backup: {
+      format: BACKUP_FORMAT,
+      schemaVersion: SCHEMA_VERSION,
+      appVersion: opts.appVersion ?? 'unknown',
+      exportedAt: (opts.now ?? new Date()).toISOString(),
+      tables,
+    },
+    nulledReferences,
+    brokenReferences,
+  }
+}
+
+/** exportBackup's file alone (dangling nullable references cleared). */
+export async function exportJson(d: Driver, opts: ExportOptions = {}): Promise<BackupFile> {
+  return (await exportBackup(d, opts)).backup
+}
+
+/** Size of `text` in UTF-8 bytes (the size of the backup file), without allocating a copy. */
+export function utf8Length(text: string): number {
+  let n = 0
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i)
+    if (c < 0x80) n += 1
+    else if (c < 0x800) n += 2
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1)
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        n += 4
+        i++
+      } else n += 3
+    } else n += 3
+  }
+  return n
+}
+
+export const BACKUP_TOO_LARGE_MESSAGE =
+  'This backup would be too large to restore (more than 16 MB), so it was not made. Delete old events, lists, ' +
+  'photos or other things you no longer need, then try again.'
+
+const REPORT_THIS = 'Please report this with More > Report an issue.'
+
+/**
+ * Refuse a backup this app could not restore, before it is saved or shared,
+ * so no family keeps a backup that fails when they need it:
+ *   - no reference to a missing row in a required column (exportBackup's
+ *     PRAGMA foreign_key_check; nullable ones were cleared in the backup),
+ *   - the file (UTF-8 bytes, which the restore picker compares with
+ *     MAX_BACKUP_CHARS, and never fewer than the characters the importer
+ *     counts) must fit,
+ *   - the backup must pass validateBackup (row limits, file names, captions).
+ * CHECK, NOT NULL and UNIQUE hold already: the rows come from the database
+ * that enforces them. Throws BackupError with a message fit to show.
+ */
+export async function assertRestorable(d: Driver, exported: ExportResult, text: string): Promise<void> {
+  const { backup, brokenReferences } = exported
+  if (brokenReferences.length > 0) {
+    const first = brokenReferences[0]
+    throw new BackupError(
+      `This backup was not made because some data on this iPad is damaged: ${brokenReferences.length} ` +
+        `broken link(s), first in ${first.table}.${first.column} (to ${first.parent}). ${REPORT_THIS}`
+    )
+  }
+  if (utf8Length(text) > MAX_BACKUP_CHARS) throw new BackupError(BACKUP_TOO_LARGE_MESSAGE)
+  try {
+    await validateBackup(d, backup)
+  } catch (err) {
+    if (!(err instanceof BackupError)) throw err
+    throw new BackupError(
+      `This backup could not be restored, so it was not made (${err.message.replace(/\.$/, '')}). ${REPORT_THIS}`
+    )
   }
 }
 
@@ -293,6 +453,8 @@ const FREE_TEXT_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   meals: ['title'],
   rewards: ['title', 'description'],
   pantry_items: ['name', 'quantity', 'unit', 'category'],
+  albums: ['title'],
+  media: ['caption'],
 }
 
 /** Storage-class check against the column's declared type. `onStrip` is told about each NUL-stripped value. */
@@ -325,6 +487,23 @@ function checkSemantics(table: string, row: BackupRow): void {
     const key = pantryNameKey(row.name)
     if (key === '') throw damaged('a pantry item has an empty name')
     row.name_key = key
+  }
+  if (table === 'media') {
+    // The file name is joined to the photos folder: only a bare, known name
+    // whose extension matches the type ever gets that far. Every media row
+    // has a file name (NOT NULL; a missing one is left to SQLite to reject).
+    // A row without a type column gets the default, 'photo'; an unknown type
+    // is left to the CHECK.
+    const type = has(row, 'type') ? row.type : 'photo'
+    if (has(row, 'file_name') && !isSafeMediaFileName(row.file_name, isMediaType(type) ? type : undefined)) {
+      throw damaged('a photo has an invalid file name')
+    }
+    if (has(row, 'taken_at') && row.taken_at !== null && !isIsoUtc(row.taken_at)) {
+      throw damaged('a photo has an invalid date')
+    }
+    if (typeof row.caption === 'string' && row.caption.length > MAX_CAPTION_CHARS) {
+      throw damaged(`a photo caption is longer than ${MAX_CAPTION_CHARS} characters`)
+    }
   }
   if (table === 'lists' && has(row, 'list_type') && !isListType(row.list_type)) {
     throw damaged('a list has an unknown type')
@@ -429,7 +608,8 @@ function dropDuplicatePairs(rows: BackupRow[], parentKey: 'event_id' | 'task_id'
  * the columns PRAGMA table_info reports), so nothing from the file reaches SQL
  * except as a bound parameter. Every value is checked against its column's
  * declared type, plus the rules SQL cannot express (timezone, exdates,
- * reminder range, pantry expiry dates, list types; pantry name_key is
+ * reminder range, pantry expiry dates, list types, media file names and
+ * dates; pantry name_key is
  * recomputed from name and rows that collide are merged; a repeated
  * event_members / task_members pair is dropped); CHECK / NOT NULL / UNIQUE / FK are enforced by SQLite at
  * import time.
@@ -482,10 +662,11 @@ export async function validateBackup(d: Driver, input: unknown): Promise<Validat
     const src = has(srcTables, table) ? srcTables[table] : []
     if (!Array.isArray(src)) throw damaged(`${table} is not a list of rows`)
     const isJoin = has(JOIN_PARENT, table)
-    if (src.length > (isJoin ? MAX_JOIN_ROWS_PER_TABLE : MAX_ROWS_PER_TABLE)) {
+    const ownLimit = isJoin ? MAX_JOIN_ROWS_PER_TABLE : table === 'media' ? MAX_MEDIA_ROWS : null
+    if (src.length > (ownLimit ?? MAX_ROWS_PER_TABLE)) {
       throw new BackupError(`This backup has too many ${table} rows.`)
     }
-    if (!isJoin) total += src.length
+    if (ownLimit === null) total += src.length
     if (total > MAX_TOTAL_ROWS) throw new BackupError('This backup has too many rows.')
 
     const columns = await columnsOf(d, table)
@@ -516,6 +697,17 @@ export async function validateBackup(d: Driver, input: unknown): Promise<Validat
       rows.push(row)
     }
     if (table === 'pantry_items') mergePantryCollisions(rows)
+    if (table === 'media') {
+      // The UNIQUE index ignores case (a case-insensitive file system holds
+      // 'A.jpg' and 'a.jpg' as one file): say so plainly instead of a raw
+      // constraint error.
+      const names = new Set<string>()
+      for (const r of rows) {
+        const key = String(r.file_name).toLowerCase()
+        if (names.has(key)) throw damaged('two photos name the same file')
+        names.add(key)
+      }
+    }
     if (has(JOIN_PARENT, table)) dropDuplicatePairs(rows, JOIN_PARENT[table])
     tables[table] = rows
     counts[table] = rows.length
@@ -639,8 +831,14 @@ export interface EraseOptions {
    * invalidates an in-flight reschedule. Without it nothing is cancelled here.
    */
   cancelNotifications?: () => Promise<void>
-  /** Deletes plaintext backup copies from the cache folder (lib/backup/cache-files). */
+  /**
+   * Deletes the files that go with the data: plaintext backup copies, reward
+   * pictures and photos (lib/backup/erase-files). Until it succeeds, kv
+   * file_erase_pending stays set and the next launch finishes the deletion.
+   */
   sweepCaches?: () => void | Promise<void>
+  /** The erase time stored in kv file_erase_pending (tests). */
+  now?: Date
 }
 
 export interface EraseResult {
@@ -674,6 +872,9 @@ export async function eraseAll(d: Driver, opts: EraseOptions = {}): Promise<Eras
     await t.run('DELETE FROM kv WHERE key <> ?', [KV_KEYS.deviceId])
     await t.run('DELETE FROM change_log')
     await upsertKv(t, KV_KEYS.secureResetPending, '1')
+    // Cleared below once the files are gone; until then the next launch
+    // finishes the job for files older than this erase (lib/backup/orphan-files.ts).
+    await upsertKv(t, KV_KEYS.fileErasePending, JSON.stringify({ at: (opts.now ?? new Date()).toISOString(), attempts: 0 }))
   })
 
   try {
@@ -689,6 +890,13 @@ export async function eraseAll(d: Driver, opts: EraseOptions = {}): Promise<Eras
       await opts.sweepCaches?.()
     } catch {
       cachesSwept = false
+    }
+    if (cachesSwept && opts.sweepCaches) {
+      try {
+        await d.run('DELETE FROM kv WHERE key = ?', [KV_KEYS.fileErasePending])
+      } catch {
+        // the next launch sweeps again; harmless
+      }
     }
     return { notificationsCancelled, cachesSwept, secureCleared }
   } finally {

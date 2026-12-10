@@ -28,6 +28,7 @@ import { ALL_TABLES, subscribe, type BusListener } from '../lib/db/bus'
  *   ['recipes', householdId]              ['recipe', id]
  *   ['rewards', householdId]              ['reward-redemptions', householdId]
  *   ['notification-prefs']                ['pantry', ...] (pantry screens, a later task)
+ *   ['albums', ...]  ['media', ...]       (Photos screens, issue #176)
  *   ['screensaver-settings']              (kv: hooks/useScreensaverSettings.ts)
  */
 export const LOCAL_TABLE_QUERY_KEYS: Readonly<Record<string, readonly string[]>> = {
@@ -48,6 +49,9 @@ export const LOCAL_TABLE_QUERY_KEYS: Readonly<Record<string, readonly string[]>>
   // Schema v4 member sets: read as part of events and tasks.
   event_members: ['events', 'event'],
   task_members: ['tasks', 'task'],
+  // Schema v5 photos: albums show a cover and a count, so both refresh both.
+  albums: ['albums', 'media'],
+  media: ['albums', 'media'],
 }
 
 /**
