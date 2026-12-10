@@ -13,6 +13,7 @@ const { backupFlow, eraseFlow, restoreFlow, NOT_ADMIN_TITLE, ERASE_SECURE_FAILED
   await import('./flows')
 const { ADMIN_ACCESS_EXPIRED_TITLE } = await import('../pin-guard')
 const { exportJson } = await import('../db/backup')
+const { BACKUP_TOO_LARGE_MESSAGE, MAX_BACKUP_CHARS } = await import('../db/backup')
 const { KV_KEYS, kvGet } = await import('../db/kv')
 
 type Role = 'admin' | 'member' | 'child'
@@ -439,5 +440,28 @@ describe('backupFlow', () => {
     await seed()
     expect(await backupFlow(backupDeps(new Error('no anchor')))).toBe(false)
     expect(calls.slice(-2)).toEqual(['delete:file:///cache/openslate-backup-2026-12-06.json', 'alert:Backup failed'])
+  })
+  it('refuses a backup larger than a restore accepts, before writing or sharing anything', async () => {
+    await seed()
+    await db.run(`INSERT INTO lists (id, household_id, name) VALUES ('l1', 'h1', 'Big')`)
+    // Fewer characters than MAX_BACKUP_CHARS, but more UTF-8 bytes: the restore picker checks bytes.
+    await db.run(`INSERT INTO list_items (id, list_id, text) VALUES ('i1', 'l1', ?)`, ['é'.repeat(MAX_BACKUP_CHARS / 2 + 1000)])
+    const deps = backupDeps(true)
+    expect(await backupFlow(deps)).toBe(false)
+    expect(deps.writeFile).not.toHaveBeenCalled()
+    expect(deps.share).not.toHaveBeenCalled()
+    expect(deps.alert).toHaveBeenCalledWith('Backup failed', BACKUP_TOO_LARGE_MESSAGE)
+    expect(await kvGet(db, KV_KEYS.lastBackupAt)).toBeNull()
+  }, 60_000)
+
+  it('refuses a backup its own restore would reject, with a clear message', async () => {
+    await seed()
+    // Written around the repository, which refuses captions this long.
+    await db.run(`INSERT INTO media (id, household_id, file_name, caption) VALUES ('x1', 'h1', 'x1.jpg', ?)`, ['c'.repeat(501)])
+    const deps = backupDeps(true)
+    expect(await backupFlow(deps)).toBe(false)
+    expect(deps.writeFile).not.toHaveBeenCalled()
+    const message = String(deps.alert.mock.calls[0][1])
+    expect(message).toMatch(/^This backup could not be restored, so it was not made \(This backup is damaged: a photo caption is longer than 500 characters\)/)
   })
 })

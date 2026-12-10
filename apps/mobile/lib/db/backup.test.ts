@@ -1595,6 +1595,11 @@ describe('schema v5 backups (albums, media)', () => {
         b.tables.media = b.tables.media!.map((m) => ({ ...m, path: '/x' }))
       }, /unknown column "path" in media/))
 
+    it('a caption longer than 500 characters', () =>
+      expectRefused((b) => {
+        b.tables.media![0].caption = 'c'.repeat(501)
+      }, /caption is longer than 500 characters/))
+
     it('a CHECK violation (a photo with a duration)', async () => {
       const backup = await photoBackup()
       backup.tables.media![0].duration_seconds = 3
@@ -1653,5 +1658,14 @@ describe('schema v5 backups (albums, media)', () => {
     expect(err).toBeInstanceOf(BackupError)
     expect((err as Error).message).toMatch(/newer version of OpenSlate \(data version 6; this app supports up to 5\)/)
     expect(await snapshot(db)).toEqual(before)
+  })
+})
+
+describe('utf8Length', () => {
+  it('counts the UTF-8 bytes of the backup file', async () => {
+    const { utf8Length } = await import('./backup')
+    for (const t of ['', 'abc', 'é', '€', '😀', 'a\u0000b', 'Zoë 😀 €5', '\ud800', 'x\udc00y']) {
+      expect(utf8Length(t), JSON.stringify(t)).toBe(Buffer.byteLength(t, 'utf8'))
+    }
   })
 })

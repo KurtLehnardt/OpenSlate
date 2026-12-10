@@ -63,7 +63,7 @@ import { isDateKey, pantryNameKey } from '../pantry-key'
 import { INGREDIENT_KEY_VERSION } from '@skylite/shared'
 import { foldDuplicates, type PantryFields } from './pantry-keys'
 import { isListType } from '../list-types'
-import { MAX_MEDIA_ITEMS, isIsoUtc, isMediaType, isSafeMediaFileName } from '../media'
+import { MAX_CAPTION_CHARS, MAX_MEDIA_ITEMS, isIsoUtc, isMediaType, isSafeMediaFileName } from '../media'
 import { generateId } from '../utils'
 import { emitAll } from './bus'
 import type { Driver, SqlParams, SqlValue } from './driver'
@@ -292,6 +292,49 @@ export async function exportJson(d: Driver, opts: ExportOptions = {}): Promise<B
   }
 }
 
+/** Size of `text` in UTF-8 bytes (the size of the backup file), without allocating a copy. */
+export function utf8Length(text: string): number {
+  let n = 0
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i)
+    if (c < 0x80) n += 1
+    else if (c < 0x800) n += 2
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < text.length) {
+      const next = text.charCodeAt(i + 1)
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        n += 4
+        i++
+      } else n += 3
+    } else n += 3
+  }
+  return n
+}
+
+export const BACKUP_TOO_LARGE_MESSAGE =
+  'This backup would be too large to restore (more than 16 MB), so it was not made. Delete old events, lists, ' +
+  'photos or other things you no longer need, then try again.'
+
+/**
+ * Refuse a backup this app could not restore, before it is saved or shared,
+ * so no family keeps a backup that fails when they need it: the file (UTF-8
+ * bytes, which the restore picker compares with MAX_BACKUP_CHARS, and is
+ * never smaller than the character count the importer checks) must fit, and
+ * the backup must pass validateBackup (row limits, file names, captions...).
+ * Throws BackupError with a message fit to show.
+ */
+export async function assertRestorable(d: Driver, backup: BackupFile, text: string): Promise<void> {
+  if (utf8Length(text) > MAX_BACKUP_CHARS) throw new BackupError(BACKUP_TOO_LARGE_MESSAGE)
+  try {
+    await validateBackup(d, backup)
+  } catch (err) {
+    if (!(err instanceof BackupError)) throw err
+    throw new BackupError(
+      `This backup could not be restored, so it was not made (${err.message.replace(/\.$/, '')}). ` +
+        'Please report this with More > Report an issue.'
+    )
+  }
+}
+
 /** File name for a backup taken at `now`, e.g. openslate-backup-2026-12-05.json. */
 export function backupFileName(now: Date = new Date()): string {
   return `${BACKUP_FORMAT}-${now.toISOString().slice(0, 10)}.json`
@@ -369,6 +412,9 @@ function checkSemantics(table: string, row: BackupRow): void {
     }
     if (has(row, 'taken_at') && row.taken_at !== null && !isIsoUtc(row.taken_at)) {
       throw damaged('a photo has an invalid date')
+    }
+    if (typeof row.caption === 'string' && row.caption.length > MAX_CAPTION_CHARS) {
+      throw damaged(`a photo caption is longer than ${MAX_CAPTION_CHARS} characters`)
     }
   }
   if (table === 'lists' && has(row, 'list_type') && !isListType(row.list_type)) {

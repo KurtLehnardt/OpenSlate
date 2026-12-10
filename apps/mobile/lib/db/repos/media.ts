@@ -2,7 +2,7 @@ import type { Driver, SqlValue } from '../driver'
 import { emit } from '../bus'
 import { decodeRow, decodeRows, encodeRow, type MediaRecord } from '../rows'
 import { generateId } from '../../utils'
-import { MAX_MEDIA_ITEMS, isMediaType, isSafeMediaFileName, toTakenAt } from '../../media'
+import { MAX_CAPTION_CHARS, MAX_MEDIA_ITEMS, isMediaType, isSafeMediaFileName, toTakenAt } from '../../media'
 import type { MediaOrder, MediaRepo, RepoHooks } from './types'
 
 /** Columns update() may change. The file, type, album and household never change there. */
@@ -59,6 +59,12 @@ export function mediaFileReleaser(hooks: RepoHooks): (names: readonly string[]) 
         // best effort
       }
     }
+  }
+}
+
+function assertCaption(caption: unknown): void {
+  if (typeof caption === 'string' && caption.length > MAX_CAPTION_CHARS) {
+    throw new Error(`A caption can be at most ${MAX_CAPTION_CHARS} characters.`)
   }
 }
 
@@ -162,6 +168,7 @@ export function createMediaRepo(d: Driver, hooks: RepoHooks = {}): MediaRepo {
       if (!isSafeMediaFileName(input.file_name, type)) {
         throw new Error(`media.create: invalid file name for a ${type}: ${String(input.file_name)}`)
       }
+      assertCaption(input.caption)
       const id = input.id ?? generateId()
       const { taken_at, ...rest } = input
       const cols = encodeRow('media', { ...rest, type, id, ...(taken_at === undefined ? {} : { taken_at: toTakenAt(taken_at) }) })
@@ -195,6 +202,7 @@ export function createMediaRepo(d: Driver, hooks: RepoHooks = {}): MediaRepo {
     },
 
     async update(id, patch) {
+      assertCaption(patch.caption)
       const { taken_at, ...rest } = patch
       const cols = encodeRow('media', { ...rest, ...(taken_at === undefined ? {} : { taken_at: toTakenAt(taken_at) }) })
       const names = UPDATABLE.filter((n) => n in cols)

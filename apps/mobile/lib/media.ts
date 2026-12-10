@@ -85,5 +85,8 @@ export function toTakenAt(v: Date | number | string | null | undefined): string 
   return iso
 }
 
+/** Longest caption, in characters (UTF-16 code units, as String.length counts). */
+export const MAX_CAPTION_CHARS = 500
+
 /** Most media items one household may hold. Backups refuse more (lib/db/backup.ts), so the repository does too. */
 export const MAX_MEDIA_ITEMS = 20_000

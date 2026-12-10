@@ -168,6 +168,14 @@ describe('media', () => {
     expect(await db.get('SELECT count(*) AS n FROM media')).toEqual({ n: 0 })
   })
 
+  it('accepts a caption of 500 characters and refuses a longer one on create and update', async () => {
+    const p = await photo({ caption: 'c'.repeat(500) })
+    expect(p.caption).toHaveLength(500)
+    await expect(photo({ caption: 'c'.repeat(501) })).rejects.toThrow(/at most 500 characters/)
+    await expect(repos.media.update(p.id, { caption: 'd'.repeat(501) })).rejects.toThrow(/at most 500 characters/)
+    expect((await repos.media.get(p.id))?.caption).toHaveLength(500)
+  })
+
   it('refuses the same file twice (two rows never share a file)', async () => {
     await photo({ file_name: 'same.jpg' })
     await expect(photo({ file_name: 'same.jpg' })).rejects.toThrow(/UNIQUE/)

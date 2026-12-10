@@ -21,12 +21,14 @@ import type { Driver } from '../db/driver'
 import {
   BackupError,
   MAX_BACKUP_CHARS,
+  assertRestorable,
   backupFileName,
   eraseAll,
   exportJson,
   importBackup,
   validateBackup,
   type BackupCounts,
+  type BackupFile,
   type EraseOptions,
   type EraseResult,
   type ImportResult,
@@ -301,7 +303,11 @@ export async function backupFlow(deps: BackupDeps): Promise<boolean> {
   try {
     const d = await deps.getDb()
     const now = deps.now()
-    let text: string | null = JSON.stringify(await exportJson(d, { appVersion: deps.appVersion, now }))
+    let backup: BackupFile | null = await exportJson(d, { appVersion: deps.appVersion, now })
+    let text: string | null = JSON.stringify(backup)
+    // Never hand out a backup this app would refuse to restore.
+    await assertRestorable(d, backup, text)
+    backup = null
     const uri = deps.writeFile(backupFileName(now), text)
     text = null
     let shared: boolean
