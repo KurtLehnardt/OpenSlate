@@ -12,7 +12,8 @@
  * golden test (migrations-v1-golden.test.ts) pins v1's sqlite_master to the
  * schema that shipped (lib/db/testing/v1-schema.json); v2 has shipped too and
  * is pinned the same way (v2-schema.json), as is v3 (v3-schema.json), in
- * migrations-v3.test.ts, and v4 (v4-schema.json) in migrations-v4.test.ts.
+ * migrations-v3.test.ts, v4 (v4-schema.json) in migrations-v4.test.ts, and
+ * v5 (v5-schema.json) in migrations-v5.test.ts.
  *
  * Conventions (v1):
  *   - ids: TEXT uuid v4 (generated in JS by lib/utils generateId)
@@ -147,6 +148,8 @@ export const SYNCED_TABLES = [
   'pantry_items',
   'event_members',
   'task_members',
+  'albums',
+  'media',
 ] as const
 
 export type SyncedTable = (typeof SYNCED_TABLES)[number]
@@ -601,12 +604,90 @@ INSERT INTO task_members (id, task_id, member_id, created_at, updated_at)
   await installSyncTriggers(t, 'task_members')
 }
 
+/**
+ * v5: photo albums and media (photos, later videos), as the web app has them
+ * (supabase/migrations/00007_media_albums.sql), for the Photos screen and the
+ * screensaver (issues #175-#179).
+ *
+ * Two new tables only; no existing table is rebuilt or altered, so no row of
+ * an existing table is copied, deleted or rewritten, no cascade fires and no
+ * updated_at is touched. The step does not need fkOff, has no back-fill, and
+ * an app build from before v5 still opens a v5 database (it ignores the two
+ * tables; deleting the household there still cascades to them).
+ *
+ * Files: a media row holds a FILE NAME only (media.file_name), never a path or
+ * a uri. The file lives in <documents>/photos/<file_name>; the documents
+ * folder changes between installs and updates, so the path is resolved at
+ * render time (lib/media-files.ts), as reward pictures do. The CHECK below
+ * admits only a bare name of safe characters (no '/', no '..'), a second line
+ * of defence behind isSafeMediaFileName (lib/media.ts), which also checks the
+ * extension. UNIQUE (file_name): two rows never share a file, so deleting one
+ * row's file can never take another row's picture.
+ *
+ * Foreign keys and ON DELETE:
+ *   - albums.household_id, media.household_id -> households CASCADE (as
+ *     every household-scoped table).
+ *   - media.album_id -> albums SET NULL: deleting an album keeps its photos
+ *     (they move to "no album", as on the web). The albums repository can
+ *     delete them instead, by option, and then removes their files.
+ *   - albums.cover_media_id -> media SET NULL: deleting the cover photo
+ *     leaves the album without an explicit cover (the repository falls back
+ *     to the album's first item). This back-reference makes albums and media
+ *     reference each other; backup restore defers foreign key checks to the
+ *     end of its transaction, so the table order does not matter for it.
+ * The repositories check that an album, its media and its cover share one
+ * household (SQL cannot express that with SET NULL).
+ *
+ * Columns: type 'photo' or 'video' (#179); width/height in pixels, NULL when
+ * unknown; duration_seconds for videos only; taken_at is when the picture was
+ * taken (ISO-8601 UTC with millis and Z, like every timestamp; NULL when the
+ * picture has no date), created_at is when it was added; caption is optional
+ * free text; sort_order orders an album (and an album list) by hand.
+ */
+const ISO_UTC_GLOB = `'${D}${D}${D}${D}-${D}${D}-${D}${D}T${D}${D}:${D}${D}:${D}${D}.${D}${D}${D}Z'`
+const V5 = `
+CREATE TABLE albums (
+  id TEXT PRIMARY KEY,
+  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  ${bool('is_screensaver', 0)},
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  cover_media_id TEXT REFERENCES media(id) ON DELETE SET NULL,${timestamps}
+);
+CREATE INDEX albums_household ON albums (household_id, sort_order);
+CREATE INDEX albums_cover ON albums (cover_media_id) WHERE cover_media_id IS NOT NULL;
+
+CREATE TABLE media (
+  id TEXT PRIMARY KEY,
+  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  album_id TEXT REFERENCES albums(id) ON DELETE SET NULL,
+  type TEXT NOT NULL DEFAULT 'photo' CHECK (type IN ('photo', 'video')),
+  file_name TEXT NOT NULL UNIQUE
+    CHECK (length(file_name) BETWEEN 1 AND 121 AND file_name GLOB '[A-Za-z0-9]*'
+      AND file_name NOT GLOB '*[^A-Za-z0-9._-]*' AND instr(file_name, '..') = 0),
+  width INTEGER CHECK (width IS NULL OR width > 0),
+  height INTEGER CHECK (height IS NULL OR height > 0),
+  duration_seconds INTEGER CHECK (duration_seconds IS NULL OR (type = 'video' AND duration_seconds >= 0)),
+  taken_at TEXT CHECK (taken_at IS NULL OR taken_at GLOB ${ISO_UTC_GLOB}),
+  caption TEXT,
+  sort_order INTEGER NOT NULL DEFAULT 0,${timestamps}
+);
+CREATE INDEX media_household_taken ON media (household_id, taken_at);
+CREATE INDEX media_album ON media (album_id, sort_order) WHERE album_id IS NOT NULL;
+`
+
+async function installV5Triggers(t: Driver): Promise<void> {
+  await installSyncTriggers(t, 'albums')
+  await installSyncTriggers(t, 'media')
+}
+
 /** Ordered, append-only. */
 export const MIGRATIONS: readonly Migration[] = [
   { v: 1, name: 'initial', sql: V1, run: installV1Triggers },
   { v: 2, name: 'pantry_and_meal_events', sql: V2, run: installV2Triggers },
   { v: 3, name: 'list_types', sql: V3, run: installV3Triggers },
   { v: 4, name: 'multi_member', sql: V4, run: runV4 },
+  { v: 5, name: 'photos', sql: V5, run: installV5Triggers },
 ]
 
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v

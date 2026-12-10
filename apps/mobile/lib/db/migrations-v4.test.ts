@@ -26,6 +26,8 @@ import {
 vi.mock('react-native-get-random-values', () => ({}))
 
 const UP_TO_V3 = MIGRATIONS.filter((m) => m.v <= 3)
+// Pinned to the steps this file tests: later steps have their own files.
+const UP_TO_V4 = MIGRATIONS.filter((m) => m.v <= 4)
 const V4_STEP = MIGRATIONS.find((m) => m.v === 4)!
 
 /** Every table that existed at v3, parents first. */
@@ -160,7 +162,7 @@ async function v3Database(location?: string): Promise<TestDb> {
 
 const freshV4 = async () => {
   const d = track(openNodeDriver())
-  await runMigrations(d)
+  await runMigrations(d, UP_TO_V4)
   return d
 }
 
@@ -192,7 +194,7 @@ describe('v4 golden schema', () => {
   })
 
   it('a fresh install produces exactly the v4 golden sqlite_master', async () => {
-    expect(SCHEMA_VERSION).toBe(4)
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(4)
     expect(V4_STEP.name).toBe('multi_member')
     expect(V4_STEP.fkOff).toBeUndefined()
     const d = await freshV4()
@@ -261,7 +263,7 @@ describe('upgrading a populated v3 database to v4', () => {
     const schemaBefore = await schemaByName(db)
     expect(logBefore.length).toBeGreaterThan(10)
 
-    expect(await runMigrations(db)).toBe(4)
+    expect(await runMigrations(db, UP_TO_V4)).toBe(4)
     await expectHealthyV4(db)
 
     // No v3 row (or kv key) changed, timestamps included.
@@ -287,7 +289,7 @@ describe('upgrading a populated v3 database to v4', () => {
 
   it('ends with exactly the schema of a fresh v4 install (every name and SQL, triggers included)', async () => {
     const db = await v3Database()
-    await runMigrations(db)
+    await runMigrations(db, UP_TO_V4)
     expect(await schemaByName(db)).toEqual(await schemaByName(await freshV4()))
   })
 
@@ -302,11 +304,11 @@ describe('upgrading a populated v3 database to v4', () => {
 
       const reopened = track(openNodeDriver(file))
       expect(await userVersion(reopened)).toBe(3)
-      expect(await runMigrations(reopened)).toBe(4)
+      expect(await runMigrations(reopened, UP_TO_V4)).toBe(4)
       untrack(reopened)
 
       const again = track(openNodeDriver(file))
-      expect(await runMigrations(again)).toBe(4) // idempotent: no second back-fill
+      expect(await runMigrations(again, UP_TO_V4)).toBe(4) // idempotent: no second back-fill
       await expectHealthyV4(again)
       expect(await snapshotV3(again)).toEqual(before)
       expect(await changeLog(again)).toEqual(logBefore)
@@ -332,7 +334,7 @@ describe('upgrading older shipped databases straight to v4', () => {
       for (const t of tables) before[t] = await d.all(`SELECT * FROM "${t}" ORDER BY id`)
       const logBefore = await changeLog(d)
 
-      expect(await runMigrations(d)).toBe(4)
+      expect(await runMigrations(d, UP_TO_V4)).toBe(4)
       await expectHealthyV4(d)
       for (const t of tables) {
         const after = await d.all<Record<string, unknown>>(`SELECT * FROM "${t}" ORDER BY id`)
@@ -353,7 +355,7 @@ describe('upgrading older shipped databases straight to v4', () => {
   it('an empty v3 database (onboarding not finished) upgrades with empty join tables', async () => {
     const d = track(openNodeDriver())
     await buildShippedV3(d)
-    expect(await runMigrations(d)).toBe(4)
+    expect(await runMigrations(d, UP_TO_V4)).toBe(4)
     await expectHealthyV4(d)
     expect(await d.get('SELECT (SELECT count(*) FROM event_members) + (SELECT count(*) FROM task_members) AS n')).toEqual({ n: 0 })
   })
@@ -392,7 +394,7 @@ describe('an interrupted v4 migration', () => {
     await expect(runMigrations(db, [...UP_TO_V3, failing])).rejects.toThrow('Migration v4 (multi_member) failed: power cut')
     await expectStillV3(db, before, logBefore, schema)
 
-    expect(await runMigrations(db)).toBe(4)
+    expect(await runMigrations(db, UP_TO_V4)).toBe(4)
     await expectHealthyV4(db)
     expect(await snapshotV3(db)).toEqual(before)
     expect(await changeLog(db)).toEqual(logBefore)
@@ -416,7 +418,7 @@ describe('an interrupted v4 migration', () => {
     await db.run(`INSERT INTO tasks (id, household_id, assigned_member_id, title) VALUES ('tx', 'h1', 'ghost', 'Broken')`)
     await db.exec('PRAGMA foreign_keys = ON')
     const before = await snapshotV3(db)
-    expect(await runMigrations(db)).toBe(4)
+    expect(await runMigrations(db, UP_TO_V4)).toBe(4)
     expect(await userVersion(db)).toBe(4)
     expect(await snapshotV3(db)).toEqual(before) // the legacy value is kept
     expect(await pairs(db, 'task_members')).toEqual(EXPECTED_TASK_PAIRS)
@@ -430,7 +432,7 @@ describe('an interrupted v4 migration', () => {
 describe('the v4 join tables', () => {
   it('log I, U and D like every synced table, bump updated_at, and log nothing for a no-op update', async () => {
     const db = await v3Database()
-    await runMigrations(db)
+    await runMigrations(db, UP_TO_V4)
     for (const table of ['event_members', 'task_members']) {
       const sql = await triggerSql(db, `${table}_au`)
       for (const col of await columns(db, table)) {
@@ -459,7 +461,7 @@ describe('the v4 join tables', () => {
 
   it('cascade: deleting an event or a task removes its member rows, logged as D', async () => {
     const db = await v3Database()
-    await runMigrations(db)
+    await runMigrations(db, UP_TO_V4)
     const e1 = (await db.get<{ id: string }>(`SELECT id FROM event_members WHERE event_id = 'e1'`))!.id
     const e2 = (await db.get<{ id: string }>(`SELECT id FROM event_members WHERE event_id = 'e2'`))!.id
     const t1 = (await db.get<{ id: string }>(`SELECT id FROM task_members WHERE task_id = 't1'`))!.id
@@ -489,7 +491,7 @@ describe('the v4 join tables', () => {
 
   it('cascade: hard-deleting a member removes it from every event and task; the others stay', async () => {
     const db = await v3Database()
-    await runMigrations(db)
+    await runMigrations(db, UP_TO_V4)
     await db.run(`INSERT INTO event_members (id, event_id, member_id) VALUES ('j1', 'e1', 'm1')`)
     await db.run(`DELETE FROM reward_redemptions`)
     await db.run(`DELETE FROM members WHERE id = 'm2'`)

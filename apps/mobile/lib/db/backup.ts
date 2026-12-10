@@ -13,6 +13,16 @@
  *   - change_log: it is this device's pending-sync state, not user data.
  *   - notification_prefs: device-only settings (whether THIS iPad reminds,
  *     its quiet hours); a restore keeps the device's own row.
+ *   - Photo and video FILES (albums and media, v5). A backup carries the media
+ *     rows, which hold a file name only (media.file_name), never the picture
+ *     itself, the same rule as reward pictures (rewards.image_url 'file:').
+ *     Copying every photo into one JSON document would make backups too large
+ *     to share or restore. A restore onto another device (or after the files
+ *     were lost) brings back the albums, captions and order, and each row
+ *     whose file is missing shows a placeholder (lib/media-files.ts
+ *     mediaFileUri resolves null); nothing fails. After a restore the app
+ *     deletes every file in photos/ that no restored row names
+ *     (sweepOrphanMediaFiles), as it does for reward pictures.
  *   - Any PIN material: the PIN record, lockout state and reset audit live in
  *     SecureStore (SECURE_KEYS in ./kv) and are never read here. A restore and
  *     an erase both wipe SECURE_KEYS, so the PIN has to be set again.
@@ -50,6 +60,7 @@ import { isDateKey, pantryNameKey } from '../pantry-key'
 import { INGREDIENT_KEY_VERSION } from '@skylite/shared'
 import { foldDuplicates, type PantryFields } from './pantry-keys'
 import { isListType } from '../list-types'
+import { MAX_MEDIA_ITEMS, isIsoUtc, isMediaType, isSafeMediaFileName } from '../media'
 import { generateId } from '../utils'
 import { emitAll } from './bus'
 import type { Driver, SqlParams, SqlValue } from './driver'
@@ -64,8 +75,11 @@ export const BACKUP_FORMAT = 'openslate-backup'
  * references meals through meal_id since v2) comes after meals. events also
  * references itself (recurrence_parent_id); the import defers FK checks to the
  * end of its transaction, so the order of rows inside a table does not matter.
- * event_members and task_members (v4) come last: they reference events, tasks
- * and members.
+ * event_members and task_members (v4) come next: they reference events, tasks
+ * and members. albums and media (v5) come last. They reference each other
+ * (media.album_id, and the cover albums.cover_media_id); the import defers FK
+ * checks, so that is fine, and a delete in reverse order removes media first,
+ * which nulls the covers of albums deleted right after.
  */
 export const BACKUP_TABLES = SYNCED_TABLES
 export type BackupTable = (typeof BACKUP_TABLES)[number]
@@ -89,6 +103,13 @@ export const MAX_ROWS_PER_TABLE = 50_000
 export const MAX_TOTAL_ROWS = 100_000
 /** Upper bound on rows in each v4 join table (event_members, task_members). */
 export const MAX_JOIN_ROWS_PER_TABLE = 10 * MAX_ROWS_PER_TABLE
+/**
+ * Upper bound on media rows (v5). Not counted toward MAX_TOTAL_ROWS, so a
+ * large photo library never makes the rest of a backup unrestorable; the
+ * media repository refuses to add more than this, so every backup it can
+ * produce restores.
+ */
+export const MAX_MEDIA_ROWS = MAX_MEDIA_ITEMS
 /** Largest accepted events.reminder_minutes: four weeks. */
 export const MAX_REMINDER_MINUTES = 4 * 7 * 24 * 60
 
@@ -152,6 +173,11 @@ export const BACKUP_UPGRADES: Readonly<Record<number, (tables: Record<string, un
   // back-fills on an installed database. Rows are only read when they have the
   // expected shape; anything else is left for validateBackup to reject.
   4: (tables) => withLegacyMembersJoined(tables),
+  // v5 added albums and media. A v1-v4 backup has neither: both restore as
+  // empty, which is what that data means (the device had no photos). The
+  // orphan sweep after the restore then removes any photo files left on this
+  // device from before. Nothing to rewrite.
+  5: (tables) => tables,
 }
 
 /**
@@ -293,6 +319,8 @@ const FREE_TEXT_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   meals: ['title'],
   rewards: ['title', 'description'],
   pantry_items: ['name', 'quantity', 'unit', 'category'],
+  albums: ['title'],
+  media: ['caption'],
 }
 
 /** Storage-class check against the column's declared type. `onStrip` is told about each NUL-stripped value. */
@@ -325,6 +353,17 @@ function checkSemantics(table: string, row: BackupRow): void {
     const key = pantryNameKey(row.name)
     if (key === '') throw damaged('a pantry item has an empty name')
     row.name_key = key
+  }
+  if (table === 'media') {
+    // The file name is joined to the photos folder: only a bare, known name
+    // whose extension matches the type ever gets that far. Every media row
+    // has both columns (NOT NULL); a missing one is left to SQLite to reject.
+    if (has(row, 'file_name') && !isSafeMediaFileName(row.file_name, isMediaType(row.type) ? row.type : undefined)) {
+      throw damaged('a photo has an invalid file name')
+    }
+    if (has(row, 'taken_at') && row.taken_at !== null && !isIsoUtc(row.taken_at)) {
+      throw damaged('a photo has an invalid date')
+    }
   }
   if (table === 'lists' && has(row, 'list_type') && !isListType(row.list_type)) {
     throw damaged('a list has an unknown type')
@@ -429,7 +468,8 @@ function dropDuplicatePairs(rows: BackupRow[], parentKey: 'event_id' | 'task_id'
  * the columns PRAGMA table_info reports), so nothing from the file reaches SQL
  * except as a bound parameter. Every value is checked against its column's
  * declared type, plus the rules SQL cannot express (timezone, exdates,
- * reminder range, pantry expiry dates, list types; pantry name_key is
+ * reminder range, pantry expiry dates, list types, media file names and
+ * dates; pantry name_key is
  * recomputed from name and rows that collide are merged; a repeated
  * event_members / task_members pair is dropped); CHECK / NOT NULL / UNIQUE / FK are enforced by SQLite at
  * import time.
@@ -482,10 +522,11 @@ export async function validateBackup(d: Driver, input: unknown): Promise<Validat
     const src = has(srcTables, table) ? srcTables[table] : []
     if (!Array.isArray(src)) throw damaged(`${table} is not a list of rows`)
     const isJoin = has(JOIN_PARENT, table)
-    if (src.length > (isJoin ? MAX_JOIN_ROWS_PER_TABLE : MAX_ROWS_PER_TABLE)) {
+    const ownLimit = isJoin ? MAX_JOIN_ROWS_PER_TABLE : table === 'media' ? MAX_MEDIA_ROWS : null
+    if (src.length > (ownLimit ?? MAX_ROWS_PER_TABLE)) {
       throw new BackupError(`This backup has too many ${table} rows.`)
     }
-    if (!isJoin) total += src.length
+    if (ownLimit === null) total += src.length
     if (total > MAX_TOTAL_ROWS) throw new BackupError('This backup has too many rows.')
 
     const columns = await columnsOf(d, table)
@@ -516,6 +557,14 @@ export async function validateBackup(d: Driver, input: unknown): Promise<Validat
       rows.push(row)
     }
     if (table === 'pantry_items') mergePantryCollisions(rows)
+    if (table === 'media') {
+      // UNIQUE (file_name): say so plainly instead of a raw constraint error.
+      const names = new Set<unknown>()
+      for (const r of rows) {
+        if (names.has(r.file_name)) throw damaged('two photos name the same file')
+        names.add(r.file_name)
+      }
+    }
     if (has(JOIN_PARENT, table)) dropDuplicatePairs(rows, JOIN_PARENT[table])
     tables[table] = rows
     counts[table] = rows.length

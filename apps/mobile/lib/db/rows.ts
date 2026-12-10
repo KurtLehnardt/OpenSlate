@@ -119,6 +119,42 @@ export type PantryItemPatch = Partial<
   Pick<PantryItemRecord, 'name' | 'quantity' | 'unit' | 'category' | 'expires_on' | 'is_staple'>
 >
 
+/**
+ * A photo album (v5, local columns; the web table has no sort_order or
+ * cover). cover_media_id is the chosen cover, or null for "the first item".
+ */
+export interface AlbumRecord {
+  id: string
+  household_id: string
+  title: string
+  is_screensaver: boolean
+  sort_order: number
+  cover_media_id: string | null
+  created_at: string
+  updated_at: string
+}
+
+/**
+ * A photo or video (v5). file_name is a bare name in <documents>/photos/
+ * (lib/media.ts, lib/media-files.ts), never a path. album_id is null for an
+ * item in no album. taken_at is ISO-8601 UTC or null when unknown.
+ */
+export interface MediaRecord {
+  id: string
+  household_id: string
+  album_id: string | null
+  type: 'photo' | 'video'
+  file_name: string
+  width: number | null
+  height: number | null
+  duration_seconds: number | null
+  taken_at: string | null
+  caption: string | null
+  sort_order: number
+  created_at: string
+  updated_at: string
+}
+
 export interface RecordByTable {
   households: HouseholdRecord
   members: MemberRecord
@@ -132,6 +168,8 @@ export interface RecordByTable {
   rewards: RewardRecord
   reward_redemptions: RewardRedemptionRecord
   pantry_items: PantryItemRecord
+  albums: AlbumRecord
+  media: MediaRecord
   notification_prefs: NotificationPrefsRecord
 }
 
@@ -209,6 +247,16 @@ export const TABLES: Readonly<Record<LocalTable, TableSpec>> = {
       'id', 'household_id', 'name', 'name_key', 'quantity', 'unit', 'category', 'expires_on', 'is_staple', ...TS,
     ],
     bools: ['is_staple'],
+  },
+  albums: {
+    columns: ['id', 'household_id', 'title', 'is_screensaver', 'sort_order', 'cover_media_id', ...TS],
+    bools: ['is_screensaver'],
+  },
+  media: {
+    columns: [
+      'id', 'household_id', 'album_id', 'type', 'file_name', 'width', 'height', 'duration_seconds', 'taken_at',
+      'caption', 'sort_order', ...TS,
+    ],
   },
   notification_prefs: {
     columns: [
