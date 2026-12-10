@@ -95,6 +95,10 @@ where runid = any(array(
 ));
 ```
 
+This batch only removes rows that have a start or end time. `00040` also purges
+rows stuck with neither time (a run that never left `starting`) once a newer run
+that started within the last 7 days exists; see the migration header for the rule.
+
 `runid = any(array(...))` makes the planner collect the batch of ids first and then
 delete them through the primary key on `runid`. The `in (subquery)` form can be
 planned as a join that scans the whole table again on every batch.
@@ -454,7 +458,7 @@ select pg_size_pretty(sum(pg_relation_size(idx))::bigint) as total_size,
 from (
   select i.indexrelid::regclass as idx,
          concat_ws(E'\n', i.indrelid::text, c.relam::text, i.indclass::text, i.indkey::text,
-                   i.indcollation::text, i.indoption::text,
+                   i.indcollation::text, i.indoption::text, i.indisunique::text,
                    coalesce(i.indexprs::text,''), coalesce(i.indpred::text,'')) as k
   from pg_index i
   join pg_class c on c.oid = i.indexrelid

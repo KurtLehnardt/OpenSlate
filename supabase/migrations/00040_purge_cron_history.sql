@@ -19,9 +19,17 @@
 --      public.cron_job_runs, which is what public.cron_job_health reads, so no
 --      operational visibility is lost.
 --
--- Rows are aged by end_time, falling back to start_time for runs that never
--- recorded an end (a crashed or killed run stays 'running' with a NULL
--- end_time forever, and would otherwise never be purged).
+-- WHICH ROWS ARE "OLDER THAN 7 DAYS":
+--   - Rows are aged by end_time, falling back to start_time for runs that never
+--     recorded an end (a crashed or killed run stays 'running' with a NULL
+--     end_time forever, and would otherwise never be purged).
+--   - A row with neither time (a run stuck in 'starting') has no timestamp at
+--     all. runid comes from a sequence, so it orders rows by creation. Such a
+--     row is purged when its runid is below the lowest runid of any run that
+--     started in the last 7 days, i.e. it was created before every recent run.
+--     With runs every few minutes that is 7 days old, give or take one run
+--     interval. If nothing started in the last 7 days, the subquery is NULL
+--     and no timeless row is purged: the rule never deletes on a guess.
 --
 -- LARGE TABLES: if cron.job_run_details already holds millions of rows, the
 -- one-off delete below generates a burst of I/O and WAL inside the migration's
@@ -52,7 +60,10 @@ BEGIN
 
   -- (1) One-off purge.
   DELETE FROM cron.job_run_details
-   WHERE coalesce(end_time, start_time) < now() - interval '7 days';
+   WHERE coalesce(end_time, start_time) < now() - interval '7 days'
+      OR (start_time IS NULL AND end_time IS NULL
+          AND runid < (SELECT min(runid) FROM cron.job_run_details
+                        WHERE start_time >= now() - interval '7 days'));
   GET DIAGNOSTICS v_deleted = ROW_COUNT;
   RAISE NOTICE '00040: purged % cron.job_run_details rows older than 7 days',
     v_deleted;
@@ -62,7 +73,7 @@ BEGIN
   PERFORM cron.schedule(
     'skylite-purge-cron-history',
     '17 3 * * *',
-    $q$DELETE FROM cron.job_run_details WHERE coalesce(end_time, start_time) < now() - interval '7 days'$q$
+    $q$DELETE FROM cron.job_run_details WHERE coalesce(end_time, start_time) < now() - interval '7 days' OR (start_time IS NULL AND end_time IS NULL AND runid < (SELECT min(runid) FROM cron.job_run_details WHERE start_time >= now() - interval '7 days'))$q$
   );
 END
 $$;
