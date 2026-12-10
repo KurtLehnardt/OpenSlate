@@ -66,6 +66,9 @@ export default function MealPlanningSettingsScreen() {
   const draftRef = useRef(draft)
   const queue = useRef<Promise<void>>(Promise.resolve())
   const inFlight = useRef(0)
+  // Bumped when a save fails or its PIN prompt is cancelled: changes queued behind it were built on the draft
+  // that included it, so they are dropped instead of saving it by the back door.
+  const epoch = useRef(0)
   const [openTime, setOpenTime] = useState<MealSlot | null>(null)
 
   // Follow the stored settings (another device, a restore) while nothing is being saved.
@@ -83,12 +86,15 @@ export default function MealPlanningSettingsScreen() {
       draftRef.current = next
       setDraft(next)
       inFlight.current++
+      const mine = epoch.current
       queue.current = queue.current.then(async () => {
         try {
+          if (mine !== epoch.current) return
           if (!(await requireAdminAccess('Change meal planning settings'))) throw new Error('cancelled')
           const repos = await getRepos()
           await saveMealPlanSettings(repos.households, patch)
         } catch (err) {
+          epoch.current++
           // Put back what is stored. A cancelled PIN prompt says nothing.
           draftRef.current = serverRef.current
           setDraft(serverRef.current)
@@ -161,7 +167,7 @@ export default function MealPlanningSettingsScreen() {
         <Text style={styles.sectionTitle} accessibilityRole="header">
           Meal times
         </Text>
-        <Text style={styles.hint}>When a planned meal appears on the calendar. Times are in the household timezone.</Text>
+        <Text style={styles.hint}>When a planned meal appears on the calendar. Times are in the household timezone. Meals already on the calendar keep their old time; only new events use a changed time.</Text>
         {MEAL_SLOTS.map((slot) => (
           <TimeSelect
             key={slot}
@@ -235,43 +241,46 @@ export default function MealPlanningSettingsScreen() {
           Diet
         </Text>
         <Text style={styles.hint}>Every planned recipe must carry these tags.</Text>
-        <Editable canEdit={canEdit}>
+        <Dimmed dim={!canEdit}>
           <ChipSelect
             options={dietOptions}
             selected={draft.diet}
             multi
+            disabled={!canEdit}
             groupLabel="Diet"
             addLabel="Add diet"
             onChange={(next) => change({ diet: tags(next) })}
           />
-        </Editable>
+        </Dimmed>
 
         <Text style={[styles.sectionTitle, styles.spaced]} accessibilityRole="header">
           Leave out
         </Text>
-        <Editable canEdit={canEdit}>
+        <Dimmed dim={!canEdit}>
           <ChipSelect
             options={excludeOptions}
             selected={draft.excludeIngredients}
             multi
+            disabled={!canEdit}
             groupLabel="Leave out"
             addLabel="Add ingredient to leave out"
             onChange={(next) => change({ excludeIngredients: names(next) })}
           />
-        </Editable>
+        </Dimmed>
         <Text style={styles.hint}>{ALLERGY_DISCLAIMER}</Text>
 
         <Text style={[styles.subLabel, styles.spaced]}>Skip tags</Text>
-        <Editable canEdit={canEdit}>
+        <Dimmed dim={!canEdit}>
           <ChipSelect
             options={tagOptions}
             selected={draft.excludeTags}
             multi
+            disabled={!canEdit}
             groupLabel="Skip tag"
             addLabel="Add tag to skip"
             onChange={(next) => change({ excludeTags: tags(next) })}
           />
-        </Editable>
+        </Dimmed>
         <Text style={styles.hint}>Recipes with any of these tags are not planned. Tap a tag to remove it.</Text>
       </View>
 
@@ -283,16 +292,17 @@ export default function MealPlanningSettingsScreen() {
           Things you always have, like salt or olive oil. They never go on a grocery list. Pantry items marked as staples
           count too. Tap a staple to remove it.
         </Text>
-        <Editable canEdit={canEdit}>
+        <Dimmed dim={!canEdit}>
           <ChipSelect
             options={stapleOptions}
             selected={draft.staples}
             multi
+            disabled={!canEdit}
             groupLabel="Staple"
             addLabel="Add staple"
             onChange={(next) => change({ staples: names(next) })}
           />
-        </Editable>
+        </Dimmed>
       </View>
 
       <View style={styles.section}>
@@ -337,13 +347,9 @@ export default function MealPlanningSettingsScreen() {
   )
 }
 
-/** Read-only look for a chip group a non-admin cannot change. */
-function Editable({ canEdit, children }: { canEdit: boolean; children: React.ReactNode }) {
-  return (
-    <View pointerEvents={canEdit ? 'auto' : 'none'} style={canEdit ? undefined : { opacity: 0.6 }}>
-      {children}
-    </View>
-  )
+/** Dims a chip group a non-admin cannot change (the chips themselves announce that they are disabled). */
+function Dimmed({ dim, children }: { dim: boolean; children: React.ReactNode }) {
+  return <View style={dim ? { opacity: 0.6 } : undefined}>{children}</View>
 }
 
 const makeStyles = (colors: Palette) =>

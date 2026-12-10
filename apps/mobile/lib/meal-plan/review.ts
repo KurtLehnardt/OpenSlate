@@ -101,8 +101,14 @@ export interface ReviewOptions {
   slots: readonly PlanSlot[]
   /** Dietary tags every recipe must carry (includeTags). Starts from the household's meal planning settings; changing it here lasts for this visit only. */
   diet: readonly string[]
-  /** Ingredients to leave out (excludeIngredients). A convenience filter, not an allergy guarantee. Starts from the settings, like diet. */
+  /**
+   * Ingredients to leave out (excludeIngredients). A convenience filter, not an allergy guarantee. Starts from the
+   * settings, like diet. Always includes `lockedExclusions`: the sheet can add to the list for a visit, never remove
+   * the household's own.
+   */
   excludeIngredients: readonly string[]
+  /** The household's excluded ingredients (settings), which a visit cannot remove. Changed only in Settings > Meal planning. */
+  lockedExclusions: readonly string[]
   /** Tags to leave out (excludeTags). Starts from the settings, like diet. */
   excludeTags: readonly string[]
   /** Add the planned meals to the calendar. */
@@ -145,6 +151,7 @@ export function initialOptions(startDate: string, listId: string | null = null):
     slots: DEFAULT_SLOTS,
     diet: [],
     excludeIngredients: [],
+    lockedExclusions: [],
     excludeTags: [],
     calendar: true,
     groceries: true,
@@ -172,6 +179,7 @@ export function optionsFromSettings(
     slots: [...settings.slots],
     diet: [...settings.diet],
     excludeIngredients: [...settings.excludeIngredients],
+    lockedExclusions: [...settings.excludeIngredients],
     excludeTags: [...settings.excludeTags],
     calendar: settings.addToCalendar,
   }
@@ -189,6 +197,22 @@ export function resolveTargetListId(
   const shopping = lists.filter(isShoppingList)
   if (preferredId && shopping.some((l) => l.id === preferredId)) return preferredId
   return groceriesTarget(shopping)?.id ?? null
+}
+
+/**
+ * A session's excluded ingredients: every household exclusion plus the session's own picks, case and spacing
+ * ignored, household spelling first. The household's can never be dropped by what the session sends.
+ */
+export function mergeExclusions(locked: readonly string[], picked: readonly string[]): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const name of [...locked, ...picked]) {
+    const key = name.trim().replace(/\s+/g, ' ').toLowerCase()
+    if (key === '' || seen.has(key)) continue
+    seen.add(key)
+    out.push(name)
+  }
+  return out
 }
 
 export function initialState(options: ReviewOptions): ReviewState {
@@ -261,6 +285,10 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
       return initialState(action.options ?? initialOptions(action.startDate))
     case 'options': {
       const options = { ...state.options, ...action.patch }
+      // The household's exclusions stay whatever the patch says.
+      if ('excludeIngredients' in action.patch || 'lockedExclusions' in action.patch) {
+        options.excludeIngredients = mergeExclusions(options.lockedExclusions, options.excludeIngredients)
+      }
       if (!planningChanged(state.options, options)) return { ...state, options }
       return { ...state, options, pinned: {}, opened: {}, skipped: {}, avoid: {}, busy: true, notice: null, plan: state.plan }
     }

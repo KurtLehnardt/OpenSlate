@@ -3,6 +3,7 @@ import { createParseCache, type PlannerRecipe } from '@skylite/shared'
 import {
   initialOptions,
   initialState,
+  mergeExclusions,
   optionsFromSettings,
   planKey,
   planWeek,
@@ -149,5 +150,58 @@ describe('Plan my week defaults from settings', () => {
   it('staples: saved names and pantry staples both count, once', () => {
     const s = resolveMealPlanSettings({ meal_plan: { staples: ['Salt', 'olive oil'] } })
     expect(effectiveStaples(s.staples, ['olive oil', 'Flour'])).toEqual(['salt', 'olive oil', 'Flour'])
+  })
+})
+
+describe('household exclusions are locked in Plan my week', () => {
+  const household = resolveMealPlanSettings({ meal_plan: { exclude_ingredients: ['Peanut', 'tree nut'] } })
+  const open = () => initialState(optionsFromSettings(START, household))
+
+  it('mergeExclusions keeps every household entry and adds the session picks once', () => {
+    expect(mergeExclusions(['peanut', 'tree nut'], [])).toEqual(['peanut', 'tree nut'])
+    expect(mergeExclusions(['peanut'], ['egg', 'Peanut', ' EGG '])).toEqual(['peanut', 'egg'])
+    expect(mergeExclusions([], ['soy', ''])).toEqual(['soy'])
+    expect(mergeExclusions(['peanut'], ['egg'])).toEqual(['peanut', 'egg'])
+  })
+
+  it('the sheet starts with the household exclusions, locked', () => {
+    const o = open().options
+    expect(o.excludeIngredients).toEqual(['peanut', 'tree nut'])
+    expect(o.lockedExclusions).toEqual(['peanut', 'tree nut'])
+  })
+
+  it('a session override cannot remove a household exclusion, whatever it sends', () => {
+    for (const patch of [[], ['egg'], ['Peanut'], ['tree nut'], ['  PEANUT  ', 'soy']]) {
+      const state = reviewReducer(open(), { type: 'options', patch: { excludeIngredients: patch } })
+      const names = state.options.excludeIngredients.map((n) => n.trim().toLowerCase())
+      expect(names).toContain('peanut')
+      expect(names).toContain('tree nut')
+    }
+  })
+
+  it('a session can still add its own exclusions and take them off again', () => {
+    let state = reviewReducer(open(), { type: 'options', patch: { excludeIngredients: mergeExclusions(['peanut', 'tree nut'], ['egg']) } })
+    expect(state.options.excludeIngredients).toEqual(['peanut', 'tree nut', 'egg'])
+    state = reviewReducer(state, { type: 'options', patch: { excludeIngredients: mergeExclusions(['peanut', 'tree nut'], []) } })
+    expect(state.options.excludeIngredients).toEqual(['peanut', 'tree nut'])
+  })
+
+  it('the locked exclusions reach the planner even after a removal attempt', () => {
+    const state = reviewReducer(open(), { type: 'options', patch: { excludeIngredients: [] } })
+    const plan = planWeek(state, data())
+    expect(plan.slots.some((x) => x.recipeId === 'c')).toBe(false)
+  })
+
+  it('opening the sheet again restores the household list after a session edit', () => {
+    let state = reviewReducer(open(), { type: 'options', patch: { excludeIngredients: ['egg', 'peanut', 'tree nut'] } })
+    state = reviewReducer(state, { type: 'open', startDate: START, options: optionsFromSettings(START, household) })
+    expect(state.options.excludeIngredients).toEqual(['peanut', 'tree nut'])
+  })
+
+  it('a household with no exclusions is unchanged: the session picks freely', () => {
+    const none = initialState(optionsFromSettings(START, resolveMealPlanSettings({})))
+    const state = reviewReducer(none, { type: 'options', patch: { excludeIngredients: ['egg'] } })
+    expect(state.options.excludeIngredients).toEqual(['egg'])
+    expect(reviewReducer(state, { type: 'options', patch: { excludeIngredients: [] } }).options.excludeIngredients).toEqual([])
   })
 })
