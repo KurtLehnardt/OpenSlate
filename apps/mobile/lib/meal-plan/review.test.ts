@@ -3,6 +3,11 @@ import { createParseCache, PLANNER_VERSION, type MealPlan, type PlannerRecipe } 
 import type { ApplySummary } from './apply'
 import {
   ACTION_LABELS,
+  PLAN_DEBOUNCE_MS,
+  debounceDelay,
+  isPastDate,
+  planStart,
+  weekHasPast,
   actionA11yLabel,
   rowA11ySummary,
   assemblePlan,
@@ -13,6 +18,7 @@ import {
   fixedMeals,
   formatSummary,
   groupRows,
+  hasProposals,
   initialOptions,
   initialState,
   planKey,
@@ -187,7 +193,8 @@ describe('lock, skip and the reducer', () => {
     let s = planned(d)
     const before = s.plan!.slots.find((x) => slotKey(x.date, x.slot) === MON)!.recipeId
     s = reviewReducer(s, { type: 'toggleLock', key: MON })
-    expect(buildRows(s, d)[0]).toMatchObject({ locked: true, actions: ['unlock'] })
+    // Lock stays one button; Swap and Leave empty stay visible but disabled while locked.
+    expect(buildRows(s, d)[0]).toMatchObject({ locked: true, actions: ['lock', 'swap', 'skip'], disabled: ['swap', 'skip'] })
     s = reviewReducer(s, { type: 'shuffle' })
     s = reviewReducer(s, { type: 'planned', plan: planWeek(s, d) })
     const entry = s.plan!.slots.find((x) => slotKey(x.date, x.slot) === MON)!
@@ -454,6 +461,112 @@ it('assemblePlan does not change the working plan', () => {
   expect(JSON.stringify(s.plan)).toBe(snapshot)
   const plan = s.plan as MealPlan
   expect(plan.slots).toHaveLength(7)
+})
+
+describe('reopening the sheet', () => {
+  const existing = { [TUE]: { id: 'm1', recipeId: 'stew', title: 'Stew' } }
+
+  it('open drops a cancelled Replace, locks, skips and swaps, so Apply cannot overwrite the meal', () => {
+    const d = data(existing)
+    let s = planned(d)
+    s = reviewReducer(s, { type: 'toggleOpen', key: TUE })
+    s = reviewReducer(s, { type: 'planned', plan: planWeek(s, d) })
+    s = reviewReducer(s, { type: 'toggleLock', key: MON })
+    s = reviewReducer(s, { type: 'toggleSkip', key: WED })
+    s = reviewReducer(s, { type: 'options', patch: { calendar: false, includeExisting: true } })
+    expect(buildApplyOptions(s, assemblePlan(s, d)!, d).replace).toEqual([{ date: '2026-12-08', slot: 'dinner' }])
+
+    // cancel, open again
+    const again = reviewReducer(s, { type: 'open', startDate: START })
+    expect(again).toEqual(fresh({ listId: null }))
+    expect(again.opened).toEqual({})
+    expect(again.plan).toBeNull()
+    expect(again.busy).toBe(true)
+    const replanned = reviewReducer(again, { type: 'planned', plan: planWeek(again, d) })
+    expect(buildRows(replanned, d).find((r) => r.key === TUE)).toMatchObject({ status: 'kept', title: 'Stew' })
+    expect(buildApplyOptions(replanned, assemblePlan(replanned, d)!, d).replace).toBeUndefined()
+  })
+
+  it('open starts on the week given', () => {
+    const s = reviewReducer(fresh(), { type: 'open', startDate: '2026-12-14' })
+    expect(s.options.startDate).toBe('2026-12-14')
+  })
+})
+
+describe('past days', () => {
+  const WED_TODAY = '2026-12-09'
+
+  it('are not planned by default in the current week and show as past rows', () => {
+    const d = data({ [MON]: { id: 'p', recipeId: 'soup', title: 'Soup' } }, { today: WED_TODAY })
+    const s = planned(d)
+    const rows = buildRows(s, d)
+    expect(rows).toHaveLength(7)
+    expect(rows.slice(0, 2).map((r) => [r.day, r.status, r.actions])).toEqual([
+      ['Mon 7', 'past', []],
+      ['Tue 8', 'past', []],
+    ])
+    expect(rows[0].title).toBe('Soup')
+    expect(rows.slice(2).every((r) => r.status === 'proposal')).toBe(true)
+    // nothing before today reaches apply, events or groceries
+    const plan = assemblePlan(s, d)!
+    expect(plan.slots.map((x) => x.date)).toEqual(['2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12', '2026-12-13'])
+    expect(planStart(s.options, WED_TODAY)).toBe(WED_TODAY)
+    expect(isPastDate('2026-12-08', s.options, WED_TODAY)).toBe(true)
+    expect(isPastDate(WED_TODAY, s.options, WED_TODAY)).toBe(false)
+  })
+
+  it('count for repeats: a past recipe is not proposed again within the window', () => {
+    const d = data({ [MON]: { id: 'p', recipeId: 'soup', title: 'Soup' } }, { today: WED_TODAY })
+    const ids = planWeek(fresh(), d).slots.map((x) => x.recipeId)
+    expect(ids).not.toContain('soup')
+  })
+
+  it('can be included, and the option is offered only when the week has past days', () => {
+    const d = data({}, { today: WED_TODAY })
+    let s = fresh()
+    s = reviewReducer(s, { type: 'options', patch: { includePast: true } })
+    expect(s.busy).toBe(true)
+    s = reviewReducer(s, { type: 'planned', plan: planWeek(s, d) })
+    expect(buildRows(s, d).every((r) => r.status === 'proposal')).toBe(true)
+    expect(weekHasPast(START, WED_TODAY)).toBe(true)
+    expect(weekHasPast('2026-12-14', WED_TODAY)).toBe(false)
+    expect(weekHasPast(START, null)).toBe(false)
+  })
+
+  it('a week entirely in the past plans nothing', () => {
+    const d = data({}, { today: '2026-12-20' })
+    const s = planned(d)
+    expect(s.plan!.slots).toEqual([])
+    expect(buildRows(s, d).every((r) => r.status === 'past')).toBe(true)
+    expect(hasProposals(assemblePlan(s, d))).toBe(false)
+  })
+
+  it('planKey changes with today and includePast', () => {
+    const s = fresh()
+    expect(planKey(s, data({}, { today: '2026-12-08' }))).not.toBe(planKey(s, data({}, { today: '2026-12-09' })))
+    expect(planKey(reviewReducer(s, { type: 'options', patch: { includePast: true } }), data())).not.toBe(planKey(s, data()))
+  })
+})
+
+describe('replan debounce', () => {
+  it('waits for chip taps once there is a plan, but not for the first plan', () => {
+    expect(debounceDelay({ plan: null })).toBe(0)
+    expect(debounceDelay(planned(data()))).toBe(PLAN_DEBOUNCE_MS)
+    expect(PLAN_DEBOUNCE_MS).toBe(250)
+  })
+})
+
+describe('rows of an empty opened slot', () => {
+  it('does not claim to replace anything when there is no proposal', () => {
+    const d = data({ [TUE]: { id: 'm', recipeId: 'stew', title: 'Stew' } }, { recipes: [] })
+    let s = planned(d)
+    s = reviewReducer(s, { type: 'toggleOpen', key: TUE })
+    s = reviewReducer(s, { type: 'planned', plan: planWeek(s, d) })
+    const row = buildRows(s, d).find((r) => r.key === TUE)!
+    expect(row.status).toBe('empty')
+    expect(row.replacesTitle).toBeNull()
+    expect(row.actions).toEqual(['keep'])
+  })
 })
 
 describe('row labels', () => {
