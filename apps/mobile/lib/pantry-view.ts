@@ -300,6 +300,21 @@ export function draftFromItem(item: PantryItemRecord): EditDraft {
   }
 }
 
+const squash = (s: string) => s.trim().replace(/\s+/g, ' ')
+
+/** True when the form holds something other than the stored item (so leaving would lose edits). */
+export function isDraftDirty(item: PantryItemRecord, draft: EditDraft): boolean {
+  const base = draftFromItem(item)
+  return (
+    squash(draft.name) !== squash(base.name) ||
+    squash(draft.quantity) !== squash(base.quantity) ||
+    squash(draft.unit) !== squash(base.unit) ||
+    squash(draft.category) !== squash(base.category) ||
+    draft.expires_on.trim() !== base.expires_on ||
+    draft.is_staple !== base.is_staple
+  )
+}
+
 export type EditPlan =
   | {
       ok: true

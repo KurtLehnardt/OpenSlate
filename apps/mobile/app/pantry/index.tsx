@@ -13,6 +13,7 @@ import {
   RefreshControl,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { useAppTheme, spacing, MIN_TAP_TARGET } from '../../theme';
 import { TwoPane, useTwoPane } from '../../components/layout/TwoPane';
@@ -58,7 +59,7 @@ interface Section {
  * Pantry (opened from the Meals tab). Add with one free-text line, search,
  * an Expiring soon section (expired items first, highlighted), items grouped by
  * category, quick +1 / Used up, swipe to delete, and an editor: a right pane
- * at 900pt and wider, a full-screen pane replacing the list below that.
+ * at 900pt and wider, a pushed route (app/pantry/[id].tsx) below that.
  * No PIN gate: the pantry is not an admin area.
  */
 export default function PantryScreen() {
@@ -70,7 +71,12 @@ export default function PantryScreen() {
   const today = useHouseholdToday();
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [compactOpen, setCompactOpen] = useState(false);
+  // Split layout only: the item shown in the right pane, and whether its form has unsaved edits.
+  // Below 900 pt an item opens as its own route (app/pantry/[id].tsx).
+  const dirtyRef = useRef(false);
+  const [saveNonce, setSaveNonce] = useState(0);
+  const router = useRouter();
+  const { notice } = useLocalSearchParams<{ notice?: string }>();
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
@@ -86,6 +92,13 @@ export default function PantryScreen() {
     if (Platform.OS !== 'android') AccessibilityInfo.announceForAccessibility(next.text);
     toastTimer.current = setTimeout(() => setToast(null), TOAST_MS);
   }, []);
+
+  // A save or delete on the editor route returns here with its confirmation.
+  useEffect(() => {
+    if (!notice) return;
+    showToast({ text: String(notice) });
+    router.setParams({ notice: undefined });
+  }, [notice, router, showToast]);
 
   const selected = useMemo(() => items.find((i) => i.id === selectedId) ?? null, [items, selectedId]);
   const usedCategories = useMemo(() => usedCategoriesOf(items), [items]);
@@ -115,10 +128,7 @@ export default function PantryScreen() {
     async (item: PantryItemRecord) => {
       try {
         await actions.remove(item.id);
-        if (selectedId === item.id) {
-          setSelectedId(null);
-          setCompactOpen(false);
-        }
+        if (selectedId === item.id) setSelectedId(null);
         showToast({
           text: usedUpMessage(item),
           undo: () => {
@@ -146,10 +156,7 @@ export default function PantryScreen() {
           onPress: async () => {
             try {
               await actions.remove(item.id);
-              if (selectedId === item.id) {
-                setSelectedId(null);
-                setCompactOpen(false);
-              }
+              if (selectedId === item.id) setSelectedId(null);
               showToast({ text: `Deleted ${item.name}` });
             } catch (err) {
               fail('Could not delete the item', err);
@@ -166,16 +173,36 @@ export default function PantryScreen() {
       const saved = await actions.update(item.id, plan.patch);
       if (!saved) throw new Error('That item no longer exists.');
       setSelectedId(saved.id);
-      setCompactOpen(false);
+      // Remount the form on what was stored.
+      setSaveNonce((n) => n + 1);
       showToast({ text: editConfirmation(plan, saved) });
     },
     [actions, showToast]
   );
 
-  const handleOpen = useCallback((item: PantryItemRecord, split: boolean) => {
-    setSelectedId(item.id);
-    if (!split) setCompactOpen(true);
+  const handleDirtyChange = useCallback((dirty: boolean) => {
+    dirtyRef.current = dirty;
   }, []);
+
+  const handleOpen = useCallback(
+    (item: PantryItemRecord, split: boolean) => {
+      if (!split) {
+        router.push({ pathname: '/pantry/[id]', params: { id: item.id } });
+        return;
+      }
+      if (item.id === selectedId) return;
+      const select = () => {
+        dirtyRef.current = false;
+        setSelectedId(item.id);
+      };
+      if (!dirtyRef.current) return select();
+      Alert.alert('Discard changes?', 'The open item has edits that are not saved.', [
+        { text: 'Keep editing', style: 'cancel' },
+        { text: 'Discard', style: 'destructive', onPress: select },
+      ]);
+    },
+    [router, selectedId]
+  );
 
   if (householdLoading) {
     return (
@@ -199,7 +226,6 @@ export default function PantryScreen() {
     <SafeAreaView style={[styles.flex, { backgroundColor: colors.background }]} edges={['bottom']}>
       <TwoPane
         masterWidth={MASTER_WIDTH}
-        showDetail={compactOpen && selected !== null}
         master={
           <PantryMaster
             items={items}
@@ -223,7 +249,8 @@ export default function PantryScreen() {
             items={items}
             usedCategories={usedCategories}
             today={today}
-            onBack={() => setCompactOpen(false)}
+            saveNonce={saveNonce}
+            onDirtyChange={handleDirtyChange}
             onSave={handleSave}
             onDelete={handleDelete}
           />
@@ -369,14 +396,14 @@ interface DetailProps {
   items: PantryItemRecord[];
   usedCategories: string[];
   today: string;
-  onBack: () => void;
+  saveNonce: number;
+  onDirtyChange: (dirty: boolean) => void;
   onSave: (item: PantryItemRecord, plan: Extract<EditPlan, { ok: true }>) => Promise<void>;
   onDelete: (item: PantryItemRecord) => void;
 }
 
-function PantryDetail({ item, items, usedCategories, today, onBack, onSave, onDelete }: DetailProps) {
+function PantryDetail({ item, items, usedCategories, today, saveNonce, onDirtyChange, onSave, onDelete }: DetailProps) {
   const { colors } = useAppTheme();
-  const { isSplit } = useTwoPane();
   if (!item) {
     return (
       <View style={[styles.center, styles.flex, { backgroundColor: colors.background }]}>
@@ -386,14 +413,15 @@ function PantryDetail({ item, items, usedCategories, today, onBack, onSave, onDe
   }
   return (
     // key: a fresh form per item and per save, so a half-typed edit never leaks to the next item
-    // and the form shows what was stored.
+    // and the form shows what was stored. Not per updated_at: a +1 or a sync on this item
+    // must not throw away what is being typed.
     <PantryEditor
-      key={`${item.id}:${item.updated_at}`}
+      key={`${item.id}:${saveNonce}`}
       item={item}
       items={items}
       usedCategories={usedCategories}
       today={today}
-      onBack={isSplit ? undefined : onBack}
+      onDirtyChange={onDirtyChange}
       onSave={onSave}
       onDelete={onDelete}
     />

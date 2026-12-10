@@ -13,6 +13,7 @@ import {
   expiringItems,
   expiryLabel,
   expiryStatus,
+  isDraftDirty,
   filterPantry,
   findByName,
   formatStoredAmount,
@@ -269,6 +270,23 @@ describe('edit plan', () => {
     expect(planEdit(milk, { ...draftFromItem(milk), quantity: '-2' }, [milk]).ok).toBe(false)
     expect(planEdit(milk, { ...draftFromItem(milk), expires_on: '12/12/2026' }, [milk]).ok).toBe(false)
     expect(planEdit(milk, { ...draftFromItem(milk), quantity: 'a splash' }, [milk]).ok).toBe(true)
+  })
+})
+
+describe('unsaved edits', () => {
+  const milk = item({ name: 'milk', quantity: '2', unit: 'l', category: 'Dairy', expires_on: '2026-12-12' })
+  it('is clean for the stored values, with stray whitespace ignored', () => {
+    expect(isDraftDirty(milk, draftFromItem(milk))).toBe(false)
+    expect(isDraftDirty(milk, { ...draftFromItem(milk), name: ' milk ', quantity: ' 2' })).toBe(false)
+  })
+  it('is dirty after any field changes', () => {
+    const d = draftFromItem(milk)
+    expect(isDraftDirty(milk, { ...d, name: 'oat milk' })).toBe(true)
+    expect(isDraftDirty(milk, { ...d, quantity: '3' })).toBe(true)
+    expect(isDraftDirty(milk, { ...d, unit: '' })).toBe(true)
+    expect(isDraftDirty(milk, { ...d, category: '' })).toBe(true)
+    expect(isDraftDirty(milk, { ...d, expires_on: '' })).toBe(true)
+    expect(isDraftDirty(milk, { ...d, is_staple: true })).toBe(true)
   })
 })
 

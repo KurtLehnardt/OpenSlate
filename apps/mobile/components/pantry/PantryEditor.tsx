@@ -1,12 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, Switch, ScrollView, StyleSheet } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
 import { useAppTheme, spacing, MIN_TAP_TARGET } from '../../theme';
 import { ChipSelect } from '../ui/ChipSelect';
 import { ExpiryField } from './ExpiryField';
 import { mergeOptions } from '../../lib/chips';
 import type { PantryItemRecord } from '../../lib/db/rows';
-import { COMMON_CATEGORIES, draftFromItem, planEdit, type EditPlan } from '../../lib/pantry-view';
+import { COMMON_CATEGORIES, draftFromItem, isDraftDirty, planEdit, type EditPlan } from '../../lib/pantry-view';
 
 interface PantryEditorProps {
   item: PantryItemRecord;
@@ -14,8 +13,8 @@ interface PantryEditorProps {
   items: readonly PantryItemRecord[];
   usedCategories: readonly string[];
   today: string;
-  /** Show a Back button (compact layout, where the editor replaces the list). */
-  onBack?: () => void;
+  /** Told whenever the form gains or loses unsaved edits (and false on unmount). */
+  onDirtyChange?: (dirty: boolean) => void;
   /** Saves the validated plan; rejects with the failure. */
   onSave: (item: PantryItemRecord, plan: Extract<EditPlan, { ok: true }>) => Promise<void>;
   onDelete: (item: PantryItemRecord) => void;
@@ -26,7 +25,7 @@ interface PantryEditorProps {
  * amount and unit, category, expiry, and the staple switch. Blank fields
  * clear. The parent remounts it (key) after a save so it shows what was stored.
  */
-export function PantryEditor({ item, items, usedCategories, today, onBack, onSave, onDelete }: PantryEditorProps) {
+export function PantryEditor({ item, items, usedCategories, today, onDirtyChange, onSave, onDelete }: PantryEditorProps) {
   const { accent, colors, isDark } = useAppTheme();
   const [draft, setDraft] = useState(() => draftFromItem(item));
   const [draftCategory, setDraftCategory] = useState('');
@@ -40,6 +39,11 @@ export function PantryEditor({ item, items, usedCategories, today, onBack, onSav
     () => mergeOptions(COMMON_CATEGORIES, usedCategories, draft.category ? [draft.category] : []),
     [usedCategories, draft.category]
   );
+  const dirty = isDraftDirty(item, draft) || draftCategory.trim() !== '';
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
   const preview = planEdit(item, draft, items);
   const mergeNotice = preview.ok && preview.mergesWith ? preview.mergesWith.name : null;
 
@@ -70,17 +74,6 @@ export function PantryEditor({ item, items, usedCategories, today, onBack, onSav
       automaticallyAdjustKeyboardInsets
     >
       <View style={styles.header}>
-        {onBack ? (
-          <TouchableOpacity
-            style={styles.back}
-            onPress={onBack}
-            accessibilityRole="button"
-            accessibilityLabel="Back to the pantry list"
-          >
-            <Ionicons name="chevron-back" size={22} color={accent} />
-            <Text style={[styles.backText, { color: accent }]}>Pantry</Text>
-          </TouchableOpacity>
-        ) : null}
         <Text style={[styles.title, { color: colors.textPrimary }]} accessibilityRole="header" numberOfLines={1}>
           Edit item
         </Text>
@@ -193,8 +186,6 @@ export function PantryEditor({ item, items, usedCategories, today, onBack, onSav
 const styles = StyleSheet.create({
   content: { padding: spacing.lg, gap: spacing.sm },
   header: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginBottom: spacing.sm },
-  back: { flexDirection: 'row', alignItems: 'center', minHeight: MIN_TAP_TARGET },
-  backText: { fontSize: 16 },
   title: { fontSize: 20, fontWeight: '700', flexShrink: 1 },
   label: { fontSize: 13, fontWeight: '600', marginTop: spacing.sm },
   input: {
