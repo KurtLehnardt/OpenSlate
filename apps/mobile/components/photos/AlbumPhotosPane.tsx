@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, Alert, FlatList, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { useHousehold } from '../../contexts/HouseholdContext'
@@ -120,10 +120,17 @@ export function AlbumPhotosPane({ albumId, onGone, showTitle = true }: AlbumPhot
     setViewerIndex(null)
   }, [albumId])
 
-  // The album was deleted (here or elsewhere).
+  // The album was deleted (here or elsewhere). Only an album that was in the
+  // list before can be gone: right after creating one the list may not have it yet.
+  const seenAlbum = useRef<string | null>(null)
   useEffect(() => {
-    if (!isAll && !albumsLoading && !album) onGone()
-  }, [isAll, albumsLoading, album, onGone])
+    if (isAll) return
+    if (album) {
+      seenAlbum.current = albumId
+      return
+    }
+    if (!albumsLoading && seenAlbum.current === albumId) onGone()
+  }, [isAll, albumId, albumsLoading, album, onGone])
 
   // Photos that disappear drop out of the selection.
   useEffect(() => {
@@ -250,7 +257,7 @@ export function AlbumPhotosPane({ albumId, onGone, showTitle = true }: AlbumPhot
     ])
   }
 
-  const title = isAll ? 'All photos' : album?.title ?? ''
+  const title = isAll ? 'All photos' : album?.title ?? 'Album'
   const empty = !loading && media.length === 0
 
   return (

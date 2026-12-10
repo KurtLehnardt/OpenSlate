@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react'
 import { ActivityIndicator, FlatList, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
+import { useQueryClient } from '@tanstack/react-query'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useLayoutWidth } from '../../hooks/useLayoutWidth'
 import { usePhotoImport } from '../../hooks/usePhotoImport'
@@ -39,6 +40,7 @@ export function AlbumsPane({ selectedId, onOpen, showAdd = false }: AlbumsPanePr
   const importer = usePhotoImport(household?.id)
   const [width, onLayout] = useLayoutWidth()
   const [creating, setCreating] = useState(false)
+  const queryClient = useQueryClient()
 
   const items = useMemo<CardItem[]>(
     () => [
@@ -59,6 +61,8 @@ export function AlbumsPane({ selectedId, onOpen, showAdd = false }: AlbumsPanePr
     if (!household) return
     const created = await (await getRepos()).albums.create({ household_id: household.id, title })
     setCreating(false)
+    // The new album must be in the list before its pane opens, or the pane would find no album.
+    await queryClient.refetchQueries({ queryKey: ['albums'] })
     onOpen(created.id)
   }
 
