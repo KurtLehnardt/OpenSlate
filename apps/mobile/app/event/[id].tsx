@@ -1,3 +1,4 @@
+import { usePresented } from '../../hooks/usePresented'
 import React, { useState, useCallback, useMemo, useRef } from 'react'
 import {
   Alert,
@@ -65,6 +66,7 @@ export default function EventDetailScreen() {
   const deleteEvent = useDeleteEvent()
 
   const [showEditForm, setShowEditForm] = useState(false)
+  const editFormVisible = usePresented(showEditForm)
 
   // `id` may be an occurrence id (`${seriesId}~${yyyymmddThhmmss}`): the
   // detail then shows that occurrence's own date and time.
@@ -270,7 +272,7 @@ export default function EventDetailScreen() {
 
       {/* Edit Modal */}
       <Modal
-        visible={showEditForm}
+        visible={editFormVisible}
         animationType="slide"
         presentationStyle="pageSheet"
         onRequestClose={() => setShowEditForm(false)}

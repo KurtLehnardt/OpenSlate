@@ -14,6 +14,8 @@ import { usePinLifecycle } from '../hooks/usePinLifecycle'
 import { useRewardImageSweep } from '../hooks/useRewardImageSweep'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 import { PinPromptHost } from '../components/PinPromptHost'
+import { ScreensaverProvider } from '../components/display/ScreensaverProvider'
+import { presentation } from '../lib/screensaver/presented'
 import { MemberPickerSheet } from '../components/household/MemberPickerSheet'
 import { needsMemberPicker } from '../lib/household/current-member'
 import { logError, logWarn } from '../lib/logger'
@@ -121,7 +123,9 @@ function RootLayoutInner() {
     const responseListener = Notifications.addNotificationResponseReceivedListener((response) => {
       if (!readyRef.current) return
       const target = routeTap(response)
-      if (target) router.push(target as never)
+      // A deep link can open a modal route, which iOS refuses while the screensaver overlay is up: that
+      // request takes the overlay down first and navigates after it is gone.
+      if (target) presentation.requestPresent(() => router.push(target as never))
     })
     return () => {
       responseListener.remove()
@@ -138,7 +142,7 @@ function RootLayoutInner() {
     try {
       const target = routeTap(Notifications.getLastNotificationResponse())
       Notifications.clearLastNotificationResponse()
-      if (target) router.push(target as never)
+      if (target) presentation.requestPresent(() => router.push(target as never))
     } catch (err) {
       logError('notifications', err, { step: 'cold-start-response' })
     }
@@ -146,57 +150,61 @@ function RootLayoutInner() {
 
   return (
     <ErrorBoundary>
-      {/*
-        Every route needs an explicit entry. Unregistered routes fall back to a
-        default header showing the raw route name ("settings/appearance") above
-        the screen's own in-body title.
-      */}
-      <Stack
-        screenOptions={{
-          headerBackButtonDisplayMode: 'minimal',
-          headerStyle: { backgroundColor: colors.surface },
-          headerTintColor: colors.textPrimary,
-          headerTitleStyle: { color: colors.textPrimary },
-          contentStyle: { backgroundColor: colors.background },
-        }}
-      >
-        <Stack.Screen name="index" options={{ headerShown: false }} />
-        <Stack.Screen name="(tabs)" options={{ headerShown: false, title: 'OpenSlate' }} />
-        <Stack.Screen name="onboarding/index" options={{ headerShown: false }} />
+      {/* Listens for touches at the root (idle detection) and draws the screensaver over everything below. */}
+      <ScreensaverProvider>
+        {/*
+          Every route needs an explicit entry. Unregistered routes fall back to a
+          default header showing the raw route name ("settings/appearance") above
+          the screen's own in-body title.
+        */}
+        <Stack
+          screenOptions={{
+            headerBackButtonDisplayMode: 'minimal',
+            headerStyle: { backgroundColor: colors.surface },
+            headerTintColor: colors.textPrimary,
+            headerTitleStyle: { color: colors.textPrimary },
+            contentStyle: { backgroundColor: colors.background },
+          }}
+        >
+          <Stack.Screen name="index" options={{ headerShown: false }} />
+          <Stack.Screen name="(tabs)" options={{ headerShown: false, title: 'OpenSlate' }} />
+          <Stack.Screen name="onboarding/index" options={{ headerShown: false }} />
 
-        <Stack.Screen
-          name="event/[id]"
-          options={{ presentation: 'modal', title: 'Event' }}
-        />
-        <Stack.Screen
-          name="task/[id]"
-          options={{ presentation: 'modal', title: 'Task' }}
-        />
+          <Stack.Screen
+            name="event/[id]"
+            options={{ presentation: 'modal', title: 'Event' }}
+          />
+          <Stack.Screen
+            name="task/[id]"
+            options={{ presentation: 'modal', title: 'Task' }}
+          />
 
-        <Stack.Screen name="list/[id]" options={{ title: 'List' }} />
-        <Stack.Screen name="recipe/index" options={{ title: 'All recipes' }} />
-        <Stack.Screen name="recipe/[id]" options={{ title: 'Recipe' }} />
-        <Stack.Screen name="recipe/import" options={{ title: 'Paste recipe' }} />
-        <Stack.Screen
-          name="recipe/new"
-          options={{ presentation: 'modal', title: 'New Recipe' }}
-        />
-        <Stack.Screen name="rewards/index" options={{ title: 'Rewards' }} />
+          <Stack.Screen name="list/[id]" options={{ title: 'List' }} />
+          <Stack.Screen name="recipe/index" options={{ title: 'All recipes' }} />
+          <Stack.Screen name="recipe/[id]" options={{ title: 'Recipe' }} />
+          <Stack.Screen name="recipe/import" options={{ title: 'Paste recipe' }} />
+          <Stack.Screen
+            name="recipe/new"
+            options={{ presentation: 'modal', title: 'New Recipe' }}
+          />
+          <Stack.Screen name="rewards/index" options={{ title: 'Rewards' }} />
 
-        <Stack.Screen name="settings/profile" options={{ title: 'Profile' }} />
-        <Stack.Screen name="settings/household" options={{ title: 'Household' }} />
-        <Stack.Screen name="settings/notifications" options={{ title: 'Notifications' }} />
-        <Stack.Screen name="settings/appearance" options={{ title: 'Appearance' }} />
-        <Stack.Screen name="settings/about" options={{ title: 'About' }} />
-        <Stack.Screen name="settings/report-issue" options={{ title: 'Report an issue' }} />
-        <Stack.Screen name="settings/security" options={{ title: 'Security PIN' }} />
-        <Stack.Screen name="settings/data" options={{ title: 'Backup & Restore' }} />
-      </Stack>
-      {/* Glyphs follow the chosen theme (not the OS scheme: a light theme on a dark-mode device needs dark glyphs). */}
-      <StatusBar style={isDark ? 'light' : 'dark'} />
-      <MemberPickerSheet visible={needsMember && !pickerDismissed} onClose={() => setPickerDismissed(true)} />
-      {/* The one PIN modal requestPin() opens (admin areas and actions, lib/pin-guard.ts). */}
-      <PinPromptHost />
+          <Stack.Screen name="settings/profile" options={{ title: 'Profile' }} />
+          <Stack.Screen name="settings/household" options={{ title: 'Household' }} />
+          <Stack.Screen name="settings/notifications" options={{ title: 'Notifications' }} />
+          <Stack.Screen name="settings/appearance" options={{ title: 'Appearance' }} />
+          <Stack.Screen name="settings/screensaver" options={{ title: 'Screensaver' }} />
+          <Stack.Screen name="settings/about" options={{ title: 'About' }} />
+          <Stack.Screen name="settings/report-issue" options={{ title: 'Report an issue' }} />
+          <Stack.Screen name="settings/security" options={{ title: 'Security PIN' }} />
+          <Stack.Screen name="settings/data" options={{ title: 'Backup & Restore' }} />
+        </Stack>
+        {/* Glyphs follow the chosen theme (not the OS scheme: a light theme on a dark-mode device needs dark glyphs). */}
+        <StatusBar style={isDark ? 'light' : 'dark'} />
+        <MemberPickerSheet visible={needsMember && !pickerDismissed} onClose={() => setPickerDismissed(true)} />
+        {/* The one PIN modal requestPin() opens (admin areas and actions, lib/pin-guard.ts). */}
+        <PinPromptHost />
+      </ScreensaverProvider>
     </ErrorBoundary>
   )
 }

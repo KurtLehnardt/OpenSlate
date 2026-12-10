@@ -1,3 +1,4 @@
+import { usePresented } from '../../../hooks/usePresented';
 import React, { useMemo, useRef, useState, useCallback } from 'react';
 import {
   View,
@@ -60,6 +61,7 @@ export default function MealsScreen() {
 
   const [showPlanWeek, setShowPlanWeek] = useState(false);
   const [showPicker, setShowPicker] = useState(false);
+  const pickerVisible = usePresented(showPicker);
   const [pickerDate, setPickerDate] = useState('');
   const [pickerMealType, setPickerMealType] = useState<MealType>('dinner');
   const [customTitle, setCustomTitle] = useState('');
@@ -221,7 +223,7 @@ export default function MealsScreen() {
       {showPlanWeek ? <PlanWeekSheet visible onClose={() => setShowPlanWeek(false)} startDate={startDate} /> : null}
 
       {/* Meal picker modal */}
-      <Modal visible={showPicker} animationType="slide" presentationStyle="pageSheet" onRequestClose={closePicker}>
+      <Modal visible={pickerVisible} animationType="slide" presentationStyle="pageSheet" onRequestClose={closePicker}>
         <View style={styles.pickerContainer} onLayout={onPickerLayout}>
           <View style={styles.pickerHeader}>
             <TouchableOpacity

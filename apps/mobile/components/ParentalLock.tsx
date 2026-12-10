@@ -1,3 +1,4 @@
+import { usePresented } from '../hooks/usePresented'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   View, Text, TouchableOpacity, Modal, StyleSheet, ActivityIndicator, ScrollView,
@@ -72,6 +73,7 @@ export function ParentalLock({ visible, title: modalTitle = 'Security PIN', onUn
   useEffect(() => () => afterDismiss.cancel(), [afterDismiss])
 
   const modalVisible = visible && !closing && (mode.kind === 'enter' || mode.kind === 'new')
+  const presentedVisible = usePresented(modalVisible)
   useEffect(() => {
     if (modalVisible) shownRef.current = true
   }, [modalVisible])
@@ -260,7 +262,7 @@ export function ParentalLock({ visible, title: modalTitle = 'Security PIN', onUn
 
   return (
     <Modal
-      visible={modalVisible}
+      visible={presentedVisible}
       transparent
       animationType="fade"
       supportedOrientations={['portrait', 'landscape']}
