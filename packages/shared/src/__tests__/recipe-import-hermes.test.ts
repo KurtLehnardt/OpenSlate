@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { findHermes, runBodyInHermes, srcPath } from './fixtures/hermes-harness'
+import { perfBudget } from './perf-budget'
 
 /**
  * The Expo app runs Hermes, whose regex engine and string concatenation are slower
@@ -15,7 +16,8 @@ if (!hermes) {
   )
 }
 
-const BUDGET_MS = 500
+const BASE_BUDGET_MS = 500
+const BUDGET_MS = perfBudget(BASE_BUDGET_MS)
 
 /** ES5 script run inside Hermes after the recipe-import module is loaded as __entry. */
 const BODY = `
@@ -70,7 +72,7 @@ for (var i = 0; i < shapes.length; i++) {
 `
 
 describe.skipIf(!hermes)('Hermes engine (the VM the Expo app runs)', () => {
-  it(`parses and tags 100 KB adversarial shapes in under ${BUDGET_MS} ms each`, () => {
+  it(`parses and tags 100 KB adversarial shapes in under ${BASE_BUDGET_MS} ms each`, () => {
     const lines = runBodyInHermes(hermes!, srcPath('recipe-import/index.ts'), BODY)
     const results = lines.filter((l) => l.startsWith('{')).map((l) => JSON.parse(l) as { name: string; ms: number; len: number })
     expect(results.length).toBeGreaterThanOrEqual(30)

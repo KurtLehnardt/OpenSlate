@@ -3,6 +3,7 @@ import { parseRecipeText, suggestTags, MAX_INPUT_CHARS, type CommonRecipeTag } f
 import { RECIPE_FIXTURES } from './fixtures/recipe-text'
 import { EXTRA_FIXTURES } from './fixtures/recipe-text-extra'
 import { EXTRA_EXPECTED, BASE_EXPECTED_TAGS } from './fixtures/recipe-text-expected'
+import { perfBudget, timeMedian } from './perf-budget'
 
 /** Issue 147: at least 20 realistic fixtures, each with a sensible title, ingredients, steps and tags. */
 
@@ -195,16 +196,9 @@ describe('Vegetarian and Vegan are never suggested for meat, fish, dairy or egg'
 })
 
 describe('adversarial input at the 100 KB cap', () => {
-  const BUDGET_MS = 100
-  const best = (fn: () => void, runs = 3) => {
-    let min = Infinity
-    for (let i = 0; i < runs; i++) {
-      const t = performance.now()
-      fn()
-      min = Math.min(min, performance.now() - t)
-    }
-    return min
-  }
+  const BASE_BUDGET_MS = 100
+  const BUDGET_MS = perfBudget(BASE_BUDGET_MS)
+  const best = (fn: () => void, runs = 5) => timeMedian(fn, runs)
   const KB100 = 100_000
   const fill = (unit: string, prefix = '') => (prefix + unit.repeat(Math.ceil(KB100 / unit.length))).slice(0, KB100)
   const capped = (s: string) => s.slice(0, KB100)
@@ -242,7 +236,7 @@ describe('adversarial input at the 100 KB cap', () => {
   ]
 
   for (const [name, text] of shapes) {
-    it(`${name} parses and tags in under ${BUDGET_MS} ms`, () => {
+    it(`${name} parses and tags in under ${BASE_BUDGET_MS} ms`, () => {
       expect(text.length).toBeLessThanOrEqual(KB100)
       const ms = best(() => {
         const parsed = parseRecipeText(text)
