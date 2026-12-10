@@ -13,7 +13,7 @@ Forms reference:
 ## The governing facts
 
 1. **No accounts and no developer server.** All household data is in a local SQLite database (`openslate.db`) and, for the Security PIN, in the iOS Keychain. The app sends nothing to the developer; the developer sees only what someone posts in a GitHub issue, plus whatever Apple provides to users who opted in.
-2. **The only network requests are started by the user:** Report an issue (opens a prefilled GitHub issue page), the Privacy Policy link, and loading a reward picture from an address saved by an earlier version (the form no longer takes one). Details in `PRIVACY.md`.
+2. **The only network requests are started by the user:** Report an issue (opens a prefilled GitHub issue page), the Privacy Policy link, importing a recipe from a web page address the user types (the app downloads that page directly from the website, https only), and loading a reward picture from an address saved by an earlier version (the form no longer takes one). Details in `PRIVACY.md`.
 3. **No analytics, advertising, attribution, crash reporting or tracking SDK is in the app.** `posthog-react-native` is still listed in `apps/mobile/package.json` but nothing imports it, and the compiled app does not contain it. `app.config.ts` documents that the tracking-transparency plugin was removed.
 4. **No over-the-air updates:** `expo-updates` is not a dependency and no `updates` or `runtimeVersion` key is configured.
 5. **Notifications are local.** Nothing calls `getExpoPushTokenAsync`. Remote push registration code (`hooks/usePushRegistration.ts`) exists in the repository but nothing imports it.
@@ -21,7 +21,7 @@ Forms reference:
 7. **Backups are user-made, unencrypted JSON files** shared through the iOS share sheet. They leave the app only where the user sends them.
 8. **Erase all data** deletes every table row, device settings, cached backup copies, scheduled notifications and the PIN Keychain items.
 
-Not in this version, so not declared here: an AI provider, recipe import from a web page, grocery or delivery providers, calendar sync, sync to the user's own Supabase project, photo or camera features. See the maintainers' checklist in `PRIVACY.md`.
+Not in this version, so not declared here: an AI provider, recipe import from a photo or a Pinterest link, grocery or delivery providers, calendar sync, sync to the user's own Supabase project, photo or camera features. See the maintainers' checklist in `PRIVACY.md`.
 
 ---
 
@@ -46,6 +46,7 @@ Not in this version, so not declared here: an AI provider, recipe import from a 
 Judgement notes, so a reviewer's question has an answer:
 
 - **Report an issue.** The user taps a button, and the system or in-app browser opens a GitHub page whose address contains text the user typed and a short diagnostics block (app version, build, OS version, iPhone or iPad, database schema number, theme). The user can read and edit it first. It is user-initiated, goes to GitHub and not to the developer, and the issue only exists if the user submits it. We do not treat this as the app collecting data.
+- **Recipe import from a web page.** The user types a web address and taps Continue. The device requests that page directly from the website with a plain `GET` (no cookies, no credentials, no household data), over https only, with a User-Agent `OpenSlate/<version> (recipe import; +https://github.com/KurtLehnardt/OpenSlate)`. The website sees the request and the device's IP address, like any browser visit. Nothing goes to the developer or to a partner, the page is not stored, and the recipe is stored only if the user saves it. Addresses for IP numbers, `localhost` and private-network names are refused. This is user-initiated and not collection by the developer, so the answer stays "Data Not Collected".
 - **Apple analytics and crash reports.** If a user turns on Share With App Developers in iOS, Apple provides the developer crash reports and usage statistics. That is Apple's mechanism, not code in the app, and the developer cannot see anything else from the device. Report an issue is not behind the PIN, so any profile can send typed text to github.com.
 - **Reward picture address (older rewards only).** The device downloads an image from an address saved by an earlier version or a restored backup. The reward form no longer accepts one. Pictures the user picks from the device are copied to the app's documents folder (`reward-images/`), use the iOS file picker, make no network request and are not in OpenSlate backup files. They live in the app's Documents folder, which iOS includes in iCloud and computer device backups. No data is sent to the developer.
 - **Face ID.** iOS does the check; the app only receives success or failure. `NSFaceIDUsageDescription` is set in `app.config.ts`.
@@ -66,7 +67,7 @@ If it is checked and the same code runs, the answers would be:
 | Question | Answer |
 |---|---|
 | Does the app collect or share any of the required user data types? | No |
-| Is all data encrypted in transit? | Not applicable: no data is sent to the developer. The Report an issue and policy links are HTTPS; an older saved reward picture address can be `http://` or `https://` (`lib/reward-image.ts` reads both). |
+| Is all data encrypted in transit? | Not applicable: no data is sent to the developer. The Report an issue and policy links are HTTPS, and recipe import fetches https addresses only; an older saved reward picture address can be `http://` or `https://` (`lib/reward-image.ts` reads both). |
 | Can users request that their data is deleted? | Not applicable: no data is held by the developer. Users erase local data in the app. |
 | Families Policy | Do not claim it without separate review. |
 

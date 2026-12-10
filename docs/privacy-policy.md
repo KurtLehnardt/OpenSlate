@@ -1,6 +1,6 @@
 # OpenSlate Privacy Policy
 
-Effective date: 2026-12-07
+Effective date: 2026-12-09
 
 OpenSlate is an open-source family organizer: calendar, tasks and rewards, lists, meals and recipes. This repository holds two separate products:
 
@@ -28,7 +28,7 @@ Contents:
 - The developer runs no server for this app, and the app sends nothing to the developer. The developer sees only what someone chooses to post in a GitHub issue and, if you turned on Share With App Developers in iOS, the crash reports and usage statistics Apple provides.
 - No analytics, no advertising, no tracking, no crash reporting, no remote push notifications.
 - Reminders are scheduled on the device itself.
-- The app contacts the internet only when you ask it to (a link you tap, or a reward picture address saved by an earlier version of the app or a restored backup). Reward pictures you choose from your device stay on the device; a restored backup only refers to them. The full list is in [What the app sends over the network](#what-the-app-sends-over-the-network).
+- The app contacts the internet only when you ask it to (a link you tap, a web page address you enter to import a recipe, or a reward picture address saved by an earlier version of the app or a restored backup). Reward pictures you choose from your device stay on the device; a restored backup only refers to them. The full list is in [What the app sends over the network](#what-the-app-sends-over-the-network).
 - You can erase everything at any time.
 
 ### What the app stores on your device
@@ -40,7 +40,7 @@ You type all of this in yourself. None of it is collected from anywhere else.
 - **Calendar events:** title, notes, start and end time, a free-text location, reminder time, repeat rule.
 - **Tasks and rewards:** task titles, notes, categories, repeat rules, star values, who completed what and when, reward titles, notes, star costs, an optional reward picture (a built-in icon, or a picture you chose from your device, kept in the app's own storage on the device), and redemptions.
 - **Lists:** list names and list items.
-- **Meals and recipes:** meal plan entries, recipe titles, descriptions, ingredients, instructions and tags.
+- **Meals and recipes:** meal plan entries, recipe titles, descriptions, ingredients, instructions and tags. A recipe you import from a web page keeps that page's address on a last line of its description (`Source: ...`), which you can edit before you save.
 - **Pantry:** item names, quantities, units, categories and expiry dates.
 - **Device settings:** which member is using this device, whether setup is finished, your color theme, when you last made a backup, your notification choices (reminder lead time, daily task summary time, quiet hours), and a random device identifier that is created when the database is created. The identifier is never sent anywhere.
 - **Change bookkeeping:** a local log of which rows changed (table, row id, insert/update/delete, time) with no content. It exists for a future sync feature and is erased with everything else.
@@ -79,6 +79,13 @@ Today the app makes network requests only in these cases. All are started by you
 2. **Privacy Policy link** (Settings, About). Opens this document on GitHub in your browser.
 3. **Reward picture address (older rewards only).** The reward form no longer accepts a web address. A reward made by an earlier version, or restored from a backup, can still hold one. The app then downloads that picture from that address to show a thumbnail, and the server that hosts the picture can see your device's IP address and that request. Pictures you choose from your device and the built-in icons make no network request.
 
+4. **Import a recipe from a web page** (Recipes, Import, From a web page). You type or paste a web address and tap Continue. The app then downloads that one page **directly from the website, from your device**. Nothing goes through the developer or any server of ours.
+   - What the site can see: the request for the page, your device's IP address, and a User-Agent that reads `OpenSlate/<app version> (recipe import; +https://github.com/KurtLehnardt/OpenSlate)`. The app sends no cookies, no login, and none of your household data. The website's own privacy policy applies to its logs.
+   - Only secure (`https`) addresses are fetched. Addresses with a user name or password, a port other than 443, a number instead of a name (IP addresses), `localhost`, and names ending in `.local`, `.localhost`, `.internal` and similar are refused, so the app does not reach into your home network or this device. If the site redirects you, up to five times, every new address has to pass the same rules.
+   - The app waits at most 15 seconds, reads at most 2 MB, and accepts only web pages (HTML). You can tap Cancel while it works.
+   - The page is read on your device and then dropped. The recipe is stored only if you tap Save Recipe after checking it, and then it is stored like any recipe you typed, with the page address in its description. The app does not download pictures from the page.
+   - Links to Pinterest are not fetched yet; the app says so.
+
 That is the complete list. In particular, the app:
 
 - has no account system and no sign-in, and sends your household data nowhere;
@@ -115,7 +122,7 @@ The source repository still contains older code from an earlier cloud-based desi
 ### What the developer receives, and third parties
 
 - The app sends nothing to the developer. There is no developer server, no database and no log. The developer sees only what someone chooses to post in a GitHub issue and, if you turned on Share With App Developers in iOS, the crash reports and usage statistics Apple provides.
-- The app has no third-party services of its own. The only outside parties are the ones you choose to use yourself: GitHub when you open or submit an issue, Apple if you share analytics with developers, the web host of a reward picture address saved by an earlier version, and whatever service you pick when you share a backup file.
+- The app has no third-party services of its own. The only outside parties are the ones you choose to use yourself: GitHub when you open or submit an issue, the website of a web page address you enter to import a recipe, Apple if you share analytics with developers, the web host of a reward picture address saved by an earlier version, and whatever service you pick when you share a backup file.
 - Apple provides the operating system, the App Store, iCloud and notifications on your device. Apple's privacy terms apply to those.
 - We do not sell or share your information, because we do not have it.
 
@@ -124,7 +131,7 @@ The source repository still contains older code from an earlier cloud-based desi
 These do **not** exist in the current app and nothing in this policy covers them. Each will send some data to an outside party only when you turn it on. This policy will be updated, and the in-app and store disclosures will be updated with it, **before** any of them ships.
 
 - An AI provider, using your own key, for meal plans and recipes (open issues labeled [`ai`](https://github.com/KurtLehnardt/OpenSlate/issues?q=is%3Aissue+is%3Aopen+label%3Aai)).
-- Importing a recipe from a web page you choose, and from a photo ([#119](https://github.com/KurtLehnardt/OpenSlate/issues/119)).
+- Importing a recipe from a photo, and from a Pinterest link ([#119](https://github.com/KurtLehnardt/OpenSlate/issues/119)). Import from a web page address is already in the app and is described above.
 - Grocery and delivery providers you connect, such as Kroger, and the shopping cart feature (labels [`kroger`](https://github.com/KurtLehnardt/OpenSlate/issues?q=is%3Aissue+is%3Aopen+label%3Akroger) and [`cart`](https://github.com/KurtLehnardt/OpenSlate/issues?q=is%3Aissue+is%3Aopen+label%3Acart)).
 - Calendar sync with Apple Calendar, Google and other calendars ([#97](https://github.com/KurtLehnardt/OpenSlate/issues/97)). This would add a calendar permission.
 - Optional sync to a Supabase project that you run yourself.
@@ -214,6 +221,7 @@ OpenSlate has no email address. Ask privacy questions, or report a problem with 
 | Date | Change |
 |---|---|
 | 2026-12-07 | First version, written from the source code. |
+| 2026-12-09 | Recipe import from a web page: the app fetches the page whose address you enter, directly from your device. |
 
 ---
 
@@ -222,7 +230,8 @@ OpenSlate has no email address. Ask privacy questions, or report a problem with 
 This policy is only true while the code matches it. Revisit it, in the same pull request, whenever a feature uses the network or adds a permission. Do not ship a feature below until the matching items are done.
 
 - [ ] AI provider with the user's own key ([`ai` issues](https://github.com/KurtLehnardt/OpenSlate/issues?q=is%3Aissue+is%3Aopen+label%3Aai)): name the provider, say exactly what is sent, say it is off until the user turns it on, say where the key is stored, update the App Store privacy answers.
-- [ ] Recipe import from a web page or photo ([#119](https://github.com/KurtLehnardt/OpenSlate/issues/119)): say that the app downloads the page the user chooses, and what the app sends.
+- [x] Recipe import from a web page ([#150](https://github.com/KurtLehnardt/OpenSlate/issues/150)): done in Part 1, "What the app sends over the network", item 4.
+- [ ] Recipe import from a photo or a Pinterest link ([#119](https://github.com/KurtLehnardt/OpenSlate/issues/119)): say what is read on the device and what, if anything, is sent. A Pinterest import would fetch pinterest.com pages: name it and say what is sent.
 - [ ] Kroger and other grocery or delivery providers ([`kroger` issues](https://github.com/KurtLehnardt/OpenSlate/issues?q=is%3Aissue+is%3Aopen+label%3Akroger)): name each provider, what is sent (list items, store or ZIP), and where credentials are stored.
 - [ ] Cart feature ([`cart` issues](https://github.com/KurtLehnardt/OpenSlate/issues?q=is%3Aissue+is%3Aopen+label%3Acart)): same as above, plus the disclosure shown before the first send.
 - [ ] Calendar sync ([#97](https://github.com/KurtLehnardt/OpenSlate/issues/97)): add the calendar permission and its reason, say what is read and written, and which accounts.
