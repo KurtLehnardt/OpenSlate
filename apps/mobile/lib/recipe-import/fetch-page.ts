@@ -180,8 +180,6 @@ export function decodePage(bytes: Uint8Array, contentType: string | null): strin
   return decodeUtf8(bytes)
 }
 
-class StopReading extends Error {}
-
 async function readBody(resp: PageResponse): Promise<Uint8Array | 'too_large'> {
   const declared = Number(resp.headers.get('content-length'))
   if (Number.isFinite(declared) && declared > MAX_PAGE_BYTES) {
