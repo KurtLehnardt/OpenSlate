@@ -14,7 +14,7 @@ import {
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import Constants from 'expo-constants'
-import { useRouter } from 'expo-router'
+import { useFocusEffect, useRouter } from 'expo-router'
 import { useAppTheme } from '../../theme'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { appArchiveDeps, appEraseDeps, appUi, runRestoreFlow } from '../../components/backup/restoreFlow'
@@ -100,7 +100,8 @@ export default function DataSettingsScreen() {
   }, [])
 
   // The extra size, shown under the switch while it is on. Worked out when the
-  // switch turns on (one size lookup per photo), not on every data change.
+  // switch turns on and each time the screen gains focus (photos may have
+  // been added meanwhile), not on every data change (one size lookup per photo).
   const loadEstimate = useCallback(async () => {
     try {
       const archive = appArchiveDeps()
@@ -110,9 +111,11 @@ export default function DataSettingsScreen() {
     }
   }, [])
 
-  useEffect(() => {
-    if (includePhotos) void loadEstimate()
-  }, [includePhotos, loadEstimate])
+  useFocusEffect(
+    useCallback(() => {
+      if (includePhotos) void loadEstimate()
+    }, [includePhotos, loadEstimate])
+  )
 
   const toggleIncludePhotos = async (on: boolean) => {
     setIncludePhotosState(on)
