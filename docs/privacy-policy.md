@@ -127,7 +127,7 @@ The source repository still contains older code from an earlier cloud-based desi
 ### What the developer receives, and third parties
 
 - The app sends nothing to the developer. There is no developer server, no database and no log. The developer sees only what someone chooses to post in a GitHub issue and, if you turned on Share With App Developers in iOS, the crash reports and usage statistics Apple provides.
-- The app has no third-party services of its own. The only outside parties are the ones you choose to use yourself: GitHub when you open or submit an issue, the website of a web page address you enter to import a recipe, Apple if you share analytics with developers, the web host of a reward picture address saved by an earlier version, and whatever service you pick when you share a backup file.
+- The app has no third-party services of its own. The only outside parties are the ones you choose to use yourself: GitHub when you open or submit an issue, the website of a web page address you enter to import a recipe, the website of a recipe source link you tap, Apple if you share analytics with developers, the web host of a reward picture address saved by an earlier version, and whatever service you pick when you share a backup file.
 - Apple provides the operating system, the App Store, iCloud and notifications on your device. Apple's privacy terms apply to those.
 - We do not sell or share your information, because we do not have it.
 
