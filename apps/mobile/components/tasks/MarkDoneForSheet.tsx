@@ -1,0 +1,190 @@
+import { usePresented } from '../../hooks/usePresented'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { View, Text, Modal, TouchableOpacity, ScrollView, StyleSheet, Platform, Alert } from 'react-native'
+import { Ionicons } from '@expo/vector-icons'
+import * as Haptics from 'expo-haptics'
+import { useHousehold } from '../../contexts/HouseholdContext'
+import { useCompleteTaskFor } from '../../hooks/mutations/useTaskMutations'
+import { createAfterDismiss } from '../../lib/after-dismiss'
+import {
+  AdminAccessDeniedError,
+  markDoneForLabel,
+  markDoneTargets,
+  type MarkDoneTarget,
+} from '../../lib/mark-done-for'
+import { useAppTheme, readableOnLoose, MIN_TAP_TARGET, type Palette } from '../../theme'
+import type { TaskWithMembers } from '../../lib/db/repos/types'
+
+/** A task with today's completions per member (TaskWithCompletions fits). */
+export type MarkDoneForTask = TaskWithMembers & { isCompletedToday: boolean; completedTodayBy: string[] }
+
+interface MarkDoneForSheetProps {
+  /** The task to complete; null while closed. */
+  task: MarkDoneForTask | null
+  onClose: () => void
+}
+
+/**
+ * "Mark done for…" (issue #202): lists the task's active assigned members (all
+ * active members when it is unassigned) and completes the task for the one
+ * picked, who earns the stars. Completing for yourself is free; for anyone
+ * else the mutation asks for admin access (requireAdminAccess, issue #96).
+ *
+ * The sheet closes FIRST and the completion runs once it is dismissed, so the
+ * PIN modal can open: iOS presents one modal at a time.
+ */
+export function MarkDoneForSheet({ task, onClose }: MarkDoneForSheetProps) {
+  const visible = task !== null
+  const modalVisible = usePresented(visible)
+  const { members, currentMember } = useHousehold()
+  const { accent, colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
+  const completeFor = useCompleteTaskFor()
+  const [afterDismiss] = useState(() => createAfterDismiss())
+  useEffect(() => () => afterDismiss.cancel(), [afterDismiss])
+  // Keep showing the task while the sheet slides out.
+  const lastTask = useRef<MarkDoneForTask | null>(null)
+  if (task) lastTask.current = task
+  const shown = task ?? lastTask.current
+  // One pick at a time: a second tap before the first completion settles is ignored.
+  const picking = useRef(false)
+
+  const targets = useMemo(
+    () => (shown ? markDoneTargets(shown, members, currentMember?.id) : []),
+    [shown, members, currentMember?.id]
+  )
+  const anyOther = targets.some((t) => !t.isSelf && !t.done)
+
+  const choose = (target: MarkDoneTarget) => {
+    if (!shown || target.done || picking.current || completeFor.isPending) return
+    picking.current = true
+    const picked = shown
+    afterDismiss.arm(() => {
+      completeFor.mutate(
+        { task: picked, memberId: target.id },
+        {
+          onSuccess: (completion) => {
+            // null: this member already completed it today (another device); nothing to celebrate.
+            if (completion) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {})
+          },
+          onError: (error) => {
+            // A cancelled PIN is the user's own choice: no alert.
+            if (error instanceof AdminAccessDeniedError) return
+            Alert.alert('Could not complete task', error instanceof Error ? error.message : 'Please try again.')
+          },
+          onSettled: () => {
+            picking.current = false
+          },
+        }
+      )
+    })
+    onClose()
+  }
+
+  const close = () => {
+    if (!picking.current) onClose()
+  }
+
+  return (
+    <Modal
+      visible={modalVisible}
+      animationType="slide"
+      presentationStyle="pageSheet"
+      onRequestClose={close}
+      onDismiss={() => afterDismiss.dismissed()}
+    >
+      <View style={styles.container}>
+        <View style={styles.header}>
+          <View style={styles.headerSide} />
+          <Text style={styles.headerTitle} accessibilityRole="header">
+            Mark done for…
+          </Text>
+          <TouchableOpacity
+            onPress={close}
+            style={[styles.headerSide, styles.headerRight]}
+            accessibilityRole="button"
+            accessibilityLabel="Cancel"
+          >
+            <Text style={[styles.doneText, { color: accent }]}>Cancel</Text>
+          </TouchableOpacity>
+        </View>
+        <ScrollView contentContainerStyle={styles.list}>
+          {shown ? (
+            <Text style={styles.taskTitle} numberOfLines={2}>
+              {shown.title}
+            </Text>
+          ) : null}
+          {targets.length === 0 ? <Text style={styles.empty}>No members yet.</Text> : null}
+          {targets.map((target) => (
+            <TouchableOpacity
+              key={target.id}
+              style={[styles.row, target.done && styles.rowDone]}
+              onPress={() => choose(target)}
+              disabled={target.done}
+              accessibilityRole="button"
+              accessibilityLabel={markDoneForLabel(target)}
+              accessibilityState={{ disabled: target.done }}
+            >
+              <View style={[styles.avatar, { backgroundColor: target.color ?? colors.textTertiary }]}>
+                <Text style={[styles.avatarText, { color: readableOnLoose(target.color ?? colors.textTertiary) }]}>
+                  {(target.name[0] ?? '?').toUpperCase()}
+                </Text>
+              </View>
+              <View style={styles.rowText}>
+                <Text style={styles.name}>{target.isSelf ? `${target.name} (you)` : target.name}</Text>
+                <Text style={styles.status}>{target.done ? 'Done today' : 'Not done today'}</Text>
+              </View>
+              {target.done ? <Ionicons name="checkmark-circle" size={22} color={colors.success} /> : null}
+            </TouchableOpacity>
+          ))}
+          {anyOther ? (
+            <Text style={styles.hint}>
+              Crediting someone else changes their stars, so it asks for the security PIN when one is set.
+            </Text>
+          ) : null}
+        </ScrollView>
+      </View>
+    </Modal>
+  )
+}
+
+const makeStyles = (colors: Palette) => StyleSheet.create({
+  container: { flex: 1, backgroundColor: colors.background },
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingTop: Platform.OS === 'ios' ? 16 : 12,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+    backgroundColor: colors.surface,
+  },
+  headerSide: { minWidth: 72, minHeight: MIN_TAP_TARGET, justifyContent: 'center' },
+  headerRight: { alignItems: 'flex-end' },
+  headerTitle: { fontSize: 17, fontWeight: '600', color: colors.textPrimary },
+  doneText: { fontSize: 16, fontWeight: '600' },
+  list: { padding: 16, width: '100%', maxWidth: 560, alignSelf: 'center' },
+  taskTitle: { fontSize: 15, color: colors.textSecondary, marginBottom: 12 },
+  empty: { fontSize: 15, color: colors.textSecondary, textAlign: 'center', marginTop: 24 },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: colors.surface,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: 12,
+    marginBottom: 8,
+    minHeight: MIN_TAP_TARGET + 12,
+  },
+  rowDone: { opacity: 0.6 },
+  avatar: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  avatarText: { fontSize: 18, fontWeight: '700' },
+  rowText: { flex: 1 },
+  name: { fontSize: 16, fontWeight: '600', color: colors.textPrimary },
+  status: { fontSize: 13, color: colors.textSecondary, marginTop: 2 },
+  hint: { fontSize: 13, color: colors.textSecondary, marginTop: 8 },
+})

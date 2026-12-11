@@ -26,6 +26,7 @@ import {
 } from '../../../lib/tasks-segment';
 import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../../theme';
 import { TaskCard, TASK_CARD_SHADOW_BLEED } from '../../../components/tasks/TaskCard';
+import { MarkDoneForSheet } from '../../../components/tasks/MarkDoneForSheet';
 import { TaskForm } from '../../../components/tasks/TaskForm';
 import { TaskGroupHeader } from '../../../components/tasks/TaskGroupHeader';
 import { useCollapsedTaskGroups } from '../../../hooks/useCollapsedTaskGroups';
@@ -73,6 +74,8 @@ export default function TasksScreen() {
   );
   const [showForm, setShowForm] = useState(false);
   const [editingTask, setEditingTask] = useState<TaskWithCompletions | null>(null);
+  // The task "Mark done for…" is open for (issue #202); null while closed.
+  const [markDoneTask, setMarkDoneTask] = useState<TaskWithCompletions | null>(null);
 
   // Grid sizing from the screen's measured width (correct in Split View and
   // Slide Over), mirroring useContentStyle('wide'): capped, then side-padded.
@@ -125,6 +128,9 @@ export default function TasksScreen() {
     setShowForm(true);
   }, []);
 
+  const handleMarkDoneFor = useCallback((task: TaskWithCompletions) => setMarkDoneTask(task), []);
+  const handleCloseMarkDoneFor = useCallback(() => setMarkDoneTask(null), []);
+
   const handleCloseForm = useCallback(() => {
     setShowForm(false);
     setEditingTask(null);
@@ -148,13 +154,13 @@ export default function TasksScreen() {
         <View style={rowStyle}>
           {item.tasks.map((task) => (
             <View key={task.id} style={cellWidth === undefined ? styles.singleCell : { width: cellWidth }}>
-              <TaskCard task={task} onEdit={handleEdit} />
+              <TaskCard task={task} onEdit={handleEdit} onMarkDoneFor={handleMarkDoneFor} />
             </View>
           ))}
         </View>
       );
     },
-    [handleEdit, cellWidth, rowStyle, headerStyle, toggleGroup, styles.singleCell]
+    [handleEdit, handleMarkDoneFor, cellWidth, rowStyle, headerStyle, toggleGroup, styles.singleCell]
   );
 
   const renderEmpty = () => {
@@ -319,6 +325,7 @@ export default function TasksScreen() {
       </View>
 
       <TaskForm visible={showForm} onClose={handleCloseForm} editTask={editingTask} />
+      <MarkDoneForSheet task={markDoneTask} onClose={handleCloseMarkDoneFor} />
     </View>
     </SafeAreaView>
   );

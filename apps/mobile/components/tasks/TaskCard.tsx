@@ -9,17 +9,21 @@ import { useCompleteTask, useDeleteTask } from '../../hooks/mutations/useTaskMut
 import { useAppTheme, type Palette } from '../../theme';
 import { assignedIds, joinNames, membersFor } from '../../lib/member-assign';
 import { assignedToHint, completionState, sharedProgressLabel } from '../../lib/tasks-segment';
+import { canMarkDoneForAnyone, markDoneTargets } from '../../lib/mark-done-for';
 import { MemberAvatarStack } from '../household/MemberAvatarStack';
 
 /** Stars rendered as icons before falling back to a "xN" multiplier. */
 const MAX_STAR_ICONS = 5;
+const MARK_DONE_FOR_LABEL = 'Mark done for…';
 
 interface TaskCardProps {
   task: TaskWithCompletions;
   onEdit?: (task: TaskWithCompletions) => void;
+  /** Opens "Mark done for…" (long press or the overflow action); omit to hide it. Must be stable. */
+  onMarkDoneFor?: (task: TaskWithCompletions) => void;
 }
 
-function TaskCardComponent({ task, onEdit }: TaskCardProps) {
+function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
   const { members, currentMember } = useHousehold();
   const { colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -51,6 +55,16 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
     () => assigned.filter((m) => activeIds.includes(m.id)),
     [assigned, activeIds]
   );
+
+  // "Mark done for…" is offered while someone can still be credited, also to a
+  // viewer who may not complete a shared task themselves (a parent's profile).
+  const canMarkDoneFor = React.useMemo(
+    () => !!onMarkDoneFor && canMarkDoneForAnyone(markDoneTargets(task, members, currentMember?.id)),
+    [onMarkDoneFor, task, members, currentMember?.id]
+  );
+  const handleMarkDoneFor = useCallback(() => {
+    if (canMarkDoneFor) onMarkDoneFor?.(task);
+  }, [canMarkDoneFor, onMarkDoneFor, task]);
 
   /**
    * Idempotent. Both the swipe gesture (`onSwipeableOpen`) and the revealed
@@ -88,9 +102,13 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
   }, [deleteTask, task.id, task.title]);
 
   const handlePress = useCallback(() => {
-    const options = done || !canComplete
-      ? ['Edit', 'Delete', 'Cancel']
-      : ['Mark Done', 'Edit', 'Delete', 'Cancel'];
+    const options = [
+      ...(done || !canComplete ? [] : ['Mark Done']),
+      ...(canMarkDoneFor ? [MARK_DONE_FOR_LABEL] : []),
+      'Edit',
+      'Delete',
+      'Cancel',
+    ];
     const cancelIndex = options.length - 1;
     const destructiveIndex = options.indexOf('Delete');
 
@@ -101,6 +119,7 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
         (buttonIndex) => {
           const selected = options[buttonIndex];
           if (selected === 'Mark Done') handleComplete();
+          else if (selected === MARK_DONE_FOR_LABEL) handleMarkDoneFor();
           else if (selected === 'Edit') onEdit?.(task);
           else if (selected === 'Delete') handleDelete();
         }
@@ -111,12 +130,15 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
       if (!done && canComplete) {
         buttons.push({ text: 'Mark Done', onPress: handleComplete });
       }
+      if (canMarkDoneFor) {
+        buttons.push({ text: MARK_DONE_FOR_LABEL, onPress: handleMarkDoneFor });
+      }
       buttons.push({ text: 'Edit', onPress: () => onEdit?.(task) });
       buttons.push({ text: 'Delete', style: 'destructive' as const, onPress: handleDelete });
       buttons.push({ text: 'Cancel', style: 'cancel' as const });
       Alert.alert(task.title, undefined, buttons);
     }
-  }, [task, onEdit, handleComplete, handleDelete, done, canComplete]);
+  }, [task, onEdit, handleComplete, handleMarkDoneFor, handleDelete, done, canComplete, canMarkDoneFor]);
 
   const renderRightActions = useCallback(
     () => (
@@ -165,10 +187,15 @@ function TaskCardComponent({ task, onEdit }: TaskCardProps) {
         ref={cardRef}
         style={[styles.card, done && styles.cardCompleted]}
         onPress={handlePress}
+        onLongPress={canMarkDoneFor ? handleMarkDoneFor : undefined}
         activeOpacity={0.7}
         accessible
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel}
+        accessibilityActions={canMarkDoneFor ? [{ name: 'markDoneFor', label: MARK_DONE_FOR_LABEL }] : undefined}
+        onAccessibilityAction={(e) => {
+          if (e.nativeEvent.actionName === 'markDoneFor') handleMarkDoneFor();
+        }}
       >
         <View style={styles.header}>
           <View style={styles.titleRow}>

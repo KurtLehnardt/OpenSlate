@@ -17,6 +17,8 @@ import { getRepos } from '../../lib/db/client'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { isCompletedToday } from '../../lib/taskDay'
 import { useCompleteTask, useDeleteTask } from '../../hooks/mutations/useTaskMutations'
+import { MarkDoneForSheet, type MarkDoneForTask } from '../../components/tasks/MarkDoneForSheet'
+import { canMarkDoneForAnyone, markDoneTargets } from '../../lib/mark-done-for'
 import { TaskForm } from '../../components/tasks/TaskForm'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
 import { useAppTheme, readableOnLoose, type Palette } from '../../theme'
@@ -42,6 +44,7 @@ export default function TaskDetailScreen() {
   const completeTask = useCompleteTask()
   const deleteTask = useDeleteTask()
   const [showEdit, setShowEdit] = useState(false)
+  const [markDoneFor, setMarkDoneFor] = useState<MarkDoneForTask | null>(null)
 
   const { data: task, isLoading } = useQuery({
     queryKey: ['task', id],
@@ -77,15 +80,35 @@ export default function TaskDetailScreen() {
   // calendar day, so the list and this screen always agree.
   // A shared task (several members) is completed per member: done here means
   // done by this device's current member (lib/tasks-segment completionState).
+  const todayCompletions = useMemo(
+    () => ({
+      isCompletedToday: completions.some((c) => isCompletedToday([c.completed_at], householdTimezone)),
+      completedTodayBy: [
+        ...new Set(
+          completions.filter((c) => isCompletedToday([c.completed_at], householdTimezone)).map((c) => c.member_id)
+        ),
+      ],
+    }),
+    [completions, householdTimezone]
+  )
   const completion = useMemo(() => {
-    const today = completions.filter((c) => isCompletedToday([c.completed_at], householdTimezone))
     if (!task) return null
     return completionState(
-      { ...task, isCompletedToday: today.length > 0, completedTodayBy: today.map((c) => c.member_id) },
+      { ...task, ...todayCompletions },
       currentMember?.id,
       members.map((m) => m.id)
     )
-  }, [completions, householdTimezone, task, currentMember?.id, members])
+  }, [todayCompletions, task, currentMember?.id, members])
+  // "Mark done for…" (issue #202): offered while someone can still be credited,
+  // also when the viewer may not complete a shared task themselves (a parent).
+  const markDoneTask = useMemo<MarkDoneForTask | null>(
+    () => (task ? { ...task, ...todayCompletions } : null),
+    [task, todayCompletions]
+  )
+  const canMarkDoneFor = useMemo(
+    () => !!markDoneTask && canMarkDoneForAnyone(markDoneTargets(markDoneTask, members, currentMember?.id)),
+    [markDoneTask, members, currentMember?.id]
+  )
   const completedToday = completion?.done ?? false
   // A viewer outside a shared task's members may not complete it (completionState).
   const canComplete = completion?.canComplete ?? true
@@ -323,6 +346,17 @@ export default function TaskDetailScreen() {
               </Text>
             </TouchableOpacity>
 
+            {canMarkDoneFor && markDoneTask ? (
+              <TouchableOpacity
+                style={[styles.primaryButton, { backgroundColor: colors.surfaceSecondary }]}
+                onPress={() => setMarkDoneFor(markDoneTask)}
+                accessibilityLabel="Mark done for a family member"
+                accessibilityRole="button"
+              >
+                <Text style={[styles.primaryButtonText, { color: colors.textPrimary }]}>Mark done for…</Text>
+              </TouchableOpacity>
+            ) : null}
+
             <TouchableOpacity
               style={[styles.primaryButton, { backgroundColor: accent }]}
               onPress={() => setShowEdit(true)}
@@ -345,6 +379,7 @@ export default function TaskDetailScreen() {
       </ScreenContainer>
 
       {/* Reuses the same form the tasks tab uses, so create and edit stay in sync. */}
+      <MarkDoneForSheet task={markDoneFor} onClose={() => setMarkDoneFor(null)} />
       <TaskForm visible={showEdit} onClose={handleCloseEdit} editTask={task} />
     </View>
   )
