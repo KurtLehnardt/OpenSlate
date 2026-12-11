@@ -1,6 +1,6 @@
 # OpenSlate Privacy Policy
 
-Effective date: 2026-12-09
+Effective date: 2026-12-11
 
 OpenSlate is an open-source family organizer: calendar, tasks and rewards, lists, meals and recipes. This repository holds two separate products:
 
@@ -40,7 +40,7 @@ You type all of this in yourself. None of it is collected from anywhere else.
 - **Calendar events:** title, notes, start and end time, a free-text location, reminder time, repeat rule.
 - **Tasks and rewards:** task titles, notes, categories, repeat rules, star values, who completed what and when, reward titles, notes, star costs, an optional reward picture (a built-in icon, or a picture you chose from your device, kept in the app's own storage on the device), and redemptions.
 - **Lists:** list names and list items.
-- **Meals and recipes:** meal plan entries, recipe titles, descriptions, ingredients, instructions and tags. A recipe you import from a web page keeps that page's address on a last line of its description (`Source: ...`), which you can edit before you save.
+- **Meals and recipes:** meal plan entries, recipe titles, descriptions, ingredients, instructions, tags and an optional source link (the web page a recipe came from). A recipe you import from a web page keeps that page's address as its source link, which you can edit or clear before you save and at any time after. You can also type a source link yourself; only `https://` and `http://` addresses are accepted. The source link is stored on the device like the rest of the recipe and is included in backups. Recipes imported by an earlier version kept the address on a last line of the description (`Source: ...`); the app copies that address into the source link and leaves the description as it was.
 - **Pantry:** item names, quantities, units, categories and expiry dates.
 - **Photos and albums:** album names, which albums the screensaver shows, and for each photo or video its album, size, length, the date it was taken, an optional caption and its order. The photo and video files are copied into the app's own storage on the device and stay there. They are never uploaded anywhere.
 - **Device settings:** which member is using this device, whether setup is finished, your color theme, when you last made a backup, your notification choices (reminder lead time, daily task summary time, quiet hours), and a random device identifier that is created when the database is created. The identifier is never sent anywhere.
@@ -87,8 +87,9 @@ Today the app makes network requests only in these cases. All are started by you
    - What the site can see: the request for the page, your device's IP address, and a User-Agent that reads `OpenSlate/<app version> (recipe import; +https://github.com/KurtLehnardt/OpenSlate)`. The app sends no cookies, no login, and none of your household data. The website's own privacy policy applies to its logs.
    - Only secure (`https`) addresses are fetched. The app refuses, on the device, addresses with a user name or password, a port other than 443, a number instead of a name (IP addresses, in any spelling), `localhost`, and names ending in `.local`, `.localhost`, `.internal` and similar. If the site redirects you, up to five times, every new address has to pass the same rules. These checks look at the address as written. They do **not** look up where a name points: a public-looking name that has been set up to point at an address inside your home network is not blocked.
    - The app waits at most 15 seconds, reads at most 2 MB, and accepts only web pages (HTML). You can tap Cancel while it works.
-   - The page is read on your device and the app keeps no copy of it. The recipe is stored only if you tap Save Recipe after checking it, and then it is stored like any recipe you typed, with the page address in its description. The app does not download pictures from the page. iOS may keep a copy of the downloaded page in the app's normal web cache on the device (private to the app, cleared by iOS when it needs space and when you delete the app); the app does not read it again. On Android, which this policy does not otherwise cover, the HTTP library (OkHttp) may likewise keep a copy in its disk cache in the app's private storage.
+   - The page is read on your device and the app keeps no copy of it. The recipe is stored only if you tap Save Recipe after checking it, and then it is stored like any recipe you typed, with the page address as its source link. The app does not download pictures from the page. iOS may keep a copy of the downloaded page in the app's normal web cache on the device (private to the app, cleared by iOS when it needs space and when you delete the app); the app does not read it again. On Android, which this policy does not otherwise cover, the HTTP library (OkHttp) may likewise keep a copy in its disk cache in the app's private storage.
    - Links to Pinterest are not fetched yet; the app says so.
+5. **A recipe's source link** (Recipes, a recipe). If a recipe has a source link and you tap it, the app opens that page in an in-app browser (or, if that fails, your default browser), like a link in any other app. The website sees a normal visit from your device. The app opens nothing until you tap, and only `https://` and `http://` addresses. An `http://` page is not encrypted in transit, like any `http://` page in a browser.
 
 That is the complete list. In particular, the app:
 
@@ -126,7 +127,7 @@ The source repository still contains older code from an earlier cloud-based desi
 ### What the developer receives, and third parties
 
 - The app sends nothing to the developer. There is no developer server, no database and no log. The developer sees only what someone chooses to post in a GitHub issue and, if you turned on Share With App Developers in iOS, the crash reports and usage statistics Apple provides.
-- The app has no third-party services of its own. The only outside parties are the ones you choose to use yourself: GitHub when you open or submit an issue, the website of a web page address you enter to import a recipe, Apple if you share analytics with developers, the web host of a reward picture address saved by an earlier version, and whatever service you pick when you share a backup file.
+- The app has no third-party services of its own. The only outside parties are the ones you choose to use yourself: GitHub when you open or submit an issue, the website of a web page address you enter to import a recipe, the website of a recipe source link you tap, Apple if you share analytics with developers, the web host of a reward picture address saved by an earlier version, and whatever service you pick when you share a backup file.
 - Apple provides the operating system, the App Store, iCloud and notifications on your device. Apple's privacy terms apply to those.
 - We do not sell or share your information, because we do not have it.
 
@@ -226,6 +227,7 @@ OpenSlate has no email address. Ask privacy questions, or report a problem with 
 |---|---|
 | 2026-12-07 | First version, written from the source code. |
 | 2026-12-09 | Recipe import from a web page: the app fetches the page whose address you enter, directly from your device. |
+| 2026-12-11 | Recipes have an optional source link (stored on the device and in backups) that opens in a browser when you tap it; imported recipes keep the page address there instead of in the description. |
 
 ---
 

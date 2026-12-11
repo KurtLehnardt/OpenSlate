@@ -12,8 +12,9 @@
  * golden test (migrations-v1-golden.test.ts) pins v1's sqlite_master to the
  * schema that shipped (lib/db/testing/v1-schema.json); v2 has shipped too and
  * is pinned the same way (v2-schema.json), as is v3 (v3-schema.json), in
- * migrations-v3.test.ts, v4 (v4-schema.json) in migrations-v4.test.ts, and
- * v5 (v5-schema.json) in migrations-v5.test.ts.
+ * migrations-v3.test.ts, v4 (v4-schema.json) in migrations-v4.test.ts, v5
+ * (v5-schema.json) in migrations-v5.test.ts, and v6 (v6-schema.json) in
+ * migrations-v6.test.ts.
  *
  * Conventions (v1):
  *   - ids: TEXT uuid v4 (generated in JS by lib/utils generateId)
@@ -684,6 +685,87 @@ async function installV5Triggers(t: Driver): Promise<void> {
   await installSyncTriggers(t, 'media')
 }
 
+/**
+ * v6: recipes.source_url, the web page a recipe was imported from (#148).
+ *
+ * Added in place with ADD COLUMN, not a table rebuild: the column is nullable
+ * with no default, so SQLite only appends to the stored CREATE TABLE text and
+ * no row is copied, deleted or rewritten by the ALTER (no cascade fires, the
+ * step does not need fkOff). The CHECK is a second line of defence behind the
+ * repository's validation (lib/recipe-source-url.ts): NULL, or 1 to 2048
+ * characters starting with http:// or https:// (any case). Every existing row
+ * is NULL when the column is added, so the CHECK holds on upgrade. An app
+ * build from before v6 still opens a v6 database: it selects * and drops the
+ * unknown column (rows.ts decodeRow), and its updates leave the column alone.
+ *
+ * Back-fill: the web-link importer (#204) shipped before this column and put
+ * the address on the description's LAST line as `Source: <address>`. For
+ * every recipe whose description ends with such a line, and whose address
+ * passes the frozen rule below, source_url is set to that address. The
+ * description is NOT changed: it is free text the family may have edited, an
+ * older build or a v5 backup still shows the link there, and removing text
+ * cannot be undone, whereas a duplicated line is harmless and can be deleted
+ * by hand. The source column ('imported' or not) is not consulted: the match
+ * is only ever additive, and a hand-typed line of the same shape means the
+ * same thing.
+ *
+ * The back-fill must not bump updated_at or log: every device runs the same
+ * step on the same data. recipes_au is dropped before the UPDATE and
+ * recreated by installSyncTriggers afterwards (which must run anyway so the
+ * no-op guard covers source_url); the runner also deletes any change_log row
+ * a step writes.
+ */
+const V6 = `
+ALTER TABLE recipes ADD COLUMN source_url TEXT
+  CONSTRAINT recipes_source_url CHECK (source_url IS NULL OR (length(source_url) BETWEEN 1 AND 2048
+    AND (lower(substr(source_url, 1, 7)) = 'http://' OR lower(substr(source_url, 1, 8)) = 'https://')));
+`
+
+/**
+ * The address rule of the v6 back-fill, frozen with the step (do not import
+ * the app's validator here: a later change to it must not change what this
+ * shipped step does). http(s), a host, no whitespace, no C0 or C1 control
+ * characters, no user name or password, at most 2048 characters. Every value
+ * it admits also passes the app's isValidSourceUrl (a test checks), so a
+ * back-filled link is never refused when the recipe is saved again.
+ */
+const V6_SOURCE_LINE = /(?:^|\n)Source: ([^\n]*)$/
+const V6_URL = /^https?:\/\/[^\s/?#@\\]+(?:[/?#][^\s]*)?$/i
+// eslint-disable-next-line no-control-regex
+const V6_CONTROL = /[\u0000-\u001f\u007f-\u009f]/
+
+/** The address on a description's last `Source: ` line, or null. Exported for tests only. */
+export function v6SourceFromDescription(description: unknown): string | null {
+  if (typeof description !== 'string') return null
+  const m = V6_SOURCE_LINE.exec(description.replace(/\r\n/g, '\n').replace(/\s+$/, ''))
+  if (!m) return null
+  const url = m[1].trim()
+  if (url.length === 0 || url.length > 2048 || V6_CONTROL.test(url) || !V6_URL.test(url)) return null
+  return url
+}
+
+async function runV6(t: Driver): Promise<void> {
+  await t.exec('DROP TRIGGER IF EXISTS recipes_au')
+  const rows = await t.all<{ id: string; description: string }>(
+    `SELECT id, description FROM recipes WHERE description LIKE '%Source: %' ORDER BY id`
+  )
+  for (const r of rows) {
+    const url = v6SourceFromDescription(r.description)
+    // The WHERE repeats the column CHECK, so a value it would refuse is
+    // skipped (the row keeps NULL) instead of aborting the step and leaving
+    // the device stuck at v5 on every launch.
+    if (url !== null) {
+      await t.run(
+        `UPDATE recipes SET source_url = ? WHERE id = ? AND length(?) BETWEEN 1 AND 2048
+           AND (lower(substr(?, 1, 7)) = 'http://' OR lower(substr(?, 1, 8)) = 'https://')`,
+        [url, r.id, url, url, url]
+      )
+    }
+  }
+  // recipes gained a column: regenerate its triggers so the guard covers source_url.
+  await installSyncTriggers(t, 'recipes')
+}
+
 /** Ordered, append-only. */
 export const MIGRATIONS: readonly Migration[] = [
   { v: 1, name: 'initial', sql: V1, run: installV1Triggers },
@@ -691,6 +773,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { v: 3, name: 'list_types', sql: V3, run: installV3Triggers },
   { v: 4, name: 'multi_member', sql: V4, run: runV4 },
   { v: 5, name: 'photos', sql: V5, run: installV5Triggers },
+  { v: 6, name: 'recipe_source_url', sql: V6, run: runV6 },
 ]
 
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v

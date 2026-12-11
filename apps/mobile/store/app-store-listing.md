@@ -193,9 +193,16 @@ depends on a product decision rather than on code, that is called out.
 > setup before submission is the cleaner answer.
 
 ### Capabilities
+
+> **Unrestricted Web Access is Yes since the recipe source link (#148).**
+> Apple treats an app that can open arbitrary web pages as giving unrestricted
+> web access, and this answer raises the age rating it computes. Check the
+> rating shown after the questionnaire before submitting. If a lower rating is
+> needed, the source link would have to open in the system browser
+> (`Linking.openURL`, outside the app) instead of the in-app browser.
 | Question | Answer | Basis |
 |---|---|---|
-| Unrestricted Web Access | **No** | `expo-web-browser` opens only OAuth consent pages and the three fixed `skylite.app` links in `app/settings/about.tsx`. There is no in-app browser the user can navigate freely. |
+| Unrestricted Web Access | **Yes** | A recipe's source link is any `http://` or `https://` address the user typed or imported (`recipes.source_url`). Tapping it on the recipe screen opens that address with `expo-web-browser` `openBrowserAsync` (SFSafariViewController, `lib/open-source-url.ts`), where the user can follow links to any site. Report an issue also opens GitHub in the same in-app browser. The app has no filter or allow-list for these pages. See the note below on the age rating. |
 | User-Generated Content | **Yes** | Event titles and descriptions, task titles, list items, recipes, reward names, and member names are all free text typed by users. |
 | **Social Media** | **No** — but see below | There is no feed, no profiles, no following, no comments, no cross-household visibility. Content is visible only to members of one household, all invited by an admin. |
 | Social Media Disabled for Users Under 13 | n/a | Only asked if the Social Media answer is Yes. |

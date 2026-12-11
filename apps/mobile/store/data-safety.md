@@ -13,7 +13,7 @@ Forms reference:
 ## The governing facts
 
 1. **No accounts and no developer server.** All household data is in a local SQLite database (`openslate.db`) and, for the Security PIN, in the iOS Keychain. The app sends nothing to the developer; the developer sees only what someone posts in a GitHub issue, plus whatever Apple provides to users who opted in.
-2. **The only network requests are started by the user:** Report an issue (opens a prefilled GitHub issue page), the Privacy Policy link, importing a recipe from a web page address the user types (the app downloads that page directly from the website, https only), and loading a reward picture from an address saved by an earlier version (the form no longer takes one). Details in `PRIVACY.md`.
+2. **The only network requests are started by the user:** Report an issue (opens a prefilled GitHub issue page), the Privacy Policy link, importing a recipe from a web page address the user types (the app downloads that page directly from the website, https only), opening a recipe's source link when the user taps it (an in-app browser, `https://` or `http://` only), and loading a reward picture from an address saved by an earlier version (the form no longer takes one). Details in `PRIVACY.md`.
 3. **No analytics, advertising, attribution, crash reporting or tracking SDK is in the app.** `posthog-react-native` is still listed in `apps/mobile/package.json` but nothing imports it, and the compiled app does not contain it. `app.config.ts` documents that the tracking-transparency plugin was removed.
 4. **No over-the-air updates:** `expo-updates` is not a dependency and no `updates` or `runtimeVersion` key is configured.
 5. **Notifications are local.** Nothing calls `getExpoPushTokenAsync`. Remote push registration code (`hooks/usePushRegistration.ts`) exists in the repository but nothing imports it.
@@ -67,7 +67,7 @@ If it is checked and the same code runs, the answers would be:
 | Question | Answer |
 |---|---|
 | Does the app collect or share any of the required user data types? | No |
-| Is all data encrypted in transit? | Not applicable: no data is sent to the developer. The Report an issue and policy links are HTTPS, and recipe import fetches https addresses only; an older saved reward picture address can be `http://` or `https://` (`lib/reward-image.ts` reads both). |
+| Is all data encrypted in transit? | Not applicable: no data is sent to the developer. The Report an issue and policy links are HTTPS, and recipe import fetches https addresses only; a recipe source link the user taps can be `http://` or `https://` and opens in a browser like any link; an older saved reward picture address can be `http://` or `https://` (`lib/reward-image.ts` reads both). |
 | Can users request that their data is deleted? | Not applicable: no data is held by the developer. Users erase local data in the app. |
 | Families Policy | Do not claim it without separate review. |
 

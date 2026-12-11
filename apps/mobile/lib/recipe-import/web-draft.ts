@@ -2,12 +2,16 @@
  * Maps a recipe read from a web page (shared `extractRecipeFromHtml`) to the
  * state of the recipe form, the same ImportDraft the paste screen produces.
  *
- * The recipes table has no source_url column until R2 (#148), so the page
- * address goes into the description as a last line, `Source: <address>`.
- * When R2 lands, this is the one place to move it to the column.
+ * The page address goes to `sourceUrl`, which the form saves to
+ * recipes.source_url (schema v6, #148). Before v6 it was appended to the
+ * description as a last line, `Source: <address>`; the v6 migration and the
+ * backup upgrade read such lines back into the column (SOURCE_PREFIX is kept
+ * for that history). An address the source link rule refuses (not expected:
+ * the fetch only allows https) still goes on that line, so it is never lost.
  */
 import { parseIngredientLine, suggestTags, type WebRecipeDraft } from '@skylite/shared'
 import type { ImportDraft } from './review'
+import { checkSourceUrl } from '../recipe-source-url'
 
 /** "75" -> "1 hr 15 min". */
 export function formatMinutes(total: number): string {
@@ -18,6 +22,7 @@ export function formatMinutes(total: number): string {
   return r === 0 ? `${h} hr` : `${h} hr ${r} min`
 }
 
+/** The description line #204 wrote before recipes had a source_url column. */
 export const SOURCE_PREFIX = 'Source: '
 
 function metaLine(web: WebRecipeDraft): string {
@@ -30,9 +35,10 @@ function metaLine(web: WebRecipeDraft): string {
 }
 
 export function draftFromWeb(web: WebRecipeDraft): ImportDraft {
-  const description = [web.description.trim(), metaLine(web), web.sourceUrl ? `${SOURCE_PREFIX}${web.sourceUrl}` : '']
-    .filter(Boolean)
-    .join('\n')
+  const link = checkSourceUrl(web.sourceUrl)
+  const sourceUrl = link.ok ? link.value : null
+  const fallbackLine = !link.ok && web.sourceUrl ? `${SOURCE_PREFIX}${web.sourceUrl}` : ''
+  const description = [web.description.trim(), metaLine(web), fallbackLine].filter(Boolean).join('\n')
   const tags = suggestTags({
     title: web.title,
     ingredients: web.ingredients,
@@ -54,5 +60,6 @@ export function draftFromWeb(web: WebRecipeDraft): ImportDraft {
     truncated: web.truncated,
     empty: !web.title && web.ingredients.length === 0 && web.steps.length === 0,
     notices: web.warnings,
+    ...(sourceUrl ? { sourceUrl } : {}),
   }
 }

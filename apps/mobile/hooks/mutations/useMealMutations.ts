@@ -59,6 +59,8 @@ export interface RecipeInput {
   instructions: unknown[];
   tags?: string[];
   source?: string;
+  /** recipes.source_url (v6): an http(s) link, or null to clear it. Undefined leaves it alone. */
+  source_url?: string | null;
 }
 
 export function useCreateRecipe() {
@@ -66,7 +68,7 @@ export function useCreateRecipe() {
   const { household } = useHousehold();
 
   return useMutation({
-    mutationFn: async ({ title, description, ingredients, instructions, tags, source }: RecipeInput) => {
+    mutationFn: async ({ title, description, ingredients, instructions, tags, source, source_url }: RecipeInput) => {
       if (!household?.id) throw new Error('No household');
       const repos = await getRepos();
       await repos.recipes.create({
@@ -79,6 +81,7 @@ export function useCreateRecipe() {
         instructions: instructions as Json,
         tags: tags ?? [],
         source: source ?? 'manual',
+        source_url: source_url ?? null,
       });
     },
     onSuccess: () => {
@@ -92,7 +95,7 @@ export function useUpdateRecipe() {
   const { household } = useHousehold();
 
   return useMutation({
-    mutationFn: async ({ id, title, description, ingredients, instructions, tags }: RecipeInput & { id: string }) => {
+    mutationFn: async ({ id, title, description, ingredients, instructions, tags, source_url }: RecipeInput & { id: string }) => {
       const repos = await getRepos();
       const updated = await repos.recipes.update(id, {
         title,
@@ -100,6 +103,7 @@ export function useUpdateRecipe() {
         ingredients: ingredients as Json,
         instructions: instructions as Json,
         tags: tags ?? [],
+        source_url,
       });
       if (!updated) throw new Error('Recipe not found');
     },

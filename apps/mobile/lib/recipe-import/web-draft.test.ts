@@ -11,12 +11,12 @@ function draft(html: string, url = 'https://chili.example.com/vegan-chili') {
 }
 
 describe('draftFromWeb', () => {
-  it('fills the form and appends the source to the description', () => {
+  it('fills the form and puts the page address in sourceUrl, not the description', () => {
     const d = draft(PAGE)
     expect(d.title).toBe('Vegan Chili')
-    expect(d.description).toBe(
-      'Smoky & hearty.\nServings: 6 servings · Prep: 15 min · Cook: 1 hr\nSource: https://chili.example.com/vegan-chili',
-    )
+    expect(d.description).toBe('Smoky & hearty.\nServings: 6 servings · Prep: 15 min · Cook: 1 hr')
+    expect(d.description).not.toContain('Source:')
+    expect(d.sourceUrl).toBe('https://chili.example.com/vegan-chili')
     expect(d.ingredients).toBe('2 cans beans\n1 onion, diced\n1 tbsp chili powder')
     expect(d.instructions).toBe('Saute the onion.\nAdd beans and simmer.')
     expect(d.empty).toBe(false)
@@ -25,9 +25,22 @@ describe('draftFromWeb', () => {
     expect(d.tags).toContain('Vegan')
   })
 
-  it('keeps only the source line when the page has no other description', () => {
+  it('leaves the description empty when the page has none, with the address in sourceUrl', () => {
     const d = draft(`<script type="application/ld+json">{"@type":"Recipe","name":"Toast","recipeIngredient":["1 slice bread"],"recipeInstructions":["Toast it."]}</script>`, 'https://a.example.com/toast')
-    expect(d.description).toBe('Source: https://a.example.com/toast')
+    expect(d.description).toBe('')
+    expect(d.sourceUrl).toBe('https://a.example.com/toast')
+  })
+
+  it('keeps an address the source link rule refuses on the old description line, so it is never lost', () => {
+    const r = extractRecipeFromHtml(PAGE, 'https://chili.example.com/r')
+    if (isWebExtractError(r)) throw new Error(r.error)
+    const long = `https://chili.example.com/${'a'.repeat(2100)}`
+    const d = draftFromWeb({ ...r, sourceUrl: long })
+    expect(d.sourceUrl).toBeUndefined()
+    expect(d.description.split('\n').at(-1)).toBe(`Source: ${long}`)
+    const none = draftFromWeb({ ...r, sourceUrl: '' })
+    expect(none.sourceUrl).toBeUndefined()
+    expect(none.description).not.toContain('Source:')
   })
 
   it('carries the reader notices, and no diet tag when the page was cut', () => {

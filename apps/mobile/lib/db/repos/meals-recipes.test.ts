@@ -220,3 +220,66 @@ describe('inside repos.tx', () => {
     expect(await repos.meals.listRange('h1', '2026-12-01', '2026-12-31')).toEqual([])
   })
 })
+
+describe('recipes repo: source_url (v6)', () => {
+  it('creates, reads and updates a source link', async () => {
+    const r = await repos.recipes.create({ household_id: 'h1', title: 'Chili', source_url: '  https://chili.example.com/r?x=1  ' })
+    expect(r.source_url).toBe('https://chili.example.com/r?x=1')
+    expect((await repos.recipes.get(r.id))!.source_url).toBe('https://chili.example.com/r?x=1')
+    expect((await repos.recipes.list('h1'))[0].source_url).toBe('https://chili.example.com/r?x=1')
+    const u = await repos.recipes.update(r.id, { source_url: 'http://other.example.com/' })
+    expect(u!.source_url).toBe('http://other.example.com/')
+    // Leaving it out keeps it; null or blank clears it.
+    expect((await repos.recipes.update(r.id, { title: 'Chili 2' }))!.source_url).toBe('http://other.example.com/')
+    expect((await repos.recipes.update(r.id, { source_url: '   ' }))!.source_url).toBeNull()
+    await repos.recipes.update(r.id, { source_url: 'https://a.example.com/' })
+    expect((await repos.recipes.update(r.id, { source_url: null }))!.source_url).toBeNull()
+  })
+
+  it('a recipe without a link reads null', async () => {
+    const r = await repos.recipes.create({ household_id: 'h1', title: 'Soup' })
+    expect(r.source_url).toBeNull()
+  })
+
+  it.each([
+    'ftp://files.example.com/r',
+    'javascript:alert(1)',
+    'example.com/r',
+    'https://user:pw@example.com/',
+    'https://example.com/a b',
+    'https://example.com/\u0000x',
+    `https://example.com/${'a'.repeat(2048)}`,
+  ])('refuses %s on create and on update, writing nothing', async (bad) => {
+    await expect(repos.recipes.create({ household_id: 'h1', title: 'Bad', source_url: bad })).rejects.toThrow(/source link/)
+    expect(await repos.recipes.list('h1')).toEqual([])
+    const r = await repos.recipes.create({ household_id: 'h1', title: 'Good', source_url: 'https://ok.example.com/' })
+    await db.run('DELETE FROM change_log')
+    await expect(repos.recipes.update(r.id, { source_url: bad, title: 'Changed' })).rejects.toThrow(/source link/)
+    expect(await repos.recipes.get(r.id)).toMatchObject({ title: 'Good', source_url: 'https://ok.example.com/' })
+    expect(await log('recipes')).toEqual([])
+  })
+})
+
+describe('web-link import writes recipes.source_url (#148)', () => {
+  it('saves the page address to the column, not the description, as the review form does', async () => {
+    const { extractRecipeFromHtml, isWebExtractError } = await import('@skylite/shared')
+    const { draftFromWeb } = await import('../../recipe-import/web-draft')
+    const { checkSourceUrl } = await import('../../recipe-source-url')
+    const page = `<script type="application/ld+json">{"@type":"Recipe","name":"Vegan Chili","description":"Smoky.","recipeIngredient":["2 cans beans"],"recipeInstructions":["Simmer."]}</script>`
+    const web = extractRecipeFromHtml(page, 'https://chili.example.com/vegan-chili')
+    if (isWebExtractError(web)) throw new Error(web.error)
+    const draft = draftFromWeb(web)
+    // What app/recipe/new.tsx handleSave sends for the draft.
+    const link = checkSourceUrl(draft.sourceUrl ?? '')
+    if (!link.ok) throw new Error(link.message)
+    const r = await repos.recipes.create({
+      household_id: 'h1',
+      title: draft.title,
+      description: draft.description || null,
+      source: 'imported',
+      source_url: link.value,
+    })
+    const row = await db.get<{ description: string; source_url: string }>('SELECT description, source_url FROM recipes WHERE id = ?', [r.id])
+    expect(row).toEqual({ description: 'Smoky.', source_url: 'https://chili.example.com/vegan-chili' })
+  })
+})

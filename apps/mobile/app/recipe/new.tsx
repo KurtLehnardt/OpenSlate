@@ -30,6 +30,7 @@ import { ImportButton } from '../../components/recipes/ImportButton';
 import { hasPendingDraft, subscribePendingDraft, takePendingDraft } from '../../lib/recipe-import/draft';
 import { TRUNCATED_NOTICE, formHasContent, stillUnparsed, type ImportDraft } from '../../lib/recipe-import/review';
 import { guardRemove } from '../../lib/recipe-import/discard-guard';
+import { MAX_SOURCE_URL_CHARS, checkSourceUrl } from '../../lib/recipe-source-url';
 
 /**
  * Manual recipe form. `/recipe/new` creates; `/recipe/new?edit=<id>` edits an
@@ -52,6 +53,9 @@ export default function RecipeFormScreen() {
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  // recipes.source_url (v6): the page the recipe came from; blank means none.
+  const [sourceUrl, setSourceUrl] = useState('');
+  const [sourceUrlError, setSourceUrlError] = useState<string | null>(null);
   const [ingredients, setIngredients] = useState('');
   const [instructions, setInstructions] = useState('');
   const [tags, setTags] = useState<string[]>([]);
@@ -78,6 +82,8 @@ export default function RecipeFormScreen() {
       if (!draft) return;
       setTitle(draft.title);
       setDescription(draft.description);
+      setSourceUrl(draft.sourceUrl ?? '');
+      setSourceUrlError(null);
       setIngredients(draft.ingredients);
       setInstructions(draft.instructions);
       setTags(distinctOptions(draft.tags));
@@ -115,7 +121,7 @@ export default function RecipeFormScreen() {
 
   const confirmReplace = () =>
     new Promise<boolean>((resolve) => {
-      if (!formHasContent({ title, description, ingredients, instructions, tags })) return resolve(true);
+      if (!formHasContent({ title, description, sourceUrl, ingredients, instructions, tags })) return resolve(true);
       Alert.alert('Replace this recipe?', 'Importing replaces what is in the form.', [
         { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
         { text: 'Replace', style: 'destructive', onPress: () => resolve(true) },
@@ -127,6 +133,7 @@ export default function RecipeFormScreen() {
     if (!existing || loaded) return;
     setTitle(existing.title);
     setDescription(existing.description ?? '');
+    setSourceUrl(existing.source_url ?? '');
     setIngredients(ingredientsToText((existing.ingredients as unknown as RecipeIngredient[]) ?? []));
     setInstructions(((existing.instructions as unknown as string[]) ?? []).map(String).join('\n'));
     setTags(distinctOptions(existing.tags ?? []));
@@ -143,6 +150,12 @@ export default function RecipeFormScreen() {
 
   const handleSave = async () => {
     if (!canSave) return;
+    const link = checkSourceUrl(sourceUrl);
+    if (!link.ok) {
+      setSourceUrlError(link.message);
+      Alert.alert('Check the source link', link.message);
+      return;
+    }
     // Tags typed into the '+' input but not added yet still count.
     let finalTags = tags;
     if (tagDraft.current.trim()) {
@@ -159,6 +172,8 @@ export default function RecipeFormScreen() {
       const input = {
         title: title.trim(),
         description: description.trim() || undefined,
+        // null clears a link on edit; a new recipe without one stores NULL.
+        source_url: link.value,
         ingredients: ingredientsFromText(ingredients),
         instructions: splitLines(instructions),
         // Chip spelling, so 'dinner' and 'Dinner' never become two tags.
@@ -237,6 +252,34 @@ export default function RecipeFormScreen() {
           accessibilityLabel="Recipe description"
           multiline
         />
+
+        <Text style={styles.label}>Source link (optional)</Text>
+        <TextInput
+          style={[styles.input, sourceUrlError ? styles.inputError : null]}
+          value={sourceUrl}
+          onChangeText={(v) => {
+            setSourceUrl(v);
+            if (sourceUrlError) setSourceUrlError(null);
+          }}
+          onEndEditing={() => {
+            const link = checkSourceUrl(sourceUrl);
+            setSourceUrlError(link.ok ? null : link.message);
+          }}
+          placeholder="https://www.example.com/recipe"
+          placeholderTextColor={colors.textTertiary}
+          accessibilityLabel="Source link, a web address starting with https or http"
+          accessibilityHint="Optional. The web page this recipe came from."
+          keyboardType="url"
+          textContentType="URL"
+          autoCapitalize="none"
+          autoCorrect={false}
+          maxLength={MAX_SOURCE_URL_CHARS + 64}
+        />
+        {sourceUrlError ? (
+          <Text style={styles.fieldError} accessibilityLiveRegion="polite" accessibilityRole="alert">
+            {sourceUrlError}
+          </Text>
+        ) : null}
 
         <Text style={styles.label}>Ingredients (one per line)</Text>
         <TextInput
@@ -327,6 +370,8 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     minHeight: 44,
   },
   textArea: { minHeight: 80, textAlignVertical: 'top' },
+  inputError: { borderColor: colors.dangerText },
+  fieldError: { fontSize: 14, color: colors.dangerText, marginTop: 4 },
   tallArea: { minHeight: 140, textAlignVertical: 'top' },
   saveButton: {
     borderRadius: 12,

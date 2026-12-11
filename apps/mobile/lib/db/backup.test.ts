@@ -4,7 +4,7 @@ import type { BackupFile } from './backup'
 import type { Driver } from './driver'
 import { MIGRATIONS, SCHEMA_VERSION, runMigrations } from './migrations'
 import { openNodeDriver } from './testing/node-driver'
-import { buildShippedV1, buildShippedV2, buildShippedV3, buildShippedV4 } from './testing/v1-fixture'
+import { buildShippedV1, buildShippedV2, buildShippedV3, buildShippedV4, buildShippedV5 } from './testing/v1-fixture'
 
 // The Keychain, as a Map. `stuck` keys survive deleteItemAsync without an
 // error, like expo-secure-store's iOS delete when SecItemDelete fails.
@@ -748,13 +748,16 @@ describe('schema v2 backups (pantry_items, events.meal_id)', () => {
       // The v4 join tables are back-filled from a v1 backup; see the v4 tests.
       if (t === 'pantry_items' || isAfterV3(t)) continue
       const restored = await db.all<Record<string, unknown>>(`SELECT * FROM "${t}" ORDER BY rowid`)
-      // v1 rows gain the later columns' defaults: an unlinked event (v2), a shopping list (v3).
+      // v1 rows gain the later columns' defaults: an unlinked event (v2), a shopping list (v3),
+      // no recipe source link (v6).
       const expected =
         t === 'events'
           ? rows[t].map((r) => ({ ...(r as object), meal_id: null }))
           : t === 'lists'
             ? rows[t].map((r) => ({ ...(r as object), list_type: 'shopping' }))
-            : rows[t]
+            : t === 'recipes'
+              ? rows[t].map((r) => ({ ...(r as object), source_url: null }))
+              : rows[t]
       expect(restored, t).toEqual(expected)
     }
     expect(await db.all('PRAGMA foreign_key_check')).toEqual([])
@@ -1101,7 +1104,12 @@ describe('schema v3 backups (lists.list_type)', () => {
     for (const t of BACKUP_TABLES) {
       if (isAfterV3(t)) continue // back-filled from a v2 backup; see the v4 tests
       const restored = await db.all<Record<string, unknown>>(`SELECT * FROM "${t}" ORDER BY rowid`)
-      const expected = t === 'lists' ? rows[t].map((r) => ({ ...r, list_type: 'shopping' })) : rows[t]
+      const expected =
+        t === 'lists'
+          ? rows[t].map((r) => ({ ...r, list_type: 'shopping' }))
+          : t === 'recipes'
+            ? rows[t].map((r) => ({ ...r, source_url: null })) // v6
+            : rows[t]
       expect(restored, t).toEqual(expected)
     }
     expect(await db.all('PRAGMA foreign_key_check')).toEqual([])
@@ -1399,13 +1407,15 @@ describe('schema v4 backups (event_members, task_members)', () => {
     expect((err as Error).message).toMatch(new RegExp(`two ${table} rows have the same id`))
   })
 
-  it('a backup from a newer app (schemaVersion 6) fails cleanly with an update message and changes nothing', async () => {
+  it('a backup from a newer app (schemaVersion + 1) fails cleanly with an update message and changes nothing', async () => {
     const backup = { ...(await currentBackup()), schemaVersion: SCHEMA_VERSION + 1 }
     await seedRich(db, 'x-')
     const before = await snapshot(db)
     const err = await importBackup(db, JSON.stringify(backup)).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(BackupError)
-    expect((err as Error).message).toMatch(/newer version of OpenSlate \(data version 6; this app supports up to 5\)\. Update the app/)
+    expect((err as Error).message).toContain(
+      `newer version of OpenSlate (data version ${SCHEMA_VERSION + 1}; this app supports up to ${SCHEMA_VERSION}). Update the app`
+    )
     expect(await snapshot(db)).toEqual(before)
   })
 })
@@ -1467,10 +1477,10 @@ describe('schema v5 backups (albums, media)', () => {
     media: await d.all(`SELECT * FROM media ORDER BY id`),
   })
 
-  it('exports at schemaVersion 5 with albums and media; a media row carries a file name only, never the file or a path', async () => {
+  it('exports at the current schemaVersion (5 or later) with albums and media; a media row carries a file name only, never the file or a path', async () => {
     const backup = await photoBackup()
-    expect(SCHEMA_VERSION).toBe(5)
-    expect(backup.schemaVersion).toBe(5)
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(5)
+    expect(backup.schemaVersion).toBe(SCHEMA_VERSION)
     expect(backup.tables.albums).toHaveLength(2)
     expect(backup.tables.media).toHaveLength(3)
     expect(backup.tables.media!.map((m) => m.file_name)).toEqual(['x1.jpg', 'x2.mov', 'x3.heic'])
@@ -1661,7 +1671,9 @@ describe('schema v5 backups (albums, media)', () => {
     const before = await snapshot(db)
     const err = await importBackup(db, JSON.stringify(backup)).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(BackupError)
-    expect((err as Error).message).toMatch(/newer version of OpenSlate \(data version 6; this app supports up to 5\)/)
+    expect((err as Error).message).toContain(
+      `newer version of OpenSlate (data version ${SCHEMA_VERSION + 1}; this app supports up to ${SCHEMA_VERSION})`
+    )
     expect(await snapshot(db)).toEqual(before)
   })
 })
@@ -1747,5 +1759,169 @@ describe('dangling references at export (foreign keys once off)', () => {
     await seedRich(db)
     const exported = await exportBackup(db)
     expect(exported).toMatchObject({ nulledReferences: 0, brokenReferences: [] })
+  })
+})
+
+describe('schema v6 backups (recipes.source_url)', () => {
+  const LINK = 'https://chili.example.com/vegan-chili?x=1#steps'
+  const IMPORTED = `Smoky.\nServings: 6\nSource: ${LINK}`
+
+  /** Recipes with and without a link on top of seedRich. */
+  async function seedLinks(d: Driver, prefix = ''): Promise<void> {
+    await d.run(`INSERT INTO recipes (id, household_id, title, description, source, source_url) VALUES (?, ?, 'Chili', 'Hot', 'imported', ?)`, [
+      `${prefix}rs1`,
+      `${prefix}h1`,
+      LINK,
+    ])
+    await d.run(`INSERT INTO recipes (id, household_id, title, description, source_url) VALUES (?, ?, 'Plain', ?, NULL)`, [
+      `${prefix}rs2`,
+      `${prefix}h1`,
+      IMPORTED,
+    ])
+  }
+
+  /** A backup written by a database at a shipped older schema, with an importer-written Source line. */
+  async function oldBackup(version: 1 | 2 | 3 | 4 | 5): Promise<Record<string, unknown>> {
+    const build = { 1: buildShippedV1, 2: buildShippedV2, 3: buildShippedV3, 4: buildShippedV4, 5: buildShippedV5 }[version]
+    const old = openNodeDriver()
+    try {
+      await build(old)
+      await seedRich(old)
+      await old.run(`INSERT INTO recipes (id, household_id, title, description, source) VALUES ('ri', 'h1', 'Chili', ?, 'imported')`, [IMPORTED])
+      await old.run(`INSERT INTO recipes (id, household_id, title, description) VALUES ('rn', 'h1', 'Note', 'Source: Grandma')`)
+      const tables: Record<string, unknown[]> = {}
+      for (const t of BACKUP_TABLES) {
+        if ((version < 5 && isV5Table(t)) || (version < 4 && isV4JoinTable(t)) || (version === 1 && t === 'pantry_items')) continue
+        tables[t] = await old.all(`SELECT * FROM "${t}" ORDER BY rowid`)
+      }
+      tables.kv = await old.all(`SELECT key, value FROM kv WHERE key = 'current_member_id'`)
+      return { format: BACKUP_FORMAT, schemaVersion: version, appVersion: '1.0.0', exportedAt: '2026-12-01T00:00:00.000Z', tables }
+    } finally {
+      old.close()
+    }
+  }
+
+  it('exports source_url with the recipe rows at the current schemaVersion', async () => {
+    await seedRich(db)
+    await seedLinks(db)
+    const backup = await exportJson(db)
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(6)
+    expect(backup.schemaVersion).toBe(SCHEMA_VERSION)
+    expect(backup.tables.recipes!.find((r) => r.id === 'rs1')!.source_url).toBe(LINK)
+    expect(backup.tables.recipes!.find((r) => r.id === 'rs2')!.source_url).toBeNull()
+  })
+
+  it('round-trips links exactly, into a database with other recipes, and passes the pre-share check', async () => {
+    const { exportBackup, assertRestorable } = await import('./backup')
+    await seedRich(db)
+    await seedLinks(db)
+    // The longest link the repository accepts.
+    const long = `https://example.com/${'a'.repeat(2048 - 'https://example.com/'.length)}`
+    await db.run(`UPDATE recipes SET source_url = ? WHERE id = 'r1'`, [long])
+    const before = await snapshot(db)
+    const exported = await exportBackup(db)
+    const text = JSON.stringify(exported.backup)
+    await expect(assertRestorable(db, exported, text)).resolves.toBeUndefined()
+    const other = openNodeDriver()
+    try {
+      await runMigrations(other)
+      await seedRich(other, 'x-')
+      await seedLinks(other, 'x-')
+      await importBackup(other, text)
+      expect(await snapshot(other)).toEqual(before)
+      expect(await other.get(`SELECT source_url FROM recipes WHERE id = 'r1'`)).toEqual({ source_url: long })
+    } finally {
+      other.close()
+    }
+  })
+
+  it('has an upgrade step for v6', () => {
+    expect(typeof BACKUP_UPGRADES[6]).toBe('function')
+    // Idempotent and shape-tolerant: rows that already have the column, odd rows and a missing table pass through.
+    const tables = { recipes: [{ id: 'a', description: IMPORTED, source_url: null }, 'junk', null] }
+    expect(BACKUP_UPGRADES[6](tables)).toEqual(tables)
+    expect(BACKUP_UPGRADES[6]({})).toEqual({})
+    // Every row without the column gets it, so all rows keep one shape.
+    // C1 control characters are not back-filled (the same frozen rule as the migration).
+    expect(BACKUP_UPGRADES[6]({ recipes: [{ id: 'e', description: 'Source: https://a.example.com/\u0085' }, { id: 'f', description: 'Source: https://a.example.com/\u009f' }] })).toEqual({
+      recipes: [
+        { id: 'e', description: 'Source: https://a.example.com/\u0085', source_url: null },
+        { id: 'f', description: 'Source: https://a.example.com/\u009f', source_url: null },
+      ],
+    })
+    expect(BACKUP_UPGRADES[6]({ recipes: [{ id: 'b', description: IMPORTED }, { id: 'c', description: 'x' }, { id: 'd' }] })).toEqual({
+      recipes: [
+        { id: 'b', description: IMPORTED, source_url: LINK },
+        { id: 'c', description: 'x', source_url: null },
+        { id: 'd', source_url: null },
+      ],
+    })
+  })
+
+  for (const version of [1, 2, 3, 4, 5] as const) {
+    it(`restores a shipped v${version} backup: the importer's Source line fills source_url, descriptions unchanged`, async () => {
+      const backup = await oldBackup(version)
+      await seedRich(db, 'x-')
+      await seedLinks(db, 'x-')
+      const { counts } = await importBackup(db, JSON.stringify(backup))
+      expect(counts.households).toBe(1)
+      expect(await db.all(`SELECT id, description, source_url FROM recipes WHERE id IN ('ri', 'rn') ORDER BY id`)).toEqual([
+        { id: 'ri', description: IMPORTED, source_url: LINK },
+        { id: 'rn', description: 'Source: Grandma', source_url: null },
+      ])
+      // Every other recipe from the backup restores with no link; this device's recipes are replaced.
+      expect(await db.all(`SELECT id FROM recipes WHERE source_url IS NOT NULL`)).toEqual([{ id: 'ri' }])
+      expect(await count(db, 'recipes')).toBe((backup.tables as Record<string, unknown[]>).recipes.length)
+      expect(await db.all('PRAGMA foreign_key_check')).toEqual([])
+    })
+  }
+
+  it.each([
+    ['a NUL character', `${LINK}\u0000x`, /recipes\.source_url contains a NUL character/],
+    ['an ftp link', 'ftp://files.example.com/r', /a recipe has an invalid source link/],
+    ['a javascript: link', 'javascript:alert(1)', /a recipe has an invalid source link/],
+    ['an empty link', '', /a recipe has an invalid source link/],
+    ['a link over 2048 characters', `https://example.com/${'a'.repeat(2048)}`, /a recipe source link is longer than 2048 characters/],
+    ['a number', 5, /recipes\.source_url must be text/],
+  ])('refuses a recipe with %s and changes nothing', async (_label, value, message) => {
+    await seedRich(db)
+    await seedLinks(db)
+    const backup = await exportJson(db)
+    ;(backup.tables.recipes!.find((r) => r.id === 'rs1') as Record<string, unknown>).source_url = value
+    const before = await snapshot(db)
+    await expect(validateBackup(db, backup)).rejects.toThrow(message)
+    await expect(importBackup(db, JSON.stringify(backup))).rejects.toBeInstanceOf(BackupError)
+    expect(await snapshot(db)).toEqual(before)
+  })
+
+  it('restores a stored link the app would no longer offer (schema rule only), so every backup made restores', async () => {
+    await seedRich(db)
+    // Only possible through raw SQL: the repository refuses spaces.
+    await db.run(`UPDATE recipes SET source_url = 'HTTPS://a.example.com/a b' WHERE id = 'r1'`)
+    const { exportBackup, assertRestorable } = await import('./backup')
+    const exported = await exportBackup(db)
+    const text = JSON.stringify(exported.backup)
+    await expect(assertRestorable(db, exported, text)).resolves.toBeUndefined()
+    const other = openNodeDriver()
+    try {
+      await runMigrations(other)
+      await importBackup(other, text)
+      expect(await other.get(`SELECT source_url FROM recipes WHERE id = 'r1'`)).toEqual({ source_url: 'HTTPS://a.example.com/a b' })
+    } finally {
+      other.close()
+    }
+  })
+
+  it('a v6 backup with links fails cleanly on an app that only knows v5', async () => {
+    await seedRich(db)
+    await seedLinks(db)
+    const backup = await exportJson(db)
+    // An app at v5 sees schemaVersion 6 > 5: simulate with a version above this app's.
+    const newer = { ...backup, schemaVersion: SCHEMA_VERSION + 1 }
+    const before = await snapshot(db)
+    const err = await importBackup(db, JSON.stringify(newer)).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(BackupError)
+    expect((err as Error).message).toContain(`data version ${SCHEMA_VERSION + 1}; this app supports up to ${SCHEMA_VERSION}`)
+    expect(await snapshot(db)).toEqual(before)
   })
 })
