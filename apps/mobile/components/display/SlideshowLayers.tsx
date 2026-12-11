@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useReducer, useRef } from 'react'
 import { Animated, StyleSheet, View } from 'react-native'
 import { Image } from 'expo-image'
+import { incomingSlot, initialLayers, layersReducer } from '../../lib/screensaver/layers'
 import type { Slide } from '../../lib/screensaver/slideshow'
 
 interface SlideshowLayersProps {
@@ -14,8 +15,6 @@ interface SlideshowLayersProps {
   onFailed: (id: string) => void
 }
 
-type Slots = [Slide | null, Slide | null]
-
 /**
  * Two full-screen image layers. The front one shows the current photo; the
  * back one holds ONLY the next photo, loaded and decoded at screen size while
@@ -25,67 +24,60 @@ type Slots = [Slide | null, Slide | null]
  * length of the playlist and however many hours it runs. Nothing goes to
  * expo-image's memory or disk cache (cachePolicy 'none'; the files are local).
  *
- * The crossfade starts only when the incoming layer reports it loaded, so a
- * slow decode never shows a half-drawn photo; a photo that fails to load is
- * reported and the scheduler moves on.
+ * Which photo sits in which layer, and when a loaded photo may fade in, is
+ * decided by the tested reducer in lib/screensaver/layers.ts; this component
+ * draws that state and plays the fade. The crossfade starts only when the
+ * incoming layer reports THAT photo loaded (a late event from an earlier
+ * photo is ignored); a photo that fails to load is reported and the scheduler
+ * moves on.
  */
 export function SlideshowLayers({ current, next, fadeMs, onFailed }: SlideshowLayersProps) {
-  const [slots, setSlots] = useState<Slots>([null, null])
-  const [front, setFront] = useState<0 | 1>(0)
-  const [loaded, setLoaded] = useState<[string | null, string | null]>([null, null])
+  const [state, dispatch] = useReducer(layersReducer, initialLayers)
   const opacity = useRef([new Animated.Value(0), new Animated.Value(0)]).current
-  const swapping = useRef(false)
-  const back = front === 0 ? 1 : 0
-
-  const setSlot = (i: 0 | 1, slide: Slide | null) =>
-    setSlots((s) => {
-      if ((s[i]?.id ?? null) === (slide?.id ?? null) && s[i]?.uri === slide?.uri) return s
-      const copy: Slots = [s[0], s[1]]
-      copy[i] = slide
-      return copy
-    })
 
   // Put the right photos in the layers.
   useEffect(() => {
-    if (slots[front]?.id === current.id) {
-      // Showing the current photo: the back layer prepares the next one.
-      if (!swapping.current) setSlot(back, next)
-    } else if (slots[back]?.id !== current.id) {
-      // The current photo is in neither layer (the first one, or the list changed): load it behind.
-      if (!swapping.current) setSlot(back, current)
-    }
-  }, [current, next, slots, front, back])
+    dispatch({ type: 'sync', current, next })
+  }, [current, next, state.swapping, state.front])
 
-  // The incoming photo is loaded: show it.
-  const incomingReady = slots[back]?.id === current.id && loaded[back] === current.id && slots[front]?.id !== current.id
+  // The incoming photo is loaded: fade it in. The old photo stays fully visible underneath until the new one is opaque: no dip to black.
+  const incoming = incomingSlot(state, current)
+  const front = state.front
   useEffect(() => {
-    if (!incomingReady || swapping.current) return
-    swapping.current = true
+    if (incoming === null) return
+    let finished = false
+    dispatch({ type: 'swapStart' })
     const done = () => {
+      finished = true
       opacity[front].setValue(0)
-      swapping.current = false
-      setFront(back)
+      dispatch({ type: 'swapDone' })
     }
     if (fadeMs <= 0) {
-      opacity[back].setValue(1)
+      opacity[incoming].setValue(1)
       done()
       return
     }
-    // The old photo stays fully visible underneath until the new one is opaque: no dip to black.
-    Animated.timing(opacity[back], { toValue: 1, duration: fadeMs, useNativeDriver: true }).start(({ finished }) => {
-      if (finished) done()
-      else swapping.current = false
+    Animated.timing(opacity[incoming], { toValue: 1, duration: fadeMs, useNativeDriver: true }).start((r) => {
+      if (r.finished) done()
     })
     return () => {
-      opacity[back].stopAnimation()
+      if (finished) return
+      // Interrupted (the photo changed again, or Reduce Motion flipped): drop the half-faded layer and unlock the layers.
+      opacity[incoming].stopAnimation()
+      opacity[incoming].setValue(0)
+      dispatch({ type: 'swapCancel' })
     }
-  }, [incomingReady, front, back, fadeMs, opacity])
+  }, [incoming, front, fadeMs, opacity])
 
   const layer = (i: 0 | 1) => {
-    const slide = slots[i]
+    const slide = state.slots[i]
     if (!slide) return null
     return (
-      <Animated.View key={i} style={[StyleSheet.absoluteFill, { opacity: opacity[i], zIndex: i === front ? 1 : 2 }]} pointerEvents="none">
+      <Animated.View
+        key={i}
+        style={[StyleSheet.absoluteFill, { opacity: opacity[i], zIndex: i === front ? 1 : 2 }]}
+        pointerEvents="none"
+      >
         <Image
           source={{ uri: slide.uri }}
           style={StyleSheet.absoluteFill}
@@ -94,7 +86,7 @@ export function SlideshowLayers({ current, next, fadeMs, onFailed }: SlideshowLa
           recyclingKey={slide.id}
           enforceEarlyResizing
           transition={0}
-          onLoad={() => setLoaded((l) => (l[i] === slide.id ? l : i === 0 ? [slide.id, l[1]] : [l[0], slide.id]))}
+          onLoad={(e) => dispatch({ type: 'loaded', slot: i, uri: e.source?.url ?? slide.uri })}
           onError={() => onFailed(slide.id)}
           accessible={false}
         />
