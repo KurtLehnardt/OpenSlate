@@ -120,11 +120,15 @@ interface FilterableTask {
 
 /**
  * True when the task shows under a member filter for `memberId`: the member
- * is one of its members (any of them, not only the first), or the task has
- * no member at all, so anyone may do it (as on the web, issue #161).
+ * is one of its ACTIVE members (any of them, not only the first), or the task
+ * has no active member at all, so anyone may do it (as on the web, issue #161).
+ * `activeMemberIds` is the household's active member list: a task whose only
+ * members were removed (soft-deleted) counts as unassigned here, as it does in
+ * completionState (issue #202). Omit it to count every assigned member.
  */
-function hasMember(t: FilterableTask, memberId: string): boolean {
-  const ids = assignedIds(t, t.assigned_member_id)
+function hasMember(t: FilterableTask, memberId: string, active: ReadonlySet<string> | null): boolean {
+  const all = assignedIds(t, t.assigned_member_id)
+  const ids = active ? all.filter((id) => active.has(id)) : all
   return ids.length === 0 || ids.includes(memberId)
 }
 
@@ -205,20 +209,26 @@ export function sharedProgressLabel(state: CompletionState): string {
   return `${state.doneCount} of ${state.total} done`
 }
 
-/** Tasks matching the filter bar entry and the member chip together. */
+/**
+ * Tasks matching the filter bar entry and the member chip together.
+ * `activeMemberIds`: the household's active members (see hasMember); pass it
+ * so a task assigned only to removed members is treated as unassigned.
+ */
 export function filterTasks<T extends FilterableTask>(
   tasks: readonly T[],
   state: FilterState,
   currentMemberId: string | null | undefined,
+  activeMemberIds?: readonly string[] | null,
 ): T[] {
+  const active = activeMemberIds ? new Set(activeMemberIds) : null
   let out = tasks.slice()
-  if (state.filter === 'mine') out = out.filter((t) => !!currentMemberId && hasMember(t, currentMemberId))
+  if (state.filter === 'mine') out = out.filter((t) => !!currentMemberId && hasMember(t, currentMemberId, active))
   else if (state.filter !== 'all') {
     const key = categoryKey(state.filter)
     out = out.filter((t) => categoryKey(t.category) === key)
   }
   const memberId = state.memberId
-  if (memberId) out = out.filter((t) => hasMember(t, memberId))
+  if (memberId) out = out.filter((t) => hasMember(t, memberId, active))
   return out
 }
 

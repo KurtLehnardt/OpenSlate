@@ -26,6 +26,7 @@ import {
 } from '../../../lib/tasks-segment';
 import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../../theme';
 import { TaskCard, TASK_CARD_SHADOW_BLEED } from '../../../components/tasks/TaskCard';
+import { MarkDoneForSheet } from '../../../components/tasks/MarkDoneForSheet';
 import { TaskForm } from '../../../components/tasks/TaskForm';
 import { TaskGroupHeader } from '../../../components/tasks/TaskGroupHeader';
 import { useCollapsedTaskGroups } from '../../../hooks/useCollapsedTaskGroups';
@@ -73,6 +74,14 @@ export default function TasksScreen() {
   );
   const [showForm, setShowForm] = useState(false);
   const [editingTask, setEditingTask] = useState<TaskWithCompletions | null>(null);
+  // The task "Mark done for…" is open for (issue #202); null while closed. Only
+  // the id is kept: the sheet reads the live task from the query, so a
+  // completion made meanwhile (another device) shows as done in its list.
+  const [markDone, setMarkDone] = useState<{ taskId: string; preselectId: string | null } | null>(null);
+  const markDoneTask = useMemo(
+    () => (markDone ? tasks?.find((t) => t.id === markDone.taskId) ?? null : null),
+    [markDone, tasks]
+  );
 
   // Grid sizing from the screen's measured width (correct in Split View and
   // Slide Over), mirroring useContentStyle('wide'): capped, then side-padded.
@@ -94,15 +103,17 @@ export default function TasksScreen() {
   // case-insensitive), so a chip and its section always match.
   const categories = useMemo(() => (tasks ? categoryFilterOptions(tasks) : []), [tasks]);
 
+  // Active members only (soft-deleted ones are not in `members`): a task whose
+  // only members were removed filters as unassigned (issue #202).
+  const activeMemberIds = useMemo(() => members.map((m) => m.id), [members]);
   const filteredTasks = useMemo(
-    () => (tasks ? filterTasks(tasks, activeFilters, currentMember?.id) : []),
-    [tasks, activeFilters, currentMember?.id]
+    () => (tasks ? filterTasks(tasks, activeFilters, currentMember?.id, activeMemberIds) : []),
+    [tasks, activeFilters, currentMember?.id, activeMemberIds]
   );
 
   // Sections by category. Counts use the same rule as the cards: the current
   // member's view of completion (lib/tasks-segment completionState), never the
   // member filter, so a header's done count equals the cards shown done.
-  const activeMemberIds = useMemo(() => members.map((m) => m.id), [members]);
   const groups = useMemo(
     () => groupTasksByCategory(filteredTasks, currentMember?.id, activeMemberIds),
     [filteredTasks, currentMember?.id, activeMemberIds]
@@ -122,6 +133,12 @@ export default function TasksScreen() {
     setEditingTask(task);
     setShowForm(true);
   }, []);
+
+  const handleMarkDoneFor = useCallback(
+    (task: TaskWithCompletions, preselectId?: string | null) => setMarkDone({ taskId: task.id, preselectId: preselectId ?? null }),
+    []
+  );
+  const handleCloseMarkDoneFor = useCallback(() => setMarkDone(null), []);
 
   const handleCloseForm = useCallback(() => {
     setShowForm(false);
@@ -146,13 +163,13 @@ export default function TasksScreen() {
         <View style={rowStyle}>
           {item.tasks.map((task) => (
             <View key={task.id} style={cellWidth === undefined ? styles.singleCell : { width: cellWidth }}>
-              <TaskCard task={task} onEdit={handleEdit} />
+              <TaskCard task={task} onEdit={handleEdit} onMarkDoneFor={handleMarkDoneFor} />
             </View>
           ))}
         </View>
       );
     },
-    [handleEdit, cellWidth, rowStyle, headerStyle, toggleGroup, styles.singleCell]
+    [handleEdit, handleMarkDoneFor, cellWidth, rowStyle, headerStyle, toggleGroup, styles.singleCell]
   );
 
   const renderEmpty = () => {
@@ -317,6 +334,7 @@ export default function TasksScreen() {
       </View>
 
       <TaskForm visible={showForm} onClose={handleCloseForm} editTask={editingTask} />
+      <MarkDoneForSheet task={markDoneTask} preselectId={markDone?.preselectId} onClose={handleCloseMarkDoneFor} />
     </View>
     </SafeAreaView>
   );
