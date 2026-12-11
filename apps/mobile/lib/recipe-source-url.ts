@@ -30,6 +30,23 @@ export function isValidSourceUrl(v: unknown): v is string {
   )
 }
 
+/**
+ * The looser rule a stored value must meet: the schema's CHECK (http:// or
+ * https:// prefix in any case, 1 to MAX_SOURCE_URL_CHARS characters) plus no
+ * NUL. Backup validation uses this one, so that every row the database holds
+ * backs up and restores, even one written before a stricter app rule; the
+ * recipe screen only offers a link to open when isValidSourceUrl holds.
+ */
+export function isStorableSourceUrl(v: unknown): v is string {
+  return (
+    typeof v === 'string' &&
+    v.length > 0 &&
+    v.length <= MAX_SOURCE_URL_CHARS &&
+    !v.includes('\u0000') &&
+    /^https?:\/\//i.test(v)
+  )
+}
+
 export type SourceUrlCheck = { ok: true; value: string | null } | { ok: false; message: string }
 
 export const SOURCE_URL_INVALID_MESSAGE = 'The source link must be a web address starting with https:// or http://.'

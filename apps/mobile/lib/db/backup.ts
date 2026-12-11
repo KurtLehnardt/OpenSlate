@@ -69,7 +69,7 @@ import { emitAll } from './bus'
 import type { Driver, SqlParams, SqlValue } from './driver'
 import { KV_KEYS, ensureFreshInstallSecureReset } from './kv'
 import { LOCAL_TOUCHED_TABLES, SCHEMA_VERSION, SYNCED_TABLES, v6SourceFromDescription } from './migrations'
-import { isValidSourceUrl, MAX_SOURCE_URL_CHARS } from '../recipe-source-url'
+import { isStorableSourceUrl, MAX_SOURCE_URL_CHARS } from '../recipe-source-url'
 
 export const BACKUP_FORMAT = 'openslate-backup'
 
@@ -192,8 +192,8 @@ export const BACKUP_UPGRADES: Readonly<Record<number, (tables: Record<string, un
 }
 
 /**
- * The v6 upgrade: source_url from the description's last `Source: ` line for
- * every recipe row that has no source_url column yet. Rows are only read when
+ * The v6 upgrade: every recipe row that has no source_url column yet gets one,
+ * the address on the description's last `Source: ` line or NULL. Rows are only read when
  * they have the expected shape; anything else is left for validateBackup.
  */
 function withSourceUrlBackfilled(tables: Record<string, unknown>): Record<string, unknown> {
@@ -201,9 +201,10 @@ function withSourceUrlBackfilled(tables: Record<string, unknown>): Record<string
   return {
     ...tables,
     recipes: tables.recipes.map((row: unknown) => {
+      // Every row gets the column (NULL when nothing matches): validateBackup
+      // requires all rows of a table to carry the same columns.
       if (!isPlainObject(row) || has(row, 'source_url')) return row
-      const url = v6SourceFromDescription(row.description)
-      return url === null ? row : { ...row, source_url: url }
+      return { ...row, source_url: v6SourceFromDescription(row.description) }
     }),
   }
 }
@@ -530,14 +531,16 @@ function checkSemantics(table: string, row: BackupRow): void {
       throw damaged(`a photo caption is longer than ${MAX_CAPTION_CHARS} characters`)
     }
   }
-  // A source link is opened in the browser: http(s) only, no whitespace or
-  // control characters, at most MAX_SOURCE_URL_CHARS. It is not free text, so
-  // a NUL in it refuses the backup (checkType) rather than being stripped.
+  // A source link must meet the schema's rule (http:// or https://, at most
+  // MAX_SOURCE_URL_CHARS), checked here so the message is clear. It is not
+  // free text, so a NUL in it refuses the backup (checkType) rather than being
+  // stripped. The stricter app rule (no spaces or credentials) is not applied:
+  // every row the database accepted must back up and restore.
   if (table === 'recipes' && has(row, 'source_url') && row.source_url !== null) {
     if (typeof row.source_url === 'string' && row.source_url.length > MAX_SOURCE_URL_CHARS) {
       throw damaged(`a recipe source link is longer than ${MAX_SOURCE_URL_CHARS} characters`)
     }
-    if (!isValidSourceUrl(row.source_url)) throw damaged('a recipe has an invalid source link')
+    if (!isStorableSourceUrl(row.source_url)) throw damaged('a recipe has an invalid source link')
   }
   if (table === 'lists' && has(row, 'list_type') && !isListType(row.list_type)) {
     throw damaged('a list has an unknown type')
