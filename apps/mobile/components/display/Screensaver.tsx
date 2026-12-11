@@ -1,26 +1,42 @@
-import { useEffect, useMemo, useState } from 'react'
-import { AccessibilityInfo, Modal, Pressable, StyleSheet, Text } from 'react-native'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { AccessibilityInfo, Animated, Modal, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native'
 import { setStatusBarHidden } from 'expo-status-bar'
 import { useAppTheme, type Palette } from '../../theme'
+import { useReduceMotion } from '../../hooks/useReduceMotion'
+import { useScreensaverPlaylist } from '../../hooks/useScreensaverPlaylist'
+import { useSlideshow } from '../../hooks/useSlideshow'
 import { formatClock, msToNextMinute } from '../../lib/screensaver/clock'
+import { burnInPosition, placeBox } from '../../lib/screensaver/burnin'
+import { clockGlideMs, crossfadeMs, effectiveIntervalMs } from '../../lib/screensaver/motion'
 import { SCREENSAVER_MODAL_PROPS, overlayAnnouncement } from '../../lib/screensaver/overlay'
+import type { ScreensaverSettings } from '../../lib/screensaver/settings'
+import { SlideshowLayers } from './SlideshowLayers'
 
 interface ScreensaverProps {
   /** The overlay is on screen (the idle store says "shown"). The Modal stays mounted so its onDismiss can fire. */
   visible: boolean
   /** The household timezone: the clock and date are shown in it. */
   tz: string
+  /** What to show and how (source, albums, interval, shuffle, caption). */
+  settings: ScreensaverSettings
   /** Called by the tap that dismisses the overlay (and by VoiceOver's activate). */
   onDismiss: () => void
   /** The Modal finished dismissing (iOS onDismiss): anything waiting to be presented may go. */
   onDismissed: () => void
 }
 
+/** Edge margin for the moving clock, in points. */
+const CLOCK_MARGIN = 40
+/** Space kept clear at the bottom for a caption, so the clock never lands on it. */
+const CAPTION_RESERVE = 96
+
 /**
  * The full-screen screensaver overlay. It is the one place the screensaver's
- * look lives: the photo slideshow (#178) extends the content below (it adds
- * the photo layer behind the clock) instead of replacing it. For now it is a
- * large clock and the date on a black screen.
+ * look lives. With the clock source it is a large clock and the date on a
+ * black screen. With the photos source (#178) a photo slideshow fills the
+ * screen behind the same clock, under a subtle scrim so the digits read on
+ * any photo; with no photo that can play (none chosen, every file missing)
+ * it is the clock alone, as before.
  *
  * It is a transparent over-full-screen Modal, so it covers the navigation
  * content and the tab bar. It is NOT presented over other modals: iOS refuses
@@ -34,8 +50,12 @@ interface ScreensaverProps {
  * begins in this window, so nothing below sees it. While it shows the status
  * bar is hidden, VoiceOver is told once, and accessibilityViewIsModal keeps
  * VoiceOver inside it.
+ *
+ * Everything that costs memory or timers (the playlist queries, the
+ * slideshow store, the photo layers) mounts only while the overlay is up and
+ * is released when it goes (see SlideshowLayers and lib/screensaver/slideshow).
  */
-export function Screensaver({ visible, tz, onDismiss, onDismissed }: ScreensaverProps) {
+export function Screensaver({ visible, tz, settings, onDismiss, onDismissed }: ScreensaverProps) {
   return (
     <Modal
       {...SCREENSAVER_MODAL_PROPS}
@@ -44,15 +64,19 @@ export function Screensaver({ visible, tz, onDismiss, onDismissed }: Screensaver
       onRequestClose={onDismiss}
       onDismiss={onDismissed}
     >
-      {visible && <ScreensaverContent tz={tz} onDismiss={onDismiss} />}
+      {visible && <ScreensaverContent tz={tz} settings={settings} onDismiss={onDismiss} />}
     </Modal>
   )
 }
 
-function ScreensaverContent({ tz, onDismiss }: Pick<ScreensaverProps, 'tz' | 'onDismiss'>) {
+function ScreensaverContent({ tz, settings, onDismiss }: Pick<ScreensaverProps, 'tz' | 'settings' | 'onDismiss'>) {
   const { colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
+  const reduceMotion = useReduceMotion()
   const [now, setNow] = useState(() => Date.now())
+  const [hasPhoto, setHasPhoto] = useState(false)
+  const [caption, setCaption] = useState<string | null>(null)
+  const photos = settings.source === 'photos'
 
   // Redraw on the minute, not every second.
   useEffect(() => {
@@ -73,26 +97,115 @@ function ScreensaverContent({ tz, onDismiss }: Pick<ScreensaverProps, 'tz' | 'on
     AccessibilityInfo.announceForAccessibility(overlayAnnouncement(time, date))
   }, [])
 
+  // Burn-in protection: the clock moves to its next place every few minutes.
+  const [area, setArea] = useState({ width: 0, height: 0 })
+  const [box, setBox] = useState({ width: 0, height: 0 })
+  const reserve = photos && settings.showCaption ? CAPTION_RESERVE : 0
+  const target = useMemo(
+    () => placeBox(burnInPosition(now), { width: area.width, height: Math.max(0, area.height - reserve) }, box, CLOCK_MARGIN),
+    [now, area.width, area.height, reserve, box.width, box.height]
+  )
+  const glide = useRef(new Animated.ValueXY({ x: 0, y: 0 })).current
+  const placed = useRef(false)
+  useEffect(() => {
+    if (area.width === 0 || box.width === 0) return
+    const ms = clockGlideMs(reduceMotion)
+    if (!placed.current || ms === 0) {
+      placed.current = true
+      glide.setValue({ x: target.left, y: target.top })
+      return
+    }
+    const anim = Animated.timing(glide, { toValue: { x: target.left, y: target.top }, duration: ms, useNativeDriver: true })
+    anim.start()
+    return () => anim.stop()
+  }, [target.left, target.top, area.width, box.width, reduceMotion, glide])
+
+  const onAreaLayout = (e: LayoutChangeEvent) => {
+    const { width, height } = e.nativeEvent.layout
+    setArea((a) => (a.width === width && a.height === height ? a : { width, height }))
+  }
+  const onBoxLayout = (e: LayoutChangeEvent) => {
+    const { width, height } = e.nativeEvent.layout
+    setBox((b) => (b.width === width && b.height === height ? b : { width, height }))
+  }
+
+  const big = !(photos && hasPhoto)
+
   return (
     <Pressable
       style={styles.overlay}
       onPress={onDismiss}
       onTouchEnd={onDismiss}
+      onLayout={onAreaLayout}
       accessibilityViewIsModal
       accessibilityRole="button"
       accessibilityLabel={`Screensaver. ${time}, ${date}`}
       accessibilityHint="Double tap to dismiss"
       testID="screensaver-overlay"
     >
-      <Text style={styles.time} adjustsFontSizeToFit numberOfLines={1}>
-        {time}
-      </Text>
-      <Text style={styles.date} numberOfLines={1}>
-        {date}
-      </Text>
+      {photos && (
+        <PhotoBackdrop
+          settings={settings}
+          reduceMotion={reduceMotion}
+          onState={(has, text) => {
+            setHasPhoto(has)
+            setCaption(text)
+          }}
+        />
+      )}
+      <Animated.View
+        style={[styles.clock, { transform: glide.getTranslateTransform() }, big ? styles.clockBig : styles.clockOnPhoto]}
+        onLayout={onBoxLayout}
+        pointerEvents="none"
+      >
+        <Text style={[styles.time, big ? styles.timeBig : styles.timeOnPhoto, !big && styles.shadow]} adjustsFontSizeToFit numberOfLines={1}>
+          {time}
+        </Text>
+        <Text style={[styles.date, big ? styles.dateBig : styles.dateOnPhoto, !big && styles.shadow]} numberOfLines={1}>
+          {date}
+        </Text>
+      </Animated.View>
+      {photos && settings.showCaption && caption ? (
+        <View style={styles.captionWrap} pointerEvents="none">
+          <Text style={[styles.caption, styles.shadow]} numberOfLines={2}>
+            {caption}
+          </Text>
+        </View>
+      ) : null}
     </Pressable>
   )
 }
+
+interface PhotoBackdropProps {
+  settings: ScreensaverSettings
+  reduceMotion: boolean
+  /** Whether a photo is showing, and its caption. */
+  onState: (hasPhoto: boolean, caption: string | null) => void
+}
+
+/** The photo layers and the scrim. Renders nothing while no photo can play (the clock then shows alone on black). */
+function PhotoBackdrop({ settings, reduceMotion, onState }: PhotoBackdropProps) {
+  const { colors } = useAppTheme()
+  const { entries } = useScreensaverPlaylist(settings)
+  const { current, next, reportFailed } = useSlideshow(entries, effectiveIntervalMs(settings.intervalSeconds, reduceMotion))
+  const caption = current?.caption ?? null
+  const has = current !== null
+  useEffect(() => {
+    onState(has, caption)
+    // onState is recreated each render; only the values matter.
+  }, [has, caption])
+  if (!current) return null
+  return (
+    <>
+      <SlideshowLayers current={current} next={next} fadeMs={crossfadeMs(reduceMotion)} onFailed={reportFailed} />
+      {/* A flat scrim so white digits read on a bright photo. black is a fixed token (the same in every theme). */}
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.black, opacity: SCRIM_OPACITY }]} pointerEvents="none" />
+    </>
+  )
+}
+
+/** How dark the scrim over a photo is. */
+const SCRIM_OPACITY = 0.38
 
 // The screensaver is dark in every theme (it is a dim display for a dark room), so it uses the fixed
 // black and white tokens rather than the page and surface colors.
@@ -101,21 +214,48 @@ const makeStyles = (colors: Palette) =>
     overlay: {
       flex: 1,
       backgroundColor: colors.black,
-      alignItems: 'center',
-      justifyContent: 'center',
-      padding: 32,
     },
+    clock: {
+      position: 'absolute',
+      left: 0,
+      top: 0,
+      maxWidth: '86%',
+    },
+    clockBig: { alignItems: 'center' },
+    clockOnPhoto: { alignItems: 'flex-start' },
     time: {
       color: colors.white,
-      fontSize: 144,
       fontWeight: '200',
       fontVariant: ['tabular-nums'],
     },
+    timeBig: { fontSize: 144 },
+    timeOnPhoto: { fontSize: 104, fontWeight: '300' },
     date: {
       color: colors.white,
-      opacity: 0.8,
-      fontSize: 32,
+      opacity: 0.85,
       fontWeight: '300',
-      marginTop: 8,
+      marginTop: 4,
+    },
+    dateBig: { fontSize: 32, marginTop: 8 },
+    dateOnPhoto: { fontSize: 30 },
+    // A soft dark halo, a second guarantee of legibility beside the scrim.
+    shadow: {
+      textShadowColor: colors.black,
+      textShadowOffset: { width: 0, height: 1 },
+      textShadowRadius: 8,
+    },
+    captionWrap: {
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      bottom: 32,
+      paddingHorizontal: 48,
+      alignItems: 'center',
+    },
+    caption: {
+      color: colors.white,
+      fontSize: 24,
+      fontWeight: '400',
+      textAlign: 'center',
     },
   })
