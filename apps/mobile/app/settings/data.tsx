@@ -94,7 +94,8 @@ export default function DataSettingsScreen() {
     })()
   }, [])
 
-  // The extra size, shown under the switch while it is on.
+  // The extra size, shown under the switch while it is on. Worked out when the
+  // switch turns on (one size lookup per photo), not on every data change.
   const loadEstimate = useCallback(async () => {
     try {
       const archive = appArchiveDeps()
@@ -105,9 +106,7 @@ export default function DataSettingsScreen() {
   }, [])
 
   useEffect(() => {
-    if (!includePhotos) return
-    void loadEstimate()
-    return subscribe(() => void loadEstimate())
+    if (includePhotos) void loadEstimate()
   }, [includePhotos, loadEstimate])
 
   const toggleIncludePhotos = async (on: boolean) => {
