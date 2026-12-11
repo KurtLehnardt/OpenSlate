@@ -13,13 +13,22 @@
 /** Idle timeout choices, in minutes (the same list as the web form, without "Never": use Enable). */
 export const IDLE_MINUTES_OPTIONS = [1, 2, 5, 10, 15, 30] as const
 
-/**
- * What the screensaver shows. Only the clock exists today. 'photos' joins this
- * list when the photo library lands (#175, #176); until then a stored
- * 'photos' (for example from a newer build) reads back as the default.
- */
-export const SCREENSAVER_SOURCES = ['clock'] as const
+/** What the screensaver shows: the clock alone, or the photo slideshow (#178) with the clock over it. */
+export const SCREENSAVER_SOURCES = ['clock', 'photos'] as const
 export type ScreensaverSource = (typeof SCREENSAVER_SOURCES)[number]
+
+/** Seconds each photo stays on screen. */
+export const INTERVAL_SECONDS_OPTIONS = [10, 20, 30, 60] as const
+
+/**
+ * Which albums feed the slideshow: every album marked "Use for screensaver"
+ * ('marked'), or exactly the albums in `albumIds` ('chosen').
+ */
+export const ALBUM_MODES = ['marked', 'chosen'] as const
+export type AlbumMode = (typeof ALBUM_MODES)[number]
+
+/** Most chosen albums kept in settings (a household has a handful; this bounds a corrupt value). */
+export const MAX_CHOSEN_ALBUMS = 200
 
 /** When the screensaver may start: any time, the night preset, or a chosen window. */
 export const HOURS_MODES = ['always', 'night', 'custom'] as const
@@ -35,6 +44,16 @@ export interface ScreensaverSettings {
   /** First hour (0-23) that is NOT allowed any more, for hoursMode 'custom'. */
   toHour: number
   source: ScreensaverSource
+  /** Photos source: which albums. */
+  albumMode: AlbumMode
+  /** Photos source, albumMode 'chosen': album ids. */
+  albumIds: string[]
+  /** Photos source: one of INTERVAL_SECONDS_OPTIONS. */
+  intervalSeconds: number
+  /** Photos source: random order (a new order each time the overlay appears) instead of album order. */
+  shuffle: boolean
+  /** Photos source: show each photo's caption. */
+  showCaption: boolean
 }
 
 /** The 'night' preset: from 21:00 to 06:00. */
@@ -48,6 +67,11 @@ export const SCREENSAVER_DEFAULTS: Readonly<ScreensaverSettings> = Object.freeze
   fromHour: NIGHT_WINDOW.fromHour,
   toHour: NIGHT_WINDOW.toHour,
   source: 'clock',
+  albumMode: 'marked',
+  albumIds: [],
+  intervalSeconds: 20,
+  shuffle: true,
+  showCaption: false,
 })
 
 function isHour(v: unknown): v is number {
@@ -56,6 +80,17 @@ function isHour(v: unknown): v is number {
 
 function oneOf<T extends string>(list: readonly T[], v: unknown): v is T {
   return typeof v === 'string' && (list as readonly string[]).includes(v)
+}
+
+/** A list of distinct non-empty ids; anything else is dropped (and a non-array is an empty list). */
+function idList(v: unknown): string[] {
+  if (!Array.isArray(v)) return []
+  const out = new Set<string>()
+  for (const x of v) {
+    if (typeof x === 'string' && x !== '' && x.length <= 100) out.add(x)
+    if (out.size >= MAX_CHOSEN_ALBUMS) break
+  }
+  return [...out]
 }
 
 /**
@@ -80,6 +115,11 @@ export function normalizeSettings(raw: unknown): ScreensaverSettings {
     fromHour,
     toHour,
     source: oneOf(SCREENSAVER_SOURCES, s.source) ? s.source : d.source,
+    albumMode: oneOf(ALBUM_MODES, s.albumMode) ? s.albumMode : d.albumMode,
+    albumIds: idList(s.albumIds),
+    intervalSeconds: (INTERVAL_SECONDS_OPTIONS as readonly unknown[]).includes(s.intervalSeconds) ? (s.intervalSeconds as number) : d.intervalSeconds,
+    shuffle: typeof s.shuffle === 'boolean' ? s.shuffle : d.shuffle,
+    showCaption: typeof s.showCaption === 'boolean' ? s.showCaption : d.showCaption,
   }
 }
 

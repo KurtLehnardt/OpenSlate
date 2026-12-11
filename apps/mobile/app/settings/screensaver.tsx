@@ -5,6 +5,7 @@ import { useHousehold } from '../../contexts/HouseholdContext'
 import { useAdminGate } from '../../hooks/useAdminGate'
 import { useScreensaverSettings } from '../../hooks/useScreensaverSettings'
 import { useScreensaver } from '../../components/display/ScreensaverProvider'
+import { PhotoSourceSettings } from '../../components/display/PhotoSourceSettings'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { requireAdminAccess } from '../../lib/pin-guard'
 import { hourLabel } from '../../lib/screensaver/hours'
@@ -25,8 +26,8 @@ const HOURS_MODE_LABELS: Record<HoursMode, string> = {
 }
 const HOURS_MODE_ORDER: HoursMode[] = ['always', 'night', 'custom']
 
-const SOURCE_LABELS: Record<ScreensaverSource, string> = { clock: 'Clock and date' }
-const SOURCE_ORDER: ScreensaverSource[] = ['clock']
+const SOURCE_LABELS: Record<ScreensaverSource, string> = { clock: 'Clock and date', photos: 'Photos with clock' }
+const SOURCE_ORDER: ScreensaverSource[] = ['clock', 'photos']
 
 const HOURS = Array.from({ length: 24 }, (_, h) => h)
 
@@ -161,7 +162,7 @@ export default function ScreensaverSettingsScreen() {
         <View style={styles.chipRow} accessibilityRole="radiogroup">
           {SOURCE_ORDER.map((s) => chip(SOURCE_LABELS[s], settings.source === s, () => void change({ source: s }), s))}
         </View>
-        <Text style={styles.hint}>Photos will join this list in a later update.</Text>
+        {settings.source === 'photos' && <PhotoSourceSettings settings={settings} change={(patch) => void change(patch)} disabled={saving} />}
       </View>
 
       <View style={styles.section}>
