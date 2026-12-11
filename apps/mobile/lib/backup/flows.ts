@@ -298,7 +298,7 @@ async function restoreArchive(
   const checked = await validateBackup(d, text)
   text = null
   const wanted = wantedFilesOf(checked.backup.tables)
-  const scan = await scanArchive(io, picked.uri, wanted)
+  const scan = await scanArchive(io, picked.uri, wanted, { tick: archive.tick })
   if (!hasRoomFor(io, scan.bytes)) throw new BackupError(notEnoughSpaceMessage(scan.bytes))
 
   const ok = await deps.confirm(

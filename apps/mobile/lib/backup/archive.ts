@@ -28,7 +28,7 @@
  * with an in-memory fake (lib/db/testing/fake-backup-io.ts); the app's
  * implementation is lib/backup/expo-io.ts.
  */
-import { BackupError, MAX_BACKUP_CHARS } from '../db/backup'
+import { BackupError, MAX_BACKUP_CHARS, MAX_MEDIA_ROWS, MAX_ROWS_PER_TABLE } from '../db/backup'
 import type { Driver } from '../db/driver'
 import { MEDIA_DIR, isSafeMediaFileName } from '../media'
 import { REWARD_IMAGE_DIR, isSafeRewardImageName, rewardImageFileNameOf } from '../reward-image'
@@ -88,6 +88,14 @@ export const MAX_ARCHIVE_BYTES = 64 * 1024 ** 3
 export const MAX_ARCHIVE_PHOTO_BYTES = 4 * 1024 ** 3
 /** Largest reward picture accepted from an archive (the form's cap, with room for old files). */
 export const MAX_ARCHIVE_REWARD_IMAGE_BYTES = 8 * 1024 * 1024
+/**
+ * Most entries an archive may hold: one per media row, one per reward (each
+ * table's own cap), the JSON entry, and some slack. A hostile archive of
+ * millions of tiny entries is refused here instead of being walked.
+ */
+export const MAX_ARCHIVE_ENTRIES = MAX_MEDIA_ROWS + MAX_ROWS_PER_TABLE + 1_000
+/** The archive walk yields to the event loop after this many entries. */
+export const WALK_YIELD_EVERY = 500
 /** Free space kept on the device on top of what a backup or restore needs. */
 export const DISK_MARGIN_BYTES = 200 * 1024 * 1024
 
@@ -349,13 +357,17 @@ interface WalkEntry {
 /**
  * Walk every entry after the JSON, applying the hostile-archive rules, and
  * call `onWanted` for each file a row names (with the reader positioned at
- * its body). Everything else is skipped unread.
+ * its body). Everything else is skipped unread. Memory stays bounded by the
+ * rows: only names a row asks for are remembered (to refuse a repeated one),
+ * and an archive with more than MAX_ARCHIVE_ENTRIES entries is refused.
+ * `tick` is awaited every WALK_YIELD_EVERY entries.
  */
 async function walkArchive(
   io: BackupIo,
   archiveUri: string,
   wanted: WantedFiles,
-  onWanted: (e: WalkEntry, reader: TarReader) => void | Promise<void>
+  onWanted: (e: WalkEntry, reader: TarReader) => void | Promise<void>,
+  tick?: () => Promise<void>
 ): Promise<void> {
   const src = io.openRead(archiveUri)
   try {
@@ -363,11 +375,13 @@ async function walkArchive(
     const step = () => asBackupError(() => r.next())
     const first = step()
     if (!first || first.path !== ARCHIVE_JSON_ENTRY) throw new BackupError('This file is not an OpenSlate backup.')
-    const seen = new Set<string>([ARCHIVE_JSON_ENTRY])
+    const seen = new Set<string>()
+    let count = 1
     for (let e = step(); e; e = step()) {
+      if (++count > MAX_ARCHIVE_ENTRIES) throw damagedArchive('it holds too many files')
+      if (count % WALK_YIELD_EVERY === 0) await tick?.()
       const key = e.path.toLowerCase()
-      if (seen.has(key)) throw damagedArchive('two files in it have the same name')
-      seen.add(key)
+      if (key === ARCHIVE_JSON_ENTRY) throw damagedArchive('two files in it have the same name')
       const parts = e.path.split('/')
       if (parts.length !== 2) continue
       const [folder, name] = parts
@@ -376,6 +390,8 @@ async function walkArchive(
       if (!isPhoto && !isReward) continue
       const want = wanted.get(key) ?? null
       if (!want) continue
+      if (seen.has(key)) throw damagedArchive('two files in it have the same name')
+      seen.add(key)
       if (e.size > (isPhoto ? MAX_ARCHIVE_PHOTO_BYTES : MAX_ARCHIVE_REWARD_IMAGE_BYTES)) {
         throw damagedArchive(`a file in it is too large (${name.slice(0, 40)})`)
       }
@@ -394,12 +410,23 @@ export interface ArchiveScan {
 }
 
 /** Check the whole archive (headers only; bodies are skipped by seeking) and count what a restore would keep. */
-export async function scanArchive(io: BackupIo, archiveUri: string, wanted: WantedFiles): Promise<ArchiveScan> {
+export async function scanArchive(
+  io: BackupIo,
+  archiveUri: string,
+  wanted: WantedFiles,
+  opts: { tick?: () => Promise<void> } = {}
+): Promise<ArchiveScan> {
   const scan: ArchiveScan = { files: 0, bytes: 0 }
-  await walkArchive(io, archiveUri, wanted, (e) => {
-    scan.files++
-    scan.bytes += e.size
-  })
+  await walkArchive(
+    io,
+    archiveUri,
+    wanted,
+    (e) => {
+      scan.files++
+      scan.bytes += e.size
+    },
+    opts.tick
+  )
   return scan
 }
 
@@ -455,7 +482,7 @@ export async function extractArchive(
       sink.close()
     }
     staged.push({ from: to, folder, name })
-  })
+  }, opts.tick)
   return staged
 }
 

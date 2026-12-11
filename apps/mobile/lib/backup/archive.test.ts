@@ -16,7 +16,7 @@ vi.mock('expo-secure-store', () => ({
 
 const { backupFlow, restoreFlow, INCLUDE_PHOTOS_PRIVACY_NOTE, RESTORE_FILES_FAILED } = await import('./flows')
 const archive = await import('./archive')
-const { ARCHIVE_JSON_ENTRY, archiveFileName, estimatePhotoBackup, formatBytes, isArchiveFile, MAX_ARCHIVE_REWARD_IMAGE_BYTES } = archive
+const { ARCHIVE_JSON_ENTRY, archiveFileName, estimatePhotoBackup, formatBytes, isArchiveFile, MAX_ARCHIVE_ENTRIES, MAX_ARCHIVE_REWARD_IMAGE_BYTES } = archive
 const { BLOCK, CHUNK_BYTES, encodeHeader, entryBytes, finishArchive, writeEntry } = await import('./tar')
 const { exportJson, BACKUP_KV_KEYS } = await import('../db/backup')
 const { KV_KEYS, kvGet } = await import('../db/kv')
@@ -460,6 +460,48 @@ describe('hostile archives change nothing', () => {
     await refused(tarOf([[ARCHIVE_JSON_ENTRY, json], ['photos/a.jpg', bytesOf(1, 1)], ['photos/a.jpg', bytesOf(1, 2)]]), /same name/)
     await refused(tarOf([[ARCHIVE_JSON_ENTRY, json], ['photos/a.jpg', bytesOf(1, 1)], ['photos/A.JPG', bytesOf(1, 2)]]), /same name/)
     await refused(tarOf([[ARCHIVE_JSON_ENTRY, json], [ARCHIVE_JSON_ENTRY, json]]), /same name/)
+  })
+
+  it('more entries than any backup can hold, even empty ones, is refused before the confirmation', async () => {
+    const first = goodFirst().subarray(0, firstBytes())
+    const n = MAX_ARCHIVE_ENTRIES // + the JSON entry = one over the cap
+    const data = new Uint8Array(first.length + n * BLOCK + 2 * BLOCK)
+    data.set(first)
+    for (let i = 0; i < n; i++) data.set(encodeHeader(`junk/${i}`, 0), first.length + i * BLOCK)
+    const ticks = vi.fn(async () => undefined)
+    const u = ui()
+    dstIo.put(PICKED, data)
+    const result = await restoreFlow(
+      {
+        ...u,
+        currentMember: () => ({ role: 'admin' as const }),
+        isPinSet: async () => false,
+        requestPin: async () => true,
+        hasAdminAccessNow: async () => true,
+        getDb: async () => dst,
+        pickFile: async () => ({ uri: PICKED, size: data.length }),
+        readText: async () => '',
+        deleteFile: (uri) => dstIo.remove(uri),
+        archive: { io: dstIo, paths: P, tick: ticks },
+      },
+      ONBOARDING
+    )
+    expect(result).toBeNull()
+    expect(u.confirm).not.toHaveBeenCalled()
+    expect(u.log.at(-1)).toMatch(/holds too many files/)
+    expect(ticks.mock.calls.length).toBeGreaterThan(100) // the walk yielded to the event loop
+    await expectUnchanged(before)
+  }, 60_000)
+
+  it('repeated names nobody asks for are skipped, not remembered', async () => {
+    const data = tarOf([
+      [ARCHIVE_JSON_ENTRY, json],
+      ['junk/x', bytesOf(1, 1)],
+      ['junk/x', bytesOf(1, 2)],
+      ['photos/a.jpg', bytesOf(3, 3)],
+    ])
+    expect((await runRestore(data)).result).not.toBeNull()
+    expect(dstIo.bytes(`${P.photos}/a.jpg`)).toEqual(bytesOf(3, 3))
   })
 
   it('an archive whose first entry is not the backup', async () => {
