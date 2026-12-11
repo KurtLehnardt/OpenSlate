@@ -56,6 +56,7 @@ import {
   type BackupIo,
   type BackupPaths,
 } from './archive'
+import { BACKUP_BUSY_TITLE, backupBusyMessage, currentBackupJob, endBackupJob, tryStartBackupJob, type BackupJob } from './busy'
 import { ADMIN_ACCESS_EXPIRED_MESSAGE, ADMIN_ACCESS_EXPIRED_TITLE, isAdminMember } from '../pin-guard'
 
 export interface FlowUi {
@@ -90,6 +91,22 @@ export interface Gate {
 export const NOT_ADMIN_TITLE = 'Admins only'
 export const NOT_ADMIN_MESSAGE =
   'Only an admin profile can restore a backup or erase data. Switch to an admin profile, or set a Security PIN.'
+
+/**
+ * Run a flow holding the app-wide backup lock (lib/backup/busy). While
+ * another backup, restore or erase runs, says so and resolves `none`.
+ */
+async function withJob<T>(deps: Pick<FlowUi, 'alert'>, job: BackupJob, none: T, run: () => Promise<T>): Promise<T> {
+  if (!tryStartBackupJob(job)) {
+    await deps.alert(BACKUP_BUSY_TITLE, backupBusyMessage(currentBackupJob() ?? job))
+    return none
+  }
+  try {
+    return await run()
+  } finally {
+    endBackupJob(job)
+  }
+}
 
 export function errorMessage(err: unknown): string {
   if (err instanceof BackupError) return err.message
@@ -230,7 +247,11 @@ export const RESTORE_FILES_FAILED =
  * on the device has changed. The picked copy and the staging folder are
  * always removed at the end.
  */
-export async function restoreFlow(deps: RestoreDeps, gate: Gate): Promise<ImportResult | null> {
+export function restoreFlow(deps: RestoreDeps, gate: Gate): Promise<ImportResult | null> {
+  return withJob(deps, 'restore', null, () => restoreUnlocked(deps, gate))
+}
+
+async function restoreUnlocked(deps: RestoreDeps, gate: Gate): Promise<ImportResult | null> {
   if (!(await passGate(deps, gate, 'Restore from backup'))) return null
   try {
     const picked = await deps.pickFile()
@@ -359,7 +380,11 @@ export const ERASE_SECURE_FAILED =
  * with a visible alert before resolving. Resolves
  * the erase result, or null when cancelled, denied or failed.
  */
-export async function eraseFlow(deps: EraseDeps, opts: { stale: boolean }): Promise<EraseResult | null> {
+export function eraseFlow(deps: EraseDeps, opts: { stale: boolean }): Promise<EraseResult | null> {
+  return withJob(deps, 'erase', null, () => eraseUnlocked(deps, opts))
+}
+
+async function eraseUnlocked(deps: EraseDeps, opts: { stale: boolean }): Promise<EraseResult | null> {
   const gate: Gate = { requireAdmin: true, pin: true }
   if (!(await passGate(deps, gate, 'Erase all data'))) return null
   const first = await deps.confirm(
@@ -443,7 +468,11 @@ export function backupNulledMessage(n: number): string {
   )
 }
 
-export async function backupFlow(deps: BackupDeps): Promise<boolean> {
+export function backupFlow(deps: BackupDeps): Promise<boolean> {
+  return withJob(deps, 'backup', false, () => backupUnlocked(deps))
+}
+
+async function backupUnlocked(deps: BackupDeps): Promise<boolean> {
   try {
     const d = await deps.getDb()
     const now = deps.now()

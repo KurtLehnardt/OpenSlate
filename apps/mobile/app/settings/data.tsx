@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   View,
   Text,
@@ -27,6 +27,7 @@ import { backupFlow, eraseFlow, NOT_ADMIN_MESSAGE } from '../../lib/backup/flows
 import { deleteFileQuietly, writeCacheFile } from '../../lib/backup/cache-files'
 import { estimatePhotoBackup, formatBytes, type PhotoEstimate } from '../../lib/backup/archive'
 import { INCLUDE_PHOTOS_HINT, getIncludePhotos, setIncludePhotos } from '../../lib/backup/include-photos'
+import { currentBackupJob, subscribeBackupJob } from '../../lib/backup/busy'
 import { showAdminControls } from '../../lib/pin-guard'
 import { usePinSet } from '../../hooks/useAdminGate'
 import { logError } from '../../lib/logger'
@@ -63,7 +64,11 @@ export default function DataSettingsScreen() {
 
   const backupButtonRef = useRef<React.ElementRef<typeof TouchableOpacity>>(null)
   const [lastBackupAt, setLastBackupAt] = useState<string | null>(null)
-  const [busy, setBusy] = useState<Busy>(null)
+  const [localBusy, setBusy] = useState<Busy>(null)
+  // The app-wide lock (lib/backup/busy): a restore started before this screen
+  // was opened again, or from onboarding, still disables every button.
+  const job = useSyncExternalStore(subscribeBackupJob, currentBackupJob)
+  const busy: Busy = localBusy ?? job
   // Off by default (issue #207); stored per device.
   const [includePhotos, setIncludePhotosState] = useState(false)
   const [estimate, setEstimate] = useState<PhotoEstimate | null>(null)

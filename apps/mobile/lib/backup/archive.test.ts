@@ -14,7 +14,8 @@ vi.mock('expo-secure-store', () => ({
   setItemAsync: async () => undefined,
 }))
 
-const { backupFlow, restoreFlow, INCLUDE_PHOTOS_PRIVACY_NOTE, RESTORE_FILES_FAILED } = await import('./flows')
+const { backupFlow, eraseFlow, restoreFlow, INCLUDE_PHOTOS_PRIVACY_NOTE, RESTORE_FILES_FAILED } = await import('./flows')
+const { currentBackupJob } = await import('./busy')
 const archive = await import('./archive')
 const { ARCHIVE_JSON_ENTRY, archiveFileName, estimatePhotoBackup, formatBytes, isArchiveFile, MAX_ARCHIVE_ENTRIES, MAX_ARCHIVE_REWARD_IMAGE_BYTES } = archive
 const { BLOCK, CHUNK_BYTES, encodeHeader, entryBytes, finishArchive, writeEntry } = await import('./tar')
@@ -642,4 +643,64 @@ describe('memory stays flat', () => {
     expect(sample[49_999]).toBe(virtualByte(123, 49_999))
     expect(dstIo.openHandles).toBe(0)
   }, 60_000)
+})
+
+describe('one backup, restore or erase at a time', () => {
+  it('erase and backup are refused while a restore runs (whatever screen started it), and work after it ends', async () => {
+    await seed(src, { name: 'From backup', photos: ['a.jpg'] })
+    srcIo.put(`${P.photos}/a.jpg`, bytesOf(10, 1))
+    const { shared } = await runBackup({ includePhotos: true })
+    await seed(dst, { name: 'Before' })
+
+    let answer!: (ok: boolean) => void
+    const u = ui()
+    u.confirm.mockImplementationOnce(() => new Promise<boolean>((resolve) => (answer = resolve)))
+    dstIo.put(PICKED, shared!)
+    const restoring = restoreFlow(
+      {
+        ...u,
+        currentMember: () => ({ role: 'admin' as const }),
+        isPinSet: async () => false,
+        requestPin: async () => true,
+        hasAdminAccessNow: async () => true,
+        getDb: async () => dst,
+        pickFile: async () => ({ uri: PICKED, size: shared!.length }),
+        readText: async () => '',
+        deleteFile: (uri) => dstIo.remove(uri),
+        archive: { io: dstIo, paths: P },
+      },
+      ONBOARDING
+    )
+    await vi.waitFor(() => expect(u.confirm).toHaveBeenCalled())
+    expect(currentBackupJob()).toBe('restore')
+
+    const e = ui([true, true])
+    const sweepCaches = vi.fn()
+    const erased = await eraseFlow(
+      {
+        ...e,
+        currentMember: () => ({ role: 'admin' as const }),
+        isPinSet: async () => false,
+        requestPin: async () => true,
+        hasAdminAccessNow: async () => true,
+        getDb: async () => dst,
+        cancelNotifications: async () => undefined,
+        sweepCaches,
+      },
+      { stale: false }
+    )
+    expect(erased).toBeNull()
+    expect(e.confirm).not.toHaveBeenCalled()
+    expect(e.log).toEqual(['alert:Please wait:A restore is still running. Try again when it has finished.'])
+    expect(sweepCaches).not.toHaveBeenCalled()
+    const b = await runBackup({ includePhotos: false })
+    expect(b.ok).toBe(false)
+    expect(b.ui.log.at(-1)).toMatch(/^alert:Please wait/)
+
+    answer(true)
+    expect(await restoring).not.toBeNull()
+    expect(currentBackupJob()).toBeNull()
+    expect(await householdName(dst)).toBe('From backup')
+    expect((await runBackup({ includePhotos: false })).ok).toBe(true)
+  })
 })
