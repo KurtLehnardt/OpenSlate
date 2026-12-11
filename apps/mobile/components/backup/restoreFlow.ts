@@ -9,7 +9,9 @@ import { getDb } from '../../lib/db/client'
 import { deleteFileQuietly } from '../../lib/backup/cache-files'
 import { eraseLocalFiles } from '../../lib/backup/erase-files'
 import { sweepOrphanFiles } from '../../lib/backup/orphan-files'
-import type { EraseDeps, FlowUi, Gate, GateDeps, RestoreDeps } from '../../lib/backup/flows'
+import { ARCHIVE_MIME_TYPE } from '../../lib/backup/archive'
+import { appBackupPaths, expoBackupIo, yieldToUi } from '../../lib/backup/expo-io'
+import type { ArchiveDeps, EraseDeps, FlowUi, Gate, GateDeps, RestoreDeps } from '../../lib/backup/flows'
 import { restoreFlow } from '../../lib/backup/flows'
 import type { ImportResult } from '../../lib/db/backup'
 import { hasAdminAccessNow, requireAdminAccess } from '../../lib/pin-guard'
@@ -41,6 +43,19 @@ export const appUi: FlowUi = {
 
 const onError = (op: string) => (err: unknown) => logError('backup', err, { op })
 
+/** File access for backups with photos (tar archives, lib/backup/archive). */
+export function appArchiveDeps(): ArchiveDeps {
+  return { io: expoBackupIo, paths: appBackupPaths(), tick: yieldToUi }
+}
+
+/**
+ * What the restore picker offers: plain JSON backups and backups with photos.
+ * On iOS the picker maps each mime type to a UTType: application/json is
+ * public.json, and application/x-tar is the system type public.tar-archive
+ * (the .tar extension), so no type has to be declared in Info.plist.
+ */
+export const RESTORE_PICKER_TYPES = ['application/json', ARCHIVE_MIME_TYPE]
+
 export function appRestoreDeps(currentMember: GateDeps['currentMember']): RestoreDeps {
   return {
     ...appUi,
@@ -51,7 +66,7 @@ export function appRestoreDeps(currentMember: GateDeps['currentMember']): Restor
     getDb,
     pickFile: async () => {
       const picked = await DocumentPicker.getDocumentAsync({
-        type: 'application/json',
+        type: RESTORE_PICKER_TYPES,
         copyToCacheDirectory: true,
         multiple: false,
       })
@@ -63,6 +78,7 @@ export function appRestoreDeps(currentMember: GateDeps['currentMember']): Restor
     // 'restore' never deletes a photo, even while an erase is pending.
     afterRestore: (d) => sweepOrphanFiles(d, { mode: 'restore' }),
     onError: onError('restore'),
+    archive: appArchiveDeps(),
   }
 }
 

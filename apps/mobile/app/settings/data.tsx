@@ -9,6 +9,7 @@ import {
   Platform,
   Alert,
   ActivityIndicator,
+  Switch,
   findNodeHandle,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
@@ -16,7 +17,7 @@ import Constants from 'expo-constants'
 import { useRouter } from 'expo-router'
 import { useAppTheme } from '../../theme'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
-import { appEraseDeps, appUi, runRestoreFlow } from '../../components/backup/restoreFlow'
+import { appArchiveDeps, appEraseDeps, appUi, runRestoreFlow } from '../../components/backup/restoreFlow'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { getDb } from '../../lib/db/client'
 import { subscribe } from '../../lib/db/bus'
@@ -24,6 +25,8 @@ import { KV_KEYS, kvGet } from '../../lib/db/kv'
 import { isBackupStale } from '../../lib/db/backup'
 import { backupFlow, eraseFlow, NOT_ADMIN_MESSAGE } from '../../lib/backup/flows'
 import { deleteFileQuietly, writeCacheFile } from '../../lib/backup/cache-files'
+import { estimatePhotoBackup, formatBytes, type PhotoEstimate } from '../../lib/backup/archive'
+import { INCLUDE_PHOTOS_HINT, getIncludePhotos, setIncludePhotos } from '../../lib/backup/include-photos'
 import { showAdminControls } from '../../lib/pin-guard'
 import { usePinSet } from '../../hooks/useAdminGate'
 import { logError } from '../../lib/logger'
@@ -61,6 +64,9 @@ export default function DataSettingsScreen() {
   const backupButtonRef = useRef<React.ElementRef<typeof TouchableOpacity>>(null)
   const [lastBackupAt, setLastBackupAt] = useState<string | null>(null)
   const [busy, setBusy] = useState<Busy>(null)
+  // Off by default (issue #207); stored per device.
+  const [includePhotos, setIncludePhotosState] = useState(false)
+  const [estimate, setEstimate] = useState<PhotoEstimate | null>(null)
 
   const appVersion = Constants.expoConfig?.version ?? 'unknown'
 
@@ -77,6 +83,41 @@ export default function DataSettingsScreen() {
     void loadLastBackup()
     return subscribe(() => void loadLastBackup())
   }, [loadLastBackup])
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        setIncludePhotosState(await getIncludePhotos(await getDb()))
+      } catch {
+        setIncludePhotosState(false)
+      }
+    })()
+  }, [])
+
+  // The extra size, shown under the switch while it is on.
+  const loadEstimate = useCallback(async () => {
+    try {
+      const archive = appArchiveDeps()
+      setEstimate(await estimatePhotoBackup(await getDb(), archive.io, archive.paths))
+    } catch {
+      setEstimate(null)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!includePhotos) return
+    void loadEstimate()
+    return subscribe(() => void loadEstimate())
+  }, [includePhotos, loadEstimate])
+
+  const toggleIncludePhotos = async (on: boolean) => {
+    setIncludePhotosState(on)
+    try {
+      await setIncludePhotos(await getDb(), on)
+    } catch (err) {
+      logError('backup', err, { op: 'include-photos' })
+    }
+  }
 
   const stale = isBackupStale(lastBackupAt, new Date())
 
@@ -111,6 +152,9 @@ export default function DataSettingsScreen() {
         share,
         deleteFile: (uri) => void deleteFileQuietly(uri),
         onError: (err) => logError('backup', err, { op: 'backup' }),
+        includePhotos,
+        archive: appArchiveDeps(),
+        confirm: appUi.confirm,
       })
       await loadLastBackup()
     } finally {
@@ -167,8 +211,28 @@ export default function DataSettingsScreen() {
         )}
         <Text style={[styles.hint, { color: colors.textSecondary }]}>
           Saves everything to a file you can keep in Files, iCloud Drive or AirDrop to another device. The Security PIN
-          is never included. Reward pictures and photo files are not included in backups, only references to them.
+          is never included. Photo, video and reward picture files are included only when Include photos is on;
+          otherwise the backup keeps references to them.
         </Text>
+        <View style={styles.switchRow}>
+          <View style={styles.switchText}>
+            <Text style={[styles.body, { color: colors.textPrimary }]}>Include photos</Text>
+            <Text style={[styles.hint, { color: colors.textSecondary }]}>{INCLUDE_PHOTOS_HINT}</Text>
+            {includePhotos && (
+              <Text style={[styles.hint, { color: colors.textPrimary }]} accessibilityLiveRegion="polite">
+                {estimate
+                  ? `Adds about ${formatBytes(estimate.bytes)} (${estimate.count} file${estimate.count === 1 ? '' : 's'}).`
+                  : 'Working out the extra size...'}
+              </Text>
+            )}
+          </View>
+          <Switch
+            value={includePhotos}
+            onValueChange={(on) => void toggleIncludePhotos(on)}
+            disabled={disabled}
+            accessibilityLabel="Include photos in backups"
+          />
+        </View>
         <TouchableOpacity
           ref={backupButtonRef}
           style={[styles.button, { backgroundColor: accent }, disabled && styles.disabled]}
@@ -262,6 +326,8 @@ const styles = StyleSheet.create({
   bold: { fontWeight: '600' },
   hint: { fontSize: 14, lineHeight: 20 },
   nudge: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 8, padding: 12 },
+  switchRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  switchText: { flex: 1, gap: 4 },
   nudgeText: { flex: 1, fontSize: 14, lineHeight: 20 },
   button: {
     flexDirection: 'row',

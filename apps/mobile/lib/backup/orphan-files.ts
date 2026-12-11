@@ -7,7 +7,7 @@ import {
   sweepOrphanMediaFiles,
 } from '../media-files'
 import { sweepOrphanRewardImages } from '../reward-image-files'
-import { sweepBackupCacheFiles } from './cache-files'
+import { sweepBackupCacheFiles, sweepRestoreStaging } from './cache-files'
 
 /** Launch attempts at finishing an erase's file deletion before giving up. */
 export const ERASE_FILE_ATTEMPTS = 3
@@ -113,6 +113,9 @@ export async function sweepOrphanFiles(d: Driver, opts: SweepOptions = {}): Prom
 
   let eraseFinished = true
   if (mode === 'launch') {
+    // A restore of a backup with photos that was killed mid-way leaves its
+    // staging folder (private pictures) in Caches; nothing is restoring yet.
+    await attempt(() => sweepRestoreStaging())
     let raw: string | null = null
     await attempt(async () => {
       raw = (await d.get<{ value: string | null }>('SELECT value FROM kv WHERE key = ?', [KV_KEYS.fileErasePending]))?.value ?? null

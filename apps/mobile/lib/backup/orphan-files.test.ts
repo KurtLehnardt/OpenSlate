@@ -238,4 +238,13 @@ describe('erase all data and photo files', () => {
     expect(await sweepOrphanFiles(db, { now: LATER })).toMatchObject({ photosErased: 0, photosRemoved: 1 })
     expect(await flag()).not.toBeNull()
   })
+
+  it('every launch removes a restore staging folder a killed restore left; a restore sweep never does', async () => {
+    put('/cache/openslate-restore-staging/photos/a.jpg')
+    await sweepOrphanFiles(db, { now: LATER })
+    expect(files()).toEqual(['/cache/openslate-restore-staging/photos/a.jpg'])
+    await sweepOrphanFiles(db, { now: LATER, mode: 'launch' })
+    expect(files()).toEqual([])
+    expect(fs.dirs.has('/cache/openslate-restore-staging')).toBe(false)
+  })
 })

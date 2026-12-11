@@ -2,15 +2,33 @@
  * Plaintext backup copies in the app's Caches folder.
  *
  * "Back up now" writes Caches/openslate-backup-YYYY-MM-DD.json for the share
- * sheet, and expo-document-picker (copyToCacheDirectory) copies the picked
- * file to Caches/DocumentPicker/<uuid>.json. Both hold the whole household in
- * clear text, so each flow deletes its own file when done and eraseAll sweeps
- * whatever a crash left behind.
+ * sheet (or, with Include photos, Caches/openslate-backup-YYYY-MM-DD-with-
+ * photos.tar and a temporary openslate-backup-archive-part.json), and
+ * expo-document-picker (copyToCacheDirectory) copies the picked file to
+ * Caches/DocumentPicker/<uuid>.<ext>. A restore of a backup with photos
+ * extracts into Caches/openslate-restore-staging/ first. All of these hold
+ * the household (and its pictures) in clear text, so each flow deletes its
+ * own files when done; eraseAll sweeps whatever a crash left behind, and
+ * every launch removes a leftover staging folder.
  */
 import { Directory, File, Paths } from 'expo-file-system'
 
-export const BACKUP_CACHE_FILE = /^openslate-backup-.*\.json$/i
+export const BACKUP_CACHE_FILE = /^openslate-backup-.*\.(json|tar)$/i
 export const PICKER_CACHE_DIR = 'DocumentPicker'
+/** Caches folder a restore of a backup with photos extracts into (lib/backup/archive.ts). */
+export const RESTORE_STAGING_DIR = 'openslate-restore-staging'
+
+/**
+ * Delete a restore staging folder left by a crash or a killed app. Resolves
+ * whether one was deleted; throws only if it exists and cannot be deleted.
+ * Run at launch, before any restore can be running.
+ */
+export function sweepRestoreStaging(): boolean {
+  const dir = new Directory(Paths.cache, RESTORE_STAGING_DIR)
+  if (!dir.exists) return false
+  dir.delete()
+  return true
+}
 
 /** Delete a file if it exists; never throws. Resolves whether it is gone. */
 export function deleteFileQuietly(uriOrFile: string | File): boolean {
@@ -51,7 +69,8 @@ function sweepDir(dir: Directory, match: (name: string) => boolean): number {
 
 /**
  * Delete what the app left in its temporary folders:
- *   - Caches/openslate-backup-*.json (share copies),
+ *   - Caches/openslate-backup-*.json and *.tar (share copies),
+ *   - Caches/openslate-restore-staging (restore extraction),
  *   - EVERY file in Caches/DocumentPicker (restore files and picked reward
  *     pictures; the picker copies any type there),
  *   - every file in tmp/<bundle id>-Inbox (iOS copies for the file picker).
@@ -61,7 +80,8 @@ function sweepDir(dir: Directory, match: (name: string) => boolean): number {
 export function sweepBackupCacheFiles(): number {
   let n =
     sweepDir(Paths.cache, (name) => BACKUP_CACHE_FILE.test(name)) +
-    sweepDir(new Directory(Paths.cache, PICKER_CACHE_DIR), () => true)
+    sweepDir(new Directory(Paths.cache, PICKER_CACHE_DIR), () => true) +
+    (sweepRestoreStaging() ? 1 : 0)
   const tmp = tmpDirUri(Paths.cache.uri)
   if (tmp) {
     const tmpDir = new Directory(tmp)

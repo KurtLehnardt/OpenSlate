@@ -52,6 +52,10 @@ vi.mock('expo-file-system', () => {
       }
       return out
     }
+    delete() {
+      for (const d of [...fs.dirs]) if (d === this.uri || d.startsWith(this.uri + '/')) fs.dirs.delete(d)
+      for (const f of [...fs.files.keys()]) if (f.startsWith(this.uri + '/')) fs.files.delete(f)
+    }
   }
   return { File, Directory, Paths: { cache: new Directory('/app/Library/Caches') } }
 })
@@ -80,8 +84,11 @@ describe('cache files', () => {
     expect(deleteFileQuietly('/app/Library/Caches/DocumentPicker/a.json')).toBe(true)
   })
 
-  it('sweeps backup copies, every picker copy and the tmp Inbox, and nothing else', () => {
+  it('sweeps backup copies, every picker copy, the restore staging folder and the tmp Inbox, and nothing else', () => {
     fs.dirs.add('/app/Library/Caches/DocumentPicker')
+    fs.dirs.add('/app/Library/Caches/openslate-restore-staging')
+    fs.dirs.add('/app/Library/Caches/openslate-restore-staging/photos')
+    fs.files.set('/app/Library/Caches/openslate-restore-staging/photos/a.jpg', 'x')
     fs.dirs.add('/app/Library/Caches/other')
     fs.dirs.add('/app/tmp')
     fs.dirs.add('/app/tmp/com.example.app-Inbox')
@@ -96,6 +103,9 @@ describe('cache files', () => {
     const gone = [
       '/app/Library/Caches/openslate-backup-2026-12-01.json',
       '/app/Library/Caches/OPENSLATE-BACKUP-2026-12-02.JSON',
+      '/app/Library/Caches/openslate-backup-2026-12-03-with-photos.tar',
+      '/app/Library/Caches/openslate-backup-archive-part.json',
+      '/app/Library/Caches/DocumentPicker/7A1B.tar',
       '/app/Library/Caches/DocumentPicker/9F2C.json',
       '/app/Library/Caches/DocumentPicker/backup.JSON',
       '/app/Library/Caches/DocumentPicker/photo.png',
@@ -103,8 +113,9 @@ describe('cache files', () => {
       '/app/tmp/com.example.app-Inbox/picked.jpg',
     ]
     for (const p of [...keep, ...gone]) fs.files.set(p, 'x')
-    expect(sweepBackupCacheFiles()).toBe(gone.length)
+    expect(sweepBackupCacheFiles()).toBe(gone.length + 1) // + the staging folder
     expect([...fs.files.keys()].sort()).toEqual([...keep].sort())
+    expect(fs.dirs.has('/app/Library/Caches/openslate-restore-staging')).toBe(false)
   })
 
   it('finds the tmp folder from the Caches folder', () => {

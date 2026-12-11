@@ -70,7 +70,7 @@ function ui(confirm: boolean[] = [true]) {
   const log: string[] = []
   return {
     log,
-    confirm: vi.fn(async (title: string) => {
+    confirm: vi.fn(async (title: string, _message?: string, _confirmText?: string) => {
       log.push(`confirm:${title}`)
       return answers.shift() ?? false
     }),
