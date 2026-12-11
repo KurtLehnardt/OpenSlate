@@ -7,14 +7,16 @@ import { useRecipesQuery } from './queries/useRecipesQuery';
 import { usePantryQuery } from './queries/usePantryQuery';
 import { useListsQuery } from './queries/useListsQuery';
 import { toPlannerRecipe } from '../lib/meal-plan/apply';
-import { groceriesTarget, shoppingListsOnly } from '../lib/list-types';
+import { shoppingListsOnly } from '../lib/list-types';
+import { effectiveStaples, resolveMealPlanSettings } from '../lib/meal-plan/settings';
 import {
   assemblePlan,
   buildApplyOptions,
   buildRows,
   debounceDelay,
   emptyPreview,
-  initialOptions,
+  optionsFromSettings,
+  resolveTargetListId,
   initialState,
   planKey,
   planWeek,
@@ -42,15 +44,25 @@ const nextTick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
  * that is no longer the latest request is dropped. One parse cache lives as
  * long as the sheet is mounted, so Shuffle and Swap skip ingredient parsing.
  *
+ * Defaults come from the household's meal planning settings
+ * (households.settings.meal_plan, lib/meal-plan/settings.ts): the meals, diet,
+ * exclusions, "add to calendar", the target list, the no-repeat window and the
+ * staples (settings plus pantry items flagged as staples). They are read each
+ * time the sheet opens and again for data that is not a choice here (staples,
+ * no-repeat days). A change made in the sheet lasts for that visit and is never
+ * written back; a settings change made while the sheet is open does not
+ * overwrite what the user chose in it.
+ *
  * `active` false (sheet closed) keeps the hook idle and loads nothing new.
  */
 export function useMealPlanReview(startDate: string, active: boolean) {
-  const { members, timezone } = useHousehold();
+  const { members, timezone, household } = useHousehold();
+  const settings = useMemo(() => resolveMealPlanSettings(household?.settings), [household?.settings]);
   const recipesQuery = useRecipesQuery();
   const pantryQuery = usePantryQuery();
   const listsQuery = useListsQuery();
 
-  const [state, dispatch] = useReducer(reviewReducer, startDate, (start) => initialState(initialOptions(start)));
+  const [state, dispatch] = useReducer(reviewReducer, startDate, (start) => initialState(optionsFromSettings(start, settings)));
   const weekStart = state.options.startDate;
   const mealsQuery = useMealsQuery(weekStart, weekEnd(weekStart));
 
@@ -65,7 +77,15 @@ export function useMealPlanReview(startDate: string, active: boolean) {
     () => (pantry ?? []).map((p) => ({ name: p.name, expiresOn: p.expires_on })),
     [pantry]
   );
-  const staples = useMemo(() => (pantry ?? []).filter((p) => p.is_staple).map((p) => p.name), [pantry]);
+  // Staples: the names saved in the settings plus pantry items flagged as staples (one concept, two places).
+  const staples = useMemo(
+    () =>
+      effectiveStaples(
+        settings.staples,
+        (pantry ?? []).filter((p) => p.is_staple).map((p) => p.name)
+      ),
+    [pantry, settings.staples]
+  );
   const existing = useMemo(() => {
     const map = new Map<SlotKey, ExistingMeal>();
     for (const m of mealsQuery.data ?? []) {
@@ -77,8 +97,17 @@ export function useMealPlanReview(startDate: string, active: boolean) {
   const today = householdTodayKey(timezone);
 
   const data: ReviewData = useMemo(
-    () => ({ recipes, pantry: pantryItems, staples, existing, householdSize, today, parseCache: parseCache.current }),
-    [recipes, pantryItems, staples, existing, householdSize, today]
+    () => ({
+      recipes,
+      pantry: pantryItems,
+      staples,
+      existing,
+      householdSize,
+      noRepeatDays: settings.noRepeatDays,
+      today,
+      parseCache: parseCache.current,
+    }),
+    [recipes, pantryItems, staples, existing, householdSize, settings.noRepeatDays, today]
   );
   const loaded =
     recipesQuery.data !== undefined && pantry !== undefined && mealsQuery.data !== undefined && listsQuery.data !== undefined;
@@ -86,21 +115,24 @@ export function useMealPlanReview(startDate: string, active: boolean) {
   // The latest values, for work that finishes after a tick.
   const latest = useRef({ state, data });
   latest.current = { state, data };
+  // What the sheet starts from when it opens (read then, not while it is open).
+  const defaults = useRef({ settings, lists: shoppingLists });
+  defaults.current = { settings, lists: shoppingLists };
   const request = useRef(0);
 
   // Every time the sheet opens, start clean on the week the tab shows. A Replace or a lock from a visit
   // that was cancelled must never come back (the 'open' action drops all of it).
   useEffect(() => {
-    if (active) dispatch({ type: 'open', startDate });
+    if (active) dispatch({ type: 'open', startDate, options: optionsFromSettings(startDate, defaults.current.settings, defaults.current.lists) });
   }, [active, startDate]);
 
-  // Default target list: the default shopping list; drop one that no longer exists or is not shopping.
+  // Target list: the one saved in the settings, else the default shopping list; drop one that no longer exists or is not shopping.
   useEffect(() => {
     if (!listsQuery.data) return;
     const current = state.options.listId;
     if (current && shoppingLists.some((l) => l.id === current)) return;
-    const target = groceriesTarget(shoppingLists);
-    if ((target?.id ?? null) !== current) dispatch({ type: 'options', patch: { listId: target?.id ?? null } });
+    const target = resolveTargetListId(defaults.current.settings.listId, shoppingLists);
+    if (target !== current) dispatch({ type: 'options', patch: { listId: target } });
   }, [listsQuery.data, shoppingLists, state.options.listId]);
 
   const key = active && loaded ? planKey(state, data) : null;

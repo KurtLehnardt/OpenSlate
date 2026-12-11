@@ -43,7 +43,8 @@ import {
 import { addDaysToKey, shortDateLabel } from '../meal-week'
 import { groceryAdditions, type GroceryResult } from './grocery'
 import type { ApplyOptions, ApplySummary, AppliedSlot, SkipReason, SlotRef } from './apply'
-import { isShoppingList } from '../list-types'
+import { groceriesTarget, isShoppingList } from '../list-types'
+import type { MealPlanSettings } from './settings'
 
 // --- Keys and labels -------------------------------------------------------------------------------
 
@@ -86,6 +87,8 @@ export interface ReviewData {
   /** Meals already in the week (any meal type), by slot. */
   existing: ReadonlyMap<SlotKey, ExistingMeal>
   householdSize: number
+  /** Household no-repeat window in days (settings.noRepeatDays). Undefined: the planner's default. */
+  noRepeatDays?: number
   /** Today in the household time zone (`YYYY-MM-DD`). Days before it are past. Null: nothing is past. */
   today?: string | null
   /** Keeps parsed ingredient lines between plans, so a Shuffle or Swap skips parsing. */
@@ -96,10 +99,18 @@ export interface ReviewOptions {
   /** First day of the planned week, `YYYY-MM-DD`. The week is seven days. */
   startDate: string
   slots: readonly PlanSlot[]
-  /** Dietary tags every recipe must carry (includeTags). Until #82 puts these in settings. */
+  /** Dietary tags every recipe must carry (includeTags). Starts from the household's meal planning settings; changing it here lasts for this visit only. */
   diet: readonly string[]
-  /** Ingredients to leave out (excludeIngredients). A convenience filter, not an allergy guarantee. */
+  /**
+   * Ingredients to leave out (excludeIngredients). A convenience filter, not an allergy guarantee. Starts from the
+   * settings, like diet. Always includes `lockedExclusions`: the sheet can add to the list for a visit, never remove
+   * the household's own.
+   */
   excludeIngredients: readonly string[]
+  /** The household's excluded ingredients (settings), which a visit cannot remove. Changed only in Settings > Meal planning. */
+  lockedExclusions: readonly string[]
+  /** Tags to leave out (excludeTags). Starts from the settings, like diet. */
+  excludeTags: readonly string[]
   /** Add the planned meals to the calendar. */
   calendar: boolean
   /** Add what is missing to a shopping list. */
@@ -140,12 +151,68 @@ export function initialOptions(startDate: string, listId: string | null = null):
     slots: DEFAULT_SLOTS,
     diet: [],
     excludeIngredients: [],
+    lockedExclusions: [],
+    excludeTags: [],
     calendar: true,
     groceries: true,
     listId,
     includeExisting: false,
     includePast: false,
   }
+}
+
+/**
+ * The sheet's starting options from the household's meal planning settings
+ * (households.settings.meal_plan, see ./settings): the meals to plan, diet,
+ * excluded ingredients and tags, "add to calendar" and the target list. The
+ * sheet may change any of them; that lasts for the visit and is never written
+ * back. `lists` are the household's shopping lists: a saved list that no longer
+ * exists (or is not a shopping list) falls back like an unset one.
+ */
+export function optionsFromSettings(
+  startDate: string,
+  settings: MealPlanSettings,
+  lists: readonly { id: string; list_type?: string | null; is_default?: boolean | null }[] = []
+): ReviewOptions {
+  return {
+    ...initialOptions(startDate, resolveTargetListId(settings.listId, lists)),
+    slots: [...settings.slots],
+    diet: [...settings.diet],
+    excludeIngredients: [...settings.excludeIngredients],
+    lockedExclusions: [...settings.excludeIngredients],
+    excludeTags: [...settings.excludeTags],
+    calendar: settings.addToCalendar,
+  }
+}
+
+/**
+ * The shopping list groceries go to by default: the saved one when it is still
+ * a shopping list, else the household's default shopping list (groceriesTarget),
+ * else null.
+ */
+export function resolveTargetListId(
+  preferredId: string | null,
+  lists: readonly { id: string; list_type?: string | null; is_default?: boolean | null }[]
+): string | null {
+  const shopping = lists.filter(isShoppingList)
+  if (preferredId && shopping.some((l) => l.id === preferredId)) return preferredId
+  return groceriesTarget(shopping)?.id ?? null
+}
+
+/**
+ * A session's excluded ingredients: every household exclusion plus the session's own picks, case and spacing
+ * ignored, household spelling first. The household's can never be dropped by what the session sends.
+ */
+export function mergeExclusions(locked: readonly string[], picked: readonly string[]): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const name of [...locked, ...picked]) {
+    const key = name.trim().replace(/\s+/g, ' ').toLowerCase()
+    if (key === '' || seen.has(key)) continue
+    seen.add(key)
+    out.push(name)
+  }
+  return out
 }
 
 export function initialState(options: ReviewOptions): ReviewState {
@@ -181,7 +248,7 @@ export function slotRefs(options: Pick<ReviewOptions, 'startDate' | 'slots'>): S
 
 export type ReviewAction =
   /** The sheet opened: every decision of an earlier visit (a cancelled Replace, a lock) is dropped. */
-  | { type: 'open'; startDate: string }
+  | { type: 'open'; startDate: string; options?: ReviewOptions }
   | { type: 'options'; patch: Partial<ReviewOptions> }
   | { type: 'shuffle' }
   | { type: 'planned'; plan: MealPlan }
@@ -200,7 +267,8 @@ function planningChanged(a: ReviewOptions, b: ReviewOptions): boolean {
     a.includePast !== b.includePast ||
     a.slots.join() !== b.slots.join() ||
     a.diet.join('\u0000') !== b.diet.join('\u0000') ||
-    a.excludeIngredients.join('\u0000') !== b.excludeIngredients.join('\u0000')
+    a.excludeIngredients.join('\u0000') !== b.excludeIngredients.join('\u0000') ||
+    a.excludeTags.join('\u0000') !== b.excludeTags.join('\u0000')
   )
 }
 
@@ -214,9 +282,15 @@ const toggled = <T extends Record<string, unknown>>(m: T, key: string, value: un
 export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewState {
   switch (action.type) {
     case 'open':
-      return initialState(initialOptions(action.startDate))
+      return initialState(action.options ?? initialOptions(action.startDate))
     case 'options': {
-      const options = { ...state.options, ...action.patch }
+      // lockedExclusions is set only by 'open' (from the settings): a patch cannot change it, so the household's
+      // exclusions stay whatever the patch says.
+      const { lockedExclusions: _ignored, ...patch } = action.patch
+      const options = { ...state.options, ...patch }
+      if ('excludeIngredients' in patch) {
+        options.excludeIngredients = mergeExclusions(state.options.lockedExclusions, options.excludeIngredients)
+      }
       if (!planningChanged(state.options, options)) return { ...state, options }
       return { ...state, options, pinned: {}, opened: {}, skipped: {}, avoid: {}, busy: true, notice: null, plan: state.plan }
     }
@@ -267,6 +341,8 @@ export function planKey(state: ReviewState, data: ReviewData): string {
     o.slots,
     o.diet,
     o.excludeIngredients,
+    o.excludeTags,
+    data.noRepeatDays ?? null,
     state.seed,
     Object.keys(state.opened).sort(),
     Object.keys(state.skipped).sort(),
@@ -323,9 +399,11 @@ function baseInput(state: ReviewState, data: ReviewData): Omit<PlanInput, 'seed'
   }
 }
 
-const constraintsOf = (state: ReviewState) => ({
+const constraintsOf = (state: ReviewState, data: Pick<ReviewData, 'noRepeatDays'>) => ({
   includeTags: state.options.diet,
   excludeIngredients: state.options.excludeIngredients,
+  excludeTags: state.options.excludeTags,
+  ...(data.noRepeatDays !== undefined ? { noRepeatDays: data.noRepeatDays } : {}),
 })
 
 /** The whole week: fills every slot that is not fixed. */
@@ -333,7 +411,7 @@ export function planWeekInput(state: ReviewState, data: ReviewData): PlanInput {
   return {
     ...baseInput(state, data),
     seed: `week-${state.seed}`,
-    constraints: { ...constraintsOf(state), alreadyPlanned: fixedMeals(state, data), recentlyEaten: pastMeals(state, data) },
+    constraints: { ...constraintsOf(state, data), alreadyPlanned: fixedMeals(state, data), recentlyEaten: pastMeals(state, data) },
   }
 }
 
@@ -381,7 +459,7 @@ export function swapSlot(state: ReviewState, key: SlotKey, data: ReviewData): Sw
   const next = planMeals({
     ...baseInput(state, data),
     seed: `swap-${state.seed}-${key}-${avoid.length}`,
-    constraints: { ...constraintsOf(state), excludeRecipeIds: avoid, alreadyPlanned: held, recentlyEaten: pastMeals(state, data) },
+    constraints: { ...constraintsOf(state, data), excludeRecipeIds: avoid, alreadyPlanned: held, recentlyEaten: pastMeals(state, data) },
   })
   const fresh = next.slots.find((s) => slotKey(s.date, s.slot) === key)
   if (!fresh || fresh.source !== 'planned' || !fresh.recipeId || fresh.recipeId === current.recipeId) {

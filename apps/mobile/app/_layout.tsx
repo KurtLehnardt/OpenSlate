@@ -202,6 +202,7 @@ function RootLayoutInner() {
           <Stack.Screen name="settings/report-issue" options={{ title: 'Report an issue' }} />
           <Stack.Screen name="settings/security" options={{ title: 'Security PIN' }} />
           <Stack.Screen name="settings/data" options={{ title: 'Backup & Restore' }} />
+          <Stack.Screen name="settings/meal-planning" options={{ title: 'Meal planning' }} />
         </Stack>
         {/* Glyphs follow the chosen theme (not the OS scheme: a light theme on a dark-mode device needs dark glyphs). */}
         <StatusBar style={isDark ? 'light' : 'dark'} />
