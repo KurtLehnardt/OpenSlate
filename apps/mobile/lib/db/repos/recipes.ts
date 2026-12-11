@@ -2,12 +2,25 @@ import type { Driver, SqlValue } from '../driver'
 import { emit } from '../bus'
 import { decodeRow, decodeRows, encodeRow, type RecipeRecord } from '../rows'
 import { generateId } from '../../utils'
+import { checkSourceUrl } from '../../recipe-source-url'
 import type { Patch, RecipesRepo } from './types'
 
 const ORDER = 'ORDER BY title COLLATE NOCASE ASC, id ASC'
 
 /** Escape LIKE wildcards so a search for "100%" matches the literal text. */
 const likePattern = (q: string) => `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`
+
+/**
+ * source_url (v6): undefined leaves it alone; null or blank clears it;
+ * anything else must be an http(s) link (lib/recipe-source-url.ts) or the
+ * write is refused before it reaches SQL.
+ */
+function sourceUrlOf(v: string | null | undefined): string | null | undefined {
+  if (v === undefined) return undefined
+  const check = checkSourceUrl(v)
+  if (!check.ok) throw new Error(check.message)
+  return check.value
+}
 
 /**
  * Recipes repository. ingredients / instructions / tags are JSON TEXT in
@@ -31,7 +44,11 @@ export function createRecipesRepo(d: Driver): RecipesRepo {
     list,
 
     async create(input) {
-      const cols = encodeRow('recipes', { ...input, id: input.id ?? generateId() })
+      const cols = encodeRow('recipes', {
+        ...input,
+        id: input.id ?? generateId(),
+        source_url: sourceUrlOf(input.source_url),
+      })
       const names = Object.keys(cols)
       await d.run(
         `INSERT INTO recipes (${names.join(', ')}) VALUES (${names.map(() => '?').join(', ')})`,
@@ -42,7 +59,12 @@ export function createRecipesRepo(d: Driver): RecipesRepo {
     },
 
     async update(id, patch: Patch<RecipeRecord>) {
-      const cols = encodeRow('recipes', { ...patch, id: undefined, created_at: undefined })
+      const cols = encodeRow('recipes', {
+        ...patch,
+        id: undefined,
+        created_at: undefined,
+        source_url: sourceUrlOf(patch.source_url),
+      })
       const names = Object.keys(cols)
       if (names.length > 0) {
         const res = await d.run(

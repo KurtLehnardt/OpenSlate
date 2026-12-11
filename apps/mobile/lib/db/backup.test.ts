@@ -748,13 +748,16 @@ describe('schema v2 backups (pantry_items, events.meal_id)', () => {
       // The v4 join tables are back-filled from a v1 backup; see the v4 tests.
       if (t === 'pantry_items' || isAfterV3(t)) continue
       const restored = await db.all<Record<string, unknown>>(`SELECT * FROM "${t}" ORDER BY rowid`)
-      // v1 rows gain the later columns' defaults: an unlinked event (v2), a shopping list (v3).
+      // v1 rows gain the later columns' defaults: an unlinked event (v2), a shopping list (v3),
+      // no recipe source link (v6).
       const expected =
         t === 'events'
           ? rows[t].map((r) => ({ ...(r as object), meal_id: null }))
           : t === 'lists'
             ? rows[t].map((r) => ({ ...(r as object), list_type: 'shopping' }))
-            : rows[t]
+            : t === 'recipes'
+              ? rows[t].map((r) => ({ ...(r as object), source_url: null }))
+              : rows[t]
       expect(restored, t).toEqual(expected)
     }
     expect(await db.all('PRAGMA foreign_key_check')).toEqual([])
@@ -1101,7 +1104,12 @@ describe('schema v3 backups (lists.list_type)', () => {
     for (const t of BACKUP_TABLES) {
       if (isAfterV3(t)) continue // back-filled from a v2 backup; see the v4 tests
       const restored = await db.all<Record<string, unknown>>(`SELECT * FROM "${t}" ORDER BY rowid`)
-      const expected = t === 'lists' ? rows[t].map((r) => ({ ...r, list_type: 'shopping' })) : rows[t]
+      const expected =
+        t === 'lists'
+          ? rows[t].map((r) => ({ ...r, list_type: 'shopping' }))
+          : t === 'recipes'
+            ? rows[t].map((r) => ({ ...r, source_url: null })) // v6
+            : rows[t]
       expect(restored, t).toEqual(expected)
     }
     expect(await db.all('PRAGMA foreign_key_check')).toEqual([])
@@ -1399,13 +1407,15 @@ describe('schema v4 backups (event_members, task_members)', () => {
     expect((err as Error).message).toMatch(new RegExp(`two ${table} rows have the same id`))
   })
 
-  it('a backup from a newer app (schemaVersion 6) fails cleanly with an update message and changes nothing', async () => {
+  it('a backup from a newer app (schemaVersion + 1) fails cleanly with an update message and changes nothing', async () => {
     const backup = { ...(await currentBackup()), schemaVersion: SCHEMA_VERSION + 1 }
     await seedRich(db, 'x-')
     const before = await snapshot(db)
     const err = await importBackup(db, JSON.stringify(backup)).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(BackupError)
-    expect((err as Error).message).toMatch(/newer version of OpenSlate \(data version 6; this app supports up to 5\)\. Update the app/)
+    expect((err as Error).message).toContain(
+      `newer version of OpenSlate (data version ${SCHEMA_VERSION + 1}; this app supports up to ${SCHEMA_VERSION}). Update the app`
+    )
     expect(await snapshot(db)).toEqual(before)
   })
 })
@@ -1467,10 +1477,10 @@ describe('schema v5 backups (albums, media)', () => {
     media: await d.all(`SELECT * FROM media ORDER BY id`),
   })
 
-  it('exports at schemaVersion 5 with albums and media; a media row carries a file name only, never the file or a path', async () => {
+  it('exports at the current schemaVersion (5 or later) with albums and media; a media row carries a file name only, never the file or a path', async () => {
     const backup = await photoBackup()
-    expect(SCHEMA_VERSION).toBe(5)
-    expect(backup.schemaVersion).toBe(5)
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(5)
+    expect(backup.schemaVersion).toBe(SCHEMA_VERSION)
     expect(backup.tables.albums).toHaveLength(2)
     expect(backup.tables.media).toHaveLength(3)
     expect(backup.tables.media!.map((m) => m.file_name)).toEqual(['x1.jpg', 'x2.mov', 'x3.heic'])
@@ -1661,7 +1671,9 @@ describe('schema v5 backups (albums, media)', () => {
     const before = await snapshot(db)
     const err = await importBackup(db, JSON.stringify(backup)).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(BackupError)
-    expect((err as Error).message).toMatch(/newer version of OpenSlate \(data version 6; this app supports up to 5\)/)
+    expect((err as Error).message).toContain(
+      `newer version of OpenSlate (data version ${SCHEMA_VERSION + 1}; this app supports up to ${SCHEMA_VERSION})`
+    )
     expect(await snapshot(db)).toEqual(before)
   })
 })
