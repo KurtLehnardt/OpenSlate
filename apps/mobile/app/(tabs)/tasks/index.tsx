@@ -94,15 +94,17 @@ export default function TasksScreen() {
   // case-insensitive), so a chip and its section always match.
   const categories = useMemo(() => (tasks ? categoryFilterOptions(tasks) : []), [tasks]);
 
+  // Active members only (soft-deleted ones are not in `members`): a task whose
+  // only members were removed filters as unassigned (issue #202).
+  const activeMemberIds = useMemo(() => members.map((m) => m.id), [members]);
   const filteredTasks = useMemo(
-    () => (tasks ? filterTasks(tasks, activeFilters, currentMember?.id) : []),
-    [tasks, activeFilters, currentMember?.id]
+    () => (tasks ? filterTasks(tasks, activeFilters, currentMember?.id, activeMemberIds) : []),
+    [tasks, activeFilters, currentMember?.id, activeMemberIds]
   );
 
   // Sections by category. Counts use the same rule as the cards: the current
   // member's view of completion (lib/tasks-segment completionState), never the
   // member filter, so a header's done count equals the cards shown done.
-  const activeMemberIds = useMemo(() => members.map((m) => m.id), [members]);
   const groups = useMemo(
     () => groupTasksByCategory(filteredTasks, currentMember?.id, activeMemberIds),
     [filteredTasks, currentMember?.id, activeMemberIds]

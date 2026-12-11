@@ -166,6 +166,34 @@ describe('filterTasks with several members (schema v4)', () => {
   })
 })
 
+describe('filterTasks with removed (soft-deleted) members (issue #202)', () => {
+  const tasks = [
+    { id: 'gone', assigned_member_id: 'ex', memberIds: ['ex'], category: null },
+    { id: 'goneLegacy', assigned_member_id: 'ex', category: null },
+    { id: 'mixed', assigned_member_id: 'ex', memberIds: ['ex', 'bo'], category: null },
+    { id: 'ann', assigned_member_id: 'ann', memberIds: ['ann'], category: null },
+  ]
+  const active = ['ann', 'bo']
+  const ids = (xs: { id: string }[]) => xs.map((x) => x.id)
+
+  it('a task whose only members were removed counts as unassigned for a member chip', () => {
+    expect(ids(filterTasks(tasks, { filter: 'all', memberId: 'ann' }, null, active))).toEqual(['gone', 'goneLegacy', 'ann'])
+    expect(ids(filterTasks(tasks, { filter: 'all', memberId: 'bo' }, null, active))).toEqual(['gone', 'goneLegacy', 'mixed'])
+  })
+
+  it('and for My Tasks', () => {
+    expect(ids(filterTasks(tasks, { filter: 'mine', memberId: null }, 'ann', active))).toEqual(['gone', 'goneLegacy', 'ann'])
+  })
+
+  it('without the active list the removed member still counts (old behaviour)', () => {
+    expect(ids(filterTasks(tasks, { filter: 'all', memberId: 'ann' }, null))).toEqual(['ann'])
+  })
+
+  it('an empty active list makes every task unassigned', () => {
+    expect(ids(filterTasks(tasks, { filter: 'all', memberId: 'ann' }, null, []))).toHaveLength(4)
+  })
+})
+
 describe('completionState (per-member completion of shared tasks)', () => {
   const shared = { assigned_member_id: 'ann', memberIds: ['ann', 'bo'], category: null }
 
