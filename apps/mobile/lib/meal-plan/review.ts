@@ -284,10 +284,12 @@ export function reviewReducer(state: ReviewState, action: ReviewAction): ReviewS
     case 'open':
       return initialState(action.options ?? initialOptions(action.startDate))
     case 'options': {
-      const options = { ...state.options, ...action.patch }
-      // The household's exclusions stay whatever the patch says.
-      if ('excludeIngredients' in action.patch || 'lockedExclusions' in action.patch) {
-        options.excludeIngredients = mergeExclusions(options.lockedExclusions, options.excludeIngredients)
+      // lockedExclusions is set only by 'open' (from the settings): a patch cannot change it, so the household's
+      // exclusions stay whatever the patch says.
+      const { lockedExclusions: _ignored, ...patch } = action.patch
+      const options = { ...state.options, ...patch }
+      if ('excludeIngredients' in patch) {
+        options.excludeIngredients = mergeExclusions(state.options.lockedExclusions, options.excludeIngredients)
       }
       if (!planningChanged(state.options, options)) return { ...state, options }
       return { ...state, options, pinned: {}, opened: {}, skipped: {}, avoid: {}, busy: true, notice: null, plan: state.plan }

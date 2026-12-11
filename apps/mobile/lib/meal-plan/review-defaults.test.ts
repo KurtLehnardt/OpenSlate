@@ -179,6 +179,15 @@ describe('household exclusions are locked in Plan my week', () => {
     }
   })
 
+  it('a patch cannot change lockedExclusions: only open sets it', () => {
+    const state = reviewReducer(open(), { type: 'options', patch: { lockedExclusions: [], excludeIngredients: [] } })
+    expect(state.options.lockedExclusions).toEqual(['peanut', 'tree nut'])
+    expect(state.options.excludeIngredients).toEqual(['peanut', 'tree nut'])
+    const only = reviewReducer(open(), { type: 'options', patch: { lockedExclusions: [] } })
+    expect(only.options.lockedExclusions).toEqual(['peanut', 'tree nut'])
+    expect(only.options.excludeIngredients).toEqual(['peanut', 'tree nut'])
+  })
+
   it('a session can still add its own exclusions and take them off again', () => {
     let state = reviewReducer(open(), { type: 'options', patch: { excludeIngredients: mergeExclusions(['peanut', 'tree nut'], ['egg']) } })
     expect(state.options.excludeIngredients).toEqual(['peanut', 'tree nut', 'egg'])

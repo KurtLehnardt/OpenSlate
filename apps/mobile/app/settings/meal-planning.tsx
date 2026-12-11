@@ -240,7 +240,7 @@ export default function MealPlanningSettingsScreen() {
         <Text style={styles.sectionTitle} accessibilityRole="header">
           Diet
         </Text>
-        <Text style={styles.hint}>Every planned recipe must carry these tags.</Text>
+        <Text style={styles.hint}>Every planned recipe must carry these tags. For allergies, use Leave out below, not Diet.</Text>
         <Dimmed dim={!canEdit}>
           <ChipSelect
             options={dietOptions}
