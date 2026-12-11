@@ -106,6 +106,8 @@ function useCompleteRunner() {
       activeMemberIds: members.map((m) => m.id),
       dayStartIso: householdDayWindow(timezone).startIso,
       requireAdmin: (reason) => requireAdminAccess(reason),
+      alreadyDone: async (taskId, id, sinceIso) =>
+        (await repos.taskCompletions.listForMember(id, { sinceIso })).some((c) => c.task_id === taskId),
       complete: (taskId, id, opts) => repos.tasks.complete(taskId, id, opts),
       targetName: members.find((m) => m.id === memberId)?.name,
     });

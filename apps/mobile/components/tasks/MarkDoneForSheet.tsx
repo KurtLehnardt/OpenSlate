@@ -21,6 +21,8 @@ export type MarkDoneForTask = TaskWithMembers & { isCompletedToday: boolean; com
 interface MarkDoneForSheetProps {
   /** The task to complete; null while closed. */
   task: MarkDoneForTask | null
+  /** The member to highlight (the sole assignee when plain Mark Done was routed here). */
+  preselectId?: string | null
   onClose: () => void
 }
 
@@ -33,7 +35,7 @@ interface MarkDoneForSheetProps {
  * The sheet closes FIRST and the completion runs once it is dismissed, so the
  * PIN modal can open: iOS presents one modal at a time.
  */
-export function MarkDoneForSheet({ task, onClose }: MarkDoneForSheetProps) {
+export function MarkDoneForSheet({ task, preselectId = null, onClose }: MarkDoneForSheetProps) {
   const visible = task !== null
   const modalVisible = usePresented(visible)
   const { members, currentMember } = useHousehold()
@@ -64,8 +66,12 @@ export function MarkDoneForSheet({ task, onClose }: MarkDoneForSheetProps) {
         { task: picked, memberId: target.id },
         {
           onSuccess: (completion) => {
-            // null: this member already completed it today (another device); nothing to celebrate.
-            if (completion) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {})
+            if (completion) {
+              Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {})
+            } else {
+              // null: this member already completed it today (another device, or a stale list).
+              Alert.alert('Already done today', `${target.name} already completed this task today.`)
+            }
           },
           onError: (error) => {
             // A cancelled PIN is the user's own choice: no alert.
@@ -118,12 +124,16 @@ export function MarkDoneForSheet({ task, onClose }: MarkDoneForSheetProps) {
           {targets.map((target) => (
             <TouchableOpacity
               key={target.id}
-              style={[styles.row, target.done && styles.rowDone]}
+              style={[
+                styles.row,
+                target.done && styles.rowDone,
+                !target.done && target.id === preselectId && { borderColor: accent, backgroundColor: colors.primaryLight },
+              ]}
               onPress={() => choose(target)}
               disabled={target.done}
               accessibilityRole="button"
               accessibilityLabel={markDoneForLabel(target)}
-              accessibilityState={{ disabled: target.done }}
+              accessibilityState={{ disabled: target.done, selected: !target.done && target.id === preselectId }}
             >
               <View style={[styles.avatar, { backgroundColor: target.color ?? colors.textTertiary }]}>
                 <Text style={[styles.avatarText, { color: readableOnLoose(target.color ?? colors.textTertiary) }]}>

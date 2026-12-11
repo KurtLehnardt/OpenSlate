@@ -8,6 +8,7 @@
  * goes through requireAdminAccess (a PIN, or the open unlock window; with no
  * PIN set it is open, like every other admin action).
  */
+import { assignedIds } from './member-assign'
 import { completionState } from './tasks-segment'
 
 export type CreditAccess = 'self' | 'admin'
@@ -81,6 +82,29 @@ export function markDoneTargets(
   })
 }
 
+export type MarkDoneRoute =
+  | { kind: 'self' }
+  | { kind: 'sheet'; /** The sole active assignee, highlighted in the sheet; null when there are several. */ preselectId: string | null }
+
+/**
+ * What plain Mark Done (tap or swipe) does. A task with active assignees that
+ * the viewer is not one of must not credit the viewer: that is the parent
+ * completing a child's chore, so it opens "Mark done for…" instead, with the
+ * sole assignee preselected. The viewer being an assignee, or the task having
+ * no active assignee (unassigned, or all removed), completes for the viewer as
+ * before.
+ */
+export function markDoneRoute(
+  task: Pick<MarkDoneTask, 'assigned_member_id' | 'memberIds'>,
+  viewerId: string | null | undefined,
+  activeMemberIds: readonly string[],
+): MarkDoneRoute {
+  const active = new Set(activeMemberIds)
+  const ids = assignedIds(task, task.assigned_member_id).filter((id) => active.has(id))
+  if (ids.length === 0 || (viewerId && ids.includes(viewerId))) return { kind: 'self' }
+  return { kind: 'sheet', preselectId: ids.length === 1 ? ids[0] : null }
+}
+
 /** Whether the "Mark done for…" action is worth offering: someone can still be credited. */
 export function canMarkDoneForAnyone(targets: readonly MarkDoneTarget[]): boolean {
   return targets.some((t) => !t.done)
@@ -109,6 +133,12 @@ export interface CompleteForDeps<C> {
   dayStartIso: string
   /** requireAdminAccess (or a stand-in): true when the PIN was accepted or is not needed. */
   requireAdmin: (reason: string) => Promise<boolean>
+  /**
+   * Whether `memberId` already completed the task since `sinceIso`. Checked
+   * before the PIN is asked, so nobody enters a PIN for a completion that
+   * cannot happen.
+   */
+  alreadyDone: (taskId: string, memberId: string, sinceIso: string) => Promise<boolean>
   /** repos.tasks.complete; resolves null when the member already completed it this day. */
   complete: (taskId: string, memberId: string, opts: { onceSinceIso: string }) => Promise<C | null>
   /** Name for the PIN prompt ("Mark done for Ann"). */
@@ -122,7 +152,9 @@ export interface CompleteForDeps<C> {
  * 2. the target must be allowed to complete it: a member of a shared task
  *    (completionState canComplete), so a non-member is refused even by an
  *    admin; unassigned and single-member tasks stay open to any member;
- * 3. crediting someone other than the actor needs admin access
+ * 3. a member who already completed it today resolves null at once, before
+ *    any PIN prompt;
+ * 4. crediting someone other than the actor needs admin access
  *    (AdminAccessDeniedError when it is refused; the PIN is only asked once the
  *    action is known to be valid).
  * Resolves null when the target already completed it today.
@@ -136,6 +168,7 @@ export async function completeTaskFor<C>(
   if (!deps.activeMemberIds.includes(targetId)) throw new Error('That member is not in this household')
   const { canComplete } = completionState({ ...task, isCompletedToday: false }, targetId, deps.activeMemberIds)
   if (!canComplete) throw new Error('Only the members assigned to this task can complete it')
+  if (await deps.alreadyDone(task.id, targetId, deps.dayStartIso)) return null
   if (!self && !(await deps.requireAdmin(`Mark done for ${deps.targetName ?? 'a family member'}`))) {
     throw new AdminAccessDeniedError()
   }

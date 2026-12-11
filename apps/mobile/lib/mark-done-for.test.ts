@@ -10,6 +10,7 @@ import {
   completeTaskFor,
   decideCreditAccess,
   markDoneForLabel,
+  markDoneRoute,
   markDoneTargets,
   type CompleteForDeps,
 } from './mark-done-for'
@@ -24,6 +25,33 @@ describe('decideCreditAccess (the admin gate decision)', () => {
   it('with no current member every credit needs admin access', () => {
     expect(decideCreditAccess(null, 'ann')).toBe('admin')
     expect(decideCreditAccess(undefined, 'ann')).toBe('admin')
+  })
+})
+
+describe('markDoneRoute (what plain Mark Done does)', () => {
+  const active = ['mom', 'ann', 'bo']
+  const task = (ids: string[], legacy: string | null = ids[0] ?? null) => ({ assigned_member_id: legacy, memberIds: ids })
+
+  it('a parent on a child single-member chore is sent to the sheet with the child preselected', () => {
+    expect(markDoneRoute(task(['ann']), 'mom', active)).toEqual({ kind: 'sheet', preselectId: 'ann' })
+  })
+  it('the assignee completes for themself', () => {
+    expect(markDoneRoute(task(['ann']), 'ann', active)).toEqual({ kind: 'self' })
+    expect(markDoneRoute(task(['ann', 'bo']), 'bo', active)).toEqual({ kind: 'self' })
+  })
+  it('a non-member of a shared task is sent to the sheet with nobody preselected', () => {
+    expect(markDoneRoute(task(['ann', 'bo']), 'mom', active)).toEqual({ kind: 'sheet', preselectId: null })
+  })
+  it('unassigned keeps the current behaviour', () => {
+    expect(markDoneRoute(task([], null), 'mom', active)).toEqual({ kind: 'self' })
+  })
+  it('removed assignees are ignored: only-removed counts as unassigned, one left is the sole assignee', () => {
+    expect(markDoneRoute(task(['ex']), 'mom', active)).toEqual({ kind: 'self' })
+    expect(markDoneRoute(task(['ex', 'ann']), 'mom', active)).toEqual({ kind: 'sheet', preselectId: 'ann' })
+  })
+  it('uses the legacy column and handles no viewer', () => {
+    expect(markDoneRoute({ assigned_member_id: 'ann' }, 'mom', active)).toEqual({ kind: 'sheet', preselectId: 'ann' })
+    expect(markDoneRoute(task(['ann']), null, active)).toEqual({ kind: 'sheet', preselectId: 'ann' })
   })
 })
 
@@ -101,6 +129,8 @@ describe('completeTaskFor', () => {
     activeMemberIds: ['mom', 'ann', 'bo'],
     dayStartIso: householdDayWindow('Pacific/Auckland').startIso,
     requireAdmin,
+    alreadyDone: async (taskId, memberId, sinceIso) =>
+      (await repos.taskCompletions.listForMember(memberId, { sinceIso })).some((c) => c.task_id === taskId),
     complete: (taskId, memberId, opts) => repos.tasks.complete(taskId, memberId, opts),
   })
   const mk = (extra: Record<string, unknown> = {}) =>
@@ -139,6 +169,14 @@ describe('completeTaskFor', () => {
     expect(await completeTaskFor(t, 'ann', deps('ann'))).toBeNull()
     expect((await repos.taskCompletions.listForTask(t.id)).length).toBe(1)
     expect((await repos.balances.forMember('ann')).balance).toBe(3)
+  })
+
+  it('an already-done member resolves null without asking for the PIN', async () => {
+    requireAdmin.mockResolvedValue(true)
+    const t = await mk({ assigned_member_id: 'ann', memberIds: ['ann'] })
+    await completeTaskFor(t, 'ann', deps('ann'))
+    expect(await completeTaskFor(t, 'ann', deps('mom'))).toBeNull()
+    expect(requireAdmin).not.toHaveBeenCalled()
   })
 
   it('a shared task is completed per member: each assigned member earns once', async () => {

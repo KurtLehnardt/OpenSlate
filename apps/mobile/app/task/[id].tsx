@@ -18,7 +18,7 @@ import { useHousehold } from '../../contexts/HouseholdContext'
 import { isCompletedToday } from '../../lib/taskDay'
 import { useCompleteTask, useDeleteTask } from '../../hooks/mutations/useTaskMutations'
 import { MarkDoneForSheet, type MarkDoneForTask } from '../../components/tasks/MarkDoneForSheet'
-import { canMarkDoneForAnyone, markDoneTargets } from '../../lib/mark-done-for'
+import { canMarkDoneForAnyone, markDoneRoute, markDoneTargets } from '../../lib/mark-done-for'
 import { TaskForm } from '../../components/tasks/TaskForm'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
 import { useAppTheme, readableOnLoose, type Palette } from '../../theme'
@@ -44,7 +44,8 @@ export default function TaskDetailScreen() {
   const completeTask = useCompleteTask()
   const deleteTask = useDeleteTask()
   const [showEdit, setShowEdit] = useState(false)
-  const [markDoneFor, setMarkDoneFor] = useState<MarkDoneForTask | null>(null)
+  // Whether "Mark done for…" is open, and who it highlights. The sheet gets the live task (markDoneTask).
+  const [markDoneFor, setMarkDoneFor] = useState<{ preselectId: string | null } | null>(null)
 
   const { data: task, isLoading } = useQuery({
     queryKey: ['task', id],
@@ -124,6 +125,13 @@ export default function TaskDetailScreen() {
   const isCompleting = useRef(false)
   const handleComplete = useCallback(() => {
     if (!task || isCompleting.current || completeTask.isPending || completedToday || !canComplete) return
+    // A chore assigned to someone else must not credit the viewer (a parent on
+    // a child's task): open "Mark done for…" with the sole assignee preselected.
+    const route = markDoneRoute(task, currentMember?.id, members.map((m) => m.id))
+    if (route.kind === 'sheet') {
+      setMarkDoneFor({ preselectId: route.preselectId })
+      return
+    }
     isCompleting.current = true
     completeTask.mutate(task, {
       onSettled: () => {
@@ -136,7 +144,7 @@ export default function TaskDetailScreen() {
         )
       },
     })
-  }, [task, completeTask, completedToday, canComplete])
+  }, [task, completeTask, completedToday, canComplete, currentMember?.id, members])
 
   const handleDelete = useCallback(() => {
     if (!task) return
@@ -349,7 +357,7 @@ export default function TaskDetailScreen() {
             {canMarkDoneFor && markDoneTask ? (
               <TouchableOpacity
                 style={[styles.primaryButton, { backgroundColor: colors.surfaceSecondary }]}
-                onPress={() => setMarkDoneFor(markDoneTask)}
+                onPress={() => setMarkDoneFor({ preselectId: null })}
                 accessibilityLabel="Mark done for a family member"
                 accessibilityRole="button"
               >
@@ -379,7 +387,11 @@ export default function TaskDetailScreen() {
       </ScreenContainer>
 
       {/* Reuses the same form the tasks tab uses, so create and edit stay in sync. */}
-      <MarkDoneForSheet task={markDoneFor} onClose={() => setMarkDoneFor(null)} />
+      <MarkDoneForSheet
+        task={markDoneFor ? markDoneTask : null}
+        preselectId={markDoneFor?.preselectId}
+        onClose={() => setMarkDoneFor(null)}
+      />
       <TaskForm visible={showEdit} onClose={handleCloseEdit} editTask={task} />
     </View>
   )

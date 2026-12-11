@@ -9,7 +9,7 @@ import { useCompleteTask, useDeleteTask } from '../../hooks/mutations/useTaskMut
 import { useAppTheme, type Palette } from '../../theme';
 import { assignedIds, joinNames, membersFor } from '../../lib/member-assign';
 import { assignedToHint, completionState, sharedProgressLabel } from '../../lib/tasks-segment';
-import { canMarkDoneForAnyone, markDoneTargets } from '../../lib/mark-done-for';
+import { canMarkDoneForAnyone, markDoneRoute, markDoneTargets } from '../../lib/mark-done-for';
 import { MemberAvatarStack } from '../household/MemberAvatarStack';
 
 /** Stars rendered as icons before falling back to a "xN" multiplier. */
@@ -19,8 +19,12 @@ const MARK_DONE_FOR_LABEL = 'Mark done for…';
 interface TaskCardProps {
   task: TaskWithCompletions;
   onEdit?: (task: TaskWithCompletions) => void;
-  /** Opens "Mark done for…" (long press or the overflow action); omit to hide it. Must be stable. */
-  onMarkDoneFor?: (task: TaskWithCompletions) => void;
+  /**
+   * Opens "Mark done for…" (long press, the overflow action, or plain Mark Done
+   * on a task the viewer is not assigned to); `preselectId` is the sole
+   * assignee, if any. Omit to hide it. Must be stable.
+   */
+  onMarkDoneFor?: (task: TaskWithCompletions, preselectId?: string | null) => void;
 }
 
 function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
@@ -65,6 +69,13 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
   const handleMarkDoneFor = useCallback(() => {
     if (canMarkDoneFor) onMarkDoneFor?.(task);
   }, [canMarkDoneFor, onMarkDoneFor, task]);
+  // Plain Mark Done on a chore assigned to someone else must not credit the
+  // viewer (a parent on a child's task): it opens "Mark done for…" instead,
+  // with the sole assignee preselected.
+  const route = React.useMemo(
+    () => markDoneRoute(task, currentMember?.id, activeIds),
+    [task, currentMember?.id, activeIds]
+  );
 
   /**
    * Idempotent. Both the swipe gesture (`onSwipeableOpen`) and the revealed
@@ -73,6 +84,11 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
    */
   const handleComplete = useCallback(() => {
     if (isCompleting.current || completeTask.isPending || done || !canComplete) return;
+    if (route.kind === 'sheet' && onMarkDoneFor) {
+      swipeableRef.current?.close();
+      onMarkDoneFor(task, route.preselectId);
+      return;
+    }
     isCompleting.current = true;
 
     // Fire-and-forget: a rejected haptic must never block the mutation.
@@ -92,7 +108,7 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
       },
     });
     swipeableRef.current?.close();
-  }, [completeTask, task, starAnim, done, canComplete]);
+  }, [completeTask, task, starAnim, done, canComplete, route, onMarkDoneFor]);
 
   const handleDelete = useCallback(() => {
     Alert.alert('Delete Task', `Are you sure you want to delete "${task.title}"?`, [

@@ -74,8 +74,14 @@ export default function TasksScreen() {
   );
   const [showForm, setShowForm] = useState(false);
   const [editingTask, setEditingTask] = useState<TaskWithCompletions | null>(null);
-  // The task "Mark done for…" is open for (issue #202); null while closed.
-  const [markDoneTask, setMarkDoneTask] = useState<TaskWithCompletions | null>(null);
+  // The task "Mark done for…" is open for (issue #202); null while closed. Only
+  // the id is kept: the sheet reads the live task from the query, so a
+  // completion made meanwhile (another device) shows as done in its list.
+  const [markDone, setMarkDone] = useState<{ taskId: string; preselectId: string | null } | null>(null);
+  const markDoneTask = useMemo(
+    () => (markDone ? tasks?.find((t) => t.id === markDone.taskId) ?? null : null),
+    [markDone, tasks]
+  );
 
   // Grid sizing from the screen's measured width (correct in Split View and
   // Slide Over), mirroring useContentStyle('wide'): capped, then side-padded.
@@ -128,8 +134,11 @@ export default function TasksScreen() {
     setShowForm(true);
   }, []);
 
-  const handleMarkDoneFor = useCallback((task: TaskWithCompletions) => setMarkDoneTask(task), []);
-  const handleCloseMarkDoneFor = useCallback(() => setMarkDoneTask(null), []);
+  const handleMarkDoneFor = useCallback(
+    (task: TaskWithCompletions, preselectId?: string | null) => setMarkDone({ taskId: task.id, preselectId: preselectId ?? null }),
+    []
+  );
+  const handleCloseMarkDoneFor = useCallback(() => setMarkDone(null), []);
 
   const handleCloseForm = useCallback(() => {
     setShowForm(false);
@@ -325,7 +334,7 @@ export default function TasksScreen() {
       </View>
 
       <TaskForm visible={showForm} onClose={handleCloseForm} editTask={editingTask} />
-      <MarkDoneForSheet task={markDoneTask} onClose={handleCloseMarkDoneFor} />
+      <MarkDoneForSheet task={markDoneTask} preselectId={markDone?.preselectId} onClose={handleCloseMarkDoneFor} />
     </View>
     </SafeAreaView>
   );
