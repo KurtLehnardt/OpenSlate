@@ -187,6 +187,8 @@ function RootLayoutInner() {
             name="recipe/new"
             options={{ presentation: 'modal', title: 'New Recipe' }}
           />
+          <Stack.Screen name="pantry/index" options={{ title: 'Pantry' }} />
+          <Stack.Screen name="pantry/[id]" options={{ title: 'Edit item' }} />
           <Stack.Screen name="rewards/index" options={{ title: 'Rewards' }} />
           <Stack.Screen name="photos/index" options={{ title: 'Photos' }} />
           <Stack.Screen name="photos/[albumId]" options={{ title: 'Album' }} />

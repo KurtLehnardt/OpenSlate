@@ -219,6 +219,16 @@ export default function MealsScreen() {
         <Text style={styles.generateButtonText}>All recipes</Text>
       </TouchableOpacity>
 
+      {/* Pantry: what is on hand, what expires soon (no PIN: not an admin action) */}
+      <TouchableOpacity
+        style={[styles.generateButton, !roomy && styles.generateButtonCompact, { backgroundColor: colors.success }]}
+        onPress={() => router.push('/pantry')}
+        accessibilityRole="button"
+        accessibilityLabel="Pantry"
+      >
+        <Text style={[styles.generateButtonText, { color: colors.textOnSuccess }]}>Pantry</Text>
+      </TouchableOpacity>
+
       {/* Mounted only while open, so nothing from a cancelled visit survives. */}
       {showPlanWeek ? <PlanWeekSheet visible onClose={() => setShowPlanWeek(false)} startDate={startDate} /> : null}
 
