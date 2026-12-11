@@ -1,3 +1,4 @@
+import { Directory, File, Paths } from 'expo-file-system'
 import type { Driver } from '../db/driver'
 import { KV_KEYS } from '../db/kv-keys'
 import {
@@ -6,8 +7,13 @@ import {
   recoverMediaFromTrash,
   sweepOrphanMediaFiles,
 } from '../media-files'
+import { MEDIA_DIR, isSafeMediaFileName } from '../media'
+import { isImportLockHeld } from '../photo-import-lock'
+import { REWARD_IMAGE_DIR, isSafeRewardImageName, rewardImageFileNameOf } from '../reward-image'
 import { sweepOrphanRewardImages } from '../reward-image-files'
-import { sweepBackupCacheFiles, sweepRestoreStaging } from './cache-files'
+import { currentBackupJob } from './busy'
+import { PROCESS_STARTED_AT, sweepBackupCacheFiles, sweepRestoreStaging } from './cache-files'
+import { RESTORE_STAGING_DIR, STAGING_COMPLETE_MARKER } from './staging'
 
 /** Launch attempts at finishing an erase's file deletion before giving up. */
 export const ERASE_FILE_ATTEMPTS = 3
@@ -49,6 +55,59 @@ export interface OrphanSweepResult {
   trashPurged: number
   /** Photo files from before an erase deleted at launch (finishing that erase). */
   photosErased: number
+  /** Files a killed restore had staged, put in place at launch. */
+  stagedPlaced: number
+  /** Leftover backup, picker and Inbox copies from earlier launches deleted at launch. */
+  cacheFilesSwept: number
+}
+
+/**
+ * A restore of a backup with photos killed after its database commit but
+ * before its files were moved into place: move every completely extracted
+ * staged file that a current row names (and that is missing from its
+ * folder) into place, under the name the row holds. Nothing is placed unless
+ * the extraction finished (STAGING_COMPLETE_MARKER), so a half-written file
+ * is never used. Throws if a file could not be moved (the staging folder is
+ * then kept for the next launch). Resolves how many files were placed.
+ */
+export async function placeStagedRestoreFiles(d: Driver): Promise<number> {
+  const staging = new Directory(Paths.cache, RESTORE_STAGING_DIR)
+  if (!staging.exists || !new File(staging, STAGING_COMPLETE_MARKER).exists) return 0
+  const media = new Map<string, string>()
+  for (const r of await d.all<{ file_name: string }>('SELECT file_name FROM media')) {
+    if (isSafeMediaFileName(r.file_name)) media.set(r.file_name.toLowerCase(), r.file_name)
+  }
+  const rewards = new Map<string, string>()
+  for (const r of await d.all<{ image_url: string | null }>('SELECT image_url FROM rewards')) {
+    const name = rewardImageFileNameOf(r.image_url)
+    if (name && isSafeRewardImageName(name)) rewards.set(name.toLowerCase(), name)
+  }
+  let placed = 0
+  let failed = 0
+  for (const [folder, names] of [
+    [MEDIA_DIR, media],
+    [REWARD_IMAGE_DIR, rewards],
+  ] as const) {
+    const from = new Directory(staging, folder)
+    if (!from.exists) continue
+    const to = new Directory(Paths.document, folder)
+    for (const entry of from.list()) {
+      if (!(entry instanceof File)) continue
+      const name = names.get(entry.name.toLowerCase())
+      if (!name) continue
+      const dest = new File(to, name)
+      if (dest.exists) continue
+      try {
+        if (!to.exists) to.create({ intermediates: true, idempotent: true })
+        entry.move(dest)
+        placed++
+      } catch {
+        failed++
+      }
+    }
+  }
+  if (failed > 0) throw new Error(`${failed} staged restore file(s) could not be moved into place.`)
+  return placed
 }
 
 /**
@@ -95,7 +154,15 @@ const clearFlag = (d: Driver) => d.run('DELETE FROM kv WHERE key = ?', [KV_KEYS.
 export async function sweepOrphanFiles(d: Driver, opts: SweepOptions = {}): Promise<OrphanSweepResult> {
   const now = opts.now ?? new Date()
   const mode = opts.mode ?? 'restore'
-  const result: OrphanSweepResult = { rewardImages: 0, photosRecovered: 0, photosRemoved: 0, trashPurged: 0, photosErased: 0 }
+  const result: OrphanSweepResult = {
+    rewardImages: 0,
+    photosRecovered: 0,
+    photosRemoved: 0,
+    trashPurged: 0,
+    photosErased: 0,
+    stagedPlaced: 0,
+    cacheFilesSwept: 0,
+  }
   let failure: unknown = null
   const attempt = async (step: () => Promise<unknown> | unknown): Promise<boolean> => {
     try {
@@ -107,15 +174,30 @@ export async function sweepOrphanFiles(d: Driver, opts: SweepOptions = {}): Prom
     }
   }
 
+  // The launch sweep runs after the shell is ready, so a backup, restore or
+  // erase (lib/backup/busy) or a photo import may already be running: then
+  // the staging folder and the cached copies are left for the next launch.
+  const idle = mode === 'launch' && currentBackupJob() === null && !isImportLockHeld()
+  if (idle) {
+    // A restore killed after its commit: put its staged files in place first
+    // (before the sweeps below could count them as missing), then remove the
+    // staging folder (private pictures) only if that worked.
+    const placed = await attempt(async () => {
+      result.stagedPlaced = await placeStagedRestoreFiles(d)
+    })
+    if (placed) await attempt(() => sweepRestoreStaging())
+    // Share copies, picked files and Inbox copies older than this launch.
+    await attempt(() => {
+      result.cacheFilesSwept = sweepBackupCacheFiles({ before: PROCESS_STARTED_AT, staging: false })
+    })
+  }
+
   await attempt(async () => {
     result.rewardImages = await sweepOrphanRewardImages(d)
   })
 
   let eraseFinished = true
   if (mode === 'launch') {
-    // A restore of a backup with photos that was killed mid-way leaves its
-    // staging folder (private pictures) in Caches; nothing is restoring yet.
-    await attempt(() => sweepRestoreStaging())
     let raw: string | null = null
     await attempt(async () => {
       raw = (await d.get<{ value: string | null }>('SELECT value FROM kv WHERE key = ?', [KV_KEYS.fileErasePending]))?.value ?? null
@@ -131,7 +213,8 @@ export async function sweepOrphanFiles(d: Driver, opts: SweepOptions = {}): Prom
       const photos = await attempt(async () => {
         result.photosErased = await deleteUnreferencedMediaFiles(d, before)
       })
-      const caches = await attempt(() => sweepBackupCacheFiles())
+      // While a flow runs, its cached copies are in use: retried next launch.
+      const caches = idle ? await attempt(() => sweepBackupCacheFiles()) : false
       if (photos && caches) {
         await attempt(() => clearFlag(d))
       } else {

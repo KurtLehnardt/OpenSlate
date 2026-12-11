@@ -11,7 +11,7 @@ import { Directory, File, Paths } from 'expo-file-system'
 import { MEDIA_DIR } from '../media'
 import { REWARD_IMAGE_DIR } from '../reward-image'
 import type { BackupIo, BackupPaths } from './archive'
-import { RESTORE_STAGING_DIR } from './cache-files'
+import { RESTORE_STAGING_DIR } from './staging'
 import type { ReadHandle, WriteHandle } from './tar'
 
 const trim = (uri: string) => uri.replace(/\/+$/, '')

@@ -32,6 +32,7 @@ import { BackupError, MAX_BACKUP_CHARS, MAX_MEDIA_ROWS, MAX_ROWS_PER_TABLE } fro
 import type { Driver } from '../db/driver'
 import { MEDIA_DIR, isSafeMediaFileName } from '../media'
 import { REWARD_IMAGE_DIR, isSafeRewardImageName, rewardImageFileNameOf } from '../reward-image'
+import { STAGING_COMPLETE_MARKER } from './staging'
 import {
   BLOCK,
   CHUNK_BYTES,
@@ -82,6 +83,7 @@ export const ARCHIVE_JSON_ENTRY = 'openslate-backup.json'
 /** Temporary copy of the JSON while an archive is written (matches BACKUP_CACHE_FILE, so erase sweeps it). */
 export const ARCHIVE_JSON_TEMP = 'openslate-backup-archive-part.json'
 export const ARCHIVE_MIME_TYPE = 'application/x-tar'
+
 /** Largest archive this app writes or restores. */
 export const MAX_ARCHIVE_BYTES = 64 * 1024 ** 3
 /** Largest single photo or video accepted from an archive. */
@@ -505,6 +507,8 @@ export async function extractArchive(
     }
     staged.push({ from: to, folder, name })
   }, opts.tick)
+  io.makeDir(paths.staging)
+  io.writeText(joinUri(paths.staging, STAGING_COMPLETE_MARKER), '1')
   return staged
 }
 

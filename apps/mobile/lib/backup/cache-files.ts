@@ -9,14 +9,15 @@
  * extracts into Caches/openslate-restore-staging/ first. All of these hold
  * the household (and its pictures) in clear text, so each flow deletes its
  * own files when done; eraseAll sweeps whatever a crash left behind, and
- * every launch removes a leftover staging folder.
+ * every launch (while no backup, restore or erase runs) finishes or removes a
+ * leftover staging folder and deletes copies older than the launch.
  */
 import { Directory, File, Paths } from 'expo-file-system'
+import { RESTORE_STAGING_DIR } from './staging'
 
 export const BACKUP_CACHE_FILE = /^openslate-backup-.*\.(json|tar)$/i
 export const PICKER_CACHE_DIR = 'DocumentPicker'
-/** Caches folder a restore of a backup with photos extracts into (lib/backup/archive.ts). */
-export const RESTORE_STAGING_DIR = 'openslate-restore-staging'
+export { RESTORE_STAGING_DIR }
 
 /**
  * Delete a restore staging folder left by a crash or a killed app. Resolves
@@ -58,36 +59,63 @@ export function tmpDirUri(cacheUri: string): string | null {
 
 const uriName = (e: File | Directory) => e.uri.replace(/\/+$/, '').split('/').pop() ?? ''
 
-function sweepDir(dir: Directory, match: (name: string) => boolean): number {
+/** When this JS process started (epoch ms). A launch sweep only deletes files older than this. */
+export const PROCESS_STARTED_AT = Date.now()
+
+/** True when the file was last modified before `before` (epoch ms); an unreadable time counts as new. */
+function olderThan(entry: File, before: number | undefined): boolean {
+  if (before === undefined) return true
+  try {
+    const t = entry.modificationTime
+    return typeof t === 'number' && Number.isFinite(t) && t < before
+  } catch {
+    return false
+  }
+}
+
+function sweepDir(dir: Directory, match: (name: string) => boolean, before?: number): number {
   if (!dir.exists) return 0
   let n = 0
   for (const entry of dir.list()) {
-    if (entry instanceof File && match(entry.name) && deleteFileQuietly(entry)) n++
+    if (entry instanceof File && match(entry.name) && olderThan(entry, before) && deleteFileQuietly(entry)) n++
   }
   return n
+}
+
+export interface CacheSweepOptions {
+  /**
+   * Only files modified before this time (epoch ms) are deleted. The launch
+   * sweep passes PROCESS_STARTED_AT, so a copy a flow of this launch is still
+   * using (a share sheet, a picked file) is never deleted under it.
+   */
+  before?: number
+  /** Also delete the restore staging folder (default true). */
+  staging?: boolean
 }
 
 /**
  * Delete what the app left in its temporary folders:
  *   - Caches/openslate-backup-*.json and *.tar (share copies),
- *   - Caches/openslate-restore-staging (restore extraction),
+ *   - Caches/openslate-restore-staging (restore extraction), unless
+ *     `staging` is false,
  *   - EVERY file in Caches/DocumentPicker (restore files and picked reward
  *     pictures; the picker copies any type there),
  *   - every file in tmp/<bundle id>-Inbox (iOS copies for the file picker).
  * Resolves how many files were deleted; throws only if a folder cannot be
  * listed.
  */
-export function sweepBackupCacheFiles(): number {
+export function sweepBackupCacheFiles(opts: CacheSweepOptions = {}): number {
+  const { before, staging = true } = opts
   let n =
-    sweepDir(Paths.cache, (name) => BACKUP_CACHE_FILE.test(name)) +
-    sweepDir(new Directory(Paths.cache, PICKER_CACHE_DIR), () => true) +
-    (sweepRestoreStaging() ? 1 : 0)
+    sweepDir(Paths.cache, (name) => BACKUP_CACHE_FILE.test(name), before) +
+    sweepDir(new Directory(Paths.cache, PICKER_CACHE_DIR), () => true, before) +
+    (staging && sweepRestoreStaging() ? 1 : 0)
   const tmp = tmpDirUri(Paths.cache.uri)
   if (tmp) {
     const tmpDir = new Directory(tmp)
     if (tmpDir.exists) {
       for (const entry of tmpDir.list()) {
-        if (entry instanceof Directory && /-Inbox$/.test(uriName(entry))) n += sweepDir(entry, () => true)
+        if (entry instanceof Directory && /-Inbox$/.test(uriName(entry))) n += sweepDir(entry, () => true, before)
       }
     }
   }
