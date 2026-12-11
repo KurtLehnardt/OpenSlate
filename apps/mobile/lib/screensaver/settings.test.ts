@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 import {
   HOURS_MODES,
   IDLE_MINUTES_OPTIONS,
+  INTERVAL_SECONDS_OPTIONS,
   KEEP_AWAKE_HINT,
+  MAX_CHOSEN_ALBUMS,
   NIGHT_WINDOW,
   SCREENSAVER_DEFAULTS,
   SCREENSAVER_SOURCES,
@@ -22,6 +24,11 @@ describe('defaults', () => {
       fromHour: 21,
       toHour: 6,
       source: 'clock',
+      albumMode: 'marked',
+      albumIds: [],
+      intervalSeconds: 20,
+      shuffle: true,
+      showCaption: false,
     })
   })
 
@@ -37,8 +44,8 @@ describe('defaults', () => {
     expect(NIGHT_WINDOW).toEqual({ fromHour: SCREENSAVER_DEFAULTS.fromHour, toHour: SCREENSAVER_DEFAULTS.toHour })
   })
 
-  it('only the clock source exists until photos land (#175, #176)', () => {
-    expect([...SCREENSAVER_SOURCES]).toEqual(['clock'])
+  it('the sources are the clock and the photo slideshow', () => {
+    expect([...SCREENSAVER_SOURCES]).toEqual(['clock', 'photos'])
   })
 })
 
@@ -56,7 +63,7 @@ describe('parseSettings', () => {
 
   it('reads a full valid object', () => {
     const stored = { enabled: true, idleMinutes: 15, hoursMode: 'custom', fromHour: 22, toHour: 7, source: 'clock' }
-    expect(parseSettings(JSON.stringify(stored))).toEqual(stored)
+    expect(parseSettings(JSON.stringify(stored))).toEqual({ ...SCREENSAVER_DEFAULTS, ...stored })
   })
 
   it('each field falls back on its own and the good ones are kept', () => {
@@ -79,7 +86,12 @@ describe('parseSettings', () => {
     ['idleMinutes', 300000],
     ['hoursMode', 'day'],
     ['hoursMode', 3],
-    ['source', 'photos'],
+    ['source', 'slideshow'],
+    ['albumMode', 'some'],
+    ['intervalSeconds', 15],
+    ['intervalSeconds', '30'],
+    ['shuffle', 'yes'],
+    ['showCaption', 1],
     ['source', 'video'],
   ])('rejects %s = %j', (field, value) => {
     const s = parseSettings(JSON.stringify({ ...SCREENSAVER_DEFAULTS, enabled: true, [field]: value }))
@@ -108,7 +120,38 @@ describe('parseSettings', () => {
   it('ignores unknown fields and prototype tricks', () => {
     const s = normalizeSettings(JSON.parse('{"enabled":true,"__proto__":{"enabled":false},"extra":1}'))
     expect(s).toEqual({ ...SCREENSAVER_DEFAULTS, enabled: true })
-    expect(Object.keys(s).sort()).toEqual(['enabled', 'fromHour', 'hoursMode', 'idleMinutes', 'source', 'toHour'])
+    expect(Object.keys(s).sort()).toEqual(['albumIds', 'albumMode', 'enabled', 'fromHour', 'hoursMode', 'idleMinutes', 'intervalSeconds', 'showCaption', 'shuffle', 'source', 'toHour'])
+  })
+})
+
+describe('photo settings', () => {
+  it('accepts the photos source and every interval', () => {
+    expect(normalizeSettings({ source: 'photos' }).source).toBe('photos')
+    for (const n of INTERVAL_SECONDS_OPTIONS) expect(normalizeSettings({ intervalSeconds: n }).intervalSeconds).toBe(n)
+  })
+
+  it('defaults: marked albums, 20 s, shuffle on, no caption', () => {
+    expect(SCREENSAVER_DEFAULTS).toMatchObject({ albumMode: 'marked', albumIds: [], intervalSeconds: 20, shuffle: true, showCaption: false })
+  })
+
+  it('keeps distinct string album ids and drops everything else', () => {
+    expect(normalizeSettings({ albumIds: ['a', 'b', 'a', '', 3, null, {}] }).albumIds).toEqual(['a', 'b'])
+    expect(normalizeSettings({ albumIds: 'a' }).albumIds).toEqual([])
+  })
+
+  it('bounds the chosen albums', () => {
+    const many = Array.from({ length: MAX_CHOSEN_ALBUMS + 50 }, (_, i) => `a${i}`)
+    expect(normalizeSettings({ albumIds: many }).albumIds).toHaveLength(MAX_CHOSEN_ALBUMS)
+  })
+
+  it('round-trips through storage', () => {
+    const s = { ...SCREENSAVER_DEFAULTS, source: 'photos' as const, albumMode: 'chosen' as const, albumIds: ['x'], intervalSeconds: 60, shuffle: false, showCaption: true }
+    expect(parseSettings(serializeSettings(s))).toEqual(s)
+  })
+
+  it('an old stored object without the photo fields reads with their defaults', () => {
+    const s = parseSettings(JSON.stringify({ enabled: true, idleMinutes: 10, source: 'clock' }))
+    expect(s).toEqual({ ...SCREENSAVER_DEFAULTS, enabled: true, idleMinutes: 10 })
   })
 })
 
@@ -119,7 +162,7 @@ describe('serializeSettings', () => {
   })
 
   it('never writes an invalid value, whatever it is given', () => {
-    const text = serializeSettings({ enabled: 'yes', idleMinutes: 99, hoursMode: 'x', source: 'photos', fromHour: 40, toHour: -2 })
+    const text = serializeSettings({ enabled: 'yes', idleMinutes: 99, hoursMode: 'x', source: 'video', fromHour: 40, toHour: -2 })
     expect(JSON.parse(text)).toEqual(SCREENSAVER_DEFAULTS)
   })
 })

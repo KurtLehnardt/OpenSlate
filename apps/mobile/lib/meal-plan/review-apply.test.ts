@@ -3,6 +3,7 @@ import { createParseCache } from '@skylite/shared'
 import { runMigrations } from '../db/migrations'
 import { openNodeDriver } from '../db/testing/node-driver'
 import type { Repos } from '../db/repos/types'
+import { effectiveStaples, resolveMealPlanSettings } from './settings'
 import {
   assemblePlan,
   buildApplyOptions,
@@ -147,5 +148,32 @@ describe('the sheet and applyMealPlan together', () => {
     const res = await applyMealPlan(plan, { repos, ...buildApplyOptions(s, plan, d) })
     expect(res).toMatchObject({ ok: false, error: { code: 'list_not_shopping' } })
     expect(await repos.meals.listRange('h1', START, '2026-12-13')).toHaveLength(0)
+  })
+
+  it('preview and apply agree on staples: settings staples plus pantry staples are skipped in both', async () => {
+    await repos.households.patchSettings({ meal_plan: { staples: ['Flour'] } })
+    await repos.pantry.upsert({ household_id: 'h1', name: 'beef', is_staple: true })
+    // What the sheet's hook loads: the union of the settings list and the pantry's staples.
+    const settings = resolveMealPlanSettings((await repos.households.get())!.settings)
+    const pantryRows = await repos.pantry.list('h1')
+    const pantryStaples = pantryRows.filter((p) => p.is_staple).map((p) => p.name)
+    const d: ReviewData = {
+      ...(await load()),
+      pantry: pantryRows.map((p) => ({ name: p.name, expiresOn: p.expires_on })),
+      staples: effectiveStaples(settings.staples, pantryStaples),
+    }
+    expect(d.staples).toEqual(['flour', 'beef'])
+    const s = plannedState(d, initialState({ ...initialOptions(START, 'groc'), slots: ['dinner'] }))
+    const list = (await repos.lists.get('groc'))!
+    const preview = shoppingPreview(s, d, list, [])
+    expect(preview.stapleCount).toBeGreaterThan(0)
+    const plan = assemblePlan(s, d)!
+    const res = await applyMealPlan(plan, { repos, ...buildApplyOptions(s, plan, d) })
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    const written = (await repos.listItems.list('groc')).map((i) => i.text).sort()
+    expect(written).toEqual([...preview.additions].sort())
+    expect(written.some((t) => /flour|beef/i.test(t))).toBe(false)
+    expect(res.summary.groceries!.skipped.filter((x) => x.reason === 'staple')).toHaveLength(preview.stapleCount)
   })
 })

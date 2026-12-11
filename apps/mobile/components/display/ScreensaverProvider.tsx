@@ -62,7 +62,7 @@ export function ScreensaverProvider({ children }: { children: ReactNode }) {
     <ScreensaverContext.Provider value={controls}>
       <View style={styles.root} {...touchCapture(idle.onTouch)}>
         {children}
-        <Screensaver visible={wiring.mounted} tz={tz} onDismiss={idle.dismiss} onDismissed={presentation.overlayDismissed} />
+        <Screensaver visible={wiring.mounted} tz={tz} settings={settings} onDismiss={idle.dismiss} onDismissed={presentation.overlayDismissed} />
       </View>
     </ScreensaverContext.Provider>
   )

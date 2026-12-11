@@ -48,6 +48,7 @@
 import { ingredientsToText } from '../recipe-form'
 import { PLAN_SLOTS, type MealPlan, type PlannerPantryItem, type PlannerRecipe, type PlanSlot } from '@skylite/shared'
 import { emit } from '../db/bus'
+import { effectiveStaples, resolveMealPlanSettings } from './settings'
 import type { Repos } from '../db/repos/types'
 import type { EventRecord, ListItemRecord, MealRecord, RecipeRecord } from '../db/rows'
 import {
@@ -369,7 +370,11 @@ async function applyInTx(r: Repos, plan: MealPlan, options: ApplyOptions, touche
     }
     const pantryRows = await r.pantry.list(householdId)
     const pantry: PlannerPantryItem[] = pantryRows.map((p) => ({ name: p.name, expiresOn: p.expires_on }))
-    const staples = pantryRows.filter((p) => p.is_staple).map((p) => p.name)
+    // The same staples the Plan my week preview skipped: names saved in the meal planning settings plus pantry staples.
+    const staples = effectiveStaples(
+      resolveMealPlanSettings(household.settings).staples,
+      pantryRows.filter((p) => p.is_staple).map((p) => p.name)
+    )
     const items = await r.listItems.list(wantGroceries.listId)
     const result = groceryAdditions({
       meals: buyFor.map(({ date, recipe }) => ({ recipe: toPlannerRecipe(recipe), date })),
