@@ -29,6 +29,7 @@ import {
   utf8Length,
   validateBackup,
   type BackupCounts,
+  type BackupRow,
   type ExportResult,
   type EraseOptions,
   type EraseResult,
@@ -55,6 +56,7 @@ import {
   writeBackupArchive,
   type BackupIo,
   type BackupPaths,
+  type FileRows,
 } from './archive'
 import { BACKUP_BUSY_TITLE, backupBusyMessage, currentBackupJob, endBackupJob, tryStartBackupJob, type BackupJob } from './busy'
 import { ADMIN_ACCESS_EXPIRED_MESSAGE, ADMIN_ACCESS_EXPIRED_TITLE, isAdminMember } from '../pin-guard'
@@ -441,6 +443,16 @@ export interface BackupDeps extends Pick<FlowUi, 'alert'> {
   confirm?: FlowUi['confirm']
 }
 
+/** The two fields a backup with photos needs from the exported rows, copied. */
+function fileRowsOf(tables: { media?: BackupRow[]; rewards?: BackupRow[] }): FileRows {
+  return {
+    media: (tables.media ?? []).map((r) => ({ file_name: r.file_name })),
+    rewards: (tables.rewards ?? [])
+      .filter((r) => typeof r.image_url === 'string' && r.image_url.startsWith('file:'))
+      .map((r) => ({ image_url: r.image_url })),
+  }
+}
+
 export const INCLUDE_PHOTOS_PRIVACY_NOTE =
   'A backup with photos holds your private family pictures. Keep the file somewhere safe and share it only with ' +
   'people you trust.'
@@ -481,7 +493,9 @@ async function backupUnlocked(deps: BackupDeps): Promise<boolean> {
     // Never hand out a backup this app would refuse to restore.
     await assertRestorable(d, exported, text)
     const nulled = exported.nulledReferences
-    const tables = exported.backup.tables
+    // Only the file names survive the export (when photos are included), so
+    // the parsed backup can be collected while the file is written and shared.
+    const fileRows = deps.includePhotos ? fileRowsOf(exported.backup.tables) : null
     exported = null
     if (nulled > 0) await deps.alert('Some broken links were left out', backupNulledMessage(nulled))
 
@@ -490,7 +504,7 @@ async function backupUnlocked(deps: BackupDeps): Promise<boolean> {
       const { archive, confirm } = deps
       if (!archive || !confirm) throw new Error('Backups with photos are not available here.')
       const { io, paths } = archive
-      const photos = photoFilesOf(tables, io, paths)
+      const photos = photoFilesOf(fileRows ?? {}, io, paths)
       const jsonBytes = utf8Length(text)
       const total = archiveBytes(jsonBytes, photos.files)
       if (total > MAX_ARCHIVE_BYTES) {
