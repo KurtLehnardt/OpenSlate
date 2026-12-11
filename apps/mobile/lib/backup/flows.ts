@@ -26,6 +26,7 @@ import {
   eraseAll,
   exportBackup,
   importBackup,
+  utf8Length,
   validateBackup,
   type BackupCounts,
   type ExportResult,
@@ -34,6 +35,27 @@ import {
   type ImportResult,
 } from '../db/backup'
 import { KV_KEYS, kvSet } from '../db/kv'
+import {
+  ARCHIVE_JSON_TEMP,
+  MAX_ARCHIVE_BYTES,
+  archiveBytes,
+  archiveFileName,
+  extractArchive,
+  formatBytes,
+  hasRoomFor,
+  isArchiveFile,
+  joinUri,
+  notEnoughSpaceMessage,
+  photoBytes,
+  photoFilesOf,
+  placeStagedFiles,
+  readArchiveBackupText,
+  scanArchive,
+  wantedFilesOf,
+  writeBackupArchive,
+  type BackupIo,
+  type BackupPaths,
+} from './archive'
 import { ADMIN_ACCESS_EXPIRED_MESSAGE, ADMIN_ACCESS_EXPIRED_TITLE, isAdminMember } from '../pin-guard'
 
 export interface FlowUi {
@@ -166,19 +188,67 @@ export interface RestoreDeps extends GateDeps, FlowUi {
    */
   afterRestore?(d: Driver): Promise<unknown>
   onError?(err: unknown): void
+  /**
+   * File access for backups with photos (a tar archive, lib/backup/archive).
+   * Without it only plain JSON backups are read.
+   */
+  archive?: ArchiveDeps
 }
+
+export interface ArchiveDeps {
+  io: BackupIo
+  paths: BackupPaths
+  /** Awaited between files during a long copy, so the UI can update. */
+  tick?: () => Promise<void>
+}
+
+/** Restore confirm note for a backup that carries photo files. */
+export function restoreArchiveNote(files: number, bytes: number): string {
+  return `This backup also contains ${files} photo and picture file(s) (about ${formatBytes(bytes)}).`
+}
+
+export const RESTORE_FILES_FAILED =
+  'Some photos from the backup could not be put in place; they show a placeholder.'
 
 /**
  * Gate -> picker -> read (then delete the cached copy) -> validate -> confirm
  * with counts -> admin re-check -> importBackup -> result alert. Resolves the
  * import result when the data was replaced, else null. Every failure is
  * shown with deps.alert.
+ *
+ * A backup with photos (a tar archive, recognised by its header) is read the
+ * same way, except: its JSON entry is validated, then the whole archive is
+ * checked (headers only) before the confirmation; after the admin re-check
+ * the files the restored rows name are extracted to a staging folder, the
+ * database is replaced, and only then are the files moved into place. If
+ * anything fails before the commit the staging folder is removed and nothing
+ * on the device has changed. The picked copy and the staging folder are
+ * always removed at the end.
  */
 export async function restoreFlow(deps: RestoreDeps, gate: Gate): Promise<ImportResult | null> {
   if (!(await passGate(deps, gate, 'Restore from backup'))) return null
   try {
     const picked = await deps.pickFile()
     if (!picked) return null
+    const archive = deps.archive
+    let isArchive = false
+    try {
+      isArchive = !!archive && (picked.size === undefined || picked.size >= 512) && isArchiveFile(archive.io, picked.uri)
+    } catch {
+      isArchive = false // unreadable here: the plain reader reports it
+    }
+    if (isArchive && archive) {
+      try {
+        return await restoreArchive(deps, gate, archive, picked)
+      } finally {
+        try {
+          archive.io.remove(archive.paths.staging)
+        } catch {
+          // a leftover staging folder is removed by the next restore, launch or erase
+        }
+        deps.deleteFile(picked.uri)
+      }
+    }
     let text: string | null
     try {
       if (picked.size !== undefined && picked.size > MAX_BACKUP_CHARS) {
@@ -203,24 +273,64 @@ export async function restoreFlow(deps: RestoreDeps, gate: Gate): Promise<Import
     if (!(await stillAllowed(deps, gate))) return null
 
     const result = await importBackup(d, checked)
-    try {
-      await deps.afterRestore?.(d)
-    } catch (err) {
-      deps.onError?.(err)
-    }
-    await deps.alert(
-      'Restore complete',
-      result.secureCleared
-        ? 'Your data has been restored. Set a Security PIN again in More > Security PIN.'
-        : 'Your data has been restored, but the old Security PIN could not be removed from this iPad yet ' +
-            '(it may be locked). It will be removed automatically; until then you cannot set a new PIN.'
-    )
+    await finishRestore(deps, d, result, false)
     return result
   } catch (err) {
     if (!(err instanceof BackupError)) deps.onError?.(err)
     await deps.alert('Cannot restore', errorMessage(err))
     return null
   }
+}
+
+/** The archive branch of restoreFlow (errors are shown by the caller). */
+async function restoreArchive(
+  deps: RestoreDeps,
+  gate: Gate,
+  archive: ArchiveDeps,
+  picked: { uri: string; size?: number }
+): Promise<ImportResult | null> {
+  const { io, paths } = archive
+  if (picked.size !== undefined && picked.size > MAX_ARCHIVE_BYTES) {
+    throw new BackupError('This file is too large to be an OpenSlate backup.')
+  }
+  let text: string | null = await readArchiveBackupText(io, picked.uri, paths)
+  const d = await deps.getDb()
+  const checked = await validateBackup(d, text)
+  text = null
+  const wanted = wantedFilesOf(checked.backup.tables)
+  const scan = await scanArchive(io, picked.uri, wanted)
+  if (!hasRoomFor(io, scan.bytes)) throw new BackupError(notEnoughSpaceMessage(scan.bytes))
+
+  const ok = await deps.confirm(
+    'Replace all data on this iPad?',
+    `This backup from ${formatExportedAt(checked.backup.exportedAt)} contains:\n\n${describeCounts(checked.counts)}\n\n` +
+      `${restoreArchiveNote(scan.files, scan.bytes)}\n\n` +
+      'Everything currently on this iPad will be replaced. The Security PIN is not part of a backup and will ' +
+      `need to be set again.\n\n${RESTORE_PHOTOS_NOTE}`,
+    'Replace'
+  )
+  if (!ok) return null
+  if (!(await stillAllowed(deps, gate))) return null
+
+  // Staged first; nothing outside the staging folder changes until the commit.
+  const staged = await extractArchive(io, picked.uri, paths, wanted, { tick: archive.tick })
+  const result = await importBackup(d, checked)
+  const placed = placeStagedFiles(io, paths, staged)
+  await finishRestore(deps, d, result, placed.failed > 0)
+  return result
+}
+
+async function finishRestore(deps: RestoreDeps, d: Driver, result: ImportResult, filesFailed: boolean): Promise<void> {
+  try {
+    await deps.afterRestore?.(d)
+  } catch (err) {
+    deps.onError?.(err)
+  }
+  const base = result.secureCleared
+    ? 'Your data has been restored. Set a Security PIN again in More > Security PIN.'
+    : 'Your data has been restored, but the old Security PIN could not be removed from this iPad yet ' +
+      '(it may be locked). It will be removed automatically; until then you cannot set a new PIN.'
+  await deps.alert('Restore complete', filesFailed ? `${base}\n\n${RESTORE_FILES_FAILED}` : base)
 }
 
 // ---------------------------------------------------------------- erase
@@ -292,6 +402,27 @@ export interface BackupDeps extends Pick<FlowUi, 'alert'> {
   /** Never throws. */
   deleteFile(uri: string): void
   onError?(err: unknown): void
+  /**
+   * Include photo and reward picture files (Settings > Backup > Include
+   * photos). Needs `archive` and `confirm`; the backup is then a tar archive.
+   */
+  includePhotos?: boolean
+  archive?: ArchiveDeps
+  confirm?: FlowUi['confirm']
+}
+
+export const INCLUDE_PHOTOS_PRIVACY_NOTE =
+  'A backup with photos holds your private family pictures. Keep the file somewhere safe and share it only with ' +
+  'people you trust.'
+
+/** The confirmation before a backup with photos: what it adds, and the privacy note. */
+export function includePhotosConfirmMessage(files: number, extraBytes: number, leftOut: number): string {
+  return (
+    `This backup includes ${files} photo and picture file(s), about ${formatBytes(extraBytes)} more than a ` +
+    'backup without them, so the file will be much larger.' +
+    (leftOut > 0 ? ` ${leftOut} file(s) are not on this iPad and are left out.` : '') +
+    `\n\n${INCLUDE_PHOTOS_PRIVACY_NOTE}`
+  )
 }
 
 /**
@@ -316,9 +447,44 @@ export async function backupFlow(deps: BackupDeps): Promise<boolean> {
     // Never hand out a backup this app would refuse to restore.
     await assertRestorable(d, exported, text)
     const nulled = exported.nulledReferences
+    const tables = exported.backup.tables
     exported = null
     if (nulled > 0) await deps.alert('Some broken links were left out', backupNulledMessage(nulled))
-    const uri = deps.writeFile(backupFileName(now), text)
+
+    let uri: string
+    if (deps.includePhotos) {
+      const { archive, confirm } = deps
+      if (!archive || !confirm) throw new Error('Backups with photos are not available here.')
+      const { io, paths } = archive
+      const photos = photoFilesOf(tables, io, paths)
+      const jsonBytes = utf8Length(text)
+      const total = archiveBytes(jsonBytes, photos.files)
+      if (total > MAX_ARCHIVE_BYTES) {
+        throw new BackupError(
+          `This backup with photos would be too large (about ${formatBytes(total)}). Turn off Include photos, or ` +
+            'delete photos or videos you no longer need, then try again.'
+        )
+      }
+      // The archive and, while it is written, the JSON copy.
+      if (!hasRoomFor(io, total + jsonBytes)) throw new BackupError(notEnoughSpaceMessage(total + jsonBytes))
+      const ok = await confirm(
+        'Back up with photos?',
+        includePhotosConfirmMessage(photos.files.length, photoBytes(photos.files), photos.missing + photos.skipped),
+        'Back up'
+      )
+      if (!ok) return false
+      uri = joinUri(paths.cache, archiveFileName(now))
+      await writeBackupArchive(io, {
+        archiveUri: uri,
+        jsonUri: joinUri(paths.cache, ARCHIVE_JSON_TEMP),
+        text,
+        files: photos.files,
+        mtime: Math.floor(now.getTime() / 1000),
+        tick: archive.tick,
+      })
+    } else {
+      uri = deps.writeFile(backupFileName(now), text)
+    }
     text = null
     let shared: boolean
     try {
