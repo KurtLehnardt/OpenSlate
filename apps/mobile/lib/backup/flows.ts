@@ -61,9 +61,15 @@ import {
 import { BACKUP_BUSY_TITLE, backupBusyMessage, currentBackupJob, endBackupJob, tryStartBackupJob, type BackupJob } from './busy'
 import { ADMIN_ACCESS_EXPIRED_MESSAGE, ADMIN_ACCESS_EXPIRED_TITLE, isAdminMember } from '../pin-guard'
 
+export type ConfirmStyle = 'destructive' | 'default'
+
 export interface FlowUi {
-  /** Two-button confirmation; resolves true for the destructive button. */
-  confirm(title: string, message: string, confirmText: string): Promise<boolean>
+  /**
+   * Two-button confirmation; resolves true for the confirm button. `style`
+   * is how that button looks: 'destructive' (red, the default, for actions
+   * that replace or delete data) or 'default'.
+   */
+  confirm(title: string, message: string, confirmText: string, style?: ConfirmStyle): Promise<boolean>
   /** Resolves once dismissed. */
   alert(title: string, message: string): Promise<void>
 }
@@ -457,12 +463,17 @@ export const INCLUDE_PHOTOS_PRIVACY_NOTE =
   'A backup with photos holds your private family pictures. Keep the file somewhere safe and share it only with ' +
   'people you trust.'
 
-/** The confirmation before a backup with photos: what it adds, and the privacy note. */
-export function includePhotosConfirmMessage(files: number, extraBytes: number, leftOut: number): string {
+/** The confirmation before a backup with photos: what it adds, what is left out, and the privacy note. */
+export function includePhotosConfirmMessage(
+  files: number,
+  extraBytes: number,
+  left: { missing: number; skipped: number } = { missing: 0, skipped: 0 }
+): string {
   return (
     `This backup includes ${files} photo and picture file(s), about ${formatBytes(extraBytes)} more than a ` +
     'backup without them, so the file will be much larger.' +
-    (leftOut > 0 ? ` ${leftOut} file(s) are not on this iPad and are left out.` : '') +
+    (left.missing > 0 ? ` ${left.missing} file(s) are not on this iPad and are left out.` : '') +
+    (left.skipped > 0 ? ` ${left.skipped} file(s) have names too long for a backup and are left out.` : '') +
     `\n\n${INCLUDE_PHOTOS_PRIVACY_NOTE}`
   )
 }
@@ -517,8 +528,9 @@ async function backupUnlocked(deps: BackupDeps): Promise<boolean> {
       if (!hasRoomFor(io, total + jsonBytes)) throw new BackupError(notEnoughSpaceMessage(total + jsonBytes))
       const ok = await confirm(
         'Back up with photos?',
-        includePhotosConfirmMessage(photos.files.length, photoBytes(photos.files), photos.missing + photos.skipped),
-        'Back up'
+        includePhotosConfirmMessage(photos.files.length, photoBytes(photos.files), photos),
+        'Back up',
+        'default'
       )
       if (!ok) return false
       io.makeDir(paths.cache)

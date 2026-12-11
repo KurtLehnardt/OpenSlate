@@ -20,14 +20,14 @@ import { logError } from '../../lib/logger'
 import { cancelScheduledNotifications } from '../../hooks/useNotificationScheduler'
 
 export const appUi: FlowUi = {
-  confirm: (title, message, confirmText) =>
+  confirm: (title, message, confirmText, style = 'destructive') =>
     new Promise((resolve) => {
       Alert.alert(
         title,
         message,
         [
           { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
-          { text: confirmText, style: 'destructive', onPress: () => resolve(true) },
+          { text: confirmText, style, onPress: () => resolve(true) },
         ],
         { cancelable: true, onDismiss: () => resolve(false) }
       )

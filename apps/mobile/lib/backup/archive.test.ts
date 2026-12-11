@@ -71,7 +71,7 @@ function ui(confirm: boolean[] = [true]) {
   const log: string[] = []
   return {
     log,
-    confirm: vi.fn(async (title: string, _message?: string, _confirmText?: string) => {
+    confirm: vi.fn(async (title: string, _message?: string, _confirmText?: string, _style?: string) => {
       log.push(`confirm:${title}`)
       return answers.shift() ?? false
     }),
@@ -241,8 +241,22 @@ describe('size estimate', () => {
     expect(message).toMatch(/1 photo and picture file\(s\), about 3 MB more/)
     expect(message).toMatch(/much larger/)
     expect(message).toContain(INCLUDE_PHOTOS_PRIVACY_NOTE)
+    expect(u.confirm.mock.calls[0][2]).toBe('Back up')
+    expect(u.confirm.mock.calls[0][3]).toBe('default') // not a red, destructive button
     expect(srcIo.filesUnder(P.cache)).toEqual([])
     expect(await kvGet(src, KV_KEYS.lastBackupAt)).toBeNull()
+  })
+
+  it('counts files missing from the device apart from names too long for the archive', async () => {
+    const long = `${'a'.repeat(105)}.jpg`
+    await seed(src, { photos: ['a.jpg', 'gone.jpg', long] })
+    srcIo.put(`${P.photos}/a.jpg`, bytesOf(10, 1))
+    srcIo.put(`${P.photos}/${long}`, bytesOf(10, 2))
+    const { ui: u } = await runBackup({ includePhotos: true, confirm: [false] })
+    const message = String(u.confirm.mock.calls[0][1])
+    expect(message).toMatch(/includes 1 photo and picture file\(s\)/)
+    expect(message).toMatch(/ 1 file\(s\) are not on this iPad and are left out\./)
+    expect(message).toMatch(/ 1 file\(s\) have names too long for a backup and are left out\./)
   })
 
   it('refuses before writing anything when the device lacks the free space', async () => {
