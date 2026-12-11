@@ -28,7 +28,7 @@ const lora = localFont({
 const dmSans = localFont({
   src: "../fonts/DMSans-latin-wght-normal.woff2",
   variable: "--font-dm-sans",
-  weight: "300 700",
+  weight: "100 1000",
   style: "normal",
   display: "swap",
   fallback: ["system-ui", "arial"],
