@@ -19,7 +19,10 @@ import { useContentStyle } from '../../components/layout/ScreenContainer';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
 import { sidePadding } from '../../lib/layout';
 import { GROCERIES_LIST_NAME, groceriesTarget } from '../../lib/list-types';
-import type { Recipe, RecipeIngredient } from '@skylite/shared';
+import type { RecipeIngredient } from '@skylite/shared';
+import type { RecipeRecord } from '../../lib/db/rows';
+import { isValidSourceUrl, sourceUrlHost } from '../../lib/recipe-source-url';
+import { openSourceUrl } from '../../lib/open-source-url';
 
 export default function RecipeDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -37,7 +40,7 @@ export default function RecipeDetailScreen() {
 
   const { data: recipe, isLoading } = useQuery({
     queryKey: ['recipe', id],
-    queryFn: async (): Promise<Recipe | null> => {
+    queryFn: async (): Promise<RecipeRecord | null> => {
       if (!id) return null;
       const repos = await getRepos();
       return repos.recipes.get(id);
@@ -203,6 +206,29 @@ export default function RecipeDetailScreen() {
       <ScrollView style={styles.scroll} contentContainerStyle={[contentStyle, styles.scrollContent]}>
         {recipe.description && <Text style={styles.description}>{recipe.description}</Text>}
 
+        {recipe.source_url ? (
+          isValidSourceUrl(recipe.source_url) ? (
+            <TouchableOpacity
+              style={styles.sourceRow}
+              onPress={() => void openSourceUrl(recipe.source_url)}
+              accessibilityRole="link"
+              accessibilityLabel={`Source: ${sourceUrlHost(recipe.source_url)}`}
+              accessibilityHint="Opens the recipe's web page in the browser"
+            >
+              <Text style={styles.sourceLabel}>Source: </Text>
+              <Text style={[styles.sourceLink, { color: accent }]} numberOfLines={1}>
+                {sourceUrlHost(recipe.source_url)}
+              </Text>
+            </TouchableOpacity>
+          ) : (
+            // A stored link the app no longer opens (only possible through a
+            // restored backup): shown as text, never handed to a browser.
+            <Text style={styles.sourceLabel} selectable numberOfLines={2}>
+              Source: {recipe.source_url}
+            </Text>
+          )
+        ) : null}
+
         {recipe.tags && recipe.tags.length > 0 && (
           <View style={styles.tagsRow}>
             {recipe.tags.map((tag) => (
@@ -326,6 +352,22 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     color: colors.textSecondary,
     lineHeight: 22,
     marginBottom: 12,
+  },
+  sourceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 44,
+    marginBottom: 8,
+  },
+  sourceLabel: {
+    fontSize: 15,
+    color: colors.textSecondary,
+  },
+  sourceLink: {
+    fontSize: 15,
+    fontWeight: '600',
+    textDecorationLine: 'underline',
+    flexShrink: 1,
   },
   tagsRow: {
     flexDirection: 'row',

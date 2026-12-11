@@ -44,7 +44,7 @@ describe('isValidSourceUrl', () => {
     ['NUL', 'https://example.com/\u0000x'],
     ['DEL', 'https://example.com/\u007f'],
     ['C1 control', 'https://example.com/\u0085'],
-    ['line separator', 'https://example.com/ '],
+    ['line separator', 'https://example.com/\u2028'],
     ['too long', at(MAX_SOURCE_URL_CHARS + 1)],
   ])('refuses %s', (_label, u) => {
     expect(isValidSourceUrl(u)).toBe(false)

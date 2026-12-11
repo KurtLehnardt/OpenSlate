@@ -259,3 +259,27 @@ describe('recipes repo: source_url (v6)', () => {
     expect(await log('recipes')).toEqual([])
   })
 })
+
+describe('web-link import writes recipes.source_url (#148)', () => {
+  it('saves the page address to the column, not the description, as the review form does', async () => {
+    const { extractRecipeFromHtml, isWebExtractError } = await import('@skylite/shared')
+    const { draftFromWeb } = await import('../../recipe-import/web-draft')
+    const { checkSourceUrl } = await import('../../recipe-source-url')
+    const page = `<script type="application/ld+json">{"@type":"Recipe","name":"Vegan Chili","description":"Smoky.","recipeIngredient":["2 cans beans"],"recipeInstructions":["Simmer."]}</script>`
+    const web = extractRecipeFromHtml(page, 'https://chili.example.com/vegan-chili')
+    if (isWebExtractError(web)) throw new Error(web.error)
+    const draft = draftFromWeb(web)
+    // What app/recipe/new.tsx handleSave sends for the draft.
+    const link = checkSourceUrl(draft.sourceUrl ?? '')
+    if (!link.ok) throw new Error(link.message)
+    const r = await repos.recipes.create({
+      household_id: 'h1',
+      title: draft.title,
+      description: draft.description || null,
+      source: 'imported',
+      source_url: link.value,
+    })
+    const row = await db.get<{ description: string; source_url: string }>('SELECT description, source_url FROM recipes WHERE id = ?', [r.id])
+    expect(row).toEqual({ description: 'Smoky.', source_url: 'https://chili.example.com/vegan-chili' })
+  })
+})

@@ -127,4 +127,11 @@ describe('formHasContent', () => {
     expect(formHasContent({ ...empty, instructions: 'Stir' })).toBe(true)
     expect(formHasContent({ ...empty, tags: ['Dinner'] })).toBe(true)
   })
+  it('counts a source link, but not a blank one', () => {
+    expect(formHasContent({ ...empty, sourceUrl: 'https://a.example.com/' })).toBe(true)
+    expect(formHasContent({ ...empty, sourceUrl: '  ' })).toBe(false)
+  })
+  it('a pasted text draft has no source link', () => {
+    expect(draftFromText('Toast\n\nIngredients\n1 slice bread\n\nSteps\nToast it.').sourceUrl).toBeUndefined()
+  })
 })

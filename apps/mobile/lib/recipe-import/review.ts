@@ -5,8 +5,8 @@
  * The form keeps ingredients as one editable line each, so the raw lines go in
  * unchanged. Lines the ingredient parser could not split are listed so the user
  * can check them. The form has no servings or time fields, so those go into the
- * description line. There is no source link: recipes has no source_url column
- * until R2 (#148).
+ * description line. Pasted text has no source link; the web-link importer
+ * fills `sourceUrl` (recipes.source_url, schema v6).
  */
 import { parseRecipeText, suggestTags, type ParsedRecipeText } from '@skylite/shared'
 
@@ -27,6 +27,8 @@ export interface ImportDraft {
   empty: boolean
   /** Extra sentences for the review screen (a web import says how it read the page). */
   notices?: string[]
+  /** The page the recipe came from (an http(s) link), saved to recipes.source_url. */
+  sourceUrl?: string
 }
 
 /** Short notice shown on the review screen when the parser cut the text. */
@@ -89,6 +91,7 @@ export function stillUnparsed(unparsedLines: readonly string[], ingredientsText:
 export function formHasContent(f: {
   title: string
   description: string
+  sourceUrl?: string
   ingredients: string
   instructions: string
   tags: readonly string[]
@@ -96,6 +99,7 @@ export function formHasContent(f: {
   return (
     f.title.trim() !== '' ||
     f.description.trim() !== '' ||
+    (f.sourceUrl ?? '').trim() !== '' ||
     f.ingredients.trim() !== '' ||
     f.instructions.trim() !== '' ||
     f.tags.length > 0
