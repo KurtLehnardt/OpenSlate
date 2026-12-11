@@ -724,13 +724,15 @@ ALTER TABLE recipes ADD COLUMN source_url TEXT
 /**
  * The address rule of the v6 back-fill, frozen with the step (do not import
  * the app's validator here: a later change to it must not change what this
- * shipped step does). http(s), a host, no whitespace or control characters,
- * no user name or password, at most 2048 characters.
+ * shipped step does). http(s), a host, no whitespace, no C0 or C1 control
+ * characters, no user name or password, at most 2048 characters. Every value
+ * it admits also passes the app's isValidSourceUrl (a test checks), so a
+ * back-filled link is never refused when the recipe is saved again.
  */
 const V6_SOURCE_LINE = /(?:^|\n)Source: ([^\n]*)$/
 const V6_URL = /^https?:\/\/[^\s/?#@\\]+(?:[/?#][^\s]*)?$/i
 // eslint-disable-next-line no-control-regex
-const V6_CONTROL = /[\u0000-\u001f\u007f]/
+const V6_CONTROL = /[\u0000-\u001f\u007f-\u009f]/
 
 /** The address on a description's last `Source: ` line, or null. Exported for tests only. */
 export function v6SourceFromDescription(description: unknown): string | null {
@@ -749,7 +751,16 @@ async function runV6(t: Driver): Promise<void> {
   )
   for (const r of rows) {
     const url = v6SourceFromDescription(r.description)
-    if (url !== null) await t.run('UPDATE recipes SET source_url = ? WHERE id = ?', [url, r.id])
+    // The WHERE repeats the column CHECK, so a value it would refuse is
+    // skipped (the row keeps NULL) instead of aborting the step and leaving
+    // the device stuck at v5 on every launch.
+    if (url !== null) {
+      await t.run(
+        `UPDATE recipes SET source_url = ? WHERE id = ? AND length(?) BETWEEN 1 AND 2048
+           AND (lower(substr(?, 1, 7)) = 'http://' OR lower(substr(?, 1, 8)) = 'https://')`,
+        [url, r.id, url, url, url]
+      )
+    }
   }
   // recipes gained a column: regenerate its triggers so the guard covers source_url.
   await installSyncTriggers(t, 'recipes')

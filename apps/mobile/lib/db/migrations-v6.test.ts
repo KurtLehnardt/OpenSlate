@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Driver } from './driver'
 import { MIGRATIONS, SCHEMA_VERSION, runMigrations, v6SourceFromDescription, type Migration } from './migrations'
 import { openNodeDriver } from './testing/node-driver'
+import { isValidSourceUrl } from '../recipe-source-url'
 import {
   V5_SCHEMA,
   V6_SCHEMA,
@@ -117,6 +118,9 @@ const RECIPES: { id: string; description: string | null; source?: string; expect
   { id: 'r9', description: 'Source: https://example.com/a b', expected: null },
   // Too long for the column.
   { id: 'r10', description: `Source: https://example.com/${'a'.repeat(2048)}`, expected: null },
+  // C1 control characters (NEL, APC): never back-filled, the app would refuse them on Save.
+  { id: 'r16', description: 'Source: https://example.com/a\u0085b', expected: null },
+  { id: 'r17', description: 'Source: https://example.com/a\u009f', expected: null },
   // Different spelling of the prefix: not what #204 wrote.
   { id: 'r11', description: 'source: https://example.com/r', expected: null },
   // No description at all, an empty one, and a plain one.
@@ -469,8 +473,38 @@ describe('v6SourceFromDescription (the frozen back-fill rule)', () => {
     for (const v of [undefined, 1, {}, ['Source: https://a.example.com']]) expect(v6SourceFromDescription(v)).toBeNull()
   })
 
-  it('refuses control characters, NUL included', () => {
-    expect(v6SourceFromDescription('Source: https://a.example.com/\u0000x')).toBeNull()
-    expect(v6SourceFromDescription('Source: https://a.example.com/\u0007')).toBeNull()
+  it('refuses C0 and C1 control characters, NUL included', () => {
+    for (const c of ['\u0000', '\u0007', '\u001f', '\u007f', '\u0080', '\u0085', '\u009f']) {
+      expect(v6SourceFromDescription(`Source: https://a.example.com/x${c}y`), JSON.stringify(c)).toBeNull()
+    }
+    // U+00A0 is whitespace to the rule; U+00A1 is an ordinary character.
+    expect(v6SourceFromDescription('Source: https://a.example.com/x\u00a0y')).toBeNull()
+    expect(v6SourceFromDescription('Source: https://a.example.com/x\u00a1y')).toBe('https://a.example.com/x\u00a1y')
+  })
+
+  it('every value it back-fills passes the app rule, so a back-filled recipe always saves again', () => {
+    // Deterministic fuzz: random characters around a valid prefix, with every
+    // code unit class that either rule treats specially.
+    const alphabet = [
+      'a', 'Z', '0', '/', '?', '#', '@', '\\', ':', '%', '.', '-', ' ', '\t', '\n', '\r', '\u0000', '\u0007', '\u007f',
+      '\u0080', '\u0085', '\u009f', '\u00a0', '\u00a1', '\u2028', '\u2029', '\u3000', '\ufeff', '\u200b', 'é', '😀', '\ud800',
+    ]
+    let seed = 148
+    const rand = (n: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648
+      return seed % n
+    }
+    let admitted = 0
+    for (let i = 0; i < 20000; i++) {
+      let tail = ''
+      for (let k = rand(12); k > 0; k--) tail += alphabet[rand(alphabet.length)]
+      const scheme = ['https://', 'http://', 'HTTPS://', 'ftp://', ''][rand(5)]
+      const host = ['a.example.com', '', 'user@a.example.com', 'a b'][rand(4)]
+      const url = v6SourceFromDescription(`Notes\nSource: ${scheme}${host}${tail}`)
+      if (url === null) continue
+      admitted++
+      expect(isValidSourceUrl(url), JSON.stringify(url)).toBe(true)
+    }
+    expect(admitted).toBeGreaterThan(1000)
   })
 })

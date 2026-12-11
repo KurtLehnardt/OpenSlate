@@ -1842,6 +1842,13 @@ describe('schema v6 backups (recipes.source_url)', () => {
     expect(BACKUP_UPGRADES[6](tables)).toEqual(tables)
     expect(BACKUP_UPGRADES[6]({})).toEqual({})
     // Every row without the column gets it, so all rows keep one shape.
+    // C1 control characters are not back-filled (the same frozen rule as the migration).
+    expect(BACKUP_UPGRADES[6]({ recipes: [{ id: 'e', description: 'Source: https://a.example.com/\u0085' }, { id: 'f', description: 'Source: https://a.example.com/\u009f' }] })).toEqual({
+      recipes: [
+        { id: 'e', description: 'Source: https://a.example.com/\u0085', source_url: null },
+        { id: 'f', description: 'Source: https://a.example.com/\u009f', source_url: null },
+      ],
+    })
     expect(BACKUP_UPGRADES[6]({ recipes: [{ id: 'b', description: IMPORTED }, { id: 'c', description: 'x' }, { id: 'd' }] })).toEqual({
       recipes: [
         { id: 'b', description: IMPORTED, source_url: LINK },
