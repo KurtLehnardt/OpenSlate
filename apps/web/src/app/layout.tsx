@@ -5,16 +5,6 @@ import { ServiceWorkerRegister } from "@/components/pwa/service-worker-register"
 import { InstallPrompt } from "@/components/pwa/install-prompt";
 import { Toaster } from "@/components/ui/sonner";
 
-const geistSans = localFont({
-  src: "../fonts/Geist-latin-wght-normal.woff2",
-  variable: "--font-geist-sans",
-  weight: "100 900",
-  style: "normal",
-  display: "swap",
-  fallback: ["system-ui", "arial"],
-  adjustFontFallback: "Arial",
-});
-
 const geistMono = localFont({
   src: "../fonts/GeistMono-latin-wght-normal.woff2",
   variable: "--font-geist-mono",
@@ -27,7 +17,7 @@ const geistMono = localFont({
 
 const lora = localFont({
   src: "../fonts/Lora-latin-wght-normal.woff2",
-  variable: "--font-heading",
+  variable: "--font-lora",
   weight: "400 700",
   style: "normal",
   display: "swap",
@@ -37,8 +27,8 @@ const lora = localFont({
 
 const dmSans = localFont({
   src: "../fonts/DMSans-latin-wght-normal.woff2",
-  variable: "--font-body",
-  weight: "300 700",
+  variable: "--font-dm-sans",
+  weight: "100 1000",
   style: "normal",
   display: "swap",
   fallback: ["system-ui", "arial"],
@@ -62,7 +52,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html
+      lang="en"
+      suppressHydrationWarning
+      className={`${geistMono.variable} ${lora.variable} ${dmSans.variable}`}
+    >
       <head>
         <link rel="manifest" href="/manifest.json" />
         <meta name="theme-color" content="#3B82F6" />
@@ -71,9 +65,7 @@ export default function RootLayout({
         <meta name="mobile-web-app-capable" content="yes" />
         <link rel="stylesheet" href="/themes.css" />
       </head>
-      <body
-        className={`${geistSans.variable} ${geistMono.variable} ${lora.variable} ${dmSans.variable} antialiased`}
-      >
+      <body className="antialiased">
         <script dangerouslySetInnerHTML={{ __html: `
   (function() {
     try {
