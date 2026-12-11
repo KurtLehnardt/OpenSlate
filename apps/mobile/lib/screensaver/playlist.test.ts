@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { MediaRecord } from '../db/rows'
-import { buildPlaylist, firstPlayable, reconcileStart, selectPhotos, shuffleKey, type PlaylistEntry } from './playlist'
+import { buildPlaylist, firstPlayable, firstPlayableAfter, passSeed, reconcileStart, selectPhotos, shuffleKey, type PlaylistEntry } from './playlist'
 
 const media = (id: string, album: string | null, over: Partial<MediaRecord> = {}): MediaRecord => ({
   id,
@@ -159,5 +159,32 @@ describe('firstPlayable', () => {
   it('tolerates an out-of-range or negative start', () => {
     expect(firstPlayable(list, 7, files(['a', 'b', 'c']))?.index).toBe(1)
     expect(firstPlayable(list, -1, files(['a', 'b', 'c']))?.index).toBe(2)
+  })
+})
+
+describe('passSeed', () => {
+  it('pass 0 is the seed itself, later passes differ from it and from each other', () => {
+    expect(passSeed(123, 0)).toBe(123)
+    const seeds = new Set([0, 1, 2, 3, 4, 5].map((p) => passSeed(123, p)))
+    expect(seeds.size).toBe(6)
+  })
+
+  it('is deterministic', () => {
+    expect(passSeed(9, 4)).toBe(passSeed(9, 4))
+  })
+})
+
+describe('firstPlayableAfter', () => {
+  const list = ['a', 'b', 'c'].map(entry)
+  const all = (e: PlaylistEntry) => `file:///${e.fileName}`
+
+  it('finds the first playable entry from the index to the end, and does not wrap', () => {
+    expect(firstPlayableAfter(list, 1, all)).toEqual({ index: 1, uri: 'file:///b.jpg' })
+    expect(firstPlayableAfter(list, 3, all)).toBeNull()
+    expect(firstPlayableAfter(list, 2, (e) => (e.id === 'c' ? null : all(e)))).toBeNull()
+  })
+
+  it('skips failed ids', () => {
+    expect(firstPlayableAfter(list, 0, all, new Set(['a', 'b']))).toEqual({ index: 2, uri: 'file:///c.jpg' })
   })
 })

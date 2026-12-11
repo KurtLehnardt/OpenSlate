@@ -1,13 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PlaylistEntry } from './playlist'
-import { MIN_INTERVAL_MS, createSlideshow, type Slideshow } from './slideshow'
+import { buildPlaylist, passSeed } from './playlist'
+import { MIN_INTERVAL_MS, createSlideshow, type Arrange, type Slideshow, type SlideshowOptions } from './slideshow'
 
 const entry = (id: string, caption: string | null = null): PlaylistEntry => ({ id, fileName: `${id}.jpg`, caption })
 const list = (...ids: string[]) => ids.map((i) => entry(i))
 
 let missing: Set<string>
 const resolveUri = (e: PlaylistEntry) => (missing.has(e.id) ? null : `file:///${e.fileName}`)
-const make = (intervalMs = 10_000): Slideshow => createSlideshow({ resolveUri }, intervalMs)
+const make = (intervalMs = 10_000, arrange?: Arrange, options?: SlideshowOptions): Slideshow =>
+  createSlideshow({ resolveUri, arrange }, intervalMs, options)
 const cur = (s: Slideshow) => s.getSnapshot().current?.id ?? null
 const nxt = (s: Slideshow) => s.getSnapshot().next?.id ?? null
 
@@ -335,5 +337,118 @@ describe('long run (a wall iPad all night)', () => {
       vi.advanceTimersByTime(7_000)
       expect(vi.getTimerCount()).toBe(1)
     }
+  })
+})
+
+describe('a new order each pass (shuffle)', () => {
+  const shuffled: Arrange = (entries, pass) => buildPlaylist(entries, { shuffle: true, seed: passSeed(7, pass) })
+  const photos = Array.from({ length: 12 }, (_, i) => entry(`p${i}`))
+
+  /** The ids shown over `passes` full passes. */
+  const play = (s: Slideshow, passes: number): string[] => {
+    const seen: string[] = []
+    for (let i = 0; i < passes * photos.length; i++) {
+      seen.push(cur(s) as string)
+      vi.advanceTimersByTime(10_000)
+    }
+    return seen
+  }
+
+  it('every pass shows every photo once, in an order that differs from the previous pass', () => {
+    const s = make(10_000, shuffled)
+    s.setEntries(photos)
+    s.start()
+    const seen = play(s, 3)
+    const passes = [seen.slice(0, 12), seen.slice(12, 24), seen.slice(24, 36)]
+    for (const p of passes) expect([...p].sort()).toEqual(photos.map((e) => e.id).sort())
+    expect(passes[1]).not.toEqual(passes[0])
+    expect(passes[2]).not.toEqual(passes[1])
+  })
+
+  it('each pass is the order its own seed gives', () => {
+    const s = make(10_000, shuffled)
+    s.setEntries(photos)
+    s.start()
+    const seen = play(s, 2)
+    expect(seen.slice(12)).toEqual(shuffled(photos, 1).map((e) => e.id))
+    expect(seen.slice(0, 12)).toEqual(shuffled(photos, 0).map((e) => e.id))
+  })
+
+  it('the photo that ends a pass is never shown twice in a row', () => {
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      const arr: Arrange = (e, pass) => buildPlaylist(e, { shuffle: true, seed: passSeed(seed, pass) })
+      const two = [entry('a'), entry('b')]
+      const s = make(10_000, arr)
+      s.setEntries(two)
+      s.start()
+      let prev = cur(s)
+      for (let i = 0; i < 20; i++) {
+        vi.advanceTimersByTime(10_000)
+        expect(cur(s)).not.toBe(prev)
+        prev = cur(s)
+      }
+    }
+  })
+
+  it('the last photo of a pass prepares the first of the next pass', () => {
+    const s = make(10_000, shuffled)
+    s.setEntries(photos)
+    s.start()
+    play(s, 1) // now on the first photo of pass 1
+    expect(cur(s)).toBe(shuffled(photos, 1)[0].id)
+    vi.advanceTimersByTime(10_000 * 10)
+    // on the last photo of pass 1
+    expect(cur(s)).toBe(shuffled(photos, 1)[10].id)
+    vi.advanceTimersByTime(10_000)
+    expect(cur(s)).toBe(shuffled(photos, 1)[11].id)
+    expect(nxt(s)).toBe(shuffled(photos, 2)[0].id)
+  })
+
+  it('stays on one timer across many passes', () => {
+    const s = make(10_000, shuffled)
+    s.setEntries(photos)
+    s.start()
+    for (let i = 0; i < 12 * 20; i++) {
+      vi.advanceTimersByTime(10_000)
+      expect(vi.getTimerCount()).toBe(1)
+    }
+  })
+
+  it('changing the arrangement keeps the photo on screen', () => {
+    const s = make(10_000)
+    s.setEntries(photos)
+    s.start()
+    vi.advanceTimersByTime(30_000)
+    const showing = cur(s)
+    s.setArrange(shuffled)
+    expect(cur(s)).toBe(showing)
+  })
+})
+
+describe('resume (shuffle off)', () => {
+  it('starts at the photo that was showing last time when it is still there', () => {
+    const s = make(10_000, undefined, { startId: 'c' })
+    s.setEntries(list('a', 'b', 'c', 'd'))
+    s.start()
+    expect([cur(s), nxt(s)]).toEqual(['c', 'd'])
+  })
+
+  it('starts at the beginning when that photo is gone', () => {
+    const s = make(10_000, undefined, { startId: 'zzz' })
+    s.setEntries(list('a', 'b'))
+    s.start()
+    expect(cur(s)).toBe('a')
+  })
+
+  it('waits for the first non-empty list, and then only uses it once', () => {
+    const s = make(10_000, undefined, { startId: 'b' })
+    s.setEntries([])
+    s.start()
+    expect(cur(s)).toBeNull()
+    s.setEntries(list('a', 'b', 'c'))
+    expect(cur(s)).toBe('b')
+    vi.advanceTimersByTime(10_000)
+    s.setEntries(list('a', 'b', 'c')) // an unrelated change later does not jump back
+    expect(cur(s)).toBe('c')
   })
 })

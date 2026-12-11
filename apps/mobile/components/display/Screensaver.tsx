@@ -15,6 +15,7 @@ import {
   PHOTO_SCRIM_OPACITY,
 } from '../../lib/screensaver/legibility'
 import { clockGlideMs, crossfadeMs, effectiveIntervalMs } from '../../lib/screensaver/motion'
+import { slideshowResume } from '../../lib/screensaver/resume'
 import { SCREENSAVER_MODAL_PROPS, overlayAnnouncement } from '../../lib/screensaver/overlay'
 import type { ScreensaverSettings } from '../../lib/screensaver/settings'
 import { SlideshowLayers } from './SlideshowLayers'
@@ -199,10 +200,16 @@ interface PhotoBackdropProps {
 /** The photo layers and the scrim. Renders nothing while no photo can play (the clock then shows alone on black). */
 function PhotoBackdrop({ settings, reduceMotion, onState }: PhotoBackdropProps) {
   const { colors } = useAppTheme()
-  const { entries } = useScreensaverPlaylist(settings)
-  const { current, next, reportFailed } = useSlideshow(entries, effectiveIntervalMs(settings.intervalSeconds, reduceMotion))
+  const { entries, arrange } = useScreensaverPlaylist(settings)
+  // Read once, when the overlay appears: with shuffle off it resumes where it stopped last time.
+  const [startId] = useState(() => slideshowResume.startId(settings.shuffle))
+  const { current, next, reportFailed } = useSlideshow(entries, arrange, effectiveIntervalMs(settings.intervalSeconds, reduceMotion), startId)
   const caption = current?.caption ?? null
   const has = current !== null
+  const currentId = current?.id ?? null
+  useEffect(() => {
+    slideshowResume.shown(currentId, settings.shuffle)
+  }, [currentId, settings.shuffle])
   useEffect(() => {
     onState(has, caption)
     // onState is recreated each render; only the values matter.

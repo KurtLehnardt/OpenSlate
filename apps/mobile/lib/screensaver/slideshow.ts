@@ -13,10 +13,15 @@
  *  - the snapshot object only changes when the photo on screen or the next
  *    one changes.
  *
+ * Order: `entries` come in unarranged and `arrange(entries, pass)` puts them
+ * in the order of one pass (identity for album order; a seeded shuffle with a
+ * new seed per pass for shuffle). When a pass ends, the next photo is the first
+ * of the NEXT pass's order, so the same sequence never repeats all night.
+ *
  * Only the NEXT photo is ever prepared (the view decodes it hidden, at screen
  * size) so the crossfade has nothing to wait for.
  */
-import { firstPlayable, reconcileStart, type PlaylistEntry } from './playlist'
+import { firstPlayable, firstPlayableAfter, reconcileStart, type PlaylistEntry } from './playlist'
 
 export interface Slide {
   id: string
@@ -36,10 +41,20 @@ export interface SlideshowTimers {
   clearTimeout: (handle: unknown) => void
 }
 
+/** The order of one pass over the photos. */
+export type Arrange = (entries: readonly PlaylistEntry[], pass: number) => readonly PlaylistEntry[]
+
 export interface SlideshowDeps {
   /** The local uri of an entry's file, or null when the file is missing. */
   resolveUri: (entry: PlaylistEntry) => string | null
+  /** The order of pass `pass` (0, 1, 2, ...). Defaults to the order given, every pass. */
+  arrange?: Arrange
   timers?: SlideshowTimers
+}
+
+export interface SlideshowOptions {
+  /** Start at this photo when the first (non-empty) playlist arrives and it is in it: resume where it stopped. */
+  startId?: string | null
 }
 
 export interface Slideshow {
@@ -47,6 +62,8 @@ export interface Slideshow {
   getSnapshot: () => SlideshowSnapshot
   /** Replace the playlist. The photo on screen stays when it is still in it. */
   setEntries: (entries: readonly PlaylistEntry[]) => void
+  /** Change how a pass is ordered (shuffle on or off). The photo on screen stays when it is still in the list. */
+  setArrange: (arrange: Arrange) => void
   setIntervalMs: (ms: number) => void
   /** Begin (or continue) advancing. Idempotent. */
   start: () => void
@@ -65,16 +82,28 @@ export const MIN_INTERVAL_MS = 1000
 
 const EMPTY: SlideshowSnapshot = { current: null, next: null }
 
+const identity: Arrange = (entries) => entries
+
 const defaultTimers: SlideshowTimers = {
   setTimeout: (fn, ms) => setTimeout(fn, ms),
   clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
 }
 
-export function createSlideshow(deps: SlideshowDeps, initialIntervalMs: number): Slideshow {
+/** Where the next photo is: in this pass at `index`, or at the start of the next pass (`order`). */
+interface NextRef {
+  index: number
+  order: readonly PlaylistEntry[] | null
+}
+
+export function createSlideshow(deps: SlideshowDeps, initialIntervalMs: number, options: SlideshowOptions = {}): Slideshow {
   const timers = deps.timers ?? defaultTimers
   const listeners = new Set<() => void>()
 
+  let arrange: Arrange = deps.arrange ?? identity
+  let base: readonly PlaylistEntry[] = []
   let entries: readonly PlaylistEntry[] = []
+  let pass = 0
+  let startId = options.startId ?? null
   let intervalMs = Math.max(MIN_INTERVAL_MS, initialIntervalMs)
   let cursor = 0
   let failed = new Set<string>()
@@ -82,24 +111,49 @@ export function createSlideshow(deps: SlideshowDeps, initialIntervalMs: number):
   let paused = false
   let handle: unknown = null
   let snapshot: SlideshowSnapshot = EMPTY
+  let nextRef: NextRef | null = null
+  // The next pass's order, kept so the end of a pass does not sort again on every refresh.
+  let nextOrder: { pass: number; base: readonly PlaylistEntry[]; order: readonly PlaylistEntry[] } | null = null
 
   const emit = () => {
     for (const l of [...listeners]) l()
   }
 
-  const toSlide = (index: number, uri: string): Slide => {
-    const e = entries[index]
+  const slideOf = (list: readonly PlaylistEntry[], index: number, uri: string): Slide => {
+    const e = list[index]
     return { id: e.id, uri, caption: e.caption }
+  }
+
+  const orderOfNextPass = (): readonly PlaylistEntry[] => {
+    if (!nextOrder || nextOrder.pass !== pass + 1 || nextOrder.base !== base) {
+      nextOrder = { pass: pass + 1, base, order: arrange(base, pass + 1) }
+    }
+    return nextOrder.order
   }
 
   /** Recompute current and next from the cursor; notify only when either changed. */
   function refresh(): void {
     const cur = firstPlayable(entries, cursor, deps.resolveUri, failed)
     let next: SlideshowSnapshot = EMPTY
+    nextRef = null
     if (cur) {
       cursor = cur.index
-      const nxt = firstPlayable(entries, cur.index + 1, deps.resolveUri, new Set([...failed, entries[cur.index].id]))
-      next = { current: toSlide(cur.index, cur.uri), next: nxt ? toSlide(nxt.index, nxt.uri) : null }
+      const curId = entries[cur.index].id
+      let nextSlide: Slide | null = null
+      const inPass = firstPlayableAfter(entries, cur.index + 1, deps.resolveUri, failed)
+      if (inPass) {
+        nextRef = { index: inPass.index, order: null }
+        nextSlide = slideOf(entries, inPass.index, inPass.uri)
+      } else {
+        // The pass is over: the next photo opens the next pass, in its own order (never the photo already showing).
+        const order = orderOfNextPass()
+        const first = firstPlayable(order, 0, deps.resolveUri, new Set([...failed, curId]))
+        if (first) {
+          nextRef = { index: first.index, order }
+          nextSlide = slideOf(order, first.index, first.uri)
+        }
+      }
+      next = { current: slideOf(entries, cur.index, cur.uri), next: nextSlide }
     }
     const a = snapshot
     const same =
@@ -133,13 +187,39 @@ export function createSlideshow(deps: SlideshowDeps, initialIntervalMs: number):
   }
 
   function advance(): void {
-    if (snapshot.next) {
-      const nextId = snapshot.next.id
-      const i = entries.findIndex((e) => e.id === nextId)
-      cursor = i >= 0 ? i : cursor + 1
+    if (nextRef) {
+      if (nextRef.order) {
+        pass += 1
+        entries = nextRef.order
+        nextOrder = null
+      }
+      cursor = nextRef.index
     }
     refresh()
     arm()
+  }
+
+  /** Take `next` as the playlist (in the current arrangement); the photo on screen stays when it can. */
+  function apply(nextBase: readonly PlaylistEntry[]): void {
+    const prevId = snapshot.current?.id ?? null
+    const before = snapshot
+    const arranged = arrange(nextBase, pass)
+    if (startId !== null && arranged.length > 0) {
+      // First real playlist: resume where the last overlay stopped, when that photo is still there.
+      const i = arranged.findIndex((e) => e.id === startId)
+      cursor = i >= 0 ? i : 0
+      startId = null
+    } else {
+      cursor = reconcileStart(entries, prevId, arranged)
+    }
+    const ids = new Set(nextBase.map((e) => e.id))
+    failed = new Set([...failed].filter((id) => ids.has(id)))
+    base = nextBase
+    entries = arranged
+    nextOrder = null
+    refresh()
+    // The photo on screen changed (removed, or the list was empty): it gets a fresh interval.
+    if (snapshot.current?.id !== before.current?.id || handle === null) arm()
   }
 
   return {
@@ -150,16 +230,11 @@ export function createSlideshow(deps: SlideshowDeps, initialIntervalMs: number):
       }
     },
     getSnapshot: () => snapshot,
-    setEntries(next) {
-      const prevId = snapshot.current?.id ?? null
-      cursor = reconcileStart(entries, prevId, next)
-      const ids = new Set(next.map((e) => e.id))
-      failed = new Set([...failed].filter((id) => ids.has(id)))
-      entries = next
-      const before = snapshot
-      refresh()
-      // The photo on screen changed (removed, or the list was empty): it gets a fresh interval.
-      if (snapshot.current?.id !== before.current?.id || handle === null) arm()
+    setEntries: apply,
+    setArrange(next) {
+      if (next === arrange) return
+      arrange = next
+      apply(base)
     },
     setIntervalMs(ms) {
       const clamped = Math.max(MIN_INTERVAL_MS, ms)
@@ -189,7 +264,7 @@ export function createSlideshow(deps: SlideshowDeps, initialIntervalMs: number):
       arm()
     },
     reportFailed(id) {
-      if (!entries.some((e) => e.id === id)) return
+      if (!entries.some((e) => e.id === id) && !base.some((e) => e.id === id)) return
       failed.add(id)
       const wasCurrent = snapshot.current?.id === id
       refresh()

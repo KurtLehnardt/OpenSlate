@@ -66,7 +66,8 @@ export function shuffleKey(id: string, seed: number): number {
 }
 
 /**
- * The playing order. Not shuffled: the order given (album order). Shuffled:
+ * The playing order. Not shuffled: the order given (the screensaver passes
+ * all photos newest first, see hooks/useScreensaverPlaylist). Shuffled:
  * sorted by a seeded hash of each id. That is a uniform shuffle, the same
  * seed gives the same order, and (unlike a Fisher-Yates pass) adding or
  * deleting a photo does not reorder the others, so the slideshow does not
@@ -78,6 +79,11 @@ export function buildPlaylist(entries: readonly PlaylistEntry[], opts: { shuffle
     .map((e) => ({ e, k: shuffleKey(e.id, opts.seed) }))
     .sort((a, b) => a.k - b.k || (a.e.id < b.e.id ? -1 : a.e.id > b.e.id ? 1 : 0))
     .map((x) => x.e)
+}
+
+/** The seed of pass `pass` (0, 1, 2, ...): a new order each time the playlist has been played through. Pass 0 is `seed` itself. */
+export function passSeed(seed: number, pass: number): number {
+  return pass === 0 ? seed : shuffleKey(`pass-${pass}`, seed)
 }
 
 /**
@@ -113,6 +119,26 @@ export function firstPlayable<T extends PlaylistEntry>(
   const n = entries.length
   for (let step = 0; step < n; step++) {
     const index = (((from + step) % n) + n) % n
+    const e = entries[index]
+    if (skip.has(e.id)) continue
+    const uri = resolveUri(e)
+    if (uri) return { index, uri }
+  }
+  return null
+}
+
+/**
+ * Like firstPlayable but from `from` to the end only, without wrapping: the
+ * slideshow uses it to find out whether the current pass has a next photo or
+ * the playlist has to be played again (in a new order).
+ */
+export function firstPlayableAfter<T extends PlaylistEntry>(
+  entries: readonly T[],
+  from: number,
+  resolveUri: (entry: T) => string | null,
+  skip: ReadonlySet<string> = new Set()
+): { index: number; uri: string } | null {
+  for (let index = Math.max(0, from); index < entries.length; index++) {
     const e = entries[index]
     if (skip.has(e.id)) continue
     const uri = resolveUri(e)
