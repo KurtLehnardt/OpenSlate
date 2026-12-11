@@ -82,7 +82,8 @@ export type TaskCompletionRecord = Omit<Tables<'task_completions'>, 'task_id'> &
 export type ListType = 'shopping' | 'todo' | 'other'
 export type ListRecord = Tables<'lists'> & { list_type: ListType }
 export type ListItemRecord = Tables<'list_items'> & { updated_at: string }
-export type RecipeRecord = Tables<'recipes'>
+/** source_url (v6): the http(s) page the recipe came from, or null (lib/recipe-source-url.ts validates it). */
+export type RecipeRecord = Tables<'recipes'> & { source_url: string | null }
 export type MealRecord = Tables<'meals'>
 export type RewardRecord = Tables<'rewards'>
 /**
@@ -228,7 +229,7 @@ export const TABLES: Readonly<Record<LocalTable, TableSpec>> = {
   recipes: {
     columns: [
       'id', 'household_id', 'title', 'description', 'ingredients', 'instructions', 'image_url', 'source',
-      'tags', ...TS,
+      'tags', ...TS, 'source_url',
     ],
     json: { ingredients: [], instructions: [], tags: [] },
   },
