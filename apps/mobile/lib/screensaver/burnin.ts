@@ -8,6 +8,9 @@
 /** How long the clock stays put. */
 export const BURN_IN_STEP_MS = 4 * 60_000
 
+/** Distance kept between the clock box and every screen edge, in points. */
+export const BURN_IN_MARGIN = 40
+
 /** A place as a fraction (0 to 1) of the free space on each axis. */
 export interface BurnInPosition {
   x: number
@@ -55,4 +58,15 @@ export function placeBox(
   const freeX = Math.max(0, container.width - box.width - 2 * margin)
   const freeY = Math.max(0, container.height - box.height - 2 * margin)
   return { left: margin + pos.x * freeX, top: margin + pos.y * freeY }
+}
+
+/**
+ * Whether the clock should GLIDE to `target` or jump there. It glides only
+ * for a burn-in step (the time moved on to the next place). A change of the
+ * screen size (rotation, split view) is not a step: the clock jumps, so it
+ * never slides across the screen, or off it, for seconds. The first placement
+ * and Reduce Motion (glide 0) jump too.
+ */
+export function shouldGlide(o: { placed: boolean; lastStep: number | null; step: number; glideMs: number }): boolean {
+  return o.placed && o.glideMs > 0 && o.lastStep !== null && o.lastStep !== o.step
 }

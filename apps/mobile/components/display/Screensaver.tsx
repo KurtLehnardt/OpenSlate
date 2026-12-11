@@ -6,7 +6,14 @@ import { useReduceMotion } from '../../hooks/useReduceMotion'
 import { useScreensaverPlaylist } from '../../hooks/useScreensaverPlaylist'
 import { useSlideshow } from '../../hooks/useSlideshow'
 import { formatClock, msToNextMinute } from '../../lib/screensaver/clock'
-import { burnInPosition, placeBox } from '../../lib/screensaver/burnin'
+import { BURN_IN_MARGIN, burnInPosition, burnInStep, placeBox, shouldGlide } from '../../lib/screensaver/burnin'
+import {
+  CLOCK_SCRIM_OPACITY,
+  CLOCK_SCRIM_PADDING,
+  CLOCK_SCRIM_RADIUS,
+  DATE_OPACITY_ON_PHOTO,
+  PHOTO_SCRIM_OPACITY,
+} from '../../lib/screensaver/legibility'
 import { clockGlideMs, crossfadeMs, effectiveIntervalMs } from '../../lib/screensaver/motion'
 import { SCREENSAVER_MODAL_PROPS, overlayAnnouncement } from '../../lib/screensaver/overlay'
 import type { ScreensaverSettings } from '../../lib/screensaver/settings'
@@ -25,8 +32,6 @@ interface ScreensaverProps {
   onDismissed: () => void
 }
 
-/** Edge margin for the moving clock, in points. */
-const CLOCK_MARGIN = 40
 /** Space kept clear at the bottom for a caption, so the clock never lands on it. */
 const CAPTION_RESERVE = 96
 
@@ -102,23 +107,30 @@ function ScreensaverContent({ tz, settings, onDismiss }: Pick<ScreensaverProps, 
   const [box, setBox] = useState({ width: 0, height: 0 })
   const reserve = photos && settings.showCaption ? CAPTION_RESERVE : 0
   const target = useMemo(
-    () => placeBox(burnInPosition(now), { width: area.width, height: Math.max(0, area.height - reserve) }, box, CLOCK_MARGIN),
+    () => placeBox(burnInPosition(now), { width: area.width, height: Math.max(0, area.height - reserve) }, box, BURN_IN_MARGIN),
     [now, area.width, area.height, reserve, box.width, box.height]
   )
   const glide = useRef(new Animated.ValueXY({ x: 0, y: 0 })).current
-  const placed = useRef(false)
+  const lastStep = useRef<number | null>(null)
+  // Hidden until it has a place, so it never flashes at the corner before the first layout.
+  const [placed, setPlaced] = useState(false)
+  const step = burnInStep(now)
   useEffect(() => {
     if (area.width === 0 || box.width === 0) return
     const ms = clockGlideMs(reduceMotion)
-    if (!placed.current || ms === 0) {
-      placed.current = true
+    const glideNow = shouldGlide({ placed, lastStep: lastStep.current, step, glideMs: ms })
+    lastStep.current = step
+    if (!glideNow) {
+      // The first placement, Reduce Motion, or a new screen size (rotation): jump.
       glide.setValue({ x: target.left, y: target.top })
+      if (!placed) setPlaced(true)
       return
     }
+    // Only a burn-in step glides.
     const anim = Animated.timing(glide, { toValue: { x: target.left, y: target.top }, duration: ms, useNativeDriver: true })
     anim.start()
     return () => anim.stop()
-  }, [target.left, target.top, area.width, box.width, reduceMotion, glide])
+  }, [target.left, target.top, step, area.width, box.width, reduceMotion, glide, placed])
 
   const onAreaLayout = (e: LayoutChangeEvent) => {
     const { width, height } = e.nativeEvent.layout
@@ -154,10 +166,11 @@ function ScreensaverContent({ tz, settings, onDismiss }: Pick<ScreensaverProps, 
         />
       )}
       <Animated.View
-        style={[styles.clock, { transform: glide.getTranslateTransform() }, big ? styles.clockBig : styles.clockOnPhoto]}
+        style={[styles.clock, { opacity: placed ? 1 : 0, transform: glide.getTranslateTransform() }, big ? styles.clockBig : styles.clockOnPhoto]}
         onLayout={onBoxLayout}
         pointerEvents="none"
       >
+        {!big && <View style={styles.clockScrim} pointerEvents="none" />}
         <Text style={[styles.time, big ? styles.timeBig : styles.timeOnPhoto, !big && styles.shadow]} adjustsFontSizeToFit numberOfLines={1}>
           {time}
         </Text>
@@ -198,14 +211,11 @@ function PhotoBackdrop({ settings, reduceMotion, onState }: PhotoBackdropProps) 
   return (
     <>
       <SlideshowLayers current={current} next={next} fadeMs={crossfadeMs(reduceMotion)} onFailed={reportFailed} />
-      {/* A flat scrim so white digits read on a bright photo. black is a fixed token (the same in every theme). */}
-      <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.black, opacity: SCRIM_OPACITY }]} pointerEvents="none" />
+      {/* A light scrim over the whole photo; the clock has its own, stronger one (legibility.ts). black is a fixed token. */}
+      <View style={[StyleSheet.absoluteFill, { backgroundColor: colors.black, opacity: PHOTO_SCRIM_OPACITY }]} pointerEvents="none" />
     </>
   )
 }
-
-/** How dark the scrim over a photo is. */
-const SCRIM_OPACITY = 0.38
 
 // The screensaver is dark in every theme (it is a dim display for a dark room), so it uses the fixed
 // black and white tokens rather than the page and surface colors.
@@ -237,7 +247,18 @@ const makeStyles = (colors: Palette) =>
       marginTop: 4,
     },
     dateBig: { fontSize: 32, marginTop: 8 },
-    dateOnPhoto: { fontSize: 30 },
+    dateOnPhoto: { fontSize: 30, opacity: DATE_OPACITY_ON_PHOTO },
+    // Behind the digits only, so the rest of the photo keeps its brightness: 4.5:1 for white text on a white photo.
+    clockScrim: {
+      position: 'absolute',
+      top: -CLOCK_SCRIM_PADDING.vertical,
+      bottom: -CLOCK_SCRIM_PADDING.vertical,
+      left: -CLOCK_SCRIM_PADDING.horizontal,
+      right: -CLOCK_SCRIM_PADDING.horizontal,
+      borderRadius: CLOCK_SCRIM_RADIUS,
+      backgroundColor: colors.black,
+      opacity: CLOCK_SCRIM_OPACITY,
+    },
     // A soft dark halo, a second guarantee of legibility beside the scrim.
     shadow: {
       textShadowColor: colors.black,

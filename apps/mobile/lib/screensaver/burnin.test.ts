@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BURN_IN_POSITIONS, BURN_IN_STEP_MS, burnInPosition, burnInStep, placeBox } from './burnin'
+import { BURN_IN_POSITIONS, BURN_IN_STEP_MS, burnInPosition, burnInStep, placeBox, shouldGlide } from './burnin'
 
 describe('burnInPosition', () => {
   it('stays put within a step and moves at the boundary', () => {
@@ -68,5 +68,26 @@ describe('placeBox', () => {
 
   it('pins a box larger than the screen to the margin', () => {
     expect(placeBox({ x: 1, y: 1 }, { width: 100, height: 100 }, { width: 300, height: 300 }, 10)).toEqual({ left: 10, top: 10 })
+  })
+})
+
+describe('shouldGlide', () => {
+  const base = { placed: true, lastStep: 5, step: 6, glideMs: 3000 }
+
+  it('glides when the burn-in step moved on', () => {
+    expect(shouldGlide(base)).toBe(true)
+  })
+
+  it('jumps when only the screen size changed (same step)', () => {
+    expect(shouldGlide({ ...base, step: 5 })).toBe(false)
+  })
+
+  it('jumps for the first placement', () => {
+    expect(shouldGlide({ ...base, placed: false })).toBe(false)
+    expect(shouldGlide({ ...base, lastStep: null })).toBe(false)
+  })
+
+  it('jumps with Reduce Motion', () => {
+    expect(shouldGlide({ ...base, glideMs: 0 })).toBe(false)
   })
 })
