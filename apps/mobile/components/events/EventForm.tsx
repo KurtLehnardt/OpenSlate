@@ -1,4 +1,5 @@
 import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react'
+import { DateChipStrip } from '../ui/DateChipStrip'
 import {
   View,
   Text,
@@ -413,28 +414,12 @@ export default function EventForm({
             </Text>
           </TouchableOpacity>
           {showStartDatePicker && (
-            <ScrollView horizontal style={styles.datePickerScroll} showsHorizontalScrollIndicator={false}>
-              {Array.from({ length: 60 }, (_, i) => {
-                const d = new Date()
-                d.setDate(d.getDate() + i - 7)
-                const val = formatDateForInput(d)
-                const selected = val === startDate
-                return (
-                  <TouchableOpacity
-                    key={val}
-                    style={[styles.dateChip, selected && { backgroundColor: accent }]}
-                    onPress={() => { setStartDate(val); setShowStartDatePicker(false) }}
-                    accessibilityRole="button"
-                    accessibilityLabel={formatDisplayDate(d)}
-                    accessibilityState={{ selected }}
-                  >
-                    <Text style={[styles.dateChipText, selected && styles.dateChipTextActive]}>
-                      {formatDisplayDate(d)}
-                    </Text>
-                  </TouchableOpacity>
-                )
-              })}
-            </ScrollView>
+            <DateChipStrip
+              anchor={formatDateForInput(new Date())}
+              daysBefore={7}
+              value={startDate}
+              onChange={(val) => { setStartDate(val); setShowStartDatePicker(false) }}
+            />
           )}
         </View>
 
@@ -495,28 +480,11 @@ export default function EventForm({
             </Text>
           </TouchableOpacity>
           {showEndDatePicker && (
-            <ScrollView horizontal style={styles.datePickerScroll} showsHorizontalScrollIndicator={false}>
-              {Array.from({ length: 60 }, (_, i) => {
-                const d = new Date(startDate + 'T00:00:00')
-                d.setDate(d.getDate() + i)
-                const val = formatDateForInput(d)
-                const selected = val === endDate
-                return (
-                  <TouchableOpacity
-                    key={val}
-                    style={[styles.dateChip, selected && { backgroundColor: accent }]}
-                    onPress={() => { setEndDate(val); setShowEndDatePicker(false) }}
-                    accessibilityRole="button"
-                    accessibilityLabel={formatDisplayDate(d)}
-                    accessibilityState={{ selected }}
-                  >
-                    <Text style={[styles.dateChipText, selected && styles.dateChipTextActive]}>
-                      {formatDisplayDate(d)}
-                    </Text>
-                  </TouchableOpacity>
-                )
-              })}
-            </ScrollView>
+            <DateChipStrip
+              anchor={startDate}
+              value={endDate}
+              onChange={(val) => { setEndDate(val); setShowEndDatePicker(false) }}
+            />
           )}
         </View>
 
@@ -869,27 +837,6 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   pickerButtonText: {
     fontSize: 15,
     color: colors.textPrimary,
-  },
-  datePickerScroll: {
-    marginTop: 8,
-    maxHeight: 44,
-  },
-  dateChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 8,
-    backgroundColor: colors.surfaceSecondary,
-    marginRight: 6,
-    minHeight: MIN_TAP_TARGET,
-    justifyContent: 'center',
-  },
-  dateChipText: {
-    fontSize: 13,
-    color: colors.textSecondary,
-  },
-  dateChipTextActive: {
-    color: colors.textOnAccent,
-    fontWeight: '600',
   },
   timePickerScroll: {
     maxHeight: 160,
