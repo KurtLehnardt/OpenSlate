@@ -473,6 +473,7 @@ export async function backupFlow(deps: BackupDeps): Promise<boolean> {
         'Back up'
       )
       if (!ok) return false
+      io.makeDir(paths.cache)
       uri = joinUri(paths.cache, archiveFileName(now))
       await writeBackupArchive(io, {
         archiveUri: uri,

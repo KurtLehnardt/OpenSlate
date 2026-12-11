@@ -39,6 +39,8 @@ export interface FakeBackupIo extends BackupIo {
   put(uri: string, bytes: Uint8Array | string): void
   /** Every file and folder uri under `prefix`. */
   under(prefix: string): string[]
+  /** Every file uri under `prefix`. */
+  filesUnder(prefix: string): string[]
 }
 
 const parentOf = (uri: string) => uri.slice(0, uri.lastIndexOf('/'))
@@ -74,6 +76,10 @@ export function makeFakeBackupIo(): FakeBackupIo {
       return [...io.files.keys(), ...io.dirs].filter((u) => u === prefix || u.startsWith(prefix + '/')).sort()
     },
 
+    filesUnder(prefix) {
+      return [...io.files.keys()].filter((u) => u.startsWith(prefix + '/')).sort()
+    },
+
     openRead(uri): ReadHandle {
       const c = io.files.get(uri)
       if (!c) throw new Error(`cannot open ${uri}`)
@@ -92,10 +98,12 @@ export function makeFakeBackupIo(): FakeBackupIo {
           if (!open) throw new Error('closed')
           io.peakRead = Math.max(io.peakRead, n)
           const end = Math.min(size, pos + n)
-          const out =
-            c instanceof Uint8Array
-              ? c.slice(pos, end)
-              : Uint8Array.from({ length: end - pos }, (_, i) => virtualByte(c.seed, pos + i))
+          let out: Uint8Array
+          if (c instanceof Uint8Array) out = c.slice(pos, end)
+          else {
+            out = new Uint8Array(end - pos)
+            for (let i = 0; i < out.length; i++) out[i] = virtualByte(c.seed, pos + i)
+          }
           pos = end
           return out
         },

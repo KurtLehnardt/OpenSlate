@@ -61,6 +61,12 @@ export const KV_KEYS = {
    * state; not in BACKUP_KV_KEYS.
    */
   fileErasePending: 'file_erase_pending',
+  /**
+   * '1' when Settings > Backup > Include photos is on (issue #207). Absent or
+   * anything else means off, the default. Device preference; not in
+   * BACKUP_KV_KEYS.
+   */
+  backupIncludePhotos: 'backup.includePhotos',
 } as const
 
 export type KvKey = (typeof KV_KEYS)[keyof typeof KV_KEYS]
