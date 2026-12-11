@@ -5,8 +5,9 @@
  * the database (lib/reward-image). Nothing here throws except
  * storeRewardImage, which reports a user-facing problem.
  *
- * Not in backups: a restore that points at a missing file shows the fallback
- * icon. Erase all data deletes the whole folder.
+ * Not in plain backups; a backup with Include photos on carries the files
+ * (lib/backup/archive.ts). A restore that points at a missing file shows the
+ * fallback icon. Erase all data deletes the whole folder.
  */
 import { Directory, File, Paths } from 'expo-file-system'
 import type { Driver } from './db/driver'
