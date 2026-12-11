@@ -210,7 +210,11 @@ export default function RecipeDetailScreen() {
           isValidSourceUrl(recipe.source_url) ? (
             <TouchableOpacity
               style={styles.sourceRow}
-              onPress={() => void openSourceUrl(recipe.source_url)}
+              onPress={async () => {
+                if ((await openSourceUrl(recipe.source_url)) !== 'opened') {
+                  Alert.alert('Could not open the link', 'Copy the address from Edit and open it in your browser.');
+                }
+              }}
               accessibilityRole="link"
               accessibilityLabel={`Source: ${sourceUrlHost(recipe.source_url)}`}
               accessibilityHint="Opens the recipe's web page in the browser"
