@@ -304,6 +304,28 @@ describe('round trip with photos', () => {
     expect(dstIo.bytes(`${P.photos}/a.jpg`)).toEqual(bytesOf(10, 9))
   })
 
+  it('restoring on the same device copies only missing photos, so it fits in little free space', async () => {
+    const names = Array.from({ length: 10 }, (_, i) => `p${i}.jpg`)
+    await seed(src, { name: 'From backup', photos: names })
+    for (const [i, n] of names.entries()) srcIo.putVirtual(`${P.photos}/${n}`, 1024 * 1024, i)
+    const { shared } = await runBackup({ includePhotos: true })
+    await seed(dst, { name: 'Before', photos: names.slice(0, 9) })
+    for (const [i, n] of names.slice(0, 9).entries()) dstIo.putVirtual(`${P.photos}/${n}`, 1024 * 1024, i)
+    // Room for one photo only: re-extracting all ten would be refused.
+    dstIo.free = archive.DISK_MARGIN_BYTES + 2 * 1024 * 1024
+    const staged: string[] = []
+    const realOpenWrite = dstIo.openWrite.bind(dstIo)
+    dstIo.openWrite = (uri) => {
+      if (uri.startsWith(`${P.staging}/photos/`)) staged.push(uri)
+      return realOpenWrite(uri)
+    }
+    const { result, ui: u } = await runRestore(shared!)
+    expect(result?.counts.media).toBe(10)
+    expect(String(u.confirm.mock.calls[0][1])).toMatch(/10 photo and picture file\(s\)\. 9 of them are already on this iPad\. About 1 MB will be copied/)
+    expect(staged).toEqual([`${P.staging}/photos/p9.jpg`])
+    expect(dstIo.fileSize(`${P.photos}/p9.jpg`)).toBe(1024 * 1024)
+  })
+
   it('a file that cannot be moved into place is reported; the data is still restored', async () => {
     await seed(src, { name: 'From backup', photos: ['a.jpg'] })
     srcIo.put(`${P.photos}/a.jpg`, bytesOf(10, 1))

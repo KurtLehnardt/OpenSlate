@@ -203,8 +203,13 @@ export interface ArchiveDeps {
 }
 
 /** Restore confirm note for a backup that carries photo files. */
-export function restoreArchiveNote(files: number, bytes: number): string {
-  return `This backup also contains ${files} photo and picture file(s) (about ${formatBytes(bytes)}).`
+export function restoreArchiveNote(scan: { files: number; bytes: number; present: number }): string {
+  const total = scan.files + scan.present
+  return (
+    `This backup also contains ${total} photo and picture file(s).` +
+    (scan.present > 0 ? ` ${scan.present} of them are already on this iPad.` : '') +
+    (scan.files > 0 ? ` About ${formatBytes(scan.bytes)} will be copied.` : '')
+  )
 }
 
 export const RESTORE_FILES_FAILED =
@@ -298,13 +303,13 @@ async function restoreArchive(
   const checked = await validateBackup(d, text)
   text = null
   const wanted = wantedFilesOf(checked.backup.tables)
-  const scan = await scanArchive(io, picked.uri, wanted, { tick: archive.tick })
+  const scan = await scanArchive(io, picked.uri, paths, wanted, { tick: archive.tick })
   if (!hasRoomFor(io, scan.bytes)) throw new BackupError(notEnoughSpaceMessage(scan.bytes))
 
   const ok = await deps.confirm(
     'Replace all data on this iPad?',
     `This backup from ${formatExportedAt(checked.backup.exportedAt)} contains:\n\n${describeCounts(checked.counts)}\n\n` +
-      `${restoreArchiveNote(scan.files, scan.bytes)}\n\n` +
+      `${restoreArchiveNote(scan)}\n\n` +
       'Everything currently on this iPad will be replaced. The Security PIN is not part of a backup and will ' +
       `need to be set again.\n\n${RESTORE_PHOTOS_NOTE}`,
     'Replace'

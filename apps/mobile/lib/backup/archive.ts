@@ -403,25 +403,45 @@ async function walkArchive(
 }
 
 export interface ArchiveScan {
-  /** Wanted files present in the archive. */
+  /** Wanted files in the archive that a restore extracts. */
   files: number
-  /** Their total size. */
+  /** Their total size (what the restore needs in free space). */
   bytes: number
+  /** Wanted files already on this device with the same size: not extracted again. */
+  present: number
+}
+
+/**
+ * True when the file a row names is already on this device with this size
+ * (restoring on the same iPad): it is the same picture (names are unique
+ * ids), so it is neither extracted again nor counted against free space.
+ */
+function alreadyPresent(io: BackupIo, paths: BackupPaths, want: { folder: Folder; name: string }, size: number): boolean {
+  try {
+    return io.fileSize(joinUri(folderUri(paths, want.folder), want.name)) === size
+  } catch {
+    return false
+  }
 }
 
 /** Check the whole archive (headers only; bodies are skipped by seeking) and count what a restore would keep. */
 export async function scanArchive(
   io: BackupIo,
   archiveUri: string,
+  paths: BackupPaths,
   wanted: WantedFiles,
   opts: { tick?: () => Promise<void> } = {}
 ): Promise<ArchiveScan> {
-  const scan: ArchiveScan = { files: 0, bytes: 0 }
+  const scan: ArchiveScan = { files: 0, bytes: 0, present: 0 }
   await walkArchive(
     io,
     archiveUri,
     wanted,
     (e) => {
+      if (alreadyPresent(io, paths, e.wanted!, e.size)) {
+        scan.present++
+        return
+      }
       scan.files++
       scan.bytes += e.size
     },
@@ -453,7 +473,8 @@ export interface StagedFile {
 
 /**
  * Copy every wanted file into the staging folder (in chunks), checking free
- * space before each. Throws BackupError on anything wrong; the caller removes
+ * space before each. A file already on the device with the same size is
+ * skipped (see alreadyPresent). Throws BackupError on anything wrong; the caller removes
  * the staging folder whatever happens.
  */
 export async function extractArchive(
@@ -467,6 +488,7 @@ export async function extractArchive(
   const made = new Set<string>()
   await walkArchive(io, archiveUri, wanted, async (e, r) => {
     await opts.tick?.()
+    if (alreadyPresent(io, paths, e.wanted!, e.size)) return
     if (!hasRoomFor(io, e.size)) throw new BackupError(notEnoughSpaceMessage(e.size))
     const { folder, name } = e.wanted!
     const dir = joinUri(paths.staging, folder)
