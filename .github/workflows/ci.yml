@@ -96,11 +96,11 @@ jobs:
       # account yet, so no true value exists to put here.
       #
       # app.config.ts throws when EXPO_PUBLIC_EAS_PROJECT_ID is unset, which is
-      # correct: `getExpoPushTokenAsync()` needs a genuine id, and the throw is
-      # what replaced a `catch {}` that let push registration fail in silence.
-      # That throw must stay. This variable exists only so `expo prebuild` can
-      # evaluate the config far enough to validate plugins and assets -- nothing
-      # in this job registers for push, so the value is never dereferenced.
+      # correct: the id links the app to its expo.dev project for `eas build`
+      # and `eas submit`, and a missing one should fail loudly. That throw must
+      # stay. This variable exists only so `expo prebuild` can evaluate the
+      # config far enough to validate plugins and assets -- nothing in this job
+      # talks to EAS, so the value is never dereferenced.
       #
       # A syntactically valid v4 UUID, because the config rejects the old
       # 'your-project-id' sentinel. Real builds read the true value from

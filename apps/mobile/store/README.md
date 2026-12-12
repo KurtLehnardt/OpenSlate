@@ -69,8 +69,7 @@ And these are in the app but **too weak to advertise**:
 | Recurring events | You can create one, but no mobile calendar view expands the rule, so it shows on a single day. Claiming "repeating events" would be a live bug in the first screenshot. |
 | Push reminders and the daily digest | The app only schedules local notifications on the device and has no remote push. Do not promise reminders until a delivery has been observed on a device. |
 | Dark mode | `userInterfaceStyle: 'automatic'` is set but no screen has a dark palette. |
-| Biometric unlock | `lib/auth/biometric.ts` exists and is imported by nothing. |
-| Full offline use | Writes queue everywhere, but only the calendar reads from the local cache. |
+| Cloud sync or backup | The app is local first and has no sync. The only backup is a file the user saves and restores by hand. |
 | Multi-member events, multi-assignee tasks | Single assignee only on mobile. |
 
 ### 3. Two things in the copy are aspirational and must be true before you submit

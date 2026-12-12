@@ -70,8 +70,14 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
      * `NSFaceIDUsageDescription` is required before anything calls Face ID
      * (expo-local-authentication): iOS terminates an app that invokes it
      * without this string. The parental PIN reset uses it.
+     *
+     * `CFBundleAllowMixedLocalizations` lets iOS localise system UI (alerts,
+     * pickers, share sheet) to the device language. The removed
+     * Apple sign-in plugin used to set it; without it, system UI
+     * falls back to English on non-English iPads.
      */
     infoPlist: {
+      CFBundleAllowMixedLocalizations: true,
       NSFaceIDUsageDescription: 'OpenSlate uses Face ID to reset your Security PIN.',
     },
   },
