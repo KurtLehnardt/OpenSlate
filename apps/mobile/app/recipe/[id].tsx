@@ -23,6 +23,7 @@ import type { RecipeIngredient } from '@skylite/shared';
 import type { RecipeRecord } from '../../lib/db/rows';
 import { isValidSourceUrl, sourceUrlHost } from '../../lib/recipe-source-url';
 import { openSourceUrl } from '../../lib/open-source-url';
+import { RecipeImage } from '../../components/recipes/RecipeImage';
 
 export default function RecipeDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -204,6 +205,12 @@ export default function RecipeDetailScreen() {
       />
 
       <ScrollView style={styles.scroll} contentContainerStyle={[contentStyle, styles.scrollContent]}>
+        <RecipeImage
+          value={recipe.image_url}
+          style={styles.photo}
+          label={`Photo of ${recipe.title}`}
+        />
+
         {recipe.description && <Text style={styles.description}>{recipe.description}</Text>}
 
         {recipe.source_url ? (
@@ -318,6 +325,13 @@ function parseInstructions(raw: unknown): string[] {
 }
 
 const makeStyles = (colors: Palette) => StyleSheet.create({
+  photo: {
+    width: '100%',
+    height: 240,
+    borderRadius: 12,
+    marginBottom: 16,
+    backgroundColor: colors.surfaceSecondary,
+  },
   container: {
     flex: 1,
     backgroundColor: colors.background,
