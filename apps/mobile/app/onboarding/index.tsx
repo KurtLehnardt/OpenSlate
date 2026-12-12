@@ -401,7 +401,7 @@ export default function OnboardingScreen() {
           if (nameError) setNameError(null)
         }}
         placeholder="e.g. The Smith Family"
-        placeholderTextColor={colors.textTertiary}
+        placeholderTextColor={colors.placeholder}
         accessibilityLabel="Household name"
         autoCapitalize="words"
         returnKeyType="next"
@@ -428,7 +428,7 @@ export default function OnboardingScreen() {
               value={tzQuery}
               onChangeText={setTzQuery}
               placeholder="Type a city or region"
-              placeholderTextColor={colors.textTertiary}
+              placeholderTextColor={colors.placeholder}
               accessibilityLabel="Search timezones by city or region"
               autoCapitalize="none"
               autoCorrect={false}
@@ -533,7 +533,7 @@ export default function OnboardingScreen() {
             if (membersError) setMembersError(null)
           }}
           placeholder="Name"
-          placeholderTextColor={colors.textTertiary}
+          placeholderTextColor={colors.placeholder}
           accessibilityLabel="Member name"
           autoCapitalize="words"
           autoCorrect={false}

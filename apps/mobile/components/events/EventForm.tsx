@@ -384,6 +384,7 @@ export default function EventForm({
             value={title}
             onChangeText={setTitle}
             placeholder="Event title"
+            placeholderTextColor={colors.placeholder}
             accessibilityLabel="Event title"
             autoFocus={!isEditing}
           />
@@ -563,6 +564,7 @@ export default function EventForm({
             value={location}
             onChangeText={setLocation}
             placeholder="Add location"
+            placeholderTextColor={colors.placeholder}
             accessibilityLabel="Event location"
           />
         </View>
@@ -705,6 +707,7 @@ export default function EventForm({
             value={description}
             onChangeText={setDescription}
             placeholder="Add description"
+            placeholderTextColor={colors.placeholder}
             multiline
             numberOfLines={4}
             accessibilityLabel="Event description"

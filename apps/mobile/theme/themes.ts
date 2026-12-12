@@ -32,7 +32,10 @@
  *   accentLight      mix(accent, background, 90% | 82%)   light themes | dark theme
  *   dangerLight      mix(danger, background, 90% | 82%)
  *   borderLight      mix(border, background, 50%)
- *   textTertiary     mix(textSecondary, background, 40%)
+ *   textTertiary     mix(textSecondary, background, 40%), nudged to 3:1 on page, card, muted and tab bar
+ *   placeholder      same mix, nudged to 4.5:1 on the same surfaces (every TextInput placeholderTextColor)
+ *   placeholderOnDark  constant white at 70% for inputs over overlayDark
+ *   placeholderOnDark  white at 70% (rgba), for inputs over overlayDark; contrast.test.ts checks it over any photo
  *   textDisabled     mix(textSecondary, background, 65%)
  *   success, warning, purple, taskComplete, gold, currentTime and their *Light
  *   tints: the web has no status colors, so these keep the mobile app's own
@@ -160,6 +163,13 @@ export function buildPalette(name: ThemeName, tokens: WebTokens = WEB_THEME_TOKE
     4.5,
     isDark ? 'lighten' : 'darken',
   )
+  // Tertiary text and placeholders: start from the softer mix, then nudge only as far as
+  // needed. Tertiary (hints, icons) needs 3:1; placeholders are text a person must read
+  // (a wall-mounted iPad, older eyes), so they get 4.5:1.
+  const softText = mixHex(mutedForeground, background, 0.4)
+  const inputSurfaces = [background, surface, surfaceSecondary, hex('sidebar')]
+  const textTertiary = ensureContrast(softText, inputSurfaces, 3, isDark ? 'lighten' : 'darken')
+  const placeholder = ensureContrast(softText, inputSurfaces, 4.5, isDark ? 'lighten' : 'darken')
   const textGrade = (color: string) =>
     ensureContrast(color, [background, surface, surfaceSecondary, tint(color)], 4.5, isDark ? 'lighten' : 'darken')
   const dangerText = textGrade(danger)
@@ -188,7 +198,9 @@ export function buildPalette(name: ThemeName, tokens: WebTokens = WEB_THEME_TOKE
 
     textPrimary: foreground,
     textSecondary: mutedForeground,
-    textTertiary: mixHex(mutedForeground, background, 0.4),
+    textTertiary,
+    placeholder,
+    placeholderOnDark: 'rgba(255,255,255,0.7)',
     textDisabled: mixHex(mutedForeground, background, 0.65),
     textOnAccent: hex('primary-foreground'),
     textOnDanger: readableOn(danger),

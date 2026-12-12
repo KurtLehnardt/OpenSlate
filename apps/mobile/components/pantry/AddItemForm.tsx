@@ -70,7 +70,7 @@ export function AddItemForm({ today, usedCategories, onAdd, onConfirmed }: AddIt
           }}
           onSubmitEditing={submit}
           placeholder="Add an item, e.g. 2 lb chicken thighs"
-          placeholderTextColor={colors.textTertiary}
+          placeholderTextColor={colors.placeholder}
           keyboardAppearance={isDark ? 'dark' : 'light'}
           returnKeyType="done"
           autoCorrect={false}

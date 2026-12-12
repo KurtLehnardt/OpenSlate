@@ -88,7 +88,7 @@ export function PantryEditor({ item, items, usedCategories, today, onDirtyChange
         value={draft.name}
         onChangeText={(t) => set('name', t)}
         placeholder="Name"
-        placeholderTextColor={colors.textTertiary}
+        placeholderTextColor={colors.placeholder}
         keyboardAppearance={isDark ? 'dark' : 'light'}
         autoCorrect={false}
         accessibilityLabel="Item name"
@@ -107,7 +107,7 @@ export function PantryEditor({ item, items, usedCategories, today, onDirtyChange
             value={draft.quantity}
             onChangeText={(t) => set('quantity', t)}
             placeholder="e.g. 2 or 1/2"
-            placeholderTextColor={colors.textTertiary}
+            placeholderTextColor={colors.placeholder}
             keyboardAppearance={isDark ? 'dark' : 'light'}
             keyboardType="numbers-and-punctuation"
             autoCorrect={false}
@@ -121,7 +121,7 @@ export function PantryEditor({ item, items, usedCategories, today, onDirtyChange
             value={draft.unit}
             onChangeText={(t) => set('unit', t)}
             placeholder="lb, cup, can"
-            placeholderTextColor={colors.textTertiary}
+            placeholderTextColor={colors.placeholder}
             keyboardAppearance={isDark ? 'dark' : 'light'}
             autoCapitalize="none"
             autoCorrect={false}

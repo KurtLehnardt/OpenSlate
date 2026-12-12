@@ -144,7 +144,7 @@ export function AddMemberModal({ visible, onClose, onAdded }: AddMemberModalProp
           <Text style={styles.label}>Name</Text>
           <TextInput
             style={styles.input}
-            placeholderTextColor={colors.textTertiary}
+            placeholderTextColor={colors.placeholder}
             value={name}
             onChangeText={setName}
             placeholder="Name"

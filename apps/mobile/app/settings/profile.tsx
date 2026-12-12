@@ -107,7 +107,7 @@ export default function ProfileScreen() {
           value={name}
           onChangeText={setName}
           placeholder="Your name"
-          placeholderTextColor={colors.textTertiary}
+          placeholderTextColor={colors.placeholder}
           autoCapitalize="words"
           accessibilityLabel="Your name"
         />

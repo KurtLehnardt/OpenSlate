@@ -114,7 +114,7 @@ export default function ImportLinkScreen() {
             if (error) setError(null)
           }}
           placeholder="https://example.com/my-favorite-recipe"
-          placeholderTextColor={colors.textTertiary}
+          placeholderTextColor={colors.placeholder}
           accessibilityLabel="Web address of the recipe"
           autoCapitalize="none"
           autoCorrect={false}

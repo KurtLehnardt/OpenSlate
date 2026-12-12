@@ -52,7 +52,7 @@ describe('theme registry', () => {
     const palette = THEMES[name].palette
     expect(Object.keys(palette).sort()).toEqual(PALETTE_KEYS)
     for (const [key, value] of Object.entries(palette)) {
-      expect(value, `${name}.${key}`).toMatch(/^(#[0-9A-F]{6}|rgba\(0,0,0,0\.\d+\))$/)
+      expect(value, `${name}.${key}`).toMatch(/^(#[0-9A-F]{6}|rgba\(0,0,0,0\.\d+\)|rgba\(255,255,255,0\.\d+\))$/)
     }
   })
 

@@ -187,7 +187,7 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
               value={title}
               onChangeText={setTitle}
               placeholder="Task title"
-              placeholderTextColor={colors.textTertiary}
+              placeholderTextColor={colors.placeholder}
               accessibilityLabel="Task title"
               autoFocus
             />
@@ -199,7 +199,7 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
               value={description}
               onChangeText={setDescription}
               placeholder="Optional description"
-              placeholderTextColor={colors.textTertiary}
+              placeholderTextColor={colors.placeholder}
               accessibilityLabel="Task description"
               multiline
               numberOfLines={3}

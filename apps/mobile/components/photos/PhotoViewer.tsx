@@ -225,7 +225,7 @@ export function PhotoViewer({ visible, items, startIndex, albums, onClose }: Pho
               }}
               onEndEditing={saveCaption}
               placeholder="Add a caption"
-              placeholderTextColor={colors.textTertiary}
+              placeholderTextColor={colors.placeholderOnDark}
               multiline
               maxLength={MAX_CAPTION_CHARS}
               returnKeyType="done"

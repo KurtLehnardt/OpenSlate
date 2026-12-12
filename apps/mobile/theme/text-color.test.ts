@@ -97,3 +97,95 @@ describe('the scanner', () => {
       />`)).toEqual([])
   })
 })
+
+/**
+ * Placeholder text must use a placeholder token: `colors.placeholder` (4.5:1 on every input
+ * surface in every theme) or `colors.placeholderOnDark` (inputs drawn over a dark scrim, such
+ * as the photo viewer caption). See contrast.test.ts. `textTertiary` is only 3:1 and is for
+ * hints and icons. A TextInput with a `placeholder` and no `placeholderTextColor` gets the
+ * platform grey (about 1.7:1), so that fails too.
+ */
+const PLACEHOLDER_TOKENS = ['colors.placeholder', 'colors.placeholderOnDark']
+
+/** The source of every `<TextInput ...>` opening tag, including multi-line ones. */
+export function textInputTags(src: string): string[] {
+  const tags: string[] = []
+  for (const m of src.matchAll(/<TextInput\b/g)) {
+    let depth = 0
+    let quote: string | null = null
+    let i = m.index! + m[0].length
+    for (; i < src.length; i++) {
+      const c = src[i]
+      if (quote) {
+        if (c === quote) quote = null
+      } else if (c === '"' || c === "'" || c === '`') quote = c
+      else if (c === '{') depth++
+      else if (c === '}') depth--
+      else if (c === '>' && depth === 0 && src[i - 1] !== '=') break
+    }
+    tags.push(src.slice(m.index!, i + 1))
+  }
+  return tags
+}
+
+/** Problems with placeholder colors in a source file; empty when it is fine. */
+export function findBadPlaceholders(src: string): string[] {
+  const problems: string[] = []
+  // Any element: the value must be one of the tokens, in braces (string forms are literals).
+  for (const m of src.matchAll(/placeholderTextColor=(\{[^}]*\}|"[^"]*"|'[^']*')/g)) {
+    const raw = m[1].trim()
+    const inner = raw.startsWith('{') ? raw.slice(1, -1).trim() : raw
+    if (!PLACEHOLDER_TOKENS.includes(inner)) problems.push(`placeholderTextColor=${raw}`)
+  }
+  // TextInput: a placeholder needs a color of its own.
+  for (const tag of textInputTags(src)) {
+    if (/\bplaceholder=/.test(tag) && !/\bplaceholderTextColor=/.test(tag)) {
+      problems.push(`<TextInput> has placeholder but no placeholderTextColor: ${tag.replace(/\s+/g, ' ').slice(0, 80)}`)
+    }
+  }
+  return problems
+}
+
+describe('placeholderTextColor uses the placeholder token', () => {
+  const files = [...tsxFiles('app'), ...tsxFiles('components')].map((f) => ({
+    rel: relative(ROOT, f).split(sep).join('/'),
+    src: readFileSync(f, 'utf8'),
+  }))
+
+  it('scans a real number of TextInputs', () => {
+    expect(files.reduce((n, f) => n + textInputTags(f.src).length, 0)).toBeGreaterThan(30)
+  })
+
+  it('every placeholder has a token color', () => {
+    const offenders = files.flatMap((f) => findBadPlaceholders(f.src).map((v) => `${f.rel}: ${v}`))
+    expect(offenders, 'use `placeholderTextColor={colors.placeholder}`').toEqual([])
+  })
+
+  it('the matcher accepts the tokens', () => {
+    expect(findBadPlaceholders(`<TextInput placeholder="x" placeholderTextColor={colors.placeholder} />`)).toEqual([])
+    expect(findBadPlaceholders(`<TextInput placeholder="x" placeholderTextColor={ colors.placeholderOnDark } />`)).toEqual([])
+    expect(findBadPlaceholders(`<TextInput value={v} />`)).toEqual([])
+  })
+
+  it('the matcher flags other tokens, literals and string attributes', () => {
+    expect(findBadPlaceholders(`<TextInput placeholderTextColor={colors.textTertiary} />`)).toEqual([
+      'placeholderTextColor={colors.textTertiary}',
+    ])
+    expect(findBadPlaceholders(`<TextInput\n  placeholderTextColor={ '#999' }\n/>`)).toEqual(["placeholderTextColor={ '#999' }"])
+    expect(findBadPlaceholders(`<TextInput placeholderTextColor="#999" />`)).toEqual(['placeholderTextColor="#999"'])
+    expect(findBadPlaceholders(`<TextInput placeholderTextColor='gray' />`)).toEqual(["placeholderTextColor='gray'"])
+  })
+
+  it('the matcher flags a placeholder with no color, on one line or many', () => {
+    expect(findBadPlaceholders(`<TextInput placeholder="x" />`)).toHaveLength(1)
+    expect(
+      findBadPlaceholders(`<TextInput
+        style={styles.textInput}
+        onChangeText={(t) => set(t)}
+        placeholder="Event title"
+        accessibilityLabel="Event title"
+      />`),
+    ).toHaveLength(1)
+    expect(findBadPlaceholders(`<TextInput\n placeholder={'a > b'}\n/>`)).toHaveLength(1)
+  })
+})

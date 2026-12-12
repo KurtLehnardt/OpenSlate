@@ -43,7 +43,12 @@ export const colors = {
   /** Text colors */
   textPrimary: '#111827',
   textSecondary: '#6B7280',
-  textTertiary: '#9CA3AF',
+  /** Hints, timestamps and icons that sit beside real text: 3:1 on page, card and muted surface in every theme. */
+  textTertiary: '#767D8A',
+  /** Placeholder text inside inputs: 4.5:1 (WCAG AA text) on page, card, muted surface and tab bar. Use for every `placeholderTextColor`. */
+  placeholder: '#656C78',
+  /** Placeholder text in an input drawn over a dark scrim (photo viewer caption): white at 70%, at least 4.5:1 even where the scrim sits over a white photo. */
+  placeholderOnDark: 'rgba(255,255,255,0.7)',
   textDisabled: '#D1D5DB',
   /** Text drawn on top of an accent-filled surface */
   textOnAccent: '#FFFFFF',

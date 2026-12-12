@@ -262,7 +262,7 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
             value={title}
             onChangeText={setTitle}
             placeholder="e.g. Movie night pick"
-            placeholderTextColor={colors.textTertiary}
+            placeholderTextColor={colors.placeholder}
             accessibilityLabel="Reward title"
             autoFocus
           />
@@ -273,7 +273,7 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
             value={description}
             onChangeText={setDescription}
             placeholder="Optional description"
-            placeholderTextColor={colors.textTertiary}
+            placeholderTextColor={colors.placeholder}
             accessibilityLabel="Reward description"
             multiline
             numberOfLines={3}

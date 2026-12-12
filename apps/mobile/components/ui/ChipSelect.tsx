@@ -149,7 +149,7 @@ export function ChipSelect({
             onSubmitEditing={submit}
             submitBehavior="submit"
             placeholder={addLabel}
-            placeholderTextColor={colors.textTertiary}
+            placeholderTextColor={colors.placeholder}
             keyboardAppearance={isDark ? 'dark' : 'light'}
             accessibilityLabel={addLabel}
             maxLength={MAX_OPTION_LENGTH + 10}

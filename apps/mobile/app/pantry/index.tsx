@@ -328,7 +328,7 @@ function PantryMaster(props: MasterProps) {
           value={search}
           onChangeText={setSearch}
           placeholder="Search the pantry"
-          placeholderTextColor={colors.textTertiary}
+          placeholderTextColor={colors.placeholder}
           keyboardAppearance={isDark ? 'dark' : 'light'}
           returnKeyType="search"
           clearButtonMode="while-editing"

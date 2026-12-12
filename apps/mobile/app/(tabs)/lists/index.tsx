@@ -299,7 +299,7 @@ export default function ListsScreen() {
               value={newListName}
               onChangeText={setNewListName}
               placeholder="List name"
-              placeholderTextColor={colors.textTertiary}
+              placeholderTextColor={colors.placeholder}
               accessibilityLabel="List name"
               autoFocus
               onSubmitEditing={handleCreateList}
