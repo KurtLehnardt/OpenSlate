@@ -3,6 +3,7 @@ import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useAppTheme, spacing, MIN_TAP_TARGET } from '../../theme';
 import type { Recipe } from '@skylite/shared';
+import { RecipeImage } from '../recipes/RecipeImage';
 
 interface RecipeManagerRowProps {
   recipe: Recipe;
@@ -29,6 +30,12 @@ function RecipeManagerRowComponent({ recipe, onOpen, onEdit, onDelete }: RecipeM
         accessibilityLabel={`Open recipe: ${recipe.title}`}
         activeOpacity={0.7}
       >
+        <RecipeImage
+          value={recipe.image_url}
+          style={[styles.thumb, { backgroundColor: colors.surfaceSecondary }]}
+          label={`Photo of ${recipe.title}`}
+        />
+        <View style={styles.text}>
         <Text style={[styles.title, { color: colors.textPrimary }]} numberOfLines={1}>
           {recipe.title}
         </Text>
@@ -42,6 +49,7 @@ function RecipeManagerRowComponent({ recipe, onOpen, onEdit, onDelete }: RecipeM
             {tags.join(', ')}
           </Text>
         ) : null}
+        </View>
       </TouchableOpacity>
       <TouchableOpacity
         style={styles.action}
@@ -77,10 +85,21 @@ const styles = StyleSheet.create({
   },
   body: {
     flex: 1,
-    justifyContent: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
     minHeight: MIN_TAP_TARGET,
     paddingVertical: spacing.md,
     paddingHorizontal: spacing.lg,
+  },
+  text: {
+    flex: 1,
+    justifyContent: 'center',
+  },
+  thumb: {
+    width: 56,
+    height: 56,
+    borderRadius: 8,
   },
   title: {
     fontSize: 16,

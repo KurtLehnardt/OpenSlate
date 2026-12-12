@@ -200,5 +200,6 @@ export const FAKE_PATHS: BackupPaths = {
   cache: '/cache',
   photos: '/docs/photos',
   rewardImages: '/docs/reward-images',
+  recipeImages: '/docs/recipe-images',
   staging: '/cache/openslate-restore-staging',
 }

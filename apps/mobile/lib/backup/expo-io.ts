@@ -9,6 +9,7 @@
  */
 import { Directory, File, Paths } from 'expo-file-system'
 import { MEDIA_DIR } from '../media'
+import { RECIPE_IMAGE_DIR } from '../recipe-image'
 import { REWARD_IMAGE_DIR } from '../reward-image'
 import type { BackupIo, BackupPaths } from './archive'
 import { RESTORE_STAGING_DIR } from './staging'
@@ -104,6 +105,7 @@ export function appBackupPaths(): BackupPaths {
     cache: trim(Paths.cache.uri),
     photos: trim(new Directory(Paths.document, MEDIA_DIR).uri),
     rewardImages: trim(new Directory(Paths.document, REWARD_IMAGE_DIR).uri),
+    recipeImages: trim(new Directory(Paths.document, RECIPE_IMAGE_DIR).uri),
     staging: trim(new Directory(Paths.cache, RESTORE_STAGING_DIR).uri),
   }
 }

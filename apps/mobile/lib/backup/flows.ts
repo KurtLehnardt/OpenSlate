@@ -38,6 +38,7 @@ import {
   type ImportResult,
 } from '../db/backup'
 import { KV_KEYS, kvSet } from '../db/kv'
+import { recipeImageFileNameOf } from '../recipe-image'
 import { rewardImageFileNameOf } from '../reward-image'
 import {
   ARCHIVE_JSON_TEMP,
@@ -211,8 +212,8 @@ export interface RestoreDeps extends GateDeps, FlowUi {
   deleteFile(uri: string): void
   /**
    * Runs once after the data was replaced (the app deletes reward pictures
-   * no restored reward names and moves photos no restored row names to the
-   * photos trash for 30 days). A failure is reported to onError and ignored.
+   * no restored reward names and moves photos and recipe pictures no restored
+   * row names to the photos trash for 30 days). A failure is reported to onError and ignored.
    */
   afterRestore?(d: Driver): Promise<unknown>
   onError?(err: unknown): void
@@ -444,7 +445,7 @@ export interface BackupDeps extends Pick<FlowUi, 'alert'> {
   deleteFile(uri: string): void
   onError?(err: unknown): void
   /**
-   * Include photo and reward picture files (Settings > Backup > Include
+   * Include photo, recipe picture and reward picture files (Settings > Backup > Include
    * photos). Needs `archive` and `confirm`; the backup is then a tar archive.
    */
   includePhotos?: boolean
@@ -452,12 +453,15 @@ export interface BackupDeps extends Pick<FlowUi, 'alert'> {
   confirm?: FlowUi['confirm']
 }
 
-/** The two fields a backup with photos needs from the exported rows, copied. */
-function fileRowsOf(tables: { media?: BackupRow[]; rewards?: BackupRow[] }): FileRows {
+/** The fields a backup with photos needs from the exported rows, copied. */
+function fileRowsOf(tables: { media?: BackupRow[]; rewards?: BackupRow[]; recipes?: BackupRow[] }): FileRows {
   return {
     media: (tables.media ?? []).map((r) => ({ file_name: r.file_name })),
     rewards: (tables.rewards ?? [])
       .filter((r) => rewardImageFileNameOf(typeof r.image_url === 'string' ? r.image_url : null) !== null)
+      .map((r) => ({ image_url: r.image_url })),
+    recipes: (tables.recipes ?? [])
+      .filter((r) => recipeImageFileNameOf(typeof r.image_url === 'string' ? r.image_url : null) !== null)
       .map((r) => ({ image_url: r.image_url })),
   }
 }

@@ -3,6 +3,7 @@ import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useAppTheme, type Palette } from '../../theme';
 import type { Recipe } from '@skylite/shared';
+import { RecipeImage } from '../recipes/RecipeImage';
 
 interface RecipeCardProps {
   recipe: Recipe;
@@ -34,23 +35,26 @@ function RecipeCardComponent({ recipe, onSelect }: RecipeCardProps) {
       accessibilityLabel={onSelect ? `Select recipe: ${recipe.title}` : `Recipe: ${recipe.title}`}
       activeOpacity={0.7}
     >
-      <Text style={styles.title} numberOfLines={1}>
-        {recipe.title}
-      </Text>
-      {recipe.description && (
-        <Text style={styles.description} numberOfLines={2}>
-          {recipe.description}
+      <RecipeImage value={recipe.image_url} style={styles.thumb} label={`Photo of ${recipe.title}`} />
+      <View style={styles.body}>
+        <Text style={styles.title} numberOfLines={1}>
+          {recipe.title}
         </Text>
-      )}
-      {recipe.tags && recipe.tags.length > 0 && (
-        <View style={styles.tagsRow}>
-          {recipe.tags.slice(0, 3).map((tag) => (
-            <View key={tag} style={styles.tag}>
-              <Text style={styles.tagText}>{tag}</Text>
-            </View>
-          ))}
-        </View>
-      )}
+        {recipe.description && (
+          <Text style={styles.description} numberOfLines={2}>
+            {recipe.description}
+          </Text>
+        )}
+        {recipe.tags && recipe.tags.length > 0 && (
+          <View style={styles.tagsRow}>
+            {recipe.tags.slice(0, 3).map((tag) => (
+              <View key={tag} style={styles.tag}>
+                <Text style={styles.tagText}>{tag}</Text>
+              </View>
+            ))}
+          </View>
+        )}
+      </View>
     </TouchableOpacity>
   );
 }
@@ -72,6 +76,18 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     elevation: 2,
     minHeight: 56,
     flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  body: {
+    flex: 1,
+  },
+  thumb: {
+    width: 64,
+    height: 64,
+    borderRadius: 8,
+    backgroundColor: colors.surfaceSecondary,
   },
   title: {
     fontSize: 16,

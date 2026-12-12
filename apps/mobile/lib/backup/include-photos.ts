@@ -21,5 +21,5 @@ export async function setIncludePhotos(d: Driver, on: boolean): Promise<void> {
 
 /** The hint under the switch. */
 export const INCLUDE_PHOTOS_HINT =
-  'Adds photo, video and reward picture files to the backup, which makes the file much larger. A backup with ' +
+  'Adds photo, video, recipe picture and reward picture files to the backup, which makes the file much larger. A backup with ' +
   'photos holds your private family pictures, so store it carefully.'

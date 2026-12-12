@@ -20,6 +20,7 @@ const { KV_KEYS } = await import('../db/kv-keys')
 const { runMigrations } = await import('../db/migrations')
 const { openNodeDriver } = await import('../db/testing/node-driver')
 const { resetMediaSessionForTests, trashStamp, MEDIA_TRASH_DAYS } = await import('../media-files')
+const { resetRecipeImageSessionForTests } = await import('../recipe-image-files')
 const { tryStartBackupJob, endBackupJob } = await import('./busy')
 const { PROCESS_STARTED_AT } = await import('./cache-files')
 const { tryAcquireImportLock, releaseImportLock } = await import('../photo-import-lock')
@@ -44,6 +45,7 @@ let db: ReturnType<typeof openNodeDriver>
 beforeEach(async () => {
   fs.reset()
   resetMediaSessionForTests()
+  resetRecipeImageSessionForTests()
   db = openNodeDriver()
   await runMigrations(db)
 })
@@ -61,6 +63,25 @@ async function household(d: typeof db, photos: string[], rewardFile?: string) {
   }
   if (rewardFile) {
     await d.run(`INSERT INTO rewards (id, household_id, title, star_cost, image_url) VALUES ('r1', 'h1', 'R', 1, ?)`, [`file:${rewardFile}`])
+  }
+}
+
+async function recipePictures(d: typeof db, ...files: string[]) {
+  for (const [i, f] of files.entries()) {
+    await d.run(`INSERT INTO recipes (id, household_id, title, image_url) VALUES (?, 'h1', ?, ?)`, [`rc${i}`, `Recipe ${i}`, `file:${f}`])
+  }
+}
+
+/** A backup of a household with these recipe pictures, written by another database. */
+async function backupWithRecipePictures(...files: string[]) {
+  const src = openNodeDriver()
+  try {
+    await runMigrations(src)
+    await household(src, [])
+    await recipePictures(src, ...files)
+    return await exportJson(src)
+  } finally {
+    src.close()
   }
 }
 
@@ -252,6 +273,91 @@ describe('erase all data and photo files', () => {
   })
 })
 
+describe('recipe pictures and restore', () => {
+  const RDIR = '/docs/recipe-images'
+
+  it('restoring an older backup moves unnamed recipe pictures to the trash; restoring the newer one brings them back', async () => {
+    const older = await backupWithRecipePictures('a.jpg')
+    const newer = await backupWithRecipePictures('a.jpg', 'b.jpg')
+    await importBackup(db, newer)
+    put(`${RDIR}/a.jpg`, `${RDIR}/b.jpg`)
+
+    await importBackup(db, older)
+    expect(await sweepOrphanFiles(db, { now: T0 })).toMatchObject({ recipeImagesRemoved: 1, recipeImagesRecovered: 0 })
+    const stamp = trashStamp(T0)
+    expect(files()).toEqual([`${RDIR}/a.jpg`, `${TRASH}/${stamp}/recipe-images/b.jpg`].sort())
+
+    await importBackup(db, newer)
+    expect(await sweepOrphanFiles(db, { now: new Date(T0.getTime() + 10 * DAY) })).toMatchObject({
+      recipeImagesRecovered: 1,
+      recipeImagesRemoved: 0,
+    })
+    expect(files()).toEqual([`${RDIR}/a.jpg`, `${RDIR}/b.jpg`])
+  })
+
+  it('the trash purge deletes a trashed recipe picture with its folder only after the trash period', async () => {
+    await household(db, [])
+    put(`${RDIR}/old.jpg`)
+    await sweepOrphanFiles(db, { now: T0 })
+    expect(files()).toEqual([`${TRASH}/${trashStamp(T0)}/recipe-images/old.jpg`])
+    await sweepOrphanFiles(db, { now: new Date(T0.getTime() + (MEDIA_TRASH_DAYS - 1) * DAY) })
+    expect(files()).toHaveLength(1)
+    expect(await sweepOrphanFiles(db, { now: new Date(T0.getTime() + MEDIA_TRASH_DAYS * DAY) })).toMatchObject({ trashPurged: 1 })
+    expect(files()).toEqual([])
+  })
+
+  it('a recipe picture and a photo trashed in the same sweep do not disturb each other', async () => {
+    await household(db, [])
+    put(`${DIR}/p.jpg`, `${RDIR}/r.jpg`)
+    expect(await sweepOrphanFiles(db, { now: T0 })).toMatchObject({ photosRemoved: 1, recipeImagesRemoved: 1 })
+    const stamp = trashStamp(T0)
+    expect(files()).toEqual([`${TRASH}/${stamp}/p.jpg`, `${TRASH}/${stamp}/recipe-images/r.jpg`])
+    // Photo recovery does not pick up the recipe picture's folder.
+    expect(await sweepOrphanFiles(db, { now: T0 })).toMatchObject({ photosRecovered: 0, recipeImagesRecovered: 0 })
+  })
+
+  it('a failing recipe sweep does not stop the photo steps, and is then reported', async () => {
+    await household(db, [])
+    put(`${DIR}/old.jpg`, `${RDIR}/x.jpg`)
+    const broken = Object.create(db) as typeof db
+    broken.all = (async (sql: string, params?: unknown[]) => {
+      if (sql.includes('FROM recipes')) throw new Error('recipes locked')
+      return db.all(sql, params as never)
+    }) as typeof db.all
+    await expect(sweepOrphanFiles(broken, { now: T0 })).rejects.toThrow('recipes locked')
+    expect(files()).toEqual([`${RDIR}/x.jpg`, `${TRASH}/${trashStamp(T0)}/old.jpg`].sort())
+  })
+
+  it('Erase all data deletes the recipe-images folder and the trashed recipe pictures', async () => {
+    await household(db, [])
+    await recipePictures(db, 'a.jpg')
+    put(`${RDIR}/a.jpg`, `${TRASH}/${trashStamp(T0)}/recipe-images/b.jpg`)
+    await eraseAll(db, { sweepCaches: eraseLocalFiles, now: T0 })
+    expect(files()).toEqual([])
+    expect(fs.dirs.has(RDIR) || fs.dirs.has(TRASH)).toBe(false)
+  })
+
+  it('an erase whose files could not be deleted: the next launch deletes the old recipe pictures, keeps the new one', async () => {
+    const ERASE = new Date('2026-12-05T08:00:00.000Z')
+    put(`${RDIR}/old.jpg`)
+    fs.mtimes.set(`${RDIR}/old.jpg`, ERASE.getTime() - DAY)
+    fs.failDirDelete.add(RDIR)
+    await eraseAll(db, { sweepCaches: eraseLocalFiles, now: ERASE })
+    expect(files()).toEqual([`${RDIR}/old.jpg`])
+
+    fs.failDirDelete.clear()
+    resetMediaSessionForTests()
+    resetRecipeImageSessionForTests()
+    await household(db, [])
+    await recipePictures(db, 'new.jpg')
+    put(`${RDIR}/new.jpg`)
+    fs.mtimes.set(`${RDIR}/new.jpg`, ERASE.getTime() + DAY)
+    const result = await sweepOrphanFiles(db, { now: new Date(ERASE.getTime() + DAY), mode: 'launch' })
+    expect(result.photosErased).toBe(1)
+    expect(files()).toEqual([`${RDIR}/new.jpg`])
+  })
+})
+
 describe('launch after a killed restore of a backup with photos', () => {
   const STAGE = '/cache/openslate-restore-staging'
   const MARK = `${STAGE}/.complete`
@@ -265,6 +371,15 @@ describe('launch after a killed restore of a backup with photos', () => {
     expect(result).toMatchObject({ stagedPlaced: 3, photosRemoved: 0 })
     expect(files()).toEqual([`${DIR}/B.png`, `${DIR}/a.jpg`, '/docs/reward-images/r.png'])
     expect(fs.dirs.has(STAGE)).toBe(false)
+  })
+
+  it('places a staged recipe picture a recipe names, under the name the row holds, and not a stray one', async () => {
+    await household(db, [])
+    await recipePictures(db, 'Dish.jpg')
+    put(`${STAGE}/recipe-images/dish.jpg`, `${STAGE}/recipe-images/stray.jpg`, `${STAGE}/photos/dish.jpg`, MARK)
+    const result = await sweepOrphanFiles(db, { now: LATER, mode: 'launch' })
+    expect(result).toMatchObject({ stagedPlaced: 1, recipeImagesRemoved: 0 })
+    expect(files()).toEqual(['/docs/recipe-images/Dish.jpg'])
   })
 
   it('an extraction that never finished (no marker) places nothing; the staging folder is removed', async () => {
