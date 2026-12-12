@@ -57,10 +57,16 @@ const Cell = React.memo(function Cell({ item, size, index, total, selecting, sel
       style={{ width: size, height: size, margin: GRID_GAP / 2 }}
       accessibilityRole="imagebutton"
       accessibilityLabel={photoAccessibilityLabel(item, index, total)}
-      accessibilityHint={selecting ? 'Selects or deselects the photo' : 'Opens the photo full screen'}
+      accessibilityHint={selecting ? 'Selects or deselects the item' : item.type === 'video' ? 'Opens the video full screen' : 'Opens the photo full screen'}
       accessibilityState={{ selected: selecting ? selected : undefined }}
     >
-      <PhotoThumb fileName={item.file_name} thumbnail style={{ width: size, height: size, borderRadius: 4 }} />
+      <PhotoThumb
+        fileName={item.file_name}
+        thumbnail
+        video={item.type === 'video'}
+        durationSeconds={item.duration_seconds}
+        style={{ width: size, height: size, borderRadius: 4 }}
+      />
       {selecting ? (
         <View
           style={[
