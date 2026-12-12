@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { getRepos } from '../../lib/db/client';
+import { getDb, getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
-import { trashRecipeImageValue } from '../../lib/recipe-image-files';
+import { trashRecipeImageValueIfUnused } from '../../lib/recipe-image-files';
 import type { Json, MealType } from '@skylite/shared';
 
 export function usePlanMeal() {
@@ -132,7 +132,7 @@ export function useDeleteRecipe() {
       // Once the delete is committed the picture goes to the photos trash
       // (kept 30 days, then purged); a failure here only leaves a file the
       // launch sweep moves later.
-      if (removed) trashRecipeImageValue(picture);
+      if (removed) await trashRecipeImageValueIfUnused(await getDb(), picture);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['recipes', household?.id] });

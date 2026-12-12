@@ -12,7 +12,7 @@ import {
 import { Stack, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { getRepos } from '../../lib/db/client';
+import { getDb, getRepos } from '../../lib/db/client';
 import { useCreateRecipe, useUpdateRecipe } from '../../hooks/mutations/useMealMutations';
 import { useAppTheme, type Palette } from '../../theme';
 import { useContentStyle } from '../../components/layout/ScreenContainer';
@@ -39,7 +39,7 @@ import {
   type RecipePhotoState,
 } from '../../lib/recipe-form';
 import { buildRecipeImageValue, recipeImageFileName } from '../../lib/recipe-image';
-import { deleteRecipeImageFile, storeRecipeImage, trashRecipeImageValue } from '../../lib/recipe-image-files';
+import { deleteRecipeImageFile, storeRecipeImage, trashRecipeImageValueIfUnused } from '../../lib/recipe-image-files';
 import { deleteFileQuietly } from '../../lib/backup/cache-files';
 import { generateId } from '../../lib/utils';
 import { usePresented } from '../../hooks/usePresented';
@@ -216,7 +216,7 @@ export default function RecipeFormScreen() {
     [allRecipes, tags]
   );
 
-  const canSave = title.trim().length > 0 && !saving;
+  const canSave = title.trim().length > 0 && !saving && !pickRequested;
 
   const handleSave = async () => {
     if (!canSave) return;
@@ -266,7 +266,7 @@ export default function RecipeFormScreen() {
         await createRecipe.mutateAsync({ ...input, source: imported ? 'imported' : 'manual' });
       }
       // The row is written: the replaced or removed picture goes to the photos trash.
-      trashRecipeImageValue(plan.release);
+      await trashRecipeImageValueIfUnused(await getDb(), plan.release);
       dropTempPhoto();
       savedRef.current = true;
       router.back();

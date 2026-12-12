@@ -228,7 +228,7 @@ export interface PhotoEstimate {
 export async function estimatePhotoBackup(d: Driver, io: BackupIo, paths: BackupPaths): Promise<PhotoEstimate> {
   const media = await d.all<{ file_name: string }>('SELECT file_name FROM media')
   const rewards = await d.all<{ image_url: string | null }>("SELECT image_url FROM rewards WHERE image_url LIKE 'file:%'")
-  const recipes = await d.all<{ image_url: string | null }>("SELECT image_url FROM recipes WHERE image_url LIKE 'file:%'")
+  const recipes = await d.all<{ image_url: string | null }>('SELECT image_url FROM recipes')
   const { files } = photoFilesOf({ media, rewards, recipes }, io, paths)
   return { count: files.length, bytes: photoBytes(files) }
 }

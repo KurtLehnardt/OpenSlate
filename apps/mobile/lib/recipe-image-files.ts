@@ -100,6 +100,22 @@ export function trashRecipeImageValue(value: string | null | undefined, now?: Da
   if (name) trashRecipeImageFile(name, now)
 }
 
+/**
+ * After a recipe's row was written: trash the picture `value` named, unless
+ * some recipe row still names it (two rows can share a file after a restore).
+ * Never throws; a picture left in place is moved by the next sweep if unused.
+ */
+export async function trashRecipeImageValueIfUnused(d: Driver, value: string | null | undefined, now?: Date): Promise<void> {
+  const name = recipeImageFileNameOf(value)
+  if (!name) return
+  try {
+    if ((await referencedNames(d)).has(name.toLowerCase())) return
+  } catch {
+    return
+  }
+  trashRecipeImageFile(name, now)
+}
+
 /** Delete the whole recipe-images folder (Erase all data). Throws if it exists and cannot be deleted. */
 export function deleteRecipeImagesFolder(): void {
   const dir = imagesDir()
@@ -108,7 +124,8 @@ export function deleteRecipeImagesFolder(): void {
 
 /** Lower-cased names the recipes hold, or a throw (then nothing is moved). */
 async function referencedNames(d: Driver): Promise<Map<string, string>> {
-  const rows = await d.all<{ image_url: string | null }>("SELECT image_url FROM recipes WHERE image_url LIKE 'file:%'")
+  // No LIKE filter: the parse trims, so ' file:x.jpg' names x.jpg too (as the reward sweep reads it).
+  const rows = await d.all<{ image_url: string | null }>('SELECT image_url FROM recipes')
   const out = new Map<string, string>()
   for (const r of rows) {
     const name = recipeImageFileNameOf(r.image_url)

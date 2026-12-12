@@ -14,6 +14,7 @@ const {
   sweepOrphanRecipeImages,
   trashRecipeImageFile,
   trashRecipeImageValue,
+  trashRecipeImageValueIfUnused,
 } = await import('./recipe-image-files')
 const { trashStamp } = await import('./media-files')
 const { runMigrations } = await import('./db/migrations')
@@ -141,6 +142,13 @@ describe('sweepOrphanRecipeImages', () => {
     expect(files()).toEqual([`${TRASH}/${trashStamp(T0)}/recipe-images/orphan.jpg`, `${DIR}/keep.jpg`].sort())
   })
 
+  it('keeps a picture whose recipe value has leading or trailing spaces, as the parse reads it', async () => {
+    await addRecipe('r1', ' file:keep.jpg ')
+    put(`${DIR}/keep.jpg`)
+    expect(await sweepOrphanRecipeImages(db, { now: T0 })).toBe(0)
+    expect(files()).toEqual([`${DIR}/keep.jpg`])
+  })
+
   it('compares names without case', async () => {
     await addRecipe('r1', 'file:Keep.JPG')
     put(`${DIR}/keep.jpg`)
@@ -171,6 +179,34 @@ describe('sweepOrphanRecipeImages', () => {
     expect(await sweepOrphanRecipeImages(db, { now: T0 })).toBe(0)
     fs.failMove.clear()
     expect(await sweepOrphanRecipeImages(db, { now: T0 })).toBe(1)
+  })
+})
+
+describe('trashRecipeImageValueIfUnused', () => {
+  it('trashes the old picture once no recipe names it', async () => {
+    await addRecipe('r1', 'file:new.jpg')
+    put(`${DIR}/old.jpg`)
+    await trashRecipeImageValueIfUnused(db, 'file:old.jpg', T0)
+    expect(files()).toEqual([`${TRASH}/${trashStamp(T0)}/recipe-images/old.jpg`])
+  })
+
+  it('keeps it while another recipe still names it, whatever the case or spacing', async () => {
+    await addRecipe('r1', ' file:Shared.JPG')
+    put(`${DIR}/shared.jpg`)
+    await trashRecipeImageValueIfUnused(db, 'file:shared.jpg', T0)
+    expect(files()).toEqual([`${DIR}/shared.jpg`])
+  })
+
+  it('does nothing for a value that is not a file, and keeps the file when the recipes cannot be read', async () => {
+    put(`${DIR}/a.jpg`)
+    await trashRecipeImageValueIfUnused(db, null, T0)
+    await trashRecipeImageValueIfUnused(db, 'https://x.test/a.jpg', T0)
+    const broken = Object.create(db) as typeof db
+    broken.all = (async () => {
+      throw new Error('locked')
+    }) as typeof db.all
+    await expect(trashRecipeImageValueIfUnused(broken, 'file:a.jpg', T0)).resolves.toBeUndefined()
+    expect(files()).toEqual([`${DIR}/a.jpg`])
   })
 })
 
