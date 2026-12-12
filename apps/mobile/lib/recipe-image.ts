@@ -9,7 +9,8 @@
  * the app never loads a picture from the network.
  *
  * A picked picture is shrunk on the device to MAX_RECIPE_IMAGE_SIDE pixels
- * on its longest side and saved as a JPEG before it is copied.
+ * on its longest side and saved as a JPEG (lib/photo-downscale) before it is
+ * copied.
  */
 import { FILE_PREFIX, isSafeRewardImageName } from './reward-image'
 
@@ -18,9 +19,6 @@ export const RECIPE_IMAGE_DIR = 'recipe-images'
 
 /** Longest side, in pixels, of a stored recipe picture. */
 export const MAX_RECIPE_IMAGE_SIDE = 1600
-
-/** JPEG quality of the shrunk copy. */
-export const RECIPE_IMAGE_JPEG_QUALITY = 0.85
 
 export const RECIPE_IMAGE_UNREADABLE_MESSAGE = 'That picture could not be read. Choose a different one.'
 

@@ -445,7 +445,7 @@ export interface BackupDeps extends Pick<FlowUi, 'alert'> {
   deleteFile(uri: string): void
   onError?(err: unknown): void
   /**
-   * Include photo and reward picture files (Settings > Backup > Include
+   * Include photo, recipe picture and reward picture files (Settings > Backup > Include
    * photos). Needs `archive` and `confirm`; the backup is then a tar archive.
    */
   includePhotos?: boolean
