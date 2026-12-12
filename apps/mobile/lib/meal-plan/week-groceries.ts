@@ -1,0 +1,343 @@
+/**
+ * Add the whole week's ingredients to a shopping list (issue #172).
+ *
+ * Three steps, so nothing is written until the user confirms:
+ *   1. `buildWeekGroceries` (PURE) turns the week's meals into preview rows.
+ *   2. `loadWeekGroceries` reads the database and calls step 1.
+ *   3. `addWeekToList` writes the rows the user left ticked in ONE `repos.tx`
+ *      (which also writes change_log, through the table triggers), and
+ *      `undoWeekToList` reverts exactly what step 3 wrote, also in one tx.
+ *
+ * The aggregation is the one the Plan my week sheet uses (`groceryAdditions`
+ * in grocery.ts, over @skylite/shared): ingredients are merged by their match
+ * key ("Flour" and "2 cups flour, sifted" are one ingredient), amounts add when
+ * the units are compatible (1 cup + 2 tbsp = 1 1/8 cups) and stay separate
+ * lines when they are not (1 cup rice and 1 package rice). The pantry and the
+ * staples are subtracted by presence, as in the web app and in #77.
+ *
+ * Items already on the list are never duplicated. An unchecked item with the
+ * same ingredient is topped up to what the week needs when its unit is
+ * compatible and it says less ("2 cups flour" becomes "3 cups flour"), left
+ * alone when it already says enough, and a separate line is added when its unit
+ * cannot be compared. Topping up (not adding) keeps a second run a no-op.
+ */
+import {
+  convertQuantity,
+  ingredientMatchKey,
+  parseIngredientLine,
+  type Measure,
+} from '@skylite/shared'
+import { emit } from '../db/bus'
+import type { Repos } from '../db/repos/types'
+import type { ListItemRecord } from '../db/rows'
+import { toPlannerRecipe } from './apply'
+import {
+  groceryAdditions,
+  type GroceryHeading,
+  type GroceryListItem,
+  type GroceryMeal,
+  type GroceryPantryItem,
+  type GroceryUnparseable,
+} from './grocery'
+import { effectiveStaples, resolveMealPlanSettings } from './settings'
+
+/** One line of the preview sheet. */
+export interface WeekRow {
+  /** Stable within a preview: `add:<text>` or `update:<itemId>`. */
+  id: string
+  kind: 'add' | 'update'
+  /** Ingredient match key. */
+  key: string
+  /** The text the list item gets: "3 cups flour". */
+  text: string
+  /** Ingredient name as written in the recipes, for the screen reader and the sheet. */
+  name: string
+  /** update: the list item to change, and the text it has now. */
+  itemId?: string
+  before?: string
+  /** Recipes that need it, sorted. */
+  recipeIds: string[]
+}
+
+export interface WeekGroceriesInput {
+  meals: readonly GroceryMeal[]
+  pantry: readonly GroceryPantryItem[]
+  staples?: readonly string[]
+  householdSize?: number | null
+  list: { id?: string; list_type?: string | null } | null | undefined
+  items: readonly (GroceryListItem & { id?: string })[]
+}
+
+export type WeekGroceriesError = { code: 'list_missing' | 'list_not_shopping'; message: string }
+
+export type WeekGroceries =
+  | {
+      ok: true
+      rows: WeekRow[]
+      /** Ingredients left out because the pantry has them. */
+      pantrySkipped: number
+      /** Ingredients left out because a staple covers them. */
+      stapleSkipped: number
+      /** Ingredients the list already has in enough quantity. */
+      onListSkipped: number
+      unparseable: GroceryUnparseable[]
+      headings: GroceryHeading[]
+    }
+  | { ok: false; error: WeekGroceriesError }
+
+function measureOf(text: string): Measure {
+  const p = parseIngredientLine(text)
+  return { quantity: p.quantity, unit: p.unit }
+}
+
+/**
+ * Does the list line already say enough for the needed one?
+ *  - 'enough': yes (or the line gives no amount to compare).
+ *  - 'less':   same or convertible unit and the list says less.
+ *  - 'other':  the units cannot be compared (cups vs a package): a separate line.
+ */
+function compareAmounts(onList: Measure, needed: Measure): 'enough' | 'less' | 'other' {
+  if (needed.quantity === null || onList.quantity === null) return 'enough'
+  if (onList.unit === needed.unit) return onList.quantity + 1e-9 >= needed.quantity ? 'enough' : 'less'
+  if (onList.unit === null || needed.unit === null) return 'other'
+  const converted = convertQuantity(onList.quantity, onList.unit, needed.unit)
+  if (converted === null) return 'other'
+  return converted + 1e-9 >= needed.quantity ? 'enough' : 'less'
+}
+
+/**
+ * The preview rows for `meals` against the target list. PURE: no database,
+ * no clock. An empty week gives no rows. A list that is missing or is not a
+ * shopping list gives a typed error (nothing may be added to it).
+ */
+export function buildWeekGroceries(input: WeekGroceriesInput): WeekGroceries {
+  const base = { meals: input.meals, staples: input.staples, householdSize: input.householdSize, list: input.list, items: input.items }
+  const result = groceryAdditions({ ...base, pantry: input.pantry })
+  if (!result.ok) return { ok: false, error: { code: result.error.code, message: result.error.message } }
+
+  // The same week with an empty pantry: the difference is what the pantry covered.
+  const withoutPantry = groceryAdditions({ ...base, pantry: [] })
+  const needKeys = (r: ReturnType<typeof groceryAdditions>) =>
+    new Set(r.ok ? [...r.additions.map((a) => a.key), ...r.skipped.filter((s) => s.reason === 'on_list').map((s) => s.key)] : [])
+  const have = needKeys(result)
+  const pantrySkipped = [...needKeys(withoutPantry)].filter((k) => !have.has(k)).length
+
+  const rows: WeekRow[] = result.additions.map((a) => ({
+    id: `add:${a.text}`,
+    kind: 'add',
+    key: a.key,
+    text: a.text,
+    name: a.key,
+    recipeIds: a.recipeIds,
+  }))
+
+  // Ingredients with an unchecked line on the list: top up, leave, or add a separate line.
+  let onListSkipped = 0
+  const unchecked = input.items.filter((i) => i && !i.checked && typeof i.text === 'string')
+  for (const skip of result.skipped) {
+    if (skip.reason !== 'on_list') continue
+    const there = unchecked.filter((i) => ingredientMatchKey(i.text) === skip.key)
+    let covered = true
+    for (const needed of skip.needed ?? []) {
+      const need = measureOf(needed)
+      let topUp: (typeof there)[number] | null = null
+      let satisfied = false
+      let comparable = false
+      for (const item of there) {
+        const verdict = compareAmounts(measureOf(item.text), need)
+        if (verdict === 'other') continue
+        comparable = true
+        if (verdict === 'enough') {
+          satisfied = true
+          break
+        }
+        topUp ??= item
+      }
+      if (satisfied) continue
+      covered = false
+      if (comparable && topUp && topUp.id) {
+        rows.push({ id: `update:${topUp.id}`, kind: 'update', key: skip.key, text: needed, name: skip.name, itemId: topUp.id, before: topUp.text, recipeIds: [] })
+      } else {
+        rows.push({ id: `add:${needed}`, kind: 'add', key: skip.key, text: needed, name: skip.name, recipeIds: [] })
+      }
+    }
+    if (covered) onListSkipped++
+  }
+
+  rows.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : a.text < b.text ? -1 : a.text > b.text ? 1 : 0))
+  // Names for the add rows come from the planner's own key; prefer the spelling the recipes used when known.
+  const names = new Map(result.skipped.map((s) => [s.key, s.name]))
+  for (const r of rows) r.name = names.get(r.key) ?? r.name
+  return {
+    ok: true,
+    rows,
+    pantrySkipped,
+    stapleSkipped: result.skipped.filter((s) => s.reason === 'staple').length,
+    onListSkipped,
+    unparseable: result.unparseable,
+    headings: result.headings,
+  }
+}
+
+/** What `loadWeekGroceries` returns: the preview plus counts for the sheet. */
+export type WeekPreview =
+  | ({ mealCount: number; recipeCount: number } & Extract<WeekGroceries, { ok: true }>)
+  | { ok: false; error: WeekGroceriesError | { code: 'household_missing'; message: string } }
+
+export interface WeekOptions {
+  repos: Repos
+  /** First and last day of the week, `YYYY-MM-DD`. */
+  startDate: string
+  endDate: string
+  listId: string
+  /** People to feed. Recipes carry no servings locally, so this is passed through and normally has no effect. */
+  householdSize?: number | null
+}
+
+/** Read the week, the pantry, the staples and the list, and build the preview. Writes nothing. */
+export async function loadWeekGroceries(options: WeekOptions): Promise<WeekPreview> {
+  const { repos } = options
+  const household = await repos.households.get()
+  if (!household) return { ok: false, error: { code: 'household_missing', message: 'There is no household to plan meals for.' } }
+
+  const meals = await repos.meals.listRange(household.id, options.startDate, options.endDate)
+  const recipeIds = [...new Set(meals.flatMap((m) => (m.recipe_id ? [m.recipe_id] : [])))]
+  const recipes = new Map((await repos.recipes.getMany(recipeIds)).map((r) => [r.id, r]))
+  const planned: GroceryMeal[] = meals.flatMap((m) => {
+    const recipe = m.recipe_id ? recipes.get(m.recipe_id) : undefined
+    return recipe ? [{ recipe: toPlannerRecipe(recipe), date: m.date }] : []
+  })
+
+  const pantryRows = await repos.pantry.list(household.id)
+  const staples = effectiveStaples(
+    resolveMealPlanSettings(household.settings).staples,
+    pantryRows.filter((p) => p.is_staple).map((p) => p.name)
+  )
+  const found = await repos.lists.get(options.listId)
+  const list = found && found.household_id === household.id ? found : null
+  const items = list ? await repos.listItems.list(list.id) : []
+
+  const built = buildWeekGroceries({
+    meals: planned,
+    pantry: pantryRows.map((p) => ({ name: p.name, expiresOn: p.expires_on })),
+    staples,
+    householdSize: options.householdSize,
+    list,
+    items,
+  })
+  if (!built.ok) return built
+  return { ...built, mealCount: planned.length, recipeCount: new Set(planned.map((m) => m.recipe.id)).size }
+}
+
+export type WeekApplyError = { code: 'household_missing' | 'list_missing' | 'list_not_shopping'; message: string }
+
+/** What a confirmed add wrote. Hand it to `undoWeekToList` to revert it. */
+export interface WeekAdded {
+  listId: string
+  /** The rows created. */
+  added: ListItemRecord[]
+  /** The rows changed, with the text before and after. */
+  updated: { id: string; before: string; after: string }[]
+  /** Rows not written because the list changed since the preview (already there, edited, checked or deleted). */
+  stale: number
+}
+
+export type WeekApplyResult = { ok: true; result: WeekAdded } | { ok: false; error: WeekApplyError }
+
+class Rejected extends Error {
+  constructor(readonly error: WeekApplyError) {
+    super(error.message)
+  }
+}
+
+/**
+ * Write the confirmed rows to the list in ONE `repos.tx`. Anything that throws
+ * rolls back every row (items and their change_log entries) and rethrows. An
+ * expected problem (no household, list gone or not a shopping list) comes back
+ * as `{ ok: false }` before the first write. The list is read again inside the
+ * transaction, so a row the list has since covered is skipped (`stale`) instead
+ * of duplicated.
+ */
+export async function addWeekToList(repos: Repos, listId: string, rows: readonly WeekRow[]): Promise<WeekApplyResult> {
+  try {
+    const result = await repos.tx(async (r) => {
+      const household = await r.households.get()
+      if (!household) throw new Rejected({ code: 'household_missing', message: 'There is no household.' })
+      const found = await r.lists.get(listId)
+      const list = found && found.household_id === household.id ? found : null
+      const check = groceryAdditions({ meals: [], pantry: [], list, items: [] })
+      if (!check.ok) throw new Rejected({ code: check.error.code, message: check.error.message })
+
+      const items = await r.listItems.list(listId)
+      const live = new Map(items.map((i) => [i.id, i]))
+      const texts = new Set(items.filter((i) => !i.checked).map((i) => i.text.trim().toLowerCase()))
+      const out: WeekAdded = { listId, added: [], updated: [], stale: 0 }
+      for (const row of rows) {
+        if (row.kind === 'update') {
+          const item = row.itemId ? live.get(row.itemId) : undefined
+          if (!item || item.checked || item.text !== row.before) {
+            out.stale++
+            continue
+          }
+          const changed = await r.listItems.update(item.id, { text: row.text })
+          if (!changed) {
+            out.stale++
+            continue
+          }
+          out.updated.push({ id: item.id, before: item.text, after: changed.text })
+          texts.add(row.text.trim().toLowerCase())
+          continue
+        }
+        const norm = row.text.trim().toLowerCase()
+        if (norm === '' || texts.has(norm)) {
+          out.stale++
+          continue
+        }
+        texts.add(norm)
+        out.added.push(await r.listItems.create({ list_id: listId, text: row.text }))
+      }
+      return out
+    })
+    if (result.added.length > 0 || result.updated.length > 0) emit('list_items')
+    return { ok: true, result }
+  } catch (err) {
+    if (err instanceof Rejected) return { ok: false, error: err.error }
+    throw err
+  }
+}
+
+/**
+ * Revert `addWeekToList` in one transaction: delete the items it created and
+ * put back the text of the ones it changed. An item the user has since edited
+ * or removed is left as it is. Returns how many rows were reverted.
+ */
+export async function undoWeekToList(repos: Repos, done: WeekAdded): Promise<{ removed: number; restored: number }> {
+  const out = await repos.tx(async (r) => {
+    let removed = 0
+    let restored = 0
+    for (const item of done.added) {
+      const now = await r.listItems.get(item.id)
+      if (now && now.text === item.text && (await r.listItems.remove(item.id))) removed++
+    }
+    for (const u of done.updated) {
+      const now = await r.listItems.get(u.id)
+      if (now && now.text === u.after && (await r.listItems.update(u.id, { text: u.before }))) restored++
+    }
+    return { removed, restored }
+  })
+  if (out.removed > 0 || out.restored > 0) emit('list_items')
+  return out
+}
+
+/** The one-line summary for the toast and the sheet: "Added 6 items, updated 1. 3 already in the pantry." */
+export function weekSummary(done: Pick<WeekAdded, 'added' | 'updated'>, preview?: { pantrySkipped: number }): string {
+  const parts: string[] = []
+  const a = done.added.length
+  const u = done.updated.length
+  if (a > 0) parts.push(`Added ${a} ${a === 1 ? 'item' : 'items'}`)
+  if (u > 0) parts.push(a > 0 ? `updated ${u}` : `Updated ${u} ${u === 1 ? 'item' : 'items'}`)
+  let text = parts.length > 0 ? parts.join(', ') : 'Nothing added'
+  const skipped = preview?.pantrySkipped ?? 0
+  if (skipped > 0) text += `. ${skipped} already in the pantry`
+  return `${text}.`
+}
