@@ -329,7 +329,7 @@ export function AlbumPhotosPane({ albumId, onGone, showTitle = true }: AlbumPhot
           <View style={styles.empty}>
             <Ionicons name="images-outline" size={48} color={colors.textTertiary} />
             <Text style={styles.emptyTitle}>{isAll ? 'No photos yet' : 'This album is empty'}</Text>
-            <Text style={styles.emptyText}>Tap Add photos to copy pictures from your photo library onto this iPad.</Text>
+            <Text style={styles.emptyText}>Tap Add photos to copy pictures and short videos from your photo library onto this iPad.</Text>
             <PhotosNotes />
           </View>
         ) : (
