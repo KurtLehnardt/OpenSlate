@@ -20,12 +20,12 @@ describe('time format (kv)', () => {
   })
   afterEach(() => db.close())
 
-  it('is 12-hour until a choice is saved', async () => {
-    expect(await loadTimeFormat(db)).toBe('12h')
+  it('is Automatic until a choice is saved', async () => {
+    expect(await loadTimeFormat(db)).toBe('auto')
   })
 
   it('saves each choice and loads it back', async () => {
-    for (const c of ['24h', 'auto', '12h'] as const) {
+    for (const c of ['24h', '12h', 'auto'] as const) {
       expect(await saveTimeFormat(db, c)).toBe(c)
       expect(await loadTimeFormat(db)).toBe(c)
     }
@@ -33,12 +33,12 @@ describe('time format (kv)', () => {
 
   it('a junk stored value reads as the default and a junk save stores the default', async () => {
     await kvSet(db, KV_KEYS.timeFormat, 'banana')
-    expect(await loadTimeFormat(db)).toBe('12h')
+    expect(await loadTimeFormat(db)).toBe('auto')
     await saveTimeFormat(db, 'nope' as never)
-    expect(await kvGet(db, KV_KEYS.timeFormat)).toBe('12h')
+    expect(await kvGet(db, KV_KEYS.timeFormat)).toBe('auto')
   })
 
-  it('is a device preference: backups do not carry it', () => {
-    expect([...BACKUP_KV_KEYS]).not.toContain(KV_KEYS.timeFormat)
+  it('travels with backups', () => {
+    expect([...BACKUP_KV_KEYS]).toContain(KV_KEYS.timeFormat)
   })
 })

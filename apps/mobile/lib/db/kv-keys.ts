@@ -53,7 +53,7 @@ export const KV_KEYS = {
   screensaverSettings: 'screensaver.settings',
   /**
    * How times are shown: 'auto' | '12h' | '24h' (lib/dates.ts TimeFormatPreference).
-   * Device preference (each wall iPad can differ); not in BACKUP_KV_KEYS. Absent means 12h.
+   * In BACKUP_KV_KEYS, so a restored iPad keeps the household's choice. Absent means 'auto'.
    */
   timeFormat: 'time_format',
   /**

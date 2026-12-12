@@ -22,7 +22,7 @@ export const TIME_FORMAT_KEY = ['time-format'] as const
  * The time format choice (kv, this device only) and formatters bound to it.
  * Every screen that shows a time calls this and uses the returned functions,
  * so changing the setting re-renders them all. `preference` is the default
- * (12-hour) until the first read finishes.
+ * (Automatic) until the first read finishes.
  */
 export function useTimeFormat() {
   const queryClient = useQueryClient()

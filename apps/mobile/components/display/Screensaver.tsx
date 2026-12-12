@@ -28,7 +28,7 @@ interface ScreensaverProps {
   visible: boolean
   /** The household timezone: the clock and date are shown in it. */
   tz: string
-  /** How the clock is written (12-hour, 24-hour or the device locale). Defaults to 12-hour. */
+  /** How the clock is written (12-hour, 24-hour or the device locale). Defaults to Automatic. */
   timeFormat?: TimeFormatPreference
   /** What to show and how (source, albums, interval, shuffle, caption). */
   settings: ScreensaverSettings

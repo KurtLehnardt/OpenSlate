@@ -86,12 +86,13 @@ export function isCompletedOnHouseholdToday(
  *   '12h'   3:30 PM
  *   '24h'   15:30
  *
- * The default is '12h', so nothing changes for people who never open the
+ * The default is 'auto', so a US iPad keeps showing 12-hour times and other
+ * regions keep their own habit, and nothing changes for people who never open the
  * setting. The choice is a device preference stored in kv (time_format).
  */
 export type TimeFormatPreference = 'auto' | '12h' | '24h'
 
-export const DEFAULT_TIME_FORMAT: TimeFormatPreference = '12h'
+export const DEFAULT_TIME_FORMAT: TimeFormatPreference = 'auto'
 
 export const TIME_FORMAT_CHOICES: readonly { value: TimeFormatPreference; label: string; example: string }[] = [
   { value: 'auto', label: 'Automatic', example: 'Follows the device region' },
@@ -138,6 +139,17 @@ function autoFormat(date: Date, style: Intl.DateTimeFormatOptions, o: TimeFormat
   }
 }
 
+/** Does the locale (the device's when omitted) write times on a 12-hour clock? */
+function usesTwelveHourCycle(locale?: string): boolean {
+  try {
+    const r = new Intl.DateTimeFormat(locale, { hour: 'numeric' }).resolvedOptions()
+    if (r.hourCycle) return r.hourCycle === 'h11' || r.hourCycle === 'h12'
+    return r.hour12 === true
+  } catch {
+    return false
+  }
+}
+
 /** A time of day: '3:30 PM' or '15:30'. An invalid Date gives ''. */
 export function formatTime(date: Date, pref: TimeFormatPreference, o: TimeFormatOptions = {}): string {
   if (Number.isNaN(date.getTime())) return ''
@@ -151,6 +163,8 @@ export function formatTime(date: Date, pref: TimeFormatPreference, o: TimeFormat
 export function formatHour(hour: number, pref: TimeFormatPreference, o: TimeFormatOptions = {}): string {
   if (pref === '24h') return `${pad2(hour)}:00`
   if (pref === '12h') return `${hour % 12 === 0 ? 12 : hour % 12} ${hour < 12 ? 'AM' : 'PM'}`
+  // Automatic: read the locale's hour cycle so a gutter never shows a bare '15' or '15 Uhr'.
+  if (!usesTwelveHourCycle(o.locale)) return `${pad2(hour)}:00`
   return autoFormat(new Date(2000, 0, 1, hour), { hour: 'numeric' }, { ...o, timeZone: undefined })
 }
 

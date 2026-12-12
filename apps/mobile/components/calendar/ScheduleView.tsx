@@ -98,7 +98,7 @@ export default function ScheduleView({
   householdTimezone,
 }: ScheduleViewProps) {
   const { accent, colors } = useAppTheme()
-  const timeFmt = useTimeFormat()
+  const { formatTimeRange, preference: timeFormat } = useTimeFormat()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const { breakpoint: bp } = useBreakpoint()
   const badgeFont = calendarFontSize(10, bp)
@@ -178,9 +178,9 @@ export default function ScheduleView({
   const eventTimes = useCallback(
     (event: CalendarEvent): string => {
       if (event.all_day) return 'All day'
-      return timeFmt.formatTimeRange(new Date(event.start_time), event.end_time ? new Date(event.end_time) : null)
+      return formatTimeRange(new Date(event.start_time), event.end_time ? new Date(event.end_time) : null)
     },
-    [timeFmt]
+    [formatTimeRange]
   )
 
   const renderItem = useCallback(
@@ -234,7 +234,7 @@ export default function ScheduleView({
       sections={sections}
       renderSectionHeader={renderSectionHeader}
       renderItem={renderItem}
-      extraData={timeFmt.preference}
+      extraData={timeFormat}
       keyExtractor={(item) => item.id}
       stickySectionHeadersEnabled
       onEndReached={onLoadMore}

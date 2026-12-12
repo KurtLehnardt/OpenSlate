@@ -16,11 +16,11 @@ import {
 const at = (h: number, m = 0) => new Date(2026, 0, 15, h, m)
 
 describe('parseTimeFormat / defaults', () => {
-  it('defaults to 12-hour so nothing changes for existing users', () => {
-    expect(DEFAULT_TIME_FORMAT).toBe('12h')
-    expect(parseTimeFormat(null)).toBe('12h')
-    expect(parseTimeFormat(undefined)).toBe('12h')
-    expect(parseTimeFormat('banana')).toBe('12h')
+  it('defaults to Automatic so each region keeps its own habit', () => {
+    expect(DEFAULT_TIME_FORMAT).toBe('auto')
+    expect(parseTimeFormat(null)).toBe('auto')
+    expect(parseTimeFormat(undefined)).toBe('auto')
+    expect(parseTimeFormat('banana')).toBe('auto')
   })
   it('accepts the three choices', () => {
     for (const c of ['auto', '12h', '24h'] as const) expect(parseTimeFormat(c)).toBe(c)
@@ -113,7 +113,12 @@ describe('formatHour', () => {
   it('auto follows the locale', () => {
     expect(formatHour(15, 'auto', { locale: 'en-US' })).toBe('3 PM')
     expect(formatHour(0, 'auto', { locale: 'en-US' })).toBe('12 AM')
-    expect(formatHour(15, 'auto', { locale: 'en-GB' })).toBe('15')
+    // 24-hour-cycle locales never get a bare '15' or '15 Uhr' gutter label.
+    expect(formatHour(15, 'auto', { locale: 'en-GB' })).toBe('15:00')
+    expect(formatHour(15, 'auto', { locale: 'de-DE' })).toBe('15:00')
+    expect(formatHour(0, 'auto', { locale: 'de-DE' })).toBe('00:00')
+    expect(formatHour(9, 'auto', { locale: 'fr-FR' })).toBe('09:00')
+    expect(formatHour(15, 'auto', { locale: 'ja-JP' })).toBe('15:00')
   })
 })
 

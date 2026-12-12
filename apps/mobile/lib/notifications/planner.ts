@@ -110,7 +110,7 @@ export interface PlanInput {
   household?: PlannerHousehold | null
   limit?: number
   windowDays?: number
-  /** How times in the notification text are written. Defaults to 12-hour. */
+  /** How times in the notification text are written. Defaults to Automatic. */
   timeFormat?: TimeFormatPreference
 }
 
