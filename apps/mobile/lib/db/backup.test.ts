@@ -537,6 +537,24 @@ describe('importBackup', () => {
   })
 
   describe('kv', () => {
+    it('carries the time format choice, with no format version bump', async () => {
+      await importBackup(db, {
+        format: BACKUP_FORMAT,
+        schemaVersion: 1,
+        tables: { households: [{ id: 'h1', name: 'Home' }], kv: [{ key: 'time_format', value: '24h' }] },
+      })
+      expect(await kvGet(db, KV_KEYS.timeFormat)).toBe('24h')
+      const out = await exportJson(db, {})
+      expect(out.schemaVersion).toBe(SCHEMA_VERSION)
+      expect(out.tables.kv).toContainEqual({ key: 'time_format', value: '24h' })
+    })
+
+    it('a backup made before the setting existed resets the choice to the default', async () => {
+      await kvSet(db, KV_KEYS.timeFormat, '24h')
+      await importBackup(db, { format: BACKUP_FORMAT, schemaVersion: 1, tables: { households: [{ id: 'h1', name: 'Home' }] } })
+      expect(await kvGet(db, KV_KEYS.timeFormat)).toBeNull()
+    })
+
     it('ignores device-specific and unknown keys, and drops a current_member_id with no member', async () => {
       const deviceId = await kvGet(db, KV_KEYS.deviceId)
       await importBackup(db, {
