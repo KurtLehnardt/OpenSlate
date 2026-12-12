@@ -12,6 +12,7 @@ import { MemberAvatarStack } from '../household/MemberAvatarStack'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { calendarFontSize, eventsOnDay } from '../../lib/calendar-layout'
+import { resolveEventColor } from '../../lib/event-colors'
 
 interface CalendarEvent {
   id: string
@@ -40,7 +41,7 @@ interface ScheduleViewProps {
 }
 
 function getEventColor(event: CalendarEvent, fallback: string): string {
-  return event.color_override || event.members?.color || fallback
+  return resolveEventColor(event, fallback)
 }
 
 /**

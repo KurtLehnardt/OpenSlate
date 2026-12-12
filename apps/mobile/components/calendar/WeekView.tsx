@@ -14,6 +14,7 @@ import { calendarFontSize, dayColumnWidth } from '../../lib/calendar-layout'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { usePeriodSwipe } from '../../hooks/usePeriodSwipe'
 import { PERIOD_ACTIONS } from '../../lib/calendar-swipe'
+import { resolveEventColor } from '../../lib/event-colors'
 
 const HOUR_HEIGHT = 60
 const TIME_GUTTER_WIDTH = 50
@@ -67,7 +68,7 @@ function isSameDay(a: Date, b: Date): boolean {
 }
 
 function getEventColor(event: CalendarEvent, fallback: string): string {
-  return event.color_override || event.members?.color || fallback
+  return resolveEventColor(event, fallback)
 }
 
 function formatShortDay(date: Date): string {
