@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useMemo, useRef, useState } from 'react'
 import {
   View,
   Text,
@@ -22,6 +22,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useAppTheme, MIN_TAP_TARGET, withAlpha, type Palette } from '../../theme'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { useLayoutWidth } from '../../hooks/useLayoutWidth'
+import { useReduceMotion } from '../../hooks/useReduceMotion'
+import { TreasureAnimation } from './TreasureAnimation'
+import { startCelebration, type Celebration } from '../../lib/reward-celebration'
 import { breakpoint as toBreakpoint, getColumns, maxContentWidth, sidePadding } from '../../lib/layout'
 
 const GRID_GAP = 12
@@ -55,6 +58,15 @@ export function RewardsView({ embedded = false }: RewardsViewProps) {
   const [refreshing, setRefreshing] = useState(false)
   const [showRewardForm, setShowRewardForm] = useState(false)
   const [redeeming, setRedeeming] = useState<string | null>(null)
+  // Read here, in the always-mounted view, so the value is settled before any celebration mounts.
+  const reduceMotion = useReduceMotion()
+  const [celebration, setCelebration] = useState<Celebration | null>(null)
+  const lastCelebrated = useRef<string | null>(null)
+  const celebrationRef = useRef<Celebration | null>(null)
+  const endCelebration = () => {
+    celebrationRef.current = null
+    setCelebration(null)
+  }
 
   const myBalance = currentMember ? (starBalances[currentMember.id]?.balance ?? 0) : 0
   // Approving and creating rewards are admin actions (issue #96): shown to
@@ -101,7 +113,18 @@ export function RewardsView({ embedded = false }: RewardsViewProps) {
               const repos = await getRepos()
               const res = await repos.rewards.redeem(reward.id, currentMember.id)
               if (res.ok) {
-                Alert.alert('Success', `"${reward.title}" redeemed! Pending approval.`)
+                // The celebration replaces the success alert and does not block the next tap. It plays now,
+                // while the child is holding the iPad, and it says the redemption is still pending: redeem
+                // always creates a pending redemption that an admin approves later (#96).
+                const next = startCelebration(celebrationRef.current, res, reward.title, lastCelebrated.current)
+                if (next && next !== celebrationRef.current) {
+                  lastCelebrated.current = next.id
+                  celebrationRef.current = next
+                  setCelebration(next)
+                } else {
+                  // One is already playing (a quick second redeem): do not stack, say it plainly.
+                  Alert.alert('Success', `"${reward.title}" redeemed! Pending approval.`)
+                }
               } else if (res.reason === 'insufficient_stars') {
                 Alert.alert('Insufficient Stars', `You need ${reward.star_cost} stars.`)
               } else {
@@ -318,6 +341,13 @@ export function RewardsView({ embedded = false }: RewardsViewProps) {
           </TouchableOpacity>
         </View>
       )}
+
+      {celebration && <TreasureAnimation
+          key={celebration.id}
+          rewardTitle={celebration.title}
+          reduceMotion={reduceMotion}
+          onComplete={endCelebration}
+        />}
 
       <RewardForm
         visible={showRewardForm}
