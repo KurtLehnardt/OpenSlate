@@ -32,6 +32,9 @@ const FREQ_LABEL: Record<RepeatFreq, { name: string; unit: [string, string] }> =
   YEARLY: { name: 'Yearly', unit: ['year', 'years'] },
 }
 
+/** Days of end dates offered after the start: a little over 2 years (the strip default is 60). */
+const END_DATE_DAYS = 800
+
 const END_KINDS = [
   { kind: 'never', label: 'Never' },
   { kind: 'until', label: 'On date' },
@@ -194,6 +197,7 @@ export function CustomRepeatEditor({ value, startDate, onChange }: CustomRepeatE
           </Text>
           <DateChipStrip
             anchor={startDate}
+            count={END_DATE_DAYS}
             value={value.end.date}
             onChange={(date) => onChange({ ...value, end: { kind: 'until', date } })}
           />

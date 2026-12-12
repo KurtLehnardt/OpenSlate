@@ -74,11 +74,16 @@ function sortedUnique(codes: readonly WeekdayCode[]): WeekdayCode[] {
 
 /**
  * The RRULE line for a custom repeat. Out-of-range numbers are clamped, so the
- * result is always a rule parseRepeat() reads back. `startWeekday` (weekly)
- * lets a set holding only the start date's weekday collapse to no BYDAY, which
- * rrule reads as the same rule.
+ * result is always a rule parseRepeat() reads back.
+ *
+ * BYDAY is written whenever weekdays are chosen, even a single one: the
+ * weekday the form shows as the start date can differ from the series' own
+ * start (editing "all events" from a later occurrence), so it must never be
+ * dropped as redundant. With several weekdays and an interval above 1, WKST=SU
+ * is written too: the app's weeks start on Sunday, rrule's default is Monday,
+ * and the two disagree about which days share a week.
  */
-export function buildCustomRule(custom: CustomRepeat, startWeekday?: WeekdayCode): string {
+export function buildCustomRule(custom: CustomRepeat): string {
   const interval = clampInt(custom.interval, MIN_INTERVAL, MAX_INTERVAL)
   const end = custom.end
   const untilDate = end.kind === 'until' && DATE_KEY.test(end.date) ? new Date(`${end.date}T00:00:00Z`) : undefined
@@ -89,12 +94,12 @@ export function buildCustomRule(custom: CustomRepeat, startWeekday?: WeekdayCode
     until: untilDate && !Number.isNaN(untilDate.getTime()) ? untilDate : undefined,
   })
   const days = custom.freq === 'WEEKLY' ? sortedUnique(custom.byDay) : []
-  const onlyStartDay = days.length === 1 && startWeekday !== undefined && days[0] === startWeekday
-  if (days.length === 0 || onlyStartDay) return base
-  // BYDAY goes after FREQ / INTERVAL and before COUNT / UNTIL.
+  if (days.length === 0) return base
+  // BYDAY (and WKST) go after FREQ / INTERVAL and before COUNT / UNTIL.
   const parts = base.replace(/^RRULE:/, '').split(';')
   const at = parts.findIndex((p) => /^(COUNT|UNTIL)=/.test(p))
-  parts.splice(at < 0 ? parts.length : at, 0, `BYDAY=${days.join(',')}`)
+  const added = [`BYDAY=${days.join(',')}`, ...(interval > 1 && days.length > 1 ? ['WKST=SU'] : [])]
+  parts.splice(at < 0 ? parts.length : at, 0, ...added)
   return `RRULE:${parts.join(';')}`
 }
 
@@ -145,6 +150,9 @@ export function parseRepeat(rule: string | null | undefined): ParsedRepeat {
     if (byDay.length !== codes.length) return other
   }
 
+  const wkst = map.get('WKST')
+  if (wkst !== undefined && wkst !== 'SU') return other
+
   const rawCount = map.get('COUNT')
   const rawUntil = map.get('UNTIL')
   if (rawCount !== undefined && rawUntil !== undefined) return other
@@ -163,10 +171,10 @@ export function parseRepeat(rule: string | null | undefined): ParsedRepeat {
   }
 
   for (const key of map.keys()) {
-    if (!['FREQ', 'INTERVAL', 'BYDAY', 'COUNT', 'UNTIL'].includes(key)) return other
+    if (!['FREQ', 'INTERVAL', 'BYDAY', 'WKST', 'COUNT', 'UNTIL'].includes(key)) return other
   }
 
-  const plain = interval === 1 && byDay.length === 0 && end.kind === 'never'
+  const plain = interval === 1 && byDay.length === 0 && end.kind === 'never' && wkst === undefined
   if (plain) return { kind: 'preset', freq }
   return { kind: 'custom', custom: { freq, interval, byDay, end } }
 }
@@ -224,4 +232,69 @@ export function repeatNote(custom: CustomRepeat, startDate: string): string | nu
   if (custom.freq === 'MONTHLY' && d > 28) return `Months without a day ${d} are skipped.`
   if (custom.freq === 'YEARLY' && m === 2 && d === 29) return 'Only leap years have February 29, so other years are skipped.'
   return null
+}
+
+/**
+ * A stable key for a stored rule: upper case, no RRULE: prefix, parts sorted,
+ * and the defaults INTERVAL=1 left out. Two rules with the same key expand to
+ * the same occurrences. A date-only UNTIL and one with a time keep different
+ * keys on purpose (date-only ends at midnight, so the last day's occurrence is
+ * left out), and nothing here rewrites either.
+ */
+function ruleKey(rule: string): string {
+  return rule
+    .trim()
+    .replace(/^RRULE:/i, '')
+    .split(';')
+    .map((p) => p.trim().toUpperCase())
+    .filter((p) => p && p !== 'INTERVAL=1')
+    .map((p) => (p.startsWith('BYDAY=') ? `BYDAY=${p.slice(6).split(',').sort().join(',')}` : p))
+    .sort()
+    .join(';')
+}
+
+/** True when two stored rules (either may be empty) mean the same thing. */
+export function sameRule(a: string | null | undefined, b: string | null | undefined): boolean {
+  const x = a?.trim() || null
+  const y = b?.trim() || null
+  if (x === null || y === null) return x === y
+  return ruleKey(x) === ruleKey(y)
+}
+
+/** The custom repeat to start from when "Custom" is picked while `rule` is selected. */
+export function customFromRule(rule: string | null | undefined): CustomRepeat {
+  const parsed = parseRepeat(rule)
+  if (parsed.kind === 'preset') return { ...DEFAULT_CUSTOM_REPEAT, freq: parsed.freq, byDay: [] }
+  if (parsed.kind === 'custom') return parsed.custom
+  return DEFAULT_CUSTOM_REPEAT
+}
+
+/**
+ * What the form saves for Repeat. `rule` is the rule the form's picks build
+ * (the plain rule string, or the custom repeat); when it means the same as
+ * the stored rule, the stored text is kept, so a series with exceptions is
+ * not treated as changed (and its exceptions wiped) by a rewrite. `problem`
+ * is a message when the picks cannot be saved with this start date.
+ */
+export function resolveRepeatRule(args: {
+  rule: string | null
+  custom: CustomRepeat | null
+  startDate: string
+  stored: string | null | undefined
+}): { rule: string | null; problem: string | null } {
+  if (args.custom) {
+    const problem = repeatProblem(args.custom, args.startDate)
+    if (problem) return { rule: null, problem }
+  }
+  const built = args.custom ? buildCustomRule(args.custom) : args.rule
+  if (!args.stored) return { rule: built, problem: null }
+  // Compare what the rules say, not their spelling: a stored rule without
+  // WKST, or with a date-only UNTIL, is the same custom repeat as the one the
+  // editor shows, and is saved as it was.
+  const storedParsed = parseRepeat(args.stored)
+  const same =
+    args.custom && storedParsed.kind === 'custom'
+      ? JSON.stringify(args.custom) === JSON.stringify(storedParsed.custom)
+      : sameRule(built, args.stored)
+  return { rule: same ? args.stored : built, problem: null }
 }

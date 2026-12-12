@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest'
 import type { EventRecord } from './db/rows'
 import {
   buildCustomRule,
+  customFromRule,
+  resolveRepeatRule,
+  sameRule,
   describeCustomRepeat,
   parseRepeat,
   repeatNote,
@@ -61,10 +64,19 @@ describe('buildCustomRule', () => {
     )
   })
 
-  it('drops BYDAY for non-weekly rules and for the start weekday alone', () => {
+  it('drops BYDAY for non-weekly rules but never for a single weekday', () => {
     expect(buildCustomRule(custom({ freq: 'MONTHLY', interval: 2, byDay: ['MO'] }))).toBe('RRULE:FREQ=MONTHLY;INTERVAL=2')
-    expect(buildCustomRule(custom({ byDay: ['TU'] }), 'TU')).toBe('RRULE:FREQ=WEEKLY')
-    expect(buildCustomRule(custom({ byDay: ['TU', 'TH'] }), 'TU')).toBe('RRULE:FREQ=WEEKLY;BYDAY=TU,TH')
+    expect(buildCustomRule(custom({ byDay: ['TU'] }))).toBe('RRULE:FREQ=WEEKLY;BYDAY=TU')
+    expect(buildCustomRule(custom({ byDay: ['TU', 'TH'] }))).toBe('RRULE:FREQ=WEEKLY;BYDAY=TU,TH')
+  })
+
+  it('writes WKST=SU for several weekdays with an interval above 1 only', () => {
+    expect(buildCustomRule(custom({ interval: 2, byDay: ['SU', 'MO'] }))).toBe('RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=SU,MO;WKST=SU')
+    expect(buildCustomRule(custom({ interval: 2, byDay: ['SU', 'MO'], end: { kind: 'count', count: 6 } }))).toBe(
+      'RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=SU,MO;WKST=SU;COUNT=6'
+    )
+    expect(buildCustomRule(custom({ interval: 2, byDay: ['MO'] }))).toBe('RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO')
+    expect(buildCustomRule(custom({ interval: 1, byDay: ['SU', 'MO'] }))).toBe('RRULE:FREQ=WEEKLY;BYDAY=SU,MO')
   })
 
   it('clamps interval to 1..99 and count to 1..999', () => {
@@ -116,6 +128,7 @@ describe('parseRepeat', () => {
       'RRULE:FREQ=DAILY;INTERVAL=0',
       'RRULE:FREQ=DAILY;COUNT=2;UNTIL=20270101',
       'RRULE:FREQ=DAILY;COUNT=1000',
+      'RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=SU,MO;WKST=MO',
       'RRULE:FREQ=DAILY;UNTIL=soon',
       'RRULE:INTERVAL=2',
       'RRULE:FREQ=DAILY;FREQ=WEEKLY',
@@ -133,6 +146,8 @@ describe('parseRepeat', () => {
       custom({ freq: 'MONTHLY', interval: 3, end: { kind: 'until', date: '2028-02-29' } }),
       custom({ freq: 'YEARLY', interval: 4, end: { kind: 'count', count: 999 } }),
       custom({ byDay: ['SU', 'SA'], interval: 2, end: { kind: 'until', date: '2026-06-30' } }),
+      custom({ byDay: ['SU', 'MO'], interval: 2, end: { kind: 'count', count: 6 } }),
+      custom({ byDay: ['WE'] }),
     ]
     for (const c of cases) {
       const rule = buildCustomRule(c)
@@ -228,10 +243,22 @@ describe('expansion of custom rules', () => {
     expect(starts(out4)).toEqual(['2024-02-29T09:00:00', '2028-02-29T09:00:00', '2032-02-29T09:00:00'])
   })
 
-  it('every 3 months from the 30th skips February', () => {
+  it('monthly from the 30th skips February', () => {
     const rule = buildCustomRule(custom({ freq: 'MONTHLY', interval: 1, end: { kind: 'count', count: 3 } }))
     const out = expandEventRows([master(rule, '2026-01-30T09:00:00')], '2026-01-01T00:00:00', '2026-12-31T00:00:00')
     expect(starts(out)).toEqual(['2026-01-30T09:00:00', '2026-03-30T09:00:00', '2026-04-30T09:00:00'])
+  })
+
+  it('every 3 months from Nov 30 skips the February that has no 30th', () => {
+    const rule = buildCustomRule(custom({ freq: 'MONTHLY', interval: 3, end: { kind: 'count', count: 3 } }))
+    const out = expandEventRows([master(rule, '2025-11-30T09:00:00')], '2025-11-01T00:00:00', '2027-01-01T00:00:00')
+    expect(starts(out)).toEqual(['2025-11-30T09:00:00', '2026-05-30T09:00:00', '2026-08-30T09:00:00'])
+  })
+
+  it('every 2 weeks on Sunday and Monday counts weeks from Sunday (WKST=SU)', () => {
+    const rule = buildCustomRule(custom({ interval: 2, byDay: ['SU', 'MO'] }))
+    const out = expandEventRows([master(rule, '2026-01-04T09:00:00')], '2026-01-01T00:00:00', '2026-02-01T00:00:00')
+    expect(starts(out)).toEqual(['2026-01-04T09:00:00', '2026-01-05T09:00:00', '2026-01-18T09:00:00', '2026-01-19T09:00:00'])
   })
 })
 
@@ -239,8 +266,8 @@ describe('custom rules with series edits', () => {
   it('splits a custom COUNT rule and keeps its interval and weekdays', () => {
     const rule = buildCustomRule(custom({ interval: 2, byDay: ['MO', 'WE'], end: { kind: 'count', count: 10 } }))
     const split = splitRule(rule, '2026-01-05T09:00:00', '2026-01-19T09:00:00')
-    expect(split.before).toBe('RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=2')
-    expect(split.after).toBe('RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=8')
+    expect(split.before).toBe('RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;WKST=SU;COUNT=2')
+    expect(split.after).toBe('RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;WKST=SU;COUNT=8')
     // Both halves still read back as custom rules.
     expect(parseRepeat(split.before).kind).toBe('custom')
     expect(parseRepeat(split.after).kind).toBe('custom')
@@ -266,5 +293,64 @@ describe('custom rules with series edits', () => {
       title: 'x',
     })
     expect(eventFieldsFromForm({ color_override: '#EF4444' })).toEqual({ color_override: '#EF4444' })
+  })
+})
+
+describe('sameRule, customFromRule and resolveRepeatRule (the form save path)', () => {
+  it('treats spelling differences as the same rule', () => {
+    expect(sameRule('RRULE:FREQ=WEEKLY;INTERVAL=1', 'RRULE:FREQ=WEEKLY')).toBe(true)
+    expect(sameRule('rrule:freq=weekly;byday=we,mo', 'RRULE:FREQ=WEEKLY;BYDAY=MO,WE')).toBe(true)
+    expect(sameRule(null, '')).toBe(true)
+    expect(sameRule(null, 'RRULE:FREQ=DAILY')).toBe(false)
+    expect(sameRule('RRULE:FREQ=DAILY;INTERVAL=2', 'RRULE:FREQ=DAILY')).toBe(false)
+    expect(sameRule('RRULE:FREQ=WEEKLY;BYDAY=MO', 'RRULE:FREQ=WEEKLY')).toBe(false)
+  })
+
+  it('keeps date-only UNTIL distinct from UNTIL with a time', () => {
+    expect(sameRule('RRULE:FREQ=DAILY;UNTIL=20260309', 'RRULE:FREQ=DAILY;UNTIL=20260309T235959Z')).toBe(false)
+  })
+
+  it('starts Custom from the selected preset', () => {
+    expect(customFromRule('RRULE:FREQ=MONTHLY')).toEqual(custom({ freq: 'MONTHLY' }))
+    expect(customFromRule(null)).toEqual(custom({}))
+    expect(customFromRule('RRULE:FREQ=MONTHLY;BYMONTHDAY=15')).toEqual(custom({}))
+  })
+
+  it('saves a Mon+Wed series edited from a Wednesday with Monday removed as Wednesdays', () => {
+    // The form shows the Wednesday occurrence's date, the series starts on a Monday.
+    const res = resolveRepeatRule({
+      rule: null,
+      custom: custom({ byDay: ['WE'] }),
+      startDate: '2026-01-14',
+      stored: 'RRULE:FREQ=WEEKLY;BYDAY=MO,WE',
+    })
+    expect(res).toEqual({ rule: 'RRULE:FREQ=WEEKLY;BYDAY=WE', problem: null })
+  })
+
+  it('keeps the stored text when the picks mean the same thing', () => {
+    const stored = 'RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=WE,MO;COUNT=10'
+    const parsed = parseRepeat(stored)
+    if (parsed.kind !== 'custom') throw new Error('expected custom')
+    expect(resolveRepeatRule({ rule: null, custom: parsed.custom, startDate: '2026-01-05', stored })).toEqual({ rule: stored, problem: null })
+    // The same custom repeat stored without WKST (written by another app) is kept as it is.
+    const noWkst = 'RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=10'
+    expect(resolveRepeatRule({ rule: null, custom: parsed.custom, startDate: '2026-01-05', stored: noWkst })).toEqual({ rule: noWkst, problem: null })
+    // A preset spelled with INTERVAL=1 stays as stored when Weekly is still picked.
+    expect(resolveRepeatRule({ rule: 'RRULE:FREQ=WEEKLY', custom: null, startDate: '2026-01-05', stored: 'RRULE:FREQ=WEEKLY;INTERVAL=1' })).toEqual({
+      rule: 'RRULE:FREQ=WEEKLY;INTERVAL=1',
+      problem: null,
+    })
+    // A real change writes the new rule.
+    expect(resolveRepeatRule({ rule: 'RRULE:FREQ=DAILY', custom: null, startDate: '2026-01-05', stored })).toEqual({
+      rule: 'RRULE:FREQ=DAILY',
+      problem: null,
+    })
+    expect(resolveRepeatRule({ rule: null, custom: null, startDate: '2026-01-05', stored })).toEqual({ rule: null, problem: null })
+  })
+
+  it('reports a problem instead of a rule', () => {
+    const res = resolveRepeatRule({ rule: null, custom: custom({ byDay: ['MO'] }), startDate: '2026-01-14', stored: null })
+    expect(res.rule).toBeNull()
+    expect(res.problem).toMatch(/Wednesday/)
   })
 })

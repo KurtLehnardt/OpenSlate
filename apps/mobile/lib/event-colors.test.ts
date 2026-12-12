@@ -25,10 +25,14 @@ describe('event color palette', () => {
     expect(eventColorName(null)).toBe('Custom color')
   })
 
-  it('accepts hex colors only', () => {
-    expect(isEventColor('#abc')).toBe(true)
+  it('accepts six-digit hex colors only', () => {
     expect(isEventColor('#AABBCC')).toBe(true)
-    expect(isEventColor('#AABBCCDD')).toBe(true)
+    expect(isEventColor('#aabbcc')).toBe(true)
+    expect(isEventColor(' #aabbcc ')).toBe(true)
+    // Short and alpha forms are not read correctly by readableOnLoose (#ff0 got white text on yellow).
+    expect(isEventColor('#abc')).toBe(false)
+    expect(isEventColor('#ff0')).toBe(false)
+    expect(isEventColor('#AABBCCDD')).toBe(false)
     expect(isEventColor('red')).toBe(false)
     expect(isEventColor('')).toBe(false)
     expect(isEventColor(null)).toBe(false)
@@ -53,5 +57,6 @@ describe('resolveEventColor', () => {
     expect(resolveEventColor({ color_override: '', members: { color: member } }, 'FB')).toBe(member)
     expect(resolveEventColor({ color_override: 'nonsense', members: { color: member } }, 'FB')).toBe(member)
     expect(resolveEventColor({ color_override: ' ', members: null }, 'FB')).toBe('FB')
+    expect(resolveEventColor({ color_override: '#ff0', members: { color: member } }, 'FB')).toBe(member)
   })
 })

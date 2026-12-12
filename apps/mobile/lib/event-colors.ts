@@ -27,7 +27,8 @@ export const EVENT_COLOR_OPTIONS: readonly EventColorOption[] = MEMBER_COLORS.ma
   name: NAMES[i] ?? `Color ${i + 1}`,
 }))
 
-const HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i
+/** Six digits only: the chip text color is picked from the hex value (readableOnLoose), which reads six digits. */
+const HEX = /^#[0-9a-f]{6}$/i
 
 /** True for a stored colour the calendar can draw. */
 export function isEventColor(value: string | null | undefined): value is string {
