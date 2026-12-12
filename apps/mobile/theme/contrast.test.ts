@@ -1,12 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import { colors, type Palette } from './colors'
-import { contrastRatio, ensureContrast, readableOn, readableOnLoose, withAlpha } from './color-math'
+import { compositeOver, contrastRatio, ensureContrast, hexToRgba, readableOn, readableOnLoose, rgbaToHex, withAlpha, type Rgba } from './color-math'
 import { THEME_LIST, THEMES } from './themes'
 
 const AA_TEXT = 4.5
 const AA_NON_TEXT = 3
 
 type Key = keyof Palette
+
+/** Parse `rgba(r,g,b,a)` as the palette writes it. */
+function parseRgba(input: string): Rgba {
+  const m = /^rgba\((\d+),(\d+),(\d+),([\d.]+)\)$/.exec(input)
+  if (!m) throw new Error(`Expected rgba(r,g,b,a), got ${input}`)
+  return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: Number(m[4]) }
+}
 
 /**
  * Every foreground/background pair the converted screens draw. All of them must
@@ -89,6 +96,18 @@ describe('theme contrast: every token pair, every theme', () => {
       expect(contrastRatio(p.placeholder, p[bg]), bg).toBeGreaterThanOrEqual(contrastRatio(p.textTertiary, p[bg]))
       expect(contrastRatio(p.placeholder, p[bg]), bg).toBeLessThan(contrastRatio(p.textPrimary, p[bg]))
     }
+  })
+
+  it.each(THEME_LIST.map((t) => t.name))('%s: placeholderOnDark reaches 4.5:1 on overlayDark over black and over a white photo', (theme) => {
+    const p = THEMES[theme].palette
+    const over = (fg: string, bg: string) => rgbaToHex(compositeOver(parseRgba(fg), hexToRgba(bg)))
+    for (const photo of ['#000000', '#FFFFFF']) {
+      const scrim = over(p.overlayDark, photo)
+      expect(contrastRatio(over(p.placeholderOnDark, scrim), scrim), `over ${photo}`).toBeGreaterThanOrEqual(AA_TEXT)
+    }
+    // The classic constant is drawn over the same scrim.
+    const classicScrim = over(colors.overlayDark, '#FFFFFF')
+    expect(contrastRatio(over(colors.placeholderOnDark, classicScrim), classicScrim)).toBeGreaterThanOrEqual(AA_TEXT)
   })
 
   it('the classic palette constant meets the same placeholder and tertiary floors', () => {

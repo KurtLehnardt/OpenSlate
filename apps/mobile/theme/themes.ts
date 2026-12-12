@@ -34,6 +34,8 @@
  *   borderLight      mix(border, background, 50%)
  *   textTertiary     mix(textSecondary, background, 40%), nudged to 3:1 on page, card, muted and tab bar
  *   placeholder      same mix, nudged to 4.5:1 on the same surfaces (every TextInput placeholderTextColor)
+ *   placeholderOnDark  constant white at 70% for inputs over overlayDark
+ *   placeholderOnDark  white at 70% (rgba), for inputs over overlayDark; contrast.test.ts checks it over any photo
  *   textDisabled     mix(textSecondary, background, 65%)
  *   success, warning, purple, taskComplete, gold, currentTime and their *Light
  *   tints: the web has no status colors, so these keep the mobile app's own
@@ -198,6 +200,7 @@ export function buildPalette(name: ThemeName, tokens: WebTokens = WEB_THEME_TOKE
     textSecondary: mutedForeground,
     textTertiary,
     placeholder,
+    placeholderOnDark: 'rgba(255,255,255,0.7)',
     textDisabled: mixHex(mutedForeground, background, 0.65),
     textOnAccent: hex('primary-foreground'),
     textOnDanger: readableOn(danger),
