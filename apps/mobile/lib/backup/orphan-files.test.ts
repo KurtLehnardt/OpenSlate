@@ -13,13 +13,16 @@ vi.mock('expo-secure-store', () => ({
   setItemAsync: async () => undefined,
 }))
 
-const { sweepOrphanFiles } = await import('./orphan-files')
+const { sweepOrphanFiles, ERASE_FILE_ATTEMPTS } = await import('./orphan-files')
 const { eraseLocalFiles } = await import('./erase-files')
 const { eraseAll, exportJson, importBackup } = await import('../db/backup')
 const { KV_KEYS } = await import('../db/kv-keys')
 const { runMigrations } = await import('../db/migrations')
 const { openNodeDriver } = await import('../db/testing/node-driver')
 const { resetMediaSessionForTests, trashStamp, MEDIA_TRASH_DAYS } = await import('../media-files')
+const { tryStartBackupJob, endBackupJob } = await import('./busy')
+const { PROCESS_STARTED_AT } = await import('./cache-files')
+const { tryAcquireImportLock, releaseImportLock } = await import('../photo-import-lock')
 
 const DIR = '/docs/photos'
 const TRASH = '/docs/photos-trash'
@@ -237,5 +240,89 @@ describe('erase all data and photo files', () => {
     await eraseAll(db, { now: ERASE }) // no file sweeper: the flag stays
     expect(await sweepOrphanFiles(db, { now: LATER })).toMatchObject({ photosErased: 0, photosRemoved: 1 })
     expect(await flag()).not.toBeNull()
+  })
+
+  it('every launch removes a restore staging folder a killed restore left; a restore sweep never does', async () => {
+    put('/cache/openslate-restore-staging/photos/a.jpg')
+    await sweepOrphanFiles(db, { now: LATER })
+    expect(files()).toEqual(['/cache/openslate-restore-staging/photos/a.jpg'])
+    await sweepOrphanFiles(db, { now: LATER, mode: 'launch' })
+    expect(files()).toEqual([])
+    expect(fs.dirs.has('/cache/openslate-restore-staging')).toBe(false)
+  })
+})
+
+describe('launch after a killed restore of a backup with photos', () => {
+  const STAGE = '/cache/openslate-restore-staging'
+  const MARK = `${STAGE}/.complete`
+  const LATER = new Date('2026-12-06T08:00:00.000Z')
+
+  it('killed after the commit, before placement: the next launch places the files the rows name, then clears staging', async () => {
+    // The database was committed (rows name a.jpg, B.png and the reward r.png); the files are still staged.
+    await household(db, ['a.jpg', 'B.png'], 'r.png')
+    put(`${STAGE}/photos/a.jpg`, `${STAGE}/photos/b.png`, `${STAGE}/photos/stray.jpg`, `${STAGE}/reward-images/r.png`, MARK)
+    const result = await sweepOrphanFiles(db, { now: LATER, mode: 'launch' })
+    expect(result).toMatchObject({ stagedPlaced: 3, photosRemoved: 0 })
+    expect(files()).toEqual([`${DIR}/B.png`, `${DIR}/a.jpg`, '/docs/reward-images/r.png'])
+    expect(fs.dirs.has(STAGE)).toBe(false)
+  })
+
+  it('an extraction that never finished (no marker) places nothing; the staging folder is removed', async () => {
+    await household(db, ['a.jpg'])
+    put(`${STAGE}/photos/a.jpg`)
+    expect(await sweepOrphanFiles(db, { now: LATER, mode: 'launch' })).toMatchObject({ stagedPlaced: 0 })
+    expect(files()).toEqual([])
+    expect(fs.dirs.has(STAGE)).toBe(false)
+  })
+
+  it('a file already in place is kept, and a staged file that cannot be moved keeps the staging folder for the next launch', async () => {
+    await household(db, ['a.jpg', 'b.jpg'])
+    put(`${DIR}/a.jpg`, `${STAGE}/photos/a.jpg`, `${STAGE}/photos/b.jpg`, MARK)
+    fs.failMove.add('b.jpg')
+    await expect(sweepOrphanFiles(db, { now: LATER, mode: 'launch' })).rejects.toThrow(/could not be moved/)
+    expect(fs.files.has(`${STAGE}/photos/b.jpg`)).toBe(true)
+    fs.failMove.clear()
+    expect(await sweepOrphanFiles(db, { now: LATER, mode: 'launch' })).toMatchObject({ stagedPlaced: 1 })
+    expect(files()).toEqual([`${DIR}/a.jpg`, `${DIR}/b.jpg`])
+  })
+
+  it('a staged file that never moves is deleted with the staging folder after ERASE_FILE_ATTEMPTS launches, and logged', async () => {
+    await household(db, ['b.jpg'])
+    put(`${STAGE}/photos/b.jpg`, MARK)
+    fs.failMove.add('b.jpg')
+    const log = vi.fn()
+    for (let i = 1; i < ERASE_FILE_ATTEMPTS; i++) {
+      await expect(sweepOrphanFiles(db, { now: LATER, mode: 'launch', log })).rejects.toThrow(/could not be moved/)
+      expect(fs.files.has(`${STAGE}/photos/b.jpg`)).toBe(true)
+    }
+    await expect(sweepOrphanFiles(db, { now: LATER, mode: 'launch', log })).rejects.toThrow(/could not be moved/)
+    expect(fs.dirs.has(STAGE)).toBe(false)
+    expect(files()).toEqual([])
+    expect(log).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ step: 'restore-staging', gaveUp: true }))
+    expect(await db.get('SELECT value FROM kv WHERE key = ?', [KV_KEYS.restoreStagingAttempts])).toBeNull()
+  })
+
+  it('deletes share, picker and Inbox copies from earlier launches, never newer ones, and nothing while a flow or import runs', async () => {
+    const old = ['/cache/openslate-backup-2026-12-01-with-photos.tar', '/cache/DocumentPicker/x.tar']
+    const fresh = '/cache/DocumentPicker/in-use.json'
+    put(...old, fresh)
+    fs.mtimes.set(fresh, PROCESS_STARTED_AT + 1)
+    put(`${STAGE}/photos/a.jpg`)
+
+    for (const [take, drop] of [
+      [() => tryStartBackupJob('restore'), () => endBackupJob('restore')],
+      [tryAcquireImportLock, releaseImportLock],
+    ] as const) {
+      expect(take()).toBe(true)
+      try {
+        expect(await sweepOrphanFiles(db, { now: LATER, mode: 'launch' })).toMatchObject({ cacheFilesSwept: 0 })
+        expect(files()).toEqual([...old, fresh, `${STAGE}/photos/a.jpg`].sort())
+      } finally {
+        drop()
+      }
+    }
+
+    expect(await sweepOrphanFiles(db, { now: LATER, mode: 'launch' })).toMatchObject({ cacheFilesSwept: 2 })
+    expect(files()).toEqual([fresh])
   })
 })
