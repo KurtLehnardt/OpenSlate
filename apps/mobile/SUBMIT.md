@@ -31,7 +31,7 @@ paste. This file is about getting from here to a build in review.
 
 | # | Blocker | Cost | Lead time |
 |---|---|---|---|
-| A | **A working backend.** The Supabase project was deleted. Nothing — sign-in, screenshots, demo account, testing — works until one exists. | Free tier | hours |
+| A | ~~A working backend.~~ **Not needed.** The app is local first and talks to no backend of its own. | none | none |
 | B | **App icons.** Real icons exist (letter-S stopgap derived from the web icon); a designer-made mark is still open. | designer | days |
 | C | **Privacy policy: done** (`PRIVACY.md`, linked from the About screen; have it reviewed first). **`https://skylite.app/terms` must still exist** if the listings reference it. | hosting | hours |
 | D | **A public account-deletion page.** Play requires one *in addition to* the in-app path. | hosting | hours |
@@ -59,53 +59,12 @@ policy page.
 **This is the longest pole in the schedule.** Jump to [Phase 3](#phase-3--google-play-console) now, register the account, and come back. Everything else here
 takes less than 14 days.
 
-### 0.2 Stand up a backend
+### 0.2 No backend to stand up
 
-```bash
-# Create a new Supabase project, then from the repo root:
-PSQL=/opt/homebrew/opt/libpq/bin/psql
-DB_URL="postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres"
-
-# Apply every migration in order.
-for f in supabase/migrations/*.sql; do echo "== $f"; "$PSQL" "$DB_URL" -f "$f" || break; done
-```
-
-Then deploy the edge functions the app calls — `ai-recipe`
-(`app/recipe/generate.tsx`), `delete-account` (`app/(tabs)/more/index.tsx`),
-and `send-push` if you want notifications to actually arrive:
-
-```bash
-supabase functions deploy ai-recipe delete-account send-push
-```
-
-Note that **nothing in this repository schedules `send-push`**. Until a cron or
-a pg_cron job invokes it, reminders and the daily digest will never fire. That
-is why neither listing claims them.
-
-Finally, copy [`.env.example`](./.env.example) to `apps/mobile/.env`
-(gitignored) and fill it in:
-
-```
-EXPO_PUBLIC_SUPABASE_URL=https://<ref>.supabase.co
-EXPO_PUBLIC_SUPABASE_ANON_KEY=<anon key>
-EXPO_PUBLIC_APP_URL=https://<your web deployment>
-```
-
-`EXPO_PUBLIC_APP_URL` is the public origin of the **web** app, with no trailing
-slash — the same value the web deployment uses for `NEXT_PUBLIC_APP_URL`
-(`https://skylite-delta.vercel.app` today). Household invites are built from
-it:
-
-```
-<EXPO_PUBLIC_APP_URL>/invite/accept?token=<token>&household=<household id>
-```
-
-which is the identical format `apps/web/src/lib/invites.ts` produces, so web
-and mobile mint the same link. `app.config.ts` **throws** when it is unset, for
-the same reason it throws on `EXPO_PUBLIC_EAS_PROJECT_ID`: there is no correct
-default. The only alternative is the `skylite://` deep link, which does nothing
-on a phone that does not already have OpenSlate installed — exactly the person an
-invite is sent to.
+The app is local first. It has no account system, no Supabase client and no
+remote push, so there is nothing to deploy before a build. The only variable
+the build needs is `EXPO_PUBLIC_EAS_PROJECT_ID` (see
+[`.env.example`](./.env.example)), which links the app to its expo.dev project.
 
 ### 0.3 Seed a demo household
 
@@ -142,9 +101,8 @@ npx eas-cli@latest whoami        # should print your username
 ### 1.2 Create the EAS project and link it
 
 `app.config.ts` deliberately **throws** when `EXPO_PUBLIC_EAS_PROJECT_ID` is
-unset — without a real project ID, `getExpoPushTokenAsync()` rejects and push
-notifications silently never work, which is how this repository used to
-behave. The side effect is that every EAS CLI command that reads the config
+unset, so that `eas build` and `eas submit` always know which project they
+belong to. The side effect is that every EAS CLI command that reads the config
 fails until the variable is set. (Confirmed: `npx eas-cli config` errors with
 exactly that message.)
 
@@ -155,8 +113,8 @@ exists. So create the project on the Expo website first.
 
 **If the project already exists** (it does for this repository: slug `skylite`,
 owner `@xxkazunarixx`, ID `1c7684bb-ea2e-4896-ba3c-e12085c11f3d`, with
-`EXPO_PUBLIC_EAS_PROJECT_ID` and `EXPO_PUBLIC_APP_URL` already created as EAS
-env vars for `production` and `preview`), skip to step 3.
+`EXPO_PUBLIC_EAS_PROJECT_ID` already created as an EAS env var for
+`production` and `preview`), skip to step 3.
 
 1. **Create the project at [expo.dev](https://expo.dev)** (your account →
    Projects → Create a project). The **slug must be `skylite`**: that is the
@@ -175,8 +133,8 @@ env vars for `production` and `preview`), skip to step 3.
    dynamic config". The environment variable *is* the link.
 4. **Load the variables into your shell before any `eas` command.** eas-cli
    runs `expo config` with `EXPO_NO_DOTENV=1`, so it **ignores
-   `apps/mobile/.env`**. Both `EXPO_PUBLIC_EAS_PROJECT_ID` and
-   `EXPO_PUBLIC_APP_URL` must be exported in the shell:
+   `apps/mobile/.env`**. `EXPO_PUBLIC_EAS_PROJECT_ID` must be exported in the
+   shell:
 
    ```bash
    cd apps/mobile
@@ -185,7 +143,7 @@ env vars for `production` and `preview`), skip to step 3.
 
    Repeat this in every new terminal. (`.env` stays the place Expo itself, e.g.
    `expo start`, reads values from; it is not read by the EAS CLI.)
-5. **Set the EAS env vars** for the four `EXPO_PUBLIC_*` values, for both the
+5. **Set the EAS env var** `EXPO_PUBLIC_EAS_PROJECT_ID`, for both the
    `production` and `preview` environments — see 1.3. These are what EAS's
    build servers use; the shell exports above are only for the CLI on your
    machine.
@@ -202,81 +160,55 @@ real check that the ID is a project that exists and is reachable.
 Optionally, `npx eas-cli@latest config --profile production --platform ios`
 must print a config, not a validation error.
 
-### 1.2a Allow the bundle id as an Apple audience in Supabase
-
-Native Sign in with Apple sends an identity token whose audience is the app's
-**bundle id**, not a web Services ID. Supabase rejects it with
-`Unacceptable audience` unless the bundle id is listed. In the Supabase
-dashboard: **Authentication → Providers → Apple → Client IDs** must include
-`com.openslate.app` (comma-separated with any existing Services ID).
-
-If Supabase is later replaced, this step changes to the new backend's Apple
-audience setting: it must accept `com.openslate.app` as a valid token audience.
-
-### 1.3 Make the environment variables available on EAS's build servers
+### 1.3 Make the environment variable available on EAS's build servers
 
 **This will otherwise fail your first build.** `.env` is gitignored, so it is
 not uploaded, so `app.config.ts` runs on EAS's builder with
-`EXPO_PUBLIC_EAS_PROJECT_ID` and `EXPO_PUBLIC_APP_URL` unset — and throws on
-the first of them.
+`EXPO_PUBLIC_EAS_PROJECT_ID` unset and throws.
 
-Register the four variables with EAS so they are injected at build time (load
-`.env` into the shell first, as in 1.2 step 4):
+Register the variable with EAS so it is injected at build time (load `.env`
+into the shell first, as in 1.2 step 4):
 
 ```bash
 cd apps/mobile
 set -a; . ./.env; set +a
-npx eas-cli@latest env:create --name EXPO_PUBLIC_EAS_PROJECT_ID   --value "<uuid>"          --environment production --visibility plaintext
-npx eas-cli@latest env:create --name EXPO_PUBLIC_SUPABASE_URL     --value "<url>"           --environment production --visibility plaintext
-npx eas-cli@latest env:create --name EXPO_PUBLIC_SUPABASE_ANON_KEY --value "<anon key>"     --environment production --visibility plaintext
-npx eas-cli@latest env:create --name EXPO_PUBLIC_APP_URL          --value "<web origin>"    --environment production --visibility plaintext
+npx eas-cli@latest env:create --name EXPO_PUBLIC_EAS_PROJECT_ID --value "<uuid>" --environment production --visibility plaintext
 
 npx eas-cli@latest env:list --environment production
 ```
 
-`EXPO_PUBLIC_APP_URL` is the easiest of these to forget and the most
-embarrassing to get wrong: without it the build simply does not start, and
-before it existed the app fell back to a `skylite://` link, so **every invite
-sent from a production build was dead on arrival** for the one audience an
-invite has — people who do not have the app.
+Repeat for `--environment preview` (the preview profile builds need it too). It
+is an `EXPO_PUBLIC_*` value and ends up in the client bundle regardless, so
+plaintext visibility is correct.
 
-Repeat for `--environment preview` (the preview profile builds need them too). All four
-are `EXPO_PUBLIC_*` and end up in the client bundle regardless, so plaintext
-visibility is correct; the Supabase **anon** key is designed to be public and
-is protected by row-level security, not by secrecy. Never put the
-**service-role** key here — the mobile app neither has nor needs one.
+Older notes may mention `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`
+and `EXPO_PUBLIC_APP_URL`. The app no longer reads any of them. If they were
+created as EAS env vars earlier, delete them with `eas env:delete`; they are
+harmless but unused.
 
 ### 1.4 Universal links — optional, and not wired up
 
-`app.config.ts` references this section. OpenSlate claims **no https links**
-today: `android.intentFilters` declares only the `skylite` custom scheme, and
-`ios.associatedDomains` is unset.
+OpenSlate claims **no https links** today: `android.intentFilters` declares
+only the `skylite` custom scheme, and `ios.associatedDomains` is unset. The
+app is local only and has no household invites, so there is no link a
+recipient would open.
 
-That is fine for invites. A `<EXPO_PUBLIC_APP_URL>/invite/accept?...` link
-opens the web accept page, which completes the join for a recipient with no
-app — the normal case. The cost is that a recipient who *does* have OpenSlate
-installed still lands in a browser rather than in the app.
-
-Closing that needs all four of the following, and a domain you control (the
-`https://skylite.app` URLs elsewhere in this document are aspirational —
-production is `https://skylite-delta.vercel.app` today):
+If a feature ever needs universal links, it needs all of the following and a
+domain you control:
 
 1. `ios.associatedDomains: ['applinks:<domain>']`, plus the Associated Domains
    capability on the App ID in the Apple Developer portal.
 2. `https://<domain>/.well-known/apple-app-site-association` — JSON, served as
    `application/json`, **no** `.json` extension, no redirects, listing
-   `<teamId>.com.openslate.app` and the `/invite/accept` path.
+   `<teamId>.com.openslate.app` and the paths to open.
 3. An `https` entry in `android.intentFilters` with `autoVerify: true`, plus
    `https://<domain>/.well-known/assetlinks.json` carrying the SHA-256
    fingerprint of the **Play upload/signing key** — which EAS generates, so
    this cannot be written until after the first Android build.
-4. A handler for `/invite/accept` in the app. `app/(auth)/join/[token].tsx`
-   exists but reads a path segment, not the `?token=`/`?household=` query pair
-   the web link carries, so it would need a route that accepts both shapes.
+4. A route in the app that handles the link.
 
-Until all four land, leave the invite link exactly as it is. A half-configured
-App Link is worse than none: iOS silently falls back to Safari while Android
-may hand the URL to an app that then cannot parse it.
+A half-configured App Link is worse than none: iOS silently falls back to
+Safari while Android may hand the URL to an app that then cannot parse it.
 
 ---
 
@@ -297,9 +229,11 @@ The app is `com.openslate.app` (`app.config.ts`, `ios.bundleIdentifier`).
 Certificates, Identifiers & Profiles → Identifiers → **+** → App IDs → App:
 
 - Bundle ID: **Explicit**, `com.openslate.app`
-- Capabilities: tick **Sign In with Apple** (the app sets
-  `ios.usesAppleSignIn: true` and uses `expo-apple-authentication`) and
-  **Push Notifications**.
+- Capabilities: the app needs none beyond the defaults. It does not use Sign In
+  with Apple (the plugin and entitlement were removed). The notifications
+  plugin still adds the `aps-environment` entitlement, so tick **Push
+  Notifications** if the signing step asks for it; the app itself only
+  schedules local notifications.
 
 Do not tick App Groups, Associated Domains, or HealthKit — the app uses none of
 them, and unused entitlements cause provisioning failures.
@@ -489,7 +423,6 @@ testing requirement is satisfied.
 | Apple Developer Program | **$99/year**, recurring, per account |
 | Google Play Console | **$25**, one time, per account |
 | Expo / EAS | Free tier is sufficient for a handful of builds; paid plans buy queue priority and concurrency |
-| Supabase | Free tier is sufficient to launch |
 | Icon design | Whatever a designer charges |
 | **Minimum to get both apps submitted** | **$124 + design** |
 
@@ -562,13 +495,10 @@ They are documented here so the decision to ship anyway is a decision.
 | **Recurring events never repeat in the app.** No mobile calendar view expands the recurrence rule. | You can create a weekly event and it shows on one day. This is why neither listing mentions recurring events. |
 | **Password reset cannot be completed in the app.** The email link routes back to the *request* screen; there is no set-a-new-password screen. | A locked-out user stays locked out. |
 | **Sign-up does not sign you in.** It shows an alert and returns to the login screen. | Confusing first run. |
-| **`send-push` is never scheduled.** | Push tokens are collected and stored but no reminder is ever delivered. |
 | **The Security PIN cannot be set from the app**, and verification passes when no PIN exists. | The lock is not a lock until someone configures it on the web. |
 | **Reward redemptions can be requested but not approved** from a phone. | The star economy needs the web dashboard to function. |
 | **A planned meal cannot be removed or changed.** `useRemoveMeal` exists and is imported by nothing. | A typo in the meal plan is permanent. |
-| **The Devices screen reads the web origin from `EXPO_PUBLIC_APP_URL` (`extra.appUrl`), but it is still one build-time origin shared by all households.** | Every household's device links point at the same deployment. Changing the origin means a new build. |
 | **`notification-icon.png` had no alpha channel.** | Was a solid white square on every Android notification. Fixed: the stopgap icon has real alpha. |
-| **Only the calendar reads from the offline cache.** | Tasks, lists, and meals are blank with no connection, even though writes queue correctly. |
 
 ---
 
@@ -577,9 +507,6 @@ They are documented here so the decision to ship anyway is a decision.
 | Value | Lives in | Source |
 |---|---|---|
 | `EXPO_PUBLIC_EAS_PROJECT_ID` | `.env` (+ exported in shell for eas-cli) + EAS env vars | expo.dev project page, or `eas project:info` |
-| `EXPO_PUBLIC_SUPABASE_URL` | `.env` + EAS env vars | Supabase dashboard → Project Settings → API |
-| `EXPO_PUBLIC_SUPABASE_ANON_KEY` | `.env` + EAS env vars | same page, **anon/public** key |
-| `EXPO_PUBLIC_APP_URL` | `.env` + EAS env vars | public origin of the web deployment; same value as its `NEXT_PUBLIC_APP_URL` |
 | `appleId` | `EXPO_APPLE_ID` env var (not stored in `eas.json`) | Apple Developer account email |
 | `ascAppId` | `eas.json` | App Store Connect → App Information → "Apple ID" (numeric) |
 | `appleTeamId` | `eas.json` | developer.apple.com/account → Membership details → Team ID |

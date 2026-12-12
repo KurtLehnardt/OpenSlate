@@ -49,7 +49,7 @@
  *
  * Default sort order of every list-returning method (ties broken by id):
  *   - members.list, lists.list/listWithCounts/listWithItems: sort_order asc
- *     (lists have a user-controlled order via reorder(); the old Supabase
+ *     (lists have a user-controlled order via reorder(); the old cloud
  *     hook also ordered lists by sort_order)
  *   - listItems.list and the items inside listWithItems: sort_order asc
  *   - events.list: created_at desc; events.listRange: start_time asc

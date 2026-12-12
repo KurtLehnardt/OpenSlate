@@ -38,7 +38,7 @@ interface Member {
 
 interface EventFormProps {
   /**
-   * Accepts values straight off a typed Supabase row, where a nullable column
+   * Accepts values straight off a typed database row, where a nullable column
    * is `string | null` rather than `string | undefined`. Every field below is
    * already coalesced before use.
    */

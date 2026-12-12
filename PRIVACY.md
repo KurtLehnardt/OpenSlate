@@ -98,7 +98,7 @@ That is the complete list. In particular, the app:
 - does not use over-the-air update services (no `expo-updates`): the code you install is the code that runs;
 - does not register for remote push notifications.
 
-The source repository still contains older code from an earlier cloud-based design (a Supabase client, remote push registration, realtime updates). None of it is connected to any screen of the app, and none of the app's own code for these is in the build. The build is still set up with unused push and Sign in with Apple entitlements. It is meant to be removed. The pull request that added this policy lists how this was checked.
+The iOS app's source used to contain older code from an earlier cloud-based design (a Supabase client, sign-in, remote push registration, realtime updates and an offline queue). That code, and the libraries it used, have been removed from the app, and the Sign in with Apple entitlement is no longer requested. The iOS push entitlement that the notifications library adds to the build is still present but unused: the app never asks iOS for a push token.
 
 ### Backups
 

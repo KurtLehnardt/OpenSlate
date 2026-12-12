@@ -10,9 +10,9 @@ import {
 } from './useLocalInvalidation'
 
 /**
- * TABLE_QUERY_KEYS from hooks/useRealtime.ts as of its retirement, inlined so
- * this test does not depend on that file (it is deleted later). The local
- * mapping must keep every one of these keys.
+ * The query-key table of the removed cloud realtime hook, inlined so the local
+ * mapping is checked against it. The local mapping must keep every one of
+ * these keys.
  */
 const REALTIME_TABLE_QUERY_KEYS: Readonly<Record<string, readonly string[]>> = {
   events: ['events', 'event'],
@@ -95,7 +95,7 @@ describe('planInvalidation (local table -> query keys)', () => {
     expect('synced_events' in LOCAL_TABLE_QUERY_KEYS).toBe(false)
   })
 
-  it('keeps every key useRealtime invalidated for the tables both know', () => {
+  it('keeps every key the removed realtime hook invalidated for the tables both know', () => {
     for (const [table, keys] of Object.entries(REALTIME_TABLE_QUERY_KEYS)) {
       if (table === 'synced_events') continue
       for (const key of keys) expect(LOCAL_TABLE_QUERY_KEYS[table], `${table} -> ${key}`).toContain(key)
