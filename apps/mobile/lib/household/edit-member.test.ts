@@ -1,0 +1,268 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { subscribe } from '../db/bus'
+import { runMigrations } from '../db/migrations'
+import { openNodeDriver } from '../db/testing/node-driver'
+import { contrastRatio, readableOnLoose } from '../../theme/color-math'
+
+vi.mock('expo-secure-store', () => ({
+  getItemAsync: async () => null,
+  deleteItemAsync: async () => undefined,
+}))
+
+const { createRepos } = await import('../db/repos')
+const { MEMBER_COLORS } = await import('../member-colors')
+const { createUnlockWindow } = await import('../pin-guard')
+const {
+  LAST_ADMIN_OTHER_MESSAGE,
+  LAST_ADMIN_SELF_MESSAGE,
+  MEMBER_NAME_MAX,
+  MemberEditError,
+  editMember,
+  lastAdminViolation,
+  resolveMemberColor,
+  validateMemberName,
+} = await import('./edit-member')
+
+let db: ReturnType<typeof openNodeDriver>
+let repos: ReturnType<typeof createRepos>
+let hid: string
+let emitted: string[]
+let unsubscribe: () => void
+
+const flush = () => new Promise<void>((r) => setTimeout(r, 0))
+const open = async () => true
+const closed = async () => false
+const [C0, C1, C2] = MEMBER_COLORS
+
+beforeEach(async () => {
+  db = openNodeDriver()
+  await runMigrations(db)
+  repos = createRepos(db)
+  hid = (await repos.households.create({ name: 'Home' })).id
+  await flush()
+  emitted = []
+  unsubscribe = subscribe((t) => emitted.push(t))
+})
+afterEach(() => {
+  unsubscribe()
+  db.close()
+})
+
+const add = (name: string, role: 'admin' | 'member' | 'child' = 'member', color: string = C0) =>
+  repos.members.create({ household_id: hid, name, color, role })
+const changeLog = () =>
+  db.all<{ table_name: string; row_id: string; op: string }>(
+    `SELECT table_name, row_id, op FROM change_log WHERE table_name = 'members' ORDER BY seq`
+  )
+
+describe('validateMemberName', () => {
+  it('trims and requires something', () => {
+    expect(validateMemberName('  Ann  ')).toEqual({ ok: true, name: 'Ann' })
+    expect(validateMemberName('   ')).toMatchObject({ ok: false })
+    expect(validateMemberName('')).toMatchObject({ ok: false })
+  })
+  it('caps the length at MEMBER_NAME_MAX (counting characters, not UTF-16 units)', () => {
+    expect(validateMemberName('a'.repeat(MEMBER_NAME_MAX))).toMatchObject({ ok: true })
+    expect(validateMemberName('a'.repeat(MEMBER_NAME_MAX + 1))).toMatchObject({ ok: false })
+    expect(validateMemberName('\u{1F600}'.repeat(MEMBER_NAME_MAX))).toMatchObject({ ok: true })
+  })
+  it('refuses control characters, inner ones included', () => {
+    for (const bad of ['A\nB', 'A\tB', 'A\u0000B', 'A\u001BB', 'A\u007FB', 'A\u0085B', 'A\u2028B']) {
+      expect(validateMemberName(bad)).toMatchObject({ ok: false })
+    }
+  })
+  it('allows a duplicate-looking or accented name (nothing else is checked)', () => {
+    expect(validateMemberName("Zoë O'Neil-Smith")).toEqual({ ok: true, name: "Zoë O'Neil-Smith" })
+  })
+})
+
+describe('resolveMemberColor', () => {
+  it('accepts every palette colour, any case, and returns the palette spelling', () => {
+    for (const c of MEMBER_COLORS) expect(resolveMemberColor(c.toLowerCase(), null)).toBe(c)
+  })
+  it('refuses a colour outside the palette, but keeps the member current one', () => {
+    expect(resolveMemberColor('#123456', null)).toBeNull()
+    expect(resolveMemberColor('red', '#abcdef')).toBeNull()
+    expect(resolveMemberColor('#ABCDEF', '#abcdef')).toBe('#abcdef')
+  })
+  it('every palette colour carries readable text, as the avatar initial does', () => {
+    for (const c of MEMBER_COLORS) expect(contrastRatio(readableOnLoose(c), c)).toBeGreaterThanOrEqual(4.5)
+  })
+})
+
+describe('lastAdminViolation', () => {
+  const m = (id: string, role: 'admin' | 'member' | 'child') => ({ id, role })
+  it('refuses demoting the only admin, with a self-specific message', () => {
+    const members = [m('a', 'admin'), m('b', 'member')]
+    expect(lastAdminViolation(members, 'a', 'member', 'a')).toBe(LAST_ADMIN_SELF_MESSAGE)
+    expect(lastAdminViolation(members, 'a', 'child', 'b')).toBe(LAST_ADMIN_OTHER_MESSAGE)
+  })
+  it('allows it when another admin exists, when keeping admin, or for a non-admin target', () => {
+    expect(lastAdminViolation([m('a', 'admin'), m('b', 'admin')], 'a', 'member', 'a')).toBeNull()
+    expect(lastAdminViolation([m('a', 'admin')], 'a', 'admin', 'a')).toBeNull()
+    expect(lastAdminViolation([m('a', 'admin'), m('b', 'member')], 'b', 'child', 'a')).toBeNull()
+  })
+})
+
+describe('editMember', () => {
+  it('an admin edits name, colour and role of another member; change_log and the bus see it', async () => {
+    const admin = await add('Mom', 'admin')
+    const kid = await add('Tim', 'member', C0)
+    await db.run('DELETE FROM change_log')
+    await flush()
+    emitted.length = 0
+    const updated = await editMember(repos, { id: kid.id, name: '  Timothy ', color: C1.toLowerCase(), role: 'child' }, { actorId: admin.id, hasAdminAccess: open })
+    expect(updated).toMatchObject({ id: kid.id, name: 'Timothy', color: C1, role: 'child' })
+    expect((await repos.members.get(kid.id))!.name).toBe('Timothy')
+    expect(await changeLog()).toEqual([{ table_name: 'members', row_id: kid.id, op: 'U' }])
+    await flush()
+    expect(emitted).toEqual(['members'])
+  })
+
+  it('refuses a non-admin call (gate closed) and changes nothing', async () => {
+    const admin = await add('Mom', 'admin')
+    const kid = await add('Tim', 'child')
+    await db.run('DELETE FROM change_log')
+    await flush()
+    emitted.length = 0
+    const attempt = editMember(repos, { id: admin.id, name: 'Hacked', color: C1, role: 'child' }, { actorId: kid.id, hasAdminAccess: closed })
+    await expect(attempt).rejects.toMatchObject({ code: 'denied' })
+    await expect(attempt).rejects.toBeInstanceOf(MemberEditError)
+    expect(await repos.members.get(admin.id)).toMatchObject({ name: 'Mom', role: 'admin', color: C0 })
+    expect(await changeLog()).toEqual([])
+    await flush()
+    expect(emitted).toEqual([])
+  })
+
+  it('the gate failing or throwing counts as denied', async () => {
+    const a = await add('Mom', 'admin')
+    const b = await add('Tim')
+    const input = { id: b.id, name: 'X', color: C0, role: 'member' as const }
+    await expect(editMember(repos, input, { actorId: a.id, hasAdminAccess: async () => { throw new Error('keychain') } })).rejects.toMatchObject({ code: 'denied' })
+    expect((await repos.members.get(b.id))!.name).toBe('Tim')
+  })
+
+  it('uses the real PIN gate by default: PIN set and the unlock window closed refuses, open allows', async () => {
+    const { hasAdminAccessNow } = await import('../pin-guard')
+    const win = createUnlockWindow()
+    const a = await add('Mom', 'admin')
+    const b = await add('Tim')
+    const gate = () => hasAdminAccessNow({ isPinSet: async () => true, window: win })
+    const input = { id: b.id, name: 'Timmy', color: C0, role: 'member' as const }
+    await expect(editMember(repos, input, { actorId: a.id, hasAdminAccess: gate })).rejects.toMatchObject({ code: 'denied' })
+    win.grant()
+    await expect(editMember(repos, input, { actorId: a.id, hasAdminAccess: gate })).resolves.toMatchObject({ name: 'Timmy' })
+    // No PIN set: open.
+    const noPin = () => hasAdminAccessNow({ isPinSet: async () => false, window: createUnlockWindow() })
+    await expect(editMember(repos, { ...input, name: 'Tim' }, { actorId: a.id, hasAdminAccess: noPin })).resolves.toMatchObject({ name: 'Tim' })
+  })
+
+  it('with no explicit gate it still asks the default one (not skipped by omission)', async () => {
+    // expo-secure-store is mocked with no PIN: hasAdminAccessNow reads "no PIN" and opens.
+    const a = await add('Mom', 'admin')
+    const b = await add('Tim')
+    await expect(editMember(repos, { id: b.id, name: 'T', color: C0, role: 'member' }, { actorId: a.id })).resolves.toMatchObject({ name: 'T' })
+  })
+
+  it('editing yourself needs no gate, but a role change does', async () => {
+    const a = await add('Mom', 'admin')
+    const b = await add('Dad', 'admin')
+    const selfEdit = await editMember(repos, { id: a.id, name: 'Mama', color: C2, role: 'admin' }, { actorId: a.id, hasAdminAccess: closed })
+    expect(selfEdit).toMatchObject({ name: 'Mama', color: C2 })
+    await expect(editMember(repos, { id: a.id, name: 'Mama', color: C2, role: 'member' }, { actorId: a.id, hasAdminAccess: closed })).rejects.toMatchObject({ code: 'denied' })
+    // Editing someone else with the gate closed is refused even for an admin profile.
+    await expect(editMember(repos, { id: b.id, name: 'D', color: C0, role: 'admin' }, { actorId: a.id, hasAdminAccess: closed })).rejects.toMatchObject({ code: 'denied' })
+    // With no current member nothing is "self".
+    await expect(editMember(repos, { id: b.id, name: 'D', color: C0, role: 'admin' }, { actorId: null, hasAdminAccess: closed })).rejects.toMatchObject({ code: 'denied' })
+  })
+
+  it('refuses demoting the last admin, by themselves or by someone else, and leaves the row alone', async () => {
+    const a = await add('Mom', 'admin')
+    const kid = await add('Tim', 'child')
+    await db.run('DELETE FROM change_log')
+    await expect(editMember(repos, { id: a.id, name: 'Mom', color: C0, role: 'member' }, { actorId: a.id, hasAdminAccess: open })).rejects.toMatchObject({ code: 'last_admin', message: LAST_ADMIN_SELF_MESSAGE })
+    await expect(editMember(repos, { id: a.id, name: 'Mom', color: C0, role: 'child' }, { actorId: kid.id, hasAdminAccess: open })).rejects.toMatchObject({ code: 'last_admin', message: LAST_ADMIN_OTHER_MESSAGE })
+    expect((await repos.members.get(a.id))!.role).toBe('admin')
+    expect(await changeLog()).toEqual([])
+  })
+
+  it('a soft-deleted admin does not count: the remaining active admin cannot be demoted', async () => {
+    const a = await add('Mom', 'admin')
+    const gone = await add('Old', 'admin')
+    await repos.members.softDelete(gone.id)
+    await expect(editMember(repos, { id: a.id, name: 'Mom', color: C0, role: 'member' }, { actorId: a.id, hasAdminAccess: open })).rejects.toMatchObject({ code: 'last_admin' })
+  })
+
+  it('allows demoting an admin once another admin exists, and promoting first then demoting', async () => {
+    const a = await add('Mom', 'admin')
+    const b = await add('Dad', 'member')
+    await editMember(repos, { id: b.id, name: 'Dad', color: C0, role: 'admin' }, { actorId: a.id, hasAdminAccess: open })
+    const demoted = await editMember(repos, { id: a.id, name: 'Mom', color: C0, role: 'member' }, { actorId: a.id, hasAdminAccess: open })
+    expect(demoted.role).toBe('member')
+    // Now Dad is the only admin.
+    await expect(editMember(repos, { id: b.id, name: 'Dad', color: C0, role: 'child' }, { actorId: b.id, hasAdminAccess: open })).rejects.toMatchObject({ code: 'last_admin' })
+  })
+
+  it('a name-only edit of the last admin is fine', async () => {
+    const a = await add('Mom', 'admin')
+    await expect(editMember(repos, { id: a.id, name: 'Mama', color: C0, role: 'admin' }, { actorId: a.id, hasAdminAccess: open })).resolves.toMatchObject({ name: 'Mama', role: 'admin' })
+  })
+
+  it('validates in the mutation layer: name, colour, role', async () => {
+    const a = await add('Mom', 'admin')
+    const b = await add('Tim')
+    const base = { id: b.id, name: 'Tim', color: C0, role: 'member' as const }
+    const deps = { actorId: a.id, hasAdminAccess: open }
+    await expect(editMember(repos, { ...base, name: '   ' }, deps)).rejects.toMatchObject({ code: 'invalid' })
+    await expect(editMember(repos, { ...base, name: 'A\nB' }, deps)).rejects.toMatchObject({ code: 'invalid' })
+    await expect(editMember(repos, { ...base, name: 'x'.repeat(MEMBER_NAME_MAX + 1) }, deps)).rejects.toMatchObject({ code: 'invalid' })
+    await expect(editMember(repos, { ...base, color: '#010203' }, deps)).rejects.toMatchObject({ code: 'invalid' })
+    await expect(editMember(repos, { ...base, role: 'owner' as 'admin' }, deps)).rejects.toMatchObject({ code: 'invalid' })
+    expect(await repos.members.get(b.id)).toMatchObject({ name: 'Tim', color: C0, role: 'member' })
+  })
+
+  it('keeps a member current off-palette colour on a name-only edit', async () => {
+    const a = await add('Mom', 'admin')
+    const b = await add('Tim', 'member', '#123456')
+    const out = await editMember(repos, { id: b.id, name: 'Timmy', color: '#123456', role: 'member' }, { actorId: a.id, hasAdminAccess: open })
+    expect(out).toMatchObject({ name: 'Timmy', color: '#123456' })
+  })
+
+  it('allows a duplicate name, as the web does', async () => {
+    const a = await add('Mom', 'admin')
+    const b = await add('Tim')
+    await expect(editMember(repos, { id: b.id, name: 'Mom', color: C0, role: 'member' }, { actorId: a.id, hasAdminAccess: open })).resolves.toMatchObject({ name: 'Mom' })
+  })
+
+  it('refuses an unknown or soft-deleted member', async () => {
+    const a = await add('Mom', 'admin')
+    const gone = await add('Old')
+    await repos.members.softDelete(gone.id)
+    const deps = { actorId: a.id, hasAdminAccess: open }
+    await expect(editMember(repos, { id: gone.id, name: 'Old', color: C0, role: 'member' }, deps)).rejects.toMatchObject({ code: 'not_found' })
+    await expect(editMember(repos, { id: 'nope', name: 'X', color: C0, role: 'member' }, deps)).rejects.toMatchObject({ code: 'not_found' })
+  })
+
+  it('a no-change edit writes nothing: no change_log row, no bus event', async () => {
+    const a = await add('Mom', 'admin')
+    await db.run('DELETE FROM change_log')
+    await flush()
+    emitted.length = 0
+    await editMember(repos, { id: a.id, name: 'Mom', color: C0, role: 'admin' }, { actorId: a.id, hasAdminAccess: open })
+    expect(await changeLog()).toEqual([])
+    await flush()
+    expect(emitted).toEqual([])
+  })
+
+  it('history that references the member is untouched: completions keep member_id and completed_by', async () => {
+    const a = await add('Mom', 'admin')
+    const kid = await add('Tim', 'child')
+    const task = await repos.tasks.create({ household_id: hid, title: 'Dishes' })
+    const done = await repos.tasks.complete(task.id, kid.id, { completedBy: a.id })
+    await editMember(repos, { id: kid.id, name: 'Timothy', color: C1, role: 'member' }, { actorId: a.id, hasAdminAccess: open })
+    await editMember(repos, { id: a.id, name: 'Mama', color: C2, role: 'admin' }, { actorId: a.id, hasAdminAccess: open })
+    const after = await repos.taskCompletions.listForMember(kid.id)
+    expect(after).toHaveLength(1)
+    expect(after[0]).toMatchObject({ id: (done as { id: string }).id, member_id: kid.id, completed_by: a.id })
+  })
+})
