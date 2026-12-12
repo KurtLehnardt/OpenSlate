@@ -4,6 +4,7 @@
  *   openslate-backup.json        the plain JSON backup, always the FIRST entry
  *   photos/<file_name>           a file a media row names
  *   reward-images/<file name>    a file a reward's image_url ('file:<name>') names
+ *   recipe-images/<file name>    a file a recipe's image_url ('file:<name>') names
  *
  * Photo bytes are copied file to file in chunks (lib/backup/tar.ts, at most
  * CHUNK_BYTES at a time), never held whole in JavaScript memory and never as
@@ -18,7 +19,7 @@
  *   - a repeated name (ignoring case) or a second JSON entry refuses it;
  *   - a file is written only when its name passes the same safe-name checks
  *     as the rows (isSafeMediaFileName, isSafeRewardImageName), it sits in
- *     photos/ or reward-images/, and a row of the backup names it; every
+ *     photos/, reward-images/ or recipe-images/, and a row of the backup names it; every
  *     other entry is skipped unread;
  *   - files are extracted to a staging folder first and moved into place only
  *     after the database transaction commits. On any failure the staging
@@ -31,6 +32,7 @@
 import { BackupError, MAX_BACKUP_CHARS, MAX_MEDIA_ROWS, MAX_ROWS_PER_TABLE } from '../db/backup'
 import type { Driver } from '../db/driver'
 import { MEDIA_DIR, isSafeMediaFileName } from '../media'
+import { RECIPE_IMAGE_DIR, recipeImageFileNameOf } from '../recipe-image'
 import { REWARD_IMAGE_DIR, isSafeRewardImageName, rewardImageFileNameOf } from '../reward-image'
 import { STAGING_COMPLETE_MARKER } from './staging'
 import {
@@ -75,6 +77,8 @@ export interface BackupPaths {
   photos: string
   /** <documents>/reward-images */
   rewardImages: string
+  /** <documents>/recipe-images */
+  recipeImages: string
   /** Restore staging folder (removed after every restore). */
   staging: string
 }
@@ -88,14 +92,14 @@ export const ARCHIVE_MIME_TYPE = 'application/x-tar'
 export const MAX_ARCHIVE_BYTES = 64 * 1024 ** 3
 /** Largest single photo or video accepted from an archive. */
 export const MAX_ARCHIVE_PHOTO_BYTES = 4 * 1024 ** 3
-/** Largest reward picture accepted from an archive (the form's cap, with room for old files). */
+/** Largest reward or recipe picture accepted from an archive (the form's cap, with room for old files). */
 export const MAX_ARCHIVE_REWARD_IMAGE_BYTES = 8 * 1024 * 1024
 /**
- * Most entries an archive may hold: one per media row, one per reward (each
- * table's own cap), the JSON entry, and some slack. A hostile archive of
+ * Most entries an archive may hold: one per media row, one per reward and one
+ * per recipe (each table's own cap), the JSON entry, and some slack. A hostile archive of
  * millions of tiny entries is refused here instead of being walked.
  */
-export const MAX_ARCHIVE_ENTRIES = MAX_MEDIA_ROWS + MAX_ROWS_PER_TABLE + 1_000
+export const MAX_ARCHIVE_ENTRIES = MAX_MEDIA_ROWS + 2 * MAX_ROWS_PER_TABLE + 1_000
 /** The archive walk yields to the event loop after this many entries. */
 export const WALK_YIELD_EVERY = 500
 /** Free space kept on the device on top of what a backup or restore needs. */
@@ -132,7 +136,7 @@ function asBackupError<T>(fn: () => T): T {
 // Which files
 // ---------------------------------------------------------------------------
 
-type Folder = typeof MEDIA_DIR | typeof REWARD_IMAGE_DIR
+type Folder = typeof MEDIA_DIR | typeof REWARD_IMAGE_DIR | typeof RECIPE_IMAGE_DIR
 
 export interface ArchiveFile {
   /** Path inside the archive, e.g. photos/abc.jpg. */
@@ -153,6 +157,7 @@ export interface PhotoFiles {
 export interface FileRows {
   media?: readonly { file_name?: unknown }[]
   rewards?: readonly { image_url?: unknown }[]
+  recipes?: readonly { image_url?: unknown }[]
 }
 
 /** The (folder, name) pairs the rows name, each once (ignoring case), names checked. */
@@ -170,10 +175,15 @@ function namedFiles(rows: FileRows): { folder: Folder; name: string }[] {
     const name = rewardImageFileNameOf(typeof r.image_url === 'string' ? r.image_url : null)
     if (name) add(REWARD_IMAGE_DIR, name)
   }
+  for (const r of rows.recipes ?? []) {
+    const name = recipeImageFileNameOf(typeof r.image_url === 'string' ? r.image_url : null)
+    if (name) add(RECIPE_IMAGE_DIR, name)
+  }
   return out
 }
 
-const folderUri = (paths: BackupPaths, folder: Folder) => (folder === MEDIA_DIR ? paths.photos : paths.rewardImages)
+const folderUri = (paths: BackupPaths, folder: Folder) =>
+  folder === MEDIA_DIR ? paths.photos : folder === REWARD_IMAGE_DIR ? paths.rewardImages : paths.recipeImages
 
 /** The files a backup with photos would carry for these rows: those present on this device. */
 export function photoFilesOf(rows: FileRows, io: BackupIo, paths: BackupPaths): PhotoFiles {
@@ -218,7 +228,8 @@ export interface PhotoEstimate {
 export async function estimatePhotoBackup(d: Driver, io: BackupIo, paths: BackupPaths): Promise<PhotoEstimate> {
   const media = await d.all<{ file_name: string }>('SELECT file_name FROM media')
   const rewards = await d.all<{ image_url: string | null }>("SELECT image_url FROM rewards WHERE image_url LIKE 'file:%'")
-  const { files } = photoFilesOf({ media, rewards }, io, paths)
+  const recipes = await d.all<{ image_url: string | null }>("SELECT image_url FROM recipes WHERE image_url LIKE 'file:%'")
+  const { files } = photoFilesOf({ media, rewards, recipes }, io, paths)
   return { count: files.length, bytes: photoBytes(files) }
 }
 
@@ -388,8 +399,9 @@ async function walkArchive(
       if (parts.length !== 2) continue
       const [folder, name] = parts
       const isPhoto = folder === MEDIA_DIR && isSafeMediaFileName(name)
-      const isReward = folder === REWARD_IMAGE_DIR && isSafeRewardImageName(name)
-      if (!isPhoto && !isReward) continue
+      // Reward and recipe pictures share the name rule and the size cap.
+      const isPicture = (folder === REWARD_IMAGE_DIR || folder === RECIPE_IMAGE_DIR) && isSafeRewardImageName(name)
+      if (!isPhoto && !isPicture) continue
       const want = wanted.get(key) ?? null
       if (!want) continue
       if (seen.has(key)) throw damagedArchive('two files in it have the same name')
