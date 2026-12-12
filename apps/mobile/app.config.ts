@@ -1,9 +1,9 @@
 import { ExpoConfig, ConfigContext } from 'expo/config'
 
 /**
- * The EAS project id is required by `getExpoPushTokenAsync()`; without a real
- * one it rejects and push notifications silently never work. It used to be the
- * literal string `'your-project-id'`.
+ * The EAS project id links this app to its expo.dev project, so `eas build` and
+ * `eas submit` know which project they belong to. It does not enable push
+ * notifications: the app has no remote push registration (reminders are local).
  *
  * Get it from the project page on expo.dev (or `eas project:info`) once an Expo
  * account exists, then put it in `apps/mobile/.env` as:
@@ -18,8 +18,7 @@ function easProjectId(): string {
     throw new Error(
       'EXPO_PUBLIC_EAS_PROJECT_ID is not set. Create the project at expo.dev ' +
         '(slug skylite) or run `eas init`, then set EXPO_PUBLIC_EAS_PROJECT_ID ' +
-        'in apps/mobile/.env AND export it in your shell for eas-cli. ' +
-        'Push notifications cannot work without it.'
+        'in apps/mobile/.env AND export it in your shell for eas-cli.'
     )
   }
 
@@ -31,54 +30,6 @@ function easProjectId(): string {
   }
 
   return projectId
-}
-
-/**
- * Public https origin of the Skylite web app, no trailing slash — the same
- * value the web app reads as `NEXT_PUBLIC_APP_URL`.
- *
- * Household invites need it. An invite is shared with someone who does *not*
- * have the app yet, so the link has to be an https URL that opens the web
- * accept page (`apps/web/src/app/(auth)/invite/accept`). `Linking.createURL()`
- * produces `skylite://join/<token>`, which does nothing at all on a device
- * where Skylite is not installed — i.e. exactly the audience an invite is for.
- *
- * This throws rather than defaulting, the same way `easProjectId()` does,
- * because there is no correct default:
- *   - a hardcoded origin is wrong for every deployment but one (SUBMIT.md
- *     already lists the Devices screen's single build-time origin, read from
- *     `EXPO_PUBLIC_APP_URL` but shared by all households, among the known
- *     defects), and
- *   - `http://localhost:3000`, the web app's fallback, is unreachable from a
- *     phone.
- * Failing at config time is loud; silently minting dead invite links is not.
- *
- * Put it in `apps/mobile/.env` (see `.env.example`) and register it with
- * `eas env:create` so EAS's builders have it too — SUBMIT.md §1.3.
- */
-function appUrl(): string {
-  const raw = process.env.EXPO_PUBLIC_APP_URL
-
-  if (!raw) {
-    throw new Error(
-      'EXPO_PUBLIC_APP_URL is not set. Add the public origin of the Skylite ' +
-        'web deployment (e.g. EXPO_PUBLIC_APP_URL=https://skylite.app) to ' +
-        'apps/mobile/.env, and register it with `eas env:create` for builds. ' +
-        'Household invite links are dead without it — see SUBMIT.md §1.3.'
-    )
-  }
-
-  const trimmed = raw.replace(/\/+$/, '')
-
-  if (!/^https?:\/\//.test(trimmed)) {
-    throw new Error(
-      `EXPO_PUBLIC_APP_URL must be an absolute http(s) origin, got "${raw}". ` +
-        'Invite links are built by string concatenation, so a bare hostname ' +
-        'produces a URL nothing can open.'
-    )
-  }
-
-  return trimmed
 }
 
 export default ({ config }: ConfigContext): ExpoConfig => ({
@@ -101,7 +52,6 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // the layouts react to window width. Do not set this to true.
     requireFullScreen: false,
     bundleIdentifier: 'com.openslate.app',
-    usesAppleSignIn: true,
     config: {
       /**
        * Skylite uses only the platform's standard HTTPS/TLS, which is exempt
@@ -159,19 +109,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
          * is unset), so the two platforms were not even claiming to do the same
          * thing.
          *
-         * Skylite has no https App Links today. Invites are https URLs
-         * (`${EXPO_PUBLIC_APP_URL}/invite/accept?token=...&household=...`,
-         * matching apps/web/src/lib/invites.ts), so an invite link opens the
-         * website and the web flow completes the join. That is correct for the
-         * recipient an invite targets — someone who does not have the app —
-         * but it means a recipient who *does* have Skylite installed still
-         * lands in a browser. Making the same link open the app requires
-         * universal links: see SUBMIT.md "Universal links".
-         *
-         * The app is now local-only: the invite screen
-         * (app/(auth)/join/[token].tsx) was removed, so `skylite://join/...`
-         * no longer matches a route. The scheme is still used for notification
-         * and in-app deep links.
+         * The app has no https App Links and no household invites: it is
+         * local only, and the invite screen (app/(auth)/join/[token].tsx) was
+         * removed, so `skylite://join/...` matches no route. The scheme is
+         * still used for notification and in-app deep links.
          */
         data: [{ scheme: 'skylite' }],
         category: ['BROWSABLE', 'DEFAULT'],
@@ -181,14 +122,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   plugins: [
     'expo-router',
     'expo-secure-store',
-    'expo-apple-authentication',
     /**
      * `expo-tracking-transparency` was removed, together with its
      * `NSUserTrackingUsageDescription` string.
      *
      * Nothing in the app ever called `requestTrackingPermissionsAsync`, and no
-     * analytics or advertising SDK is initialised (`posthog-react-native` is a
-     * declared dependency but is imported nowhere — see lib/logger.ts). Shipping
+     * analytics or advertising SDK is initialised or declared (see lib/logger.ts). Shipping
      * the ATT framework and a tracking usage string for an app that does no
      * tracking is an App Review privacy-questionnaire mismatch: the binary
      * links AppTrackingTransparency while the Privacy Nutrition Label truthfully
@@ -257,8 +196,5 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     eas: {
       projectId: easProjectId(),
     },
-    supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL,
-    supabaseAnonKey: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY,
-    appUrl: appUrl(),
   },
 })
