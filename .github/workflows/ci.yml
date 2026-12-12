@@ -107,13 +107,6 @@ jobs:
       # apps/mobile/.env; replace this with nothing -- delete it -- once an Expo
       # project exists and CI can read the id from secrets.
       EXPO_PUBLIC_EAS_PROJECT_ID: 00000000-0000-4000-8000-000000000000
-      #
-      # Same rationale for EXPO_PUBLIC_APP_URL. app.config.ts throws when it is
-      # unset because household invite links are dead without it -- that throw
-      # is correct and must stay. This job only needs the config to evaluate;
-      # nothing here builds an invite URL. Replace with the real public origin
-      # once a domain exists.
-      EXPO_PUBLIC_APP_URL: https://example.invalid
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup

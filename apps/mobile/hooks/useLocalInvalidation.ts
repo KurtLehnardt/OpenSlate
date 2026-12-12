@@ -4,7 +4,7 @@ import { ALL_TABLES, subscribe, type BusListener } from '../lib/db/bus'
 
 /**
  * Query key prefixes that read each local table. The local successor of
- * TABLE_QUERY_KEYS in hooks/useRealtime.ts (same keys), with these changes:
+ * the query-key table of the removed cloud realtime hook (same keys), with these changes:
  *   - no synced_events: external calendars are dropped locally
  *   - members: events.listRange joins member name/color, and balances and
  *     task/reward screens show members, so a member change refreshes those

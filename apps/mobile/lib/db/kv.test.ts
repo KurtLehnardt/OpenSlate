@@ -99,9 +99,9 @@ describe('kv', () => {
 
   it('clearSecureKeys deletes every SECURE_KEYS entry and nothing else', async () => {
     for (const k of Object.values(SECURE_KEYS)) secure.store.set(k, 'old')
-    secure.store.set('supabase.session', 'keep')
+    secure.store.set('unrelated.key', 'keep')
     await clearSecureKeys()
-    expect([...secure.store.keys()]).toEqual(['supabase.session'])
+    expect([...secure.store.keys()]).toEqual(['unrelated.key'])
     secure.store.clear()
   })
 

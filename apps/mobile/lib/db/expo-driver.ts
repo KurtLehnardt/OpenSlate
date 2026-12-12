@@ -4,7 +4,7 @@ import { CONNECTION_PRAGMAS, createDriver, type Driver, type SqlParams } from '.
 /** The on-device database file. */
 export const DB_NAME = 'openslate.db'
 
-/** The pre-OpenSlate offline cache (lib/sqlite.ts). Superseded by DB_NAME. */
+/** The pre-OpenSlate offline cache of the removed cloud design. Superseded by DB_NAME. */
 export const LEGACY_DB_NAME = 'skylite.db'
 
 function bind(params: SqlParams): SQLite.SQLiteBindValue[] {
@@ -50,14 +50,13 @@ export async function openExpoDriver(name: string = DB_NAME): Promise<Driver> {
 /**
  * Delete the stale `skylite.db` file.
  *
- * Deliberately not called anywhere yet: `skylite.db` still holds
- * lib/sqlite.ts's offline_queue_v2, whose unsent writes would be lost if the
- * file went away before that module is retired. The purge task that retires
- * lib/sqlite.ts calls this, once the queue has been drained or migrated.
+ * Deliberately not called anywhere: the module that wrote
+ * `skylite.db` (its offline cache and queue of unsent cloud writes) is gone,
+ * and nothing reads the file, but it may still sit on a device that ran an
+ * older build. Deleting it would be a separate, deliberate cleanup.
  *
  * Resolves `true` when the file is gone (deleted now, or never existed) and
- * `false` when it could not be deleted -- typically because lib/sqlite.ts
- * still holds it open in this process.
+ * `false` when it could not be deleted.
  */
 export async function deleteLegacyDatabase(): Promise<boolean> {
   try {

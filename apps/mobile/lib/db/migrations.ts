@@ -39,7 +39,7 @@
  *
  * ---------------------------------------------------------------------------
  * Sync readiness (no sync is built; a later, optional, user-provided
- * Supabase sync reads change_log)
+ * sync target would read change_log)
  * ---------------------------------------------------------------------------
  * Every syncable table carries created_at + updated_at. A single AFTER UPDATE
  * trigger per table (a) bumps updated_at to now when the statement did not
@@ -71,9 +71,9 @@
  *      Collapse by (table_name, row_id) keeping the last op. For 'I'/'U' read
  *      the current row from table_name and upsert it (treat 'I' and 'U'
  *      alike: compaction may have folded an 'I' into a later 'U'; the row may
- *      since have been deleted -- the later 'D' wins); for 'D' send a Supabase
+ *      since have been deleted -- the later 'D' wins); for 'D' send a
  *      delete for that row id, tolerating "row not found".
- *   2. Push to the user's Supabase project (table = table_name, primary key = row id).
+ *   2. Push to the user's own sync target (table = table_name, primary key = row id).
  *   3. Ack:           DELETE FROM change_log WHERE seq <= :high
  *      Rows appended while pushing have seq > :high and survive the ack.
  *   Applying *remote* changes must not echo them back: do the writes, then
@@ -521,7 +521,7 @@ async function installV3Triggers(t: Driver): Promise<void> {
 
 /**
  * v4: several members per event and per task (event_members, task_members),
- * as the web app has them (supabase/migrations/00026_multi_member_events.sql).
+ * as the web app has them (its migration 00026, multi-member events).
  *
  * Two new tables only; no existing table is rebuilt or altered, so no row of
  * an existing table is copied, deleted or rewritten, no cascade fires and no
@@ -607,7 +607,7 @@ INSERT INTO task_members (id, task_id, member_id, created_at, updated_at)
 
 /**
  * v5: photo albums and media (photos, later videos), as the web app has them
- * (supabase/migrations/00007_media_albums.sql), for the Photos screen and the
+ * (its migration 00007, media albums), for the Photos screen and the
  * screensaver (issues #175-#179).
  *
  * Two new tables only; no existing table is rebuilt or altered, so no row of

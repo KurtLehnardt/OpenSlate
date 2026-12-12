@@ -3,7 +3,7 @@ import { ExpoConfig, ConfigContext } from 'expo/config'
 /**
  * The EAS project id links this app to its expo.dev project, so `eas build` and
  * `eas submit` know which project they belong to. It does not enable push
- * notifications: the app has no remote push registration (reminders are local).
+ * notifications: the app never asks for a remote push token (reminders are local).
  *
  * Get it from the project page on expo.dev (or `eas project:info`) once an Expo
  * account exists, then put it in `apps/mobile/.env` as:

@@ -19,11 +19,10 @@
 #   BUNDLE_ID      (optional) Default com.openslate.app. A free Apple ID needs
 #                  your own unique value, for example com.example.openslate.
 #   FREE_ACCOUNT   (optional) Set to 1 for a free Apple ID. Removes the Push
-#                  Notifications and Sign in with Apple entitlements before
-#                  building (free accounts cannot sign them). The app only
-#                  uses local notifications. Requires a custom BUNDLE_ID.
+#                  Notifications entitlement before building (free accounts
+#                  cannot sign it). The app only uses local notifications.
+#                  Requires a custom BUNDLE_ID.
 #   EXPO_PUBLIC_EAS_PROJECT_ID  Any valid UUID for local builds (default below).
-#   EXPO_PUBLIC_APP_URL         Any http(s) URL for local builds (default below).
 #   LOG_DIR        Where logs and build output go.
 #                  Default: ${TMPDIR:-/tmp}/openslate-ios-install
 #
@@ -66,10 +65,9 @@ MIN_POD_TARGET="15.1"
 LOG_DIR="${LOG_DIR:-${TMPDIR:-/tmp}/openslate-ios-install}"
 DERIVED_DATA="${DERIVED_DATA:-$LOG_DIR/dd}"
 
-# Both are only checked for presence/format by apps/mobile/app.config.ts, so
-# local builds do not need real values.
+# Only checked for presence/format by apps/mobile/app.config.ts, so local
+# builds do not need a real value.
 export EXPO_PUBLIC_EAS_PROJECT_ID="${EXPO_PUBLIC_EAS_PROJECT_ID:-00000000-0000-4000-8000-000000000000}"
-export EXPO_PUBLIC_APP_URL="${EXPO_PUBLIC_APP_URL:-https://example.com}"
 export LANG="${LANG:-en_US.UTF-8}" LC_ALL="${LC_ALL:-en_US.UTF-8}" CI=1
 
 [[ -n "$TEAM_ID" ]] || { usage >&2; echo >&2; die "TEAM_ID is required."; }
@@ -150,11 +148,10 @@ fi
 # 4. Optional: free Apple ID, strip capabilities it cannot sign
 # ---------------------------------------------------------------------------
 if [[ "$FREE_ACCOUNT" == "1" ]]; then
-  step "FREE_ACCOUNT=1: remove Push Notifications and Sign in with Apple entitlements"
+  step "FREE_ACCOUNT=1: remove the Push Notifications entitlement"
   for ent in ios/*/*.entitlements; do
     [[ -f "$ent" ]] || continue
     /usr/libexec/PlistBuddy -c "Delete :aps-environment" "$ent" 2>/dev/null || true
-    /usr/libexec/PlistBuddy -c "Delete :com.apple.developer.applesignin" "$ent" 2>/dev/null || true
     echo "    patched $ent"
   done
 fi
