@@ -137,8 +137,9 @@ export function SlideshowLayers({ current, next, fadeMs, onFailed, muted, playVi
           loop={next === null}
           instant={mount.current.id === videoSlide.id && mount.current.instant}
           fadeMs={fadeMs}
-          // The photo after it has loaded and is fading in: pause and fade out.
-          leaving={current.kind !== 'video' && incoming !== null}
+          // The slide is a photo now: pause the video at once. It fades out once that photo has loaded.
+          leaving={current.kind !== 'video'}
+          fadeOut={current.kind !== 'video' && incoming !== null}
           onEnded={onVideoEnded}
           onFailed={onFailed}
           onGone={() => setLastVideo(null)}

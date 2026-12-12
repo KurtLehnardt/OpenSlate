@@ -23,6 +23,14 @@ export function videoShouldPlay(i: PlaybackInputs): boolean {
   return i.allowed && i.appActive && i.ready && !i.leaving
 }
 
+/**
+ * Whether the mute toggle is on screen: only while a video is the slide, and
+ * not with Reduce Motion (videos then do not play, so there is no sound to switch).
+ */
+export function showMuteToggle(inputs: { isVideo: boolean; reduceMotion: boolean }): boolean {
+  return inputs.isVideo && !inputs.reduceMotion
+}
+
 /** The accessibility label of the mute toggle for the current state. */
 export function muteToggleLabel(muted: boolean): string {
   return muted ? 'Unmute video' : 'Mute video'

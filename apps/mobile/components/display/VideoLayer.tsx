@@ -18,8 +18,10 @@ interface VideoLayerProps {
   instant: boolean
   /** Crossfade length; 0 shows it in one frame. */
   fadeMs: number
-  /** The slideshow is moving to a photo that has loaded: pause and fade this video out. */
+  /** The slideshow has moved on to a photo: pause this video at once (it only stays on screen until the photo can fade in). */
   leaving: boolean
+  /** That photo has loaded and is fading in: fade this video out, then release it. */
+  fadeOut: boolean
   onEnded: (id: string) => void
   onFailed: (id: string) => void
   /** The fade-out finished: the parent may remove this layer (and so release the player). */
@@ -40,7 +42,7 @@ interface VideoLayerProps {
  * Playback is paused when the app leaves the foreground; the scheduler pauses
  * its timer at the same moment (hooks/useSlideshow).
  */
-export function VideoLayer({ slide, muted, play, loop, instant, fadeMs, leaving, onEnded, onFailed, onGone }: VideoLayerProps) {
+export function VideoLayer({ slide, muted, play, loop, instant, fadeMs, leaving, fadeOut, onEnded, onFailed, onGone }: VideoLayerProps) {
   const { colors } = useAppTheme()
   const appActive = useAppActive()
   const [ready, setReady] = useState(false)
@@ -52,12 +54,16 @@ export function VideoLayer({ slide, muted, play, loop, instant, fadeMs, leaving,
     p.loop = false
     // A short buffer is plenty for a local file, and keeps memory low on a 2 GB iPad.
     p.bufferOptions = { preferredForwardBufferDuration: 4 }
-    // Muted playback must never pause the family's music; unmuting is the user's choice.
+    // Nothing may leave the iPad (privacy policy): no AirPlay or other external playback.
+    p.allowsExternalPlayback = false
+    // Muted playback must never pause the family's music (see the effect below for sound on).
     p.audioMixingMode = 'mixWithOthers'
   })
 
   useEffect(() => {
     player.muted = muted
+    // Sound on lowers other apps' audio instead of playing over it; muted leaves it alone.
+    player.audioMixingMode = muted ? 'mixWithOthers' : 'duckOthers'
   }, [player, muted])
   useEffect(() => {
     player.loop = loop
@@ -96,9 +102,9 @@ export function VideoLayer({ slide, muted, play, loop, instant, fadeMs, leaving,
     return () => anim.stop()
   }, [ready, instant, fadeMs, opacity])
 
-  // Fade out when a photo is taking over; then the parent releases the player.
+  // Fade out when the photo taking over has loaded; then the parent releases the player.
   useEffect(() => {
-    if (!leaving) return
+    if (!fadeOut) return
     if (fadeMs <= 0) {
       onGone()
       return
@@ -108,7 +114,7 @@ export function VideoLayer({ slide, muted, play, loop, instant, fadeMs, leaving,
       if (r.finished) onGone()
     })
     return () => anim.stop()
-  }, [leaving, fadeMs, opacity])
+  }, [fadeOut, fadeMs, opacity])
 
   return (
     <Animated.View

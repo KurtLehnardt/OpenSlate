@@ -19,7 +19,7 @@ import { clockGlideMs, crossfadeMs, effectiveIntervalMs } from '../../lib/screen
 import { slideshowResume } from '../../lib/screensaver/resume'
 import { SCREENSAVER_MODAL_PROPS, overlayAnnouncement } from '../../lib/screensaver/overlay'
 import type { ScreensaverSettings } from '../../lib/screensaver/settings'
-import { MUTE_TOGGLE_HINT, muteToggleLabel } from '../../lib/screensaver/video-playback'
+import { MUTE_TOGGLE_HINT, muteToggleLabel, showMuteToggle } from '../../lib/screensaver/video-playback'
 import { SlideshowLayers } from './SlideshowLayers'
 
 interface ScreensaverProps {
@@ -198,7 +198,7 @@ function ScreensaverContent({ tz, settings, onDismiss }: Pick<ScreensaverProps, 
           </Text>
         </View>
       ) : null}
-      {photos && hasVideo ? (
+      {photos && showMuteToggle({ isVideo: hasVideo, reduceMotion }) ? (
         <Pressable
           style={styles.muteButton}
           onPress={() => setMuted((m) => !m)}

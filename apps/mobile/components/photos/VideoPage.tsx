@@ -78,6 +78,10 @@ function PlayingVideo({
   const player = useVideoPlayer({ uri }, (p) => {
     p.muted = false
     p.loop = false
+    // Nothing may leave the iPad (privacy policy): no AirPlay or other external playback.
+    p.allowsExternalPlayback = false
+    // The family chose to watch with sound: lower other apps' audio rather than play over it.
+    p.audioMixingMode = 'duckOthers'
     p.bufferOptions = { preferredForwardBufferDuration: 4 }
     p.play()
   })
