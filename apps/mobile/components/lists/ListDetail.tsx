@@ -308,7 +308,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
     >
       <TextInput
         style={styles.addInput}
-        placeholderTextColor={colors.textTertiary}
+        placeholderTextColor={colors.placeholder}
         value={newItemText}
         onChangeText={setNewItemText}
         placeholder="Add item..."

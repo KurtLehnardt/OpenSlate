@@ -316,7 +316,7 @@ export default function HouseholdSettingsScreen({ embedded }: HouseholdSettingsP
           value={name}
           onChangeText={setName}
           placeholder="Family name"
-          placeholderTextColor={colors.textTertiary}
+          placeholderTextColor={colors.placeholder}
           editable={isAdmin}
           accessibilityLabel="Household name"
         />

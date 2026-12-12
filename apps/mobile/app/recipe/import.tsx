@@ -77,7 +77,7 @@ export default function ImportPasteScreen() {
           value={text}
           onChangeText={setText}
           placeholder="Paste the recipe text here"
-          placeholderTextColor={colors.textTertiary}
+          placeholderTextColor={colors.placeholder}
           accessibilityLabel="Recipe text to import"
           multiline
           autoFocus

@@ -237,7 +237,7 @@ export default function RecipeFormScreen() {
           value={title}
           onChangeText={setTitle}
           placeholder="e.g. Grandma's lasagna"
-          placeholderTextColor={colors.textTertiary}
+          placeholderTextColor={colors.placeholder}
           accessibilityLabel="Recipe title"
           maxLength={200}
         />
@@ -248,7 +248,7 @@ export default function RecipeFormScreen() {
           value={description}
           onChangeText={setDescription}
           placeholder="A line or two about the dish"
-          placeholderTextColor={colors.textTertiary}
+          placeholderTextColor={colors.placeholder}
           accessibilityLabel="Recipe description"
           multiline
         />
@@ -266,7 +266,7 @@ export default function RecipeFormScreen() {
             setSourceUrlError(link.ok ? null : link.message);
           }}
           placeholder="https://www.example.com/recipe"
-          placeholderTextColor={colors.textTertiary}
+          placeholderTextColor={colors.placeholder}
           accessibilityLabel="Source link, a web address starting with https or http"
           accessibilityHint="Optional. The web page this recipe came from."
           keyboardType="url"
@@ -287,7 +287,7 @@ export default function RecipeFormScreen() {
           value={ingredients}
           onChangeText={setIngredients}
           placeholder={'2 cups flour\n1 tsp salt'}
-          placeholderTextColor={colors.textTertiary}
+          placeholderTextColor={colors.placeholder}
           accessibilityLabel="Ingredients, one per line"
           multiline
         />
@@ -309,7 +309,7 @@ export default function RecipeFormScreen() {
           value={instructions}
           onChangeText={setInstructions}
           placeholder={'Mix the dry ingredients\nBake for 30 minutes'}
-          placeholderTextColor={colors.textTertiary}
+          placeholderTextColor={colors.placeholder}
           accessibilityLabel="Instructions, one step per line"
           multiline
         />

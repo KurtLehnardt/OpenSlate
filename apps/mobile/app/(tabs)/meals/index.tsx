@@ -257,7 +257,7 @@ export default function MealsScreen() {
               value={customTitle}
               onChangeText={setCustomTitle}
               placeholder="Or type a meal name..."
-              placeholderTextColor={colors.textTertiary}
+              placeholderTextColor={colors.placeholder}
               accessibilityLabel="Custom meal name"
               onSubmitEditing={handleCustomMeal}
             />

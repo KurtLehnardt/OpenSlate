@@ -30,6 +30,11 @@ const TEXT_PAIRS: ReadonlyArray<readonly [Key, Key]> = [
   ['textSecondary', 'surface'],
   ['textSecondary', 'surfaceSecondary'],
   ['textSecondary', 'tabBar'],
+  // Placeholders sit in inputs painted on the page, card or muted surface.
+  ['placeholder', 'background'],
+  ['placeholder', 'surface'],
+  ['placeholder', 'surfaceSecondary'],
+  ['placeholder', 'tabBar'],
   // Text on filled controls.
   ['textOnAccent', 'primary'],
   ['textOnAccent', 'purple'],
@@ -69,6 +74,28 @@ describe('theme contrast: every token pair, every theme', () => {
     // decorative (they always sit next to text), so they are not asserted here.
     expect(contrastRatio(p.success, p.surface)).toBeGreaterThanOrEqual(AA_NON_TEXT)
     expect(contrastRatio(p.dangerText, p.surface)).toBeGreaterThanOrEqual(AA_NON_TEXT)
+  })
+
+  const INPUT_SURFACES: readonly Key[] = ['background', 'surface', 'surfaceSecondary', 'tabBar']
+
+  it.each(THEME_LIST.map((t) => t.name))('%s: textTertiary reaches 3:1 on every input surface', (theme) => {
+    const p = THEMES[theme].palette
+    for (const bg of INPUT_SURFACES) expect(contrastRatio(p.textTertiary, p[bg]), bg).toBeGreaterThanOrEqual(AA_NON_TEXT)
+  })
+
+  it.each(THEME_LIST.map((t) => t.name))('%s: placeholder is never lighter than textTertiary and never darker than textPrimary', (theme) => {
+    const p = THEMES[theme].palette
+    for (const bg of INPUT_SURFACES) {
+      expect(contrastRatio(p.placeholder, p[bg]), bg).toBeGreaterThanOrEqual(contrastRatio(p.textTertiary, p[bg]))
+      expect(contrastRatio(p.placeholder, p[bg]), bg).toBeLessThan(contrastRatio(p.textPrimary, p[bg]))
+    }
+  })
+
+  it('the classic palette constant meets the same placeholder and tertiary floors', () => {
+    for (const bg of [colors.background, colors.surface, colors.surfaceSecondary]) {
+      expect(contrastRatio(colors.placeholder, bg)).toBeGreaterThanOrEqual(AA_TEXT)
+      expect(contrastRatio(colors.textTertiary, bg)).toBeGreaterThanOrEqual(AA_NON_TEXT)
+    }
   })
 
   it('the classic palette constant has the same keys as every theme', () => {

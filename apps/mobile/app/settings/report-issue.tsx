@@ -110,7 +110,7 @@ export default function ReportIssueScreen() {
             value={title}
             onChangeText={setTitle}
             placeholder="Short summary"
-            placeholderTextColor={colors.textTertiary}
+            placeholderTextColor={colors.placeholder}
             accessibilityLabel="Title"
             returnKeyType="next"
             blurOnSubmit={false}
@@ -125,7 +125,7 @@ export default function ReportIssueScreen() {
             onChangeText={setHappened}
             multiline
             textAlignVertical="top"
-            placeholderTextColor={colors.textTertiary}
+            placeholderTextColor={colors.placeholder}
             accessibilityLabel="What happened"
           />
 
@@ -136,7 +136,7 @@ export default function ReportIssueScreen() {
             onChangeText={setExpected}
             multiline
             textAlignVertical="top"
-            placeholderTextColor={colors.textTertiary}
+            placeholderTextColor={colors.placeholder}
             accessibilityLabel="What did you expect"
           />
 
@@ -147,7 +147,7 @@ export default function ReportIssueScreen() {
             onChangeText={setSteps}
             multiline
             textAlignVertical="top"
-            placeholderTextColor={colors.textTertiary}
+            placeholderTextColor={colors.placeholder}
             accessibilityLabel="Steps"
           />
 

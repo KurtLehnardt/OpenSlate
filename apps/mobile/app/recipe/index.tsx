@@ -86,7 +86,7 @@ export default function AllRecipesScreen() {
           value={search}
           onChangeText={setSearch}
           placeholder="Search recipes"
-          placeholderTextColor={colors.textTertiary}
+          placeholderTextColor={colors.placeholder}
           accessibilityLabel="Search recipes"
           returnKeyType="search"
           clearButtonMode="while-editing"
