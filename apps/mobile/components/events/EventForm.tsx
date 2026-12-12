@@ -1,5 +1,18 @@
 import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import { DateChipStrip } from '../ui/DateChipStrip'
+import { EventColorRow } from './EventColorRow'
+import { CustomRepeatEditor } from './CustomRepeatEditor'
+import { isEventColor } from '../../lib/event-colors'
+import {
+  DEFAULT_CUSTOM_REPEAT,
+  buildCustomRule,
+  describeCustomRepeat,
+  parseRepeat,
+  repeatProblem,
+  weekdayOf,
+  type CustomRepeat,
+} from '../../lib/event-repeat'
+import { describeRecurrence } from '@skylite/shared'
 import {
   View,
   Text,
@@ -72,6 +85,9 @@ const RECURRENCE_OPTIONS = [
   { value: 'RRULE:FREQ=YEARLY', label: 'Yearly' },
 ]
 
+/** The picker value for "Custom"; the rule itself is built from the custom editor. */
+const CUSTOM_OPTION = 'custom'
+
 const REMINDER_OPTIONS = [
   { value: null, label: 'None' },
   { value: 5, label: '5 minutes before' },
@@ -80,6 +96,11 @@ const REMINDER_OPTIONS = [
   { value: 30, label: '30 minutes before' },
   { value: 60, label: '1 hour before' },
 ]
+
+function recurrenceLabelFor(rule: string): string {
+  const text = describeRecurrence(rule)
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
 
 function parseDate(iso: string): Date {
   return new Date(iso)
@@ -140,8 +161,19 @@ export default function EventForm({
     // Soft-deleted members are not in the picker: leave them out of the state.
     initialValues ? pickerInitialIds(initialValues, initialValues.member_id, members) : []
   )
-  const [recurrenceRule, setRecurrenceRule] = useState<string | null>(
-    initialValues?.recurrence_rule || null
+  // Repeat: a plain rule string (None, a preset, or a stored rule this form
+  // cannot edit, kept as it is) or a custom repeat edited by CustomRepeatEditor.
+  const initialRepeat = useMemo(() => parseRepeat(initialValues?.recurrence_rule), [initialValues?.recurrence_rule])
+  const [recurrenceRule, setRecurrenceRule] = useState<string | null>(() =>
+    initialRepeat.kind === 'custom' ? null : initialValues?.recurrence_rule || null
+  )
+  const [customRepeat, setCustomRepeat] = useState<CustomRepeat | null>(
+    initialRepeat.kind === 'custom' ? initialRepeat.custom : null
+  )
+  // True once the user changed the custom repeat; until then the stored string is saved as it was.
+  const customTouched = useRef(false)
+  const [colorOverride, setColorOverride] = useState<string | null>(
+    isEventColor(initialValues?.color_override) ? initialValues.color_override.trim() : null
   )
   const [reminderMinutes, setReminderMinutes] = useState<number | null>(
     initialValues?.reminder_minutes ?? null
@@ -272,6 +304,19 @@ export default function EventForm({
         return
       }
 
+      let rule: string | null = recurrenceRule
+      if (customRepeat) {
+        const problem = repeatProblem(customRepeat, startDate)
+        if (problem) {
+          Alert.alert('Check the repeat', problem)
+          return
+        }
+        rule =
+          customTouched.current || initialRepeat.kind !== 'custom'
+            ? buildCustomRule(customRepeat, weekdayOf(startDate))
+            : initialValues?.recurrence_rule || buildCustomRule(customRepeat, weekdayOf(startDate))
+      }
+
       onSave(
         {
           title: title.trim(),
@@ -282,13 +327,14 @@ export default function EventForm({
           description: description.trim() || undefined,
           member_id: memberIds[0],
           memberIds,
-          recurrence_rule: recurrenceRule || undefined,
+          color_override: colorOverride ?? undefined,
+          recurrence_rule: rule || undefined,
           reminder_minutes: reminderMinutes || undefined,
         },
         editMode
       )
     },
-    [title, allDay, startDate, startTime, endDate, endTime, location, description, memberIds, recurrenceRule, reminderMinutes, onSave]
+    [title, allDay, startDate, startTime, endDate, endTime, location, description, memberIds, recurrenceRule, customRepeat, colorOverride, initialRepeat.kind, initialValues?.recurrence_rule, reminderMinutes, onSave]
   )
 
   const handleDelete = useCallback(
@@ -349,10 +395,20 @@ export default function EventForm({
     [isRecurring, handleSave, handleDelete]
   )
 
+  // A stored rule the form cannot edit is offered as its own selected option.
+  const keptRule = initialRepeat.kind === 'other' ? initialRepeat.rule : null
   const recurrenceLabel = useMemo(() => {
+    if (customRepeat) return describeCustomRepeat(customRepeat)
     const opt = RECURRENCE_OPTIONS.find((o) => o.value === recurrenceRule)
-    return opt?.label || 'None'
-  }, [recurrenceRule])
+    if (opt) return opt.label
+    return recurrenceRule ? recurrenceLabelFor(recurrenceRule) : 'None'
+  }, [recurrenceRule, customRepeat])
+
+  // The color "Use member color" resolves to, shown on its swatch.
+  const defaultEventColor = useMemo(
+    () => members.find((m) => m.id === memberIds[0])?.color || accent,
+    [members, memberIds, accent]
+  )
 
   const reminderLabel = useMemo(() => {
     const opt = REMINDER_OPTIONS.find((o) => o.value === reminderMinutes)
@@ -617,6 +673,12 @@ export default function EventForm({
           </View>
         )}
 
+        {/* Color: the member's, or one palette color (saved in color_override) */}
+        <View style={styles.field}>
+          <Text style={styles.label}>Color</Text>
+          <EventColorRow value={colorOverride} onChange={setColorOverride} defaultColor={defaultEventColor} />
+        </View>
+
         {/* Recurrence */}
         <View style={styles.field}>
           <Text style={styles.label}>Repeat</Text>
@@ -631,14 +693,15 @@ export default function EventForm({
           </TouchableOpacity>
           {showRecurrencePicker && (
             <View style={styles.optionsList}>
-              {RECURRENCE_OPTIONS.map((opt) => {
-                const selected = recurrenceRule === opt.value
+              {(keptRule ? [{ value: keptRule as string | null, label: recurrenceLabelFor(keptRule) }, ...RECURRENCE_OPTIONS] : RECURRENCE_OPTIONS).map((opt) => {
+                const selected = !customRepeat && recurrenceRule === opt.value
                 return (
                   <TouchableOpacity
                     key={opt.label}
                     style={[styles.optionItem, selected && { backgroundColor: colors.primaryLight }]}
                     onPress={() => {
                       setRecurrenceRule(opt.value)
+                      setCustomRepeat(null)
                       setShowRecurrencePicker(false)
                     }}
                     accessibilityRole="button"
@@ -651,8 +714,38 @@ export default function EventForm({
                   </TouchableOpacity>
                 )
               })}
+              <TouchableOpacity
+                key={CUSTOM_OPTION}
+                style={[styles.optionItem, !!customRepeat && { backgroundColor: colors.primaryLight }]}
+                onPress={() => {
+                  if (!customRepeat) {
+                    customTouched.current = true
+                    setCustomRepeat(DEFAULT_CUSTOM_REPEAT)
+                    setRecurrenceRule(null)
+                  }
+                  setShowRecurrencePicker(false)
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Repeat Custom"
+                accessibilityHint="Set how often and when the repeat ends"
+                accessibilityState={{ selected: !!customRepeat }}
+              >
+                <Text style={[styles.optionItemText, !!customRepeat && { color: accent, fontWeight: '600' }]}>
+                  Custom...
+                </Text>
+              </TouchableOpacity>
             </View>
           )}
+          {customRepeat ? (
+            <CustomRepeatEditor
+              value={customRepeat}
+              startDate={startDate}
+              onChange={(next) => {
+                customTouched.current = true
+                setCustomRepeat(next)
+              }}
+            />
+          ) : null}
         </View>
 
         {/* Reminder */}
