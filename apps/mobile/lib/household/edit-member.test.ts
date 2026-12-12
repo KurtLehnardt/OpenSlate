@@ -16,9 +16,12 @@ const {
   LAST_ADMIN_OTHER_MESSAGE,
   LAST_ADMIN_SELF_MESSAGE,
   MEMBER_NAME_MAX,
+  LAST_ADMIN_REMOVE_MESSAGE,
   MemberEditError,
   editMember,
+  graphemeCount,
   lastAdminViolation,
+  removeMember,
   resolveMemberColor,
   validateMemberName,
 } = await import('./edit-member')
@@ -70,6 +73,67 @@ describe('validateMemberName', () => {
     for (const bad of ['A\nB', 'A\tB', 'A\u0000B', 'A\u001BB', 'A\u007FB', 'A\u0085B', 'A\u2028B']) {
       expect(validateMemberName(bad)).toMatchObject({ ok: false })
     }
+  })
+  it('refuses invisible characters: zero-width, bidi, word joiner, BOM, tags, filler letters, blanks', () => {
+    const bad: Record<string, string> = {
+      zeroWidthSpace: '\u200B',
+      bidiOverride: '\u202Eevil',
+      bidiIsolate: 'A\u2066B',
+      leftToRightMark: 'A\u200EB',
+      wordJoiner: 'A\u2060B',
+      bom: 'A\uFEFFB',
+      tag: 'A\u{E0041}B',
+      hangulFiller: '\u3164',
+      hangulFillerInside: 'A\u3164B',
+      brailleBlank: '\u2800',
+      graphemeJoiner: 'A\u034FB',
+      privateUse: 'A\uE000B',
+    }
+    for (const [k, v] of Object.entries(bad)) expect(validateMemberName(v), k).toMatchObject({ ok: false })
+  })
+  it('needs at least one visible character', () => {
+    for (const v of ['\u00A0', '\u2003 \u3000', '\u0301', ' \u0301\u0301 ', '\u200D', '\u200C']) {
+      expect(validateMemberName(v), JSON.stringify(v)).toMatchObject({ ok: false })
+    }
+  })
+  it('allows a joiner between two characters (emoji sequences, Persian) but not first, last or doubled', () => {
+    expect(validateMemberName('\u{1F468}\u200D\u{1F469}\u200D\u{1F467}')).toMatchObject({ ok: true })
+    expect(validateMemberName('\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645')).toMatchObject({ ok: true })
+    for (const v of ['\u200DA', 'A\u200D', 'A\u200D\u200DB', 'A \u200D B', 'A\u200C\u200DB']) {
+      expect(validateMemberName(v), JSON.stringify(v)).toMatchObject({ ok: false })
+    }
+  })
+  it('counts graphemes: combining marks, ZWJ emoji and flags are one character each', () => {
+    const family = '\u{1F468}\u200D\u{1F469}\u200D\u{1F467}'
+    expect(validateMemberName(family.repeat(MEMBER_NAME_MAX))).toMatchObject({ ok: true })
+    expect(validateMemberName(family.repeat(MEMBER_NAME_MAX + 1))).toMatchObject({ ok: false })
+    expect(validateMemberName('e\u0301'.repeat(MEMBER_NAME_MAX))).toMatchObject({ ok: true })
+    expect(validateMemberName('e\u0301'.repeat(MEMBER_NAME_MAX + 1))).toMatchObject({ ok: false })
+  })
+  it('graphemeCount falls back to an approximation when Intl.Segmenter is missing (Hermes)', () => {
+    const intl = Intl as unknown as { Segmenter?: unknown }
+    const real = intl.Segmenter
+    const samples: [string, number][] = [
+      ['abc', 3],
+      ['e\u0301e\u0301', 2],
+      ['\u{1F468}\u200D\u{1F469}\u200D\u{1F467}', 1],
+      ['\u{1F44D}\u{1F3FD}', 1],
+      ['\u2764\uFE0F', 1],
+      ['\u{1F1FA}\u{1F1F8}\u{1F1E9}\u{1F1EA}', 2],
+    ]
+    try {
+      intl.Segmenter = undefined
+      for (const [text, n] of samples) expect(graphemeCount(text), JSON.stringify(text)).toBe(n)
+    } finally {
+      intl.Segmenter = real
+    }
+    for (const [text, n] of samples) expect(graphemeCount(text), JSON.stringify(text)).toBe(n)
+  })
+  it('skipLength lets an already stored long name through, but nothing else', () => {
+    const long = 'x'.repeat(MEMBER_NAME_MAX + 10)
+    expect(validateMemberName(long)).toMatchObject({ ok: false })
+    expect(validateMemberName(long, { skipLength: true })).toMatchObject({ ok: true })
+    expect(validateMemberName('A\u200BB', { skipLength: true })).toMatchObject({ ok: false })
   })
   it('allows a duplicate-looking or accented name (nothing else is checked)', () => {
     expect(validateMemberName("Zoë O'Neil-Smith")).toEqual({ ok: true, name: "Zoë O'Neil-Smith" })
@@ -164,6 +228,41 @@ describe('editMember', () => {
     await expect(editMember(repos, { id: b.id, name: 'T', color: C0, role: 'member' }, { actorId: a.id })).resolves.toMatchObject({ name: 'T' })
   })
 
+  it('a self-edit that keeps the role works with a PIN set and the unlock window closed; role change and others still ask', async () => {
+    const { hasAdminAccessNow } = await import('../pin-guard')
+    const win = createUnlockWindow()
+    const gate = () => hasAdminAccessNow({ isPinSet: async () => true, window: win })
+    const a = await add('Mom', 'admin')
+    const b = await add('Dad', 'admin')
+    const own = await editMember(repos, { id: a.id, name: 'Mama', color: C2, role: 'admin' }, { actorId: a.id, hasAdminAccess: gate })
+    expect(own).toMatchObject({ name: 'Mama', color: C2 })
+    await expect(editMember(repos, { id: a.id, name: 'Mama', color: C2, role: 'member' }, { actorId: a.id, hasAdminAccess: gate })).rejects.toMatchObject({ code: 'denied' })
+    await expect(editMember(repos, { id: b.id, name: 'Pa', color: C0, role: 'admin' }, { actorId: a.id, hasAdminAccess: gate })).rejects.toMatchObject({ code: 'denied' })
+    win.grant()
+    await expect(editMember(repos, { id: b.id, name: 'Pa', color: C0, role: 'admin' }, { actorId: a.id, hasAdminAccess: gate })).resolves.toMatchObject({ name: 'Pa' })
+  })
+
+  it('with no PIN set the default gate needs an admin profile to edit others or change a role', async () => {
+    const admin = await add('Mom', 'admin')
+    await add('Dad', 'admin')
+    const kid = await add('Tim', 'child')
+    // A child promoting themselves, no PIN: refused.
+    await expect(editMember(repos, { id: kid.id, name: 'Tim', color: C0, role: 'admin' }, { actorId: kid.id })).rejects.toMatchObject({ code: 'denied' })
+    expect((await repos.members.get(kid.id))!.role).toBe('child')
+    // A child renaming and demoting an admin: refused.
+    await expect(editMember(repos, { id: admin.id, name: 'Hacked', color: C0, role: 'child' }, { actorId: kid.id })).rejects.toMatchObject({ code: 'denied' })
+    expect(await repos.members.get(admin.id)).toMatchObject({ name: 'Mom', role: 'admin' })
+    // No stored profile (fallback only): refused. A soft-deleted actor too.
+    await expect(editMember(repos, { id: kid.id, name: 'T', color: C0, role: 'child' }, { actorId: null })).rejects.toMatchObject({ code: 'denied' })
+    const gone = await add('Old', 'admin')
+    await repos.members.softDelete(gone.id)
+    await expect(editMember(repos, { id: kid.id, name: 'T', color: C0, role: 'child' }, { actorId: gone.id })).rejects.toMatchObject({ code: 'denied' })
+    // The child may still rename and recolour themselves.
+    await expect(editMember(repos, { id: kid.id, name: 'Timmy', color: C1, role: 'child' }, { actorId: kid.id })).resolves.toMatchObject({ name: 'Timmy', color: C1 })
+    // An admin profile may edit others.
+    await expect(editMember(repos, { id: kid.id, name: 'Tim', color: C1, role: 'member' }, { actorId: admin.id })).resolves.toMatchObject({ role: 'member' })
+  })
+
   it('editing yourself needs no gate, but a role change does', async () => {
     const a = await add('Mom', 'admin')
     const b = await add('Dad', 'admin')
@@ -191,6 +290,14 @@ describe('editMember', () => {
     const gone = await add('Old', 'admin')
     await repos.members.softDelete(gone.id)
     await expect(editMember(repos, { id: a.id, name: 'Mom', color: C0, role: 'member' }, { actorId: a.id, hasAdminAccess: open })).rejects.toMatchObject({ code: 'last_admin' })
+  })
+
+  it('a colour-only edit works when the stored name is over the length cap; renaming it to another long name does not', async () => {
+    const a = await add('Mom', 'admin')
+    const long = 'x'.repeat(MEMBER_NAME_MAX + 10)
+    const b = await add(long)
+    await expect(editMember(repos, { id: b.id, name: long, color: C1, role: 'member' }, { actorId: a.id, hasAdminAccess: open })).resolves.toMatchObject({ color: C1 })
+    await expect(editMember(repos, { id: b.id, name: long + 'y', color: C1, role: 'member' }, { actorId: a.id, hasAdminAccess: open })).rejects.toMatchObject({ code: 'invalid' })
   })
 
   it('allows demoting an admin once another admin exists, and promoting first then demoting', async () => {
@@ -264,5 +371,49 @@ describe('editMember', () => {
     const after = await repos.taskCompletions.listForMember(kid.id)
     expect(after).toHaveLength(1)
     expect(after[0]).toMatchObject({ id: (done as { id: string }).id, member_id: kid.id, completed_by: a.id })
+  })
+})
+
+describe('removeMember', () => {
+  it('refuses removing the last active admin, with a reason, and writes nothing', async () => {
+    const a = await add('Mom', 'admin')
+    await add('Tim', 'child')
+    await db.run('DELETE FROM change_log')
+    await flush()
+    emitted.length = 0
+    await expect(removeMember(repos, a.id)).rejects.toMatchObject({ code: 'last_admin', message: LAST_ADMIN_REMOVE_MESSAGE })
+    expect((await repos.members.get(a.id))!.deleted_at).toBeNull()
+    expect(await changeLog()).toEqual([])
+    await flush()
+    expect(emitted).toEqual([])
+  })
+
+  it('a soft-deleted admin does not count as another admin', async () => {
+    const a = await add('Mom', 'admin')
+    const gone = await add('Old', 'admin')
+    await repos.members.softDelete(gone.id)
+    await expect(removeMember(repos, a.id)).rejects.toMatchObject({ code: 'last_admin' })
+  })
+
+  it('removes an admin when another admin exists, and removes non-admins freely', async () => {
+    const a = await add('Mom', 'admin')
+    const b = await add('Dad', 'admin')
+    const kid = await add('Tim', 'child')
+    await db.run('DELETE FROM change_log')
+    await expect(removeMember(repos, kid.id)).resolves.toBe(true)
+    await expect(removeMember(repos, a.id)).resolves.toBe(true)
+    expect((await repos.members.list(hid)).map((m) => m.id)).toEqual([b.id])
+    expect((await changeLog()).map((r) => r.op)).toEqual(['U', 'U'])
+    // The last one is now protected.
+    await expect(removeMember(repos, b.id)).rejects.toMatchObject({ code: 'last_admin' })
+  })
+
+  it('resolves false for an unknown or already removed member', async () => {
+    const a = await add('Mom', 'admin')
+    const kid = await add('Tim', 'child')
+    await removeMember(repos, kid.id)
+    await expect(removeMember(repos, kid.id)).resolves.toBe(false)
+    await expect(removeMember(repos, 'nope')).resolves.toBe(false)
+    expect((await repos.members.get(a.id))!.deleted_at).toBeNull()
   })
 })

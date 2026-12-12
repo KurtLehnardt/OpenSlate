@@ -15,6 +15,7 @@ import { requireAdminAccess, showAdminControls } from '../../lib/pin-guard'
 import { useAdminGate, usePinSet } from '../../hooks/useAdminGate'
 import { PinNoticeBanner } from '../../components/PinNoticeBanner'
 import { getRepos } from '../../lib/db/client'
+import { removeMember } from '../../lib/household/edit-member'
 import type { Patch } from '../../lib/db/repos/types'
 import type { HouseholdRecord } from '../../lib/db/rows'
 import { deviceTimeZone } from '../../lib/wallclock'
@@ -106,10 +107,12 @@ export default function HouseholdSettingsScreen({ embedded }: HouseholdSettingsP
     if (await gateAction('Add member')) setShowAddForm(true)
   }
   const onEdit = async (member: Member) => {
-    // Editing yourself is open to any profile (as on the web); editing anyone
-    // else is an admin action. editMember re-checks when it saves.
+    // Another member is an admin action (with no PIN: an admin profile, like
+    // Remove). Your own row can change the role too, so an admin asks as well;
+    // only a non-admin profile with no PIN skips it, and then the role is
+    // read-only. editMember re-checks when it saves.
     const own = member.id === memberRef.current?.id
-    if (!own && !(await gateAction('Edit member'))) return
+    if ((!own || isAdmin) && !(await gateAction('Edit member', !own))) return
     setEditTarget(member)
     setShowEditForm(true)
   }
@@ -215,7 +218,8 @@ export default function HouseholdSettingsScreen({ embedded }: HouseholdSettingsP
             if (!(await gateAction('Remove member', true))) return
             try {
               const repos = await getRepos()
-              await repos.members.softDelete(member.id)
+              // Refuses to remove the last admin (MemberEditError), with the reason.
+              await removeMember(repos, member.id)
             } catch (err) {
               Alert.alert(
                 'Could not remove member',
