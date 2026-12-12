@@ -36,6 +36,7 @@ import {
   type ImportResult,
 } from '../db/backup'
 import { KV_KEYS, kvSet } from '../db/kv'
+import { rewardImageFileNameOf } from '../reward-image'
 import {
   ARCHIVE_JSON_TEMP,
   MAX_ARCHIVE_BYTES,
@@ -454,7 +455,7 @@ function fileRowsOf(tables: { media?: BackupRow[]; rewards?: BackupRow[] }): Fil
   return {
     media: (tables.media ?? []).map((r) => ({ file_name: r.file_name })),
     rewards: (tables.rewards ?? [])
-      .filter((r) => typeof r.image_url === 'string' && r.image_url.startsWith('file:'))
+      .filter((r) => rewardImageFileNameOf(typeof r.image_url === 'string' ? r.image_url : null) !== null)
       .map((r) => ({ image_url: r.image_url })),
   }
 }

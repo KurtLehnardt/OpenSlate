@@ -11,7 +11,16 @@ export type BackupJob = 'backup' | 'restore' | 'erase'
 
 let current: BackupJob | null = null
 const listeners = new Set<() => void>()
-const notify = () => listeners.forEach((l) => l())
+/** Callers set `current` first, so a listener that throws can never leave the lock in the wrong state. */
+const notify = () => {
+  for (const l of [...listeners]) {
+    try {
+      l()
+    } catch {
+      // a broken subscriber must not affect the lock or the other subscribers
+    }
+  }
+}
 
 /** Take the lock; false when another job holds it. */
 export function tryStartBackupJob(job: BackupJob): boolean {

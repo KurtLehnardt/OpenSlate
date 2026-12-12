@@ -85,8 +85,12 @@ function sweepDir(dir: Directory, match: (name: string) => boolean, before?: num
 export interface CacheSweepOptions {
   /**
    * Only files modified before this time (epoch ms) are deleted. The launch
-   * sweep passes PROCESS_STARTED_AT, so a copy a flow of this launch is still
-   * using (a share sheet, a picked file) is never deleted under it.
+   * sweep passes PROCESS_STARTED_AT. This narrows the sweep to older files but
+   * is NOT what protects a file in use: picker copies keep the source file's
+   * modification time, so a file picked during this launch can look old. That
+   * protection comes from the launch sweep running once, when the shell
+   * becomes ready, and skipping this step while a backup, restore or erase
+   * (lib/backup/busy) or a photo import holds its lock.
    */
   before?: number
   /** Also delete the restore staging folder (default true). */
