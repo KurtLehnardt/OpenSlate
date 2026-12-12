@@ -131,6 +131,18 @@ const setFlag = (d: Driver, v: FileErasePending) =>
   ])
 const clearFlag = (d: Driver) => d.run('DELETE FROM kv WHERE key = ?', [KV_KEYS.fileErasePending])
 
+async function stagingAttempts(d: Driver): Promise<number> {
+  const v = (await d.get<{ value: string | null }>('SELECT value FROM kv WHERE key = ?', [KV_KEYS.restoreStagingAttempts]))?.value
+  const n = Number(v)
+  return Number.isInteger(n) && n > 0 ? n : 0
+}
+const setStagingAttempts = (d: Driver, n: number) =>
+  d.run('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', [
+    KV_KEYS.restoreStagingAttempts,
+    String(n),
+  ])
+const clearStagingAttempts = (d: Driver) => d.run('DELETE FROM kv WHERE key = ?', [KV_KEYS.restoreStagingAttempts])
+
 /**
  * Bring the stored files in line with the rows.
  *
@@ -185,7 +197,23 @@ export async function sweepOrphanFiles(d: Driver, opts: SweepOptions = {}): Prom
     const placed = await attempt(async () => {
       result.stagedPlaced = await placeStagedRestoreFiles(d)
     })
-    if (placed) await attempt(() => sweepRestoreStaging())
+    if (placed) {
+      await attempt(() => sweepRestoreStaging())
+      await attempt(() => clearStagingAttempts(d))
+    } else {
+      // Kept for the next launch, but not forever: after ERASE_FILE_ATTEMPTS
+      // failed launches the private pictures are deleted anyway (PRIVACY.md).
+      await attempt(async () => {
+        const attempts = (await stagingAttempts(d)) + 1
+        if (attempts >= ERASE_FILE_ATTEMPTS) {
+          opts.log?.(failure, { step: 'restore-staging', attempts, gaveUp: true })
+          sweepRestoreStaging()
+          await clearStagingAttempts(d)
+        } else {
+          await setStagingAttempts(d, attempts)
+        }
+      })
+    }
     // Share copies, picked files and Inbox copies older than this launch.
     await attempt(() => {
       result.cacheFilesSwept = sweepBackupCacheFiles({ before: PROCESS_STARTED_AT, staging: false })

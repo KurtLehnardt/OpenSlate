@@ -13,7 +13,7 @@ vi.mock('expo-secure-store', () => ({
   setItemAsync: async () => undefined,
 }))
 
-const { sweepOrphanFiles } = await import('./orphan-files')
+const { sweepOrphanFiles, ERASE_FILE_ATTEMPTS } = await import('./orphan-files')
 const { eraseLocalFiles } = await import('./erase-files')
 const { eraseAll, exportJson, importBackup } = await import('../db/backup')
 const { KV_KEYS } = await import('../db/kv-keys')
@@ -284,6 +284,22 @@ describe('launch after a killed restore of a backup with photos', () => {
     fs.failMove.clear()
     expect(await sweepOrphanFiles(db, { now: LATER, mode: 'launch' })).toMatchObject({ stagedPlaced: 1 })
     expect(files()).toEqual([`${DIR}/a.jpg`, `${DIR}/b.jpg`])
+  })
+
+  it('a staged file that never moves is deleted with the staging folder after ERASE_FILE_ATTEMPTS launches, and logged', async () => {
+    await household(db, ['b.jpg'])
+    put(`${STAGE}/photos/b.jpg`, MARK)
+    fs.failMove.add('b.jpg')
+    const log = vi.fn()
+    for (let i = 1; i < ERASE_FILE_ATTEMPTS; i++) {
+      await expect(sweepOrphanFiles(db, { now: LATER, mode: 'launch', log })).rejects.toThrow(/could not be moved/)
+      expect(fs.files.has(`${STAGE}/photos/b.jpg`)).toBe(true)
+    }
+    await expect(sweepOrphanFiles(db, { now: LATER, mode: 'launch', log })).rejects.toThrow(/could not be moved/)
+    expect(fs.dirs.has(STAGE)).toBe(false)
+    expect(files()).toEqual([])
+    expect(log).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ step: 'restore-staging', gaveUp: true }))
+    expect(await db.get('SELECT value FROM kv WHERE key = ?', [KV_KEYS.restoreStagingAttempts])).toBeNull()
   })
 
   it('deletes share, picker and Inbox copies from earlier launches, never newer ones, and nothing while a flow or import runs', async () => {

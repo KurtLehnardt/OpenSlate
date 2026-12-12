@@ -67,6 +67,13 @@ export const KV_KEYS = {
    * BACKUP_KV_KEYS.
    */
   backupIncludePhotos: 'backup.includePhotos',
+  /**
+   * Launches that failed to move a killed restore's staged files into place
+   * (lib/backup/orphan-files.ts). After ERASE_FILE_ATTEMPTS the staging
+   * folder is deleted anyway, so private pictures never stay in Caches.
+   * Device state; not in BACKUP_KV_KEYS.
+   */
+  restoreStagingAttempts: 'backup.stagingAttempts',
 } as const
 
 export type KvKey = (typeof KV_KEYS)[keyof typeof KV_KEYS]
