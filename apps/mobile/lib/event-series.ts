@@ -18,6 +18,7 @@
  * "all events" moves every occurrence by one hour.
  */
 import type { EventWithMembers, Repos } from './db/repos/types'
+import { sameRule } from './event-repeat'
 import {
   isSeriesOccurrence,
   occurrenceId,
@@ -119,9 +120,13 @@ function inherit(master: EventWithMembers): EventFields {
 const occurrenceEnd = (master: EventWithMembers, occStart: string) =>
   master.end_time ? shiftWallClock(occStart, wallClockDiffMs(master.end_time, master.start_time)) : null
 
-/** True when `fields` carries a recurrence rule different from `rule`. */
+/**
+ * True when `fields` carries a recurrence rule that means something else than
+ * `rule`. Rules that only differ in spelling (case, INTERVAL=1, weekday order)
+ * are the same: a series is not rewritten, and its exceptions not wiped, for it.
+ */
 const ruleChanged = (fields: EventFields, rule: string | null) =>
-  'recurrence_rule' in fields && (fields.recurrence_rule ?? null) !== rule
+  'recurrence_rule' in fields && !sameRule(fields.recurrence_rule, rule)
 
 /** `fields` without recurrence_rule: for writing to an override row, which never recurs. */
 function withoutRule(fields: EventFields): EventFields {
@@ -212,6 +217,7 @@ async function updateFollowing(
   const rule = master.recurrence_rule!
   const before = splitRule(rule, master.start_time, cut).before
   const changed = ruleChanged(fields, master.recurrence_rule)
+  // A rule the user changed starts at the edited slot: a COUNT in it counts from there.
   const newRule = changed ? (fields.recurrence_rule ?? null) : splitRule(rule, master.start_time, occStart).after
 
   const created = await r.events.create({

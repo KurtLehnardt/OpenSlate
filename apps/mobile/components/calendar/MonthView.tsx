@@ -25,6 +25,7 @@ import {
   monthRowMinHeight,
   toHouseholdDate as toHouseholdDateIn,
 } from '../../lib/calendar-layout'
+import { resolveEventColor } from '../../lib/event-colors'
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 /** Horizontal padding of the grid (8pt each side). */
@@ -111,7 +112,7 @@ function formatDateLabel(date: Date, eventCount: number): string {
 }
 
 function getEventColor(event: CalendarEvent, fallback: string): string {
-  return event.color_override || event.members?.color || fallback
+  return resolveEventColor(event, fallback)
 }
 
 export default function MonthView({
