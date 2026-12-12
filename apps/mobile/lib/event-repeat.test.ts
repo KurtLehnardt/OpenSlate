@@ -9,7 +9,8 @@ import {
   weekdayOf,
   type CustomRepeat,
 } from './event-repeat'
-import { expandEventRows } from './recurrence'
+import { eventFieldsFromForm } from './event-series'
+import { expandEventRows, isSeriesOccurrence, splitRule } from './recurrence'
 
 const custom = (over: Partial<CustomRepeat>): CustomRepeat => ({
   freq: 'WEEKLY',
@@ -231,5 +232,39 @@ describe('expansion of custom rules', () => {
     const rule = buildCustomRule(custom({ freq: 'MONTHLY', interval: 1, end: { kind: 'count', count: 3 } }))
     const out = expandEventRows([master(rule, '2026-01-30T09:00:00')], '2026-01-01T00:00:00', '2026-12-31T00:00:00')
     expect(starts(out)).toEqual(['2026-01-30T09:00:00', '2026-03-30T09:00:00', '2026-04-30T09:00:00'])
+  })
+})
+
+describe('custom rules with series edits', () => {
+  it('splits a custom COUNT rule and keeps its interval and weekdays', () => {
+    const rule = buildCustomRule(custom({ interval: 2, byDay: ['MO', 'WE'], end: { kind: 'count', count: 10 } }))
+    const split = splitRule(rule, '2026-01-05T09:00:00', '2026-01-19T09:00:00')
+    expect(split.before).toBe('RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=2')
+    expect(split.after).toBe('RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;COUNT=8')
+    // Both halves still read back as custom rules.
+    expect(parseRepeat(split.before).kind).toBe('custom')
+    expect(parseRepeat(split.after).kind).toBe('custom')
+  })
+
+  it('splits a custom UNTIL rule at the day before the split', () => {
+    const rule = buildCustomRule(custom({ interval: 3, end: { kind: 'until', date: '2026-12-31' } }))
+    const split = splitRule(rule, '2026-01-05T09:00:00', '2026-02-09T09:00:00')
+    expect(split.before).toBe('RRULE:FREQ=WEEKLY;INTERVAL=3;UNTIL=20260208T235959Z')
+    expect(split.after).toBe(rule)
+  })
+
+  it('finds the slots of a custom rule', () => {
+    const m = master(buildCustomRule(custom({ interval: 2 })), '2026-01-05T09:00:00')
+    expect(isSeriesOccurrence(m, '2026-01-19T09:00:00')).toBe(true)
+    expect(isSeriesOccurrence(m, '2026-01-12T09:00:00')).toBe(false)
+  })
+
+  it('clears color_override and the rule when the form reports them as undefined', () => {
+    expect(eventFieldsFromForm({ color_override: undefined, recurrence_rule: undefined, title: 'x' })).toEqual({
+      color_override: null,
+      recurrence_rule: null,
+      title: 'x',
+    })
+    expect(eventFieldsFromForm({ color_override: '#EF4444' })).toEqual({ color_override: '#EF4444' })
   })
 })

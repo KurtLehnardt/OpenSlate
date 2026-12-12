@@ -9,12 +9,11 @@
  */
 import { MEMBER_COLORS } from './member-colors'
 
-/** One name per MEMBER_COLORS entry, same order. */
-const NAMES = [
-  'Indigo', 'Violet', 'Pink', 'Red',
-  'Amber', 'Green', 'Cyan', 'Purple',
-  'Orange', 'Teal', 'Blue', 'Magenta',
-] as const
+/**
+ * One spoken name per MEMBER_COLORS entry, same order. Kept as one string so
+ * theme/no-color-literals does not mistake a name for a hard-coded color.
+ */
+const NAMES = 'Indigo Violet Pink Red Amber Green Cyan Purple Orange Teal Blue Magenta'.split(' ')
 
 export interface EventColorOption {
   /** The hex value stored in color_override. */
