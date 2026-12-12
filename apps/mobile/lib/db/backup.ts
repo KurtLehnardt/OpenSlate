@@ -17,7 +17,10 @@
  *     rows, which hold a file name only (media.file_name), never the picture
  *     itself, the same rule as reward pictures (rewards.image_url 'file:').
  *     Copying every photo into one JSON document would make backups too large
- *     to share or restore. A restore onto another device (or after the files
+ *     to share or restore. With Settings > Backup > Include photos (issue
+ *     #207, off by default) the backup is instead a tar archive holding this
+ *     JSON plus the files, streamed file to file (lib/backup/archive.ts); this
+ *     module only ever sees the JSON part. A restore onto another device (or after the files
  *     were lost) brings back the albums, captions and order, and each row
  *     whose file is missing shows a placeholder (lib/media-files.ts
  *     mediaFileUri resolves null); nothing fails. After a restore the app

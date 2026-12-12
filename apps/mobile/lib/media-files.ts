@@ -6,8 +6,9 @@
  * lib/media). Nothing here throws except storeMediaFile, which reports a
  * user-facing problem, and the folder delete and sweep (see each).
  *
- * Not in backups (lib/db/backup.ts): a restored row whose file is missing
- * resolves to null here and shows a placeholder.
+ * Not in plain backups (lib/db/backup.ts); a backup with Include photos on
+ * carries the files (lib/backup/archive.ts). A restored row whose file is
+ * missing resolves to null here and shows a placeholder.
  *
  * Photo files are the family's only copy, so the sweeps never delete one.
  * A file no media row names (after restoring an older backup, or left by a
