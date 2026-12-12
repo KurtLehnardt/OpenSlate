@@ -62,7 +62,7 @@ export function AlbumNameModal({ visible, album, existingTitles, onSubmit, onClo
               setError(null)
             }}
             placeholder="Album name"
-            placeholderTextColor={colors.textTertiary}
+            placeholderTextColor={colors.placeholder}
             maxLength={MAX_ALBUM_TITLE_CHARS + 20}
             autoFocus
             returnKeyType="done"

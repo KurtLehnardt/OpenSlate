@@ -109,16 +109,6 @@ export function findBadPlaceholders(src: string): string[] {
   return [...src.matchAll(PLACEHOLDER_PROP)].map((m) => m[1].trim()).filter((v) => v !== 'colors.placeholder')
 }
 
-/**
- * Files not yet moved to the token. They sit in the photos area, which open PR #217 is
- * reworking, so they are left alone here to avoid conflicts. Remove each entry when its
- * file is converted (the stale-entry test below fails until you do).
- */
-const PLACEHOLDER_EXEMPT: readonly string[] = [
-  'components/photos/AlbumNameModal.tsx',
-  'components/photos/PhotoViewer.tsx',
-]
-
 describe('placeholderTextColor uses the placeholder token', () => {
   const files = [...tsxFiles('app'), ...tsxFiles('components')].map((f) => ({
     rel: relative(ROOT, f).split(sep).join('/'),
@@ -127,17 +117,8 @@ describe('placeholderTextColor uses the placeholder token', () => {
 
   it('every TextInput placeholderTextColor is colors.placeholder', () => {
     const offenders = files
-      .filter((f) => !PLACEHOLDER_EXEMPT.includes(f.rel))
       .flatMap((f) => findBadPlaceholders(f.src).map((v) => `${f.rel}: ${v}`))
     expect(offenders, 'use `placeholderTextColor={colors.placeholder}`').toEqual([])
-  })
-
-  it('the exemption list has no stale entries', () => {
-    for (const rel of PLACEHOLDER_EXEMPT) {
-      const f = files.find((x) => x.rel === rel)
-      expect(f, rel).toBeDefined()
-      expect(findBadPlaceholders(f!.src).length, rel).toBeGreaterThan(0)
-    }
   })
 
   it('the matcher flags other tokens, literals and expressions', () => {
