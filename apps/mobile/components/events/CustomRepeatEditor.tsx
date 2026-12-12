@@ -23,6 +23,11 @@ interface CustomRepeatEditorProps {
   /** The event's start date 'YYYY-MM-DD': the weekly default day, and where the end date strip begins. */
   startDate: string
   onChange: (next: CustomRepeat) => void
+  /**
+   * True when editing an event of an existing series: a number of times then
+   * counts from the edited event ("this and following"), so say so.
+   */
+  editingSeries?: boolean
 }
 
 const FREQ_LABEL: Record<RepeatFreq, { name: string; unit: [string, string] }> = {
@@ -42,7 +47,7 @@ const END_KINDS = [
 ] as const
 
 /** Custom repeat: every N days / weeks / months / years, weekdays, and an end. */
-export function CustomRepeatEditor({ value, startDate, onChange }: CustomRepeatEditorProps) {
+export function CustomRepeatEditor({ value, startDate, onChange, editingSeries }: CustomRepeatEditorProps) {
   const { accent, colors } = useAppTheme()
   const startDay = weekdayOf(startDate)
   // An empty weekday list means the start date's weekday; show it selected.
@@ -215,6 +220,7 @@ export function CustomRepeatEditor({ value, startDate, onChange }: CustomRepeatE
           )}
           <Text style={[styles.hint, { color: colors.textSecondary }]}>
             {value.end.count === 1 ? '1 time' : `${value.end.count} times`}
+            {editingSeries ? '. Counts from this event' : ''}
           </Text>
         </>
       ) : null}

@@ -60,7 +60,7 @@ describe('buildCustomRule', () => {
       'RRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=4'
     )
     expect(buildCustomRule(custom({ interval: 3, byDay: ['FR'], end: { kind: 'until', date: '2026-12-31' } }))).toBe(
-      'RRULE:FREQ=WEEKLY;INTERVAL=3;BYDAY=FR;UNTIL=20261231T235959Z'
+      'RRULE:FREQ=WEEKLY;INTERVAL=3;BYDAY=FR;WKST=SU;UNTIL=20261231T235959Z'
     )
   })
 
@@ -70,13 +70,14 @@ describe('buildCustomRule', () => {
     expect(buildCustomRule(custom({ byDay: ['TU', 'TH'] }))).toBe('RRULE:FREQ=WEEKLY;BYDAY=TU,TH')
   })
 
-  it('writes WKST=SU for several weekdays with an interval above 1 only', () => {
+  it('writes WKST=SU whenever the interval is above 1 and any weekday is chosen', () => {
     expect(buildCustomRule(custom({ interval: 2, byDay: ['SU', 'MO'] }))).toBe('RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=SU,MO;WKST=SU')
     expect(buildCustomRule(custom({ interval: 2, byDay: ['SU', 'MO'], end: { kind: 'count', count: 6 } }))).toBe(
       'RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=SU,MO;WKST=SU;COUNT=6'
     )
-    expect(buildCustomRule(custom({ interval: 2, byDay: ['MO'] }))).toBe('RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO')
+    expect(buildCustomRule(custom({ interval: 2, byDay: ['MO'] }))).toBe('RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=MO;WKST=SU')
     expect(buildCustomRule(custom({ interval: 1, byDay: ['SU', 'MO'] }))).toBe('RRULE:FREQ=WEEKLY;BYDAY=SU,MO')
+    expect(buildCustomRule(custom({ interval: 2, byDay: [] }))).toBe('RRULE:FREQ=WEEKLY;INTERVAL=2')
   })
 
   it('clamps interval to 1..99 and count to 1..999', () => {
@@ -148,6 +149,7 @@ describe('parseRepeat', () => {
       custom({ byDay: ['SU', 'SA'], interval: 2, end: { kind: 'until', date: '2026-06-30' } }),
       custom({ byDay: ['SU', 'MO'], interval: 2, end: { kind: 'count', count: 6 } }),
       custom({ byDay: ['WE'] }),
+      custom({ byDay: ['TU'], interval: 3 }),
     ]
     for (const c of cases) {
       const rule = buildCustomRule(c)

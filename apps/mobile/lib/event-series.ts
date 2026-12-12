@@ -198,20 +198,6 @@ async function updateSeries(
 }
 
 /**
- * A COUNT is the number of occurrences of the whole series. When "this and
- * following" gives the new series a COUNT while the old series was counted
- * too, the new series gets what is left after the occurrences already used
- * (at least 1, the edited slot itself), so 10 stays 10 in total.
- */
-function carryCount(newRule: string | null, oldRule: string, seriesStart: string, occStart: string): string | null {
-  if (!newRule || !/COUNT=\d+/i.test(newRule) || !/COUNT=\d+/i.test(oldRule)) return newRule
-  const before = splitRule(oldRule, seriesStart, occStart).before
-  const used = before ? Number(/COUNT=(\d+)/i.exec(before)?.[1] ?? 0) : 0
-  const total = Number(/COUNT=(\d+)/i.exec(newRule)![1])
-  return newRule.replace(/COUNT=\d+/i, `COUNT=${Math.max(1, total - used)}`)
-}
-
-/**
  * "This and following": the edited slot and every later one move to a new
  * series; the old series ends before the earlier of the slot and its new
  * start (so moving the occurrence to an earlier day does not duplicate the
@@ -231,9 +217,8 @@ async function updateFollowing(
   const rule = master.recurrence_rule!
   const before = splitRule(rule, master.start_time, cut).before
   const changed = ruleChanged(fields, master.recurrence_rule)
-  const newRule = changed
-    ? carryCount(fields.recurrence_rule ?? null, rule, master.start_time, occStart)
-    : splitRule(rule, master.start_time, occStart).after
+  // A rule the user changed starts at the edited slot: a COUNT in it counts from there.
+  const newRule = changed ? (fields.recurrence_rule ?? null) : splitRule(rule, master.start_time, occStart).after
 
   const created = await r.events.create({
     ...inherit(master),

@@ -79,7 +79,7 @@ function sortedUnique(codes: readonly WeekdayCode[]): WeekdayCode[] {
  * BYDAY is written whenever weekdays are chosen, even a single one: the
  * weekday the form shows as the start date can differ from the series' own
  * start (editing "all events" from a later occurrence), so it must never be
- * dropped as redundant. With several weekdays and an interval above 1, WKST=SU
+ * dropped as redundant. With any weekday chosen and an interval above 1, WKST=SU
  * is written too: the app's weeks start on Sunday, rrule's default is Monday,
  * and the two disagree about which days share a week.
  */
@@ -98,7 +98,7 @@ export function buildCustomRule(custom: CustomRepeat): string {
   // BYDAY (and WKST) go after FREQ / INTERVAL and before COUNT / UNTIL.
   const parts = base.replace(/^RRULE:/, '').split(';')
   const at = parts.findIndex((p) => /^(COUNT|UNTIL)=/.test(p))
-  const added = [`BYDAY=${days.join(',')}`, ...(interval > 1 && days.length > 1 ? ['WKST=SU'] : [])]
+  const added = [`BYDAY=${days.join(',')}`, ...(interval > 1 ? ['WKST=SU'] : [])]
   parts.splice(at < 0 ? parts.length : at, 0, ...added)
   return `RRULE:${parts.join(';')}`
 }

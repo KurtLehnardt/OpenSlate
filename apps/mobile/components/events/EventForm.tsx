@@ -740,6 +740,7 @@ export default function EventForm({
             <CustomRepeatEditor
               value={customRepeat}
               startDate={startDate}
+              editingSeries={!!isRecurring}
               onChange={setCustomRepeat}
             />
           ) : null}
