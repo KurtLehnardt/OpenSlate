@@ -22,6 +22,7 @@ import { ScreenContainer } from '../../components/layout/ScreenContainer'
 import { assignedIds, assigneesLabel, membersFor } from '../../lib/member-assign'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { useAppTheme, readableOnLoose, type Palette } from '../../theme'
+import { resolveEventColor } from '../../lib/event-colors'
 
 function formatDate(iso: string): string {
   const d = new Date(iso)
@@ -77,7 +78,7 @@ export default function EventDetailScreen() {
   const memberInfo = assigned[0] ?? null
 
   const eventColor = useMemo(() => {
-    return event?.color_override || memberInfo?.color || colors.primary
+    return resolveEventColor({ color_override: event?.color_override, members: memberInfo }, colors.primary)
   }, [event, memberInfo, colors.primary])
 
   /*
