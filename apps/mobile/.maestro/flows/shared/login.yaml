@@ -12,8 +12,8 @@ appId: com.openslate.app
 
 # `clearState: true` is what makes this suite re-runnable.
 #
-# The app persists its Supabase session to SecureStore (lib/supabase.ts), so a
-# bare `launchApp` reuses whatever session is already on the device. After the
+# The app used to persist a cloud session to SecureStore, so a bare
+# `launchApp` reused whatever session was already on the device. After the
 # first successful run the login screen never appears again, and the
 # `assertVisible: "Sign in with email"` below fails on every subsequent run --
 # taking 00_full_journey.yaml down at flow 01.

@@ -57,14 +57,13 @@ OpenSlate is a local-first family organizer for iPad and iPhone: calendar, tasks
    pnpm install
    ```
 
-2. Set the two required environment variables. `apps/mobile/app.config.ts` stops with an error if either is missing. For a local build the values do not need to be real:
+2. Set the one required environment variable. `apps/mobile/app.config.ts` stops with an error if it is missing. For a local build the value does not need to be real:
 
    ```bash
    export EXPO_PUBLIC_EAS_PROJECT_ID=00000000-0000-4000-8000-000000000000  # any UUID, not the placeholder "your-project-id"
-   export EXPO_PUBLIC_APP_URL=https://example.com                          # any http(s) URL, no trailing slash needed
    ```
 
-   The install script uses these same values when they are unset. The Supabase variables in `apps/mobile/.env.example` are not needed for a local build.
+   The install script uses this same value when it is unset. The app has no backend, so no other variables are needed.
 
 3. Connect the device with a cable, unlock it, and tap Trust.
 
@@ -86,18 +85,18 @@ OpenSlate is a local-first family organizer for iPad and iPhone: calendar, tasks
 | Cost | Free | 99 USD per year |
 | App validity | 7 days, then reinstall | 1 year |
 | Device registration | Automatic, small device limit | Registered device via the script |
-| Push Notifications and Sign in with Apple capabilities | Not available | Available |
+| Push Notifications capability | Not available | Available |
 | TestFlight | No | Yes, later |
 | Bundle identifier | Must be your own unique one | `com.openslate.app` works |
 | Status | Not yet verified end to end by the maintainer | Install verified by the maintainer on an iPad |
 
-OpenSlate only needs local notifications, so a free account can work by removing the two capabilities it cannot sign and using your own bundle identifier. The script does both:
+OpenSlate only needs local notifications, so a free account can work by removing the push capability it cannot sign and using your own bundle identifier. The script does both:
 
 ```bash
 FREE_ACCOUNT=1 BUNDLE_ID=com.example.yourname.openslate TEAM_ID=ABCDE12345 ./scripts/ios-device-install.sh
 ```
 
-By hand, after `npx expo prebuild -p ios` in `apps/mobile`: delete the `aps-environment` and `com.apple.developer.applesignin` keys from `ios/OpenSlate/OpenSlate.entitlements` (the file name follows the generated project; look in `ios/*/*.entitlements`), and change the bundle identifier of the app target in Xcode. Not yet verified end to end by the maintainer: treat this path as experimental. Sign in with Apple is not needed by the current local-only app.
+By hand, after `npx expo prebuild -p ios` in `apps/mobile`: delete the `aps-environment` key from `ios/OpenSlate/OpenSlate.entitlements` (the file name follows the generated project; look in `ios/*/*.entitlements`), and change the bundle identifier of the app target in Xcode. Not yet verified end to end by the maintainer: treat this path as experimental.
 
 ### Update without losing data
 

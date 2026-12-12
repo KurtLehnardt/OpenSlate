@@ -96,24 +96,17 @@ jobs:
       # account yet, so no true value exists to put here.
       #
       # app.config.ts throws when EXPO_PUBLIC_EAS_PROJECT_ID is unset, which is
-      # correct: `getExpoPushTokenAsync()` needs a genuine id, and the throw is
-      # what replaced a `catch {}` that let push registration fail in silence.
-      # That throw must stay. This variable exists only so `expo prebuild` can
-      # evaluate the config far enough to validate plugins and assets -- nothing
-      # in this job registers for push, so the value is never dereferenced.
+      # correct: the id links the app to its expo.dev project for `eas build`
+      # and `eas submit`, and a missing one should fail loudly. That throw must
+      # stay. This variable exists only so `expo prebuild` can evaluate the
+      # config far enough to validate plugins and assets -- nothing in this job
+      # talks to EAS, so the value is never dereferenced.
       #
       # A syntactically valid v4 UUID, because the config rejects the old
       # 'your-project-id' sentinel. Real builds read the true value from
       # apps/mobile/.env; replace this with nothing -- delete it -- once an Expo
       # project exists and CI can read the id from secrets.
       EXPO_PUBLIC_EAS_PROJECT_ID: 00000000-0000-4000-8000-000000000000
-      #
-      # Same rationale for EXPO_PUBLIC_APP_URL. app.config.ts throws when it is
-      # unset because household invite links are dead without it -- that throw
-      # is correct and must stay. This job only needs the config to evaluate;
-      # nothing here builds an invite URL. Replace with the real public origin
-      # once a domain exists.
-      EXPO_PUBLIC_APP_URL: https://example.invalid
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup

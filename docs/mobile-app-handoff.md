@@ -84,11 +84,7 @@ A complete React Native + Expo mobile app was built across Phases 1-5 by a swarm
 - EAS config has placeholder values (project ID, Apple ID) — needs real values before building
 
 ### Environment setup
-The `.env` file at `apps/mobile/.env` is already configured with Supabase credentials:
-```
-EXPO_PUBLIC_SUPABASE_URL=<set>
-EXPO_PUBLIC_SUPABASE_ANON_KEY=<set>
-```
+The mobile app is local first and reads no Supabase credentials. The only variable it needs is `EXPO_PUBLIC_EAS_PROJECT_ID` in `apps/mobile/.env` (see `apps/mobile/.env.example`).
 
 The web app `.env` is at the repo root.
 

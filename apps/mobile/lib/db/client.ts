@@ -7,8 +7,9 @@ import { logError } from '../logger'
 import { createRepos } from './repos'
 import type { RepoHooks, Repos } from './repos/types'
 
-// Deliberately does NOT delete the legacy skylite.db: lib/sqlite.ts may still
-// hold unsent offline_queue_v2 writes there. See deleteLegacyDatabase().
+// Deliberately does NOT delete the legacy skylite.db: it may still hold an
+// old offline cache and unsent writes from the removed cloud design, and
+// deleting a user's file is not this cleanup's call. See deleteLegacyDatabase().
 
 /**
  * Side effects the repositories ask for. Loaded on demand so the file module

@@ -52,13 +52,13 @@ together.
 OpenSlate keeps a household on the same page.
 
 One calendar everybody can see, chores that are actually worth something, a
-shopping list that updates on every phone at once, and a meal plan for the week
-ahead. Everything is shared across the household the moment it changes.
+shopping list for the whole family, and a meal plan for the week ahead. It is
+local first: everything is stored on your device, with no account to create.
 
 A SHARED FAMILY CALENDAR
 See the week in whichever view fits: month, week, day, or a running agenda.
 Add an event in a few taps, give it to a family member, and it appears in their
-colour on everyone's phone straight away. All-day events, events that run past
+colour. All-day events, events that run past
 midnight, and events pulled in from a calendar you've already connected on the
 web all show up in the same place.
 
@@ -74,9 +74,9 @@ pool, picking Friday's dinner. Kids can see how close they are and put in a
 request when they can afford it. Grown-ups review requests from the web
 dashboard.
 
-LISTS THAT STAY IN SYNC
-Groceries, packing, the hardware store. Add an item on your phone and it is on
-everybody else's before they reach the shop. Tick things off as you go.
+LISTS FOR EVERYTHING
+Groceries, packing, the hardware store. Add items, tick them off as you go and
+clear the list when you are done.
 
 PLAN THE WEEK'S MEALS
 A simple grid — seven days, four meal slots. Drop in a saved recipe or just
@@ -85,14 +85,13 @@ list. Short on ideas? Describe what you have and what you feel like, and
 OpenSlate will write a recipe for it.
 
 BUILT FOR A HOUSEHOLD
-Invite the family, give each person a colour and a role, and everyone sees the
-same thing. Admins can lock the settings behind a PIN. Sign in with Apple,
-Google, or an email address. Everything updates live across devices.
+Add the family, give each person a colour and a role. Admins can lock the
+settings behind a PIN. There is no account and no sign-in.
 
-WORKS WHEN THE SIGNAL DOESN'T
-Add an event on the underground or in a car park and OpenSlate queues it, then
-sends it as soon as you're back online. Nothing is lost and nothing needs
-re-typing.
+LOCAL FIRST, WORKS OFFLINE
+Everything is stored on your iPad or iPhone, so OpenSlate works with no signal
+at all. Your data is not uploaded anywhere. Back it up to a file whenever you
+like, and restore it from that file.
 
 A COMPANION TO THE OPENSLATE WALL DISPLAY
 OpenSlate also runs on a screen in the kitchen, showing the same calendar,
@@ -122,9 +121,9 @@ chores,household,kids,stars,allowance,routine,todo,shared,organizer,planner,groc
 First release.
 
 OpenSlate brings the family calendar to your phone: month, week, day and agenda
-views, chores that earn stars, a rewards list to spend them on, shared shopping
-lists, a weekly meal planner with AI recipe suggestions, and household invites.
-Add things while you're offline and OpenSlate syncs them when you're back.
+views, chores that earn stars, a rewards list to spend them on, shopping
+lists and a weekly meal planner. Everything is stored on your device, so it
+works offline, and there is no account to create.
 ```
 
 ---
