@@ -352,6 +352,20 @@ describe('hasAdminAccessNow (inside a form sheet: never prompts)', () => {
   })
 })
 
+describe('hasAdminAccessNow with the destructive option', () => {
+  it('with no PIN set it needs an admin profile; with a PIN the window decides, as before', async () => {
+    const window = createUnlockWindow()
+    const noPin = { window, isPinSet: async () => false }
+    expect(await hasAdminAccessNow(noPin, { destructive: { member: { role: 'admin' } } })).toBe(true)
+    expect(await hasAdminAccessNow(noPin, { destructive: { member: { role: 'child' } } })).toBe(false)
+    expect(await hasAdminAccessNow(noPin, { destructive: { member: null } })).toBe(false)
+    const pin = { window, isPinSet: async () => true }
+    expect(await hasAdminAccessNow(pin, { destructive: { member: { role: 'admin' } } })).toBe(false)
+    window.grant()
+    expect(await hasAdminAccessNow(pin, { destructive: { member: { role: 'child' } } })).toBe(true)
+  })
+})
+
 describe('decideScreenGate / showAdminControls', () => {
   it('admin screens prompt only with a PIN set and the window closed', () => {
     expect(decideScreenGate(false, false)).toBe('allow')
