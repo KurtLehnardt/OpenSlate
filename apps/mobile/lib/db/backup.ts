@@ -18,7 +18,7 @@
  *     its quiet hours); a restore keeps the device's own row.
  *   - Photo and video FILES (albums and media, v5). A backup carries the media
  *     rows, which hold a file name only (media.file_name), never the picture
- *     itself, the same rule as reward pictures (rewards.image_url 'file:').
+ *     itself, the same rule as reward and recipe pictures (image_url 'file:').
  *     Copying every photo into one JSON document would make backups too large
  *     to share or restore. With Settings > Backup > Include photos (issue
  *     #207, off by default) the backup is instead a tar archive holding this
@@ -31,7 +31,8 @@
  *     then MOVES every file in photos/ that no restored row names to
  *     photos-trash, where it is kept for 30 days in case a newer backup is
  *     restored (lib/backup/orphan-files.ts). Photo files are never deleted
- *     by a restore; reward pictures no reward names are.
+ *     by a restore, and neither are recipe pictures (they go to the trash too);
+ *     reward pictures no reward names are deleted.
  *   - Any PIN material: the PIN record, lockout state and reset audit live in
  *     SecureStore (SECURE_KEYS in ./kv) and are never read here. A restore and
  *     an erase both wipe SECURE_KEYS, so the PIN has to be set again.

@@ -11,6 +11,8 @@ import { MEDIA_DIR, isSafeMediaFileName } from '../media'
 import { isImportLockHeld } from '../photo-import-lock'
 import { REWARD_IMAGE_DIR, isSafeRewardImageName, rewardImageFileNameOf } from '../reward-image'
 import { sweepOrphanRewardImages } from '../reward-image-files'
+import { RECIPE_IMAGE_DIR, recipeImageFileNameOf } from '../recipe-image'
+import { deleteUnreferencedRecipeImages, recoverRecipeImagesFromTrash, sweepOrphanRecipeImages } from '../recipe-image-files'
 import { currentBackupJob } from './busy'
 import { PROCESS_STARTED_AT, sweepBackupCacheFiles, sweepRestoreStaging } from './cache-files'
 import { RESTORE_STAGING_DIR, STAGING_COMPLETE_MARKER } from './staging'
@@ -47,6 +49,10 @@ export function parseFileErasePending(value: string | null | undefined): FileEra
 export interface OrphanSweepResult {
   /** Reward pictures deleted. */
   rewardImages: number
+  /** Recipe pictures moved to photos-trash (no recipe names them). */
+  recipeImagesRemoved: number
+  /** Recipe pictures moved back from photos-trash (a recipe names them). */
+  recipeImagesRecovered: number
   /** Photo files moved back from photos-trash. */
   photosRecovered: number
   /** Photo files moved to photos-trash. */
@@ -82,11 +88,17 @@ export async function placeStagedRestoreFiles(d: Driver): Promise<number> {
     const name = rewardImageFileNameOf(r.image_url)
     if (name && isSafeRewardImageName(name)) rewards.set(name.toLowerCase(), name)
   }
+  const recipes = new Map<string, string>()
+  for (const r of await d.all<{ image_url: string | null }>('SELECT image_url FROM recipes')) {
+    const name = recipeImageFileNameOf(r.image_url)
+    if (name) recipes.set(name.toLowerCase(), name)
+  }
   let placed = 0
   let failed = 0
   for (const [folder, names] of [
     [MEDIA_DIR, media],
     [REWARD_IMAGE_DIR, rewards],
+    [RECIPE_IMAGE_DIR, recipes],
   ] as const) {
     const from = new Directory(staging, folder)
     if (!from.exists) continue
@@ -147,6 +159,9 @@ const clearStagingAttempts = (d: Driver) => d.run('DELETE FROM kv WHERE key = ?'
  * Bring the stored files in line with the rows.
  *
  *   - Reward pictures no reward names are deleted (they can be picked again).
+ *   - Recipe pictures follow the photo rule (lib/recipe-image-files): the ones
+ *     a recipe names come back from photos-trash, the ones no recipe names
+ *     move there, and they are deleted only with the trash after 30 days.
  *   - Photos are never deleted by a restore: first every file a media row
  *     names is moved back from photos-trash (a newer backup restored after an
  *     older one), then every file no row names is moved to photos-trash, and
@@ -168,6 +183,8 @@ export async function sweepOrphanFiles(d: Driver, opts: SweepOptions = {}): Prom
   const mode = opts.mode ?? 'restore'
   const result: OrphanSweepResult = {
     rewardImages: 0,
+    recipeImagesRemoved: 0,
+    recipeImagesRecovered: 0,
     photosRecovered: 0,
     photosRemoved: 0,
     trashPurged: 0,
@@ -240,6 +257,7 @@ export async function sweepOrphanFiles(d: Driver, opts: SweepOptions = {}): Prom
       const before = Date.parse(pending.at)
       const photos = await attempt(async () => {
         result.photosErased = await deleteUnreferencedMediaFiles(d, before)
+        result.photosErased += await deleteUnreferencedRecipeImages(d, before)
       })
       // While a flow runs, its cached copies are in use: retried next launch.
       const caches = idle ? await attempt(() => sweepBackupCacheFiles()) : false
@@ -261,6 +279,16 @@ export async function sweepOrphanFiles(d: Driver, opts: SweepOptions = {}): Prom
   await attempt(async () => {
     result.photosRecovered = await recoverMediaFromTrash(d)
   })
+  // Recipe pictures follow the photo rule: recovered from the trash first,
+  // then the ones no recipe names are moved there, never deleted.
+  await attempt(async () => {
+    result.recipeImagesRecovered = await recoverRecipeImagesFromTrash(d)
+  })
+  if (eraseFinished) {
+    await attempt(async () => {
+      result.recipeImagesRemoved = await sweepOrphanRecipeImages(d, { now })
+    })
+  }
   // While a pending erase is unfinished, its leftovers stay where they are for
   // the next launch instead of moving to a newer trash folder.
   if (eraseFinished) {

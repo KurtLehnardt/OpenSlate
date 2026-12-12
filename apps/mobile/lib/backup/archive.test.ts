@@ -46,7 +46,7 @@ afterEach(() => {
   dst.close()
 })
 
-async function seed(d: Db, opts: { name?: string; photos?: string[]; reward?: string; badAlbum?: boolean } = {}) {
+async function seed(d: Db, opts: { name?: string; photos?: string[]; reward?: string; recipes?: string[]; badAlbum?: boolean } = {}) {
   await d.run(`INSERT INTO households (id, name) VALUES ('h1', ?)`, [opts.name ?? 'Home'])
   await d.run(`INSERT INTO members (id, household_id, name, role, color) VALUES ('m1', 'h1', 'Ann', 'admin', '#f00')`)
   await d.run(`INSERT INTO kv (key, value) VALUES ('onboarding_complete', '1')`)
@@ -63,6 +63,9 @@ async function seed(d: Db, opts: { name?: string; photos?: string[]; reward?: st
     ])
   }
   await d.run(`INSERT INTO rewards (id, household_id, title, star_cost, image_url) VALUES ('r2', 'h1', 'Icon', 1, 'icon:star')`)
+  for (const [i, f] of (opts.recipes ?? []).entries()) {
+    await d.run(`INSERT INTO recipes (id, household_id, title, image_url) VALUES (?, 'h1', ?, ?)`, [`rc${i}`, `Recipe ${i}`, `file:${f}`])
+  }
 }
 
 const householdName = async (d: Db) => (await d.get<{ name: string }>('SELECT name FROM households'))?.name ?? null
@@ -552,6 +555,95 @@ describe('videos in a backup with photos (#179)', () => {
     ])
     await runRestore(data)
     expect(dstIo.fileSize(`${P.photos}/Holiday.MOV`)).toBe(10)
+  })
+})
+
+describe('recipe pictures', () => {
+  it('the estimate counts a recipe picture that is on this device, and not a missing one or a recipe without a picture', async () => {
+    await seed(src, { recipes: ['dish.jpg', 'gone.jpg'] })
+    await src.run(`INSERT INTO recipes (id, household_id, title) VALUES ('plain', 'h1', 'No picture')`)
+    srcIo.put(`${P.recipeImages}/dish.jpg`, bytesOf(2000, 1))
+    srcIo.put(`${P.recipeImages}/unreferenced.jpg`, bytesOf(10, 2))
+    expect(await estimatePhotoBackup(src, srcIo, P)).toEqual({ count: 1, bytes: entryBytes(2000) })
+  })
+
+  it('a backup with Include photos on carries the recipe pictures, and a restore puts them in recipe-images/ byte for byte', async () => {
+    await seed(src, { name: 'From backup', photos: ['a.jpg'], recipes: ['dish.jpg', 'gone.jpg'] })
+    srcIo.put(`${P.photos}/a.jpg`, bytesOf(100, 1))
+    srcIo.put(`${P.recipeImages}/dish.jpg`, bytesOf(CHUNK_BYTES + 7, 2))
+    srcIo.put(`${P.recipeImages}/unreferenced.jpg`, bytesOf(10, 3))
+    const { ok, shared, ui: bu } = await runBackup({ includePhotos: true })
+    expect(ok).toBe(true)
+    expect(String(bu.confirm.mock.calls[0][1])).toMatch(/includes 2 photo, video and picture file\(s\)/)
+    expect(String(bu.confirm.mock.calls[0][1])).toMatch(/1 file\(s\) are not on this iPad/)
+    const names = [...new TextDecoder('latin1').decode(shared!).matchAll(/recipe-images\/[a-z.]+/g)].map((m) => m[0])
+    expect(names).toEqual(['recipe-images/dish.jpg'])
+
+    await seed(dst, { name: 'Before' })
+    const afterRestore = vi.fn(async () => {
+      // In place before the sweep runs, so the sweep never trashes it.
+      expect(dstIo.fileSize(`${P.recipeImages}/dish.jpg`)).toBe(CHUNK_BYTES + 7)
+    })
+    const { result, ui: ru } = await runRestore(shared!, { afterRestore })
+    expect(result).not.toBeNull()
+    expect(String(ru.confirm.mock.calls[0][1])).toMatch(/also contains 2 photo, video and picture file\(s\)/)
+    expect(afterRestore).toHaveBeenCalledOnce()
+    expect(dstIo.bytes(`${P.recipeImages}/dish.jpg`)).toEqual(bytesOf(CHUNK_BYTES + 7, 2))
+    expect(dstIo.fileSize(`${P.recipeImages}/unreferenced.jpg`)).toBeNull()
+    expect(dstIo.under(P.staging)).toEqual([])
+    expect(dstIo.openHandles).toBe(0)
+  })
+
+  it('a backup with Include photos off carries no recipe picture and no archive', async () => {
+    await seed(src, { recipes: ['dish.jpg'] })
+    srcIo.put(`${P.recipeImages}/dish.jpg`, bytesOf(100, 1))
+    const { ok, shared, ui: u } = await runBackup({ includePhotos: false })
+    expect(ok).toBe(true)
+    expect(u.confirm).not.toHaveBeenCalled()
+    const text = new TextDecoder().decode(shared!)
+    expect(JSON.parse(text).format).toBe('openslate-backup') // plain JSON, not a tar
+    expect(text).not.toContain('recipe-images/')
+  })
+
+  it('keeps a recipe picture already on the device under the same name', async () => {
+    await seed(src, { recipes: ['dish.jpg'] })
+    srcIo.put(`${P.recipeImages}/dish.jpg`, bytesOf(10, 1))
+    const { shared } = await runBackup({ includePhotos: true })
+    await seed(dst, { name: 'Before' })
+    dstIo.put(`${P.recipeImages}/dish.jpg`, bytesOf(10, 9))
+    await runRestore(shared!)
+    expect(dstIo.bytes(`${P.recipeImages}/dish.jpg`)).toEqual(bytesOf(10, 9))
+  })
+
+  it('writes only recipe pictures a restored recipe names, from recipe-images/ only, whatever case the archive used', async () => {
+    await seed(src, { name: 'From backup', recipes: ['Dish.JPG'] })
+    const data = tarOf([
+      [ARCHIVE_JSON_ENTRY, await jsonOf(src)],
+      ['recipe-images/dish.jpg', bytesOf(10, 1)],
+      ['recipe-images/stray.jpg', bytesOf(10, 2)],
+      ['recipe-images/evil.exe', bytesOf(10, 3)],
+      ['recipe-images/nested/dish.jpg', bytesOf(10, 4)],
+      ['photos/Dish.JPG', bytesOf(10, 5)], // a photo-folder entry is not wanted by a recipe row
+    ])
+    await seed(dst, { name: 'Before' })
+    const { result } = await runRestore(data)
+    expect(result).not.toBeNull()
+    expect(dstIo.under('/docs')).toEqual(['/docs', P.recipeImages, `${P.recipeImages}/Dish.JPG`])
+    expect(dstIo.bytes(`${P.recipeImages}/Dish.JPG`)).toEqual(bytesOf(10, 1))
+  })
+
+  it('refuses an oversized recipe picture', async () => {
+    await seed(src, { name: 'From backup', recipes: ['dish.jpg'] })
+    const data = tarOf([
+      [ARCHIVE_JSON_ENTRY, await jsonOf(src)],
+      ['recipe-images/dish.jpg', new Uint8Array(MAX_ARCHIVE_REWARD_IMAGE_BYTES + 1)],
+    ])
+    await seed(dst, { name: 'Before' })
+    const { result, ui: u } = await runRestore(data)
+    expect(result).toBeNull()
+    expect(u.log.join('\n')).toMatch(/a file in it is too large/)
+    expect(await householdName(dst)).toBe('Before')
+    expect(dstIo.under(P.staging)).toEqual([])
   })
 })
 

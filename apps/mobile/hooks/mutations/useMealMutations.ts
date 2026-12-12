@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { getRepos } from '../../lib/db/client';
+import { getDb, getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
+import { trashRecipeImageValueIfUnused } from '../../lib/recipe-image-files';
 import type { Json, MealType } from '@skylite/shared';
 
 export function usePlanMeal() {
@@ -61,6 +62,8 @@ export interface RecipeInput {
   source?: string;
   /** recipes.source_url (v6): an http(s) link, or null to clear it. Undefined leaves it alone. */
   source_url?: string | null;
+  /** recipes.image_url ('file:<name>' for a stored picture, null to clear it). Undefined leaves it alone. */
+  image_url?: string | null;
 }
 
 export function useCreateRecipe() {
@@ -68,7 +71,7 @@ export function useCreateRecipe() {
   const { household } = useHousehold();
 
   return useMutation({
-    mutationFn: async ({ title, description, ingredients, instructions, tags, source, source_url }: RecipeInput) => {
+    mutationFn: async ({ title, description, ingredients, instructions, tags, source, source_url, image_url }: RecipeInput) => {
       if (!household?.id) throw new Error('No household');
       const repos = await getRepos();
       await repos.recipes.create({
@@ -82,6 +85,7 @@ export function useCreateRecipe() {
         tags: tags ?? [],
         source: source ?? 'manual',
         source_url: source_url ?? null,
+        image_url: image_url ?? null,
       });
     },
     onSuccess: () => {
@@ -95,7 +99,7 @@ export function useUpdateRecipe() {
   const { household } = useHousehold();
 
   return useMutation({
-    mutationFn: async ({ id, title, description, ingredients, instructions, tags, source_url }: RecipeInput & { id: string }) => {
+    mutationFn: async ({ id, title, description, ingredients, instructions, tags, source_url, image_url }: RecipeInput & { id: string }) => {
       const repos = await getRepos();
       const updated = await repos.recipes.update(id, {
         title,
@@ -104,6 +108,7 @@ export function useUpdateRecipe() {
         instructions: instructions as Json,
         tags: tags ?? [],
         source_url,
+        image_url,
       });
       if (!updated) throw new Error('Recipe not found');
     },
@@ -122,7 +127,12 @@ export function useDeleteRecipe() {
   return useMutation({
     mutationFn: async (recipeId: string) => {
       const repos = await getRepos();
-      await repos.recipes.remove(recipeId);
+      const picture = (await repos.recipes.get(recipeId))?.image_url;
+      const removed = await repos.recipes.remove(recipeId);
+      // Once the delete is committed the picture goes to the photos trash
+      // (kept 30 days, then purged); a failure here only leaves a file the
+      // launch sweep moves later.
+      if (removed) await trashRecipeImageValueIfUnused(await getDb(), picture);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['recipes', household?.id] });
