@@ -18,7 +18,7 @@ import { getRepos } from '../../lib/db/client'
 import type { Patch } from '../../lib/db/repos/types'
 import type { HouseholdRecord } from '../../lib/db/rows'
 import { deviceTimeZone } from '../../lib/wallclock'
-import { useAppTheme, readableOnLoose, type Palette } from '../../theme'
+import { useAppTheme, readableOnLoose, MIN_TAP_TARGET, type Palette } from '../../theme'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
 import { useTwoPane } from '../../components/layout/TwoPane'
 import { useSyncedForm } from '../../hooks/useSyncedForm'
@@ -91,6 +91,9 @@ export default function HouseholdSettingsScreen({ embedded }: HouseholdSettingsP
   const setDefaultDuration = (v: number) => set({ defaultDuration: v })
   const [saving, setSaving] = useState(false)
   const [showAddForm, setShowAddForm] = useState(false)
+  // The member being edited stays set while the sheet slides away.
+  const [editTarget, setEditTarget] = useState<Member | null>(null)
+  const [showEditForm, setShowEditForm] = useState(false)
   // Every admin action re-checks when it runs (not only by hiding its
   // button): the PIN / unlock window when a PIN is set; with no PIN, removing
   // a member still needs an admin profile (read at that moment).
@@ -101,6 +104,14 @@ export default function HouseholdSettingsScreen({ embedded }: HouseholdSettingsP
   const onAdd = async () => {
     // The PIN modal is gone when this resolves, so the sheet can open.
     if (await gateAction('Add member')) setShowAddForm(true)
+  }
+  const onEdit = async (member: Member) => {
+    // Editing yourself is open to any profile (as on the web); editing anyone
+    // else is an admin action. editMember re-checks when it saves.
+    const own = member.id === memberRef.current?.id
+    if (!own && !(await gateAction('Edit member'))) return
+    setEditTarget(member)
+    setShowEditForm(true)
   }
   const onSave = async () => {
     if (await gateAction('Save household settings')) await handleSave()
@@ -217,13 +228,12 @@ export default function HouseholdSettingsScreen({ embedded }: HouseholdSettingsP
     )
   }
 
-  const renderMember = ({ item }: { item: Member }) => (
-    <View style={styles.memberRow}>
-      <View
-        style={styles.memberMain}
-        accessible
-        accessibilityLabel={`${item.name}, ${roleLabel(item.role)}`}
-      >
+  const renderMember = ({ item }: { item: Member }) => {
+    const label = `${item.name}, ${roleLabel(item.role)}`
+    // Admins edit any member; anyone may open their own row (as on the web).
+    const canEdit = isAdmin || item.id === currentMember?.id
+    const main = (
+      <>
         <View style={[styles.memberAvatar, { backgroundColor: item.color ?? colors.textTertiary }]}>
           <Text style={[styles.memberInitial, { color: readableOnLoose(item.color ?? colors.textTertiary) }]}>{(item.name.trim()[0] ?? '?').toUpperCase()}</Text>
         </View>
@@ -238,19 +248,38 @@ export default function HouseholdSettingsScreen({ embedded }: HouseholdSettingsP
             {roleLabel(item.role)}
           </Text>
         </View>
+      </>
+    )
+    return (
+      <View style={styles.memberRow}>
+        {canEdit ? (
+          <TouchableOpacity
+            style={[styles.memberMain, styles.memberMainTap]}
+            onPress={() => void onEdit(item)}
+            accessibilityRole="button"
+            accessibilityLabel={`Edit ${label}`}
+            accessibilityHint="Opens the form to change the name, colour and role"
+          >
+            {main}
+          </TouchableOpacity>
+        ) : (
+          <View style={styles.memberMain} accessible accessibilityLabel={label}>
+            {main}
+          </View>
+        )}
+        {isAdmin && item.id !== currentMember?.id && (
+          <TouchableOpacity
+            style={styles.removeButton}
+            onPress={() => void onRemove(item)}
+            accessibilityLabel={`Remove ${item.name}`}
+            accessibilityRole="button"
+          >
+            <Text style={[styles.removeText, { color: colors.dangerText }]}>Remove</Text>
+          </TouchableOpacity>
+        )}
       </View>
-      {isAdmin && item.id !== currentMember?.id && (
-        <TouchableOpacity
-          style={styles.removeButton}
-          onPress={() => void onRemove(item)}
-          accessibilityLabel={`Remove ${item.name}`}
-          accessibilityRole="button"
-        >
-          <Text style={[styles.removeText, { color: colors.dangerText }]}>Remove</Text>
-        </TouchableOpacity>
-      )}
-    </View>
-  )
+    )
+  }
 
   const timezoneChips = (
     <View style={styles.chipRow}>
@@ -407,6 +436,12 @@ export default function HouseholdSettingsScreen({ embedded }: HouseholdSettingsP
         visible={showAddForm}
         onClose={() => setShowAddForm(false)}
       />
+      <AddMemberModal
+        visible={showEditForm}
+        member={editTarget}
+        canChangeRole={isAdmin}
+        onClose={() => setShowEditForm(false)}
+      />
     </ScrollView>
     </ScreenContainer>
   )
@@ -549,6 +584,9 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  memberMainTap: {
+    minHeight: MIN_TAP_TARGET,
   },
   removeButton: {
     marginLeft: 8,
