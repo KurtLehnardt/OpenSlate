@@ -3,16 +3,25 @@ import { AccessibilityInfo, Animated, Easing, StyleSheet, Text, View } from 'rea
 import { Ionicons } from '@expo/vector-icons'
 import * as Haptics from 'expo-haptics'
 import { usePresented } from '../../hooks/usePresented'
-import { useReduceMotion } from '../../hooks/useReduceMotion'
 import { useAppTheme, type Palette } from '../../theme'
-import { burstOffsets, celebrationAnnouncement, celebrationPlan } from '../../lib/reward-celebration'
+import { PENDING_APPROVAL_LINE, burstOffsets, celebrationAnnouncement, celebrationPlan } from '../../lib/reward-celebration'
 
 const STAR_COUNT = 8
 const BURST_RADIUS = 150
 const offsets = burstOffsets(STAR_COUNT, BURST_RADIUS)
+/** The announcement carries the message; the decoration is hidden so VoiceOver does not read it twice or focus it. */
+const HIDDEN_FROM_A11Y = {
+  importantForAccessibility: 'no-hide-descendants',
+  accessibilityElementsHidden: true,
+} as const
 
 interface TreasureAnimationProps {
   rewardTitle: string
+  /**
+   * The Reduce Motion setting, read by the always-mounted parent so it is
+   * already settled on the first frame (no flash of the animated branch).
+   */
+  reduceMotion: boolean
   /** Called once, when the celebration is over. */
   onComplete: () => void
 }
@@ -29,9 +38,8 @@ interface TreasureAnimationProps {
  *   it, and it waits while the screensaver overlay is dismissed.
  * - Reduce Motion: a still confirmation, no movement.
  */
-export function TreasureAnimation({ rewardTitle, onComplete }: TreasureAnimationProps) {
+export function TreasureAnimation({ rewardTitle, reduceMotion, onComplete }: TreasureAnimationProps) {
   const presented = usePresented(true)
-  const reduceMotion = useReduceMotion()
   const { colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const progress = useRef(new Animated.Value(0)).current
@@ -42,7 +50,8 @@ export function TreasureAnimation({ rewardTitle, onComplete }: TreasureAnimation
   useEffect(() => {
     if (!presented) return
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {})
-    AccessibilityInfo.announceForAccessibility(celebrationAnnouncement(rewardTitle))
+    // queue: true so it does not cut off a VoiceOver announcement already speaking.
+    AccessibilityInfo.announceForAccessibilityWithOptions(celebrationAnnouncement(rewardTitle), { queue: true })
   }, [presented, rewardTitle])
 
   useEffect(() => {
@@ -71,15 +80,14 @@ export function TreasureAnimation({ rewardTitle, onComplete }: TreasureAnimation
 
   if (!presented) return null
 
-  const label = celebrationAnnouncement(rewardTitle)
-
   if (!plan.animated) {
     return (
-      <View style={styles.scrim} pointerEvents="none" accessible accessibilityLabel={label}>
+      <View style={styles.scrim} pointerEvents="none" {...HIDDEN_FROM_A11Y}>
         <View style={styles.center}>
           <Ionicons name="gift" size={72} color={colors.gold} />
           <Text style={styles.heading}>Reward redeemed</Text>
           <Text style={styles.title} numberOfLines={2}>{rewardTitle}</Text>
+          <Text style={styles.pending}>{PENDING_APPROVAL_LINE}</Text>
         </View>
       </View>
     )
@@ -93,8 +101,7 @@ export function TreasureAnimation({ rewardTitle, onComplete }: TreasureAnimation
     <Animated.View
       style={[styles.scrim, { opacity: fade }]}
       pointerEvents="none"
-      accessible
-      accessibilityLabel={label}
+      {...HIDDEN_FROM_A11Y}
     >
       <View style={styles.center}>
         {offsets.map((o, i) => (
@@ -120,6 +127,7 @@ export function TreasureAnimation({ rewardTitle, onComplete }: TreasureAnimation
         <Animated.View style={[styles.textBlock, { opacity: textOpacity }]}>
           <Text style={styles.heading}>Reward redeemed</Text>
           <Text style={styles.title} numberOfLines={2}>{rewardTitle}</Text>
+          <Text style={styles.pending}>{PENDING_APPROVAL_LINE}</Text>
         </Animated.View>
       </View>
     </Animated.View>
@@ -139,5 +147,6 @@ const makeStyles = (colors: Palette) =>
     star: { position: 'absolute' },
     textBlock: { alignItems: 'center', marginTop: 12 },
     heading: { fontSize: 28, fontWeight: '800', color: colors.white, marginTop: 8, textAlign: 'center' },
+    pending: { fontSize: 16, fontWeight: '600', color: colors.white, marginTop: 10, textAlign: 'center' },
     title: { fontSize: 20, fontWeight: '700', color: colors.gold, marginTop: 6, textAlign: 'center' },
   })

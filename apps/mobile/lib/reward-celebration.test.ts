@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   CELEBRATION_MS,
   burstOffsets,
+  PENDING_APPROVAL_LINE,
   celebrationAnnouncement,
   celebrationPlan,
   startCelebration,
@@ -54,7 +55,14 @@ describe('celebrationPlan', () => {
 
 describe('copy and geometry', () => {
   it('announces the reward by name', () => {
-    expect(celebrationAnnouncement('Movie night')).toBe('Reward redeemed: Movie night')
+    expect(celebrationAnnouncement('Movie night')).toMatch(/^Reward redeemed: Movie night/)
+  })
+
+  it('says the redemption is still waiting for approval', () => {
+    expect(PENDING_APPROVAL_LINE).toBe('Waiting for a grown-up to approve')
+    expect(celebrationAnnouncement('Movie night')).toBe(
+      'Reward redeemed: Movie night. Waiting for a grown-up to approve'
+    )
   })
 
   it('spreads the burst evenly and deterministically', () => {

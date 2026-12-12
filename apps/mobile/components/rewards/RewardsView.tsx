@@ -22,6 +22,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useAppTheme, MIN_TAP_TARGET, withAlpha, type Palette } from '../../theme'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { useLayoutWidth } from '../../hooks/useLayoutWidth'
+import { useReduceMotion } from '../../hooks/useReduceMotion'
 import { TreasureAnimation } from './TreasureAnimation'
 import { startCelebration, type Celebration } from '../../lib/reward-celebration'
 import { breakpoint as toBreakpoint, getColumns, maxContentWidth, sidePadding } from '../../lib/layout'
@@ -57,6 +58,8 @@ export function RewardsView({ embedded = false }: RewardsViewProps) {
   const [refreshing, setRefreshing] = useState(false)
   const [showRewardForm, setShowRewardForm] = useState(false)
   const [redeeming, setRedeeming] = useState<string | null>(null)
+  // Read here, in the always-mounted view, so the value is settled before any celebration mounts.
+  const reduceMotion = useReduceMotion()
   const [celebration, setCelebration] = useState<Celebration | null>(null)
   const lastCelebrated = useRef<string | null>(null)
   const celebrationRef = useRef<Celebration | null>(null)
@@ -110,8 +113,9 @@ export function RewardsView({ embedded = false }: RewardsViewProps) {
               const repos = await getRepos()
               const res = await repos.rewards.redeem(reward.id, currentMember.id)
               if (res.ok) {
-                // The celebration replaces the success alert (it says the same, and does not block the next tap).
-                // Redeem is pending until an admin approves it (#96); the child's moment is now.
+                // The celebration replaces the success alert and does not block the next tap. It plays now,
+                // while the child is holding the iPad, and it says the redemption is still pending: redeem
+                // always creates a pending redemption that an admin approves later (#96).
                 const next = startCelebration(celebrationRef.current, res, reward.title, lastCelebrated.current)
                 if (next && next !== celebrationRef.current) {
                   lastCelebrated.current = next.id
@@ -338,7 +342,12 @@ export function RewardsView({ embedded = false }: RewardsViewProps) {
         </View>
       )}
 
-      {celebration && <TreasureAnimation key={celebration.id} rewardTitle={celebration.title} onComplete={endCelebration} />}
+      {celebration && <TreasureAnimation
+          key={celebration.id}
+          rewardTitle={celebration.title}
+          reduceMotion={reduceMotion}
+          onComplete={endCelebration}
+        />}
 
       <RewardForm
         visible={showRewardForm}

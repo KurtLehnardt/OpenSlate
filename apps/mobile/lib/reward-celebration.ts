@@ -51,9 +51,12 @@ export function celebrationPlan(reduceMotion: boolean): CelebrationPlan {
     : { animated: true, durationMs: CELEBRATION_MS }
 }
 
-/** The VoiceOver announcement. */
+/** A redeem is always created as pending (repos.rewards.redeem), so the child is told who decides next. */
+export const PENDING_APPROVAL_LINE = 'Waiting for a grown-up to approve'
+
+/** The VoiceOver announcement: the reward, then that it still needs approval. */
 export function celebrationAnnouncement(title: string): string {
-  return `Reward redeemed: ${title}`
+  return `Reward redeemed: ${title}. ${PENDING_APPROVAL_LINE}`
 }
 
 /** Star burst offsets (unit circle, deterministic so renders are stable). */
