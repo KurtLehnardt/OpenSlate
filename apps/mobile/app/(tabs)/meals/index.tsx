@@ -32,7 +32,7 @@ import { PlanWeekSheet } from '../../../components/meals/PlanWeekSheet';
 import { AddWeekToListSheet } from '../../../components/meals/AddWeekToListSheet';
 import { PantryToast, type ToastMessage } from '../../../components/pantry/PantryToast';
 import { useUndoWeekToList } from '../../../hooks/mutations/useWeekToList';
-import type { WeekAdded } from '../../../lib/meal-plan/week-groceries';
+import { undoSummary, type WeekAdded } from '../../../lib/meal-plan/week-groceries';
 import { householdTodayKey } from '../../../lib/dates';
 import { weekDateKeys, weekRangeLabel } from '../../../lib/meal-week';
 import { customPlanInput, planAndClose, recipePlanInput } from '../../../lib/meal-picker';
@@ -90,7 +90,7 @@ export default function MealsScreen() {
         undo: () => {
           undoWeek
             .mutateAsync(done)
-            .then(() => showToast({ text: 'Undone. The list is as it was.' }))
+            .then((reverted) => showToast({ text: undoSummary(done, reverted) }))
             .catch(() => showToast({ text: 'Could not undo. Please try again.' }));
         },
       });

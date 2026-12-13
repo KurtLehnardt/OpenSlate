@@ -13,18 +13,25 @@
  * key ("Flour" and "2 cups flour, sifted" are one ingredient), amounts add when
  * the units are compatible (1 cup + 2 tbsp = 1 1/8 cups) and stay separate
  * lines when they are not (1 cup rice and 1 package rice). The pantry and the
- * staples are subtracted by presence, as in the web app and in #77.
+ * staples are subtracted by presence (a pantry item covers an ingredient
+ * whatever its quantity, as #77 asks; the web app has no pantry step).
  *
  * Items already on the list are never duplicated. An unchecked item with the
  * same ingredient is topped up to what the week needs when its unit is
- * compatible and it says less ("2 cups flour" becomes "3 cups flour"), left
- * alone when it already says enough, and a separate line is added when its unit
- * cannot be compared. Topping up (not adding) keeps a second run a no-op.
+ * compatible and the list says less in total ("2 cups flour" becomes "3 cups
+ * flour"; every matching item counts, and the item's own wording, such as
+ * "(King Arthur)", is kept), left alone when the list already says enough, and a
+ * separate line is added when no item's unit can be compared. Topping up (not
+ * adding) keeps a second run a no-op.
  */
 import {
+  canonicalUnit,
   convertQuantity,
+  createParseCache,
+  formatQuantity,
   ingredientMatchKey,
   parseIngredientLine,
+  type CanonicalUnit,
   type Measure,
 } from '@skylite/shared'
 import { emit } from '../db/bus'
@@ -85,24 +92,48 @@ export type WeekGroceries =
     }
   | { ok: false; error: WeekGroceriesError }
 
+/** The top of a range counts ("2-3 cloves" is 3), like the amount the shopping list buys. */
 function measureOf(text: string): Measure {
   const p = parseIngredientLine(text)
-  return { quantity: p.quantity, unit: p.unit }
+  const max = p.quantityMax
+  const quantity = typeof max === 'number' && Number.isFinite(max) && (p.quantity === null || max > p.quantity) ? max : p.quantity
+  return { quantity, unit: p.unit }
 }
 
+/** `quantity` of `from` expressed in `to`, or null when the two cannot be compared. */
+function inUnit(quantity: number, from: CanonicalUnit | null, to: CanonicalUnit | null): number | null {
+  if (from === to) return quantity
+  if (from === null || to === null) return null
+  return convertQuantity(quantity, from, to)
+}
+
+const NUMBER = String.raw`(?:\d+\s+\d+\/\d+|\d+\/\d+|\d+(?:\.\d+)?|[\u00bc-\u00be\u2150-\u215e])`
+const AMOUNT = new RegExp(String.raw`^\s*${NUMBER}(?:\s*(?:-|\u2013|to)\s*${NUMBER})?\s*`, 'i')
+
 /**
- * Does the list line already say enough for the needed one?
- *  - 'enough': yes (or the line gives no amount to compare).
- *  - 'less':   same or convertible unit and the list says less.
- *  - 'other':  the units cannot be compared (cups vs a package): a separate line.
+ * `text` with its amount replaced by `quantity` of `unit`, keeping everything
+ * after the amount as the user wrote it ("2 cups flour (King Arthur)" becomes
+ * "3 cups flour (King Arthur)"). Null when the line does not start with an
+ * amount and unit this can read, so the caller falls back to the needed line.
  */
-function compareAmounts(onList: Measure, needed: Measure): 'enough' | 'less' | 'other' {
-  if (needed.quantity === null || onList.quantity === null) return 'enough'
-  if (onList.unit === needed.unit) return onList.quantity + 1e-9 >= needed.quantity ? 'enough' : 'less'
-  if (onList.unit === null || needed.unit === null) return 'other'
-  const converted = convertQuantity(onList.quantity, onList.unit, needed.unit)
-  if (converted === null) return 'other'
-  return converted + 1e-9 >= needed.quantity ? 'enough' : 'less'
+function withAmount(text: string, quantity: number, unit: CanonicalUnit | null): string | null {
+  const m = AMOUNT.exec(text)
+  if (!m) return null
+  let rest = text.slice(m[0].length)
+  if (unit !== null) {
+    const words = rest.split(/\s+/)
+    let used = 0
+    for (const n of [1, 2]) {
+      if (words.length >= n && canonicalUnit(words.slice(0, n).join(' ')) === unit) {
+        used = n
+        break
+      }
+    }
+    if (used === 0) return null
+    rest = words.slice(used).join(' ')
+  }
+  if (rest.trim() === '') return null
+  return `${formatQuantity(quantity, unit)} ${rest.trim()}`
 }
 
 /**
@@ -111,16 +142,19 @@ function compareAmounts(onList: Measure, needed: Measure): 'enough' | 'less' | '
  * shopping list gives a typed error (nothing may be added to it).
  */
 export function buildWeekGroceries(input: WeekGroceriesInput): WeekGroceries {
-  const base = { meals: input.meals, staples: input.staples, householdSize: input.householdSize, list: input.list, items: input.items }
-  const result = groceryAdditions({ ...base, pantry: input.pantry })
+  // One parse cache for every pass: each recipe line is parsed once.
+  const parseCache = createParseCache()
+  const base = { meals: input.meals, householdSize: input.householdSize, list: input.list, items: input.items, parseCache }
+  const result = groceryAdditions({ ...base, pantry: input.pantry, staples: input.staples })
   if (!result.ok) return { ok: false, error: { code: result.error.code, message: result.error.message } }
 
-  // The same week with an empty pantry: the difference is what the pantry covered.
-  const withoutPantry = groceryAdditions({ ...base, pantry: [] })
+  // What the pantry covered: the week's ingredients with the staples ignored, without and with the pantry.
+  // Staples are ignored on purpose, so a pantry item that is also a staple counts as pantry-covered.
   const needKeys = (r: ReturnType<typeof groceryAdditions>) =>
     new Set(r.ok ? [...r.additions.map((a) => a.key), ...r.skipped.filter((s) => s.reason === 'on_list').map((s) => s.key)] : [])
-  const have = needKeys(result)
-  const pantrySkipped = [...needKeys(withoutPantry)].filter((k) => !have.has(k)).length
+  const allKeys = needKeys(groceryAdditions({ ...base, pantry: [], staples: [] }))
+  const notInPantry = needKeys(groceryAdditions({ ...base, pantry: input.pantry, staples: [] }))
+  const pantrySkipped = [...allKeys].filter((k) => !notInPantry.has(k)).length
 
   const rows: WeekRow[] = result.additions.map((a) => ({
     id: `add:${a.text}`,
@@ -131,32 +165,53 @@ export function buildWeekGroceries(input: WeekGroceriesInput): WeekGroceries {
     recipeIds: a.recipeIds,
   }))
 
-  // Ingredients with an unchecked line on the list: top up, leave, or add a separate line.
+  // The unchecked list items by ingredient key, each key and amount worked out once.
+  const onList = new Map<string, { item: WeekGroceriesInput['items'][number]; measure: Measure }[]>()
+  for (const item of input.items) {
+    if (!item || item.checked || typeof item.text !== 'string') continue
+    const key = ingredientMatchKey(item.text)
+    if (key === '') continue
+    const entry = { item, measure: measureOf(item.text) }
+    const bucket = onList.get(key)
+    if (bucket) bucket.push(entry)
+    else onList.set(key, [entry])
+  }
+
+  // Ingredients with an unchecked line on the list: leave it, top it up, or add a separate line.
   let onListSkipped = 0
-  const unchecked = input.items.filter((i) => i && !i.checked && typeof i.text === 'string')
   for (const skip of result.skipped) {
     if (skip.reason !== 'on_list') continue
-    const there = unchecked.filter((i) => ingredientMatchKey(i.text) === skip.key)
+    const there = onList.get(skip.key) ?? []
     let covered = true
     for (const needed of skip.needed ?? []) {
       const need = measureOf(needed)
-      let topUp: (typeof there)[number] | null = null
+      if (need.quantity === null) continue
+      // Everything on the list in a unit that compares with the need, summed in the need's unit.
+      let total = 0
       let satisfied = false
-      let comparable = false
-      for (const item of there) {
-        const verdict = compareAmounts(measureOf(item.text), need)
-        if (verdict === 'other') continue
-        comparable = true
-        if (verdict === 'enough') {
-          satisfied = true
-          break
+      let first: (typeof there)[number] | null = null
+      for (const entry of there) {
+        if (entry.measure.quantity === null) {
+          // "flour" with no amount: the user already wrote it down.
+          if (entry.measure.unit === need.unit || entry.measure.unit === null) {
+            satisfied = true
+            break
+          }
+          continue
         }
-        topUp ??= item
+        const converted = inUnit(entry.measure.quantity, entry.measure.unit, need.unit)
+        if (converted === null) continue
+        first ??= entry
+        total += converted
       }
-      if (satisfied) continue
+      if (satisfied || (first && total + 1e-9 >= need.quantity)) continue
       covered = false
-      if (comparable && topUp && topUp.id) {
-        rows.push({ id: `update:${topUp.id}`, kind: 'update', key: skip.key, text: needed, name: skip.name, itemId: topUp.id, before: topUp.text, recipeIds: [] })
+      if (first && first.item.id) {
+        const mine = first.measure
+        const ownUnitDeficit = inUnit(need.quantity - total, need.unit, mine.unit)
+        const quantity = ownUnitDeficit === null ? null : Number((mine.quantity! + ownUnitDeficit).toPrecision(12))
+        const text = (quantity !== null ? withAmount(first.item.text, quantity, mine.unit) : null) ?? needed
+        rows.push({ id: `update:${first.item.id}`, kind: 'update', key: skip.key, text, name: skip.name, itemId: first.item.id, before: first.item.text, recipeIds: [] })
       } else {
         rows.push({ id: `add:${needed}`, kind: 'add', key: skip.key, text: needed, name: skip.name, recipeIds: [] })
       }
@@ -308,8 +363,8 @@ export async function addWeekToList(repos: Repos, listId: string, rows: readonly
 
 /**
  * Revert `addWeekToList` in one transaction: delete the items it created and
- * put back the text of the ones it changed. An item the user has since edited
- * or removed is left as it is. Returns how many rows were reverted.
+ * put back the text of the ones it changed. An item the user has since edited,
+ * checked off or removed is left as it is. Returns how many rows were reverted.
  */
 export async function undoWeekToList(repos: Repos, done: WeekAdded): Promise<{ removed: number; restored: number }> {
   const out = await repos.tx(async (r) => {
@@ -317,11 +372,11 @@ export async function undoWeekToList(repos: Repos, done: WeekAdded): Promise<{ r
     let restored = 0
     for (const item of done.added) {
       const now = await r.listItems.get(item.id)
-      if (now && now.text === item.text && (await r.listItems.remove(item.id))) removed++
+      if (now && !now.checked && now.text === item.text && (await r.listItems.remove(item.id))) removed++
     }
     for (const u of done.updated) {
       const now = await r.listItems.get(u.id)
-      if (now && now.text === u.after && (await r.listItems.update(u.id, { text: u.before }))) restored++
+      if (now && !now.checked && now.text === u.after && (await r.listItems.update(u.id, { text: u.before }))) restored++
     }
     return { removed, restored }
   })
@@ -340,4 +395,14 @@ export function weekSummary(done: Pick<WeekAdded, 'added' | 'updated'>, preview?
   const skipped = preview?.pantrySkipped ?? 0
   if (skipped > 0) text += `. ${skipped} already in the pantry`
   return `${text}.`
+}
+
+/** The toast after Undo, from what was actually reverted (an item the user changed since is left alone). */
+export function undoSummary(done: Pick<WeekAdded, 'added' | 'updated'>, reverted: { removed: number; restored: number }): string {
+  const expected = done.added.length + done.updated.length
+  const did = reverted.removed + reverted.restored
+  if (did >= expected) return 'Undone. The list is as it was.'
+  if (did === 0) return 'Nothing undone. Those items were changed since, so they were left alone.'
+  const left = expected - did
+  return `Undone ${did} of ${expected}. ${left} ${left === 1 ? 'item was' : 'items were'} changed since and left alone.`
 }

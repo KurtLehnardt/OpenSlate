@@ -81,13 +81,17 @@ export function AddWeekToListSheet({ visible, onClose, startDate, endDate, onAdd
 
   const rows = data?.rows ?? [];
   const chosen = rows.filter((r) => !off.has(r.id));
-  const toggle = (id: string) =>
-    setOff((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+  // Stable, so the memoised rows do not all re-render on every tick.
+  const toggle = useCallback(
+    (id: string) =>
+      setOff((prev) => {
+        const next = new Set(prev);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        return next;
+      }),
+    []
+  );
 
   const confirm = async () => {
     if (!listId || !data || chosen.length === 0 || submitting.current) return;
