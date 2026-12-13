@@ -8,6 +8,8 @@ import {
   MAX_CUISINE_LENGTH,
   MealPreferencesError,
   applyMealPreferencesPatch,
+  cuisineLabel,
+  restrictionOfLabel,
   getMealPreferences,
   planningHouseholdSize,
   plannerPreferences,
@@ -247,5 +249,24 @@ describe('feeding the planner', () => {
     expect(DIETARY_CHOICES.map((c) => c.value)).toEqual([...DIETARY_RESTRICTIONS])
     expect(CUISINE_CHOICES).toHaveLength(10)
     expect([...BUDGET_LEVELS]).toEqual(['budget', 'moderate', 'premium'])
+  })
+})
+
+describe('chip labels', () => {
+  it('turns a stored cuisine into a label and back through the strict writer', () => {
+    expect(cuisineLabel('middle-eastern')).toBe('Middle Eastern')
+    expect(cuisineLabel('thai')).toBe('Thai')
+    expect(cuisineLabel('')).toBe('')
+    for (const choice of CUISINE_CHOICES) {
+      const r = validateMealPreferencesPatch({ cuisines: [choice] })
+      expect(r.ok).toBe(true)
+      if (r.ok) expect(cuisineLabel(r.patch.cuisines![0])).toBe(choice)
+    }
+  })
+
+  it('maps every restriction chip label to its stored value, and an unknown label to nothing', () => {
+    for (const c of DIETARY_CHOICES) expect(restrictionOfLabel(c.label)).toBe(c.value)
+    expect(restrictionOfLabel('Pescatarian')).toBeUndefined()
+    expect(restrictionOfLabel('')).toBeUndefined()
   })
 })

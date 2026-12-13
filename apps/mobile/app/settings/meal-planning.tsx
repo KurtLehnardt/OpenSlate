@@ -18,6 +18,22 @@ import { MEAL_SLOTS, type MealSlot } from '../../lib/meal-event-time'
 import { slotLabel } from '../../lib/meal-plan/review'
 import { requireAdminAccess, showAdminControls } from '../../lib/pin-guard'
 import {
+  BUDGET_LABELS,
+  BUDGET_LEVELS,
+  CUISINE_CHOICES,
+  DEFAULT_FAMILY_SIZE,
+  DIETARY_CHOICES,
+  MAX_FAMILY_SIZE,
+  MIN_FAMILY_SIZE,
+  applyMealPreferencesPatch,
+  cuisineLabel,
+  getMealPreferences,
+  restrictionOfLabel,
+  saveMealPreferences,
+  type MealPreferences,
+  type MealPreferencesPatch,
+} from '../../lib/meal-prefs'
+import {
   ALLERGEN_CHOICES,
   ALLERGY_DISCLAIMER,
   DIET_CHOICES,
@@ -33,7 +49,9 @@ import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme'
 /**
  * Settings > Meal planning (issue #82).
  *
- * Household-wide, stored in households.settings.meal_plan (lib/meal-plan/settings.ts),
+ * Household-wide, stored in households.settings.meal_plan (lib/meal-plan/settings.ts)
+ * and, for the Meal preferences section (issue #173: dietary restrictions, cuisines,
+ * family size, budget), households.settings.meal_preferences (lib/meal-prefs.ts),
  * so it is an ADMIN area like the household and screensaver settings (issue #96):
  * with a parental PIN set, entering asks for it unless the unlock window is open
  * (useAdminGate), and each change re-checks with requireAdminAccess. A profile that
@@ -49,7 +67,7 @@ import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme'
 export default function MealPlanningSettingsScreen() {
   const router = useRouter()
   const { allowed } = useAdminGate('Meal planning settings')
-  const { household, currentMember } = useHousehold()
+  const { household, currentMember, members } = useHousehold()
   const pinSet = usePinSet()
   const canEdit = showAdminControls(currentMember, pinSet === true)
   const { colors, accent } = useAppTheme()
@@ -64,6 +82,13 @@ export default function MealPlanningSettingsScreen() {
   serverRef.current = server
   const [draft, setDraft] = useState<MealPlanSettings>(server)
   const draftRef = useRef(draft)
+  // Meal preferences (issue #173) live beside meal_plan in the same household settings, and share one save queue with it.
+  const storedPrefs = useMemo(() => getMealPreferences(household?.settings), [household?.settings])
+  const prefsKey = JSON.stringify(storedPrefs)
+  const prefsRef = useRef(storedPrefs)
+  prefsRef.current = storedPrefs
+  const [prefs, setPrefs] = useState<MealPreferences>(storedPrefs)
+  const prefsDraftRef = useRef(prefs)
   const queue = useRef<Promise<void>>(Promise.resolve())
   const inFlight = useRef(0)
   // Bumped when a save fails or its PIN prompt is cancelled: changes queued behind it were built on the draft
@@ -78,6 +103,39 @@ export default function MealPlanningSettingsScreen() {
     setDraft(server)
     // Keyed on serverKey, the value of `server`.
   }, [serverKey])
+  useEffect(() => {
+    if (inFlight.current > 0) return
+    prefsDraftRef.current = prefsRef.current
+    setPrefs(prefsRef.current)
+    // Keyed on prefsKey, the value of `storedPrefs`.
+  }, [prefsKey])
+
+  // One save at a time, in order, each re-checking admin access. A failure or a cancelled PIN prompt puts back
+  // what is stored and drops the saves queued behind it (they were built on the draft that included it).
+  const enqueue = useCallback((save: () => Promise<unknown>) => {
+    inFlight.current++
+    const mine = epoch.current
+    queue.current = queue.current.then(async () => {
+      try {
+        if (mine !== epoch.current) return
+        if (!(await requireAdminAccess('Change meal planning settings'))) throw new Error('cancelled')
+        await save()
+      } catch (err) {
+        epoch.current++
+        // Put back what is stored. A cancelled PIN prompt says nothing.
+        draftRef.current = serverRef.current
+        setDraft(serverRef.current)
+        prefsDraftRef.current = prefsRef.current
+        setPrefs(prefsRef.current)
+        if (!(err instanceof Error && err.message === 'cancelled')) {
+          logError('meal-plan-settings', err)
+          Alert.alert('Could not save', err instanceof Error ? err.message : 'Please try again.')
+        }
+      } finally {
+        inFlight.current--
+      }
+    })
+  }, [])
 
   const change = useCallback(
     (patch: MealPlanSettingsPatch) => {
@@ -85,31 +143,32 @@ export default function MealPlanningSettingsScreen() {
       const next = applyMealPlanPatch(draftRef.current, patch)
       draftRef.current = next
       setDraft(next)
-      inFlight.current++
-      const mine = epoch.current
-      queue.current = queue.current.then(async () => {
-        try {
-          if (mine !== epoch.current) return
-          if (!(await requireAdminAccess('Change meal planning settings'))) throw new Error('cancelled')
-          const repos = await getRepos()
-          await saveMealPlanSettings(repos.households, patch)
-        } catch (err) {
-          epoch.current++
-          // Put back what is stored. A cancelled PIN prompt says nothing.
-          draftRef.current = serverRef.current
-          setDraft(serverRef.current)
-          if (!(err instanceof Error && err.message === 'cancelled')) {
-            logError('meal-plan-settings', err)
-            Alert.alert('Could not save', err instanceof Error ? err.message : 'Please try again.')
-          }
-        } finally {
-          inFlight.current--
-        }
-      })
+      enqueue(async () => saveMealPlanSettings((await getRepos()).households, patch))
     },
-    [canEdit]
+    [canEdit, enqueue]
   )
 
+  const changePrefs = useCallback(
+    (patch: MealPreferencesPatch) => {
+      if (!canEdit) return
+      const next = applyMealPreferencesPatch(prefsDraftRef.current, patch)
+      prefsDraftRef.current = next
+      setPrefs(next)
+      enqueue(async () => saveMealPreferences((await getRepos()).households, patch))
+    },
+    [canEdit, enqueue]
+  )
+
+  const restrictionOptions = useMemo(() => DIETARY_CHOICES.map((c) => c.label), [])
+  const restrictionSelected = useMemo(
+    () => DIETARY_CHOICES.filter((c) => prefs.dietaryRestrictions.includes(c.value)).map((c) => c.label),
+    [prefs.dietaryRestrictions]
+  )
+  const cuisineSelected = useMemo(() => prefs.cuisines.map(cuisineLabel), [prefs.cuisines])
+  const cuisineOptions = useMemo(() => mergeOptions(CUISINE_CHOICES, [], cuisineSelected), [cuisineSelected])
+  // Until a size is saved, plans use the number of household members.
+  const memberCount = Math.max(1, members.length)
+  const familySize = prefs.familySize ?? memberCount
   const dietOptions = useMemo(() => mergeOptions(DIET_CHOICES, [], draft.diet), [draft.diet])
   const excludeOptions = useMemo(() => mergeOptions(ALLERGEN_CHOICES, [], draft.excludeIngredients), [draft.excludeIngredients])
   // Staples and tags have no preset chips: the chips are what is saved, and tapping one removes it.
@@ -131,6 +190,126 @@ export default function MealPlanningSettingsScreen() {
     <ScrollView style={styles.container} contentContainerStyle={[contentStyle, styles.content]} keyboardShouldPersistTaps="handled">
       <PinNoticeBanner />
       {!canEdit && <Text style={styles.notice}>Only an admin can change meal planning settings.</Text>}
+
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle} accessibilityRole="header">
+          Dietary restrictions
+        </Text>
+        <Text style={styles.hint}>
+          Recipes that break one of these are never planned. Kosher, halal, low-carb, keto and paleo can only be told from a
+          recipe's tags, so a recipe needs that tag.
+        </Text>
+        <Dimmed dim={!canEdit}>
+          <ChipSelect
+            options={restrictionOptions}
+            selected={restrictionSelected}
+            multi
+            allowAdd={false}
+            disabled={!canEdit}
+            groupLabel="Dietary restriction"
+            addLabel="Add dietary restriction"
+            onChange={(next) =>
+              changePrefs({
+                dietaryRestrictions: next.flatMap((label) => {
+                  const r = restrictionOfLabel(label)
+                  return r ? [r] : []
+                }),
+              })
+            }
+          />
+        </Dimmed>
+        <Text style={styles.hint}>{ALLERGY_DISCLAIMER}</Text>
+
+        <Text style={[styles.sectionTitle, styles.spaced]} accessibilityRole="header">
+          Preferred cuisines
+        </Text>
+        <Text style={styles.hint}>Plans lean towards recipes tagged with these. Other recipes can still be planned.</Text>
+        <Dimmed dim={!canEdit}>
+          <ChipSelect
+            options={cuisineOptions}
+            selected={cuisineSelected}
+            multi
+            disabled={!canEdit}
+            groupLabel="Cuisine"
+            addLabel="Add cuisine"
+            onChange={(next) => changePrefs({ cuisines: tags(next) })}
+          />
+        </Dimmed>
+
+        <Text style={[styles.sectionTitle, styles.spaced]} accessibilityRole="header">
+          Family size
+        </Text>
+        <View style={styles.row}>
+          <View style={styles.rowText}>
+            <Text style={styles.label}>People to plan for</Text>
+            <Text style={styles.hint}>
+              {prefs.familySize === null
+                ? `Using your ${memberCount} household ${memberCount === 1 ? 'member' : 'members'}.`
+                : 'Saved. Recipes on this device have no servings yet, so quantities are used as written.'}
+            </Text>
+          </View>
+          <View style={styles.stepper}>
+            <TouchableOpacity
+              style={[styles.stepButton, (!canEdit || familySize <= MIN_FAMILY_SIZE) && styles.dim]}
+              disabled={!canEdit || familySize <= MIN_FAMILY_SIZE}
+              onPress={() => changePrefs({ familySize: Math.max(MIN_FAMILY_SIZE, familySize - 1) })}
+              accessibilityRole="button"
+              accessibilityLabel="Fewer people"
+              accessibilityState={{ disabled: !canEdit || familySize <= MIN_FAMILY_SIZE }}
+            >
+              <Ionicons name="remove" size={22} color={accent} />
+            </TouchableOpacity>
+            <Text style={styles.stepValue} accessibilityLabel={`${familySize} ${familySize === 1 ? 'person' : 'people'}`}>
+              {familySize}
+            </Text>
+            <TouchableOpacity
+              style={[styles.stepButton, (!canEdit || familySize >= MAX_FAMILY_SIZE) && styles.dim]}
+              disabled={!canEdit || familySize >= MAX_FAMILY_SIZE}
+              onPress={() => changePrefs({ familySize: Math.min(MAX_FAMILY_SIZE, familySize + 1) })}
+              accessibilityRole="button"
+              accessibilityLabel="More people"
+              accessibilityState={{ disabled: !canEdit || familySize >= MAX_FAMILY_SIZE }}
+            >
+              <Ionicons name="add" size={22} color={accent} />
+            </TouchableOpacity>
+          </View>
+        </View>
+        {prefs.familySize !== null ? (
+          <TouchableOpacity
+            style={[styles.linkButton, !canEdit && styles.dim]}
+            disabled={!canEdit}
+            onPress={() => changePrefs({ familySize: null })}
+            accessibilityRole="button"
+            accessibilityLabel="Use the number of household members"
+            accessibilityState={{ disabled: !canEdit }}
+          >
+            <Text style={[styles.doneText, { color: accent }]}>Use household members ({memberCount})</Text>
+          </TouchableOpacity>
+        ) : null}
+
+        <Text style={[styles.sectionTitle, styles.spaced]} accessibilityRole="header">
+          Budget
+        </Text>
+        <Text style={styles.hint}>Saved for recipe ideas. Plans do not use prices yet.</Text>
+        <View style={styles.chipRow} accessibilityRole="radiogroup">
+          {BUDGET_LEVELS.map((level) => {
+            const selected = prefs.budget === level
+            return (
+              <TouchableOpacity
+                key={level}
+                style={[styles.chip, selected && { backgroundColor: accent }, !canEdit && styles.dim]}
+                disabled={!canEdit}
+                onPress={() => changePrefs({ budget: level })}
+                accessibilityRole="radio"
+                accessibilityLabel={`Budget ${BUDGET_LABELS[level]}`}
+                accessibilityState={{ selected, disabled: !canEdit }}
+              >
+                <Text style={[styles.chipText, selected && { color: colors.textOnAccent }]}>{BUDGET_LABELS[level]}</Text>
+              </TouchableOpacity>
+            )
+          })}
+        </View>
+      </View>
 
       <View style={styles.section}>
         <Text style={styles.sectionTitle} accessibilityRole="header">
@@ -390,6 +569,7 @@ const makeStyles = (colors: Palette) =>
     stepper: { flexDirection: 'row', alignItems: 'center', gap: 4 },
     stepButton: { width: MIN_TAP_TARGET, height: MIN_TAP_TARGET, alignItems: 'center', justifyContent: 'center' },
     stepValue: { minWidth: 48, textAlign: 'center', fontSize: 16, fontWeight: '600', color: colors.textPrimary },
+    linkButton: { minHeight: MIN_TAP_TARGET, justifyContent: 'center', alignSelf: 'flex-start' },
     done: { minHeight: MIN_TAP_TARGET, alignItems: 'center', justifyContent: 'center' },
     doneText: { fontSize: 16, fontWeight: '600' },
   })

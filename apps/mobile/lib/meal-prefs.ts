@@ -101,6 +101,20 @@ export const CUISINE_CHOICES: readonly string[] = [
   'Middle Eastern',
 ]
 
+/** Display name of a stored cuisine tag: 'middle-eastern' -> 'Middle Eastern'. */
+export const cuisineLabel = (tag: string): string =>
+  tag
+    .split('-')
+    .filter((w) => w !== '')
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+    .join(' ')
+
+/** The stored restriction for a chip label ('Gluten-free' -> 'gluten-free'), or undefined for a label that is not a restriction. */
+export function restrictionOfLabel(label: string): DietaryRestriction | undefined {
+  const name = normalizeTag(label)
+  return isDietaryRestriction(name) ? name : undefined
+}
+
 export const BUDGET_LABELS: Readonly<Record<BudgetLevel, string>> = { budget: 'Budget', moderate: 'Moderate', premium: 'Premium' }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
