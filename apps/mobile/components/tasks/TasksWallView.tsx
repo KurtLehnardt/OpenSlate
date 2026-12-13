@@ -1,0 +1,420 @@
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { Alert, Animated, type LayoutChangeEvent, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
+import { useHousehold } from '../../contexts/HouseholdContext';
+import { useLayoutWidth } from '../../hooks/useLayoutWidth';
+import { useHouseholdToday } from '../../hooks/useHouseholdToday';
+import { useReduceMotion } from '../../hooks/useReduceMotion';
+import { useCompleteTaskFor } from '../../hooks/mutations/useTaskMutations';
+import type { TaskWithCompletions } from '../../hooks/queries/useTasksQuery';
+import { AdminAccessDeniedError } from '../../lib/mark-done-for';
+import {
+  buildWallColumns,
+  createInFlight,
+  wallColumnWidth,
+  wallItemLabel,
+  wallTapHint,
+  wallTapRoute,
+  type WallColumn,
+  type WallItem,
+  type WallTap,
+} from '../../lib/task-wall';
+import { useAppTheme, type Palette } from '../../theme';
+import { ProgressBar } from './MemberProgress';
+
+/** Space between columns, and around the board. */
+const GAP = 16;
+/** Chore rows and their checkbox: sized for a child's finger from across the room. */
+const ROW_MIN_HEIGHT = 76;
+const CHECK_SIZE = 56;
+/** The star-pop animation on a completed chore. */
+const POP_MS = 200;
+
+interface TasksWallViewProps {
+  tasks: readonly TaskWithCompletions[];
+  /** Leave the wall and return to the list. */
+  onExit: () => void;
+  /** Opens "Mark done for…" (the Tasks screen owns the sheet); `preselectId` is the member to highlight. */
+  onMarkDoneFor: (task: TaskWithCompletions, preselectId: string | null) => void;
+}
+
+/**
+ * Wall display (issue #166): one column per member with their chores, a big
+ * progress bar and big tap targets, for an iPad on the wall.
+ *
+ * - Taps go through wallTapRoute (lib/task-wall.ts): the viewer's own column
+ *   completes at once, any other column opens "Mark done for…" (PIN rules
+ *   apply there), nothing happens for a chore that is already done.
+ * - It reads the same tasks query as the list, so a completion made on another
+ *   screen (or another path such as the sheet) shows here as soon as the
+ *   query refetches, and the day key re-renders it at the household midnight.
+ * - Screensaver and sleep: it holds no keep-awake and no idle timer of its
+ *   own. The app-wide idle store already sees every touch (a tap here is
+ *   activity) and puts the screensaver over this view when it goes idle; the
+ *   view stays mounted underneath and is exactly as it was when the overlay
+ *   is dismissed.
+ * - Columns share the width when they fit and scroll sideways when they do
+ *   not (measured width, so portrait, landscape and Split View all work).
+ */
+export function TasksWallView({ tasks, onExit, onMarkDoneFor }: TasksWallViewProps) {
+  const { members, currentMember, currentMemberStored, timezone } = useHousehold();
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  // mutateAsync is stable; the mutation object is not.
+  const { mutateAsync: completeAsync } = useCompleteTaskFor();
+  const [width, onLayout] = useLayoutWidth();
+  // The day key is the clock: it changes at the household midnight, which re-derives "done today".
+  const todayKey = useHouseholdToday();
+  const columns = useMemo(
+    () => buildWallColumns(tasks, members, timezone),
+    // todayKey changes when the household day does.
+    [tasks, members, timezone, todayKey]
+  );
+  const activeIds = useMemo(() => members.map((m) => m.id), [members]);
+  // One completion per chore and member at a time. Not the mutation's own
+  // isPending: that would drop a tap on another chore while one is running.
+  const [inFlight] = useState(() => createInFlight());
+  // Only a stored profile is the viewer (as in #229): the first-member
+  // fallback is not known to be the person at the iPad, so it gets no free
+  // completion and every tap goes through "Mark done for…".
+  const viewerId = currentMemberStored ? currentMember?.id ?? null : null;
+
+  const routeFor = useCallback(
+    (column: WallColumn<TaskWithCompletions>, item: WallItem<TaskWithCompletions>): WallTap =>
+      wallTapRoute({
+        task: item.task,
+        columnMemberId: column.memberId,
+        done: item.done,
+        viewerId,
+        activeMemberIds: activeIds,
+      }),
+    [viewerId, activeIds]
+  );
+
+  const handleTap = useCallback(
+    (column: WallColumn<TaskWithCompletions>, item: WallItem<TaskWithCompletions>) => {
+      const route = routeFor(column, item);
+      if (route.kind === 'ignore') return;
+      if (route.kind === 'sheet') {
+        onMarkDoneFor(item.task, route.preselectId);
+        return;
+      }
+      const started = inFlight.start(
+        `${item.task.id}:${route.memberId}`,
+        () => completeAsync({ task: item.task, memberId: route.memberId }),
+        (error) => {
+          if (error instanceof AdminAccessDeniedError) return;
+          Alert.alert('Could not complete task', error instanceof Error ? error.message : 'Please try again.');
+        }
+      );
+      // Fire-and-forget: a rejected haptic must never block the mutation.
+      if (started) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    },
+    [routeFor, onMarkDoneFor, inFlight, completeAsync]
+  );
+
+  const colWidth = wallColumnWidth(width, columns.length, GAP, GAP);
+  // Columns are as tall as the board, so each scrolls its own chores. Measured:
+  // a horizontal ScrollView does not give its children a bounded height.
+  const [boardHeight, setBoardHeight] = useState(0);
+  const onBoardLayout = useCallback((e: LayoutChangeEvent) => {
+    const h = e.nativeEvent.layout.height;
+    setBoardHeight((prev) => (prev === h ? prev : h));
+  }, []);
+  const colHeight = Math.max(boardHeight - GAP, 0) || undefined;
+
+  return (
+    <View style={styles.container} onLayout={onLayout}>
+      <View style={styles.header}>
+        <Text style={styles.title} accessibilityRole="header">
+          Today&apos;s chores
+        </Text>
+        <TouchableOpacity
+          style={styles.exit}
+          onPress={onExit}
+          accessibilityRole="button"
+          accessibilityLabel="Exit wall display"
+        >
+          <Ionicons name="close" size={24} color={colors.textPrimary} />
+          <Text style={styles.exitText}>Exit</Text>
+        </TouchableOpacity>
+      </View>
+      {columns.length === 0 ? (
+        <View style={styles.empty}>
+          <Text style={styles.emptyText}>No members yet</Text>
+        </View>
+      ) : (
+        <ScrollView
+          horizontal
+          // Re-key so a rotation re-lays the columns from the left.
+          key={`${columns.length}:${colWidth}`}
+          style={styles.boardScroll}
+          onLayout={onBoardLayout}
+          contentContainerStyle={styles.board}
+          showsHorizontalScrollIndicator
+        >
+          {columns.map((column) => (
+            <WallColumnView
+              key={column.id}
+              column={column}
+              width={colWidth}
+              height={colHeight}
+              routeFor={routeFor}
+              onTap={handleTap}
+            />
+          ))}
+        </ScrollView>
+      )}
+    </View>
+  );
+}
+
+interface ColumnProps {
+  column: WallColumn<TaskWithCompletions>;
+  width: number;
+  /** Undefined until the board is measured. */
+  height: number | undefined;
+  routeFor: (column: WallColumn<TaskWithCompletions>, item: WallItem<TaskWithCompletions>) => WallTap;
+  onTap: (column: WallColumn<TaskWithCompletions>, item: WallItem<TaskWithCompletions>) => void;
+}
+
+function WallColumnViewComponent({ column, width, height, routeFor, onTap }: ColumnProps) {
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const accent = column.color ?? colors.textSecondary;
+  return (
+    <View style={[styles.column, { width, height }]}>
+      <View style={styles.columnHeader}>
+        {/* The bar below says all of this to VoiceOver ("Ann: 3 of 5 chores done"). */}
+        <View style={styles.nameRow} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          <View style={[styles.dot, { backgroundColor: accent }]} />
+          <Text style={styles.name} numberOfLines={1}>{column.name}</Text>
+          <Text style={styles.count}>{column.done}/{column.total}</Text>
+        </View>
+        <ProgressBar
+          progress={{
+            memberId: column.id,
+            name: column.name,
+            color: column.color,
+            done: column.done,
+            total: column.total,
+            percent: column.percent,
+            a11yLabel: column.a11yLabel,
+          }}
+          height={14}
+        />
+      </View>
+      <ScrollView style={styles.choresScroll} contentContainerStyle={styles.chores}>
+        {column.items.length === 0 ? (
+          <Text style={styles.noChores}>No chores today</Text>
+        ) : (
+          column.items.map((item) => (
+            <WallChore key={item.task.id} column={column} item={item} routeFor={routeFor} onTap={onTap} />
+          ))
+        )}
+      </ScrollView>
+    </View>
+  );
+}
+
+const WallColumnView = React.memo(WallColumnViewComponent);
+
+interface ChoreProps {
+  column: WallColumn<TaskWithCompletions>;
+  item: WallItem<TaskWithCompletions>;
+  routeFor: ColumnProps['routeFor'];
+  onTap: ColumnProps['onTap'];
+}
+
+function WallChoreComponent({ column, item, routeFor, onTap }: ChoreProps) {
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const reduceMotion = useReduceMotion();
+  const pop = useRef(new Animated.Value(0)).current;
+  const { task, done } = item;
+  const stars = Math.max(0, Math.floor(task.star_value ?? 0));
+
+  const route = routeFor(column, item);
+  const press = useCallback(() => {
+    // The star pop of the list's card: only when this tap completes the chore
+    // (not when it opens the sheet), and skipped under Reduce Motion.
+    if (route.kind === 'complete' && !reduceMotion) {
+      Animated.sequence([
+        Animated.timing(pop, { toValue: 1, duration: POP_MS, useNativeDriver: true }),
+        Animated.timing(pop, { toValue: 0, duration: POP_MS, useNativeDriver: true }),
+      ]).start();
+    }
+    onTap(column, item);
+  }, [column, item, route.kind, reduceMotion, onTap, pop]);
+
+  const scale = pop.interpolate({ inputRange: [0, 1], outputRange: [1, 1.25] });
+  return (
+    <TouchableOpacity
+      style={[styles.chore, done && styles.choreDone]}
+      onPress={press}
+      activeOpacity={0.7}
+      accessibilityRole="button"
+      accessibilityLabel={wallItemLabel(task.title, stars, done, column.name)}
+      accessibilityHint={wallTapHint(route)}
+      accessibilityState={{ checked: done }}
+    >
+      <Animated.View
+        style={[
+          styles.check,
+          done ? { backgroundColor: colors.taskComplete, borderColor: colors.taskComplete } : { borderColor: colors.textSecondary },
+          { transform: [{ scale }] },
+        ]}
+      >
+        {done && <Ionicons name="checkmark" size={36} color={colors.textOnTaskComplete} />}
+      </Animated.View>
+      <Text style={[styles.choreTitle, done && styles.choreTitleDone]} numberOfLines={3}>
+        {task.title}
+      </Text>
+      <View style={styles.stars}>
+        <Ionicons name="star" size={22} color={colors.warning} />
+        <Text style={styles.starCount}>{stars}</Text>
+      </View>
+    </TouchableOpacity>
+  );
+}
+
+const WallChore = React.memo(WallChoreComponent);
+
+const makeStyles = (colors: Palette) => StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: colors.background,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: GAP,
+    paddingVertical: 12,
+  },
+  title: {
+    fontSize: 32,
+    fontWeight: '700',
+    color: colors.textPrimary,
+  },
+  exit: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 56,
+    minWidth: 56,
+    paddingHorizontal: 18,
+    borderRadius: 28,
+    backgroundColor: colors.surfaceSecondary,
+  },
+  exitText: {
+    fontSize: 20,
+    fontWeight: '600',
+    color: colors.textPrimary,
+  },
+  boardScroll: {
+    flex: 1,
+  },
+  board: {
+    paddingHorizontal: GAP,
+    paddingBottom: GAP,
+    gap: GAP,
+  },
+  column: {
+    borderRadius: 20,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    overflow: 'hidden',
+  },
+  columnHeader: {
+    padding: 16,
+    gap: 12,
+  },
+  nameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  dot: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+  },
+  name: {
+    flex: 1,
+    fontSize: 28,
+    fontWeight: '700',
+    color: colors.textPrimary,
+  },
+  count: {
+    fontSize: 22,
+    fontWeight: '600',
+    color: colors.textSecondary,
+  },
+  choresScroll: {
+    flex: 1,
+  },
+  chores: {
+    padding: 12,
+    paddingTop: 0,
+    gap: 8,
+  },
+  chore: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    minHeight: ROW_MIN_HEIGHT,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 16,
+    backgroundColor: colors.background,
+  },
+  choreDone: {
+    opacity: 0.6,
+  },
+  check: {
+    width: CHECK_SIZE,
+    height: CHECK_SIZE,
+    borderRadius: 16,
+    borderWidth: 3,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  choreTitle: {
+    flex: 1,
+    fontSize: 22,
+    fontWeight: '600',
+    color: colors.textPrimary,
+  },
+  choreTitleDone: {
+    textDecorationLine: 'line-through',
+    color: colors.textSecondary,
+  },
+  stars: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  starCount: {
+    fontSize: 20,
+    fontWeight: '700',
+    color: colors.goldText,
+  },
+  noChores: {
+    fontSize: 20,
+    textAlign: 'center',
+    paddingVertical: 32,
+    color: colors.textSecondary,
+  },
+  empty: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyText: {
+    fontSize: 24,
+    color: colors.textSecondary,
+  },
+});
