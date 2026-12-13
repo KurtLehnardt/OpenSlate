@@ -3,7 +3,7 @@ import type { EventRecord, NotificationPrefsRecord } from '../db/rows'
 import { buildNotificationPlan, eventWindow } from './build-plan'
 
 const NY = 'America/New_York'
-const household = { timezone: NY, sleep_start: null, sleep_end: null }
+const household = { timezone: NY }
 const prefs: NotificationPrefsRecord = {
   id: 'device',
   event_reminders: true,
@@ -87,17 +87,46 @@ describe('buildNotificationPlan (same expansion as the calendar)', () => {
     expect(iso(la[0].fireAt)).toBe('2026-03-08T15:45:00.000Z')
   })
 
-  it('applies the household sleep window and the task digest from task rows', () => {
+  it('plans the task digest from task rows', () => {
     const plan = buildNotificationPlan({
       eventRows: [],
       tasks: [{ id: 't', title: 'Dishes', recurrence: 'daily', created_at: '2026-01-01T00:00:00.000Z', completions: [] }],
       prefs: { ...prefs, task_digest: true, task_digest_time: '06:30' },
-      household: { ...household, sleep_start: '22:00', sleep_end: '07:00' },
+      household,
       now: NOW,
     })
-    // 06:30 is inside the sleep window: held until 07:00 local (EST on 03-08 morning is EDT after 02:00).
-    expect(iso(plan[0].fireAt)).toBe('2026-03-08T11:00:00.000Z')
+    // 06:30 EDT on 03-08 (DST began at 02:00) is 10:30Z.
+    expect(iso(plan[0].fireAt)).toBe('2026-03-08T10:30:00.000Z')
     expect(plan[0].body).toBe('1 task: Dishes')
+  })
+
+  describe('display sleep mode does not affect notifications (#174)', () => {
+    // A 05:30 event on Sunday 03-08, 15 minutes ahead: due at 05:15 EDT = 09:15Z.
+    const early = row({ id: 'early', title: 'Early run', start_time: '2026-03-08T05:30:00' })
+    const sleeping = { ...household, sleep_start: '22:00', sleep_end: '06:00' }
+    const plan = (h: object) =>
+      buildNotificationPlan({
+        eventRows: [early],
+        tasks: [{ id: 't', title: 'Dishes', recurrence: 'daily', created_at: '2026-01-01T00:00:00.000Z', completions: [] }],
+        prefs: { ...prefs, task_digest: true, task_digest_time: '03:30' },
+        household: h as typeof household,
+        now: NOW,
+      })
+
+    it('a 05:30 event with a 06:00 wake time keeps its reminder, at the time it is due', () => {
+      const reminder = plan(sleeping).find((n) => n.data.eventId === 'early')
+      expect(reminder).toBeDefined()
+      expect(iso(reminder!.fireAt)).toBe('2026-03-08T09:15:00.000Z')
+    })
+
+    it('changing the sleep times does not change the planned notifications', () => {
+      const baseline = plan(household)
+      for (const h of [sleeping, { ...household, sleep_start: '20:00', sleep_end: '09:00' }, { ...household, sleep_start: '05:00', sleep_end: '05:45' }]) {
+        expect(plan(h)).toEqual(baseline)
+      }
+      // The digest at 03:30 is not held until wake time either.
+      expect(iso(baseline.find((n) => n.data.kind === 'digest')!.fireAt)).toBe('2026-03-08T07:30:00.000Z')
+    })
   })
 
   it('drops event rows when reminders are off and tasks when the digest is off', () => {

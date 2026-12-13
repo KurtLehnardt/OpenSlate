@@ -18,9 +18,10 @@
  *   - Daily digest at prefs.task_digest_time in the household timezone, one
  *     per day of the window, listing only the tasks due that day (see
  *     tasksDueOn) and skipped on days with none.
- *   - Quiet hours: prefs.quiet_hours_start/end when both are set, else the
- *     household's sleep_start/sleep_end. A notification that would fire inside
- *     the window is pushed to the window's end. An event reminder whose pushed
+ *   - Quiet hours: prefs.quiet_hours_start/end, when both are set. They are
+ *     the only source: the household's sleep_start/sleep_end belong to display
+ *     sleep mode (#174) and never affect notifications. A notification that
+ *     would fire inside the window is pushed to the window's end. An event reminder whose pushed
  *     time would be after the event has started is dropped instead (a
  *     "starts in 15 minutes" alert after the start is noise).
  *   - All wall-clock handling goes through lib/wallclock with the explicit
@@ -77,11 +78,6 @@ export interface PlannerPrefs {
   quiet_hours_end: string | null
 }
 
-export interface PlannerHousehold {
-  sleep_start: string | null
-  sleep_end: string | null
-}
-
 export type NotificationKind = 'event' | 'digest'
 
 export interface PlannedNotification {
@@ -106,8 +102,6 @@ export interface PlanInput {
   now: Date
   /** Household timezone (IANA). */
   tz: string
-  /** Household sleep window, used when the prefs set no quiet hours. */
-  household?: PlannerHousehold | null
   limit?: number
   windowDays?: number
   /** How times in the notification text are written. Defaults to Automatic. */
@@ -143,13 +137,9 @@ export interface QuietWindow {
   end: number
 }
 
-/** Prefs override the household sleep window; incomplete or empty windows mean none. */
-export function resolveQuietWindow(prefs: PlannerPrefs, household?: PlannerHousehold | null): QuietWindow | null {
-  const fromPrefs = windowOf(prefs.quiet_hours_start, prefs.quiet_hours_end)
-  if (fromPrefs) return fromPrefs
-  // Only fall back when the prefs set no quiet hours at all.
-  if (prefs.quiet_hours_start || prefs.quiet_hours_end) return null
-  return windowOf(household?.sleep_start, household?.sleep_end)
+/** The quiet hours the notification prefs set; incomplete or empty windows mean none. Display sleep mode is not one. */
+export function resolveQuietWindow(prefs: PlannerPrefs): QuietWindow | null {
+  return windowOf(prefs.quiet_hours_start, prefs.quiet_hours_end)
 }
 
 function windowOf(a: string | null | undefined, b: string | null | undefined): QuietWindow | null {
@@ -252,7 +242,7 @@ export function planNotifications(input: PlanInput): PlannedNotification[] {
   const windowDays = input.windowDays ?? DEFAULT_WINDOW_DAYS
   const nowMs = now.getTime()
   const endMs = nowMs + windowDays * DAY_MS
-  const quiet = resolveQuietWindow(prefs, input.household)
+  const quiet = resolveQuietWindow(prefs)
   const byId = new Map<string, PlannedNotification>()
 
   const inWindow = (d: Date) => d.getTime() > nowMs && d.getTime() <= endMs

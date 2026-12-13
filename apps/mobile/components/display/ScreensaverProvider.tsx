@@ -1,13 +1,17 @@
-import { createContext, useContext, useEffect, useMemo, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { useSegments } from 'expo-router'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useIdle } from '../../hooks/useIdle'
 import { useScreensaverSettings } from '../../hooks/useScreensaverSettings'
+import { useSleepMode } from '../../hooks/useSleepMode'
+import { useSleepOverlay } from '../../hooks/useSleepOverlay'
 import { overlayWiring } from '../../lib/screensaver/overlay'
 import { isModalRoute, presentation } from '../../lib/screensaver/presented'
+import { sleepControl } from '../../lib/screensaver/sleep-control'
 import { deviceTimeZone } from '../../lib/wallclock'
 import { Screensaver } from './Screensaver'
+import { SleepOverlay } from './SleepOverlay'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
 
 interface ScreensaverControls {
@@ -39,7 +43,22 @@ export function ScreensaverProvider({ children }: { children: ReactNode }) {
   const { settings } = useScreensaverSettings()
   const { preference: timeFormat } = useTimeFormat()
   const tz = household?.timezone ?? deviceTimeZone()
-  const idle = useIdle(settings, tz)
+  const sleep = useSleepMode(tz)
+  // Keep-awake follows the schedule alone; the overlay is presented only when nothing else is (useSleepOverlay).
+  const idle = useIdle(settings, tz, sleep.scheduleAsleep)
+  const sleepOverlay = useSleepOverlay(sleep.wantsOverlay)
+  const sleepPresented = sleepOverlay.visible
+  // The gate's dismiss handler reads this: something else asking to present while the dark screen is up makes it
+  // step aside without a wake.
+  const sleepPresentedRef = useRef(false)
+  sleepPresentedRef.current = sleepPresented
+  const { wake } = sleep
+  const { yieldToOthers } = sleepOverlay
+  // Notification taps (app/_layout.tsx) start a temporary wake, so opening the app at night does not go dark again at once.
+  useEffect(() => {
+    sleepControl.setWakeHandler(wake)
+    return () => sleepControl.setWakeHandler(null)
+  }, [wake])
   const controls = useMemo(() => ({ preview: idle.preview }), [idle.preview])
   const wiring = overlayWiring(idle)
 
@@ -52,19 +71,27 @@ export function ScreensaverProvider({ children }: { children: ReactNode }) {
 
   // Tell the presentation gate where the overlay is, and how to take it down when something needs the screen.
   useEffect(() => {
-    presentation.setDismissHandler(idle.dismiss)
+    presentation.setDismissHandler(() => (sleepPresentedRef.current ? yieldToOthers() : idle.dismiss()))
     return () => presentation.setDismissHandler(null)
-  }, [idle.dismiss])
+  }, [idle.dismiss, yieldToOthers])
+  const overlayUp = wiring.mounted || sleepPresented
   useEffect(() => {
-    if (wiring.mounted) presentation.overlayShown()
+    if (overlayUp) presentation.overlayShown()
     else presentation.overlayHidden()
-  }, [wiring.mounted])
+  }, [overlayUp])
 
   return (
     <ScreensaverContext.Provider value={controls}>
-      <View style={styles.root} {...touchCapture(idle.onTouch)}>
+      <View
+        style={styles.root}
+        {...touchCapture(() => {
+          idle.onTouch()
+          sleep.onTouch()
+        })}
+      >
         {children}
         <Screensaver visible={wiring.mounted} tz={tz} timeFormat={timeFormat} settings={settings} onDismiss={idle.dismiss} onDismissed={presentation.overlayDismissed} />
+        <SleepOverlay visible={sleepPresented} tz={tz} timeFormat={timeFormat} settings={sleep.settings} onWake={wake} onDismissed={presentation.overlayDismissed} />
       </View>
     </ScreensaverContext.Provider>
   )

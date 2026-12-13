@@ -54,6 +54,14 @@ export interface PresentationGate {
   registeredCount(): number
   /** Called when isBlocked() changes. */
   subscribe(listener: () => void): () => void
+  /**
+   * Anything presented by someone other than the caller, who has `own`
+   * registrations of its own (the sleep overlay registers one). A modal route
+   * counts.
+   */
+  isBlockedExcluding(own: number): boolean
+  /** Called on every change of what is presented (a registration, an unregistration, the route), not only when isBlocked() flips. */
+  subscribeChanges(listener: () => void): () => void
 
   /** The overlay Modal was mounted visible. */
   overlayShown(): void
@@ -86,10 +94,12 @@ export function createPresentationGate(
   let dismissHandler: (() => void) | null = null
   const queue: Array<() => void> = []
   const listeners = new Set<() => void>()
+  const changeListeners = new Set<() => void>()
   let lastBlocked = false
 
   const blocked = () => count > 0 || routeModal
   const notifyIfChanged = () => {
+    changeListeners.forEach((l) => l())
     const now = blocked()
     if (now === lastBlocked) return
     lastBlocked = now
@@ -125,6 +135,13 @@ export function createPresentationGate(
       notifyIfChanged()
     },
     isBlocked: blocked,
+    isBlockedExcluding: (own) => count > own || routeModal,
+    subscribeChanges(listener) {
+      changeListeners.add(listener)
+      return () => {
+        changeListeners.delete(listener)
+      }
+    },
     registeredCount: () => count,
     subscribe(listener) {
       listeners.add(listener)

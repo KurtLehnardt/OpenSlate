@@ -287,17 +287,15 @@ describe('daily digest', () => {
 describe('quiet hours', () => {
   const quiet = { quiet_hours_start: '22:00', quiet_hours_end: '07:00' }
 
-  it('parses times and resolves the window (prefs beat household)', () => {
+  it('parses times and resolves the window (from the prefs only)', () => {
     expect(parseTimeOfDay('07:30')).toBe(450)
     expect(parseTimeOfDay('07:30:00')).toBe(450)
     expect(parseTimeOfDay('24:00')).toBeNull()
     expect(parseTimeOfDay(null)).toBeNull()
-    const h = { sleep_start: '21:00', sleep_end: '06:00' }
-    expect(resolveQuietWindow(prefs(), h)).toEqual({ start: 1260, end: 360 })
-    expect(resolveQuietWindow(prefs(quiet), h)).toEqual({ start: 1320, end: 420 })
-    // Half-set prefs mean "no quiet hours", not "use the household's".
-    expect(resolveQuietWindow(prefs({ quiet_hours_start: '22:00' }), h)).toBeNull()
-    expect(resolveQuietWindow(prefs({ quiet_hours_start: '08:00', quiet_hours_end: '08:00' }), null)).toBeNull()
+    expect(resolveQuietWindow(prefs())).toBeNull()
+    expect(resolveQuietWindow(prefs(quiet))).toEqual({ start: 1320, end: 420 })
+    expect(resolveQuietWindow(prefs({ quiet_hours_start: '22:00' }))).toBeNull()
+    expect(resolveQuietWindow(prefs({ quiet_hours_start: '08:00', quiet_hours_end: '08:00' }))).toBeNull()
   })
 
   it('pushes a reminder inside the window to its end, when the event is still ahead', () => {
@@ -357,16 +355,15 @@ describe('quiet hours', () => {
     expect(afterQuietHours(new Date('2026-01-15T18:30:00Z'), null, NY).toISOString()).toBe('2026-01-15T18:30:00.000Z')
   })
 
-  it('uses the household sleep window when the prefs set none', () => {
+  it('with no quiet hours in the prefs a reminder fires when it is due, whatever the time of night (display sleep mode is not quiet hours)', () => {
     const [n] = planNotifications({
       events: [ev('a', '2026-01-16T07:10:00')],
       tasks: [],
       prefs: prefs(),
       now: NOW,
       tz: NY,
-      household: { sleep_start: '22:00', sleep_end: '07:00:00' },
     })
-    expect(iso(n)).toBe('2026-01-16T12:00:00.000Z')
+    expect(iso(n)).toBe('2026-01-16T11:55:00.000Z')
   })
 
   it('spring-forward day: window end is 07:00 EDT, not EST', () => {
