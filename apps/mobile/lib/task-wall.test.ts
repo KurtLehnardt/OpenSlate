@@ -1,0 +1,140 @@
+import { describe, expect, it } from 'vitest'
+import { ANYONE_COLUMN_ID, buildWallColumns, wallItemLabel, wallTapRoute } from './task-wall'
+import type { ProgressMember, ProgressTask } from './task-progress'
+
+const TZ = 'America/New_York'
+const NOW = new Date('2026-12-10T17:00:00Z')
+const TODAY = '2026-12-10T15:00:00.000Z'
+const YESTERDAY = '2026-12-09T15:00:00.000Z'
+
+const ann: ProgressMember = { id: 'ann', name: 'Ann', color: '#f00' }
+const ben: ProgressMember = { id: 'ben', name: 'Ben', color: '#0f0' }
+const cy: ProgressMember = { id: 'cy', name: 'Cy', color: '#00f', deleted_at: '2026-11-01T00:00:00.000Z' }
+
+const t = (id: string, over: Partial<ProgressTask> & { by?: Array<[string, string]> } = {}): ProgressTask => {
+  const { by, ...rest } = over
+  return {
+    id,
+    assigned_member_id: null,
+    memberIds: null,
+    completions: (by ?? []).map(([member_id, completed_at]) => ({ member_id, completed_at })),
+    ...rest,
+  }
+}
+
+describe('buildWallColumns', () => {
+  it('has a column per active member in order, then Anyone for unassigned chores', () => {
+    const cols = buildWallColumns(
+      [
+        t('a1', { assigned_member_id: 'ann', by: [['ann', TODAY]] }),
+        t('a2', { assigned_member_id: 'ann' }),
+        t('b1', { assigned_member_id: 'ben', by: [['ben', YESTERDAY]] }),
+        t('x1', { by: [['ben', TODAY]] }),
+        t('x2'),
+        t('c1', { assigned_member_id: 'cy' }), // only a removed member: unassigned
+      ],
+      [ann, ben, cy],
+      TZ,
+      NOW,
+    )
+    expect(cols.map((c) => c.id)).toEqual(['ann', 'ben', ANYONE_COLUMN_ID])
+    expect(cols[0]).toMatchObject({ done: 1, total: 2, a11yLabel: 'Ann: 1 of 2 chores done' })
+    expect(cols[0].items.map((i) => [i.task.id, i.done])).toEqual([['a1', true], ['a2', false]])
+    expect(cols[1]).toMatchObject({ done: 0, total: 1 }) // yesterday's tick does not count
+    expect(cols[2]).toMatchObject({ memberId: null, name: 'Anyone', done: 1, total: 3, percent: 33 })
+    expect(cols[2].items.map((i) => i.task.id)).toEqual(['x1', 'x2', 'c1'])
+  })
+
+  it('shows a shared chore in each member column, done per member', () => {
+    const cols = buildWallColumns([t('s', { memberIds: ['ann', 'ben'], by: [['ann', TODAY]] })], [ann, ben], TZ, NOW)
+    expect(cols.map((c) => c.items[0].done)).toEqual([true, false])
+  })
+
+  it('keeps a member with no chores and omits Anyone when everything is assigned', () => {
+    const cols = buildWallColumns([t('a1', { assigned_member_id: 'ann' })], [ann, ben], TZ, NOW)
+    expect(cols.map((c) => c.id)).toEqual(['ann', 'ben'])
+    expect(cols[1]).toMatchObject({ total: 0, items: [], a11yLabel: 'Ben: no chores today' })
+  })
+
+  it('starts a recurring chore undone after the household midnight', () => {
+    const task = t('r', { assigned_member_id: 'ann', by: [['ann', TODAY]] })
+    const before = buildWallColumns([task], [ann], TZ, new Date('2026-12-11T04:59:00Z'))
+    const after = buildWallColumns([task], [ann], TZ, new Date('2026-12-11T05:00:00Z'))
+    expect(before[0].done).toBe(1)
+    expect(after[0].done).toBe(0)
+  })
+
+  it('is empty with no members and no chores', () => {
+    expect(buildWallColumns([], [], TZ, NOW)).toEqual([])
+  })
+})
+
+describe('wallTapRoute', () => {
+  const active = ['ann', 'ben']
+  const own = { assigned_member_id: 'ann', memberIds: null }
+
+  it('ignores a chore already done in that column', () => {
+    expect(wallTapRoute({ task: own, columnMemberId: 'ann', done: true, viewerId: 'ann', activeMemberIds: active })).toEqual({
+      kind: 'ignore',
+      reason: 'done',
+    })
+  })
+
+  it('completes in the viewer\'s own column with no sheet', () => {
+    expect(wallTapRoute({ task: own, columnMemberId: 'ann', done: false, viewerId: 'ann', activeMemberIds: active })).toEqual({
+      kind: 'complete',
+      memberId: 'ann',
+    })
+  })
+
+  it('completes a shared chore for the viewer in their own column', () => {
+    const shared = { assigned_member_id: 'ann', memberIds: ['ann', 'ben'] }
+    expect(wallTapRoute({ task: shared, columnMemberId: 'ben', done: false, viewerId: 'ben', activeMemberIds: active })).toEqual({
+      kind: 'complete',
+      memberId: 'ben',
+    })
+  })
+
+  it('opens Mark done for… with the column member preselected in another member\'s column', () => {
+    expect(wallTapRoute({ task: own, columnMemberId: 'ann', done: false, viewerId: 'ben', activeMemberIds: active })).toEqual({
+      kind: 'sheet',
+      preselectId: 'ann',
+    })
+    // A viewer who is a co-assignee of a shared chore still does not credit themselves in someone else's column.
+    const shared = { assigned_member_id: 'ann', memberIds: ['ann', 'ben'] }
+    expect(wallTapRoute({ task: shared, columnMemberId: 'ann', done: false, viewerId: 'ben', activeMemberIds: active })).toEqual({
+      kind: 'sheet',
+      preselectId: 'ann',
+    })
+  })
+
+  it('opens the sheet when nobody is the device\'s current member', () => {
+    expect(wallTapRoute({ task: own, columnMemberId: 'ann', done: false, viewerId: null, activeMemberIds: active })).toEqual({
+      kind: 'sheet',
+      preselectId: 'ann',
+    })
+  })
+
+  it('opens the sheet with nobody preselected from the Anyone column, even for a member viewer', () => {
+    const open = { assigned_member_id: null, memberIds: null }
+    expect(wallTapRoute({ task: open, columnMemberId: null, done: false, viewerId: 'ann', activeMemberIds: active })).toEqual({
+      kind: 'sheet',
+      preselectId: null,
+    })
+  })
+
+  it('ignores a column whose member is no longer active', () => {
+    expect(wallTapRoute({ task: own, columnMemberId: 'cy', done: false, viewerId: 'cy', activeMemberIds: active })).toEqual({
+      kind: 'ignore',
+      reason: 'unavailable',
+    })
+  })
+})
+
+describe('wallItemLabel', () => {
+  it('reads title, column, stars and state', () => {
+    expect(wallItemLabel('Bins', 2, false, 'Ann')).toBe('Bins, Ann, 2 stars, not done')
+    expect(wallItemLabel('Bins', 1, true, 'Ann')).toBe('Bins, Ann, 1 star, done today')
+    expect(wallItemLabel('Bins', -3, false, 'Ann')).toBe('Bins, Ann, 0 stars, not done')
+  })
+})
