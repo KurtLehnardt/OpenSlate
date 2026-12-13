@@ -86,7 +86,12 @@ export interface ReviewData {
   staples: readonly string[]
   /** Meals already in the week (any meal type), by slot. */
   existing: ReadonlyMap<SlotKey, ExistingMeal>
+  /** People to plan for: the saved family size, else the number of members (planningHouseholdSize). */
   householdSize: number
+  /** Meal preferences (lib/meal-prefs.ts). Restrictions are hard planner filters; absent means none. */
+  dietaryRestrictions?: readonly string[]
+  /** Preferred cuisines: a soft score bonus in the planner. Absent means none. */
+  preferredCuisines?: readonly string[]
   /** Household no-repeat window in days (settings.noRepeatDays). Undefined: the planner's default. */
   noRepeatDays?: number
   /** Today in the household time zone (`YYYY-MM-DD`). Days before it are past. Null: nothing is past. */
@@ -395,12 +400,14 @@ function baseInput(state: ReviewState, data: ReviewData): Omit<PlanInput, 'seed'
     endDate: weekEnd(o.startDate),
     slots: o.slots,
     householdSize: data.householdSize,
+    ...(data.preferredCuisines && data.preferredCuisines.length > 0 ? { preferredCuisines: data.preferredCuisines } : {}),
     options: { parseCache: data.parseCache },
   }
 }
 
-const constraintsOf = (state: ReviewState, data: Pick<ReviewData, 'noRepeatDays'>) => ({
+const constraintsOf = (state: ReviewState, data: Pick<ReviewData, 'noRepeatDays' | 'dietaryRestrictions'>) => ({
   includeTags: state.options.diet,
+  ...(data.dietaryRestrictions && data.dietaryRestrictions.length > 0 ? { dietaryRestrictions: data.dietaryRestrictions } : {}),
   excludeIngredients: state.options.excludeIngredients,
   excludeTags: state.options.excludeTags,
   ...(data.noRepeatDays !== undefined ? { noRepeatDays: data.noRepeatDays } : {}),

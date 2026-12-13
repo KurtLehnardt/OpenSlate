@@ -13,7 +13,7 @@
  * "no diet tags" (see `overBudget`).
  */
 
-import { ALLERGEN_ALIASES, ALLERGEN_SAFE_FORMS } from '../meal-planner'
+import { ALLERGEN_ALIASES, ALLERGEN_SAFE_FORMS } from '../meal-planner/analyze'
 
 /** Most characters scanned; more than this and the answer is "unknown". */
 export const MAX_DIET_SCAN_CHARS = 100_000
