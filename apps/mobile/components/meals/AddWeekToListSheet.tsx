@@ -13,6 +13,7 @@ import { getRepos } from '../../lib/db/client';
 import { GROCERIES_LIST_NAME, shoppingListsOnly } from '../../lib/list-types';
 import { resolveTargetListId } from '../../lib/meal-plan/review';
 import { resolveMealPlanSettings } from '../../lib/meal-plan/settings';
+import { getMealPreferences, planningHouseholdSize } from '../../lib/meal-prefs';
 import { loadWeekGroceries, weekSummary, type WeekAdded, type WeekRow } from '../../lib/meal-plan/week-groceries';
 
 interface Props {
@@ -50,12 +51,14 @@ export function AddWeekToListSheet({ visible, onClose, startDate, endDate, onAdd
   // A picked list that was since deleted or retyped falls back to the default.
   const listId = pickedId && lists.some((l) => l.id === pickedId) ? pickedId : defaultId;
 
+  // The saved family size (Settings > Meal planning), else the number of members.
+  const householdSize = planningHouseholdSize(getMealPreferences(household?.settings), members.length);
   const preview = useQuery({
-    queryKey: ['week-groceries', household?.id, startDate, endDate, listId],
+    queryKey: ['week-groceries', household?.id, startDate, endDate, listId, householdSize],
     enabled: visible && !!household?.id && !!listId,
     gcTime: 0,
     staleTime: 0,
-    queryFn: async () => loadWeekGroceries({ repos: await getRepos(), startDate, endDate, listId: listId!, householdSize: Math.max(1, members.length) }),
+    queryFn: async () => loadWeekGroceries({ repos: await getRepos(), startDate, endDate, listId: listId!, householdSize }),
   });
   const data = preview.data && preview.data.ok ? preview.data : null;
 
