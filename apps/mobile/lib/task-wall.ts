@@ -146,3 +146,19 @@ export function wallItemLabel(title: string, starValue: number, done: boolean, c
   return `${title}, ${columnName}, ${stars} ${stars === 1 ? 'star' : 'stars'}, ${state}`
 }
 
+
+/** Narrowest and widest a wall column gets: wide enough for a chore title and a big checkbox, never a banner. */
+export const WALL_COLUMN_MIN_WIDTH = 260
+export const WALL_COLUMN_MAX_WIDTH = 460
+
+/**
+ * Width of each wall column. The columns share the container's width when
+ * they all fit at the minimum (iPad landscape or portrait with a few
+ * members), and keep the minimum and scroll sideways when they do not.
+ * `gap` is the space between columns; `padding` the space at both ends.
+ */
+export function wallColumnWidth(containerWidth: number, count: number, gap: number, padding: number): number {
+  if (count <= 0 || !Number.isFinite(containerWidth)) return WALL_COLUMN_MIN_WIDTH
+  const shared = (containerWidth - padding * 2 - gap * (count - 1)) / count
+  return Math.min(Math.max(Math.floor(shared), WALL_COLUMN_MIN_WIDTH), WALL_COLUMN_MAX_WIDTH)
+}

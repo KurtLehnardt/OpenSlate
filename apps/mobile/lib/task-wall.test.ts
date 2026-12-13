@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ANYONE_COLUMN_ID, buildWallColumns, wallItemLabel, wallTapRoute } from './task-wall'
+import { ANYONE_COLUMN_ID, WALL_COLUMN_MAX_WIDTH, WALL_COLUMN_MIN_WIDTH, buildWallColumns, wallColumnWidth, wallItemLabel, wallTapRoute } from './task-wall'
 import type { ProgressMember, ProgressTask } from './task-progress'
 
 const TZ = 'America/New_York'
@@ -136,5 +136,23 @@ describe('wallItemLabel', () => {
     expect(wallItemLabel('Bins', 2, false, 'Ann')).toBe('Bins, Ann, 2 stars, not done')
     expect(wallItemLabel('Bins', 1, true, 'Ann')).toBe('Bins, Ann, 1 star, done today')
     expect(wallItemLabel('Bins', -3, false, 'Ann')).toBe('Bins, Ann, 0 stars, not done')
+  })
+})
+
+describe('wallColumnWidth', () => {
+  it('shares the width when the columns fit, in landscape and in portrait', () => {
+    expect(wallColumnWidth(1180, 4, 16, 16)).toBe(275) // (1180 - 32 - 48) / 4
+    expect(wallColumnWidth(820, 2, 16, 16)).toBe(386) // (820 - 32 - 16) / 2
+  })
+  it('keeps the minimum (and scrolls) when there are too many members', () => {
+    expect(wallColumnWidth(820, 6, 16, 16)).toBe(WALL_COLUMN_MIN_WIDTH)
+    expect(wallColumnWidth(820, 3, 16, 16)).toBe(WALL_COLUMN_MIN_WIDTH) // 252 is under the minimum
+  })
+  it('caps a lone member\'s column', () => {
+    expect(wallColumnWidth(1180, 1, 16, 16)).toBe(WALL_COLUMN_MAX_WIDTH)
+  })
+  it('survives no columns and a bad width', () => {
+    expect(wallColumnWidth(1000, 0, 16, 16)).toBe(WALL_COLUMN_MIN_WIDTH)
+    expect(wallColumnWidth(Number.NaN, 3, 16, 16)).toBe(WALL_COLUMN_MIN_WIDTH)
   })
 })

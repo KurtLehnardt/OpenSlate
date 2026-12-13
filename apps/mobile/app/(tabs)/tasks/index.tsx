@@ -27,6 +27,7 @@ import {
 import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../../theme';
 import { TaskCard, TASK_CARD_SHADOW_BLEED } from '../../../components/tasks/TaskCard';
 import { MemberProgress } from '../../../components/tasks/MemberProgress';
+import { TasksWallView } from '../../../components/tasks/TasksWallView';
 import { memberProgress } from '../../../lib/task-progress';
 import { useHouseholdToday } from '../../../hooks/useHouseholdToday';
 import { MarkDoneForSheet } from '../../../components/tasks/MarkDoneForSheet';
@@ -63,10 +64,15 @@ export default function TasksScreen() {
   // works again later.
   const router = useRouter();
   const { segment: segmentParam } = useLocalSearchParams<{ segment?: string }>();
+  // Wall display (issue #166): a full-screen board over the list. The list
+  // stays mounted underneath (hidden), so its filters and scroll survive.
+  const [wall, setWall] = useState(false);
   const [segment, setSegment] = useState<TasksSegment>(() => parseSegment(segmentParam));
   useEffect(() => {
     if (segmentParam === undefined) return;
     setSegment(parseSegment(segmentParam));
+    // A deep link to a segment leaves the wall display (it sits over both).
+    setWall(false);
     router.setParams({ segment: undefined });
   }, [segmentParam, router]);
   const memberFilter = resolveMemberFilter(filterState.memberId, members.map((m) => m.id));
@@ -152,6 +158,7 @@ export default function TasksScreen() {
     []
   );
   const handleCloseMarkDoneFor = useCallback(() => setMarkDone(null), []);
+  const exitWall = useCallback(() => setWall(false), []);
 
   const handleCloseForm = useCallback(() => {
     setShowForm(false);
@@ -198,6 +205,11 @@ export default function TasksScreen() {
   return (
     <SafeAreaView style={{flex: 1}} edges={['top']}>
     <View style={styles.container} onLayout={onLayout}>
+      <View
+        style={wall ? styles.hidden : styles.body}
+        accessibilityElementsHidden={wall}
+        importantForAccessibility={wall ? 'no-hide-descendants' : 'auto'}
+      >
       {/* Segmented control: Tasks | Rewards. */}
       <View style={[styles.segmentWrap, { paddingHorizontal: padding }]}>
         <View style={styles.segmented} accessibilityRole="tablist">
@@ -217,6 +229,18 @@ export default function TasksScreen() {
             );
           })}
         </View>
+        {segment === 'tasks' && (
+          <TouchableOpacity
+            style={styles.wallButton}
+            onPress={() => setWall(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Wall display"
+            accessibilityHint="Shows every member's chores in large columns"
+          >
+            <Ionicons name="grid-outline" size={20} color={colors.textPrimary} />
+            <Text style={styles.wallButtonText}>Wall display</Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       {/* Star balances: tap a member to show only their tasks (Tasks segment). */}
@@ -347,6 +371,9 @@ export default function TasksScreen() {
         <Text style={[styles.fabText, { color: colors.textOnAccent }]}>+</Text>
       </TouchableOpacity>
       </View>
+      </View>
+
+      {wall && <TasksWallView tasks={tasks ?? []} onExit={exitWall} onMarkDoneFor={handleMarkDoneFor} />}
 
       <TaskForm visible={showForm} onClose={handleCloseForm} editTask={editingTask} />
       <MarkDoneForSheet task={markDoneTask} preselectId={markDone?.preselectId} onClose={handleCloseMarkDoneFor} />
@@ -369,6 +396,23 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   segmentWrap: {
     backgroundColor: colors.surface,
     paddingTop: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  wallButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: MIN_TAP_TARGET,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    backgroundColor: colors.surfaceSecondary,
+  },
+  wallButtonText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: colors.textPrimary,
   },
   segmented: {
     flexDirection: 'row',
