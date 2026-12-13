@@ -1,0 +1,135 @@
+/**
+ * What is in stock for ONE recipe (issue #70), and the rows to add the missing
+ * ingredients to a shopping list.
+ *
+ * Built on the week-to-list code (issue #172, week-groceries.ts) and not
+ * beside it: the recipe is a one-meal week. So the pantry rule (presence only,
+ * `pantryCoversIngredient` through `shoppingSources`, expired items skipped on
+ * the date), the staples rule, the merge by match key, the top-up of a line
+ * the list already has, and the write and Undo (`addWeekToList`,
+ * `undoWeekToList`) are the ones the week uses.
+ *
+ *   markRecipeStock   PURE. Per ingredient line: in the pantry, or missing.
+ *   loadRecipeGroceries   reads the database and builds the preview rows.
+ */
+import { pantryCoversIngredient, shoppingSources, type PlannerPantryItem } from '@skylite/shared'
+import type { Repos } from '../db/repos/types'
+import type { RecipeRecord } from '../db/rows'
+import { toPlannerRecipe } from './apply'
+import { buildWeekGroceries, type WeekGroceries, type WeekGroceriesError } from './week-groceries'
+import { effectiveStaples, resolveMealPlanSettings } from './settings'
+
+/** The two states the recipe screen shows. A line that is no ingredient (a heading) has neither. */
+export type StockStatus = 'in_pantry' | 'missing'
+
+export interface LineStock {
+  /** The ingredient line as the planner reads it ("2 cups flour"). */
+  line: string
+  status: StockStatus
+  /** Why it is in stock: a pantry item, or a staple (staples are always on hand). */
+  via?: 'pantry' | 'staple'
+}
+
+export interface RecipeStock {
+  lines: ReadonlyMap<string, LineStock>
+  inPantry: number
+  missing: number
+}
+
+type StockRecipe = Pick<RecipeRecord, 'id' | 'title' | 'ingredients' | 'tags'>
+
+/**
+ * The planner lines of one stored ingredient (a recipe row keeps objects or,
+ * from older imports, strings). Usually one line.
+ */
+export function ingredientLines(entry: unknown): readonly string[] {
+  return toPlannerRecipe({ id: '', title: '', ingredients: [entry] as never, tags: [] }).ingredients
+}
+
+/**
+ * Mark every ingredient line of `recipe` in the pantry or missing. PURE.
+ * `date` (`YYYY-MM-DD`) decides whether a pantry item has expired; without it
+ * nothing counts as expired. A staple covers a line the pantry does not.
+ * Optional lines count only when covered (a missing optional line is never
+ * bought, so it is not called missing); headings and unreadable lines get no
+ * mark.
+ */
+export function markRecipeStock(input: {
+  recipe: StockRecipe
+  pantry: readonly PlannerPantryItem[]
+  staples?: readonly string[]
+  date?: string | null
+}): RecipeStock {
+  const staples = (input.staples ?? []).filter((s): s is string => typeof s === 'string' && s.trim() !== '')
+  const [source] = shoppingSources([{ recipe: toPlannerRecipe(input.recipe), date: input.date ?? null }], input.pantry)
+  const lines = new Map<string, LineStock>()
+  if (!source) return { lines, inPantry: 0, missing: 0 }
+  const { covered, missing, optional } = source.coverage
+  for (const c of covered) lines.set(c.line, { line: c.line, status: 'in_pantry', via: 'pantry' })
+  for (const o of optional) if (o.covered && !lines.has(o.line)) lines.set(o.line, { line: o.line, status: 'in_pantry', via: 'pantry' })
+  for (const m of missing) {
+    if (lines.has(m.line)) continue
+    const staple = staples.some((s) => pantryCoversIngredient(s, m.line))
+    lines.set(m.line, staple ? { line: m.line, status: 'in_pantry', via: 'staple' } : { line: m.line, status: 'missing' })
+  }
+  let inPantry = 0
+  let miss = 0
+  for (const l of lines.values()) l.status === 'in_pantry' ? inPantry++ : miss++
+  return { lines, inPantry, missing: miss }
+}
+
+/** The mark of one stored ingredient: missing when any of its lines is, in the pantry when all marked ones are, null for none. */
+export function stockOfIngredient(stock: RecipeStock, entry: unknown): LineStock | null {
+  const marks = ingredientLines(entry).flatMap((l) => {
+    const m = stock.lines.get(l)
+    return m ? [m] : []
+  })
+  if (marks.length === 0) return null
+  return marks.find((m) => m.status === 'missing') ?? marks[0]
+}
+
+/** The screen reader word for a mark, never colour alone. */
+export function stockLabel(status: StockStatus): 'in pantry' | 'missing' {
+  return status === 'in_pantry' ? 'in pantry' : 'missing'
+}
+
+export type RecipeGroceriesError = WeekGroceriesError | { code: 'household_missing' | 'recipe_missing'; message: string }
+
+export type RecipePreview = (Extract<WeekGroceries, { ok: true }> & { recipeTitle: string; stock: RecipeStock }) | { ok: false; error: RecipeGroceriesError }
+
+export interface RecipeOptions {
+  repos: Repos
+  recipeId: string
+  listId: string
+  /** Today, `YYYY-MM-DD`, for expiry. */
+  date?: string | null
+}
+
+/** Read the recipe, the pantry, the staples and the list, and build the preview of the missing ingredients. Writes nothing. */
+export async function loadRecipeGroceries(options: RecipeOptions): Promise<RecipePreview> {
+  const { repos } = options
+  const household = await repos.households.get()
+  if (!household) return { ok: false, error: { code: 'household_missing', message: 'There is no household.' } }
+  const recipe = await repos.recipes.get(options.recipeId)
+  if (!recipe || recipe.household_id !== household.id) return { ok: false, error: { code: 'recipe_missing', message: 'This recipe is gone.' } }
+
+  const pantryRows = await repos.pantry.list(household.id)
+  const staples = effectiveStaples(
+    resolveMealPlanSettings(household.settings).staples,
+    pantryRows.filter((p) => p.is_staple).map((p) => p.name)
+  )
+  const pantry = pantryRows.map((p) => ({ name: p.name, expiresOn: p.expires_on }))
+  const found = await repos.lists.get(options.listId)
+  const list = found && found.household_id === household.id ? found : null
+  const items = list ? await repos.listItems.list(list.id) : []
+
+  const built = buildWeekGroceries({
+    meals: [{ recipe: toPlannerRecipe(recipe), date: options.date ?? null }],
+    pantry,
+    staples,
+    list,
+    items,
+  })
+  if (!built.ok) return built
+  return { ...built, recipeTitle: recipe.title, stock: markRecipeStock({ recipe, pantry, staples, date: options.date }) }
+}
