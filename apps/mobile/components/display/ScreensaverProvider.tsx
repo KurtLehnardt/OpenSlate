@@ -3,9 +3,9 @@ import { StyleSheet, View } from 'react-native'
 import { useSegments } from 'expo-router'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useIdle } from '../../hooks/useIdle'
-import { usePresented } from '../../hooks/usePresented'
 import { useScreensaverSettings } from '../../hooks/useScreensaverSettings'
 import { useSleepMode } from '../../hooks/useSleepMode'
+import { useSleepOverlay } from '../../hooks/useSleepOverlay'
 import { overlayWiring } from '../../lib/screensaver/overlay'
 import { isModalRoute, presentation } from '../../lib/screensaver/presented'
 import { deviceTimeZone } from '../../lib/wallclock'
@@ -43,12 +43,16 @@ export function ScreensaverProvider({ children }: { children: ReactNode }) {
   const { preference: timeFormat } = useTimeFormat()
   const tz = household?.timezone ?? deviceTimeZone()
   const sleep = useSleepMode(tz)
-  const idle = useIdle(settings, tz, sleep.asleep)
-  const sleepPresented = usePresented(sleep.asleep)
-  // The gate's dismiss handler reads this: a request to present while the dark screen is up wakes it for a minute.
+  // Keep-awake follows the schedule alone; the overlay is presented only when nothing else is (useSleepOverlay).
+  const idle = useIdle(settings, tz, sleep.scheduleAsleep)
+  const sleepOverlay = useSleepOverlay(sleep.wantsOverlay)
+  const sleepPresented = sleepOverlay.visible
+  // The gate's dismiss handler reads this: something else asking to present while the dark screen is up makes it
+  // step aside without a wake.
   const sleepPresentedRef = useRef(false)
   sleepPresentedRef.current = sleepPresented
   const { wake } = sleep
+  const { yieldToOthers } = sleepOverlay
   const controls = useMemo(() => ({ preview: idle.preview }), [idle.preview])
   const wiring = overlayWiring(idle)
 
@@ -61,9 +65,9 @@ export function ScreensaverProvider({ children }: { children: ReactNode }) {
 
   // Tell the presentation gate where the overlay is, and how to take it down when something needs the screen.
   useEffect(() => {
-    presentation.setDismissHandler(() => (sleepPresentedRef.current ? wake() : idle.dismiss()))
+    presentation.setDismissHandler(() => (sleepPresentedRef.current ? yieldToOthers() : idle.dismiss()))
     return () => presentation.setDismissHandler(null)
-  }, [idle.dismiss, wake])
+  }, [idle.dismiss, yieldToOthers])
   const overlayUp = wiring.mounted || sleepPresented
   useEffect(() => {
     if (overlayUp) presentation.overlayShown()

@@ -38,7 +38,8 @@
  *     an erase both wipe SECURE_KEYS, so the PIN has to be set again.
  *   - Device-specific kv keys. Only BACKUP_KV_KEYS (current_member_id, the
  *     "who am I" choice, so a restored iPad opens as the same person, and
- *     time_format, the 12-hour / 24-hour / Automatic choice) are
+ *     time_format, the 12-hour / 24-hour / Automatic choice, and sleep.settings,
+ *     the sleep mode weekdays and dim clock; its times are household columns) are
  *     exported or restored. device_id (sync identity of THIS device),
  *     secure_reset_done / secure_reset_pending (THIS Keychain's state),
  *     last_backup_at (when THIS device last backed up) and backgrounded_at
@@ -100,7 +101,7 @@ export type BackupTable = (typeof BACKUP_TABLES)[number]
 export const DEVICE_ONLY_TABLES = LOCAL_TOUCHED_TABLES
 
 /** kv keys that travel with a backup. See the header comment. */
-export const BACKUP_KV_KEYS = [KV_KEYS.currentMemberId, KV_KEYS.timeFormat] as const
+export const BACKUP_KV_KEYS = [KV_KEYS.currentMemberId, KV_KEYS.timeFormat, KV_KEYS.sleepSettings] as const
 
 /** Upper bound on the backup text the importer will parse (characters). */
 export const MAX_BACKUP_CHARS = 16 * 1024 * 1024

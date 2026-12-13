@@ -146,6 +146,41 @@ describe('presentation gate: ref-counting', () => {
   })
 })
 
+describe('presentation gate: what others have presented (the sleep overlay registers too)', () => {
+  it('excludes the caller\'s own registrations', () => {
+    const { gate } = setup()
+    expect(gate.isBlockedExcluding(0)).toBe(false)
+    const mine = gate.register()
+    expect(gate.isBlockedExcluding(1)).toBe(false)
+    const sheet = gate.register()
+    expect(gate.isBlockedExcluding(1)).toBe(true)
+    sheet()
+    expect(gate.isBlockedExcluding(1)).toBe(false)
+    mine()
+  })
+  it('counts a modal route as someone else\'s', () => {
+    const { gate } = setup()
+    const mine = gate.register()
+    gate.setRouteModal(true)
+    expect(gate.isBlockedExcluding(1)).toBe(true)
+    gate.setRouteModal(false)
+    mine()
+  })
+  it('subscribeChanges fires on every registration change, even when isBlocked does not flip', () => {
+    const { gate } = setup()
+    const seen: boolean[] = []
+    const off = gate.subscribeChanges(() => seen.push(gate.isBlocked()))
+    const a = gate.register()
+    const b = gate.register()
+    b()
+    a()
+    expect(seen).toEqual([true, true, true, false])
+    off()
+    gate.register()
+    expect(seen).toHaveLength(4)
+  })
+})
+
 describe('createPresentedBinding (a Modal\'s lifecycle)', () => {
   function bind(gate: PresentationGate) {
     const ready: boolean[] = []

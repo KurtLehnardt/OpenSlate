@@ -1,15 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import {
   SLEEP_DEFAULTS,
-  applySleepPatch,
+  SLEEP_EXTRAS_DEFAULTS,
   crossesMidnight,
   hasSleepWindow,
   isInSleepWindow,
+  lenientHHmm,
   nextSleepBoundary,
+  normalizeSleepExtras,
   normalizeSleepSettings,
   parseHHmm,
-  parseSleepSettings,
-  serializeSleepSettings,
+  parseSleepExtras,
+  planSleepWrite,
+  serializeSleepExtras,
+  sleepSettingsFrom,
   sleepWindowAt,
   toHHmm,
   type SleepSettings,
@@ -34,11 +38,10 @@ describe('HH:mm helpers', () => {
 })
 
 describe('settings normalization', () => {
-  it('defaults for nothing, junk and bad JSON', () => {
-    expect(parseSleepSettings(null)).toEqual(SLEEP_DEFAULTS)
-    expect(parseSleepSettings('not json')).toEqual(SLEEP_DEFAULTS)
+  it('defaults for junk', () => {
     expect(normalizeSleepSettings([])).toEqual(SLEEP_DEFAULTS)
     expect(normalizeSleepSettings('x')).toEqual(SLEEP_DEFAULTS)
+    expect(normalizeSleepSettings(null)).toEqual(SLEEP_DEFAULTS)
   })
   it('checks each field on its own', () => {
     const s = normalizeSleepSettings({ enabled: true, bedtime: '99:99', wakeTime: '07:15', days: [6, 1, 1, 9, 'x'], showClock: 'no' })
@@ -53,15 +56,100 @@ describe('settings normalization', () => {
     s.days.push(99)
     expect(SLEEP_DEFAULTS.days).toEqual([0, 1, 2, 3, 4, 5, 6])
   })
-  it('round-trips and re-checks a patch', () => {
-    const s = applySleepPatch(on(), { bedtime: '22:15', days: [1, 2] })
-    expect(parseSleepSettings(serializeSleepSettings(s))).toEqual(s)
-    expect(applySleepPatch(s, { wakeTime: 'bad' }).wakeTime).toBe(SLEEP_DEFAULTS.wakeTime)
-  })
   it('describes the window', () => {
     expect(crossesMidnight(on())).toBe(true)
     expect(crossesMidnight(on({ bedtime: '13:00', wakeTime: '15:00' }))).toBe(false)
     expect(hasSleepWindow(on({ bedtime: '07:00', wakeTime: '07:00' }))).toBe(false)
+  })
+})
+
+describe('lenientHHmm (what the household columns may hold)', () => {
+  it('reads H:mm, HH:mm and HH:mm:ss as HH:mm', () => {
+    expect(lenientHHmm('9:05')).toBe('09:05')
+    expect(lenientHHmm('21:00')).toBe('21:00')
+    expect(lenientHHmm(' 06:30:00 ')).toBe('06:30')
+  })
+  it('rejects the rest', () => {
+    for (const bad of ['24:00', '12:60', '', 'x', null, undefined, 7]) expect(lenientHHmm(bad)).toBeNull()
+  })
+})
+
+describe('extras (kv: weekdays and the dim clock)', () => {
+  it('defaults for nothing, junk and bad JSON', () => {
+    expect(parseSleepExtras(null)).toEqual(SLEEP_EXTRAS_DEFAULTS)
+    expect(parseSleepExtras('{broken')).toEqual(SLEEP_EXTRAS_DEFAULTS)
+    expect(normalizeSleepExtras([])).toEqual(SLEEP_EXTRAS_DEFAULTS)
+  })
+  it('checks each field and round-trips', () => {
+    expect(normalizeSleepExtras({ days: [3, 1, 3, 12], showClock: 'x', bedtime: '22:00' })).toEqual({ days: [1, 3], showClock: true })
+    const e = { days: [5, 6], showClock: false }
+    expect(parseSleepExtras(serializeSleepExtras(e))).toEqual(e)
+  })
+  it('does not share the default day array', () => {
+    normalizeSleepExtras(null).days.push(99)
+    expect(SLEEP_EXTRAS_DEFAULTS.days).toEqual([0, 1, 2, 3, 4, 5, 6])
+  })
+})
+
+describe('sleepSettingsFrom (households.sleep_start / sleep_end plus the extras)', () => {
+  const extras = { days: [1, 2], showClock: false }
+  it('is on when both columns hold a time', () => {
+    expect(sleepSettingsFrom({ sleep_start: '22:30', sleep_end: '06:15' }, extras)).toEqual({
+      enabled: true,
+      bedtime: '22:30',
+      wakeTime: '06:15',
+      days: [1, 2],
+      showClock: false,
+    })
+  })
+  it('is off when either column is empty, and shows the default times', () => {
+    for (const h of [{ sleep_start: null, sleep_end: null }, { sleep_start: '22:00', sleep_end: null }, { sleep_start: null, sleep_end: '06:00' }, null, undefined]) {
+      const s = sleepSettingsFrom(h, extras)
+      expect(s.enabled).toBe(false)
+      expect(s.days).toEqual([1, 2])
+    }
+    expect(sleepSettingsFrom(null, extras).bedtime).toBe(SLEEP_DEFAULTS.bedtime)
+  })
+  it('is off for a column that is not a time', () => {
+    expect(sleepSettingsFrom({ sleep_start: 'late', sleep_end: '06:00' }, extras).enabled).toBe(false)
+  })
+  it('reads times the notification code also accepts (H:mm, seconds)', () => {
+    expect(sleepSettingsFrom({ sleep_start: '9:00:00', sleep_end: '6:00' }, extras)).toMatchObject({ enabled: true, bedtime: '09:00', wakeTime: '06:00' })
+  })
+  it('does not share the extras day array', () => {
+    sleepSettingsFrom(null, extras).days.push(99)
+    expect(extras.days).toEqual([1, 2])
+  })
+})
+
+describe('planSleepWrite', () => {
+  const off = sleepSettingsFrom(null, SLEEP_EXTRAS_DEFAULTS)
+  const running = sleepSettingsFrom({ sleep_start: '22:00', sleep_end: '06:00' }, SLEEP_EXTRAS_DEFAULTS)
+  it('turning on writes both columns (the defaults, or the patch)', () => {
+    expect(planSleepWrite(off, { enabled: true })).toEqual({ columns: { sleep_start: '21:00', sleep_end: '06:00' } })
+    expect(planSleepWrite(off, { enabled: true, bedtime: '23:00' })).toEqual({ columns: { sleep_start: '23:00', sleep_end: '06:00' } })
+  })
+  it('turning off clears both', () => {
+    expect(planSleepWrite(running, { enabled: false })).toEqual({ columns: { sleep_start: null, sleep_end: null } })
+  })
+  it('a time change while on writes both, keeping the other', () => {
+    expect(planSleepWrite(running, { wakeTime: '07:30' })).toEqual({ columns: { sleep_start: '22:00', sleep_end: '07:30' } })
+  })
+  it('a time change while off writes nothing (there is nowhere to keep it)', () => {
+    expect(planSleepWrite(off, { bedtime: '23:00' })).toEqual({})
+  })
+  it('changing nothing writes nothing', () => {
+    expect(planSleepWrite(running, {})).toEqual({})
+    expect(planSleepWrite(running, { enabled: true, bedtime: '22:00' })).toEqual({})
+    expect(planSleepWrite(off, { enabled: false })).toEqual({})
+  })
+  it('days and the clock go to the extras, not the columns', () => {
+    expect(planSleepWrite(running, { days: [5, 6], showClock: false })).toEqual({ extras: { days: [5, 6], showClock: false } })
+    expect(planSleepWrite(off, { showClock: false })).toEqual({ extras: { days: [0, 1, 2, 3, 4, 5, 6], showClock: false } })
+  })
+  it('re-checks a bad patch', () => {
+    expect(planSleepWrite(running, { wakeTime: 'late' })).toEqual({})
+    expect(planSleepWrite(running, { days: [] })).toEqual({})
   })
 })
 

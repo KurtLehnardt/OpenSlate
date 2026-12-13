@@ -18,6 +18,14 @@
  *     time never flickers awake and asleep again across the repeated hour.
  * A window is therefore always a plain [start, end) in epoch milliseconds.
  *
+ * WHERE THE SETTINGS LIVE. Bedtime and wake time are the household's
+ * sleep_start and sleep_end columns (household-wide, in backups, written
+ * through the households repository so change_log sees them). Sleep mode is
+ * ON when both are set; switching it off clears both. The weekdays and the dim
+ * clock have no column, so they are a small JSON object in kv (SleepExtras,
+ * in BACKUP_KV_KEYS). The notification planner also reads sleep_start and
+ * sleep_end, as the quiet hours when the notification settings have none.
+ *
  * Reading stored settings never throws and never trusts the stored text:
  * each field is checked on its own and falls back to its own default.
  */
@@ -70,6 +78,16 @@ function weekdayList(v: unknown): number[] {
   return out.size === 0 ? [...ALL_WEEKDAYS] : [...out].sort((a, b) => a - b)
 }
 
+/** 'H:mm', 'HH:mm' or 'HH:mm:ss' (what the columns may hold) as 'HH:mm', or null when it is not a time of day. */
+export function lenientHHmm(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const m = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(value.trim())
+  if (!m) return null
+  const h = Number(m[1])
+  const mi = Number(m[2])
+  return h > 23 || mi > 59 ? null : toHHmm(h * 60 + mi)
+}
+
 /** Narrow an untyped object to settings, with a default for every field that is missing or malformed. */
 export function normalizeSleepSettings(raw: unknown): SleepSettings {
   const d = SLEEP_DEFAULTS
@@ -84,24 +102,91 @@ export function normalizeSleepSettings(raw: unknown): SleepSettings {
   }
 }
 
-/** The stored text (or null for "never saved") as settings. Never throws. */
-export function parseSleepSettings(stored: string | null): SleepSettings {
-  if (stored === null) return normalizeSleepSettings(null)
+// ---------------------------------------------------------------------------
+// Storage: households.sleep_start / sleep_end plus the kv extras.
+// ---------------------------------------------------------------------------
+
+/** The parts of sleep mode that have no households column; stored as JSON in kv. */
+export interface SleepExtras {
+  days: number[]
+  showClock: boolean
+}
+
+export const SLEEP_EXTRAS_DEFAULTS: Readonly<SleepExtras> = Object.freeze({ days: [...ALL_WEEKDAYS], showClock: true })
+
+export function normalizeSleepExtras(raw: unknown): SleepExtras {
+  const d = SLEEP_EXTRAS_DEFAULTS
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { days: [...d.days], showClock: d.showClock }
+  const s = raw as Record<string, unknown>
+  return { days: weekdayList(s.days), showClock: typeof s.showClock === 'boolean' ? s.showClock : d.showClock }
+}
+
+/** The stored text (or null for "never saved") as extras. Never throws. */
+export function parseSleepExtras(stored: string | null): SleepExtras {
+  if (stored === null) return normalizeSleepExtras(null)
   try {
-    return normalizeSleepSettings(JSON.parse(stored))
+    return normalizeSleepExtras(JSON.parse(stored))
   } catch {
-    return normalizeSleepSettings(null)
+    return normalizeSleepExtras(null)
   }
 }
 
-/** The text to store: always a normalized object, so a bad patch cannot be saved. */
-export function serializeSleepSettings(settings: unknown): string {
-  return JSON.stringify(normalizeSleepSettings(settings))
+/** The text to store: always normalized extras, so a bad patch cannot be saved. */
+export function serializeSleepExtras(extras: unknown): string {
+  return JSON.stringify(normalizeSleepExtras(extras))
 }
 
-/** `current` with `patch` applied and every field checked again. */
-export function applySleepPatch(current: SleepSettings, patch: Partial<SleepSettings>): SleepSettings {
-  return normalizeSleepSettings({ ...current, ...patch })
+/** The household columns sleep mode uses. */
+export interface SleepColumns {
+  sleep_start: string | null
+  sleep_end: string | null
+}
+
+/**
+ * The settings for a household row and the kv extras. On when both columns
+ * hold a time; a missing household or either column empty is off, and the
+ * times then show the defaults.
+ */
+export function sleepSettingsFrom(household: Partial<SleepColumns> | null | undefined, extras: SleepExtras): SleepSettings {
+  const bedtime = lenientHHmm(household?.sleep_start)
+  const wakeTime = lenientHHmm(household?.sleep_end)
+  return {
+    enabled: bedtime !== null && wakeTime !== null,
+    bedtime: bedtime ?? SLEEP_DEFAULTS.bedtime,
+    wakeTime: wakeTime ?? SLEEP_DEFAULTS.wakeTime,
+    days: [...extras.days],
+    showClock: extras.showClock,
+  }
+}
+
+export interface SleepStoragePatch {
+  /** Set when the household columns change: both times, or both null for off. */
+  columns?: SleepColumns
+  /** Set when days or showClock change. */
+  extras?: SleepExtras
+}
+
+/**
+ * What to write for `patch` on top of `current`. Turning it off clears both
+ * columns; turning it on, or changing a time while it is on, writes both
+ * (the current value for the one not in the patch). A time change while off
+ * is ignored: there is nowhere to keep it (the screen disables the pickers).
+ * Nothing in the result means nothing to write.
+ */
+export function planSleepWrite(current: SleepSettings, patch: Partial<SleepSettings>): SleepStoragePatch {
+  const next = normalizeSleepSettings({ ...current, ...patch })
+  const out: SleepStoragePatch = {}
+  if (next.enabled) {
+    if (!current.enabled || next.bedtime !== current.bedtime || next.wakeTime !== current.wakeTime) {
+      out.columns = { sleep_start: next.bedtime, sleep_end: next.wakeTime }
+    }
+  } else if (current.enabled) {
+    out.columns = { sleep_start: null, sleep_end: null }
+  }
+  if (next.showClock !== current.showClock || next.days.join() !== current.days.join()) {
+    out.extras = { days: next.days, showClock: next.showClock }
+  }
+  return out
 }
 
 /** Equal bedtime and wake time is a zero-length window: sleep mode does nothing (the Settings screen says so). */

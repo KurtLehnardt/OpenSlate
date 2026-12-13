@@ -4,18 +4,24 @@
  * React, no timers of its own: the hook asks for a decision and sets ONE
  * timer for the instant the decision names.
  *
- * TEMPORARY WAKE. A tap on the dark screen wakes it for SLEEP_WAKE_MS; every
- * touch while it is awake pushes that out again, so it sleeps again one
- * minute after the last touch ("until idle"). Only a wake that is already
- * running is extended: a touch never wakes a sleeping screen by itself (the
- * overlay covers the app, so the only touch that reaches it is the one that
- * dismisses it). A wake that would last longer than SLEEP_WAKE_MS from now
- * (the wall clock was set back) counts as over.
+ * TEMPORARY WAKE. A tap on the dark screen wakes it, and it stays awake until
+ * the device has been idle for the screensaver's idle time (the existing
+ * "Start after" setting, `wakeMs`). Every touch while it is awake pushes the
+ * end out again, and the keyboard being up counts as activity. Only a wake
+ * that is already running is extended: a touch never wakes a sleeping screen
+ * by itself (the overlay covers the app, so the only touch that reaches it is
+ * the one that dismisses it). A wake that ends further away than the longest
+ * idle time (the wall clock was set back) counts as over.
  */
 import { isInSleepWindow, nextSleepBoundary, type SleepSettings } from './sleep-window'
 
-/** How long a tap keeps the screen awake, counted from the last touch. */
-export const SLEEP_WAKE_MS = 60_000
+/** The longest idle time the screensaver offers (lib/screensaver/settings.ts), in ms: the most a wake can last. */
+export const MAX_WAKE_MS = 30 * 60_000
+
+/** How long a wake lasts after the last touch: the screensaver's idle time. */
+export function wakeMsFor(idleMinutes: number): number {
+  return Math.min(MAX_WAKE_MS, Math.max(60_000, Math.round(idleMinutes) * 60_000))
+}
 
 /** The longest delay setTimeout accepts (a signed 32-bit number of ms, about 24.8 days). */
 export const MAX_TIMER_MS = 2_147_483_647
@@ -41,7 +47,7 @@ export interface SleepDecision {
 
 /** Whether a temporary wake that ends at `wokenUntil` is still running at `now`. */
 export function isWoken(wokenUntil: number | null, now: number): boolean {
-  return wokenUntil !== null && now < wokenUntil && wokenUntil - now <= SLEEP_WAKE_MS
+  return wokenUntil !== null && now < wokenUntil && wokenUntil - now <= MAX_WAKE_MS
 }
 
 export function decideSleep({ now, settings, tz, wokenUntil }: SleepInput): SleepDecision {
@@ -53,13 +59,22 @@ export function decideSleep({ now, settings, tz, wokenUntil }: SleepInput): Slee
 }
 
 /** The end of a temporary wake started by a tap at `now`. */
-export function wakeFromTap(now: number): number {
-  return now + SLEEP_WAKE_MS
+export function wakeFromTap(now: number, wakeMs: number): number {
+  return now + wakeMs
 }
 
 /** The end of the wake after a touch at `now`: pushed out when one is running, otherwise unchanged. */
-export function wakeAfterTouch(wokenUntil: number | null, now: number): number | null {
-  return isWoken(wokenUntil, now) ? now + SLEEP_WAKE_MS : wokenUntil
+export function wakeAfterTouch(wokenUntil: number | null, now: number, wakeMs: number): number | null {
+  return isWoken(wokenUntil, now) ? now + wakeMs : wokenUntil
+}
+
+/**
+ * When a wake runs out while something keeps the device busy (the keyboard is up), it starts a fresh idle
+ * period instead of ending. A wake that ended long ago (a previous night) is left alone.
+ */
+export function renewWakeIfBusy(wokenUntil: number | null, now: number, wakeMs: number, busy: boolean): number | null {
+  if (!busy || wokenUntil === null || now < wokenUntil || now - wokenUntil >= wakeMs) return wokenUntil
+  return now + wakeMs
 }
 
 /** How long to wait for `nextCheckAt`: never negative, never past what setTimeout accepts. null: no timer needed. */
@@ -94,4 +109,4 @@ export function sleepLabel(wakeText: string): string {
   return `Sleep mode. The screen is dark until ${wakeText}.`
 }
 
-export const SLEEP_HINT = 'Double tap to wake the screen for one minute.'
+export const SLEEP_HINT = 'Double tap to wake the screen.'

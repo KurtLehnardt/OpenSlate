@@ -8,7 +8,7 @@ import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { requireAdminAccess } from '../../lib/pin-guard'
 import { SLEEP_HINT_TEXT, SLEEP_MINUTE_STEPS, WEEKDAY_LABELS, describeSleepWindow, setTimeOfDay, splitTimeOfDay, toggleWeekday } from '../../lib/screensaver/sleep-form'
-import type { SleepSettings } from '../../lib/screensaver/sleep-window'
+import type { SleepPatch } from '../../lib/screensaver/sleep-persist'
 import { useAppTheme, type Palette } from '../../theme'
 
 const HOURS = Array.from({ length: 24 }, (_, h) => h)
@@ -31,7 +31,7 @@ export default function SleepSettingsScreen() {
   const [saving, setSaving] = useState(false)
 
   const change = useCallback(
-    async (patch: Partial<SleepSettings>) => {
+    async (patch: SleepPatch) => {
       if (!(await requireAdminAccess('Change sleep mode settings'))) return
       setSaving(true)
       try {
@@ -70,13 +70,13 @@ export default function SleepSettingsScreen() {
         <Text style={styles.subLabel}>Hour</Text>
         <View style={styles.chipRow} accessibilityRole="radiogroup">
           {HOURS.map((h) =>
-            chip(hourLabel(h), hour === h, () => void change({ [field]: setTimeOfDay(settings[field], { hour: h }) }), `${field}-h-${h}`, `${title} hour`)
+            chip(hourLabel(h), hour === h, () => void change((cur) => ({ [field]: setTimeOfDay(cur[field], { hour: h }) })), `${field}-h-${h}`, `${title} hour`, !settings.enabled)
           )}
         </View>
         <Text style={[styles.subLabel, styles.spaced]}>Minutes</Text>
         <View style={styles.chipRow} accessibilityRole="radiogroup">
           {SLEEP_MINUTE_STEPS.map((m) =>
-            chip(`:${String(m).padStart(2, '0')}`, minute === m, () => void change({ [field]: setTimeOfDay(settings[field], { minute: m }) }), `${field}-m-${m}`, `${title} minutes`)
+            chip(`:${String(m).padStart(2, '0')}`, minute === m, () => void change((cur) => ({ [field]: setTimeOfDay(cur[field], { minute: m }) })), `${field}-m-${m}`, `${title} minutes`, !settings.enabled)
           )}
         </View>
       </>
@@ -112,7 +112,7 @@ export default function SleepSettingsScreen() {
             chip(
               WEEKDAY_LABELS[d],
               settings.days.includes(d),
-              () => void change({ days: toggleWeekday(settings.days, d) }),
+              () => void change((cur) => ({ days: toggleWeekday(cur.days, d) })),
               `day-${d}`,
               'A night starts on this day',
               settings.days.length === 1 && settings.days.includes(d),

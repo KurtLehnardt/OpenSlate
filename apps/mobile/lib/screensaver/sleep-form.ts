@@ -10,9 +10,12 @@ export const SLEEP_MINUTE_STEPS = [0, 15, 30, 45] as const
 
 export const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const
 
-/** Shown under the switch: what sleep mode does to the screen. */
+/**
+ * Shown under the switch. Plain sentences: what sleep mode does, what it cannot do (Auto-Lock decides when the
+ * screen really turns off, and iOS does not turn it back on), how a tap wakes it, and what it does to notifications.
+ */
 export const SLEEP_HINT_TEXT =
-  'Between bedtime and wake time the screen goes dark and the iPad is no longer held awake, so iOS Auto-Lock can turn it off. A tap wakes it for one minute. Notifications are not affected.'
+  'Between bedtime and wake time the screen goes dark and the iPad is no longer held awake. The screen turns off only when iOS Auto-Lock is not set to Never. If you use Guided Access, set its Display Auto-Lock to a time as well, or the screen stays lit behind the dark overlay. iOS does not turn the screen back on by itself at wake time: touch the iPad. A tap wakes it until nobody has touched it for the screensaver\'s Start after time. Notifications that would arrive during this window wait until it ends, unless Notification settings have their own quiet hours.'
 
 /** 'HH:mm' split into its hour and minute (a bad value reads as 00:00). */
 export function splitTimeOfDay(value: string): { hour: number; minute: number } {

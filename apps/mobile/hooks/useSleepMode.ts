@@ -1,16 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Keyboard } from 'react-native'
 import { useAppActive } from './useAppActive'
+import { useScreensaverSettings } from './useScreensaverSettings'
 import { useSleepSettings } from './useSleepSettings'
-import { decideSleep, timerDelay, wakeAfterTouch, wakeFromTap } from '../lib/screensaver/sleep-state'
+import { decideSleep, renewWakeIfBusy, timerDelay, wakeAfterTouch, wakeFromTap, wakeMsFor } from '../lib/screensaver/sleep-state'
 import type { SleepSettings } from '../lib/screensaver/sleep-window'
 
 export interface UseSleepMode {
   settings: SleepSettings
-  /** The dark overlay should be up (night, and nobody woke it). */
-  asleep: boolean
-  /** A tap on the dark screen: wake it for a minute. */
+  /**
+   * The SCHEDULE says the screen should be dark (night, and no temporary wake). Keep-awake follows this alone, in
+   * every app state and whether or not the overlay could be presented (hooks/useIdle.ts).
+   */
+  scheduleAsleep: boolean
+  /** The dark overlay is wanted: scheduleAsleep, and the app is in the foreground. */
+  wantsOverlay: boolean
+  /** A tap on the dark screen: wake it until the device has been idle for the screensaver's idle time. */
   wake: () => void
-  /** Any touch anywhere: pushes a running wake out, so it sleeps again a minute after the last touch. */
+  /** Any touch anywhere: pushes a running wake out, so it ends one idle time after the last touch. */
   onTouch: () => void
 }
 
@@ -25,13 +32,19 @@ export interface UseSleepMode {
  * once. DST changes need nothing here: the instants come from wall-clock
  * times in the household zone (lib/screensaver/sleep-window.ts).
  *
- * The temporary wake lives in a ref, so a touch (which only extends it) never
- * re-renders the app.
+ * A temporary wake lasts the screensaver's idle time after the last touch;
+ * the on-screen keyboard counts as activity, so typing is never cut off. The
+ * wake lives in a ref, so a touch (which only extends it) never re-renders.
  */
 export function useSleepMode(tz: string): UseSleepMode {
   const { settings } = useSleepSettings()
+  const { settings: screensaver } = useScreensaverSettings()
   const active = useAppActive()
+  const wakeMs = wakeMsFor(screensaver.idleMinutes)
+  const wakeMsRef = useRef(wakeMs)
+  wakeMsRef.current = wakeMs
   const wokenUntil = useRef<number | null>(null)
+  const keyboardUp = useRef(false)
   const [tick, setTick] = useState(0)
 
   // Re-decide when the clock may have moved: a timer fired, a setting changed, the app came back.
@@ -41,24 +54,45 @@ export function useSleepMode(tz: string): UseSleepMode {
     // tick and active are the triggers; the rest are the inputs.
   }, [tick, active, settings, tz])
 
-  // The single timer. Not while the app is in the background: nothing shows, and foreground re-decides.
+  // The single timer. It also runs while the app is 'inactive' (Control Center open): the schedule keeps moving.
   useEffect(() => {
-    if (!active) return
     const delay = timerDelay(decision.nextCheckAt, Date.now())
     if (delay === null) return
-    const id = setTimeout(() => setTick((t) => t + 1), delay)
+    const id = setTimeout(() => {
+      // A wake that runs out while the keyboard is up starts a fresh idle period.
+      wokenUntil.current = renewWakeIfBusy(wokenUntil.current, Date.now(), wakeMsRef.current, keyboardUp.current)
+      setTick((t) => t + 1)
+    }, delay)
     return () => clearTimeout(id)
-  }, [active, decision])
+  }, [decision])
 
   const wake = useCallback(() => {
-    wokenUntil.current = wakeFromTap(Date.now())
+    wokenUntil.current = wakeFromTap(Date.now(), wakeMsRef.current)
     setTick((t) => t + 1)
   }, [])
   const onTouch = useCallback(() => {
-    wokenUntil.current = wakeAfterTouch(wokenUntil.current, Date.now())
+    wokenUntil.current = wakeAfterTouch(wokenUntil.current, Date.now(), wakeMsRef.current)
   }, [])
 
-  // In the background nothing is shown; the overlay is not presented behind the app switcher.
-  const asleep = active && decision.asleep
-  return useMemo(() => ({ settings, asleep, wake, onTouch }), [settings, asleep, wake, onTouch])
+  // Typing is activity (the same rule as the screensaver's idle machine).
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', () => {
+      keyboardUp.current = true
+      onTouch()
+    })
+    const hide = Keyboard.addListener('keyboardDidHide', () => {
+      keyboardUp.current = false
+      onTouch()
+    })
+    return () => {
+      show.remove()
+      hide.remove()
+    }
+  }, [onTouch])
+
+  const scheduleAsleep = decision.asleep
+  return useMemo(
+    () => ({ settings, scheduleAsleep, wantsOverlay: active && scheduleAsleep, wake, onTouch }),
+    [settings, scheduleAsleep, active, wake, onTouch]
+  )
 }

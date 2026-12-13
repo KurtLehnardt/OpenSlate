@@ -45,7 +45,7 @@ describe('SleepOverlay', () => {
     const b = byTestId(m.host, 'sleep-overlay')!
     expect(b.getAttribute('role')).toBe('button')
     expect(b.getAttribute('aria-label')).toBe('Sleep mode. The screen is dark until 06:30.')
-    expect(b.getAttribute('data-hint')).toBe('Double tap to wake the screen for one minute.')
+    expect(b.getAttribute('data-hint')).toBe('Double tap to wake the screen.')
     m.unmount()
   })
 
