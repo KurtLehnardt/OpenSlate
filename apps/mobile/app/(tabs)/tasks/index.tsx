@@ -26,6 +26,9 @@ import {
 } from '../../../lib/tasks-segment';
 import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../../theme';
 import { TaskCard, TASK_CARD_SHADOW_BLEED } from '../../../components/tasks/TaskCard';
+import { MemberProgress } from '../../../components/tasks/MemberProgress';
+import { memberProgress } from '../../../lib/task-progress';
+import { useHouseholdToday } from '../../../hooks/useHouseholdToday';
 import { MarkDoneForSheet } from '../../../components/tasks/MarkDoneForSheet';
 import { TaskForm } from '../../../components/tasks/TaskForm';
 import { TaskGroupHeader } from '../../../components/tasks/TaskGroupHeader';
@@ -45,7 +48,7 @@ const COLUMN_GAP = 12;
 
 export default function TasksScreen() {
   const { data: tasks, isLoading, refetch } = useTasksQuery();
-  const { household, currentMember, members } = useHousehold();
+  const { household, currentMember, members, timezone } = useHousehold();
   const { data: balances } = useStarBalances();
   const { accent, colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -109,6 +112,16 @@ export default function TasksScreen() {
   const filteredTasks = useMemo(
     () => (tasks ? filterTasks(tasks, activeFilters, currentMember?.id, activeMemberIds) : []),
     [tasks, activeFilters, currentMember?.id, activeMemberIds]
+  );
+
+  // Today's chores done out of assigned, per active member (lib/task-progress).
+  // The day key re-renders the strip at each household midnight, before the
+  // refetch lands, so yesterday's ticks never show as today's.
+  const todayKey = useHouseholdToday();
+  const progress = useMemo(
+    () => memberProgress(tasks ?? [], members, timezone),
+    // todayKey is the clock: it changes when the household day does.
+    [tasks, members, timezone, todayKey]
   );
 
   // Sections by category. Counts use the same rule as the cards: the current
@@ -271,6 +284,8 @@ export default function TasksScreen() {
         accessibilityElementsHidden={segment !== 'tasks'}
         importantForAccessibility={segment === 'tasks' ? 'auto' : 'no-hide-descendants'}
       >
+      <MemberProgress progress={progress} paddingHorizontal={padding} />
+
       {/* Filter bar: scrolls sideways when the categories outgrow the width. */}
       <View style={styles.filterBarWrap}>
         <ScrollView
