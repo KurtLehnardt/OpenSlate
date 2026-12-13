@@ -133,14 +133,17 @@ function utcToDate(utc: number): string {
   return new Date(utc).toISOString().slice(0, 10)
 }
 
-/** A zone name the engine knows; an unusable one (a corrupt household row) falls back to the device zone. */
+/** A zone name the engine knows; an unusable one (a corrupt household row) falls back to the device zone, then UTC. */
 function usableZone(ms: number, tz: string): string {
-  try {
-    toWallClock(new Date(ms), tz)
-    return tz
-  } catch {
-    return deviceTimeZone()
+  for (const zone of [tz, deviceTimeZone()]) {
+    try {
+      toWallClock(new Date(ms), zone)
+      return zone
+    } catch {
+      // Try the next one.
+    }
   }
+  return 'UTC'
 }
 
 export interface SleepWindow {

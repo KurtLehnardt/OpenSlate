@@ -97,8 +97,8 @@ describe('isInSleepWindow', () => {
 
   it('reads the clock in the household zone, not the device zone', () => {
     const s = on()
-    // 03:00Z is 21:00 the evening before in Denver (UTC-6 in January): asleep. 21:00Z is 15:00 there: awake.
-    expect(isInSleepWindow(at('2026-01-15T03:00:00Z'), s, 'America/Denver')).toBe(true)
+    // 04:00Z is 21:00 the evening before in Denver (UTC-7 in January): asleep. 21:00Z is 14:00 there: awake.
+    expect(isInSleepWindow(at('2026-01-15T04:00:00Z'), s, 'America/Denver')).toBe(true)
     expect(isInSleepWindow(at('2026-01-15T21:00:00Z'), s, 'America/Denver')).toBe(false)
     expect(isInSleepWindow(at('2026-01-15T21:00:00Z'), s, UTC)).toBe(true)
   })
@@ -149,7 +149,7 @@ describe('isInSleepWindow', () => {
       // 2026-03-08 21:00 MDT = 03:00Z on the 9th.
       expect(isInSleepWindow(at('2026-03-09T02:59:59Z'), s, denver)).toBe(false)
       expect(isInSleepWindow(at('2026-03-09T03:00:00Z'), s, denver)).toBe(true)
-      // The night that crosses the jump: 07-03-07 21:00 MST = 04:00Z the 8th, wake 06:00 MDT = 12:00Z the 8th.
+      // The night that crosses the jump: 03-07 21:00 MST = 04:00Z the 8th, wake 06:00 MDT = 12:00Z the 8th.
       expect(isInSleepWindow(at('2026-03-08T04:00:00Z'), s, denver)).toBe(true)
       expect(isInSleepWindow(at('2026-03-08T11:59:59Z'), s, denver)).toBe(true)
       expect(isInSleepWindow(at('2026-03-08T12:00:00Z'), s, denver)).toBe(false)
