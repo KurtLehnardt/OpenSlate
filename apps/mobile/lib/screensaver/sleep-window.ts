@@ -1,0 +1,200 @@
+/**
+ * Display sleep mode (#174): the settings and the schedule maths. Pure (no
+ * React, no timers, no database), so every rule here is unit tested.
+ *
+ * Sleep mode darkens the wall iPad between a bedtime and a wake time, in the
+ * HOUSEHOLD timezone (the device may report another one), and lets iOS
+ * Auto-Lock turn the screen off. The window may cross midnight (22:00 to
+ * 06:00). Optionally only some weekdays sleep.
+ *
+ * HOW A WINDOW IS PLACED. A window belongs to the calendar day its bedtime
+ * falls on: with Monday selected, Monday 22:00 to Tuesday 06:00 sleeps, and
+ * Tuesday 00:30 is part of Monday's night. Each window is turned into two
+ * real instants with parseWallClock (lib/wallclock.ts), and everything else
+ * compares instants. That keeps DST honest without special cases:
+ *   - spring forward: a bedtime or wake time inside the skipped hour lands
+ *     on the first instant after the jump;
+ *   - fall back: an ambiguous time means its first occurrence, so the wake
+ *     time never flickers awake and asleep again across the repeated hour.
+ * A window is therefore always a plain [start, end) in epoch milliseconds.
+ *
+ * Reading stored settings never throws and never trusts the stored text:
+ * each field is checked on its own and falls back to its own default.
+ */
+import { deviceTimeZone, parseWallClock, toWallClock } from '../wallclock'
+
+/** Weekdays as Date#getUTCDay numbers: 0 is Sunday, 6 is Saturday. */
+export const ALL_WEEKDAYS: readonly number[] = [0, 1, 2, 3, 4, 5, 6]
+
+export interface SleepSettings {
+  enabled: boolean
+  /** When the screen goes dark, 'HH:mm' (24-hour, the household timezone). */
+  bedtime: string
+  /** When it comes back, 'HH:mm'. Earlier than bedtime means the window crosses midnight. */
+  wakeTime: string
+  /** The weekdays a night STARTS on (0 Sunday to 6 Saturday), sorted and distinct. Never empty. */
+  days: number[]
+  /** Show a small dim clock on the dark screen. */
+  showClock: boolean
+}
+
+export const SLEEP_DEFAULTS: Readonly<SleepSettings> = Object.freeze({
+  // Off until a household turns it on: a wall iPad going dark by surprise is worse than a missing feature.
+  enabled: false,
+  bedtime: '21:00',
+  wakeTime: '06:00',
+  days: [...ALL_WEEKDAYS],
+  showClock: true,
+})
+
+const HHMM = /^([01]\d|2[0-3]):([0-5]\d)$/
+
+/** 'HH:mm' as minutes after midnight, or null when it is not a valid time of day. */
+export function parseHHmm(value: unknown): number | null {
+  if (typeof value !== 'string') return null
+  const m = HHMM.exec(value)
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null
+}
+
+/** Minutes after midnight (0-1439) as 'HH:mm'. */
+export function toHHmm(minutes: number): string {
+  const m = ((Math.round(minutes) % 1440) + 1440) % 1440
+  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`
+}
+
+/** A distinct, sorted list of weekdays 0-6; anything else is dropped. An empty result means "every day". */
+function weekdayList(v: unknown): number[] {
+  if (!Array.isArray(v)) return [...ALL_WEEKDAYS]
+  const out = new Set<number>()
+  for (const x of v) if (typeof x === 'number' && Number.isInteger(x) && x >= 0 && x <= 6) out.add(x)
+  return out.size === 0 ? [...ALL_WEEKDAYS] : [...out].sort((a, b) => a - b)
+}
+
+/** Narrow an untyped object to settings, with a default for every field that is missing or malformed. */
+export function normalizeSleepSettings(raw: unknown): SleepSettings {
+  const d = SLEEP_DEFAULTS
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...d, days: [...d.days] }
+  const s = raw as Record<string, unknown>
+  return {
+    enabled: typeof s.enabled === 'boolean' ? s.enabled : d.enabled,
+    bedtime: parseHHmm(s.bedtime) !== null ? (s.bedtime as string) : d.bedtime,
+    wakeTime: parseHHmm(s.wakeTime) !== null ? (s.wakeTime as string) : d.wakeTime,
+    days: weekdayList(s.days),
+    showClock: typeof s.showClock === 'boolean' ? s.showClock : d.showClock,
+  }
+}
+
+/** The stored text (or null for "never saved") as settings. Never throws. */
+export function parseSleepSettings(stored: string | null): SleepSettings {
+  if (stored === null) return normalizeSleepSettings(null)
+  try {
+    return normalizeSleepSettings(JSON.parse(stored))
+  } catch {
+    return normalizeSleepSettings(null)
+  }
+}
+
+/** The text to store: always a normalized object, so a bad patch cannot be saved. */
+export function serializeSleepSettings(settings: unknown): string {
+  return JSON.stringify(normalizeSleepSettings(settings))
+}
+
+/** `current` with `patch` applied and every field checked again. */
+export function applySleepPatch(current: SleepSettings, patch: Partial<SleepSettings>): SleepSettings {
+  return normalizeSleepSettings({ ...current, ...patch })
+}
+
+/** Equal bedtime and wake time is a zero-length window: sleep mode does nothing (the Settings screen says so). */
+export function hasSleepWindow(settings: Pick<SleepSettings, 'bedtime' | 'wakeTime'>): boolean {
+  const a = parseHHmm(settings.bedtime)
+  const b = parseHHmm(settings.wakeTime)
+  return a !== null && b !== null && a !== b
+}
+
+/** Whether the window crosses midnight (bedtime later in the day than the wake time). */
+export function crossesMidnight(settings: Pick<SleepSettings, 'bedtime' | 'wakeTime'>): boolean {
+  const a = parseHHmm(settings.bedtime)
+  const b = parseHHmm(settings.wakeTime)
+  return a !== null && b !== null && a > b
+}
+
+// ---------------------------------------------------------------------------
+// Calendar dates in the household zone, without ever touching the device zone.
+// ---------------------------------------------------------------------------
+
+const DAY_MS = 86_400_000
+
+/** A calendar date, as the UTC midnight of that date (so adding days never meets DST). */
+function dateToUtc(date: string): number {
+  return Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10)))
+}
+
+function utcToDate(utc: number): string {
+  return new Date(utc).toISOString().slice(0, 10)
+}
+
+/** A zone name the engine knows; an unusable one (a corrupt household row) falls back to the device zone. */
+function usableZone(ms: number, tz: string): string {
+  try {
+    toWallClock(new Date(ms), tz)
+    return tz
+  } catch {
+    return deviceTimeZone()
+  }
+}
+
+export interface SleepWindow {
+  /** Bedtime: the first instant asleep (epoch ms). */
+  start: number
+  /** Wake time: the first instant awake again (epoch ms). */
+  end: number
+}
+
+/** How many days ahead to look for the next night: a window on one weekday only is at most 7 days away. */
+const LOOKAHEAD_DAYS = 8
+
+/**
+ * Every window that starts on the calendar day before `now`'s date up to
+ * LOOKAHEAD_DAYS after it, in order. Empty when sleep mode is off or has no window.
+ */
+function windowsAround(now: number, settings: SleepSettings, tz: string): SleepWindow[] {
+  if (!settings.enabled || !hasSleepWindow(settings)) return []
+  const zone = usableZone(now, tz)
+  const today = dateToUtc(toWallClock(new Date(now), zone).slice(0, 10))
+  const overnight = crossesMidnight(settings)
+  const out: SleepWindow[] = []
+  for (let i = -1; i <= LOOKAHEAD_DAYS; i++) {
+    const startDay = today + i * DAY_MS
+    if (!settings.days.includes(new Date(startDay).getUTCDay())) continue
+    const endDay = overnight ? startDay + DAY_MS : startDay
+    const start = parseWallClock(`${utcToDate(startDay)}T${settings.bedtime}:00`, zone).getTime()
+    const end = parseWallClock(`${utcToDate(endDay)}T${settings.wakeTime}:00`, zone).getTime()
+    // A DST jump can fold a very short window onto nothing; such a night does not sleep.
+    if (end > start) out.push({ start, end })
+  }
+  return out
+}
+
+/** The window that contains `now`, or null. */
+export function sleepWindowAt(now: number, settings: SleepSettings, tz: string): SleepWindow | null {
+  return windowsAround(now, settings, tz).find((w) => w.start <= now && now < w.end) ?? null
+}
+
+/** Is the screen supposed to be asleep at instant `now` (epoch ms) for a household in `tz`? */
+export function isInSleepWindow(now: number, settings: SleepSettings, tz: string): boolean {
+  return sleepWindowAt(now, settings, tz) !== null
+}
+
+/**
+ * The next instant after `now` at which isInSleepWindow changes: the wake
+ * time while asleep, the next bedtime while awake. null when it never
+ * changes (sleep mode off, or no window). One timer to this instant is all
+ * the schedule needs.
+ */
+export function nextSleepBoundary(now: number, settings: SleepSettings, tz: string): number | null {
+  const windows = windowsAround(now, settings, tz)
+  const current = windows.find((w) => w.start <= now && now < w.end)
+  if (current) return current.end
+  const next = windows.find((w) => w.start > now)
+  return next ? next.start : null
+}
