@@ -60,8 +60,6 @@ export type MealPreferencesPatch = Partial<MealPreferences>
 
 export const MIN_FAMILY_SIZE = 1
 export const MAX_FAMILY_SIZE = 20
-/** Shown in the stepper before a household has a member or a choice. The web app's default. */
-export const DEFAULT_FAMILY_SIZE = 4
 export const MAX_CUISINES = 30
 /** Longest cuisine name. */
 export const MAX_CUISINE_LENGTH = 40
