@@ -19,7 +19,7 @@
  *   over, before the next refetch.
  */
 import { assignedIds } from './member-assign'
-import { householdDayWindow } from './taskDay'
+import { householdDayWindow, type DayWindow } from './taskDay'
 import { completionState } from './tasks-segment'
 
 export interface DayCompletion {
@@ -64,8 +64,14 @@ export interface TodayState {
 }
 
 /** The completions of `task` inside the household day containing `now`, as completionState expects them. */
-export function todayState(task: Pick<ProgressTask, 'completions'>, tz: string, now: Date = new Date()): TodayState {
-  const { startIso, endIso } = householdDayWindow(tz, now)
+export function todayState(
+  task: Pick<ProgressTask, 'completions'>,
+  tz: string,
+  now: Date = new Date(),
+  /** The household day; pass it when counting many tasks so it is computed once, not per task. */
+  window: DayWindow = householdDayWindow(tz, now),
+): TodayState {
+  const { startIso, endIso } = window
   const by = new Set<string>()
   let any = false
   for (const c of task.completions) {
@@ -118,11 +124,12 @@ export function memberProgress(
   members: readonly ProgressMember[],
   tz: string,
   now: Date = new Date(),
+  window: DayWindow = householdDayWindow(tz, now),
 ): MemberProgress[] {
   const active = activeMembers(members)
   const activeIds = active.map((m) => m.id)
   const activeSet = new Set(activeIds)
-  const states = tasks.map((t) => ({ task: t, assignees: activeAssignees(t, activeSet), today: todayState(t, tz, now) }))
+  const states = tasks.map((t) => ({ task: t, assignees: activeAssignees(t, activeSet), today: todayState(t, tz, now, window) }))
   return active.map((m) => {
     let done = 0
     let total = 0

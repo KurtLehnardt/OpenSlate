@@ -97,6 +97,8 @@ export default function TasksScreen() {
   const [width, onLayout] = useLayoutWidth();
   const contentStyle = useContentStyle('wide');
   const padding = sidePadding(breakpoint(width));
+  // On a phone-width screen the segmented control leaves no room for a label: the Wall button is icon-only.
+  const compact = breakpoint(width) === 'compact';
   const innerWidth = Math.min(width, maxContentWidth('wide')) - padding * 2;
   const cols = getColumns(innerWidth, MIN_CARD_WIDTH, 4, COLUMN_GAP);
   // TaskCard keeps TASK_CARD_SHADOW_BLEED of margin per side so its shadow is
@@ -231,14 +233,14 @@ export default function TasksScreen() {
         </View>
         {segment === 'tasks' && (
           <TouchableOpacity
-            style={styles.wallButton}
+            style={[styles.wallButton, compact && styles.wallButtonCompact]}
             onPress={() => setWall(true)}
             accessibilityRole="button"
             accessibilityLabel="Wall display"
             accessibilityHint="Shows every member's chores in large columns"
           >
             <Ionicons name="grid-outline" size={20} color={colors.textPrimary} />
-            <Text style={styles.wallButtonText}>Wall display</Text>
+            {!compact && <Text style={styles.wallButtonText}>Wall display</Text>}
           </TouchableOpacity>
         )}
       </View>
@@ -399,6 +401,7 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 8,
   },
   wallButton: {
     flexDirection: 'row',
@@ -409,12 +412,18 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     borderRadius: 12,
     backgroundColor: colors.surfaceSecondary,
   },
+  wallButtonCompact: {
+    paddingHorizontal: 0,
+    width: MIN_TAP_TARGET,
+    justifyContent: 'center',
+  },
   wallButtonText: {
     fontSize: 15,
     fontWeight: '600',
     color: colors.textPrimary,
   },
   segmented: {
+    flexShrink: 1,
     flexDirection: 'row',
     alignSelf: 'flex-start',
     backgroundColor: colors.surfaceSecondary,

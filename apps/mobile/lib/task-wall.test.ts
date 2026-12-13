@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ANYONE_COLUMN_ID, WALL_COLUMN_MAX_WIDTH, WALL_COLUMN_MIN_WIDTH, buildWallColumns, wallColumnWidth, wallItemLabel, wallTapRoute } from './task-wall'
+import { ANYONE_COLUMN_ID, WALL_COLUMN_MAX_WIDTH, WALL_COLUMN_MIN_WIDTH, buildWallColumns, createInFlight, wallColumnWidth, wallItemLabel, wallTapHint, wallTapRoute } from './task-wall'
 import type { ProgressMember, ProgressTask } from './task-progress'
 
 const TZ = 'America/New_York'
@@ -144,9 +144,14 @@ describe('wallColumnWidth', () => {
     expect(wallColumnWidth(1180, 4, 16, 16)).toBe(275) // (1180 - 32 - 48) / 4
     expect(wallColumnWidth(820, 2, 16, 16)).toBe(386) // (820 - 32 - 16) / 2
   })
+  it('fits three columns in an 834pt wide iPad portrait without scrolling', () => {
+    const w = wallColumnWidth(834, 3, 16, 16)
+    expect(w).toBe(256) // (834 - 32 - 32) / 3
+    expect(w * 3 + 16 * 2 + 16 * 2).toBeLessThanOrEqual(834)
+  })
   it('keeps the minimum (and scrolls) when there are too many members', () => {
     expect(wallColumnWidth(820, 6, 16, 16)).toBe(WALL_COLUMN_MIN_WIDTH)
-    expect(wallColumnWidth(820, 3, 16, 16)).toBe(WALL_COLUMN_MIN_WIDTH) // 252 is under the minimum
+    expect(wallColumnWidth(820, 4, 16, 16)).toBe(WALL_COLUMN_MIN_WIDTH) // 185 is under the minimum
   })
   it('caps a lone member\'s column', () => {
     expect(wallColumnWidth(1180, 1, 16, 16)).toBe(WALL_COLUMN_MAX_WIDTH)
@@ -154,5 +159,55 @@ describe('wallColumnWidth', () => {
   it('survives no columns and a bad width', () => {
     expect(wallColumnWidth(1000, 0, 16, 16)).toBe(WALL_COLUMN_MIN_WIDTH)
     expect(wallColumnWidth(Number.NaN, 3, 16, 16)).toBe(WALL_COLUMN_MIN_WIDTH)
+  })
+})
+
+describe('wallTapHint', () => {
+  it('says what a double tap does for each route', () => {
+    expect(wallTapHint({ kind: 'complete', memberId: 'ann' })).toBe('Double tap to mark done')
+    expect(wallTapHint({ kind: 'sheet', preselectId: 'ann' })).toMatch(/choose who did it.*PIN/)
+    expect(wallTapHint({ kind: 'ignore', reason: 'done' })).toBeUndefined()
+  })
+})
+
+describe('createInFlight', () => {
+  const deferred = () => {
+    let resolve!: () => void
+    let reject!: (e: unknown) => void
+    const promise = new Promise<void>((res, rej) => {
+      resolve = res
+      reject = rej
+    })
+    return { promise, resolve, reject }
+  }
+  const tick = () => new Promise((r) => setTimeout(r, 0))
+
+  it('drops a second tap on the same chore but not a tap on another chore', async () => {
+    const f = createInFlight()
+    const a = deferred()
+    const runs: string[] = []
+    expect(f.start('t1:ann', () => (runs.push('t1'), a.promise), () => undefined)).toBe(true)
+    expect(f.start('t1:ann', () => (runs.push('t1 again'), a.promise), () => undefined)).toBe(false)
+    // The first chore is still running: a rapid tap on a second chore must go through.
+    expect(f.start('t2:ann', () => (runs.push('t2'), Promise.resolve()), () => undefined)).toBe(true)
+    expect(runs).toEqual(['t1', 't2'])
+    a.resolve()
+    await tick()
+    expect(f.has('t1:ann')).toBe(false)
+    expect(f.start('t1:ann', () => Promise.resolve(), () => undefined)).toBe(true)
+  })
+
+  it('reports each failure once and frees the key', async () => {
+    const f = createInFlight()
+    const errors: unknown[] = []
+    const d = deferred()
+    f.start('t1:ann', () => d.promise, (e) => errors.push(e))
+    d.reject(new Error('boom'))
+    await tick()
+    expect(errors).toHaveLength(1)
+    expect(f.has('t1:ann')).toBe(false)
+    f.start('t2:ann', () => { throw new Error('sync') }, (e) => errors.push(e))
+    expect(errors).toHaveLength(2)
+    expect(f.has('t2:ann')).toBe(false)
   })
 })

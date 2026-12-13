@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { isCompletedToday } from './taskDay'
 import { memberProgress, progressLabel, todayState, type ProgressMember, type ProgressTask } from './task-progress'
 
 // Household in New York (UTC-5 in December): its day 2026-12-10 is 05:00Z to 05:00Z.
@@ -72,7 +73,9 @@ describe('memberProgress', () => {
   })
 
   it('counts a recurring chore only for its completions today, so it starts each day undone', () => {
-    const daily = task({ assigned_member_id: 'ann', by: [['ann', '2026-12-09T16:00:00.000Z'], ['ann', '2026-12-08T16:00:00.000Z']] })
+    // Recurrence is a label only on mobile (there are no occurrences): the day window alone resets it.
+    const daily = { recurrence: 'daily', ...task({ assigned_member_id: 'ann', by: [['ann', '2026-12-09T16:00:00.000Z'], ['ann', '2026-12-08T16:00:00.000Z']] }) }
+    expect(daily.recurrence).toBe('daily')
     expect(find(memberProgress([daily], [ann], TZ, NOW), 'ann')).toMatchObject({ done: 0, total: 1 })
     const doneToday = { ...daily, completions: [...daily.completions, { member_id: 'ann', completed_at: TODAY }] }
     expect(find(memberProgress([doneToday], [ann], TZ, NOW), 'ann')).toMatchObject({ done: 1, total: 1 })
@@ -102,6 +105,27 @@ describe('memberProgress', () => {
     expect(memberProgress([task()], [], TZ, NOW)).toEqual([])
     expect(memberProgress([], [{ id: 'x', name: '  ' }], TZ, NOW)[0]).toMatchObject({ name: 'Someone', color: null })
   })
+})
+
+describe('agreement with the tasks query', () => {
+  // hooks/queries/useTasksQuery.ts derives isCompletedToday / completedTodayBy with taskDay.isCompletedToday.
+  const cases: Array<[string, string, Date, string[]]> = [
+    ['New York', TZ, NOW, [TODAY, YESTERDAY, START, '2026-12-11T05:00:00.000Z']],
+    ['Auckland', 'Pacific/Auckland', new Date('2026-12-10T12:00:00Z'), ['2026-12-10T10:59:00.000Z', '2026-12-10T11:00:00.000Z', '2026-12-11T10:59:59.000Z']],
+    ['Tokyo', 'Asia/Tokyo', new Date('2026-12-10T20:00:00Z'), ['2026-12-09T15:00:00.000Z', '2026-12-10T14:59:59.000Z']],
+  ]
+  for (const [name, tz, now, stamps] of cases) {
+    it(`todayState matches the query's rule in ${name}`, () => {
+      for (const stamp of stamps) {
+        const completions = [{ member_id: 'ann', completed_at: stamp }]
+        const queryDone = isCompletedToday(completions.map((c) => c.completed_at), tz, now)
+        const queryBy = completions.filter((c) => isCompletedToday([c.completed_at], tz, now)).map((c) => c.member_id)
+        expect(todayState({ completions }, tz, now)).toEqual({ isCompletedToday: queryDone, completedTodayBy: queryBy })
+        const bar = memberProgress([task({ assigned_member_id: 'ann', completions })], [ann], tz, now)[0]
+        expect(bar.done).toBe(queryDone ? 1 : 0)
+      }
+    })
+  }
 })
 
 describe('todayState / progressLabel', () => {

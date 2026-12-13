@@ -7,6 +7,7 @@
  * task card always agree.
  */
 import { markDoneRoute } from './mark-done-for'
+import { householdDayWindow, type DayWindow } from './taskDay'
 import {
   activeAssignees,
   activeMembers,
@@ -53,12 +54,14 @@ export function buildWallColumns<T extends ProgressTask>(
   members: readonly ProgressMember[],
   tz: string,
   now: Date = new Date(),
+  /** The household day, computed once for every chore (and the progress counts) below. */
+  window: DayWindow = householdDayWindow(tz, now),
 ): Array<WallColumn<T>> {
   const active = activeMembers(members)
   const activeIds = active.map((m) => m.id)
   const activeSet = new Set(activeIds)
-  const states = tasks.map((task) => ({ task, assignees: activeAssignees(task, activeSet), today: todayState(task, tz, now) }))
-  const progress = new Map(memberProgress(tasks, members, tz, now).map((p) => [p.memberId, p]))
+  const states = tasks.map((task) => ({ task, assignees: activeAssignees(task, activeSet), today: todayState(task, tz, now, window) }))
+  const progress = new Map(memberProgress(tasks, members, tz, now, window).map((p) => [p.memberId, p]))
 
   const columns: Array<WallColumn<T>> = active.map((m) => {
     const p = progress.get(m.id)!
@@ -139,7 +142,7 @@ export function wallTapRoute(input: WallTapInput): WallTap {
   return { kind: 'sheet', preselectId: columnMemberId }
 }
 
-/** VoiceOver label of a chore on the wall: "Take out bins, 2 stars, not done. Double tap to mark done". */
+/** VoiceOver label of a chore on the wall: "Take out bins, Ann, 2 stars, not done". */
 export function wallItemLabel(title: string, starValue: number, done: boolean, columnName: string): string {
   const stars = Math.max(0, Math.floor(starValue || 0))
   const state = done ? 'done today' : 'not done'
@@ -147,8 +150,45 @@ export function wallItemLabel(title: string, starValue: number, done: boolean, c
 }
 
 
+/** VoiceOver hint of a chore on the wall: what a double tap does, which depends on the route. */
+export function wallTapHint(route: WallTap): string | undefined {
+  if (route.kind === 'complete') return 'Double tap to mark done'
+  if (route.kind === 'sheet') return 'Double tap to choose who did it. A security PIN may be needed'
+  return undefined
+}
+
+/**
+ * One completion per key at a time. A second tap on a chore whose completion is
+ * still running is dropped; taps on other chores are not (so one slow
+ * completion never blocks the rest of the wall).
+ */
+export function createInFlight(): {
+  /** Runs `run` unless `key` is running; returns false when it was dropped. The key is freed when `run` settles. */
+  start(key: string, run: () => Promise<unknown>, onError: (error: unknown) => void): boolean
+  has(key: string): boolean
+} {
+  const keys = new Set<string>()
+  return {
+    has: (key) => keys.has(key),
+    start(key, run, onError) {
+      if (keys.has(key)) return false
+      keys.add(key)
+      let p: Promise<unknown>
+      try {
+        p = run()
+      } catch (error) {
+        keys.delete(key)
+        onError(error)
+        return true
+      }
+      p.catch(onError).finally(() => keys.delete(key))
+      return true
+    },
+  }
+}
+
 /** Narrowest and widest a wall column gets: wide enough for a chore title and a big checkbox, never a banner. */
-export const WALL_COLUMN_MIN_WIDTH = 260
+export const WALL_COLUMN_MIN_WIDTH = 240
 export const WALL_COLUMN_MAX_WIDTH = 460
 
 /**
