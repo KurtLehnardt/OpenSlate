@@ -154,6 +154,11 @@ export default function MoreScreen() {
           subtitle: 'Idle clock, timeout, hours',
           route: '/settings/screensaver',
         },
+        {
+          label: 'Sleep mode',
+          subtitle: 'Bedtime and wake time',
+          route: '/settings/sleep',
+        },
       ],
     },
     {

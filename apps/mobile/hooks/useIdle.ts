@@ -6,6 +6,7 @@ import { createIdleStore, type IdleSnapshot, type IdleStore } from '../lib/scree
 import { isWithinAllowedHours } from '../lib/screensaver/hours'
 import { keyboardFrameVisible } from '../lib/screensaver/keyboard'
 import { presentation } from '../lib/screensaver/presented'
+import { keepAwakeDecision } from '../lib/screensaver/sleep-state'
 import { idleTimeoutMs, type ScreensaverSettings } from '../lib/screensaver/settings'
 
 /** The expo-keep-awake tag: ours only, so other users of the module are not switched off by us. */
@@ -29,8 +30,11 @@ export interface UseIdle extends IdleSnapshot {
  * The store is created once; the current settings and zone are read through a
  * ref on every event, so a settings change applies on the next tick with no
  * restart and without losing the countdown.
+ *
+ * `sleeping` is display sleep mode (#174): while its dark overlay is up the
+ * screen is NOT held on, so iOS Auto-Lock can turn it off.
  */
-export function useIdle(settings: ScreensaverSettings, tz: string): UseIdle {
+export function useIdle(settings: ScreensaverSettings, tz: string, sleeping = false): UseIdle {
   const configRef = useRef({ settings, tz })
   configRef.current = { settings, tz }
 
@@ -89,7 +93,7 @@ export function useIdle(settings: ScreensaverSettings, tz: string): UseIdle {
 
   // Hold the screen on only while the store says so: screensaver enabled, app in the foreground and nothing
   // presented (a presented sheet means normal Auto-Lock). The allowed hours do not matter, only the overlay's.
-  const keepAwake = snapshot.keepAwake
+  const keepAwake = keepAwakeDecision({ idleKeepAwake: snapshot.keepAwake, asleep: sleeping })
   useEffect(() => {
     if (!keepAwake) return
     activateKeepAwakeAsync(KEEP_AWAKE_TAG).catch((err) => logError('screensaver', err, { op: 'keep-awake-on' }))

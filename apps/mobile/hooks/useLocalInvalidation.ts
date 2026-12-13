@@ -47,7 +47,7 @@ export const LOCAL_TABLE_QUERY_KEYS: Readonly<Record<string, readonly string[]>>
   members: ['events', 'event', 'tasks', 'task', 'task-completions', 'star-balances', 'rewards', 'reward-redemptions'],
   notification_prefs: ['notification-prefs'],
   // kv also feeds HouseholdContext (HOUSEHOLD_CONTEXT_TABLES); this key is the screensaver settings (device-local).
-  kv: ['screensaver-settings', 'time-format'],
+  kv: ['screensaver-settings', 'sleep-settings', 'time-format'],
   pantry_items: ['pantry'],
   // Schema v4 member sets: read as part of events and tasks.
   event_members: ['events', 'event'],

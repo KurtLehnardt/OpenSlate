@@ -52,6 +52,12 @@ export const KV_KEYS = {
    */
   screensaverSettings: 'screensaver.settings',
   /**
+   * Display sleep mode: one JSON object (lib/screensaver/sleep-window.ts) with the on/off switch,
+   * bedtime, wake time and weekdays. Device preference (each wall iPad decides for itself);
+   * not in BACKUP_KV_KEYS.
+   */
+  sleepSettings: 'sleep.settings',
+  /**
    * How times are shown: 'auto' | '12h' | '24h' (lib/dates.ts TimeFormatPreference).
    * In BACKUP_KV_KEYS, so a restored iPad keeps the household's choice. Absent means 'auto'.
    */
