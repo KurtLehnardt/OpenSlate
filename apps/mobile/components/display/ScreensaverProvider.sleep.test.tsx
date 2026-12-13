@@ -47,6 +47,7 @@ vi.mock('./SleepOverlay', () => ({
 const { ScreensaverProvider } = await import('./ScreensaverProvider')
 const { usePresented } = await import('../../hooks/usePresented')
 const { presentation } = await import('../../lib/screensaver/presented')
+const { sleepControl } = await import('../../lib/screensaver/sleep-control')
 
 /** A stand-in for a sheet or Modal: registers with the gate while open. */
 function Sheet({ open }: { open: boolean }) {
@@ -172,6 +173,33 @@ describe('keep-awake through a night', () => {
     m.rerender(tree())
     elapse(2000)
     expect(visible('sleep')).toBe(false)
+  })
+})
+
+describe('a notification tap at night', () => {
+  it('starts a temporary wake like a tap, so the screen does not go dark again after the hand-off', () => {
+    m = mount(tree())
+    elapseTo(BEDTIME)
+    expect(visible('sleep')).toBe(true)
+    expect(state.keepAwake).toEqual({ activate: 1, deactivate: 1 })
+    // What app/_layout.tsx does for a tap: wake, then ask to present the target.
+    const ran = vi.fn()
+    m.act(() => {
+      sleepControl.wake()
+      presentation.requestPresent(ran)
+    })
+    elapse(1500)
+    expect(ran).toHaveBeenCalledOnce()
+    expect(visible('sleep')).toBe(false)
+    expect(state.keepAwake).toEqual({ activate: 2, deactivate: 1 })
+    // Past the 3 s the overlay would have waited, and well inside the idle time: still awake.
+    elapse(10_000)
+    expect(visible('sleep')).toBe(false)
+    elapse(100_000)
+    expect(visible('sleep')).toBe(false)
+    // Idle for the screensaver's idle time (2 minutes): dark again.
+    elapse(30_000)
+    expect(visible('sleep')).toBe(true)
   })
 })
 

@@ -16,6 +16,7 @@ import { ErrorBoundary } from '../components/ErrorBoundary'
 import { PinPromptHost } from '../components/PinPromptHost'
 import { ScreensaverProvider } from '../components/display/ScreensaverProvider'
 import { presentation } from '../lib/screensaver/presented'
+import { sleepControl } from '../lib/screensaver/sleep-control'
 import { MemberPickerSheet } from '../components/household/MemberPickerSheet'
 import { needsMemberPicker } from '../lib/household/current-member'
 import { logError, logWarn } from '../lib/logger'
@@ -123,6 +124,8 @@ function RootLayoutInner() {
     const responseListener = Notifications.addNotificationResponseReceivedListener((response) => {
       if (!readyRef.current) return
       const target = routeTap(response)
+      // Someone tapped a notification: if the screen is dark for the night, wake it as a tap on it would.
+      sleepControl.wake()
       // A deep link can open a modal route, which iOS refuses while the screensaver overlay is up: that
       // request takes the overlay down first and navigates after it is gone.
       if (target) presentation.requestPresent(() => router.push(target as never))
@@ -142,7 +145,11 @@ function RootLayoutInner() {
     try {
       const target = routeTap(Notifications.getLastNotificationResponse())
       Notifications.clearLastNotificationResponse()
-      if (target) presentation.requestPresent(() => router.push(target as never))
+      // The app was opened by a notification tap: wake the dark screen like a tap on it (it would be dark again in 3 s).
+      if (target) {
+        sleepControl.wake()
+        presentation.requestPresent(() => router.push(target as never))
+      }
     } catch (err) {
       logError('notifications', err, { step: 'cold-start-response' })
     }

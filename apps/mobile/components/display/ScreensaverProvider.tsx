@@ -8,6 +8,7 @@ import { useSleepMode } from '../../hooks/useSleepMode'
 import { useSleepOverlay } from '../../hooks/useSleepOverlay'
 import { overlayWiring } from '../../lib/screensaver/overlay'
 import { isModalRoute, presentation } from '../../lib/screensaver/presented'
+import { sleepControl } from '../../lib/screensaver/sleep-control'
 import { deviceTimeZone } from '../../lib/wallclock'
 import { Screensaver } from './Screensaver'
 import { SleepOverlay } from './SleepOverlay'
@@ -53,6 +54,11 @@ export function ScreensaverProvider({ children }: { children: ReactNode }) {
   sleepPresentedRef.current = sleepPresented
   const { wake } = sleep
   const { yieldToOthers } = sleepOverlay
+  // Notification taps (app/_layout.tsx) start a temporary wake, so opening the app at night does not go dark again at once.
+  useEffect(() => {
+    sleepControl.setWakeHandler(wake)
+    return () => sleepControl.setWakeHandler(null)
+  }, [wake])
   const controls = useMemo(() => ({ preview: idle.preview }), [idle.preview])
   const wiring = overlayWiring(idle)
 

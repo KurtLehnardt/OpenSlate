@@ -52,9 +52,9 @@ export const KV_KEYS = {
    */
   screensaverSettings: 'screensaver.settings',
   /**
-   * Display sleep mode extras: a JSON object with the weekdays and the dim clock
-   * (lib/screensaver/sleep-window.ts SleepExtras). Bedtime and wake time are the
-   * household's sleep_start / sleep_end columns. In BACKUP_KV_KEYS.
+   * Display sleep mode extras: a JSON object with the weekdays, the dim clock and the last bedtime and
+   * wake time (lib/screensaver/sleep-window.ts SleepExtras). The times in use are the household's
+   * sleep_start / sleep_end columns. In BACKUP_KV_KEYS.
    */
   sleepSettings: 'sleep.settings',
   /**

@@ -39,11 +39,12 @@ export async function patchSleepSettings(d: Driver, patch: SleepPatch): Promise<
   return d.tx(async (t) => {
     const households = createHouseholdsRepo(t)
     const household = await households.get()
-    const current = sleepSettingsFrom(household, await loadSleepExtras(t))
-    const plan = planSleepWrite(current, typeof patch === 'function' ? patch(current) : patch)
+    const stored = await loadSleepExtras(t)
+    const current = sleepSettingsFrom(household, stored)
+    const plan = planSleepWrite(current, typeof patch === 'function' ? patch(current) : patch, stored)
     // Without a household there is no row to hold the times: nothing to change.
     if (household && plan.columns) await households.update(plan.columns)
     if (plan.extras) await kvSet(t, KV_KEYS.sleepSettings, serializeSleepExtras(plan.extras))
-    return sleepSettingsFrom(household ? { ...household, ...plan.columns } : null, plan.extras ?? (await loadSleepExtras(t)))
+    return sleepSettingsFrom(household ? { ...household, ...plan.columns } : null, plan.extras ?? stored)
   })
 }

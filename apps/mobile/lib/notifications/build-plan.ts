@@ -34,7 +34,7 @@ export interface BuildPlanInput {
   eventRows: readonly EventRecord[]
   tasks: readonly PlanTask[]
   prefs: NotificationPrefsRecord
-  household: Pick<HouseholdRecord, 'timezone' | 'sleep_start' | 'sleep_end'>
+  household: Pick<HouseholdRecord, 'timezone'>
   now: Date
   /** How times in the text are written (the household's choice). */
   timeFormat?: TimeFormatPreference
@@ -60,7 +60,6 @@ export function buildNotificationPlan(input: BuildPlanInput): PlannedNotificatio
     prefs,
     now,
     tz,
-    household,
     timeFormat: input.timeFormat,
   })
 }

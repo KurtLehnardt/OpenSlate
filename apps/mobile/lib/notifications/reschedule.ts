@@ -21,7 +21,7 @@ import type { Scheduler } from './scheduler'
 
 export interface RescheduleInputs {
   prefs: NotificationPrefsRecord
-  household: Pick<HouseholdRecord, 'timezone' | 'sleep_start' | 'sleep_end'>
+  household: Pick<HouseholdRecord, 'timezone'>
   eventRows: readonly EventRecord[]
   tasks: readonly PlanTask[]
   timeFormat?: TimeFormatPreference

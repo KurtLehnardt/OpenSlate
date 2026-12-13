@@ -41,10 +41,36 @@ describe('sleep mode settings (households columns + kv extras)', () => {
     expect(await loadSleepSettings(db)).toEqual(saved)
   })
 
-  it('keeps no copy of the times in kv', async () => {
+  it('remembers the times in kv (in backups), next to the weekdays and the clock', async () => {
     await patchSleepSettings(db, { enabled: true, bedtime: '22:30', days: [1, 2] })
     const stored = JSON.parse((await kvGet(db, KV_KEYS.sleepSettings))!)
-    expect(stored).toEqual({ days: [1, 2], showClock: true })
+    expect(stored).toEqual({ days: [1, 2], showClock: true, bedtime: '22:30', wakeTime: '06:00' })
+  })
+
+  it('switching it off and on again starts from the times it had', async () => {
+    await patchSleepSettings(db, { enabled: true, bedtime: '22:30', wakeTime: '07:15' })
+    const off = await patchSleepSettings(db, { enabled: false })
+    expect(off).toMatchObject({ enabled: false, bedtime: '22:30', wakeTime: '07:15' })
+    expect(await loadSleepSettings(db)).toMatchObject({ enabled: false, bedtime: '22:30', wakeTime: '07:15' })
+    const on = await patchSleepSettings(db, { enabled: true })
+    expect(on).toMatchObject({ enabled: true, bedtime: '22:30', wakeTime: '07:15' })
+    const h = (await households().get())!
+    expect([h.sleep_start, h.sleep_end]).toEqual(['22:30', '07:15'])
+  })
+
+  it('remembers the times of columns that were set elsewhere (a restore) when it is switched off', async () => {
+    await households().update({ sleep_start: '20:15', sleep_end: '05:45' })
+    await patchSleepSettings(db, { enabled: false })
+    expect(await loadSleepSettings(db)).toMatchObject({ enabled: false, bedtime: '20:15', wakeTime: '05:45' })
+  })
+
+  it('a time chosen while off is what switching on writes, and writes nothing to the household until then', async () => {
+    await patchSleepSettings(db, { bedtime: '23:00' })
+    const h = (await households().get())!
+    expect([h.sleep_start, h.sleep_end]).toEqual([null, null])
+    expect(await changeLogFor()).toEqual([])
+    await patchSleepSettings(db, { enabled: true })
+    expect(await loadSleepSettings(db)).toMatchObject({ enabled: true, bedtime: '23:00', wakeTime: '06:00' })
   })
 
   it('turning it off clears both columns', async () => {
@@ -72,6 +98,7 @@ describe('sleep mode settings (households columns + kv extras)', () => {
 
   it('writes nothing when nothing changes (no change_log noise)', async () => {
     await patchSleepSettings(db, { enabled: false })
+    await patchSleepSettings(db, { bedtime: '23:00' })
     await patchSleepSettings(db, { bedtime: '23:00' })
     expect(await changeLogFor()).toEqual([])
   })

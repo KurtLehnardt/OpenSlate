@@ -23,7 +23,8 @@
  * through the households repository so change_log sees them). Sleep mode is
  * ON when both are set; switching it off clears both. The weekdays and the dim
  * clock have no column, so they are a small JSON object in kv (SleepExtras,
- * in BACKUP_KV_KEYS). The notification planner also reads sleep_start and
+ * in BACKUP_KV_KEYS). That object also remembers the last bedtime and wake
+ * time, so switching sleep mode back on starts from the times it had. The notification planner also reads sleep_start and
  * sleep_end, as the quiet hours when the notification settings have none.
  *
  * Reading stored settings never throws and never trusts the stored text:
@@ -106,19 +107,35 @@ export function normalizeSleepSettings(raw: unknown): SleepSettings {
 // Storage: households.sleep_start / sleep_end plus the kv extras.
 // ---------------------------------------------------------------------------
 
-/** The parts of sleep mode that have no households column; stored as JSON in kv. */
+/**
+ * The parts of sleep mode that have no households column; stored as JSON in kv. `bedtime` and `wakeTime` are the
+ * LAST times chosen: while sleep mode is on the columns are what counts, and these follow them; while it is off
+ * they are what the screen shows and what switching it back on writes.
+ */
 export interface SleepExtras {
   days: number[]
   showClock: boolean
+  bedtime: string
+  wakeTime: string
 }
 
-export const SLEEP_EXTRAS_DEFAULTS: Readonly<SleepExtras> = Object.freeze({ days: [...ALL_WEEKDAYS], showClock: true })
+export const SLEEP_EXTRAS_DEFAULTS: Readonly<SleepExtras> = Object.freeze({
+  days: [...ALL_WEEKDAYS],
+  showClock: true,
+  bedtime: SLEEP_DEFAULTS.bedtime,
+  wakeTime: SLEEP_DEFAULTS.wakeTime,
+})
 
 export function normalizeSleepExtras(raw: unknown): SleepExtras {
   const d = SLEEP_EXTRAS_DEFAULTS
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { days: [...d.days], showClock: d.showClock }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...d, days: [...d.days] }
   const s = raw as Record<string, unknown>
-  return { days: weekdayList(s.days), showClock: typeof s.showClock === 'boolean' ? s.showClock : d.showClock }
+  return {
+    days: weekdayList(s.days),
+    showClock: typeof s.showClock === 'boolean' ? s.showClock : d.showClock,
+    bedtime: parseHHmm(s.bedtime) !== null ? (s.bedtime as string) : d.bedtime,
+    wakeTime: parseHHmm(s.wakeTime) !== null ? (s.wakeTime as string) : d.wakeTime,
+  }
 }
 
 /** The stored text (or null for "never saved") as extras. Never throws. */
@@ -145,15 +162,15 @@ export interface SleepColumns {
 /**
  * The settings for a household row and the kv extras. On when both columns
  * hold a time; a missing household or either column empty is off, and the
- * times then show the defaults.
+ * times then show the remembered ones (the extras').
  */
 export function sleepSettingsFrom(household: Partial<SleepColumns> | null | undefined, extras: SleepExtras): SleepSettings {
   const bedtime = lenientHHmm(household?.sleep_start)
   const wakeTime = lenientHHmm(household?.sleep_end)
   return {
     enabled: bedtime !== null && wakeTime !== null,
-    bedtime: bedtime ?? SLEEP_DEFAULTS.bedtime,
-    wakeTime: wakeTime ?? SLEEP_DEFAULTS.wakeTime,
+    bedtime: bedtime ?? extras.bedtime,
+    wakeTime: wakeTime ?? extras.wakeTime,
     days: [...extras.days],
     showClock: extras.showClock,
   }
@@ -162,18 +179,27 @@ export function sleepSettingsFrom(household: Partial<SleepColumns> | null | unde
 export interface SleepStoragePatch {
   /** Set when the household columns change: both times, or both null for off. */
   columns?: SleepColumns
-  /** Set when days or showClock change. */
+  /** Set when the stored extras (weekdays, clock, remembered times) change. */
   extras?: SleepExtras
 }
+
+/** The extras that match `settings`: the weekdays, the clock and the times to remember. */
+export function extrasOf(settings: SleepSettings): SleepExtras {
+  return { days: [...settings.days], showClock: settings.showClock, bedtime: settings.bedtime, wakeTime: settings.wakeTime }
+}
+
+export const sameExtras = (a: SleepExtras, b: SleepExtras) =>
+  a.showClock === b.showClock && a.bedtime === b.bedtime && a.wakeTime === b.wakeTime && a.days.join() === b.days.join()
 
 /**
  * What to write for `patch` on top of `current`. Turning it off clears both
  * columns; turning it on, or changing a time while it is on, writes both
- * (the current value for the one not in the patch). A time change while off
- * is ignored: there is nowhere to keep it (the screen disables the pickers).
- * Nothing in the result means nothing to write.
+ * (the current value for the one not in the patch). The times are also
+ * remembered in the extras whenever they change, on or off, so a time chosen
+ * while sleep mode is off is what switching it on writes, and the times it had
+ * survive being switched off. `stored` is what the extras hold now. Nothing in the result means nothing to write.
  */
-export function planSleepWrite(current: SleepSettings, patch: Partial<SleepSettings>): SleepStoragePatch {
+export function planSleepWrite(current: SleepSettings, patch: Partial<SleepSettings>, stored: SleepExtras = extrasOf(current)): SleepStoragePatch {
   const next = normalizeSleepSettings({ ...current, ...patch })
   const out: SleepStoragePatch = {}
   if (next.enabled) {
@@ -183,9 +209,9 @@ export function planSleepWrite(current: SleepSettings, patch: Partial<SleepSetti
   } else if (current.enabled) {
     out.columns = { sleep_start: null, sleep_end: null }
   }
-  if (next.showClock !== current.showClock || next.days.join() !== current.days.join()) {
-    out.extras = { days: next.days, showClock: next.showClock }
-  }
+  // Compared with what is stored: an unchanged value writes nothing.
+  const nextExtras = extrasOf(next)
+  if (!sameExtras(nextExtras, stored)) out.extras = nextExtras
   return out
 }
 

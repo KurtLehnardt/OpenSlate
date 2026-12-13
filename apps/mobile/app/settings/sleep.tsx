@@ -70,13 +70,13 @@ export default function SleepSettingsScreen() {
         <Text style={styles.subLabel}>Hour</Text>
         <View style={styles.chipRow} accessibilityRole="radiogroup">
           {HOURS.map((h) =>
-            chip(hourLabel(h), hour === h, () => void change((cur) => ({ [field]: setTimeOfDay(cur[field], { hour: h }) })), `${field}-h-${h}`, `${title} hour`, !settings.enabled)
+            chip(hourLabel(h), hour === h, () => void change((cur) => ({ [field]: setTimeOfDay(cur[field], { hour: h }) })), `${field}-h-${h}`, `${title} hour`)
           )}
         </View>
         <Text style={[styles.subLabel, styles.spaced]}>Minutes</Text>
         <View style={styles.chipRow} accessibilityRole="radiogroup">
           {SLEEP_MINUTE_STEPS.map((m) =>
-            chip(`:${String(m).padStart(2, '0')}`, minute === m, () => void change((cur) => ({ [field]: setTimeOfDay(cur[field], { minute: m }) })), `${field}-m-${m}`, `${title} minutes`, !settings.enabled)
+            chip(`:${String(m).padStart(2, '0')}`, minute === m, () => void change((cur) => ({ [field]: setTimeOfDay(cur[field], { minute: m }) })), `${field}-m-${m}`, `${title} minutes`)
           )}
         </View>
       </>

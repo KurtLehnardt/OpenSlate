@@ -39,7 +39,7 @@
  *   - Device-specific kv keys. Only BACKUP_KV_KEYS (current_member_id, the
  *     "who am I" choice, so a restored iPad opens as the same person, and
  *     time_format, the 12-hour / 24-hour / Automatic choice, and sleep.settings,
- *     the sleep mode weekdays and dim clock; its times are household columns) are
+ *     the sleep mode weekdays, dim clock and last times; the times in use are household columns) are
  *     exported or restored. device_id (sync identity of THIS device),
  *     secure_reset_done / secure_reset_pending (THIS Keychain's state),
  *     last_backup_at (when THIS device last backed up) and backgrounded_at
