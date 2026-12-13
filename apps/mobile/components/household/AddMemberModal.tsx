@@ -1,5 +1,5 @@
 import { usePresented } from '../../hooks/usePresented'
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   View,
   Text,
@@ -10,13 +10,23 @@ import {
   StyleSheet,
   Platform,
   Alert,
+  AccessibilityInfo,
   ActivityIndicator,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { getRepos } from '../../lib/db/client'
 import { MEMBER_COLORS, nextMemberColor } from '../../lib/member-colors'
+import { eventColorOption } from '../../lib/event-colors'
 import { useHousehold, type Member } from '../../contexts/HouseholdContext'
 import { ADMIN_ACCESS_EXPIRED_MESSAGE, ADMIN_ACCESS_EXPIRED_TITLE, hasAdminAccessNow } from '../../lib/pin-guard'
+import {
+  MEMBER_EDIT_DENIED_MESSAGE,
+  MEMBER_NAME_INPUT_LIMIT,
+  MemberEditError,
+  editMember,
+  lastAdminViolation,
+  validateMemberName,
+} from '../../lib/household/edit-member'
 import { createSubmitGuard } from '../../lib/submit-guard'
 import { useAppTheme, readableOnLoose, MIN_TAP_TARGET, type Palette } from '../../theme'
 
@@ -34,15 +44,26 @@ interface AddMemberModalProps {
   onClose: () => void
   /** Called with the new member once it is stored. */
   onAdded?: (member: Member) => void
+  /**
+   * Edit this member instead of adding one (issue #168): the form opens
+   * prefilled and Save goes through editMember (lib/household/edit-member.ts),
+   * which re-checks admin access and the last-admin rule when it writes.
+   */
+  member?: Member | null
+  /** Called with the member once the edit is stored. */
+  onEdited?: (member: Member) => void
+  /** Edit mode only: false shows the role read-only (a non-admin editing themselves). Default true. */
+  canChangeRole?: boolean
 }
 
 /**
- * Adds a profile to the household on this device: a name, a colour and a
- * role. No account, invite or email is involved.
+ * Adds a profile to the household on this device, or edits one (`member`): a
+ * name, a colour and a role. No account, invite or email is involved.
  */
-export function AddMemberModal({ visible, onClose, onAdded }: AddMemberModalProps) {
+export function AddMemberModal({ visible, onClose, onAdded, member, onEdited, canChangeRole = true }: AddMemberModalProps) {
   const modalVisible = usePresented(visible)
-  const { household, members } = useHousehold()
+  const { household, members, currentMember, currentMemberStored } = useHousehold()
+  const editing = member ?? null
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
 
@@ -59,18 +80,61 @@ export function AddMemberModal({ visible, onClose, onAdded }: AddMemberModalProp
   if (visible !== wasVisible) {
     setWasVisible(visible)
     if (visible) {
-      setName('')
-      setRole('member')
-      setColor(nextMemberColor(members.map((m) => m.color)))
+      setName(editing?.name ?? '')
+      setRole(editing?.role ?? 'member')
+      setColor(editing?.color ?? nextMemberColor(members.map((m) => m.color)))
     }
   }
 
+  // Only an admin sets roles (as on the web); a new member always may pick one.
+  const roleLocked = !!editing && !canChangeRole
   const trimmed = name.trim()
-  const canSave = !!trimmed && !saving
+  // The last admin cannot be demoted: say so before Save, not after.
+  const roleProblem = editing ? lastAdminViolation(members, editing.id, role, currentMember?.id) : null
+  const nameCheck = validateMemberName(name, { skipLength: !!editing && trimmed === editing.name })
+  // Said under the field once something is typed; an empty name just keeps Save off.
+  const nameProblem = trimmed && !nameCheck.ok ? nameCheck.message : null
+  const canSave = nameCheck.ok && !saving && !roleProblem
+
+  // VoiceOver does not read text that appears on its own: say the role problem.
+  useEffect(() => {
+    if (roleProblem) AccessibilityInfo.announceForAccessibility(roleProblem)
+  }, [roleProblem])
+  // A colour from outside the palette (set on the web) stays selectable.
+  const colorChoices = editing?.color && !MEMBER_COLORS.some((c) => c.toUpperCase() === editing.color.toUpperCase())
+    ? [editing.color, ...MEMBER_COLORS]
+    : [...MEMBER_COLORS]
 
   const handleSave = () =>
     submit.run(async () => {
-      if (!canSave) return
+      if (!canSave || !nameCheck.ok) return
+      if (editing) {
+        // No pre-check here: editMember decides when it writes. A self-edit
+        // that keeps the role needs no admin access, so an expired unlock
+        // window must not block it; a role change or another member does.
+        setSaving(true)
+        try {
+          const repos = await getRepos()
+          // The gate, validation and last-admin rule run again inside editMember.
+          const saved = await editMember(
+            repos,
+            { id: editing.id, name: nameCheck.name, color, role },
+            // Only the stored profile counts as the actor, not the first-member fallback.
+            { actorId: currentMemberStored ? currentMember?.id : null }
+          )
+          onEdited?.(saved)
+          onClose()
+        } catch (err) {
+          if (err instanceof MemberEditError && err.code === 'denied') {
+            Alert.alert('Admin access needed', MEMBER_EDIT_DENIED_MESSAGE, [{ text: 'OK', onPress: onClose }])
+          } else {
+            Alert.alert('Could not save member', err instanceof Error ? err.message : 'Please try again.')
+          }
+        } finally {
+          setSaving(false)
+        }
+        return
+      }
       // Re-checked on submit (issue #96): the unlock window may have expired
       // while the form was open. No PIN prompt here: it cannot be shown over
       // this sheet, so close and ask the user to start again.
@@ -85,8 +149,8 @@ export function AddMemberModal({ visible, onClose, onAdded }: AddMemberModalProp
       setSaving(true)
       try {
         const repos = await getRepos()
-        const member = await repos.members.create({ household_id: household.id, name: trimmed, color, role })
-        onAdded?.(member)
+        const created = await repos.members.create({ household_id: household.id, name: nameCheck.name, color, role })
+        onAdded?.(created)
         onClose()
       } catch (err) {
         Alert.alert('Could not add member', err instanceof Error ? err.message : 'Please try again.')
@@ -112,19 +176,19 @@ export function AddMemberModal({ visible, onClose, onAdded }: AddMemberModalProp
           >
             <Text style={styles.cancelText}>Cancel</Text>
           </TouchableOpacity>
-          <Text style={styles.headerTitle}>Add Member</Text>
+          <Text style={styles.headerTitle} accessibilityRole="header">{editing ? 'Edit Member' : 'Add Member'}</Text>
           <TouchableOpacity
             onPress={handleSave}
             style={[styles.headerButton, styles.headerButtonRight]}
             disabled={!canSave}
             accessibilityRole="button"
-            accessibilityLabel="Add member"
+            accessibilityLabel={editing ? 'Save member' : 'Add member'}
             accessibilityState={{ disabled: !canSave, busy: saving }}
           >
             {saving ? (
               <ActivityIndicator size="small" color={accent} />
             ) : (
-              <Text style={[styles.saveText, { color: accent }, !canSave && styles.saveTextDisabled]}>Add</Text>
+              <Text style={[styles.saveText, { color: accent }, !canSave && styles.saveTextDisabled]}>{editing ? 'Save' : 'Add'}</Text>
             )}
           </TouchableOpacity>
         </View>
@@ -153,17 +217,24 @@ export function AddMemberModal({ visible, onClose, onAdded }: AddMemberModalProp
             autoCorrect={false}
             returnKeyType="done"
             onSubmitEditing={handleSave}
-            autoFocus
+            maxLength={MEMBER_NAME_INPUT_LIMIT}
+            autoFocus={!editing}
           />
+
+          {nameProblem && (
+            <Text style={[styles.fieldProblem, { color: colors.dangerText }]} accessibilityRole="alert" accessibilityLiveRegion="polite">
+              {nameProblem}
+            </Text>
+          )}
 
           <Text style={styles.label}>Colour</Text>
           <View style={styles.colorGrid}>
-            {MEMBER_COLORS.map((c) => (
+            {colorChoices.map((c) => (
               <TouchableOpacity
                 key={c}
                 style={[styles.colorSwatch, { backgroundColor: c }, color === c && styles.colorSwatchSelected]}
                 onPress={() => setColor(c)}
-                accessibilityLabel={`Colour ${c}`}
+                accessibilityLabel={eventColorOption(c) ? `Color ${eventColorOption(c)?.name}` : 'Custom color'}
                 accessibilityRole="button"
                 accessibilityState={{ selected: color === c }}
               />
@@ -176,11 +247,12 @@ export function AddMemberModal({ visible, onClose, onAdded }: AddMemberModalProp
             return (
               <TouchableOpacity
                 key={option.value}
-                style={[styles.roleRow, selected && { borderColor: accent, backgroundColor: colors.primaryLight }]}
+                style={[styles.roleRow, selected && { borderColor: accent, backgroundColor: colors.primaryLight }, roleLocked && !selected && styles.roleRowLocked]}
                 onPress={() => setRole(option.value)}
+                disabled={roleLocked}
                 accessibilityRole="radio"
                 accessibilityLabel={`${option.label}. ${option.hint}`}
-                accessibilityState={{ selected, checked: selected }}
+                accessibilityState={{ selected, checked: selected, disabled: roleLocked }}
               >
                 <Ionicons
                   name={selected ? 'radio-button-on' : 'radio-button-off'}
@@ -194,6 +266,11 @@ export function AddMemberModal({ visible, onClose, onAdded }: AddMemberModalProp
               </TouchableOpacity>
             )
           })}
+          {roleProblem && (
+            <Text style={[styles.roleProblem, { color: colors.dangerText }]} accessibilityRole="alert" accessibilityLiveRegion="polite">
+              {roleProblem}
+            </Text>
+          )}
         </ScrollView>
       </View>
     </Modal>
@@ -308,6 +385,17 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     padding: 14,
     marginBottom: 8,
     minHeight: MIN_TAP_TARGET,
+  },
+  roleRowLocked: {
+    opacity: 0.5,
+  },
+  fieldProblem: {
+    fontSize: 13,
+    marginTop: 6,
+  },
+  roleProblem: {
+    fontSize: 13,
+    marginTop: 4,
   },
   roleText: {
     flex: 1,
