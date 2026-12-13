@@ -1,5 +1,5 @@
 import { usePresented } from '../../../hooks/usePresented';
-import React, { useMemo, useRef, useState, useCallback } from 'react';
+import React, { useMemo, useRef, useState, useCallback, useEffect } from 'react';
 import {
   View,
   Text,
@@ -11,6 +11,8 @@ import {
   TextInput,
   FlatList,
   ActivityIndicator,
+  AccessibilityInfo,
+  Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -27,6 +29,10 @@ import { usePlanMeal } from '../../../hooks/mutations/useMealMutations';
 import { MealCell } from '../../../components/meals/MealCell';
 import { RecipeCard } from '../../../components/meals/RecipeCard';
 import { PlanWeekSheet } from '../../../components/meals/PlanWeekSheet';
+import { AddWeekToListSheet } from '../../../components/meals/AddWeekToListSheet';
+import { PantryToast, type ToastMessage } from '../../../components/pantry/PantryToast';
+import { useUndoWeekToList } from '../../../hooks/mutations/useWeekToList';
+import { undoSummary, type WeekAdded } from '../../../lib/meal-plan/week-groceries';
 import { householdTodayKey } from '../../../lib/dates';
 import { weekDateKeys, weekRangeLabel } from '../../../lib/meal-week';
 import { customPlanInput, planAndClose, recipePlanInput } from '../../../lib/meal-picker';
@@ -60,6 +66,37 @@ export default function MealsScreen() {
   const planMeal = usePlanMeal();
 
   const [showPlanWeek, setShowPlanWeek] = useState(false);
+  const [showWeekToList, setShowWeekToList] = useState(false);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const undoWeek = useUndoWeekToList();
+  useEffect(
+    () => () => {
+      if (toastTimer.current) clearTimeout(toastTimer.current);
+    },
+    []
+  );
+  const showToast = useCallback((next: ToastMessage) => {
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    setToast(next);
+    // Android: the toast's live region already speaks it; announcing too would read it twice.
+    if (Platform.OS !== 'android') AccessibilityInfo.announceForAccessibility(next.text);
+    toastTimer.current = setTimeout(() => setToast(null), 8000);
+  }, []);
+  const handleWeekAdded = useCallback(
+    (text: string, done: WeekAdded) => {
+      showToast({
+        text,
+        undo: () => {
+          undoWeek
+            .mutateAsync(done)
+            .then((reverted) => showToast({ text: undoSummary(done, reverted) }))
+            .catch(() => showToast({ text: 'Could not undo. Please try again.' }));
+        },
+      });
+    },
+    [showToast, undoWeek]
+  );
   const [showPicker, setShowPicker] = useState(false);
   const pickerVisible = usePresented(showPicker);
   const [pickerDate, setPickerDate] = useState('');
@@ -209,6 +246,16 @@ export default function MealsScreen() {
         <Text style={styles.generateButtonText}>Plan my week</Text>
       </TouchableOpacity>
 
+      {/* Add the week's ingredients to a shopping list: preview first, nothing written until confirmed */}
+      <TouchableOpacity
+        style={[styles.generateButton, !roomy && styles.generateButtonCompact, { backgroundColor: colors.success }]}
+        onPress={() => setShowWeekToList(true)}
+        accessibilityRole="button"
+        accessibilityLabel="Add week to shopping list"
+      >
+        <Text style={[styles.generateButtonText, { color: colors.textOnSuccess }]}>Add week to shopping list</Text>
+      </TouchableOpacity>
+
       {/* All recipes manager: search, open, edit, delete, and + New recipe live there */}
       <TouchableOpacity
         style={[styles.generateButton, !roomy && styles.generateButtonCompact, { backgroundColor: colors.purple }]}
@@ -231,6 +278,11 @@ export default function MealsScreen() {
 
       {/* Mounted only while open, so nothing from a cancelled visit survives. */}
       {showPlanWeek ? <PlanWeekSheet visible onClose={() => setShowPlanWeek(false)} startDate={startDate} /> : null}
+
+      {showWeekToList ? (
+        <AddWeekToListSheet visible onClose={() => setShowWeekToList(false)} startDate={startDate} endDate={endDate} onAdded={handleWeekAdded} />
+      ) : null}
+      <PantryToast toast={toast} onDismiss={() => setToast(null)} />
 
       {/* Meal picker modal */}
       <Modal visible={pickerVisible} animationType="slide" presentationStyle="pageSheet" onRequestClose={closePicker}>
