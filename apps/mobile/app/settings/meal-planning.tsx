@@ -24,6 +24,7 @@ import {
   DIETARY_CHOICES,
   MAX_FAMILY_SIZE,
   MIN_FAMILY_SIZE,
+  RESTRICTIONS_HINT,
   applyMealPreferencesPatch,
   cuisineLabel,
   getMealPreferences,
@@ -194,10 +195,7 @@ export default function MealPlanningSettingsScreen() {
         <Text style={styles.sectionTitle} accessibilityRole="header">
           Dietary restrictions
         </Text>
-        <Text style={styles.hint}>
-          Recipes are left out when their title or ingredients show the problem. Always check labels. Low-carb and paleo
-          can only be told from a recipe's tags, and kosher, halal and keto need the tag too.
-        </Text>
+        <Text style={styles.hint}>{RESTRICTIONS_HINT}</Text>
         <Dimmed dim={!canEdit}>
           <ChipSelect
             options={restrictionOptions}

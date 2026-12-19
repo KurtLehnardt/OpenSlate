@@ -6,6 +6,7 @@ import {
   DIETARY_CHOICES,
   MAX_CUISINES,
   MAX_CUISINE_LENGTH,
+  RESTRICTIONS_HINT,
   MealPreferencesError,
   applyMealPreferencesPatch,
   cuisineLabel,
@@ -157,6 +158,18 @@ describe('getMealPreferences: the web app keys', () => {
     expect(getMealPreferences({ ...web, meal_preferences: { dietary_restrictions: [], cuisines: [] } })).toMatchObject({ dietaryRestrictions: [], cuisines: [] })
   })
 
+  it('text in the new key that names no known restriction does not shadow a valid web key', () => {
+    const web = { meal_dietary_restrictions: ['gluten-free'] }
+    for (const junk of ['pescatarian', 'nonsense', ['bogus'], ['bogus', 5, null], '']) {
+      expect(getMealPreferences({ ...web, meal_preferences: { dietary_restrictions: junk } }).dietaryRestrictions, JSON.stringify(junk)).toEqual(['gluten-free'])
+    }
+    // An emptied list is the user clearing it, and still wins; so does a real restriction.
+    expect(getMealPreferences({ ...web, meal_preferences: { dietary_restrictions: [] } }).dietaryRestrictions).toEqual([])
+    expect(getMealPreferences({ ...web, meal_preferences: { dietary_restrictions: 'nut-free' } }).dietaryRestrictions).toEqual(['nut-free'])
+    // With no web key either, it is simply none.
+    expect(getMealPreferences({ meal_preferences: { dietary_restrictions: 'pescatarian' } }).dietaryRestrictions).toEqual([])
+  })
+
   it('malformed web values are ignored too', () => {
     const got = getMealPreferences({ meal_dietary_restrictions: { a: 1 }, meal_cuisine_preferences: { a: 1 }, meal_family_size: '5', meal_budget: 'rich' })
     expect(got).toEqual(DEFAULT_MEAL_PREFERENCES)
@@ -284,5 +297,13 @@ describe('chip labels', () => {
     for (const c of DIETARY_CHOICES) expect(restrictionOfLabel(c.label)).toBe(c.value)
     expect(restrictionOfLabel('Pescatarian')).toBeUndefined()
     expect(restrictionOfLabel('')).toBeUndefined()
+  })
+})
+
+describe('the restrictions hint', () => {
+  it('says it is best effort and to check labels', () => {
+    expect(RESTRICTIONS_HINT).toContain('Best effort')
+    expect(RESTRICTIONS_HINT).toContain('Always check labels')
+    expect(RESTRICTIONS_HINT).not.toMatch(/never planned/i)
   })
 })

@@ -3,7 +3,7 @@
  * Native, DOM, Node, database, network or AI. See README.md.
  */
 export { planMeals, DEFAULT_WEIGHTS, DEFAULT_NO_REPEAT_DAYS, NON_VARIETY_TAGS, PLANNER_VERSION } from './planner'
-export { DIETARY_RESTRICTIONS, dietaryRules, ketoBreaker, isDietaryRestriction, type DietaryRestriction, type DietaryRules } from './dietary'
+export { DIETARY_RESTRICTIONS, dietaryRules, dietBreaker, ketoBreaker, isDietaryRestriction, type DietaryRestriction, type DietaryRules } from './dietary'
 export { dietaryProblem } from './check'
 export { buildShoppingList, type ShoppingSource } from './shopping'
 export { shoppingSources, type CoverageRequest } from './coverage'

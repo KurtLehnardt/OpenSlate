@@ -122,7 +122,7 @@ describe('dietary restrictions are hard filters', () => {
 
   it('every restriction at once still never lets a violating recipe through', () => {
     const recipes: PlannerRecipe[] = [
-      { id: 'ok', title: 'Bean bowl', ingredients: ['2 cups cauliflower rice', '1 can black beans'], tags: ['dinner', 'kosher', 'halal', 'low-carb', 'keto', 'paleo'] },
+      { id: 'ok', title: 'Pepper bowl', ingredients: ['2 cups cauliflower rice', '1 can artichoke hearts'], tags: ['dinner', 'kosher', 'halal', 'low-carb', 'keto', 'paleo'] },
       { id: 'butter', title: 'Buttered cauliflower', ingredients: ['2 cups cauliflower rice', '2 tbsp butter'], tags: ['dinner', 'kosher', 'halal', 'low-carb', 'keto', 'paleo'] },
       { id: 'untagged', title: 'Plain cauliflower', ingredients: ['2 cups cauliflower rice'], tags: ['dinner'] },
     ]

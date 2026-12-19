@@ -17,9 +17,9 @@ import { PASTA_SHAPES, normalizeTag } from './analyze'
  *   dairy-free          excluded ingredient group "dairy" (butter, ghee, whey, cheeses...)
  *   nut-free            excluded groups "tree nut" and "peanut" (almond, almond flour, pesto...)
  *   gluten-free         excluded group "gluten" (flour, pasta shapes, soy sauce...)
- *   halal               the tag AND no pork, bacon, ham, lard, gelatin or cured pork in the text
- *   kosher              the tag AND the same, and no shellfish
- *   keto                the tag AND no pasta, noodles, bread, rice, sugar, potato or wheat flour in the text
+ *   halal               the tag AND no pork, bacon, ham, lard, gelatin, sausage, cured pork or alcohol in the text
+ *   kosher              the tag AND no pork, bacon, ham, lard, gelatin, sausage, shellfish, catfish, eel or rabbit in the text
+ *   keto                the tag AND no pasta, noodles, bread, rice, sugar, potato, flour, honey, syrup, oats, corn, beans or quinoa in the text
  *   low-carb, paleo     the recipe must CARRY that tag (the text cannot prove them)
  *
  * The ingredient groups reuse ALLERGEN_ALIASES and ALLERGEN_SAFE_FORMS, so "almond milk"
@@ -30,14 +30,11 @@ export type DietaryRestriction = (typeof DIETARY_RESTRICTIONS)[number]
 
 const KNOWN: ReadonlySet<string> = new Set(DIETARY_RESTRICTIONS)
 const TAG_REQUIRED: ReadonlySet<string> = new Set(['kosher', 'halal', 'low-carb', 'keto', 'paleo'])
-/** Pork and what is made from it, and gelatin (usually pork). */
-const PORK = ['pork', 'bacon', 'ham', 'lard', 'gelatin', 'gelatine', 'prosciutto', 'pancetta', 'pepperoni', 'salami', 'chorizo', 'guanciale']
 const TERMS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   'dairy-free': ['dairy'],
   'nut-free': ['tree nut', 'peanut'],
   'gluten-free': ['gluten'],
-  halal: PORK,
-  kosher: [...PORK, 'shellfish'],
+  kosher: ['shellfish'],
 })
 
 /** True for a known restriction name, in its stored form ('gluten-free'). */
@@ -61,10 +58,12 @@ export interface DietaryRules {
   scan: 'vegan' | 'vegetarian' | null
   /** Keto is on: the text is checked for high carb staples. */
   keto: boolean
+  /** Restrictions whose text is checked word by word (halal, kosher, keto), in that order. */
+  wordScans: WordScan[]
 }
 
 export function dietaryRules(input: unknown): DietaryRules {
-  const rules: DietaryRules = { restrictions: [], unknown: [], notAList: false, includeTags: [], excludeTerms: [], scan: null, keto: false }
+  const rules: DietaryRules = { restrictions: [], unknown: [], notAList: false, includeTags: [], excludeTerms: [], scan: null, keto: false, wordScans: [] }
   let list: unknown[] = []
   if (Array.isArray(input)) list = input
   else if (input !== undefined && input !== null) {
@@ -87,6 +86,7 @@ export function dietaryRules(input: unknown): DietaryRules {
   }
   rules.scan = given.has('vegan') ? 'vegan' : given.has('vegetarian') ? 'vegetarian' : null
   rules.keto = given.has('keto')
+  rules.wordScans = WORD_SCANS.filter((k) => given.has(k))
   return rules
 }
 
@@ -96,44 +96,75 @@ export function breaksVegDiet(mode: 'vegan' | 'vegetarian', title: string, ingre
   return evidence.overBudget || (mode === 'vegan' ? evidence.blocksVegan : evidence.blocksVegetarian)
 }
 
-// --- keto ---------------------------------------------------------------------------------------------------------
+// --- halal, kosher and keto: words in the text -------------------------------------------------------------------------
 
-const KETO_WORDS: ReadonlySet<string> = new Set(
-  [
-    'pasta', ...PASTA_SHAPES, 'noodle', 'bread', 'breadcrumb', 'crouton', 'panko', 'rice', 'sugar', 'potato', 'bun', 'bagel', 'tortilla', 'cracker',
-    'all purpose flour', 'wheat flour', 'white flour', 'bread flour', 'plain flour', 'self rising flour', 'cake flour', 'pastry flour',
-  ].map((w) => w.split(' ').map(singularizeWord).join(' '))
-)
-/** Low carb stand-ins that contain a keto staple word. */
-const KETO_SAFE: readonly string[][] = [
-  'cauliflower rice', 'riced cauliflower', 'broccoli rice', 'cauli rice', 'shirataki rice', 'konjac rice', 'shirataki noodle', 'konjac noodle',
-  'zucchini noodle', 'kelp noodle', 'sugar free', 'sugar snap', 'rice vinegar', 'rice wine vinegar', 'almond flour bread', 'sugar substitute',
-].map((p) => p.split(' ').map(singularizeWord))
-const maxKetoWords = Math.max(...[...KETO_WORDS].map((w) => w.split(' ').length))
+export type WordScan = 'halal' | 'kosher' | 'keto'
+const WORD_SCANS: readonly WordScan[] = ['halal', 'kosher', 'keto']
 
-function ketoTokens(text: string): string[] {
-  return (text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().match(/[a-z]+/g) ?? []).map(singularizeWord)
+/** Pork, what is made from it, and gelatin (usually pork). Sausage is left out unless qualified: "turkey sausage" cannot be told from pork. */
+const PORK = [
+  'pork', 'bacon', 'ham', 'lard', 'gelatin', 'gelatine', 'prosciutto', 'pancetta', 'pepperoni', 'salami', 'chorizo', 'guanciale', 'capicola', 'capocollo',
+  'coppa', 'soppressata', 'nduja', 'jamon', 'speck', 'carnitas', 'lardon', 'lardo', 'chicharron', 'chicharrones', 'sausage', 'kielbasa', 'bratwurst',
+  'andouille', 'mortadella', 'bologna', 'baloney', 'hot dog', 'hotdog', 'frankfurter', 'wiener', 'liverwurst', 'wurst', 'sobrasada', 'lap cheong', 'boudin',
+  'linguica', 'longaniza', 'saucisson', 'salumi', 'fatback', 'trotter', 'pig', 'hog', 'spam',
+]
+const ALCOHOL = [
+  'wine', 'mirin', 'rum', 'sake', 'bourbon', 'beer', 'ale', 'lager', 'stout', 'whiskey', 'whisky', 'vodka', 'brandy', 'cognac', 'liqueur', 'sherry', 'vermouth',
+  'marsala', 'champagne', 'prosecco', 'tequila', 'gin', 'schnapps', 'kirsch', 'amaretto',
+]
+const NOT_KOSHER = ['catfish', 'eel', 'unagi', 'anago', 'rabbit', 'hare', 'shark', 'monkfish', 'sturgeon', 'caviar', 'camel', 'horse', 'frog', 'snail', 'escargot']
+const KETO = [
+  'pasta', ...PASTA_SHAPES, 'noodle', 'bread', 'breadcrumb', 'crouton', 'panko', 'rice', 'sugar', 'potato', 'bun', 'bagel', 'tortilla', 'cracker',
+  'flour', 'honey', 'maple syrup', 'agave', 'molasses', 'oat', 'oatmeal', 'granola', 'cereal', 'corn', 'cornstarch', 'corn starch', 'cornmeal', 'bean',
+  'garbanzo', 'chickpea', 'lentil', 'quinoa', 'banana', 'ketchup', 'raisin',
+]
+
+const norm = (phrase: string): string[] => phrase.split(' ').map(singularizeWord)
+const compile = (words: readonly string[], safe: readonly string[]) => ({
+  words: new Set(words.map((w) => norm(w).join(' '))),
+  safe: safe.map(norm),
+  max: Math.max(...words.map((w) => w.split(' ').length)),
+})
+const SCANS: Readonly<Record<WordScan, ReturnType<typeof compile>>> = {
+  halal: compile([...PORK, ...ALCOHOL], ['wine vinegar', 'rice wine vinegar', 'ginger ale', 'ginger beer', 'root beer', 'non alcoholic', 'alcohol free', 'vanilla extract']),
+  kosher: compile([...PORK, ...NOT_KOSHER], []),
+  keto: compile(KETO, [
+    // Low carb stand-ins that contain a keto staple word.
+    'cauliflower rice', 'riced cauliflower', 'broccoli rice', 'cauli rice', 'shirataki rice', 'konjac rice', 'shirataki noodle', 'konjac noodle',
+    'zucchini noodle', 'kelp noodle', 'sugar free', 'sugar snap', 'rice vinegar', 'rice wine vinegar', 'sugar substitute', 'spaghetti squash', 'no sugar added',
+    'keto bread', 'keto pasta', 'keto noodle', 'keto tortilla', 'keto bun', 'keto bagel', 'keto wrap', 'keto cracker', 'low carb bread', 'low carb pasta',
+    'low carb tortilla', 'almond flour', 'coconut flour', 'flax flour', 'lupin flour', 'sunflower flour', 'hazelnut flour', 'walnut flour', 'pecan flour',
+    'peanut flour', 'soy flour', 'sesame flour', 'green bean', 'string bean', 'vanilla bean', 'coffee bean', 'cocoa bean', 'cacao bean', 'bean sprout', 'wax bean',
+    'long bean', 'haricot vert',
+  ]),
 }
 
-/** The first high carb staple a recipe's title or ingredients show (a keto recipe has none), or null. Cauliflower rice, sugar-free and the like are fine. */
-export function ketoBreaker(title: string, ingredients: readonly string[]): string | null {
+function tokensOf(text: string): string[] {
+  return (text.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().match(/[a-z]+/g) ?? []).map(singularizeWord)
+}
+
+/** The first word of the kind a recipe's title or ingredient lines show (a recipe that fits has none), or null. Safe phrases are skipped. */
+export function dietBreaker(kind: WordScan, title: string, ingredients: readonly string[]): string | null {
+  const rule = SCANS[kind]
   for (const text of [title, ...ingredients]) {
-    const t = ketoTokens(text)
+    const t = tokensOf(text)
     const skip = new Array<boolean>(t.length).fill(false)
-    for (const phrase of KETO_SAFE) {
+    for (const phrase of rule.safe) {
       for (let i = 0; i + phrase.length <= t.length; i++) {
         if (phrase.every((w, j) => t[i + j] === w)) for (let j = 0; j < phrase.length; j++) skip[i + j] = true
       }
     }
     for (let i = 0; i < t.length; i++) {
       if (skip[i]) continue
-      for (let n = Math.min(maxKetoWords, t.length - i); n >= 1; n--) {
-        const gram = t.slice(i, i + n)
-        if (gram.some((_, j) => skip[i + j])) continue
-        const joined = gram.join(' ')
-        if (KETO_WORDS.has(joined)) return joined
+      for (let n = Math.min(rule.max, t.length - i); n >= 1; n--) {
+        if (skip.slice(i, i + n).some(Boolean)) continue
+        const joined = t.slice(i, i + n).join(' ')
+        if (rule.words.has(joined)) return joined
       }
     }
   }
   return null
 }
+
+/** The first high carb staple a recipe shows, or null. Cauliflower rice, sugar-free, keto bread and the like are fine. */
+export const ketoBreaker = (title: string, ingredients: readonly string[]): string | null => dietBreaker('keto', title, ingredients)

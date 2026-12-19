@@ -100,6 +100,10 @@ export const CUISINE_CHOICES: readonly string[] = [
   'Middle Eastern',
 ]
 
+/** The line under the dietary restriction chips. Best effort, and it says so. */
+export const RESTRICTIONS_HINT =
+  'Best effort only. Recipes are left out when their title or ingredients show the problem. Always check labels. Low-carb and paleo can only be told from a recipe\'s tags, and kosher, halal and keto need the tag too.'
+
 /** Display name of a stored cuisine tag: 'middle-eastern' -> 'Middle Eastern'. */
 export const cuisineLabel = (tag: string): string =>
   tag
@@ -186,6 +190,8 @@ function lenientRestrictions(raw: unknown): DietaryRestriction[] | null {
     const name = normalizeTag(entry)
     if (isDietaryRestriction(name)) found.add(name)
   }
+  // Text that names no known restriction (an empty list is different: the user cleared it) says nothing, so the web key gets its turn.
+  if (found.size === 0 && list.length > 0) return null
   return DIETARY_RESTRICTIONS.filter((r) => found.has(r))
 }
 

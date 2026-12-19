@@ -78,6 +78,7 @@ export const NON_MEAL_TAGS: ReadonlySet<string> = new Set([
 
 const PEANUT = [
   'groundnut', 'arachis', 'satay', 'mixed nut', 'trail mix', 'pb', 'mole', 'pad thai', 'kung pao', 'gado gado', 'massaman', 'panang',
+  'snickers', "reese's pieces", "reese's", 'nutter butter', 'goober', 'goober pea', 'butterfinger', 'peanut',
 ]
 const SESAME = ['tahini', 'tahina', 'benne', 'hummus', "za'atar", 'zaatar', 'halva', 'halvah', 'gomasio', 'sesame oil']
 const DAIRY = [
@@ -90,6 +91,11 @@ const DAIRY = [
   'tzatziki', 'raita', 'havarti', 'fontina', 'muenster', 'jarlsberg', 'edam', 'taleggio', 'grana padano', 'neufchatel', 'boursin', 'roquefort',
   'chevre', 'fromage', 'mizithra', 'cheesecake', 'buttercream', 'butterscotch', 'milkshake', 'gelato', 'lassi', 'condensed milk', 'panna cotta',
   'gratin', 'ranch', 'curd', 'creme', 'creamer',
+  // Sauces, sweets and dishes made with dairy that do not name it.
+  'white chocolate', 'pesto', 'caesar', 'caesar dressing', 'hollandaise', 'bearnaise', 'béarnaise', 'beurre blanc', 'beurre', 'mornay', 'eggnog', 'sherbet',
+  'cool whip', 'whipped topping', 'cajeta', 'dahi', 'khoya', 'khoa', 'malai', 'oaxaca', 'comte', 'comté', 'raclette', 'carbonara', 'tikka masala',
+  'butter chicken', 'makhani', 'korma', 'kheer', 'rasmalai', 'kulfi', 'gulab jamun', 'caramel', 'fudge', 'kraft singles', 'poutine', 'fondue', 'ganache',
+  'tiramisu', 'quiche', 'cannoli', 'souffle', 'milk powder', 'dry milk', 'clotted cream', 'american cheese',
 ]
 /** Pasta, noodle and dumpling shapes that never say "pasta" (gluten, and high carb for keto). */
 export const PASTA_SHAPES: readonly string[] = [
@@ -114,8 +120,14 @@ const GLUTEN = [
   'puri', 'poori', 'bannock', 'stuffing', 'breading', 'breaded', 'battered', 'pizza', 'calzone', 'stromboli', 'empanada', 'pierogi', 'gyoza',
   'potsticker', 'samosa', 'strudel', 'danish', 'eclair', 'profiterole', 'shortbread', 'gingersnap', 'beignet', 'churro', 'cannoli', 'crumpet',
   'pumpernickel', 'rusk', 'zwieback', 'wafer', 'brownie', 'granola', 'cereal', 'roux', 'gravy', 'oyster sauce', 'oat', 'oatmeal', 'bechamel', 'bulgar',
+  // Sauces, drinks and foods made with wheat, barley or malt that do not name it.
+  'gochujang', 'ponzu', 'shoyu', 'stout', 'ale', 'lager', 'porter', 'malted', 'malted milk', 'somen', 'lavash', 'biscotti', 'ladyfinger', 'savoiardi',
+  'bisquick', 'tonkatsu', 'black bean sauce', 'bao', 'baozi', 'mantou', 'tabbouleh', 'tabouleh', 'kibbeh', 'panzanella', 'gnudi', 'cheerios', 'crispbread',
+  'licorice', 'liquorice', 'corn flake', 'rice krispies', 'muesli', 'shredded wheat', 'toast', 'tiramisu', 'streusel', 'cobbler', 'crumble', 'stollen',
+  'panettone', 'babka', 'blini', 'dim sum', 'shumai', 'siu mai', 'xiaolongbao', 'imitation crab', 'kvass',
 ]
-const EGG = ['mayonnaise', 'mayo', 'aioli', 'meringue', 'hollandaise', 'custard', 'eggnog', 'souffle', 'quiche', 'frittata', 'omelet', 'omelette']
+const EGG = ['mayonnaise', 'mayo', 'aioli', 'meringue', 'hollandaise', 'custard', 'eggnog', 'souffle', 'quiche', 'frittata', 'omelet', 'omelette',
+  'brioche', 'challah', 'ladyfinger', 'savoiardi', 'bearnaise', 'béarnaise', 'carbonara', 'caesar dressing', 'pavlova', 'tiramisu', 'macaron', 'macaroon']
 const SHELLFISH = [
   'shrimp', 'prawn', 'crab', 'lobster', 'scallop', 'crayfish', 'langoustine', 'scampi', 'crawfish', 'mussel', 'clam', 'oyster', 'squid',
   'calamari', 'octopus', 'abalone', 'cockle', 'krill', 'seafood',
@@ -125,6 +137,8 @@ const TREE_NUT = [
   'nutella', 'frangipane', 'pesto', 'baklava', 'nougat', 'amaretto', 'filbert', 'gianduja',
   'amaretti', 'macaron', 'macaroon', 'romesco', 'dukkah', 'orgeat', 'pinoli', 'pignoli', 'pinon', 'mole', 'torrone', 'linzer', 'frangelico', 'nocino',
   'marcona', 'gianduia', 'trail mix',
+  'muhammara', 'nogada', 'waldorf', 'picada', 'financier', 'amandine', 'almondine', 'turron', 'turrón', 'duqqa', 'tarator', 'snickers', 'nutter butter',
+  'mandelbrot', 'florentine', 'korma', 'rocky road', 'toblerone', 'ferrero rocher', 'bakewell', 'mazapan', 'stollen', 'kinder bueno',
 ]
 const FISH = [
   'salmon', 'tuna', 'cod', 'anchovy', 'sardine', 'tilapia', 'halibut', 'trout', 'mackerel', 'haddock', 'fish sauce', 'worcestershire',
@@ -207,7 +221,7 @@ export const ALLERGEN_SAFE_FORMS: Readonly<Record<string, { free: readonly strin
   dairy: {
     free: ['dairy', 'milk'],
     phrases: [
-      ...product(['coconut', 'oat', 'almond', 'soy', 'soya', 'rice', 'cashew', 'hemp', 'pea', 'hazelnut', 'macadamia', 'flax'], ['milk', 'cream', 'yogurt', 'yoghurt', 'cheese', 'butter']),
+      ...product(['vegan', 'coconut', 'oat', 'almond', 'soy', 'soya', 'rice', 'cashew', 'hemp', 'pea', 'hazelnut', 'macadamia', 'flax'], ['milk', 'cream', 'yogurt', 'yoghurt', 'cheese', 'butter']),
       ...product(['peanut', 'nut', 'cocoa', 'shea', 'apple', 'sunflower', 'seed', 'sesame'], ['butter']),
       'cream of tartar', 'cream of coconut', 'butter bean', 'butter lettuce', 'swiss chard',
     ],
@@ -215,14 +229,17 @@ export const ALLERGEN_SAFE_FORMS: Readonly<Record<string, { free: readonly strin
   gluten: {
     // Not 'wheat': "wheat-free" rye bread and "wheat free" spelt flour still contain gluten.
     free: ['gluten'],
-    phrases: product(
+    phrases: [
+      'spaghetti squash', 'ginger ale', 'ginger beer',
+      ...product(
       ['rice', 'corn', 'almond', 'coconut', 'chickpea', 'tapioca', 'cassava', 'millet', 'sorghum', 'quinoa', 'lentil', 'glass', 'shirataki', 'konjac', 'sweet potato'],
       ['noodle', 'pasta', 'flour', 'cake', 'cracker', 'tortilla'],
     ),
+    ],
   },
   egg: { free: ['egg'], phrases: [] },
   shellfish: { free: ['shellfish'], phrases: [] },
-  'tree nut': { free: ['nut'], phrases: [] },
+  'tree nut': { free: ['nut'], phrases: ['water chestnut'] },
   fish: { free: ['fish'], phrases: [] },
   soy: { free: ['soy', 'soya'], phrases: [] },
 })

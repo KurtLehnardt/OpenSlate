@@ -1,5 +1,5 @@
 import { createAnalyzer, exclusionTerm, NON_MEAL_TAGS, normalizeTag, type AnalyzedRecipe, type ExclusionTerm } from './analyze'
-import { breaksVegDiet, dietaryRules, ketoBreaker } from './dietary'
+import { breaksVegDiet, dietaryRules, dietBreaker } from './dietary'
 import { dateRange, dayNumber, isWeekday, MAX_PLAN_DAYS } from './dates'
 import { keyedRandom } from './rng'
 import { buildShoppingList, type ShoppingSource } from './shopping'
@@ -306,7 +306,8 @@ function plan(input: PlanInput): MealPlan {
     const a = analyzer.analyzeRecipe(recipe)
     let staticFail: Fail | null = null
     let reason = ''
-    let ketoWord: string | null = null
+    let found: string | null = null
+    let foundKind = ''
     if (excludeIds.has(id)) {
       staticFail = 'excluded_id'
       reason = 'Excluded by you'
@@ -322,9 +323,15 @@ function plan(input: PlanInput): MealPlan {
       } else if (diet.scan !== null && breaksVegDiet(diet.scan, typeof recipe.title === 'string' ? recipe.title : '', recipeLines(recipe))) {
         staticFail = 'dietary_restriction'
         reason = `Not ${diet.scan}`
-      } else if (diet.keto && (ketoWord = ketoBreaker(typeof recipe.title === 'string' ? recipe.title : '', recipeLines(recipe))) !== null) {
+      } else if (
+        diet.wordScans.some((kind) => {
+          found = dietBreaker(kind, typeof recipe.title === 'string' ? recipe.title : '', recipeLines(recipe))
+          if (found !== null) foundKind = kind
+          return found !== null
+        })
+      ) {
         staticFail = 'dietary_restriction'
-        reason = `Not keto (has ${ketoWord})`
+        reason = `Not ${foundKind} (has ${found})`
       } else {
         const hit = analyzer.findExcluded(a, excludeTerms)
         if (hit) {
