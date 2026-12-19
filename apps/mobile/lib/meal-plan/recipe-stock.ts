@@ -32,7 +32,9 @@ export interface LineStock {
 
 export interface RecipeStock {
   lines: ReadonlyMap<string, LineStock>
+  /** Ingredient entries of the recipe in the pantry (or covered by a staple). */
   inPantry: number
+  /** Ingredient entries of the recipe that are missing. */
   missing: number
 }
 
@@ -72,13 +74,15 @@ export function markRecipeStock(input: {
     const staple = staples.some((s) => pantryCoversIngredient(s, m.line))
     lines.set(m.line, staple ? { line: m.line, status: 'in_pantry', via: 'staple' } : { line: m.line, status: 'missing' })
   }
-  let inPantry = 0
-  let miss = 0
-  for (const l of lines.values()) {
-    if (l.status === 'in_pantry') inPantry++
-    else miss++
+  // Count per ingredient ENTRY, not per distinct text: two "2 eggs" lines are two ingredients.
+  const stock: RecipeStock = { lines, inPantry: 0, missing: 0 }
+  const entries: readonly unknown[] = Array.isArray(input.recipe.ingredients) ? input.recipe.ingredients : []
+  for (const entry of entries) {
+    const mark = stockOfIngredient(stock, entry)
+    if (mark?.status === 'in_pantry') stock.inPantry++
+    else if (mark?.status === 'missing') stock.missing++
   }
-  return { lines, inPantry, missing: miss }
+  return stock
 }
 
 /** The mark of one stored ingredient: missing when any of its lines is, in the pantry when all marked ones are, null for none. */
@@ -91,9 +95,10 @@ export function stockOfIngredient(stock: RecipeStock, entry: unknown): LineStock
   return marks.find((m) => m.status === 'missing') ?? marks[0]
 }
 
-/** The screen reader word for a mark, never colour alone. */
-export function stockLabel(status: StockStatus): 'in pantry' | 'missing' {
-  return status === 'in_pantry' ? 'in pantry' : 'missing'
+/** The word for a mark, for the screen reader and the screen: never colour alone. A staple is called a staple. */
+export function stockLabel(mark: Pick<LineStock, 'status' | 'via'>): 'in pantry' | 'missing' | 'staple' {
+  if (mark.status === 'missing') return 'missing'
+  return mark.via === 'staple' ? 'staple' : 'in pantry'
 }
 
 export type RecipeGroceriesError = WeekGroceriesError | { code: 'household_missing' | 'recipe_missing'; message: string }

@@ -81,9 +81,26 @@ describe('marking in stock and missing', () => {
     expect(markRecipeStock({ recipe: { ...recipe(), ingredients: null as never }, pantry: [] }).lines.size).toBe(0)
   })
 
-  it('has a screen reader word that is not a colour', () => {
-    expect(stockLabel('in_pantry')).toBe('in pantry')
-    expect(stockLabel('missing')).toBe('missing')
+  it('counts per ingredient entry, so two identical lines are two', () => {
+    const eggs = [stored('eggs', '2'), stored('eggs', '2'), stored('flour', '1', 'cup')]
+    const none = markRecipeStock({ recipe: recipe(...eggs), pantry: [] })
+    expect(none).toMatchObject({ inPantry: 0, missing: 3 })
+    const some = markRecipeStock({ recipe: recipe(...eggs), pantry: [{ name: 'eggs' }] })
+    expect(some).toMatchObject({ inPantry: 2, missing: 1 })
+  })
+
+  it('treats "salt to taste" as a required line: missing unless the pantry or a staple has salt', () => {
+    const salt = 'salt to taste'
+    expect(statusOf(markRecipeStock({ recipe: recipe(salt), pantry: [] }), salt)).toBe('missing')
+    expect(statusOf(markRecipeStock({ recipe: recipe(salt), pantry: [{ name: 'salt' }] }), salt)).toBe('in_pantry')
+    expect(stockOfIngredient(markRecipeStock({ recipe: recipe(salt), pantry: [], staples: ['salt'] }), salt)).toMatchObject({ status: 'in_pantry', via: 'staple' })
+  })
+
+  it('has a word that is not a colour: in pantry, missing, or staple', () => {
+    expect(stockLabel({ status: 'in_pantry', via: 'pantry' })).toBe('in pantry')
+    expect(stockLabel({ status: 'in_pantry' })).toBe('in pantry')
+    expect(stockLabel({ status: 'in_pantry', via: 'staple' })).toBe('staple')
+    expect(stockLabel({ status: 'missing' })).toBe('missing')
   })
 })
 

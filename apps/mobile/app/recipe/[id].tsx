@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -7,8 +7,6 @@ import {
   StyleSheet,
   Alert,
   ActivityIndicator,
-  AccessibilityInfo,
-  Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
@@ -17,7 +15,7 @@ import { getRepos } from '../../lib/db/client';
 import { useDeleteRecipe } from '../../hooks/mutations/useMealMutations';
 import { useListsQuery } from '../../hooks/queries/useListsQuery';
 import { useHousehold } from '../../contexts/HouseholdContext';
-import { useAppTheme, type Palette } from '../../theme';
+import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme';
 import { useContentStyle } from '../../components/layout/ScreenContainer';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
 import { sidePadding } from '../../lib/layout';
@@ -28,13 +26,12 @@ import { isValidSourceUrl, sourceUrlHost } from '../../lib/recipe-source-url';
 import { openSourceUrl } from '../../lib/open-source-url';
 import { RecipeImage } from '../../components/recipes/RecipeImage';
 import { AddMissingToListSheet } from '../../components/recipes/AddMissingToListSheet';
-import { PantryToast, type ToastMessage } from '../../components/pantry/PantryToast';
+import { PantryToast } from '../../components/pantry/PantryToast';
 import { usePantryQuery } from '../../hooks/queries/usePantryQuery';
-import { useUndoWeekToList } from '../../hooks/mutations/useWeekToList';
+import { useAddedToast } from '../../hooks/useAddedToast';
 import { householdTodayKey } from '../../lib/dates';
 import { markRecipeStock, stockLabel, stockOfIngredient } from '../../lib/meal-plan/recipe-stock';
 import { effectiveStaples, resolveMealPlanSettings } from '../../lib/meal-plan/settings';
-import { undoSummary, type WeekAdded } from '../../lib/meal-plan/week-groceries';
 
 export default function RecipeDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -51,9 +48,7 @@ export default function RecipeDetailScreen() {
   const [addingToList, setAddingToList] = useState(false);
   const { data: pantry } = usePantryQuery();
   const [showMissing, setShowMissing] = useState(false);
-  const [toast, setToast] = useState<ToastMessage | null>(null);
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const undoAdd = useUndoWeekToList();
+  const { toast, dismiss: dismissToast, onAdded: handleMissingAdded } = useAddedToast();
 
   const { data: recipe, isLoading } = useQuery({
     queryKey: ['recipe', id],
@@ -64,34 +59,6 @@ export default function RecipeDetailScreen() {
     },
     enabled: !!id,
   });
-
-  useEffect(
-    () => () => {
-      if (toastTimer.current) clearTimeout(toastTimer.current);
-    },
-    []
-  );
-  const showToast = useCallback((next: ToastMessage) => {
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    setToast(next);
-    // Android: the toast's live region already speaks it; announcing too would read it twice.
-    if (Platform.OS !== 'android') AccessibilityInfo.announceForAccessibility(next.text);
-    toastTimer.current = setTimeout(() => setToast(null), 8000);
-  }, []);
-  const handleMissingAdded = useCallback(
-    (text: string, done: WeekAdded) => {
-      showToast({
-        text,
-        undo: () => {
-          undoAdd
-            .mutateAsync(done)
-            .then((reverted) => showToast({ text: undoSummary(done, reverted) }))
-            .catch(() => showToast({ text: 'Could not undo. Please try again.' }));
-        },
-      });
-    },
-    [showToast, undoAdd]
-  );
 
   // In stock or missing for each ingredient: the same pantry and staples rule the week-to-list sheet uses.
   const todayKey = householdTodayKey(timezone);
@@ -341,7 +308,7 @@ export default function RecipeDetailScreen() {
                   key={idx}
                   style={styles.ingredientRow}
                   accessible={!!mark}
-                  accessibilityLabel={mark ? `${text}, ${stockLabel(mark.status)}` : undefined}
+                  accessibilityLabel={mark ? `${text}, ${stockLabel(mark)}` : undefined}
                 >
                   {mark ? (
                     // An icon and a word, so the state never rests on colour alone.
@@ -360,7 +327,7 @@ export default function RecipeDetailScreen() {
                     <Text
                       style={[styles.stockWord, { color: mark.status === 'in_pantry' ? colors.successText : colors.dangerText }]}
                     >
-                      {mark.status === 'in_pantry' ? 'In pantry' : 'Missing'}
+                      {stockLabel(mark).replace(/^./, (c) => c.toUpperCase())}
                     </Text>
                   ) : null}
                 </View>
@@ -417,7 +384,7 @@ export default function RecipeDetailScreen() {
         recipeId={recipe.id}
         onAdded={handleMissingAdded}
       />
-      <PantryToast toast={toast} onDismiss={() => setToast(null)} />
+      <PantryToast toast={toast} onDismiss={dismissToast} />
     </View>
   );
 }
@@ -494,7 +461,7 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   sourceRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 44,
+    minHeight: MIN_TAP_TARGET,
     marginBottom: 8,
   },
   sourceLabel: {
@@ -565,7 +532,7 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   deleteButton: {
     paddingHorizontal: 12,
     paddingVertical: 6,
-    minHeight: 44,
+    minHeight: MIN_TAP_TARGET,
     justifyContent: 'center',
   },
   headerActions: {
@@ -594,8 +561,8 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     color: colors.textSecondary,
   },
   linkButton: {
-    minHeight: 44,
-    minWidth: 44,
+    minHeight: MIN_TAP_TARGET,
+    minWidth: MIN_TAP_TARGET,
     justifyContent: 'center',
   },
   linkText: {
