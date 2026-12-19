@@ -1,4 +1,5 @@
 import { createAnalyzer, exclusionTerm, NON_MEAL_TAGS, normalizeTag, type AnalyzedRecipe, type ExclusionTerm } from './analyze'
+import { breaksVegDiet, dietaryRules, dietBreaker } from './dietary'
 import { dateRange, dayNumber, isWeekday, MAX_PLAN_DAYS } from './dates'
 import { keyedRandom } from './rng'
 import { buildShoppingList, type ShoppingSource } from './shopping'
@@ -17,7 +18,7 @@ import {
 } from './types'
 
 /** Bumps when scoring or output semantics change. */
-export const PLANNER_VERSION = 2
+export const PLANNER_VERSION = 3
 
 /**
  * Default scoring weights. A candidate's score is the sum of:
@@ -35,6 +36,7 @@ export const PLANNER_VERSION = 2
  *   sharedPerishables +0.4 x min(1, n / 2), where n is the number of perishable ingredients
  *                     (fresh herbs, dairy, fresh produce) the pantry lacks that a meal planned
  *                     within 6 days also lacks: one purchase serves both
+ *   cuisine     +0.75 when the recipe carries one of `preferredCuisines` as a tag (soft; 0 when none are set)
  *   jitter      +0 to 0.2, seeded and keyed by (seed, date, slot, recipe id)
  *
  * The slot then takes a seeded weighted draw among the 3 best scores, with
@@ -50,6 +52,7 @@ export const DEFAULT_WEIGHTS: Readonly<ScoreWeights> = Object.freeze({
   tagRepeat: 1,
   sharedPerishables: 0.4,
   sharedPerishableDays: 6,
+  cuisine: 0.75,
   jitter: 0.2,
   topPicks: 3,
   pickEpsilon: 0.1,
@@ -66,7 +69,7 @@ export const NON_VARIETY_TAGS: ReadonlySet<string> = new Set([
   'paleo', 'halal', 'kosher', 'healthy', 'quick', 'easy', 'kid-friendly', 'budget', 'meal-prep',
 ])
 
-type Fail = 'excluded_id' | 'tag_excluded' | 'include_tags' | 'ingredient_excluded' | 'slot_fit' | 'prep_time' | 'repeat'
+type Fail = 'excluded_id' | 'tag_excluded' | 'include_tags' | 'ingredient_excluded' | 'dietary_restriction' | 'slot_fit' | 'prep_time' | 'repeat'
 
 interface Candidate {
   a: AnalyzedRecipe
@@ -76,6 +79,8 @@ interface Candidate {
   /** Slots the recipe fits. */
   fits: Record<PlanSlot, boolean>
   varietyTags: string[]
+  /** The first preferred cuisine the recipe is tagged with, or null. */
+  cuisine: string | null
   prep: number | null
   rating: number
 }
@@ -122,6 +127,11 @@ function resolveWeights(given: Partial<ScoreWeights> | undefined, warn: (w: Plan
   return out
 }
 
+/** The ingredient lines of a recipe that are text. */
+function recipeLines(recipe: PlannerRecipe): string[] {
+  return Array.isArray(recipe.ingredients) ? recipe.ingredients.filter((l): l is string => typeof l === 'string') : []
+}
+
 function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0
 }
@@ -160,6 +170,7 @@ const FAIL_TEXT: Record<Fail, (n: number, slot: PlanSlot) => string> = {
   tag_excluded: (n) => `${n} with an excluded tag`,
   include_tags: (n) => `${n} missing a required tag`,
   ingredient_excluded: (n) => `${n} possibly containing an excluded ingredient`,
+  dietary_restriction: (n) => `${n} breaking a dietary restriction`,
   slot_fit: (n, slot) => `${n} not for ${slot}`,
   prep_time: (n) => `${n} over the weekday prep limit`,
   repeat: (n) => `${n} too recent to repeat`,
@@ -268,10 +279,15 @@ function plan(input: PlanInput): MealPlan {
   }
   const sortedIds = [...byId.keys()].sort(compare)
 
-  const includeTags = (constraints.includeTags ?? []).map(normalizeTag).filter(Boolean)
+  // Dietary restrictions are hard filters merged into the tag and ingredient constraints; vegetarian and vegan scan the text.
+  const diet = dietaryRules(constraints.dietaryRestrictions)
+  if (diet.notAList) warn({ code: 'invalid_input', message: 'constraints.dietaryRestrictions is not a list.' + (typeof constraints.dietaryRestrictions === 'string' ? ' It was read as one restriction.' : ' It was ignored.') })
+  for (const name of diet.unknown) warn({ code: 'invalid_input', message: `Unknown dietary restriction "${name}" ignored.` })
+  const includeTags = [...new Set([...(constraints.includeTags ?? []).map(normalizeTag).filter(Boolean), ...diet.includeTags])]
+  const preferredCuisines = [...new Set((Array.isArray(input.preferredCuisines) ? input.preferredCuisines : []).map(normalizeTag).filter(Boolean))].sort()
   const excludeTags = new Set((constraints.excludeTags ?? []).map(normalizeTag).filter(Boolean))
   const excludeIds = new Set(constraints.excludeRecipeIds ?? [])
-  const excludeTerms = (constraints.excludeIngredients ?? [])
+  const excludeTerms = [...(constraints.excludeIngredients ?? []), ...diet.excludeTerms]
     .filter((t): t is string => typeof t === 'string')
     .map((term) => exclusionTerm(term))
     .filter((t): t is ExclusionTerm => t !== null)
@@ -279,7 +295,8 @@ function plan(input: PlanInput): MealPlan {
     typeof constraints.maxWeekdayPrepMinutes === 'number' && Number.isFinite(constraints.maxWeekdayPrepMinutes)
       ? constraints.maxWeekdayPrepMinutes
       : null
-  const neutralTags = new Set([...NON_VARIETY_TAGS, ...includeTags])
+  // A preferred cuisine is not a variety signal: wanting italian twice in a week is not a repeat to avoid.
+  const neutralTags = new Set([...NON_VARIETY_TAGS, ...includeTags, ...preferredCuisines])
 
   const candidates: Candidate[] = []
   const candidateById = new Map<string, Candidate>()
@@ -289,6 +306,8 @@ function plan(input: PlanInput): MealPlan {
     const a = analyzer.analyzeRecipe(recipe)
     let staticFail: Fail | null = null
     let reason = ''
+    let found: string | null = null
+    let foundKind = ''
     if (excludeIds.has(id)) {
       staticFail = 'excluded_id'
       reason = 'Excluded by you'
@@ -301,6 +320,18 @@ function plan(input: PlanInput): MealPlan {
       } else if (missingTag !== undefined) {
         staticFail = 'include_tags'
         reason = `Missing the required tag "${missingTag}"`
+      } else if (diet.scan !== null && breaksVegDiet(diet.scan, typeof recipe.title === 'string' ? recipe.title : '', recipeLines(recipe))) {
+        staticFail = 'dietary_restriction'
+        reason = `Not ${diet.scan}`
+      } else if (
+        diet.wordScans.some((kind) => {
+          found = dietBreaker(kind, typeof recipe.title === 'string' ? recipe.title : '', recipeLines(recipe))
+          if (found !== null) foundKind = kind
+          return found !== null
+        })
+      ) {
+        staticFail = 'dietary_restriction'
+        reason = `Not ${foundKind} (has ${found})`
       } else {
         const hit = analyzer.findExcluded(a, excludeTerms)
         if (hit) {
@@ -317,6 +348,7 @@ function plan(input: PlanInput): MealPlan {
       staticFail,
       fits: enforceSlotFit ? fitsSlots(a.tags) : { breakfast: true, lunch: true, dinner: true, snack: true },
       varietyTags: [...a.tags].filter((t) => !neutralTags.has(t)),
+      cuisine: preferredCuisines.find((cu) => a.tags.has(cu)) ?? null,
       prep: typeof recipe.prepMinutes === 'number' && Number.isFinite(recipe.prepMinutes) ? recipe.prepMinutes : null,
       rating,
     }
@@ -505,12 +537,13 @@ function plan(input: PlanInput): MealPlan {
           }
         }
         const sharedPerishables = weights.sharedPerishables * Math.min(1, shared / 2)
+        const cuisine = c.cuisine !== null ? weights.cuisine : 0
         const jitter = weights.jitter * keyedRandom(seed, `${date}|${slot}|${c.id}`)
-        const total = pantry + expiring + favorite + rating + recency + mainRepeat + tagRepeat + sharedPerishables + jitter
+        const total = pantry + expiring + favorite + rating + recency + mainRepeat + tagRepeat + sharedPerishables + cuisine + jitter
         const scored: Scored = {
           c,
           gap,
-          parts: { total, pantry, expiring, favorite, rating, recency, mainRepeat, tagRepeat, sharedPerishables, jitter },
+          parts: { total, pantry, expiring, favorite, rating, recency, mainRepeat, tagRepeat, sharedPerishables, cuisine, jitter },
         }
 
         if (repeatBlocked) {
@@ -590,6 +623,7 @@ function plan(input: PlanInput): MealPlan {
           .filter((key) => (perishableDays.get(key) ?? []).some((d) => Math.abs(d - day) <= weights.sharedPerishableDays))
         reasons.push({ code: 'shared_perishables', text: `Shares ${keys.slice(0, 3).join(', ')} with a nearby meal, so one purchase serves both` })
       }
+      if (best.cuisine !== null && bestParts.cuisine > 0) reasons.push({ code: 'cuisine', text: `Matches your preferred cuisine (${best.cuisine})` })
       if (best.a.recipe.favorite === true) reasons.push({ code: 'favorite', text: 'A favorite' })
       if (best.rating >= 4) reasons.push({ code: 'rating', text: `Rated ${best.rating} of 5` })
       if (chosen.gap === Infinity || chosen.gap >= weights.recencyHorizonDays) reasons.push({ code: 'recency', text: 'Not eaten lately' })

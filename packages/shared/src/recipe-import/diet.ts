@@ -13,7 +13,7 @@
  * "no diet tags" (see `overBudget`).
  */
 
-import { ALLERGEN_ALIASES, ALLERGEN_SAFE_FORMS } from '../meal-planner'
+import { ALLERGEN_ALIASES, ALLERGEN_SAFE_FORMS } from '../meal-planner/analyze'
 
 /** Most characters scanned; more than this and the answer is "unknown". */
 export const MAX_DIET_SCAN_CHARS = 100_000
@@ -36,6 +36,13 @@ const BLOCKS_BOTH = [
   // hidden animal ingredients
   'gelatin', 'gelatine', 'lard', 'suet', 'tallow', 'schmaltz', 'marshmallow', 'rennet', 'isinglass', 'jello', 'jell o', 'aspic',
   'caesar dressing',
+  // more meat, game, offal, cured and cooked meat dishes, fish products
+  'hen', 'poussin', 'pigeon', 'squab', 'partridge', 'ostrich', 'emu', 'kangaroo', 'alligator', 'frog', 'boar', 'elk', 'moose', 'reindeer', 'snail', 'escargot',
+  'carnitas', 'barbacoa', 'shawarma', 'gyro', 'doner', 'kebab', 'demi glace', 'demiglace', 'glace de viande', 'pate', 'terrine', 'rillettes', 'speck', 'nduja',
+  'spam', 'bresaola', 'soppressata', 'capicola', 'capocollo', 'coppa', 'culatello', 'jamon', 'lardo', 'fatback', 'cracklings', 'chitterling', 'chitlin', 'trotter',
+  'pig', 'hog', 'piglet', 'haggis', 'black pudding', 'scrapple', 'biltong', 'sweetbread', 'tongue', 'cutlet', 'consomme', 'liverwurst', 'braunschweiger',
+  'merguez', 'morcilla', 'boudin', 'saucisson', 'sobrasada', 'linguica', 'longaniza', 'lap cheong', 'wurst', 'salumi',
+  'bottarga', 'uni', 'sea urchin', 'ikura', 'patis', 'colatura', 'garum', 'gummy bear', 'gummy worm', 'gummy candy', 'gummies', 'fish stock', 'fish bone',
 ]
 
 /** Dairy, egg and honey: not vegan (vegetarian is fine). */
@@ -44,6 +51,7 @@ const BLOCKS_VEGAN = [
   'kefir', 'honey', 'mayo', 'mayonnaise', 'parmesan', 'ghee', 'whey', 'buttermilk', 'casein', 'custard', 'mozzarella', 'cheddar', 'feta',
   'ricotta', 'paneer', 'half and half', 'ice cream', 'curd', 'creamer', 'collagen', 'nutella', 'meringue', 'aioli', 'quark', 'skyr',
   'mascarpone', 'brie', 'gouda', 'halloumi', 'lactose', 'caseinate',
+  'royal jelly', 'bee pollen', 'propolis', 'beeswax', 'carmine', 'cochineal', 'brioche', 'challah', 'ladyfinger', 'savoiardi',
 ]
 
 /**
@@ -90,7 +98,9 @@ const aliasTerms = (...groups: string[]) => groups.flatMap((g) => ALLERGEN_ALIAS
 
 const BOTH = wordSet([...BLOCKS_BOTH, ...aliasTerms('fish', 'shellfish'), 'fish', 'shellfish'])
 const VEGAN_ONLY = wordSet([...BLOCKS_VEGAN, ...aliasTerms('dairy', 'egg')])
-const SAFE = wordSet(ALLERGEN_SAFE_FORMS.dairy.phrases)
+/** Pastry doughs whose name contains "pâte", which would read as "pâté" once the accents are gone. */
+const NOT_PATE = ['pate brisee', 'pate sucree', 'pate sablee', 'pate a choux', 'pate feuilletee', 'pate brisee', 'pate de fruit', 'pate de fruits']
+const SAFE = wordSet([...ALLERGEN_SAFE_FORMS.dairy.phrases, ...NOT_PATE])
 
 export interface DietEvidence {
   /** Meat, fish or a hidden animal ingredient was found: neither Vegetarian nor Vegan. */

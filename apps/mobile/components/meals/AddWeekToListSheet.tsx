@@ -1,6 +1,7 @@
 import React, { useCallback } from 'react';
 import { getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
+import { getMealPreferences, planningHouseholdSize } from '../../lib/meal-prefs';
 import { loadWeekGroceries, type WeekAdded } from '../../lib/meal-plan/week-groceries';
 import { AddToListSheet } from '../lists/AddToListSheet';
 
@@ -16,8 +17,9 @@ interface Props {
 
 /** Add the week's ingredients to a shopping list (issue #172). The sheet itself is shared with the recipe screen. */
 export function AddWeekToListSheet({ visible, onClose, startDate, endDate, onAdded }: Props) {
-  const { members } = useHousehold();
-  const householdSize = Math.max(1, members.length);
+  const { household, members } = useHousehold();
+  // The saved family size (Settings > Meal planning), else the number of members.
+  const householdSize = planningHouseholdSize(getMealPreferences(household?.settings), members.length);
   const load = useCallback(
     async (listId: string) => loadWeekGroceries({ repos: await getRepos(), startDate, endDate, listId, householdSize }),
     [startDate, endDate, householdSize]
@@ -28,7 +30,7 @@ export function AddWeekToListSheet({ visible, onClose, startDate, endDate, onAdd
       onClose={onClose}
       title="Add week to shopping list"
       subject="the week"
-      queryKey={['week-groceries', startDate, endDate]}
+      queryKey={['week-groceries', startDate, endDate, householdSize]}
       load={load}
       emptyMessage={(data) =>
         data.mealCount === 0

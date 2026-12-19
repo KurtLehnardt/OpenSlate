@@ -9,6 +9,7 @@ import { useListsQuery } from './queries/useListsQuery';
 import { toPlannerRecipe } from '../lib/meal-plan/apply';
 import { shoppingListsOnly } from '../lib/list-types';
 import { effectiveStaples, resolveMealPlanSettings } from '../lib/meal-plan/settings';
+import { getMealPreferences, planningHouseholdSize } from '../lib/meal-prefs';
 import {
   assemblePlan,
   buildApplyOptions,
@@ -93,7 +94,9 @@ export function useMealPlanReview(startDate: string, active: boolean) {
     }
     return map;
   }, [mealsQuery.data]);
-  const householdSize = Math.max(1, members.length);
+  // Meal preferences (#173): restrictions filter, cuisines nudge, family size is who the plan feeds.
+  const prefs = useMemo(() => getMealPreferences(household?.settings), [household?.settings]);
+  const householdSize = planningHouseholdSize(prefs, members.length);
   const today = householdTodayKey(timezone);
 
   const data: ReviewData = useMemo(
@@ -103,11 +106,13 @@ export function useMealPlanReview(startDate: string, active: boolean) {
       staples,
       existing,
       householdSize,
+      dietaryRestrictions: prefs.dietaryRestrictions,
+      preferredCuisines: prefs.cuisines,
       noRepeatDays: settings.noRepeatDays,
       today,
       parseCache: parseCache.current,
     }),
-    [recipes, pantryItems, staples, existing, householdSize, settings.noRepeatDays, today]
+    [recipes, pantryItems, staples, existing, householdSize, prefs, settings.noRepeatDays, today]
   );
   const loaded =
     recipesQuery.data !== undefined && pantry !== undefined && mealsQuery.data !== undefined && listsQuery.data !== undefined;

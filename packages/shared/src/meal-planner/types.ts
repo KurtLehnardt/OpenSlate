@@ -60,6 +60,13 @@ export interface PlannerConstraints {
   /** Recipe must carry NONE of these tags (implied tags count too). */
   excludeTags?: readonly string[]
   /**
+   * Household dietary restrictions (vegetarian, vegan, gluten-free, dairy-free, nut-free,
+   * kosher, halal, low-carb, keto, paleo; see DIETARY_RESTRICTIONS). HARD filters on top of the
+   * tags and ingredients here: a recipe is left out when its title or ingredient lines show the problem (a convenience filter, not a guarantee: check labels). A lone text value is read as one restriction. Unknown names are
+   * ignored with an `invalid_input` warning. See `dietaryRules` for how each is enforced.
+   */
+  dietaryRestrictions?: readonly string[]
+  /**
    * Recipe must not possibly contain any of these. A CONVENIENCE FILTER, NOT AN
    * ALLERGY GUARANTEE: it reads free text and will miss hidden sources. It
    * prefers false positives. A term matches when it (or a synonym, or an
@@ -102,6 +109,8 @@ export interface ScoreWeights {
   sharedPerishables: number
   /** Days either side of a slot within which a shared perishable counts. */
   sharedPerishableDays: number
+  /** Bonus for a recipe tagged with one of the household's preferred cuisines (`PlanInput.preferredCuisines`). A soft preference: it never removes a recipe. */
+  cuisine: number
   /** Upper bound of the seeded jitter that separates near ties. */
   jitter: number
   /** The pick is a seeded weighted draw among the best this many candidates. 1 always takes the best. */
@@ -135,6 +144,8 @@ export interface PlanInput {
   endDate: DateString
   /** Slots to plan on every date. */
   slots: readonly PlanSlot[]
+  /** Cuisines the household prefers ('italian', 'middle-eastern'). A recipe carrying one of these as a tag earns the `cuisine` weight. Soft: other recipes stay eligible. Tags are compared like all tags (case, spaces and hyphens folded). */
+  preferredCuisines?: readonly string[]
   /** People to feed. Missing quantities are scaled by householdSize / recipe servings. */
   householdSize: number
   constraints?: PlannerConstraints
@@ -184,6 +195,7 @@ export interface ScoreBreakdown {
   mainRepeat: number
   tagRepeat: number
   sharedPerishables: number
+  cuisine: number
   jitter: number
 }
 
@@ -199,6 +211,7 @@ export interface PlanReason {
     | 'repeat_tag'
     | 'repeat_fallback'
   | 'shared_perishables'
+  | 'cuisine'
   | 'seeded_pick'
     | 'locked'
     | 'no_recipes'
@@ -223,7 +236,7 @@ export interface PlannedSlot {
 /** A recipe removed by a constraint that does not depend on the slot. For the UI ("Possibly contains peanut"). */
 export interface ExcludedRecipe {
   recipeId: string
-  code: 'excluded_id' | 'tag_excluded' | 'include_tags' | 'ingredient_excluded'
+  code: 'excluded_id' | 'tag_excluded' | 'include_tags' | 'ingredient_excluded' | 'dietary_restriction'
   reason: string
 }
 

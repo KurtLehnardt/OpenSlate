@@ -581,3 +581,42 @@ describe('row labels', () => {
     expect(ACTION_LABELS.keep).toBe('Keep my meal')
   })
 })
+
+describe('meal preferences (issue #173)', () => {
+  const eaters = (plan: MealPlan) => new Set(plan.slots.map((s) => s.recipeId).filter(Boolean))
+
+  it('dietary restrictions are hard filters for a week and for a swap, and say why in Left out', () => {
+    const d = data({}, { dietaryRestrictions: ['vegetarian', 'dairy-free', 'nut-free', 'gluten-free'] })
+    const plan = planWeek(fresh(), d)
+    // Pasta (flour, eggs), stew and tacos (beef, flour, tortillas) and the peanut noodles break a restriction. The rest do not.
+    const allowed = new Set(['veg', 'soup', 'curry', 'salad'])
+    for (const id of eaters(plan)) expect(allowed.has(id as string)).toBe(true)
+    expect(plan.excluded.map((e) => e.recipeId).sort()).toEqual(['pasta', 'peanut', 'stew', 'tacos'])
+    expect(plan.excluded.find((e) => e.recipeId === 'stew')?.reason).toBe('Not vegetarian')
+    expect(excludedLines(plan, RECIPES, 20).lines).toContain('Stew: Not vegetarian')
+    // A swap keeps every restriction too.
+    let s = planned(d)
+    for (const key of [MON, TUE, WED]) {
+      const res = swapSlot(s, key, d)
+      s = reviewReducer(s, { type: 'swapped', key, plan: res.plan, notice: res.notice, avoided: res.avoided })
+      for (const id of eaters(s.plan!)) expect(allowed.has(id as string)).toBe(true)
+    }
+  })
+
+  it('no restrictions or cuisines leaves the plan exactly as before', () => {
+    const base = JSON.stringify(planWeek(fresh(), data()))
+    expect(JSON.stringify(planWeek(fresh(), data({}, { dietaryRestrictions: [], preferredCuisines: [] })))).toBe(base)
+  })
+
+  it('preferred cuisines nudge the plan, deterministically, and remove nothing', () => {
+    const tagged = RECIPES.map((r) => (r.id === 'curry' ? { ...r, tags: ['indian'] } : r))
+    const d = data({}, { recipes: tagged, preferredCuisines: ['Indian'] })
+    const a = planWeek(fresh(), d)
+    expect(JSON.stringify(planWeek(fresh(), d))).toBe(JSON.stringify(a))
+    expect(a.excluded).toEqual([])
+    const curryDays = a.slots.filter((s) => s.recipeId === 'curry')
+    expect(curryDays.length).toBeGreaterThan(0)
+    expect(curryDays.every((s) => s.score!.cuisine > 0)).toBe(true)
+    expect(a.plannerVersion).toBe(PLANNER_VERSION)
+  })
+})
