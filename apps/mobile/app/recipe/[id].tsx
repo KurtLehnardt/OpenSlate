@@ -8,13 +8,14 @@ import {
   Alert,
   ActivityIndicator,
 } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter, Stack } from 'expo-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { getRepos } from '../../lib/db/client';
 import { useDeleteRecipe } from '../../hooks/mutations/useMealMutations';
 import { useListsQuery } from '../../hooks/queries/useListsQuery';
 import { useHousehold } from '../../contexts/HouseholdContext';
-import { useAppTheme, type Palette } from '../../theme';
+import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme';
 import { useContentStyle } from '../../components/layout/ScreenContainer';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
 import { sidePadding } from '../../lib/layout';
@@ -24,12 +25,19 @@ import type { RecipeRecord } from '../../lib/db/rows';
 import { isValidSourceUrl, sourceUrlHost } from '../../lib/recipe-source-url';
 import { openSourceUrl } from '../../lib/open-source-url';
 import { RecipeImage } from '../../components/recipes/RecipeImage';
+import { AddMissingToListSheet } from '../../components/recipes/AddMissingToListSheet';
+import { PantryToast } from '../../components/pantry/PantryToast';
+import { usePantryQuery } from '../../hooks/queries/usePantryQuery';
+import { useAddedToast } from '../../hooks/useAddedToast';
+import { householdTodayKey } from '../../lib/dates';
+import { markRecipeStock, stockLabel, stockOfIngredient } from '../../lib/meal-plan/recipe-stock';
+import { effectiveStaples, resolveMealPlanSettings } from '../../lib/meal-plan/settings';
 
 export default function RecipeDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const { household } = useHousehold();
+  const { household, timezone } = useHousehold();
   const { accent, colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const { breakpoint } = useBreakpoint();
@@ -38,6 +46,9 @@ export default function RecipeDetailScreen() {
   const deleteRecipe = useDeleteRecipe();
   const { data: lists } = useListsQuery();
   const [addingToList, setAddingToList] = useState(false);
+  const { data: pantry } = usePantryQuery();
+  const [showMissing, setShowMissing] = useState(false);
+  const { toast, dismiss: dismissToast, onAdded: handleMissingAdded } = useAddedToast();
 
   const { data: recipe, isLoading } = useQuery({
     queryKey: ['recipe', id],
@@ -48,6 +59,22 @@ export default function RecipeDetailScreen() {
     },
     enabled: !!id,
   });
+
+  // In stock or missing for each ingredient: the same pantry and staples rule the week-to-list sheet uses.
+  const todayKey = householdTodayKey(timezone);
+  const stock = useMemo(() => {
+    if (!recipe || pantry === undefined) return null;
+    const staples = effectiveStaples(
+      resolveMealPlanSettings(household?.settings).staples,
+      pantry.filter((p) => p.is_staple).map((p) => p.name)
+    );
+    return markRecipeStock({
+      recipe,
+      pantry: pantry.map((p) => ({ name: p.name, expiresOn: p.expires_on })),
+      staples,
+      date: todayKey,
+    });
+  }, [recipe, pantry, household?.settings, todayKey]);
 
   const handleDelete = () => {
     Alert.alert('Delete Recipe', `Delete "${recipe?.title}"?`, [
@@ -256,14 +283,56 @@ export default function RecipeDetailScreen() {
             <Text style={styles.sectionTitle} accessibilityRole="header">
               Ingredients
             </Text>
-            {ingredients.map((ingredient, idx) => (
-              <View key={idx} style={styles.ingredientRow}>
-                <Text style={styles.bullet}>-</Text>
-                <Text style={styles.ingredientText}>
-                  {[ingredient.quantity, ingredient.unit, ingredient.item].filter(Boolean).join(' ')}
+            {stock ? (
+              <View style={styles.stockSummaryRow}>
+                <Text style={styles.stockSummary} accessibilityLiveRegion="polite">
+                  {stock.lines.size === 0
+                    ? 'No ingredients to check.'
+                    : `${stock.inPantry} in pantry, ${stock.missing} missing`}
                 </Text>
+                <TouchableOpacity
+                  style={styles.linkButton}
+                  onPress={() => router.push('/pantry')}
+                  accessibilityRole="button"
+                  accessibilityLabel="See what I have in stock"
+                >
+                  <Text style={[styles.linkText, { color: accent }]}>See what I have in stock</Text>
+                </TouchableOpacity>
               </View>
-            ))}
+            ) : null}
+            {ingredients.map((ingredient, idx) => {
+              const text = [ingredient.quantity, ingredient.unit, ingredient.item].filter(Boolean).join(' ');
+              const mark = stock ? stockOfIngredient(stock, ingredient) : null;
+              return (
+                <View
+                  key={idx}
+                  style={styles.ingredientRow}
+                  accessible={!!mark}
+                  accessibilityLabel={mark ? `${text}, ${stockLabel(mark)}` : undefined}
+                >
+                  {mark ? (
+                    // An icon and a word, so the state never rests on colour alone.
+                    <View style={styles.stockMark}>
+                      <Ionicons
+                        name={mark.status === 'in_pantry' ? 'checkmark-circle' : 'close-circle-outline'}
+                        size={20}
+                        color={mark.status === 'in_pantry' ? colors.successText : colors.dangerText}
+                      />
+                    </View>
+                  ) : (
+                    <Text style={styles.bullet}>-</Text>
+                  )}
+                  <Text style={styles.ingredientText}>{text}</Text>
+                  {mark ? (
+                    <Text
+                      style={[styles.stockWord, { color: mark.status === 'in_pantry' ? colors.successText : colors.dangerText }]}
+                    >
+                      {stockLabel(mark).replace(/^./, (c) => c.toUpperCase())}
+                    </Text>
+                  ) : null}
+                </View>
+              );
+            })}
           </View>
 
           {/* Instructions */}
@@ -281,23 +350,41 @@ export default function RecipeDetailScreen() {
         </View>
       </ScrollView>
 
-      {/* Bottom action */}
+      {/* Bottom actions */}
       <View style={[styles.addToListWrapper, { paddingHorizontal: sidePadding(breakpoint) }]}>
-      <TouchableOpacity
-        style={[styles.addToListButton, { backgroundColor: accent }, addDisabled && styles.addToListDisabled]}
-        onPress={handleAddIngredientsToList}
-        disabled={addDisabled}
-        accessibilityRole="button"
-        accessibilityLabel="Add ingredients to shopping list"
-        accessibilityState={{ disabled: addDisabled, busy: addingToList }}
-      >
-        {addingToList ? (
-          <ActivityIndicator size="small" color={colors.textOnAccent} />
-        ) : (
-          <Text style={styles.addToListText}>Add Ingredients to List</Text>
-        )}
-      </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.addToListButton, { backgroundColor: accent }, !stock && styles.addToListDisabled]}
+          onPress={() => setShowMissing(true)}
+          disabled={!stock}
+          accessibilityRole="button"
+          accessibilityLabel="Add missing ingredients to list"
+          accessibilityState={{ disabled: !stock }}
+        >
+          <Text style={styles.addToListText}>Add missing to list</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.addAllButton, { borderColor: accent }, addDisabled && styles.addToListDisabled]}
+          onPress={handleAddIngredientsToList}
+          disabled={addDisabled}
+          accessibilityRole="button"
+          accessibilityLabel="Add ingredients to shopping list"
+          accessibilityState={{ disabled: addDisabled, busy: addingToList }}
+        >
+          {addingToList ? (
+            <ActivityIndicator size="small" color={accent} />
+          ) : (
+            <Text style={[styles.addAllText, { color: accent }]}>Add all ingredients to list</Text>
+          )}
+        </TouchableOpacity>
       </View>
+
+      <AddMissingToListSheet
+        visible={showMissing}
+        onClose={() => setShowMissing(false)}
+        recipeId={recipe.id}
+        onAdded={handleMissingAdded}
+      />
+      <PantryToast toast={toast} onDismiss={dismissToast} />
     </View>
   );
 }
@@ -374,7 +461,7 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   sourceRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 44,
+    minHeight: MIN_TAP_TARGET,
     marginBottom: 8,
   },
   sourceLabel: {
@@ -445,7 +532,7 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   deleteButton: {
     paddingHorizontal: 12,
     paddingVertical: 6,
-    minHeight: 44,
+    minHeight: MIN_TAP_TARGET,
     justifyContent: 'center',
   },
   headerActions: {
@@ -461,10 +548,59 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     color: colors.dangerText,
     fontWeight: '500',
   },
-  addToListButton: {
+  stockSummaryRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    columnGap: 12,
+    marginBottom: 6,
+  },
+  stockSummary: {
+    fontSize: 14,
+    color: colors.textSecondary,
+  },
+  linkButton: {
+    minHeight: MIN_TAP_TARGET,
+    minWidth: MIN_TAP_TARGET,
+    justifyContent: 'center',
+  },
+  linkText: {
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  stockMark: {
+    width: 24,
+    marginRight: 8,
+    minHeight: 24,
+    justifyContent: 'center',
+  },
+  stockWord: {
+    fontSize: 13,
+    fontWeight: '600',
+    marginLeft: 8,
+    alignSelf: 'center',
+  },
+  addAllButton: {
     width: '100%',
     maxWidth: 480,
     marginBottom: 24,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingVertical: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 48,
+    backgroundColor: colors.surface,
+  },
+  addAllText: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  addToListButton: {
+    width: '100%',
+    maxWidth: 480,
+    marginBottom: 8,
     borderRadius: 12,
     paddingVertical: 14,
     alignItems: 'center',

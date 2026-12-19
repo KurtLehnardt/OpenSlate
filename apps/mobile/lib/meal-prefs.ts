@@ -41,6 +41,7 @@
  */
 import { DIETARY_RESTRICTIONS, isDietaryRestriction, normalizeTag, type DietaryRestriction } from '@skylite/shared'
 import type { HouseholdSettingsPatch } from './db/repos/types'
+import { logWarn } from './logger'
 
 export const BUDGET_LEVELS = ['budget', 'moderate', 'premium'] as const
 export type BudgetLevel = (typeof BUDGET_LEVELS)[number]
@@ -156,11 +157,32 @@ const budgetRule: Rule<BudgetLevel> = (v) => (isBudget(v) ? ok(v) : bad(`must be
 
 // --- Reading (lenient) ---------------------------------------------------------------------------------------
 
-/** Keep the entries of a list that pass; one bad entry does not throw the rest away. */
+const warned = new Set<string>()
+/** Warn once per kind of problem, not on every render. */
+function warnOnce(key: string, message: string): void {
+  if (warned.has(key)) return
+  warned.add(key)
+  logWarn('meal-prefs', message)
+}
+
+/**
+ * Keep the entries of a list that pass; one bad entry does not throw the rest away.
+ * Fails closed: a restriction stored as bare text ("nut-free") is read as a one entry
+ * list, with a warning, never dropped. Any other non-list value asks for nothing, with a warning.
+ */
 function lenientRestrictions(raw: unknown): DietaryRestriction[] | null {
-  if (!Array.isArray(raw)) return null
+  if (raw === undefined || raw === null) return null
+  let list: unknown[]
+  if (Array.isArray(raw)) list = raw
+  else if (typeof raw === 'string') {
+    warnOnce('restrictions-text', 'Stored dietary restrictions are text, not a list; read as one restriction.')
+    list = [raw]
+  } else {
+    warnOnce('restrictions-bad', 'Stored dietary restrictions are not a list; ignored.')
+    return null
+  }
   const found = new Set<DietaryRestriction>()
-  for (const entry of raw) {
+  for (const entry of list) {
     const name = normalizeTag(entry)
     if (isDietaryRestriction(name)) found.add(name)
   }

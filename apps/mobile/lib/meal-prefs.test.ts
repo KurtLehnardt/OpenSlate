@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   BUDGET_LEVELS,
   CUISINE_CHOICES,
@@ -56,8 +56,24 @@ describe('getMealPreferences: the lenient reader', () => {
     expect(getMealPreferences(value)).toEqual(DEFAULT_MEAL_PREFERENCES)
   })
 
+  it('fails closed: a restriction stored as text is read as a one entry list, with a warning', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    try {
+      expect(getMealPreferences(wrap({ dietary_restrictions: 'nut-free' })).dietaryRestrictions).toEqual(['nut-free'])
+      expect(getMealPreferences(wrap({ dietary_restrictions: 'Gluten Free' })).dietaryRestrictions).toEqual(['gluten-free'])
+      expect(getMealPreferences({ meal_dietary_restrictions: 'vegan' }).dietaryRestrictions).toEqual(['vegan'])
+      // An unknown word is still dropped, and a value that is neither text nor a list asks for nothing.
+      expect(getMealPreferences(wrap({ dietary_restrictions: 'pescatarian' })).dietaryRestrictions).toEqual([])
+      expect(getMealPreferences(wrap({ dietary_restrictions: 7 })).dietaryRestrictions).toEqual([])
+      expect(warn).toHaveBeenCalled()
+      expect(String(warn.mock.calls[0][0])).toContain('meal-prefs')
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   it('judges every field on its own: one bad field never costs the good ones', () => {
-    const got = getMealPreferences(wrap({ dietary_restrictions: 'vegan', cuisines: ['thai'], family_size: 'many', budget: 'premium' }))
+    const got = getMealPreferences(wrap({ dietary_restrictions: 7, cuisines: ['thai'], family_size: 'many', budget: 'premium' }))
     expect(got).toEqual({ dietaryRestrictions: [], cuisines: ['thai'], familySize: null, budget: 'premium' })
   })
 
@@ -142,7 +158,7 @@ describe('getMealPreferences: the web app keys', () => {
   })
 
   it('malformed web values are ignored too', () => {
-    const got = getMealPreferences({ meal_dietary_restrictions: 'vegan', meal_cuisine_preferences: { a: 1 }, meal_family_size: '5', meal_budget: 'rich' })
+    const got = getMealPreferences({ meal_dietary_restrictions: { a: 1 }, meal_cuisine_preferences: { a: 1 }, meal_family_size: '5', meal_budget: 'rich' })
     expect(got).toEqual(DEFAULT_MEAL_PREFERENCES)
   })
 })

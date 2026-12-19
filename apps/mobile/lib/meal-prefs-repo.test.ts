@@ -111,7 +111,7 @@ describe('meal preferences through the household repo (the settings round trip)'
     await repos.households.create({
       name: 'Home',
       settings: {
-        meal_preferences: { dietary_restrictions: 'vegan', cuisines: [1, null, 'Thai'], family_size: 'lots', budget: 'lavish', extra: { deep: true } },
+        meal_preferences: { dietary_restrictions: 42, cuisines: [1, null, 'Thai'], family_size: 'lots', budget: 'lavish', extra: { deep: true } },
       },
     })
     expect(getMealPreferences(await settingsOf())).toEqual({ dietaryRestrictions: [], cuisines: ['thai'], familySize: null, budget: 'moderate' })
