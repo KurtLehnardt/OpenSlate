@@ -195,8 +195,8 @@ export default function MealPlanningSettingsScreen() {
           Dietary restrictions
         </Text>
         <Text style={styles.hint}>
-          Recipes that break one of these are never planned. Kosher, halal, low-carb, keto and paleo can only be told from a
-          recipe's tags, so a recipe needs that tag.
+          Recipes are left out when their title or ingredients show the problem. Always check labels. Low-carb and paleo
+          can only be told from a recipe's tags, and kosher, halal and keto need the tag too.
         </Text>
         <Dimmed dim={!canEdit}>
           <ChipSelect

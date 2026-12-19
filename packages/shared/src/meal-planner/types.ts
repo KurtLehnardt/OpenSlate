@@ -62,7 +62,7 @@ export interface PlannerConstraints {
   /**
    * Household dietary restrictions (vegetarian, vegan, gluten-free, dairy-free, nut-free,
    * kosher, halal, low-carb, keto, paleo; see DIETARY_RESTRICTIONS). HARD filters on top of the
-   * tags and ingredients here: a recipe that breaks one is never planned. Unknown names are
+   * tags and ingredients here: a recipe is left out when its title or ingredient lines show the problem (a convenience filter, not a guarantee: check labels). A lone text value is read as one restriction. Unknown names are
    * ignored with an `invalid_input` warning. See `dietaryRules` for how each is enforced.
    */
   dietaryRestrictions?: readonly string[]

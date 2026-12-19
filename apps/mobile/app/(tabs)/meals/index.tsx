@@ -12,6 +12,7 @@ import {
   FlatList,
   ActivityIndicator,
   AccessibilityInfo,
+  Alert,
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -36,7 +37,11 @@ import { undoSummary, type WeekAdded } from '../../../lib/meal-plan/week-groceri
 import { householdTodayKey } from '../../../lib/dates';
 import { weekDateKeys, weekRangeLabel } from '../../../lib/meal-week';
 import { customPlanInput, planAndClose, recipePlanInput } from '../../../lib/meal-picker';
+import { dietWarningText, recipeDietProblem } from '../../../lib/meal-plan/diet-check';
 import type { MealType, Recipe } from '@skylite/shared';
+
+/** The diet problem of a meal, for its cell. */
+const dietProblemOf = (meal: MealWithRecipe | undefined, problems: ReadonlyMap<string, string>) => (meal ? problems.get(meal.id) : undefined);
 
 const MEAL_TYPES: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
 const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -128,14 +133,37 @@ export default function MealsScreen() {
   }, []);
 
   // One tap on a recipe plans the slot (re-planning replaces it) and closes the picker.
+  // A recipe that breaks the household's dietary restrictions asks first, naming the problem.
   const handleSelectRecipe = useCallback(
     async (recipe: Recipe) => {
       const input = recipePlanInput({ date: pickerDate, mealType: pickerMealType }, recipe);
-      const outcome = await planAndClose(planningRef, () => planMeal.mutateAsync(input), closePicker);
-      if (outcome === 'failed') setPickerError('Could not save the meal. Please try again.');
+      const save = async () => {
+        const outcome = await planAndClose(planningRef, () => planMeal.mutateAsync(input), closePicker);
+        if (outcome === 'failed') setPickerError('Could not save the meal. Please try again.');
+      };
+      const problem = recipeDietProblem(recipe, household?.settings);
+      if (problem) {
+        Alert.alert('Check this recipe', dietWarningText(recipe.title, problem), [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Add anyway', onPress: () => void save() },
+        ]);
+        return;
+      }
+      await save();
     },
-    [pickerDate, pickerMealType, planMeal, closePicker]
+    [pickerDate, pickerMealType, planMeal, closePicker, household?.settings]
   );
+
+  // Meals already in the plan that break the restrictions (kept, never removed), for a badge on their cell.
+  const dietProblems = useMemo(() => {
+    const out = new Map<string, string>();
+    for (const m of meals ?? []) {
+      if (!m.recipe) continue;
+      const problem = recipeDietProblem(m.recipe, household?.settings);
+      if (problem) out.set(m.id, problem);
+    }
+    return out;
+  }, [meals, household?.settings]);
 
   const handleCustomMeal = async () => {
     const input = customPlanInput({ date: pickerDate, mealType: pickerMealType }, customTitle);
@@ -229,6 +257,7 @@ export default function MealsScreen() {
                   date={date}
                   mealType={type}
                   onAddMeal={handleAddMeal}
+                  dietProblem={dietProblemOf(getMeal(date, type), dietProblems)}
                 />
               ))}
             </View>

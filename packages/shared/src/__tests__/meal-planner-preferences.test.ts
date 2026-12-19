@@ -3,7 +3,9 @@ import {
   DEFAULT_WEIGHTS,
   DIETARY_RESTRICTIONS,
   PLANNER_VERSION,
+  dietaryProblem,
   dietaryRules,
+  ketoBreaker,
   isDietaryRestriction,
   planMeals,
   type PlanInput,
@@ -42,16 +44,18 @@ describe('dietaryRules', () => {
     expect(r.unknown).toEqual(['pescatarian', '7', 'null'])
   })
 
-  it('a value that is not a list asks for nothing', () => {
-    for (const bad of [undefined, null, 'vegan', 3, {}]) {
-      expect(dietaryRules(bad)).toEqual({ restrictions: [], unknown: [], includeTags: [], excludeTerms: [], scan: null })
-    }
+  it('a value that is not a list asks for nothing, and says so; a lone text value is read as one restriction', () => {
+    for (const bad of [null, undefined]) expect(dietaryRules(bad)).toMatchObject({ restrictions: [], notAList: false })
+    for (const bad of [3, {}, true]) expect(dietaryRules(bad)).toMatchObject({ restrictions: [], notAList: true, includeTags: [], excludeTerms: [], scan: null, keto: false })
+    expect(dietaryRules('nut-free')).toMatchObject({ restrictions: ['nut-free'], notAList: true, excludeTerms: ['tree nut', 'peanut'] })
+    expect(dietaryRules('vegan').scan).toBe('vegan')
   })
 
   it('vegan wins over vegetarian for the text scan; tag-only diets require the tag', () => {
     expect(dietaryRules(['vegetarian', 'vegan']).scan).toBe('vegan')
     expect(dietaryRules(['vegetarian']).scan).toBe('vegetarian')
     expect(dietaryRules(['keto', 'halal']).includeTags).toEqual(['halal', 'keto'])
+    expect(dietaryRules(['keto']).keto).toBe(true)
   })
 })
 
@@ -118,9 +122,9 @@ describe('dietary restrictions are hard filters', () => {
 
   it('every restriction at once still never lets a violating recipe through', () => {
     const recipes: PlannerRecipe[] = [
-      { id: 'ok', title: 'Rice bowl', ingredients: ['1 cup rice', '1 can black beans'], tags: ['dinner', 'kosher', 'halal', 'low-carb', 'keto', 'paleo'] },
-      { id: 'butter', title: 'Buttered rice', ingredients: ['1 cup rice', '2 tbsp butter'], tags: ['dinner', 'kosher', 'halal', 'low-carb', 'keto', 'paleo'] },
-      { id: 'untagged', title: 'Plain rice', ingredients: ['1 cup rice'], tags: ['dinner'] },
+      { id: 'ok', title: 'Bean bowl', ingredients: ['2 cups cauliflower rice', '1 can black beans'], tags: ['dinner', 'kosher', 'halal', 'low-carb', 'keto', 'paleo'] },
+      { id: 'butter', title: 'Buttered cauliflower', ingredients: ['2 cups cauliflower rice', '2 tbsp butter'], tags: ['dinner', 'kosher', 'halal', 'low-carb', 'keto', 'paleo'] },
+      { id: 'untagged', title: 'Plain cauliflower', ingredients: ['2 cups cauliflower rice'], tags: ['dinner'] },
     ]
     const plan = planMeals(input(recipes, { constraints: { noRepeatDays: 0, dietaryRestrictions: [...DIETARY_RESTRICTIONS] } }))
     expect(plan.slots.every((s) => s.recipeId === 'ok')).toBe(true)
@@ -145,6 +149,14 @@ describe('dietary restrictions are hard filters', () => {
     expect(plan.excluded).toHaveLength(1)
   })
 
+  it('a restriction list that is not a list warns, and never silently drops a text value', () => {
+    const asText = planMeals(input([one(['1 cup peanuts'])], { constraints: { noRepeatDays: 0, dietaryRestrictions: 'nut-free' as unknown as string[] } }))
+    expect(asText.warnings.some((w) => w.code === 'invalid_input' && w.message.includes('not a list') && w.message.includes('read as one'))).toBe(true)
+    expect(asText.excluded).toHaveLength(1)
+    const asNumber = planMeals(input([one(['1 cup peanuts'])], { constraints: { noRepeatDays: 0, dietaryRestrictions: 7 as unknown as string[] } }))
+    expect(asNumber.warnings.some((w) => w.code === 'invalid_input' && w.message.includes('ignored'))).toBe(true)
+  })
+
   it('adds to, and never replaces, the excluded ingredients already set', () => {
     const plan = planMeals(
       input([one(['1 lb shrimp'], 'Scampi'), { ...one(['2 tbsp butter'], 'Toast'), id: 'b' }], {
@@ -159,6 +171,131 @@ describe('dietary restrictions are hard filters', () => {
       const plan = planMeals(input([one(['1 lb chicken', '2 tbsp butter'])], { constraints: { noRepeatDays: 0, ...c } }))
       expect(plan.excluded).toEqual([])
     }
+  })
+})
+
+describe('safety review: gluten-free', () => {
+  it.each([
+    'wheat-free rye bread',
+    '2 cups wheat free spelt flour',
+    '1 loaf wheat-free barley bread',
+    '8 oz wheat free pasta',
+    '1 cup wheat-free flour blend',
+  ])('"%s" is left out (wheat-free is not gluten-free)', (line) => {
+    expect(blocked(['gluten-free'], ['1 cup rice', line])).toBe(true)
+  })
+
+  it.each(['1 lb gluten-free pasta', '2 cups gluten free flour blend', '1 loaf gluten-free bread', '8 oz pasta, gluten-free', '1 tbsp tamari (gluten-free)'])(
+    '"%s" stays when it says gluten-free',
+    (line) => {
+      expect(blocked(['gluten-free'], ['1 cup rice', line])).toBe(false)
+    }
+  )
+
+  it.each([
+    'fusilli', 'rotini', 'ziti', 'farfalle', 'tortellini', 'pappardelle', 'vermicelli', 'capellini', 'tagliatelle', 'cavatappi', 'bucatini', 'gemelli',
+    'orecchiette', 'cannelloni', 'manicotti', 'spaetzle', 'pastina', 'angel hair', 'lo mein',
+    'croissant', 'matzo', 'matzah', 'flatbread', 'cornbread', 'farina', 'freekeh', 'cous cous', 'teriyaki sauce', 'hoisin sauce', 'sourdough',
+    'focaccia', 'chapati', 'roti', 'pierogi', 'gyoza', 'oyster sauce', 'rolled oats', 'wheat germ', 'wheat berries', 'cream of wheat', 'stuffing mix',
+  ])('%s is gluten', (word) => {
+    expect(blocked(['gluten-free'], ['1 cup rice', `8 oz ${word}`])).toBe(true)
+  })
+})
+
+describe('safety review: dairy-free and nut-free word lists', () => {
+  it.each([
+    'monterey jack', 'pepper jack', 'colby jack', 'colby', 'swiss', 'swiss cheese', 'cotija', 'labneh', 'crema', 'velveeta', 'alfredo sauce', 'bechamel',
+    'tzatziki', 'raita', 'havarti', 'fontina', 'cheesecake', 'buttercream', 'gelato', 'lassi', 'condensed milk', 'panna cotta',
+  ])('%s is dairy', (word) => {
+    expect(blocked(['dairy-free'], ['1 cup rice', `1/2 cup ${word}`])).toBe(true)
+  })
+
+  it('swiss chard is a vegetable', () => {
+    expect(blocked(['dairy-free'], ['1 cup rice', '1 bunch swiss chard'])).toBe(false)
+  })
+
+  it.each([
+    'amaretti', 'macarons', 'romesco', 'dukkah', 'orgeat', 'pinoli', 'pignoli', 'mole', 'mole poblano', 'PB', 'pb&j', 'amaretto', 'frangelico', 'torrone',
+    'pad thai sauce', 'massaman curry paste', 'marcona almonds',
+  ])('%s is a nut', (word) => {
+    expect(blocked(['nut-free'], ['1 cup rice', `2 tbsp ${word}`])).toBe(true)
+  })
+})
+
+describe('safety review: "or gluten-free" and "or dairy-free" are alternatives, not safe forms', () => {
+  it.each([
+    [['dairy-free'], '2 tbsp butter (or dairy-free)'],
+    [['dairy-free'], '2 tbsp butter or dairy-free margarine'],
+    [['dairy-free'], '1 cup cheddar / dairy free cheese'],
+    [['gluten-free'], '2 cups flour (or gluten-free)'],
+    [['gluten-free'], '2 cups flour or gluten-free blend'],
+    [['nut-free'], '1/2 cup almonds (or nut-free)'],
+  ])('%j removes "%s"', (restrictions, line) => {
+    expect(blocked(restrictions, ['1 cup rice', line])).toBe(true)
+  })
+
+  it.each([
+    [['dairy-free'], '2 tbsp butter, dairy-free'],
+    [['dairy-free'], '2 tbsp dairy-free butter'],
+    [['dairy-free'], '2 tbsp butter (dairy-free)'],
+    [['gluten-free'], '1 lb pasta, gluten-free'],
+    [['gluten-free'], '1 lb gluten-free pasta'],
+  ])('%j keeps "%s" (the free phrase describes the ingredient)', (restrictions, line) => {
+    expect(blocked(restrictions, ['1 cup rice', line])).toBe(false)
+  })
+})
+
+describe('safety review: halal, kosher and keto do not rely on the tag alone', () => {
+  const tagged = ['dinner', 'halal', 'kosher', 'keto']
+  it.each([['pork shoulder'], ['bacon strips'], ['ham steak'], ['lard'], ['gelatin'], ['prosciutto'], ['pepperoni']])('halal tag with %s is left out', (line) => {
+    expect(blocked(['halal'], [`1 lb ${line}`], 'Dish', tagged)).toBe(true)
+  })
+
+  it('kosher tag with pork or shellfish is left out; halal tag with shrimp is fine', () => {
+    expect(blocked(['kosher'], ['1 lb shrimp'], 'Stir fry', tagged)).toBe(true)
+    expect(blocked(['kosher'], ['1 lb crab'], 'Cakes', tagged)).toBe(true)
+    expect(blocked(['kosher'], ['4 strips bacon'], 'Dish', tagged)).toBe(true)
+    expect(blocked(['halal'], ['1 lb shrimp'], 'Stir fry', tagged)).toBe(false)
+    expect(blocked(['halal', 'kosher'], ['1 lb chicken'], 'Roast', tagged)).toBe(false)
+  })
+
+  it.each([['spaghetti'], ['penne'], ['bread'], ['rice'], ['sugar'], ['brown sugar'], ['potatoes'], ['all-purpose flour'], ['egg noodles'], ['fusilli']])(
+    'keto tag with %s is left out',
+    (line) => {
+      expect(blocked(['keto'], [`1 cup ${line}`], 'Bowl', tagged)).toBe(true)
+    }
+  )
+
+  it('keto keeps low carb stand-ins, and names the staple', () => {
+    expect(blocked(['keto'], ['2 cups cauliflower rice', '1 cup almond flour', '1 tbsp sugar-free syrup', '1 cup sugar snap peas'], 'Bowl', tagged)).toBe(false)
+    expect(blocked(['keto'], ['1 cup sugar snap peas', '2 cups zucchini noodles'], 'Zoodles', tagged)).toBe(false)
+    const plan = planMeals(input([one(['1 lb spaghetti'], 'Bowl', tagged)], { constraints: { noRepeatDays: 0, dietaryRestrictions: ['keto'] } }))
+    expect(plan.excluded[0]).toMatchObject({ code: 'dietary_restriction', reason: 'Not keto (has spaghetti)' })
+    expect(ketoBreaker('Pasta night', [])).toBe('pasta')
+    expect(ketoBreaker('Steak', ['1 steak', '1 tbsp butter'])).toBeNull()
+  })
+
+  it('the tag is still required', () => {
+    expect(blocked(['halal'], ['1 cucumber'], 'Salad', ['dinner'])).toBe(true)
+    expect(blocked(['keto'], ['1 steak'], 'Steak', ['dinner'])).toBe(true)
+  })
+})
+
+describe('dietaryProblem (a recipe added by hand)', () => {
+  const r = (ingredients: string[], tags: string[] = ['dinner'], title = 'Dish'): PlannerRecipe => ({ id: 'x', title, ingredients, tags })
+
+  it('names the problem, or says nothing', () => {
+    expect(dietaryProblem(r(['2 tbsp butter']), ['dairy-free'])).toContain('dairy')
+    expect(dietaryProblem(r(['1 lb chicken']), ['vegetarian'])).toBe('Not vegetarian')
+    expect(dietaryProblem(r(['1 cup rice']), ['vegetarian', 'dairy-free'])).toBeNull()
+    expect(dietaryProblem(r(['1 cup rice']), [])).toBeNull()
+    expect(dietaryProblem(r(['1 cup peanuts']), [], ['peanut'])).toContain('peanut')
+    expect(dietaryProblem(r(['1 cup rice']), ['halal'])).toContain('halal')
+  })
+
+  it('does not depend on the meal slot tags', () => {
+    expect(dietaryProblem(r(['1 lb chicken'], ['dessert']), ['vegetarian'])).toBe('Not vegetarian')
+    expect(dietaryProblem(r(['1 cup rice'], ['dessert']), ['vegetarian'])).toBeNull()
   })
 })
 

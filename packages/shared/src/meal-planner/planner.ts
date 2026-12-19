@@ -1,5 +1,5 @@
 import { createAnalyzer, exclusionTerm, NON_MEAL_TAGS, normalizeTag, type AnalyzedRecipe, type ExclusionTerm } from './analyze'
-import { breaksVegDiet, dietaryRules } from './dietary'
+import { breaksVegDiet, dietaryRules, ketoBreaker } from './dietary'
 import { dateRange, dayNumber, isWeekday, MAX_PLAN_DAYS } from './dates'
 import { keyedRandom } from './rng'
 import { buildShoppingList, type ShoppingSource } from './shopping'
@@ -125,6 +125,11 @@ function resolveWeights(given: Partial<ScoreWeights> | undefined, warn: (w: Plan
     out[k] = x
   }
   return out
+}
+
+/** The ingredient lines of a recipe that are text. */
+function recipeLines(recipe: PlannerRecipe): string[] {
+  return Array.isArray(recipe.ingredients) ? recipe.ingredients.filter((l): l is string => typeof l === 'string') : []
 }
 
 function compare(a: string, b: string): number {
@@ -276,6 +281,7 @@ function plan(input: PlanInput): MealPlan {
 
   // Dietary restrictions are hard filters merged into the tag and ingredient constraints; vegetarian and vegan scan the text.
   const diet = dietaryRules(constraints.dietaryRestrictions)
+  if (diet.notAList) warn({ code: 'invalid_input', message: 'constraints.dietaryRestrictions is not a list.' + (typeof constraints.dietaryRestrictions === 'string' ? ' It was read as one restriction.' : ' It was ignored.') })
   for (const name of diet.unknown) warn({ code: 'invalid_input', message: `Unknown dietary restriction "${name}" ignored.` })
   const includeTags = [...new Set([...(constraints.includeTags ?? []).map(normalizeTag).filter(Boolean), ...diet.includeTags])]
   const preferredCuisines = [...new Set((Array.isArray(input.preferredCuisines) ? input.preferredCuisines : []).map(normalizeTag).filter(Boolean))].sort()
@@ -300,6 +306,7 @@ function plan(input: PlanInput): MealPlan {
     const a = analyzer.analyzeRecipe(recipe)
     let staticFail: Fail | null = null
     let reason = ''
+    let ketoWord: string | null = null
     if (excludeIds.has(id)) {
       staticFail = 'excluded_id'
       reason = 'Excluded by you'
@@ -312,9 +319,12 @@ function plan(input: PlanInput): MealPlan {
       } else if (missingTag !== undefined) {
         staticFail = 'include_tags'
         reason = `Missing the required tag "${missingTag}"`
-      } else if (diet.scan !== null && breaksVegDiet(diet.scan, typeof recipe.title === 'string' ? recipe.title : '', Array.isArray(recipe.ingredients) ? recipe.ingredients.filter((l): l is string => typeof l === 'string') : [])) {
+      } else if (diet.scan !== null && breaksVegDiet(diet.scan, typeof recipe.title === 'string' ? recipe.title : '', recipeLines(recipe))) {
         staticFail = 'dietary_restriction'
         reason = `Not ${diet.scan}`
+      } else if (diet.keto && (ketoWord = ketoBreaker(typeof recipe.title === 'string' ? recipe.title : '', recipeLines(recipe))) !== null) {
+        staticFail = 'dietary_restriction'
+        reason = `Not keto (has ${ketoWord})`
       } else {
         const hit = analyzer.findExcluded(a, excludeTerms)
         if (hit) {

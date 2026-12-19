@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
-import { TouchableOpacity, Text, StyleSheet } from 'react-native';
+import { TouchableOpacity, Text, View, StyleSheet } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useAppTheme, withAlpha, type Palette } from '../../theme';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
@@ -11,9 +12,11 @@ interface MealCellProps {
   date: string;
   mealType: MealType;
   onAddMeal: (date: string, mealType: MealType) => void;
+  /** Why this meal breaks the household's dietary restrictions (lib/meal-plan/diet-check.ts), if it does. Shows a badge. */
+  dietProblem?: string;
 }
 
-function MealCellComponent({ meal, date, mealType, onAddMeal }: MealCellProps) {
+function MealCellComponent({ meal, date, mealType, onAddMeal, dietProblem }: MealCellProps) {
   const router = useRouter();
   const { breakpoint } = useBreakpoint();
   const roomy = breakpoint !== 'compact';
@@ -46,11 +49,19 @@ function MealCellComponent({ meal, date, mealType, onAddMeal }: MealCellProps) {
       style={[styles.cell, roomy && styles.cellRoomy, styles.filledCell]}
       onPress={handlePress}
       accessibilityRole="button"
-      accessibilityLabel={`${mealType}: ${meal.title}`}
+      accessibilityLabel={dietProblem ? `${mealType}: ${meal.title}. Warning: ${dietProblem}` : `${mealType}: ${meal.title}`}
     >
       <Text style={[styles.mealTitle, roomy && styles.textRoomy]} numberOfLines={2}>
         {meal.title}
       </Text>
+      {dietProblem ? (
+        <View style={styles.badge} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+          <Ionicons name="warning" size={12} color={colors.textPrimary} />
+          <Text style={styles.badgeText} numberOfLines={1}>
+            Check diet
+          </Text>
+        </View>
+      ) : null}
     </TouchableOpacity>
   );
 }
@@ -89,6 +100,21 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   addText: {
     fontSize: 14,
     color: colors.textTertiary,
+  },
+  badge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 8,
+    backgroundColor: colors.warningLight,
+  },
+  badgeText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: colors.textPrimary,
   },
   mealTitle: {
     fontSize: 13,

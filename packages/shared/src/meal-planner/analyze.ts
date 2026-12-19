@@ -76,13 +76,29 @@ export const NON_MEAL_TAGS: ReadonlySet<string> = new Set([
 // ---------------------------------------------------------------------------
 // Excluded ingredients
 
-const PEANUT = ['groundnut', 'arachis', 'satay', 'mixed nut', 'trail mix']
+const PEANUT = [
+  'groundnut', 'arachis', 'satay', 'mixed nut', 'trail mix', 'pb', 'mole', 'pad thai', 'kung pao', 'gado gado', 'massaman', 'panang',
+]
 const SESAME = ['tahini', 'tahina', 'benne', 'hummus', "za'atar", 'zaatar', 'halva', 'halvah', 'gomasio', 'sesame oil']
 const DAIRY = [
   'milk', 'butter', 'cream', 'cheese', 'yogurt', 'yoghurt', 'ghee', 'whey', 'buttermilk', 'half-and-half', 'creme fraiche', 'crème fraîche',
   'mascarpone', 'pecorino', 'parmesan', 'ricotta', 'mozzarella', 'cheddar', 'feta', 'brie', 'sour cream', 'custard', 'ice cream', 'kefir',
   'paneer', 'casein', 'caseinate', 'lactose', 'gouda', 'gruyere', 'provolone', 'halloumi', 'burrata', 'queso', 'parmigiano', 'romano', 'asiago',
   'gorgonzola', 'camembert', 'stilton', 'emmental', 'manchego', 'quark', 'skyr', 'dulce de leche',
+  // Cheeses and creams that do not say "cheese" or "cream".
+  'monterey', 'monterey jack', 'pepper jack', 'colby', 'colby jack', 'swiss', 'cotija', 'labneh', 'crema', 'velveeta', 'alfredo', 'bechamel',
+  'tzatziki', 'raita', 'havarti', 'fontina', 'muenster', 'jarlsberg', 'edam', 'taleggio', 'grana padano', 'neufchatel', 'boursin', 'roquefort',
+  'chevre', 'fromage', 'mizithra', 'cheesecake', 'buttercream', 'butterscotch', 'milkshake', 'gelato', 'lassi', 'condensed milk', 'panna cotta',
+  'gratin', 'ranch', 'curd', 'creme', 'creamer',
+]
+/** Pasta, noodle and dumpling shapes that never say "pasta" (gluten, and high carb for keto). */
+export const PASTA_SHAPES: readonly string[] = [
+  'spaghetti', 'penne', 'macaroni', 'linguine', 'fettuccine', 'rigatoni', 'lasagna', 'lasagne', 'ravioli', 'gnocchi', 'orzo', 'ramen', 'udon', 'soba',
+  'couscous', 'noodle',
+  'fusilli', 'rotini', 'ziti', 'farfalle', 'tortellini', 'tortelloni', 'pappardelle', 'vermicelli', 'capellini', 'angel hair', 'tagliatelle',
+  'tagliolini', 'cavatappi', 'bucatini', 'gemelli', 'conchiglie', 'cannelloni', 'manicotti', 'paccheri', 'orecchiette', 'radiatori', 'campanelle',
+  'cavatelli', 'trofie', 'spaetzle', 'spatzle', 'mafaldine', 'ditalini', 'stelline', 'pastina', 'fideo', 'lo mein', 'chow mein', 'elbow', 'rigati',
+  'strozzapreti', 'garganelli', 'casarecce', 'maccheroni', 'perciatelli', 'tagliarini', 'agnolotti', 'cappelletti', 'mezzaluna', 'lumache',
 ]
 const GLUTEN = [
   'wheat', 'flour', 'barley', 'rye', 'bread', 'pasta', 'soy sauce', 'spaghetti', 'noodle', 'couscous', 'breadcrumb', 'tortilla', 'macaroni',
@@ -91,6 +107,13 @@ const GLUTEN = [
   'gnocchi', 'malt', 'beer', 'bagel', 'bun', 'pretzel', 'dumpling', 'wonton', 'crust', 'graham', 'bran', 'durum', 'kamut', 'einkorn', 'soba',
   'tempura', 'dough', 'batter', 'cookie', 'muffin', 'doughnut', 'donut', 'waffle', 'pancake', 'crepe', 'scone', 'brioche', 'baguette',
   'ciabatta', 'roll',
+  ...PASTA_SHAPES,
+  // Breads, pastries and other wheat products.
+  'croissant', 'matzo', 'matzah', 'matzoh', 'flatbread', 'cornbread', 'farina', 'freekeh', 'freekah', 'cous cous', 'teriyaki', 'hoisin',
+  'cream of wheat', 'wheat berry', 'wheatberry', 'wheat germ', 'emmer', 'triticale', 'sourdough', 'focaccia', 'chapati', 'chapatti', 'roti', 'paratha',
+  'puri', 'poori', 'bannock', 'stuffing', 'breading', 'breaded', 'battered', 'pizza', 'calzone', 'stromboli', 'empanada', 'pierogi', 'gyoza',
+  'potsticker', 'samosa', 'strudel', 'danish', 'eclair', 'profiterole', 'shortbread', 'gingersnap', 'beignet', 'churro', 'cannoli', 'crumpet',
+  'pumpernickel', 'rusk', 'zwieback', 'wafer', 'brownie', 'granola', 'cereal', 'roux', 'gravy', 'oyster sauce', 'oat', 'oatmeal', 'bechamel', 'bulgar',
 ]
 const EGG = ['mayonnaise', 'mayo', 'aioli', 'meringue', 'hollandaise', 'custard', 'eggnog', 'souffle', 'quiche', 'frittata', 'omelet', 'omelette']
 const SHELLFISH = [
@@ -100,6 +123,8 @@ const SHELLFISH = [
 const TREE_NUT = [
   'nut', 'almond', 'cashew', 'walnut', 'pecan', 'pistachio', 'hazelnut', 'macadamia', 'brazil nut', 'pine nut', 'chestnut', 'praline', 'marzipan',
   'nutella', 'frangipane', 'pesto', 'baklava', 'nougat', 'amaretto', 'filbert', 'gianduja',
+  'amaretti', 'macaron', 'macaroon', 'romesco', 'dukkah', 'orgeat', 'pinoli', 'pignoli', 'pinon', 'mole', 'torrone', 'linzer', 'frangelico', 'nocino',
+  'marcona', 'gianduia', 'trail mix',
 ]
 const FISH = [
   'salmon', 'tuna', 'cod', 'anchovy', 'sardine', 'tilapia', 'halibut', 'trout', 'mackerel', 'haddock', 'fish sauce', 'worcestershire',
@@ -184,11 +209,12 @@ export const ALLERGEN_SAFE_FORMS: Readonly<Record<string, { free: readonly strin
     phrases: [
       ...product(['coconut', 'oat', 'almond', 'soy', 'soya', 'rice', 'cashew', 'hemp', 'pea', 'hazelnut', 'macadamia', 'flax'], ['milk', 'cream', 'yogurt', 'yoghurt', 'cheese', 'butter']),
       ...product(['peanut', 'nut', 'cocoa', 'shea', 'apple', 'sunflower', 'seed', 'sesame'], ['butter']),
-      'cream of tartar', 'cream of coconut', 'butter bean', 'butter lettuce',
+      'cream of tartar', 'cream of coconut', 'butter bean', 'butter lettuce', 'swiss chard',
     ],
   },
   gluten: {
-    free: ['gluten', 'wheat'],
+    // Not 'wheat': "wheat-free" rye bread and "wheat free" spelt flour still contain gluten.
+    free: ['gluten'],
     phrases: product(
       ['rice', 'corn', 'almond', 'coconut', 'chickpea', 'tapioca', 'cassava', 'millet', 'sorghum', 'quinoa', 'lentil', 'glass', 'shirataki', 'konjac', 'sweet potato'],
       ['noodle', 'pasta', 'flour', 'cake', 'cracker', 'tortilla'],
@@ -240,12 +266,25 @@ for (const [group, forms] of Object.entries(ALLERGEN_SAFE_FORMS)) {
 
 const FREE_STOP_WORDS = new Set(['and', 'or', 'plus', 'with', 'but', 'instead'])
 
-/** The text as clauses of words: split at commas, semicolons, brackets, slashes and "or", so each alternative is read on its own. */
-function clausesOf(text: string): string[][] {
-  const out: string[][] = []
-  for (const part of text.split(/[,;()[\]/]|\bor\b/i)) {
+/**
+ * The text as clauses of words: split at commas, semicolons, brackets, slashes and "or", so each alternative is read on its own.
+ * `viaOr` is true for a clause that follows "or" or a slash: it is an ALTERNATIVE, not a description of the clause before it.
+ */
+function clausesOf(text: string): Array<{ words: string[]; viaOr: boolean }> {
+  const out: Array<{ words: string[]; viaOr: boolean }> = []
+  let viaOr = false
+  for (const part of text.split(/([,;()[\]/]|\bor\b)/i)) {
+    if (part === undefined) continue
+    if (/^(or|\/)$/i.test(part)) {
+      viaOr = true
+      continue
+    }
+    if (/^[,;()[\]]$/.test(part)) continue
     const words = wordsOf(part)
-    if (words.length > 0) out.push(words)
+    if (words.length > 0) {
+      out.push({ words, viaOr })
+      viaOr = false
+    }
   }
   return out
 }
@@ -254,9 +293,9 @@ function clausesOf(text: string): string[][] {
 function safeClauses(text: string, group: string): string[][] {
   const forms = SAFE_COMPILED.get(group)
   const clauses = clausesOf(text)
-  if (!forms) return clauses
+  if (!forms) return clauses.map((c) => c.words)
   const freeOnly: boolean[] = []
-  const masked = clauses.map((words) => {
+  const masked = clauses.map(({ words }) => {
     const w = words.slice()
     for (const phrase of forms.phrases) {
       for (let i = 0; i + phrase.length <= w.length; i++) {
@@ -282,7 +321,8 @@ function safeClauses(text: string, group: string): string[][] {
     return w
   })
   // "pasta, gluten-free": a clause that is only the "free" phrase makes the one before it safe.
-  for (let i = 1; i < masked.length; i++) if (freeOnly[i]) masked[i - 1] = masked[i - 1].map(() => '')
+  // Not when it is an alternative: "butter (or dairy-free)" and "flour or gluten-free" still name the allergen.
+  for (let i = 1; i < masked.length; i++) if (freeOnly[i] && !clauses[i].viaOr) masked[i - 1] = masked[i - 1].map(() => '')
   return masked
 }
 
