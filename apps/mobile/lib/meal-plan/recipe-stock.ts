@@ -74,7 +74,10 @@ export function markRecipeStock(input: {
   }
   let inPantry = 0
   let miss = 0
-  for (const l of lines.values()) l.status === 'in_pantry' ? inPantry++ : miss++
+  for (const l of lines.values()) {
+    if (l.status === 'in_pantry') inPantry++
+    else miss++
+  }
   return { lines, inPantry, missing: miss }
 }
 

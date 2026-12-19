@@ -10,7 +10,6 @@ const { createRepos } = await import('../db/repos/index')
 const { loadRecipeGroceries } = await import('./recipe-stock')
 const { addWeekToList, undoWeekToList, weekSummary } = await import('./week-groceries')
 
-const ing = (...lines: string[]) => lines.map((item) => ({ item, quantity: '', unit: '' }))
 const stored = (item: string, quantity = '', unit = '') => ({ item, quantity, unit })
 const recipe = (...ingredients: unknown[]) => ({ id: 'r', title: 'Pasta', ingredients: ingredients as never, tags: [] as string[] })
 const statusOf = (r: ReturnType<typeof markRecipeStock>, entry: unknown) => stockOfIngredient(r, entry)?.status ?? null
