@@ -54,6 +54,9 @@ beforeEach(() => {
   for (const f of Object.values(cal)) f.mockReset()
   cal.updateEventAsync.mockResolvedValue('ev1')
   cal.deleteEventAsync.mockResolvedValue(undefined)
+  // The native lookup finds the event at its own start, so the probe before every write passes.
+  cal.getEventAsync.mockImplementation(async () => ({ id: 'ev1', startDate: '2026-12-21T22:00:00.000Z' }))
+  cal.getEventsAsync.mockResolvedValue([{ id: 'ev1', title: 'Dentist 2', startDate: '2026-12-21T22:00:00.000Z' }])
 })
 
 describe('saveDeviceEdit (finding 6: a stale form must not revert an earlier edit)', () => {
@@ -72,6 +75,17 @@ describe('saveDeviceEdit (finding 6: a stale form must not revert an earlier edi
   it('compares the alarms and availability too, not only the visible fields', async () => {
     await expect(saveDeviceEdit({ base, input, deps: deps(raw({ availability: 'free' })) as never, tz: TZ })).rejects.toThrow(CHANGED)
     await expect(saveDeviceEdit({ base, input, deps: deps(raw({ alarms: [] })) as never, tz: TZ })).rejects.toThrow(CHANGED)
+  })
+
+  // The screen passes the detail captured when Edit was pressed (not the live one, which the foreground
+  // refetch replaces while the form still holds the old values).
+  it('checks a save against the detail the form was opened with, not a refreshed one', async () => {
+    const changedElsewhere = raw({ title: 'Dentist (moved)' })
+    const refreshed = buildDeviceDetail(changedElsewhere as never, calendar, [], TZ)!
+    await expect(saveDeviceEdit({ base: refreshed, input, deps: deps(changedElsewhere) as never, tz: TZ })).resolves.toBeDefined()
+    cal.updateEventAsync.mockClear()
+    await expect(saveDeviceEdit({ base, input, deps: deps(changedElsewhere) as never, tz: TZ })).rejects.toThrow(CHANGED)
+    expect(cal.updateEventAsync).not.toHaveBeenCalled()
   })
 
   it('says so when the event was deleted meanwhile', async () => {

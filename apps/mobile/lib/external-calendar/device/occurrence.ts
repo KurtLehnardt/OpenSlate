@@ -42,8 +42,15 @@ export async function eventsStartingAt(deps: Pick<OccurrenceDeps, 'getEvents'>, 
   return found.filter((e) => sameInstant(e.startDate, from))
 }
 
-/** The occurrence `ref` names, or null when it is not on the calendar any more. */
-export async function findOccurrence(ref: DeviceEventRef, deps: OccurrenceDeps): Promise<Calendar.Event | null> {
+/**
+ * The occurrence `ref` names, or null when it is not on the calendar any more.
+ * `viaSeries` is true when it was found by looking up its start in the
+ * calendar because the event read by id was another occurrence of a series.
+ */
+export async function findOccurrenceDetailed(
+  ref: DeviceEventRef,
+  deps: OccurrenceDeps
+): Promise<{ raw: Calendar.Event; viaSeries: boolean } | null> {
   let raw: Calendar.Event
   try {
     raw = await deps.getEvent(ref.eventId)
@@ -52,27 +59,39 @@ export async function findOccurrence(ref: DeviceEventRef, deps: OccurrenceDeps):
   }
   if (!raw) return null
   // A plain event has one start; the reference's start is only a hint and may be stale.
-  if (!raw.recurrenceRule) return raw
-  if (sameInstant(raw.startDate, ref.start)) return raw
+  if (!raw.recurrenceRule) return { raw, viaSeries: false }
+  if (sameInstant(raw.startDate, ref.start)) return { raw, viaSeries: false }
   try {
     const at = await eventsStartingAt(deps, raw.calendarId, ref.start)
-    return at.find((e) => e.id === ref.eventId) ?? null
+    const found = at.find((e) => e.id === ref.eventId)
+    return found ? { raw: found, viaSeries: true } : null
   } catch {
     return null
   }
+}
+
+export async function findOccurrence(ref: DeviceEventRef, deps: OccurrenceDeps): Promise<Calendar.Event | null> {
+  return (await findOccurrenceDetailed(ref, deps))?.raw ?? null
 }
 
 export const WRONG_OCCURRENCE =
   'OpenSlate could not find this occurrence of the repeating event, so nothing was changed. Open it in the Calendar app instead.'
 
 /**
- * For a repeating event, resolves the occurrence the way a native write does
- * and throws unless it is the one named by `ref`.
+ * Resolves the event the way a native write does and throws unless it is the
+ * one named by `ref`. Every write and delete runs this first. A repeating
+ * event (or a detached occurrence, which EventKit may report without a rule)
+ * is asked for by its instance start; a plain event is asked for by id alone
+ * and must start at `ref.start`.
  */
-export async function probeNativeTarget(ref: DeviceEventRef, deps: Pick<OccurrenceDeps, 'getEvent'>): Promise<void> {
+export async function probeNativeTarget(
+  ref: DeviceEventRef,
+  deps: Pick<OccurrenceDeps, 'getEvent'>,
+  recurring = true
+): Promise<void> {
   let probe: Calendar.Event
   try {
-    probe = await deps.getEvent(ref.eventId, { instanceStartDate: ref.start })
+    probe = recurring ? await deps.getEvent(ref.eventId, { instanceStartDate: ref.start }) : await deps.getEvent(ref.eventId)
   } catch {
     throw new Error(WRONG_OCCURRENCE)
   }

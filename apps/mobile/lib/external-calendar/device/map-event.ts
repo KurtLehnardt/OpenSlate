@@ -22,6 +22,9 @@ const toDate = (value: unknown): Date | null => {
 const isMidnight = (d: Date) => d.getHours() === 0 && d.getMinutes() === 0 && d.getSeconds() === 0 && d.getMilliseconds() === 0
 const textOrNull = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v : null)
 
+/** An invitation another person organizes: EventKit reports the organizer, and it is not this user. */
+const organizedBySomeoneElse = (raw: NativeEvent): boolean => raw.organizer?.isCurrentUser === false
+
 export const DEVICE_SOURCE_KIND = 'device' as const
 
 export function mapDeviceEvent(
@@ -60,6 +63,6 @@ export function mapDeviceEvent(
     notes: textOrNull(raw.notes),
     color: calendar.color,
     memberIds: [...memberIds],
-    readOnly: !calendar.allowsModifications,
+    readOnly: !calendar.allowsModifications || organizedBySomeoneElse(raw),
   }
 }

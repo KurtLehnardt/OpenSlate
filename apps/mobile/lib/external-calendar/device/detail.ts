@@ -10,7 +10,7 @@ import { reminderMinutes } from './alarms'
 import { loadDeviceCalendars, type DeviceCalendar } from './calendars'
 import { parseEventRef, type DeviceEventRef } from './event-ref'
 import { mapDeviceEvent } from './map-event'
-import { findOccurrence, realOccurrenceDeps, type OccurrenceDeps } from './occurrence'
+import { findOccurrenceDetailed, realOccurrenceDeps, type OccurrenceDeps } from './occurrence'
 import { readNativeRepeat } from './recurrence-map'
 import { loadDeviceSettings, resolveDeviceSettings, type DeviceCalendarSettings } from './settings'
 
@@ -51,7 +51,9 @@ export function buildDeviceDetail(
   raw: Calendar.Event,
   calendar: DeviceCalendar | null,
   memberIds: readonly string[],
-  tz: string
+  tz: string,
+  /** The occurrence was found by its start inside a series, so it is part of a series whatever its own rule says. */
+  viaSeries = false
 ): DeviceEventDetail | null {
   const cal = calendar ?? missingCalendar(raw.calendarId)
   const event = mapDeviceEvent(raw, cal, memberIds)
@@ -76,7 +78,8 @@ export function buildDeviceDetail(
     alarms: (raw.alarms ?? []).map((a) => ({ ...a })),
     availability: typeof raw.availability === 'string' ? raw.availability : null,
     readOnly: event.readOnly,
-    recurring: !!raw.recurrenceRule,
+    // EventKit often reports a moved (detached) occurrence with no rule, but it still belongs to a series.
+    recurring: !!raw.recurrenceRule || raw.isDetached === true || viaSeries,
     calendarId: cal.id,
     calendarName: cal.title,
     sourceName: cal.sourceName,
@@ -105,11 +108,12 @@ export function realDetailDeps(tz: string, activeMemberIds: () => string[]): Det
 export async function loadDeviceEventDetail(refText: string, deps: DetailDeps): Promise<DeviceEventDetail | null> {
   const ref = parseEventRef(refText)
   if (!ref) return null
-  const raw = await findOccurrence(ref, deps)
-  if (!raw) return null
+  const found = await findOccurrenceDetailed(ref, deps)
+  if (!found) return null
+  const { raw, viaSeries } = found
   const [calendars, settings] = await Promise.all([deps.calendars(), deps.settings()])
   const calendar = calendars.find((c) => c.id === raw.calendarId) ?? null
   // The same members the list uses: only calendars that exist and members who are still active.
   const resolved = resolveDeviceSettings(settings, calendars, deps.activeMemberIds())
-  return buildDeviceDetail(raw, calendar, resolved.members[raw.calendarId] ?? [], deps.tz)
+  return buildDeviceDetail(raw, calendar, resolved.members[raw.calendarId] ?? [], deps.tz, viaSeries)
 }

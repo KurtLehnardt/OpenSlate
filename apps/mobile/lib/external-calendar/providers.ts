@@ -5,8 +5,12 @@
  * The seam (types.ts): an `ExternalEventProvider` has a `kind`, a
  * `list(range)` that reads its events live for the range the screen shows
  * (never copying them into SQLite) and, optionally, a `routeFor(event)` that
- * names the screen that opens an event when it is tapped. It returns
- * `ExternalEvent`s, whose `key` is unique per occurrence.
+ * names the screen that opens an event when it is tapped, and an optional
+ * `isActive()` that says whether it can produce events at all (the device
+ * provider is inactive without calendar access). The hook polls only while at
+ * least one provider is active, so a second provider polls independently of
+ * EventKit permission. It returns `ExternalEvent`s, whose `key` is unique per
+ * occurrence. See types.ts for the all-day convention every provider follows.
  *
  * To add a provider (the ICS subscriptions, say): add its `kind` to
  * `ExternalSourceKind` in types.ts, implement `ExternalEventProvider`, and add
@@ -16,12 +20,12 @@
  * the views open an event through its own provider's `routeFor`.
  */
 import { useCallback, useMemo } from 'react'
-import { useQueries, useQueryClient } from '@tanstack/react-query'
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useExternalRefresh } from '../../hooks/useExternalRefresh'
 import { logError } from '../logger'
 import { deviceProvider } from './device/provider'
 import { collectEvents, listFromProvider, mergeExternalEvents } from './merge'
-import { externalEventsKey, providerEventsKey } from './refresh'
+import { EXTERNAL_EVENTS_KEY, providerEventsKey } from './refresh'
 import type { ExternalEvent, ExternalEventProvider } from './types'
 
 export const EXTERNAL_PROVIDERS: ExternalEventProvider[] = [deviceProvider]
@@ -47,6 +51,20 @@ export function routeForExternalEvent(
   return providers.find((p) => p.kind === event.sourceKind)?.routeFor?.(event) ?? null
 }
 
+/** True when at least one provider is active. A provider whose check fails counts as inactive. */
+export async function anyProviderActive(providers: readonly ExternalEventProvider[] = EXTERNAL_PROVIDERS): Promise<boolean> {
+  const answers = await Promise.all(
+    providers.map(async (p) => {
+      try {
+        return p.isActive ? await p.isActive() : true
+      } catch {
+        return false
+      }
+    })
+  )
+  return answers.some(Boolean)
+}
+
 const NONE: ExternalEvent[] = []
 
 /** Merging the per-provider results; a provider without data yet (or one that failed) adds nothing. */
@@ -59,16 +77,23 @@ const combineLists = (results: readonly { data: ExternalEvent[] | undefined }[])
  * The external events of the visible range, merged and sorted, read live. They
  * read again when the range or the settings change, and, when `poll` is true,
  * when the app returns to the foreground and every five minutes while the
- * screen is visible. Pass `poll: false` while nothing can produce events (for
- * example the calendar permission was never granted), so nothing runs in the
- * background. Pass a `null` range to read nothing.
+ * screen is visible, but only while some provider says it is active (see
+ * `isActive` in types.ts), so nothing runs in the background when nothing can
+ * produce events. Pass `poll: false` to leave polling to another instance of
+ * the hook on the same screen: `refresh` reads every external query that is
+ * on screen, so one instance is enough. Pass a `null` range to read nothing.
  */
 export function useExternalEvents(
   range: ExternalRange | null,
   options: { poll?: boolean } = {}
 ): { events: ExternalEvent[]; refresh: () => Promise<unknown> } {
-  const poll = options.poll ?? true
   const queryClient = useQueryClient()
+  // Under the external events key, so the foreground and permission handlers that invalidate it ask again.
+  const { data: active = false } = useQuery({
+    queryKey: [EXTERNAL_EVENTS_KEY, 'active'],
+    queryFn: () => anyProviderActive(),
+  })
+  const poll = (options.poll ?? true) && active
   const results = useQueries({
     queries: EXTERNAL_PROVIDERS.map((provider) => ({
       queryKey: range ? providerEventsKey(range, provider.kind) : ['external-events', 'none', provider.kind],
@@ -87,7 +112,7 @@ export function useExternalEvents(
     combine: combineLists,
   })
   const refresh = useCallback(
-    () => (range ? queryClient.refetchQueries({ queryKey: externalEventsKey(range) }) : Promise.resolve()),
+    () => (range ? queryClient.refetchQueries({ queryKey: [EXTERNAL_EVENTS_KEY], type: 'active' }) : Promise.resolve()),
     [queryClient, range]
   )
   useExternalRefresh(refresh, range !== null && poll)

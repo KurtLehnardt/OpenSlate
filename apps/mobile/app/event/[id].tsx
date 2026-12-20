@@ -61,6 +61,9 @@ export default function EventDetailScreen() {
   const deleteEvent = useDeleteEvent()
 
   const [showEditForm, setShowEditForm] = useState(false)
+  // The device event as it was when Edit was pressed. The form holds these values, so a save is checked against
+  // them, not against the detail the foreground refetch has replaced since.
+  const [editBase, setEditBase] = useState<DeviceEventDetail | null>(null)
   const editFormVisible = usePresented(showEditForm)
 
   // `id` may be an occurrence id (`${seriesId}~${yyyymmddThhmmss}`): the
@@ -143,7 +146,7 @@ export default function EventDetailScreen() {
           // Written through EventKit. A repeating event always carries the user's choice of span, and the event is
           // read again first so a form opened before another change cannot overwrite it.
           await saveDeviceEdit({
-            base: device,
+            base: editBase ?? device,
             input: values as unknown as DeviceEventInput,
             tz: timezone,
             deps: realDetailDeps(timezone, () => members.map((m) => m.id)),
@@ -175,7 +178,7 @@ export default function EventDetailScreen() {
         submittingRef.current = false
       }
     },
-    [event, device, timezone, members, updateEvent, queryClient, id, router, refreshDevice]
+    [event, device, editBase, timezone, members, updateEvent, queryClient, id, router, refreshDevice]
   )
 
   const handleDelete = useCallback(
@@ -352,7 +355,10 @@ export default function EventDetailScreen() {
           <View style={styles.actions}>
             <TouchableOpacity
               style={styles.editButton}
-              onPress={() => setShowEditForm(true)}
+              onPress={() => {
+                setEditBase(device)
+                setShowEditForm(true)
+              }}
               accessibilityLabel="Edit event"
               accessibilityRole="button"
             >

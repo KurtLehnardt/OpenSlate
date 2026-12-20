@@ -52,6 +52,17 @@ describe('buildDeviceDetail (R6.1, R6.2, R6.5)', () => {
     })
   })
 
+  it('treats a detached occurrence without a rule as part of a series (finding 1)', () => {
+    const d = buildDeviceDetail(raw({ isDetached: true }) as never, calendar, [], TZ)!
+    expect(d.recurring).toBe(true)
+    expect(d.recurrence_rule).toBeNull()
+    expect(buildDeviceDetail(raw({ isDetached: false }) as never, calendar, [], TZ)!.recurring).toBe(false)
+  })
+
+  it('treats an occurrence found through its series as recurring even without a rule', () => {
+    expect(buildDeviceDetail(raw() as never, calendar, [], TZ, true)!.recurring).toBe(true)
+  })
+
   it('knows a repeating event and its rule', () => {
     const d = buildDeviceDetail(raw({ recurrenceRule: { frequency: 'weekly' } }) as never, calendar, [], TZ)!
     expect(d.recurring).toBe(true)
@@ -152,6 +163,16 @@ describe('loadDeviceEventDetail (R6.1, R6.6)', () => {
     expect(calendarIds).toEqual(['cal1'])
     expect(start.toISOString()).toBe('2026-12-20T22:00:00.000Z')
     expect(end.getTime() - start.getTime()).toBe(1000)
+  })
+
+  it('flags an occurrence found through its series as recurring, so a write always probes it (finding 1)', async () => {
+    const dec20 = encodeEventRef({ eventId: 'ev1', start: '2026-12-20T22:00:00.000Z' })
+    const master = raw({ startDate: '2026-12-06T22:00:00.000Z', recurrenceRule: { frequency: 'weekly' } })
+    const moved = raw({ startDate: '2026-12-20T22:00:00.000Z', recurrenceRule: null, isDetached: true })
+    const d = deps({ getEvent: vi.fn(async () => master), getEvents: vi.fn(async () => [moved]) })
+    const out = await loadDeviceEventDetail(dec20, d as never)
+    expect(out?.recurring).toBe(true)
+    expect(out?.recurrence_rule).toBeNull()
   })
 
   it('is gone when the repeating event has no occurrence at that start any more', async () => {

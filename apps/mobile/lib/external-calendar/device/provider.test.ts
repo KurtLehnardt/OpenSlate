@@ -43,6 +43,13 @@ describe('device provider (R1.5, R2.2, R4)', () => {
     expect(createDeviceProvider(deps() as never).kind).toBe('device')
   })
 
+  it('is active only with calendar access, so the hook polls only then', async () => {
+    const p = (a: string) => createDeviceProvider(deps({ access: vi.fn(async () => a) }) as never)
+    expect(await p('granted').isActive!()).toBe(true)
+    expect(await p('denied').isActive!()).toBe(false)
+    expect(await p('undetermined').isActive!()).toBe(false)
+  })
+
   it('makes no EventKit read when access was not granted (R1.5)', async () => {
     const d = deps({ access: vi.fn(async () => 'denied') })
     expect(await createDeviceProvider(d as never).list(range)).toEqual([])

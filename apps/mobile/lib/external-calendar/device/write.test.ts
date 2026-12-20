@@ -26,6 +26,9 @@ const ref = { eventId: 'ev1', start: '2026-12-21T22:00:00.000Z' }
 const base = {
   calendarId: 'cal1',
   all_day: false,
+  // Differs from the form's times (15:00 to 16:00), so an edit sends the times unless a test says otherwise.
+  start_time: '2026-12-21T09:00:00',
+  end_time: '2026-12-21T10:00:00',
   repeatLocked: false,
   alarms: [] as { relativeOffset?: number; absoluteDate?: string }[],
   availability: null as string | null,
@@ -40,7 +43,7 @@ beforeEach(() => {
   cal.updateEventAsync.mockResolvedValue('ev1')
   cal.deleteEventAsync.mockResolvedValue(undefined)
   // The native lookup finds the occurrence that was asked for; after a write the calendar shows the new title and no deleted event.
-  cal.getEventAsync.mockImplementation(async (_id: string, o?: { instanceStartDate?: string }) => ({ id: 'ev1', startDate: o?.instanceStartDate }))
+  cal.getEventAsync.mockImplementation(async (_id: string, o?: { instanceStartDate?: string }) => ({ id: 'ev1', startDate: o?.instanceStartDate ?? ref.start }))
   cal.getEventsAsync.mockImplementation(async (_ids: string[], start: Date) => [{ id: 'ev1-new', title: input.title, startDate: start.toISOString() }])
 })
 
@@ -215,12 +218,65 @@ describe('updateDeviceEvent repeat handling (finding 5 and the repeat read-only 
     expect(cal.updateEventAsync).not.toHaveBeenCalled()
   })
 
+  it('refuses to change a repeat for "This event only", as it does a stop (finding 4)', async () => {
+    await expect(
+      updateDeviceEvent({ ref, input: { ...input, recurrence_rule: 'RRULE:FREQ=DAILY' }, tz: TZ, original: series, editMode: 'this' })
+    ).rejects.toThrow(/All future events/)
+    expect(cal.updateEventAsync).not.toHaveBeenCalled()
+    await updateDeviceEvent({ ref, input: { ...input, recurrence_rule: 'RRULE:FREQ=DAILY' }, tz: TZ, original: series, editMode: 'thisAndFollowing' })
+    expect(cal.updateEventAsync.mock.calls[0][1].recurrenceRule).toEqual({ frequency: 'daily' })
+  })
+
   it('never writes the repeat of an event whose rule the form cannot show', async () => {
     const locked = { ...series, recurrence_rule: null, repeatLocked: true }
     await updateDeviceEvent({ ref, input: { ...input, recurrence_rule: 'RRULE:FREQ=DAILY' }, tz: TZ, original: locked, editMode: 'this' })
     const details = cal.updateEventAsync.mock.calls[0][1]
     expect('recurrenceRule' in details).toBe(false)
     expect('clearRecurrenceRule' in details).toBe(false)
+  })
+})
+
+describe('an edit leaves the times alone unless they changed (finding 2)', () => {
+  // A 14:52 event: the form shows 14:52, so the title is the only change.
+  const odd = { ...single, start_time: '2026-12-21T14:52:00', end_time: '2026-12-21T15:52:00' }
+  const oddInput = { ...input, start_time: '2026-12-21T14:52:00', end_time: '2026-12-21T15:52:00' }
+
+  it('sends no dates when only the title changed on an event that is not on a 5 minute mark', async () => {
+    await updateDeviceEvent({ ref, input: { ...oddInput, title: 'Dentist 2' }, tz: TZ, original: odd })
+    const details = cal.updateEventAsync.mock.calls[0][1]
+    expect(details.title).toBe('Dentist 2')
+    expect('startDate' in details).toBe(false)
+    expect('endDate' in details).toBe(false)
+  })
+
+  it('keeps an event at 23:58 on its day: no dates are sent', async () => {
+    const late = { ...single, start_time: '2026-12-21T23:58:00', end_time: '2026-12-22T00:28:00' }
+    await updateDeviceEvent({ ref, input: { ...input, title: 'Late', start_time: late.start_time, end_time: late.end_time }, tz: TZ, original: late })
+    const details = cal.updateEventAsync.mock.calls[0][1]
+    expect('startDate' in details).toBe(false)
+    expect('endDate' in details).toBe(false)
+  })
+
+  it('sends no dates for "All future events" when the times did not change', async () => {
+    await updateDeviceEvent({ ref, input: { ...oddInput, recurrence_rule: 'RRULE:FREQ=WEEKLY' }, tz: TZ, original: { ...series, start_time: odd.start_time, end_time: odd.end_time }, editMode: 'thisAndFollowing' })
+    expect('startDate' in cal.updateEventAsync.mock.calls[0][1]).toBe(false)
+  })
+
+  it('sends both dates when either one changed', async () => {
+    await updateDeviceEvent({ ref, input: { ...oddInput, end_time: '2026-12-21T16:30:00' }, tz: TZ, original: odd })
+    const details = cal.updateEventAsync.mock.calls[0][1]
+    expect(new Date(details.startDate).toISOString()).toBe('2026-12-21T21:52:00.000Z')
+    expect(new Date(details.endDate).toISOString()).toBe('2026-12-21T23:30:00.000Z')
+  })
+
+  it('sends the dates when the event becomes all-day', async () => {
+    await updateDeviceEvent({ ref, input: { ...oddInput, all_day: true }, tz: TZ, original: odd })
+    expect('startDate' in cal.updateEventAsync.mock.calls[0][1]).toBe(true)
+  })
+
+  it('checks a repeating edit on the calendar at the unchanged start', async () => {
+    await updateDeviceEvent({ ref, input: { ...oddInput, recurrence_rule: 'RRULE:FREQ=WEEKLY' }, tz: TZ, original: { ...series, start_time: odd.start_time, end_time: odd.end_time }, editMode: 'this' })
+    expect(cal.getEventsAsync.mock.calls[0][1].toISOString()).toBe(ref.start)
   })
 })
 
@@ -269,10 +325,42 @@ describe('a write never lands on the wrong occurrence (finding 1)', () => {
     expect(cal.getEventAsync).toHaveBeenCalledWith('ev1', { instanceStartDate: dec20.start })
   })
 
-  it('does not ask the native lookup for an instance of a plain event', async () => {
+  it('asks the native lookup for a plain event by id alone and writes when it starts where the form says', async () => {
     await deleteDeviceEvent({ ref, original: single })
-    expect(cal.getEventAsync).not.toHaveBeenCalled()
+    expect(cal.getEventAsync).toHaveBeenCalledWith('ev1')
     expect(cal.deleteEventAsync).toHaveBeenCalledWith('ev1', undefined)
+  })
+
+  it('probes a plain event before every edit and delete, and refuses when it starts somewhere else (finding 1)', async () => {
+    cal.getEventAsync.mockResolvedValue({ id: 'ev1', startDate: '2026-12-06T22:00:00.000Z' })
+    await expect(deleteDeviceEvent({ ref, original: single })).rejects.toThrow(/could not find this occurrence/)
+    await expect(updateDeviceEvent({ ref, input, tz: TZ, original: single })).rejects.toThrow(/could not find this occurrence/)
+    expect(cal.deleteEventAsync).not.toHaveBeenCalled()
+    expect(cal.updateEventAsync).not.toHaveBeenCalled()
+  })
+
+  it('refuses a plain event the native lookup cannot find', async () => {
+    cal.getEventAsync.mockRejectedValue(new Error('not found'))
+    await expect(updateDeviceEvent({ ref, input, tz: TZ, original: single })).rejects.toThrow(/could not find this occurrence/)
+    expect(cal.updateEventAsync).not.toHaveBeenCalled()
+  })
+
+  // A moved occurrence that EventKit reports with no rule is flagged recurring by the detail (detail.test.ts),
+  // so its write asks for the instance and a master answer is refused.
+  it('refuses to edit or delete a detached occurrence when the native lookup answers with the series first event', async () => {
+    const detached = { ...series, recurrence_rule: null }
+    cal.getEventAsync.mockImplementation(async () => ({ id: 'ev1', startDate: '2026-12-06T22:00:00.000Z' }))
+    await expect(updateDeviceEvent({ ref: dec20, input, tz: TZ, original: detached, editMode: 'this' })).rejects.toThrow(/could not find this occurrence/)
+    await expect(deleteDeviceEvent({ ref: dec20, original: detached, editMode: 'this' })).rejects.toThrow(/could not find this occurrence/)
+    expect(cal.updateEventAsync).not.toHaveBeenCalled()
+    expect(cal.deleteEventAsync).not.toHaveBeenCalled()
+  })
+
+  it('targets a detached occurrence by its own start when the native lookup finds it', async () => {
+    const detached = { ...series, recurrence_rule: null }
+    await deleteDeviceEvent({ ref: dec20, original: detached, editMode: 'this' })
+    expect(cal.getEventAsync).toHaveBeenCalledWith('ev1', { instanceStartDate: dec20.start })
+    expect(cal.deleteEventAsync).toHaveBeenCalledWith('ev1', { futureEvents: false, instanceStartDate: dec20.start })
   })
 
   it('reports a delete that left the occurrence on the calendar', async () => {

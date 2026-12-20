@@ -34,6 +34,9 @@ export interface DeviceEventOriginal {
   readOnly: boolean
   calendarId: string
   all_day: boolean
+  /** The event's own wall-clock times, so an edit that leaves them alone does not send them. */
+  start_time: string
+  end_time: string
   recurrence_rule: string | null
   /** The repeat has parts the form cannot show: it is never rewritten. */
   repeatLocked: boolean
@@ -46,7 +49,7 @@ export interface DeviceEventOriginal {
 /** EventKit details plus the flag the patched native module reads to remove a repeat. */
 type NativeDetails = Partial<Calendar.Event> & { clearRecurrenceRule?: boolean }
 
-const READ_ONLY = 'This calendar is read only, so the event cannot be changed.'
+const READ_ONLY = 'This event is read only (its calendar is read only, or someone else organizes it), so it cannot be changed.'
 const NOT_ALL = 'This applies to one event or to all future events. "All events" is not available for a device calendar.'
 const CHOOSE = 'Choose "This event only" or "All future events" for a repeating event.'
 
@@ -66,6 +69,12 @@ function times(input: DeviceEventInput, tz: string): { startDate: Date; endDate:
   return { startDate, endDate }
 }
 
+/** True when the form's wall-clock value is the event's own, to the minute (the form has no seconds). */
+function sameWallClock(form: string, own: string, allDay: boolean): boolean {
+  const n = allDay ? 10 : 16
+  return form.slice(0, n) === own.slice(0, n)
+}
+
 function alarmsFor(minutes: number | null | undefined): Calendar.Alarm[] {
   return minutes ? [{ relativeOffset: -minutes }] : []
 }
@@ -81,7 +90,7 @@ function span(ref: DeviceEventRef, recurring: boolean, mode: EditMode | undefine
 const NOT_CONFIRMED =
   'The change may not have reached the event you picked. Check it in the Calendar app before trying again.'
 const STILL_THERE = 'The event is still on the calendar. Check it in the Calendar app before trying again.'
-const STOP_REPEAT = 'To stop a repeat, choose "All future events".'
+const CHANGE_REPEAT = 'To change or stop a repeat, choose "All future events".'
 
 export async function createDeviceEvent(calendarId: string, input: DeviceEventInput, tz: string): Promise<string> {
   const rule = ruleToNative(input.recurrence_rule)
@@ -109,32 +118,41 @@ export async function updateDeviceEvent(args: {
   const { startDate, endDate } = times(input, tz)
   const details: NativeDetails = {
     title: input.title,
-    startDate,
-    endDate,
     allDay: !!input.all_day,
     location: input.location ?? '',
     notes: input.description ?? '',
     // EventKit resets alarms and availability to empty when they are omitted, so the event's own are sent back.
     alarms: mergeAlarms(original.alarms, input.reminder_minutes),
   }
+  // Times the person did not touch are not sent: sending them rounds an event that is not on a minute mark and,
+  // for "All future", would move every later occurrence. The native side keeps what is omitted.
+  const timesUnchanged =
+    !!input.all_day === original.all_day &&
+    sameWallClock(input.start_time, original.start_time, original.all_day) &&
+    sameWallClock(input.end_time || input.start_time, original.end_time, original.all_day)
+  if (!timesUnchanged) {
+    details.startDate = startDate
+    details.endDate = endDate
+  }
   if (original.availability) details.availability = original.availability as Calendar.Availability
   // An all-day event has no zone; make the zone of a timed event explicit when it stops being all-day.
   if (original.all_day && !input.all_day) details.timeZone = deviceTimeZone()
   if (!original.repeatLocked && !sameRule(input.recurrence_rule, original.recurrence_rule)) {
+    // The Calendar app only changes a repeat for "All future events".
+    if (original.recurring && args.editMode === 'this') throw new Error(CHANGE_REPEAT)
     const rule = ruleToNative(input.recurrence_rule)
     if (!rule.ok) throw new Error(rule.reason)
     if (rule.rule) {
       details.recurrenceRule = rule.rule
     } else {
       // The native module ignores a null rule, so removal is a flag (see patches/expo-calendar).
-      if (original.recurring && args.editMode === 'this') throw new Error(STOP_REPEAT)
       details.clearRecurrenceRule = true
     }
   }
-  if (original.recurring) await probeNativeTarget(ref, realOccurrenceDeps())
+  await probeNativeTarget(ref, realOccurrenceDeps(), original.recurring)
   const id = await Calendar.updateEventAsync(ref.eventId, details, options)
   if (original.recurring) {
-    const at = await eventsStartingAt(realOccurrenceDeps(), original.calendarId, startDate)
+    const at = await eventsStartingAt(realOccurrenceDeps(), original.calendarId, details.startDate ?? ref.start)
     if (!at.some((e) => e.title === input.title)) throw new Error(NOT_CONFIRMED)
   }
   return id
@@ -147,7 +165,7 @@ export async function deleteDeviceEvent(args: {
 }): Promise<void> {
   if (args.original.readOnly) throw new Error(READ_ONLY)
   const options = span(args.ref, args.original.recurring, args.editMode)
-  if (args.original.recurring) await probeNativeTarget(args.ref, realOccurrenceDeps())
+  await probeNativeTarget(args.ref, realOccurrenceDeps(), args.original.recurring)
   await Calendar.deleteEventAsync(args.ref.eventId, options)
   if (args.original.recurring) {
     const left = await eventsStartingAt(realOccurrenceDeps(), args.original.calendarId, args.ref.start)

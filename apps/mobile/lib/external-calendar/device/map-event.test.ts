@@ -126,3 +126,15 @@ describe('all-day events (R4.4)', () => {
     expect(day(e.end)).toEqual([2026, 12, 24])
   })
 })
+
+describe('an invitation organized by someone else is read only (finding 9)', () => {
+  const ev = (organizer?: unknown) => mapDeviceEvent(raw({ organizer }) as never, calendar, [])!
+  it('is read only when the organizer is not the current user', () => {
+    expect(ev({ isCurrentUser: false, name: 'Pat' }).readOnly).toBe(true)
+  })
+  it('stays editable when the organizer is the user or unknown', () => {
+    expect(ev({ isCurrentUser: true }).readOnly).toBe(false)
+    expect(ev(undefined).readOnly).toBe(false)
+    expect(ev({ name: 'Pat' }).readOnly).toBe(false)
+  })
+})

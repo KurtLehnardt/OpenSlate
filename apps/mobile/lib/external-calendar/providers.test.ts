@@ -7,7 +7,7 @@ vi.mock('expo-router', () => ({ useFocusEffect: () => {} }))
 vi.mock('../../contexts/HouseholdContext', () => ({ useHousehold: () => ({}) }))
 vi.mock('../db/client', () => ({ getDb: async () => ({}) }))
 vi.mock('../db/kv', () => ({ KV_KEYS: {}, kvGet: async () => null, kvSet: async () => {} }))
-const { EXTERNAL_PROVIDERS, listExternalEvents, routeForExternalEvent, useExternalEvents } = await import('./providers')
+const { EXTERNAL_PROVIDERS, anyProviderActive, listExternalEvents, routeForExternalEvent, useExternalEvents } = await import('./providers')
 
 describe('provider registry (the shared seam)', () => {
   it('is an array that holds the device provider', () => {
@@ -70,5 +70,20 @@ describe('opening an event goes through its own provider (finding 8)', () => {
     const ref = decodeURIComponent(route.slice('/event/'.length))
     expect(ref.startsWith('ek:')).toBe(true)
     expect(JSON.parse(ref.slice(3))).toEqual({ e: 'ev:1/x', s: '2026-12-02T10:00:00.000Z' })
+  })
+})
+
+describe('polling is decided by the providers (finding 10)', () => {
+  const p = (kind: 'device' | 'ics', isActive?: () => boolean | Promise<boolean>) => ({ kind, list: async () => [], isActive })
+  it('is active when a provider has no isActive check', async () => {
+    expect(await anyProviderActive([p('device', () => false), p('ics')])).toBe(true)
+  })
+  it('is active when only the second provider is, whatever the first says', async () => {
+    expect(await anyProviderActive([p('device', async () => false), p('ics', async () => true)])).toBe(true)
+  })
+  it('is inactive when none is, when there are none, or when the checks fail', async () => {
+    expect(await anyProviderActive([p('device', () => false), p('ics', async () => false)])).toBe(false)
+    expect(await anyProviderActive([])).toBe(false)
+    expect(await anyProviderActive([p('device', () => { throw new Error('x') })])).toBe(false)
   })
 })

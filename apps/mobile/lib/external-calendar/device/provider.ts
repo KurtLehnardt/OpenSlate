@@ -23,6 +23,7 @@ export interface DeviceProviderDeps {
 export function createDeviceProvider(deps: DeviceProviderDeps): ExternalEventProvider {
   return {
     kind: 'device',
+    isActive: async () => (await deps.access()) === 'granted',
     async list(range): Promise<ExternalEvent[]> {
       // Without access nothing is read, so the app behaves as it did before this feature (R1.5).
       if ((await deps.access()) !== 'granted') return []

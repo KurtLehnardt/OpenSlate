@@ -33,6 +33,7 @@ import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { pickerInitialIds, toggleMemberId } from '../../lib/member-assign'
 import { ScreenContainer } from '../layout/ScreenContainer'
 import { editPrompt, modeForButton } from '../../lib/event-edit-prompt'
+import { initialFormTime, textToSave } from '../../lib/event-form-values'
 import { LOCAL_TARGET } from '../../lib/external-calendar/device/constants'
 import { targetLabel, type CalendarTarget } from '../../lib/external-calendar/device/targets'
 import {
@@ -174,20 +175,24 @@ export default function EventForm({
   const defaultStartTime = roundTo5Min(formatTimeForInput(now))
   const defaultEndResult = addMinutesToTime(defaultStartTime, 60)
 
+  // A device event keeps its exact minutes when edited: rounding them would silently move it (23:58 becomes 00:00).
+  const keepExactTimes = isEditing && !!fixedCalendar
   const [title, setTitle] = useState(initialValues?.title || '')
   const [allDay, setAllDay] = useState(initialValues?.all_day || false)
   const [startDate, setStartDate] = useState(
     initialValues?.start_time ? formatDateForInput(parseDate(initialValues.start_time)) : defaultStartDate
   )
   const [startTime, setStartTime] = useState(
-    initialValues?.start_time ? roundTo5Min(formatTimeForInput(parseDate(initialValues.start_time))) : defaultStartTime
+    initialValues?.start_time
+      ? initialFormTime(formatTimeForInput(parseDate(initialValues.start_time)), keepExactTimes, roundTo5Min)
+      : defaultStartTime
   )
   const [endDate, setEndDate] = useState(
     initialValues?.end_time ? formatDateForInput(parseDate(initialValues.end_time)) : defaultStartDate
   )
   const [endTime, setEndTime] = useState(
     initialValues?.end_time
-      ? roundTo5Min(formatTimeForInput(parseDate(initialValues.end_time)))
+      ? initialFormTime(formatTimeForInput(parseDate(initialValues.end_time)), keepExactTimes, roundTo5Min)
       : defaultEndResult.time
   )
   const [location, setLocation] = useState(initialValues?.location || '')
@@ -360,8 +365,8 @@ export default function EventForm({
           start_time: startISO,
           end_time: endISO,
           all_day: allDay,
-          location: location.trim() || undefined,
-          description: description.trim() || undefined,
+          location: textToSave(location, initialValues?.location),
+          description: textToSave(description, initialValues?.description),
           member_id: memberIds[0],
           memberIds,
           color_override: colorOverride ?? undefined,
@@ -372,7 +377,7 @@ export default function EventForm({
         editMode
       )
     },
-    [title, allDay, startDate, startTime, endDate, endTime, location, description, memberIds, recurrenceRule, customRepeat, colorOverride, initialValues?.recurrence_rule, reminderMinutes, onSave, isEditing, calendarId, repeatReadOnly]
+    [title, allDay, startDate, startTime, endDate, endTime, location, description, initialValues?.location, initialValues?.description, memberIds, recurrenceRule, customRepeat, colorOverride, initialValues?.recurrence_rule, reminderMinutes, onSave, isEditing, calendarId, repeatReadOnly]
   )
 
   const handleDelete = useCallback(

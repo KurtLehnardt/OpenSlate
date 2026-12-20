@@ -25,7 +25,7 @@ import MemberFilterBar from '../../../components/calendar/MemberFilterBar'
 import { effectiveSelection, filterEvents, filterSummary, toggleActiveMember } from '../../../lib/calendar-filter'
 import EventForm from '../../../components/events/EventForm'
 import { TwoPane } from '../../../components/layout/TwoPane'
-import { useCalendarAccess, useCalendarTargets } from '../../../hooks/useDeviceCalendars'
+import { useCalendarTargets } from '../../../hooks/useDeviceCalendars'
 import { routeForExternalEvent, useExternalEvents } from '../../../lib/external-calendar/providers'
 import { externalToCalendarEvent, isExternalCalendarEvent } from '../../../lib/external-calendar/to-calendar-event'
 import { createDeviceEvent, type DeviceEventInput } from '../../../lib/external-calendar/device/write'
@@ -120,10 +120,9 @@ export default function CalendarScreen() {
     () => (timezone ? wallRange(dateRange.start, dateRange.end, timezone) : null),
     [dateRange, timezone]
   )
-  // Nothing polls until access was granted: with no calendar access this screen does what it did before the feature.
-  const { access } = useCalendarAccess()
-  const poll = access === 'granted'
-  const { events: externalRaw, refresh: refreshExternal } = useExternalEvents(externalRange, { poll })
+  // The hook polls only while a provider is active (no calendar access, nothing runs). Its refresh covers the
+  // day range below too, so the second instance does not poll or listen on its own.
+  const { events: externalRaw, refresh: refreshExternal } = useExternalEvents(externalRange)
   // The pull-to-refresh spinner shows only for a pull the person made, never for a background refresh.
   const [pulling, setPulling] = useState(false)
   const handlePullRefresh = useCallback(async () => {
@@ -186,7 +185,7 @@ export default function CalendarScreen() {
     () => (dayQueryRange && timezone ? wallRange(dayQuery.start, dayQuery.end, timezone) : null),
     [dayQueryRange, dayQuery, timezone]
   )
-  const { events: dayExternalRaw } = useExternalEvents(dayExternalRange, { poll })
+  const { events: dayExternalRaw } = useExternalEvents(dayExternalRange, { poll: false })
   const dayQueryEvents = useMemo(
     () => (dayQueryLocal ? [...dayQueryLocal, ...adaptExternal(dayExternalRaw, timezone, members)] : undefined),
     [dayQueryLocal, dayExternalRaw, timezone, members]
