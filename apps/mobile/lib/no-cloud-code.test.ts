@@ -339,7 +339,7 @@ export function scanBroker(files: Files): string[] {
   const grants = [...text.matchAll(/grant_type['"]?\s*:\s*['"`]([^'"`]*)['"`]/g)].map((m) => m[1])
   if (grants.length === 0) problems.push(`${BROKER_FILE} sends no grant_type the scanner can read`)
   for (const g of grants) if (!ALLOWED_GRANTS.has(g)) problems.push(`${BROKER_FILE} sends grant_type ${g}`)
-  if (/grant_type['"]?\s*:\s*(?!['"`])/.test(text)) problems.push(`${BROKER_FILE} sends a grant_type that is not a fixed string`)
+  if (/grant_type['"]?\s*:(?!\s*['"`])/.test(text)) problems.push(`${BROKER_FILE} sends a grant_type that is not a fixed string`)
   for (const spec of specsOf(text)) if (spec !== './http' && spec !== './oauth') problems.push(`${BROKER_FILE} imports ${spec}; only ./http and ./oauth are allowed`)
   if (/(?<![.\w])fetch\s*\(/.test(text)) problems.push(`${BROKER_FILE} calls fetch itself`)
   const binding = files[KROGER_FETCH_BINDING]

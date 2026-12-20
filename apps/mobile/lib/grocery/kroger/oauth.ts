@@ -150,12 +150,19 @@ async function tokenRequest(
     if (res.status === 401) throw new KrogerHttpError(unauthorized, 401)
     throw new KrogerHttpError(codeForStatus(res.status), res.status)
   }
-  const json = parseJson(res.text)
+  return parseTokenAnswer(res.text, (deps.now ?? Date.now)())
+}
+
+/**
+ * Reads a successful token answer (Kroger's, or the same fields passed back by the OpenSlate token
+ * server). Throws bad_response without an access token. A missing expiry is taken as Kroger's 1800 seconds.
+ */
+export function parseTokenAnswer(text: string, now: number): KrogerTokens {
+  const json = parseJson(text)
   if (!json || typeof json !== 'object') throw new KrogerHttpError('bad_response')
   const o = json as { access_token?: unknown; refresh_token?: unknown; expires_in?: unknown }
   if (typeof o.access_token !== 'string' || o.access_token === '') throw new KrogerHttpError('bad_response')
   const expiresIn = typeof o.expires_in === 'number' && Number.isFinite(o.expires_in) && o.expires_in > 0 ? o.expires_in : 1800
-  const now = (deps.now ?? Date.now)()
   return {
     accessToken: o.access_token,
     refreshToken: typeof o.refresh_token === 'string' && o.refresh_token !== '' ? o.refresh_token : null,

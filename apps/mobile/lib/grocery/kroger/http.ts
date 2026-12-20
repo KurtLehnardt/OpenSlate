@@ -27,6 +27,9 @@ export type KrogerErrorCode =
   | 'not_connected'
   | 'refused'
   | 'storage_not_ready'
+  | 'token_server'
+  | 'token_server_busy'
+  | 'shared_limit'
 
 const MESSAGES: Record<KrogerErrorCode, string> = {
   network: 'Could not reach Kroger. Check your internet connection and try again.',
@@ -44,6 +47,10 @@ const MESSAGES: Record<KrogerErrorCode, string> = {
   not_connected: 'Connect your Kroger account in Settings, Grocery store.',
   refused: 'The app refused to send that request.',
   storage_not_ready: 'Secure storage on this device is not ready yet. Unlock the device and try again in a moment.',
+  token_server: "OpenSlate's Kroger sign-in server could not be reached or could not finish the sign-in. Try again later.",
+  token_server_busy: 'Too many Kroger sign-in attempts from this network. Wait a minute and try again.',
+  shared_limit:
+    'Kroger says the daily limit shared by everyone who signs in with Kroger through OpenSlate was reached. Try again tomorrow, or use your own Kroger developer app (Settings, Grocery store, Advanced).',
 }
 
 export class KrogerHttpError extends Error {
