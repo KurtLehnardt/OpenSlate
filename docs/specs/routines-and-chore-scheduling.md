@@ -23,7 +23,7 @@ In scope:
 - Skip for today, per member, with undo.
 - Streaks (shown on the task card) that a skip does not break.
 - The daily digest notification follows the new schedule.
-- Schema v8 and backup format 8.
+- Schema v9 and backup format 9.
 
 Non-goals (deferred, listed in the pull request):
 
@@ -33,7 +33,7 @@ Non-goals (deferred, listed in the pull request):
 - Changing how a task WITHOUT a date behaves on the board (see R6). Such tasks keep today's behaviour exactly.
 - Monthly repeats on a weekday ordinal ("second Tuesday"), hourly repeats, and per-weekday due times.
 
-## 3. Data model and migration (schema v8)
+## 3. Data model and migration (schema v9)
 
 All changes are `ALTER TABLE ... ADD COLUMN` with a NULL or constant default, as v3, v6 and v7 did. No row is copied, deleted or rewritten, no cascade fires, no `updated_at` is touched, nothing is logged, and the step does not need `fkOff`. SQLite checks a new column's CHECK constraints against every existing row while adding it; every existing row passes because every new value is NULL or the default.
 
@@ -47,6 +47,7 @@ All changes are `ALTER TABLE ... ADD COLUMN` with a NULL or constant default, as
 | `end_date` | TEXT NULL, CHECK `YYYY-MM-DD` and `end_date >= due_date` when both are set | The last day (inclusive) a repeating task appears. |
 | `repeat_mode` | TEXT NOT NULL DEFAULT `'schedule'`, CHECK `schedule`/`completion` | How the repeat counts. |
 | `repeat_every_days` | INTEGER NULL, CHECK 1 to 365, required when `repeat_mode = 'completion'` | N for "every N days after it is done". |
+| `schedule_from` | TEXT NULL, CHECK an ISO date followed by `T` | UTC instant the schedule started. The repo sets it to now whenever an edit changes the date, the repeat (mode, count or recurrence) or the type (chore or routine). Only `done` rows completed at or after it count as done for a one-off chore and for repeat after completion, so a task with old history that is given a date or a repeat starts fresh. NULL (every task that exists before the upgrade, and a new task) counts the whole history. |
 
 `task_completions`:
 
@@ -60,13 +61,13 @@ A skip is a row in `task_completions` rather than a new table because a skip and
 
 Triggers: `installSyncTriggers` is re-run for `tasks` and `task_completions`, so the no-op guard of each update trigger covers the new columns.
 
-Rollback: an app build from before v8 still opens a v8 database. It selects `*` and drops unknown columns (`rows.ts decodeRow`); its inserts leave the new columns at their defaults. A skip made by v8 would read as a 0-star completion in an older build, which is harmless.
+Rollback: an app build from before v9 still opens a v9 database. It selects `*` and drops unknown columns (`rows.ts decodeRow`); its inserts leave the new columns at their defaults. A skip made by v9 would read as a 0-star completion in an older build, which is harmless.
 
 Kv: `tasks.timeBlocks` holds the block boundaries as JSON `{ "afternoon": "12:00", "evening": "17:00" }`. It is in `BACKUP_KV_KEYS`, so a restore keeps the household's boundaries. Reading never throws: a missing, unreadable or inconsistent value falls back to the defaults field by field.
 
 ### Migration numbering
 
-Main is at v7 when this work starts. Pull request #260 (iCal subscriptions) also adds a v8. If #260 merges first, this migration is renumbered to v9 (function, test file, golden fixture, backup format) before this pull request is marked ready, and the v7 to v8 to v9 upgrade and the restore of v7 and v8 backups are tested.
+This work started when main was at v7. Pull request #260 (iCal subscriptions) added v8 first, so this migration is v9 and the backup format is 9: `migrations.ts` step 9 `task_scheduling`, `BACKUP_UPGRADES[9]` (after #260's identity step 8), `migrations-v9.test.ts`, `backup-v9-on-v8.test.ts` and the golden `testing/v9-schema.json`, generated from the real migrated database. v9 is unshipped, so it may still change until release. The v8 files are #260's and are not touched.
 
 ## 4. Recurrence semantics
 
@@ -75,6 +76,8 @@ All date logic lives in pure functions in `lib/task-schedule.ts` (schedule, stre
 Days are household calendar days, `YYYY-MM-DD` keys in `households.timezone` (the same day `lib/taskDay.ts` uses for "done today"). A completion's day is the household day its `completed_at` instant falls on. Day arithmetic is pure calendar arithmetic on the keys (UTC date math), so daylight saving changes cannot move a day and "N days later" is always N calendar days. Repeats are expanded with `rrule` in floating UTC by the existing `isSeriesOccurrence` (`lib/recurrence.ts`), exactly like the calendar, so a weekly or monthly task and an event with the same rule fall on the same days.
 
 The anchor of a repeating task is `due_date`, or, when it has none, the household day of `created_at`.
+
+**"Done" for rules 3 and 5, and who it is done for.** Only `done` rows completed at or after the task's `schedule_from` count (section 3), so history from before a date or a repeat was given does not make a task ended or overdue. A shared task is done per member, by the rules of `completionState` (`lib/tasks-segment.ts`): a task with no member or one member is done when anyone did it; with several members, a viewer who is a member sees their own last done, and a viewer who is not (a parent, or nobody) sees it done only when every active member has done it (the oldest of the members' newest completions). `listWithCompletions` returns `lastDoneBy` ({member: instant}) and `lastDoneFor` (`lib/task-schedule.ts`) picks the viewer's. The board, the progress strip, each column of the wall and the digest all evaluate this per viewer or column member; a shared chore stays in the digest while any member still has it due.
 
 ### When a task shows on day D ("Now")
 
@@ -94,6 +97,9 @@ The anchor of a repeating task is `due_date`, or, when it has none, the househol
 - A skip is per member: a `task_completions` row with `status = 'skipped'`, `stars_earned = 0`, `member_id` = the member it is skipped for and `completed_by` = who skipped it (or NULL, by the v7 rule).
 - At most one row (done or skipped) per member and household day, the existing `onceSinceIso` rule. Undo deletes that member's skip for today; it never deletes a completion.
 - Skipping for yourself needs nothing. Skipping for someone else is an admin action and asks for the PIN, as "Mark done for…" does.
+- A skip on an unassigned ("Anyone") chore handles it only for the member who skipped it: everyone else still sees it and can do it, and the Anyone column of the wall and the progress bars do not count it as handled. A skip on a single-assignee chore handles it for everyone, as that member is the only one.
+- Any skip made today can be undone from the card and from the task screen: your own freely, anyone else's after the security PIN (`undoSkipFor`).
+- A chore that is not due today (reached through Show all) cannot be marked done, credited ("Mark done for…"), skipped or tapped on the wall: done early would not satisfy the schedule's repeat.
 - For the board and the progress bars a skipped task counts as handled that day. It earns no stars, and it never counts as "done" for the one-off rule (3), for the after-completion anchor (5) or for a streak.
 
 ### Streaks
@@ -117,7 +123,7 @@ Each requirement lists its acceptance criteria and the tests that cover it.
 **R1. Task type and time block.** A task is saved as a chore or a routine; a routine has a block (morning, afternoon or evening).
 - The form offers Type (Chore / Routine) and, for a routine, the block. Saving a routine stores `time_block`; saving a chore stores NULL and clears it from a former routine.
 - The card and the task detail screen show the block of a routine.
-- Tests: `task-schedule.test.ts` "task type and schedule kind"; `task-form-schedule.test.ts` "a routine stores its block, never a due time, and repeats daily or on days"; `taskPatch.test.ts` "schedule fields (schema v8)"; `repos/tasks.test.ts` "schedule columns (schema v8)".
+- Tests: `task-schedule.test.ts` "task type and schedule kind"; `task-form-schedule.test.ts` "a routine stores its block, never a due time, and repeats daily or on days"; `taskPatch.test.ts` "schedule fields (schema v9)"; `repos/tasks.test.ts` "schedule columns (schema v9)".
 
 **R2. Configurable block boundaries and the current block.**
 - Boundaries are stored in kv `tasks.timeBlocks`, parsed leniently, and travel with backups.
@@ -127,9 +133,9 @@ Each requirement lists its acceptance criteria and the tests that cover it.
 
 **R3. Now / All on the Tasks list and the wall display.**
 - "Now" (the default) shows routines of the current block only, chores that are due today, and hides tasks that are not due today (rules in section 4). The current block's name is shown in the choice ("Now: Morning") and as the wall's title.
-- "All" shows every task, with its next due day when it is not due today, so a task that is hidden today can still be opened, edited or done early.
+- "All" shows every task, with its next due day when it is not due today, so a task that is hidden today can still be opened and edited. It cannot be done, credited or skipped until it is due (section 4, Skip for today).
 - Member filters, category filters and the "My Tasks" filter apply on top of the choice.
-- The per-member progress bars and the wall's columns count only the tasks visible in the current choice.
+- The per-member progress bars and the wall's columns count only tasks due today, each member as their own viewer (in "Now" also only the current block); "Show all" lists every task but does not count the ones that are not due. Each wall column is the board as its member sees it: its own overdue, and "Now" applied per member.
 - Tests: `task-board.test.ts` "Now shows chores due today and the current block routines only", "All shows every task, in input order, each with its day info", "member and category filters apply on top of Now", "the progress bars and the wall count only what Now shows".
 
 **R4. Live update.** The view changes at a block boundary and at the household midnight without restarting the app or touching it.
@@ -141,28 +147,28 @@ Each requirement lists its acceptance criteria and the tests that cover it.
 - Tests: `task-schedule.test.ts` "one-off chores with a date" (due, overdue after the due time, carried over, done), "says when a chore is due, overdue, next, done or ended", "a due time on a DST spring-forward day still resolves ..."; `task-board.test.ts` "overdue after the due time unless the viewer handled it".
 
 **R6. Schedule repeat.** A task repeats daily, weekly, monthly or on chosen weekdays, anchored on its date, and shows only on its days. A task without a date keeps today's behaviour.
-- Tests: `task-schedule.test.ts` "schedule repeats" (weekly on the anchor weekday, chosen weekdays, monthly on the 31st, fast-forward), "legacy tasks keep the pre-v8 board"; `task-form-schedule.test.ts` "a legacy task opens and saves unchanged ...", "a weekly or monthly repeat without a date is anchored on today"; the existing `planner.test.ts` legacy digest tests pass unchanged.
+- Tests: `task-schedule.test.ts` "schedule repeats" (weekly on the anchor weekday, chosen weekdays, monthly on the 31st, fast-forward), "legacy tasks keep the pre-v9 board"; `task-form-schedule.test.ts` "a legacy task opens and saves unchanged ...", "a weekly or monthly repeat without a date is anchored on today"; the existing `planner.test.ts` legacy digest tests pass unchanged.
 
 **R7. End date.** A repeating task does not show after its end date; the end date cannot be before the start date.
-- Tests: `task-schedule.test.ts` "end date"; `migrations-v8.test.ts` "CHECK refuses an end date before the due date"; `task-form-schedule.test.ts` "refuses what cannot be saved".
+- Tests: `task-schedule.test.ts` "end date"; `migrations-v9.test.ts` "CHECK refuses an end date before the due date"; `task-form-schedule.test.ts` "refuses what cannot be saved".
 
 **R8. Repeat after completion.** A chore repeats N days after it was last done.
 - Tests: `task-schedule.test.ts` "repeat after completion": across a month end, a 30-day month, a year end, into and over a leap day, both DST changes in New York, London and Auckland (a completion at 23:30 on the change day stays on its day), never before `due_date`, never done yet, carried over and overdue; `repos/tasks.test.ts` "listWithCompletions carries the newest done completion ..., never a skip" (a skip does not move the next due day).
 
 **R9. Skip for today.** A task can be skipped for one member for today: no stars, progress treats it as handled, streaks are not broken, it can be undone.
-- Tests: `repos/tasks.test.ts` "skip for today (schema v8)" (0 stars when star_value is 5 and the balance unchanged, one row per member and day, unskip removes only the skip, refused for removed members, status cannot change); `mark-done-for.test.ts` "skipTaskFor (schema v8)" (self free, others need the PIN, non-members refused, skipTarget); `task-progress.test.ts` "skipped for today (schema v8)"; `task-wall.test.ts` "skipped chores on the wall"; `migrations-v8.test.ts` "a skipped completion must earn 0 stars"; `build-plan.test.ts` "a skip drops a task from today only".
+- Tests: `repos/tasks.test.ts` "skip for today (schema v9)" (0 stars when star_value is 5 and the balance unchanged, one row per member and day, unskip removes only the skip, refused for removed members, status cannot change); `mark-done-for.test.ts` "skipTaskFor (schema v9)" (self free, others need the PIN, non-members refused, skipTarget); `task-progress.test.ts` "skipped for today (schema v9)"; `task-wall.test.ts` "skipped chores on the wall"; `migrations-v9.test.ts` "a skipped completion must earn 0 stars"; `build-plan.test.ts` "a skip drops a task from today only".
 
 **R10. Streaks.** As defined in section 4.
 - Tests: `task-schedule.test.ts` "streaks" (consecutive days, today pending, a skipped day passes over, a missing day ends it, weekly occurrence days, per member, anchor and cap, labels); `task-board.test.ts` "a shared task shows the viewer their own streak".
 
 **R11. Daily digest.** The digest lists the tasks due on each day by the same rules as the board, and leaves out tasks handled today.
-- Tests: `planner.test.ts` "tasksDueOn with a schedule (schema v8)"; `build-plan.test.ts` "scheduled tasks are listed on their days only", "a skip ... drops a task from today only".
+- Tests: `planner.test.ts` "tasksDueOn with a schedule (schema v9)"; `build-plan.test.ts` "scheduled tasks are listed on their days only", "a skip ... drops a task from today only".
 
-**R12. Schema v8 and backup format 8.** The upgrade never loses or corrupts an existing household.
-- Every shipped schema (v1 to v7), populated, upgrades to v8 with every row and count kept, nothing logged, no `updated_at` touched, the new columns at their defaults, and ends with exactly the schema of a fresh install; an on-disk file upgrades across a close and reopen; an interrupted step rolls back to v7 and succeeds on the next launch.
-- A frozen golden fixture `testing/v8-schema.json` pins the v8 schema, generated from the real migrated database.
-- v1 to v7 backups restore (new columns at their defaults, every completion `done`); a v8 backup round-trips every new field and a skip; a v8 backup on a v7 app is refused before anything changes; damaged values are refused with a clear message.
-- Tests: `migrations-v8.test.ts` (golden schema, upgrades from v7 and from every shipped v1 to v6, balances kept, on-disk reopen, interrupted step, triggers, CHECKs); `backup.test.ts` "schema v8 backups (task scheduling and skips)"; `backup-v8-on-v7.test.ts`; `migrations.test.ts`.
+**R12. Schema v9 and backup format 8.** The upgrade never loses or corrupts an existing household.
+- Every shipped schema (v1 to v8), populated, upgrades to v9 with every row and count kept, nothing logged, no `updated_at` touched, the new columns at their defaults, and ends with exactly the schema of a fresh install; an on-disk file upgrades across a close and reopen; an interrupted step rolls back to v7 and succeeds on the next launch.
+- A frozen golden fixture `testing/v9-schema.json` pins the v9 schema, generated from the real migrated database.
+- v1 to v8 backups restore (new columns at their defaults, every completion `done`); a v9 backup round-trips every new field and a skip; a v9 backup on a v8 app is refused before anything changes; damaged values are refused with a clear message.
+- Tests: `migrations-v9.test.ts` (golden schema, upgrades from v8 and from every shipped v1 to v7 (v7 through v8), balances kept, on-disk reopen, interrupted step, triggers, CHECKs); `backup.test.ts` "schema v8 backups (task scheduling and skips)"; `backup-v9-on-v8.test.ts`; `migrations.test.ts`.
 
 **R13. Accessibility, theme and guards.**
 - Every new control is at least `MIN_TAP_TARGET` (44 points) with an `accessibilityLabel` and `accessibilityRole`; state is in `accessibilityState`.
@@ -196,3 +202,25 @@ Each requirement lists its acceptance criteria and the tests that cover it.
 11. 12-hour and 24-hour settings: due times and block boundaries follow the setting.
 12. VoiceOver: the type, block, date, time, repeat and Now / All controls read their names and states; a skipped and an overdue card say so.
 13. Back up, erase, restore: routines, dates, skips and the block boundaries come back.
+
+## 9. Review fixes
+
+The critic review of the pull request found the following. Each row names the commit and the test that now covers it. Tests are under `apps/mobile/`.
+
+| Finding | Commit | Test |
+|---|---|---|
+| B1. One-off and after-completion chores counted any old completion (a task with history given a date vanished; switching to repeat after completion read "overdue since months ago") | 4f6718b `schedule_from` | `lib/db/repos/tasks-schedule-from.test.ts` "B1: history before the schedule started does not count" (future date, re-dating a done one-off, switching to repeat after completion, what starts a new schedule) |
+| B2. One-off and after-completion schedules were per task, not per member, for shared tasks | 4f6718b `lastDoneBy`, `lastDoneFor` | `tasks-schedule-from.test.ts` "B2: shared one-off and after-completion chores are done per member"; `task-board.test.ts` "a shared one-off chore is done per member"; `planner.test.ts` "a shared one-off chore stays in the digest" |
+| H3. Board performance (household day per completion, SQL subqueries per joined row, a rule per streak day) | b4aae9a | `lib/tasks-board-perf.test.ts` (40 scheduled tasks, 6,100 completions). Before and after: annotating today 230 ms to 0.4 ms, building the board 65 ms to 15 ms, listing the 60 day window 45.7 ms to 40.9 ms |
+| M4. A skip on an unassigned chore locked it for the household; undo for any skip | c6730bb | `lib/skip-unassigned.test.ts` (board, wall, progress, PIN rules of `undoSkipFor`) |
+| M5. Sleep mode block contradicted section 5 (bedtime 00:00 made 05:45 an evening) | b7d8ea4 | `lib/time-blocks.test.ts` "a bedtime at midnight wakes into the morning routine", corrected "a night that does not cross midnight ..." |
+| M6. Done early from Show all did not satisfy a repeat | 10ebaa2 | `task-board.test.ts` "done early from Show all"; `task-wall.test.ts` "a chore that is not due today" |
+| L7. Wall overdue per column member | 4f6718b | `task-board.test.ts` "each wall column is the board as its member sees it, with its own overdue" |
+| L8. End date compared with `dueDate || today` | 964609e | `task-form-schedule.test.ts` "refuses an end date before today when the repeat has no date" |
+| L9. Clear backup messages (skip with stars, after-completion without a day count, end before start) | 4f6718b | `backup.test.ts` "schema v9 backups", the `it.each` of refused rows |
+| L10. Task detail reads the last done from the repo | 10ebaa2 `tasks.lastDoneBy` | `tasks-schedule-from.test.ts` "L10: the last done comes from the repo" |
+| L11. Show all progress bars count only tasks due today | 4f6718b `boardProgress` | `task-board.test.ts` "the progress strip counts it for Bo only" |
+| NIT12. Skips: no green tick, history wording, who skipped, sheet wording, no Skip when not due | 10ebaa2 | `mark-done-for.test.ts` "a skip in Mark done for…"; `task-board.test.ts` "done early from Show all" |
+| NIT13. Now / Show all in its own control group | 964609e | structural (a separate tablist in `app/(tabs)/tasks/index.tsx`); manual checklist item 12 |
+| `useBoardClock` timer re-arm and cleanup | 964609e | `hooks/useBoardClock.test.ts` |
+| NIT14. Renumber to v9 after #260 merged | 384c1b7 | `migrations-v9.test.ts`, `backup-v9-on-v8.test.ts`, `backup.test.ts` "schema v9 backups" (v7 and v8 backups restore) |
