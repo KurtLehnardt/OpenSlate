@@ -31,7 +31,7 @@ const COMPLETION_COLUMNS = ['id', 'task_id', 'member_id', 'completed_at', 'stars
 
 /**
  * Newest 'done' completion of each member since the task's schedule started
- * (schema v8), as a JSON object {memberId: completed_at}; skips never count,
+ * (schema v9), as a JSON object {memberId: completed_at}; skips never count,
  * and neither do completions before `schedule_from` (a task given a date or
  * a repeat starts fresh). Alias `t`; evaluated once per task.
  */

@@ -474,7 +474,7 @@ describe('digest content', () => {
   })
 })
 
-describe('tasksDueOn with a schedule (schema v8)', () => {
+describe('tasksDueOn with a schedule (schema v9)', () => {
   const sched = (over: Partial<NonNullable<PlannerTask['schedule']>>): PlannerTask => ({
     id: 'x',
     title: 'x',

@@ -8,12 +8,19 @@
  *
  * Rows are the raw SQLite rows (booleans as 0/1, JSON columns as TEXT), so a
  * restore writes back exactly what was read. schemaVersion is the backup's
- * format number: the schema version that wrote it (8 since the task
- * scheduling columns and task_completions.status). An older backup is upgraded step by step
+ * format number: the schema version that wrote it (9 since the task
+ * scheduling columns and task_completions.status; 8 added the calendar
+ * subscriptions, ics_subscriptions). An older backup is upgraded step by step
  * (BACKUP_UPGRADES); a newer one is refused before anything is changed.
  *
  * What is NOT in a backup:
  *   - change_log: it is this device's pending-sync state, not user data.
+ *   - ics_feed_cache (v8): the downloaded text of each calendar subscription. It
+ *     is derived data (up to 5 MB per feed) that is downloaded again, and it is
+ *     deleted with its subscription, so a restore leaves no cached feed behind.
+ *     The subscriptions themselves ARE in a backup, with their addresses: an
+ *     address may be a secret ("secret address in iCal format"), so the backup
+ *     file must be kept private like the rest of it (see PRIVACY.md).
  *   - notification_prefs: device-only settings (whether THIS iPad reminds,
  *     its quiet hours); a restore keeps the device's own row.
  *   - Photo and video FILES (albums and media, v5). A backup carries the media
@@ -84,6 +91,8 @@ import type { Driver, SqlParams, SqlValue } from './driver'
 import { KV_KEYS, ensureFreshInstallSecureReset } from './kv'
 import { LOCAL_TOUCHED_TABLES, SCHEMA_VERSION, SYNCED_TABLES, v6SourceFromDescription } from './migrations'
 import { isStorableSourceUrl, MAX_SOURCE_URL_CHARS } from '../recipe-source-url'
+import { isStorableFeedUrl } from '../external-calendar/ics/url'
+import { MAX_ICS_SUBSCRIPTIONS } from './repos/ics-subscriptions'
 
 export const BACKUP_FORMAT = 'openslate-backup'
 
@@ -102,8 +111,12 @@ export const BACKUP_FORMAT = 'openslate-backup'
 export const BACKUP_TABLES = SYNCED_TABLES
 export type BackupTable = (typeof BACKUP_TABLES)[number]
 
-/** Device-only tables: never in a backup, kept by a restore, wiped by eraseAll. */
-export const DEVICE_ONLY_TABLES = LOCAL_TOUCHED_TABLES
+/**
+ * Device-only tables: never in a backup, kept by a restore, wiped by eraseAll.
+ * ics_feed_cache holds the downloaded copy of each subscribed calendar and its update status (last success, last error, validators),
+ * so after a restore every subscription reads "Not updated yet" until it is refreshed.
+ */
+export const DEVICE_ONLY_TABLES = [...LOCAL_TOUCHED_TABLES, 'ics_feed_cache'] as const
 
 /** kv keys that travel with a backup. See the header comment. */
 export const BACKUP_KV_KEYS = [
@@ -216,16 +229,20 @@ export const BACKUP_UPGRADES: Readonly<Record<number, (tables: Record<string, un
   // recorded, so every completion restores with NULL: no guess, exactly what
   // the v7 migration leaves on an upgraded device.
   7: (tables) => withCompletedByNull(tables),
-  // v8 added the task scheduling columns (time_block, due_date, due_time,
-  // end_date, repeat_mode, repeat_every_days) and task_completions.status. A
-  // v1-v7 backup has none of them: every task restores as a chore with no
+  // v8 added ics_subscriptions (calendar subscriptions). A v1-v7 backup has no
+  // such table, so it restores with none, which is what that data means (the
+  // app could not subscribe yet). Nothing to rewrite.
+  8: (tables) => tables,
+  // v9 added the task scheduling columns (time_block, due_date, due_time,
+  // end_date, repeat_mode, repeat_every_days, schedule_from) and task_completions.status. A
+  // v1-v8 backup has none of them: every task restores as a chore with no
   // date and a schedule repeat, and every completion as 'done', exactly what
-  // the v8 migration leaves on an upgraded device.
-  8: (tables) => withTaskSchedulingDefaults(tables),
+  // the v9 migration leaves on an upgraded device.
+  9: (tables) => withTaskSchedulingDefaults(tables),
 }
 
-/** The v8 defaults, written only where a row lacks the column. */
-const V8_TASK_DEFAULTS: Readonly<Record<string, string | null>> = {
+/** The v9 defaults, written only where a row lacks the column. */
+const V9_TASK_DEFAULTS: Readonly<Record<string, string | null>> = {
   time_block: null,
   due_date: null,
   due_time: null,
@@ -236,7 +253,7 @@ const V8_TASK_DEFAULTS: Readonly<Record<string, string | null>> = {
 }
 
 /**
- * The v8 upgrade: every task row gets the scheduling columns it lacks, at the
+ * The v9 upgrade: every task row gets the scheduling columns it lacks, at the
  * migration's defaults, and every completion row its status, 'done'. Every
  * row, not only some (validateBackup requires one shape per table); a value a
  * row already has (a hand edit) is kept. Rows are only read when they have
@@ -248,7 +265,7 @@ function withTaskSchedulingDefaults(tables: Record<string, unknown>): Record<str
     out.tasks = tables.tasks.map((row: unknown) => {
       if (!isPlainObject(row)) return row
       const next = { ...row }
-      for (const [col, value] of Object.entries(V8_TASK_DEFAULTS)) if (!has(next, col)) next[col] = value
+      for (const [col, value] of Object.entries(V9_TASK_DEFAULTS)) if (!has(next, col)) next[col] = value
       return next
     })
   }
@@ -567,6 +584,8 @@ const FREE_TEXT_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   pantry_items: ['name', 'quantity', 'unit', 'category'],
   albums: ['title'],
   media: ['caption'],
+  // The address, colour and members are not free text: a NUL there refuses the backup.
+  ics_subscriptions: ['name'],
 }
 
 /** Storage-class check against the column's declared type. `onStrip` is told about each NUL-stripped value. */
@@ -629,7 +648,7 @@ function checkSemantics(table: string, row: BackupRow): void {
     if (!isStorableSourceUrl(row.source_url)) throw damaged('a recipe has an invalid source link')
   }
   if (table === 'tasks') {
-    // Schema v8. The SQL CHECKs only test the shape (a date GLOB admits
+    // Schema v9. The SQL CHECKs only test the shape (a date GLOB admits
     // 2026-13-45); these give a clear message and refuse impossible values.
     for (const col of ['due_date', 'end_date'] as const) {
       if (has(row, col) && row[col] !== null && !isDateKey(row[col])) throw damaged(`a task has an invalid ${col === 'due_date' ? 'due date' : 'end date'}`)
@@ -660,6 +679,28 @@ function checkSemantics(table: string, row: BackupRow): void {
   }
   if (table === 'task_completions' && has(row, 'status') && row.status === 'skipped' && has(row, 'stars_earned') && row.stars_earned !== 0) {
     throw damaged('a skipped completion earned stars')
+  }
+  if (table === 'ics_subscriptions') {
+    // The schema CHECKs these too; the checks here give a plain message. The
+    // address is never put into a message.
+    if (has(row, 'url') && !isStorableFeedUrl(row.url)) throw damaged('a calendar subscription has an invalid address')
+    if (has(row, 'name') && (typeof row.name !== 'string' || row.name.length < 1 || row.name.length > 100)) {
+      throw damaged('a calendar subscription has an invalid name')
+    }
+    if (has(row, 'color') && (typeof row.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(row.color))) {
+      throw damaged('a calendar subscription has an invalid colour')
+    }
+    if (has(row, 'member_ids') && row.member_ids !== null) {
+      let list: unknown
+      try {
+        list = JSON.parse(row.member_ids as string)
+      } catch {
+        list = null
+      }
+      if (!Array.isArray(list) || list.length > 100 || !list.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 100)) {
+        throw damaged('a calendar subscription has invalid members')
+      }
+    }
   }
   if (table === 'lists' && has(row, 'list_type') && !isListType(row.list_type)) {
     throw damaged('a list has an unknown type')
@@ -821,6 +862,9 @@ export async function validateBackup(d: Driver, input: unknown): Promise<Validat
     const ownLimit = isJoin ? MAX_JOIN_ROWS_PER_TABLE : table === 'media' ? MAX_MEDIA_ROWS : null
     if (src.length > (ownLimit ?? MAX_ROWS_PER_TABLE)) {
       throw new BackupError(`This backup has too many ${table} rows.`)
+    }
+    if (table === 'ics_subscriptions' && src.length > MAX_ICS_SUBSCRIPTIONS) {
+      throw new BackupError('This backup has too many calendar subscriptions.')
     }
     if (ownLimit === null) total += src.length
     if (total > MAX_TOTAL_ROWS) throw new BackupError('This backup has too many rows.')

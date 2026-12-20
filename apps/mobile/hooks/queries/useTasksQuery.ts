@@ -14,7 +14,7 @@ export type { StarBalance };
 /** A task with every member (memberIds, schema v4) and its recent completions. */
 export interface TaskWithCompletions extends TaskWithMembers {
   /**
-   * Completions and skips (schema v8) of the last STREAK_LOOKBACK_DAYS
+   * Completions and skips (schema v9) of the last STREAK_LOOKBACK_DAYS
    * household days and today, newest first: today's decide "done today", the
    * rest the streaks (lib/task-schedule.ts).
    */

@@ -260,7 +260,7 @@ function WallChoreComponent({ column, item, routeFor, onTap }: ChoreProps) {
   const { task, done } = item;
   const stars = Math.max(0, Math.floor(task.star_value ?? 0));
   const { formatHHmm } = useTimeFormat();
-  // When it is due (schema v8), from the board the list built; nothing once it is done.
+  // When it is due (schema v9), from the board the list built; nothing once it is done.
   const board: BoardInfo | undefined = item.board;
   const due = board && !done ? dueLabel(task, board.day, board.today, formatHHmm, board.overdue) : null;
 

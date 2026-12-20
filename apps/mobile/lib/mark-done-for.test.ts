@@ -284,7 +284,7 @@ describe('completeTaskFor', () => {
   })
 })
 
-describe('skipTaskFor (schema v8)', () => {
+describe('skipTaskFor (schema v9)', () => {
   let db: ReturnType<typeof openNodeDriver>
   let repos: Repos
   const requireAdmin = vi.fn<(reason: string) => Promise<boolean>>()

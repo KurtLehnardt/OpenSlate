@@ -23,7 +23,7 @@ const NY = 'America/New_York'
 const LONDON = 'Europe/London'
 const AUCKLAND = 'Pacific/Auckland'
 
-/** A task created at noon UTC on 2026-12-01 with no schedule (a pre-v8 task). */
+/** A task created at noon UTC on 2026-12-01 with no schedule (a pre-v9 task). */
 const task = (over: Partial<ScheduleTask> = {}): ScheduleTask => ({
   recurrence: null,
   created_at: '2026-12-01T12:00:00.000Z',
@@ -43,7 +43,7 @@ const iso = (wall: string, tz = NY) => at(wall, tz).toISOString()
 const day = (t: ScheduleTask, today: string, lastDoneAt: string | null = null, tz = NY) => taskDay(t, { today, tz, lastDoneAt })
 
 describe('task type and schedule kind', () => {
-  it('every pre-v8 task (no date, preset or no recurrence) is legacy', () => {
+  it('every pre-v9 task (no date, preset or no recurrence) is legacy', () => {
     for (const recurrence of [null, '', 'none', 'daily', 'weekly', 'monthly', 'fortnightly']) {
       expect(scheduleKind(task({ recurrence })), String(recurrence)).toBe('legacy')
     }
@@ -77,7 +77,7 @@ describe('task type and schedule kind', () => {
   })
 })
 
-describe('legacy tasks keep the pre-v8 board', () => {
+describe('legacy tasks keep the pre-v9 board', () => {
   it('show every day whatever the recurrence says, and are never overdue without a time', () => {
     for (const recurrence of [null, 'weekly', 'monthly']) {
       for (const today of ['2026-12-01', '2026-12-02', '2027-03-15']) {

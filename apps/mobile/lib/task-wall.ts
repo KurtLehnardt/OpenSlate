@@ -26,7 +26,7 @@ export interface WallItem<T> {
   task: T
   /** Done (or skipped) today for the column's member (anyone, for the Anyone column). */
   done: boolean
-  /** Handled today by a skip only (schema v8): shown with a skip mark instead of a tick. */
+  /** Handled today by a skip only (schema v9): shown with a skip mark instead of a tick. */
   skipped: boolean
   /** The task's board info as the column's member sees it (with `board` given to buildWallColumns). */
   board?: BoardInfo

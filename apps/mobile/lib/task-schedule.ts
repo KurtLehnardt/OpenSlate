@@ -14,7 +14,7 @@
  *
  * Four kinds of task:
  *   - legacy: no due date, a preset or no recurrence, schedule mode. Shows
- *     every day, as every task did before schema v8 (and every task that
+ *     every day, as every task did before schema v9 (and every task that
  *     existed before the upgrade is one).
  *   - once: a due date and no repeat. Shows from its due date until the
  *     household day after it was done; carried over (overdue) until then.
@@ -54,7 +54,7 @@ export interface ScheduleCompletion {
   member_id: string
   /** UTC ISO instant. */
   completed_at: string
-  /** Schema v8; absent means 'done'. */
+  /** Schema v9; absent means 'done'. */
   status?: CompletionStatus | null
 }
 

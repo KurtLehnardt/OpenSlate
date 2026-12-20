@@ -10,7 +10,7 @@
  * lib/event-repeat.ts (the event form's builder), so tasks and events read
  * repeats the same way.
  *
- * A task without a date keeps the pre-v8 board behaviour (shown every day).
+ * A task without a date keeps the pre-v9 board behaviour (shown every day).
  * Picking a weekly or monthly repeat for a task that has no date anchors it
  * on today, so "Weekly" means this weekday from now on; a task whose repeat
  * is not touched keeps its stored date (or none), so editing an old task's
@@ -202,7 +202,7 @@ export function scheduleFields(form: ScheduleForm, stored: StoredSchedule | null
   const repeatChanged = !stored || (stored.recurrence ?? null) !== recurrence || stored.repeat_mode !== repeatMode
   let dueDate = form.dueDate || null
   // A new or changed schedule repeat needs a first day; without one a preset
-  // would mean "every day" (the pre-v8 rule).
+  // would mean "every day" (the pre-v9 rule).
   if (!dueDate && repeatChanged && repeatMode === 'schedule' && recurrence !== null && (recurrence === 'weekly' || recurrence === 'monthly')) {
     dueDate = today
   }

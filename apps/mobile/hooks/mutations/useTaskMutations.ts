@@ -17,7 +17,7 @@ type CreateTaskInput = {
   memberIds?: string[];
   star_value?: number;
   recurrence?: string;
-  /** The schema v8 schedule (lib/task-form-schedule.ts scheduleFields). */
+  /** The schema v9 schedule (lib/task-form-schedule.ts scheduleFields). */
   schedule?: TaskScheduleFields;
 };
 
@@ -183,7 +183,7 @@ export function useCompleteTaskFor() {
 }
 
 /**
- * Skip for today (schema v8): `memberId` skips the task for the household
+ * Skip for today (schema v9): `memberId` skips the task for the household
  * day, earning no stars. Skipping for yourself is free; skipping for anyone
  * else asks for the PIN (skipTaskFor rejects with AdminAccessDeniedError
  * when it is cancelled). Resolves null when it was already handled today.

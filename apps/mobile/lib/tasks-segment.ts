@@ -158,7 +158,7 @@ export interface CompletionState {
  * whose members were all removed behaves like an unassigned task.
  *
  * - No member or one member: done when anyone completed it today. Anyone may
- *   complete it (unchanged behaviour). A skip (schema v8) of an unassigned
+ *   complete it (unchanged behaviour). A skip (schema v9) of an unassigned
  *   task handles it only for the member who skipped it.
  * - Several members (schema v4): each member completes it separately and earns
  *   its stars once per household day (tasks.complete onceSinceIso).
@@ -178,7 +178,7 @@ export function completionState(
   task: FilterableTask & {
     isCompletedToday: boolean
     completedTodayBy?: readonly string[] | null
-    /** Members whose only row today is a skip (schema v8); a subset of completedTodayBy. */
+    /** Members whose only row today is a skip (schema v9); a subset of completedTodayBy. */
     skippedTodayBy?: readonly string[] | null
   },
   viewerId: string | null | undefined,
@@ -189,7 +189,7 @@ export function completionState(
   const ids = active ? all.filter((id) => active.has(id)) : all
   if (ids.length <= 1) {
     // An unassigned task ("Anyone") is done when anyone did it, but a SKIP
-    // handles it only for the member who skipped (schema v8): it must not
+    // handles it only for the member who skipped (schema v9): it must not
     // lock the chore for the rest of the household. A single-member task has
     // nobody else, so any row handles it.
     let handled = task.isCompletedToday

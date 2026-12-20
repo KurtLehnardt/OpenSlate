@@ -11,7 +11,7 @@ export interface TaskFormFields {
   star_value?: number
   recurrence?: string
   /**
-   * The schema v8 schedule (lib/task-form-schedule.ts scheduleFields). Sent
+   * The schema v9 schedule (lib/task-form-schedule.ts scheduleFields). Sent
    * whole by the form: null clears a column, an absent key leaves it alone.
    */
   schedule?: TaskScheduleFields

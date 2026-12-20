@@ -41,7 +41,7 @@ export interface MarkDoneMember {
 export interface TodayCompletions {
   isCompletedToday: boolean
   completedTodayBy?: readonly string[] | null
-  /** Members whose only row today is a skip (schema v8). */
+  /** Members whose only row today is a skip (schema v9). */
   skippedTodayBy?: readonly string[] | null
 }
 
@@ -223,7 +223,7 @@ export interface SkipForDeps<C> extends Omit<CompleteForDeps<C>, 'complete'> {
 }
 
 /**
- * Skip for today (schema v8): records that `targetId` skips `task` on the
+ * Skip for today (schema v9): records that `targetId` skips `task` on the
  * household day, earning no stars. The same backstops as completeTaskFor
  * (mayActFor): skipping for yourself is free, skipping for anyone else is an
  * admin action. Resolves null when the target already completed or skipped

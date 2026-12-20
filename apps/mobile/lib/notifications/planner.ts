@@ -68,7 +68,7 @@ export interface PlannerTask {
   /** Completed or skipped on the household's current day: left out of today's digest. */
   done_today?: boolean
   /**
-   * The schema v8 scheduling columns and the last 'done' completion. When the
+   * The schema v9 scheduling columns and the last 'done' completion. When the
    * task has a schedule (lib/task-schedule.ts scheduleKind is not 'legacy'),
    * the digest lists it on the days the board shows it as due; a legacy task
    * keeps the rule below.
@@ -232,7 +232,7 @@ const daysInMonth = (day: string) => {
  * one-off (no recurrence) every day until it is completed. A task done (or
  * skipped) on the household's current day is left out of today's digest.
  *
- * A task with a schedule (schema v8: a due date, an RRULE repeat or a repeat
+ * A task with a schedule (schema v9: a due date, an RRULE repeat or a repeat
  * after completion) is listed on the days lib/task-schedule.ts taskDay says
  * it is due, the same rule as the board: a one-off or after-completion chore
  * every day from its due day until it is done, a schedule repeat on its days,

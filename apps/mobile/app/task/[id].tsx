@@ -115,7 +115,7 @@ export default function TaskDetailScreen() {
     return {
       isCompletedToday: todays.length > 0,
       completedTodayBy: by,
-      // Skip for today (schema v8): handled, but by a skip only.
+      // Skip for today (schema v9): handled, but by a skip only.
       skippedTodayBy: by.filter((m) => !doneBy.has(m)),
     }
   }, [completions, householdTimezone])
@@ -168,7 +168,7 @@ export default function TaskDetailScreen() {
     },
     [task, undoSkip]
   )
-  // When it is due (schema v8), as of the household's today, as the viewer sees it.
+  // When it is due (schema v9), as of the household's today, as the viewer sees it.
   const lastDoneAt = task ? lastDoneFor(task, lastDoneBy, currentMember?.id, activeIds) : null
   const day = task ? taskDay(task, { today, tz: householdTimezone, lastDoneAt }) : null
   // Not due today (reached from Show all): it cannot be done or skipped early,
@@ -347,7 +347,7 @@ export default function TaskDetailScreen() {
             </View>
           ) : null}
 
-          {/* Type and schedule (schema v8): routine block, date and time, repeat, end. */}
+          {/* Type and schedule (schema v9): routine block, date and time, repeat, end. */}
           <View style={styles.section}>
             <Text style={styles.sectionLabel}>TYPE</Text>
             <Text style={styles.sectionValue}>

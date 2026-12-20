@@ -46,6 +46,9 @@ export function externalToCalendarEvent(event: ExternalEvent, ctx: ExternalAdapt
     return m ? [{ id: m.id, name: m.name, color: m.color }] : []
   })
   const { start_time, end_time } = wallClockFields(event, ctx.tz)
+  // A subscribed calendar is one thing with one colour and name, whoever it is for; a device event takes its members'.
+  const bySource = event.sourceKind === 'ics'
+  const sourceColor = isEventColor(event.color) ? event.color : undefined
   return {
     id: event.key,
     title: event.title,
@@ -54,13 +57,14 @@ export function externalToCalendarEvent(event: ExternalEvent, ctx: ExternalAdapt
     all_day: event.allDay,
     location: event.location ?? undefined,
     description: event.notes ?? undefined,
-    // The calendar's own colour is data; with members, the member's colour wins (resolveEventColor).
-    color_override: assignees.length === 0 && isEventColor(event.color) ? event.color : undefined,
+    // The calendar's own colour is data; for a device event with members, the member's colour wins (resolveEventColor).
+    color_override: bySource || assignees.length === 0 ? sourceColor : undefined,
     member_id: assignees[0]?.id,
     memberIds: assignees.map((a) => a.id),
     assignees,
-    members:
-      assignees.length > 0
+    members: bySource
+      ? { name: event.sourceName, color: sourceColor ?? '' }
+      : assignees.length > 0
         ? { name: joinNames(assignees.map((a) => a.name)), color: assignees[0].color }
         : { name: FAMILY_LABEL, color: '' },
     isSynced: false,

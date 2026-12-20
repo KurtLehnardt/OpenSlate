@@ -14,7 +14,7 @@
  *   a member when THEY completed it (one child's tick never ticks another's).
  * - Unassigned chores (anyone may do them) belong to no member, so they are
  *   in nobody's bar; the wall shows them in their own "Anyone" column.
- * - A chore skipped for today (schema v8, a 'skipped' row) counts as handled:
+ * - A chore skipped for today (schema v9, a 'skipped' row) counts as handled:
  *   done for the bar, though it earned no stars.
  * - "Today" is the household's calendar day (lib/taskDay.ts), recomputed here
  *   from the completion timestamps so a bar is right the moment the day rolls
@@ -28,7 +28,7 @@ export interface DayCompletion {
   member_id: string
   /** UTC ISO instant. */
   completed_at: string
-  /** Schema v8: 'skipped' for skip for today; absent means 'done'. */
+  /** Schema v9: 'skipped' for skip for today; absent means 'done'. */
   status?: 'done' | 'skipped' | null
 }
 
@@ -62,7 +62,7 @@ export interface MemberProgress {
 }
 
 export interface TodayState {
-  /** Handled today: completed or skipped (schema v8) by anyone. */
+  /** Handled today: completed or skipped (schema v9) by anyone. */
   isCompletedToday: boolean
   /** Members with a completion or a skip in the household's current day. */
   completedTodayBy: string[]

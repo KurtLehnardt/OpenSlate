@@ -515,3 +515,13 @@ describe('backupFlow', () => {
     )
   })
 })
+
+describe('F12 calendar subscriptions in the backup screens', () => {
+  it('the restore confirmation lists them, and the backup help says the file holds addresses', async () => {
+    const { describeCounts, BACKUP_ADDRESS_NOTE } = await import('./flows')
+    const counts = { ics_subscriptions: 3 } as Parameters<typeof describeCounts>[0]
+    expect(describeCounts(counts)).toContain('3 calendar subscriptions')
+    expect(BACKUP_ADDRESS_NOTE).toMatch(/addresses/)
+    expect(BACKUP_ADDRESS_NOTE).toMatch(/private/)
+  })
+})

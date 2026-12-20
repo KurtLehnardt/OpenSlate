@@ -68,12 +68,12 @@ export type EventRecord = Local<'events', Tables<'events'>> & {
   original_start: string | null
   meal_id: string | null
 }
-/** A routine's time-of-day block (v8). */
+/** A routine's time-of-day block (v9). */
 export type TimeBlock = 'morning' | 'afternoon' | 'evening'
-/** How a repeating task counts (v8): by its schedule, or N days after the last completion. */
+/** How a repeating task counts (v9): by its schedule, or N days after the last completion. */
 export type RepeatMode = 'schedule' | 'completion'
 /**
- * The scheduling columns (schema v8, docs/specs/routines-and-chore-scheduling.md):
+ * The scheduling columns (schema v9, docs/specs/routines-and-chore-scheduling.md):
  * time_block (NULL for a chore, set for a routine), due_date and end_date
  * ('YYYY-MM-DD'), due_time ('HH:mm', household wall clock), repeat_mode and
  * repeat_every_days (required for 'completion').
@@ -92,18 +92,18 @@ export type TaskRecord = Tables<'tasks'> &
      * UTC ISO instant the schedule started: set by the repo whenever the date,
      * repeat or type changes. Only 'done' rows at or after it count for a
      * one-off chore and for repeat after completion; NULL counts the whole
-     * history (every task before v8, and a new one).
+     * history (every task before v9, and a new one).
      */
     schedule_from: string | null
   }
-/** A completion (v1) or, since v8, a skip for today (0 stars). */
+/** A completion (v1) or, since v9, a skip for today (0 stars). */
 export type CompletionStatus = 'done' | 'skipped'
 /**
  * task_id is null once the task has been deleted: the completion (and the
  * stars_earned it snapshotted) is kept so balances do not change.
  * completed_by (v7): the member who marked it done (member_id earns the
  * stars); null for completions recorded before v7, or with nobody picked.
- * status (v8): 'done', or 'skipped' for skip for today (stars_earned 0).
+ * status (v9): 'done', or 'skipped' for skip for today (stars_earned 0).
  */
 export type TaskCompletionRecord = Omit<Tables<'task_completions'>, 'task_id'> & {
   task_id: string | null
@@ -190,6 +190,25 @@ export interface MediaRecord {
   updated_at: string
 }
 
+/**
+ * A calendar subscription (v9): an iCal feed the household follows, read only.
+ * member_ids is the JSON column decoded (empty means the whole family).
+ * `url` may be a secret: show only its host (lib/external-calendar/ics/url.ts).
+ * What the device learned by fetching (validators, last success, last error) is not
+ * part of the row: it lives in the device-only ics_feed_cache table.
+ */
+export interface IcsSubscriptionRecord {
+  id: string
+  household_id: string
+  url: string
+  name: string
+  color: string
+  member_ids: string[]
+  enabled: boolean
+  created_at: string
+  updated_at: string
+}
+
 export interface RecordByTable {
   households: HouseholdRecord
   members: MemberRecord
@@ -205,6 +224,7 @@ export interface RecordByTable {
   pantry_items: PantryItemRecord
   albums: AlbumRecord
   media: MediaRecord
+  ics_subscriptions: IcsSubscriptionRecord
   notification_prefs: NotificationPrefsRecord
 }
 
@@ -292,6 +312,13 @@ export const TABLES: Readonly<Record<LocalTable, TableSpec>> = {
       'id', 'household_id', 'album_id', 'type', 'file_name', 'width', 'height', 'duration_seconds', 'taken_at',
       'caption', 'sort_order', ...TS,
     ],
+  },
+  ics_subscriptions: {
+    columns: [
+      'id', 'household_id', 'url', 'name', 'color', 'member_ids', 'enabled', ...TS,
+    ],
+    bools: ['enabled'],
+    json: { member_ids: [] },
   },
   notification_prefs: {
     columns: [

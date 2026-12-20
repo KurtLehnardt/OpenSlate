@@ -142,7 +142,7 @@ describe('todayState / progressLabel', () => {
   })
 })
 
-describe('skipped for today (schema v8)', () => {
+describe('skipped for today (schema v9)', () => {
   const sk = (member_id: string, at = '2026-12-10T15:00:00.000Z', status: 'done' | 'skipped' = 'skipped') => ({ member_id, completed_at: at, status })
 
   it('counts as handled in todayState and in the bars, and is listed apart', () => {

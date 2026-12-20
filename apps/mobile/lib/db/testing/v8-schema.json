@@ -1,5 +1,5 @@
 {
-  "source": "apps/mobile/lib/db/migrations.ts MIGRATIONS v1..v8 on branch feat/tasks-routines-scheduling (issues #245 and #246, schema v8 task scheduling columns and task_completions.status)",
+  "source": "apps/mobile/lib/db/migrations.ts MIGRATIONS v1..v8 on branch feat/ics-subscriptions (schema v8 ics_subscriptions and ics_feed_cache, docs/specs/ics-subscriptions.md)",
   "userVersion": 8,
   "objects": [
     {
@@ -118,8 +118,8 @@
       "type": "table",
       "name": "tasks",
       "tbl_name": "tasks",
-      "sql": "CREATE TABLE tasks (\n  id TEXT PRIMARY KEY,\n  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,\n  assigned_member_id TEXT REFERENCES members(id) ON DELETE SET NULL,\n  title TEXT NOT NULL,\n  description TEXT,\n  category TEXT,\n  recurrence TEXT,\n  star_value INTEGER NOT NULL DEFAULT 1 CHECK (star_value BETWEEN 0 AND 100),\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n, time_block TEXT\n  CONSTRAINT tasks_time_block CHECK (time_block IS NULL OR time_block IN ('morning', 'afternoon', 'evening')), due_date TEXT\n  CONSTRAINT tasks_due_date CHECK (due_date IS NULL OR due_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'), due_time TEXT\n  CONSTRAINT tasks_due_time CHECK (due_time IS NULL OR (due_time GLOB '[01][0-9]:[0-5][0-9]' OR due_time GLOB '2[0-3]:[0-5][0-9]')), end_date TEXT\n  CONSTRAINT tasks_end_date CHECK (end_date IS NULL OR (end_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND (due_date IS NULL OR end_date >= due_date))), repeat_mode TEXT NOT NULL DEFAULT 'schedule'\n  CONSTRAINT tasks_repeat_mode CHECK (repeat_mode IN ('schedule', 'completion')), repeat_every_days INTEGER\n  CONSTRAINT tasks_repeat_every_days CHECK ((repeat_every_days IS NULL OR repeat_every_days BETWEEN 1 AND 365)\n    AND (repeat_mode = 'schedule' OR repeat_every_days IS NOT NULL)), schedule_from TEXT\n  CONSTRAINT tasks_schedule_from CHECK (schedule_from IS NULL OR schedule_from GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*'))",
-      "sha256": "3ef6513d6dd41aafd48a58f44e8c72016069d005dacbc60a588d9491c015fed6"
+      "sql": "CREATE TABLE tasks (\n  id TEXT PRIMARY KEY,\n  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,\n  assigned_member_id TEXT REFERENCES members(id) ON DELETE SET NULL,\n  title TEXT NOT NULL,\n  description TEXT,\n  category TEXT,\n  recurrence TEXT,\n  star_value INTEGER NOT NULL DEFAULT 1 CHECK (star_value BETWEEN 0 AND 100),\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n)",
+      "sha256": "a51e1243c09826db08a4ea94675073a69f2dcb8029850e481a9bc980b11e2146"
     },
     {
       "type": "index",
@@ -146,8 +146,8 @@
       "type": "table",
       "name": "task_completions",
       "tbl_name": "task_completions",
-      "sql": "CREATE TABLE task_completions (\n  id TEXT PRIMARY KEY,\n  -- SET NULL, not CASCADE: deleting a task must not take away stars already\n  -- earned (redemptions paid for with them survive, so the balance would go\n  -- negative). stars_earned is the star_value snapshot taken at completion\n  -- time; balances read it, never tasks.star_value.\n  task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,\n  member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,\n  completed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  stars_earned INTEGER NOT NULL DEFAULT 0 CHECK (stars_earned >= 0),\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n, completed_by TEXT REFERENCES members(id) ON DELETE SET NULL, status TEXT NOT NULL DEFAULT 'done'\n  CONSTRAINT task_completions_status CHECK (status IN ('done', 'skipped') AND (status = 'done' OR stars_earned = 0)))",
-      "sha256": "f9a533bbb94aa59d56272c02a20283ca0f52a6ed3ec51ad3d5596fdbf8ccbe4a"
+      "sql": "CREATE TABLE task_completions (\n  id TEXT PRIMARY KEY,\n  -- SET NULL, not CASCADE: deleting a task must not take away stars already\n  -- earned (redemptions paid for with them survive, so the balance would go\n  -- negative). stars_earned is the star_value snapshot taken at completion\n  -- time; balances read it, never tasks.star_value.\n  task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,\n  member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,\n  completed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  stars_earned INTEGER NOT NULL DEFAULT 0 CHECK (stars_earned >= 0),\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n, completed_by TEXT REFERENCES members(id) ON DELETE SET NULL)",
+      "sha256": "c83cd9b59b64cadf7773f606ad20a9c88bb399b50e25704c0427d0492d724783"
     },
     {
       "type": "index",
@@ -372,6 +372,27 @@
       "tbl_name": "members",
       "sql": "CREATE TRIGGER members_ad AFTER DELETE ON members FOR EACH ROW BEGIN\n  INSERT INTO change_log (table_name, row_id, op) VALUES ('members', OLD.id, 'D');\nEND",
       "sha256": "860b3d2d54ca6ae2c73259452cdd969eae27c8718df705113232392545917296"
+    },
+    {
+      "type": "trigger",
+      "name": "tasks_au",
+      "tbl_name": "tasks",
+      "sql": "CREATE TRIGGER tasks_au AFTER UPDATE ON tasks FOR EACH ROW\nWHEN (OLD.\"id\", OLD.\"household_id\", OLD.\"assigned_member_id\", OLD.\"title\", OLD.\"description\", OLD.\"category\", OLD.\"recurrence\", OLD.\"star_value\", OLD.\"created_at\", OLD.\"updated_at\") IS NOT (NEW.\"id\", NEW.\"household_id\", NEW.\"assigned_member_id\", NEW.\"title\", NEW.\"description\", NEW.\"category\", NEW.\"recurrence\", NEW.\"star_value\", NEW.\"created_at\", NEW.\"updated_at\")\nBEGIN\n  UPDATE tasks SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')\n    WHERE id = NEW.id AND NEW.updated_at IS OLD.updated_at;\n  INSERT INTO change_log (table_name, row_id, op) VALUES ('tasks', NEW.id, 'U');\nEND",
+      "sha256": "f9a31b2d7685a767dba23e726cf55e8d225fa1f43f979c000afe4dd8861ae4c8"
+    },
+    {
+      "type": "trigger",
+      "name": "tasks_ai",
+      "tbl_name": "tasks",
+      "sql": "CREATE TRIGGER tasks_ai AFTER INSERT ON tasks FOR EACH ROW BEGIN\n  INSERT INTO change_log (table_name, row_id, op) VALUES ('tasks', NEW.id, 'I');\nEND",
+      "sha256": "781be3021b7ca359da398e0f4438d1f91cff7e64628bfa1994a556cea17d07f1"
+    },
+    {
+      "type": "trigger",
+      "name": "tasks_ad",
+      "tbl_name": "tasks",
+      "sql": "CREATE TRIGGER tasks_ad AFTER DELETE ON tasks FOR EACH ROW BEGIN\n  INSERT INTO change_log (table_name, row_id, op) VALUES ('tasks', OLD.id, 'D');\nEND",
+      "sha256": "4a9ec3c8afd315dea8d32ad1f4d412460829f42c407c447a9f6657e3e9eb04f9"
     },
     {
       "type": "trigger",
@@ -795,31 +816,10 @@
     },
     {
       "type": "trigger",
-      "name": "tasks_au",
-      "tbl_name": "tasks",
-      "sql": "CREATE TRIGGER tasks_au AFTER UPDATE ON tasks FOR EACH ROW\nWHEN (OLD.\"id\", OLD.\"household_id\", OLD.\"assigned_member_id\", OLD.\"title\", OLD.\"description\", OLD.\"category\", OLD.\"recurrence\", OLD.\"star_value\", OLD.\"created_at\", OLD.\"updated_at\", OLD.\"time_block\", OLD.\"due_date\", OLD.\"due_time\", OLD.\"end_date\", OLD.\"repeat_mode\", OLD.\"repeat_every_days\", OLD.\"schedule_from\") IS NOT (NEW.\"id\", NEW.\"household_id\", NEW.\"assigned_member_id\", NEW.\"title\", NEW.\"description\", NEW.\"category\", NEW.\"recurrence\", NEW.\"star_value\", NEW.\"created_at\", NEW.\"updated_at\", NEW.\"time_block\", NEW.\"due_date\", NEW.\"due_time\", NEW.\"end_date\", NEW.\"repeat_mode\", NEW.\"repeat_every_days\", NEW.\"schedule_from\")\nBEGIN\n  UPDATE tasks SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')\n    WHERE id = NEW.id AND NEW.updated_at IS OLD.updated_at;\n  INSERT INTO change_log (table_name, row_id, op) VALUES ('tasks', NEW.id, 'U');\nEND",
-      "sha256": "daba28365c397a57ea77b25f8d664444656381da8e8dcc947330254520dcd3f0"
-    },
-    {
-      "type": "trigger",
-      "name": "tasks_ai",
-      "tbl_name": "tasks",
-      "sql": "CREATE TRIGGER tasks_ai AFTER INSERT ON tasks FOR EACH ROW BEGIN\n  INSERT INTO change_log (table_name, row_id, op) VALUES ('tasks', NEW.id, 'I');\nEND",
-      "sha256": "781be3021b7ca359da398e0f4438d1f91cff7e64628bfa1994a556cea17d07f1"
-    },
-    {
-      "type": "trigger",
-      "name": "tasks_ad",
-      "tbl_name": "tasks",
-      "sql": "CREATE TRIGGER tasks_ad AFTER DELETE ON tasks FOR EACH ROW BEGIN\n  INSERT INTO change_log (table_name, row_id, op) VALUES ('tasks', OLD.id, 'D');\nEND",
-      "sha256": "4a9ec3c8afd315dea8d32ad1f4d412460829f42c407c447a9f6657e3e9eb04f9"
-    },
-    {
-      "type": "trigger",
       "name": "task_completions_au",
       "tbl_name": "task_completions",
-      "sql": "CREATE TRIGGER task_completions_au AFTER UPDATE ON task_completions FOR EACH ROW\nWHEN (OLD.\"id\", OLD.\"task_id\", OLD.\"member_id\", OLD.\"completed_at\", OLD.\"stars_earned\", OLD.\"created_at\", OLD.\"updated_at\", OLD.\"completed_by\", OLD.\"status\") IS NOT (NEW.\"id\", NEW.\"task_id\", NEW.\"member_id\", NEW.\"completed_at\", NEW.\"stars_earned\", NEW.\"created_at\", NEW.\"updated_at\", NEW.\"completed_by\", NEW.\"status\")\nBEGIN\n  UPDATE task_completions SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')\n    WHERE id = NEW.id AND NEW.updated_at IS OLD.updated_at;\n  INSERT INTO change_log (table_name, row_id, op) VALUES ('task_completions', NEW.id, 'U');\nEND",
-      "sha256": "fee3f3c8dfe643eecf2919d5e973e5adf789416f8df52510be53aa15b7cb0efb"
+      "sql": "CREATE TRIGGER task_completions_au AFTER UPDATE ON task_completions FOR EACH ROW\nWHEN (OLD.\"id\", OLD.\"task_id\", OLD.\"member_id\", OLD.\"completed_at\", OLD.\"stars_earned\", OLD.\"created_at\", OLD.\"updated_at\", OLD.\"completed_by\") IS NOT (NEW.\"id\", NEW.\"task_id\", NEW.\"member_id\", NEW.\"completed_at\", NEW.\"stars_earned\", NEW.\"created_at\", NEW.\"updated_at\", NEW.\"completed_by\")\nBEGIN\n  UPDATE task_completions SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')\n    WHERE id = NEW.id AND NEW.updated_at IS OLD.updated_at;\n  INSERT INTO change_log (table_name, row_id, op) VALUES ('task_completions', NEW.id, 'U');\nEND",
+      "sha256": "56a3f9fb4dc84cfb32b635404e03d060a16c31a5d0f2da78fbf783e22b628252"
     },
     {
       "type": "trigger",
@@ -834,6 +834,62 @@
       "tbl_name": "task_completions",
       "sql": "CREATE TRIGGER task_completions_ad AFTER DELETE ON task_completions FOR EACH ROW BEGIN\n  INSERT INTO change_log (table_name, row_id, op) VALUES ('task_completions', OLD.id, 'D');\nEND",
       "sha256": "e4094eacb36cfc50075913d82ff52524810458d8d3aa6180709c8b3d90ba26f2"
+    },
+    {
+      "type": "table",
+      "name": "ics_subscriptions",
+      "tbl_name": "ics_subscriptions",
+      "sql": "CREATE TABLE ics_subscriptions (\n  id TEXT PRIMARY KEY,\n  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,\n  url TEXT NOT NULL CHECK (length(url) BETWEEN 9 AND 2048 AND lower(substr(url, 1, 8)) = 'https://'),\n  name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 100),\n  color TEXT NOT NULL CHECK (color GLOB '#[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]'),\n  member_ids TEXT NOT NULL DEFAULT '[]' CHECK (CASE WHEN json_valid(member_ids) THEN json_type(member_ids) = 'array' ELSE 0 END),\n  enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n)",
+      "sha256": "a788017f71b535b46e6f8ede036f702be097801722979bb8343e1673e33c338c"
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_ics_subscriptions_1",
+      "tbl_name": "ics_subscriptions",
+      "sql": null,
+      "sha256": null
+    },
+    {
+      "type": "index",
+      "name": "ics_subscriptions_household",
+      "tbl_name": "ics_subscriptions",
+      "sql": "CREATE INDEX ics_subscriptions_household ON ics_subscriptions (household_id, created_at)",
+      "sha256": "aeb51c44fa9116415439f335bb239a786d7e174f4e208a33ae0436fe8060bc87"
+    },
+    {
+      "type": "table",
+      "name": "ics_feed_cache",
+      "tbl_name": "ics_feed_cache",
+      "sql": "CREATE TABLE ics_feed_cache (\n  subscription_id TEXT PRIMARY KEY REFERENCES ics_subscriptions(id) ON DELETE CASCADE,\n  fetched_at TEXT CHECK (fetched_at IS NULL OR fetched_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),\n  etag TEXT,\n  last_modified TEXT,\n  last_success_at TEXT CHECK (last_success_at IS NULL OR last_success_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),\n  last_error TEXT,\n  body TEXT,\n  CHECK ((body IS NULL) = (fetched_at IS NULL))\n)",
+      "sha256": "7b8e97c8180d442c0ef00bddd845de86f515c86b798627fa1f7a64069bb2f808"
+    },
+    {
+      "type": "index",
+      "name": "sqlite_autoindex_ics_feed_cache_1",
+      "tbl_name": "ics_feed_cache",
+      "sql": null,
+      "sha256": null
+    },
+    {
+      "type": "trigger",
+      "name": "ics_subscriptions_au",
+      "tbl_name": "ics_subscriptions",
+      "sql": "CREATE TRIGGER ics_subscriptions_au AFTER UPDATE ON ics_subscriptions FOR EACH ROW\nWHEN (OLD.\"id\", OLD.\"household_id\", OLD.\"url\", OLD.\"name\", OLD.\"color\", OLD.\"member_ids\", OLD.\"enabled\", OLD.\"created_at\", OLD.\"updated_at\") IS NOT (NEW.\"id\", NEW.\"household_id\", NEW.\"url\", NEW.\"name\", NEW.\"color\", NEW.\"member_ids\", NEW.\"enabled\", NEW.\"created_at\", NEW.\"updated_at\")\nBEGIN\n  UPDATE ics_subscriptions SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')\n    WHERE id = NEW.id AND NEW.updated_at IS OLD.updated_at;\n  INSERT INTO change_log (table_name, row_id, op) VALUES ('ics_subscriptions', NEW.id, 'U');\nEND",
+      "sha256": "009d03a5f4ae591264859f93dd0e31f2a4a05031831f360afe3cb917df145e84"
+    },
+    {
+      "type": "trigger",
+      "name": "ics_subscriptions_ai",
+      "tbl_name": "ics_subscriptions",
+      "sql": "CREATE TRIGGER ics_subscriptions_ai AFTER INSERT ON ics_subscriptions FOR EACH ROW BEGIN\n  INSERT INTO change_log (table_name, row_id, op) VALUES ('ics_subscriptions', NEW.id, 'I');\nEND",
+      "sha256": "711c2653db473d94fedaa366d51939b19e9080dfd11177b9339ca6feb536481d"
+    },
+    {
+      "type": "trigger",
+      "name": "ics_subscriptions_ad",
+      "tbl_name": "ics_subscriptions",
+      "sql": "CREATE TRIGGER ics_subscriptions_ad AFTER DELETE ON ics_subscriptions FOR EACH ROW BEGIN\n  INSERT INTO change_log (table_name, row_id, op) VALUES ('ics_subscriptions', OLD.id, 'D');\nEND",
+      "sha256": "88261b04317c27d6df95d1195e8e433df1f651face2b819ace826d409097571e"
     }
   ]
 }

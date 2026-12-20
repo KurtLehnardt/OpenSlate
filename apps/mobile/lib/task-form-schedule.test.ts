@@ -27,7 +27,7 @@ const stored = (over: Partial<StoredSchedule> = {}): StoredSchedule => ({
 })
 
 describe('task form schedule fields', () => {
-  it('a new task defaults to a chore with no date that does not repeat (the pre-v8 board behaviour)', () => {
+  it('a new task defaults to a chore with no date that does not repeat (the pre-v9 board behaviour)', () => {
     expect(scheduleFields(form(), null, TODAY)).toEqual(stored())
   })
 

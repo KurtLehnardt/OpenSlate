@@ -28,7 +28,7 @@ export function eventWindow(now: Date, tz: string, windowDays = DEFAULT_WINDOW_D
 export type PlanTask = Pick<TaskRecord, 'id' | 'title' | 'recurrence' | 'created_at'> &
   Partial<TaskScheduleFields> & {
     completions: readonly (Pick<TaskCompletionRecord, 'completed_at'> & { status?: TaskCompletionRecord['status'] })[]
-    /** Newest 'done' completion since the schedule started (schema v8); computed from `completions` when absent. */
+    /** Newest 'done' completion since the schedule started (schema v9); computed from `completions` when absent. */
     lastDoneAt?: string | null
     /** The same per member; computed from `completions` when absent. */
     lastDoneBy?: Record<string, string>
@@ -75,7 +75,7 @@ export function buildNotificationPlan(input: BuildPlanInput): PlannedNotificatio
 
 function toPlannerTask(t: PlanTask, tz: string, now: Date): PlannerTask {
   const day = householdDayWindow(tz, now)
-  // A skip (schema v8) handles today only; it is never "done" for a one-off.
+  // A skip (schema v9) handles today only; it is never "done" for a one-off.
   const done = t.completions.filter((c) => (c.status ?? 'done') === 'done')
   const counted = done.filter((c) => !t.schedule_from || c.completed_at >= t.schedule_from)
   const lastDoneBy: Record<string, string> = t.lastDoneBy ?? {}

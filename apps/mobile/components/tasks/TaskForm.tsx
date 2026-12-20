@@ -30,7 +30,7 @@ import type { Task } from '@skylite/shared';
 interface TaskFormProps {
   visible: boolean;
   onClose: () => void;
-  /** The task being edited; memberIds (schema v4) and the schedule (schema v8) are read when present. */
+  /** The task being edited; memberIds (schema v4) and the schedule (schema v9) are read when present. */
   editTask?: (Task & Partial<TaskScheduleColumns> & { memberIds?: string[] | null }) | null;
 }
 
@@ -52,7 +52,7 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
   // Every assigned member, primary first (schema v4: several members per task).
   const [assignedMemberIds, setAssignedMemberIds] = useState<string[]>([]);
   const [starValue, setStarValue] = useState(1);
-  // Type, block, date, time and repeat (schema v8; lib/task-form-schedule.ts).
+  // Type, block, date, time and repeat (schema v9; lib/task-form-schedule.ts).
   const [schedule, setSchedule] = useState<ScheduleForm>(() => scheduleFormFrom(null));
   const today = useHouseholdToday();
 
@@ -319,7 +319,7 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
               </TouchableOpacity>
             </View>
 
-            {/* Type, time of day, date, time and repeat (schema v8) */}
+            {/* Type, time of day, date, time and repeat (schema v9) */}
             <TaskScheduleFields form={schedule} onChange={setSchedule} today={today} />
           </ScrollView>
         </ScreenContainer>
@@ -445,7 +445,7 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   },
 });
 
-/** The stored schedule of a task being edited (pre-v8 rows lack the columns: their defaults). */
+/** The stored schedule of a task being edited (pre-v9 rows lack the columns: their defaults). */
 function storedSchedule(task: Partial<TaskScheduleColumns> & { recurrence: string | null }) {
   return {
     recurrence: task.recurrence ?? null,

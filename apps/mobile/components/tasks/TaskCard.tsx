@@ -90,7 +90,7 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
     [task, currentMember?.id, activeIds]
   );
 
-  // Skip for today (schema v8): for the viewer, or a single assignee's chore
+  // Skip for today (schema v9): for the viewer, or a single assignee's chore
   // (an admin action, asked for in skipTaskFor). Undo removes that skip.
   const skipFor = React.useMemo(() => skipTarget(task, currentMember?.id, activeIds), [task, currentMember?.id, activeIds]);
   const skipped = task.board?.skipped ?? false;
@@ -242,7 +242,7 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
   const starValue = Math.max(0, Math.floor(task.star_value ?? 0));
   const starIcons = Math.min(starValue, MAX_STAR_ICONS);
 
-  // Schedule (schema v8): the block of a routine, when it is due, how it repeats, the streak.
+  // Schedule (schema v9): the block of a routine, when it is due, how it repeats, the streak.
   const board = task.board;
   const blockLabel = task.time_block ? `${TIME_BLOCK_LABELS[task.time_block]} routine` : null;
   const overdue = board?.overdue ?? false;

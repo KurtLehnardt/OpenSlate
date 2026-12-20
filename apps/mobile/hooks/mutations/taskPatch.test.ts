@@ -18,7 +18,7 @@ describe('buildTaskPatch', () => {
   })
 })
 
-describe('schedule fields (schema v8)', () => {
+describe('schedule fields (schema v9)', () => {
   it('passes the whole schedule through, nulls included; no schedule leaves the columns alone', () => {
     const schedule = {
       time_block: null,

@@ -212,7 +212,7 @@ describe('createInFlight', () => {
   })
 })
 
-describe('skipped chores on the wall (schema v8)', () => {
+describe('skipped chores on the wall (schema v9)', () => {
   const skip = (member_id: string) => ({ member_id, completed_at: TODAY, status: 'skipped' as const })
 
   it('count as handled in the column, and say "skipped" rather than "done"', () => {

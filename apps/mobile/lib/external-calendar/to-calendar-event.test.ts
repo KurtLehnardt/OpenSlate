@@ -104,3 +104,31 @@ describe('members and colour (R3)', () => {
     expect(eventMatchesFilter(nobody, ['bo'], active)).toBe(true)
   })
 })
+
+describe('subscribed (ics) events', () => {
+  const ics = (over: Partial<ExternalEvent> = {}) =>
+    ev({ key: 'ics:s1:uid1:2026-12-01T15:00:00.000Z', sourceKind: 'ics', sourceId: 's1', sourceName: 'School', eventId: 'uid1', color: '#10B981', readOnly: true, ...over })
+
+  it('is coloured and labelled by the subscription, even when it is for members', () => {
+    const e = externalToCalendarEvent(ics({ memberIds: ['ann'] }), { tz: TZ, members })
+    expect(e.color_override).toBe('#10B981')
+    expect(e.members).toEqual({ name: 'School', color: '#10B981' })
+    expect(e.memberIds).toEqual(['ann'])
+    expect(e.assignees).toEqual([members[0]])
+  })
+
+  it('a device event for members still takes the member colour and names', () => {
+    const e = externalToCalendarEvent(ev({ memberIds: ['ann', 'bo'] }), { tz: TZ, members })
+    expect(e.color_override).toBeUndefined()
+    expect(e.members?.name).toBe('Ann and Bo')
+  })
+
+  it('filters by member like any event: Family always shows, an assigned event only for its members', () => {
+    const active = ['ann', 'bo']
+    const family = externalToCalendarEvent(ics({ key: 'k1' }), { tz: TZ, members })
+    const ann = externalToCalendarEvent(ics({ key: 'k2', memberIds: ['ann'] }), { tz: TZ, members })
+    const bo = externalToCalendarEvent(ics({ key: 'k3', memberIds: ['bo'] }), { tz: TZ, members })
+    const shown = [family, ann, bo].filter((e) => eventMatchesFilter(e, ['ann'], active))
+    expect(shown).toEqual([family, ann])
+  })
+})

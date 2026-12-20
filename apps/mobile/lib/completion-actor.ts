@@ -49,7 +49,7 @@ export function historyMemberHeading(memberId: string, members: readonly ActorMe
 export function completedByLabel(
   completion: ActorCompletion,
   members: readonly ActorMember[],
-  /** 'Skipped by' for a skip (schema v8). */
+  /** 'Skipped by' for a skip (schema v9). */
   verb: 'Marked done by' | 'Skipped by' = 'Marked done by',
 ): string | null {
   const actorId = completion.completed_by

@@ -169,7 +169,7 @@ describe('buildNotificationPlan (same expansion as the calendar)', () => {
     expect(plan[1].body).toBe('3 tasks: open, daily-done-today, daily-done-yesterday')
   })
 
-  it('a skip (schema v8) drops a task from today only: a skipped one-off comes back tomorrow', () => {
+  it('a skip (schema v9) drops a task from today only: a skipped one-off comes back tomorrow', () => {
     const today = '2026-03-07T14:00:00.000Z'
     const plan = buildNotificationPlan({
       eventRows: [],
@@ -185,7 +185,7 @@ describe('buildNotificationPlan (same expansion as the calendar)', () => {
     expect(plan[1].body).toBe('2 tasks: skipped-oneoff, open')
   })
 
-  it('scheduled tasks are listed on their days only (schema v8)', () => {
+  it('scheduled tasks are listed on their days only (schema v9)', () => {
     const base = { created_at: '2026-01-01T00:00:00.000Z', completions: [] }
     const plan = buildNotificationPlan({
       eventRows: [],

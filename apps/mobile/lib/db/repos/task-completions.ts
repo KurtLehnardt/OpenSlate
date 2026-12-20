@@ -36,7 +36,7 @@ export function normalizeInstant(value: string, field: string): string {
  * given actor must be an active member of the task's household too, or the
  * insert is refused.
  *
- * `status` (schema v8): 'skipped' records a skip for today instead, with
+ * `status` (schema v9): 'skipped' records a skip for today instead, with
  * stars_earned 0 whatever the task is worth (the schema refuses anything
  * else). `onceSinceIso` counts skips and completions alike: one row per
  * member and household day.
@@ -105,7 +105,7 @@ export function createTaskCompletionsRepo(d: Driver): TaskCompletionsRepo {
      * completion time, task_id only ever becomes null through deleting the
      * task, and member_id and completed_by are pinned (a different value
      * throws, the same value is a no-op): who earned it and who marked it
-     * done are the audit trail. status (v8) cannot change either: a skip
+     * done are the audit trail. status (v9) cannot change either: a skip
      * that became a completion would have earned no stars.
      */
     async update(id, patch) {

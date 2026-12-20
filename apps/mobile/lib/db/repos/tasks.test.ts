@@ -423,7 +423,7 @@ describe('bus', () => {
   })
 })
 
-describe('schedule columns (schema v8)', () => {
+describe('schedule columns (schema v9)', () => {
   it('creates and reads every scheduling field; defaults make a dateless chore', async () => {
     const plain = await task('Plain')
     expect(plain).toMatchObject({
@@ -478,7 +478,7 @@ describe('schedule columns (schema v8)', () => {
   })
 })
 
-describe('skip for today (schema v8)', () => {
+describe('skip for today (schema v9)', () => {
   const day = '2026-12-19T00:00:00.000Z'
 
   it('records a skipped row with 0 stars whatever the task is worth, and who skipped it', async () => {

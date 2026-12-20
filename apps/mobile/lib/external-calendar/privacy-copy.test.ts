@@ -32,3 +32,16 @@ describe('privacy copy says calendar data stays on the device (R9.2)', () => {
     expect(read(files['PRIVACY.md'])).toMatch(/only after you (allow|give)/i)
   })
 })
+
+describe('F10 the copy mentions the automatic calendar refresh', () => {
+  const docs = ['PRIVACY.md', 'docs/privacy-policy.md', 'apps/mobile/store/data-safety.md']
+  const root = join(import.meta.dirname, '../../../..')
+  for (const name of docs) {
+    it(`${name} says a subscribed calendar refreshes by itself while the app is open, and does not say only on request`, () => {
+      const text = readFileSync(join(root, name), 'utf8')
+      expect(text).toMatch(/refreshed automatically while the app is open/)
+      expect(text).not.toMatch(/only network requests are started by the user/i)
+      expect(text).not.toMatch(/All are started by you\./)
+    })
+  }
+})

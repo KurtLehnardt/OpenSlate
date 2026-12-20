@@ -15,6 +15,13 @@ describe('provider registry (the shared seam)', () => {
     expect(EXTERNAL_PROVIDERS.map((p) => p.kind)).toContain('device')
   })
 
+  it('holds the subscribed-calendar provider next to the device provider, and each routes its own events', () => {
+    expect(EXTERNAL_PROVIDERS.map((p) => p.kind)).toEqual(expect.arrayContaining(['device', 'ics']))
+    const ics = EXTERNAL_PROVIDERS.find((p) => p.kind === 'ics')!
+    expect(typeof ics.isActive).toBe('function')
+    expect(ics.routeFor?.({ key: 'ics:s:u:2026-12-01T10:00:00.000Z' } as never)).toBe('/event/external?key=ics%3As%3Au%3A2026-12-01T10%3A00%3A00.000Z')
+  })
+
   it('has one provider per kind', () => {
     const kinds = EXTERNAL_PROVIDERS.map((p) => p.kind)
     expect(new Set(kinds).size).toBe(kinds.length)
