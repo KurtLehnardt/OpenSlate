@@ -34,15 +34,14 @@ export interface WeatherView {
 }
 
 /** The weather settings and the cached forecast (kv, this device). Nothing is fetched here. */
+const weatherQueryFn = async () => {
+  const d = await getDb()
+  const [settings, cache] = await Promise.all([loadWeatherSettings(d), loadWeatherCache(d)])
+  return { settings, cache }
+}
+
 export function useWeather(): WeatherView {
-  const { data } = useQuery({
-    queryKey: WEATHER_KEY,
-    queryFn: async () => {
-      const d = await getDb()
-      const [settings, cache] = await Promise.all([loadWeatherSettings(d), loadWeatherCache(d)])
-      return { settings, cache }
-    },
-  })
+  const { data } = useQuery({ queryKey: WEATHER_KEY, queryFn: weatherQueryFn })
   const failureNow = useSyncExternalStore(weatherStatus.subscribe, weatherStatus.get)
   const settings = data?.settings ?? DEFAULT_WEATHER_SETTINGS
   const unit = effectiveUnit(settings, deviceTempUnit())
@@ -69,6 +68,8 @@ export function useWeatherRefreshNow(): () => Promise<void> {
   }, [])
 }
 
+const selectSettings = (d: { settings: WeatherSettings }): WeatherSettings => d.settings
+
 /**
  * Keeps the forecast current while the app is open (R10): when the app comes to the foreground, and
  * every 30 minutes while it stays there, the refresher asks Open-Meteo only if the cached forecast is
@@ -78,7 +79,9 @@ export function useWeatherRefreshNow(): () => Promise<void> {
  * household exists.
  */
 export function useWeatherAutoRefresh(ready: boolean): void {
-  const { settings } = useWeather()
+  // Reads only the settings, so a forecast save does not re-render the root layout.
+  const { data } = useQuery({ queryKey: WEATHER_KEY, queryFn: weatherQueryFn, select: selectSettings })
+  const settings = data ?? DEFAULT_WEATHER_SETTINGS
   const active = ready && settings.enabled && settings.place !== null
   const lat = settings.place?.lat
   const lon = settings.place?.lon

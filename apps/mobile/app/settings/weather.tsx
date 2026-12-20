@@ -11,7 +11,7 @@ import { logError } from '../../lib/logger'
 import { requireAdminAccess } from '../../lib/pin-guard'
 import { ATTRIBUTION_CHANGES, ATTRIBUTION_TEXT, ATTRIBUTION_URL, LICENCE_NAME, LICENCE_URL } from '../../lib/weather/attribution'
 import type { Place } from '../../lib/weather/place'
-import { saveWeatherSettings, type WeatherSettings } from '../../lib/weather/settings'
+import { canSearch, saveWeatherSettings, type WeatherSettings } from '../../lib/weather/settings'
 import type { TempUnit } from '../../lib/weather/units'
 import { MIN_TAP_TARGET, useAppTheme, type Palette } from '../../theme'
 
@@ -59,6 +59,7 @@ export default function WeatherSettingsScreen() {
   )
 
   const search = useCallback(async () => {
+    if (!canSearch(settings, query)) return
     abortRef.current?.abort()
     const abort = new AbortController()
     abortRef.current = abort
@@ -82,7 +83,7 @@ export default function WeatherSettingsScreen() {
       // Only the latest search owns the spinner: an older one that was cancelled must not switch it off.
       if (abortRef.current === abort) setSearching(false)
     }
-  }, [query])
+  }, [query, settings])
 
   const choose = useCallback(
     async (place: Place) => {
@@ -140,15 +141,16 @@ export default function WeatherSettingsScreen() {
             maxLength={100}
           />
           <TouchableOpacity
-            style={[styles.button, { backgroundColor: accent }, (searching || query.trim().length < 2) && styles.dim]}
+            style={[styles.button, { backgroundColor: accent }, (searching || !canSearch(settings, query)) && styles.dim]}
             onPress={() => void search()}
-            disabled={searching || query.trim().length < 2}
+            disabled={searching || !canSearch(settings, query)}
             accessibilityRole="button"
             accessibilityLabel="Search for this place"
           >
             {searching ? <ActivityIndicator color={colors.textOnAccent} /> : <Text style={[styles.buttonText, { color: colors.textOnAccent }]}>Search</Text>}
           </TouchableOpacity>
         </View>
+        {!settings.enabled && <Text style={styles.hint}>Turn on Show weather to search</Text>}
         {searchError && <Text style={styles.error} accessibilityLiveRegion="polite">{searchError}</Text>}
         {results?.map((p) => (
           <TouchableOpacity key={`${p.name}|${p.lat}|${p.lon}`} style={styles.result} onPress={() => void choose(p)} accessibilityRole="button" accessibilityLabel={`Use ${p.name}`}>

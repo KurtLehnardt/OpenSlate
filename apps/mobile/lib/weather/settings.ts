@@ -26,6 +26,14 @@ export function effectiveUnit(s: WeatherSettings, deviceDefault: TempUnit): Temp
   return s.unit ?? deviceDefault
 }
 
+/**
+ * Whether a place search may be sent: only while Weather is on (the text must not leave the device
+ * otherwise) and the query has at least two characters.
+ */
+export function canSearch(s: Pick<WeatherSettings, 'enabled'>, query: string): boolean {
+  return s.enabled === true && query.trim().length >= 2
+}
+
 /** Reads stored text safely. Never throws. */
 export function parseWeatherSettings(raw: string | null): WeatherSettings {
   if (raw === null) return { ...DEFAULT_WEATHER_SETTINGS }

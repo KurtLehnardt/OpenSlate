@@ -39,7 +39,7 @@ const h = vi.hoisted(() => {
     },
   }
   const appState = { current: 'active', listeners: [] as Array<(s: string) => void> }
-  const env = { db: null as unknown, query: { settings: null as unknown, cache: null as unknown } }
+  const env = { db: null as unknown, selects: [] as Array<((d: unknown) => unknown) | undefined>, query: { settings: null as unknown, cache: null as unknown } }
   return { state, api, appState, env }
 })
 
@@ -55,7 +55,12 @@ vi.mock('react-native', () => ({
     },
   },
 }))
-vi.mock('@tanstack/react-query', () => ({ useQuery: () => ({ data: h.env.query }) }))
+vi.mock('@tanstack/react-query', () => ({
+  useQuery: (o: { select?: (d: unknown) => unknown }) => {
+    h.env.selects.push(o.select)
+    return { data: o.select ? o.select(h.env.query) : h.env.query }
+  },
+}))
 vi.mock('expo-secure-store', () => ({ deleteItemAsync: async () => {}, getItemAsync: async () => null }))
 vi.mock('../lib/db/client', () => ({ getDb: async () => h.env.db }))
 vi.mock('../lib/logger', () => ({ logError: () => undefined }))
@@ -120,6 +125,21 @@ afterEach(() => {
   unmount()
   vi.useRealTimers()
   db.close()
+})
+
+describe('useWeatherAutoRefresh: only the settings are read', () => {
+  it('selects the settings, so a forecast save leaves the selected value unchanged', async () => {
+    await saveWeatherSettings(db, { enabled: true, unit: null, place: A })
+    h.env.selects = []
+    await render()
+    const select = h.env.selects[0]
+    expect(select).toBeTypeOf('function')
+    const settings = await loadWeatherSettings(db)
+    const before = { settings, cache: null }
+    const after = { settings, cache: { fetchedAt: 1, lat: 39.74, lon: -104.98, unit: 'f', days: DAYS, zone: null } }
+    // react-query keeps the previous result when a selected value is unchanged, so no re-render follows a cache-only change.
+    expect(select?.(after)).toBe(select?.(before))
+  })
 })
 
 describe('useWeatherAutoRefresh: a settings change during a fetch', () => {

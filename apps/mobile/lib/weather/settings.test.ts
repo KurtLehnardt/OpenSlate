@@ -9,7 +9,7 @@ vi.mock('expo-secure-store', () => ({
 
 const { KV_KEYS, kvGet, kvSet } = await import('../db/kv')
 const { BACKUP_KV_KEYS } = await import('../db/backup')
-const { DEFAULT_WEATHER_SETTINGS, effectiveUnit, loadWeatherSettings, parseWeatherSettings, roundCoord, saveWeatherSettings } = await import('./settings')
+const { canSearch, DEFAULT_WEATHER_SETTINGS, effectiveUnit, loadWeatherSettings, parseWeatherSettings, roundCoord, saveWeatherSettings } = await import('./settings')
 
 describe('R1 and R6 weather settings', () => {
   let db: ReturnType<typeof openNodeDriver>
@@ -107,6 +107,17 @@ describe('R1 and R6 weather settings', () => {
     it('a key with junk in a restored backup still reads safely', async () => {
       await kvSet(db, KV_KEYS.weatherSettings, '{"enabled":true,"place":{"name":"A","lat":"x","lon":1}}')
       expect(await loadWeatherSettings(db)).toEqual({ enabled: true, unit: null, place: null })
+    })
+  })
+
+  describe('canSearch', () => {
+    it('sends nothing while Weather is off, however long the query', () => {
+      expect(canSearch({ enabled: false }, 'Denver')).toBe(false)
+    })
+    it('allows a query of 2 or more characters while Weather is on', () => {
+      expect(canSearch({ enabled: true }, 'Denver')).toBe(true)
+      expect(canSearch({ enabled: true }, ' D ')).toBe(false)
+      expect(canSearch({ enabled: true }, '')).toBe(false)
     })
   })
 })

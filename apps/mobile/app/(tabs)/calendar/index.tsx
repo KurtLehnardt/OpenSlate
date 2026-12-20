@@ -47,7 +47,7 @@ type CalendarViewType = 'month' | 'week' | 'day' | 'schedule'
 
 /**
  * The calendar is at least this wide for the weather chip to fit beside the centred 480pt view switcher
- * (480 plus a chip of up to about 140pt and its 12pt edge gap on both sides, so the switcher stays centred).
+ * (480 plus a chip of up to about 140pt at the largest text scale it follows (CHIP_MAX_FONT_SCALE, 1.4) and its 12pt edge gap on both sides, so the switcher stays centred).
  * Narrower, the chip has a row of its own.
  */
 const WEATHER_INLINE_MIN_WIDTH = 800
@@ -322,17 +322,12 @@ export default function CalendarScreen() {
               </TouchableOpacity>
             ))}
           </View>
-          {weatherInline && (
-            <View style={styles.weatherSlot} pointerEvents="box-none">
-              <WeatherChip />
-            </View>
-          )}
         </View>
-        {!weatherInline && (
-          <View style={styles.weatherRow}>
-            <WeatherChip />
-          </View>
-        )}
+        {/* One chip element in one place in the tree: only its container style changes when the width
+            crosses the breakpoint, so turning the iPad does not unmount it or close an open forecast sheet. */}
+        <View style={weatherInline ? styles.weatherSlot : styles.weatherRow} pointerEvents="box-none">
+          <WeatherChip />
+        </View>
       </View>
 
       {/* Member filter chips: All plus each active member; several can be on. */}
@@ -495,6 +490,7 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   weatherRow: {
     alignItems: 'flex-end',
     paddingRight: 12,
+    paddingBottom: 8,
   },
   viewSwitcher: {
     flexDirection: 'row',

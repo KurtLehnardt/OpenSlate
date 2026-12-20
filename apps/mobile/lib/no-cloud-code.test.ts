@@ -321,8 +321,9 @@ const WEATHER_LINK_FILES = new Set(['lib/weather/attribution.ts'])
 const WEATHER_FETCH_BINDING = 'components/weather/weatherRuntime.ts'
 const WEATHER_API_HOST = /\bapi\.open-meteo\.com\b/i
 const WEATHER_BUILDERS = /\b(?:buildForecastUrl|buildSearchUrl)\b/
-const WEATHER_IMPORT = /from\s*['"][^'"]*\/weather\/[^'"]*['"]/
-const ANY_FETCH = /(?<![.\w])fetch\s*\(|from\s*['"]expo\/fetch['"]/
+const WEATHER_IMPORT = /from\s*['"][^'"]*\/weather\/[^'"]*['"]|(?:\bimport|\brequire)\s*\(\s*['"][^'"]*\/weather\/[^'"]*['"]/
+const GLOBAL_FETCH = /(?:globalThis|window|global|self)\s*\.\s*fetch\s*\(/
+const ANY_FETCH = /(?<![.\w])fetch\s*\(|(?:globalThis|window|global|self)\s*\.\s*fetch\s*\(|from\s*['"]expo\/fetch['"]/
 const WEATHER_URL = /\bhttps?:\/\/(?:[a-z0-9-]+\.)*(?:open-meteo\.com|creativecommons\.org)\b/i
 
 /** Every Open-Meteo network rule broken in the given source files. Empty means clean. */
@@ -335,7 +336,7 @@ export function scanWeather(files: Files): string[] {
     if (WEATHER_URL.test(text) && !WEATHER_API_FILES.has(file) && !WEATHER_LINK_FILES.has(file)) {
       problems.push(`${file} has an Open-Meteo or licence address; only client.ts and attribution.ts may`)
     }
-    if (file.startsWith('lib/weather/') && (/(?<![.\w])fetch\s*\(/.test(text) || /from\s*['"]expo\/fetch['"]/.test(text))) {
+    if (file.startsWith('lib/weather/') && (/(?<![.\w])fetch\s*\(/.test(text) || GLOBAL_FETCH.test(text) || /from\s*['"]expo\/fetch['"]/.test(text))) {
       problems.push(`${file} calls fetch itself; the weather code takes an injected fetch`)
     }
     if (WEATHER_BUILDERS.test(text) && !WEATHER_API_FILES.has(file)) problems.push(`${file} names a Open-Meteo address builder; only lib/weather/client.ts may`)
@@ -388,6 +389,11 @@ describe('the Open-Meteo network allowance', () => {
       ['components/weather/WeatherChip.tsx', "import { buildSearchUrl } from '../../lib/weather/client'\nfetch(buildSearchUrl('x'))"],
       ['app/settings/weather.tsx', "import { fetch } from 'expo/fetch'\nimport { buildSearchUrl } from '../../lib/weather/client'\nfetch(buildSearchUrl('x'), { redirect: 'follow' })"],
       ['hooks/useThing.ts', "import { getWeatherClient } from '../components/weather/weatherRuntime'\nimport { ATTRIBUTION_URL } from '../lib/weather/attribution'\nconst r = await fetch(ATTRIBUTION_URL)"],
+      ['lib/weather/x3.ts', 'const r = await globalThis.fetch(u)'],
+      ['lib/weather/x4.ts', 'const r = await window.fetch(u)'],
+      ['hooks/x1.ts', "const c = require('../lib/weather/client')\nfetch(c.u)"],
+      ['hooks/x2.ts', "const c = await import('../lib/weather/client')\nfetch(c.u)"],
+      ['hooks/x5.ts', "const c = await import('../lib/weather/client')\nglobalThis.fetch(c.u)"],
       ['lib/weather/client.ts', "const A = 'https://api.open-meteo.com'\nconst B = 'https://geocoding-api.open-meteo.com'\nfunction isAllowed(u){ return true }"],
     ])('fails when %s breaks the rules', (path, text) => {
       expect(scanWeather(withFile(path, text)).join('\n')).toContain(path)

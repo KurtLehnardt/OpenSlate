@@ -28,6 +28,9 @@ function useNowEveryMinute(on: boolean): number {
  * no forecast for today and nothing went wrong. When the last update failed it stays, muted: with the
  * saved forecast if it still covers today, or as a "Weather unavailable" chip if it does not.
  */
+/** Largest text scale the chip follows, so it stays inside the width the calendar header reserves for it. */
+export const CHIP_MAX_FONT_SCALE = 1.4
+
 export function WeatherChip() {
   const { settings, days, fetchedAt, zone, failure } = useWeather()
   const refreshNow = useWeatherRefreshNow()
@@ -58,12 +61,12 @@ export function WeatherChip() {
         {today ? (
           <>
             <WeatherIcon code={today.code} size={20} color={muted ? colors.textSecondary : accent} />
-            <Text style={styles.text}>{chipText(today)}</Text>
+            <Text style={styles.text} maxFontSizeMultiplier={CHIP_MAX_FONT_SCALE}>{chipText(today)}</Text>
           </>
         ) : (
           <>
             <Ionicons name="cloud-offline-outline" size={20} color={colors.textSecondary} accessible={false} importantForAccessibility="no" accessibilityElementsHidden />
-            <Text style={styles.text}>Weather</Text>
+            <Text style={styles.text} maxFontSizeMultiplier={CHIP_MAX_FONT_SCALE}>Weather</Text>
           </>
         )}
       </TouchableOpacity>

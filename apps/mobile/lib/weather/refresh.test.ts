@@ -297,3 +297,68 @@ describe('joining an in-flight request', () => {
     expect(getForecast).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('refresh round 2', () => {
+  let db: ReturnType<typeof openNodeDriver>
+  let now: number
+  const getForecast = vi.fn()
+  const make = () => createWeatherRefresher({ d: db, client: { getForecast }, now: () => now, deviceUnit: 'f' })
+  beforeEach(async () => {
+    db = openNodeDriver()
+    await runMigrations(db)
+    now = NOW
+    getForecast.mockReset()
+    getForecast.mockResolvedValue({ ok: true, days: DAYS, zone: ZONE })
+  })
+  afterEach(() => db.close())
+
+  it('keeps no abort listeners on a long-lived signal after many refreshes', async () => {
+    await saveWeatherSettings(db, { enabled: true, unit: 'f', place: PLACE })
+    const signal = new AbortController().signal
+    let active = 0
+    const add = signal.addEventListener.bind(signal)
+    const remove = signal.removeEventListener.bind(signal)
+    signal.addEventListener = ((t: string, l: never, o?: never) => {
+      if (t === 'abort') active++
+      add(t, l, o)
+    }) as typeof signal.addEventListener
+    signal.removeEventListener = ((t: string, l: never, o?: never) => {
+      if (t === 'abort') active--
+      remove(t, l, o)
+    }) as typeof signal.removeEventListener
+    const r = make()
+    for (let i = 0; i < 25; i++) {
+      now += STALE_AFTER_MS + 1
+      expect((await r.refresh({ signal, force: true })).status).toBe('updated')
+    }
+    await Promise.resolve()
+    expect(active).toBeLessThanOrEqual(0)
+  })
+
+  it('checks the settings and writes the cache in one transaction', async () => {
+    await saveWeatherSettings(db, { enabled: true, unit: 'f', place: PLACE })
+    const inside: string[] = []
+    const spy = new Proxy(db, {
+      get(target, prop, recv) {
+        if (prop === 'tx') {
+          return (fn: (t: typeof db) => Promise<unknown>) =>
+            target.tx(async (t) => {
+              const wrapped = new Proxy(t, {
+                get(tt, p) {
+                  const v = Reflect.get(tt, p)
+                  return typeof v === 'function' && (p === 'get' || p === 'run') ? (sql: string, ...rest: never[]) => (inside.push(`${String(p)} ${sql.slice(0, 20)}`), v.call(tt, sql, ...rest)) : v
+                },
+              })
+              return fn(wrapped as typeof db)
+            })
+        }
+        return Reflect.get(target, prop, recv)
+      },
+    })
+    const r = createWeatherRefresher({ d: spy as typeof db, client: { getForecast }, now: () => now, deviceUnit: 'f' })
+    expect(await r.refresh()).toEqual({ status: 'updated' })
+    expect(inside.some((x) => x.startsWith('get'))).toBe(true)
+    expect(inside.some((x) => x.startsWith('run'))).toBe(true)
+    expect(await loadWeatherCache(db)).not.toBeNull()
+  })
+})

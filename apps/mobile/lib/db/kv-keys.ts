@@ -125,7 +125,7 @@ export const KV_KEYS = {
    */
   weatherSettings: 'weather.settings',
   /**
-   * The last forecast: JSON { fetchedAt, lat, lon, unit, days } (lib/weather/cache.ts). Device
+   * The last forecast: JSON { fetchedAt, lat, lon, unit, days, zone } (lib/weather/cache.ts). Device
    * state, shown when offline; not in BACKUP_KV_KEYS.
    */
   weatherCache: 'weather.cache',

@@ -64,6 +64,8 @@ interface Entry {
   /** True once the request is on its way (the cache and backoff checks are behind it). */
   fetching: boolean
   promise: Promise<RefreshResult>
+  /** Removes the abort listeners `attach` added, once the request has settled. */
+  detach: Array<() => void>
 }
 
 export function createWeatherRefresher(deps: RefresherDeps) {
@@ -79,14 +81,12 @@ export function createWeatherRefresher(deps: RefresherDeps) {
     }
     if (signal.aborted) return
     e.live++
-    signal.addEventListener(
-      'abort',
-      () => {
-        e.live--
-        if (e.live <= 0) e.controller.abort()
-      },
-      { once: true }
-    )
+    const onAbort = () => {
+      e.live--
+      if (e.live <= 0) e.controller.abort()
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    e.detach.push(() => signal.removeEventListener('abort', onAbort))
   }
 
   /** The entry's answer, or 'cancelled' if this caller's own signal aborts first. */
@@ -128,9 +128,14 @@ export function createWeatherRefresher(deps: RefresherDeps) {
       return { status: 'failed', code: r.code, message: r.message }
     }
     // The settings may have changed while the request was out. The unit may differ: the cache says which unit it is in.
-    const now = await loadWeatherSettings(deps.d)
-    if (!now.enabled || !now.place || roundCoord(now.place.lat) !== lat || roundCoord(now.place.lon) !== lon) return { status: 'stale' }
-    await saveWeatherCache(deps.d, { fetchedAt: deps.now(), lat, lon, unit, days: r.days, zone: r.zone })
+    // The check and the write are one transaction, so an Erase cannot land between them.
+    const saved = await deps.d.tx(async (t) => {
+      const now = await loadWeatherSettings(t)
+      if (!now.enabled || !now.place || roundCoord(now.place.lat) !== lat || roundCoord(now.place.lon) !== lon) return false
+      await saveWeatherCache(t, { fetchedAt: deps.now(), lat, lon, unit, days: r.days, zone: r.zone })
+      return true
+    })
+    if (!saved) return { status: 'stale' }
     deps.status?.clear()
     return { status: 'updated' }
   }
@@ -150,12 +155,13 @@ export function createWeatherRefresher(deps: RefresherDeps) {
       const current = inFlight
       if (!current) {
         // No await between the check above and the assignment below, so two callers cannot both start.
-        const e: Entry = { key, controller: new AbortController(), live: 0, forced: o.force === true, fetching: false, promise: null as never }
+        const e: Entry = { key, controller: new AbortController(), live: 0, forced: o.force === true, fetching: false, promise: null as never, detach: [] }
         attach(e, o.signal)
         e.promise = run(e, lat, lon, unit, o)
           .catch((): RefreshResult => FAILED_RESULT)
           .finally(() => {
             if (inFlight === e) inFlight = null
+            for (const f of e.detach.splice(0)) f()
           })
         inFlight = e
         return wait(e, o.signal)

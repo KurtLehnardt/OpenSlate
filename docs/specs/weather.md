@@ -38,9 +38,9 @@ Settings and storage
 - R2. Settings, Weather (a new screen reached from More, Preferences) has: an on/off switch, a place search, the chosen place, units, and the attribution line. It sits behind the same admin gate as other settings screens.
 - R3. The user chooses a place by typing a town or postal code and tapping Search. The app calls Open-Meteo geocoding once per tap, shows at most 5 results labelled "Name, region, country", and the user taps one. There is no device location: `expo-location` is not a dependency of this app, so "Use my location" is skipped. Nothing is added.
 - R4. Units are Fahrenheit or Celsius. The default follows the device region (Fahrenheit for the United States, Liberia and Myanmar, Celsius otherwise), and an explicit choice is kept.
-- R5. The search runs only on an explicit Search tap or the keyboard's Search key, never as the user types, and ignores a query shorter than 2 characters.
+- R5. The search runs only on an explicit Search tap or the keyboard's Search key, never as the user types, and ignores a query shorter than 2 characters. It is also disabled while Weather is off (the text is never sent then), with the hint "Turn on Show weather to search".
 - R6. Stored: one kv key `weather.settings` holding JSON `{ enabled, unit, place }`, where `place` is `{ name, lat, lon }` with lat and lon rounded to 2 decimals (about 1 km). The place name is stored as the user saw it. No country code, timezone or other geocoder field is kept. The key is in `BACKUP_KV_KEYS`. Values read back from a backup are never trusted: anything malformed reads as the default (off, no place).
-- R7. The forecast cache is a separate kv key `weather.cache` (device only, not in backups, deleted by Erase all data because eraseAll clears kv). It holds `{ fetchedAt, lat, lon, unit, days }`. A cache whose place or unit differs from the current settings is ignored.
+- R7. The forecast cache is a separate kv key `weather.cache` (device only, not in backups, deleted by Erase all data because eraseAll clears kv). It holds `{ fetchedAt, lat, lon, unit, days, zone }`. A cache whose place differs from the current settings is ignored. A cache in the other unit is kept and its numbers are converted on the device (R12a).
 
 Fetching
 
