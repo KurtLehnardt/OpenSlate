@@ -32,6 +32,7 @@ import { currentBackupJob, subscribeBackupJob } from '../../lib/backup/busy'
 import { showAdminControls } from '../../lib/pin-guard'
 import { usePinSet } from '../../hooks/useAdminGate'
 import { logError } from '../../lib/logger'
+import { resetKrogerClient } from '../../components/grocery/krogerRuntime'
 import { HOME_PATH, ONBOARDING_PATH } from '../../lib/shell/route'
 
 type Busy = null | 'backup' | 'restore' | 'erase'
@@ -188,6 +189,8 @@ export default function DataSettingsScreen() {
     setBusy('erase')
     try {
       if (await eraseFlow(appEraseDeps(currentMemberNow), { stale })) {
+        // The Keychain was wiped: forget the cached Kroger client and its in-memory app token.
+        resetKrogerClient()
         await refresh()
         router.replace(ONBOARDING_PATH as never)
       }

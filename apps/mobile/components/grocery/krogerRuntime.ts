@@ -13,6 +13,7 @@ import { presentation } from '../../lib/screensaver/presented'
 import { choiceMemory, forgetWhenLeaving } from '../../lib/grocery/kroger/session'
 import { guardFetch, type KrogerFetch } from '../../lib/grocery/kroger/http'
 import { KROGER_API_ORIGIN } from '../../lib/grocery/kroger/oauth'
+import { createSendGuard } from '../../lib/grocery/kroger/send-guard'
 import { keychainStorage } from '../../lib/grocery/kroger/storage'
 import type { OpenAuth } from '../../lib/grocery/kroger/connect'
 
@@ -22,6 +23,12 @@ const rawFetch: KrogerFetch = (url, init) => expoFetch(url, init) as unknown as 
 export const krogerFetch: KrogerFetch = guardFetch(rawFetch, KROGER_API_ORIGIN)
 
 export const krogerStorage = keychainStorage
+
+/**
+ * The send guard for the whole app run: it outlives the send screen, so leaving during a cart add and
+ * coming back cannot start a second one. In memory only, and it holds no Kroger data.
+ */
+export const sendGuard = createSendGuard()
 
 let client: KrogerClient | null = null
 

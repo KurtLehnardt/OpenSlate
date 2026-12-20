@@ -1,16 +1,22 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const secure = vi.hoisted(() => ({ store: new Map<string, string>(), options: new Map<string, unknown>() }))
+const secure = vi.hoisted(() => ({ store: new Map<string, string>(), options: new Map<string, unknown>(), failDelete: false }))
 vi.mock('expo-secure-store', () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'WHEN_UNLOCKED_THIS_DEVICE_ONLY',
   getItemAsync: async (k: string) => secure.store.get(k) ?? null,
   setItemAsync: async (k: string, v: string, o?: unknown) => void (secure.store.set(k, v), secure.options.set(k, o)),
-  deleteItemAsync: async (k: string) => void secure.store.delete(k),
+  deleteItemAsync: async (k: string) => {
+    if (secure.failDelete) throw new Error('errSecInteractionNotAllowed')
+    secure.store.delete(k)
+  },
 }))
 
-const { SECURE_KEYS, KV_KEYS, clearSecureKeys } = await import('../../db/kv')
+const { SECURE_KEYS, KV_KEYS, assertSecureReady, clearSecureKeys, kvSet } = await import('../../db/kv')
+const { runMigrations } = await import('../../db/migrations')
+const { openNodeDriver } = await import('../../db/testing/node-driver')
 const { BACKUP_KV_KEYS } = await import('../../db/backup')
-const { keychainStorage } = await import('./storage')
+const { createKeychainStorage } = await import('./storage')
+const keychainStorage = createKeychainStorage(async () => undefined)
 
 const KROGER_KEYS = [
   SECURE_KEYS.krogerClientId,
@@ -23,6 +29,7 @@ const KROGER_KEYS = [
 beforeEach(() => {
   secure.store.clear()
   secure.options.clear()
+  secure.failDelete = false
 })
 
 describe('Kroger secure storage', () => {
@@ -79,5 +86,43 @@ describe('Kroger secure storage', () => {
     expect(backed.has(KV_KEYS.krogerLabs)).toBe(false)
     expect(backed.has(KV_KEYS.krogerStore)).toBe(false)
     for (const k of KROGER_KEYS) expect(backed.has(k)).toBe(false)
+  })
+})
+
+describe('Kroger writes wait for the Keychain reset, like PIN writes', () => {
+  let db: ReturnType<typeof openNodeDriver>
+  beforeEach(async () => {
+    db = openNodeDriver()
+    await runMigrations(db)
+  })
+  afterEach(() => db.close())
+  const storage = () => createKeychainStorage(() => assertSecureReady(db))
+
+  it('on a fresh install the first save runs the reset, then writes; the first PIN is not blocked afterwards', async () => {
+    secure.store.set(SECURE_KEYS.pinHash, 'stale-pin-from-an-earlier-install')
+    await storage().saveCredentials({ clientId: 'id', clientSecret: 'secret' })
+    await storage().saveTokens({ accessToken: 'a', refreshToken: 'r', expiresAt: 1 })
+    expect(secure.store.has(SECURE_KEYS.pinHash)).toBe(false)
+    expect(await storage().getCredentials()).toEqual({ clientId: 'id', clientSecret: 'secret' })
+    // The PIN path: Kroger keys in the Keychain do not trip the leftover-keys check.
+    await expect(assertSecureReady(db)).resolves.toBeUndefined()
+  })
+
+  it('refuses to write while the reset cannot complete, and leaves no Kroger key behind to block a PIN', async () => {
+    await kvSet(db, KV_KEYS.onboardingComplete, '1')
+    secure.store.set(SECURE_KEYS.pinHash, 'a-pin')
+    secure.failDelete = true
+    await expect(storage().saveCredentials({ clientId: 'id', clientSecret: 'secret' })).rejects.toThrow(/not ready/)
+    await expect(storage().saveTokens({ accessToken: 'a', refreshToken: 'r', expiresAt: 1 })).rejects.toThrow(/not ready/)
+    expect([...secure.store.keys()]).toEqual([SECURE_KEYS.pinHash])
+  })
+
+  it('reading and clearing never wait for the reset', async () => {
+    secure.failDelete = false
+    secure.store.set(SECURE_KEYS.krogerClientId, 'x')
+    await kvSet(db, KV_KEYS.onboardingComplete, '1')
+    await expect(storage().getTokens()).resolves.toBeNull()
+    await storage().clearAll()
+    expect(secure.store.size).toBe(0)
   })
 })

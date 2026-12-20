@@ -118,6 +118,11 @@ export function createKrogerClient(deps: ClientDeps): KrogerClient {
         const refreshToken = next.refreshToken ?? used
         if (refreshToken === '') throw new KrogerHttpError('bad_response')
         const saved = { ...next, refreshToken }
+        // The user may have disconnected, saved new credentials, turned Labs off with removal or erased
+        // all data while Kroger was answering. Save only while the refresh token on file is still the one
+        // that was used; otherwise the result is dropped, so a removed sign-in is not written back.
+        const onFile = await deps.storage.getTokens()
+        if (!onFile || onFile.refreshToken !== used) throw new KrogerHttpError('not_connected')
         await deps.storage.saveTokens(saved)
         return saved
       } catch (err) {
@@ -125,8 +130,8 @@ export function createKrogerClient(deps: ClientDeps): KrogerClient {
         // refresh may already have replaced it, and a 401 from the token endpoint may only be the way the
         // credentials are sent (unverified until the spike, #90), so neither of those wipes anything.
         if (err instanceof KrogerHttpError && err.code === 'invalid_grant') {
-          const now = await deps.storage.getTokens()
-          if (!now || now.refreshToken === used) {
+          const onFile = await deps.storage.getTokens()
+          if (!onFile || onFile.refreshToken === used) {
             await deps.storage.clearTokens()
             throw new KrogerHttpError('invalid_grant')
           }

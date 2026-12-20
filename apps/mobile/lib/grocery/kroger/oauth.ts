@@ -138,6 +138,8 @@ async function tokenRequest(form: Array<[string, string]>, creds: KrogerCredenti
       const err = json && typeof json === 'object' ? (json as { error?: unknown }).error : null
       throw new KrogerHttpError(err === 'invalid_grant' ? 'invalid_grant' : 'bad_request', 400)
     }
+    // The token endpoint answers 401 when it does not accept the client id and secret sent with Basic auth.
+    if (res.status === 401) throw new KrogerHttpError('bad_credentials', 401)
     throw new KrogerHttpError(codeForStatus(res.status), res.status)
   }
   const json = parseJson(res.text)

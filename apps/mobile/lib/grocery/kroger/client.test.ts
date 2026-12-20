@@ -235,9 +235,12 @@ describe('token refresh: what survives a bad refresh', () => {
     expect(mem.peek().tokens?.refreshToken).toBe('fake-refresh-token-dddd')
   })
 
-  it('does not wipe the tokens when the token endpoint answers 401', async () => {
+  it('does not wipe the tokens when the token endpoint answers 401, and says the client id or secret was not accepted', async () => {
     const { mem, client } = setup([{ status: 401, body: {} }], stale)
-    await expect(client.addToCart([{ upc: '1', quantity: 1 }], 'PICKUP')).rejects.toMatchObject({ code: 'unauthorized' })
+    await expect(client.addToCart([{ upc: '1', quantity: 1 }], 'PICKUP')).rejects.toMatchObject({
+      code: 'bad_credentials',
+      message: 'Kroger did not accept your client id or secret. Check them in Settings, Grocery store.',
+    })
     expect(mem.peek().tokens).toEqual(stale)
     expect(mem.writes).not.toContain('clearTokens')
   })
@@ -272,6 +275,54 @@ describe('token refresh: what survives a bad refresh', () => {
       now: () => NOW,
     })
     await expect(client.addToCart([{ upc: '1', quantity: 1 }], 'PICKUP')).rejects.toMatchObject({ code: 'bad_response' })
+  })
+})
+
+describe('token refresh: the user removes the sign-in while Kroger is answering', () => {
+  const stale = { accessToken: 'AT-0', refreshToken: 'RT-1', expiresAt: NOW - 1000 }
+  /** A client whose refresh answer is held until `during` has run against the storage. */
+  const raced = async (during: (mem: ReturnType<typeof memoryStorage>) => Promise<void>) => {
+    const mem = memoryStorage({ creds, tokens: stale })
+    const client = createKrogerClient({
+      fetchImpl: async () => {
+        await during(mem)
+        return { status: 200, text: async () => JSON.stringify(REFRESHED_TOKEN_RESPONSE) }
+      },
+      storage: mem.storage,
+      now: () => NOW,
+    })
+    await expect(client.addToCart([{ upc: '1', quantity: 1 }], 'PICKUP')).rejects.toMatchObject({ code: 'not_connected' })
+    return mem
+  }
+
+  it('Disconnect: the refreshed tokens are not written back', async () => {
+    const mem = await raced((m) => m.storage.clearAll())
+    expect(mem.peek()).toEqual({ creds: null, tokens: null })
+    expect(mem.writes).not.toContain('tokens')
+  })
+  it('Save credentials (which clears the tokens): the refreshed tokens are not written back', async () => {
+    const mem = await raced(async (m) => {
+      await m.storage.saveCredentials({ clientId: 'new-id', clientSecret: 'new-secret' })
+      await m.storage.clearTokens()
+    })
+    expect(mem.peek().tokens).toBeNull()
+    expect(mem.peek().creds).toEqual({ clientId: 'new-id', clientSecret: 'new-secret' })
+  })
+  it('Labs off with removal and Erase (everything cleared): nothing is written back', async () => {
+    const mem = await raced(async (m) => {
+      await m.storage.clearAll()
+    })
+    expect(mem.peek().tokens).toBeNull()
+  })
+  it('a new sign-in made meanwhile is not overwritten by the older refresh', async () => {
+    const newer = { accessToken: 'AT-9', refreshToken: 'RT-9', expiresAt: NOW + 600_000 }
+    const mem = await raced((m) => m.storage.saveTokens(newer))
+    expect(mem.peek().tokens).toEqual(newer)
+  })
+  it('still stores the refreshed tokens when nothing changed meanwhile', async () => {
+    const { mem, client } = setup([{ status: 200, body: REFRESHED_TOKEN_RESPONSE }, { status: 200 }], stale)
+    await client.addToCart([{ upc: '1', quantity: 1 }], 'PICKUP')
+    expect(mem.peek().tokens?.refreshToken).toBe('fake-refresh-token-dddd')
   })
 })
 

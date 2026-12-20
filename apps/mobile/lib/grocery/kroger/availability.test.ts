@@ -9,7 +9,7 @@ vi.mock('expo-secure-store', () => ({
 
 const { runMigrations } = await import('../../db/migrations')
 const { openNodeDriver } = await import('../../db/testing/node-driver')
-const { groceryRowVisible, groceryScreenAccess, hasKrogerDetails, krogerSupported, turnOffKrogerLabs } = await import('./availability')
+const { groceryRowVisible, groceryScreenAccess, grocerySections, hasKrogerDetails, krogerSupported, turnOffKrogerLabs } = await import('./availability')
 const { entryVisible, decideEntry } = await import('./entry')
 const { isKrogerLabsOn, setKrogerLabs } = await import('./labs')
 const { getSavedStore, saveStore } = await import('./store')
@@ -98,5 +98,15 @@ describe('turning Labs off', () => {
     expect(await hasKrogerDetails(memoryStorage({ creds }).storage, null)).toBe(true)
     expect(await hasKrogerDetails(memoryStorage({ tokens }).storage, null)).toBe(true)
     expect(await hasKrogerDetails(memoryStorage().storage, store)).toBe(true)
+  })
+})
+
+describe('the Grocery store screen with Labs off and details kept', () => {
+  it('shows only Disconnect, no Connect or Choose store', () => {
+    expect(grocerySections({ labsOn: false })).toBe('disconnect_only')
+    expect(groceryScreenAccess({ os: 'ios', labsOn: false, hasDetails: true })).toBe('open')
+  })
+  it('shows the whole form with Labs on', () => {
+    expect(grocerySections({ labsOn: true })).toBe('full')
   })
 })
