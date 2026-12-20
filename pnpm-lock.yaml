@@ -7,6 +7,11 @@ settings:
 overrides:
   semver@^7: 7.8.5
 
+patchedDependencies:
+  expo-calendar@15.0.8:
+    hash: e294ffb836cc20c9d65070b051df2ed7df5fba07cfe517a8285e2f166aceff6d
+    path: patches/expo-calendar@15.0.8.patch
+
 importers:
 
   .:
@@ -125,7 +130,7 @@ importers:
         version: 7.0.8(expo@54.0.38)
       expo-calendar:
         specifier: ~15.0.8
-        version: 15.0.8(expo@54.0.38)(react-native@0.81.5(@babel/core@7.29.0)(@react-native/metro-config@0.81.5(@babel/core@7.29.0))(@types/react@19.1.17)(react@19.1.0))
+        version: 15.0.8(patch_hash=e294ffb836cc20c9d65070b051df2ed7df5fba07cfe517a8285e2f166aceff6d)(expo@54.0.38)(react-native@0.81.5(@babel/core@7.29.0)(@react-native/metro-config@0.81.5(@babel/core@7.29.0))(@types/react@19.1.17)(react@19.1.0))
       expo-constants:
         specifier: ~18.0.14
         version: 18.0.14(expo@54.0.38)(react-native@0.81.5(@babel/core@7.29.0)(@react-native/metro-config@0.81.5(@babel/core@7.29.0))(@types/react@19.1.17)(react@19.1.0))
@@ -10002,7 +10007,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  expo-calendar@15.0.8(expo@54.0.38)(react-native@0.81.5(@babel/core@7.29.0)(@react-native/metro-config@0.81.5(@babel/core@7.29.0))(@types/react@19.1.17)(react@19.1.0)):
+  expo-calendar@15.0.8(patch_hash=e294ffb836cc20c9d65070b051df2ed7df5fba07cfe517a8285e2f166aceff6d)(expo@54.0.38)(react-native@0.81.5(@babel/core@7.29.0)(@react-native/metro-config@0.81.5(@babel/core@7.29.0))(@types/react@19.1.17)(react@19.1.0)):
     dependencies:
       expo: 54.0.38(@babel/core@7.29.0)(@expo/dom-webview@0.2.8)(@expo/metro-runtime@6.1.2)(expo-router@6.0.24)(graphql@16.13.1)(react-native@0.81.5(@babel/core@7.29.0)(@react-native/metro-config@0.81.5(@babel/core@7.29.0))(@types/react@19.1.17)(react@19.1.0))(react@19.1.0)
       react-native: 0.81.5(@babel/core@7.29.0)(@react-native/metro-config@0.81.5(@babel/core@7.29.0))(@types/react@19.1.17)(react@19.1.0)
