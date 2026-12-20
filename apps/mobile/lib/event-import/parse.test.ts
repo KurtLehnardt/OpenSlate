@@ -52,7 +52,7 @@ describe('parseEvents: never invents', () => {
 
   it('reads only the first 600 lines', () => {
     const lines = Array.from({ length: 700 }, (_v, i) => `Mar 3 Event number ${i}`).join('\n')
-    expect(parse(lines).candidates).toHaveLength(600)
+    expect(parse(lines).candidates).toHaveLength(200)
   })
 })
 

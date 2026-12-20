@@ -47,8 +47,8 @@ describe('addresses and places', () => {
 
 describe('splitLocation', () => {
   it('takes @ and at before a capitalised place', () => {
-    expect(splitLocation('Game vs Rockets @ Riverside Park')).toEqual({ rest: 'Game vs Rockets', location: 'Riverside Park' })
-    expect(splitLocation('Dinner at Grandma\'s House.')).toEqual({ rest: 'Dinner', location: "Grandma's House" })
+    expect(splitLocation('Game vs Rockets @ Riverside Park')).toEqual({ rest: 'Game vs Rockets', location: 'Riverside Park', badTime: false })
+    expect(splitLocation('Dinner at Grandma\'s House.')).toEqual({ rest: 'Dinner', location: "Grandma's House", badTime: false })
   })
   it('leaves lowercase "at" alone', () => {
     expect(splitLocation('Lunch at noon').location).toBeNull()

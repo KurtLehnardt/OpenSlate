@@ -134,7 +134,7 @@ export function findDates(line: string): DateMatch[] {
   // 3/3, 3/3/26, 3/3/2026, 3/9-3/13
   const numeric = new RegExp(
     `(^|[^\\d/.$-])${wd}(\\d{1,2})/(\\d{1,2})(?:/(\\d{4}|\\d{2}))?(?![\\d/])` +
-      `(?:\\s*(?:-|to)\\s*(\\d{1,2})/(\\d{1,2})(?:/(\\d{4}|\\d{2}))?(?![\\d/]))?`,
+      `(?:\\s*(?:-|to)\\s*(?:(\\d{1,2})/)?(\\d{1,2})(?:/(\\d{4}|\\d{2}))?(?![\\d/:])(?!\\s*[ap]\\.?m\\b))?`,
     'gi'
   )
   for (const m of line.matchAll(numeric)) {
@@ -147,9 +147,9 @@ export function findDates(line: string): DateMatch[] {
     if (mon < 1 || mon > 12 || day < 1 || day > 31) continue
     const d = blank()
     Object.assign(d, { index, length, weekday: m[2] ? weekdayIndex(m[2]) : null, month: mon, day, year: year4(m[5]) })
-    if (m[6] !== undefined) {
+    if (m[7] !== undefined) {
       d.isRange = true
-      d.endMonth = Number(m[6])
+      d.endMonth = m[6] !== undefined ? Number(m[6]) : mon
       d.endDay = Number(m[7])
       d.endYear = year4(m[8]) ?? d.year
     }
@@ -177,6 +177,8 @@ export interface YearContext {
   yearHint: number | null
   /** A school year "2025-2026" as [first, second], or null. */
   schoolYear: [number, number] | null
+  /** The month a heading such as "December 2026" named, so a date in a nearby month can fall in the next or the last year. */
+  monthHint?: number | null
 }
 
 export type ResolvedDate =
@@ -191,6 +193,8 @@ export function nextWeekday(today: string, weekday: number): string {
 }
 
 const MAX_RANGE_DAYS = 31
+/** A date this recent with no year is kept as past, not moved to next year. */
+const RECENT_PAST_DAYS = 60
 
 export function resolveDate(m: DateMatch, today: string, ctx: YearContext): ResolvedDate {
   const [ty] = today.split('-').map(Number)
@@ -203,13 +207,37 @@ export function resolveDate(m: DateMatch, today: string, ctx: YearContext): Reso
   const warnings: string[] = []
   let year: number
   if (m.year !== null) year = m.year
-  else if (ctx.schoolYear) year = month >= 7 ? ctx.schoolYear[0] : ctx.schoolYear[1]
-  else if (ctx.yearHint !== null) year = ctx.yearHint
-  else {
+  else if (ctx.schoolYear) {
+    year = month >= 7 ? ctx.schoolYear[0] : ctx.schoolYear[1]
+    warnings.push(`Year assumed: ${year}`)
+  } else if (ctx.yearHint !== null) {
+    year = ctx.yearHint
+    if (ctx.monthHint) {
+      // The year that puts the date nearest the heading's month: "December 2026" then "Jan 5" is January 2027.
+      const at = (y: number) => Math.abs((y * 12 + month) - (ctx.yearHint! * 12 + ctx.monthHint!))
+      for (const y of [ctx.yearHint - 1, ctx.yearHint + 1]) if (at(y) < at(year)) year = y
+    }
+    warnings.push(`Year assumed: ${year}`)
+  } else {
     year = ty
-    if (isValidYmd(year, month, day) && ymd(year, month, day) < today) year = ty + 1
-    if (year !== ty) warnings.push(`Year assumed: ${year}`)
+    const endOf = (y: number): string | null => {
+      if (!isValidYmd(y, month, day)) return null
+      if (!m.isRange) return ymd(y, month, day)
+      const em = m.endMonth!
+      const ed = m.endDay!
+      const ey = em < month || (em === month && ed < day) ? y + 1 : y
+      return isValidYmd(ey, em, ed) ? ymd(ey, em, ed) : null
+    }
+    const end = endOf(year)
+    if (end !== null && end < today) {
+      if (daysBetween(end, today) <= RECENT_PAST_DAYS) warnings.push('This date has already passed')
+      else {
+        year = ty + 1
+        warnings.push(`Year assumed: ${year}`)
+      }
+    }
   }
+  if (Math.abs(year - ty) > 2) return { ok: false, reason: 'the year looks wrong' }
   if (!isValidYmd(year, month, day)) return { ok: false, reason: 'not a real date' }
   if (m.weekday !== null && weekdayOf(year, month, day) !== m.weekday) {
     return { ok: false, reason: 'the weekday does not match the date' }

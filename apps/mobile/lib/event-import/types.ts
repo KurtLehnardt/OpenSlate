@@ -25,4 +25,6 @@ export interface ParseResult {
   candidates: ImportCandidate[]
   /** Lines that had a date or a time but were not turned into an event, with the reason. */
   skipped: SkippedLine[]
+  /** Things the person should know about the input as a whole, such as text that was cut off. */
+  notes: string[]
 }

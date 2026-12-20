@@ -433,5 +433,481 @@
     "allDay": false
    }
   ]
+ },
+ {
+  "id": "receipt-warehouse",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Costco Wholesale\n03/03/2026 14:32\nItem 1/2 gallon milk $3.49\nTotal 24.50",
+  "expected": []
+ },
+ {
+  "id": "receipt-warehouse-address",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Costco Wholesale\n1500 Elm Ave\n03/03/2026 14:32\nTotal 24.50",
+  "expected": []
+ },
+ {
+  "id": "receipt-store-number",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "TARGET\nStore 1234\n3/3/26 2:32 PM\nSUBTOTAL 12.00",
+  "expected": []
+ },
+ {
+  "id": "receipt-pharmacy-with-date",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Main Street Pharmacy\nStore #204\nDate 03/03/2026 4:15 PM\nRx 4471882\nCopay 12.00\nTotal 12.00\nCashier: Dana",
+  "expected": []
+ },
+ {
+  "id": "email-forwarded-date-header",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Subject: Fwd: Soccer update\n---------- Forwarded message ---------\nFrom: Coach <c@x.example>\nDate: Tue, Mar 3, 2026 at 9:15 AM\nSubject: Soccer update\nTo: Parents",
+  "expected": []
+ },
+ {
+  "id": "email-on-wrote",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Subject: Lunch plans\nOn Tue, Mar 3, 2026 at 9:15 AM Dana wrote:\n> sure",
+  "expected": []
+ },
+ {
+  "id": "posted-timestamp",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Picture day reminder\nPosted Mar 3, 2026 9:15 AM",
+  "expected": []
+ },
+ {
+  "id": "updated-date-then-time",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Updated Mar 3\n5 PM Board meeting",
+  "expected": []
+ },
+ {
+  "id": "printed-date-then-time",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Printed 3/3/2026\nPage 1\n6 PM Board meeting",
+  "expected": []
+ },
+ {
+  "id": "newsletter-date-then-time",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Newsletter - March 3, 2026\nHello families\nPTA meeting 6:30 PM",
+  "expected": []
+ },
+ {
+  "id": "order-confirmation",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Order placed Mar 3\nEstimated delivery 5 PM\nMar 3 Order shipped",
+  "expected": []
+ },
+ {
+  "id": "bank-statement",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Statement date 3/3/2026\nMar 3 Visa purchase 12.99",
+  "expected": []
+ },
+ {
+  "id": "menu-under-date",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Mar 3\nMenu\nPizza\nSalad\nMilk",
+  "expected": []
+ },
+ {
+  "id": "lunch-menu-weekdays",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "LUNCH MENU\nMonday, March 2\nChicken nuggets\nGreen beans\nApple slices\nTuesday, March 3\nPizza\nCorn\nMilk",
+  "expected": []
+ },
+ {
+  "id": "long-list-under-date",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Tuesday, March 3\nBring a jacket\nBring a water bottle\nBring a lunch\nBring a pencil case\nBring a folder",
+  "expected": []
+ },
+ {
+  "id": "game-results-scores",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Sat 3/7 Tigers 3, Rockets 1\nMar 7 W 3-1 vs Rockets\nMar 14 Tigers 2 - Hawks 2",
+  "expected": []
+ },
+ {
+  "id": "two-digit-year",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "3/3/99 Picture day",
+  "expected": []
+ },
+ {
+  "id": "year-far-past",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "3/3/1999 Picture day\n1999-03-03 Picture day",
+  "expected": []
+ },
+ {
+  "id": "card-expiry",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Exp 03/27\nExpires 3/27",
+  "expected": []
+ },
+ {
+  "id": "phone-on-date-line",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Mar 3 Call 555 123 4567 for info",
+  "expected": []
+ },
+ {
+  "id": "time-after-at-is-bare",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Mar 3 Dinner at 7\nMar 3 Dinner at 5\nMar 3 Party @ 4",
+  "expected": []
+ },
+ {
+  "id": "time-dot-and-typo",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Mar 3 PTA 6.30pm\nMar 3 PTA 6:3O PM\nMar 3 Workshop 9.30 PM",
+  "expected": []
+ },
+ {
+  "id": "time-spaced-colon",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Mar 3 PTA 6 :30 PM",
+  "expected": []
+ },
+ {
+  "id": "time-range-without-meridiem",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Mar 3 Brunch 11-12\nMar 3 Party 3 PM-5\nMar 3 Workshop 9:30PM-10",
+  "expected": []
+ },
+ {
+  "id": "price-then-time",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Mar 3 Tickets 5.00 - 7.00 PM show",
+  "expected": []
+ },
+ {
+  "id": "time-zone-abbreviation",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Mar 3 PTA 6:30 PM EST\nMar 3 PTA 6:30 PM PT\nMar 3 Webinar 1 PM ET / 10 AM PT",
+  "expected": []
+ },
+ {
+  "id": "time-zone-name",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Mar 3 Webinar 1 PM Eastern",
+  "expected": []
+ },
+ {
+  "id": "age-range-is-not-a-time",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Mar 3 Party, ages 3 to 5 PM\nMar 3 Grades 3-5 assembly\nMar 3 Ages 3-5: 9 AM",
+  "expected": []
+ },
+ {
+  "id": "camp-hours-in-title",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "March 3-7 Camp 9-3",
+  "expected": []
+ },
+ {
+  "id": "number-beside-date",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Mar 3 & 7 Book fair\nMar 3, 7 Book fair\nMar 3 7 Book fair\nMar 3, 26 Picture day",
+  "expected": []
+ },
+ {
+  "id": "either-date",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Mar 3 or Mar 10 Swim makeup",
+  "expected": []
+ },
+ {
+  "id": "recurring-nights",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Practice Monday nights 6 PM\nMonday nights we practice 6 PM",
+  "expected": []
+ },
+ {
+  "id": "recurring-twice-a-week",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Practice twice a week 4 PM Tue\nPractice 3 times a week 5 PM",
+  "expected": []
+ },
+ {
+  "id": "recurring-mornings",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Story time Sat mornings 10 AM",
+  "expected": []
+ },
+ {
+  "id": "cancelled-and-closed",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Mar 3 Soccer practice cancelled\nMar 3 Game postponed\nMar 3 No practice\nMar 3 Office closed\nMar 3 Library closed for inventory",
+  "expected": []
+ },
+ {
+  "id": "hedged-no-school",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "We hope there is no school Mar 3 but we will let you know\nLast year there was no school Mar 3 for the storm\nNo school on Mar 3 because of the storm, and the makeup day is still being decided by the board",
+  "expected": []
+ },
+ {
+  "id": "deadlines-with-a-date-first",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Mar 3 Forms due 5 PM\nMar 3 Last day to register\nMar 3 Deadline for forms\nMar 3 Applications close\nMar 3 Payment due",
+  "expected": []
+ },
+ {
+  "id": "range-longer-than-two-weeks-with-time",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Mar 2-20 Swim lessons 4 PM",
+  "expected": []
+ },
+ {
+  "id": "heading-month-december-then-january",
+  "origin": "reviewer",
+  "today": "2026-12-20",
+  "text": "December 2026\nDec 22 Party\nJan 5 School resumes",
+  "expected": [
+   {
+    "title": "Party",
+    "date": "2026-12-22",
+    "endDate": null,
+    "allDay": true
+   },
+   {
+    "title": "School resumes",
+    "date": "2027-01-05",
+    "endDate": null,
+    "allDay": true
+   }
+  ]
+ },
+ {
+  "id": "heading-month-january-then-december",
+  "origin": "reviewer",
+  "today": "2026-12-20",
+  "text": "January 2027\nJan 5 School resumes\nDec 22 Party",
+  "expected": [
+   {
+    "title": "School resumes",
+    "date": "2027-01-05",
+    "endDate": null,
+    "allDay": true
+   },
+   {
+    "title": "Party",
+    "date": "2026-12-22",
+    "endDate": null,
+    "allDay": true
+   }
+  ]
+ },
+ {
+  "id": "date-just-passed",
+  "origin": "reviewer",
+  "today": "2026-12-20",
+  "text": "Dec 18 Holiday party 6 PM",
+  "expected": [
+   {
+    "title": "Holiday party",
+    "date": "2026-12-18",
+    "endDate": null,
+    "allDay": false,
+    "start": "18:00",
+    "end": null
+   }
+  ]
+ },
+ {
+  "id": "heading-month-and-weekday",
+  "origin": "reviewer",
+  "today": "2026-12-20",
+  "text": "Winter newsletter December 2026\nTuesday, January 5 School resumes",
+  "expected": [
+   {
+    "title": "School resumes",
+    "date": "2027-01-05",
+    "endDate": null,
+    "allDay": true
+   }
+  ]
+ },
+ {
+  "id": "slash-range-short-end",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "3/9-13 Book fair",
+  "expected": [
+   {
+    "title": "Book fair",
+    "date": "2026-03-09",
+    "endDate": "2026-03-13",
+    "allDay": true
+   }
+  ]
+ },
+ {
+  "id": "two-dates-and-connector",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Mar 3 and Mar 10 Swim 4 PM",
+  "expected": [
+   {
+    "title": "Swim",
+    "date": "2026-03-03",
+    "endDate": null,
+    "allDay": false,
+    "start": "16:00",
+    "end": null
+   },
+   {
+    "title": "Swim",
+    "date": "2026-03-10",
+    "endDate": null,
+    "allDay": false,
+    "start": "16:00",
+    "end": null
+   }
+  ]
+ },
+ {
+  "id": "weekday-range-skips-weekend",
+  "origin": "reviewer",
+  "today": "2026-02-15",
+  "text": "Mar 2-13 Swim lessons 4 PM",
+  "expected": [
+   {
+    "title": "Swim lessons",
+    "date": "2026-03-02",
+    "endDate": null,
+    "allDay": false,
+    "start": "16:00",
+    "end": null
+   },
+   {
+    "title": "Swim lessons",
+    "date": "2026-03-03",
+    "endDate": null,
+    "allDay": false,
+    "start": "16:00",
+    "end": null
+   },
+   {
+    "title": "Swim lessons",
+    "date": "2026-03-04",
+    "endDate": null,
+    "allDay": false,
+    "start": "16:00",
+    "end": null
+   },
+   {
+    "title": "Swim lessons",
+    "date": "2026-03-05",
+    "endDate": null,
+    "allDay": false,
+    "start": "16:00",
+    "end": null
+   },
+   {
+    "title": "Swim lessons",
+    "date": "2026-03-06",
+    "endDate": null,
+    "allDay": false,
+    "start": "16:00",
+    "end": null
+   },
+   {
+    "title": "Swim lessons",
+    "date": "2026-03-09",
+    "endDate": null,
+    "allDay": false,
+    "start": "16:00",
+    "end": null
+   },
+   {
+    "title": "Swim lessons",
+    "date": "2026-03-10",
+    "endDate": null,
+    "allDay": false,
+    "start": "16:00",
+    "end": null
+   },
+   {
+    "title": "Swim lessons",
+    "date": "2026-03-11",
+    "endDate": null,
+    "allDay": false,
+    "start": "16:00",
+    "end": null
+   },
+   {
+    "title": "Swim lessons",
+    "date": "2026-03-12",
+    "endDate": null,
+    "allDay": false,
+    "start": "16:00",
+    "end": null
+   },
+   {
+    "title": "Swim lessons",
+    "date": "2026-03-13",
+    "endDate": null,
+    "allDay": false,
+    "start": "16:00",
+    "end": null
+   }
+  ]
+ },
+ {
+  "id": "winter-break-over-new-year",
+  "origin": "reviewer",
+  "today": "2026-12-20",
+  "text": "Dec 21 - Jan 4 Winter break",
+  "expected": [
+   {
+    "title": "Winter break",
+    "date": "2026-12-21",
+    "endDate": "2027-01-04",
+    "allDay": true
+   }
+  ]
  }
 ]
