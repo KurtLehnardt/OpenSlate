@@ -1,0 +1,221 @@
+# Calendar sync with the iPad's own calendars (EventKit)
+
+Status: draft for review. Closes #188. Refs #97, #189, #190.
+
+## 1. Problem
+
+Families keep their schedules in iCloud, Google, Outlook or Exchange calendars. OpenSlate only shows the events that were typed into OpenSlate itself, so a family that uses OpenSlate on a kitchen iPad has to enter every event twice.
+
+iPadOS already holds all of those accounts. A person adds a Google, Outlook or Exchange account once in the iPad's Settings app, and the system Calendar app then shows and edits those events. If OpenSlate reads and writes the iPad's calendars through EventKit, it gets every account the person has already set up, with no sign-in screens, no server and no tokens of its own.
+
+## 2. Scope and non-goals
+
+In scope:
+
+- Reading events from the device calendars the user selects and showing them in every calendar view, merged with OpenSlate's own events.
+- Creating, editing and deleting events in a writable device calendar from OpenSlate.
+- Mapping each selected calendar to household members, so the member filter and member colours work for device events.
+- A Settings screen for the permission, the calendar picker, the member mapping and the default calendar for new events.
+- A small provider seam (`lib/external-calendar`) that a second provider (ICS subscriptions) can plug into.
+
+Non-goals:
+
+- No server, no account, no network request. OpenSlate never talks to Google, Microsoft or iCloud. Only iPadOS does that, on the person's behalf.
+- Device events are never copied into OpenSlate's SQLite database. They are read live from EventKit for the visible range.
+- Device events are not included in OpenSlate's own reminder notifications (iPadOS already notifies for them), and they are not included in backups. Only the settings are.
+- Moving an existing event from one calendar to another.
+- Editing attendees, invitations, travel time, URLs or attachments. Those are left untouched on edit.
+- Creating, renaming or deleting calendars, and managing accounts. That belongs to the Calendar app and the iPad's Settings.
+- Android. The app is an iPad app first. The code uses `expo-calendar`, which also supports Android, but only iPadOS behaviour is specified and tested.
+- Reminders (the EventKit "reminders" entity). Only events.
+
+## 3. User stories
+
+- As a parent, I want to turn on my iCloud and work Google calendars in OpenSlate so the kitchen iPad shows everything the family has on.
+- As a parent, I want each calendar to belong to a family member so that filtering by that person shows their calendar and the event takes their colour.
+- As a family member, I want to add an event on the kitchen iPad and have it appear in my Google calendar on my phone.
+- As a family member, I want to move or delete an event from OpenSlate and have it change in my calendar everywhere.
+- As a person who does not want OpenSlate to see my calendars, I want everything to work as it does today if I never allow access, and I want to know it stays on the iPad if I do.
+
+## 4. Requirements
+
+Each requirement has acceptance criteria that a test or the manual checklist (section 9) proves.
+
+### R1. Permission
+
+Settings, Calendars explains what is read and asks for full calendar access through `expo-calendar`.
+
+- R1.1 The screen states in plain words that events are read from and written to the iPad's calendars on this device only, and that nothing is sent anywhere by OpenSlate.
+- R1.2 When access has not been asked for, the screen shows a button that asks for it. Pressing it calls `requestCalendarPermissionsAsync` and the screen updates to the answer.
+- R1.3 Full access is requested, not write-only access. `app.config.ts` adds the `expo-calendar` config plugin with a `calendarPermission` text, which produces `NSCalendarsFullAccessUsageDescription` (and the older `NSCalendarsUsageDescription`). The reminders usage string is disabled because OpenSlate does not use reminders.
+- R1.4 When access is denied or restricted, the screen says so, explains how to turn it on (iPad Settings, OpenSlate, Calendars) and shows a button that opens the app's settings page (`Linking.openSettings`). A restricted state (for example Screen Time) that cannot be changed by the user is described as such.
+- R1.5 When access is never granted, no `expo-calendar` read or write call is made by the calendar views, and the app behaves exactly as it did before this feature.
+- R1.6 The permission state is read again when the app returns to the foreground, so a change made in iPad Settings shows without a restart.
+
+### R2. Calendar picker
+
+- R2.1 When access is granted the screen lists the device's event calendars grouped by account (source), for example iCloud, Gmail, Exchange, Other. Each row shows the calendar's colour and name.
+- R2.2 Each row has a switch that turns the calendar on or off in OpenSlate. Default: all off. Nothing from the device shows until the user turns a calendar on.
+- R2.3 Calendars are listed in a stable order: sources alphabetically with iCloud first, calendars alphabetically inside a source. Calendars that cannot be modified are labelled "Read only".
+- R2.4 A subscribed or birthday calendar is listed like any other and is read only.
+- R2.5 A selected calendar id that no longer exists on the device is ignored and never makes the screen or the calendar views fail.
+
+### R3. Member mapping
+
+- R3.1 Each selected calendar can be assigned to zero or more household members, shown as member chips under the calendar row.
+- R3.2 A device event takes the members of its calendar. The member filter (`lib/calendar-filter.ts`) therefore includes or excludes it exactly as it does an OpenSlate event with those members.
+- R3.3 A device event of an unassigned calendar is shown with the label "Family", is not tied to any member, and is always visible under the member filter (the existing rule for unassigned events).
+- R3.4 A device event's colour is the colour of its first assigned member when there is one. With no member it is the calendar's own colour. Colours go through `resolveEventColor`.
+- R3.5 A member who was removed from the household is ignored in the mapping.
+
+### R4. Display
+
+- R4.1 Events from the selected calendars appear in the Month, Week, Day and Schedule views, and in the split month view's day pane, merged with OpenSlate events.
+- R4.2 They are read live from EventKit for the range the screen shows. No row is written to SQLite.
+- R4.3 Recurring device events arrive already expanded from EventKit, one entry per occurrence, and each occurrence has a distinct key.
+- R4.4 An all-day device event shows as all-day on the right day. A multi-day all-day event covers each of its days and does not spill onto the day after it ends. EventKit reports an all-day end at the end of the last day or at the midnight after it, and both are handled.
+- R4.5 A timed event that crosses midnight, or lasts several days, renders on each day it covers.
+- R4.6 Times use the app's 12 or 24 hour setting, through the existing formatters. No new time formatting code is added.
+- R4.7 Cancelled events are not shown.
+- R4.8 Wherever the app lists today's events outside the Calendar screen (the screensaver and any dashboard that does), the same `useExternalEvents` hook is the source. At the time of writing no such place exists, so no screen other than Calendar changes. The hook is the only thing a later screen needs.
+- R4.9 If a provider throws, the other providers' events still show. A failing EventKit read shows OpenSlate's own events as before.
+
+### R5. Create
+
+- R5.1 The event form has a "Calendar" field with the choices "OpenSlate (this iPad)" and every selected calendar that allows modifications. The default is "OpenSlate (this iPad)", or the default calendar the user chose in Settings.
+- R5.2 Saving with a device calendar creates the event in EventKit in that calendar with the title, start, end, all-day flag, location, notes, a repeat rule and a reminder, and the event then appears in the views.
+- R5.3 With a device calendar chosen, the form hides the member picker and the colour picker, because a device event takes its members and colour from its calendar. It says so in one line.
+- R5.4 Saving with "OpenSlate (this iPad)" behaves exactly as it does today.
+- R5.5 Repeat presets and the custom repeat that the form already offers are converted to an EventKit recurrence rule. A rule that EventKit cannot express is refused with a clear message before anything is written.
+- R5.6 If EventKit rejects the write, the form stays open with the error shown and nothing is lost.
+
+### R6. Edit and delete
+
+- R6.1 Tapping a device event opens the same event detail screen and the same form that OpenSlate events use.
+- R6.2 An event in a calendar that does not allow modifications opens a read-only detail: no Edit button, a line saying "Read only" with the calendar's name.
+- R6.3 Editing and deleting a writable event writes through EventKit.
+- R6.4 For a recurring device event, saving and deleting always ask "This event only" or "All future events" (EventKit `futureEvents` false or true). The change is never applied to the whole series without that choice, and Cancel does nothing.
+- R6.5 The detail shows the source calendar's name. The edit form shows the calendar as a fixed label (an event is not moved between calendars).
+- R6.6 If the event no longer exists (deleted on another device meanwhile) the detail says so instead of crashing, and the views refresh.
+- R6.7 An edit sends only the fields the form can change, so attendees, URLs and other fields on the event are kept. A reminder is rewritten only when the person changed it.
+
+### R7. Freshness
+
+- R7.1 Device events refresh when the app returns to the foreground, when the visible range changes, and when the settings (selected calendars, mapping) change.
+- R7.2 `expo-calendar` 15 does not expose a change notification, so while the Calendar screen is visible the events refresh every 5 minutes. The poll stops when the screen is not visible.
+- R7.3 After OpenSlate writes to EventKit, the views refresh immediately.
+- R7.4 The calendar screens that are lists support pull to refresh (Schedule view).
+
+### R8. Storage
+
+Settings live in kv, as small JSON strings, and all three keys are added to `BACKUP_KV_KEYS`. There is no schema migration.
+
+- R8.1 `calendar.device.selected`: JSON array of selected calendar ids.
+- R8.2 `calendar.device.members`: JSON object from calendar id to an array of member ids.
+- R8.3 `calendar.device.target`: the default calendar for new events, either `local` or a calendar id.
+- R8.4 Unreadable, wrongly shaped or unknown stored values read as the defaults (nothing selected, no mapping, `local`) and never throw.
+- R8.5 Restored on another iPad, ids that do not exist there are ignored without a crash, and the settings screen shows only calendars that exist on this device. Ids that match nothing are not written back until the user changes something.
+- R8.6 Saving a change is one read and one write in a transaction, so two quick toggles cannot overwrite each other.
+
+### R9. Privacy
+
+- R9.1 No network call is added. `lib/no-cloud-code.test.ts` passes unchanged.
+- R9.2 `PRIVACY.md`, `store/data-safety.md` and the store listing copy say that calendar data is read and written on this device only, only after the user allows it, and is never sent to OpenSlate or to anyone else by OpenSlate. The "no device calendar" statements are corrected.
+- R9.3 The `NSCalendarsFullAccessUsageDescription` text states the same promise.
+
+### R10. Accessibility and design
+
+- R10.1 Colours come from theme tokens. A device calendar's colour is data and is only passed through `resolveEventColor` or as a style value from data. No colour literal is added, and the colour literal guard passes.
+- R10.2 Every control is at least 44 points tall.
+- R10.3 VoiceOver labels include the source calendar name, for example "Dentist, 3 PM to 4 PM, Gmail, Work calendar".
+- R10.4 Any new modal goes through `usePresented`, so the screensaver gate holds.
+- R10.5 Switches and chips expose role and state.
+
+## 5. Provider seam
+
+`lib/external-calendar/types.ts` defines `ExternalEvent` and `ExternalEventProvider` exactly as agreed with the ICS subscription work. `lib/external-calendar/providers.ts` holds one small array of providers and the `useExternalEvents(range)` hook, which merges every provider's events, sorted by start and de-duplicated by `key`, and survives a provider that throws. The device provider lives in `lib/external-calendar/device/`. The calendar screen adapts `ExternalEvent` to the shape its views already take (`CalendarEventData`) in one function, `externalToCalendarEvent`.
+
+`key` is `${sourceKind}:${sourceId}:${eventId}:${startISO}`, where `startISO` is the occurrence's start as a UTC ISO string, so every occurrence of a recurring event has its own key.
+
+## 6. Data model
+
+| kv key | Value | Default | In backup |
+| --- | --- | --- | --- |
+| `calendar.device.selected` | `["<calendarId>", ...]` | `[]` | yes |
+| `calendar.device.members` | `{"<calendarId>": ["<memberId>", ...]}` | `{}` | yes |
+| `calendar.device.target` | `"local"` or `"<calendarId>"` | `local` | yes |
+
+Nothing else is stored. Events, calendars and the permission state are read from the system each time.
+
+An event reference used in the detail route is `ek:` followed by JSON of the EventKit event id and the occurrence start, URL encoded. EventKit event ids can contain characters such as `:` and `/`, so the key is not parsed back into parts.
+
+## 7. Permission flow
+
+1. First visit to Settings, Calendars: the state is "undetermined". The screen explains what is read and shows "Allow calendar access".
+2. The button calls `requestCalendarPermissionsAsync`. iPadOS shows its own prompt with the usage text. The screen updates to granted or denied.
+3. Granted: calendars are listed and the picker, mapping and default calendar appear.
+4. Denied or restricted: the screen shows the explanation and "Open Settings". After the person changes it and returns, the foreground refresh re-reads the state.
+5. Revoked later while calendars are selected: the stored selection is kept, the provider returns no device events, and the screen shows the denied state. Granting access again brings the selection back.
+
+## 8. Conflicts and edge cases
+
+- Permission revoked while the Calendar screen is open: the next refresh returns no device events and nothing fails.
+- Selected calendar deleted on the device: ignored (R2.5). Its member mapping stays in kv until the user changes the mapping, and is ignored.
+- Event deleted elsewhere between opening the detail and saving: the write fails with a message, the form stays open, and the views refresh.
+- Event edited elsewhere: the next refresh shows it. OpenSlate does not merge, the last write wins, as in the Calendar app.
+- Time zones: EventKit gives instants. Timed events are converted to the household time zone with the existing wall-clock helpers. All-day events use the calendar day, whatever the zone.
+- Daylight saving: handled by the same wall-clock helpers, no special case.
+- Very large ranges: only the visible range is read. The schedule view reads 60 days as it does today.
+- Duplicate events (the same event in two selected calendars) show twice, as in the Calendar app.
+- Declined invitations and cancelled events: cancelled events are hidden. Declined ones are shown, as the Calendar app does by default.
+- Recurring event edits use `futureEvents` and the occurrence's start date, so one occurrence or all later ones change, never the past ones.
+- The member filter is session only, as today. Device events obey it as in R3.2.
+
+## 9. Test plan
+
+Tests run under vitest in node with `expo-calendar` mocked at the module boundary. The screens have no renderer in this repo, so they are covered by pure logic tests and by source guard tests, as the other screens are.
+
+| Requirement | Tests (file) |
+| --- | --- |
+| R1.1, R1.3 | `lib/external-calendar/device/config.test.ts` reads `app.config.ts`: plugin, `calendarPermission` text, reminders disabled |
+| R1.2, R1.4, R1.5, R1.6 | `lib/external-calendar/device/permission.test.ts`: state mapping, request, open settings text, provider makes no read when not granted |
+| R2.1 to R2.5 | `lib/external-calendar/device/calendars.test.ts`: normalising, grouping, ordering, stale ids |
+| R3.1 to R3.5 | `lib/external-calendar/device/settings.test.ts` (members) and `lib/external-calendar/to-calendar-event.test.ts` (labels, colour, filter) |
+| R4.1, R4.9 | `lib/external-calendar/merge.test.ts`, `providers.test.ts` |
+| R4.2, R4.3, R4.7 | `lib/external-calendar/device/provider.test.ts` |
+| R4.4, R4.5, R4.6 | `lib/external-calendar/device/map-event.test.ts`, `to-calendar-event.test.ts` |
+| R5.1, R5.3 | `lib/external-calendar/device/targets.test.ts` |
+| R5.2, R5.5, R5.6 | `lib/external-calendar/device/write.test.ts`, `recurrence-map.test.ts` |
+| R6.1, R6.5, R6.6 | `lib/external-calendar/device/event-ref.test.ts`, `detail.test.ts` |
+| R6.2, R6.3, R6.4, R6.7 | `lib/external-calendar/device/write.test.ts`, `detail.test.ts` |
+| R7.1 to R7.3 | `lib/external-calendar/refresh.test.ts` and an addition to `hooks/useLocalInvalidation.test.ts` |
+| R8.1 to R8.6 | `lib/external-calendar/device/settings.test.ts`, backup key test in the same file |
+| R9.1 | `lib/no-cloud-code.test.ts` (unchanged), plus `lib/external-calendar/privacy-copy.test.ts` for R9.2 |
+| R10.1, R10.2, R10.3, R10.4, R10.5 | existing `theme/no-color-literals.test.ts` (unchanged), `lib/external-calendar/a11y.test.ts` (source guards: `usePresented`, 44 point sizes, labels via `deviceEventLabel`) |
+
+## 10. Manual iPad test checklist
+
+Needs a native rebuild (`expo-calendar` is a native module), run on a real iPad with at least an iCloud calendar and, ideally, a Google or Outlook account added in iPad Settings.
+
+1. Fresh install: the Calendar tab looks and works as before. More has a "Calendars" row.
+2. Open More, Calendars. Read the explanation. Tap "Allow calendar access". The iPadOS prompt shows the usage text. Choose Don't Allow: the screen shows the denied state and "Open Settings". Tap it, turn Calendars on for OpenSlate, return: the screen shows the calendars without a restart.
+3. Calendars are grouped by account with their colours. All are off. The Calendar tab shows no device events.
+4. Turn on iCloud Home. Its events appear in Month, Week, Day and Schedule, merged with OpenSlate events, in the calendar's colour.
+5. Assign it to one member. The event takes the member's colour. Filter by that member: the events stay. Filter by another member: they hide. Unassign: they show as "Family" and are visible under any filter.
+6. An all-day event, a three-day all-day event, an event that crosses midnight and a weekly repeating event all draw correctly in every view. Switch Settings, Display, Time format between 12 and 24 hours: device event times follow.
+7. Create an event in OpenSlate with Calendar set to a Google calendar. It appears in the Calendar app and on another device after sync. The member and colour pickers are hidden with the one-line note.
+8. Open a device event, edit its title and time, save. The Calendar app shows the change. Delete another one: it is gone.
+9. Open a repeating device event, edit it: the prompt offers "This event only" and "All future events". Cancel does nothing. Each choice changes the right occurrences in the Calendar app.
+10. Open an event from a read-only calendar (a subscribed or holiday calendar): no Edit button, "Read only" and the calendar name shown.
+11. Change an event in the system Calendar app, return to OpenSlate: it updates on return. Leave OpenSlate on the Calendar tab, change an event on another device and wait up to 5 minutes: it updates.
+12. Settings, Calendars, "New events go to": choose a calendar. A new event's form defaults to it. Choose "OpenSlate (this iPad)" to go back.
+13. Back up, erase, restore (or restore on another iPad): the selection, mapping and default come back for calendars that exist and nothing crashes for those that do not.
+14. Turn Calendars off for OpenSlate in iPad Settings, return: device events disappear, OpenSlate events stay, no error.
+15. VoiceOver: a device event reads its title, time and source calendar. Every control in Settings, Calendars can be reached and has a role and state.
+16. Turn on the screensaver and sleep mode while the form or Settings, Calendars is open: the screensaver gate behaves as for other sheets.
+
+## 11. Open questions and decisions
+
+- Full access is used rather than write-only access because OpenSlate must read events to show them.
+- A change notification would make the 5 minute poll unnecessary. `expo-calendar` 15 has none. If a later version adds one, the poll in `lib/external-calendar/refresh.ts` can be replaced without touching the screens.
+- The ICS provider (separate work) adds itself to the registry array in `providers.ts`. Nothing in this change depends on it.
