@@ -22,7 +22,7 @@ import { describeTaskRepeat, dueLabel, repeatRule, scheduleKind, shortDate, task
 import { TIME_BLOCK_LABELS } from '../../lib/time-blocks'
 import { isSkippedFor } from '../../lib/task-progress'
 import { MarkDoneForSheet, type MarkDoneForTask } from '../../components/tasks/MarkDoneForSheet'
-import { AdminAccessDeniedError, canMarkDoneForAnyone, markDoneRoute, markDoneTargets, skipTarget } from '../../lib/mark-done-for'
+import { AdminAccessDeniedError, canMarkDoneForAnyone, markDoneRoute, markDoneTargets, skipTarget, undoSkipLabel, undoSkipTargets } from '../../lib/mark-done-for'
 import { TaskForm } from '../../components/tasks/TaskForm'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
@@ -132,17 +132,32 @@ export default function TaskDetailScreen() {
   const skippedToday = !!task && isSkippedFor({ ...task, ...todayCompletions }, currentMember?.id, activeIds)
   // Skip for today: for the viewer, or a single assignee's chore (PIN asked in skipTaskFor).
   const skipFor = task ? skipTarget(task, currentMember?.id, activeIds) : null
-  const canUndoSkip = skipFor !== null && todayCompletions.skippedTodayBy.includes(skipFor)
+  // Every skip made today can be undone: your own freely, anyone else's with the PIN.
+  const undoOptions = useMemo(
+    () =>
+      undoSkipTargets(todayCompletions, currentMember?.id, activeIds).map((memberId) => {
+        const name = members.find((m) => m.id === memberId)?.name
+        return { memberId, name, label: undoSkipLabel(memberId, currentMember?.id, name) }
+      }),
+    [todayCompletions, currentMember?.id, activeIds, members]
+  )
   const handleSkip = useCallback(() => {
     if (!task || !skipFor) return
-    const run = canUndoSkip
-      ? undoSkip.mutateAsync({ task, memberId: skipFor, name: members.find((m) => m.id === skipFor)?.name })
-      : skipTask.mutateAsync({ task, memberId: skipFor })
-    run.catch((error: unknown) => {
+    skipTask.mutateAsync({ task, memberId: skipFor }).catch((error: unknown) => {
       if (error instanceof AdminAccessDeniedError) return
-      Alert.alert(canUndoSkip ? 'Could not undo the skip' : 'Could not skip task', error instanceof Error ? error.message : 'Please try again.')
+      Alert.alert('Could not skip task', error instanceof Error ? error.message : 'Please try again.')
     })
-  }, [task, skipFor, canUndoSkip, undoSkip, skipTask, members])
+  }, [task, skipFor, skipTask])
+  const handleUndoSkip = useCallback(
+    (memberId: string, name?: string) => {
+      if (!task) return
+      undoSkip.mutateAsync({ task, memberId, name }).catch((error: unknown) => {
+        if (error instanceof AdminAccessDeniedError) return
+        Alert.alert('Could not undo the skip', error instanceof Error ? error.message : 'Please try again.')
+      })
+    },
+    [task, undoSkip]
+  )
   // When it is due (schema v8), as of the household's today. The history here
   // is the last 20 rows, so the last 'done' row is taken from it.
   const lastDoneAt = completions.find((c) => c.status !== 'skipped')?.completed_at ?? null
@@ -438,20 +453,32 @@ export default function TaskDetailScreen() {
               </TouchableOpacity>
             ) : null}
 
-            {skipFor && (canUndoSkip || !completedToday) ? (
+            {skipFor && !completedToday ? (
               <TouchableOpacity
                 style={[styles.primaryButton, { backgroundColor: colors.surfaceSecondary }]}
                 onPress={handleSkip}
                 disabled={skipTask.isPending || undoSkip.isPending}
-                accessibilityLabel={canUndoSkip ? 'Undo skip for today' : 'Skip for today. Earns no stars and keeps the streak'}
+                accessibilityLabel="Skip for today. Earns no stars and keeps the streak"
                 accessibilityRole="button"
                 accessibilityState={{ disabled: skipTask.isPending || undoSkip.isPending }}
               >
-                <Text style={[styles.primaryButtonText, { color: colors.textPrimary }]}>
-                  {canUndoSkip ? 'Undo skip' : 'Skip for today'}
-                </Text>
+                <Text style={[styles.primaryButtonText, { color: colors.textPrimary }]}>Skip for today</Text>
               </TouchableOpacity>
             ) : null}
+
+            {undoOptions.map((o) => (
+              <TouchableOpacity
+                key={o.memberId}
+                style={[styles.primaryButton, { backgroundColor: colors.surfaceSecondary }]}
+                onPress={() => handleUndoSkip(o.memberId, o.name)}
+                disabled={skipTask.isPending || undoSkip.isPending}
+                accessibilityLabel={`${o.label} for today`}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: skipTask.isPending || undoSkip.isPending }}
+              >
+                <Text style={[styles.primaryButtonText, { color: colors.textPrimary }]}>{o.label}</Text>
+              </TouchableOpacity>
+            ))}
 
             <TouchableOpacity
               style={[styles.primaryButton, { backgroundColor: accent }]}

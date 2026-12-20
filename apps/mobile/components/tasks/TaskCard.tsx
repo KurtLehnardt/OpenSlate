@@ -13,14 +13,13 @@ import { TIME_BLOCK_LABELS } from '../../lib/time-blocks';
 import { useAppTheme, type Palette } from '../../theme';
 import { assignedIds, joinNames, membersFor } from '../../lib/member-assign';
 import { assignedToHint, completionState, sharedProgressLabel } from '../../lib/tasks-segment';
-import { AdminAccessDeniedError, canMarkDoneForAnyone, markDoneRoute, markDoneTargets, skipTarget } from '../../lib/mark-done-for';
+import { AdminAccessDeniedError, canMarkDoneForAnyone, markDoneRoute, markDoneTargets, skipTarget, undoSkipLabel, undoSkipTargets } from '../../lib/mark-done-for';
 import { MemberAvatarStack } from '../household/MemberAvatarStack';
 
 /** Stars rendered as icons before falling back to a "xN" multiplier. */
 const MAX_STAR_ICONS = 5;
 const MARK_DONE_FOR_LABEL = 'Mark done for…';
 const SKIP_LABEL = 'Skip for today';
-const UNDO_SKIP_LABEL = 'Undo skip';
 
 interface TaskCardProps {
   /** The task; `board` (lib/task-board.ts) adds its schedule as seen today, when the list built one. */
@@ -92,8 +91,15 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
   const skipFor = React.useMemo(() => skipTarget(task, currentMember?.id, activeIds), [task, currentMember?.id, activeIds]);
   const skipped = task.board?.skipped ?? false;
   const canSkip = !done && canComplete && skipFor !== null;
-  const canUndoSkip = skipFor !== null && task.skippedTodayBy.includes(skipFor);
-  const skipName = members.find((m) => m.id === skipFor)?.name;
+  // Every skip made today can be undone: your own freely, anyone else's with the PIN.
+  const undoOptions = React.useMemo(
+    () =>
+      undoSkipTargets(task, currentMember?.id, activeIds).map((id) => {
+        const name = members.find((m) => m.id === id)?.name;
+        return { id, name, label: undoSkipLabel(id, currentMember?.id, name) };
+      }),
+    [task, currentMember?.id, activeIds, members]
+  );
   const handleSkip = useCallback(() => {
     if (!skipFor || skipTask.isPending) return;
     skipTask.mutate(
@@ -106,10 +112,10 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
       }
     );
   }, [skipFor, skipTask, task]);
-  const handleUndoSkip = useCallback(() => {
-    if (!skipFor || undoSkip.isPending) return;
+  const handleUndoSkip = useCallback((memberId: string, name?: string) => {
+    if (undoSkip.isPending) return;
     undoSkip.mutate(
-      { task, memberId: skipFor, name: skipName },
+      { task, memberId, name },
       {
         onError: (error) => {
           if (error instanceof AdminAccessDeniedError) return;
@@ -117,7 +123,7 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
         },
       }
     );
-  }, [skipFor, undoSkip, task, skipName]);
+  }, [undoSkip, task]);
 
   /**
    * Idempotent. Both the swipe gesture (`onSwipeableOpen`) and the revealed
@@ -164,7 +170,7 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
       ...(done || !canComplete ? [] : ['Mark Done']),
       ...(canMarkDoneFor ? [MARK_DONE_FOR_LABEL] : []),
       ...(canSkip ? [SKIP_LABEL] : []),
-      ...(canUndoSkip ? [UNDO_SKIP_LABEL] : []),
+      ...undoOptions.map((o) => o.label),
       'Edit',
       'Delete',
       'Cancel',
@@ -181,9 +187,12 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
           if (selected === 'Mark Done') handleComplete();
           else if (selected === MARK_DONE_FOR_LABEL) handleMarkDoneFor();
           else if (selected === SKIP_LABEL) handleSkip();
-          else if (selected === UNDO_SKIP_LABEL) handleUndoSkip();
           else if (selected === 'Edit') onEdit?.(task);
           else if (selected === 'Delete') handleDelete();
+          else {
+            const undo = undoOptions.find((o) => o.label === selected);
+            if (undo) handleUndoSkip(undo.id, undo.name);
+          }
         }
       );
     } else {
@@ -196,13 +205,13 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
         buttons.push({ text: MARK_DONE_FOR_LABEL, onPress: handleMarkDoneFor });
       }
       if (canSkip) buttons.push({ text: SKIP_LABEL, onPress: handleSkip });
-      if (canUndoSkip) buttons.push({ text: UNDO_SKIP_LABEL, onPress: handleUndoSkip });
+      for (const o of undoOptions) buttons.push({ text: o.label, onPress: () => handleUndoSkip(o.id, o.name) });
       buttons.push({ text: 'Edit', onPress: () => onEdit?.(task) });
       buttons.push({ text: 'Delete', style: 'destructive' as const, onPress: handleDelete });
       buttons.push({ text: 'Cancel', style: 'cancel' as const });
       Alert.alert(task.title, undefined, buttons);
     }
-  }, [task, onEdit, handleComplete, handleMarkDoneFor, handleDelete, handleSkip, handleUndoSkip, done, canComplete, canMarkDoneFor, canSkip, canUndoSkip]);
+  }, [task, onEdit, handleComplete, handleMarkDoneFor, handleDelete, handleSkip, handleUndoSkip, undoOptions, done, canComplete, canMarkDoneFor, canSkip]);
 
   const renderRightActions = useCallback(
     () => (
@@ -271,12 +280,15 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
         accessibilityActions={[
           ...(canMarkDoneFor ? [{ name: 'markDoneFor', label: MARK_DONE_FOR_LABEL }] : []),
           ...(canSkip ? [{ name: 'skip', label: SKIP_LABEL }] : []),
-          ...(canUndoSkip ? [{ name: 'undoSkip', label: UNDO_SKIP_LABEL }] : []),
+          ...undoOptions.map((o) => ({ name: `undoSkip:${o.id}`, label: o.label })),
         ]}
         onAccessibilityAction={(e) => {
           if (e.nativeEvent.actionName === 'markDoneFor') handleMarkDoneFor();
           else if (e.nativeEvent.actionName === 'skip') handleSkip();
-          else if (e.nativeEvent.actionName === 'undoSkip') handleUndoSkip();
+          else if (e.nativeEvent.actionName.startsWith('undoSkip:')) {
+            const undo = undoOptions.find((o) => `undoSkip:${o.id}` === e.nativeEvent.actionName);
+            if (undo) handleUndoSkip(undo.id, undo.name);
+          }
         }}
       >
         <View style={styles.header}>

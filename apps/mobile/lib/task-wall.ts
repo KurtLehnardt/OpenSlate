@@ -7,6 +7,7 @@
  * task card always agree.
  */
 import { markDoneRoute } from './mark-done-for'
+import { completionState } from './tasks-segment'
 import { boardInfo, countsInProgress, type BoardInfo, type BoardInput, type BoardableTask } from './task-board'
 import { householdDayWindow, type DayWindow } from './taskDay'
 import {
@@ -99,7 +100,7 @@ export function buildWallColumns<T extends ProgressTask>(
       } else {
         const item = viewerId
           ? { task: s.task, done: isDoneForMember({ ...s.task, ...s.today }, viewerId, activeIds), skipped: isSkippedFor({ ...s.task, ...s.today }, viewerId, activeIds) }
-          : { task: s.task, done: s.today.isCompletedToday, skipped: isSkippedFor({ ...s.task, ...s.today }, null, activeIds) }
+          : { task: s.task, done: completionState({ ...s.task, ...s.today, category: null }, null, activeIds).done, skipped: isSkippedFor({ ...s.task, ...s.today }, null, activeIds) }
         items.push(item)
         total++
         if (item.done) done++

@@ -233,7 +233,8 @@ describe('skipped chores on the wall (schema v8)', () => {
       ['s1', true, true],
     ])
     expect(byId.ben.items.map((i) => [i.task.id, i.done, i.skipped])).toEqual([['s1', true, false]])
-    expect(byId[ANYONE_COLUMN_ID].items.map((i) => [i.done, i.skipped])).toEqual([[true, true]])
+    // A skip of an unassigned chore handles it for the skipper only (review M4): still open for Anyone.
+    expect(byId[ANYONE_COLUMN_ID].items.map((i) => [i.done, i.skipped])).toEqual([[false, false]])
     expect(wallItemLabel('Bins', 2, true, 'Ann', true)).toBe('Bins, Ann, 2 stars, skipped today')
   })
 })

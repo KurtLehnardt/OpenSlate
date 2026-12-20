@@ -244,3 +244,47 @@ export function skipTarget(
   if (route.kind === 'self') return viewerId ?? null
   return route.preselectId
 }
+
+/**
+ * The members whose skip today `viewerId` may undo: every active member with
+ * a skip, the viewer's own first. Undoing your own skip is free; undoing
+ * anyone else's is an admin action (undoSkipFor asks for the PIN), so a skip
+ * made on an unassigned chore can be undone by an admin, not only by the
+ * member who made it.
+ */
+export function undoSkipTargets(
+  task: { skippedTodayBy?: readonly string[] | null },
+  viewerId: string | null | undefined,
+  activeMemberIds: readonly string[],
+): string[] {
+  const active = new Set(activeMemberIds)
+  const ids = [...new Set(task.skippedTodayBy ?? [])].filter((id) => active.has(id))
+  return [...ids.filter((id) => id === viewerId), ...ids.filter((id) => id !== viewerId)]
+}
+
+/** "Undo skip" for your own skip, "Undo skip for Ann" for someone else's. */
+export function undoSkipLabel(targetId: string, viewerId: string | null | undefined, name: string | undefined): string {
+  return targetId === viewerId ? 'Undo skip' : `Undo skip for ${name?.trim() || 'a family member'}`
+}
+
+export interface UndoSkipDeps {
+  /** The device's current member, or null. */
+  actorId: string | null | undefined
+  requireAdmin: (reason: string) => Promise<boolean>
+  /** repos.tasks.unskip for the household's current day; true when a skip was removed. */
+  unskip: (taskId: string, memberId: string) => Promise<boolean>
+  targetName?: string
+}
+
+/**
+ * Undo `targetId`'s skip of the task for today. Undoing your own skip needs
+ * nothing; undoing someone else's needs admin access (AdminAccessDeniedError
+ * when the PIN is cancelled or wrong, and nothing is changed). It removes the
+ * skip only, never a completion.
+ */
+export async function undoSkipFor(taskId: string, targetId: string, deps: UndoSkipDeps): Promise<boolean> {
+  if (decideCreditAccess(deps.actorId, targetId) === 'admin' && !(await deps.requireAdmin(`Undo skip for ${deps.targetName ?? 'a family member'}`))) {
+    throw new AdminAccessDeniedError()
+  }
+  return deps.unskip(taskId, targetId)
+}
