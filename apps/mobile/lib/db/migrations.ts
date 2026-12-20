@@ -14,7 +14,8 @@
  * is pinned the same way (v2-schema.json), as is v3 (v3-schema.json), in
  * migrations-v3.test.ts, v4 (v4-schema.json) in migrations-v4.test.ts, v5
  * (v5-schema.json) in migrations-v5.test.ts, v6 (v6-schema.json) in
- * migrations-v6.test.ts, and v7 (v7-schema.json) in migrations-v7.test.ts.
+ * migrations-v6.test.ts, v7 (v7-schema.json) in migrations-v7.test.ts, and v8
+ * (v8-schema.json) in migrations-v8.test.ts.
  *
  * Conventions (v1):
  *   - ids: TEXT uuid v4 (generated in JS by lib/utils generateId)
@@ -151,6 +152,7 @@ export const SYNCED_TABLES = [
   'task_members',
   'albums',
   'media',
+  'ics_subscriptions',
 ] as const
 
 export type SyncedTable = (typeof SYNCED_TABLES)[number]
@@ -802,6 +804,64 @@ async function installV7Triggers(t: Driver): Promise<void> {
   await installSyncTriggers(t, 'task_completions')
 }
 
+/**
+ * v8: calendar subscriptions (iCal / ICS feeds; docs/specs/ics-subscriptions.md).
+ *
+ * Two new tables, created with CREATE TABLE only: no existing table is
+ * rebuilt or altered, no row is copied, deleted or rewritten, nothing is
+ * back-filled and the step does not need fkOff. An app build from before v8
+ * still opens a v8 database: it never reads the new tables.
+ *
+ * ics_subscriptions: one row per feed the household follows. A synced table
+ * (change_log triggers, backups), household scoped like albums.
+ *   - url: the feed address. It may be a secret (Google's "secret address in
+ *     iCal format"), so it is only ever shown as its host. The CHECK is a
+ *     second line of defence behind the app's address policy
+ *     (lib/external-calendar/ics/url.ts): https only, 9 to 2048 characters.
+ *   - member_ids: a JSON array of member ids (zero means the whole family). A
+ *     JSON column, not a join table: the list is short, always read with the
+ *     row, and backs up as one table. It cannot be a foreign key, so a member
+ *     who is removed simply stops being active and the calendar filter treats
+ *     the subscription as unassigned, as it does for events.
+ *   - etag, last_modified: the validators of the cached copy, for conditional
+ *     requests. They are only sent while a cached copy exists.
+ *   - last_success_at: when the feed last downloaded (or was confirmed
+ *     unchanged) and parsed; NULL until then. last_error: the plain reason
+ *     the last attempt failed (never the address), NULL after a success.
+ *
+ * ics_feed_cache: the last good download of each feed, as text, so events
+ * show offline. Derived, device-local data: no updated_at, no triggers, not in
+ * change_log and not in backups (it is downloaded again). One row per
+ * subscription, removed with it (ON DELETE CASCADE), so deleting a
+ * subscription, restoring a backup and erasing all data leave no feed text.
+ */
+const V8 = `
+CREATE TABLE ics_subscriptions (
+  id TEXT PRIMARY KEY,
+  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  url TEXT NOT NULL CHECK (length(url) BETWEEN 9 AND 2048 AND lower(substr(url, 1, 8)) = 'https://'),
+  name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 100),
+  color TEXT NOT NULL CHECK (color GLOB '#[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]'),
+  member_ids TEXT NOT NULL DEFAULT '[]' ${jsonOf('member_ids', 'array')},
+  ${bool('enabled', 1)},
+  etag TEXT,
+  last_modified TEXT,
+  last_success_at TEXT CHECK (last_success_at IS NULL OR last_success_at GLOB ${ISO_UTC_GLOB}),
+  last_error TEXT,${timestamps}
+);
+CREATE INDEX ics_subscriptions_household ON ics_subscriptions (household_id, created_at);
+
+CREATE TABLE ics_feed_cache (
+  subscription_id TEXT PRIMARY KEY REFERENCES ics_subscriptions(id) ON DELETE CASCADE,
+  body TEXT NOT NULL,
+  fetched_at TEXT NOT NULL CHECK (fetched_at GLOB ${ISO_UTC_GLOB})
+);
+`
+
+async function installV8Triggers(t: Driver): Promise<void> {
+  await installSyncTriggers(t, 'ics_subscriptions')
+}
+
 /** Ordered, append-only. */
 export const MIGRATIONS: readonly Migration[] = [
   { v: 1, name: 'initial', sql: V1, run: installV1Triggers },
@@ -811,6 +871,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { v: 5, name: 'photos', sql: V5, run: installV5Triggers },
   { v: 6, name: 'recipe_source_url', sql: V6, run: runV6 },
   { v: 7, name: 'completion_completed_by', sql: V7, run: installV7Triggers },
+  { v: 8, name: 'ics_subscriptions', sql: V8, run: installV8Triggers },
 ]
 
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v

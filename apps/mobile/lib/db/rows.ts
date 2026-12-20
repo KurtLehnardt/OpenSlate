@@ -159,6 +159,27 @@ export interface MediaRecord {
   updated_at: string
 }
 
+/**
+ * A calendar subscription (v8): an iCal feed the household follows, read only.
+ * member_ids is the JSON column decoded (empty means the whole family).
+ * `url` may be a secret: show only its host (lib/external-calendar/ics/url.ts).
+ */
+export interface IcsSubscriptionRecord {
+  id: string
+  household_id: string
+  url: string
+  name: string
+  color: string
+  member_ids: string[]
+  enabled: boolean
+  etag: string | null
+  last_modified: string | null
+  last_success_at: string | null
+  last_error: string | null
+  created_at: string
+  updated_at: string
+}
+
 export interface RecordByTable {
   households: HouseholdRecord
   members: MemberRecord
@@ -174,6 +195,7 @@ export interface RecordByTable {
   pantry_items: PantryItemRecord
   albums: AlbumRecord
   media: MediaRecord
+  ics_subscriptions: IcsSubscriptionRecord
   notification_prefs: NotificationPrefsRecord
 }
 
@@ -261,6 +283,14 @@ export const TABLES: Readonly<Record<LocalTable, TableSpec>> = {
       'id', 'household_id', 'album_id', 'type', 'file_name', 'width', 'height', 'duration_seconds', 'taken_at',
       'caption', 'sort_order', ...TS,
     ],
+  },
+  ics_subscriptions: {
+    columns: [
+      'id', 'household_id', 'url', 'name', 'color', 'member_ids', 'enabled', 'etag', 'last_modified',
+      'last_success_at', 'last_error', ...TS,
+    ],
+    bools: ['enabled'],
+    json: { member_ids: [] },
   },
   notification_prefs: {
     columns: [

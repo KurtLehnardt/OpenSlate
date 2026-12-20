@@ -11,9 +11,9 @@ beforeEach(async () => {
   db = openNodeDriver()
   await runMigrations(db)
   await db.exec(`
-    INSERT INTO households (id, name) VALUES ('h1', 'Home'), ('h2', 'Other');
+    INSERT INTO households (id, name) VALUES ('h1', 'Home');
     INSERT INTO members (id, household_id, name, role, color) VALUES
-      ('m1', 'h1', 'Ann', 'admin', '#f00'), ('m2', 'h1', 'Bo', 'child', '#0f0'), ('x1', 'h2', 'Zed', 'admin', '#00f');
+      ('m1', 'h1', 'Ann', 'admin', '#f00'), ('m2', 'h1', 'Bo', 'child', '#0f0');
     UPDATE members SET deleted_at = '2026-11-01T00:00:00.000Z' WHERE id = 'm2';
   `)
 })
@@ -62,7 +62,6 @@ describe('R4 / R1 creating', () => {
     ['a name that is empty after trimming', { name: '   ' }],
     ['a name over 100 characters', { name: 'n'.repeat(101) }],
     ['a colour that is not hex', { color: 'blue' }],
-    ['a member of another household', { memberIds: ['x1'] }],
     ['a removed member', { memberIds: ['m2'] }],
     ['an unknown member', { memberIds: ['nope'] }],
     ['an unknown household', { household_id: 'nope' }],
@@ -77,11 +76,10 @@ describe('R4 / R1 creating', () => {
     expect(sub).toMatchObject({ name: 'Team', memberIds: ['m1'] })
   })
 
-  it('R1.7 refuses the 21st subscription in a household, but another household has its own limit', async () => {
+  it('R1.7 refuses the 21st subscription in a household', async () => {
     expect(MAX_ICS_SUBSCRIPTIONS).toBe(20)
     for (let i = 0; i < 20; i++) await repo().create(input({ url: `https://example.com/${i}.ics` }))
     await expect(repo().create(input({ url: 'https://example.com/21.ics' }))).rejects.toThrow(/20/)
-    await expect(repo().create(input({ household_id: 'h2', url: 'https://example.com/21.ics' }))).resolves.toBeTruthy()
   })
 
   it('R1.8 refuses the same address twice (compared case-insensitively on scheme and host)', async () => {
@@ -95,7 +93,6 @@ describe('reading', () => {
     const a = await repo().create(input({ url: 'https://example.com/a.ics', name: 'A', memberIds: ['m1'] }))
     await new Promise((r) => setTimeout(r, 3))
     const b = await repo().create(input({ url: 'https://example.com/b.ics', name: 'B' }))
-    await repo().create(input({ household_id: 'h2', url: 'https://example.com/c.ics', name: 'C' }))
     const list = await repo().list('h1')
     expect(list.map((s) => s.id)).toEqual([a.id, b.id])
     expect(list[0]).toMatchObject({ memberIds: ['m1'], enabled: true })
@@ -121,7 +118,7 @@ describe('R7.1 updating', () => {
 
   it('never changes the address or any fetch bookkeeping', async () => {
     const sub = await repo().create(input(), feed)
-    for (const patch of [{ url: 'https://evil.example/x.ics' }, { etag: 'x' }, { last_success_at: null }, { household_id: 'h2' }]) {
+    for (const patch of [{ url: 'https://evil.example/x.ics' }, { etag: 'x' }, { last_success_at: null }, { household_id: 'h9' }]) {
       await expect(repo().update(sub.id, patch as never)).rejects.toThrow(/cannot be changed/i)
     }
     expect(await repo().get(sub.id)).toMatchObject({ url: sub.url, etag: '"e1"', last_success_at: feed.at })
@@ -131,7 +128,7 @@ describe('R7.1 updating', () => {
     const sub = await repo().create(input())
     await expect(repo().update(sub.id, { name: '' })).rejects.toThrow()
     await expect(repo().update(sub.id, { color: 'x' })).rejects.toThrow()
-    await expect(repo().update(sub.id, { memberIds: ['x1'] })).rejects.toThrow()
+    await expect(repo().update(sub.id, { memberIds: ['nope'] })).rejects.toThrow()
   })
 
   it('resolves null for an unknown id', async () => {

@@ -68,6 +68,7 @@
  */
 import type {
   AlbumRecord,
+  IcsSubscriptionRecord,
   EventRecord,
   HouseholdRecord,
   ListItemRecord,
@@ -704,6 +705,77 @@ export interface RepoHooks {
   releaseMediaFile?: (fileName: string) => void
 }
 
+// --- Calendar subscriptions (v8) -------------------------------------------
+
+/** A subscription as the app reads it: member_ids is exposed as memberIds. */
+export type IcsSubscription = Omit<IcsSubscriptionRecord, 'member_ids'> & { memberIds: string[] }
+
+/** The cached download of a feed. */
+export interface IcsFeedCache {
+  body: string
+  fetched_at: string
+}
+
+/** What a successful download leaves behind. */
+export interface IcsFeedDownload {
+  body: string
+  etag: string | null
+  lastModified: string | null
+}
+
+export interface IcsSubscriptionCreate {
+  household_id: string
+  /** The stored (https) address; the caller has applied the address policy. */
+  url: string
+  name: string
+  color: string
+  memberIds?: readonly string[]
+  id?: string
+}
+
+/** The only fields a user can change after subscribing. */
+export interface IcsSubscriptionPatch {
+  name?: string
+  color?: string
+  memberIds?: readonly string[]
+  enabled?: boolean
+}
+
+/**
+ * Calendar subscriptions and their cached feeds (docs/specs/ics-subscriptions.md).
+ * Every write emits 'ics_subscriptions'. A feed's copy lives and dies with its
+ * subscription.
+ */
+export interface IcsSubscriptionsRepo {
+  /** Oldest first. */
+  list(householdId: string): Promise<IcsSubscription[]>
+  get(id: string): Promise<IcsSubscription | null>
+  /**
+   * Validates, then stores the subscription and, when given, its first
+   * download (copy, validators and last_success_at = feed.at) in one
+   * transaction. Refuses: an address that is not https, a name that is empty or
+   * over 100 characters, a colour that is not #rrggbb, a member that is not an
+   * active member of the household, a duplicate address, and the 21st
+   * subscription of a household.
+   */
+  create(input: IcsSubscriptionCreate, feed?: IcsFeedDownload & { at: string }): Promise<IcsSubscription>
+  /** Name, colour, members and enabled only; any other key throws. Resolves null for an unknown id. */
+  update(id: string, patch: IcsSubscriptionPatch): Promise<IcsSubscription | null>
+  /** Deletes the subscription and its copy. */
+  remove(id: string): Promise<boolean>
+  /**
+   * A feed was downloaded (feed given) or confirmed unchanged (feed null):
+   * stores the copy and validators when given, sets last_success_at to `at` and
+   * clears last_error. A subscription deleted meanwhile is ignored.
+   */
+  saveSuccess(id: string, result: { feed: IcsFeedDownload | null; at: string }): Promise<void>
+  /** Records why the last attempt failed (cut to 300 characters); the copy and last_success_at stay. */
+  saveError(id: string, message: string): Promise<void>
+  loadCache(id: string): Promise<IcsFeedCache | null>
+  /** Every subscription of the household with its copy (null when it has none). */
+  listWithCache(householdId: string): Promise<{ sub: IcsSubscription; cache: IcsFeedCache | null }[]>
+}
+
 /** The individual repositories. */
 export interface RepoSet {
   households: HouseholdsRepo
@@ -721,6 +793,7 @@ export interface RepoSet {
   redemptions: RedemptionsRepo
   albums: AlbumsRepo
   media: MediaRepo
+  icsSubscriptions: IcsSubscriptionsRepo
   notificationPrefs: NotificationPrefsRepo
 }
 
