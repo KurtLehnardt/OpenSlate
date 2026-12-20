@@ -1,6 +1,6 @@
 # Calendar subscriptions (iCal / ICS feeds)
 
-Status: draft for review. Refs #97 (calendar sync) and #191 (web parity audit).
+Status: implemented in this pull request. Refs #97 (calendar sync) and #191 (web parity audit).
 
 ## 1. Problem
 
@@ -285,9 +285,13 @@ any "today" surface that exists, merged with local events and read-only.
   the existing rules: no member (Family) always shows; with chips selected an
   event shows when any of its active members is selected.
 - Times follow the 12/24-hour setting (the views already use `useTimeFormat`).
-- Tapping a subscribed event opens a read-only detail with title, date and
-  time, location, notes, the source name and colour, and the line "From a
-  calendar you subscribe to. It cannot be edited here."
+- Tapping a subscribed event opens a read-only detail screen
+  (`app/event/external.tsx`, a normal pushed screen, so it needs no
+  `usePresented` gate) with title, date and time, location, notes, the source
+  name and colour, and the line "From a calendar you subscribe to. It cannot
+  be edited here." The tapped event is handed to it in memory
+  (`lib/external-calendar/selection.ts`), never in the route, so nothing about
+  an event travels in navigation state.
 - Calendar create, edit and delete are never offered for a subscribed event.
 - Today surfaces: at the time of writing no dashboard or screensaver surface
   lists events (only the Calendar tab reads them), so no surface other than
@@ -296,8 +300,8 @@ any "today" surface that exists, merged with local events and read-only.
 
 AC:
 
-- R5.1 A pure converter turns an `ExternalEvent` into the calendar views'
-  entry shape: wall-clock strings in the household zone, all-day as
+- R5.1 A pure converter (`lib/external-calendar/convert.ts`) turns an
+  `ExternalEvent` into the calendar views' entry shape: wall-clock strings in the household zone, all-day as
   `YYYY-MM-DDT00:00:00` to last-day `T23:59:59` (the local all-day
   convention), colour as `color_override`, source name as the label.
 - R5.2 Merged lists are sorted like local lists and local events are never
@@ -490,15 +494,29 @@ to the query keys `ics-subscriptions` and `external-events`.
 `lib/external-calendar/types.ts` holds exactly the `ExternalSourceKind`,
 `ExternalEvent` and `ExternalEventProvider` types agreed with the parallel
 `feat/eventkit-sync` branch. `lib/external-calendar/providers.ts` holds the
-registry array and `useExternalEvents(range)`, which calls every provider's
-`list`, isolates a failing provider, merges and sorts. If that branch merges
-first, this branch rebases and keeps both providers in the registry.
+registry array and `useExternalEvents(range)` (returning `{ events, refresh,
+refreshing }`, the shape the EventKit branch uses), which calls every
+provider's `list` through `lib/external-calendar/collect.ts`, isolates a
+failing provider, merges and sorts. If that branch merges first, this branch
+rebases and keeps both providers in the registry.
+
+Overlap with that branch, for whoever merges second: `types.ts` is
+byte-identical; `providers.ts` is one registry array (take the other branch's
+file and add `icsProvider`); the calendar screen reads `useExternalEvents` in
+both and each branch has its own converter (`convert.ts` here,
+`to-calendar-event.ts` there). The converters differ in one rule: here a
+subscribed event is drawn in its subscription's colour (R5), there a device
+event takes its member's colour when it has one. The two should then be
+merged into one converter that picks the rule by `sourceKind`.
 
 Conventions this feature adds on top of the types:
 
 - `ExternalEvent.start` and `end` are instants. For `allDay`, `start` is
   midnight of the first day and `end` is midnight of the day after the last
-  day, both in the household time zone (an exclusive end, like iCal).
+  day (an exclusive end, like iCal), both in the device time zone: all-day
+  events sit on whole days of the calendar the iPad shows, and the EventKit
+  provider and its converter read all-day events the same way. Floating times
+  (no zone in the feed) are read in the household time zone.
 - `key` is `ics:<subscriptionId>:<uid>:<startISO>` (`startISO` is
   `start.toISOString()`), unique per occurrence including overrides.
 - `readOnly` is always true for `ics`. `memberIds` is the subscription's
@@ -575,7 +593,8 @@ warning. This is the one deliberate gap and it is listed in section 8.
 
 ## 8. Edge cases and known limits
 
-- Floating times are shown in the household zone, not the device zone.
+- Floating times are read in the household zone; all-day dates are read in
+  the device zone (they are the same on a household's own iPad).
 - `RANGE=THISANDFUTURE` overrides are applied to the one instance they name.
 - A `TZID` that cannot be resolved is read as floating (warning shown in the
   subscription row: "Some times may be off by a few hours").
@@ -626,6 +645,7 @@ Each requirement's acceptance criteria are named in the test titles
 
 ## 10. Manual iPad test checklist
 
+0. The Calendars entry is under More, Household.
 1. Settings, Calendars: the empty state explains subscriptions and shows the
    help text, including the warning about the secret address.
 2. Subscribe with a public test feed (for example a public holiday calendar

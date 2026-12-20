@@ -51,7 +51,7 @@ describe('R5.1 converting an external event to a calendar entry', () => {
   it('a multi-day all-day event runs from midnight to 23:59:59 of its last day (the local convention)', () => {
     const c = externalToCalendarEvent(
       ev({ allDay: true, start: new Date('2026-11-23T06:00:00.000Z'), end: new Date('2026-11-28T06:00:00.000Z') }),
-      { timezone: 'America/Chicago', members: MEMBERS }
+      { timezone: 'America/Chicago', allDayZone: 'America/Chicago', members: MEMBERS }
     )
     expect(c).toMatchObject({ all_day: true, start_time: '2026-11-23T00:00:00', end_time: '2026-11-27T23:59:59' })
   })
@@ -59,7 +59,7 @@ describe('R5.1 converting an external event to a calendar entry', () => {
   it('a one-day all-day event ends on its own day', () => {
     const c = externalToCalendarEvent(
       ev({ allDay: true, start: new Date('2026-10-12T06:00:00.000Z'), end: new Date('2026-10-13T06:00:00.000Z') }),
-      { timezone: 'America/Denver', members: MEMBERS }
+      { timezone: 'America/Denver', allDayZone: 'America/Denver', members: MEMBERS }
     )
     expect(c).toMatchObject({ start_time: '2026-10-12T00:00:00', end_time: '2026-10-12T23:59:59' })
   })

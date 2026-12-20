@@ -37,6 +37,13 @@ describe('R3.4 / R3.5 / R3.6 Google-style series, overrides and cancellations', 
     expect(iso(ny.find((o) => o.title.startsWith('Dentist'))!.start)).toBe('2026-12-01T15:00:00.000Z')
   })
 
+  it('all-day events can be read in another zone than floating times (the device zone)', () => {
+    const feed = parseCalendar(GOOGLE())
+    const list = expandFeed(feed, WIDE, { floatingZone: 'America/Chicago', allDayZone: 'Pacific/Auckland' })
+    expect(iso(list.find((o) => o.title === 'Autumn break')!.start)).toBe('2026-11-22T11:00:00.000Z')
+    expect(iso(list.find((o) => o.title === 'Autumn break')!.end)).toBe('2026-11-27T11:00:00.000Z')
+  })
+
   it('carries title, notes and location through', () => {
     const e = list.find((o) => o.title === 'Dentist, Dr. Example')!
     expect(e).toMatchObject({ notes: 'Bring forms, card; ask about\nbraces', location: 'Main St, Suite 4', allDay: false })

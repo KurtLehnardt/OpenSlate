@@ -9,7 +9,7 @@
  * and the colour is the source's.
  */
 import type { CalendarEventData } from '../../hooks/queries/useEventsQuery'
-import { toWallClock } from '../wallclock'
+import { deviceTimeZone, toWallClock } from '../wallclock'
 import type { ExternalEvent, ExternalSourceKind } from './types'
 
 export interface ExternalMember {
@@ -35,9 +35,18 @@ export function isExternalCalendarEvent(e: object): e is ExternalCalendarEvent {
 
 const addDays = (date: string, n: number) => new Date(Date.parse(`${date}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10)
 
-export function externalToCalendarEvent(e: ExternalEvent, ctx: { timezone: string; members: readonly ExternalMember[] }): ExternalCalendarEvent {
-  const startWall = toWallClock(e.start, ctx.timezone)
-  const endWall = toWallClock(e.end, ctx.timezone)
+export interface ExternalConvertContext {
+  /** The household zone: timed events are shown in it. */
+  timezone: string
+  /** The zone all-day events sit in (default: the device zone, where providers put their midnights). */
+  allDayZone?: string
+  members: readonly ExternalMember[]
+}
+
+export function externalToCalendarEvent(e: ExternalEvent, ctx: ExternalConvertContext): ExternalCalendarEvent {
+  const zone = e.allDay ? (ctx.allDayZone ?? deviceTimeZone()) : ctx.timezone
+  const startWall = toWallClock(e.start, zone)
+  const endWall = toWallClock(e.end, zone)
   let start_time = startWall
   let end_time = endWall
   if (e.allDay) {

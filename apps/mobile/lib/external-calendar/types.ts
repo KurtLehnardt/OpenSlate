@@ -1,19 +1,18 @@
 /**
- * The shared seam between calendar sources that are not stored as events:
- * device calendars (EventKit) and iCal subscriptions. Each source is a provider
- * that lists its events for a window; lib/external-calendar/providers.ts
- * merges them for the calendar views.
+ * The seam between the calendar screens and anything that supplies events from
+ * outside OpenSlate's own database: the iPad's calendars (EventKit, kind
+ * 'device') and, in separate work, subscribed ICS calendars (kind 'ics').
  *
- * Conventions for all providers:
- * - `start` and `end` are instants. For an all-day event `start` is midnight of
- *   the first day and `end` is midnight of the day after the last day (an
- *   exclusive end, as in iCal), both in the household time zone.
- * - `key` is unique per occurrence.
+ * A provider reads live for the range the screen shows and never copies events
+ * into SQLite. Registering one is a single entry in providers.ts.
  */
 export type ExternalSourceKind = 'device' | 'ics'
+
 export interface ExternalEvent {
-  key: string // stable per occurrence: `${sourceKind}:${sourceId}:${eventId}:${startISO}`
+  /** Stable per occurrence: `${sourceKind}:${sourceId}:${eventId}:${startISO}`. */
+  key: string
   sourceKind: ExternalSourceKind
+  /** Calendar id or subscription id. */
   sourceId: string
   sourceName: string
   eventId: string
@@ -23,10 +22,12 @@ export interface ExternalEvent {
   allDay: boolean
   location: string | null
   notes: string | null
+  /** Source colour, as data. */
   color: string | null
   memberIds: string[]
   readOnly: boolean
 }
+
 export interface ExternalEventProvider {
   kind: ExternalSourceKind
   list(range: { start: Date; end: Date }): Promise<ExternalEvent[]>

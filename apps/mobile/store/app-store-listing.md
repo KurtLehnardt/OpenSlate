@@ -59,8 +59,9 @@ A SHARED FAMILY CALENDAR
 See the week in whichever view fits: month, week, day, or a running agenda.
 Add an event in a few taps, give it to a family member, and it appears in their
 colour. All-day events, events that run past
-midnight, and events pulled in from a calendar you've already connected on the
-web all show up in the same place.
+midnight, and events from calendars you subscribe to (a school, team or Google Calendar link,
+which the app downloads straight from the address you paste and only reads) all
+show up in the same place.
 
 CHORES THAT EARN STARS
 Set up the jobs that need doing, decide what each one is worth from one to five

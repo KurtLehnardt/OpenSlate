@@ -13,8 +13,8 @@ import { parseCalendar, type ParsedCalendar } from './parse'
 import type { IcsFeedCache, IcsSubscription } from './types'
 
 export interface IcsProviderDeps {
-  /** The household and its time zone (floating times and all-day dates are read in it); null before onboarding. */
-  getContext: () => Promise<{ householdId: string; timezone: string } | null>
+  /** The household and its time zone (floating times are read in it), and the zone all-day dates are read in (default: the household's); null before onboarding. */
+  getContext: () => Promise<{ householdId: string; timezone: string; allDayZone?: string } | null>
   listWithCache: (householdId: string) => Promise<{ sub: IcsSubscription; cache: IcsFeedCache | null }[]>
   /** For tests. */
   parse?: (text: string) => ParsedCalendar
@@ -44,7 +44,7 @@ export function createIcsProvider(deps: IcsProviderDeps): ExternalEventProvider 
         if (!sub.enabled || !cache) continue
         try {
           const feed = feedOf(sub, cache)
-          for (const o of expandFeed(feed, range, { floatingZone: ctx.timezone })) {
+          for (const o of expandFeed(feed, range, { floatingZone: ctx.timezone, allDayZone: ctx.allDayZone ?? ctx.timezone })) {
             out.push({
               key: `ics:${sub.id}:${o.uid}:${o.start.toISOString()}`,
               sourceKind: 'ics',

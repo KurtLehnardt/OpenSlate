@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { loadExternalEvents } from './merge'
+import { loadExternalEvents } from './collect'
 import type { ExternalEvent, ExternalEventProvider, ExternalSourceKind } from './types'
 
 const RANGE = { start: new Date('2026-12-01T00:00:00Z'), end: new Date('2026-12-08T00:00:00Z') }

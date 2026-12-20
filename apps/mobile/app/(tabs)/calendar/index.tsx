@@ -104,9 +104,9 @@ export default function CalendarScreen() {
 
   // Subscribed calendars (read only) for the same window, merged with the local events.
   const externalRange = useMemo(() => externalWindow(dateRange, timezone), [dateRange, timezone])
-  const { data: externalEvents } = useExternalEvents(externalRange)
+  const { events: externalEvents } = useExternalEvents(externalRange)
   const externalEntries = useMemo(
-    () => (externalEvents ?? []).map((e) => externalToCalendarEvent(e, { timezone, members })),
+    () => externalEvents.map((e) => externalToCalendarEvent(e, { timezone, members })),
     [externalEvents, timezone, members]
   )
   const fetchedEvents = useMemo(() => mergeCalendarEvents(localEvents, externalEntries), [localEvents, externalEntries])
@@ -155,12 +155,12 @@ export default function CalendarScreen() {
   const dayQuery = dayQueryRange ?? dateRange
   const { data: localDayEvents } = useEventsQuery(dayQuery.start, dayQuery.end)
   const dayExternalRange = useMemo(() => externalWindow(dayQuery, timezone), [dayQuery, timezone])
-  const { data: dayExternalEvents } = useExternalEvents(dayExternalRange)
+  const { events: dayExternalEvents } = useExternalEvents(dayExternalRange)
   const dayQueryEvents = useMemo(
     () =>
       mergeCalendarEvents(
         localDayEvents ?? [],
-        (dayExternalEvents ?? []).map((e) => externalToCalendarEvent(e, { timezone, members }))
+        dayExternalEvents.map((e) => externalToCalendarEvent(e, { timezone, members }))
       ),
     [localDayEvents, dayExternalEvents, timezone, members]
   )

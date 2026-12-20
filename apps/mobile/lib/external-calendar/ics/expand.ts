@@ -36,8 +36,10 @@ export interface IcsOccurrence {
 }
 
 export interface ExpandOptions {
-  /** The household zone: floating times and all-day dates are read in it. */
+  /** The household zone: floating times are read in it. */
   floatingZone: string
+  /** The zone all-day dates are read in (midnight to midnight). Default: floatingZone. */
+  allDayZone?: string
 }
 
 interface Window {
@@ -50,15 +52,17 @@ const diffDays = (a: string, b: string) => Math.round((Date.parse(`${a}T00:00:00
 
 class Zones {
   readonly floating: string
-  constructor(floatingZone: string) {
+  readonly allDay: string
+  constructor(floatingZone: string, allDayZone: string = floatingZone) {
     this.floating = isKnownZone(floatingZone) ? floatingZone : 'UTC'
+    this.allDay = isKnownZone(allDayZone) ? allDayZone : this.floating
   }
 
   /** The zone a time is read in. */
   of(t: IcsTime): string {
     if (t.kind === 'utc') return 'UTC'
     if (t.kind === 'zoned') return t.zone ?? this.floating
-    return this.floating
+    return t.kind === 'date' ? this.allDay : this.floating
   }
 
   /** Wall clock `YYYY-MM-DDTHH:MM:SS` in `zone` to an instant (ms); NaN when it cannot be placed. */
@@ -118,7 +122,7 @@ function overlaps(start: number, end: number, w: Window): boolean {
 function occurrenceOf(ev: RawEvent, slot: Slot, span: ReturnType<typeof spanOf>, z: Zones): IcsOccurrence | null {
   let start = slot.start
   let end: number
-  if (span.allDay) end = z.instantOfWall(`${addDays(slot.date ?? ev.start.date, span.days)}T00:00:00`, z.floating)
+  if (span.allDay) end = z.instantOfWall(`${addDays(slot.date ?? ev.start.date, span.days)}T00:00:00`, z.allDay)
   else end = start + span.ms
   if (!Number.isFinite(start) || !Number.isFinite(end)) return null
   if (end < start) end = start
@@ -136,7 +140,7 @@ function occurrenceOf(ev: RawEvent, slot: Slot, span: ReturnType<typeof spanOf>,
 }
 
 function slotOfTime(t: IcsTime, z: Zones): Slot | null {
-  const start = t.kind === 'date' ? z.instantOfWall(`${t.date}T00:00:00`, z.floating) : z.instant(t)
+  const start = t.kind === 'date' ? z.instantOfWall(`${t.date}T00:00:00`, z.allDay) : z.instant(t)
   if (!Number.isFinite(start)) return null
   return { key: slotKeyOfTime(t, z), start, date: t.kind === 'date' ? t.date : undefined }
 }
@@ -214,7 +218,7 @@ function seriesSlots(ev: RawEvent, w: Window, z: Zones, spanMs: number): Slot[] 
   for (const d of floatSlots) {
     if (isDate) {
       const date = d.toISOString().slice(0, 10)
-      const start = z.instantOfWall(`${date}T00:00:00`, z.floating)
+      const start = z.instantOfWall(`${date}T00:00:00`, z.allDay)
       if (Number.isFinite(start)) slots.push({ key: `d:${date}`, start, date })
     } else {
       const start = isUtc ? d.getTime() : z.instantOfWall(d.toISOString().slice(0, 19), zone)
@@ -230,7 +234,7 @@ export function expandFeed(feed: ParsedCalendar, range: { start: Date; end: Date
   const out: IcsOccurrence[] = []
   const w: Window = { start: range.start.getTime(), end: range.end.getTime() }
   if (!Number.isFinite(w.start) || !Number.isFinite(w.end) || w.end <= w.start) return out
-  const z = new Zones(opts.floatingZone)
+  const z = new Zones(opts.floatingZone, opts.allDayZone)
 
   const overrides = new Map<string, RawEvent[]>()
   const masters: RawEvent[] = []

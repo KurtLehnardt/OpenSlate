@@ -65,6 +65,16 @@ describe('R5 the ICS provider', () => {
     expect(staff.start).toEqual(new Date('2026-10-12T06:00:00.000Z'))
   })
 
+  it('reads all-day dates in the zone the context names (the device zone), not the household zone', async () => {
+    const provider = createIcsProvider({
+      getContext: async () => ({ householdId: 'h1', timezone: 'America/Denver', allDayZone: 'Europe/Paris' }),
+      listWithCache: async () => [{ sub: makeSub(), cache: { body: ICLOUD(), fetched_at: '2026-12-01T00:00:00.000Z' } }],
+    })
+    const events = await provider.list(range)
+    expect(events.find((e) => e.title === 'Staff day')!.start).toEqual(new Date('2026-10-11T22:00:00.000Z')) // 00:00 CEST
+    expect(events.find((e) => e.title === 'Morning bell')!.start).toEqual(new Date('2026-10-14T14:30:00.000Z')) // floating: household zone
+  })
+
   it('R5.5 a disabled subscription contributes nothing', async () => {
     const { provider } = setup([{ sub: makeSub({ enabled: false }), body: GOOGLE() }])
     expect(await provider.list(range)).toEqual([])
