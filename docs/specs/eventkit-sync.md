@@ -48,7 +48,7 @@ Settings, Calendars explains what is read and asks for full calendar access thro
 - R1.1 The screen states in plain words that events are read from and written to the iPad's calendars on this device only, and that nothing is sent anywhere by OpenSlate.
 - R1.2 When access has not been asked for, the screen shows a button that asks for it. Pressing it calls `requestCalendarPermissionsAsync` and the screen updates to the answer.
 - R1.3 Full access is requested, not write-only access. `app.config.ts` adds the `expo-calendar` config plugin with a `calendarPermission` text, which produces `NSCalendarsFullAccessUsageDescription` (and the older `NSCalendarsUsageDescription`). The reminders usage string is disabled because OpenSlate does not use reminders.
-- R1.4 When access is denied or restricted, the screen says so, explains how to turn it on (iPad Settings, OpenSlate, Calendars) and shows a button that opens the app's settings page (`Linking.openSettings`). `expo-calendar` reports a restricted state (for example Screen Time or a device manager) the same way as a refusal, so there are three states (granted, undetermined, denied) and the denied text also mentions that the choice may be restricted.
+- R1.4 When access is denied or restricted, the screen says so, explains how to turn it on (iPad Settings, OpenSlate, Calendars) and shows a button that opens the app's settings page (`Linking.openSettings`). `expo-calendar` reports a restricted state (for example Screen Time or a device manager) the same way as a refusal, so there are three states (granted, undetermined, denied) and the denied text also mentions that the choice may be restricted. iPadOS reports "Add Events Only" (write-only access) as a refusal too, so the denied text says that full access is needed, that "Add Events Only" is not enough and that it must be changed to "Full Calendar Access", with the Open Settings button.
 - R1.5 When access is never granted, no `expo-calendar` read or write call is made by the calendar views, and the app behaves exactly as it did before this feature.
 - R1.6 The permission state is read again when the app returns to the foreground, so a change made in iPad Settings shows without a restart.
 
@@ -94,17 +94,20 @@ Settings, Calendars explains what is read and asks for full calendar access thro
 - R6.1 Tapping a device event opens the same event detail screen and the same form that OpenSlate events use.
 - R6.2 An event in a calendar that does not allow modifications opens a read-only detail: no Edit button, a line saying "Read only" with the calendar's name.
 - R6.3 Editing and deleting a writable event writes through EventKit.
-- R6.4 For a recurring device event, saving and deleting always ask "This event only" or "All future events" (EventKit `futureEvents` false or true). The change is never applied to the whole series without that choice, and Cancel does nothing.
+- R6.4 For a recurring device event, saving and deleting always ask "This event only" or "All future events" (EventKit `futureEvents` false or true). The change is never applied to the whole series without that choice, and Cancel does nothing. "All events" is never offered for a device event, and a write that is asked for it is refused rather than treated as "All future events".
 - R6.5 The detail shows the source calendar's name. The edit form shows the calendar as a fixed label (an event is not moved between calendars).
 - R6.6 If the event no longer exists (deleted on another device meanwhile) the detail says so instead of crashing, and the views refresh.
-- R6.7 An edit sends only the fields the form can change, so attendees, URLs and other fields on the event are kept. A reminder is rewritten only when the person changed it.
+- R6.7 An edit sends only the fields the form can change, so attendees, URLs and other fields on the event are kept. EventKit resets the alarms and the availability of an event when an update omits them, so an edit always sends the event's own alarms and availability back. When the reminder changed, only the matching "N minutes before" alarm is replaced, removed or added.
+- R6.8 A repeat the form cannot express (for example "the second Tuesday of the month", a yearly rule by month, a monthly rule by day of the month) is shown on the detail and in the form as read only text and is never written back. Removing a repeat ("Never") is supported and needs the choice "All future events".
+- R6.9 A write to a repeating event must hit the occurrence that was tapped. Before it, OpenSlate asks the native module for the occurrence the way the write will and refuses unless it is the tapped one; after it, OpenSlate checks the calendar and reports a delete that left the occurrence or an edit it cannot find. A plain event is looked up without an occurrence start. A delete or update of an event that is not found fails with an error that the screen shows; the screen never reports a success that did not happen.
+- R6.10 The detail of a device event is read fresh each time it is shown (no stale time, not kept after the screen closes), after every write and when the app returns to the foreground. A save and a delete read the event again first, and a save refuses with a message when the event changed after the form was opened, so a stale form cannot revert another change. A failed write or a missing event also refreshes the calendar views.
 
 ### R7. Freshness
 
 - R7.1 Device events refresh when the app returns to the foreground, when the visible range changes, and when the settings (selected calendars, mapping) change.
-- R7.2 `expo-calendar` 15 does not expose a change notification, so while the Calendar screen is visible the events refresh every 5 minutes. The poll stops when the screen is not visible.
+- R7.2 `expo-calendar` 15 does not expose a change notification, so while the Calendar screen is visible and calendar access is granted the events refresh every 5 minutes. The poll stops when the screen is not visible, and nothing polls or refreshes in the background when access has not been granted (R1.5).
 - R7.3 After OpenSlate writes to EventKit, the views refresh immediately.
-- R7.4 The calendar screens that are lists support pull to refresh (Schedule view).
+- R7.4 The calendar screens that are lists support pull to refresh (Schedule view). The pull spinner shows only for a pull the person made, never for a background refresh.
 
 ### R8. Storage
 
@@ -135,7 +138,20 @@ Settings live in kv, as small JSON strings, and all three keys are added to `BAC
 
 `lib/external-calendar/types.ts` defines `ExternalEvent` and `ExternalEventProvider` exactly as agreed with the ICS subscription work. `lib/external-calendar/providers.ts` holds one small array of providers and the `useExternalEvents(range)` hook, which merges every provider's events, sorted by start and de-duplicated by `key`, and survives a provider that throws. The device provider lives in `lib/external-calendar/device/`. The calendar screen adapts `ExternalEvent` to the shape its views already take (`CalendarEventData`) in one function, `externalToCalendarEvent`.
 
+Each provider is its own query, so a slow or failing provider never holds up the others. A provider call is wrapped so that a synchronous throw is a rejection, and a provider that does not answer within 10 seconds (`PROVIDER_TIMEOUT_MS`) is given up on and logged. An optional `routeFor(event)` on `ExternalEventProvider` names the screen that opens one of its events; the Calendar screen opens an event through the provider it came from (`routeForExternalEvent`) and never builds a device reference itself. `providers.ts` documents the seam and how to add a provider at the top of the file.
+
 `key` is `${sourceKind}:${sourceId}:${eventId}:${startISO}`, where `startISO` is the occurrence's start as a UTC ISO string, so every occurrence of a recurring event has its own key.
+
+## 5a. Native patch
+
+`expo-calendar` 15.0.8 has native defects that corrupt device calendars, so the repository patches it with `pnpm patch` (`patches/expo-calendar@15.0.8.patch`, registered under `pnpm.patchedDependencies` in the root `package.json` and in `pnpm-lock.yaml`, applied by `pnpm install --frozen-lockfile`):
+
+- `getEvent(with:startDate:)` returned the first event of a series whenever the asked start differed from it, and its search loop stopped at the first other event. The patch returns the first event only when its start is the asked start, and otherwise finds the occurrence by id and exact start.
+- `deleteEventAsync` returned silently when the event was not found. It now throws.
+- An update reset the alarms and the availability when they were omitted. They are optional now and unchanged unless sent.
+- A null `recurrenceRule` was ignored, so Repeat "Never" did nothing. A new optional `clearRecurrenceRule` flag removes the repeat.
+
+`lib/external-calendar/device/native-patch.test.ts` fails if the patch, its registration, its lockfile entry or its content disappears. The JS probe of R6.9 does not depend on the patch: with the unpatched module it refuses the write instead of editing the wrong occurrence. The Swift changes are parsed (`swiftc -parse`) but have not been compiled or run against EventKit; the manual checklist covers them. Bumping `expo-calendar` requires porting the patch.
 
 ## 6. Data model
 
@@ -181,21 +197,24 @@ Tests run under vitest in node with `expo-calendar` mocked at the module boundar
 | R1.2, R1.4, R1.5, R1.6 | `lib/external-calendar/device/permission.test.ts` (state mapping, request, settings text) and `device/provider.test.ts` (no read when not granted) |
 | R2.1 to R2.5 | `lib/external-calendar/device/calendars.test.ts`: normalising, grouping, ordering, stale ids |
 | R3.1 to R3.5 | `lib/external-calendar/device/settings.test.ts` (members) and `lib/external-calendar/to-calendar-event.test.ts` (labels, colour, filter) |
-| R4.1, R4.9 | `lib/external-calendar/merge.test.ts`, `providers.test.ts` |
+| R4.1, R4.9, provider isolation, `routeFor` | `lib/external-calendar/merge.test.ts` (hung and throwing providers), `providers.test.ts`, `refresh.test.ts` (provider keys) |
 | R4.2, R4.3, R4.7 | `lib/external-calendar/device/provider.test.ts` |
 | R4.4, R4.5, R4.6 | `lib/external-calendar/device/map-event.test.ts`, `to-calendar-event.test.ts` |
 | R5.1, R5.3 | `lib/external-calendar/device/targets.test.ts`, and `a11y.test.ts` for the form field |
 | R5.2, R5.5, R5.6 | `lib/external-calendar/device/write.test.ts`, `recurrence-map.test.ts` |
+| R6.4 prompt choices | `lib/event-edit-prompt.test.ts` |
 | R6.1, R6.5, R6.6 | `lib/external-calendar/device/event-ref.test.ts`, `detail.test.ts` |
-| R6.2, R6.3, R6.4, R6.7 | `lib/external-calendar/device/write.test.ts`, `detail.test.ts` |
+| R6.2, R6.3, R6.4, R6.7, R6.8, R6.9 | `lib/external-calendar/device/write.test.ts`, `detail.test.ts`, `recurrence-map.test.ts`, `occurrence` probes in `write.test.ts` |
+| R6.10 | `lib/external-calendar/device/actions.test.ts` |
+| Native patch | `lib/external-calendar/device/native-patch.test.ts` |
 | R7.1 to R7.3 | `lib/external-calendar/refresh.test.ts` and an addition to `hooks/useLocalInvalidation.test.ts` |
 | R8.1 to R8.6 | `lib/external-calendar/device/settings.test.ts`, backup key test in the same file |
 | R9.1 | `lib/no-cloud-code.test.ts` (unchanged), plus `lib/external-calendar/privacy-copy.test.ts` for R9.2 |
-| R10.1, R10.2, R10.3, R10.4, R10.5 | existing `theme/no-color-literals.test.ts` (unchanged), `lib/external-calendar/a11y.test.ts` (source guards: `usePresented`, 44 point sizes, labels via `deviceEventLabel`) |
+| R10.1, R10.2, R10.3, R10.4, R10.5 | existing `theme/no-color-literals.test.ts` (unchanged), `lib/external-calendar/a11y.test.ts` (source guards: `usePresented`, 44 point sizes, labels via the source name in each view, route exists, modals gated by `usePresented`) |
 
 ## 10. Manual iPad test checklist
 
-Needs a native rebuild (`expo-calendar` is a native module), run on a real iPad with at least an iCloud calendar and, ideally, a Google or Outlook account added in iPad Settings.
+Needs a native rebuild (`expo-calendar` is a native module, patched by `patches/expo-calendar@15.0.8.patch`; an old dev client crashes because the routes import the native module), run on a real iPad with at least an iCloud calendar and, ideally, a Google or Outlook account added in iPad Settings.
 
 1. Fresh install: the Calendar tab looks and works as before. More has a "Calendars" row.
 2. Open More, Calendars. Read the explanation. Tap "Allow calendar access". The iPadOS prompt shows the usage text. Choose Don't Allow: the screen shows the denied state and "Open Settings". Tap it, turn Calendars on for OpenSlate, return: the screen shows the calendars without a restart.
@@ -207,6 +226,9 @@ Needs a native rebuild (`expo-calendar` is a native module), run on a real iPad 
 8. Open a device event, edit its title and time, save. The Calendar app shows the change. Delete another one: it is gone.
 9. Open a repeating device event, edit it: the prompt offers "This event only" and "All future events". Cancel does nothing. Each choice changes the right occurrences in the Calendar app.
 10. Open an event from a read-only calendar (a subscribed or holiday calendar): no Edit button, "Read only" and the calendar name shown.
+9a. Weekly repeating event starting Dec 6: tap the Dec 20 occurrence. The detail shows Dec 20. Edit its title with "This event only": only Dec 20 changes. Edit another with "All future events": Dec 6 stays as it was and later ones change. Delete the Dec 27 one with "This event only": only it disappears. Set Repeat to Never with "All future events": the later repeats are gone. Check that alarms and "Show as" (free or busy) of an edited event are unchanged in the Calendar app.
+9b. An event with a monthly "second Tuesday" repeat: the form shows its repeat as read only text, and saving a new title keeps the repeat.
+9c. A single, non-repeating event: open it, edit and delete it several times in a row: it is never reported as "no longer on the calendar".
 11. Change an event in the system Calendar app, return to OpenSlate: it updates on return. Leave OpenSlate on the Calendar tab, change an event on another device and wait up to 5 minutes: it updates.
 12. Settings, Calendars, "New events go to": choose a calendar. A new event's form defaults to it. Choose "OpenSlate (this iPad)" to go back.
 13. Back up, erase, restore (or restore on another iPad): the selection, mapping and default come back for calendars that exist and nothing crashes for those that do not.
