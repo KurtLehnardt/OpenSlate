@@ -338,7 +338,7 @@ export function MealsView({
               </span>
             </div>
             {weekDays.map((day) => (
-              <div key={`${day.date}-${mealType}`} className="p-0.5">
+              <div key={`${day.date}-${mealType}`} className="flex p-0.5">
                 <MealCell
                   meal={getMealForSlot(day.date, mealType)}
                   date={day.date}
