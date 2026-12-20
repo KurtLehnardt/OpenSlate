@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { looksLikeCalendar, parseCalendar } from './parse'
+import { MAX_DATES_PER_EVENT, MAX_RRULE_CHARS, looksLikeCalendar, parseCalendar } from './parse'
 import { GOOGLE, ICLOUD, OUTLOOK, asCrlf, asLf, calendar } from './testing/fixtures'
 
 const byUid = (feed: ReturnType<typeof parseCalendar>, uid: string) => feed.events.filter((e) => e.uid === uid)
@@ -180,5 +180,72 @@ describe('R3.8 hostile and broken input', () => {
     const junk = Array.from({ length: 5000 }, (_, i) => String.fromCharCode((i * 7919) % 256)).join('')
     expect(() => parseCalendar(junk)).not.toThrow()
     expect(() => parseCalendar('BEGIN:VCALENDAR\nBEGIN:VEVENT\nDTSTART;;;:::\nEND:VEVENT\nEND:VCALENDAR')).not.toThrow()
+  })
+})
+
+describe('F2 long values are linear, not quadratic', () => {
+  const one = (extra: string) => parseCalendar(calendar(`UID:a\nDTSTART:20261201T100000Z\n${extra}`))
+
+  it.each(['SUMMARY', 'LOCATION', 'DESCRIPTION'])('%s with a megabyte of spaces is read at once', (name) => {
+    const started = Date.now()
+    const feed = one(`${name}:x${' '.repeat(1_000_000)}y`)
+    expect(Date.now() - started).toBeLessThan(500)
+    expect(feed.events).toHaveLength(1)
+  })
+
+  it('X-WR-CALNAME with a megabyte of whitespace is read at once', () => {
+    const started = Date.now()
+    const feed = parseCalendar(`BEGIN:VCALENDAR\r\nX-WR-CALNAME:a${' \t '.repeat(300_000)}b\r\nEND:VCALENDAR\r\n`)
+    expect(Date.now() - started).toBeLessThan(500)
+    expect(feed.name).toBe('a')
+  })
+
+  it('a megabyte of escaped line breaks and spaces in a title is read at once and cut', () => {
+    const started = Date.now()
+    const feed = one(`SUMMARY:start${'\\n '.repeat(300_000)}end`)
+    expect(Date.now() - started).toBeLessThan(500)
+    expect(feed.events[0].title).toBe('start')
+  })
+
+  it('still joins line breaks and the space around them into one space', () => {
+    expect(one('SUMMARY:one \\n  \\n two\\nthree').events[0].title).toBe('one two three')
+    expect(one('LOCATION:  Room 4 \\n').events[0].location).toBe('Room 4')
+    expect(one('DESCRIPTION:keep\\nthe\\nbreaks').events[0].notes).toBe('keep\nthe\nbreaks')
+  })
+
+  it('a title is cut to 200 characters and a location to 200', () => {
+    expect(one(`SUMMARY:${'a'.repeat(5000)}`).events[0].title).toHaveLength(200)
+    expect(one(`LOCATION:${'b'.repeat(5000)}`).events[0].location).toHaveLength(200)
+  })
+
+  it('an RRULE longer than the limit is dropped (the event is shown once)', () => {
+    const feed = one(`RRULE:FREQ=DAILY;BYDAY=${'MO,'.repeat(MAX_RRULE_CHARS)}MO`)
+    expect(feed.events).toHaveLength(1)
+    expect(feed.events[0].rrule).toBeNull()
+  })
+})
+
+describe('F8 huge RDATE and EXDATE lists', () => {
+  const dates = (n: number) => Array.from({ length: n }, (_, i) => `2026${String(1 + (i % 12)).padStart(2, '0')}${String(1 + (i % 28)).padStart(2, '0')}T${String(i % 24).padStart(2, '0')}0000Z`)
+
+  it('reads 200 000 RDATE values without a RangeError, keeps the first 5 000 and counts the rest', () => {
+    const feed = parseCalendar(calendar(`UID:a\nDTSTART:20261201T100000Z\nRDATE:${dates(200_000).join(',')}\nSUMMARY:big`))
+    expect(feed.warnings.join(' ')).not.toMatch(/could not be read/)
+    expect(feed.events).toHaveLength(1)
+    expect(feed.events[0].rdates).toHaveLength(MAX_DATES_PER_EVENT)
+    expect(feed.skippedDates).toBe(195_000)
+    expect(feed.warnings.join(' ')).toMatch(/5,000/)
+  })
+
+  it('caps EXDATE the same way, and the cap holds across several lines of one property', () => {
+    const feed = parseCalendar(calendar(`UID:a\nDTSTART:20261201T100000Z\nRRULE:FREQ=DAILY\nEXDATE:${dates(130_000).join(',')}\nEXDATE:${dates(10).join(',')}\nSUMMARY:big`))
+    expect(feed.events[0].exdates).toHaveLength(MAX_DATES_PER_EVENT)
+    expect(feed.skippedDates).toBe(130_000 - MAX_DATES_PER_EVENT + 10)
+  })
+
+  it('a feed under the cap skips nothing', () => {
+    const feed = parseCalendar(calendar(`UID:a\nDTSTART:20261201T100000Z\nRDATE:${dates(100).join(',')}\nSUMMARY:ok`))
+    expect(feed.events[0].rdates).toHaveLength(100)
+    expect(feed.skippedDates).toBe(0)
   })
 })

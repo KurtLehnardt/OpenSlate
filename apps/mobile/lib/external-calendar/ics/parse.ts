@@ -15,6 +15,10 @@ export const MAX_EVENTS = 20_000
 export const MAX_TITLE_CHARS = 200
 export const MAX_LOCATION_CHARS = 200
 export const MAX_NOTES_CHARS = 4000
+/** The most RDATE values and the most EXDATE values read per event; the rest are ignored and counted in skippedDates. */
+export const MAX_DATES_PER_EVENT = 5000
+/** The longest RRULE read; a longer one is treated as unreadable (the event is shown once). */
+export const MAX_RRULE_CHARS = 1000
 
 export interface IcsTime {
   kind: 'utc' | 'zoned' | 'floating' | 'date'
@@ -55,6 +59,8 @@ export interface ParsedCalendar {
   warnings: string[]
   /** Events that could not be read. */
   skipped: number
+  /** RDATE and EXDATE values left out because an event had more than MAX_DATES_PER_EVENT of them. */
+  skippedDates: number
   /** VTIMEZONE id to the IANA zone its X-LIC-LOCATION names. */
   zoneHints: Map<string, string>
 }
@@ -115,13 +121,31 @@ function unescapeText(raw: string): string {
 
 const cut = (s: string, max: number) => (s.length > max ? s.slice(0, max) : s)
 
+/**
+ * Text values are cut to a few times their final length before anything else is
+ * done to them, so a feed with a megabyte of spaces costs the same as a short one.
+ * The margin leaves room for the escapes and the whitespace that are removed after.
+ */
+const RAW_MARGIN = 4
+
+/** Line breaks (and the space around them) become one space. Linear: no regular expression runs over the text. */
+function joinLines(text: string): string {
+  if (!text.includes('\n')) return text.trim()
+  const pieces: string[] = []
+  for (const piece of text.split('\n')) {
+    const t = piece.trim()
+    if (t !== '') pieces.push(t)
+  }
+  return pieces.join(' ')
+}
+
 function oneLine(raw: string, max: number): string | null {
-  const t = cut(unescapeText(raw).replace(/\s*\n\s*/g, ' ').trim(), max).trim()
+  const t = cut(joinLines(unescapeText(cut(raw, max * RAW_MARGIN))), max).trim()
   return t === '' ? null : t
 }
 
 function multiLine(raw: string, max: number): string | null {
-  const t = cut(unescapeText(raw).trim(), max).trim()
+  const t = cut(unescapeText(cut(raw, max * RAW_MARGIN)).trim(), max).trim()
   return t === '' ? null : t
 }
 
@@ -162,15 +186,20 @@ function parseTime(value: string, params: Record<string, string>, hints: Readonl
   return { kind: 'floating', date, time }
 }
 
-/** Every date in a comma list (EXDATE, RDATE). A PERIOD ("start/end" or "start/duration") counts by its start. */
-function parseTimeList(value: string, params: Record<string, string>, hints: ReadonlyMap<string, string>, unresolved: Set<string>): IcsTime[] {
-  const out: IcsTime[] = []
-  for (const part of value.split(',')) {
-    const start = part.split('/')[0]
-    const t = parseTime(start, { ...params, VALUE: params.VALUE?.toUpperCase() === 'PERIOD' ? 'DATE-TIME' : (params.VALUE ?? '') }, hints, unresolved)
+/**
+ * Every date in a comma list (EXDATE, RDATE) is added to `out`, which never grows
+ * past MAX_DATES_PER_EVENT; the values that do not fit are returned as a count.
+ * A PERIOD ("start/end" or "start/duration") counts by its start.
+ */
+function addTimeList(out: IcsTime[], value: string, params: Record<string, string>, hints: ReadonlyMap<string, string>, unresolved: Set<string>): number {
+  const parts = value.split(',')
+  const own = { ...params, VALUE: params.VALUE?.toUpperCase() === 'PERIOD' ? 'DATE-TIME' : (params.VALUE ?? '') }
+  for (let i = 0; i < parts.length; i++) {
+    if (out.length >= MAX_DATES_PER_EVENT) return parts.length - i
+    const t = parseTime(parts[i].split('/')[0], own, hints, unresolved)
     if (t) out.push(t)
   }
-  return out
+  return 0
 }
 
 const DURATION_RE = /^([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/i
@@ -208,7 +237,7 @@ function collectZoneHints(lines: readonly string[]): Map<string, string> {
 
 const timeKey = (t: IcsTime | null) => (t ? `${t.kind}|${t.date}|${t.time}|${t.tzid ?? ''}` : '')
 
-function buildEvent(props: Prop[], index: number, hints: ReadonlyMap<string, string>, unresolved: Set<string>): RawEvent | null {
+function buildEvent(props: Prop[], index: number, hints: ReadonlyMap<string, string>, unresolved: Set<string>, onSkippedDates: (n: number) => void): RawEvent | null {
   let uid: string | null = null
   let title: string | null = null
   let notes: string | null = null
@@ -252,13 +281,17 @@ function buildEvent(props: Prop[], index: number, hints: ReadonlyMap<string, str
         if (durationMs === null) durationMs = parseDuration(p.value)
         break
       case 'RRULE':
-        if (rrule === null) rrule = p.value.trim().replace(/^RRULE:/i, '') || null
+        if (rrule === null && p.value.length <= MAX_RRULE_CHARS + 100) {
+          const rule = p.value.trim().replace(/^RRULE:/i, '')
+          // A rule this long is not a real one: the event is shown once, at its start.
+          rrule = rule !== '' && rule.length <= MAX_RRULE_CHARS ? rule : null
+        }
         break
       case 'RDATE':
-        rdates.push(...parseTimeList(p.value, p.params, hints, unresolved))
+        onSkippedDates(addTimeList(rdates, p.value, p.params, hints, unresolved))
         break
       case 'EXDATE':
-        exdates.push(...parseTimeList(p.value, p.params, hints, unresolved))
+        onSkippedDates(addTimeList(exdates, p.value, p.params, hints, unresolved))
         break
       case 'RECURRENCE-ID':
         if (recurrenceId === null) recurrenceId = parseTime(p.value, p.params, hints, unresolved)
@@ -285,7 +318,7 @@ function buildEvent(props: Prop[], index: number, hints: ReadonlyMap<string, str
 
 /** Reads a feed. Never throws. */
 export function parseCalendar(text: string): ParsedCalendar {
-  const result: ParsedCalendar = { name: null, events: [], warnings: [], skipped: 0, zoneHints: new Map() }
+  const result: ParsedCalendar = { name: null, events: [], warnings: [], skipped: 0, skippedDates: 0, zoneHints: new Map() }
   if (typeof text !== 'string' || !looksLikeCalendar(text)) return result
   try {
     const lines = unfoldLines(text)
@@ -303,7 +336,9 @@ export function parseCalendar(text: string): ParsedCalendar {
       if (!inEvent) return
       inEvent = false
       eventIndex++
-      const ev = buildEvent(props, eventIndex, hints, unresolved)
+      const ev = buildEvent(props, eventIndex, hints, unresolved, (n) => {
+        result.skippedDates += n
+      })
       props = []
       if (!ev) {
         result.skipped++
@@ -361,6 +396,7 @@ export function parseCalendar(text: string): ParsedCalendar {
     finish()
     result.events = [...found.values()]
     if (capped) result.warnings.push('This calendar has more than 20,000 events; only the first 20,000 are shown.')
+    if (result.skippedDates > 0) result.warnings.push('Some repeating events have more than 5,000 listed dates; the dates after the first 5,000 are ignored.')
     if (unresolved.size > 0) result.warnings.push('Some times use a time zone the app does not know. They are shown in your household time zone, so they may be off by a few hours.')
   } catch {
     result.warnings.push('Part of this calendar could not be read.')
