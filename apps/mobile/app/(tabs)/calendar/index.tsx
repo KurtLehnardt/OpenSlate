@@ -1,5 +1,5 @@
 import { usePresented } from '../../../hooks/usePresented'
-import React, { useState, useCallback, useMemo } from 'react'
+import React, { useState, useCallback, useMemo, useRef } from 'react'
 import {
   Alert,
   View,
@@ -25,11 +25,10 @@ import MemberFilterBar from '../../../components/calendar/MemberFilterBar'
 import { effectiveSelection, filterEvents, filterSummary, toggleActiveMember } from '../../../lib/calendar-filter'
 import EventForm from '../../../components/events/EventForm'
 import { TwoPane } from '../../../components/layout/TwoPane'
-import { useCalendarTargets } from '../../../hooks/useDeviceCalendars'
-import { useExternalEvents } from '../../../lib/external-calendar/providers'
+import { useCalendarAccess, useCalendarTargets } from '../../../hooks/useDeviceCalendars'
+import { routeForExternalEvent, useExternalEvents } from '../../../lib/external-calendar/providers'
 import { externalToCalendarEvent, isExternalCalendarEvent } from '../../../lib/external-calendar/to-calendar-event'
 import { createDeviceEvent, type DeviceEventInput } from '../../../lib/external-calendar/device/write'
-import { encodeEventRef } from '../../../lib/external-calendar/device/event-ref'
 import { LOCAL_TARGET } from '../../../lib/external-calendar/device/constants'
 import { parseWallClock } from '../../../lib/wallclock'
 import { useBreakpoint } from '../../../hooks/useBreakpoint'
@@ -121,7 +120,20 @@ export default function CalendarScreen() {
     () => (timezone ? wallRange(dateRange.start, dateRange.end, timezone) : null),
     [dateRange, timezone]
   )
-  const { events: externalRaw, refresh: refreshExternal, refreshing: refreshingExternal } = useExternalEvents(externalRange)
+  // Nothing polls until access was granted: with no calendar access this screen does what it did before the feature.
+  const { access } = useCalendarAccess()
+  const poll = access === 'granted'
+  const { events: externalRaw, refresh: refreshExternal } = useExternalEvents(externalRange, { poll })
+  // The pull-to-refresh spinner shows only for a pull the person made, never for a background refresh.
+  const [pulling, setPulling] = useState(false)
+  const handlePullRefresh = useCallback(async () => {
+    setPulling(true)
+    try {
+      await refreshExternal()
+    } finally {
+      setPulling(false)
+    }
+  }, [refreshExternal])
   const fetchedEvents = useMemo(
     () => [...localEvents, ...adaptExternal(externalRaw, timezone, members)],
     [localEvents, externalRaw, timezone, members]
@@ -174,7 +186,7 @@ export default function CalendarScreen() {
     () => (dayQueryRange && timezone ? wallRange(dayQuery.start, dayQuery.end, timezone) : null),
     [dayQueryRange, dayQuery, timezone]
   )
-  const { events: dayExternalRaw } = useExternalEvents(dayExternalRange)
+  const { events: dayExternalRaw } = useExternalEvents(dayExternalRange, { poll })
   const dayQueryEvents = useMemo(
     () => (dayQueryLocal ? [...dayQueryLocal, ...adaptExternal(dayExternalRaw, timezone, members)] : undefined),
     [dayQueryLocal, dayExternalRaw, timezone, members]
@@ -219,9 +231,9 @@ export default function CalendarScreen() {
     (event: { id: string; isSynced?: boolean; external?: unknown }) => {
       if (event.isSynced) return // Can't edit synced events
       if (isExternalCalendarEvent(event)) {
-        // A device event opens the same detail screen, by a reference to its occurrence.
-        const ref = encodeEventRef({ eventId: event.external.eventId, start: event.external.start.toISOString() })
-        router.push(`/event/${encodeURIComponent(ref)}`)
+        // Each source says which screen opens its events (for a device event, the shared detail screen).
+        const route = routeForExternalEvent(event.external)
+        if (route) router.push(route as never)
         return
       }
       router.push(`/event/${event.id}`)
@@ -229,8 +241,12 @@ export default function CalendarScreen() {
     [router]
   )
 
+  // One save at a time: the form does not wait for onSave, so a double tap would create the event twice.
+  const submittingRef = useRef(false)
   const handleSaveNewEvent = useCallback(
     async (values: Record<string, unknown>) => {
+      if (submittingRef.current) return
+      submittingRef.current = true
       const calendarId = typeof values.calendar_id === 'string' ? values.calendar_id : LOCAL_TARGET
       try {
         if (calendarId !== LOCAL_TARGET) {
@@ -246,6 +262,8 @@ export default function CalendarScreen() {
       } catch (err) {
         // Leave the sheet open so nothing the user typed is lost.
         Alert.alert('Could not save event', err instanceof Error ? err.message : 'Please try again.')
+      } finally {
+        submittingRef.current = false
       }
     },
     [createEvent, timezone, queryClient]
@@ -365,8 +383,8 @@ export default function CalendarScreen() {
             events={events}
             selectedDate={selectedDate}
             onSelectEvent={handleSelectEvent}
-            onRefresh={() => void refreshExternal()}
-            refreshing={refreshingExternal}
+            onRefresh={() => void handlePullRefresh()}
+            refreshing={pulling}
           />
         )}
       </View>

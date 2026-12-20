@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { EXTERNAL_EVENTS_KEY, POLL_INTERVAL_MS, createPoller, externalEventsKey, isForegroundTransition } from './refresh'
+import { EXTERNAL_EVENTS_KEY, POLL_INTERVAL_MS, createPoller, externalEventsKey, isForegroundTransition, providerEventsKey } from './refresh'
 
 describe('refresh policy (R7)', () => {
   beforeEach(() => vi.useFakeTimers())
@@ -49,5 +49,14 @@ describe('refresh policy (R7)', () => {
     const b = externalEventsKey({ start: new Date('2026-12-08T00:00:00Z'), end: new Date('2026-12-15T00:00:00Z') })
     expect(a[0]).toBe(EXTERNAL_EVENTS_KEY)
     expect(a).not.toEqual(b)
+  })
+})
+
+describe('provider query keys', () => {
+  it('sit under the range key, so refetching the range refetches every provider', () => {
+    const range = { start: new Date('2026-12-01T00:00:00Z'), end: new Date('2026-12-08T00:00:00Z') }
+    const prefix = externalEventsKey(range)
+    expect(providerEventsKey(range, 'device').slice(0, prefix.length)).toEqual(prefix)
+    expect(providerEventsKey(range, 'device')).not.toEqual(providerEventsKey(range, 'ics'))
   })
 })

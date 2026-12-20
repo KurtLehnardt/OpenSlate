@@ -1,6 +1,6 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ExternalEvent, ExternalEventProvider } from './types'
-import { collectEvents, mergeExternalEvents } from './merge'
+import { PROVIDER_TIMEOUT_MS, collectEvents, listFromProvider, mergeExternalEvents } from './merge'
 
 function ev(over: Partial<ExternalEvent> & { key: string; start: Date }): ExternalEvent {
   return {
@@ -63,5 +63,63 @@ describe('collectEvents (R4.9)', () => {
     const list = vi.fn(async () => [])
     await collectEvents([{ kind: 'device', list }], range)
     expect(list).toHaveBeenCalledWith(range)
+  })
+})
+
+describe('one provider cannot block the others (finding 8)', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  const device: ExternalEventProvider = {
+    kind: 'device',
+    list: async () => [ev({ key: 'dev', start: new Date('2026-12-02T00:00:00Z') })],
+  }
+
+  it('gives up on a provider that never answers and still returns the others', async () => {
+    const hanging: ExternalEventProvider = { kind: 'ics', list: () => new Promise(() => {}) }
+    const onError = vi.fn()
+    const done = collectEvents([hanging, device], range, onError)
+    await vi.advanceTimersByTimeAsync(PROVIDER_TIMEOUT_MS)
+    expect((await done).map((e) => e.key)).toEqual(['dev'])
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(onError.mock.calls[0][0]).toBe('ics')
+    expect(String(onError.mock.calls[0][1])).toMatch(/did not answer/)
+  })
+
+  it('waits for no provider before the timeout', async () => {
+    const slow: ExternalEventProvider = {
+      kind: 'ics',
+      list: () => new Promise((resolve) => setTimeout(() => resolve([ev({ key: 'slow', start: new Date('2026-12-03T00:00:00Z') })]), 9_000)),
+    }
+    const done = collectEvents([slow, device], range)
+    await vi.advanceTimersByTimeAsync(9_000)
+    expect((await done).map((e) => e.key)).toEqual(['dev', 'slow'])
+  })
+
+  it('isolates a provider whose list throws synchronously', async () => {
+    const throwing = {
+      kind: 'ics',
+      list: () => {
+        throw new Error('sync boom')
+      },
+    } as unknown as ExternalEventProvider
+    const onError = vi.fn()
+    expect((await collectEvents([throwing, device], range, onError)).map((e) => e.key)).toEqual(['dev'])
+    expect(onError).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects one provider that throws synchronously instead of throwing at the caller', async () => {
+    const throwing = {
+      kind: 'ics',
+      list: () => {
+        throw new Error('sync boom')
+      },
+    } as unknown as ExternalEventProvider
+    await expect(listFromProvider(throwing, range)).rejects.toThrow('sync boom')
+  })
+
+  it('clears its timer when the provider answers', async () => {
+    await listFromProvider(device, range)
+    expect(vi.getTimerCount()).toBe(0)
   })
 })

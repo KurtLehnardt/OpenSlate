@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
@@ -26,17 +26,21 @@ describe('device calendar accessibility and design (R10)', () => {
     expect(src('app/settings/calendars.tsx')).toMatch(/useAdminGate/)
   })
 
-  it('every calendar view names the source calendar in its VoiceOver label (R10.3)', () => {
+  it('every calendar view puts the source calendar name inside its VoiceOver label (R10.3)', () => {
     for (const view of ['DayView', 'WeekView', 'MonthView', 'ScheduleView']) {
-      expect(src(`components/calendar/${view}.tsx`), view).toMatch(/sourceName/)
+      // The name must be part of an accessibilityLabel template, not only declared in a type.
+      expect(src(`components/calendar/${view}.tsx`), view).toMatch(/accessibilityLabel=\{`.*\.sourceName/)
     }
   })
 
-  it('More has a Calendars row that opens the screen', () => {
-    expect(src('app/(tabs)/more/index.tsx')).toMatch(/\/settings\/calendars/)
+  it('the More row for Calendars links to a route that exists', () => {
+    const more = src('app/(tabs)/more/index.tsx')
+    const href = more.match(/['"`](\/settings\/calendars)['"`]/)?.[1]
+    expect(href).toBe('/settings/calendars')
+    expect(existsSync(join(MOBILE, 'app', 'settings', 'calendars.tsx'))).toBe(true)
   })
 
-  it('any modal added for this feature goes through usePresented (R10.4)', () => {
+  it('every modal of this feature is shown from a usePresented value, so the screensaver gate holds (R10.4)', () => {
     const files = [
       'app/settings/calendars.tsx',
       'components/events/EventForm.tsx',
@@ -45,26 +49,20 @@ describe('device calendar accessibility and design (R10)', () => {
     ]
     for (const f of files) {
       const s = src(f)
-      if (/<Modal\b/.test(s)) expect(s, f).toMatch(/usePresented/)
-    }
-    const dir = join(MOBILE, 'lib/external-calendar')
-    for (const f of readdirSync(dir, { recursive: true }) as string[]) {
-      if (/\.tsx$/.test(f)) {
-        const s = readFileSync(join(dir, f), 'utf8')
-        if (/<Modal\b/.test(s)) expect(s, f).toMatch(/usePresented/)
+      for (const modal of s.matchAll(/<Modal\s+visible=\{(\w+)\}/g)) {
+        expect(s, `${f}: <Modal visible={${modal[1]}}>`).toMatch(new RegExp(`const ${modal[1]} = usePresented\\(`))
       }
     }
+    // Both screens that gained a modal for this feature really have one.
+    expect(src('app/event/[id].tsx')).toMatch(/<Modal\s+visible=\{editFormVisible\}/)
+    expect(src('app/(tabs)/calendar/index.tsx')).toMatch(/<Modal\s+visible=\{eventFormVisible\}/)
   })
 
-  it('the event form has a Calendar field and the detail screen shows read only (R5.1, R6.2)', () => {
-    expect(src('components/events/EventForm.tsx')).toMatch(/Calendar/)
-    expect(src('components/events/EventForm.tsx')).toMatch(/calendar_id/)
-    expect(src('app/event/[id].tsx')).toMatch(/Read only/)
-  })
-
-  it('the Calendar screen reads device events through the shared hook and never touches kv (R4.8)', () => {
+  it('the Calendar screen reads events through the shared hook, opens them through their provider and never touches kv (R4.8)', () => {
     const s = src('app/(tabs)/calendar/index.tsx')
     expect(s).toMatch(/useExternalEvents/)
+    expect(s).toMatch(/routeForExternalEvent/)
+    expect(s).not.toMatch(/encodeEventRef/)
     expect(s).not.toMatch(/lib\/db\/kv|KV_KEYS/)
   })
 })

@@ -7,7 +7,7 @@ vi.mock('expo-router', () => ({ useFocusEffect: () => {} }))
 vi.mock('../../contexts/HouseholdContext', () => ({ useHousehold: () => ({}) }))
 vi.mock('../db/client', () => ({ getDb: async () => ({}) }))
 vi.mock('../db/kv', () => ({ KV_KEYS: {}, kvGet: async () => null, kvSet: async () => {} }))
-const { EXTERNAL_PROVIDERS, listExternalEvents, useExternalEvents } = await import('./providers')
+const { EXTERNAL_PROVIDERS, listExternalEvents, routeForExternalEvent, useExternalEvents } = await import('./providers')
 
 describe('provider registry (the shared seam)', () => {
   it('is an array that holds the device provider', () => {
@@ -28,5 +28,47 @@ describe('provider registry (the shared seam)', () => {
   it('lists nothing from an empty registry', async () => {
     const range = { start: new Date('2026-12-01T00:00:00Z'), end: new Date('2026-12-02T00:00:00Z') }
     expect(await listExternalEvents(range, [])).toEqual([])
+  })
+})
+
+describe('opening an event goes through its own provider (finding 8)', () => {
+  const event = (over: Record<string, unknown> = {}) =>
+    ({
+      key: 'k',
+      sourceKind: 'ics',
+      sourceId: 's',
+      sourceName: 'Subscribed',
+      eventId: 'a/b:c',
+      title: 'T',
+      start: new Date('2026-12-02T10:00:00Z'),
+      end: new Date('2026-12-02T11:00:00Z'),
+      allDay: false,
+      location: null,
+      notes: null,
+      color: null,
+      memberIds: [],
+      readOnly: true,
+      ...over,
+    }) as never
+
+  it('uses the routeFor of the provider of the event kind', () => {
+    const ics = { kind: 'ics' as const, list: async () => [], routeFor: (e: { eventId: string }) => `/ics/${e.eventId}` }
+    const dev = { kind: 'device' as const, list: async () => [], routeFor: () => '/event/device' }
+    expect(routeForExternalEvent(event(), [dev, ics])).toBe('/ics/a/b:c')
+    expect(routeForExternalEvent(event({ sourceKind: 'device' }), [dev, ics])).toBe('/event/device')
+  })
+
+  it('has no route when the provider has none or is not registered', () => {
+    expect(routeForExternalEvent(event(), [{ kind: 'ics', list: async () => [] }])).toBeNull()
+    expect(routeForExternalEvent(event(), [])).toBeNull()
+  })
+
+  it('the device provider opens the shared event detail with an encoded reference', () => {
+    const device = EXTERNAL_PROVIDERS.find((p) => p.kind === 'device')!
+    const route = device.routeFor!(event({ sourceKind: 'device', eventId: 'ev:1/x' }))
+    expect(route.startsWith('/event/')).toBe(true)
+    const ref = decodeURIComponent(route.slice('/event/'.length))
+    expect(ref.startsWith('ek:')).toBe(true)
+    expect(JSON.parse(ref.slice(3))).toEqual({ e: 'ev:1/x', s: '2026-12-02T10:00:00.000Z' })
   })
 })

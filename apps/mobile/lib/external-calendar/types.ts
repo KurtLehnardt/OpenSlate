@@ -31,4 +31,11 @@ export interface ExternalEvent {
 export interface ExternalEventProvider {
   kind: ExternalSourceKind
   list(range: { start: Date; end: Date }): Promise<ExternalEvent[]>
+  /**
+   * The route of the screen that shows `event` (for example `/event/...`). The
+   * calendar views open it when the event is tapped, so a view never needs to
+   * know how a source names its events. A provider without one has events the
+   * views show but do not open.
+   */
+  routeFor?(event: ExternalEvent): string
 }

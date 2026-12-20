@@ -14,6 +14,11 @@ export function externalEventsKey(range: { start: Date; end: Date }): [string, n
   return [EXTERNAL_EVENTS_KEY, range.start.getTime(), range.end.getTime()]
 }
 
+/** One provider's query for `range`. It sits under `externalEventsKey(range)`, so refetching that refetches every provider. */
+export function providerEventsKey(range: { start: Date; end: Date }, kind: string): [string, number, number, string] {
+  return [EXTERNAL_EVENTS_KEY, range.start.getTime(), range.end.getTime(), kind]
+}
+
 /** True when an AppState change brings the app back to the foreground. */
 export function isForegroundTransition(previous: string, next: string): boolean {
   return previous !== 'active' && next === 'active'
