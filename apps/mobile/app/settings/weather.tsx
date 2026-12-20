@@ -1,14 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ActivityIndicator, Alert, Linking, ScrollView, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native'
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from 'react-native'
 import { useQueryClient } from '@tanstack/react-query'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
+import { openLink } from '../../components/weather/openLink'
 import { getWeatherClient } from '../../components/weather/weatherRuntime'
 import { useAdminGate } from '../../hooks/useAdminGate'
 import { WEATHER_KEY, useWeather } from '../../hooks/useWeather'
 import { getDb } from '../../lib/db/client'
 import { logError } from '../../lib/logger'
 import { requireAdminAccess } from '../../lib/pin-guard'
-import { ATTRIBUTION_TEXT, ATTRIBUTION_URL, LICENCE_NAME, LICENCE_URL } from '../../lib/weather/attribution'
+import { ATTRIBUTION_CHANGES, ATTRIBUTION_TEXT, ATTRIBUTION_URL, LICENCE_NAME, LICENCE_URL } from '../../lib/weather/attribution'
 import type { Place } from '../../lib/weather/place'
 import { saveWeatherSettings, type WeatherSettings } from '../../lib/weather/settings'
 import type { TempUnit } from '../../lib/weather/units'
@@ -63,15 +64,23 @@ export default function WeatherSettingsScreen() {
     abortRef.current = abort
     setSearching(true)
     setSearchError(null)
-    const r = await getWeatherClient().searchPlaces(query, { signal: abort.signal })
-    if (abort.signal.aborted) return
-    setSearching(false)
-    if (r.ok) {
-      setResults(r.places)
-      if (r.places.length === 0) setSearchError('No place found. Try the town name with its region, or a postal code.')
-    } else {
+    try {
+      const r = await getWeatherClient().searchPlaces(query, { signal: abort.signal })
+      if (abort.signal.aborted) return
+      if (r.ok) {
+        setResults(r.places)
+        if (r.places.length === 0) setSearchError('No place found. Try the town name with its region, or a postal code.')
+      } else {
+        setResults(null)
+        setSearchError(r.message)
+      }
+    } catch (err) {
+      logError('weather', err, { op: 'search' })
       setResults(null)
-      setSearchError(r.message)
+      setSearchError('The search did not work. Try again.')
+    } finally {
+      // Only the latest search owns the spinner: an older one that was cancelled must not switch it off.
+      if (abortRef.current === abort) setSearching(false)
     }
   }, [query])
 
@@ -170,12 +179,13 @@ export default function WeatherSettingsScreen() {
       </View>
 
       <View style={styles.section}>
-        <TouchableOpacity style={styles.link} onPress={() => void Linking.openURL(ATTRIBUTION_URL)} accessibilityRole="link" accessibilityLabel={`${ATTRIBUTION_TEXT}. Opens open-meteo.com`}>
+        <TouchableOpacity style={styles.link} onPress={() => openLink(ATTRIBUTION_URL)} accessibilityRole="link" accessibilityLabel={`${ATTRIBUTION_TEXT}. Opens open-meteo.com`}>
           <Text style={[styles.linkText, { color: accent }]}>{ATTRIBUTION_TEXT}</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={styles.link} onPress={() => void Linking.openURL(LICENCE_URL)} accessibilityRole="link" accessibilityLabel={`Data licence ${LICENCE_NAME}. Opens the licence`}>
+        <TouchableOpacity style={styles.link} onPress={() => openLink(LICENCE_URL)} accessibilityRole="link" accessibilityLabel={`Data licence ${LICENCE_NAME}. Opens the licence`}>
           <Text style={[styles.linkText, { color: accent }]}>Data licence: {LICENCE_NAME}</Text>
         </TouchableOpacity>
+        <Text style={styles.hint}>{ATTRIBUTION_CHANGES}</Text>
       </View>
     </ScrollView>
   )

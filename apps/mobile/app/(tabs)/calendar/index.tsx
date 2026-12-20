@@ -45,6 +45,13 @@ import {
 
 type CalendarViewType = 'month' | 'week' | 'day' | 'schedule'
 
+/**
+ * The calendar is at least this wide for the weather chip to fit beside the centred 480pt view switcher
+ * (480 plus a chip of up to about 140pt and its 12pt edge gap on both sides, so the switcher stays centred).
+ * Narrower, the chip has a row of its own.
+ */
+const WEATHER_INLINE_MIN_WIDTH = 800
+
 const VIEW_TABS: { key: CalendarViewType; label: string }[] = [
   { key: 'month', label: 'Month' },
   { key: 'week', label: 'Week' },
@@ -84,6 +91,7 @@ export default function CalendarScreen() {
   const styles = useMemo(() => makeStyles(colors), [colors])
   const { breakpoint: bp } = useBreakpoint()
   const [calendarWidth, onCalendarLayout] = useLayoutWidth()
+  const weatherInline = calendarWidth >= WEATHER_INLINE_MIN_WIDTH
 
   const weather = useWeather()
   const [viewType, setViewType] = useState<CalendarViewType>('month')
@@ -293,25 +301,38 @@ export default function CalendarScreen() {
   return (
     <SafeAreaView style={{ flex: 1 }} edges={['top']}>
     <View style={styles.container}>
-      {/* View Switcher, capped at 480pt and centred on wide screens */}
+      {/* View Switcher, capped at 480pt and centred. The weather chip sits at the right edge when
+          there is room for it on both sides of the switcher, and on a row of its own below when
+          there is not, so the switcher stays centred (and "Schedule" unclipped) either way. */}
       <View style={styles.viewSwitcherBar}>
-      <View style={styles.viewSwitcher}>
-        {VIEW_TABS.map((tab) => (
-          <TouchableOpacity
-            key={tab.key}
-            style={[styles.viewTab, viewType === tab.key && { backgroundColor: accent }]}
-            onPress={() => setViewType(tab.key)}
-            accessibilityLabel={`${tab.label} view`}
-            accessibilityRole="button"
-            accessibilityState={{ selected: viewType === tab.key }}
-          >
-            <Text style={[styles.viewTabText, viewType === tab.key && [styles.viewTabTextActive, { color: colors.textOnAccent }]]}>
-              {tab.label}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </View>
-      <WeatherChip />
+        <View style={styles.viewSwitcherRow}>
+          <View style={styles.viewSwitcher}>
+            {VIEW_TABS.map((tab) => (
+              <TouchableOpacity
+                key={tab.key}
+                style={[styles.viewTab, viewType === tab.key && { backgroundColor: accent }]}
+                onPress={() => setViewType(tab.key)}
+                accessibilityLabel={`${tab.label} view`}
+                accessibilityRole="button"
+                accessibilityState={{ selected: viewType === tab.key }}
+              >
+                <Text style={[styles.viewTabText, viewType === tab.key && [styles.viewTabTextActive, { color: colors.textOnAccent }]]}>
+                  {tab.label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          {weatherInline && (
+            <View style={styles.weatherSlot} pointerEvents="box-none">
+              <WeatherChip />
+            </View>
+          )}
+        </View>
+        {!weatherInline && (
+          <View style={styles.weatherRow}>
+            <WeatherChip />
+          </View>
+        )}
       </View>
 
       {/* Member filter chips: All plus each active member; several can be on. */}
@@ -455,12 +476,25 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     backgroundColor: colors.surface,
   },
   viewSwitcherBar: {
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  viewSwitcherRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  // The chip is at the right edge of the row without taking part in the row's layout, so the switcher stays centred.
+  weatherSlot: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    right: 12,
+    justifyContent: 'center',
+  },
+  weatherRow: {
+    alignItems: 'flex-end',
     paddingRight: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.border,
   },
   viewSwitcher: {
     flexDirection: 'row',
