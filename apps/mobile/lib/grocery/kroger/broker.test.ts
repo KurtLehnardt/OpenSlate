@@ -132,7 +132,16 @@ describe('M4: the refresh through the token server', () => {
 
 describe('the token server fetch is pinned to the token route, POST only', () => {
   const URL_ = 'https://broker.example.test/api/grocery/kroger/token'
-  const init = (method: 'GET' | 'POST' | 'PUT') => ({ method, headers: {}, redirect: 'manual' as const, credentials: 'omit' as const, signal: new AbortController().signal })
+  const REFRESH_BODY = JSON.stringify({ grant_type: 'refresh_token', refresh_token: 'fake-refresh-token-bbbb' })
+  // null sends no body at all.
+  const init = (method: 'GET' | 'POST' | 'PUT', body: string | null = REFRESH_BODY) => ({
+    method,
+    headers: {},
+    body: body ?? undefined,
+    redirect: 'manual' as const,
+    credentials: 'omit' as const,
+    signal: new AbortController().signal,
+  })
   const recorder = () => {
     const calls: string[] = []
     const raw: KrogerFetch = async (u) => (calls.push(u), { status: 200, text: async () => '' })
@@ -165,6 +174,33 @@ describe('the token server fetch is pinned to the token route, POST only', () =>
   it.each(['GET', 'PUT'] as const)('refuses %s to the token route', async (m) => {
     const r = recorder()
     await expect(r.f(URL_, init(m))).rejects.toMatchObject({ code: 'refused' })
+    expect(r.calls).toHaveLength(0)
+  })
+
+  it('lets each of the two token bodies through', async () => {
+    const r = recorder()
+    for (const body of [REFRESH_BODY, JSON.stringify({ grant_type: 'authorization_code', code: 'AUTHCODE1', code_verifier: 'v'.repeat(64) })]) {
+      expect((await r.f(URL_, init('POST', body))).status).toBe(200)
+    }
+    expect(r.calls).toHaveLength(2)
+  })
+
+  it.each([
+    ['cart lines', JSON.stringify({ items: [{ upc: '0001111041700', quantity: 2, modality: 'PICKUP' }] })],
+    ['search terms', JSON.stringify({ terms: ['milk', 'eggs'], locationId: '01400943' })],
+    ['a refresh with a list item added', JSON.stringify({ grant_type: 'refresh_token', refresh_token: 'fake-refresh-token-bbbb', item: 'milk' })],
+    ['a code exchange with the store added', JSON.stringify({ grant_type: 'authorization_code', code: 'AUTHCODE1', code_verifier: 'v'.repeat(64), locationId: '01400943' })],
+    ['a code exchange without its verifier', JSON.stringify({ grant_type: 'authorization_code', code: 'AUTHCODE1' })],
+    ['client credentials', JSON.stringify({ grant_type: 'client_credentials' })],
+    ['a refresh token that is not a string', JSON.stringify({ grant_type: 'refresh_token', refresh_token: ['milk', 'eggs'] })],
+    ['a grant name from the prototype', JSON.stringify({ grant_type: 'toString', refresh_token: 'x' })],
+    ['an array', JSON.stringify([{ grant_type: 'refresh_token', refresh_token: 'x' }])],
+    ['form encoding', 'grant_type=refresh_token&refresh_token=x'],
+    ['plain text', 'milk, eggs, bread'],
+    ['no body', null],
+  ])('refuses %s to the token route before any request', async (_name, body) => {
+    const r = recorder()
+    await expect(r.f(URL_, init('POST', body))).rejects.toMatchObject({ code: 'refused' })
     expect(r.calls).toHaveLength(0)
   })
 

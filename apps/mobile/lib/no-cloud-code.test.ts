@@ -209,7 +209,9 @@ describe('the scanner catches cloud code that comes back (mutation tests)', () =
  *     never to call;
  *   - nothing under lib/grocery/kroger may call fetch itself: the fetch is injected, and bound in
  *     components/grocery/krogerRuntime.ts.
- * Test files and test fixtures are not scanned (they may name hosts to prove a refusal).
+ * Test files and test fixtures are not scanned (they may name hosts to prove a refusal). A file in a
+ * testing/ folder counts as a fixture only while no app code imports it (directly or through other
+ * files) and it is not under app/ (where expo-router makes every file a screen).
  */
 const KROGER_API_FILES = new Set(['lib/grocery/kroger/oauth.ts'])
 const KROGER_LINK_FILES = new Set(['lib/grocery/kroger/links.ts', 'lib/grocery/kroger/image-url.ts'])
@@ -217,8 +219,34 @@ const KROGER_FETCH_BINDING = 'components/grocery/krogerRuntime.ts'
 const KROGER_API_HOST = /\bapi(?:-ce)?\.kroger\.com\b/i
 const KROGER_URL = /\bhttps?:\/\/(?:[a-z0-9-]+\.)*kroger\.com\b/i
 
-function isScannedKrogerFile(file: string): boolean {
-  return !/\.test\.(ts|tsx)$/.test(file) && !file.includes('/testing/')
+const isTestFile = (file: string) => /\.test\.(ts|tsx)$/.test(file)
+const inTestingDir = (file: string) => file.split('/').slice(0, -1).includes('testing')
+
+/** Every file app code can reach through relative imports, starting from the files that are neither tests nor in a testing/ folder. */
+const reachableCache = new WeakMap<Files, Set<string>>()
+function reachableFromApp(files: Files): Set<string> {
+  const cached = reachableCache.get(files)
+  if (cached) return cached
+  const seen = new Set(Object.keys(files).filter((f) => !isTestFile(f) && !inTestingDir(f)))
+  const queue = [...seen]
+  while (queue.length > 0) {
+    const file = queue.pop() as string
+    for (const spec of specsOf(files[file])) {
+      const target = spec.startsWith('.') ? resolveInTree(files, file, spec) : null
+      if (target && target in files && !isTestFile(target) && !seen.has(target)) {
+        seen.add(target)
+        queue.push(target)
+      }
+    }
+  }
+  reachableCache.set(files, seen)
+  return seen
+}
+
+function isScannedKrogerFile(file: string, files: Files): boolean {
+  if (isTestFile(file)) return false
+  if (!inTestingDir(file) || file.startsWith('app/')) return true
+  return reachableFromApp(files).has(file)
 }
 
 function stripComments(text: string): string {
@@ -229,7 +257,7 @@ function stripComments(text: string): string {
 export function scanKroger(files: Files): string[] {
   const problems: string[] = []
   for (const [file, raw] of Object.entries(files)) {
-    if (!isScannedKrogerFile(file)) continue
+    if (!isScannedKrogerFile(file, files)) continue
     const text = stripComments(raw)
     if (KROGER_API_HOST.test(text) && !KROGER_API_FILES.has(file)) problems.push(`${file} names the Kroger API host; only oauth.ts (the origin constant) may`)
     if (KROGER_URL.test(text) && !KROGER_API_FILES.has(file) && !KROGER_LINK_FILES.has(file)) {
@@ -316,9 +344,11 @@ describe('the Kroger network allowance', () => {
  *     token server fetch reaches only the token route, with POST only;
  *   - anywhere in the app, guardFetch's second argument is KROGER_API_ORIGIN and guardExactPost's is
  *     BROKER_TOKEN_URL, and neither is passed around as a value;
- *   - only app/settings/grocery.tsx may name krogerBroker (the runtime defines it), and no file
- *     imports krogerRuntime.ts as a namespace, with require, or dynamically, so the token server
- *     fetch cannot be reached from a screen that holds list data.
+ *   - only app/settings/grocery.tsx may name krogerBroker (the runtime defines it), no file hands it
+ *     on under another name (an aliased re-export, an exported copy, a default export or an
+ *     `export *` of the runtime), and no file imports krogerRuntime.ts as a namespace, with
+ *     require, or dynamically, so the token server fetch cannot be reached from a screen that holds
+ *     list data.
  */
 const BROKER_FILE = 'lib/grocery/kroger/broker.ts'
 const BROKER_IMPORTERS = new Set(['lib/grocery/kroger/connect.ts', 'lib/grocery/kroger/client.ts', KROGER_FETCH_BINDING])
@@ -354,11 +384,45 @@ function guardProblems(file: string, text: string): string[] {
   return out
 }
 
+/** Every way a file hands krogerBroker on under another name, which would let files that never name it use it. */
+function brokerRenameProblems(files: Files, file: string, text: string): string[] {
+  const out: string[] = []
+  // The local names krogerBroker has in this file: its own, import aliases and plain copies.
+  const names = new Set(['krogerBroker'])
+  for (let grew = true; grew; ) {
+    grew = false
+    const alt = [...names].join('|')
+    const found = [
+      ...text.matchAll(new RegExp(`\\b(?:${alt})\\s+as\\s+(\\w+)`, 'g')),
+      ...text.matchAll(new RegExp(`\\b(?:const|let|var)\\s+(\\w+)\\s*(?::[^=]*)?=\\s*(?:${alt})\\s*(?:[;\\n]|$)`, 'g')),
+    ].map((m) => m[1])
+    for (const n of found) {
+      if (names.has(n)) continue
+      names.add(n)
+      grew = true
+    }
+  }
+  for (const m of text.matchAll(/\bexport\s*(?:type\s*)?\{([^}]*)\}/g)) {
+    for (const part of m[1].split(',')) {
+      const [local, exported] = part.trim().split(/\s+as\s+/)
+      if (local && names.has(local) && (exported ?? local) !== 'krogerBroker') out.push(`${file} exports krogerBroker as ${exported ?? local}`)
+    }
+  }
+  for (const m of text.matchAll(/\bexport\s+(?:const|let|var)\s+(\w+)\s*(?::[^=]*)?=\s*(\w+)\s*(?:[;\n]|$)/g)) {
+    if (names.has(m[2]) && m[1] !== 'krogerBroker') out.push(`${file} exports krogerBroker as ${m[1]}`)
+  }
+  for (const m of text.matchAll(/\bexport\s+default\s+(\w+)/g)) if (names.has(m[1])) out.push(`${file} exports krogerBroker as its default`)
+  for (const m of text.matchAll(/\bexport\s*\*\s*(?:as\s+\w+\s*)?from\s*['"`]([^'"`]+)['"`]/g)) {
+    if (m[1].startsWith('.') && resolveInTree(files, file, m[1]) === KROGER_FETCH_BINDING) out.push(`${file} re-exports all of ${KROGER_FETCH_BINDING}`)
+  }
+  return out
+}
+
 /** Every token server rule broken in the given source files. Empty means clean. */
 export function scanBroker(files: Files): string[] {
   const problems: string[] = []
   for (const [file, raw] of Object.entries(files)) {
-    if (!isScannedKrogerFile(file)) continue
+    if (!isScannedKrogerFile(file, files)) continue
     const text = stripComments(raw)
     if (file !== BROKER_FILE && BROKER_NAMES.test(text)) problems.push(`${file} names the token server or its variables; only ${BROKER_FILE} may`)
     if (file !== BROKER_FILE && !BROKER_IMPORTERS.has(file)) {
@@ -368,6 +432,7 @@ export function scanBroker(files: Files): string[] {
     }
     problems.push(...guardProblems(file, text))
     if (!KROGER_BROKER_USERS.has(file) && /\bkrogerBroker\b/.test(text)) problems.push(`${file} uses krogerBroker; only app/settings/grocery.tsx may`)
+    problems.push(...brokerRenameProblems(files, file, text))
     const indirect = [
       ...text.matchAll(/import\s*\*\s*as\s+\w+\s+from\s*['"`]([^'"`]+)['"`]/g),
       ...text.matchAll(/\b(?:require|import)\s*\(\s*['"`]([^'"`]+)['"`]/g),
@@ -486,6 +551,38 @@ describe('the token server allowance (Sign in with Kroger)', () => {
       const binding = tree[KROGER_FETCH_BINDING]
       expect(binding).toContain(from)
       expect(scanBroker(withFile(KROGER_FETCH_BINDING, binding.replace(from, to))).join('\n')).toContain(KROGER_FETCH_BINDING)
+    })
+
+    it.each([
+      ['the runtime re-exports krogerBroker under another name', KROGER_FETCH_BINDING, 'export { krogerBroker as tokenServer }'],
+      ['the runtime exports a copy of krogerBroker', KROGER_FETCH_BINDING, 'export const tokenServer = krogerBroker'],
+      ['the settings screen re-exports it renamed from the runtime', 'app/settings/grocery.tsx', "export { krogerBroker as tokenServer } from '../../components/grocery/krogerRuntime'"],
+      ['the settings screen exports it as its default', 'app/settings/grocery.tsx', 'export default krogerBroker'],
+      ['the settings screen exports a plain copy', 'app/settings/grocery.tsx', 'const t = krogerBroker\nexport { t }'],
+      ['the settings screen exports an import alias', 'app/settings/grocery.tsx', "import { krogerBroker as b } from '../../components/grocery/krogerRuntime'\nexport const x = b"],
+      ['another file re-exports the whole runtime', 'lib/lists/sync.ts', "export * from '../../components/grocery/krogerRuntime'"],
+      ['another file re-exports the runtime as a namespace', 'lib/lists/sync.ts', "export * as rt from '../../components/grocery/krogerRuntime'"],
+    ])('fails when %s', (_name, path, text) => {
+      expect(scanBroker(withFile(path, `${tree[path] ?? ''}\n${text}\n`)).join('\n')).toContain(path)
+    })
+
+    it('scans a file in a testing/ folder once app code imports it, and every file under app/', () => {
+      const leak = 'lib/grocery/kroger/testing/leak.ts'
+      const files = {
+        ...withFile(leak, "export const u = 'https://api.kroger.com/v1/cart/add'\nexport { krogerBroker as tokenServer } from '../../../../components/grocery/krogerRuntime'"),
+      }
+      // A fixture nothing in the app imports is still not scanned.
+      expect(scanKroger(files)).toEqual([])
+      expect(scanBroker(files)).toEqual([])
+      const imported = { ...files, 'lib/grocery/kroger/client.ts': `${tree['lib/grocery/kroger/client.ts']}\nimport { u } from './testing/leak'\n` }
+      expect(scanKroger(imported).join('\n')).toContain(leak)
+      expect(scanBroker(imported).join('\n')).toContain(leak)
+      // Imported through another testing/ file still counts.
+      const hop = 'lib/grocery/kroger/testing/hop.ts'
+      const chained = { ...files, [hop]: "export { u } from './leak'", 'lib/grocery/kroger/client.ts': `${tree['lib/grocery/kroger/client.ts']}\nimport { u } from './testing/hop'\n` }
+      expect(scanKroger(chained).join('\n')).toContain(leak)
+      // A screen in a testing/ folder under app/ is a real screen.
+      expect(scanBroker(withFile('app/testing/leak.tsx', "import { krogerBroker } from '../../components/grocery/krogerRuntime'\nexport const x = krogerBroker")).join('\n')).toContain('app/testing/leak.tsx')
     })
 
     it('allows the three importers, comments and test files', () => {
