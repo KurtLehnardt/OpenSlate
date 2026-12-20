@@ -349,15 +349,9 @@ export default function TasksScreen() {
       >
       <MemberProgress progress={progress} paddingHorizontal={padding} />
 
-      {/* Filter bar: scrolls sideways when the categories outgrow the width. */}
-      <View style={styles.filterBarWrap}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={[styles.filterBar, { paddingHorizontal: padding }]}
-          accessibilityRole="tablist"
-        >
-          {/* Now / Show all (issue #245): what is due in the current block, or every task. */}
+      {/* Now / Show all (issue #245): its own control group, apart from the filter chips' tablist. */}
+      <View style={[styles.filterBarWrap, styles.scopeRow, { paddingHorizontal: padding }]}>
+        <View style={styles.scopeGroup} accessibilityRole="tablist" accessibilityLabel="Tasks to show">
           {(['now', 'all'] as const).map((s) => (
             <TouchableOpacity
               key={`scope-${s}`}
@@ -376,7 +370,18 @@ export default function TasksScreen() {
               </Text>
             </TouchableOpacity>
           ))}
-          <View style={styles.filterDivider} accessible={false} />
+        </View>
+      </View>
+
+      {/* Filter bar: scrolls sideways when the categories outgrow the width. */}
+      <View style={styles.filterBarWrap}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={[styles.filterBar, { paddingHorizontal: padding }]}
+          accessibilityRole="tablist"
+          accessibilityLabel="Filter tasks"
+        >
           <TouchableOpacity
             style={[styles.filterChip, filter === 'mine' && { backgroundColor: accent }]}
             onPress={() => setFilterState((s) => selectFilter(s, 'mine'))}
@@ -580,11 +585,13 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
-  filterDivider: {
-    width: 1,
-    alignSelf: 'stretch',
-    marginVertical: 6,
-    backgroundColor: colors.border,
+  scopeRow: {
+    borderBottomWidth: 0,
+    paddingTop: 12,
+  },
+  scopeGroup: {
+    flexDirection: 'row',
+    gap: 8,
   },
   singleCell: {
     flex: 1,

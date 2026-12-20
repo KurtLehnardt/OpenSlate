@@ -136,8 +136,8 @@ export function toggleWeekday(days: readonly WeekdayCode[], code: WeekdayCode): 
 
 const isRepeating = (form: ScheduleForm) => form.repeat !== 'none'
 
-/** Why the schedule cannot be saved, or null. */
-export function scheduleProblem(form: ScheduleForm): string | null {
+/** Why the schedule cannot be saved, or null. `today` is the household's today (the start of a repeat without a date). */
+export function scheduleProblem(form: ScheduleForm, today?: string): string | null {
   if (form.dueDate && !isDateKey(form.dueDate)) return 'Pick a valid date.'
   if (form.type === 'chore' && form.dueTime && parseHHmm(form.dueTime) === null) return 'Pick a valid time.'
   if (form.repeat === 'weekdays' && form.weekdays.length === 0) return 'Pick at least one day.'
@@ -146,7 +146,9 @@ export function scheduleProblem(form: ScheduleForm): string | null {
   }
   if (isRepeating(form) && form.endDate) {
     if (!isDateKey(form.endDate)) return 'Pick a valid end date.'
-    if (form.dueDate && form.endDate < form.dueDate) return 'The repeat cannot end before it starts.'
+    // A repeat without a date starts today (scheduleFields), so it cannot end before today either.
+    const start = form.dueDate || today
+    if (start && form.endDate < start) return 'The repeat cannot end before it starts.'
   }
   return null
 }

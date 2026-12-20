@@ -93,7 +93,7 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
       chosen = commit.selected[0] ?? category;
     }
 
-    const problem = scheduleProblem(schedule);
+    const problem = scheduleProblem(schedule, today);
     if (problem) {
       Alert.alert('Check the schedule', problem);
       return;

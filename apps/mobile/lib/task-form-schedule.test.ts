@@ -98,6 +98,16 @@ describe('problems and notes', () => {
     expect(scheduleProblem(form({ repeat: 'daily', dueDate: '2026-12-20', endDate: '2026-12-20' }))).toBeNull()
   })
 
+  it('refuses an end date before today when the repeat has no date (review L8)', () => {
+    const weekly = form({ repeat: 'weekly', endDate: '2026-12-10' })
+    expect(scheduleProblem(weekly, TODAY)).toMatch(/cannot end before/)
+    // Without today the check has nothing to compare with.
+    expect(scheduleProblem(weekly)).toBeNull()
+    expect(scheduleProblem(form({ repeat: 'daily', endDate: TODAY }), TODAY)).toBeNull()
+    // A date still wins over today.
+    expect(scheduleProblem(form({ repeat: 'weekly', dueDate: '2026-12-01', endDate: '2026-12-10' }), TODAY)).toBeNull()
+  })
+
   it('notes a monthly repeat on a day some months lack, and names the weekly day', () => {
     expect(scheduleNote(form({ repeat: 'monthly', dueDate: '2027-01-31' }), TODAY)).toMatch(/day 31/)
     expect(scheduleNote(form({ repeat: 'monthly', dueDate: '2027-01-15' }), TODAY)).toBeNull()
