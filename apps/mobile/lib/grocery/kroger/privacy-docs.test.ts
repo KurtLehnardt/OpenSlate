@@ -15,14 +15,14 @@ describe('privacy documents cover the Kroger Labs feature', () => {
   it('keeps what the Calendar sync change (#259) added, next to the Kroger text', () => {
     expect(policy).toMatch(/\*\*Calendars\.\*\* Calendar data is read and written on this device only/)
     expect(policy).toMatch(/- \[x\] Calendar sync with the iPad's own calendars/)
-    expect(policy).toMatch(/- \[ \] Calendar sync by network \(ICS subscriptions/)
+    expect(policy).toMatch(/- \[ \] Any new network calendar feature/)
     expect(policy).toMatch(/- \[x\] Kroger \(Labs, bring your own credentials\)/)
     expect(policy).toMatch(/\| 2026-12-12 \|[^\n]*videos/)
-    // The "not in this version" list names both the calendar subscriptions and the grocery providers beyond Kroger.
-    expect(policy).toMatch(/Calendar subscriptions by web address \(ICS/)
+    // Calendar subscriptions shipped, so the "not in this version" list keeps only the sign-in to a calendar service and the grocery providers beyond Kroger.
+    expect(policy).toMatch(/Sign-in to a calendar service/)
     expect(policy).toMatch(/Grocery and delivery providers other than Kroger/)
     const safety = read('apps/mobile/store/data-safety.md')
-    expect(safety).toMatch(/calendar subscriptions by web address \(ICS\)/)
+    expect(safety).toMatch(/sign-in to a calendar service/)
     expect(safety).toMatch(/grocery or delivery providers other than the Kroger Labs feature/)
   })
 

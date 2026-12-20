@@ -8,12 +8,18 @@
  *
  * Rows are the raw SQLite rows (booleans as 0/1, JSON columns as TEXT), so a
  * restore writes back exactly what was read. schemaVersion is the backup's
- * format number: the schema version that wrote it (7 since
- * task_completions.completed_by). An older backup is upgraded step by step
+ * format number: the schema version that wrote it (8 since the calendar
+ * subscriptions, ics_subscriptions). An older backup is upgraded step by step
  * (BACKUP_UPGRADES); a newer one is refused before anything is changed.
  *
  * What is NOT in a backup:
  *   - change_log: it is this device's pending-sync state, not user data.
+ *   - ics_feed_cache (v8): the downloaded text of each calendar subscription. It
+ *     is derived data (up to 5 MB per feed) that is downloaded again, and it is
+ *     deleted with its subscription, so a restore leaves no cached feed behind.
+ *     The subscriptions themselves ARE in a backup, with their addresses: an
+ *     address may be a secret ("secret address in iCal format"), so the backup
+ *     file must be kept private like the rest of it (see PRIVACY.md).
  *   - notification_prefs: device-only settings (whether THIS iPad reminds,
  *     its quiet hours); a restore keeps the device's own row.
  *   - Photo and video FILES (albums and media, v5). A backup carries the media
@@ -81,6 +87,8 @@ import type { Driver, SqlParams, SqlValue } from './driver'
 import { KV_KEYS, ensureFreshInstallSecureReset } from './kv'
 import { LOCAL_TOUCHED_TABLES, SCHEMA_VERSION, SYNCED_TABLES, v6SourceFromDescription } from './migrations'
 import { isStorableSourceUrl, MAX_SOURCE_URL_CHARS } from '../recipe-source-url'
+import { isStorableFeedUrl } from '../external-calendar/ics/url'
+import { MAX_ICS_SUBSCRIPTIONS } from './repos/ics-subscriptions'
 
 export const BACKUP_FORMAT = 'openslate-backup'
 
@@ -99,8 +107,12 @@ export const BACKUP_FORMAT = 'openslate-backup'
 export const BACKUP_TABLES = SYNCED_TABLES
 export type BackupTable = (typeof BACKUP_TABLES)[number]
 
-/** Device-only tables: never in a backup, kept by a restore, wiped by eraseAll. */
-export const DEVICE_ONLY_TABLES = LOCAL_TOUCHED_TABLES
+/**
+ * Device-only tables: never in a backup, kept by a restore, wiped by eraseAll.
+ * ics_feed_cache holds the downloaded copy of each subscribed calendar and its update status (last success, last error, validators),
+ * so after a restore every subscription reads "Not updated yet" until it is refreshed.
+ */
+export const DEVICE_ONLY_TABLES = [...LOCAL_TOUCHED_TABLES, 'ics_feed_cache'] as const
 
 /** kv keys that travel with a backup. See the header comment. */
 export const BACKUP_KV_KEYS = [
@@ -212,6 +224,10 @@ export const BACKUP_UPGRADES: Readonly<Record<number, (tables: Record<string, un
   // recorded, so every completion restores with NULL: no guess, exactly what
   // the v7 migration leaves on an upgraded device.
   7: (tables) => withCompletedByNull(tables),
+  // v8 added ics_subscriptions (calendar subscriptions). A v1-v7 backup has no
+  // such table, so it restores with none, which is what that data means (the
+  // app could not subscribe yet). Nothing to rewrite.
+  8: (tables) => tables,
 }
 
 /**
@@ -521,6 +537,8 @@ const FREE_TEXT_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   pantry_items: ['name', 'quantity', 'unit', 'category'],
   albums: ['title'],
   media: ['caption'],
+  // The address, colour and members are not free text: a NUL there refuses the backup.
+  ics_subscriptions: ['name'],
 }
 
 /** Storage-class check against the column's declared type. `onStrip` is told about each NUL-stripped value. */
@@ -581,6 +599,28 @@ function checkSemantics(table: string, row: BackupRow): void {
       throw damaged(`a recipe source link is longer than ${MAX_SOURCE_URL_CHARS} characters`)
     }
     if (!isStorableSourceUrl(row.source_url)) throw damaged('a recipe has an invalid source link')
+  }
+  if (table === 'ics_subscriptions') {
+    // The schema CHECKs these too; the checks here give a plain message. The
+    // address is never put into a message.
+    if (has(row, 'url') && !isStorableFeedUrl(row.url)) throw damaged('a calendar subscription has an invalid address')
+    if (has(row, 'name') && (typeof row.name !== 'string' || row.name.length < 1 || row.name.length > 100)) {
+      throw damaged('a calendar subscription has an invalid name')
+    }
+    if (has(row, 'color') && (typeof row.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(row.color))) {
+      throw damaged('a calendar subscription has an invalid colour')
+    }
+    if (has(row, 'member_ids') && row.member_ids !== null) {
+      let list: unknown
+      try {
+        list = JSON.parse(row.member_ids as string)
+      } catch {
+        list = null
+      }
+      if (!Array.isArray(list) || list.length > 100 || !list.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 100)) {
+        throw damaged('a calendar subscription has invalid members')
+      }
+    }
   }
   if (table === 'lists' && has(row, 'list_type') && !isListType(row.list_type)) {
     throw damaged('a list has an unknown type')
@@ -742,6 +782,9 @@ export async function validateBackup(d: Driver, input: unknown): Promise<Validat
     const ownLimit = isJoin ? MAX_JOIN_ROWS_PER_TABLE : table === 'media' ? MAX_MEDIA_ROWS : null
     if (src.length > (ownLimit ?? MAX_ROWS_PER_TABLE)) {
       throw new BackupError(`This backup has too many ${table} rows.`)
+    }
+    if (table === 'ics_subscriptions' && src.length > MAX_ICS_SUBSCRIPTIONS) {
+      throw new BackupError('This backup has too many calendar subscriptions.')
     }
     if (ownLimit === null) total += src.length
     if (total > MAX_TOTAL_ROWS) throw new BackupError('This backup has too many rows.')

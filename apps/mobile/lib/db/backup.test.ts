@@ -177,7 +177,9 @@ const isV4JoinTable = (t: string) => t === 'event_members' || t === 'task_member
 /** Tables added by v5 (photos); a v1-v4 database or backup has neither. */
 const isV5Table = (t: string) => t === 'albums' || t === 'media'
 /** Tables a shipped v1-v3 database does not have. */
-const isAfterV3 = (t: string) => isV4JoinTable(t) || isV5Table(t)
+/** Calendar subscriptions arrived in v8: no older backup has them (backup-v8.test.ts covers them). */
+const isV8Table = (t: string) => t === 'ics_subscriptions'
+const isAfterV3 = (t: string) => isV4JoinTable(t) || isV5Table(t) || isV8Table(t)
 
 async function count(d: Driver, table: string): Promise<number> {
   return (await d.get<{ n: number }>(`SELECT count(*) AS n FROM "${table}"`))!.n
@@ -191,6 +193,7 @@ describe('BACKUP_TABLES', () => {
     const expected = rows.map((r) => r.name).filter((n) => n !== 'kv' && n !== 'change_log')
     expect([...BACKUP_TABLES, ...DEVICE_ONLY_TABLES].sort()).toEqual(expected)
     expect(DEVICE_ONLY_TABLES).toContain('notification_prefs')
+    expect(DEVICE_ONLY_TABLES).toContain('ics_feed_cache')
     expect(BACKUP_TABLES).not.toContain('notification_prefs')
   })
 
@@ -1484,7 +1487,7 @@ describe('schema v5 backups (albums, media)', () => {
       await seedRich(old)
       const tables: Record<string, unknown[]> = {}
       for (const t of BACKUP_TABLES) {
-        if (isV5Table(t) || (version < 4 && isV4JoinTable(t)) || (version === 1 && t === 'pantry_items')) continue
+        if (isV5Table(t) || isV8Table(t) || (version < 4 && isV4JoinTable(t)) || (version === 1 && t === 'pantry_items')) continue
         tables[t] = await old.all(`SELECT * FROM "${t}" ORDER BY rowid`)
       }
       tables.kv = await old.all(`SELECT key, value FROM kv WHERE key = 'current_member_id'`)
@@ -1813,7 +1816,7 @@ describe('schema v6 backups (recipes.source_url)', () => {
       await old.run(`INSERT INTO recipes (id, household_id, title, description) VALUES ('rn', 'h1', 'Note', 'Source: Grandma')`)
       const tables: Record<string, unknown[]> = {}
       for (const t of BACKUP_TABLES) {
-        if ((version < 5 && isV5Table(t)) || (version < 4 && isV4JoinTable(t)) || (version === 1 && t === 'pantry_items')) continue
+        if ((version < 5 && isV5Table(t)) || isV8Table(t) || (version < 4 && isV4JoinTable(t)) || (version === 1 && t === 'pantry_items')) continue
         tables[t] = await old.all(`SELECT * FROM "${t}" ORDER BY rowid`)
       }
       tables.kv = await old.all(`SELECT key, value FROM kv WHERE key = 'current_member_id'`)
@@ -1971,7 +1974,7 @@ describe('schema v7 backups (task_completions.completed_by)', () => {
       await seedRich(old)
       const tables: Record<string, unknown[]> = {}
       for (const t of BACKUP_TABLES) {
-        if ((version < 5 && isV5Table(t)) || (version < 4 && isV4JoinTable(t)) || (version === 1 && t === 'pantry_items')) continue
+        if ((version < 5 && isV5Table(t)) || isV8Table(t) || (version < 4 && isV4JoinTable(t)) || (version === 1 && t === 'pantry_items')) continue
         tables[t] = await old.all(`SELECT * FROM "${t}" ORDER BY rowid`)
       }
       tables.kv = await old.all(`SELECT key, value FROM kv WHERE key = 'current_member_id'`)
@@ -1982,12 +1985,12 @@ describe('schema v7 backups (task_completions.completed_by)', () => {
     }
   }
 
-  it('the backup format is 7: exports completed_by with every completion row', async () => {
+  it('the backup format is 8 (7 and 8 both carry completed_by): exports completed_by with every completion row', async () => {
     await seedRich(db)
     await seedActors(db)
     const backup = await exportJson(db)
-    expect(SCHEMA_VERSION).toBe(7)
-    expect(backup.schemaVersion).toBe(7)
+    expect(SCHEMA_VERSION).toBe(8)
+    expect(backup.schemaVersion).toBe(8)
     const byId = new Map(backup.tables.task_completions!.map((r) => [r.id, r.completed_by]))
     expect(Object.fromEntries(byId)).toEqual({ c1: 'm1', c2: 'm2', c3: 'm3' })
   })
