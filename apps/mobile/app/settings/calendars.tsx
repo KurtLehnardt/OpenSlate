@@ -1,183 +1,204 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { View, Text, Switch, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator } from 'react-native'
+import React, { useCallback, useMemo, useState } from 'react'
+import { Alert, Linking, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native'
 import { useRouter } from 'expo-router'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useAdminGate } from '../../hooks/useAdminGate'
-import { useIcsSubscriptionsQuery } from '../../hooks/queries/useIcsSubscriptionsQuery'
-import { getIcsRefresher } from '../../components/external-calendar/icsRuntime'
+import { useCalendarAccess, useDeviceCalendarSettings, useDeviceCalendars } from '../../hooks/useDeviceCalendars'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
-import { getRepos } from '../../lib/db/client'
-import { feedHost } from '../../lib/external-calendar/ics/url'
-import { memberSummary, rowAccessibilityLabel } from '../../lib/external-calendar/ics/form'
-import { describeUpdateState } from '../../lib/external-calendar/ics/relative-time'
 import { requireAdminAccess } from '../../lib/pin-guard'
+import { groupBySource, type DeviceCalendar } from '../../lib/external-calendar/device/calendars'
+import { describeAccess } from '../../lib/external-calendar/device/permission'
+import {
+  resolveDeviceSettings,
+  setCalendarMembers,
+  toggleCalendar,
+  type DeviceSettingsPatch,
+} from '../../lib/external-calendar/device/settings'
+import { LOCAL_TARGET, calendarTargets, targetLabel } from '../../lib/external-calendar/device/targets'
+import { toggleMemberId } from '../../lib/member-assign'
 import { useAppTheme, type Palette } from '../../theme'
 
 /**
- * Settings, Calendars: the iCal subscriptions of the household (docs/specs/ics-subscriptions.md).
- * An admin area like the other settings screens. A row shows the calendar's name,
- * only the HOST of its address (the address may be a secret), who it is for and
- * when it was last updated.
+ * Settings, Calendars (issue #188): the permission, which of the iPad's
+ * calendars show in OpenSlate, which members each belongs to and where new
+ * events are saved by default. An admin area like the other device settings.
+ * Everything here is read from and written to the iPad itself.
  */
-export default function CalendarsSettingsScreen() {
+export default function CalendarSettingsScreen() {
   const router = useRouter()
-  const { allowed } = useAdminGate('Calendar subscriptions')
+  const { allowed } = useAdminGate('Calendar settings')
   const { colors, accent } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
-  const contentStyle = useContentStyle('list')
+  const contentStyle = useContentStyle('form')
   const { members } = useHousehold()
-  const { data: subs = [], isLoading } = useIcsSubscriptionsQuery()
-  const [now, setNow] = useState(() => new Date())
-  const [busy, setBusy] = useState<ReadonlySet<string>>(new Set())
-  const [allBusy, setAllBusy] = useState(false)
+  const { access, request } = useCalendarAccess()
+  const { calendars } = useDeviceCalendars(access)
+  const { settings: stored, update } = useDeviceCalendarSettings()
+  const [busy, setBusy] = useState(false)
 
-  // "Updated 5 minutes ago" keeps counting while the screen is open.
-  useEffect(() => {
-    const t = setInterval(() => setNow(new Date()), 30_000)
-    return () => clearInterval(t)
-  }, [])
+  const settings = useMemo(
+    () => resolveDeviceSettings(stored, calendars, members.map((m) => m.id)),
+    [stored, calendars, members]
+  )
+  const groups = useMemo(() => groupBySource(calendars), [calendars])
+  const targets = useMemo(() => calendarTargets(calendars, settings), [calendars, settings])
 
-  const withBusy = useCallback(async (id: string, run: () => Promise<unknown>) => {
-    setBusy((s) => new Set(s).add(id))
-    try {
-      await run()
-    } finally {
-      setBusy((s) => {
-        const next = new Set(s)
-        next.delete(id)
-        return next
-      })
-      setNow(new Date())
-    }
-  }, [])
-
-  const refreshOne = useCallback(
-    async (id: string) => {
-      await withBusy(id, () => getIcsRefresher().refresh(id))
+  const change = useCallback(
+    async (patch: DeviceSettingsPatch) => {
+      if (!(await requireAdminAccess('Change calendar settings'))) return
+      setBusy(true)
+      try {
+        await update(patch)
+      } catch (err) {
+        Alert.alert('Could not save', err instanceof Error ? err.message : 'Please try again.')
+      } finally {
+        setBusy(false)
+      }
     },
-    [withBusy]
+    [update]
   )
 
-  const refreshAll = useCallback(async () => {
-    setAllBusy(true)
-    try {
-      await getIcsRefresher().refreshAll()
-    } finally {
-      setAllBusy(false)
-      setNow(new Date())
-    }
-  }, [])
-
-  const setEnabled = useCallback(
-    async (id: string, enabled: boolean) => {
-      if (!(await requireAdminAccess(enabled ? 'Show a calendar' : 'Hide a calendar'))) return
-      await withBusy(id, async () => {
-        await (await getRepos()).icsSubscriptions.update(id, { enabled })
-        if (enabled) await getIcsRefresher().refreshStale()
-      })
+  const onAccessAction = useCallback(
+    async (action: 'request' | 'open-settings') => {
+      if (action === 'request') await request()
+      else await Linking.openSettings()
     },
-    [withBusy]
+    [request]
   )
 
-  const add = useCallback(async () => {
-    if (!(await requireAdminAccess('Subscribe to a calendar'))) return
-    router.push('/settings/calendar-subscription')
-  }, [router])
+  if (!allowed || access === null) return <View style={styles.container} />
 
-  const edit = useCallback(
-    async (id: string) => {
-      if (!(await requireAdminAccess('Change a calendar'))) return
-      router.push({ pathname: '/settings/calendar-subscription', params: { id } })
-    },
-    [router]
+  const copy = describeAccess(access)
+
+  const memberChip = (label: string, on: boolean, onPress: () => void, key: string, hint: string, role: 'checkbox' | 'radio') => (
+    <TouchableOpacity
+      key={key}
+      style={[styles.chip, on && { backgroundColor: accent }]}
+      onPress={onPress}
+      disabled={busy}
+      accessibilityRole={role}
+      accessibilityLabel={label}
+      accessibilityHint={hint}
+      accessibilityState={role === 'radio' ? { selected: on } : { checked: on }}
+    >
+      <Text style={[styles.chipText, on && { color: colors.textOnAccent }]}>{label}</Text>
+    </TouchableOpacity>
   )
 
-  if (!allowed) return <View style={styles.container} />
+  const calendarRow = (c: DeviceCalendar) => {
+    const on = settings.selected.includes(c.id)
+    const assigned = settings.members[c.id] ?? []
+    const spoken = `${c.title}, ${c.sourceName || 'this iPad'}${c.allowsModifications ? '' : ', read only'}`
+    return (
+      <View key={c.id} style={styles.calendarBlock}>
+        <View style={styles.row}>
+          {/* The calendar's own colour is data, not a theme colour. */}
+          <View style={[styles.swatch, c.color ? { backgroundColor: c.color } : { backgroundColor: colors.border }]} />
+          <View style={styles.rowText}>
+            <Text style={styles.label}>{c.title}</Text>
+            {!c.allowsModifications ? <Text style={styles.hint}>Read only</Text> : null}
+          </View>
+          <Switch
+            value={on}
+            onValueChange={() => void change((cur) => ({ selected: toggleCalendar(cur.selected, c.id) }))}
+            disabled={busy}
+            accessibilityRole="switch"
+            accessibilityLabel={`Show ${spoken}`}
+          />
+        </View>
+        {on ? (
+          <View style={styles.memberBlock}>
+            <Text style={styles.subLabel}>Belongs to</Text>
+            <View style={styles.chipRow}>
+              {memberChip(
+                'Family',
+                assigned.length === 0,
+                () => void change((cur) => ({ members: setCalendarMembers(cur.members, c.id, []) })),
+                `${c.id}-family`,
+                `Events of ${c.title} are not tied to one person`,
+                'radio'
+              )}
+              {members.map((m) =>
+                memberChip(
+                  m.name,
+                  assigned.includes(m.id),
+                  () =>
+                    void change((cur) => ({
+                      members: setCalendarMembers(cur.members, c.id, toggleMemberId(cur.members[c.id] ?? [], m.id)),
+                    })),
+                  `${c.id}-${m.id}`,
+                  `Events of ${c.title} belong to ${m.name}`,
+                  'checkbox'
+                )
+              )}
+            </View>
+          </View>
+        ) : null}
+      </View>
+    )
+  }
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={[contentStyle, styles.content]}>
-      <View style={styles.card}>
-        <Text style={styles.intro}>
-          Show school, team, club and other calendars here. OpenSlate downloads them straight from the address you paste, on this iPad, and only reads them. Nothing goes through an OpenSlate server and nothing is written back.
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle} accessibilityRole="header">
+          {copy.title}
         </Text>
-        <TouchableOpacity
-          style={[styles.primary, { backgroundColor: accent }]}
-          onPress={() => void add()}
-          accessibilityRole="button"
-          accessibilityLabel="Subscribe to a calendar"
-        >
-          <Text style={[styles.primaryText, { color: colors.textOnAccent }]}>Subscribe to a calendar</Text>
-        </TouchableOpacity>
-        {subs.length > 1 ? (
+        <Text style={styles.body}>{copy.body}</Text>
+        {copy.action ? (
           <TouchableOpacity
-            style={styles.secondary}
-            onPress={() => void refreshAll()}
-            disabled={allBusy}
+            style={[styles.button, { backgroundColor: accent }]}
+            onPress={() => void onAccessAction(copy.action!)}
             accessibilityRole="button"
-            accessibilityLabel="Refresh all calendars"
-            accessibilityState={{ disabled: allBusy, busy: allBusy }}
+            accessibilityLabel={copy.actionLabel ?? undefined}
           >
-            {allBusy ? <ActivityIndicator color={accent} /> : <Text style={[styles.secondaryText, { color: accent }]}>Refresh all</Text>}
+            <Text style={[styles.buttonText, { color: colors.textOnAccent }]}>{copy.actionLabel}</Text>
           </TouchableOpacity>
         ) : null}
       </View>
 
-      {isLoading ? <ActivityIndicator color={accent} style={styles.loading} /> : null}
+      {access === 'granted' ? (
+        <>
+          {groups.length === 0 ? (
+            <View style={styles.section}>
+              <Text style={styles.body}>There are no calendars on this iPad yet. Add an account in the iPad's Settings, then come back.</Text>
+            </View>
+          ) : null}
+          {groups.map((g) => (
+            <View key={g.id} style={styles.section}>
+              <Text style={styles.sectionTitle} accessibilityRole="header">
+                {g.name}
+              </Text>
+              {g.calendars.map(calendarRow)}
+            </View>
+          ))}
 
-      {!isLoading && subs.length === 0 ? (
-        <Text style={styles.empty} accessibilityLabel="No calendars yet. Subscribe to one with the button above.">
-          No calendars yet.
-        </Text>
+          {settings.selected.length > 0 ? (
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle} accessibilityRole="header">
+                New events go to
+              </Text>
+              <Text style={styles.hint}>The calendar a new event starts on. You can change it for each event.</Text>
+              <View style={[styles.chipRow, styles.spaced]} accessibilityRole="radiogroup">
+                {targets.map((t) =>
+                  memberChip(
+                    t.label,
+                    settings.target === t.id,
+                    () => void change({ target: t.id }),
+                    `target-${t.id}`,
+                    t.id === LOCAL_TARGET ? 'New events are saved only in OpenSlate' : `New events are saved to ${targetLabel(t)}`,
+                    'radio'
+                  )
+                )}
+              </View>
+            </View>
+          ) : null}
+        </>
       ) : null}
 
-      {subs.map((sub) => {
-        const state = describeUpdateState(sub, now)
-        const people = memberSummary(sub.memberIds, members)
-        const host = feedHost(sub.url)
-        const refreshing = busy.has(sub.id)
-        return (
-          <View key={sub.id} style={[styles.card, !sub.enabled && styles.dimmed]}>
-            <TouchableOpacity
-              onPress={() => void edit(sub.id)}
-              style={styles.rowMain}
-              accessibilityRole="button"
-              accessibilityLabel={rowAccessibilityLabel({ name: sub.name, host, enabled: sub.enabled, stateText: state.text, members: people })}
-              accessibilityHint="Opens the settings of this calendar"
-            >
-              <View style={[styles.dot, { backgroundColor: sub.color }]} />
-              <View style={styles.rowText}>
-                <Text style={styles.name} numberOfLines={2}>
-                  {sub.name}
-                </Text>
-                <Text style={styles.meta} numberOfLines={1}>
-                  {host} · {people}
-                </Text>
-                <Text style={[styles.meta, state.kind === 'error' && styles.errorText]} numberOfLines={3}>
-                  {state.text}
-                </Text>
-                {state.detail ? <Text style={styles.meta}>{state.detail}</Text> : null}
-              </View>
-            </TouchableOpacity>
-            <View style={styles.rowActions}>
-              <TouchableOpacity
-                style={styles.secondary}
-                onPress={() => void refreshOne(sub.id)}
-                disabled={refreshing || !sub.enabled}
-                accessibilityRole="button"
-                accessibilityLabel={`Refresh ${sub.name} now`}
-                accessibilityState={{ disabled: refreshing || !sub.enabled, busy: refreshing }}
-              >
-                {refreshing ? <ActivityIndicator color={accent} /> : <Text style={[styles.secondaryText, { color: accent }]}>Refresh now</Text>}
-              </TouchableOpacity>
-              <Switch
-                value={sub.enabled}
-                onValueChange={(v) => void setEnabled(sub.id, v)}
-                accessibilityLabel={`Show ${sub.name} on the calendar`}
-              />
-            </View>
-          </View>
-        )
-      })}
+      <TouchableOpacity onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Done" style={styles.done}>
+        <Text style={[styles.doneText, { color: accent }]}>Done</Text>
+      </TouchableOpacity>
     </ScrollView>
   )
 }
@@ -186,30 +207,40 @@ const makeStyles = (colors: Palette) =>
   StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.background },
     content: { paddingVertical: 20, paddingBottom: 40 },
-    card: {
+    section: {
       backgroundColor: colors.surface,
       borderRadius: 12,
       padding: 16,
-      marginBottom: 12,
+      marginBottom: 16,
       shadowColor: colors.black,
       shadowOffset: { width: 0, height: 1 },
       shadowOpacity: 0.05,
       shadowRadius: 4,
       elevation: 2,
     },
-    dimmed: { opacity: 0.7 },
-    intro: { fontSize: 14, color: colors.textSecondary, lineHeight: 20, marginBottom: 12 },
-    primary: { minHeight: 48, borderRadius: 10, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
-    primaryText: { fontSize: 16, fontWeight: '600' },
-    secondary: { minHeight: 44, minWidth: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
-    secondaryText: { fontSize: 15, fontWeight: '600' },
-    loading: { marginTop: 24 },
-    empty: { textAlign: 'center', color: colors.textSecondary, marginTop: 24, fontSize: 15 },
-    rowMain: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, minHeight: 44 },
-    dot: { width: 14, height: 14, borderRadius: 7, marginTop: 4 },
+    sectionTitle: { fontSize: 15, fontWeight: '700', color: colors.textPrimary, marginBottom: 8 },
+    body: { fontSize: 14, color: colors.textSecondary, lineHeight: 20 },
+    spaced: { marginTop: 12 },
+    button: { marginTop: 14, borderRadius: 10, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
+    buttonText: { fontSize: 16, fontWeight: '600' },
+    calendarBlock: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.borderLight, paddingVertical: 4 },
+    row: { flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 12 },
+    swatch: { width: 14, height: 14, borderRadius: 7 },
     rowText: { flex: 1 },
-    name: { fontSize: 17, fontWeight: '600', color: colors.textPrimary },
-    meta: { fontSize: 13, color: colors.textSecondary, marginTop: 2 },
-    errorText: { color: colors.dangerText },
-    rowActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 },
+    label: { fontSize: 16, fontWeight: '500', color: colors.textPrimary },
+    subLabel: { fontSize: 13, color: colors.textSecondary, marginBottom: 8 },
+    hint: { fontSize: 13, color: colors.textSecondary },
+    memberBlock: { paddingBottom: 10, paddingLeft: 26 },
+    chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    chip: {
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      borderRadius: 20,
+      backgroundColor: colors.surfaceSecondary,
+      minHeight: 44,
+      justifyContent: 'center',
+    },
+    chipText: { fontSize: 14, fontWeight: '600', color: colors.textSecondary },
+    done: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+    doneText: { fontSize: 16, fontWeight: '600' },
   })

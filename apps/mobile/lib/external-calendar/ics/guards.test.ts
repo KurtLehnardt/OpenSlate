@@ -15,7 +15,8 @@ const SKIPPED_DIRS = new Set(['node_modules', 'ios', 'android', 'dist', 'fixture
 const SOURCE_FILE = /\.(ts|tsx)$/
 
 /** Where the feature lives. */
-const FEATURE_PATH = /^(lib\/external-calendar\/|app\/settings\/calendar|components\/external-calendar\/|hooks\/useExternal|hooks\/useIcs)/
+const FEATURE_PATH =
+  /^(lib\/external-calendar\/|app\/settings\/calendar|components\/external-calendar\/|hooks\/useExternal|hooks\/useIcs|app\/event\/external\.tsx$|app\/\(tabs\)\/calendar\/index\.tsx$|lib\/db\/repos\/ics-subscriptions\.ts$|lib\/db\/backup\.ts$)/
 
 /** The only files allowed to make a network request: the fetcher itself and the component file that binds expo's fetch. */
 const NETWORK_ALLOWED = new Set(['lib/external-calendar/ics/fetch-feed.ts', 'components/external-calendar/icsFetch.ts'])
@@ -67,6 +68,10 @@ describe('R8.1 the feature never logs or leaks an address', () => {
     const names = Object.keys(tree)
     expect(names).toContain('lib/external-calendar/ics/fetch-feed.ts')
     expect(names).toContain('lib/external-calendar/providers.ts')
+    // Every file that holds, shows or opens an address is in scope, not only the feature's own folders.
+    for (const f of ['app/event/external.tsx', 'app/(tabs)/calendar/index.tsx', 'lib/db/repos/ics-subscriptions.ts', 'lib/db/backup.ts', 'app/settings/calendar-subscription.tsx', 'app/settings/calendar-subscriptions.tsx']) {
+      expect(names, f).toContain(f)
+    }
     expect(names.length).toBeGreaterThan(10)
   })
 
@@ -89,9 +94,11 @@ describe('the scanner catches what it must (mutation tests)', () => {
     ['lib/external-calendar/ics/x.ts', "console.error(err)"],
     ['lib/external-calendar/ics/x.ts', "logError('ics', err, { url })"],
     ['lib/external-calendar/ics/x.ts', "logError('ics', sub.url)"],
-    ['app/settings/calendars.tsx', `import { createClient } from '${SUPABASE}'`],
+    ['app/settings/calendar-subscriptions.tsx', `import { createClient } from '${SUPABASE}'`],
     ['lib/external-calendar/ics/y.ts', "const r = await fetch('https://example.com')"],
     ['lib/external-calendar/ics/y.ts', "import { fetch } from 'expo/fetch'"],
+    ['lib/db/backup.ts', "console.log(row.url)"],
+    ['app/(tabs)/calendar/index.tsx', "console.warn('x')"],
     ['hooks/useIcsThing.ts', "const ws = new WebSocket('wss://example.com')"],
     ['lib/external-calendar/ics/z.ts', "useQuery({ queryKey: ['feed', sub.url], queryFn })"],
   ])('fails for %s: %s', (path, text) => {

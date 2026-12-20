@@ -34,6 +34,8 @@ import { ALL_TABLES, subscribe, type BusListener } from '../lib/db/bus'
  *   ['ics-subscriptions', householdId]   ['external-events', ...]   (Calendars settings, calendar views)
  *   ['screensaver-settings']              (kv: hooks/useScreensaverSettings.ts)
  *   ['time-format']                       (kv: hooks/useTimeFormat.ts)
+ *   ['external-events', start, end]       (device calendars, read live from EventKit; the kv settings choose which)
+ *   ['device-calendars']                  (kv: the device calendar picker settings)
  */
 export const LOCAL_TABLE_QUERY_KEYS: Readonly<Record<string, readonly string[]>> = {
   events: ['events', 'event'],
@@ -48,7 +50,7 @@ export const LOCAL_TABLE_QUERY_KEYS: Readonly<Record<string, readonly string[]>>
   members: ['events', 'event', 'tasks', 'task', 'task-completions', 'star-balances', 'rewards', 'reward-redemptions'],
   notification_prefs: ['notification-prefs'],
   // kv also feeds HouseholdContext (HOUSEHOLD_CONTEXT_TABLES); this key is the screensaver settings (device-local).
-  kv: ['screensaver-settings', 'sleep-settings', 'time-format'],
+  kv: ['screensaver-settings', 'sleep-settings', 'time-format', 'external-events', 'device-calendars'],
   pantry_items: ['pantry'],
   // Schema v4 member sets: read as part of events and tasks.
   event_members: ['events', 'event'],

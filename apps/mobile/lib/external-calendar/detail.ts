@@ -1,6 +1,4 @@
 /** Wording for the read-only detail of a subscribed event. Pure. */
-import type { ExternalCalendarEvent } from './convert'
-
 export const EXTERNAL_DETAIL_NOTE = 'From a calendar you subscribe to. It cannot be edited here.'
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
@@ -18,7 +16,7 @@ export function formatLongDate(wall: string): string {
  * setting. A multi-day event names both days; an all-day one says so.
  */
 export function describeExternalWhen(
-  e: Pick<ExternalCalendarEvent, 'start_time' | 'end_time' | 'all_day'>,
+  e: { start_time: string; end_time?: string | null; all_day?: boolean },
   formatHHmm: (hhmm: string) => string
 ): { date: string; time: string } {
   const startDate = e.start_time.slice(0, 10)

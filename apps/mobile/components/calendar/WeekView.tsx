@@ -33,6 +33,8 @@ interface CalendarEvent {
   members?: { name: string; color: string } | null
   member_id?: string
   isSynced?: boolean
+  /** The device calendar an external event comes from, named in its VoiceOver label. */
+  sourceName?: string
 }
 
 interface WeekViewProps {
@@ -350,7 +352,7 @@ export default function WeekView({
                     styles.allDayChip,
                     { backgroundColor: getEventColor(event, accent) },
                   ]}
-                  accessibilityLabel={`${event.title}, all day`}
+                  accessibilityLabel={`${event.title}, all day${event.sourceName ? `, ${event.sourceName}` : ''}`}
                   accessibilityRole="button"
                 >
                   <Text
@@ -435,7 +437,7 @@ export default function WeekView({
                     continuesAfter && styles.continuesAfter,
                   ]}
                   onPress={() => onSelectEvent(event)}
-                  accessibilityLabel={`${event.title}, ${timeFmt.formatTimeRange(start, end, { separator: ' to ' })}${memberName ? `, ${memberName}` : ''}${continuation}`}
+                  accessibilityLabel={`${event.title}, ${timeFmt.formatTimeRange(start, end, { separator: ' to ' })}${memberName ? `, ${memberName}` : ''}${event.sourceName ? `, ${event.sourceName}` : ''}${continuation}`}
                   accessibilityRole="button"
                 >
                   <Text style={[styles.eventBlockTitle, { color: onEvent }]} numberOfLines={1}>

@@ -26,6 +26,8 @@ interface CalendarEvent {
   /** Every member (schema v4), primary first. */
   assignees?: { id: string; name: string; color: string }[]
   isSynced?: boolean
+  /** The device calendar an external event comes from, named in its VoiceOver label. */
+  sourceName?: string
 }
 
 interface ScheduleViewProps {
@@ -38,6 +40,9 @@ interface ScheduleViewProps {
   singleDay?: boolean
   /** Household timezone, used by `singleDay` to match the month grid's days. */
   householdTimezone?: string
+  /** Pull to refresh: the list is read again (device calendar events are read live). */
+  onRefresh?: () => void
+  refreshing?: boolean
 }
 
 function getEventColor(event: CalendarEvent, fallback: string): string {
@@ -97,6 +102,8 @@ export default function ScheduleView({
   isLoadingMore,
   singleDay = false,
   householdTimezone,
+  onRefresh,
+  refreshing = false,
 }: ScheduleViewProps) {
   const { accent, colors } = useAppTheme()
   const { formatTimeRange, preference: timeFormat } = useTimeFormat()
@@ -199,7 +206,7 @@ export default function ScheduleView({
         <TouchableOpacity
           style={styles.eventItem}
           onPress={() => onSelectEvent(event)}
-          accessibilityLabel={`${event.title}, ${eventTimes(event)}${event.location ? `, at ${event.location}` : ''}${event.members?.name ? `, ${event.members.name}` : ''}`}
+          accessibilityLabel={`${event.title}, ${eventTimes(event)}${event.location ? `, at ${event.location}` : ''}${event.members?.name ? `, ${event.members.name}` : ''}${event.sourceName ? `, ${event.sourceName}` : ''}`}
           accessibilityRole="button"
         >
           <View style={[styles.colorDot, { backgroundColor: getEventColor(event, accent) }]} />
@@ -238,6 +245,8 @@ export default function ScheduleView({
       extraData={timeFormat}
       keyExtractor={(item) => item.id}
       stickySectionHeadersEnabled
+      onRefresh={onRefresh}
+      refreshing={onRefresh ? refreshing : undefined}
       onEndReached={onLoadMore}
       onEndReachedThreshold={0.5}
       ListFooterComponent={renderFooter}

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { TOO_COMPLEX_MESSAGE } from './provider'
 import { describeUpdateState, describeUpdated } from './relative-time'
 
 const NOW = new Date('2026-12-10T12:00:00.000Z')
@@ -49,5 +50,14 @@ describe('R6 the state line of a subscription', () => {
 
   it('an error with no success has no detail', () => {
     expect(describeUpdateState({ last_success_at: null, last_error: 'not found' }, NOW)).toMatchObject({ kind: 'error', detail: null })
+  })
+})
+
+describe('F3 a feed that is too complex', () => {
+  it('says so in plain words and not as a failed update', () => {
+    const state = describeUpdateState({ last_success_at: '2026-12-10T12:00:00.000Z', last_error: TOO_COMPLEX_MESSAGE }, new Date('2026-12-10T12:05:00.000Z'))
+    expect(state.kind).toBe('error')
+    expect(state.text).toMatch(/too complex/i)
+    expect(state.text).not.toMatch(/couldn't update/i)
   })
 })

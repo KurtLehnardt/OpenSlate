@@ -8,7 +8,7 @@
  * has no cached copy yet, contributes nothing and never fails the others.
  */
 import type { ExternalEvent, ExternalEventProvider } from '../types'
-import { expandFeed } from './expand'
+import { expandFeedWithin } from './expand'
 import { routeForIcsEvent } from './key'
 import { parseCalendar, type ParsedCalendar } from './parse'
 import type { IcsFeedCache, IcsSubscription } from './types'
@@ -22,10 +22,22 @@ export interface IcsProviderDeps {
   loadCache: (subscriptionId: string) => Promise<IcsFeedCache | null>
   /** For tests. */
   parse?: (text: string) => ParsedCalendar
+  /** The time one feed may spend expanding one window (default: expand.ts DEFAULT_BUDGET_MS); for tests. */
+  budgetMs?: number
+  /** The clock for the budget, in ms; for tests. */
+  now?: () => number
+  /**
+   * Called when a feed ran out of its time budget, so the app can say so in the
+   * subscription's status (the provider itself writes nothing).
+   */
+  onTooComplex?: (subscriptionId: string) => void | Promise<void>
 }
 
+/** The status line of a feed that took too long to expand (also used by the repository for display). */
+export const TOO_COMPLEX_MESSAGE = 'this calendar is too complex to show in full, so some events may be missing'
+
 /** The provider, plus the route its events open (the optional routeFor of the shared seam). */
-export type IcsProvider = ExternalEventProvider & { routeFor(event: ExternalEvent): string }
+export type IcsProvider = ExternalEventProvider & { routeFor(event: ExternalEvent): string; isActive(): Promise<boolean> }
 
 export function createIcsProvider(deps: IcsProviderDeps): IcsProvider {
   const parse = deps.parse ?? parseCalendar
@@ -46,6 +58,11 @@ export function createIcsProvider(deps: IcsProviderDeps): IcsProvider {
   return {
     kind: 'ics',
     routeFor: routeForIcsEvent,
+    /** Active when any subscription is enabled, whatever the EventKit permission is. */
+    async isActive() {
+      const ctx = await deps.getContext()
+      return !!ctx && (await deps.list(ctx.householdId)).some((s) => s.enabled)
+    },
     async list(range) {
       const ctx = await deps.getContext()
       if (!ctx) return []
@@ -57,7 +74,20 @@ export function createIcsProvider(deps: IcsProviderDeps): IcsProvider {
         try {
           const feed = await feedOf(sub)
           if (!feed) continue
-          for (const o of expandFeed(feed, range, { floatingZone: ctx.timezone, allDayZone: ctx.allDayZone ?? ctx.timezone })) {
+          const { occurrences, tooComplex } = expandFeedWithin(feed, range, {
+            floatingZone: ctx.timezone,
+            allDayZone: ctx.allDayZone ?? ctx.timezone,
+            budgetMs: deps.budgetMs,
+            now: deps.now,
+          })
+          if (tooComplex && sub.last_error !== TOO_COMPLEX_MESSAGE) {
+            try {
+              await deps.onTooComplex?.(sub.id)
+            } catch {
+              // The status is a courtesy; the events found so far are still shown.
+            }
+          }
+          for (const o of occurrences) {
             out.push({
               key: `ics:${sub.id}:${o.uid}:${o.start.toISOString()}`,
               sourceKind: 'ics',
@@ -66,7 +96,8 @@ export function createIcsProvider(deps: IcsProviderDeps): IcsProvider {
               eventId: o.uid,
               title: o.title,
               start: o.start,
-              end: o.end,
+              // All-day convention of the seam: the last day, inclusive (an iCalendar DTEND is exclusive).
+              end: o.allDay ? new Date(o.end.getTime() - 1) : o.end,
               allDay: o.allDay,
               location: o.location,
               notes: o.notes,

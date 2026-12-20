@@ -3,20 +3,20 @@ import { View, Text, ScrollView, StyleSheet, TouchableOpacity } from 'react-nati
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useQuery } from '@tanstack/react-query'
 import { useHousehold } from '../../contexts/HouseholdContext'
-import { externalToCalendarEvent } from '../../lib/external-calendar/convert'
+import { externalToCalendarEvent } from '../../lib/external-calendar/to-calendar-event'
 import { parseIcsKey } from '../../lib/external-calendar/ics/key'
 import { icsProvider } from '../../lib/external-calendar/providers'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
-import { getSelectedExternalEvent } from '../../lib/external-calendar/selection'
 import { EXTERNAL_DETAIL_NOTE, describeExternalWhen } from '../../lib/external-calendar/detail'
 import { useAppTheme, readableOnLoose, type Palette } from '../../theme'
 import { resolveEventColor } from '../../lib/event-colors'
 
 /**
  * Read-only detail of an event from a calendar the household subscribes to. It
- * has no edit or delete controls. The event is handed over in memory
- * (lib/external-calendar/selection.ts), never in the route.
+ * has no edit or delete controls. The route carries only the event's key, which
+ * names the subscription, the event and its start; the event is read again from
+ * the saved copy.
  */
 export default function ExternalEventDetailScreen() {
   const router = useRouter()
@@ -25,20 +25,18 @@ export default function ExternalEventDetailScreen() {
   const timeFmt = useTimeFormat()
   const { key } = useLocalSearchParams<{ key?: string }>()
   const { timezone, members } = useHousehold()
-  const selected = getSelectedExternalEvent()
-  // The route carries only the key; read the event again from the saved copy when it was not handed over in memory.
-  const { data: resolved } = useQuery({
+  // The route carries only the key (never an address or anything about the event); the event is read again from the saved copy.
+  const { data: event = null } = useQuery({
     queryKey: ['external-event', key],
-    enabled: !!key && selected?.external.key !== key,
+    enabled: !!key,
     queryFn: async () => {
       const parts = key ? parseIcsKey(key) : null
       if (!parts) return null
       const start = new Date(parts.startISO)
       const found = (await icsProvider.list({ start, end: new Date(start.getTime() + 1) })).find((e) => e.key === key)
-      return found ? externalToCalendarEvent(found, { timezone, members }) : null
+      return found ? externalToCalendarEvent(found, { tz: timezone, members }) : null
     },
   })
-  const event = selected && (!key || selected.external.key === key) ? selected : (resolved ?? null)
 
   if (!event) {
     return (

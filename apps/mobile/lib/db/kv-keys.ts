@@ -63,6 +63,22 @@ export const KV_KEYS = {
    */
   timeFormat: 'time_format',
   /**
+   * Device calendars (EventKit) shown in the app: a JSON array of calendar ids
+   * (lib/external-calendar/device/settings.ts). Absent means none. In BACKUP_KV_KEYS;
+   * an id that does not exist on the restoring iPad is ignored when read.
+   */
+  deviceCalendarSelected: 'calendar.device.selected',
+  /**
+   * Which household members each device calendar belongs to: a JSON object from
+   * calendar id to an array of member ids. Absent means nobody ("Family"). In BACKUP_KV_KEYS.
+   */
+  deviceCalendarMembers: 'calendar.device.members',
+  /**
+   * Where a new event is saved by default: 'local' (OpenSlate) or a device calendar id.
+   * Absent means 'local'. In BACKUP_KV_KEYS.
+   */
+  deviceCalendarTarget: 'calendar.device.target',
+  /**
    * Set while Erase all data still owes the deletion of its files (photos,
    * cached backup copies): JSON { at: erase time ISO, attempts }, written
    * INSIDE the erase transaction (lib/db/backup.ts eraseAll) and cleared once

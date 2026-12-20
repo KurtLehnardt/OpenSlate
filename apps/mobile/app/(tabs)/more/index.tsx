@@ -114,9 +114,9 @@ export default function MoreScreen() {
           detail: 'household',
         },
         {
-          label: 'Calendars',
+          label: 'Calendar subscriptions',
           subtitle: 'Subscribe to school, team and Google calendars',
-          route: '/settings/calendars',
+          route: '/settings/calendar-subscriptions',
         },
         {
           label: 'Meal planning',
@@ -133,6 +133,16 @@ export default function MoreScreen() {
           subtitle: 'Reminders, digest, quiet hours',
           route: '/settings/notifications',
           detail: 'notifications',
+        },
+      ],
+    },
+    {
+      title: 'Calendars',
+      items: [
+        {
+          label: 'Calendars',
+          subtitle: "Show and edit this iPad's calendars",
+          route: '/settings/calendars',
         },
       ],
     },

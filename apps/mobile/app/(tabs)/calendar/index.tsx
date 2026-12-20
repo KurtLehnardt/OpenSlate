@@ -1,6 +1,7 @@
 import { usePresented } from '../../../hooks/usePresented'
-import React, { useState, useCallback, useMemo } from 'react'
+import React, { useState, useCallback, useMemo, useRef } from 'react'
 import {
+  Alert,
   View,
   Text,
   TouchableOpacity,
@@ -10,12 +11,8 @@ import {
 } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
+import { useQueryClient } from '@tanstack/react-query'
 import { formatDateForInput } from '@skylite/shared'
-import { externalToCalendarEvent, isExternalCalendarEvent, mergeCalendarEvents } from '../../../lib/external-calendar/convert'
-import { useExternalEvents } from '../../../lib/external-calendar/providers'
-import { icsEventRoute } from '../../../lib/external-calendar/ics/key'
-import { selectExternalEvent } from '../../../lib/external-calendar/selection'
-import { parseWallClock } from '../../../lib/wallclock'
 import { useHousehold } from '../../../contexts/HouseholdContext'
 import { useAppTheme, type Palette } from '../../../theme'
 import { useEventsQuery } from '../../../hooks/queries/useEventsQuery'
@@ -28,6 +25,12 @@ import MemberFilterBar from '../../../components/calendar/MemberFilterBar'
 import { effectiveSelection, filterEvents, filterSummary, toggleActiveMember } from '../../../lib/calendar-filter'
 import EventForm from '../../../components/events/EventForm'
 import { TwoPane } from '../../../components/layout/TwoPane'
+import { useCalendarTargets } from '../../../hooks/useDeviceCalendars'
+import { routeForExternalEvent, useExternalEvents } from '../../../lib/external-calendar/providers'
+import { externalToCalendarEvent, isExternalCalendarEvent } from '../../../lib/external-calendar/to-calendar-event'
+import { createDeviceEvent, type DeviceEventInput } from '../../../lib/external-calendar/device/write'
+import { LOCAL_TARGET } from '../../../lib/external-calendar/device/constants'
+import { parseWallClock } from '../../../lib/wallclock'
 import { useBreakpoint } from '../../../hooks/useBreakpoint'
 import { useLayoutWidth } from '../../../hooks/useLayoutWidth'
 import {
@@ -47,21 +50,29 @@ const VIEW_TABS: { key: CalendarViewType; label: string }[] = [
   { key: 'schedule', label: 'Schedule' },
 ]
 
+/** A wall-clock query range (household zone) as the instants EventKit takes. */
+function wallRange(start: string, end: string, tz: string): { start: Date; end: Date } | null {
+  try {
+    return { start: parseWallClock(start, tz), end: parseWallClock(end, tz) }
+  } catch {
+    return null
+  }
+}
+
+function adaptExternal(
+  events: ReturnType<typeof useExternalEvents>['events'],
+  tz: string | undefined,
+  members: { id: string; name: string; color: string }[]
+) {
+  if (!tz) return []
+  return events.map((e) => externalToCalendarEvent(e, { tz, members }))
+}
+
 function getWeekStart(date: Date): Date {
   const d = new Date(date)
   d.setDate(d.getDate() - d.getDay())
   d.setHours(0, 0, 0, 0)
   return d
-}
-
-/** The calendar's wall-clock window as instants in the household zone (null until the zone is known). */
-function externalWindow(range: { start: string; end: string }, timezone: string | undefined): { start: Date; end: Date } | null {
-  if (!timezone) return null
-  try {
-    return { start: parseWallClock(range.start, timezone), end: parseWallClock(range.end, timezone) }
-  } catch {
-    return null
-  }
 }
 
 export default function CalendarScreen() {
@@ -103,14 +114,29 @@ export default function CalendarScreen() {
 
   const { data: localEvents = [] } = useEventsQuery(dateRange.start, dateRange.end)
 
-  // Subscribed calendars (read only) for the same window, merged with the local events.
-  const externalRange = useMemo(() => externalWindow(dateRange, timezone), [dateRange, timezone])
-  const { events: externalEvents } = useExternalEvents(externalRange)
-  const externalEntries = useMemo(
-    () => externalEvents.map((e) => externalToCalendarEvent(e, { timezone, members })),
-    [externalEvents, timezone, members]
+  // Events of the iPad's calendars the user chose (issue #188), read live from EventKit for the
+  // visible range and merged with OpenSlate's own. Nothing is copied into the database.
+  const externalRange = useMemo(
+    () => (timezone ? wallRange(dateRange.start, dateRange.end, timezone) : null),
+    [dateRange, timezone]
   )
-  const fetchedEvents = useMemo(() => mergeCalendarEvents(localEvents, externalEntries), [localEvents, externalEntries])
+  // The hook polls only while a provider is active (no calendar access, nothing runs). Its refresh covers the
+  // day range below too, so the second instance does not poll or listen on its own.
+  const { events: externalRaw, refresh: refreshExternal } = useExternalEvents(externalRange)
+  // The pull-to-refresh spinner shows only for a pull the person made, never for a background refresh.
+  const [pulling, setPulling] = useState(false)
+  const handlePullRefresh = useCallback(async () => {
+    setPulling(true)
+    try {
+      await refreshExternal()
+    } finally {
+      setPulling(false)
+    }
+  }, [refreshExternal])
+  const fetchedEvents = useMemo(
+    () => [...localEvents, ...adaptExternal(externalRaw, timezone, members)],
+    [localEvents, externalRaw, timezone, members]
+  )
 
   // Member filter chips: the stored selection reduced to active members, so a
   // removed member can never hide the whole calendar.
@@ -154,26 +180,27 @@ export default function CalendarScreen() {
     [splitMonth, selectedDate, dateRange]
   )
   const dayQuery = dayQueryRange ?? dateRange
-  const { data: localDayEvents } = useEventsQuery(dayQuery.start, dayQuery.end)
-  const dayExternalRange = useMemo(() => externalWindow(dayQuery, timezone), [dayQuery, timezone])
-  const { events: dayExternalEvents } = useExternalEvents(dayExternalRange)
+  const { data: dayQueryLocal } = useEventsQuery(dayQuery.start, dayQuery.end)
+  const dayExternalRange = useMemo(
+    () => (dayQueryRange && timezone ? wallRange(dayQuery.start, dayQuery.end, timezone) : null),
+    [dayQueryRange, dayQuery, timezone]
+  )
+  const { events: dayExternalRaw } = useExternalEvents(dayExternalRange, { poll: false })
   const dayQueryEvents = useMemo(
-    () =>
-      mergeCalendarEvents(
-        localDayEvents ?? [],
-        dayExternalEvents.map((e) => externalToCalendarEvent(e, { timezone, members }))
-      ),
-    [localDayEvents, dayExternalEvents, timezone, members]
+    () => (dayQueryLocal ? [...dayQueryLocal, ...adaptExternal(dayExternalRaw, timezone, members)] : undefined),
+    [dayQueryLocal, dayExternalRaw, timezone, members]
   )
   // ScheduleView (singleDay) filters these down to the selected day.
   const scheduleEvents = useMemo(
     () =>
       dayQueryRange
-        ? filterEvents(dayQueryEvents, filterSelection, activeMemberIds)
+        ? filterEvents(dayQueryEvents ?? [], filterSelection, activeMemberIds)
         : events,
     [dayQueryRange, dayQueryEvents, filterSelection, activeMemberIds, events]
   )
   const createEvent = useCreateEvent()
+  const queryClient = useQueryClient()
+  const { targets, defaultId } = useCalendarTargets()
 
   const handleSelectDate = useCallback((date: Date) => {
     setSelectedDate(date)
@@ -200,26 +227,45 @@ export default function CalendarScreen() {
   }, [])
 
   const handleSelectEvent = useCallback(
-    (event: { id: string; isSynced?: boolean }) => {
-      // A subscribed event opens the read-only detail, never the editor.
+    (event: { id: string; isSynced?: boolean; external?: unknown }) => {
+      if (event.isSynced) return // Can't edit synced events
       if (isExternalCalendarEvent(event)) {
-        selectExternalEvent(event)
-        router.push(icsEventRoute(event.external.key) as never)
+        // Each source says which screen opens its events (for a device event, the shared detail screen).
+        const route = routeForExternalEvent(event.external)
+        if (route) router.push(route as never)
         return
       }
-      if (event.isSynced) return // Can't edit synced events
       router.push(`/event/${event.id}`)
     },
     [router]
   )
 
+  // One save at a time: the form does not wait for onSave, so a double tap would create the event twice.
+  const submittingRef = useRef(false)
   const handleSaveNewEvent = useCallback(
     async (values: Record<string, unknown>) => {
-      await createEvent.mutateAsync(values as Parameters<typeof createEvent.mutateAsync>[0])
-      setShowEventForm(false)
-      setNewEventDefaults(null)
+      if (submittingRef.current) return
+      submittingRef.current = true
+      const calendarId = typeof values.calendar_id === 'string' ? values.calendar_id : LOCAL_TARGET
+      try {
+        if (calendarId !== LOCAL_TARGET) {
+          // Saved to the iPad's own calendar through EventKit; the views read it back live.
+          if (!timezone) throw new Error('The household time zone is not known yet.')
+          await createDeviceEvent(calendarId, values as unknown as DeviceEventInput, timezone)
+          await queryClient.invalidateQueries({ queryKey: ['external-events'] })
+        } else {
+          await createEvent.mutateAsync(values as Parameters<typeof createEvent.mutateAsync>[0])
+        }
+        setShowEventForm(false)
+        setNewEventDefaults(null)
+      } catch (err) {
+        // Leave the sheet open so nothing the user typed is lost.
+        Alert.alert('Could not save event', err instanceof Error ? err.message : 'Please try again.')
+      } finally {
+        submittingRef.current = false
+      }
     },
-    [createEvent]
+    [createEvent, timezone, queryClient]
   )
 
   const handleJumpToToday = useCallback(() => {
@@ -336,6 +382,8 @@ export default function CalendarScreen() {
             events={events}
             selectedDate={selectedDate}
             onSelectEvent={handleSelectEvent}
+            onRefresh={() => void handlePullRefresh()}
+            refreshing={pulling}
           />
         )}
       </View>
@@ -381,6 +429,8 @@ export default function CalendarScreen() {
               name: m.name,
               color: m.color,
             }))}
+            calendarTargets={targets}
+            defaultCalendarId={defaultId}
             onSave={handleSaveNewEvent}
             onCancel={() => {
               setShowEventForm(false)

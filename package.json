@@ -44,6 +44,9 @@
   "pnpm": {
     "overrides": {
       "semver@^7": "7.8.5"
+    },
+    "patchedDependencies": {
+      "expo-calendar@15.0.8": "patches/expo-calendar@15.0.8.patch"
     }
   }
 }

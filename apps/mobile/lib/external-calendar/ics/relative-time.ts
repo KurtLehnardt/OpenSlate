@@ -1,5 +1,7 @@
 /** Wording for when a subscription was last updated (settings screen). Pure. */
 
+import { TOO_COMPLEX_MESSAGE } from './provider'
+
 const MIN = 60_000
 const HOUR = 60 * MIN
 const DAY = 24 * HOUR
@@ -30,6 +32,7 @@ export interface UpdateState {
 export function describeUpdateState(sub: { last_success_at: string | null; last_error: string | null }, now: Date): UpdateState {
   const updated = describeUpdated(sub.last_success_at, now)
   const never = updated === 'Not updated yet'
+  if (sub.last_error === TOO_COMPLEX_MESSAGE) return { kind: 'error', text: `This calendar is too complex: ${TOO_COMPLEX_MESSAGE.replace('this calendar is too complex to show in full, so ', '')}`, detail: never ? null : updated }
   if (sub.last_error) return { kind: 'error', text: `Couldn't update: ${sub.last_error}`, detail: never ? null : updated }
   return never ? { kind: 'never', text: updated, detail: null } : { kind: 'ok', text: updated, detail: null }
 }

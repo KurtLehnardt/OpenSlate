@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createIcsProvider } from './provider'
+import { TOO_COMPLEX_MESSAGE, createIcsProvider } from './provider'
 import { parseCalendar } from './parse'
 import { GOOGLE, ICLOUD } from './testing/fixtures'
 import { makeSub } from './testing/fake-store'
@@ -158,5 +158,80 @@ describe('R5 the ICS provider', () => {
   it('returns nothing before there is a household', async () => {
     const provider = createIcsProvider({ getContext: async () => null, list: async () => [], loadCache: async () => null, parse: parseCalendar })
     expect(await provider.list(range)).toEqual([])
+  })
+})
+
+describe('the seam of the shared provider interface', () => {
+  it('an all-day event ends at 23:59:59.999 of its last day, inclusive (the iCalendar end is exclusive)', async () => {
+    const { provider } = setup([{ sub: makeSub(), body: ICLOUD() }], 'America/Denver')
+    const staff = (await provider.list(range)).find((e) => e.title === 'Staff day')!
+    expect(staff.start).toEqual(new Date('2026-10-12T06:00:00.000Z'))
+    expect(staff.end).toEqual(new Date('2026-10-13T05:59:59.999Z'))
+  })
+
+  it('a multi-day all-day event ends on its last day', async () => {
+    const { provider } = setup([{ sub: makeSub(), body: GOOGLE() }], 'America/Chicago')
+    const brk = (await provider.list(range)).find((e) => e.title === 'Autumn break')!
+    expect(brk.end.getTime() - brk.start.getTime()).toBeGreaterThan(4 * 86_400_000)
+    expect(brk.end.getUTCMilliseconds()).toBe(999)
+  })
+
+  it('is active when any subscription is enabled, and not otherwise (no EventKit permission involved)', async () => {
+    expect(await setup([{ sub: makeSub({ enabled: true }), body: null }]).provider.isActive()).toBe(true)
+    expect(await setup([{ sub: makeSub({ enabled: false }), body: GOOGLE() }]).provider.isActive()).toBe(false)
+    expect(await setup([]).provider.isActive()).toBe(false)
+    const noHousehold = createIcsProvider({ getContext: async () => null, list: async () => [], loadCache: async () => null })
+    expect(await noHousehold.isActive()).toBe(false)
+  })
+
+  it('routes an event to the read-only detail screen by its key', async () => {
+    const { provider } = setup([{ sub: makeSub({ id: 's1' }), body: GOOGLE() }])
+    const e = (await provider.list(range))[0]
+    expect(provider.routeFor(e)).toBe(`/event/external?key=${encodeURIComponent(e.key)}`)
+  })
+})
+
+describe('F3 the time budget of a feed', () => {
+  const busy = (n = 40) =>
+    ['BEGIN:VCALENDAR', 'VERSION:2.0']
+      .concat(Array.from({ length: n }, (_, i) => `BEGIN:VEVENT\r\nUID:s${i}\r\nDTSTART:20261201T100000Z\r\nRRULE:FREQ=DAILY\r\nSUMMARY:s${i}\r\nEND:VEVENT`))
+      .concat('END:VCALENDAR', '')
+      .join('\r\n')
+
+  it('stops when the budget runs out, keeps what it found and marks the feed too complex once', async () => {
+    const marked: string[] = []
+    let clock = 0
+    const r = reads(() => [{ sub: makeSub({ id: 'big' }), body: busy() }])
+    const provider = createIcsProvider({
+      getContext: async () => ({ householdId: 'h1', timezone: 'UTC' }),
+      ...r,
+      budgetMs: 100,
+      now: () => (clock += 30),
+      onTooComplex: (id) => void marked.push(id),
+    })
+    const events = await provider.list({ start: new Date('2026-12-01T00:00:00Z'), end: new Date('2026-12-08T00:00:00Z') })
+    expect(marked).toEqual(['big'])
+    expect(events.length).toBeGreaterThan(0)
+    expect(events.length).toBeLessThan(40 * 7)
+  })
+
+  it('does not mark a feed that is already marked, and does not mark one that finishes in time', async () => {
+    const marked: string[] = []
+    let clock = 0
+    const slow = createIcsProvider({
+      getContext: async () => ({ householdId: 'h1', timezone: 'UTC' }),
+      ...reads(() => [{ sub: makeSub({ id: 'big', last_error: TOO_COMPLEX_MESSAGE }), body: busy() }]),
+      budgetMs: 100,
+      now: () => (clock += 30),
+      onTooComplex: (id) => void marked.push(id),
+    })
+    await slow.list(range)
+    const fine = createIcsProvider({
+      getContext: async () => ({ householdId: 'h1', timezone: 'UTC' }),
+      ...reads(() => [{ sub: makeSub({ id: 'ok' }), body: busy(3) }]),
+      onTooComplex: (id) => void marked.push(id),
+    })
+    await fine.list({ start: new Date('2026-12-01T00:00:00Z'), end: new Date('2026-12-02T00:00:00Z') })
+    expect(marked).toEqual([])
   })
 })
