@@ -14,6 +14,7 @@ import {
   isDoneForMember,
   memberProgress,
   progressLabel,
+  isSkippedFor,
   todayState,
   type ProgressMember,
   type ProgressTask,
@@ -21,8 +22,10 @@ import {
 
 export interface WallItem<T> {
   task: T
-  /** Done today for the column's member (anyone, for the Anyone column). */
+  /** Done (or skipped) today for the column's member (anyone, for the Anyone column). */
   done: boolean
+  /** Handled today by a skip only (schema v8): shown with a skip mark instead of a tick. */
+  skipped: boolean
 }
 
 export interface WallColumn<T> {
@@ -76,13 +79,21 @@ export function buildWallColumns<T extends ProgressTask>(
       a11yLabel: p.a11yLabel,
       items: states
         .filter((s) => s.assignees.includes(m.id))
-        .map((s) => ({ task: s.task, done: isDoneForMember({ ...s.task, ...s.today }, m.id, activeIds) })),
+        .map((s) => ({
+          task: s.task,
+          done: isDoneForMember({ ...s.task, ...s.today }, m.id, activeIds),
+          skipped: isSkippedFor({ ...s.task, ...s.today }, m.id, activeIds),
+        })),
     }
   })
 
   const anyone = states.filter((s) => s.assignees.length === 0)
   if (anyone.length > 0) {
-    const items = anyone.map((s) => ({ task: s.task, done: s.today.isCompletedToday }))
+    const items = anyone.map((s) => ({
+      task: s.task,
+      done: s.today.isCompletedToday,
+      skipped: isSkippedFor({ ...s.task, ...s.today }, null, activeIds),
+    }))
     const done = items.filter((i) => i.done).length
     columns.push({
       id: ANYONE_COLUMN_ID,
@@ -143,9 +154,9 @@ export function wallTapRoute(input: WallTapInput): WallTap {
 }
 
 /** VoiceOver label of a chore on the wall: "Take out bins, Ann, 2 stars, not done". */
-export function wallItemLabel(title: string, starValue: number, done: boolean, columnName: string): string {
+export function wallItemLabel(title: string, starValue: number, done: boolean, columnName: string, skipped = false): string {
   const stars = Math.max(0, Math.floor(starValue || 0))
-  const state = done ? 'done today' : 'not done'
+  const state = skipped ? 'skipped today' : done ? 'done today' : 'not done'
   return `${title}, ${columnName}, ${stars} ${stars === 1 ? 'star' : 'stars'}, ${state}`
 }
 

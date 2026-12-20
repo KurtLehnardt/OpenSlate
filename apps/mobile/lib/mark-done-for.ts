@@ -156,39 +156,91 @@ export interface CompleteForDeps<C> {
 }
 
 /**
- * Completes `task` for `targetId`, who earns the stars (the completion row's
- * member_id is the target, never the actor; completed_by is the actor when
- * it is the device's stored profile, otherwise NULL).
- * Backstops, in order:
+ * The backstops shared by completeTaskFor and skipTaskFor, in order:
  * 1. the target must be an active member (a removed member earns nothing);
  * 2. the target must be allowed to complete it: a member of a shared task
  *    (completionState canComplete), so a non-member is refused even by an
  *    admin; unassigned and single-member tasks stay open to any member;
- * 3. a member who already completed it today resolves null at once, before
- *    any PIN prompt;
- * 4. crediting someone other than the actor needs admin access
- *    (AdminAccessDeniedError when it is refused; the PIN is only asked once the
- *    action is known to be valid).
- * Resolves null when the target already completed it today.
+ * 3. a member who already completed (or skipped) it today resolves false at
+ *    once, before any PIN prompt;
+ * 4. acting for anyone other than the actor needs admin access
+ *    (AdminAccessDeniedError when it is refused; the PIN is only asked once
+ *    the action is known to be valid).
+ * Resolves true when the action may go ahead.
+ */
+async function mayActFor(
+  task: MarkDoneTask,
+  targetId: string,
+  deps: Pick<CompleteForDeps<unknown>, 'actorId' | 'activeMemberIds' | 'dayStartIso' | 'requireAdmin' | 'alreadyDone' | 'targetName'>,
+  verb: 'Mark done for' | 'Skip for today for',
+): Promise<boolean> {
+  const self = decideCreditAccess(deps.actorId, targetId) === 'self'
+  if (!deps.activeMemberIds.includes(targetId)) throw new Error('That member is not in this household')
+  const { canComplete } = completionState({ ...task, isCompletedToday: false }, targetId, deps.activeMemberIds)
+  if (!canComplete) throw new Error('Only the members assigned to this task can complete it')
+  if (await deps.alreadyDone(task.id, targetId, deps.dayStartIso)) return false
+  if (!self && !(await deps.requireAdmin(`${verb} ${deps.targetName ?? 'a family member'}`))) {
+    throw new AdminAccessDeniedError()
+  }
+  return true
+}
+
+/**
+ * completed_by (schema v7) records the actor, and only a real one: the
+ * stored profile of this device (the target themselves for a
+ * self-completion, the parent for "Mark done for…"). NULL when nobody is
+ * picked, or when the current member is only the first-member fallback
+ * because the stored profile did not resolve: never a guess.
+ */
+const recordedActor = (deps: Pick<CompleteForDeps<unknown>, 'actorId' | 'actorIsStored'>): string | null =>
+  deps.actorIsStored && deps.actorId ? deps.actorId : null
+
+/**
+ * Completes `task` for `targetId`, who earns the stars (the completion row's
+ * member_id is the target, never the actor; completed_by is the actor when
+ * it is the device's stored profile, otherwise NULL). The backstops are
+ * mayActFor's. Resolves null when the target already completed (or skipped)
+ * it today.
  */
 export async function completeTaskFor<C>(
   task: MarkDoneTask,
   targetId: string,
   deps: CompleteForDeps<C>,
 ): Promise<C | null> {
-  const self = decideCreditAccess(deps.actorId, targetId) === 'self'
-  if (!deps.activeMemberIds.includes(targetId)) throw new Error('That member is not in this household')
-  const { canComplete } = completionState({ ...task, isCompletedToday: false }, targetId, deps.activeMemberIds)
-  if (!canComplete) throw new Error('Only the members assigned to this task can complete it')
-  if (await deps.alreadyDone(task.id, targetId, deps.dayStartIso)) return null
-  if (!self && !(await deps.requireAdmin(`Mark done for ${deps.targetName ?? 'a family member'}`))) {
-    throw new AdminAccessDeniedError()
-  }
-  // completed_by (schema v7) records the actor, and only a real one: the
-  // stored profile of this device (the target themselves for a
-  // self-completion, the parent for "Mark done for…"). NULL when nobody is
-  // picked, or when the current member is only the first-member fallback
-  // because the stored profile did not resolve: never a guess.
-  const completedBy = deps.actorIsStored && deps.actorId ? deps.actorId : null
-  return deps.complete(task.id, targetId, { onceSinceIso: deps.dayStartIso, completedBy })
+  if (!(await mayActFor(task, targetId, deps, 'Mark done for'))) return null
+  return deps.complete(task.id, targetId, { onceSinceIso: deps.dayStartIso, completedBy: recordedActor(deps) })
+}
+
+export interface SkipForDeps<C> extends Omit<CompleteForDeps<C>, 'complete'> {
+  /** repos.tasks.skip; resolves null when the member already completed or skipped it this day. */
+  skip: (taskId: string, memberId: string, opts: { onceSinceIso: string; completedBy: string | null }) => Promise<C | null>
+}
+
+/**
+ * Skip for today (schema v8): records that `targetId` skips `task` on the
+ * household day, earning no stars. The same backstops as completeTaskFor
+ * (mayActFor): skipping for yourself is free, skipping for anyone else is an
+ * admin action. Resolves null when the target already completed or skipped
+ * it today.
+ */
+export async function skipTaskFor<C>(task: MarkDoneTask, targetId: string, deps: SkipForDeps<C>): Promise<C | null> {
+  if (!(await mayActFor(task, targetId, deps, 'Skip for today for'))) return null
+  return deps.skip(task.id, targetId, { onceSinceIso: deps.dayStartIso, completedBy: recordedActor(deps) })
+}
+
+/**
+ * Who "Skip for today" on a card is for, or null when it is not offered: the
+ * viewer when they may complete it themselves (markDoneRoute 'self'), or the
+ * sole active assignee of a chore the viewer is not assigned to (an admin
+ * action). A shared task the viewer is not a member of has no single target,
+ * so it is not offered there.
+ */
+export function skipTarget(
+  task: Pick<MarkDoneTask, 'assigned_member_id' | 'memberIds'>,
+  viewerId: string | null | undefined,
+  activeMemberIds: readonly string[],
+): string | null {
+  const route = markDoneRoute(task, viewerId, activeMemberIds)
+  if (route.kind === 'self') return viewerId ?? null
+  return route.preselectId
 }

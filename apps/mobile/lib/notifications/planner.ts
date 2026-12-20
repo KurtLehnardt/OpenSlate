@@ -28,6 +28,7 @@
  *     household timezone, so DST days come out right.
  */
 import { DEFAULT_TIME_FORMAT, formatHHmm, type TimeFormatPreference } from '../dates'
+import { scheduleKind, taskDay, type ScheduleTask } from '../task-schedule'
 import { parseWallClock, toWallClock } from '../wallclock'
 
 /** iOS caps pending local notifications at 64; stay below it. */
@@ -61,10 +62,17 @@ export interface PlannerTask {
   recurrence?: string | null
   /** UTC ISO; anchors the weekday (weekly) and day of month (monthly). */
   created_at?: string | null
-  /** A one-off task that was completed at some point is never listed again. */
+  /** A one-off task that was completed at some point is never listed again (skips do not count). */
   done_ever?: boolean
-  /** Completed on the household's current day: left out of today's digest. */
+  /** Completed or skipped on the household's current day: left out of today's digest. */
   done_today?: boolean
+  /**
+   * The schema v8 scheduling columns and the last 'done' completion. When the
+   * task has a schedule (lib/task-schedule.ts scheduleKind is not 'legacy'),
+   * the digest lists it on the days the board shows it as due; a legacy task
+   * keeps the rule below.
+   */
+  schedule?: ScheduleTask & { lastDoneAt: string | null }
 }
 
 /** The subset of notification_prefs the planner reads. */
@@ -215,12 +223,22 @@ const daysInMonth = (day: string) => {
  * zone). Tasks carry no due date, so recurrence says when they come up:
  * daily every day; weekly on the weekday, monthly on the day of the month
  * (clamped to the month's last day) of created_at in the household zone; a
- * one-off (no recurrence) every day until it is completed. A task done on the
- * household's current day is left out of today's digest.
+ * one-off (no recurrence) every day until it is completed. A task done (or
+ * skipped) on the household's current day is left out of today's digest.
+ *
+ * A task with a schedule (schema v8: a due date, an RRULE repeat or a repeat
+ * after completion) is listed on the days lib/task-schedule.ts taskDay says
+ * it is due, the same rule as the board: a one-off or after-completion chore
+ * every day from its due day until it is done, a schedule repeat on its days,
+ * nothing after the end date. An end date also ends a legacy task.
  */
 export function tasksDueOn(tasks: readonly PlannerTask[], day: string, isToday: boolean, tz: string): PlannerTask[] {
   return tasks.filter((t) => {
     if (isToday && t.done_today) return false
+    if (t.schedule && scheduleKind(t.schedule) !== 'legacy') {
+      return taskDay(t.schedule, { today: day, tz, lastDoneAt: t.schedule.lastDoneAt }).dueToday
+    }
+    if (t.schedule?.end_date && day > t.schedule.end_date) return false
     if (t.recurrence === undefined) return true
     if (t.recurrence === null || t.recurrence === 'none' || t.recurrence === '') return !t.done_ever
     if (t.recurrence === 'daily') return true

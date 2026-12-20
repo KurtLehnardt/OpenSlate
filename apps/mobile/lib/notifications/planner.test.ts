@@ -473,3 +473,47 @@ describe('digest content', () => {
     expect(plan).toEqual([])
   })
 })
+
+describe('tasksDueOn with a schedule (schema v8)', () => {
+  const sched = (over: Partial<NonNullable<PlannerTask['schedule']>>): PlannerTask => ({
+    id: 'x',
+    title: 'x',
+    recurrence: over.recurrence ?? null,
+    created_at: '2026-01-01T12:00:00.000Z',
+    schedule: {
+      recurrence: null,
+      created_at: '2026-01-01T12:00:00.000Z',
+      time_block: null,
+      due_date: null,
+      due_time: null,
+      end_date: null,
+      repeat_mode: 'schedule',
+      repeat_every_days: null,
+      lastDoneAt: null,
+      ...over,
+    },
+  })
+
+  it('repeat after completion: due from N days after the last done row, every day until done', () => {
+    const t = sched({ repeat_mode: 'completion', repeat_every_days: 3, due_date: '2026-01-01', lastDoneAt: '2026-01-15T15:00:00.000Z' })
+    expect(tasksDueOn([t], '2026-01-17', false, NY)).toEqual([])
+    expect(tasksDueOn([t], '2026-01-18', false, NY)).toHaveLength(1)
+    expect(tasksDueOn([t], '2026-01-25', false, NY)).toHaveLength(1)
+  })
+
+  it('a routine on weekdays is listed on weekdays only', () => {
+    const t = sched({ recurrence: 'RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', due_date: '2026-01-05', time_block: 'morning' })
+    // 2026-01-17 is a Saturday.
+    expect(tasksDueOn([t], '2026-01-16', false, NY)).toHaveLength(1)
+    expect(tasksDueOn([t], '2026-01-17', false, NY)).toEqual([])
+  })
+
+  it('a legacy task keeps its old rule, but an end date ends it', () => {
+    const t = { ...sched({ recurrence: 'weekly', end_date: '2026-01-20' }), recurrence: 'weekly' }
+    // created on a Thursday (2026-01-01)
+    expect(tasksDueOn([t], '2026-01-15', false, NY)).toHaveLength(1)
+    expect(tasksDueOn([t], '2026-01-16', false, NY)).toEqual([])
+    expect(tasksDueOn([t], '2026-01-22', false, NY)).toEqual([])
+  })
+})
+

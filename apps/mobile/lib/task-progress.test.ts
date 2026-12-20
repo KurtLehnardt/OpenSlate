@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { isCompletedToday } from './taskDay'
-import { memberProgress, progressLabel, todayState, type ProgressMember, type ProgressTask } from './task-progress'
+import { isSkippedFor, memberProgress, progressLabel, todayState, type ProgressMember, type ProgressTask } from './task-progress'
 
 // Household in New York (UTC-5 in December): its day 2026-12-10 is 05:00Z to 05:00Z.
 const TZ = 'America/New_York'
@@ -120,7 +120,7 @@ describe('agreement with the tasks query', () => {
         const completions = [{ member_id: 'ann', completed_at: stamp }]
         const queryDone = isCompletedToday(completions.map((c) => c.completed_at), tz, now)
         const queryBy = completions.filter((c) => isCompletedToday([c.completed_at], tz, now)).map((c) => c.member_id)
-        expect(todayState({ completions }, tz, now)).toEqual({ isCompletedToday: queryDone, completedTodayBy: queryBy })
+        expect(todayState({ completions }, tz, now)).toEqual({ isCompletedToday: queryDone, completedTodayBy: queryBy, skippedTodayBy: [] })
         const bar = memberProgress([task({ assigned_member_id: 'ann', completions })], [ann], tz, now)[0]
         expect(bar.done).toBe(queryDone ? 1 : 0)
       }
@@ -133,10 +133,39 @@ describe('todayState / progressLabel', () => {
     expect(todayState({ completions: [{ member_id: 'ann', completed_at: 'nope' }] }, TZ, NOW)).toEqual({
       isCompletedToday: false,
       completedTodayBy: [],
+      skippedTodayBy: [],
     })
   })
   it('reads naturally', () => {
     expect(progressLabel('Ann', 3, 5)).toBe('Ann: 3 of 5 chores done')
     expect(progressLabel('Ann', 0, 1)).toBe('Ann: 0 of 1 chore done')
+  })
+})
+
+describe('skipped for today (schema v8)', () => {
+  const sk = (member_id: string, at = '2026-12-10T15:00:00.000Z', status: 'done' | 'skipped' = 'skipped') => ({ member_id, completed_at: at, status })
+
+  it('counts as handled in todayState and in the bars, and is listed apart', () => {
+    const state = todayState({ completions: [sk('ann'), sk('bo', undefined, 'done')] }, TZ, NOW)
+    expect(state).toMatchObject({ isCompletedToday: true, skippedTodayBy: ['ann'] })
+    expect(new Set(state.completedTodayBy)).toEqual(new Set(['ann', 'bo']))
+    const bars = memberProgress([task({ assigned_member_id: 'ann', completions: [sk('ann')] })], [ann], TZ, NOW)
+    expect(bars[0]).toMatchObject({ done: 1, total: 1 })
+  })
+
+  it('a member with a done row and a skip on the same day is not skipped', () => {
+    expect(todayState({ completions: [sk('ann'), sk('ann', '2026-12-10T16:00:00.000Z', 'done')] }, TZ, NOW).skippedTodayBy).toEqual([])
+  })
+
+  it('isSkippedFor: own row for a shared member, every handled row otherwise', () => {
+    const active = ['ann', 'bo']
+    const shared = { assigned_member_id: 'ann', memberIds: ['ann', 'bo'] }
+    const both = { ...shared, ...todayState({ completions: [sk('ann'), sk('bo', undefined, 'done')] }, TZ, NOW) }
+    expect(isSkippedFor(both, 'ann', active)).toBe(true)
+    expect(isSkippedFor(both, 'bo', active)).toBe(false)
+    expect(isSkippedFor(both, 'mom', active)).toBe(false) // not every member skipped
+    const single = { assigned_member_id: 'ann', memberIds: ['ann'] }
+    expect(isSkippedFor({ ...single, ...todayState({ completions: [sk('ann')] }, TZ, NOW) }, 'mom', active)).toBe(true)
+    expect(isSkippedFor({ ...single, ...todayState({ completions: [] }, TZ, NOW) }, 'ann', active)).toBe(false)
   })
 })

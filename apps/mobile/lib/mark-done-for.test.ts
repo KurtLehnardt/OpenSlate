@@ -12,6 +12,9 @@ import {
   markDoneForLabel,
   markDoneRoute,
   markDoneTargets,
+  skipTarget,
+  skipTaskFor,
+  type SkipForDeps,
   type CompleteForDeps,
 } from './mark-done-for'
 
@@ -278,5 +281,78 @@ describe('completeTaskFor', () => {
       await expect(completeTaskFor(t, 'bo', deps('ann'))).rejects.toBeInstanceOf(AdminAccessDeniedError)
       expect(await stored(t.id)).toEqual([])
     })
+  })
+})
+
+describe('skipTaskFor (schema v8)', () => {
+  let db: ReturnType<typeof openNodeDriver>
+  let repos: Repos
+  const requireAdmin = vi.fn<(reason: string) => Promise<boolean>>()
+
+  beforeEach(async () => {
+    requireAdmin.mockReset()
+    db = openNodeDriver()
+    await runMigrations(db)
+    await db.exec(`
+      INSERT INTO households (id, name, timezone) VALUES ('h1', 'Home', 'Pacific/Auckland');
+      INSERT INTO members (id, household_id, name, color, sort_order, role) VALUES ('mom', 'h1', 'Mom', '#111', 0, 'admin');
+      INSERT INTO members (id, household_id, name, color, sort_order, role) VALUES ('ann', 'h1', 'Ann', '#222', 1, 'child');
+      INSERT INTO members (id, household_id, name, color, sort_order, role) VALUES ('bo', 'h1', 'Bo', '#333', 2, 'child');
+    `)
+    repos = createRepos(db)
+  })
+  afterEach(() => db.close())
+
+  const deps = (actorId: string | null, actorIsStored = true): SkipForDeps<unknown> => ({
+    actorId,
+    actorIsStored,
+    activeMemberIds: ['mom', 'ann', 'bo'],
+    dayStartIso: householdDayWindow('Pacific/Auckland').startIso,
+    requireAdmin,
+    alreadyDone: async (taskId, memberId, sinceIso) =>
+      (await repos.taskCompletions.listForMember(memberId, { sinceIso })).some((c) => c.task_id === taskId),
+    skip: (taskId, memberId, opts) => repos.tasks.skip(taskId, memberId, opts),
+  })
+  const mk = (extra: Record<string, unknown> = {}) => repos.tasks.create({ household_id: 'h1', title: 'Dishes', star_value: 3, ...extra })
+
+  it('skipping for yourself is free, earns nothing and records you as the actor', async () => {
+    const t = await mk({ memberIds: ['ann'] })
+    const s = await skipTaskFor(t, 'ann', deps('ann'))
+    expect(s).toMatchObject({ member_id: 'ann', stars_earned: 0, status: 'skipped', completed_by: 'ann' })
+    expect(requireAdmin).not.toHaveBeenCalled()
+    expect((await repos.balances.forMember('ann')).balance).toBe(0)
+  })
+
+  it('skipping for someone else asks for the PIN, and a refused PIN changes nothing', async () => {
+    const t = await mk({ memberIds: ['ann'] })
+    requireAdmin.mockResolvedValue(false)
+    await expect(skipTaskFor(t, 'ann', { ...deps('mom'), targetName: 'Ann' })).rejects.toBeInstanceOf(AdminAccessDeniedError)
+    expect(requireAdmin).toHaveBeenCalledWith('Skip for today for Ann')
+    expect(await repos.taskCompletions.listForTask(t.id)).toEqual([])
+    requireAdmin.mockResolvedValue(true)
+    expect(await skipTaskFor(t, 'ann', { ...deps('mom'), targetName: 'Ann' })).toMatchObject({ member_id: 'ann', completed_by: 'mom' })
+  })
+
+  it('refuses a non-member of a shared task, and resolves null (no PIN asked) when already handled today', async () => {
+    const t = await mk({ memberIds: ['ann', 'bo'] })
+    await expect(skipTaskFor(t, 'mom', deps('mom'))).rejects.toThrow(/Only the members assigned/)
+    await repos.tasks.complete(t.id, 'ann', { onceSinceIso: deps('ann').dayStartIso })
+    expect(await skipTaskFor(t, 'ann', deps('mom'))).toBeNull()
+    expect(requireAdmin).not.toHaveBeenCalled()
+  })
+
+  it('records no actor when the profile is only the fallback', async () => {
+    const t = await mk()
+    expect(await skipTaskFor(t, 'ann', deps('ann', false))).toMatchObject({ completed_by: null })
+  })
+
+  it('skipTarget: the viewer when they may complete it, the sole assignee otherwise, nobody for a shared task of others', () => {
+    const active = ['mom', 'ann', 'bo']
+    expect(skipTarget({ assigned_member_id: null, memberIds: [] }, 'mom', active)).toBe('mom')
+    expect(skipTarget({ assigned_member_id: 'ann', memberIds: ['ann'] }, 'ann', active)).toBe('ann')
+    expect(skipTarget({ assigned_member_id: 'ann', memberIds: ['ann'] }, 'mom', active)).toBe('ann')
+    expect(skipTarget({ assigned_member_id: 'ann', memberIds: ['ann', 'bo'] }, 'bo', active)).toBe('bo')
+    expect(skipTarget({ assigned_member_id: 'ann', memberIds: ['ann', 'bo'] }, 'mom', active)).toBeNull()
+    expect(skipTarget({ assigned_member_id: null, memberIds: [] }, null, active)).toBeNull()
   })
 })

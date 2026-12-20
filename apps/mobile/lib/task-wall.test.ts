@@ -211,3 +211,29 @@ describe('createInFlight', () => {
     expect(f.has('t2:ann')).toBe(false)
   })
 })
+
+describe('skipped chores on the wall (schema v8)', () => {
+  const skip = (member_id: string) => ({ member_id, completed_at: TODAY, status: 'skipped' as const })
+
+  it('count as handled in the column, and say "skipped" rather than "done"', () => {
+    const cols = buildWallColumns(
+      [
+        t('a1', { assigned_member_id: 'ann', completions: [skip('ann')] }),
+        t('s1', { assigned_member_id: 'ann', memberIds: ['ann', 'ben'], completions: [skip('ann'), { member_id: 'ben', completed_at: TODAY }] }),
+        t('x1', { completions: [skip('ben')] }),
+      ],
+      [ann, ben],
+      TZ,
+      NOW,
+    )
+    const byId = Object.fromEntries(cols.map((c) => [c.id, c]))
+    expect(byId.ann).toMatchObject({ done: 2, total: 2 })
+    expect(byId.ann.items.map((i) => [i.task.id, i.done, i.skipped])).toEqual([
+      ['a1', true, true],
+      ['s1', true, true],
+    ])
+    expect(byId.ben.items.map((i) => [i.task.id, i.done, i.skipped])).toEqual([['s1', true, false]])
+    expect(byId[ANYONE_COLUMN_ID].items.map((i) => [i.done, i.skipped])).toEqual([[true, true]])
+    expect(wallItemLabel('Bins', 2, true, 'Ann', true)).toBe('Bins, Ann, 2 stars, skipped today')
+  })
+})

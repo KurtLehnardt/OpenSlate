@@ -17,3 +17,18 @@ describe('buildTaskPatch', () => {
     expect(buildTaskPatch({ star_value: 0 })).toEqual({ star_value: 0 })
   })
 })
+
+describe('schedule fields (schema v8)', () => {
+  it('passes the whole schedule through, nulls included; no schedule leaves the columns alone', () => {
+    const schedule = {
+      time_block: null,
+      due_date: '2026-12-20',
+      due_time: null,
+      end_date: null,
+      repeat_mode: 'completion' as const,
+      repeat_every_days: 3,
+    }
+    expect(buildTaskPatch({ title: 'Sheets', schedule })).toEqual({ title: 'Sheets', ...schedule })
+    expect(buildTaskPatch({ title: 'Sheets' })).toEqual({ title: 'Sheets' })
+  })
+})

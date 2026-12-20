@@ -5,7 +5,7 @@
  * household timezone, then plans. The hook only fetches the rows and calls
  * this.
  */
-import type { EventRecord, HouseholdRecord, NotificationPrefsRecord, TaskCompletionRecord, TaskRecord } from '../db/rows'
+import type { EventRecord, HouseholdRecord, NotificationPrefsRecord, TaskCompletionRecord, TaskRecord, TaskScheduleFields } from '../db/rows'
 import type { TimeFormatPreference } from '../dates'
 import { expandEventRows } from '../recurrence'
 import { householdDayWindow } from '../taskDay'
@@ -25,9 +25,12 @@ export function eventWindow(now: Date, tz: string, windowDays = DEFAULT_WINDOW_D
 }
 
 /** A task row with its completions (tasks.listWithCompletions, no `since`). */
-export type PlanTask = Pick<TaskRecord, 'id' | 'title' | 'recurrence' | 'created_at'> & {
-  completions: readonly Pick<TaskCompletionRecord, 'completed_at'>[]
-}
+export type PlanTask = Pick<TaskRecord, 'id' | 'title' | 'recurrence' | 'created_at'> &
+  Partial<TaskScheduleFields> & {
+    completions: readonly (Pick<TaskCompletionRecord, 'completed_at'> & { status?: TaskCompletionRecord['status'] })[]
+    /** Newest 'done' completion (schema v8); computed from `completions` when absent. */
+    lastDoneAt?: string | null
+  }
 
 export interface BuildPlanInput {
   /** events.listRange rows for eventWindow(): masters, overrides and single events. */
@@ -66,12 +69,27 @@ export function buildNotificationPlan(input: BuildPlanInput): PlannedNotificatio
 
 function toPlannerTask(t: PlanTask, tz: string, now: Date): PlannerTask {
   const day = householdDayWindow(tz, now)
+  // A skip (schema v8) handles today only; it is never "done" for a one-off.
+  const done = t.completions.filter((c) => (c.status ?? 'done') === 'done')
+  const lastDoneAt =
+    t.lastDoneAt !== undefined ? t.lastDoneAt : done.reduce<string | null>((max, c) => (max === null || c.completed_at > max ? c.completed_at : max), null)
   return {
     id: t.id,
     title: t.title,
     recurrence: t.recurrence,
     created_at: t.created_at,
-    done_ever: t.completions.length > 0,
+    done_ever: done.length > 0,
     done_today: t.completions.some((c) => c.completed_at >= day.startIso && c.completed_at < day.endIso),
+    schedule: {
+      recurrence: t.recurrence,
+      created_at: t.created_at,
+      time_block: t.time_block ?? null,
+      due_date: t.due_date ?? null,
+      due_time: t.due_time ?? null,
+      end_date: t.end_date ?? null,
+      repeat_mode: t.repeat_mode ?? 'schedule',
+      repeat_every_days: t.repeat_every_days ?? null,
+      lastDoneAt,
+    },
   }
 }

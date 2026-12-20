@@ -14,6 +14,8 @@
  *   a member when THEY completed it (one child's tick never ticks another's).
  * - Unassigned chores (anyone may do them) belong to no member, so they are
  *   in nobody's bar; the wall shows them in their own "Anyone" column.
+ * - A chore skipped for today (schema v8, a 'skipped' row) counts as handled:
+ *   done for the bar, though it earned no stars.
  * - "Today" is the household's calendar day (lib/taskDay.ts), recomputed here
  *   from the completion timestamps so a bar is right the moment the day rolls
  *   over, before the next refetch.
@@ -26,6 +28,8 @@ export interface DayCompletion {
   member_id: string
   /** UTC ISO instant. */
   completed_at: string
+  /** Schema v8: 'skipped' for skip for today; absent means 'done'. */
+  status?: 'done' | 'skipped' | null
 }
 
 export interface ProgressTask {
@@ -58,9 +62,12 @@ export interface MemberProgress {
 }
 
 export interface TodayState {
+  /** Handled today: completed or skipped (schema v8) by anyone. */
   isCompletedToday: boolean
-  /** Members with a completion in the household's current day. */
+  /** Members with a completion or a skip in the household's current day. */
   completedTodayBy: string[]
+  /** Members whose only rows today are skips (a subset of completedTodayBy). */
+  skippedTodayBy: string[]
 }
 
 /** The completions of `task` inside the household day containing `now`, as completionState expects them. */
@@ -73,6 +80,7 @@ export function todayState(
 ): TodayState {
   const { startIso, endIso } = window
   const by = new Set<string>()
+  const done = new Set<string>()
   let any = false
   for (const c of task.completions) {
     const t = new Date(c.completed_at)
@@ -81,9 +89,28 @@ export function todayState(
     if (at >= startIso && at < endIso) {
       any = true
       by.add(c.member_id)
+      if ((c.status ?? 'done') === 'done') done.add(c.member_id)
     }
   }
-  return { isCompletedToday: any, completedTodayBy: [...by] }
+  return { isCompletedToday: any, completedTodayBy: [...by], skippedTodayBy: [...by].filter((id) => !done.has(id)) }
+}
+
+/**
+ * Whether the viewer sees `task` as skipped rather than done today: handled
+ * (completionState done) and every row that made it so is a skip. For a
+ * shared task whose member is the viewer that is the viewer's own row; for
+ * any other task, every member who handled it today skipped it.
+ */
+export function isSkippedFor(
+  task: Pick<ProgressTask, 'assigned_member_id' | 'memberIds'> & TodayState,
+  viewerId: string | null | undefined,
+  activeMemberIds: readonly string[],
+): boolean {
+  const state = completionState({ ...task, category: null }, viewerId, activeMemberIds)
+  if (!state.done) return false
+  const skipped = new Set(task.skippedTodayBy)
+  if (state.shared && viewerId && state.canComplete) return skipped.has(viewerId)
+  return task.completedTodayBy.length > 0 && task.completedTodayBy.every((id) => skipped.has(id))
 }
 
 export function activeMembers<M extends ProgressMember>(members: readonly M[]): M[] {
