@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect, useRef } from 'react';
+import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -11,20 +11,43 @@ import {
   Platform,
   KeyboardAvoidingView,
   Keyboard,
+  AccessibilityInfo,
   useWindowDimensions,
 } from 'react-native';
-import { Stack } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useListDetailQuery } from '../../hooks/queries/useListsQuery';
+import { useKrogerLabs } from '../../hooks/useKrogerLabs';
+import { entryVisible } from '../../lib/grocery/kroger/entry';
 import {
   useAddItem,
+  useClearChecked,
   useDeleteList,
   useUpdateList,
   useReorderItems,
 } from '../../hooks/mutations/useListMutations';
 import { ListItemRow } from './ListItemRow';
-import { useAppTheme } from '../../theme';
+import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme';
 import type { ListItem } from '@skylite/shared';
+import {
+  DEFAULT_LIST_TYPE,
+  LIST_TYPES,
+  LIST_TYPE_ICONS,
+  LIST_TYPE_LABELS,
+  listTypeOf,
+  type ListType,
+} from '../../lib/list-types';
+import {
+  clearCheckedAccessibilityLabel,
+  clearCheckedLabel,
+  clearCheckedPrompt,
+  clearedMessage,
+  countChecked,
+} from '../../lib/list-clear';
+
+/** How long the "Removed N items" confirmation stays up. */
+const NOTICE_MS = 3000;
 
 interface ListDetailProps {
   id: string | undefined;
@@ -54,7 +77,8 @@ function stackHeaderHeight(topInset: number, landscape: boolean): number {
 }
 
 export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps) {
-  const { accent } = useAppTheme();
+  const { accent, colors } = useAppTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const { data: list, isLoading, refetch } = useListDetailQuery(id);
@@ -62,6 +86,9 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
   const deleteList = useDeleteList();
   const updateList = useUpdateList();
   const reorderItems = useReorderItems();
+  const clearChecked = useClearChecked();
+  const router = useRouter();
+  const krogerLabsOn = useKrogerLabs();
 
   const [newItemText, setNewItemText] = useState('');
   const [editingName, setEditingName] = useState(false);
@@ -71,6 +98,8 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
   // starts), i.e. the real header height. null until measured.
   const [measuredOffset, setMeasuredOffset] = useState<number | null>(null);
   const frameRef = useRef<View>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // While the keyboard covers the home indicator the add bar's bottom inset is
   // dead space; drop it then and restore it when the keyboard goes away.
@@ -87,6 +116,13 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
       hide.remove();
     };
   }, []);
+
+  useEffect(
+    () => () => {
+      if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    },
+    []
+  );
 
   const measureFrame = useCallback(() => {
     // KeyboardAvoidingView is a class component without measureInWindow, so
@@ -118,6 +154,39 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
     ]);
   };
 
+  const checkedCount = countChecked(list?.items ?? []);
+  const clearLabel = clearCheckedLabel(checkedCount);
+
+  const showNotice = (message: string) => {
+    setNotice(message);
+    // Android: the notice's live region already speaks it; announcing too would read it twice.
+    if (Platform.OS !== 'android') AccessibilityInfo.announceForAccessibility(message);
+    if (noticeTimer.current) clearTimeout(noticeTimer.current);
+    noticeTimer.current = setTimeout(() => setNotice(null), NOTICE_MS);
+  };
+
+  const handleClearChecked = () => {
+    if (!id || checkedCount === 0) return;
+    const { title, message } = clearCheckedPrompt(checkedCount);
+    Alert.alert(title, message, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove',
+        style: 'destructive',
+        onPress: () => {
+          clearChecked.mutate(
+            { listId: id },
+            {
+              onSuccess: (removed) => showNotice(clearedMessage(removed)),
+              onError: (err) =>
+                Alert.alert('Could not clear checked items', err instanceof Error ? err.message : 'Please try again.'),
+            }
+          );
+        },
+      },
+    ]);
+  };
+
   const handleEditName = () => {
     setListName(list?.name ?? '');
     setEditingName(true);
@@ -127,6 +196,31 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
     if (!listName.trim() || !id) return;
     await updateList.mutateAsync({ id, name: listName.trim() });
     setEditingName(false);
+  };
+
+  const listType: ListType = (list && listTypeOf(list)) ?? DEFAULT_LIST_TYPE;
+
+  const handleChangeType = () => {
+    if (!id || !list) return;
+    Alert.alert('List type', 'Only shopping lists are offered when adding recipe ingredients or sending items to a store.', [
+      ...LIST_TYPES.map((t) => ({
+        text: t === listType ? `${LIST_TYPE_LABELS[t]} (current)` : LIST_TYPE_LABELS[t],
+        onPress: () => {
+          if (t === listType) return;
+          updateList.mutate(
+            { id, list_type: t },
+            {
+              onError: (err) =>
+                Alert.alert(
+                  'Could not change the list type',
+                  err instanceof Error ? err.message : 'Please try again.'
+                ),
+            }
+          );
+        },
+      })),
+      { text: 'Cancel', style: 'cancel' as const },
+    ]);
   };
 
   const handleMoveItem = useCallback(
@@ -183,6 +277,34 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
     </TouchableOpacity>
   );
 
+  const typeButton = (
+    <TouchableOpacity
+      onPress={handleChangeType}
+      style={styles.typeButton}
+      accessibilityRole="button"
+      accessibilityLabel={`List type: ${LIST_TYPE_LABELS[listType]}. Tap to change`}
+      disabled={!list}
+    >
+      <MaterialCommunityIcons name={LIST_TYPE_ICONS[listType]} size={18} color={accent} />
+      <Text style={[styles.typeButtonText, { color: accent }]}>{LIST_TYPE_LABELS[listType]}</Text>
+    </TouchableOpacity>
+  );
+
+  // Labs: send a shopping list to the user's Kroger cart. Shopping lists only, and only with the Labs switch on.
+  const showKroger = !!list && entryVisible({ labsOn: krogerLabsOn, listType });
+  const krogerButton = showKroger ? (
+    <TouchableOpacity
+      onPress={() => router.push({ pathname: '/grocery/kroger-send', params: { listId: id } } as never)}
+      style={styles.typeButton}
+      accessibilityRole="button"
+      accessibilityLabel="Send to Kroger"
+      accessibilityHint="Search Kroger for the unchecked items and add the ones you pick to your Kroger cart"
+    >
+      <MaterialCommunityIcons name="cart-arrow-right" size={18} color={accent} />
+      <Text style={[styles.typeButtonText, { color: accent }]}>Send to Kroger</Text>
+    </TouchableOpacity>
+  ) : null;
+
   const deleteButton = (
     <TouchableOpacity
       onPress={handleDeleteList}
@@ -205,6 +327,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
     >
       <TextInput
         style={styles.addInput}
+        placeholderTextColor={colors.placeholder}
         value={newItemText}
         onChangeText={setNewItemText}
         placeholder="Add item..."
@@ -223,6 +346,31 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
       </TouchableOpacity>
     </View>
   );
+
+  const clearBar =
+    clearLabel || notice ? (
+      <View style={styles.clearBar}>
+        {notice ? (
+          <Text style={styles.notice} accessibilityLiveRegion="polite">
+            {notice}
+          </Text>
+        ) : null}
+        <View style={styles.clearSpacer} />
+        {clearLabel ? (
+          <TouchableOpacity
+            onPress={handleClearChecked}
+            style={[styles.clearButton, clearChecked.isPending && styles.clearButtonDisabled]}
+            accessibilityRole="button"
+            accessibilityLabel={clearCheckedAccessibilityLabel(checkedCount)}
+            accessibilityState={{ disabled: clearChecked.isPending }}
+            disabled={clearChecked.isPending}
+          >
+            <MaterialCommunityIcons name="check-all" size={18} color={colors.dangerText} />
+            <Text style={styles.clearButtonText}>{clearLabel}</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
+    ) : null;
 
   const items = (
     <FlatList
@@ -250,9 +398,12 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
       <View style={styles.container}>
         <View style={styles.embeddedHeader}>
           <View style={styles.embeddedTitleWrap}>{title}</View>
+          {typeButton}
+          {krogerButton}
           {deleteButton}
         </View>
         {addBar}
+        {clearBar}
         {items}
       </View>
     );
@@ -268,9 +419,16 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
         <Stack.Screen
           options={{
             headerTitle: () => title,
-            headerRight: () => deleteButton,
+            headerRight: () => (
+              <View style={styles.headerActions}>
+                {typeButton}
+                {krogerButton}
+                {deleteButton}
+              </View>
+            ),
           }}
         />
+        {clearBar}
         {items}
         {addBar}
       </KeyboardAvoidingView>
@@ -278,20 +436,20 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F8F9FA',
+    backgroundColor: colors.background,
   },
   headerTitle: {
     fontSize: 17,
     fontWeight: '600',
-    color: '#1A1A1A',
+    color: colors.textPrimary,
   },
   headerInput: {
     fontSize: 17,
     fontWeight: '600',
-    color: '#1A1A1A',
+    color: colors.textPrimary,
     borderBottomWidth: 1,
     paddingVertical: 2,
     minWidth: 150,
@@ -308,9 +466,9 @@ const styles = StyleSheet.create({
     paddingLeft: 16,
     paddingRight: 4,
     paddingVertical: 8,
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#E0E0E0',
+    borderBottomColor: colors.border,
   },
   embeddedTitleWrap: {
     flex: 1,
@@ -322,6 +480,22 @@ const styles = StyleSheet.create({
   embeddedTitle: {
     fontSize: 20,
   },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  typeButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    minHeight: 44,
+    justifyContent: 'center',
+  },
+  typeButtonText: {
+    fontSize: 15,
+    fontWeight: '500',
+  },
   deleteButton: {
     paddingHorizontal: 12,
     paddingVertical: 6,
@@ -330,8 +504,43 @@ const styles = StyleSheet.create({
   },
   deleteButtonText: {
     fontSize: 15,
-    color: '#FF3B30',
+    color: colors.dangerText,
     fontWeight: '500',
+  },
+  clearBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: MIN_TAP_TARGET,
+    paddingHorizontal: 12,
+    backgroundColor: colors.surface,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: colors.border,
+  },
+  clearSpacer: {
+    flex: 1,
+  },
+  clearButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 8,
+    minHeight: MIN_TAP_TARGET,
+    minWidth: MIN_TAP_TARGET,
+    justifyContent: 'center',
+  },
+  clearButtonDisabled: {
+    opacity: 0.45,
+  },
+  clearButtonText: {
+    fontSize: 15,
+    fontWeight: '500',
+    color: colors.dangerText,
+  },
+  notice: {
+    flexShrink: 1,
+    fontSize: 14,
+    fontWeight: '500',
+    color: colors.successText,
   },
   emptyContainer: {
     flex: 1,
@@ -345,29 +554,30 @@ const styles = StyleSheet.create({
   emptyText: {
     fontSize: 18,
     fontWeight: '600',
-    color: '#999',
+    color: colors.textTertiary,
   },
   emptySubtext: {
     fontSize: 14,
-    color: '#BBB',
+    color: colors.textTertiary,
     marginTop: 4,
   },
   addBar: {
     flexDirection: 'row',
     padding: 12,
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
   },
   addBarBottom: {
     borderTopWidth: 1,
-    borderTopColor: '#E0E0E0',
+    borderTopColor: colors.border,
   },
   addBarTop: {
     borderBottomWidth: 1,
-    borderBottomColor: '#E0E0E0',
+    borderBottomColor: colors.border,
   },
   addInput: {
     flex: 1,
-    backgroundColor: '#F0F0F0',
+    backgroundColor: colors.surfaceSecondary,
+    color: colors.textPrimary,
     borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -385,7 +595,7 @@ const styles = StyleSheet.create({
     opacity: 0.45,
   },
   addButtonText: {
-    color: '#FFF',
+    color: colors.textOnAccent,
     fontWeight: '600',
     fontSize: 16,
   },

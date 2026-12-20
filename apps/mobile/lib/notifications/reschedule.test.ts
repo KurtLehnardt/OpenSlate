@@ -17,7 +17,7 @@ const prefs = (over: Partial<NotificationPrefsRecord> = {}): NotificationPrefsRe
 })
 const inputs = (p: NotificationPrefsRecord): RescheduleInputs => ({
   prefs: p,
-  household: { timezone: 'America/New_York', sleep_start: null, sleep_end: null },
+  household: { timezone: 'America/New_York' },
   eventRows: [] as EventRecord[],
   tasks: [{ id: 't', title: 'Dishes', recurrence: 'daily', created_at: '2026-01-01T00:00:00.000Z', completions: [] }],
 })

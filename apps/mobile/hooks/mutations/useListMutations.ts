@@ -1,16 +1,18 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
+import { listPatch, newListRecord, type NewListInput } from './listInput';
+import type { ListType } from '../../lib/list-types';
 
 export function useCreateList() {
   const queryClient = useQueryClient();
   const { household } = useHousehold();
 
   return useMutation({
-    mutationFn: async (name: string) => {
+    mutationFn: async (input: NewListInput) => {
       if (!household?.id) throw new Error('No household');
       const repos = await getRepos();
-      await repos.lists.create({ household_id: household.id, name });
+      return repos.lists.create(newListRecord(household.id, input));
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['lists', household?.id] });
@@ -23,12 +25,13 @@ export function useUpdateList() {
   const { household } = useHousehold();
 
   return useMutation({
-    mutationFn: async ({ id, name }: { id: string; name: string }) => {
+    mutationFn: async ({ id, name, list_type }: { id: string; name?: string; list_type?: ListType }) => {
       const repos = await getRepos();
-      await repos.lists.update(id, { name });
+      await repos.lists.update(id, listPatch({ name, list_type }));
     },
-    onSuccess: () => {
+    onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ['lists', household?.id] });
+      queryClient.invalidateQueries({ queryKey: ['list-detail', variables.id] });
     },
   });
 }
@@ -93,6 +96,23 @@ export function useDeleteItem() {
       return { listId };
     },
     onSuccess: (_data, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['lists', household?.id] });
+      queryClient.invalidateQueries({ queryKey: ['list-detail', variables.listId] });
+    },
+  });
+}
+
+/** Removes every checked item of one list in a single statement; resolves to how many were removed. */
+export function useClearChecked() {
+  const queryClient = useQueryClient();
+  const { household } = useHousehold();
+
+  return useMutation({
+    mutationFn: async ({ listId }: { listId: string }) => {
+      const repos = await getRepos();
+      return repos.listItems.clearChecked(listId);
+    },
+    onSuccess: (_removed, variables) => {
       queryClient.invalidateQueries({ queryKey: ['lists', household?.id] });
       queryClient.invalidateQueries({ queryKey: ['list-detail', variables.listId] });
     },

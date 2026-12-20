@@ -2,13 +2,47 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
+/*
+ * Latin-ext subsets. next/font/local cannot attach a unicode-range to a face,
+ * so these are plain @font-face rules. The browser only downloads one when a
+ * page actually contains a glyph in the range (for example the L-stroke in
+ * Lukasz). They come first in each stack: the range keeps them out of the way
+ * for plain latin text, which falls through to the next/font latin face.
+ * Files and ranges are from @fontsource-variable 5.3.1; see src/fonts/README.md.
+ */
+@font-face {
+  font-family: "DM Sans Latin Ext";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 1000;
+  src: url("../fonts/DMSans-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+@font-face {
+  font-family: "Lora Latin Ext";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400 700;
+  src: url("../fonts/Lora-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+@font-face {
+  font-family: "Geist Mono Latin Ext";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("../fonts/GeistMono-latin-ext-wght-normal.woff2") format("woff2");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-body);
+  --font-serif: var(--font-heading);
+  --font-mono: var(--font-mono-stack);
   --color-member-red: #EF4444;
   --color-member-orange: #F97316;
   --color-member-amber: #F59E0B;
@@ -61,6 +95,10 @@
 }
 
 :root {
+  /* next/font variables (--font-dm-sans, --font-lora, --font-geist-mono) are set on <html> in layout.tsx. */
+  --font-body: "DM Sans Latin Ext", var(--font-dm-sans);
+  --font-heading: "Lora Latin Ext", var(--font-lora);
+  --font-mono-stack: "Geist Mono Latin Ext", var(--font-geist-mono);
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
   --card: oklch(1 0 0);

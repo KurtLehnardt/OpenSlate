@@ -1,9 +1,9 @@
 import { ExpoConfig, ConfigContext } from 'expo/config'
 
 /**
- * The EAS project id is required by `getExpoPushTokenAsync()`; without a real
- * one it rejects and push notifications silently never work. It used to be the
- * literal string `'your-project-id'`.
+ * The EAS project id links this app to its expo.dev project, so `eas build` and
+ * `eas submit` know which project they belong to. It does not enable push
+ * notifications: the app never asks for a remote push token (reminders are local).
  *
  * Get it from the project page on expo.dev (or `eas project:info`) once an Expo
  * account exists, then put it in `apps/mobile/.env` as:
@@ -18,8 +18,7 @@ function easProjectId(): string {
     throw new Error(
       'EXPO_PUBLIC_EAS_PROJECT_ID is not set. Create the project at expo.dev ' +
         '(slug skylite) or run `eas init`, then set EXPO_PUBLIC_EAS_PROJECT_ID ' +
-        'in apps/mobile/.env AND export it in your shell for eas-cli. ' +
-        'Push notifications cannot work without it.'
+        'in apps/mobile/.env AND export it in your shell for eas-cli.'
     )
   }
 
@@ -33,54 +32,6 @@ function easProjectId(): string {
   return projectId
 }
 
-/**
- * Public https origin of the Skylite web app, no trailing slash — the same
- * value the web app reads as `NEXT_PUBLIC_APP_URL`.
- *
- * Household invites need it. An invite is shared with someone who does *not*
- * have the app yet, so the link has to be an https URL that opens the web
- * accept page (`apps/web/src/app/(auth)/invite/accept`). `Linking.createURL()`
- * produces `skylite://join/<token>`, which does nothing at all on a device
- * where Skylite is not installed — i.e. exactly the audience an invite is for.
- *
- * This throws rather than defaulting, the same way `easProjectId()` does,
- * because there is no correct default:
- *   - a hardcoded origin is wrong for every deployment but one (SUBMIT.md
- *     already lists the Devices screen's single build-time origin, read from
- *     `EXPO_PUBLIC_APP_URL` but shared by all households, among the known
- *     defects), and
- *   - `http://localhost:3000`, the web app's fallback, is unreachable from a
- *     phone.
- * Failing at config time is loud; silently minting dead invite links is not.
- *
- * Put it in `apps/mobile/.env` (see `.env.example`) and register it with
- * `eas env:create` so EAS's builders have it too — SUBMIT.md §1.3.
- */
-function appUrl(): string {
-  const raw = process.env.EXPO_PUBLIC_APP_URL
-
-  if (!raw) {
-    throw new Error(
-      'EXPO_PUBLIC_APP_URL is not set. Add the public origin of the Skylite ' +
-        'web deployment (e.g. EXPO_PUBLIC_APP_URL=https://skylite.app) to ' +
-        'apps/mobile/.env, and register it with `eas env:create` for builds. ' +
-        'Household invite links are dead without it — see SUBMIT.md §1.3.'
-    )
-  }
-
-  const trimmed = raw.replace(/\/+$/, '')
-
-  if (!/^https?:\/\//.test(trimmed)) {
-    throw new Error(
-      `EXPO_PUBLIC_APP_URL must be an absolute http(s) origin, got "${raw}". ` +
-        'Invite links are built by string concatenation, so a bare hostname ' +
-        'produces a URL nothing can open.'
-    )
-  }
-
-  return trimmed
-}
-
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: 'OpenSlate',
@@ -89,12 +40,11 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   orientation: 'default',
   icon: './assets/images/icon.png',
   scheme: 'skylite',
-  // Pinned light: THEMES_BETA_ENABLED (lib/theme-flags.ts) is false, so only the
-  // light-family themes are selectable, and most screens still paint hard-coded
-  // light colors. The PR that unhides Dark and Auto MUST flip this to 'automatic'
-  // (ThemeProvider already calls Appearance.setColorScheme to keep native chrome
-  // in step with the chosen theme) and needs a native rebuild.
-  userInterfaceStyle: 'light',
+  // 'automatic': the OS appearance reaches the app, so Auto and the Dark theme
+  // work (ThemeProvider calls Appearance.setColorScheme to keep native chrome in
+  // step with the chosen theme). Changing this is a native config change: it
+  // needs a native rebuild (the normal install script does it), not an OTA update.
+  userInterfaceStyle: 'automatic',
   ios: {
     supportsTablet: true,
     // Explicit rather than relying on the default: multitasking (Split View,
@@ -102,7 +52,6 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // the layouts react to window width. Do not set this to true.
     requireFullScreen: false,
     bundleIdentifier: 'com.openslate.app',
-    usesAppleSignIn: true,
     config: {
       /**
        * Skylite uses only the platform's standard HTTPS/TLS, which is exempt
@@ -121,8 +70,14 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
      * `NSFaceIDUsageDescription` is required before anything calls Face ID
      * (expo-local-authentication): iOS terminates an app that invokes it
      * without this string. The parental PIN reset uses it.
+     *
+     * `CFBundleAllowMixedLocalizations` lets iOS localise system UI (alerts,
+     * pickers, share sheet) to the device language. The removed
+     * Apple sign-in plugin used to set it; without it, system UI
+     * falls back to English on non-English iPads.
      */
     infoPlist: {
+      CFBundleAllowMixedLocalizations: true,
       NSFaceIDUsageDescription: 'OpenSlate uses Face ID to reset your Security PIN.',
     },
   },
@@ -160,19 +115,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
          * is unset), so the two platforms were not even claiming to do the same
          * thing.
          *
-         * Skylite has no https App Links today. Invites are https URLs
-         * (`${EXPO_PUBLIC_APP_URL}/invite/accept?token=...&household=...`,
-         * matching apps/web/src/lib/invites.ts), so an invite link opens the
-         * website and the web flow completes the join. That is correct for the
-         * recipient an invite targets — someone who does not have the app —
-         * but it means a recipient who *does* have Skylite installed still
-         * lands in a browser. Making the same link open the app requires
-         * universal links: see SUBMIT.md "Universal links".
-         *
-         * The app is now local-only: the invite screen
-         * (app/(auth)/join/[token].tsx) was removed, so `skylite://join/...`
-         * no longer matches a route. The scheme is still used for notification
-         * and in-app deep links.
+         * The app has no https App Links and no household invites: it is
+         * local only, and the invite screen (app/(auth)/join/[token].tsx) was
+         * removed, so `skylite://join/...` matches no route. The scheme is
+         * still used for notification and in-app deep links.
          */
         data: [{ scheme: 'skylite' }],
         category: ['BROWSABLE', 'DEFAULT'],
@@ -182,14 +128,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   plugins: [
     'expo-router',
     'expo-secure-store',
-    'expo-apple-authentication',
     /**
      * `expo-tracking-transparency` was removed, together with its
      * `NSUserTrackingUsageDescription` string.
      *
      * Nothing in the app ever called `requestTrackingPermissionsAsync`, and no
-     * analytics or advertising SDK is initialised (`posthog-react-native` is a
-     * declared dependency but is imported nowhere — see lib/logger.ts). Shipping
+     * analytics or advertising SDK is initialised or declared (see lib/logger.ts). Shipping
      * the ATT framework and a tracking usage string for an app that does no
      * tracking is an App Review privacy-questionnaire mismatch: the binary
      * links AppTrackingTransparency while the Privacy Nutrition Label truthfully
@@ -204,13 +148,54 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-web-browser',
     [
       /**
+       * Photos screen (issue #176) and recipe import from a photo (issue #153).
+       * Adding this plugin needs a native rebuild.
+       *
+       * Photos are picked with the system picker, which shows only what the
+       * user chooses. For the Photos screen they are copied into the app's own
+       * storage; for a recipe import the picture is only read on the device
+       * (Apple Vision) and then deleted. The strings below are what iOS shows
+       * when it asks for access to the photo library or the camera. The camera
+       * opens only when the user taps "Take a photo" on the recipe import
+       * screen. The microphone is declared unused (false) so no microphone
+       * string or Android permission is added.
+       */
+      'expo-image-picker',
+      {
+        photosPermission:
+          'OpenSlate reads the photos you choose, either to copy them into its albums on this iPad or to read the text of a recipe. They stay on the iPad and are never uploaded.',
+        cameraPermission:
+          'OpenSlate uses the camera only when you tap Take a photo to import a recipe from a printed page or card. The picture is read on this iPad, then deleted. It is never uploaded.',
+        microphonePermission: false,
+      },
+    ],
+    [
+      /**
+       * Calendar sync (issue #188): OpenSlate reads and writes the iPad's own calendars (iCloud,
+       * and any Google, Outlook or Exchange account added in iPadOS Settings) through EventKit.
+       * Adding this plugin needs a native rebuild.
+       *
+       * Full access is requested because the app must read events to show them. The plugin writes
+       * NSCalendarsFullAccessUsageDescription (iOS 17 and later) and NSCalendarsUsageDescription
+       * from the text below. The reminders string is disabled (false): the app never touches the
+       * Reminders lists. Nothing is uploaded; there is no network code for calendars.
+       */
+      'expo-calendar',
+      {
+        calendarPermission:
+          'OpenSlate shows the events of the calendars on this iPad that you choose, and saves new events to the calendars you pick. Your calendar data stays on this iPad and is never sent anywhere by OpenSlate.',
+        remindersPermission: false,
+      },
+    ],
+    [
+      /**
        * Splash via the config plugin (the legacy top-level `splash` key used the
        * 1024x1024 splash-icon.png at resizeMode 'contain', which scaled with the
        * screen and looked oversized on iPad). A centred
        * white S on the app-icon blue, fixed at 200pt wide, so it is the same
        * on phones and every iPad size. No `dark` variant: it would be identical,
-       * and expo-prebuild warns that a `dark` splash conflicts with the pinned
-       * `userInterfaceStyle: 'light'` above, so one splash serves both modes.
+       * and expo-prebuild would need a `dark` splash entry to differ, so one splash
+       * serves both modes.
        */
       'expo-splash-screen',
       {
@@ -237,8 +222,5 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     eas: {
       projectId: easProjectId(),
     },
-    supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL,
-    supabaseAnonKey: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY,
-    appUrl: appUrl(),
   },
 })

@@ -1,0 +1,204 @@
+/**
+ * Pure logic for the Tasks wall display (issue #166): the columns (one per
+ * active member, plus one for chores anyone may do) and what a tap on a chore
+ * does. No react-native import, so it stays unit-testable under plain node.
+ *
+ * Counting is lib/task-progress.ts, so a column header, a progress bar and a
+ * task card always agree.
+ */
+import { markDoneRoute } from './mark-done-for'
+import { householdDayWindow, type DayWindow } from './taskDay'
+import {
+  activeAssignees,
+  activeMembers,
+  isDoneForMember,
+  memberProgress,
+  progressLabel,
+  todayState,
+  type ProgressMember,
+  type ProgressTask,
+} from './task-progress'
+
+export interface WallItem<T> {
+  task: T
+  /** Done today for the column's member (anyone, for the Anyone column). */
+  done: boolean
+}
+
+export interface WallColumn<T> {
+  /** Member id, or ANYONE_COLUMN_ID. */
+  id: string
+  /** The member, or null for the Anyone column. */
+  memberId: string | null
+  name: string
+  color: string | null
+  done: number
+  total: number
+  percent: number
+  a11yLabel: string
+  items: WallItem<T>[]
+}
+
+/** Id of the column for chores nobody (active) is assigned to. */
+export const ANYONE_COLUMN_ID = 'anyone'
+export const ANYONE_COLUMN_NAME = 'Anyone'
+
+/**
+ * The wall's columns: one per ACTIVE member with their chores (alone or
+ * shared, input order kept so a tap never moves a chore), then an "Anyone"
+ * column for unassigned chores (or chores whose members were all removed),
+ * only when there are some. Members with no chores keep their column.
+ */
+export function buildWallColumns<T extends ProgressTask>(
+  tasks: readonly T[],
+  members: readonly ProgressMember[],
+  tz: string,
+  now: Date = new Date(),
+  /** The household day, computed once for every chore (and the progress counts) below. */
+  window: DayWindow = householdDayWindow(tz, now),
+): Array<WallColumn<T>> {
+  const active = activeMembers(members)
+  const activeIds = active.map((m) => m.id)
+  const activeSet = new Set(activeIds)
+  const states = tasks.map((task) => ({ task, assignees: activeAssignees(task, activeSet), today: todayState(task, tz, now, window) }))
+  const progress = new Map(memberProgress(tasks, members, tz, now, window).map((p) => [p.memberId, p]))
+
+  const columns: Array<WallColumn<T>> = active.map((m) => {
+    const p = progress.get(m.id)!
+    return {
+      id: m.id,
+      memberId: m.id,
+      name: p.name,
+      color: p.color,
+      done: p.done,
+      total: p.total,
+      percent: p.percent,
+      a11yLabel: p.a11yLabel,
+      items: states
+        .filter((s) => s.assignees.includes(m.id))
+        .map((s) => ({ task: s.task, done: isDoneForMember({ ...s.task, ...s.today }, m.id, activeIds) })),
+    }
+  })
+
+  const anyone = states.filter((s) => s.assignees.length === 0)
+  if (anyone.length > 0) {
+    const items = anyone.map((s) => ({ task: s.task, done: s.today.isCompletedToday }))
+    const done = items.filter((i) => i.done).length
+    columns.push({
+      id: ANYONE_COLUMN_ID,
+      memberId: null,
+      name: ANYONE_COLUMN_NAME,
+      color: null,
+      done,
+      total: items.length,
+      percent: Math.round((done / items.length) * 100),
+      a11yLabel: progressLabel(ANYONE_COLUMN_NAME, done, items.length),
+      items,
+    })
+  }
+  return columns
+}
+
+export type WallTap =
+  /** Nothing to do: already done today, or the column's member is not in the household any more. */
+  | { kind: 'ignore'; reason: 'done' | 'unavailable' }
+  /** The viewer is the column's member: complete it for them (free, no PIN). */
+  | { kind: 'complete'; memberId: string }
+  /** Crediting someone else, or anyone: open "Mark done for…", which asks for admin access. */
+  | { kind: 'sheet'; preselectId: string | null }
+
+export interface WallTapInput {
+  task: Pick<ProgressTask, 'assigned_member_id' | 'memberIds'>
+  /** The tapped column's member, or null for the Anyone column. */
+  columnMemberId: string | null
+  /** Already done today in that column (WallItem.done). */
+  done: boolean
+  /** The device's current member, or null. */
+  viewerId: string | null | undefined
+  activeMemberIds: readonly string[]
+}
+
+/**
+ * What a tap on a chore in the wall does. The tap names who the chore is for
+ * (the column), so the rules of "Mark done for…" (lib/mark-done-for.ts, issue
+ * #202 and #218) apply to that member, not to whoever the device's profile is:
+ * - done already: ignored (a completion cannot be undone from here);
+ * - the viewer's own column: completes for the viewer, no PIN (markDoneRoute
+ *   'self', which holds for every task the viewer is an assignee of);
+ * - another member's column: opens the sheet with that member preselected;
+ *   completeTaskFor then asks for admin access to credit them (PIN rules,
+ *   issue #96). The sheet also stops a stray touch from crediting a child;
+ * - the Anyone column: opens the sheet (nobody preselected) so whoever did it
+ *   is credited, never silently the profile on the wall.
+ */
+export function wallTapRoute(input: WallTapInput): WallTap {
+  const { task, columnMemberId, done, viewerId, activeMemberIds } = input
+  if (done) return { kind: 'ignore', reason: 'done' }
+  if (columnMemberId === null) return { kind: 'sheet', preselectId: null }
+  if (!activeMemberIds.includes(columnMemberId)) return { kind: 'ignore', reason: 'unavailable' }
+  if (viewerId && viewerId === columnMemberId && markDoneRoute(task, viewerId, activeMemberIds).kind === 'self') {
+    return { kind: 'complete', memberId: columnMemberId }
+  }
+  return { kind: 'sheet', preselectId: columnMemberId }
+}
+
+/** VoiceOver label of a chore on the wall: "Take out bins, Ann, 2 stars, not done". */
+export function wallItemLabel(title: string, starValue: number, done: boolean, columnName: string): string {
+  const stars = Math.max(0, Math.floor(starValue || 0))
+  const state = done ? 'done today' : 'not done'
+  return `${title}, ${columnName}, ${stars} ${stars === 1 ? 'star' : 'stars'}, ${state}`
+}
+
+
+/** VoiceOver hint of a chore on the wall: what a double tap does, which depends on the route. */
+export function wallTapHint(route: WallTap): string | undefined {
+  if (route.kind === 'complete') return 'Double tap to mark done'
+  if (route.kind === 'sheet') return 'Double tap to choose who did it. A security PIN may be needed'
+  return undefined
+}
+
+/**
+ * One completion per key at a time. A second tap on a chore whose completion is
+ * still running is dropped; taps on other chores are not (so one slow
+ * completion never blocks the rest of the wall).
+ */
+export function createInFlight(): {
+  /** Runs `run` unless `key` is running; returns false when it was dropped. The key is freed when `run` settles. */
+  start(key: string, run: () => Promise<unknown>, onError: (error: unknown) => void): boolean
+  has(key: string): boolean
+} {
+  const keys = new Set<string>()
+  return {
+    has: (key) => keys.has(key),
+    start(key, run, onError) {
+      if (keys.has(key)) return false
+      keys.add(key)
+      let p: Promise<unknown>
+      try {
+        p = run()
+      } catch (error) {
+        keys.delete(key)
+        onError(error)
+        return true
+      }
+      p.catch(onError).finally(() => keys.delete(key))
+      return true
+    },
+  }
+}
+
+/** Narrowest and widest a wall column gets: wide enough for a chore title and a big checkbox, never a banner. */
+export const WALL_COLUMN_MIN_WIDTH = 240
+export const WALL_COLUMN_MAX_WIDTH = 460
+
+/**
+ * Width of each wall column. The columns share the container's width when
+ * they all fit at the minimum (iPad landscape or portrait with a few
+ * members), and keep the minimum and scroll sideways when they do not.
+ * `gap` is the space between columns; `padding` the space at both ends.
+ */
+export function wallColumnWidth(containerWidth: number, count: number, gap: number, padding: number): number {
+  if (count <= 0 || !Number.isFinite(containerWidth)) return WALL_COLUMN_MIN_WIDTH
+  const shared = (containerWidth - padding * 2 - gap * (count - 1)) / count
+  return Math.min(Math.max(Math.floor(shared), WALL_COLUMN_MIN_WIDTH), WALL_COLUMN_MAX_WIDTH)
+}

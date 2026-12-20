@@ -17,8 +17,8 @@
  * occurrence (or an already-edited occurrence) from 11:00 to 12:00 with
  * "all events" moves every occurrence by one hour.
  */
-import type { EventRecord } from './db/rows'
-import type { Repos } from './db/repos/types'
+import type { EventWithMembers, Repos } from './db/repos/types'
+import { sameRule } from './event-repeat'
 import {
   isSeriesOccurrence,
   occurrenceId,
@@ -42,9 +42,11 @@ export const EVENT_FIELDS = [
   'recurrence_rule',
   'reminder_minutes',
   'member_id',
+  // Schema v4: the whole member set; the repo derives member_id from it.
+  'memberIds',
 ] as const
 
-export type EventFields = Partial<Pick<EventRecord, (typeof EVENT_FIELDS)[number]>>
+export type EventFields = Partial<Pick<EventWithMembers, (typeof EVENT_FIELDS)[number]>>
 
 /** NOT NULL columns: an undefined value there means "unchanged", never null. */
 const NOT_NULL = new Set<string>(['title', 'start_time', 'all_day'])
@@ -74,6 +76,7 @@ const INHERITED = [
   'color_override',
   'reminder_minutes',
   'member_id',
+  'memberIds',
 ] as const
 
 const MIN_WALL_CLOCK = '0001-01-01T00:00:00'
@@ -85,9 +88,9 @@ interface Shown {
 }
 
 type Target =
-  | { kind: 'single'; row: EventRecord }
-  | { kind: 'occurrence'; master: EventRecord; occurrenceStart: string }
-  | { kind: 'override'; row: EventRecord; master: EventRecord }
+  | { kind: 'single'; row: EventWithMembers }
+  | { kind: 'occurrence'; master: EventWithMembers; occurrenceStart: string }
+  | { kind: 'override'; row: EventWithMembers; master: EventWithMembers }
 
 async function resolveTarget(r: Repos, id: string, occurrenceStart?: string): Promise<Target> {
   const occ = parseOccurrenceId(id)
@@ -108,18 +111,22 @@ async function resolveTarget(r: Repos, id: string, occurrenceStart?: string): Pr
   return { kind: 'single', row }
 }
 
-function inherit(master: EventRecord): EventFields {
+function inherit(master: EventWithMembers): EventFields {
   const out: Record<string, unknown> = {}
   for (const k of INHERITED) out[k] = master[k]
   return out as EventFields
 }
 
-const occurrenceEnd = (master: EventRecord, occStart: string) =>
+const occurrenceEnd = (master: EventWithMembers, occStart: string) =>
   master.end_time ? shiftWallClock(occStart, wallClockDiffMs(master.end_time, master.start_time)) : null
 
-/** True when `fields` carries a recurrence rule different from `rule`. */
+/**
+ * True when `fields` carries a recurrence rule that means something else than
+ * `rule`. Rules that only differ in spelling (case, INTERVAL=1, weekday order)
+ * are the same: a series is not rewritten, and its exceptions not wiped, for it.
+ */
 const ruleChanged = (fields: EventFields, rule: string | null) =>
-  'recurrence_rule' in fields && (fields.recurrence_rule ?? null) !== rule
+  'recurrence_rule' in fields && !sameRule(fields.recurrence_rule, rule)
 
 /** `fields` without recurrence_rule: for writing to an override row, which never recurs. */
 function withoutRule(fields: EventFields): EventFields {
@@ -166,7 +173,7 @@ export async function createEvent(repos: Repos, householdId: string, fields: Eve
  */
 async function updateSeries(
   r: Repos,
-  master: EventRecord,
+  master: EventWithMembers,
   occStart: string,
   shown: Shown,
   fields: EventFields
@@ -198,7 +205,7 @@ async function updateSeries(
  */
 async function updateFollowing(
   r: Repos,
-  master: EventRecord,
+  master: EventWithMembers,
   occStart: string,
   shown: Shown,
   fields: EventFields
@@ -210,6 +217,7 @@ async function updateFollowing(
   const rule = master.recurrence_rule!
   const before = splitRule(rule, master.start_time, cut).before
   const changed = ruleChanged(fields, master.recurrence_rule)
+  // A rule the user changed starts at the edited slot: a COUNT in it counts from there.
   const newRule = changed ? (fields.recurrence_rule ?? null) : splitRule(rule, master.start_time, occStart).after
 
   const created = await r.events.create({
@@ -324,7 +332,7 @@ export async function updateEvent(
 }
 
 /** End the series before `occStart` (or delete it when that is its start). */
-async function deleteFollowing(r: Repos, master: EventRecord, occStart: string): Promise<void> {
+async function deleteFollowing(r: Repos, master: EventWithMembers, occStart: string): Promise<void> {
   const split = splitRule(master.recurrence_rule!, master.start_time, occStart)
   if (!split.before) {
     await r.events.remove(master.id)
@@ -368,7 +376,7 @@ export async function deleteEvent(
  * Every entry of a series carries the series' recurrence_rule (an edited
  * occurrence included), so the form shows the real Repeat value.
  */
-export type EventDetail = EventRecord & { series_id: string | null; occurrence_start: string | null }
+export type EventDetail = EventWithMembers & { series_id: string | null; occurrence_start: string | null }
 
 /**
  * Load the entry behind a calendar id. An occurrence id resolves to its

@@ -10,7 +10,12 @@
  * (V1_SYNCED_TABLES, V1_LOCAL_TOUCHED_TABLES, installSyncTriggersV1), never
  * from SYNCED_TABLES / installSyncTriggers, which later steps extend. A
  * golden test (migrations-v1-golden.test.ts) pins v1's sqlite_master to the
- * schema that shipped (lib/db/testing/v1-schema.json).
+ * schema that shipped (lib/db/testing/v1-schema.json); v2 has shipped too and
+ * is pinned the same way (v2-schema.json), as is v3 (v3-schema.json), in
+ * migrations-v3.test.ts, v4 (v4-schema.json) in migrations-v4.test.ts, v5
+ * (v5-schema.json) in migrations-v5.test.ts, v6 (v6-schema.json) in
+ * migrations-v6.test.ts, v7 (v7-schema.json) in migrations-v7.test.ts, and v8
+ * (v8-schema.json) in migrations-v8.test.ts.
  *
  * Conventions (v1):
  *   - ids: TEXT uuid v4 (generated in JS by lib/utils generateId)
@@ -35,7 +40,7 @@
  *
  * ---------------------------------------------------------------------------
  * Sync readiness (no sync is built; a later, optional, user-provided
- * Supabase sync reads change_log)
+ * sync target would read change_log)
  * ---------------------------------------------------------------------------
  * Every syncable table carries created_at + updated_at. A single AFTER UPDATE
  * trigger per table (a) bumps updated_at to now when the statement did not
@@ -67,15 +72,28 @@
  *      Collapse by (table_name, row_id) keeping the last op. For 'I'/'U' read
  *      the current row from table_name and upsert it (treat 'I' and 'U'
  *      alike: compaction may have folded an 'I' into a later 'U'; the row may
- *      since have been deleted -- the later 'D' wins); for 'D' send a Supabase
+ *      since have been deleted -- the later 'D' wins); for 'D' send a
  *      delete for that row id, tolerating "row not found".
- *   2. Push to the user's Supabase project (table = table_name, primary key = row id).
+ *   2. Push to the user's own sync target (table = table_name, primary key = row id).
  *   3. Ack:           DELETE FROM change_log WHERE seq <= :high
  *      Rows appended while pushing have seq > :high and survive the ack.
  *   Applying *remote* changes must not echo them back: do the writes, then
  *   delete the change_log rows they produced (all inside one tx), and carry
  *   the server's updated_at explicitly so the touch trigger leaves it alone.
  *   kv 'device_id' identifies this device to the sync engine.
+ *   Apply each remote batch in ONE transaction (every row, and the deletion of
+ *   the change_log rows those writes produced). Partly applied batches would
+ *   leave rows that reference parents the batch has not delivered yet, and
+ *   would let the echo-removal miss rows, so a failure must roll back the whole
+ *   batch and the batch be retried.
+ *   Recompute pantry_items.name_key from `name` (pantryNameKey, lib/pantry-key)
+ *   when applying remote pantry rows; never trust the remote value. Another
+ *   device may run another INGREDIENT_KEY_VERSION.storage, and a stale key
+ *   would break the UNIQUE (household_id, name_key). Rows whose recomputed keys
+ *   collide must be folded with the pantry merge rule (lib/db/pantry-keys.ts,
+ *   foldDuplicates), as backup restore does. A re-key on this device keeps its
+ *   change_log rows on purpose (see pantry-keys.ts), so the cloud copy
+ *   converges.
  *
  * `compactChangeLog()` (run at startup) folds the log down to the latest row
  * per (table_name, row_id) once it grows past a threshold.
@@ -130,6 +148,11 @@ export const SYNCED_TABLES = [
   'rewards',
   'reward_redemptions',
   'pantry_items',
+  'event_members',
+  'task_members',
+  'albums',
+  'media',
+  'ics_subscriptions',
 ] as const
 
 export type SyncedTable = (typeof SYNCED_TABLES)[number]
@@ -475,10 +498,386 @@ async function installV2Triggers(t: Driver): Promise<void> {
   await installSyncTriggers(t, 'events')
 }
 
+/**
+ * v3: list types (shopping, to-do, other).
+ *
+ * lists.list_type is added in place with ADD COLUMN, not a table rebuild:
+ * SQLite accepts a NOT NULL column with a constant default and a CHECK, and
+ * the change only appends to the stored CREATE TABLE text. Existing rows read
+ * the default, so every list that existed before v3 becomes a shopping list
+ * (today's behaviour). No row is copied, deleted or rewritten, so no cascade
+ * fires, no updated_at is touched and nothing is logged.
+ *
+ * Every list type keeps the checklist behaviour; only shopping lists are
+ * offered to flows that send items to a store or groceries (lib/list-types).
+ */
+const V3 = `
+ALTER TABLE lists ADD COLUMN list_type TEXT NOT NULL DEFAULT 'shopping'
+  CONSTRAINT lists_list_type CHECK (list_type IN ('shopping', 'todo', 'other'));
+`
+
+async function installV3Triggers(t: Driver): Promise<void> {
+  // lists gained a column: regenerate its no-op guard so it covers list_type.
+  await installSyncTriggers(t, 'lists')
+}
+
+/**
+ * v4: several members per event and per task (event_members, task_members),
+ * as the web app has them (its migration 00026, multi-member events).
+ *
+ * Two new tables only; no existing table is rebuilt or altered, so no row of
+ * an existing table is copied, deleted or rewritten, no cascade fires and no
+ * updated_at is touched. The step does not need fkOff.
+ *
+ * Shape: a TEXT uuid `id` primary key plus UNIQUE (parent, member_id), not a
+ * composite primary key. change_log identifies a row by one TEXT id (row_id),
+ * installSyncTriggers needs `id` and `updated_at`, the backup validator keys
+ * rows by `id`, and the web tables have the same id + UNIQUE pair. The UNIQUE
+ * index also serves lookups by parent; a second index serves "by member"
+ * (filters, and the FK check when a member is deleted). Both foreign keys
+ * cascade: deleting an event, a task or a member removes its join rows, and
+ * each removal is logged as a 'D' by the join table's delete trigger.
+ *
+ * Back-fill: one join row for every event with a member_id and every task
+ * with an assigned_member_id, so every existing assignment reads the same
+ * through the new tables. The ids are random (like every other id), so two
+ * devices that run this step get different ids for the same pair: a future
+ * sync engine must apply remote join rows by the (parent, member_id) pair
+ * (ON CONFLICT (event_id, member_id) / (task_id, member_id)), not by id.
+ *
+ * The legacy columns events.member_id and tasks.assigned_member_id STAY, and
+ * are KEPT IN SYNC by the repositories (lib/db/repos/assignees.ts), not
+ * deprecated. The join table is the source of truth for "who is in this";
+ * the legacy column mirrors its primary member (the first id given to
+ * setMembers, as the web app's member_id is the first of member_ids), or NULL
+ * when there are none. Why keep them in sync until a later cleanup migration
+ * drops them:
+ *   - Readers not yet converted (the calendar views colour an event by
+ *     events.member_id's member; the meal planner and notification code read
+ *     the row as a whole) keep working unchanged.
+ *   - Rollback: steps are forward-only, but v4 only ADDS tables, so an app
+ *     build from before v4 (installed by hand; the App Store does not
+ *     downgrade) still opens a v4 database: runMigrations skips every step
+ *     at or below user_version, the old code ignores the two new tables and
+ *     reads the legacy columns, which hold every primary member. Only the
+ *     extra members are invisible to it. (Member changes made by such a build
+ *     touch the legacy column alone; the v4 code then still reads the join
+ *     table, so a later cleanup migration must reconcile the two before it
+ *     drops anything.)
+ * Deleting the primary member nulls the legacy column (ON DELETE SET NULL,
+ * v1) while the other join rows stay: readers use the join table first and
+ * the legacy column only as a fallback, so that never hides a member.
+ */
+const V4 = `
+CREATE TABLE event_members (
+  id TEXT PRIMARY KEY,
+  event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE,
+  member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,${timestamps},
+  UNIQUE (event_id, member_id)
+);
+CREATE INDEX event_members_member ON event_members (member_id);
+
+CREATE TABLE task_members (
+  id TEXT PRIMARY KEY,
+  task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,${timestamps},
+  UNIQUE (task_id, member_id)
+);
+CREATE INDEX task_members_member ON task_members (member_id);
+`
+
+/**
+ * v4 back-fill and triggers. The back-fill runs before the triggers exist, so
+ * it is not logged (runMigrations would delete the rows anyway). A legacy
+ * value that names no member (only possible if foreign keys were ever off) is
+ * skipped rather than failing the step: a failing step would leave the
+ * device stuck at v3 on every launch, and the value stays in the legacy
+ * column, so nothing is lost.
+ */
+async function runV4(t: Driver): Promise<void> {
+  await t.exec(`
+INSERT INTO event_members (id, event_id, member_id, created_at, updated_at)
+  SELECT ${SQL_UUID_V4}, e.id, e.member_id, e.created_at, e.created_at
+    FROM events e WHERE e.member_id IN (SELECT id FROM members);
+INSERT INTO task_members (id, task_id, member_id, created_at, updated_at)
+  SELECT ${SQL_UUID_V4}, t.id, t.assigned_member_id, t.created_at, t.created_at
+    FROM tasks t WHERE t.assigned_member_id IN (SELECT id FROM members);
+`)
+  await installSyncTriggers(t, 'event_members')
+  await installSyncTriggers(t, 'task_members')
+}
+
+/**
+ * v5: photo albums and media (photos, later videos), as the web app has them
+ * (its migration 00007, media albums), for the Photos screen and the
+ * screensaver (issues #175-#179).
+ *
+ * Two new tables only; no existing table is rebuilt or altered, so no row of
+ * an existing table is copied, deleted or rewritten, no cascade fires and no
+ * updated_at is touched. The step does not need fkOff, has no back-fill, and
+ * an app build from before v5 still opens a v5 database (it ignores the two
+ * tables; deleting the household there still cascades to them).
+ *
+ * Files: a media row holds a FILE NAME only (media.file_name), never a path or
+ * a uri. The file lives in <documents>/photos/<file_name>; the documents
+ * folder changes between installs and updates, so the path is resolved at
+ * render time (lib/media-files.ts), as reward pictures do. The CHECK below
+ * admits only a bare name of safe characters (no '/', no '..'), a second line
+ * of defence behind isSafeMediaFileName (lib/media.ts), which also checks the
+ * extension. A UNIQUE index on file_name COLLATE NOCASE: two rows never share
+ * a file, even on a case-insensitive file system ('A.jpg' and 'a.jpg' are one
+ * file there), so deleting one row's file can never take another row's
+ * picture. NOCASE folds ASCII only, and the CHECK admits ASCII only.
+ *
+ * Foreign keys and ON DELETE:
+ *   - albums.household_id, media.household_id -> households CASCADE (as
+ *     every household-scoped table).
+ *   - media.album_id -> albums SET NULL: deleting an album keeps its photos
+ *     (they move to "no album", as on the web). The albums repository can
+ *     delete them instead, by option, and then removes their files.
+ *   - albums.cover_media_id -> media SET NULL: deleting the cover photo
+ *     leaves the album without an explicit cover (the repository falls back
+ *     to the album's first item). This back-reference makes albums and media
+ *     reference each other; backup restore defers foreign key checks to the
+ *     end of its transaction, so the table order does not matter for it.
+ * The repositories check that an album, its media and its cover share one
+ * household (SQL cannot express that with SET NULL).
+ *
+ * Columns: type 'photo' or 'video' (#179); width/height in pixels, NULL when
+ * unknown; duration_seconds for videos only; taken_at is when the picture was
+ * taken (ISO-8601 UTC with millis and Z, like every timestamp; NULL when the
+ * picture has no date), created_at is when it was added; caption is optional
+ * free text; sort_order orders an album (and an album list) by hand.
+ */
+const ISO_UTC_GLOB = `'${D}${D}${D}${D}-${D}${D}-${D}${D}T${D}${D}:${D}${D}:${D}${D}.${D}${D}${D}Z'`
+const V5 = `
+CREATE TABLE albums (
+  id TEXT PRIMARY KEY,
+  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  ${bool('is_screensaver', 0)},
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  cover_media_id TEXT REFERENCES media(id) ON DELETE SET NULL,${timestamps}
+);
+CREATE INDEX albums_household ON albums (household_id, sort_order);
+CREATE INDEX albums_cover ON albums (cover_media_id) WHERE cover_media_id IS NOT NULL;
+
+CREATE TABLE media (
+  id TEXT PRIMARY KEY,
+  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  album_id TEXT REFERENCES albums(id) ON DELETE SET NULL,
+  type TEXT NOT NULL DEFAULT 'photo' CHECK (type IN ('photo', 'video')),
+  file_name TEXT NOT NULL
+    CHECK (length(file_name) BETWEEN 1 AND 121 AND file_name GLOB '[A-Za-z0-9]*'
+      AND file_name NOT GLOB '*[^A-Za-z0-9._-]*' AND instr(file_name, '..') = 0),
+  width INTEGER CHECK (width IS NULL OR width > 0),
+  height INTEGER CHECK (height IS NULL OR height > 0),
+  duration_seconds INTEGER CHECK (duration_seconds IS NULL OR (type = 'video' AND duration_seconds >= 0)),
+  taken_at TEXT CHECK (taken_at IS NULL OR taken_at GLOB ${ISO_UTC_GLOB}),
+  caption TEXT,
+  sort_order INTEGER NOT NULL DEFAULT 0,${timestamps}
+);
+CREATE UNIQUE INDEX media_file_name ON media (file_name COLLATE NOCASE);
+CREATE INDEX media_household_taken ON media (household_id, taken_at);
+CREATE INDEX media_album ON media (album_id, sort_order) WHERE album_id IS NOT NULL;
+`
+
+async function installV5Triggers(t: Driver): Promise<void> {
+  await installSyncTriggers(t, 'albums')
+  await installSyncTriggers(t, 'media')
+}
+
+/**
+ * v6: recipes.source_url, the web page a recipe was imported from (#148).
+ *
+ * Added in place with ADD COLUMN, not a table rebuild: the column is nullable
+ * with no default, so SQLite only appends to the stored CREATE TABLE text and
+ * no row is copied, deleted or rewritten by the ALTER (no cascade fires, the
+ * step does not need fkOff). The CHECK is a second line of defence behind the
+ * repository's validation (lib/recipe-source-url.ts): NULL, or 1 to 2048
+ * characters starting with http:// or https:// (any case). Every existing row
+ * is NULL when the column is added, so the CHECK holds on upgrade. An app
+ * build from before v6 still opens a v6 database: it selects * and drops the
+ * unknown column (rows.ts decodeRow), and its updates leave the column alone.
+ *
+ * Back-fill: the web-link importer (#204) shipped before this column and put
+ * the address on the description's LAST line as `Source: <address>`. For
+ * every recipe whose description ends with such a line, and whose address
+ * passes the frozen rule below, source_url is set to that address. The
+ * description is NOT changed: it is free text the family may have edited, an
+ * older build or a v5 backup still shows the link there, and removing text
+ * cannot be undone, whereas a duplicated line is harmless and can be deleted
+ * by hand. The source column ('imported' or not) is not consulted: the match
+ * is only ever additive, and a hand-typed line of the same shape means the
+ * same thing.
+ *
+ * The back-fill must not bump updated_at or log: every device runs the same
+ * step on the same data. recipes_au is dropped before the UPDATE and
+ * recreated by installSyncTriggers afterwards (which must run anyway so the
+ * no-op guard covers source_url); the runner also deletes any change_log row
+ * a step writes.
+ */
+const V6 = `
+ALTER TABLE recipes ADD COLUMN source_url TEXT
+  CONSTRAINT recipes_source_url CHECK (source_url IS NULL OR (length(source_url) BETWEEN 1 AND 2048
+    AND (lower(substr(source_url, 1, 7)) = 'http://' OR lower(substr(source_url, 1, 8)) = 'https://')));
+`
+
+/**
+ * The address rule of the v6 back-fill, frozen with the step (do not import
+ * the app's validator here: a later change to it must not change what this
+ * shipped step does). http(s), a host, no whitespace, no C0 or C1 control
+ * characters, no user name or password, at most 2048 characters. Every value
+ * it admits also passes the app's isValidSourceUrl (a test checks), so a
+ * back-filled link is never refused when the recipe is saved again.
+ */
+const V6_SOURCE_LINE = /(?:^|\n)Source: ([^\n]*)$/
+const V6_URL = /^https?:\/\/[^\s/?#@\\]+(?:[/?#][^\s]*)?$/i
+// eslint-disable-next-line no-control-regex
+const V6_CONTROL = /[\u0000-\u001f\u007f-\u009f]/
+
+/** The address on a description's last `Source: ` line, or null. Exported for tests only. */
+export function v6SourceFromDescription(description: unknown): string | null {
+  if (typeof description !== 'string') return null
+  const m = V6_SOURCE_LINE.exec(description.replace(/\r\n/g, '\n').replace(/\s+$/, ''))
+  if (!m) return null
+  const url = m[1].trim()
+  if (url.length === 0 || url.length > 2048 || V6_CONTROL.test(url) || !V6_URL.test(url)) return null
+  return url
+}
+
+async function runV6(t: Driver): Promise<void> {
+  await t.exec('DROP TRIGGER IF EXISTS recipes_au')
+  const rows = await t.all<{ id: string; description: string }>(
+    `SELECT id, description FROM recipes WHERE description LIKE '%Source: %' ORDER BY id`
+  )
+  for (const r of rows) {
+    const url = v6SourceFromDescription(r.description)
+    // The WHERE repeats the column CHECK, so a value it would refuse is
+    // skipped (the row keeps NULL) instead of aborting the step and leaving
+    // the device stuck at v5 on every launch.
+    if (url !== null) {
+      await t.run(
+        `UPDATE recipes SET source_url = ? WHERE id = ? AND length(?) BETWEEN 1 AND 2048
+           AND (lower(substr(?, 1, 7)) = 'http://' OR lower(substr(?, 1, 8)) = 'https://')`,
+        [url, r.id, url, url, url]
+      )
+    }
+  }
+  // recipes gained a column: regenerate its triggers so the guard covers source_url.
+  await installSyncTriggers(t, 'recipes')
+}
+
+/**
+ * v7: task_completions.completed_by, the member who marked the chore done
+ * (#219). member_id is who earns the stars; completed_by is who tapped Mark
+ * Done. They differ when a parent uses "Mark done for…" (#218) to credit a
+ * child, so the history can say "Marked done by Mom": the audit trail rewards
+ * already have in reward_redemptions.approved_by.
+ *
+ * Added in place with ADD COLUMN, not a table rebuild: the column is nullable
+ * with no default, so SQLite allows the REFERENCES clause while foreign keys
+ * are on and only appends to the stored CREATE TABLE text. No row is copied,
+ * deleted or rewritten, no cascade fires, no updated_at is touched, and the
+ * step does not need fkOff.
+ *
+ * No back-fill: who completed an existing row was never recorded, and a guess
+ * (say, "the member themselves") would put a false statement in the family's
+ * audit trail. Existing rows keep NULL, which the app shows as nothing.
+ *
+ * ON DELETE SET NULL, as approved_by: members are soft-deleted (deleted_at),
+ * so a former member stays named in the history; only a hard delete (erasing
+ * the household) clears the column, and that deletes the completion anyway.
+ * The partial index serves the FK check when a member row is deleted.
+ *
+ * An app build from before v7 still opens a v7 database: it selects * and
+ * drops the unknown column (rows.ts decodeRow), and its inserts leave it NULL.
+ */
+const V7 = `
+ALTER TABLE task_completions ADD COLUMN completed_by TEXT REFERENCES members(id) ON DELETE SET NULL;
+CREATE INDEX task_completions_completed_by ON task_completions (completed_by) WHERE completed_by IS NOT NULL;
+`
+
+async function installV7Triggers(t: Driver): Promise<void> {
+  // task_completions gained a column: regenerate its triggers so the no-op
+  // guard covers completed_by.
+  await installSyncTriggers(t, 'task_completions')
+}
+
+/**
+ * v8: calendar subscriptions (iCal / ICS feeds; docs/specs/ics-subscriptions.md).
+ *
+ * Two new tables, created with CREATE TABLE only: no existing table is
+ * rebuilt or altered, no row is copied, deleted or rewritten, nothing is
+ * back-filled and the step does not need fkOff. An app build from before v8
+ * still opens a v8 database: it never reads the new tables.
+ *
+ * ics_subscriptions: one row per feed the household follows. A synced table
+ * (change_log triggers, backups), household scoped like albums.
+ *   - url: the feed address. It may be a secret (Google's "secret address in
+ *     iCal format"), so it is only ever shown as its host. The CHECK is a
+ *     second line of defence behind the app's address policy
+ *     (lib/external-calendar/ics/url.ts): https only, 9 to 2048 characters.
+ *   - member_ids: a JSON array of member ids (zero means the whole family). A
+ *     JSON column, not a join table: the list is short, always read with the
+ *     row, and backs up as one table. It cannot be a foreign key, so a member
+ *     who is removed simply stops being active and the calendar filter treats
+ *     the subscription as unassigned, as it does for events.
+ *   - Nothing about fetching lives here: refreshing a feed must not write a
+ *     change_log row, bump updated_at or travel in a backup, so the validators,
+ *     the last success and the last error are in ics_feed_cache below.
+ *
+ * ics_feed_cache: the device-local fetch state of each feed: the last good
+ * download as text (body, fetched_at) so events show offline, its validators
+ * (etag, last_modified), when the feed last downloaded or was confirmed
+ * unchanged (last_success_at; NULL until then) and the plain reason the last
+ * attempt failed (last_error, never the address; NULL after a success). Derived,
+ * device-local data: no updated_at, no triggers, not in change_log and not in
+ * backups. One row per subscription, removed with it (ON DELETE CASCADE), so
+ * deleting a subscription, restoring a backup and erasing all data leave no
+ * feed text. A subscription without a row has never been updated on this device
+ * (a restored backup is in that state), so it counts as stale and is refreshed.
+ * body and fetched_at are NULL together, for a row that only holds an error.
+ * body, the one large column, is last, so reading the small columns of a row does not walk past the text.
+ */
+const V8 = `
+CREATE TABLE ics_subscriptions (
+  id TEXT PRIMARY KEY,
+  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  url TEXT NOT NULL CHECK (length(url) BETWEEN 9 AND 2048 AND lower(substr(url, 1, 8)) = 'https://'),
+  name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 100),
+  color TEXT NOT NULL CHECK (color GLOB '#[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]'),
+  member_ids TEXT NOT NULL DEFAULT '[]' ${jsonOf('member_ids', 'array')},
+  ${bool('enabled', 1)},${timestamps}
+);
+CREATE INDEX ics_subscriptions_household ON ics_subscriptions (household_id, created_at);
+
+CREATE TABLE ics_feed_cache (
+  subscription_id TEXT PRIMARY KEY REFERENCES ics_subscriptions(id) ON DELETE CASCADE,
+  fetched_at TEXT CHECK (fetched_at IS NULL OR fetched_at GLOB ${ISO_UTC_GLOB}),
+  etag TEXT,
+  last_modified TEXT,
+  last_success_at TEXT CHECK (last_success_at IS NULL OR last_success_at GLOB ${ISO_UTC_GLOB}),
+  last_error TEXT,
+  body TEXT,
+  CHECK ((body IS NULL) = (fetched_at IS NULL))
+);
+`
+
+async function installV8Triggers(t: Driver): Promise<void> {
+  await installSyncTriggers(t, 'ics_subscriptions')
+}
+
 /** Ordered, append-only. */
 export const MIGRATIONS: readonly Migration[] = [
   { v: 1, name: 'initial', sql: V1, run: installV1Triggers },
   { v: 2, name: 'pantry_and_meal_events', sql: V2, run: installV2Triggers },
+  { v: 3, name: 'list_types', sql: V3, run: installV3Triggers },
+  { v: 4, name: 'multi_member', sql: V4, run: runV4 },
+  { v: 5, name: 'photos', sql: V5, run: installV5Triggers },
+  { v: 6, name: 'recipe_source_url', sql: V6, run: runV6 },
+  { v: 7, name: 'completion_completed_by', sql: V7, run: installV7Triggers },
+  { v: 8, name: 'ics_subscriptions', sql: V8, run: installV8Triggers },
 ]
 
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v

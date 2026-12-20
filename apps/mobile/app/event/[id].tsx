@@ -1,4 +1,5 @@
-import React, { useState, useCallback, useMemo, useRef } from 'react'
+import { usePresented } from '../../hooks/usePresented'
+import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import {
   Alert,
   View,
@@ -8,16 +9,27 @@ import {
   StyleSheet,
   ActivityIndicator,
   Modal,
+  AppState,
 } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRepos } from '../../lib/db/client'
-import { loadEventDetail } from '../../lib/event-series'
+import { loadEventDetail, type EventDetail } from '../../lib/event-series'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useUpdateEvent, useDeleteEvent } from '../../hooks/mutations/useEventMutations'
 import EventForm from '../../components/events/EventForm'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
+import { assignedIds, assigneesLabel, membersFor } from '../../lib/member-assign'
+import { useTimeFormat } from '../../hooks/useTimeFormat'
+import { useAppTheme, readableOnLoose, type Palette } from '../../theme'
+import { resolveEventColor } from '../../lib/event-colors'
+import { isDeviceEventRef } from '../../lib/external-calendar/device/event-ref'
+import { loadDeviceEventDetail, realDetailDeps, type DeviceEventDetail } from '../../lib/external-calendar/device/detail'
+import { removeDeviceEvent, saveDeviceEdit } from '../../lib/external-calendar/device/actions'
+import type { DeviceEventInput } from '../../lib/external-calendar/device/write'
+import { EXTERNAL_EVENTS_KEY, isForegroundTransition } from '../../lib/external-calendar/refresh'
+import { FAMILY_LABEL } from '../../lib/external-calendar/to-calendar-event'
 
 function formatDate(iso: string): string {
   const d = new Date(iso)
@@ -27,21 +39,6 @@ function formatDate(iso: string): string {
     'July', 'August', 'September', 'October', 'November', 'December',
   ]
   return `${days[d.getDay()]}, ${months[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}`
-}
-
-function formatTime(iso: string): string {
-  const d = new Date(iso)
-  const h = d.getHours()
-  const m = d.getMinutes()
-  const ampm = h < 12 ? 'AM' : 'PM'
-  const hour12 = h === 0 ? 12 : h > 12 ? h - 12 : h
-  return `${hour12}:${m.toString().padStart(2, '0')} ${ampm}`
-}
-
-function formatTimeRange(start: string, end?: string | null, allDay?: boolean | null): string {
-  if (allDay) return 'All Day'
-  if (!end) return formatTime(start)
-  return `${formatTime(start)} - ${formatTime(end)}`
 }
 
 function describeRecurrence(rule: string): string {
@@ -55,35 +52,81 @@ function describeRecurrence(rule: string): string {
 export default function EventDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const router = useRouter()
-  const { members } = useHousehold()
+  const { members, timezone } = useHousehold()
+  const { colors } = useAppTheme()
+  const timeFmt = useTimeFormat()
+  const styles = useMemo(() => makeStyles(colors), [colors])
   const queryClient = useQueryClient()
   const updateEvent = useUpdateEvent()
   const deleteEvent = useDeleteEvent()
 
   const [showEditForm, setShowEditForm] = useState(false)
+  // The device event as it was when Edit was pressed. The form holds these values, so a save is checked against
+  // them, not against the detail the foreground refetch has replaced since.
+  const [editBase, setEditBase] = useState<DeviceEventDetail | null>(null)
+  const editFormVisible = usePresented(showEditForm)
 
   // `id` may be an occurrence id (`${seriesId}~${yyyymmddThhmmss}`): the
   // detail then shows that occurrence's own date and time.
+  // An event of one of the iPad's calendars has a reference id (lib/external-calendar/device/event-ref)
+  // and is read from EventKit; everything else on this screen is shared with OpenSlate's own events.
+  const isDevice = isDeviceEventRef(id)
   const { data: event, isLoading } = useQuery({
     queryKey: ['event', id],
-    queryFn: async () => loadEventDetail(await getRepos(), id!),
+    queryFn: async (): Promise<EventDetail | DeviceEventDetail | null> =>
+      isDevice
+        ? loadDeviceEventDetail(
+            id!,
+            realDetailDeps(timezone, () => members.map((m) => m.id))
+          )
+        : loadEventDetail(await getRepos(), id!),
     enabled: !!id,
+    // A device event can change outside this app at any time and nothing tells us (R7.2), so its detail is read
+    // again whenever the screen asks for it and is not kept once the screen is gone.
+    ...(isDevice ? { staleTime: 0, gcTime: 0 } : {}),
   })
+  const device: DeviceEventDetail | null = isDevice && event && 'ref' in event ? event : null
+
+  // Device views and this detail read EventKit live: refresh both after any write, failed or not, and when the app
+  // returns to the foreground (the event may have changed in the Calendar app meanwhile).
+  const refreshDevice = useCallback(async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: [EXTERNAL_EVENTS_KEY] }),
+      queryClient.invalidateQueries({ queryKey: ['event', id] }),
+    ])
+  }, [queryClient, id])
+  useEffect(() => {
+    if (!isDevice) return
+    let previous = AppState.currentState
+    const sub = AppState.addEventListener('change', (next) => {
+      if (isForegroundTransition(previous, next)) void refreshDevice()
+      previous = next
+    })
+    return () => sub.remove()
+  }, [isDevice, refreshDevice])
+  // An event that is gone means the calendar views still show it: refresh them once.
+  const missing = isDevice && !isLoading && !event
+  useEffect(() => {
+    if (missing) void queryClient.invalidateQueries({ queryKey: [EXTERNAL_EVENTS_KEY] })
+  }, [missing, queryClient])
 
   // An occurrence or an edited single occurrence of a series offers the
   // this / this-and-following / all choice.
   const isRecurring = useMemo(() => {
-    return !!event?.recurrence_rule || !!event?.series_id
-  }, [event])
+    if (device) return device.recurring
+    return !!event?.recurrence_rule || !!(event && 'series_id' in event && event.series_id)
+  }, [event, device])
 
-  const memberInfo = useMemo(() => {
-    if (!event?.member_id) return null
-    return members.find((m) => m.id === event.member_id) || null
-  }, [event, members])
+  // Every member of the event (schema v4), primary first.
+  const assigned = useMemo(
+    () => (event ? membersFor(assignedIds(event, event.member_id), members) : []),
+    [event, members]
+  )
+  const memberInfo = assigned[0] ?? null
 
   const eventColor = useMemo(() => {
-    return event?.color_override || memberInfo?.color || '#3B82F6'
-  }, [event, memberInfo])
+    return resolveEventColor({ color_override: event?.color_override, members: memberInfo }, colors.primary)
+  }, [event, memberInfo, colors.primary])
 
   /*
    * `EventForm` fires `onSave` / `onDelete` without awaiting them, so nothing
@@ -99,6 +142,21 @@ export default function EventDetailScreen() {
       if (!event || submittingRef.current) return
       submittingRef.current = true
       try {
+        if (device) {
+          // Written through EventKit. A repeating event always carries the user's choice of span, and the event is
+          // read again first so a form opened before another change cannot overwrite it.
+          await saveDeviceEdit({
+            base: editBase ?? device,
+            input: values as unknown as DeviceEventInput,
+            tz: timezone,
+            deps: realDetailDeps(timezone, () => members.map((m) => m.id)),
+            editMode: editMode as 'this' | 'thisAndFollowing' | undefined,
+          })
+          await refreshDevice()
+          setShowEditForm(false)
+          router.back()
+          return
+        }
         const result = await updateEvent.mutateAsync({
           ...values,
           id: event.id,
@@ -111,6 +169,7 @@ export default function EventDetailScreen() {
         else queryClient.invalidateQueries({ queryKey: ['event', id] })
       } catch (err) {
         // Leave the sheet open so the edits are not lost on the way out.
+        if (device) void refreshDevice()
         Alert.alert(
           'Could not save event',
           err instanceof Error ? err.message : 'Please try again.'
@@ -119,7 +178,7 @@ export default function EventDetailScreen() {
         submittingRef.current = false
       }
     },
-    [event, updateEvent, queryClient, id, router]
+    [event, device, editBase, timezone, members, updateEvent, queryClient, id, router, refreshDevice]
   )
 
   const handleDelete = useCallback(
@@ -127,6 +186,18 @@ export default function EventDetailScreen() {
       if (!event || submittingRef.current) return
       submittingRef.current = true
       try {
+        if (device) {
+          await removeDeviceEvent({
+            base: device,
+            deps: realDetailDeps(timezone, () => members.map((m) => m.id)),
+            editMode: editMode as 'this' | 'thisAndFollowing' | undefined,
+          })
+          setShowEditForm(false)
+          router.back()
+          // Not the detail: the event is gone, and this screen is leaving.
+          void queryClient.invalidateQueries({ queryKey: [EXTERNAL_EVENTS_KEY] })
+          return
+        }
         await deleteEvent.mutateAsync({
           id: event.id,
           editMode: editMode as 'this' | 'thisAndFollowing' | 'all' | undefined,
@@ -134,6 +205,7 @@ export default function EventDetailScreen() {
         setShowEditForm(false)
         router.back()
       } catch (err) {
+        if (device) void refreshDevice()
         Alert.alert(
           'Could not delete event',
           err instanceof Error ? err.message : 'Please try again.'
@@ -142,13 +214,13 @@ export default function EventDetailScreen() {
         submittingRef.current = false
       }
     },
-    [event, deleteEvent, router]
+    [event, device, timezone, members, deleteEvent, router, refreshDevice]
   )
 
   if (isLoading) {
     return (
       <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color="#3B82F6" />
+        <ActivityIndicator size="large" color={colors.primary} />
       </View>
     )
   }
@@ -156,7 +228,9 @@ export default function EventDetailScreen() {
   if (!event) {
     return (
       <View style={styles.loadingContainer}>
-        <Text style={styles.errorText}>Event not found</Text>
+        <Text style={styles.errorText}>
+          {isDevice ? 'This event is no longer on the calendar.' : 'Event not found'}
+        </Text>
         <TouchableOpacity
           style={styles.backButton}
           onPress={() => router.back()}
@@ -175,7 +249,10 @@ export default function EventDetailScreen() {
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
         {/* Color banner */}
         <View style={[styles.banner, { backgroundColor: eventColor }]}>
-          <Text style={styles.bannerTitle} accessibilityRole="header">
+          <Text
+            style={[styles.bannerTitle, { color: readableOnLoose(eventColor) }]}
+            accessibilityRole="header"
+          >
             {event.title}
           </Text>
         </View>
@@ -188,7 +265,9 @@ export default function EventDetailScreen() {
         <View style={styles.section}>
           <Text style={styles.sectionLabel}>Time</Text>
           <Text style={styles.sectionValue}>
-            {formatTimeRange(event.start_time, event.end_time, event.all_day)}
+            {event.all_day
+              ? 'All Day'
+              : timeFmt.formatTimeRange(new Date(event.start_time), event.end_time ? new Date(event.end_time) : null)}
           </Text>
         </View>
 
@@ -200,18 +279,50 @@ export default function EventDetailScreen() {
           </View>
         )}
 
+        {/* Calendar a device event belongs to */}
+        {device && (
+          <View
+            style={styles.section}
+            accessible
+            accessibilityLabel={`Calendar: ${device.calendarName}${device.sourceName ? `, ${device.sourceName}` : ''}${device.readOnly ? ', read only' : ''}`}
+          >
+            <Text style={styles.sectionLabel}>Calendar</Text>
+            <Text style={styles.sectionValue}>{device.calendarName}</Text>
+            {device.sourceName ? <Text style={styles.descriptionText}>{device.sourceName}</Text> : null}
+            {device.readOnly ? <Text style={styles.descriptionText}>Read only</Text> : null}
+          </View>
+        )}
+
         {/* Assigned member */}
-        {memberInfo && (
-          <View style={styles.section}>
+        {device && assigned.length === 0 && (
+          <View style={styles.section} accessible accessibilityLabel={`Assigned to ${FAMILY_LABEL}`}>
             <Text style={styles.sectionLabel}>Assigned To</Text>
-            <View style={styles.memberRow}>
-              <View style={[styles.memberDot, { backgroundColor: memberInfo.color || '#3B82F6' }]} />
-              <Text style={styles.sectionValue}>{memberInfo.name}</Text>
-            </View>
+            <Text style={styles.sectionValue}>{FAMILY_LABEL}</Text>
+          </View>
+        )}
+        {assigned.length > 0 && (
+          <View
+            style={styles.section}
+            accessible
+            accessibilityLabel={assigneesLabel(assigned.map((m) => m.name))}
+          >
+            <Text style={styles.sectionLabel}>Assigned To</Text>
+            {assigned.map((m) => (
+              <View key={m.id} style={styles.memberRow}>
+                <View style={[styles.memberDot, { backgroundColor: m.color || colors.primary }]} />
+                <Text style={styles.sectionValue}>{m.name}</Text>
+              </View>
+            ))}
           </View>
         )}
 
         {/* Recurrence */}
+        {device?.repeatLocked && (
+          <View style={styles.section} accessible accessibilityLabel={device.repeatDescription ?? 'Repeats'}>
+            <Text style={styles.sectionLabel}>Recurrence</Text>
+            <Text style={styles.sectionValue}>{device.repeatDescription ?? 'Repeats'}</Text>
+          </View>
+        )}
         {event.recurrence_rule && (
           <View style={styles.section}>
             <Text style={styles.sectionLabel}>Recurrence</Text>
@@ -240,22 +351,27 @@ export default function EventDetailScreen() {
         )}
 
         {/* Action Buttons */}
-        <View style={styles.actions}>
-          <TouchableOpacity
-            style={styles.editButton}
-            onPress={() => setShowEditForm(true)}
-            accessibilityLabel="Edit event"
-            accessibilityRole="button"
-          >
-            <Text style={styles.editButtonText}>Edit Event</Text>
-          </TouchableOpacity>
-        </View>
+        {!device?.readOnly && (
+          <View style={styles.actions}>
+            <TouchableOpacity
+              style={styles.editButton}
+              onPress={() => {
+                setEditBase(device)
+                setShowEditForm(true)
+              }}
+              accessibilityLabel="Edit event"
+              accessibilityRole="button"
+            >
+              <Text style={styles.editButtonText}>Edit Event</Text>
+            </TouchableOpacity>
+          </View>
+        )}
       </ScrollView>
       </ScreenContainer>
 
       {/* Edit Modal */}
       <Modal
-        visible={showEditForm}
+        visible={editFormVisible}
         animationType="slide"
         presentationStyle="pageSheet"
         onRequestClose={() => setShowEditForm(false)}
@@ -274,6 +390,7 @@ export default function EventDetailScreen() {
               location: event.location,
               description: event.description,
               member_id: event.member_id,
+              memberIds: event.memberIds,
               color_override: event.color_override,
               recurrence_rule: event.recurrence_rule,
               reminder_minutes: event.reminder_minutes,
@@ -284,6 +401,8 @@ export default function EventDetailScreen() {
               color: m.color,
             }))}
             isRecurring={isRecurring}
+            fixedCalendar={device ? { name: device.calendarName, sourceName: device.sourceName } : undefined}
+            repeatReadOnly={device?.repeatLocked ? { description: device.repeatDescription ?? 'Repeats' } : undefined}
             onSave={handleSaveEdit}
             onDelete={handleDelete}
             onCancel={() => setShowEditForm(false)}
@@ -294,10 +413,10 @@ export default function EventDetailScreen() {
   )
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
   },
   loadingContainer: {
     flex: 1,
@@ -307,11 +426,11 @@ const styles = StyleSheet.create({
   },
   errorText: {
     fontSize: 16,
-    color: '#6B7280',
+    color: colors.textSecondary,
     marginBottom: 16,
   },
   backButton: {
-    backgroundColor: '#3B82F6',
+    backgroundColor: colors.primary,
     borderRadius: 8,
     paddingHorizontal: 20,
     paddingVertical: 10,
@@ -319,14 +438,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   backButtonText: {
-    color: '#fff',
+    color: colors.textOnAccent,
     fontSize: 15,
     fontWeight: '600',
   },
   // Content sits flush to the capped column; sections carry their own padding.
   content: {
     paddingHorizontal: 0,
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
   },
   scroll: {
     flex: 1,
@@ -342,24 +461,24 @@ const styles = StyleSheet.create({
   bannerTitle: {
     fontSize: 24,
     fontWeight: '700',
-    color: '#fff',
+    color: colors.textOnAccent,
   },
   section: {
     paddingHorizontal: 20,
     paddingVertical: 14,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#F3F4F6',
+    borderBottomColor: colors.borderLight,
   },
   sectionLabel: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#9CA3AF',
+    color: colors.textTertiary,
     marginBottom: 4,
     textTransform: 'uppercase',
   },
   sectionValue: {
     fontSize: 16,
-    color: '#111',
+    color: colors.textPrimary,
   },
   memberRow: {
     flexDirection: 'row',
@@ -373,7 +492,7 @@ const styles = StyleSheet.create({
   },
   descriptionText: {
     fontSize: 15,
-    color: '#374151',
+    color: colors.textSecondary,
     lineHeight: 22,
   },
   actions: {
@@ -381,7 +500,7 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   editButton: {
-    backgroundColor: '#3B82F6',
+    backgroundColor: colors.primary,
     borderRadius: 10,
     paddingVertical: 14,
     alignItems: 'center',
@@ -389,23 +508,23 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   editButtonText: {
-    color: '#fff',
+    color: colors.textOnAccent,
     fontSize: 16,
     fontWeight: '600',
   },
   modalContainer: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
   },
   modalHeader: {
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: colors.border,
   },
   modalTitle: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#111',
+    color: colors.textPrimary,
   },
 })

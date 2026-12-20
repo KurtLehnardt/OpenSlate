@@ -113,9 +113,8 @@ The current web app uses Next.js Server Actions (direct DB calls). Mobile apps u
 - Verify during Phase 1 integration testing that RLS correctly scopes Realtime events; if not, add client-side filtering as fallback
 
 **EAS Build Secrets Management:**
-- Supabase URL and anon key: set as EAS Secrets (`eas secret:create`)
-- Referenced in `app.config.ts` via `process.env.EXPO_PUBLIC_SUPABASE_URL` etc.
-- NEVER hardcode keys in `app.config.ts` — always use EAS Secrets or `.env` files excluded from git
+- Historical: this plan once set the Supabase URL and anon key as EAS Secrets. The mobile app no longer reads them (it is local first); the only variable it needs is `EXPO_PUBLIC_EAS_PROJECT_ID`
+- NEVER hardcode keys in `app.config.ts` — always use EAS env vars or `.env` files excluded from git
 - Edge Function secrets (ANTHROPIC_API_KEY, etc.) configured via Supabase Dashboard → Edge Function Settings
 - CI (GitHub Actions): use `EXPO_TOKEN` secret for EAS CLI authentication
 

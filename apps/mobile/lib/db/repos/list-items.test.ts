@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { subscribe } from '../bus'
 import type { Connection } from '../driver'
 import { createDriver } from '../driver'
 import { runMigrations } from '../migrations'
@@ -132,6 +133,65 @@ describe('listItems.clearChecked', () => {
     await seed()
     expect(await items.clearChecked('L1')).toBe(0)
     expect(await items.list('L1')).toHaveLength(4)
+  })
+})
+
+describe('listItems.clearChecked: change_log, emit, transaction', () => {
+  const log = () =>
+    db.all<{ op: string; row_id: string }>(
+      "SELECT op, row_id FROM change_log WHERE table_name = 'list_items' AND op = 'D' ORDER BY seq"
+    )
+
+  it('writes a D change_log row per removed item (from the trigger) and none for other lists', async () => {
+    const [milk, , bread] = await seed()
+    const foreign = await items.create({ list_id: 'L2', text: 'screws', checked: true })
+    await items.toggle(milk, true)
+    await items.toggle(bread, true)
+    await items.clearChecked('L1')
+    const rows = await log()
+    expect(rows.map((r) => r.row_id).sort()).toEqual([milk, bread].sort())
+    expect(rows).toHaveLength(2)
+    expect(rows.map((r) => r.row_id)).not.toContain(foreign.id)
+  })
+
+  it('a list with no checked items is a no-op: no change_log row, no emit', async () => {
+    await seed()
+    await items.create({ list_id: 'L2', text: 'screws', checked: true })
+    await new Promise((r) => setTimeout(r, 5)) // let the seed's emits flush
+    const seen: string[] = []
+    const off = subscribe((t) => seen.push(t))
+    expect(await items.clearChecked('L1')).toBe(0)
+    await new Promise((r) => setTimeout(r, 5))
+    off()
+    expect(await log()).toEqual([])
+    expect(seen).toEqual([])
+    expect(await items.list('L1')).toHaveLength(4)
+  })
+
+  it('emits list_items once however many items go', async () => {
+    const ids = await seed()
+    for (const id of ids) await items.toggle(id, true)
+    await new Promise((r) => setTimeout(r, 5))
+    const seen: string[] = []
+    const off = subscribe((t) => seen.push(t))
+    expect(await items.clearChecked('L1')).toBe(4)
+    await new Promise((r) => setTimeout(r, 5))
+    off()
+    expect(seen).toEqual(['list_items'])
+  })
+
+  it('is all or nothing inside repos.tx: a rollback brings every checked item back', async () => {
+    const ids = await seed()
+    for (const id of ids.slice(0, 3)) await items.toggle(id, true)
+    const repos = createRepos(db)
+    await expect(
+      repos.tx(async (r) => {
+        expect(await r.listItems.clearChecked('L1')).toBe(3)
+        throw new Error('abort')
+      })
+    ).rejects.toThrow('abort')
+    expect(await items.list('L1')).toHaveLength(4)
+    expect(await log()).toEqual([])
   })
 })
 

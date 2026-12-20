@@ -6,9 +6,7 @@
  * function inside `lib/hooks/use-screensaver.tsx`, which made it untestable
  * without pulling React and a server action into the test process.
  *
- * NOTE (handoff): `lib/hooks/use-screensaver.tsx` still carries its own private
- * copy of `parseSettings`/`DEFAULTS`. It should import from here and delete the
- * local definitions -- that file is owned by another change in flight.
+ * `lib/hooks/use-screensaver.tsx` imports from here; there is no second copy.
  */
 
 export type TransitionStyle = 'fade' | 'slide' | 'ken-burns'

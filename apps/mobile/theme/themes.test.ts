@@ -52,7 +52,7 @@ describe('theme registry', () => {
     const palette = THEMES[name].palette
     expect(Object.keys(palette).sort()).toEqual(PALETTE_KEYS)
     for (const [key, value] of Object.entries(palette)) {
-      expect(value, `${name}.${key}`).toMatch(/^(#[0-9A-F]{6}|rgba\(0,0,0,0\.\d+\))$/)
+      expect(value, `${name}.${key}`).toMatch(/^(#[0-9A-F]{6}|rgba\(0,0,0,0\.\d+\)|rgba\(255,255,255,0\.\d+\))$/)
     }
   })
 
@@ -163,18 +163,6 @@ const BODY_PAIRS = [
  * list cannot go stale.
  */
 const KNOWN_LOW_CONTRAST: ReadonlyArray<{ theme: string; fg: string; bg: string; note: string }> = [
-  {
-    theme: 'pastel',
-    fg: 'textSecondary',
-    bg: 'surface',
-    note: 'web --muted-foreground oklch(0.55 0 0) on --card oklch(0.97 0.008 90) is 4.48:1; passes on --background (4.80:1)',
-  },
-  {
-    theme: 'pastel',
-    fg: 'textSecondary',
-    bg: 'tabBar',
-    note: 'inactive tab label: web --muted-foreground on --sidebar (light teal) is 4.14:1; the best inactive token available (textTertiary is 2.0:1)',
-  },
   {
     theme: 'pastel',
     fg: 'tabBarActive',

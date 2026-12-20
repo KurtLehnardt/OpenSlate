@@ -9,7 +9,7 @@ hand, filling in the two store listings is transcription rather than authorship.
 | [`app-store-listing.md`](./app-store-listing.md) | Apple App Store metadata: name, subtitle, promo text, description, keywords, categories, age-rating answers, URLs |
 | [`play-store-listing.md`](./play-store-listing.md) | Google Play metadata: app name, short/full description, category, tags, contact details |
 | [`assets-spec.md`](./assets-spec.md) | Exact icon and screenshot requirements, an audit of what is in `assets/images/` today, and the spec for the art that must be supplied |
-| [`privacy-policy.md`](./privacy-policy.md) | The privacy policy text, derived from what the code actually does |
+| [`privacy-policy.md`](./privacy-policy.md) | Pointer to the privacy policy (`PRIVACY.md` at the repository root), written from what the code actually does |
 | [`data-safety.md`](./data-safety.md) | Filled-in Play Data Safety form answers and Apple Privacy Nutrition Label answers |
 | [`IAP-ASSESSMENT.md`](./IAP-ASSESSMENT.md) | Apple Guideline 3.1.1 risk analysis for the planned Stripe monetization layer, and the recorded decision: iOS v1 ships with no premium gating and no purchase surface |
 
@@ -52,9 +52,9 @@ absent from the copy**:
 
 | Not claimed | Where it actually lives |
 |---|---|
-| Photos, albums, slideshow, screensaver | web only — no photo UI in `apps/mobile` at all |
+| Photo slideshow and screensaver photos | web only. The app has a Photos screen (More > Photos: albums and adding photos with the iOS photo picker), which the listing copy does not claim yet |
 | Weather | web only — no weather code in `apps/mobile` |
-| Google Calendar / Outlook / ICS sync **setup** | web only; the app *displays* already-synced events read-only |
+| Google Calendar / Outlook / ICS sync **setup** on the web | web only. The app separately shows and edits the calendars already on the device (More > Calendars, EventKit), and the listing copy claims that |
 | Google Photos / Google Drive import | web only |
 | Kroger and Instacart grocery ordering | web only |
 | "Magic import" of school calendars from a PDF or photo | web only |
@@ -67,21 +67,19 @@ And these are in the app but **too weak to advertise**:
 | Not claimed | Why |
 |---|---|
 | Recurring events | You can create one, but no mobile calendar view expands the rule, so it shows on a single day. Claiming "repeating events" would be a live bug in the first screenshot. |
-| Push reminders and the daily digest | The send path exists (`supabase/functions/send-push`) but nothing in this repository schedules it. Do not promise reminders until a delivery has been observed end to end. |
+| Push reminders and the daily digest | The app only schedules local notifications on the device and has no remote push. Do not promise reminders until a delivery has been observed on a device. |
 | Dark mode | `userInterfaceStyle: 'automatic'` is set but no screen has a dark palette. |
-| Biometric unlock | `lib/auth/biometric.ts` exists and is imported by nothing. |
-| Full offline use | Writes queue everywhere, but only the calendar reads from the local cache. |
+| Cloud sync or backup | The app is local first and has no sync. The only backup is a file the user saves and restores by hand. |
 | Multi-member events, multi-assignee tasks | Single assignee only on mobile. |
 
 ### 3. Two things in the copy are aspirational and must be true before you submit
 
-Both listings reference **`https://skylite.app/privacy`** and
-**`https://skylite.app/terms`**, because `app/settings/about.tsx` already links
-there from inside the app. Apple requires the privacy policy both in the
+Both listings reference the privacy policy at
+**`https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md`** (the `PRIVACY_URL` constant, which `app/settings/about.tsx` opens from inside the app) and a terms page at **`https://skylite.app/terms`**, which does not exist yet. Apple requires the privacy policy both in the
 listing metadata *and* reachable in the app (5.1.1(i)); Play requires it in the
 listing and in the app. Those two pages must exist and resolve before
 submission — a dead privacy link is one of Apple's named common rejections.
-`privacy-policy.md` is the text to publish at the first URL.
+`PRIVACY.md` at the repository root is the policy text; `privacy-policy.md` here only points to it.
 
 ### 4. Nothing here has been checked against a live store account
 

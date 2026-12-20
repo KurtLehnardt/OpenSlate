@@ -1,0 +1,117 @@
+/**
+ * The kv key names. Split from kv.ts so code that only needs a name (repos,
+ * pantry-keys) does not import expo-secure-store.
+ */
+export const KV_KEYS = {
+  /** The member using this device (the "who am I" picker). */
+  currentMemberId: 'current_member_id',
+  /** '1' once onboarding has finished. */
+  onboardingComplete: 'onboarding_complete',
+  /**
+   * The chosen color theme: a theme name or 'auto' (theme/themes.ts ThemeMode).
+   * Device preference; not in BACKUP_KV_KEYS, so backups do not carry it.
+   */
+  themeMode: 'theme_mode',
+  /** UTC ISO-8601 time of the last successful backup. */
+  lastBackupAt: 'last_backup_at',
+  /** Seeded by migration v1; identifies this device to a future sync engine. Do not remove. */
+  deviceId: 'device_id',
+  /**
+   * '1' once ensureFreshInstallSecureReset() has cleared SECURE_KEYS for this
+   * database. Absent means the database is new (first run, reinstall).
+   */
+  secureResetDone: 'secure_reset_done',
+  /**
+   * UNUSED since issue #96 (the cold-start admin check was removed: the app
+   * always restores the last used profile). Kept so existing values are
+   * harmless and backup import still resets it.
+   */
+  backgroundedAt: 'backgrounded_at',
+  /**
+   * '1' while an explicit Keychain wipe is owed: set INSIDE the restore and
+   * erase-all transactions (lib/db/backup.ts), so the request survives a
+   * crash or a Keychain failure after the commit. While it is set,
+   * ensureFreshInstallSecureReset clears SECURE_KEYS even after onboarding,
+   * and assertSecureReady refuses PIN writes until the clear is verified.
+   */
+  secureResetPending: 'secure_reset_pending',
+  /**
+   * INGREDIENT_KEY_VERSION.storage the pantry name_keys were made with
+   * (lib/db/pantry-keys.ts). Device-local; not in BACKUP_KV_KEYS (a restore
+   * recomputes the keys and stamps the running version).
+   */
+  pantryKeyVersion: 'pantry.keyVersion',
+  /**
+   * The Tasks sections the user collapsed on this device: a JSON array of
+   * group keys (lib/tasks-group.ts). Device preference; not in BACKUP_KV_KEYS.
+   */
+  tasksCollapsedGroups: 'tasks.collapsedGroups',
+  /**
+   * The screensaver settings: one JSON object (lib/screensaver/settings.ts).
+   * Device preference (each wall iPad decides for itself); not in BACKUP_KV_KEYS.
+   */
+  screensaverSettings: 'screensaver.settings',
+  /**
+   * Display sleep mode extras: a JSON object with the weekdays, the dim clock and the last bedtime and
+   * wake time (lib/screensaver/sleep-window.ts SleepExtras). The times in use are the household's
+   * sleep_start / sleep_end columns. In BACKUP_KV_KEYS.
+   */
+  sleepSettings: 'sleep.settings',
+  /**
+   * How times are shown: 'auto' | '12h' | '24h' (lib/dates.ts TimeFormatPreference).
+   * In BACKUP_KV_KEYS, so a restored iPad keeps the household's choice. Absent means 'auto'.
+   */
+  timeFormat: 'time_format',
+  /**
+   * Device calendars (EventKit) shown in the app: a JSON array of calendar ids
+   * (lib/external-calendar/device/settings.ts). Absent means none. In BACKUP_KV_KEYS;
+   * an id that does not exist on the restoring iPad is ignored when read.
+   */
+  deviceCalendarSelected: 'calendar.device.selected',
+  /**
+   * Which household members each device calendar belongs to: a JSON object from
+   * calendar id to an array of member ids. Absent means nobody ("Family"). In BACKUP_KV_KEYS.
+   */
+  deviceCalendarMembers: 'calendar.device.members',
+  /**
+   * Where a new event is saved by default: 'local' (OpenSlate) or a device calendar id.
+   * Absent means 'local'. In BACKUP_KV_KEYS.
+   */
+  deviceCalendarTarget: 'calendar.device.target',
+  /**
+   * Set while Erase all data still owes the deletion of its files (photos,
+   * cached backup copies): JSON { at: erase time ISO, attempts }, written
+   * INSIDE the erase transaction (lib/db/backup.ts eraseAll) and cleared once
+   * the files are gone. Only the LAUNCH sweep acts on it
+   * (lib/backup/orphan-files.ts), deleting only files from before `at`; a
+   * restore never does. Given up and logged after 3 failed launches. Device
+   * state; not in BACKUP_KV_KEYS.
+   */
+  fileErasePending: 'file_erase_pending',
+  /**
+   * '1' when Settings > Backup > Include photos is on (issue #207). Absent or
+   * anything else means off, the default. Device preference; not in
+   * BACKUP_KV_KEYS.
+   */
+  backupIncludePhotos: 'backup.includePhotos',
+  /**
+   * Launches that failed to move a killed restore's staged files into place
+   * (lib/backup/orphan-files.ts). After ERASE_FILE_ATTEMPTS the staging
+   * folder is deleted anyway, so private pictures never stay in Caches.
+   * Device state; not in BACKUP_KV_KEYS.
+   */
+  restoreStagingAttempts: 'backup.stagingAttempts',
+  /**
+   * '1' when Settings > Labs > Kroger grocery cart is on (lib/grocery/kroger/labs.ts). Absent
+   * means off, the default. Device preference; not in BACKUP_KV_KEYS.
+   */
+  krogerLabs: 'labs.kroger',
+  /**
+   * The Kroger store the user picked: JSON { locationId, name } as Kroger returned them, with no
+   * address (lib/grocery/kroger/store.ts). The ZIP typed to find it is never saved. Device
+   * preference; not in BACKUP_KV_KEYS.
+   */
+  krogerStore: 'grocery.kroger.store',
+} as const
+
+export type KvKey = (typeof KV_KEYS)[keyof typeof KV_KEYS]

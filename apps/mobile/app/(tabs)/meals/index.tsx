@@ -1,3 +1,4 @@
+import { usePresented } from '../../../hooks/usePresented';
 import React, { useMemo, useRef, useState, useCallback } from 'react';
 import {
   View,
@@ -10,12 +11,13 @@ import {
   TextInput,
   FlatList,
   ActivityIndicator,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useHousehold } from '../../../contexts/HouseholdContext';
-import { useAppTheme } from '../../../theme';
+import { useAppTheme, withAlpha, type Palette } from '../../../theme';
 import { ScreenContainer } from '../../../components/layout/ScreenContainer';
 import { useBreakpoint } from '../../../hooks/useBreakpoint';
 import { useLayoutWidth } from '../../../hooks/useLayoutWidth';
@@ -25,10 +27,18 @@ import { useRecipesQuery } from '../../../hooks/queries/useRecipesQuery';
 import { usePlanMeal } from '../../../hooks/mutations/useMealMutations';
 import { MealCell } from '../../../components/meals/MealCell';
 import { RecipeCard } from '../../../components/meals/RecipeCard';
+import { PlanWeekSheet } from '../../../components/meals/PlanWeekSheet';
+import { AddWeekToListSheet } from '../../../components/meals/AddWeekToListSheet';
+import { PantryToast } from '../../../components/pantry/PantryToast';
+import { useAddedToast } from '../../../hooks/useAddedToast';
 import { householdTodayKey } from '../../../lib/dates';
 import { weekDateKeys, weekRangeLabel } from '../../../lib/meal-week';
 import { customPlanInput, planAndClose, recipePlanInput } from '../../../lib/meal-picker';
+import { dietWarningText, recipeDietProblem } from '../../../lib/meal-plan/diet-check';
 import type { MealType, Recipe } from '@skylite/shared';
+
+/** The diet problem of a meal, for its cell. */
+const dietProblemOf = (meal: MealWithRecipe | undefined, problems: ReadonlyMap<string, string>) => (meal ? problems.get(meal.id) : undefined);
 
 const MEAL_TYPES: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
 const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -37,6 +47,7 @@ export default function MealsScreen() {
   const router = useRouter();
   const { household, isLoading: householdLoading, timezone } = useHousehold();
   const { accent, colors } = useAppTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const { breakpoint: bp } = useBreakpoint();
   const roomy = bp !== 'compact';
   const [pickerWidth, onPickerLayout] = useLayoutWidth();
@@ -56,7 +67,11 @@ export default function MealsScreen() {
   const { data: recipes } = useRecipesQuery();
   const planMeal = usePlanMeal();
 
+  const [showPlanWeek, setShowPlanWeek] = useState(false);
+  const [showWeekToList, setShowWeekToList] = useState(false);
+  const { toast, dismiss: dismissToast, onAdded: handleWeekAdded } = useAddedToast();
   const [showPicker, setShowPicker] = useState(false);
+  const pickerVisible = usePresented(showPicker);
   const [pickerDate, setPickerDate] = useState('');
   const [pickerMealType, setPickerMealType] = useState<MealType>('dinner');
   const [customTitle, setCustomTitle] = useState('');
@@ -86,14 +101,37 @@ export default function MealsScreen() {
   }, []);
 
   // One tap on a recipe plans the slot (re-planning replaces it) and closes the picker.
+  // A recipe that breaks the household's dietary restrictions asks first, naming the problem.
   const handleSelectRecipe = useCallback(
     async (recipe: Recipe) => {
       const input = recipePlanInput({ date: pickerDate, mealType: pickerMealType }, recipe);
-      const outcome = await planAndClose(planningRef, () => planMeal.mutateAsync(input), closePicker);
-      if (outcome === 'failed') setPickerError('Could not save the meal. Please try again.');
+      const save = async () => {
+        const outcome = await planAndClose(planningRef, () => planMeal.mutateAsync(input), closePicker);
+        if (outcome === 'failed') setPickerError('Could not save the meal. Please try again.');
+      };
+      const problem = recipeDietProblem(recipe, household?.settings);
+      if (problem) {
+        Alert.alert('Check this recipe', dietWarningText(recipe.title, problem), [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Add anyway', onPress: () => void save() },
+        ]);
+        return;
+      }
+      await save();
     },
-    [pickerDate, pickerMealType, planMeal, closePicker]
+    [pickerDate, pickerMealType, planMeal, closePicker, household?.settings]
   );
+
+  // Meals already in the plan that break the restrictions (kept, never removed), for a badge on their cell.
+  const dietProblems = useMemo(() => {
+    const out = new Map<string, string>();
+    for (const m of meals ?? []) {
+      if (!m.recipe) continue;
+      const problem = recipeDietProblem(m.recipe, household?.settings);
+      if (problem) out.set(m.id, problem);
+    }
+    return out;
+  }, [meals, household?.settings]);
 
   const handleCustomMeal = async () => {
     const input = customPlanInput({ date: pickerDate, mealType: pickerMealType }, customTitle);
@@ -187,12 +225,33 @@ export default function MealsScreen() {
                   date={date}
                   mealType={type}
                   onAddMeal={handleAddMeal}
+                  dietProblem={dietProblemOf(getMeal(date, type), dietProblems)}
                 />
               ))}
             </View>
           );
         })}
       </ScrollView>
+
+      {/* Plan my week: proposals, review, then one apply (no PIN: planning is not an admin action) */}
+      <TouchableOpacity
+        style={[styles.generateButton, styles.planButton, !roomy && styles.generateButtonCompact, { backgroundColor: accent }]}
+        onPress={() => setShowPlanWeek(true)}
+        accessibilityRole="button"
+        accessibilityLabel="Plan my week"
+      >
+        <Text style={styles.generateButtonText}>Plan my week</Text>
+      </TouchableOpacity>
+
+      {/* Add the week's ingredients to a shopping list: preview first, nothing written until confirmed */}
+      <TouchableOpacity
+        style={[styles.generateButton, !roomy && styles.generateButtonCompact, { backgroundColor: colors.success }]}
+        onPress={() => setShowWeekToList(true)}
+        accessibilityRole="button"
+        accessibilityLabel="Add week to shopping list"
+      >
+        <Text style={[styles.generateButtonText, { color: colors.textOnSuccess }]}>Add week to shopping list</Text>
+      </TouchableOpacity>
 
       {/* All recipes manager: search, open, edit, delete, and + New recipe live there */}
       <TouchableOpacity
@@ -204,8 +263,26 @@ export default function MealsScreen() {
         <Text style={styles.generateButtonText}>All recipes</Text>
       </TouchableOpacity>
 
+      {/* Pantry: what is on hand, what expires soon (no PIN: not an admin action) */}
+      <TouchableOpacity
+        style={[styles.generateButton, !roomy && styles.generateButtonCompact, { backgroundColor: colors.success }]}
+        onPress={() => router.push('/pantry')}
+        accessibilityRole="button"
+        accessibilityLabel="Pantry"
+      >
+        <Text style={[styles.generateButtonText, { color: colors.textOnSuccess }]}>Pantry</Text>
+      </TouchableOpacity>
+
+      {/* Mounted only while open, so nothing from a cancelled visit survives. */}
+      {showPlanWeek ? <PlanWeekSheet visible onClose={() => setShowPlanWeek(false)} startDate={startDate} /> : null}
+
+      {showWeekToList ? (
+        <AddWeekToListSheet visible onClose={() => setShowWeekToList(false)} startDate={startDate} endDate={endDate} onAdded={handleWeekAdded} />
+      ) : null}
+      <PantryToast toast={toast} onDismiss={dismissToast} />
+
       {/* Meal picker modal */}
-      <Modal visible={showPicker} animationType="slide" presentationStyle="pageSheet" onRequestClose={closePicker}>
+      <Modal visible={pickerVisible} animationType="slide" presentationStyle="pageSheet" onRequestClose={closePicker}>
         <View style={styles.pickerContainer} onLayout={onPickerLayout}>
           <View style={styles.pickerHeader}>
             <TouchableOpacity
@@ -229,6 +306,7 @@ export default function MealsScreen() {
               value={customTitle}
               onChangeText={setCustomTitle}
               placeholder="Or type a meal name..."
+              placeholderTextColor={colors.placeholder}
               accessibilityLabel="Custom meal name"
               onSubmitEditing={handleCustomMeal}
             />
@@ -270,7 +348,7 @@ export default function MealsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   noSidePadding: {
     paddingHorizontal: 0,
   },
@@ -280,9 +358,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingVertical: 12,
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#E0E0E0',
+    borderBottomColor: colors.border,
   },
   weekNavButton: {
     width: 44,
@@ -293,7 +371,7 @@ const styles = StyleSheet.create({
   weekLabel: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#1A1A1A',
+    color: colors.textPrimary,
   },
   grid: {
     flex: 1,
@@ -302,9 +380,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingVertical: 8,
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#E0E0E0',
+    borderBottomColor: colors.border,
   },
   mealTypeHeader: {
     flex: 1,
@@ -314,13 +392,13 @@ const styles = StyleSheet.create({
   mealTypeText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#666',
+    color: colors.textSecondary,
   },
   dayRow: {
     flexDirection: 'row',
     paddingVertical: 6,
     borderBottomWidth: 1,
-    borderBottomColor: '#F0F0F0',
+    borderBottomColor: colors.borderLight,
   },
   dayLabel: {
     width: 48,
@@ -337,18 +415,18 @@ const styles = StyleSheet.create({
   dayName: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#999',
+    color: colors.textTertiary,
   },
   dayNameToday: {
-    color: '#FFF',
+    color: colors.textOnAccent,
   },
   dayDate: {
     fontSize: 16,
     fontWeight: '700',
-    color: '#333',
+    color: colors.textPrimary,
   },
   dayDateToday: {
-    color: '#FFF',
+    color: colors.textOnAccent,
   },
   generateButtonCompact: {
     alignSelf: 'stretch',
@@ -366,14 +444,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     minHeight: 48,
   },
+  planButton: {
+    marginBottom: 0,
+  },
   generateButtonText: {
-    color: '#FFF',
+    color: colors.textOnAccent,
     fontSize: 16,
     fontWeight: '600',
   },
   pickerContainer: {
     flex: 1,
-    backgroundColor: '#F8F9FA',
+    backgroundColor: colors.background,
   },
   pickerCell: {
     flex: 1,
@@ -385,9 +466,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingVertical: 12,
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#E0E0E0',
+    borderBottomColor: colors.border,
   },
   pickerCloseButton: {
     width: 60,
@@ -396,12 +477,12 @@ const styles = StyleSheet.create({
   },
   pickerCloseText: {
     fontSize: 16,
-    color: '#666',
+    color: colors.textSecondary,
   },
   pickerTitle: {
     fontSize: 17,
     fontWeight: '600',
-    color: '#1A1A1A',
+    color: colors.textPrimary,
   },
   customMealRow: {
     flexDirection: 'row',
@@ -410,13 +491,14 @@ const styles = StyleSheet.create({
   },
   customMealInput: {
     flex: 1,
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 10,
     fontSize: 16,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: colors.border,
+    color: colors.textPrimary,
     minHeight: 44,
   },
   customMealButton: {
@@ -426,22 +508,22 @@ const styles = StyleSheet.create({
     minHeight: 44,
   },
   customMealButtonDisabled: {
-    backgroundColor: '#B0D4FF',
+    backgroundColor: withAlpha(colors.primary, 0.4),
   },
   customMealButtonText: {
-    color: '#FFF',
+    color: colors.textOnAccent,
     fontWeight: '600',
     fontSize: 16,
   },
   pickerError: {
     fontSize: 14,
-    color: '#C62828',
+    color: colors.dangerText,
     paddingHorizontal: 16,
   },
   pickerSectionTitle: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#666',
+    color: colors.textSecondary,
     paddingHorizontal: 16,
     paddingTop: 8,
     paddingBottom: 4,
@@ -452,24 +534,24 @@ const styles = StyleSheet.create({
   },
   emptyText: {
     fontSize: 16,
-    color: '#999',
+    color: colors.textTertiary,
   },
   noHouseholdContainer: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     padding: 32,
-    backgroundColor: '#F8F9FA',
+    backgroundColor: colors.background,
   },
   noHouseholdTitle: {
     fontSize: 22,
     fontWeight: '700',
-    color: '#1A1A1A',
+    color: colors.textPrimary,
     marginBottom: 12,
   },
   noHouseholdText: {
     fontSize: 16,
-    color: '#666',
+    color: colors.textSecondary,
     textAlign: 'center',
     lineHeight: 22,
     marginBottom: 24,
@@ -483,7 +565,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   noHouseholdButtonText: {
-    color: '#FFF',
+    color: colors.textOnAccent,
     fontSize: 16,
     fontWeight: '600',
   },

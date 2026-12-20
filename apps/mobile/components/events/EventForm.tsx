@@ -1,4 +1,16 @@
 import React, { useState, useCallback, useEffect, useMemo, useRef } from 'react'
+import { DateChipStrip } from '../ui/DateChipStrip'
+import { EventColorRow } from './EventColorRow'
+import { CustomRepeatEditor } from './CustomRepeatEditor'
+import { isEventColor } from '../../lib/event-colors'
+import {
+  customFromRule,
+  describeCustomRepeat,
+  parseRepeat,
+  resolveRepeatRule,
+  type CustomRepeat,
+} from '../../lib/event-repeat'
+import { describeRecurrence } from '@skylite/shared'
 import {
   View,
   Text,
@@ -16,10 +28,15 @@ import {
 import { Ionicons } from '@expo/vector-icons'
 import { useQuery } from '@tanstack/react-query'
 import { getRepos } from '../../lib/db/client'
-import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
+import { useAppTheme, readableOnLoose, MIN_TAP_TARGET, type Palette } from '../../theme'
+import { useTimeFormat } from '../../hooks/useTimeFormat'
+import { pickerInitialIds, toggleMemberId } from '../../lib/member-assign'
 import { ScreenContainer } from '../layout/ScreenContainer'
+import { editPrompt, modeForButton } from '../../lib/event-edit-prompt'
+import { initialFormTime, textToSave } from '../../lib/event-form-values'
+import { LOCAL_TARGET } from '../../lib/external-calendar/device/constants'
+import { targetLabel, type CalendarTarget } from '../../lib/external-calendar/device/targets'
 import {
-  generate5MinIntervals,
   addMinutesToTime,
   formatDateForInput,
   formatTimeForInput,
@@ -36,7 +53,7 @@ interface Member {
 
 interface EventFormProps {
   /**
-   * Accepts values straight off a typed Supabase row, where a nullable column
+   * Accepts values straight off a typed database row, where a nullable column
    * is `string | null` rather than `string | undefined`. Every field below is
    * already coalesced before use.
    */
@@ -49,11 +66,27 @@ interface EventFormProps {
     location?: string | null
     description?: string | null
     member_id?: string | null
+    /** Every member (schema v4), primary first; falls back to member_id. */
+    memberIds?: string[] | null
     color_override?: string | null
     recurrence_rule?: string | null
     reminder_minutes?: number | null
   }
   members: Member[]
+  /**
+   * New event: the calendars it can be saved to (OpenSlate first, then the writable device calendars the user
+   * chose). The Calendar field shows only when there is more than one.
+   */
+  calendarTargets?: CalendarTarget[]
+  /** The target a new event starts on (default OpenSlate). */
+  defaultCalendarId?: string
+  /** Editing a device event: the calendar it is in, shown as a fixed label (an event is not moved between calendars). */
+  fixedCalendar?: { name: string; sourceName: string }
+  /**
+   * Editing an event whose repeat has parts this form cannot show (for example "the second Tuesday"): the repeat is
+   * shown as this text, cannot be changed here and is never rewritten.
+   */
+  repeatReadOnly?: { description: string }
   isRecurring?: boolean
   onSave: (values: Record<string, unknown>, editMode?: EditMode) => void
   onDelete?: (editMode?: EditMode) => void
@@ -68,6 +101,9 @@ const RECURRENCE_OPTIONS = [
   { value: 'RRULE:FREQ=YEARLY', label: 'Yearly' },
 ]
 
+/** The picker value for "Custom"; the rule itself is built from the custom editor. */
+const CUSTOM_OPTION = 'custom'
+
 const REMINDER_OPTIONS = [
   { value: null, label: 'None' },
   { value: 5, label: '5 minutes before' },
@@ -76,6 +112,17 @@ const REMINDER_OPTIONS = [
   { value: 30, label: '30 minutes before' },
   { value: 60, label: '1 hour before' },
 ]
+
+/** A stored plain preset (FREQ=WEEKLY;INTERVAL=1, any case) as the picker's own value, so it is highlighted. */
+function presetValue(rule: string | null): string | null {
+  const parsed = parseRepeat(rule)
+  return parsed.kind === 'preset' ? `RRULE:FREQ=${parsed.freq}` : rule
+}
+
+function recurrenceLabelFor(rule: string): string {
+  const text = describeRecurrence(rule)
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
 
 function parseDate(iso: string): Date {
   return new Date(iso)
@@ -90,23 +137,33 @@ function formatDisplayDate(date: Date): string {
   return `${days[date.getDay()]}, ${months[date.getMonth()]} ${date.getDate()}, ${date.getFullYear()}`
 }
 
-function formatDisplayTime(time: string): string {
-  const [h, m] = time.split(':').map(Number)
-  const hour12 = h === 0 ? 12 : h > 12 ? h - 12 : h
-  const ampm = h < 12 ? 'AM' : 'PM'
-  return `${hour12}:${m.toString().padStart(2, '0')} ${ampm}`
-}
-
 export default function EventForm({
   initialValues,
   members,
+  calendarTargets,
+  defaultCalendarId,
+  fixedCalendar,
+  repeatReadOnly,
   isRecurring,
   onSave,
   onDelete,
   onCancel,
 }: EventFormProps) {
   const { accent, colors } = useAppTheme()
+  const timeFmt = useTimeFormat()
+  const styles = useMemo(() => makeStyles(colors), [colors])
   const isEditing = !!initialValues?.id
+  // Calendar field: a new event can go to OpenSlate or a device calendar; a device event being edited stays where it is.
+  const [calendarId, setCalendarId] = useState(defaultCalendarId ?? LOCAL_TARGET)
+  // The default calendar can arrive after the form opens (the permission and the settings load asynchronously):
+  // follow it until the person has picked a calendar themselves.
+  const calendarTouched = useRef(false)
+  useEffect(() => {
+    if (calendarTouched.current) return
+    setCalendarId(defaultCalendarId ?? LOCAL_TARGET)
+  }, [defaultCalendarId])
+  const isDeviceEvent = !!fixedCalendar || (!isEditing && calendarId !== LOCAL_TARGET)
+  const showCalendarChoice = !isEditing && (calendarTargets?.length ?? 0) > 1
 
   // Buttons that open the recurring-edit action sheet. On iPad the sheet is a
   // popover and needs an anchor view, or it appears detached from the tap.
@@ -118,27 +175,44 @@ export default function EventForm({
   const defaultStartTime = roundTo5Min(formatTimeForInput(now))
   const defaultEndResult = addMinutesToTime(defaultStartTime, 60)
 
+  // A device event keeps its exact minutes when edited: rounding them would silently move it (23:58 becomes 00:00).
+  const keepExactTimes = isEditing && !!fixedCalendar
   const [title, setTitle] = useState(initialValues?.title || '')
   const [allDay, setAllDay] = useState(initialValues?.all_day || false)
   const [startDate, setStartDate] = useState(
     initialValues?.start_time ? formatDateForInput(parseDate(initialValues.start_time)) : defaultStartDate
   )
   const [startTime, setStartTime] = useState(
-    initialValues?.start_time ? roundTo5Min(formatTimeForInput(parseDate(initialValues.start_time))) : defaultStartTime
+    initialValues?.start_time
+      ? initialFormTime(formatTimeForInput(parseDate(initialValues.start_time)), keepExactTimes, roundTo5Min)
+      : defaultStartTime
   )
   const [endDate, setEndDate] = useState(
     initialValues?.end_time ? formatDateForInput(parseDate(initialValues.end_time)) : defaultStartDate
   )
   const [endTime, setEndTime] = useState(
     initialValues?.end_time
-      ? roundTo5Min(formatTimeForInput(parseDate(initialValues.end_time)))
+      ? initialFormTime(formatTimeForInput(parseDate(initialValues.end_time)), keepExactTimes, roundTo5Min)
       : defaultEndResult.time
   )
   const [location, setLocation] = useState(initialValues?.location || '')
   const [description, setDescription] = useState(initialValues?.description || '')
-  const [memberId, setMemberId] = useState<string | undefined>(initialValues?.member_id ?? undefined)
-  const [recurrenceRule, setRecurrenceRule] = useState<string | null>(
-    initialValues?.recurrence_rule || null
+  // Every assigned member, primary first (schema v4: several members per event).
+  const [memberIds, setMemberIds] = useState<string[]>(() =>
+    // Soft-deleted members are not in the picker: leave them out of the state.
+    initialValues ? pickerInitialIds(initialValues, initialValues.member_id, members) : []
+  )
+  // Repeat: a plain rule string (None, a preset, or a stored rule this form
+  // cannot edit, kept as it is) or a custom repeat edited by CustomRepeatEditor.
+  const initialRepeat = useMemo(() => parseRepeat(initialValues?.recurrence_rule), [initialValues?.recurrence_rule])
+  const [recurrenceRule, setRecurrenceRule] = useState<string | null>(() =>
+    initialRepeat.kind === 'custom' ? null : initialValues?.recurrence_rule || null
+  )
+  const [customRepeat, setCustomRepeat] = useState<CustomRepeat | null>(
+    initialRepeat.kind === 'custom' ? initialRepeat.custom : null
+  )
+  const [colorOverride, setColorOverride] = useState<string | null>(
+    isEventColor(initialValues?.color_override) ? initialValues.color_override.trim() : null
   )
   const [reminderMinutes, setReminderMinutes] = useState<number | null>(
     initialValues?.reminder_minutes ?? null
@@ -176,7 +250,8 @@ export default function EventForm({
     setShowReminderPicker(picker === 'reminder' ? !currentValue : false)
   }, [])
 
-  const timeIntervals = useMemo(() => generate5MinIntervals(), [])
+  const { timeOptions } = timeFmt
+  const timeIntervals = useMemo(() => timeOptions(), [timeOptions])
 
   // Auto-bump end date on midnight crossing
   const handleDurationSelect = useCallback(
@@ -268,22 +343,41 @@ export default function EventForm({
         return
       }
 
+      // A repeat this form cannot show is left alone: it is not read back from the form.
+      let rule: string | null | undefined
+      if (!repeatReadOnly) {
+        const repeat = resolveRepeatRule({
+          rule: recurrenceRule,
+          custom: customRepeat,
+          startDate,
+          stored: initialValues?.recurrence_rule,
+        })
+        if (repeat.problem) {
+          Alert.alert('Check the repeat', repeat.problem)
+          return
+        }
+        rule = repeat.rule
+      }
+
       onSave(
         {
           title: title.trim(),
           start_time: startISO,
           end_time: endISO,
           all_day: allDay,
-          location: location.trim() || undefined,
-          description: description.trim() || undefined,
-          member_id: memberId,
-          recurrence_rule: recurrenceRule || undefined,
+          location: textToSave(location, initialValues?.location),
+          description: textToSave(description, initialValues?.description),
+          member_id: memberIds[0],
+          memberIds,
+          color_override: colorOverride ?? undefined,
+          recurrence_rule: rule || undefined,
           reminder_minutes: reminderMinutes || undefined,
+          calendar_id: isEditing ? undefined : calendarId,
         },
         editMode
       )
     },
-    [title, allDay, startDate, startTime, endDate, endTime, location, description, memberId, recurrenceRule, reminderMinutes, onSave]
+    [title, allDay, startDate, startTime, endDate, endTime, location, description, initialValues?.location, initialValues?.description, memberIds, recurrenceRule, customRepeat, colorOverride, initialValues?.recurrence_rule, reminderMinutes, onSave, isEditing, calendarId, repeatReadOnly]
   )
 
   const handleDelete = useCallback(
@@ -301,12 +395,11 @@ export default function EventForm({
         return
       }
 
-      if (Platform.OS === 'ios') {
-        const options =
-          action === 'save'
-            ? ['Edit this event only', 'This and following events', 'All events', 'Cancel']
-            : ['Delete this event only', 'This and following events', 'All events', 'Cancel']
+      // A device event (EventKit) has two spans: this event, or this and every later one.
+      const prompt = editPrompt(action, !!fixedCalendar)
+      const run = (mode: EditMode) => (action === 'save' ? handleSave(mode) : handleDelete(mode))
 
+      if (Platform.OS === 'ios') {
         const anchorRef = action === 'save' ? saveButtonRef : deleteButtonRef
         const anchor = Platform.isPad
           ? (findNodeHandle(anchorRef.current) ?? undefined)
@@ -314,17 +407,14 @@ export default function EventForm({
 
         ActionSheetIOS.showActionSheetWithOptions(
           {
-            options,
-            destructiveButtonIndex: action === 'delete' ? 0 : undefined,
-            cancelButtonIndex: 3,
+            options: [...prompt.labels, 'Cancel'],
+            destructiveButtonIndex: prompt.destructiveIndex,
+            cancelButtonIndex: prompt.cancelIndex,
             anchor,
           },
           (buttonIndex) => {
-            const modes: EditMode[] = ['this', 'thisAndFollowing', 'all']
-            if (buttonIndex < 3) {
-              if (action === 'save') handleSave(modes[buttonIndex])
-              else handleDelete(modes[buttonIndex])
-            }
+            const mode = modeForButton(prompt, buttonIndex)
+            if (mode) run(mode)
           }
         )
       } else {
@@ -333,21 +423,29 @@ export default function EventForm({
           action === 'save' ? 'Edit Recurring Event' : 'Delete Recurring Event',
           'How would you like to apply this change?',
           [
-            { text: 'This event only', onPress: () => action === 'save' ? handleSave('this') : handleDelete('this') },
-            { text: 'This and following', onPress: () => action === 'save' ? handleSave('thisAndFollowing') : handleDelete('thisAndFollowing') },
-            { text: 'All events', onPress: () => action === 'save' ? handleSave('all') : handleDelete('all') },
-            { text: 'Cancel', style: 'cancel' },
+            ...prompt.modes.map((mode, i) => ({ text: prompt.alertLabels[i], onPress: () => run(mode) })),
+            { text: 'Cancel', style: 'cancel' as const },
           ]
         )
       }
     },
-    [isRecurring, handleSave, handleDelete]
+    [isRecurring, fixedCalendar, handleSave, handleDelete]
   )
 
+  // A stored rule the form cannot edit is offered as its own selected option.
+  const keptRule = initialRepeat.kind === 'other' ? initialRepeat.rule : null
   const recurrenceLabel = useMemo(() => {
-    const opt = RECURRENCE_OPTIONS.find((o) => o.value === recurrenceRule)
-    return opt?.label || 'None'
-  }, [recurrenceRule])
+    if (customRepeat) return describeCustomRepeat(customRepeat)
+    const opt = RECURRENCE_OPTIONS.find((o) => o.value === presetValue(recurrenceRule))
+    if (opt) return opt.label
+    return recurrenceRule ? recurrenceLabelFor(recurrenceRule) : 'None'
+  }, [recurrenceRule, customRepeat])
+
+  // The color "Use member color" resolves to, shown on its swatch.
+  const defaultEventColor = useMemo(
+    () => members.find((m) => m.id === memberIds[0])?.color || accent,
+    [members, memberIds, accent]
+  )
 
   const reminderLabel = useMemo(() => {
     const opt = REMINDER_OPTIONS.find((o) => o.value === reminderMinutes)
@@ -374,6 +472,7 @@ export default function EventForm({
             value={title}
             onChangeText={setTitle}
             placeholder="Event title"
+            placeholderTextColor={colors.placeholder}
             accessibilityLabel="Event title"
             autoFocus={!isEditing}
           />
@@ -404,28 +503,12 @@ export default function EventForm({
             </Text>
           </TouchableOpacity>
           {showStartDatePicker && (
-            <ScrollView horizontal style={styles.datePickerScroll} showsHorizontalScrollIndicator={false}>
-              {Array.from({ length: 60 }, (_, i) => {
-                const d = new Date()
-                d.setDate(d.getDate() + i - 7)
-                const val = formatDateForInput(d)
-                const selected = val === startDate
-                return (
-                  <TouchableOpacity
-                    key={val}
-                    style={[styles.dateChip, selected && { backgroundColor: accent }]}
-                    onPress={() => { setStartDate(val); setShowStartDatePicker(false) }}
-                    accessibilityRole="button"
-                    accessibilityLabel={formatDisplayDate(d)}
-                    accessibilityState={{ selected }}
-                  >
-                    <Text style={[styles.dateChipText, selected && styles.dateChipTextActive]}>
-                      {formatDisplayDate(d)}
-                    </Text>
-                  </TouchableOpacity>
-                )
-              })}
-            </ScrollView>
+            <DateChipStrip
+              anchor={formatDateForInput(new Date())}
+              daysBefore={7}
+              value={startDate}
+              onChange={(val) => { setStartDate(val); setShowStartDatePicker(false) }}
+            />
           )}
         </View>
 
@@ -436,11 +519,11 @@ export default function EventForm({
             <TouchableOpacity
               style={styles.pickerButton}
               onPress={() => togglePicker('startTime', showStartTimePicker)}
-              accessibilityLabel={`Start time: ${formatDisplayTime(startTime)}`}
+              accessibilityLabel={`Start time: ${timeFmt.formatHHmm(startTime)}`}
               accessibilityRole="button"
               accessibilityState={{ expanded: showStartTimePicker }}
             >
-              <Text style={styles.pickerButtonText}>{formatDisplayTime(startTime)}</Text>
+              <Text style={styles.pickerButtonText}>{timeFmt.formatHHmm(startTime)}</Text>
             </TouchableOpacity>
             {showStartTimePicker && (
               <ScrollView style={styles.timePickerScroll} nestedScrollEnabled>
@@ -486,28 +569,11 @@ export default function EventForm({
             </Text>
           </TouchableOpacity>
           {showEndDatePicker && (
-            <ScrollView horizontal style={styles.datePickerScroll} showsHorizontalScrollIndicator={false}>
-              {Array.from({ length: 60 }, (_, i) => {
-                const d = new Date(startDate + 'T00:00:00')
-                d.setDate(d.getDate() + i)
-                const val = formatDateForInput(d)
-                const selected = val === endDate
-                return (
-                  <TouchableOpacity
-                    key={val}
-                    style={[styles.dateChip, selected && { backgroundColor: accent }]}
-                    onPress={() => { setEndDate(val); setShowEndDatePicker(false) }}
-                    accessibilityRole="button"
-                    accessibilityLabel={formatDisplayDate(d)}
-                    accessibilityState={{ selected }}
-                  >
-                    <Text style={[styles.dateChipText, selected && styles.dateChipTextActive]}>
-                      {formatDisplayDate(d)}
-                    </Text>
-                  </TouchableOpacity>
-                )
-              })}
-            </ScrollView>
+            <DateChipStrip
+              anchor={startDate}
+              value={endDate}
+              onChange={(val) => { setEndDate(val); setShowEndDatePicker(false) }}
+            />
           )}
         </View>
 
@@ -518,11 +584,11 @@ export default function EventForm({
             <TouchableOpacity
               style={styles.pickerButton}
               onPress={() => togglePicker('endTime', showEndTimePicker)}
-              accessibilityLabel={`End time: ${formatDisplayTime(endTime)}`}
+              accessibilityLabel={`End time: ${timeFmt.formatHHmm(endTime)}`}
               accessibilityRole="button"
               accessibilityState={{ expanded: showEndTimePicker }}
             >
-              <Text style={styles.pickerButtonText}>{formatDisplayTime(endTime)}</Text>
+              <Text style={styles.pickerButtonText}>{timeFmt.formatHHmm(endTime)}</Text>
             </TouchableOpacity>
             {showEndTimePicker && (
               <ScrollView style={styles.timePickerScroll} nestedScrollEnabled>
@@ -586,52 +652,133 @@ export default function EventForm({
             value={location}
             onChangeText={setLocation}
             placeholder="Add location"
+            placeholderTextColor={colors.placeholder}
             accessibilityLabel="Event location"
           />
         </View>
 
-        {/* Member Picker */}
-        {members.length > 0 && (
+        {/* Calendar: OpenSlate or a device calendar for a new event; fixed for an existing device event. */}
+        {showCalendarChoice && calendarTargets ? (
+          <View style={styles.field}>
+            <Text style={styles.label}>Calendar</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              accessibilityLabel="Calendar, choose where to save the event"
+              accessibilityRole="radiogroup"
+            >
+              {calendarTargets.map((t) => {
+                const selected = t.id === calendarId
+                return (
+                  <TouchableOpacity
+                    key={t.id}
+                    style={[styles.calendarChip, { backgroundColor: colors.surfaceSecondary }, selected && { backgroundColor: accent }]}
+                    onPress={() => {
+                      calendarTouched.current = true
+                      setCalendarId(t.id)
+                    }}
+                    accessibilityRole="radio"
+                    accessibilityLabel={`Calendar ${targetLabel(t)}`}
+                    accessibilityState={{ selected }}
+                  >
+                    {/* The calendar's own colour is data. */}
+                    {t.color ? <View style={[styles.calendarDot, { backgroundColor: t.color }]} /> : null}
+                    <Text style={[styles.calendarChipText, selected && { color: colors.textOnAccent }]}>{t.label}</Text>
+                  </TouchableOpacity>
+                )
+              })}
+            </ScrollView>
+          </View>
+        ) : null}
+        {fixedCalendar ? (
+          <View
+            style={styles.field}
+            accessible
+            accessibilityLabel={`Calendar: ${fixedCalendar.name}${fixedCalendar.sourceName ? `, ${fixedCalendar.sourceName}` : ''}`}
+          >
+            <Text style={styles.label}>Calendar</Text>
+            <Text style={styles.calendarFixed}>{fixedCalendar.name}</Text>
+          </View>
+        ) : null}
+        {isDeviceEvent ? (
+          <Text style={styles.deviceNote}>
+            Members and color come from this calendar's setting in More, Calendars.
+          </Text>
+        ) : null}
+
+        {/* Member Picker: several members can share one event */}
+        {!isDeviceEvent && members.length > 0 && (
           <View style={styles.field}>
             <Text style={styles.label}>Assign To</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.memberRow}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.memberRow}
+              accessibilityLabel="Assign to, choose one or more members"
+            >
               <TouchableOpacity
                 style={[
                   styles.memberAvatar,
-                  !memberId && [styles.memberAvatarActive, { borderColor: accent }],
+                  { backgroundColor: colors.surfaceSecondary },
+                  memberIds.length === 0 && [styles.memberAvatarActive, { borderColor: accent }],
                 ]}
-                onPress={() => setMemberId(undefined)}
-                accessibilityLabel="Unassigned"
+                onPress={() => setMemberIds([])}
+                accessibilityLabel="Nobody, no member assigned"
                 accessibilityRole="button"
-                accessibilityState={{ selected: !memberId }}
+                accessibilityState={{ selected: memberIds.length === 0 }}
               >
                 <Ionicons name="person-outline" size={20} color={colors.textSecondary} />
               </TouchableOpacity>
-              {members.map((member) => (
-                <TouchableOpacity
-                  key={member.id}
-                  style={[
-                    styles.memberAvatar,
-                    { backgroundColor: member.color || accent },
-                    memberId === member.id && [styles.memberAvatarActive, { borderColor: accent }],
-                  ]}
-                  onPress={() => setMemberId(member.id)}
-                  accessibilityLabel={`Assign to ${member.name}`}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: memberId === member.id }}
-                >
-                  <Text style={styles.memberInitialText}>
-                    {member.name.charAt(0).toUpperCase()}
-                  </Text>
-                </TouchableOpacity>
-              ))}
+              {members.map((member) => {
+                const on = memberIds.includes(member.id)
+                return (
+                  <TouchableOpacity
+                    key={member.id}
+                    style={[
+                      styles.memberAvatar,
+                      { backgroundColor: member.color || accent },
+                      on && [styles.memberAvatarActive, { borderColor: accent }],
+                    ]}
+                    onPress={() => setMemberIds((ids) => toggleMemberId(ids, member.id))}
+                    accessibilityLabel={`Assign to ${member.name}`}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: on }}
+                  >
+                    <Text style={[styles.memberInitialText, { color: readableOnLoose(member.color || accent) }]}>
+                      {member.name.charAt(0).toUpperCase()}
+                    </Text>
+                    {on ? (
+                      <View style={[styles.memberCheck, { backgroundColor: accent, borderColor: colors.surface }]}>
+                        <Ionicons name="checkmark" size={10} color={readableOnLoose(accent)} />
+                      </View>
+                    ) : null}
+                  </TouchableOpacity>
+                )
+              })}
             </ScrollView>
           </View>
         )}
 
+        {/* Color: the member's, or one palette color (saved in color_override) */}
+        {!isDeviceEvent ? (
+          <View style={styles.field}>
+            <Text style={styles.label}>Color</Text>
+            <EventColorRow value={colorOverride} onChange={setColorOverride} defaultColor={defaultEventColor} />
+          </View>
+        ) : null}
+
         {/* Recurrence */}
         <View style={styles.field}>
           <Text style={styles.label}>Repeat</Text>
+          {repeatReadOnly ? (
+            <View
+              accessible
+              accessibilityLabel={`Repeat: ${repeatReadOnly.description}. This repeat cannot be changed here.`}
+            >
+              <Text style={styles.calendarFixed}>{repeatReadOnly.description}</Text>
+              <Text style={styles.deviceNote}>This repeat cannot be changed here, and editing the event keeps it as it is.</Text>
+            </View>
+          ) : (
           <TouchableOpacity
             style={styles.pickerButton}
             onPress={() => togglePicker('recurrence', showRecurrencePicker)}
@@ -641,16 +788,18 @@ export default function EventForm({
           >
             <Text style={styles.pickerButtonText}>{recurrenceLabel}</Text>
           </TouchableOpacity>
-          {showRecurrencePicker && (
+          )}
+          {!repeatReadOnly && showRecurrencePicker && (
             <View style={styles.optionsList}>
-              {RECURRENCE_OPTIONS.map((opt) => {
-                const selected = recurrenceRule === opt.value
+              {(keptRule ? [{ value: keptRule as string | null, label: recurrenceLabelFor(keptRule) }, ...RECURRENCE_OPTIONS] : RECURRENCE_OPTIONS).map((opt) => {
+                const selected = !customRepeat && presetValue(recurrenceRule) === opt.value
                 return (
                   <TouchableOpacity
                     key={opt.label}
                     style={[styles.optionItem, selected && { backgroundColor: colors.primaryLight }]}
                     onPress={() => {
                       setRecurrenceRule(opt.value)
+                      setCustomRepeat(null)
                       setShowRecurrencePicker(false)
                     }}
                     accessibilityRole="button"
@@ -663,8 +812,35 @@ export default function EventForm({
                   </TouchableOpacity>
                 )
               })}
+              <TouchableOpacity
+                key={CUSTOM_OPTION}
+                style={[styles.optionItem, !!customRepeat && { backgroundColor: colors.primaryLight }]}
+                onPress={() => {
+                  if (!customRepeat) {
+                    setCustomRepeat(customFromRule(recurrenceRule))
+                    setRecurrenceRule(null)
+                  }
+                  setShowRecurrencePicker(false)
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Repeat Custom"
+                accessibilityHint="Set how often and when the repeat ends"
+                accessibilityState={{ selected: !!customRepeat }}
+              >
+                <Text style={[styles.optionItemText, !!customRepeat && { color: accent, fontWeight: '600' }]}>
+                  Custom...
+                </Text>
+              </TouchableOpacity>
             </View>
           )}
+          {!repeatReadOnly && customRepeat ? (
+            <CustomRepeatEditor
+              value={customRepeat}
+              startDate={startDate}
+              editingSeries={!!isRecurring}
+              onChange={setCustomRepeat}
+            />
+          ) : null}
         </View>
 
         {/* Reminder */}
@@ -714,6 +890,7 @@ export default function EventForm({
             value={description}
             onChangeText={setDescription}
             placeholder="Add description"
+            placeholderTextColor={colors.placeholder}
             multiline
             numberOfLines={4}
             accessibilityLabel="Event description"
@@ -777,22 +954,36 @@ export default function EventForm({
  * shrink a Modal, so the form still needs a KeyboardAvoidingView there. iOS
  * renders the children unwrapped and relies on automaticallyAdjustKeyboardInsets.
  */
+const keyboardAvoiderStyles = StyleSheet.create({
+  root: { flex: 1 },
+})
+
 function AndroidKeyboardAvoider({ children }: { children: React.ReactNode }) {
   if (Platform.OS !== 'android') return <>{children}</>
   return (
-    <KeyboardAvoidingView style={styles.keyboardAvoider} behavior="height" keyboardVerticalOffset={100}>
+    <KeyboardAvoidingView style={keyboardAvoiderStyles.root} behavior="height" keyboardVerticalOffset={100}>
       {children}
     </KeyboardAvoidingView>
   )
 }
 
-const styles = StyleSheet.create({
-  keyboardAvoider: {
-    flex: 1,
+const makeStyles = (colors: Palette) => StyleSheet.create({
+  calendarChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+    minHeight: 44,
+    borderRadius: 22,
+    marginRight: 8,
   },
+  calendarDot: { width: 10, height: 10, borderRadius: 5 },
+  calendarChipText: { fontSize: 14, fontWeight: '600', color: colors.textSecondary },
+  calendarFixed: { fontSize: 16, color: colors.textPrimary },
+  deviceNote: { fontSize: 13, color: colors.textSecondary, marginBottom: 12 },
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
   },
   scroll: {
     flex: 1,
@@ -808,18 +999,18 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#374151',
+    color: colors.textPrimary,
     marginBottom: 6,
   },
   textInput: {
     borderWidth: 1,
-    borderColor: '#D1D5DB',
+    borderColor: colors.borderInput,
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 15,
-    color: '#111',
-    backgroundColor: '#F9FAFB',
+    color: colors.textPrimary,
+    backgroundColor: colors.background,
   },
   textArea: {
     minHeight: 80,
@@ -834,57 +1025,36 @@ const styles = StyleSheet.create({
   },
   pickerButton: {
     borderWidth: 1,
-    borderColor: '#D1D5DB',
+    borderColor: colors.borderInput,
     borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 10,
-    backgroundColor: '#F9FAFB',
+    backgroundColor: colors.background,
     minHeight: 44,
     justifyContent: 'center',
   },
   pickerButtonText: {
     fontSize: 15,
-    color: '#111',
-  },
-  datePickerScroll: {
-    marginTop: 8,
-    maxHeight: 44,
-  },
-  dateChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 8,
-    backgroundColor: '#F3F4F6',
-    marginRight: 6,
-    minHeight: MIN_TAP_TARGET,
-    justifyContent: 'center',
-  },
-  dateChipText: {
-    fontSize: 13,
-    color: '#374151',
-  },
-  dateChipTextActive: {
-    color: '#fff',
-    fontWeight: '600',
+    color: colors.textPrimary,
   },
   timePickerScroll: {
     maxHeight: 160,
     marginTop: 8,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     borderRadius: 8,
   },
   timeOption: {
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#F3F4F6',
+    borderBottomColor: colors.borderLight,
     minHeight: 44,
     justifyContent: 'center',
   },
   timeOptionText: {
     fontSize: 15,
-    color: '#374151',
+    color: colors.textSecondary,
   },
   durationRow: {
     flexDirection: 'row',
@@ -893,18 +1063,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 20,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: colors.surfaceSecondary,
     marginRight: 8,
     minHeight: MIN_TAP_TARGET,
     justifyContent: 'center',
   },
   durationChipText: {
     fontSize: 13,
-    color: '#374151',
+    color: colors.textSecondary,
     fontWeight: '500',
   },
   durationChipTextActive: {
-    color: '#fff',
+    color: colors.textOnAccent,
     fontWeight: '600',
   },
   memberRow: {
@@ -914,7 +1084,7 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: '#E5E7EB',
+    backgroundColor: colors.border,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 10,
@@ -927,12 +1097,23 @@ const styles = StyleSheet.create({
   memberInitialText: {
     fontSize: 16,
     fontWeight: '700',
-    color: '#fff',
+    color: colors.textOnAccent,
+  },
+  memberCheck: {
+    position: 'absolute',
+    right: -4,
+    bottom: -4,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   optionsList: {
     marginTop: 8,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: colors.border,
     borderRadius: 8,
     overflow: 'hidden',
   },
@@ -940,13 +1121,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#F3F4F6',
+    borderBottomColor: colors.borderLight,
     minHeight: 44,
     justifyContent: 'center',
   },
   optionItemText: {
     fontSize: 15,
-    color: '#374151',
+    color: colors.textSecondary,
   },
   actions: {
     marginTop: 24,
@@ -960,12 +1141,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   saveButtonText: {
-    color: '#fff',
+    color: colors.textOnAccent,
     fontSize: 16,
     fontWeight: '600',
   },
   deleteButton: {
-    backgroundColor: '#FEE2E2',
+    backgroundColor: colors.dangerLight,
     borderRadius: 10,
     paddingVertical: 14,
     alignItems: 'center',
@@ -973,7 +1154,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   deleteButtonText: {
-    color: '#DC2626',
+    color: colors.dangerText,
     fontSize: 16,
     fontWeight: '600',
   },
@@ -984,7 +1165,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   cancelButtonText: {
-    color: '#6B7280',
+    color: colors.textSecondary,
     fontSize: 16,
   },
 })

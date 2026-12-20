@@ -267,12 +267,16 @@ export async function requireAdminAccess(
 /**
  * requireAdminAccess without a prompt: for a submit inside a form sheet, where
  * a PIN modal cannot be presented over the sheet. True (and extends) while the
- * window is open or when no PIN is set; never throws.
+ * window is open or when no PIN is set (with `options.destructive`, no PIN
+ * still needs an admin profile, as in requireAdminAccess); never throws.
  */
-export async function hasAdminAccessNow(deps: Omit<AdminAccessDeps, 'ask'> = {}): Promise<boolean> {
+export async function hasAdminAccessNow(
+  deps: Omit<AdminAccessDeps, 'ask'> = {},
+  options: AdminAccessOptions = {},
+): Promise<boolean> {
   const win = deps.window ?? adminUnlock
   try {
-    if (!(await (deps.isPinSet ?? hasPinOrUnknown)())) return true
+    if (!(await (deps.isPinSet ?? hasPinOrUnknown)())) return options.destructive ? isAdminMember(options.destructive.member) : true
     if (!win.isOpen()) return false
     win.extend()
     return true

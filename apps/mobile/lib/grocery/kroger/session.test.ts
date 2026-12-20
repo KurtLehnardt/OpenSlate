@@ -1,0 +1,50 @@
+import { describe, expect, it, vi } from 'vitest'
+import { createChoiceMemory, forgetWhenLeaving } from './session'
+
+describe('choice memory (this visit only)', () => {
+  it('remembers a choice by the item text, ignoring case and spacing', () => {
+    const m = createChoiceMemory()
+    m.set('Whole  Milk', '0001')
+    expect(m.get(' whole milk ')).toBe('0001')
+    expect(m.get('eggs')).toBeUndefined()
+  })
+  it('forgets everything on clear', () => {
+    const m = createChoiceMemory()
+    m.set('milk', '1')
+    m.set('eggs', '2')
+    expect(m.size).toBe(2)
+    m.clear()
+    expect(m.size).toBe(0)
+    expect(m.get('milk')).toBeUndefined()
+  })
+  it('is dropped when the app leaves the foreground, and kept while it is active', () => {
+    const m = createChoiceMemory()
+    m.set('milk', '1')
+    forgetWhenLeaving('active', m)
+    expect(m.size).toBe(1)
+    forgetWhenLeaving('inactive', m)
+    expect(m.size).toBe(0)
+    m.set('milk', '1')
+    forgetWhenLeaving('background', m)
+    expect(m.get('milk')).toBeUndefined()
+  })
+  it('writes nothing to the database or the Keychain, whatever is remembered', async () => {
+    const secure = { setItemAsync: vi.fn(), getItemAsync: vi.fn(), deleteItemAsync: vi.fn() }
+    vi.doMock('expo-secure-store', () => ({ WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'x', ...secure }))
+    const { openNodeDriver } = await import('../../db/testing/node-driver')
+    const { runMigrations } = await import('../../db/migrations')
+    const db = openNodeDriver()
+    await runMigrations(db)
+    const dump = async () => JSON.stringify(await db.all('SELECT name FROM sqlite_master'), null, 0) + JSON.stringify(await db.all('SELECT key, value FROM kv'))
+    const before = await dump()
+    const m = createChoiceMemory()
+    m.set('whole milk', '0001')
+    m.set('eggs', '0002')
+    forgetWhenLeaving('background', m)
+    expect(await dump()).toBe(before)
+    expect(before).not.toContain('0001')
+    for (const fn of Object.values(secure)) expect(fn).not.toHaveBeenCalled()
+    db.close()
+    vi.doUnmock('expo-secure-store')
+  })
+})

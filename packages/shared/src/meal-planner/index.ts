@@ -1,0 +1,50 @@
+/**
+ * Deterministic meal planner (meal planning P2). Pure TypeScript: no React
+ * Native, DOM, Node, database, network or AI. See README.md.
+ */
+export { planMeals, DEFAULT_WEIGHTS, DEFAULT_NO_REPEAT_DAYS, NON_VARIETY_TAGS, PLANNER_VERSION } from './planner'
+export { DIETARY_RESTRICTIONS, dietaryRules, dietBreaker, ketoBreaker, isDietaryRestriction, type DietaryRestriction, type DietaryRules } from './dietary'
+export { dietaryProblem } from './check'
+export { buildShoppingList, type ShoppingSource } from './shopping'
+export { shoppingSources, type CoverageRequest } from './coverage'
+export { createRng, hashString, keyedRandom, seedToInt } from './rng'
+export { dateRange, dayNumber, dayToDate, isWeekday, MAX_PLAN_DAYS } from './dates'
+export {
+  ALLERGEN_ALIASES,
+  ALLERGEN_SAFE_FORMS,
+  allergenGroup,
+  EXCLUSION_SYNONYMS,
+  NON_MAIN_INGREDIENTS,
+  NON_MEAL_TAGS,
+  PASTA_SHAPES,
+  NOT_FRESH_WORDS,
+  PERISHABLE_CATEGORIES,
+  TAG_IMPLICATIONS,
+  createParseCache,
+  normalizeTag,
+  type ParseCache,
+} from './analyze'
+export { PLAN_SLOTS } from './types'
+export type {
+  CoverageLine,
+  CoveredLine,
+  DateString,
+  EatenMeal,
+  ExcludedRecipe,
+  MealPlan,
+  PlanInput,
+  PlanOptions,
+  PlanReason,
+  PlannedMeal,
+  PlannedSlot,
+  PlannerConstraints,
+  PlannerPantryItem,
+  PlannerRecipe,
+  PlanSlot,
+  PlanWarning,
+  RecipeCoverage,
+  ScoreBreakdown,
+  ScoreWeights,
+  ShoppingItem,
+  WarningCode,
+} from './types'

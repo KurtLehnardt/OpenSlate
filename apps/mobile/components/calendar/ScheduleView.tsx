@@ -7,9 +7,12 @@ import {
   StyleSheet,
   ActivityIndicator,
 } from 'react-native'
-import { useAppTheme } from '../../theme'
+import { useAppTheme, type Palette } from '../../theme'
+import { MemberAvatarStack } from '../household/MemberAvatarStack'
+import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { calendarFontSize, eventsOnDay } from '../../lib/calendar-layout'
+import { resolveEventColor } from '../../lib/event-colors'
 
 interface CalendarEvent {
   id: string
@@ -20,7 +23,11 @@ interface CalendarEvent {
   location?: string
   color_override?: string
   members?: { name: string; color: string } | null
+  /** Every member (schema v4), primary first. */
+  assignees?: { id: string; name: string; color: string }[]
   isSynced?: boolean
+  /** The device calendar an external event comes from, named in its VoiceOver label. */
+  sourceName?: string
 }
 
 interface ScheduleViewProps {
@@ -33,10 +40,13 @@ interface ScheduleViewProps {
   singleDay?: boolean
   /** Household timezone, used by `singleDay` to match the month grid's days. */
   householdTimezone?: string
+  /** Pull to refresh: the list is read again (device calendar events are read live). */
+  onRefresh?: () => void
+  refreshing?: boolean
 }
 
 function getEventColor(event: CalendarEvent, fallback: string): string {
-  return event.color_override || event.members?.color || fallback
+  return resolveEventColor(event, fallback)
 }
 
 /**
@@ -63,23 +73,6 @@ function formatSectionDate(dateStr: string): string {
     'July', 'August', 'September', 'October', 'November', 'December',
   ]
   return `${days[date.getDay()]}, ${months[date.getMonth()]} ${date.getDate()}`
-}
-
-function formatTime(dateStr: string): string {
-  const d = new Date(dateStr)
-  const h = d.getHours()
-  const m = d.getMinutes()
-  const ampm = h < 12 ? 'AM' : 'PM'
-  const hour12 = h === 0 ? 12 : h > 12 ? h - 12 : h
-  return `${hour12}:${m.toString().padStart(2, '0')} ${ampm}`
-}
-
-function formatTimeRange(event: CalendarEvent): string {
-  if (event.all_day) return 'All day'
-  const start = formatTime(event.start_time)
-  if (!event.end_time) return start
-  const end = formatTime(event.end_time)
-  return `${start} - ${end}`
 }
 
 function isSameDay(a: Date, b: Date): boolean {
@@ -109,8 +102,12 @@ export default function ScheduleView({
   isLoadingMore,
   singleDay = false,
   householdTimezone,
+  onRefresh,
+  refreshing = false,
 }: ScheduleViewProps) {
   const { accent, colors } = useAppTheme()
+  const { formatTimeRange, preference: timeFormat } = useTimeFormat()
+  const styles = useMemo(() => makeStyles(colors), [colors])
   const { breakpoint: bp } = useBreakpoint()
   const badgeFont = calendarFontSize(10, bp)
 
@@ -183,7 +180,15 @@ export default function ScheduleView({
         </View>
       )
     },
-    [accent, colors.primaryLight, badgeFont]
+    [accent, colors.primaryLight, badgeFont, styles]
+  )
+
+  const eventTimes = useCallback(
+    (event: CalendarEvent): string => {
+      if (event.all_day) return 'All day'
+      return formatTimeRange(new Date(event.start_time), event.end_time ? new Date(event.end_time) : null)
+    },
+    [formatTimeRange]
   )
 
   const renderItem = useCallback(
@@ -201,28 +206,26 @@ export default function ScheduleView({
         <TouchableOpacity
           style={styles.eventItem}
           onPress={() => onSelectEvent(event)}
-          accessibilityLabel={`${event.title}, ${formatTimeRange(event)}${event.location ? `, at ${event.location}` : ''}`}
+          accessibilityLabel={`${event.title}, ${eventTimes(event)}${event.location ? `, at ${event.location}` : ''}${event.members?.name ? `, ${event.members.name}` : ''}${event.sourceName ? `, ${event.sourceName}` : ''}`}
           accessibilityRole="button"
         >
           <View style={[styles.colorDot, { backgroundColor: getEventColor(event, accent) }]} />
           <View style={styles.eventContent}>
-            <Text style={styles.eventTime}>{formatTimeRange(event)}</Text>
+            <Text style={styles.eventTime}>{eventTimes(event)}</Text>
             <Text style={styles.eventTitle} numberOfLines={1}>{event.title}</Text>
             {event.location && (
               <Text style={styles.eventLocation} numberOfLines={1}>{event.location}</Text>
             )}
           </View>
-          {event.members?.name && (
-            <View style={[styles.memberAvatar, { backgroundColor: event.members.color || accent }]}>
-              <Text style={styles.memberInitial}>
-                {event.members.name.charAt(0).toUpperCase()}
-              </Text>
+          {event.assignees && event.assignees.length > 0 ? (
+            <View style={styles.avatars}>
+              <MemberAvatarStack members={event.assignees} size={28} />
             </View>
-          )}
+          ) : null}
         </TouchableOpacity>
       )
     },
-    [onSelectEvent, accent]
+    [onSelectEvent, accent, styles, eventTimes]
   )
 
   const renderFooter = useCallback(() => {
@@ -232,15 +235,18 @@ export default function ScheduleView({
         <ActivityIndicator size="small" color={accent} />
       </View>
     )
-  }, [isLoadingMore, accent])
+  }, [isLoadingMore, accent, styles])
 
   return (
     <SectionList
       sections={sections}
       renderSectionHeader={renderSectionHeader}
       renderItem={renderItem}
+      extraData={timeFormat}
       keyExtractor={(item) => item.id}
       stickySectionHeadersEnabled
+      onRefresh={onRefresh}
+      refreshing={onRefresh ? refreshing : undefined}
       onEndReached={onLoadMore}
       onEndReachedThreshold={0.5}
       ListFooterComponent={renderFooter}
@@ -250,10 +256,10 @@ export default function ScheduleView({
   )
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
   },
   contentContainer: {
     paddingBottom: 80,
@@ -263,14 +269,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingVertical: 10,
-    backgroundColor: '#F9FAFB',
+    backgroundColor: colors.background,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: colors.border,
   },
   sectionHeaderText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#374151',
+    color: colors.textSecondary,
   },
   todayBadge: {
     marginLeft: 8,
@@ -280,7 +286,7 @@ const styles = StyleSheet.create({
   },
   todayBadgeText: {
     fontSize: 10,
-    color: '#fff',
+    color: colors.textOnAccent,
     fontWeight: '700',
   },
   eventItem: {
@@ -289,7 +295,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#F3F4F6',
+    borderBottomColor: colors.borderLight,
     minHeight: 56,
   },
   colorDot: {
@@ -303,31 +309,21 @@ const styles = StyleSheet.create({
   },
   eventTime: {
     fontSize: 12,
-    color: '#6B7280',
+    color: colors.textSecondary,
     marginBottom: 2,
   },
   eventTitle: {
     fontSize: 15,
     fontWeight: '500',
-    color: '#111',
+    color: colors.textPrimary,
   },
   eventLocation: {
     fontSize: 12,
-    color: '#9CA3AF',
+    color: colors.textTertiary,
     marginTop: 2,
   },
-  memberAvatar: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
+  avatars: {
     marginLeft: 12,
-  },
-  memberInitial: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#fff',
   },
   emptyItem: {
     paddingHorizontal: 16,
@@ -336,7 +332,7 @@ const styles = StyleSheet.create({
   },
   emptyText: {
     fontSize: 13,
-    color: '#D1D5DB',
+    color: colors.textDisabled,
     fontStyle: 'italic',
   },
   loadingFooter: {

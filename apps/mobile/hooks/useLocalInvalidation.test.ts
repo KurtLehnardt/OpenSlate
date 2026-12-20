@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { ALL_TABLES, createBus } from '../lib/db/bus'
+import { ALL_TABLES, ICS_STATUS_TABLE, createBus } from '../lib/db/bus'
 import { SYNCED_TABLES } from '../lib/db/migrations'
 import {
   HOUSEHOLD_CONTEXT_TABLES,
@@ -10,9 +10,9 @@ import {
 } from './useLocalInvalidation'
 
 /**
- * TABLE_QUERY_KEYS from hooks/useRealtime.ts as of its retirement, inlined so
- * this test does not depend on that file (it is deleted later). The local
- * mapping must keep every one of these keys.
+ * The query-key table of the removed cloud realtime hook, inlined so the local
+ * mapping is checked against it. The local mapping must keep every one of
+ * these keys.
  */
 const REALTIME_TABLE_QUERY_KEYS: Readonly<Record<string, readonly string[]>> = {
   events: ['events', 'event'],
@@ -30,6 +30,11 @@ const REALTIME_TABLE_QUERY_KEYS: Readonly<Record<string, readonly string[]>> = {
 const sorted = (xs: string[]) => [...xs].sort()
 
 describe('planInvalidation (local table -> query keys)', () => {
+  it('a status-only calendar subscription change refreshes the list but not the events', () => {
+    expect(planInvalidation([ICS_STATUS_TABLE])).toEqual({ keys: ['ics-subscriptions'], household: false })
+    expect(sorted(planInvalidation(['ics_subscriptions']).keys)).toEqual(['external-events', 'ics-subscriptions'])
+  })
+
   it('maps one table to its keys', () => {
     expect(planInvalidation(['events'])).toEqual({ keys: ['events', 'event'], household: false })
     expect(sorted(planInvalidation(['reward_redemptions']).keys)).toEqual(
@@ -45,7 +50,7 @@ describe('planInvalidation (local table -> query keys)', () => {
   it('refreshes event views (joined member name/color) and balances when members change', () => {
     const plan = planInvalidation(['members'])
     expect(plan.household).toBe(true)
-    for (const key of ['events', 'event', 'star-balances']) expect(plan.keys).toContain(key)
+    for (const key of ['events', 'event', 'star-balances', 'task-completions']) expect(plan.keys).toContain(key)
   })
 
   it('flags HouseholdContext for households, which has no query keys', () => {
@@ -57,7 +62,7 @@ describe('planInvalidation (local table -> query keys)', () => {
   })
 
   it('refreshes HouseholdContext when kv changes (current member, onboarding)', () => {
-    expect(planInvalidation(['kv'])).toEqual({ keys: [], household: true })
+    expect(planInvalidation(['kv'])).toEqual({ keys: ['screensaver-settings', 'sleep-settings', 'time-format', 'external-events', 'device-calendars'], household: true })
   })
 
   it('has a key family for pantry_items', () => {
@@ -95,7 +100,7 @@ describe('planInvalidation (local table -> query keys)', () => {
     expect('synced_events' in LOCAL_TABLE_QUERY_KEYS).toBe(false)
   })
 
-  it('keeps every key useRealtime invalidated for the tables both know', () => {
+  it('keeps every key the removed realtime hook invalidated for the tables both know', () => {
     for (const [table, keys] of Object.entries(REALTIME_TABLE_QUERY_KEYS)) {
       if (table === 'synced_events') continue
       for (const key of keys) expect(LOCAL_TABLE_QUERY_KEYS[table], `${table} -> ${key}`).toContain(key)
@@ -123,7 +128,7 @@ describe('createInvalidationBatcher (the hook flush)', () => {
     expect(plans).toEqual([]) // nothing yet: the listener only collects
     await Promise.resolve()
     expect(plans).toHaveLength(1)
-    expect([...plans[0].keys].sort()).toEqual(['list-detail', 'lists'])
+    expect([...plans[0].keys].sort()).toEqual(['device-calendars', 'external-events', 'list-detail', 'lists', 'screensaver-settings', 'sleep-settings', 'time-format'])
     expect(plans[0].household).toBe(true)
   })
 
@@ -150,5 +155,11 @@ describe('createInvalidationBatcher (the hook flush)', () => {
     batcher.dispose()
     await Promise.resolve()
     expect(apply).not.toHaveBeenCalled()
+  })
+})
+
+describe('device calendar settings (R7.1)', () => {
+  it('a kv change refetches the device events, so a new selection or mapping shows at once', () => {
+    expect(planInvalidation(['kv']).keys).toContain('external-events')
   })
 })

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { ingredientStorageKey, pantryCoversIngredient } from '@skylite/shared'
 import { assertDateKey, isDateKey, pantryNameKey } from './pantry-key'
 
 describe('pantryNameKey', () => {
@@ -8,7 +9,9 @@ describe('pantryNameKey', () => {
   })
 
   it('drops apostrophes and treats other punctuation as a space', () => {
-    expect(pantryNameKey("Baker's chocolate")).toBe('baker chocolate')
+    // A possessive 's stays part of its word (a brand: "Reese's Pieces").
+    expect(pantryNameKey("Baker's chocolate")).toBe("baker's chocolate")
+    expect(pantryNameKey("Reese's Pieces")).toBe("reese's piece")
     expect(pantryNameKey('half-and-half')).toBe('half and half')
     expect(pantryNameKey('Salt & pepper!')).toBe('salt pepper')
     expect(pantryNameKey('Rice, white (long grain)')).toBe(pantryNameKey('rice white long grain'))
@@ -58,6 +61,39 @@ describe('pantryNameKey', () => {
     expect(pantryNameKey('')).toBe('')
     expect(pantryNameKey(' !!! ')).toBe('')
     expect(pantryNameKey('7up')).toBe('7up')
+  })
+})
+
+describe('pantryNameKey is the shared storage key', () => {
+  const NAMES = [
+    'Eggs', 'Large eggs', 'Brown Eggs', 'Tomatoes', 'Diced tomatoes', 'Crushed tomatoes', 'Berries',
+    'Bay leaves', 'Spring onions', 'Scallions', 'Fresh coriander', 'Cilantro', 'Capsicum', 'Courgette',
+    'Aubergine', 'Garbanzo beans', "Confectioners' sugar", 'Plain flour', 'All-purpose flour',
+    'Kosher salt', 'Sea salt', 'Ground ginger', 'Fresh ginger', 'Ground mustard', 'Mustard',
+    'Crushed red pepper', 'Red pepper', 'Light brown sugar', 'Dark brown sugar', 'Fresh mozzarella',
+    'Shredded mozzarella', 'Molasses', 'Hummus', 'Jalapeños', 'Crème fraîche', "Baker's chocolate",
+    'Half-and-half', 'Five spice powder', 'Thick-cut bacon', 'Chillies', 'Kiwis',
+  ]
+
+  it.each(NAMES)('%s', (name) => {
+    const key = pantryNameKey(name)
+    expect(key).toBe(ingredientStorageKey(name))
+    expect(pantryNameKey(key)).toBe(key)
+  })
+
+  it('never merges different products (the UNIQUE (household_id, name_key) constraint)', () => {
+    for (const [a, b] of [
+      ['ground ginger', 'fresh ginger'], ['ground mustard', 'mustard'], ['crushed red pepper', 'red pepper'],
+      ['diced tomatoes', 'tomatoes'], ['crushed tomatoes', 'tomatoes'], ['light brown sugar', 'dark brown sugar'],
+      ['kosher salt', 'sea salt'], ['fresh mozzarella', 'shredded mozzarella'],
+    ]) expect(pantryNameKey(a), `${a} / ${b}`).not.toBe(pantryNameKey(b))
+  })
+
+  it('the coverage rule matches recipe lines to pantry items', () => {
+    expect(pantryCoversIngredient('Spring onions', '3 scallions, thinly sliced')).toBe(true)
+    expect(pantryCoversIngredient('Eggs', '2 large eggs, beaten')).toBe(true)
+    expect(pantryCoversIngredient('Tomatoes', '2 (14 oz) cans diced tomatoes')).toBe(false)
+    expect(pantryCoversIngredient('Flour', { item: 'flour', quantity: '2', unit: 'cups' })).toBe(true)
   })
 })
 

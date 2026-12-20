@@ -381,3 +381,34 @@ describe('occurrence ids that name no slot', () => {
     )
   })
 })
+
+describe('several members (schema v4)', () => {
+  beforeEach(async () => {
+    await db.run("INSERT INTO members (id, household_id, name, color, sort_order) VALUES ('m2', 'h1', 'Bo', '#00ff00', 1)")
+  })
+
+  it('an edited occurrence, a split series and a whole-series edit keep the full member set', async () => {
+    const id = await createEvent(repos, 'h1', {
+      title: 'Standup',
+      start_time: '2026-01-01T09:00:00',
+      end_time: '2026-01-01T09:15:00',
+      recurrence_rule: 'RRULE:FREQ=DAILY',
+      memberIds: ['m1', 'm2'],
+    })
+    expect((await repos.events.get(id))!.memberIds).toEqual(['m1', 'm2'])
+
+    // "This occurrence" with a title edit: the override inherits both members.
+    const one = await updateEvent(repos, { id: `${id}~20260103T090000`, editMode: 'this', fields: { title: 'Moved' } })
+    expect((await repos.events.get(one.id))!).toMatchObject({ title: 'Moved', member_id: 'm1', memberIds: ['m1', 'm2'] })
+
+    // "This and following": the new series inherits both members.
+    const following = await updateEvent(repos, { id: `${id}~20260110T090000`, editMode: 'thisAndFollowing', fields: { title: 'Later' } })
+    const newSeries = await loadEventDetail(repos, following.id)
+    expect(newSeries).toMatchObject({ title: 'Later' })
+    expect((await repos.events.get(newSeries!.series_id ?? newSeries!.id))!.memberIds).toEqual(['m1', 'm2'])
+
+    // A member change sent by the form applies to the whole series.
+    await updateEvent(repos, { id, editMode: 'all', fields: eventFieldsFromForm({ memberIds: ['m2'] }) })
+    expect((await repos.events.get(id))!).toMatchObject({ member_id: 'm2', memberIds: ['m2'] })
+  })
+})

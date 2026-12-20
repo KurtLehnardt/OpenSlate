@@ -1,21 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
 import { getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
-import type { List, ListItem } from '@skylite/shared';
+import { withCounts, type ListWithItems } from './listCounts';
 
-export interface ListWithItems extends List {
-  items: ListItem[];
-  checkedCount: number;
-  totalCount: number;
-}
-
-function withCounts<T extends List & { items: ListItem[] }>(list: T): T & { checkedCount: number; totalCount: number } {
-  return {
-    ...list,
-    checkedCount: list.items.filter((i) => i.checked).length,
-    totalCount: list.items.length,
-  };
-}
+export type { ListWithItems };
 
 export function useListsQuery() {
   const { household } = useHousehold();

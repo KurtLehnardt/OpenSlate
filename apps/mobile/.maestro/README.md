@@ -86,7 +86,7 @@ maestro cloud --app-file=path/to/app.apk flows/00_full_journey.yaml
 
 - Tests use accessibility labels (`accessibilityLabel`) defined in the React Native codebase.
 - Each flow calls `shared/login.yaml`, which launches with `clearState: true`. That
-  is what makes the suite re-runnable: the app persists its Supabase session to
+  is what makes the suite re-runnable: the app used to persist a cloud session to
   SecureStore, so a bare `launchApp` would reuse whatever session is already on the
   device and the login screen would never appear again after the first run.
   Clearing state also resets the stored accent colour, which `07_theme_color.yaml`

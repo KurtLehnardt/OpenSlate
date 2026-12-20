@@ -52,15 +52,19 @@ together.
 OpenSlate keeps a household on the same page.
 
 One calendar everybody can see, chores that are actually worth something, a
-shopping list that updates on every phone at once, and a meal plan for the week
-ahead. Everything is shared across the household the moment it changes.
+shopping list for the whole family, and a meal plan for the week ahead. It is
+local first: everything is stored on your device, with no account to create.
 
 A SHARED FAMILY CALENDAR
 See the week in whichever view fits: month, week, day, or a running agenda.
 Add an event in a few taps, give it to a family member, and it appears in their
-colour on everyone's phone straight away. All-day events, events that run past
-midnight, and events pulled in from a calendar you've already connected on the
-web all show up in the same place.
+colour. All-day events, events that run past
+midnight, and events from calendars you subscribe to (a school, team or Google Calendar link,
+which the app downloads straight from the address you paste and only reads) all
+show up in the same place.
+
+YOUR IPAD'S OWN CALENDARS
+Turn on the iCloud, Google, Outlook or Exchange calendars already set up on your iPad, give each one to a family member, and add or change events in them from OpenSlate. Calendar data is read and written on this device only. OpenSlate never sends it anywhere, and you choose which calendars it can see.
 
 CHORES THAT EARN STARS
 Set up the jobs that need doing, decide what each one is worth from one to five
@@ -74,9 +78,9 @@ pool, picking Friday's dinner. Kids can see how close they are and put in a
 request when they can afford it. Grown-ups review requests from the web
 dashboard.
 
-LISTS THAT STAY IN SYNC
-Groceries, packing, the hardware store. Add an item on your phone and it is on
-everybody else's before they reach the shop. Tick things off as you go.
+LISTS FOR EVERYTHING
+Groceries, packing, the hardware store. Add items, tick them off as you go and
+clear the list when you are done.
 
 PLAN THE WEEK'S MEALS
 A simple grid — seven days, four meal slots. Drop in a saved recipe or just
@@ -85,14 +89,13 @@ list. Short on ideas? Describe what you have and what you feel like, and
 OpenSlate will write a recipe for it.
 
 BUILT FOR A HOUSEHOLD
-Invite the family, give each person a colour and a role, and everyone sees the
-same thing. Admins can lock the settings behind a PIN. Sign in with Apple,
-Google, or an email address. Everything updates live across devices.
+Add the family, give each person a colour and a role. Admins can lock the
+settings behind a PIN. There is no account and no sign-in.
 
-WORKS WHEN THE SIGNAL DOESN'T
-Add an event on the underground or in a car park and OpenSlate queues it, then
-sends it as soon as you're back online. Nothing is lost and nothing needs
-re-typing.
+LOCAL FIRST, WORKS OFFLINE
+Everything is stored on your iPad or iPhone, so OpenSlate works with no signal
+at all. Your data is not uploaded anywhere. Back it up to a file whenever you
+like, and restore it from that file.
 
 A COMPANION TO THE OPENSLATE WALL DISPLAY
 OpenSlate also runs on a screen in the kitchen, showing the same calendar,
@@ -100,9 +103,16 @@ chores, and lists to the whole house. This app is how everyone keeps it up to
 date from wherever they are. The wall display, external calendar sync, photos,
 and grocery ordering are set up from the OpenSlate web dashboard.
 
+LABS (OPTIONAL, OFF BY DEFAULT)
+Kroger grocery cart: connect your own Kroger developer app, search Kroger for
+the items on a shopping list, pick the products you want, and add them to your
+Kroger cart. When you tap Search, the item names on the list and your chosen
+store are sent from your device to Kroger. Your Kroger sign-in details stay on
+your device, in the iOS Keychain. OpenSlate never checks out for you.
+
 OpenSlate is free to use.
 
-Privacy policy: https://skylite.app/privacy
+Privacy policy: https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md
 Terms of service: https://skylite.app/terms
 ```
 
@@ -122,9 +132,9 @@ chores,household,kids,stars,allowance,routine,todo,shared,organizer,planner,groc
 First release.
 
 OpenSlate brings the family calendar to your phone: month, week, day and agenda
-views, chores that earn stars, a rewards list to spend them on, shared shopping
-lists, a weekly meal planner with AI recipe suggestions, and household invites.
-Add things while you're offline and OpenSlate syncs them when you're back.
+views, chores that earn stars, a rewards list to spend them on, shopping
+lists and a weekly meal planner. Everything is stored on your device, so it
+works offline, and there is no account to create.
 ```
 
 ---
@@ -154,8 +164,8 @@ pick.
 
 | Field | Required? | Value |
 |---|---|---|
-| Privacy Policy URL | **Mandatory** (Guideline 5.1.1(i)) | `https://skylite.app/privacy` |
-| Support URL | **Mandatory** — "must lead to actual contact information" | `https://skylite.app/support` |
+| Privacy Policy URL | **Mandatory** (Guideline 5.1.1(i)) | `https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md` |
+| Support URL | **Mandatory** — "must lead to actual contact information" | `https://github.com/KurtLehnardt/OpenSlate/issues` (GitHub issues; the app's Report an issue opens a prefilled issue here) |
 | Marketing URL | Optional | `https://skylite.app` |
 
 All three must resolve over HTTPS before submission. Apple lists broken links
@@ -163,8 +173,8 @@ and empty websites among its most common rejection causes, and Guideline 2.1
 requires placeholder content to be "scrubbed before submission".
 
 The privacy policy must also be reachable **inside** the app. It already is:
-`app/settings/about.tsx` links to `https://skylite.app/privacy`. That page has
-to exist.
+`app/settings/about.tsx` opens the same URL (`PRIVACY_URL` in `lib/constants.ts`).
+The repository must be public for it to resolve.
 
 ---
 
@@ -193,9 +203,16 @@ depends on a product decision rather than on code, that is called out.
 > setup before submission is the cleaner answer.
 
 ### Capabilities
+
+> **Unrestricted Web Access is Yes since the recipe source link (#148).**
+> Apple treats an app that can open arbitrary web pages as giving unrestricted
+> web access, and this answer raises the age rating it computes. Check the
+> rating shown after the questionnaire before submitting. If a lower rating is
+> needed, the source link would have to open in the system browser
+> (`Linking.openURL`, outside the app) instead of the in-app browser.
 | Question | Answer | Basis |
 |---|---|---|
-| Unrestricted Web Access | **No** | `expo-web-browser` opens only OAuth consent pages and the three fixed `skylite.app` links in `app/settings/about.tsx`. There is no in-app browser the user can navigate freely. |
+| Unrestricted Web Access | **Yes** | A recipe's source link is any `http://` or `https://` address the user typed or imported (`recipes.source_url`). Tapping it on the recipe screen opens that address with `expo-web-browser` `openBrowserAsync` (SFSafariViewController, `lib/open-source-url.ts`), where the user can follow links to any site. Report an issue also opens GitHub in the same in-app browser. The app has no filter or allow-list for these pages. See the note below on the age rating. |
 | User-Generated Content | **Yes** | Event titles and descriptions, task titles, list items, recipes, reward names, and member names are all free text typed by users. |
 | **Social Media** | **No** — but see below | There is no feed, no profiles, no following, no comments, no cross-household visibility. Content is visible only to members of one household, all invited by an admin. |
 | Social Media Disabled for Users Under 13 | n/a | Only asked if the Social Media answer is Yes. |

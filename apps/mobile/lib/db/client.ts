@@ -2,11 +2,27 @@ import type { Driver } from './driver'
 import { openExpoDriver } from './expo-driver'
 import { ensureFreshInstallSecureReset } from './kv'
 import { compactChangeLog, runMigrations } from './migrations'
+import { ensurePantryKeys } from './pantry-keys'
+import { logError } from '../logger'
 import { createRepos } from './repos'
-import type { Repos } from './repos/types'
+import type { RepoHooks, Repos } from './repos/types'
 
-// Deliberately does NOT delete the legacy skylite.db: lib/sqlite.ts may still
-// hold unsent offline_queue_v2 writes there. See deleteLegacyDatabase().
+// Deliberately does NOT delete the legacy skylite.db: it may still hold an
+// old offline cache and unsent writes from the removed cloud design, and
+// deleting a user's file is not this cleanup's call. See deleteLegacyDatabase().
+
+/**
+ * Side effects the repositories ask for. Loaded on demand so the file module
+ * (native expo-file-system) is not pulled into every test that opens the db.
+ */
+const repoHooks: RepoHooks = {
+  releaseRewardImage: (value) => {
+    void import('../reward-image-files').then((m) => m.deleteRewardImageValue(value)).catch(() => {})
+  },
+  releaseMediaFile: (fileName) => {
+    void import('../media-files').then((m) => m.deleteMediaFile(fileName)).catch(() => {})
+  },
+}
 
 let pending: Promise<Driver> | null = null
 let repos: { driver: Driver; repos: Repos } | null = null
@@ -17,6 +33,15 @@ async function open(): Promise<Driver> {
   // A fresh database (first run, reinstall) must not inherit the PIN and
   // lockout state the Keychain kept from an earlier install.
   await ensureFreshInstallSecureReset(d)
+  // Pantry name_keys follow INGREDIENT_KEY_VERSION.storage: re-key and merge
+  // duplicates in one transaction when the stored version differs. A failure
+  // rolls back and must not stop the app from opening; the next pantry write
+  // runs the same check.
+  try {
+    await ensurePantryKeys(d)
+  } catch (err) {
+    logError('db.pantry-keys', err)
+  }
   await compactChangeLog(d)
   return d
 }
@@ -44,7 +69,7 @@ export function getDb(): Promise<Driver> {
 /** The app-wide repositories over `getDb()`. Use `repos.tx(r => ...)` for atomic work. */
 export async function getRepos(): Promise<Repos> {
   const d = await getDb()
-  if (!repos || repos.driver !== d) repos = { driver: d, repos: createRepos(d) }
+  if (!repos || repos.driver !== d) repos = { driver: d, repos: createRepos(d, repoHooks) }
   return repos.repos
 }
 

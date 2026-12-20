@@ -18,11 +18,13 @@ export interface MemberPickerItem {
 
 /**
  * Rows for the "Switch profile" sheet: active members in list order
- * (soft-deleted ones dropped), the current one marked.
+ * (soft-deleted ones dropped), the current one marked. A member with no stored
+ * color gets `fallbackColor` (callers pass a theme token such as textTertiary).
  */
 export function memberPickerItems(
   members: readonly Pick<MemberRecord, 'id' | 'name' | 'color' | 'role' | 'deleted_at'>[],
-  currentMemberId: string | null | undefined
+  currentMemberId: string | null | undefined,
+  fallbackColor: string
 ): MemberPickerItem[] {
   return members
     .filter((m) => !m.deleted_at)
@@ -31,7 +33,7 @@ export function memberPickerItems(
       return {
         id: m.id,
         name,
-        color: m.color || '#9CA3AF',
+        color: m.color || fallbackColor,
         initial: (name[0] ?? '?').toUpperCase(),
         role: m.role,
         roleLabel: ROLE_LABELS[m.role] ?? m.role,

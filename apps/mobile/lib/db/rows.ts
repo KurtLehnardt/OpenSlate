@@ -72,15 +72,21 @@ export type TaskRecord = Tables<'tasks'>
 /**
  * task_id is null once the task has been deleted: the completion (and the
  * stars_earned it snapshotted) is kept so balances do not change.
+ * completed_by (v7): the member who marked it done (member_id earns the
+ * stars); null for completions recorded before v7, or with nobody picked.
  */
 export type TaskCompletionRecord = Omit<Tables<'task_completions'>, 'task_id'> & {
   task_id: string | null
   created_at: string
   updated_at: string
+  completed_by: string | null
 }
-export type ListRecord = Tables<'lists'>
+/** list_type (v3): 'shopping' (the default, and every pre-v3 list), 'todo' or 'other'. */
+export type ListType = 'shopping' | 'todo' | 'other'
+export type ListRecord = Tables<'lists'> & { list_type: ListType }
 export type ListItemRecord = Tables<'list_items'> & { updated_at: string }
-export type RecipeRecord = Tables<'recipes'>
+/** source_url (v6): the http(s) page the recipe came from, or null (lib/recipe-source-url.ts validates it). */
+export type RecipeRecord = Tables<'recipes'> & { source_url: string | null }
 export type MealRecord = Tables<'meals'>
 export type RewardRecord = Tables<'rewards'>
 /**
@@ -117,6 +123,61 @@ export type PantryItemPatch = Partial<
   Pick<PantryItemRecord, 'name' | 'quantity' | 'unit' | 'category' | 'expires_on' | 'is_staple'>
 >
 
+/**
+ * A photo album (v5, local columns; the web table has no sort_order or
+ * cover). cover_media_id is the chosen cover, or null for "the first item".
+ */
+export interface AlbumRecord {
+  id: string
+  household_id: string
+  title: string
+  is_screensaver: boolean
+  sort_order: number
+  cover_media_id: string | null
+  created_at: string
+  updated_at: string
+}
+
+/**
+ * A photo or video (v5). file_name is a bare name in <documents>/photos/
+ * (lib/media.ts, lib/media-files.ts), never a path. album_id is null for an
+ * item in no album. taken_at is ISO-8601 UTC or null when unknown.
+ */
+export interface MediaRecord {
+  id: string
+  household_id: string
+  album_id: string | null
+  type: 'photo' | 'video'
+  file_name: string
+  width: number | null
+  height: number | null
+  duration_seconds: number | null
+  taken_at: string | null
+  caption: string | null
+  sort_order: number
+  created_at: string
+  updated_at: string
+}
+
+/**
+ * A calendar subscription (v8): an iCal feed the household follows, read only.
+ * member_ids is the JSON column decoded (empty means the whole family).
+ * `url` may be a secret: show only its host (lib/external-calendar/ics/url.ts).
+ * What the device learned by fetching (validators, last success, last error) is not
+ * part of the row: it lives in the device-only ics_feed_cache table.
+ */
+export interface IcsSubscriptionRecord {
+  id: string
+  household_id: string
+  url: string
+  name: string
+  color: string
+  member_ids: string[]
+  enabled: boolean
+  created_at: string
+  updated_at: string
+}
+
 export interface RecordByTable {
   households: HouseholdRecord
   members: MemberRecord
@@ -130,6 +191,9 @@ export interface RecordByTable {
   rewards: RewardRecord
   reward_redemptions: RewardRedemptionRecord
   pantry_items: PantryItemRecord
+  albums: AlbumRecord
+  media: MediaRecord
+  ics_subscriptions: IcsSubscriptionRecord
   notification_prefs: NotificationPrefsRecord
 }
 
@@ -175,10 +239,10 @@ export const TABLES: Readonly<Record<LocalTable, TableSpec>> = {
     ],
   },
   task_completions: {
-    columns: ['id', 'task_id', 'member_id', 'completed_at', 'stars_earned', ...TS],
+    columns: ['id', 'task_id', 'member_id', 'completed_at', 'stars_earned', ...TS, 'completed_by'],
   },
   lists: {
-    columns: ['id', 'household_id', 'name', 'is_default', 'sort_order', ...TS],
+    columns: ['id', 'household_id', 'name', 'is_default', 'sort_order', ...TS, 'list_type'],
     bools: ['is_default'],
   },
   list_items: {
@@ -188,7 +252,7 @@ export const TABLES: Readonly<Record<LocalTable, TableSpec>> = {
   recipes: {
     columns: [
       'id', 'household_id', 'title', 'description', 'ingredients', 'instructions', 'image_url', 'source',
-      'tags', ...TS,
+      'tags', ...TS, 'source_url',
     ],
     json: { ingredients: [], instructions: [], tags: [] },
   },
@@ -207,6 +271,23 @@ export const TABLES: Readonly<Record<LocalTable, TableSpec>> = {
       'id', 'household_id', 'name', 'name_key', 'quantity', 'unit', 'category', 'expires_on', 'is_staple', ...TS,
     ],
     bools: ['is_staple'],
+  },
+  albums: {
+    columns: ['id', 'household_id', 'title', 'is_screensaver', 'sort_order', 'cover_media_id', ...TS],
+    bools: ['is_screensaver'],
+  },
+  media: {
+    columns: [
+      'id', 'household_id', 'album_id', 'type', 'file_name', 'width', 'height', 'duration_seconds', 'taken_at',
+      'caption', 'sort_order', ...TS,
+    ],
+  },
+  ics_subscriptions: {
+    columns: [
+      'id', 'household_id', 'url', 'name', 'color', 'member_ids', 'enabled', ...TS,
+    ],
+    bools: ['enabled'],
+    json: { member_ids: [] },
   },
   notification_prefs: {
     columns: [

@@ -18,7 +18,7 @@ export async function acceptInvite(token: string, householdId: string) {
   // Look up invite by token using admin client (RLS policy was dropped)
   const { data: invite, error: inviteError } = await admin
     .from('household_invites')
-    .select('*')
+    .select('id, role, expires_at')
     .eq('token', token)
     .eq('household_id', householdId)
     .is('accepted_at', null)

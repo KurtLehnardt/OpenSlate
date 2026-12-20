@@ -1,0 +1,113 @@
+diff --git a/ios/CalendarModule.swift b/ios/CalendarModule.swift
+index ae7d670d8f6cab66b67ad458ac4ea571dd3a4311..83ab6de9868fb3c8587647c20d125740025d0cf3 100644
+--- a/ios/CalendarModule.swift
++++ b/ios/CalendarModule.swift
+@@ -134,8 +134,9 @@ public class CalendarModule: Module {
+       let instanceStartDate = parse(date: event.instanceStartDate)
+       let calendarEvent = getEvent(with: id, startDate: instanceStartDate)
+ 
++      // Patched for OpenSlate: a missing event is an error, not a silent success.
+       guard let calendarEvent else {
+-        return
++        throw EventNotFoundException(id)
+       }
+       try eventStore.remove(calendarEvent, span: span)
+     }
+@@ -383,7 +384,16 @@ public class CalendarModule: Module {
+       }
+     }
+ 
+-    calendarEvent.alarms = createCalendarEventAlarms(alarms: event.alarms)
++    // Patched for OpenSlate: alarms, availability and the repeat are changed only when sent, so an edit
++    // that omits them keeps what the event already has.
++    if let alarms = event.alarms {
++      calendarEvent.alarms = createCalendarEventAlarms(alarms: alarms)
++    }
++    if event.clearRecurrenceRule == true && event.recurrenceRule == nil {
++      for existingRule in calendarEvent.recurrenceRules ?? [] {
++        calendarEvent.removeRecurrenceRule(existingRule)
++      }
++    }
+     if let rule = event.recurrenceRule {
+       let newRule = createRecurrenceRule(rule: rule)
+       if let newRule {
+@@ -413,7 +423,9 @@ public class CalendarModule: Module {
+     calendarEvent.location = event.location
+     calendarEvent.notes = event.notes
+     calendarEvent.isAllDay = event.allDay
+-    calendarEvent.availability = getAvailability(availability: event.availability)
++    if let availability = event.availability {
++      calendarEvent.availability = getAvailability(availability: availability)
++    }
+   }
+ 
+   private func initializePermittedEntities() {
+@@ -574,6 +586,10 @@ public class CalendarModule: Module {
+     return calendarEvent
+   }
+ 
++  // Patched for OpenSlate: the stock implementation returned the first event of a series when the asked
++  // start differed from it, and stopped at the first other event while searching. This returns the
++  // series' first event only when its start is the asked start, otherwise the occurrence of this event
++  // that starts exactly then, or nil.
+   private func getEvent(with id: String, startDate: Date?) -> EKEvent? {
+     guard let firstEvent = eventStore.calendarItem(withIdentifier: id) as? EKEvent else {
+       return nil
+@@ -583,24 +599,18 @@ public class CalendarModule: Module {
+       return firstEvent
+     }
+ 
+-    guard let firstEventStart = firstEvent.startDate, firstEventStart.compare(startDate) == .orderedSame else {
++    if let firstEventStart = firstEvent.startDate, firstEventStart.compare(startDate) == .orderedSame {
+       return firstEvent
+     }
+ 
+-    let endDate = startDate.addingTimeInterval(2_592_000)
+-    let events = eventStore.events(
+-      matching: eventStore.predicateForEvents(withStart: startDate, end: endDate, calendars: [firstEvent.calendar])
++    let predicate = eventStore.predicateForEvents(
++      withStart: startDate.addingTimeInterval(-1),
++      end: startDate.addingTimeInterval(1),
++      calendars: [firstEvent.calendar]
+     )
+-
+-    for event in events {
+-      if event.calendarItemIdentifier != id {
+-        break
+-      }
+-      if let eventStart = event.startDate, eventStart.compare(startDate) == .orderedSame {
+-        return event
+-      }
++    return eventStore.events(matching: predicate).first { candidate in
++      candidate.calendarItemIdentifier == id && candidate.startDate?.compare(startDate) == .orderedSame
+     }
+-    return nil
+   }
+ 
+   private func createPredicate(for calendars: [EKCalendar], start startDate: Date?, end endDate: Date?, status: String?) throws -> NSPredicate {
+diff --git a/ios/Records/CalendarRecords.swift b/ios/Records/CalendarRecords.swift
+index e8b535eb3c0d3f00e52083f141f6490feaeaab11..5717acb5800cb4b7ac3e721d8788dc6f283a8d34 100644
+--- a/ios/Records/CalendarRecords.swift
++++ b/ios/Records/CalendarRecords.swift
+@@ -57,7 +57,7 @@ struct Event: Record {
+   @Field
+   var notes: String
+   @Field
+-  var alarms: [Alarm]
++  var alarms: [Alarm]?
+   @Field
+   var recurrenceRule: RecurrenceRule?
+   @Field
+@@ -73,9 +73,11 @@ struct Event: Record {
+   @Field
+   var allDay: Bool
+   @Field
+-  var availability: String
++  var availability: String?
+   @Field
+   var status: String
++  @Field
++  var clearRecurrenceRule: Bool?
+ }
+ 
+ struct RecurringEventOptions: Record {

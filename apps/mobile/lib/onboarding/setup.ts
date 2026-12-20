@@ -20,6 +20,7 @@ import { KV_KEYS, kvGet, kvSet } from '../db/kv'
 import type { HouseholdRecord, MemberRecord } from '../db/rows'
 import type { Repos } from '../db/repos/types'
 import { resolveCurrentMember } from '../household/current-member'
+import { canonicalTimeZone, isValidTimeZone, timeZoneOptions } from '../timezones'
 
 export type MemberRole = MemberRecord['role']
 
@@ -60,99 +61,9 @@ export function validateHouseholdName(name: string): { ok: true; value: string }
   return { ok: true, value }
 }
 
-/**
- * The canonical IANA name for `tz` when this runtime's Intl accepts it
- * ('america/new_york' -> 'America/New_York'), else null.
- */
-export function canonicalTimeZone(tz: string): string | null {
-  const value = tz.trim()
-  if (!value) return null
-  try {
-    const resolved = new Intl.DateTimeFormat('en-US', { timeZone: value }).resolvedOptions().timeZone
-    return typeof resolved === 'string' && resolved.length > 0 ? resolved : value
-  } catch {
-    return null
-  }
-}
-
-export function isValidTimeZone(tz: string): boolean {
-  return canonicalTimeZone(tz) !== null
-}
-
-/**
- * Used when the runtime cannot list its zones (Intl.supportedValuesOf is
- * missing on some Hermes builds). Any valid zone can still be typed.
- */
-export const FALLBACK_TIME_ZONES: readonly string[] = [
-  'Pacific/Honolulu',
-  'America/Anchorage',
-  'America/Los_Angeles',
-  'America/Phoenix',
-  'America/Denver',
-  'America/Chicago',
-  'America/New_York',
-  'America/Halifax',
-  'America/St_Johns',
-  'America/Mexico_City',
-  'America/Bogota',
-  'America/Sao_Paulo',
-  'America/Argentina/Buenos_Aires',
-  'Atlantic/Reykjavik',
-  'Europe/London',
-  'Europe/Dublin',
-  'Europe/Lisbon',
-  'Europe/Paris',
-  'Europe/Berlin',
-  'Europe/Madrid',
-  'Europe/Rome',
-  'Europe/Amsterdam',
-  'Europe/Stockholm',
-  'Europe/Warsaw',
-  'Europe/Athens',
-  'Europe/Helsinki',
-  'Europe/Istanbul',
-  'Europe/Moscow',
-  'Africa/Cairo',
-  'Africa/Johannesburg',
-  'Africa/Lagos',
-  'Africa/Nairobi',
-  'Asia/Dubai',
-  'Asia/Karachi',
-  'Asia/Kolkata',
-  'Asia/Dhaka',
-  'Asia/Bangkok',
-  'Asia/Jakarta',
-  'Asia/Singapore',
-  'Asia/Manila',
-  'Asia/Hong_Kong',
-  'Asia/Shanghai',
-  'Asia/Taipei',
-  'Asia/Seoul',
-  'Asia/Tokyo',
-  'Australia/Perth',
-  'Australia/Adelaide',
-  'Australia/Brisbane',
-  'Australia/Sydney',
-  'Pacific/Auckland',
-  'UTC',
-]
-
-/** Every zone the runtime knows (sorted), always including `include` when it is valid. */
-export function timeZoneOptions(include?: string): string[] {
-  let zones: string[] = []
-  try {
-    const supported = (Intl as unknown as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf
-    if (typeof supported === 'function') zones = supported('timeZone')
-  } catch {
-    zones = []
-  }
-  if (zones.length === 0) zones = [...FALLBACK_TIME_ZONES]
-  const set = new Set(zones)
-  const extra = include ? canonicalTimeZone(include) : null
-  if (extra) set.add(extra)
-  if (!set.has('UTC')) set.add('UTC')
-  return [...set].sort((a, b) => a.localeCompare(b))
-}
+// The zone primitives live in lib/timezones (pure, no db imports) so the
+// picker helpers and their tests do not pull in the database layer.
+export { canonicalTimeZone, isValidTimeZone, timeZoneOptions }
 
 const normalizeQuery = (s: string) => s.trim().toLowerCase().replace(/[\s_]+/g, ' ')
 

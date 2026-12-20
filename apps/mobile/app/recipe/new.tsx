@@ -9,11 +9,12 @@ import {
   ActivityIndicator,
   Alert,
 } from 'react-native';
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { Stack, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useQuery } from '@tanstack/react-query';
-import { getRepos } from '../../lib/db/client';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { getDb, getRepos } from '../../lib/db/client';
 import { useCreateRecipe, useUpdateRecipe } from '../../hooks/mutations/useMealMutations';
-import { useAppTheme } from '../../theme';
+import { useAppTheme, type Palette } from '../../theme';
 import { useContentStyle } from '../../components/layout/ScreenContainer';
 import { ChipSelect } from '../../components/ui/ChipSelect';
 import { useRecipesQuery } from '../../hooks/queries/useRecipesQuery';
@@ -24,17 +25,42 @@ import {
   distinctOptions,
   mergeOptions,
 } from '../../lib/chips';
-import { ingredientsFromText, ingredientsToText, splitLines } from '../../lib/recipe-form';
+import {
+  canRemovePhoto,
+  ingredientsFromText,
+  ingredientsToText,
+  initialPhotoState,
+  photoAfterPick,
+  photoAfterRemove,
+  photoButtonLabel,
+  photoView,
+  planPhotoSave,
+  splitLines,
+  type RecipePhotoState,
+} from '../../lib/recipe-form';
+import { buildRecipeImageValue, recipeImageFileName } from '../../lib/recipe-image';
+import { deleteRecipeImageFile, storeRecipeImage, trashRecipeImageValueIfUnused } from '../../lib/recipe-image-files';
+import { deleteFileQuietly } from '../../lib/backup/cache-files';
+import { generateId } from '../../lib/utils';
+import { usePresented } from '../../hooks/usePresented';
+import { RecipeImage } from '../../components/recipes/RecipeImage';
+import { pickRecipePhoto } from '../../components/recipes/recipePhoto';
 import type { RecipeIngredient } from '@skylite/shared';
+import { ImportButton } from '../../components/recipes/ImportButton';
+import { hasPendingDraft, subscribePendingDraft, takePendingDraft } from '../../lib/recipe-import/draft';
+import { TRUNCATED_NOTICE, formHasContent, stillUnparsed, type ImportDraft } from '../../lib/recipe-import/review';
+import { guardRemove } from '../../lib/recipe-import/discard-guard';
+import { MAX_SOURCE_URL_CHARS, checkSourceUrl } from '../../lib/recipe-source-url';
 
 /**
  * Manual recipe form. `/recipe/new` creates; `/recipe/new?edit=<id>` edits an
  * existing recipe (reached from the Edit button on the recipe screen).
  */
 export default function RecipeFormScreen() {
-  const { edit } = useLocalSearchParams<{ edit?: string }>();
+  const { edit, import: importParam } = useLocalSearchParams<{ edit?: string; import?: string }>();
   const router = useRouter();
-  const { accent } = useAppTheme();
+  const { accent, colors } = useAppTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const contentStyle = useContentStyle('form');
   const createRecipe = useCreateRecipe();
   const updateRecipe = useUpdateRecipe();
@@ -47,23 +73,140 @@ export default function RecipeFormScreen() {
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  // recipes.source_url (v6): the page the recipe came from; blank means none.
+  const [sourceUrl, setSourceUrl] = useState('');
+  const [sourceUrlError, setSourceUrlError] = useState<string | null>(null);
   const [ingredients, setIngredients] = useState('');
   const [instructions, setInstructions] = useState('');
   const [tags, setTags] = useState<string[]>([]);
+  // The recipe's picture (#170): nothing is copied or trashed until Save.
+  const [photo, setPhoto] = useState<RecipePhotoState>(() => initialPhotoState(null));
+  const [pickRequested, setPickRequested] = useState(false);
+  // True once the screensaver is out of the way and the system picker may open.
+  const pickerReady = usePresented(pickRequested);
+  const pickRunning = useRef(false);
+  const mounted = useRef(true);
+  // The shrunk cache copy of the picked photo; deleted once replaced, saved or dismissed.
+  const tempPhoto = useRef<string | null>(null);
   // Text still sitting in the tag '+' input; committed on Save.
   const tagDraft = useRef('');
   const { data: allRecipes } = useRecipesQuery();
   const [saving, setSaving] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  // Import review: the form holds an imported draft that is not saved yet.
+  const navigation = useNavigation();
+  const [imported, setImported] = useState(false);
+  const [unparsedLines, setUnparsedLines] = useState<string[]>([]);
+  const [truncated, setTruncated] = useState(false);
+  const [notices, setNotices] = useState<string[]>([]);
+  const savedRef = useRef(false);
+  const guard = imported;
+
+  const dropTempPhoto = () => {
+    if (tempPhoto.current) deleteFileQuietly(tempPhoto.current);
+    tempPhoto.current = null;
+  };
+
+  useEffect(
+    () => () => {
+      mounted.current = false;
+      dropTempPhoto();
+    },
+    []
+  );
+
+  // Opens the system picker once usePresented says nothing is in its way.
+  useEffect(() => {
+    if (!pickRequested || !pickerReady || pickRunning.current) return;
+    pickRunning.current = true;
+    void (async () => {
+      const result = await pickRecipePhoto();
+      pickRunning.current = false;
+      if (!mounted.current) {
+        if (result.kind === 'picked') deleteFileQuietly(result.uri);
+        return;
+      }
+      setPickRequested(false);
+      if (result.kind === 'picked') {
+        dropTempPhoto();
+        tempPhoto.current = result.uri;
+        setPhoto((p) => photoAfterPick(p, result.uri));
+      } else if (result.kind === 'error') {
+        Alert.alert('Photo not used', result.message);
+      }
+    })();
+  }, [pickRequested, pickerReady]);
+
+  const removePhoto = () => {
+    dropTempPhoto();
+    setPhoto((p) => photoAfterRemove(p));
+  };
+
+  // Picks up a draft from the paste screen, the file picker or the manager's
+  // Import button. Nothing is stored until Save.
+  useEffect(() => {
+    if (edit) return;
+    const apply = () => {
+      const draft: ImportDraft | null = takePendingDraft();
+      if (!draft) return;
+      setTitle(draft.title);
+      setDescription(draft.description);
+      setSourceUrl(draft.sourceUrl ?? '');
+      setSourceUrlError(null);
+      setIngredients(draft.ingredients);
+      setInstructions(draft.instructions);
+      setTags(distinctOptions(draft.tags));
+      setUnparsedLines(draft.unparsedLines);
+      setTruncated(draft.truncated);
+      setNotices(draft.notices ?? []);
+      setImported(true);
+    };
+    // Only a screen opened as the review (import=1) takes a waiting draft on
+    // mount; a plain New recipe never turns into a review by itself. Drafts set
+    // while the form is open (paste screen, file picker) arrive by subscription.
+    if (importParam === '1' && hasPendingDraft()) apply();
+    return subscribePendingDraft(apply);
+  }, [edit, importParam]);
+
+  // Back, the Cancel button and the swipe down all ask before an imported
+  // recipe is thrown away.
+  useEffect(() => {
+    if (!guard) return;
+    return navigation.addListener('beforeRemove', (e) => {
+      guardRemove(
+        { imported: true, saved: savedRef.current },
+        e,
+        (discard) =>
+          Alert.alert('Discard this recipe?', 'The imported recipe has not been saved.', [
+            { text: 'Keep editing', style: 'cancel' },
+            { text: 'Discard', style: 'destructive', onPress: discard },
+          ]),
+        () => navigation.dispatch(e.data.action)
+      );
+    });
+  }, [guard, navigation]);
+
+  const stillUnparsedLines = useMemo(() => stillUnparsed(unparsedLines, ingredients), [unparsedLines, ingredients]);
+
+  const confirmReplace = () =>
+    new Promise<boolean>((resolve) => {
+      if (!formHasContent({ title, description, sourceUrl, ingredients, instructions, tags })) return resolve(true);
+      Alert.alert('Replace this recipe?', 'Importing replaces what is in the form.', [
+        { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+        { text: 'Replace', style: 'destructive', onPress: () => resolve(true) },
+      ]);
+    });
 
   // Prefill once when editing.
   useEffect(() => {
     if (!existing || loaded) return;
     setTitle(existing.title);
     setDescription(existing.description ?? '');
+    setSourceUrl(existing.source_url ?? '');
     setIngredients(ingredientsToText((existing.ingredients as unknown as RecipeIngredient[]) ?? []));
     setInstructions(((existing.instructions as unknown as string[]) ?? []).map(String).join('\n'));
     setTags(distinctOptions(existing.tags ?? []));
+    setPhoto(initialPhotoState(existing.image_url));
     setLoaded(true);
   }, [existing, loaded]);
 
@@ -73,10 +216,16 @@ export default function RecipeFormScreen() {
     [allRecipes, tags]
   );
 
-  const canSave = title.trim().length > 0 && !saving;
+  const canSave = title.trim().length > 0 && !saving && !pickRequested;
 
   const handleSave = async () => {
     if (!canSave) return;
+    const link = checkSourceUrl(sourceUrl);
+    if (!link.ok) {
+      setSourceUrlError(link.message);
+      Alert.alert('Check the source link', link.message);
+      return;
+    }
     // Tags typed into the '+' input but not added yet still count.
     let finalTags = tags;
     if (tagDraft.current.trim()) {
@@ -89,22 +238,41 @@ export default function RecipeFormScreen() {
     }
 
     setSaving(true);
+    let storedName: string | null = null;
+    const plan = planPhotoSave(photo);
     try {
+      let image_url: string | null | undefined;
+      if (plan.write === 'set' && plan.store) {
+        storedName = storeRecipeImage(plan.store, recipeImageFileName(generateId()));
+        image_url = buildRecipeImageValue(storedName);
+      } else if (plan.write === 'clear') {
+        image_url = null;
+      }
       const input = {
         title: title.trim(),
         description: description.trim() || undefined,
+        // null clears a link on edit; a new recipe without one stores NULL.
+        source_url: link.value,
         ingredients: ingredientsFromText(ingredients),
         instructions: splitLines(instructions),
         // Chip spelling, so 'dinner' and 'Dinner' never become two tags.
         tags: canonicalizeSelection(finalTags, tagOptions),
+        // undefined leaves the saved picture alone; null removes it.
+        image_url,
       };
       if (edit) {
         await updateRecipe.mutateAsync({ id: edit, ...input });
       } else {
-        await createRecipe.mutateAsync({ ...input, source: 'manual' });
+        await createRecipe.mutateAsync({ ...input, source: imported ? 'imported' : 'manual' });
       }
+      // The row is written: the replaced or removed picture goes to the photos trash.
+      await trashRecipeImageValueIfUnused(await getDb(), plan.release);
+      dropTempPhoto();
+      savedRef.current = true;
       router.back();
     } catch (err) {
+      // The recipe was not saved, so its copied picture would be orphaned.
+      if (storedName) deleteRecipeImageFile(storedName);
       Alert.alert('Could not save recipe', err instanceof Error ? err.message : 'Please try again.');
     } finally {
       setSaving(false);
@@ -121,19 +289,41 @@ export default function RecipeFormScreen() {
 
   return (
     <View style={styles.container}>
-      <Stack.Screen options={{ title: edit ? 'Edit Recipe' : 'New Recipe' }} />
+      <Stack.Screen options={{ title: edit ? 'Edit Recipe' : imported ? 'Review Import' : 'New Recipe', gestureEnabled: !guard }} />
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={[contentStyle, styles.scrollContent]}
         keyboardShouldPersistTaps="handled"
         automaticallyAdjustKeyboardInsets
       >
+        {!edit ? (
+          <View style={styles.importRow}>
+            <ImportButton host="form" confirmStart={confirmReplace} />
+          </View>
+        ) : null}
+
+        {imported ? (
+          <View style={styles.notice} accessibilityRole="summary">
+            <Text style={styles.noticeTitle}>Imported recipe</Text>
+            <Text style={styles.noticeText}>
+              Check everything below. Nothing is saved until you tap Save Recipe; Cancel discards it.
+            </Text>
+            {truncated ? <Text style={styles.noticeWarn}>{TRUNCATED_NOTICE}</Text> : null}
+            {notices.map((n, i) => (
+              <Text key={`${i}-${n}`} style={styles.noticeText}>
+                {n}
+              </Text>
+            ))}
+          </View>
+        ) : null}
+
         <Text style={styles.label}>Title</Text>
         <TextInput
           style={styles.input}
           value={title}
           onChangeText={setTitle}
           placeholder="e.g. Grandma's lasagna"
+          placeholderTextColor={colors.placeholder}
           accessibilityLabel="Recipe title"
           maxLength={200}
         />
@@ -144,9 +334,75 @@ export default function RecipeFormScreen() {
           value={description}
           onChangeText={setDescription}
           placeholder="A line or two about the dish"
+          placeholderTextColor={colors.placeholder}
           accessibilityLabel="Recipe description"
           multiline
         />
+
+        <Text style={styles.label}>Photo (optional)</Text>
+        {photoView(photo).kind !== 'none' ? (
+          <RecipeImage value={photo.original} uri={photo.picked} style={styles.photoPreview} label="Recipe photo" />
+        ) : null}
+        <View style={styles.photoActions}>
+          <TouchableOpacity
+            style={[styles.photoButton, { borderColor: accent }]}
+            onPress={() => setPickRequested(true)}
+            disabled={pickRequested || saving}
+            accessibilityRole="button"
+            accessibilityLabel={photoButtonLabel(photo)}
+            accessibilityHint="Chooses a picture from your photos. It stays on this iPad."
+            accessibilityState={{ disabled: pickRequested || saving, busy: pickRequested }}
+          >
+            {pickRequested ? (
+              <ActivityIndicator size="small" color={accent} />
+            ) : (
+              <>
+                <MaterialCommunityIcons name="image-outline" size={20} color={accent} />
+                <Text style={[styles.photoButtonText, { color: accent }]}>{photoButtonLabel(photo)}</Text>
+              </>
+            )}
+          </TouchableOpacity>
+          {canRemovePhoto(photo) ? (
+            <TouchableOpacity
+              style={styles.photoRemove}
+              onPress={removePhoto}
+              disabled={saving}
+              accessibilityRole="button"
+              accessibilityLabel="Remove photo"
+              accessibilityState={{ disabled: saving }}
+            >
+              <Text style={styles.photoRemoveText}>Remove photo</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+
+        <Text style={styles.label}>Source link (optional)</Text>
+        <TextInput
+          style={[styles.input, sourceUrlError ? styles.inputError : null]}
+          value={sourceUrl}
+          onChangeText={(v) => {
+            setSourceUrl(v);
+            if (sourceUrlError) setSourceUrlError(null);
+          }}
+          onEndEditing={() => {
+            const link = checkSourceUrl(sourceUrl);
+            setSourceUrlError(link.ok ? null : link.message);
+          }}
+          placeholder="https://www.example.com/recipe"
+          placeholderTextColor={colors.placeholder}
+          accessibilityLabel="Source link, a web address starting with https or http"
+          accessibilityHint="Optional. The web page this recipe came from."
+          keyboardType="url"
+          textContentType="URL"
+          autoCapitalize="none"
+          autoCorrect={false}
+          maxLength={MAX_SOURCE_URL_CHARS + 64}
+        />
+        {sourceUrlError ? (
+          <Text style={styles.fieldError} accessibilityLiveRegion="polite" accessibilityRole="alert">
+            {sourceUrlError}
+          </Text>
+        ) : null}
 
         <Text style={styles.label}>Ingredients (one per line)</Text>
         <TextInput
@@ -154,9 +410,21 @@ export default function RecipeFormScreen() {
           value={ingredients}
           onChangeText={setIngredients}
           placeholder={'2 cups flour\n1 tsp salt'}
+          placeholderTextColor={colors.placeholder}
           accessibilityLabel="Ingredients, one per line"
           multiline
         />
+        {imported && stillUnparsedLines.length > 0 ? (
+          <View style={styles.notice} accessibilityLabel={`${stillUnparsedLines.length} ingredient lines need a check`}>
+            <Text style={styles.noticeTitle}>Check these lines</Text>
+            <Text style={styles.noticeText}>The importer could not tell the amount and name apart. Fix them above if needed.</Text>
+            {stillUnparsedLines.map((l, i) => (
+              <Text key={`${i}-${l}`} style={styles.noticeLine}>
+                {l}
+              </Text>
+            ))}
+          </View>
+        ) : null}
 
         <Text style={styles.label}>Instructions (one step per line)</Text>
         <TextInput
@@ -164,6 +432,7 @@ export default function RecipeFormScreen() {
           value={instructions}
           onChangeText={setInstructions}
           placeholder={'Mix the dry ingredients\nBake for 30 minutes'}
+          placeholderTextColor={colors.placeholder}
           accessibilityLabel="Instructions, one step per line"
           multiline
         />
@@ -189,30 +458,43 @@ export default function RecipeFormScreen() {
           accessibilityLabel="Save recipe"
           accessibilityState={{ disabled: !canSave, busy: saving }}
         >
-          {saving ? <ActivityIndicator color="#FFF" /> : <Text style={styles.saveButtonText}>Save Recipe</Text>}
+          {saving ? <ActivityIndicator color={colors.textOnAccent} /> : <Text style={styles.saveButtonText}>Save Recipe</Text>}
         </TouchableOpacity>
+        {imported ? (
+          <TouchableOpacity
+            style={styles.cancelButton}
+            onPress={() => router.back()}
+            accessibilityRole="button"
+            accessibilityLabel="Cancel import and discard"
+          >
+            <Text style={styles.cancelButtonText}>Cancel</Text>
+          </TouchableOpacity>
+        ) : null}
       </ScrollView>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F8F9FA' },
+const makeStyles = (colors: Palette) => StyleSheet.create({
+  container: { flex: 1, backgroundColor: colors.background },
   loading: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   scroll: { flex: 1 },
   scrollContent: { paddingVertical: 16, paddingBottom: 40 },
-  label: { fontSize: 14, fontWeight: '600', color: '#333', marginBottom: 6, marginTop: 14 },
+  label: { fontSize: 14, fontWeight: '600', color: colors.textPrimary, marginBottom: 6, marginTop: 14 },
   input: {
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 12,
     fontSize: 16,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: colors.border,
+    color: colors.textPrimary,
     minHeight: 44,
   },
   textArea: { minHeight: 80, textAlignVertical: 'top' },
+  inputError: { borderColor: colors.dangerText },
+  fieldError: { fontSize: 14, color: colors.dangerText, marginTop: 4 },
   tallArea: { minHeight: 140, textAlignVertical: 'top' },
   saveButton: {
     borderRadius: 12,
@@ -223,5 +505,38 @@ const styles = StyleSheet.create({
     minHeight: 48,
   },
   saveButtonDisabled: { opacity: 0.5 },
-  saveButtonText: { color: '#FFF', fontSize: 16, fontWeight: '600' },
+  photoPreview: { width: '100%', height: 200, borderRadius: 12, marginBottom: 10, backgroundColor: colors.surfaceSecondary },
+  photoActions: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  photoButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    minHeight: 44,
+    minWidth: 44,
+    paddingHorizontal: 16,
+    borderRadius: 10,
+    borderWidth: 1,
+    backgroundColor: colors.surface,
+  },
+  photoButtonText: { fontSize: 16, fontWeight: '600' },
+  photoRemove: { minHeight: 44, minWidth: 44, justifyContent: 'center', paddingHorizontal: 8 },
+  photoRemoveText: { fontSize: 16, color: colors.dangerText },
+  importRow: { flexDirection: 'row', justifyContent: 'flex-end' },
+  notice: {
+    backgroundColor: colors.surface,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: 12,
+    marginTop: 12,
+    gap: 4,
+  },
+  noticeTitle: { fontSize: 14, fontWeight: '700', color: colors.textPrimary },
+  noticeText: { fontSize: 14, color: colors.textSecondary },
+  noticeWarn: { fontSize: 14, fontWeight: '600', color: colors.dangerText },
+  noticeLine: { fontSize: 14, color: colors.textPrimary },
+  cancelButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', marginTop: 8 },
+  cancelButtonText: { fontSize: 16, fontWeight: '600', color: colors.textSecondary },
+  saveButtonText: { color: colors.textOnAccent, fontSize: 16, fontWeight: '600' },
 });

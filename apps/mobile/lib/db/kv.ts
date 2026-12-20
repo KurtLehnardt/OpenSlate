@@ -10,44 +10,12 @@
 import * as SecureStore from 'expo-secure-store'
 import { logError, logWarn } from '../logger'
 import { emit } from './bus'
+import { KV_KEYS, type KvKey } from './kv-keys'
 import type { Driver } from './driver'
 
-export const KV_KEYS = {
-  /** The member using this device (the "who am I" picker). */
-  currentMemberId: 'current_member_id',
-  /** '1' once onboarding has finished. */
-  onboardingComplete: 'onboarding_complete',
-  /**
-   * The chosen color theme: a theme name or 'auto' (theme/themes.ts ThemeMode).
-   * Device preference; not in BACKUP_KV_KEYS, so backups do not carry it.
-   */
-  themeMode: 'theme_mode',
-  /** UTC ISO-8601 time of the last successful backup. */
-  lastBackupAt: 'last_backup_at',
-  /** Seeded by migration v1; identifies this device to a future sync engine. Do not remove. */
-  deviceId: 'device_id',
-  /**
-   * '1' once ensureFreshInstallSecureReset() has cleared SECURE_KEYS for this
-   * database. Absent means the database is new (first run, reinstall).
-   */
-  secureResetDone: 'secure_reset_done',
-  /**
-   * UNUSED since issue #96 (the cold-start admin check was removed: the app
-   * always restores the last used profile). Kept so existing values are
-   * harmless and backup import still resets it.
-   */
-  backgroundedAt: 'backgrounded_at',
-  /**
-   * '1' while an explicit Keychain wipe is owed: set INSIDE the restore and
-   * erase-all transactions (lib/db/backup.ts), so the request survives a
-   * crash or a Keychain failure after the commit. While it is set,
-   * ensureFreshInstallSecureReset clears SECURE_KEYS even after onboarding,
-   * and assertSecureReady refuses PIN writes until the clear is verified.
-   */
-  secureResetPending: 'secure_reset_pending',
-} as const
+export { KV_KEYS }
 
-export type KvKey = (typeof KV_KEYS)[keyof typeof KV_KEYS]
+export type { KvKey }
 
 /**
  * expo-secure-store key names (allowed characters: letters, digits, '.', '-',
@@ -89,6 +57,17 @@ export const SECURE_KEYS = {
    * ";acknowledged" once an admin has acknowledged the banner.
    */
   pinResetAt: 'openslate.parental_pin_reset_at',
+  /**
+   * The user's own Kroger developer app (Labs, lib/grocery/kroger). The client id and secret
+   * are pasted by the user, and the tokens come from the sign-in. All five are Keychain-only,
+   * this device only, so they are in no backup file and are wiped by erase and restore.
+   */
+  krogerClientId: 'openslate.kroger_client_id',
+  krogerClientSecret: 'openslate.kroger_client_secret',
+  krogerAccessToken: 'openslate.kroger_access_token',
+  krogerRefreshToken: 'openslate.kroger_refresh_token',
+  /** When the access token expires: epoch milliseconds, decimal. */
+  krogerExpiresAt: 'openslate.kroger_expires_at',
 } as const
 
 export type SecureKey = (typeof SECURE_KEYS)[keyof typeof SECURE_KEYS]

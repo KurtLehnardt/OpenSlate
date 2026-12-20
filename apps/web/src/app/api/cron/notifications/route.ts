@@ -1,6 +1,12 @@
 import crypto from 'crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { createAdminClient } from '@/lib/supabase/admin'
+import {
+  isReminderDue,
+  minutesUntilStart,
+  shouldRecordReminderReceipt,
+  REMINDER_QUERY_HORIZON_MINUTES,
+} from '@/lib/reminder-window'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -52,15 +58,17 @@ export async function GET(request: NextRequest) {
   let sentCount = 0
 
   try {
-    // Find events starting in the next 60 minutes that have reminder_minutes set
-    const sixtyMinutesFromNow = new Date(now.getTime() + 60 * 60 * 1000)
+    // Find events with reminder_minutes set that start soon enough for their
+    // reminder window to be open: the largest reminder (60 minutes) plus the
+    // early margin. See lib/reminder-window.ts.
+    const horizon = new Date(now.getTime() + REMINDER_QUERY_HORIZON_MINUTES * 60 * 1000)
 
     const { data: events, error: eventsError } = await admin
       .from('events')
       .select('id, title, start_time, reminder_minutes, member_id, household_id')
       .not('reminder_minutes', 'is', null)
       .gt('start_time', now.toISOString())
-      .lte('start_time', sixtyMinutesFromNow.toISOString())
+      .lte('start_time', horizon.toISOString())
 
     if (eventsError) {
       console.error('Failed to query events:', eventsError)
@@ -71,12 +79,14 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ sent: 0 })
     }
 
-    // Filter events to only those whose reminder window is active
-    const activeEvents = events.filter((event) => {
-      const startTime = new Date(event.start_time)
-      const reminderTime = new Date(startTime.getTime() - event.reminder_minutes! * 60 * 1000)
-      return reminderTime <= now && startTime > now
-    })
+    // Filter events to only those whose reminder window is open. The window
+    // opens one cadence plus grace before the stated reminder time, so the
+    // first run in it is never late, and closes at the event start. Later runs
+    // are retries; sent_notifications stops them from sending twice. See
+    // lib/reminder-window.ts.
+    const activeEvents = events.filter((event) =>
+      isReminderDue(new Date(event.start_time), event.reminder_minutes!, now)
+    )
 
     if (activeEvents.length === 0) {
       return NextResponse.json({ sent: 0 })
@@ -196,7 +206,7 @@ export async function GET(request: NextRequest) {
     }
 
     // Hoisted out of the loop: this ran once per notification, inside the
-    // serial send path, on a cron that fires every minute.
+    // serial send path.
     const { sendToMember } = await import('@/lib/push')
 
     // Chunked so a large fan-out cannot open unbounded sockets at once.
@@ -205,19 +215,25 @@ export async function GET(request: NextRequest) {
     for (let i = 0; i < toSend.length; i += SEND_CONCURRENCY) {
       const chunk = toSend.slice(i, i + SEND_CONCURRENCY)
       const results = await Promise.allSettled(
-        chunk.map(({ event, memberId }) =>
-          sendToMember(memberId, {
+        chunk.map(({ event, memberId }) => {
+          // The actual time left, not reminder_minutes: a reminder can go out
+          // a few minutes before its stated time.
+          const minutesLeft = minutesUntilStart(new Date(event.start_time), now)
+          return sendToMember(memberId, {
             title: 'Upcoming Event',
-            body: `${event.title} in ${event.reminder_minutes} minutes`,
+            body: `${event.title} in ${minutesLeft} minute${minutesLeft === 1 ? '' : 's'}`,
             url: '/calendar',
             tag: `event-${event.id}`,
           })
-        )
+        })
       )
 
       results.forEach((result, idx) => {
         const { event, memberId } = chunk[idx]
-        if (result.status === 'fulfilled') {
+        // A receipt only for a push that actually went out (or had nowhere to
+        // go). A failed send writes nothing, so the reminder stays eligible
+        // and the next run retries it until the event starts.
+        if (result.status === 'fulfilled' && shouldRecordReminderReceipt(result.value)) {
           receipts.push({
             event_id: event.id,
             member_id: memberId,
@@ -225,8 +241,9 @@ export async function GET(request: NextRequest) {
           })
         } else {
           console.error(
-            `Failed to send reminder for event ${event.id} to member ${memberId}:`,
-            result.reason
+            `Failed to send reminder for event ${event.id} to member ${memberId}; ` +
+              'will retry on the next run:',
+            result.status === 'rejected' ? result.reason : result.value
           )
         }
       })

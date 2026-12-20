@@ -11,37 +11,46 @@ import {
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Ionicons } from '@expo/vector-icons'
-import type { TaskCompletionRecord, TaskRecord } from '../../lib/db/rows'
+import type { TaskCompletionRecord } from '../../lib/db/rows'
+import type { TaskWithMembers } from '../../lib/db/repos/types'
 import { getRepos } from '../../lib/db/client'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { isCompletedToday } from '../../lib/taskDay'
 import { useCompleteTask, useDeleteTask } from '../../hooks/mutations/useTaskMutations'
+import { MarkDoneForSheet, type MarkDoneForTask } from '../../components/tasks/MarkDoneForSheet'
+import { canMarkDoneForAnyone, markDoneRoute, markDoneTargets } from '../../lib/mark-done-for'
 import { TaskForm } from '../../components/tasks/TaskForm'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
-import { useAppTheme } from '../../theme'
+import { useTimeFormat } from '../../hooks/useTimeFormat'
+import { useAppTheme, readableOnLoose, type Palette } from '../../theme'
+import { assignedIds, assigneesLabel, membersFor } from '../../lib/member-assign'
+import { assignedToHint, completionState, sharedProgressLabel } from '../../lib/tasks-segment'
+import { completedByLabel, historyMemberHeading } from '../../lib/completion-actor'
 
 const MAX_STAR_ICONS = 5
 const HISTORY_LIMIT = 20
-
-function formatCompletedAt(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return 'Unknown date'
-  return `${d.toLocaleDateString()} at ${d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
-}
 
 export default function TaskDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>()
   const router = useRouter()
   const queryClient = useQueryClient()
-  const { members, timezone: householdTimezone } = useHousehold()
+  const { household, members, currentMember, timezone: householdTimezone } = useHousehold()
   const { accent, colors } = useAppTheme()
+  const timeFmt = useTimeFormat()
+  const formatCompletedAt = (iso: string): string => {
+    const d = new Date(iso)
+    return Number.isNaN(d.getTime()) ? 'Unknown date' : timeFmt.formatDateTime(d)
+  }
+  const styles = useMemo(() => makeStyles(colors), [colors])
   const completeTask = useCompleteTask()
   const deleteTask = useDeleteTask()
   const [showEdit, setShowEdit] = useState(false)
+  // Whether "Mark done for…" is open, and who it highlights. The sheet gets the live task (markDoneTask).
+  const [markDoneFor, setMarkDoneFor] = useState<{ preselectId: string | null } | null>(null)
 
   const { data: task, isLoading } = useQuery({
     queryKey: ['task', id],
-    queryFn: async (): Promise<TaskRecord | null> => {
+    queryFn: async (): Promise<TaskWithMembers | null> => {
       if (!id) return null
       return (await getRepos()).tasks.get(id)
     },
@@ -57,10 +66,21 @@ export default function TaskDetailScreen() {
     enabled: !!id,
   })
 
-  const assignedMember = useMemo(
-    () => members.find((m) => m.id === task?.assigned_member_id),
-    [members, task?.assigned_member_id]
+  // Every member, removed ones included, for "Marked done by …" (schema v7):
+  // an actor who was removed since is named "a former member". Refreshed on
+  // members changes ('task-completions' in useLocalInvalidation).
+  const { data: historyMembers = members } = useQuery({
+    queryKey: ['task-completions', id, 'members', household?.id],
+    queryFn: async () => (household ? (await getRepos()).members.list(household.id, { includeDeleted: true }) : []),
+    enabled: !!household,
+  })
+
+  // Every member of the task (schema v4), primary first.
+  const assigned = useMemo(
+    () => (task ? membersFor(assignedIds(task, task.assigned_member_id), members) : []),
+    [members, task]
   )
+  const assignedMember = assigned[0]
 
   const taskColor = assignedMember?.color || accent
 
@@ -69,25 +89,61 @@ export default function TaskDetailScreen() {
 
   // Same day boundary the tasks list uses (lib/taskDay.ts): the household's
   // calendar day, so the list and this screen always agree.
-  const completedToday = useMemo(
-    () =>
-      isCompletedToday(
-        completions.map((c) => c.completed_at),
-        householdTimezone
-      ),
+  // A shared task (several members) is completed per member: done here means
+  // done by this device's current member (lib/tasks-segment completionState).
+  const todayCompletions = useMemo(
+    () => ({
+      isCompletedToday: completions.some((c) => isCompletedToday([c.completed_at], householdTimezone)),
+      completedTodayBy: [
+        ...new Set(
+          completions.filter((c) => isCompletedToday([c.completed_at], householdTimezone)).map((c) => c.member_id)
+        ),
+      ],
+    }),
     [completions, householdTimezone]
   )
+  const completion = useMemo(() => {
+    if (!task) return null
+    return completionState(
+      { ...task, ...todayCompletions },
+      currentMember?.id,
+      members.map((m) => m.id)
+    )
+  }, [todayCompletions, task, currentMember?.id, members])
+  // "Mark done for…" (issue #202): offered while someone can still be credited,
+  // also when the viewer may not complete a shared task themselves (a parent).
+  const markDoneTask = useMemo<MarkDoneForTask | null>(
+    () => (task ? { ...task, ...todayCompletions } : null),
+    [task, todayCompletions]
+  )
+  const canMarkDoneFor = useMemo(
+    () => !!markDoneTask && canMarkDoneForAnyone(markDoneTargets(markDoneTask, members, currentMember?.id)),
+    [markDoneTask, members, currentMember?.id]
+  )
+  const completedToday = completion?.done ?? false
+  // A viewer outside a shared task's members may not complete it (completionState).
+  const canComplete = completion?.canComplete ?? true
+  const blocked = completedToday || !canComplete
 
+  // The earner, looked up with removed members included: a removed one reads
+  // "A former member" (lib/completion-actor), like the actor line.
   const memberName = useCallback(
-    (memberId: string) => members.find((m) => m.id === memberId)?.name ?? 'Someone',
-    [members]
+    (memberId: string) => historyMemberHeading(memberId, historyMembers),
+    [historyMembers]
   )
 
   // The hook's mutation stays pending until the refetch lands; this ref closes
   // the synchronous gap before React re-renders with isPending.
   const isCompleting = useRef(false)
   const handleComplete = useCallback(() => {
-    if (!task || isCompleting.current || completeTask.isPending || completedToday) return
+    if (!task || isCompleting.current || completeTask.isPending || completedToday || !canComplete) return
+    // A chore assigned to someone else must not credit the viewer (a parent on
+    // a child's task): open "Mark done for…" with the sole assignee preselected.
+    const route = markDoneRoute(task, currentMember?.id, members.map((m) => m.id))
+    if (route.kind === 'sheet') {
+      setMarkDoneFor({ preselectId: route.preselectId })
+      return
+    }
     isCompleting.current = true
     completeTask.mutate(task, {
       onSettled: () => {
@@ -100,7 +156,7 @@ export default function TaskDetailScreen() {
         )
       },
     })
-  }, [task, completeTask, completedToday])
+  }, [task, completeTask, completedToday, canComplete, currentMember?.id, members])
 
   const handleDelete = useCallback(() => {
     if (!task) return
@@ -163,7 +219,10 @@ export default function TaskDetailScreen() {
         <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
           {/* Banner */}
           <View style={[styles.banner, { backgroundColor: taskColor }]}>
-            <Text style={styles.bannerTitle} accessibilityRole="header">
+            <Text
+              style={[styles.bannerTitle, { color: readableOnLoose(taskColor) }]}
+              accessibilityRole="header"
+            >
               {task.title}
             </Text>
             <View
@@ -175,7 +234,9 @@ export default function TaskDetailScreen() {
                 <Ionicons key={i} name="star" size={16} color={colors.gold} />
               ))}
               {starValue > MAX_STAR_ICONS && (
-                <Text style={styles.bannerStarOverflow}>x{starValue}</Text>
+                <Text style={[styles.bannerStarOverflow, { color: readableOnLoose(taskColor) }]}>
+                  x{starValue}
+                </Text>
               )}
             </View>
           </View>
@@ -193,10 +254,11 @@ export default function TaskDetailScreen() {
                 style={[
                   styles.sectionValue,
                   styles.statusText,
-                  completedToday && { color: colors.success },
+                  completedToday && { color: colors.successText },
                 ]}
               >
                 {completedToday ? 'Completed today' : 'Not completed today'}
+                {completion?.shared ? ` (${sharedProgressLabel(completion)})` : ''}
               </Text>
             </View>
           </View>
@@ -210,15 +272,14 @@ export default function TaskDetailScreen() {
 
           <View style={styles.section}>
             <Text style={styles.sectionLabel}>ASSIGNED TO</Text>
-            {assignedMember ? (
-              <View style={styles.memberRow}>
-                <View
-                  style={[
-                    styles.memberDot,
-                    { backgroundColor: assignedMember.color ?? colors.textTertiary },
-                  ]}
-                />
-                <Text style={styles.sectionValue}>{assignedMember.name}</Text>
+            {assigned.length > 0 ? (
+              <View accessible accessibilityLabel={assigneesLabel(assigned.map((m) => m.name))}>
+                {assigned.map((m) => (
+                  <View key={m.id} style={styles.memberRow}>
+                    <View style={[styles.memberDot, { backgroundColor: m.color ?? colors.textTertiary }]} />
+                    <Text style={styles.sectionValue}>{m.name}</Text>
+                  </View>
+                ))}
               </View>
             ) : (
               <Text style={styles.sectionValue}>Anyone</Text>
@@ -259,20 +320,24 @@ export default function TaskDetailScreen() {
             {completions.length === 0 ? (
               <Text style={styles.emptyHistory}>Not completed yet.</Text>
             ) : (
-              completions.map((completion) => (
-                <View key={completion.id} style={styles.historyRow}>
-                  <Ionicons name="checkmark-circle" size={16} color={colors.success} />
-                  <View style={styles.historyContent}>
-                    <Text style={styles.historyWho}>{memberName(completion.member_id)}</Text>
-                    <Text style={styles.historyWhen}>
-                      {formatCompletedAt(completion.completed_at)}
+              completions.map((completion) => {
+                const markedBy = completedByLabel(completion, historyMembers)
+                return (
+                  <View key={completion.id} style={styles.historyRow}>
+                    <Ionicons name="checkmark-circle" size={16} color={colors.success} />
+                    <View style={styles.historyContent}>
+                      <Text style={styles.historyWho}>{memberName(completion.member_id)}</Text>
+                      <Text style={styles.historyWhen}>
+                        {formatCompletedAt(completion.completed_at)}
+                      </Text>
+                      {markedBy ? <Text style={styles.historyWhen}>{markedBy}</Text> : null}
+                    </View>
+                    <Text style={[styles.historyStars, { color: colors.goldText }]}>
+                      +{completion.stars_earned}
                     </Text>
                   </View>
-                  <Text style={[styles.historyStars, { color: colors.goldText }]}>
-                    +{completion.stars_earned}
-                  </Text>
-                </View>
-              ))
+                )
+              })
             )}
           </View>
 
@@ -281,18 +346,40 @@ export default function TaskDetailScreen() {
             <TouchableOpacity
               style={[
                 styles.primaryButton,
-                { backgroundColor: completedToday ? colors.borderInput : colors.taskComplete },
+                { backgroundColor: blocked ? colors.surfaceSecondary : colors.taskComplete },
               ]}
               onPress={handleComplete}
-              disabled={completedToday || completeTask.isPending}
-              accessibilityLabel={completedToday ? 'Already completed today' : 'Mark task done'}
+              disabled={blocked || completeTask.isPending}
+              accessibilityLabel={
+                completedToday
+                  ? 'Already completed today'
+                  : !canComplete
+                    ? assignedToHint(assigned.map((m) => m.name))
+                    : 'Mark task done'
+              }
               accessibilityRole="button"
-              accessibilityState={{ disabled: completedToday || completeTask.isPending }}
+              accessibilityState={{ disabled: blocked || completeTask.isPending }}
             >
-              <Text style={styles.primaryButtonText}>
-                {completedToday ? 'Completed Today' : 'Mark Done'}
+              <Text
+                style={[
+                  styles.primaryButtonText,
+                  { color: blocked ? colors.textPrimary : colors.textOnTaskComplete },
+                ]}
+              >
+                {completedToday ? 'Completed Today' : !canComplete ? assignedToHint(assigned.map((m) => m.name)) : 'Mark Done'}
               </Text>
             </TouchableOpacity>
+
+            {canMarkDoneFor && markDoneTask ? (
+              <TouchableOpacity
+                style={[styles.primaryButton, { backgroundColor: colors.surfaceSecondary }]}
+                onPress={() => setMarkDoneFor({ preselectId: null })}
+                accessibilityLabel="Mark done for a family member"
+                accessibilityRole="button"
+              >
+                <Text style={[styles.primaryButtonText, { color: colors.textPrimary }]}>Mark done for…</Text>
+              </TouchableOpacity>
+            ) : null}
 
             <TouchableOpacity
               style={[styles.primaryButton, { backgroundColor: accent }]}
@@ -316,25 +403,30 @@ export default function TaskDetailScreen() {
       </ScreenContainer>
 
       {/* Reuses the same form the tasks tab uses, so create and edit stay in sync. */}
+      <MarkDoneForSheet
+        task={markDoneFor ? markDoneTask : null}
+        preselectId={markDoneFor?.preselectId}
+        onClose={() => setMarkDoneFor(null)}
+      />
       <TaskForm visible={showEdit} onClose={handleCloseEdit} editTask={task} />
     </View>
   )
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
   },
   loadingContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
   },
   errorText: {
     fontSize: 16,
-    color: '#6B7280',
+    color: colors.textSecondary,
     marginBottom: 16,
   },
   backButton: {
@@ -348,7 +440,7 @@ const styles = StyleSheet.create({
   },
   formColumn: {
     paddingHorizontal: 0,
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
   },
   scroll: {
     flex: 1,
@@ -364,7 +456,7 @@ const styles = StyleSheet.create({
   bannerTitle: {
     fontSize: 24,
     fontWeight: '700',
-    color: '#fff',
+    color: colors.textOnAccent,
   },
   bannerStars: {
     flexDirection: 'row',
@@ -375,28 +467,28 @@ const styles = StyleSheet.create({
   bannerStarOverflow: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#fff',
+    color: colors.textOnAccent,
     marginLeft: 4,
   },
   section: {
     paddingHorizontal: 20,
     paddingVertical: 14,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#F3F4F6',
+    borderBottomColor: colors.borderLight,
   },
   sectionLabel: {
     fontSize: 12,
-    color: '#9CA3AF',
+    color: colors.textTertiary,
     marginBottom: 4,
     letterSpacing: 0.5,
   },
   sectionValue: {
     fontSize: 16,
-    color: '#111',
+    color: colors.textPrimary,
   },
   sectionBody: {
     fontSize: 15,
-    color: '#374151',
+    color: colors.textSecondary,
     lineHeight: 22,
   },
   statusRow: {
@@ -405,7 +497,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   statusText: {
-    color: '#6B7280',
+    color: colors.textSecondary,
   },
   memberRow: {
     flexDirection: 'row',
@@ -419,7 +511,7 @@ const styles = StyleSheet.create({
   },
   emptyHistory: {
     fontSize: 15,
-    color: '#9CA3AF',
+    color: colors.textTertiary,
   },
   historyRow: {
     flexDirection: 'row',
@@ -432,12 +524,12 @@ const styles = StyleSheet.create({
   },
   historyWho: {
     fontSize: 15,
-    color: '#111',
+    color: colors.textPrimary,
     fontWeight: '500',
   },
   historyWhen: {
     fontSize: 13,
-    color: '#6B7280',
+    color: colors.textSecondary,
     marginTop: 1,
   },
   historyStars: {
@@ -457,12 +549,12 @@ const styles = StyleSheet.create({
     minHeight: 48,
   },
   primaryButtonText: {
-    color: '#fff',
+    color: colors.textOnAccent,
     fontSize: 16,
     fontWeight: '600',
   },
   deleteButton: {
-    backgroundColor: '#FEE2E2',
+    backgroundColor: colors.dangerLight,
     borderRadius: 10,
     paddingVertical: 14,
     alignItems: 'center',
@@ -470,7 +562,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
   },
   deleteButtonText: {
-    color: '#DC2626',
+    color: colors.dangerText,
     fontSize: 16,
     fontWeight: '600',
   },

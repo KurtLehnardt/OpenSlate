@@ -1,3 +1,4 @@
+import { usePresented } from '../hooks/usePresented'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   View, Text, TouchableOpacity, Modal, StyleSheet, ActivityIndicator, ScrollView,
@@ -12,6 +13,7 @@ import { decideActionGate } from '../lib/pin-guard'
 import { appendPinDigit, canSubmitPin, deletePinDigit, pinDotCount, pinDotsLabel } from '../lib/pin-entry'
 import { logError } from '../lib/logger'
 import { useAppTheme, MIN_TAP_TARGET } from '../theme'
+import { useTimeFormat } from '../hooks/useTimeFormat'
 
 interface ParentalLockProps {
   visible: boolean
@@ -57,6 +59,7 @@ function formatWait(ms: number): string {
  */
 export function ParentalLock({ visible, title: modalTitle = 'Security PIN', onUnlock, onCancel, onActivity }: ParentalLockProps) {
   const { accent, colors } = useAppTheme()
+  const { formatDateTime } = useTimeFormat()
   const [mode, setMode] = useState<Mode>({ kind: 'checking' })
   const [pin, setPin] = useState('')
   const [busy, setBusy] = useState(false)
@@ -72,6 +75,7 @@ export function ParentalLock({ visible, title: modalTitle = 'Security PIN', onUn
   useEffect(() => () => afterDismiss.cancel(), [afterDismiss])
 
   const modalVisible = visible && !closing && (mode.kind === 'enter' || mode.kind === 'new')
+  const presentedVisible = usePresented(modalVisible)
   useEffect(() => {
     if (modalVisible) shownRef.current = true
   }, [modalVisible])
@@ -260,7 +264,7 @@ export function ParentalLock({ visible, title: modalTitle = 'Security PIN', onUn
 
   return (
     <Modal
-      visible={modalVisible}
+      visible={presentedVisible}
       transparent
       animationType="fade"
       supportedOrientations={['portrait', 'landscape']}
@@ -270,7 +274,7 @@ export function ParentalLock({ visible, title: modalTitle = 'Security PIN', onUn
         afterDismiss.dismissed()
       }}
     >
-      <View style={styles.overlay}>
+      <View style={[styles.overlay, { backgroundColor: colors.overlay }]}>
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
           <View style={[styles.modal, { backgroundColor: colors.surface }]}>
             <Text style={[styles.title, { color: colors.textPrimary }]} accessibilityRole="header">{modalTitle}</Text>
@@ -294,18 +298,18 @@ export function ParentalLock({ visible, title: modalTitle = 'Security PIN', onUn
             </View>
 
             {locked ? (
-              <Text style={[styles.message, { color: colors.danger }]} accessibilityLiveRegion="polite">
+              <Text style={[styles.message, { color: colors.dangerText }]} accessibilityLiveRegion="polite">
                 Too many wrong PINs. Try again in {formatWait((unlockAt ?? 0) - now)}.
               </Text>
             ) : message ? (
-              <Text style={[styles.message, { color: colors.danger }]} accessibilityLiveRegion="polite">{message}</Text>
+              <Text style={[styles.message, { color: colors.dangerText }]} accessibilityLiveRegion="polite">{message}</Text>
             ) : (
               <View style={styles.messageSpacer} />
             )}
 
             {lastResetAt != null && mode.kind === 'enter' ? (
               <Text style={[styles.resetLine, { color: colors.textSecondary }]}>
-                PIN last reset on {new Date(lastResetAt).toLocaleString()}
+                PIN last reset on {formatDateTime(new Date(lastResetAt))}
               </Text>
             ) : null}
 
@@ -375,7 +379,7 @@ export function ParentalLock({ visible, title: modalTitle = 'Security PIN', onUn
 }
 
 const styles = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)' },
+  overlay: { flex: 1 },
   scroll: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: 16 },
   modal: { borderRadius: 16, padding: 24, width: '100%', maxWidth: 360, alignItems: 'center' },
   title: { fontSize: 20, fontWeight: 'bold', marginBottom: 4 },

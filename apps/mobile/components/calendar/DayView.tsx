@@ -5,18 +5,20 @@ import {
   TouchableOpacity,
   ScrollView,
   StyleSheet,
-  PanResponder,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
-import { useAppTheme } from '../../theme'
+import { useAppTheme, readableOnLoose, withAlpha, type Palette } from '../../theme'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { useLayoutWidth } from '../../hooks/useLayoutWidth'
 import { calendarFontSize, dayColumnWidth } from '../../lib/calendar-layout'
+import { useTimeFormat } from '../../hooks/useTimeFormat'
+import { usePeriodSwipe } from '../../hooks/usePeriodSwipe'
+import { PERIOD_ACTIONS } from '../../lib/calendar-swipe'
+import { resolveEventColor } from '../../lib/event-colors'
 
 const HOUR_HEIGHT = 60
 const TIME_GUTTER_WIDTH = 56
 const TOTAL_HEIGHT = HOUR_HEIGHT * 24
-const SWIPE_THRESHOLD = 50
 const MINUTES_PER_DAY = 24 * 60
 const MIN_BLOCK_HEIGHT = 24
 const CHIP_HIT_SLOP = { top: 10, bottom: 10, left: 6, right: 6 }
@@ -30,6 +32,8 @@ interface CalendarEvent {
   color_override?: string
   members?: { name: string; color: string } | null
   isSynced?: boolean
+  /** The device calendar an external event comes from, named in its VoiceOver label. */
+  sourceName?: string
 }
 
 interface DayViewProps {
@@ -58,25 +62,7 @@ function isSameDay(a: Date, b: Date): boolean {
 }
 
 function getEventColor(event: CalendarEvent, fallback: string): string {
-  return event.color_override || event.members?.color || fallback
-}
-
-function formatHour(hour: number): string {
-  if (hour === 0) return '12 AM'
-  if (hour === 12) return '12 PM'
-  return hour < 12 ? `${hour} AM` : `${hour - 12} PM`
-}
-
-function formatTimeRange(start: Date, end: Date | null): string {
-  const fmt = (d: Date) => {
-    const h = d.getHours()
-    const m = d.getMinutes()
-    const ampm = h < 12 ? 'AM' : 'PM'
-    const hour12 = h === 0 ? 12 : h > 12 ? h - 12 : h
-    return `${hour12}:${m.toString().padStart(2, '0')} ${ampm}`
-  }
-  if (!end) return fmt(start)
-  return `${fmt(start)} - ${fmt(end)}`
+  return resolveEventColor(event, fallback)
 }
 
 function formatDayHeader(date: Date): string {
@@ -138,6 +124,8 @@ export default function DayView({
   const [containerWidth, onContainerLayout] = useLayoutWidth()
   const { breakpoint: bp } = useBreakpoint()
   const { accent, colors } = useAppTheme()
+  const timeFmt = useTimeFormat()
+  const styles = useMemo(() => makeStyles(colors), [colors])
   const eventAreaWidth = useMemo(
     () => dayColumnWidth(containerWidth, TIME_GUTTER_WIDTH + 16, 1),
     [containerWidth]
@@ -168,17 +156,7 @@ export default function DayView({
     [selectedDate, onDayChange]
   )
 
-  const panResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onMoveShouldSetPanResponder: (_, gs) => Math.abs(gs.dx) > 15,
-        onPanResponderRelease: (_, gs) => {
-          if (gs.dx < -SWIPE_THRESHOLD) navigateDay(1)
-          else if (gs.dx > SWIPE_THRESHOLD) navigateDay(-1)
-        },
-      }),
-    [navigateDay]
-  )
+  const swipe = usePeriodSwipe(navigateDay)
 
   /**
    * Split events into all-day chips and timed segments clipped to this day.
@@ -261,7 +239,7 @@ export default function DayView({
   }, [currentTime])
 
   return (
-    <View style={styles.container} onLayout={onContainerLayout} {...panResponder.panHandlers}>
+    <View style={styles.container} onLayout={onContainerLayout} {...swipe.panHandlers}>
       {/* Day header */}
       <View style={styles.header}>
         <TouchableOpacity
@@ -272,7 +250,13 @@ export default function DayView({
         >
           <Ionicons name="chevron-back" size={22} color={accent} />
         </TouchableOpacity>
-        <Text style={[styles.headerText, isToday && { color: accent }]}>
+        <Text
+          style={[styles.headerText, isToday && { color: accent }]}
+          accessible
+          accessibilityRole="header"
+          accessibilityActions={PERIOD_ACTIONS.map((a) => ({ ...a }))}
+          onAccessibilityAction={swipe.accessibilityAction}
+        >
           {formatDayHeader(selectedDate)}
         </Text>
         <TouchableOpacity
@@ -295,10 +279,15 @@ export default function DayView({
               style={[styles.allDayChip, { backgroundColor: getEventColor(event, accent) }]}
               onPress={() => onSelectEvent(event)}
               hitSlop={CHIP_HIT_SLOP}
-              accessibilityLabel={`${event.title}, all day`}
+              accessibilityLabel={`${event.title}, all day${event.sourceName ? `, ${event.sourceName}` : ''}`}
               accessibilityRole="button"
             >
-              <Text style={styles.allDayChipText} numberOfLines={1}>{event.title}</Text>
+              <Text
+                style={[styles.allDayChipText, { color: readableOnLoose(getEventColor(event, accent)) }]}
+                numberOfLines={1}
+              >
+                {event.title}
+              </Text>
             </TouchableOpacity>
           ))}
         </View>
@@ -313,11 +302,11 @@ export default function DayView({
               key={hour}
               style={[styles.hourRow, { top: hour * HOUR_HEIGHT }]}
               onPress={() => onCreateAtTime(selectedDate, hour, 0)}
-              accessibilityLabel={`Create event at ${formatHour(hour)}`}
+              accessibilityLabel={`Create event at ${timeFmt.formatHour(hour)}`}
               accessibilityRole="button"
             >
               <View style={styles.timeGutter}>
-                <Text style={styles.hourLabel}>{formatHour(hour)}</Text>
+                <Text style={styles.hourLabel}>{timeFmt.formatHour(hour)}</Text>
               </View>
               <View style={styles.hourLine} />
             </TouchableOpacity>
@@ -336,6 +325,9 @@ export default function DayView({
               ? ', continues next day'
               : ''
 
+            const blockColor = getEventColor(event, accent)
+            const onBlock = readableOnLoose(blockColor)
+
             return (
               <TouchableOpacity
                 key={event.id}
@@ -346,25 +338,28 @@ export default function DayView({
                     left,
                     width: colWidth - 4,
                     height,
-                    backgroundColor: getEventColor(event, accent),
+                    backgroundColor: blockColor,
                   },
                   continuesBefore && styles.continuesBefore,
                   continuesAfter && styles.continuesAfter,
                 ]}
                 onPress={() => onSelectEvent(event)}
-                accessibilityLabel={`${event.title}, ${formatTimeRange(start, end)}${memberName ? `, ${memberName}` : ''}${continuation}`}
+                accessibilityLabel={`${event.title}, ${timeFmt.formatTimeRange(start, end)}${memberName ? `, ${memberName}` : ''}${event.sourceName ? `, ${event.sourceName}` : ''}${continuation}`}
                 accessibilityRole="button"
               >
-                <Text style={styles.eventTitle} numberOfLines={1}>
+                <Text style={[styles.eventTitle, { color: onBlock }]} numberOfLines={1}>
                   {continuesBefore ? `… ${event.title}` : event.title}
                 </Text>
                 {height > 36 && (
-                  <Text style={styles.eventTime} numberOfLines={1}>
-                    {formatTimeRange(start, end)}
+                  <Text style={[styles.eventTime, { color: withAlpha(onBlock, 0.85) }]} numberOfLines={1}>
+                    {timeFmt.formatTimeRange(start, end)}
                   </Text>
                 )}
                 {height > 52 && event.members?.name && (
-                  <Text style={[styles.eventMember, { fontSize: memberFont }]} numberOfLines={1}>
+                  <Text
+                    style={[styles.eventMember, { fontSize: memberFont, color: withAlpha(onBlock, 0.75) }]}
+                    numberOfLines={1}
+                  >
                     {event.members.name}
                   </Text>
                 )}
@@ -388,10 +383,10 @@ export default function DayView({
   )
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
   },
   header: {
     flexDirection: 'row',
@@ -400,7 +395,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: colors.border,
   },
   navButton: {
     minWidth: 44,
@@ -411,7 +406,7 @@ const styles = StyleSheet.create({
   headerText: {
     fontSize: 16,
     fontWeight: '600',
-    color: '#111',
+    color: colors.textPrimary,
   },
   allDaySection: {
     flexDirection: 'row',
@@ -419,13 +414,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: colors.border,
     flexWrap: 'wrap',
     gap: 4,
   },
   allDayLabel: {
     fontSize: 11,
-    color: '#999',
+    color: colors.textTertiary,
     marginRight: 8,
   },
   allDayChip: {
@@ -437,7 +432,7 @@ const styles = StyleSheet.create({
   },
   allDayChipText: {
     fontSize: 12,
-    color: '#fff',
+    color: colors.textOnAccent,
     fontWeight: '600',
   },
   scrollArea: {
@@ -460,13 +455,13 @@ const styles = StyleSheet.create({
   },
   hourLabel: {
     fontSize: 11,
-    color: '#999',
+    color: colors.textTertiary,
     marginTop: -7,
   },
   hourLine: {
     flex: 1,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#E5E7EB',
+    borderTopColor: colors.border,
   },
   eventBlock: {
     position: 'absolute',
@@ -474,7 +469,7 @@ const styles = StyleSheet.create({
     padding: 6,
     overflow: 'hidden',
     borderLeftWidth: 4,
-    borderLeftColor: 'rgba(0,0,0,0.15)',
+    borderLeftColor: withAlpha(colors.black, 0.15),
   },
   continuesBefore: {
     borderTopLeftRadius: 0,
@@ -487,16 +482,16 @@ const styles = StyleSheet.create({
   eventTitle: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#fff',
+    color: colors.textOnAccent,
   },
   eventTime: {
     fontSize: 11,
-    color: 'rgba(255,255,255,0.85)',
+    color: withAlpha(colors.textOnAccent, 0.85),
     marginTop: 2,
   },
   eventMember: {
     fontSize: 10,
-    color: 'rgba(255,255,255,0.75)',
+    color: withAlpha(colors.textOnAccent, 0.75),
     marginTop: 1,
   },
   currentTimeLine: {

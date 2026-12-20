@@ -1,24 +1,36 @@
-import React, { useState, useCallback, useMemo } from 'react'
+import { usePresented } from '../../../hooks/usePresented'
+import React, { useState, useCallback, useMemo, useRef } from 'react'
 import {
+  Alert,
   View,
   Text,
   TouchableOpacity,
   StyleSheet,
   Modal,
+  AccessibilityInfo,
 } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
+import { useQueryClient } from '@tanstack/react-query'
 import { formatDateForInput } from '@skylite/shared'
 import { useHousehold } from '../../../contexts/HouseholdContext'
-import { useAppTheme } from '../../../theme'
+import { useAppTheme, type Palette } from '../../../theme'
 import { useEventsQuery } from '../../../hooks/queries/useEventsQuery'
 import { useCreateEvent } from '../../../hooks/mutations/useEventMutations'
 import MonthView from '../../../components/calendar/MonthView'
 import WeekView from '../../../components/calendar/WeekView'
 import DayView from '../../../components/calendar/DayView'
 import ScheduleView from '../../../components/calendar/ScheduleView'
+import MemberFilterBar from '../../../components/calendar/MemberFilterBar'
+import { effectiveSelection, filterEvents, filterSummary, toggleActiveMember } from '../../../lib/calendar-filter'
 import EventForm from '../../../components/events/EventForm'
 import { TwoPane } from '../../../components/layout/TwoPane'
+import { useCalendarTargets } from '../../../hooks/useDeviceCalendars'
+import { routeForExternalEvent, useExternalEvents } from '../../../lib/external-calendar/providers'
+import { externalToCalendarEvent, isExternalCalendarEvent } from '../../../lib/external-calendar/to-calendar-event'
+import { createDeviceEvent, type DeviceEventInput } from '../../../lib/external-calendar/device/write'
+import { LOCAL_TARGET } from '../../../lib/external-calendar/device/constants'
+import { parseWallClock } from '../../../lib/wallclock'
 import { useBreakpoint } from '../../../hooks/useBreakpoint'
 import { useLayoutWidth } from '../../../hooks/useLayoutWidth'
 import {
@@ -38,6 +50,24 @@ const VIEW_TABS: { key: CalendarViewType; label: string }[] = [
   { key: 'schedule', label: 'Schedule' },
 ]
 
+/** A wall-clock query range (household zone) as the instants EventKit takes. */
+function wallRange(start: string, end: string, tz: string): { start: Date; end: Date } | null {
+  try {
+    return { start: parseWallClock(start, tz), end: parseWallClock(end, tz) }
+  } catch {
+    return null
+  }
+}
+
+function adaptExternal(
+  events: ReturnType<typeof useExternalEvents>['events'],
+  tz: string | undefined,
+  members: { id: string; name: string; color: string }[]
+) {
+  if (!tz) return []
+  return events.map((e) => externalToCalendarEvent(e, { tz, members }))
+}
+
 function getWeekStart(date: Date): Date {
   const d = new Date(date)
   d.setDate(d.getDate() - d.getDay())
@@ -47,8 +77,9 @@ function getWeekStart(date: Date): Date {
 
 export default function CalendarScreen() {
   const router = useRouter()
-  const { household, members } = useHousehold()
+  const { household, members, currentMember, timezone } = useHousehold()
   const { accent, colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
   const { breakpoint: bp } = useBreakpoint()
   const [calendarWidth, onCalendarLayout] = useLayoutWidth()
 
@@ -57,6 +88,7 @@ export default function CalendarScreen() {
   const [currentMonth, setCurrentMonth] = useState(new Date())
   const [currentWeekStart, setCurrentWeekStart] = useState(getWeekStart(new Date()))
   const [showEventForm, setShowEventForm] = useState(false)
+  const eventFormVisible = usePresented(showEventForm)
   const [newEventDefaults, setNewEventDefaults] = useState<{
     start_time: string
     end_time: string
@@ -80,7 +112,64 @@ export default function CalendarScreen() {
     return { start: localDayStart(start), end: localDayStart(end) }
   }, [viewType, currentMonth, currentWeekStart, selectedDate])
 
-  const { data: events = [] } = useEventsQuery(dateRange.start, dateRange.end)
+  const { data: localEvents = [] } = useEventsQuery(dateRange.start, dateRange.end)
+
+  // Events of the iPad's calendars the user chose (issue #188), read live from EventKit for the
+  // visible range and merged with OpenSlate's own. Nothing is copied into the database.
+  const externalRange = useMemo(
+    () => (timezone ? wallRange(dateRange.start, dateRange.end, timezone) : null),
+    [dateRange, timezone]
+  )
+  // The hook polls only while a provider is active (no calendar access, nothing runs). Its refresh covers the
+  // day range below too, so the second instance does not poll or listen on its own.
+  const { events: externalRaw, refresh: refreshExternal } = useExternalEvents(externalRange)
+  // The pull-to-refresh spinner shows only for a pull the person made, never for a background refresh.
+  const [pulling, setPulling] = useState(false)
+  const handlePullRefresh = useCallback(async () => {
+    setPulling(true)
+    try {
+      await refreshExternal()
+    } finally {
+      setPulling(false)
+    }
+  }, [refreshExternal])
+  const fetchedEvents = useMemo(
+    () => [...localEvents, ...adaptExternal(externalRaw, timezone, members)],
+    [localEvents, externalRaw, timezone, members]
+  )
+
+  // Member filter chips: the stored selection reduced to active members, so a
+  // removed member can never hide the whole calendar.
+  // Kept in memory for the session only: it resets when the app restarts.
+  const [storedFilter, setStoredFilter] = useState<string[]>([])
+  const activeMemberIds = useMemo(() => members.map((m) => m.id), [members])
+  const filterSelection = useMemo(
+    () => effectiveSelection(storedFilter, activeMemberIds),
+    [storedFilter, activeMemberIds]
+  )
+  const events = useMemo(
+    () => filterEvents(fetchedEvents, filterSelection, activeMemberIds),
+    [fetchedEvents, filterSelection, activeMemberIds]
+  )
+  const announceFilter = useCallback(
+    (next: readonly string[]) => {
+      const names = members.filter((m) => next.includes(m.id)).map((m) => m.name)
+      AccessibilityInfo.announceForAccessibility(filterSummary(names))
+    },
+    [members]
+  )
+  const handleToggleMember = useCallback(
+    (memberId: string) => {
+      const next = toggleActiveMember(storedFilter, memberId, activeMemberIds)
+      setStoredFilter(next)
+      announceFilter(next)
+    },
+    [storedFilter, activeMemberIds, announceFilter]
+  )
+  const handleClearFilter = useCallback(() => {
+    setStoredFilter([])
+    announceFilter([])
+  }, [announceFilter])
 
   // The split view's schedule pane shows the selected day, which may sit
   // outside the browsed month. Fetch just that day separately rather than
@@ -91,10 +180,27 @@ export default function CalendarScreen() {
     [splitMonth, selectedDate, dateRange]
   )
   const dayQuery = dayQueryRange ?? dateRange
-  const { data: dayQueryEvents } = useEventsQuery(dayQuery.start, dayQuery.end)
+  const { data: dayQueryLocal } = useEventsQuery(dayQuery.start, dayQuery.end)
+  const dayExternalRange = useMemo(
+    () => (dayQueryRange && timezone ? wallRange(dayQuery.start, dayQuery.end, timezone) : null),
+    [dayQueryRange, dayQuery, timezone]
+  )
+  const { events: dayExternalRaw } = useExternalEvents(dayExternalRange, { poll: false })
+  const dayQueryEvents = useMemo(
+    () => (dayQueryLocal ? [...dayQueryLocal, ...adaptExternal(dayExternalRaw, timezone, members)] : undefined),
+    [dayQueryLocal, dayExternalRaw, timezone, members]
+  )
   // ScheduleView (singleDay) filters these down to the selected day.
-  const scheduleEvents = dayQueryRange ? (dayQueryEvents ?? []) : events
+  const scheduleEvents = useMemo(
+    () =>
+      dayQueryRange
+        ? filterEvents(dayQueryEvents ?? [], filterSelection, activeMemberIds)
+        : events,
+    [dayQueryRange, dayQueryEvents, filterSelection, activeMemberIds, events]
+  )
   const createEvent = useCreateEvent()
+  const queryClient = useQueryClient()
+  const { targets, defaultId } = useCalendarTargets()
 
   const handleSelectDate = useCallback((date: Date) => {
     setSelectedDate(date)
@@ -121,20 +227,45 @@ export default function CalendarScreen() {
   }, [])
 
   const handleSelectEvent = useCallback(
-    (event: { id: string; isSynced?: boolean }) => {
+    (event: { id: string; isSynced?: boolean; external?: unknown }) => {
       if (event.isSynced) return // Can't edit synced events
+      if (isExternalCalendarEvent(event)) {
+        // Each source says which screen opens its events (for a device event, the shared detail screen).
+        const route = routeForExternalEvent(event.external)
+        if (route) router.push(route as never)
+        return
+      }
       router.push(`/event/${event.id}`)
     },
     [router]
   )
 
+  // One save at a time: the form does not wait for onSave, so a double tap would create the event twice.
+  const submittingRef = useRef(false)
   const handleSaveNewEvent = useCallback(
     async (values: Record<string, unknown>) => {
-      await createEvent.mutateAsync(values as Parameters<typeof createEvent.mutateAsync>[0])
-      setShowEventForm(false)
-      setNewEventDefaults(null)
+      if (submittingRef.current) return
+      submittingRef.current = true
+      const calendarId = typeof values.calendar_id === 'string' ? values.calendar_id : LOCAL_TARGET
+      try {
+        if (calendarId !== LOCAL_TARGET) {
+          // Saved to the iPad's own calendar through EventKit; the views read it back live.
+          if (!timezone) throw new Error('The household time zone is not known yet.')
+          await createDeviceEvent(calendarId, values as unknown as DeviceEventInput, timezone)
+          await queryClient.invalidateQueries({ queryKey: ['external-events'] })
+        } else {
+          await createEvent.mutateAsync(values as Parameters<typeof createEvent.mutateAsync>[0])
+        }
+        setShowEventForm(false)
+        setNewEventDefaults(null)
+      } catch (err) {
+        // Leave the sheet open so nothing the user typed is lost.
+        Alert.alert('Could not save event', err instanceof Error ? err.message : 'Please try again.')
+      } finally {
+        submittingRef.current = false
+      }
     },
-    [createEvent]
+    [createEvent, timezone, queryClient]
   )
 
   const handleJumpToToday = useCallback(() => {
@@ -158,7 +289,7 @@ export default function CalendarScreen() {
 
   return (
     <SafeAreaView style={{ flex: 1 }} edges={['top']}>
-    <View style={styles.container} accessible accessibilityLabel="Calendar screen">
+    <View style={styles.container}>
       {/* View Switcher, capped at 480pt and centred on wide screens */}
       <View style={styles.viewSwitcherBar}>
       <View style={styles.viewSwitcher}>
@@ -178,6 +309,15 @@ export default function CalendarScreen() {
         ))}
       </View>
       </View>
+
+      {/* Member filter chips: All plus each active member; several can be on. */}
+      <MemberFilterBar
+        members={members}
+        selected={filterSelection}
+        currentMemberId={currentMember?.id}
+        onToggle={handleToggleMember}
+        onClear={handleClearFilter}
+      />
 
       {/* Calendar View */}
       <View style={styles.calendarContainer} onLayout={onCalendarLayout}>
@@ -242,6 +382,8 @@ export default function CalendarScreen() {
             events={events}
             selectedDate={selectedDate}
             onSelectEvent={handleSelectEvent}
+            onRefresh={() => void handlePullRefresh()}
+            refreshing={pulling}
           />
         )}
       </View>
@@ -271,7 +413,7 @@ export default function CalendarScreen() {
 
       {/* Event Form Modal */}
       <Modal
-        visible={showEventForm}
+        visible={eventFormVisible}
         animationType="slide"
         presentationStyle="pageSheet"
         onRequestClose={() => setShowEventForm(false)}
@@ -287,6 +429,8 @@ export default function CalendarScreen() {
               name: m.name,
               color: m.color,
             }))}
+            calendarTargets={targets}
+            defaultCalendarId={defaultId}
             onSave={handleSaveNewEvent}
             onCancel={() => {
               setShowEventForm(false)
@@ -300,14 +444,14 @@ export default function CalendarScreen() {
   )
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
   },
   viewSwitcherBar: {
     borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: colors.border,
   },
   viewSwitcher: {
     flexDirection: 'row',
@@ -323,17 +467,17 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderRadius: 8,
     alignItems: 'center',
-    backgroundColor: '#F3F4F6',
+    backgroundColor: colors.surfaceSecondary,
     minHeight: 44,
     justifyContent: 'center',
   },
   viewTabText: {
     fontSize: 13,
     fontWeight: '500',
-    color: '#6B7280',
+    color: colors.textSecondary,
   },
   viewTabTextActive: {
-    color: '#fff',
+    color: colors.textOnAccent,
     fontWeight: '600',
   },
   calendarContainer: {
@@ -343,7 +487,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     bottom: 24,
     left: 20,
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
     borderWidth: 1,
     borderRadius: 20,
     paddingHorizontal: 16,
@@ -351,7 +495,7 @@ const styles = StyleSheet.create({
     minHeight: 44,
     justifyContent: 'center',
     elevation: 4,
-    shadowColor: '#000',
+    shadowColor: colors.black,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.15,
     shadowRadius: 4,
@@ -370,30 +514,30 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     elevation: 6,
-    shadowColor: '#000',
+    shadowColor: colors.black,
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.25,
     shadowRadius: 6,
   },
   fabText: {
     fontSize: 28,
-    color: '#fff',
+    color: colors.textOnAccent,
     fontWeight: '400',
     lineHeight: 30,
   },
   modalContainer: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
   },
   modalHeader: {
     paddingHorizontal: 16,
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: colors.border,
   },
   modalTitle: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#111',
+    color: colors.textPrimary,
   },
 })

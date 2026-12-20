@@ -15,6 +15,7 @@ import {
   chipA11yLabel,
   chipBalanceLabel,
   emptyTasksCopy,
+  categoryKey,
   filterTasks,
   parseSegment,
   resolveMemberFilter,
@@ -23,9 +24,22 @@ import {
   type TaskFilter,
   type TasksSegment,
 } from '../../../lib/tasks-segment';
-import { useAppTheme, MIN_TAP_TARGET } from '../../../theme';
+import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../../theme';
 import { TaskCard, TASK_CARD_SHADOW_BLEED } from '../../../components/tasks/TaskCard';
+import { MemberProgress } from '../../../components/tasks/MemberProgress';
+import { TasksWallView } from '../../../components/tasks/TasksWallView';
+import { memberProgress } from '../../../lib/task-progress';
+import { useHouseholdToday } from '../../../hooks/useHouseholdToday';
+import { MarkDoneForSheet } from '../../../components/tasks/MarkDoneForSheet';
 import { TaskForm } from '../../../components/tasks/TaskForm';
+import { TaskGroupHeader } from '../../../components/tasks/TaskGroupHeader';
+import { useCollapsedTaskGroups } from '../../../hooks/useCollapsedTaskGroups';
+import {
+  buildTaskListRows,
+  groupTasksByCategory,
+  categoryFilterOptions,
+  type TaskListRow,
+} from '../../../lib/tasks-group';
 import type { TaskWithCompletions } from '../../../hooks/queries/useTasksQuery';
 
 /** Minimum task card width; more columns appear as the screen widens. */
@@ -35,9 +49,10 @@ const COLUMN_GAP = 12;
 
 export default function TasksScreen() {
   const { data: tasks, isLoading, refetch } = useTasksQuery();
-  const { currentMember, members } = useHousehold();
+  const { household, currentMember, members, timezone } = useHousehold();
   const { data: balances } = useStarBalances();
   const { accent, colors } = useAppTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
   const [filterState, setFilterState] = useState<{ filter: TaskFilter; memberId: string | null }>({
     filter: 'all',
     memberId: null,
@@ -49,10 +64,15 @@ export default function TasksScreen() {
   // works again later.
   const router = useRouter();
   const { segment: segmentParam } = useLocalSearchParams<{ segment?: string }>();
+  // Wall display (issue #166): a full-screen board over the list. The list
+  // stays mounted underneath (hidden), so its filters and scroll survive.
+  const [wall, setWall] = useState(false);
   const [segment, setSegment] = useState<TasksSegment>(() => parseSegment(segmentParam));
   useEffect(() => {
     if (segmentParam === undefined) return;
     setSegment(parseSegment(segmentParam));
+    // A deep link to a segment leaves the wall display (it sits over both).
+    setWall(false);
     router.setParams({ segment: undefined });
   }, [segmentParam, router]);
   const memberFilter = resolveMemberFilter(filterState.memberId, members.map((m) => m.id));
@@ -63,12 +83,22 @@ export default function TasksScreen() {
   );
   const [showForm, setShowForm] = useState(false);
   const [editingTask, setEditingTask] = useState<TaskWithCompletions | null>(null);
+  // The task "Mark done for…" is open for (issue #202); null while closed. Only
+  // the id is kept: the sheet reads the live task from the query, so a
+  // completion made meanwhile (another device) shows as done in its list.
+  const [markDone, setMarkDone] = useState<{ taskId: string; preselectId: string | null } | null>(null);
+  const markDoneTask = useMemo(
+    () => (markDone ? tasks?.find((t) => t.id === markDone.taskId) ?? null : null),
+    [markDone, tasks]
+  );
 
   // Grid sizing from the screen's measured width (correct in Split View and
   // Slide Over), mirroring useContentStyle('wide'): capped, then side-padded.
   const [width, onLayout] = useLayoutWidth();
   const contentStyle = useContentStyle('wide');
   const padding = sidePadding(breakpoint(width));
+  // On a phone-width screen the segmented control leaves no room for a label: the Wall button is icon-only.
+  const compact = breakpoint(width) === 'compact';
   const innerWidth = Math.min(width, maxContentWidth('wide')) - padding * 2;
   const cols = getColumns(innerWidth, MIN_CARD_WIDTH, 4, COLUMN_GAP);
   // TaskCard keeps TASK_CARD_SHADOW_BLEED of margin per side so its shadow is
@@ -80,17 +110,43 @@ export default function TasksScreen() {
   const cellWidth =
     cols > 1 ? (innerWidth - COLUMN_GAP * (cols - 1)) / cols + bleed * 2 : undefined;
 
-  // Collect unique categories from tasks
-  const categories = useMemo(() => {
-    if (!tasks) return [];
-    const cats = new Set(tasks.map((t) => t.category).filter(Boolean));
-    return Array.from(cats) as string[];
-  }, [tasks]);
+  // Filter chips come from the same grouping as the sections (trimmed,
+  // case-insensitive), so a chip and its section always match.
+  const categories = useMemo(() => (tasks ? categoryFilterOptions(tasks) : []), [tasks]);
 
+  // Active members only (soft-deleted ones are not in `members`): a task whose
+  // only members were removed filters as unassigned (issue #202).
+  const activeMemberIds = useMemo(() => members.map((m) => m.id), [members]);
   const filteredTasks = useMemo(
-    () => (tasks ? filterTasks(tasks, activeFilters, currentMember?.id) : []),
-    [tasks, activeFilters, currentMember?.id]
+    () => (tasks ? filterTasks(tasks, activeFilters, currentMember?.id, activeMemberIds) : []),
+    [tasks, activeFilters, currentMember?.id, activeMemberIds]
   );
+
+  // Today's chores done out of assigned, per active member (lib/task-progress).
+  // The day key re-renders the strip at each household midnight, before the
+  // refetch lands, so yesterday's ticks never show as today's.
+  const todayKey = useHouseholdToday();
+  const progress = useMemo(
+    () => memberProgress(tasks ?? [], members, timezone),
+    // todayKey is the clock: it changes when the household day does.
+    [tasks, members, timezone, todayKey]
+  );
+
+  // Sections by category. Counts use the same rule as the cards: the current
+  // member's view of completion (lib/tasks-segment completionState), never the
+  // member filter, so a header's done count equals the cards shown done.
+  const groups = useMemo(
+    () => groupTasksByCategory(filteredTasks, currentMember?.id, activeMemberIds),
+    [filteredTasks, currentMember?.id, activeMemberIds]
+  );
+  // Group keys of every task (not the filtered list): stored collapsed keys of
+  // categories nobody uses any more are pruned against this.
+  const allGroupKeys = useMemo(
+    () => (tasks ? new Set(tasks.map((t) => categoryKey(t.category))) : null),
+    [tasks]
+  );
+  const { collapsed, toggle: toggleGroup } = useCollapsedTaskGroups(household?.id, allGroupKeys);
+  const listRows = useMemo(() => buildTaskListRows(groups, collapsed, cols), [groups, collapsed, cols]);
 
   // Stable identities: TaskCard is memoised, so a fresh arrow here would
   // re-render every row on each filter change and on the 60s clock tick.
@@ -99,24 +155,43 @@ export default function TasksScreen() {
     setShowForm(true);
   }, []);
 
+  const handleMarkDoneFor = useCallback(
+    (task: TaskWithCompletions, preselectId?: string | null) => setMarkDone({ taskId: task.id, preselectId: preselectId ?? null }),
+    []
+  );
+  const handleCloseMarkDoneFor = useCallback(() => setMarkDone(null), []);
+  const exitWall = useCallback(() => setWall(false), []);
+
   const handleCloseForm = useCallback(() => {
     setShowForm(false);
     setEditingTask(null);
   }, []);
 
-  const columnWrapperStyle = useMemo(() => ({ gap: COLUMN_GAP - bleed * 2 }), [bleed]);
+  const rowStyle = useMemo(() => ({ flexDirection: 'row' as const, gap: COLUMN_GAP - bleed * 2 }), [bleed]);
+  const headerStyle = useMemo(() => ({ marginHorizontal: bleed }), [bleed]);
 
-  // Fixed-width cells so a lone card in the last row keeps its column width.
+  // A header per section, then its cards in rows of `cols`. Fixed-width cells
+  // so a lone card in the last row keeps its column width.
   const renderItem = useCallback(
-    ({ item }: { item: TaskWithCompletions }) =>
-      cellWidth === undefined ? (
-        <TaskCard task={item} onEdit={handleEdit} />
-      ) : (
-        <View style={{ width: cellWidth }}>
-          <TaskCard task={item} onEdit={handleEdit} />
+    ({ item }: { item: TaskListRow<TaskWithCompletions> }) => {
+      if (item.type === 'header') {
+        return (
+          <View style={headerStyle}>
+            <TaskGroupHeader group={item.group} collapsed={item.collapsed} onToggle={toggleGroup} />
+          </View>
+        );
+      }
+      return (
+        <View style={rowStyle}>
+          {item.tasks.map((task) => (
+            <View key={task.id} style={cellWidth === undefined ? styles.singleCell : { width: cellWidth }}>
+              <TaskCard task={task} onEdit={handleEdit} onMarkDoneFor={handleMarkDoneFor} />
+            </View>
+          ))}
         </View>
-      ),
-    [handleEdit, cellWidth]
+      );
+    },
+    [handleEdit, handleMarkDoneFor, cellWidth, rowStyle, headerStyle, toggleGroup, styles.singleCell]
   );
 
   const renderEmpty = () => {
@@ -132,6 +207,11 @@ export default function TasksScreen() {
   return (
     <SafeAreaView style={{flex: 1}} edges={['top']}>
     <View style={styles.container} onLayout={onLayout}>
+      <View
+        style={wall ? styles.hidden : styles.body}
+        accessibilityElementsHidden={wall}
+        importantForAccessibility={wall ? 'no-hide-descendants' : 'auto'}
+      >
       {/* Segmented control: Tasks | Rewards. */}
       <View style={[styles.segmentWrap, { paddingHorizontal: padding }]}>
         <View style={styles.segmented} accessibilityRole="tablist">
@@ -151,6 +231,18 @@ export default function TasksScreen() {
             );
           })}
         </View>
+        {segment === 'tasks' && (
+          <TouchableOpacity
+            style={[styles.wallButton, compact && styles.wallButtonCompact]}
+            onPress={() => setWall(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Wall display"
+            accessibilityHint="Shows every member's chores in large columns"
+          >
+            <Ionicons name="grid-outline" size={20} color={colors.textPrimary} />
+            {!compact && <Text style={styles.wallButtonText}>Wall display</Text>}
+          </TouchableOpacity>
+        )}
       </View>
 
       {/* Star balances: tap a member to show only their tasks (Tasks segment). */}
@@ -218,6 +310,8 @@ export default function TasksScreen() {
         accessibilityElementsHidden={segment !== 'tasks'}
         importantForAccessibility={segment === 'tasks' ? 'auto' : 'no-hide-descendants'}
       >
+      <MemberProgress progress={progress} paddingHorizontal={padding} />
+
       {/* Filter bar: scrolls sideways when the categories outgrow the width. */}
       <View style={styles.filterBarWrap}>
         <ScrollView
@@ -259,15 +353,12 @@ export default function TasksScreen() {
         </ScrollView>
       </View>
 
-      {/* numColumns cannot change on a mounted FlatList: key={cols} remounts it. */}
+      {/* One column of rows: headers and card rows (the grid is built in buildTaskListRows). */}
       <FlatList
-        key={`cols-${cols}`}
-        data={filteredTasks}
+        data={listRows}
         renderItem={renderItem}
-        numColumns={cols}
-        columnWrapperStyle={cols > 1 ? columnWrapperStyle : undefined}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={[contentStyle, listPadding, filteredTasks.length === 0 ? styles.emptyContainer : styles.listContent]}
+        keyExtractor={(item) => item.key}
+        contentContainerStyle={[contentStyle, listPadding, listRows.length === 0 ? styles.emptyContainer : styles.listContent]}
         ListEmptyComponent={isLoading ? null : renderEmpty}
         refreshControl={<RefreshControl refreshing={isLoading} onRefresh={refetch} />}
       />
@@ -282,17 +373,21 @@ export default function TasksScreen() {
         <Text style={[styles.fabText, { color: colors.textOnAccent }]}>+</Text>
       </TouchableOpacity>
       </View>
+      </View>
+
+      {wall && <TasksWallView tasks={tasks ?? []} onExit={exitWall} onMarkDoneFor={handleMarkDoneFor} />}
 
       <TaskForm visible={showForm} onClose={handleCloseForm} editTask={editingTask} />
+      <MarkDoneForSheet task={markDoneTask} preselectId={markDone?.preselectId} onClose={handleCloseMarkDoneFor} />
     </View>
     </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F8F9FA',
+    backgroundColor: colors.background,
   },
   body: {
     flex: 1,
@@ -301,13 +396,37 @@ const styles = StyleSheet.create({
     display: 'none',
   },
   segmentWrap: {
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     paddingTop: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  wallButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: MIN_TAP_TARGET,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    backgroundColor: colors.surfaceSecondary,
+  },
+  wallButtonCompact: {
+    paddingHorizontal: 0,
+    width: MIN_TAP_TARGET,
+    justifyContent: 'center',
+  },
+  wallButtonText: {
+    fontSize: 15,
+    fontWeight: '600',
+    color: colors.textPrimary,
   },
   segmented: {
+    flexShrink: 1,
     flexDirection: 'row',
     alignSelf: 'flex-start',
-    backgroundColor: '#F0F0F0',
+    backgroundColor: colors.surfaceSecondary,
     borderRadius: 12,
     padding: 3,
     gap: 3,
@@ -322,15 +441,15 @@ const styles = StyleSheet.create({
   },
   segmentText: {
     fontSize: 15,
-    color: '#666',
+    color: colors.textSecondary,
     fontWeight: '500',
   },
   segmentTextActive: {
-    color: '#FFF',
+    color: colors.textOnAccent,
     fontWeight: '700',
   },
   chipsWrap: {
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
   },
   chipsBar: {
     flexDirection: 'row',
@@ -345,8 +464,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     borderRadius: 22,
     borderWidth: 1.5,
-    borderColor: '#E0E0E0',
-    backgroundColor: '#FAFAFA',
+    borderColor: colors.border,
+    backgroundColor: colors.background,
   },
   chipDot: {
     width: 12,
@@ -355,18 +474,18 @@ const styles = StyleSheet.create({
   },
   chipName: {
     fontSize: 14,
-    color: '#333',
+    color: colors.textPrimary,
     maxWidth: 140,
   },
   chipStars: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#92400E',
+    color: colors.goldText,
   },
   filterBarWrap: {
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderBottomWidth: 1,
-    borderBottomColor: '#E0E0E0',
+    borderBottomColor: colors.border,
   },
   filterBar: {
     flexDirection: 'row',
@@ -377,17 +496,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 6,
     borderRadius: 16,
-    backgroundColor: '#F0F0F0',
+    backgroundColor: colors.surfaceSecondary,
     minHeight: 44,
     justifyContent: 'center',
   },
   filterText: {
     fontSize: 14,
-    color: '#666',
+    color: colors.textSecondary,
   },
   filterTextActive: {
-    color: '#FFF',
+    color: colors.textOnAccent,
     fontWeight: '600',
+  },
+  singleCell: {
+    flex: 1,
   },
   listContent: {
     paddingTop: 8,
@@ -406,11 +528,11 @@ const styles = StyleSheet.create({
   emptyText: {
     fontSize: 18,
     fontWeight: '600',
-    color: '#999',
+    color: colors.textTertiary,
   },
   emptySubtext: {
     fontSize: 14,
-    color: '#BBB',
+    color: colors.textTertiary,
     marginTop: 4,
   },
   fab: {
@@ -422,7 +544,7 @@ const styles = StyleSheet.create({
     borderRadius: 28,
     justifyContent: 'center',
     alignItems: 'center',
-    shadowColor: '#000',
+    shadowColor: colors.black,
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.25,
     shadowRadius: 5,
@@ -430,7 +552,7 @@ const styles = StyleSheet.create({
   },
   fabText: {
     fontSize: 28,
-    color: '#FFF',
+    color: colors.textOnAccent,
     fontWeight: '300',
     marginTop: -2,
   },

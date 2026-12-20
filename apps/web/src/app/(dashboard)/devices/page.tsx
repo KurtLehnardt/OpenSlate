@@ -3,6 +3,7 @@ import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { cookies } from 'next/headers'
 import { DeviceManagement } from '@/components/devices/device-management'
+import { DEVICE_LIST_COLUMNS } from '@/lib/device-list'
 
 export default async function DevicesPage() {
   const supabase = await createClient()
@@ -39,9 +40,11 @@ export default async function DevicesPage() {
   }
 
   // Fetch devices
+  // Never '*': the rows go to a client component, and '*' includes each
+  // display's device_token.
   const { data: devices } = await admin
     .from('device_links')
-    .select('*')
+    .select(DEVICE_LIST_COLUMNS)
     .eq('household_id', member.household_id)
     .not('linked_at', 'is', null)
     .order('created_at', { ascending: false })

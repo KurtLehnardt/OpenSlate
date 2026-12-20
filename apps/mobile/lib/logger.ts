@@ -3,7 +3,8 @@
  *
  * Exists so that failure paths that used to be swallowed by bare `catch {}`
  * have somewhere to go. In development this writes to the Metro console; in
- * production it is the single place to wire up Sentry/PostHog later.
+ * production it is the single place to wire up a crash reporter later; the
+ * privacy policy must change first.
  */
 
 type LogContext = Record<string, unknown>

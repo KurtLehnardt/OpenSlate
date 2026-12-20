@@ -29,6 +29,8 @@ interface ChipSelectProps {
   groupLabel?: string;
   /** Show the trailing '+' chip (default true). Off for filter rows that only pick existing chips. */
   allowAdd?: boolean;
+  /** Read-only: chips cannot be pressed and VoiceOver announces them as dimmed (unavailable). */
+  disabled?: boolean;
 }
 
 const ERRORS = {
@@ -49,8 +51,9 @@ export function ChipSelect({
   addLabel,
   groupLabel,
   allowAdd = true,
+  disabled = false,
 }: ChipSelectProps) {
-  const { accent, colors } = useAppTheme();
+  const { accent, colors, isDark } = useAppTheme();
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -101,9 +104,10 @@ export function ChipSelect({
                 isSelected && { backgroundColor: accent, borderColor: accent },
               ]}
               onPress={() => onChange(toggleOption(selected, option, multi))}
+              disabled={disabled}
               accessibilityRole="button"
               accessibilityLabel={groupLabel ? `${groupLabel} ${option}` : option}
-              accessibilityState={{ selected: isSelected }}
+              accessibilityState={{ selected: isSelected, disabled }}
             >
               <Text
                 style={[
@@ -117,7 +121,7 @@ export function ChipSelect({
             </TouchableOpacity>
           );
         })}
-        {allowAdd && !adding && (
+        {allowAdd && !adding && !disabled && (
           <TouchableOpacity
             style={[styles.chip, styles.addChip, { borderColor: accent }]}
             onPress={() => setAdding(true)}
@@ -134,14 +138,19 @@ export function ChipSelect({
           <TextInput
             style={[
               styles.input,
-              { backgroundColor: colors.surface, borderColor: error ? colors.danger : colors.borderInput },
+              {
+                backgroundColor: colors.surface,
+                borderColor: error ? colors.danger : colors.borderInput,
+                color: colors.textPrimary,
+              },
             ]}
             value={draft}
             onChangeText={changeDraft}
             onSubmitEditing={submit}
             submitBehavior="submit"
             placeholder={addLabel}
-            placeholderTextColor={colors.textTertiary}
+            placeholderTextColor={colors.placeholder}
+            keyboardAppearance={isDark ? 'dark' : 'light'}
             accessibilityLabel={addLabel}
             maxLength={MAX_OPTION_LENGTH + 10}
             returnKeyType="done"
@@ -167,7 +176,7 @@ export function ChipSelect({
         </View>
       )}
       {adding && error && (
-        <Text style={[styles.error, { color: colors.danger }]} accessibilityRole="alert">
+        <Text style={[styles.error, { color: colors.dangerText }]} accessibilityRole="alert">
           {error}
         </Text>
       )}

@@ -5,13 +5,15 @@ import {
   TouchableOpacity,
   StyleSheet,
   Animated,
-  PanResponder,
   useWindowDimensions,
   type LayoutChangeEvent,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
-import { useAppTheme } from '../../theme'
+import { useAppTheme, readableOnLoose, type Palette } from '../../theme'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
+import { useReduceMotion } from '../../hooks/useReduceMotion'
+import { usePeriodSwipe } from '../../hooks/usePeriodSwipe'
+import { PERIOD_ACTIONS } from '../../lib/calendar-swipe'
 import { usePaneWidth } from '../layout/PaneWidthContext'
 import {
   calendarFontSize,
@@ -23,9 +25,9 @@ import {
   monthRowMinHeight,
   toHouseholdDate as toHouseholdDateIn,
 } from '../../lib/calendar-layout'
+import { resolveEventColor } from '../../lib/event-colors'
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
-const SWIPE_THRESHOLD = 50
 /** Horizontal padding of the grid (8pt each side). */
 const GRID_PADDING = 16
 
@@ -48,6 +50,8 @@ interface CalendarEvent {
   color_override?: string
   members?: { name: string; color: string } | null
   isSynced?: boolean
+  /** The device calendar an external event comes from, named in its VoiceOver label. */
+  sourceName?: string
 }
 
 interface MonthViewProps {
@@ -110,7 +114,7 @@ function formatDateLabel(date: Date, eventCount: number): string {
 }
 
 function getEventColor(event: CalendarEvent, fallback: string): string {
-  return event.color_override || event.members?.color || fallback
+  return resolveEventColor(event, fallback)
 }
 
 export default function MonthView({
@@ -141,6 +145,7 @@ export default function MonthView({
     setGridHeight((prev) => (prev === h ? prev : h))
   }, [])
   const { accent, colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
   const translateX = useRef(new Animated.Value(0)).current
 
   const year = currentMonth.getFullYear()
@@ -165,8 +170,14 @@ export default function MonthView({
     [toHouseholdDate]
   )
 
+  const reduceMotion = useReduceMotion()
   const navigateMonth = useCallback(
     (delta: number) => {
+      // Reduce Motion: change the month at once instead of sliding the grid.
+      if (reduceMotion) {
+        onMonthChange(new Date(year, month + delta, 1))
+        return
+      }
       const direction = delta > 0 ? -containerWidth : containerWidth
       Animated.timing(translateX, {
         toValue: direction,
@@ -178,23 +189,10 @@ export default function MonthView({
         translateX.setValue(0)
       })
     },
-    [year, month, onMonthChange, translateX, containerWidth]
+    [year, month, onMonthChange, translateX, containerWidth, reduceMotion]
   )
 
-  const panResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onMoveShouldSetPanResponder: (_, gs) => Math.abs(gs.dx) > 10,
-        onPanResponderRelease: (_, gs) => {
-          if (gs.dx < -SWIPE_THRESHOLD) {
-            navigateMonth(1)
-          } else if (gs.dx > SWIPE_THRESHOLD) {
-            navigateMonth(-1)
-          }
-        },
-      }),
-    [navigateMonth]
-  )
+  const swipe = usePeriodSwipe(navigateMonth)
 
   /** Events with household-local start/end resolved once. */
   const resolved = useMemo(
@@ -384,7 +382,13 @@ export default function MonthView({
         >
           <Ionicons name="chevron-back" size={22} color={accent} />
         </TouchableOpacity>
-        <Text style={styles.monthTitle} accessibilityRole="header">
+        <Text
+          style={styles.monthTitle}
+          accessible
+          accessibilityRole="header"
+          accessibilityActions={PERIOD_ACTIONS.map((a) => ({ ...a }))}
+          onAccessibilityAction={swipe.accessibilityAction}
+        >
           {formatMonthYear(currentMonth)}
         </Text>
         <TouchableOpacity
@@ -412,7 +416,7 @@ export default function MonthView({
         onLayout={onGridLayout}
       >
       <Animated.View
-        {...panResponder.panHandlers}
+        {...swipe.panHandlers}
         style={{ transform: [{ translateX }] }}
       >
         {rows.map((row, rowIndex) => (
@@ -441,11 +445,17 @@ export default function MonthView({
                     onPress={() => onSelectEvent?.(bar.event)}
                     disabled={!onSelectEvent}
                     accessibilityRole="button"
-                    accessibilityLabel={`${bar.event.title}, multi-day event${
+                    accessibilityLabel={`${bar.event.title}, multi-day event${bar.event.sourceName ? `, ${bar.event.sourceName}` : ''}${
                       bar.continuesBefore ? ', continued from previous week' : ''
                     }${bar.continuesAfter ? ', continues next week' : ''}`}
                   >
-                    <Text style={[styles.multiDayBarText, { fontSize: smallFont }]} numberOfLines={1}>
+                    <Text
+                      style={[
+                        styles.multiDayBarText,
+                        { fontSize: smallFont, color: readableOnLoose(getEventColor(bar.event, accent)) },
+                      ]}
+                      numberOfLines={1}
+                    >
                       {bar.continuesBefore ? `… ${bar.event.title}` : bar.event.title}
                     </Text>
                   </TouchableOpacity>
@@ -505,7 +515,13 @@ export default function MonthView({
                             { backgroundColor: getEventColor(event, accent) },
                           ]}
                         >
-                          <Text style={styles.titleChipText} numberOfLines={1}>
+                          <Text
+                            style={[
+                              styles.titleChipText,
+                              { color: readableOnLoose(getEventColor(event, accent)) },
+                            ]}
+                            numberOfLines={1}
+                          >
                             {event.title}
                           </Text>
                         </View>
@@ -540,10 +556,10 @@ export default function MonthView({
   )
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
   },
   header: {
     flexDirection: 'row',
@@ -561,7 +577,7 @@ const styles = StyleSheet.create({
   monthTitle: {
     fontSize: 18,
     fontWeight: '700',
-    color: '#111',
+    color: colors.textPrimary,
   },
   dayHeaders: {
     flexDirection: 'row',
@@ -575,7 +591,7 @@ const styles = StyleSheet.create({
   dayHeaderText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#666',
+    color: colors.textSecondary,
   },
   gridArea: {
     flex: 1,
@@ -608,7 +624,7 @@ const styles = StyleSheet.create({
   },
   multiDayBarText: {
     fontSize: 9,
-    color: '#fff',
+    color: colors.textOnAccent,
     fontWeight: '600',
   },
   dayCell: {
@@ -623,7 +639,7 @@ const styles = StyleSheet.create({
   dayNumber: {
     fontSize: 14,
     fontWeight: '500',
-    color: '#333',
+    color: colors.textPrimary,
   },
   dotContainer: {
     flexDirection: 'row',
@@ -642,7 +658,7 @@ const styles = StyleSheet.create({
   },
   titleChipText: {
     fontSize: 11,
-    color: '#fff',
+    color: colors.textOnAccent,
     fontWeight: '600',
   },
   eventDot: {
@@ -652,7 +668,7 @@ const styles = StyleSheet.create({
   },
   moreText: {
     fontSize: 9,
-    color: '#999',
+    color: colors.textTertiary,
     marginTop: 1,
   },
 })

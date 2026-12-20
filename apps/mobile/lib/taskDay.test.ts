@@ -90,3 +90,48 @@ describe('msUntilHouseholdMidnight', () => {
     expect(DAY_DEPENDENT_QUERY_KEYS).toContain('tasks')
   })
 })
+
+describe('recurring task across the household-day boundary (Denver, DST week)', () => {
+  // America/Denver: MDT (UTC-6) from 2026-03-08. Local midnight on Mar 10 is
+  // 2026-03-10T06:00:00Z, so a completion at 05:30Z is 23:30 on Mar 9.
+  const tz = 'America/Denver'
+  const lateMonday = '2026-03-10T05:30:00.000Z' // Mon Mar 9, 23:30 local
+  const earlyTuesday = '2026-03-10T06:30:00.000Z' // Tue Mar 10, 00:30 local
+
+  it('a completion just before local midnight is not "today" once the next day starts', async () => {
+    const { groupTasksByCategory } = await import('./tasks-group')
+    const task = (done: boolean) => ({
+      id: 't', category: 'Morning', assigned_member_id: 'm1', isCompletedToday: done,
+    })
+    const monday = new Date('2026-03-10T05:45:00.000Z') // 23:45 Mon local
+    const tuesday = new Date('2026-03-10T06:15:00.000Z') // 00:15 Tue local
+    expect(isCompletedToday([lateMonday], tz, monday)).toBe(true)
+    expect(isCompletedToday([lateMonday], tz, tuesday)).toBe(false)
+    const countAt = (now: Date, at: string) =>
+      groupTasksByCategory([task(isCompletedToday([at], tz, now))], 'm1')[0].done
+    expect(countAt(monday, lateMonday)).toBe(1)
+    expect(countAt(tuesday, lateMonday)).toBe(0)
+    // The same task done early on Tuesday counts on Tuesday, not on Monday night.
+    expect(countAt(tuesday, earlyTuesday)).toBe(1)
+    expect(countAt(monday, earlyTuesday)).toBe(0)
+  })
+
+  it('a shared recurring task resets per member at the boundary', async () => {
+    const { groupTasksByCategory } = await import('./tasks-group')
+    const byAt = (now: Date) =>
+      [['m1', lateMonday], ['m2', earlyTuesday]]
+        .filter(([, at]) => isCompletedToday([at], tz, now))
+        .map(([m]) => m)
+    const shared = (now: Date) => {
+      const by = byAt(now)
+      return { id: 's', category: 'Morning', assigned_member_id: 'm1', memberIds: ['m1', 'm2'], isCompletedToday: by.length > 0, completedTodayBy: by }
+    }
+    const monday = new Date('2026-03-10T05:45:00.000Z')
+    const tuesday = new Date('2026-03-10T06:15:00.000Z')
+    const late = new Date('2026-03-10T07:00:00.000Z')
+    expect(groupTasksByCategory([shared(monday)], 'm1')[0].done).toBe(1)
+    expect(groupTasksByCategory([shared(tuesday)], 'm1')[0].done).toBe(0)
+    expect(groupTasksByCategory([shared(late)], 'm2')[0].done).toBe(1)
+    expect(groupTasksByCategory([shared(late)], 'm1')[0].done).toBe(0)
+  })
+})

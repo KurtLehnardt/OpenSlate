@@ -18,14 +18,16 @@
  *   - Daily digest at prefs.task_digest_time in the household timezone, one
  *     per day of the window, listing only the tasks due that day (see
  *     tasksDueOn) and skipped on days with none.
- *   - Quiet hours: prefs.quiet_hours_start/end when both are set, else the
- *     household's sleep_start/sleep_end. A notification that would fire inside
- *     the window is pushed to the window's end. An event reminder whose pushed
+ *   - Quiet hours: prefs.quiet_hours_start/end, when both are set. They are
+ *     the only source: the household's sleep_start/sleep_end belong to display
+ *     sleep mode (#174) and never affect notifications. A notification that
+ *     would fire inside the window is pushed to the window's end. An event reminder whose pushed
  *     time would be after the event has started is dropped instead (a
  *     "starts in 15 minutes" alert after the start is noise).
  *   - All wall-clock handling goes through lib/wallclock with the explicit
  *     household timezone, so DST days come out right.
  */
+import { DEFAULT_TIME_FORMAT, formatHHmm, type TimeFormatPreference } from '../dates'
 import { parseWallClock, toWallClock } from '../wallclock'
 
 /** iOS caps pending local notifications at 64; stay below it. */
@@ -76,11 +78,6 @@ export interface PlannerPrefs {
   quiet_hours_end: string | null
 }
 
-export interface PlannerHousehold {
-  sleep_start: string | null
-  sleep_end: string | null
-}
-
 export type NotificationKind = 'event' | 'digest'
 
 export interface PlannedNotification {
@@ -105,10 +102,10 @@ export interface PlanInput {
   now: Date
   /** Household timezone (IANA). */
   tz: string
-  /** Household sleep window, used when the prefs set no quiet hours. */
-  household?: PlannerHousehold | null
   limit?: number
   windowDays?: number
+  /** How times in the notification text are written. Defaults to Automatic. */
+  timeFormat?: TimeFormatPreference
 }
 
 /** Prefs a fresh install behaves with (mirrors the notification_prefs defaults). */
@@ -140,13 +137,9 @@ export interface QuietWindow {
   end: number
 }
 
-/** Prefs override the household sleep window; incomplete or empty windows mean none. */
-export function resolveQuietWindow(prefs: PlannerPrefs, household?: PlannerHousehold | null): QuietWindow | null {
-  const fromPrefs = windowOf(prefs.quiet_hours_start, prefs.quiet_hours_end)
-  if (fromPrefs) return fromPrefs
-  // Only fall back when the prefs set no quiet hours at all.
-  if (prefs.quiet_hours_start || prefs.quiet_hours_end) return null
-  return windowOf(household?.sleep_start, household?.sleep_end)
+/** The quiet hours the notification prefs set; incomplete or empty windows mean none. Display sleep mode is not one. */
+export function resolveQuietWindow(prefs: PlannerPrefs): QuietWindow | null {
+  return windowOf(prefs.quiet_hours_start, prefs.quiet_hours_end)
 }
 
 function windowOf(a: string | null | undefined, b: string | null | undefined): QuietWindow | null {
@@ -195,15 +188,9 @@ function formatLead(minutes: number): string {
   return `Starts in ${Math.floor(minutes / 60)} h ${minutes % 60} min`
 }
 
-function formatClock(wall: string): string {
-  const h = Number(wall.slice(11, 13))
-  const mi = wall.slice(14, 16)
-  const suffix = h >= 12 ? 'PM' : 'AM'
-  return `${h % 12 === 0 ? 12 : h % 12}:${mi} ${suffix}`
-}
-
-function eventBody(ev: PlannerEvent, lead: number): string {
-  const when = ev.all_day ? 'All day today' : `${formatLead(lead)} (${formatClock(ev.start_time)})`
+function eventBody(ev: PlannerEvent, lead: number, timeFormat: TimeFormatPreference): string {
+  // start_time is a household wall-clock string ('YYYY-MM-DDTHH:mm:ss'); its time part is already local to the household.
+  const when = ev.all_day ? 'All day today' : `${formatLead(lead)} (${formatHHmm(ev.start_time.slice(11, 16), timeFormat)})`
   return ev.location ? `${when} - ${ev.location}` : when
 }
 
@@ -255,7 +242,7 @@ export function planNotifications(input: PlanInput): PlannedNotification[] {
   const windowDays = input.windowDays ?? DEFAULT_WINDOW_DAYS
   const nowMs = now.getTime()
   const endMs = nowMs + windowDays * DAY_MS
-  const quiet = resolveQuietWindow(prefs, input.household)
+  const quiet = resolveQuietWindow(prefs)
   const byId = new Map<string, PlannedNotification>()
 
   const inWindow = (d: Date) => d.getTime() > nowMs && d.getTime() <= endMs
@@ -287,7 +274,7 @@ export function planNotifications(input: PlanInput): PlannedNotification[] {
           id,
           fireAt: pushed,
           title: ev.title,
-          body: eventBody(ev, lead),
+          body: eventBody(ev, lead, input.timeFormat ?? DEFAULT_TIME_FORMAT),
           data: { kind: 'event', eventId: ev.id, url: `/event/${ev.id}` },
         })
       } catch {

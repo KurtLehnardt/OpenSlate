@@ -50,8 +50,12 @@ A SHARED FAMILY CALENDAR
 See the week in whichever view fits: month, week, day, or a running agenda. Add
 an event in a few taps, give it to a family member, and it appears in their
 colour on everyone's phone straight away. All-day events, events that run past
-midnight, and events pulled in from a calendar you have already connected on
-the web all show up in the same place.
+midnight, and events from calendars you subscribe to (a school, team or Google Calendar link,
+which the app downloads straight from the address you paste and only reads) all
+show up in the same place.
+
+YOUR IPAD'S OWN CALENDARS
+Turn on the iCloud, Google, Outlook or Exchange calendars already set up on your iPad, give each one to a family member, and add or change events in them from OpenSlate. Calendar data is read and written on this device only. OpenSlate never sends it anywhere, and you choose which calendars it can see.
 
 CHORES THAT EARN STARS
 Set up the jobs that need doing, decide what each one is worth from one to five
@@ -90,9 +94,16 @@ chores, and lists to the whole house. This app is how everyone keeps it up to
 date from wherever they are. The wall display, external calendar sync, photos,
 and grocery ordering are set up from the OpenSlate web dashboard.
 
+LABS (OPTIONAL, OFF BY DEFAULT)
+Kroger grocery cart (iPad and iPhone only): connect your own Kroger developer app, search Kroger for
+the items on a shopping list, pick the products you want, and add them to your
+Kroger cart. When you tap Search, the item names on the list and your chosen
+store are sent from your device to Kroger. Your Kroger sign-in details stay on
+your device. OpenSlate never checks out for you.
+
 OpenSlate is free to use.
 
-Privacy policy: https://skylite.app/privacy
+Privacy policy: https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md
 Terms of service: https://skylite.app/terms
 ```
 
@@ -123,10 +134,10 @@ be confirmed without Console access):
 
 | Field | Required? | Value |
 |---|---|---|
-| Email address | **Mandatory** | `support@skylite.app` — must be monitored; Play surfaces it publicly on the listing |
+| Email address | **Mandatory** | Play requires one and shows it publicly. Set a monitored address in the Play Console only; the app no longer has a support email. In-app support: Settings > About > Report an issue, which opens a prefilled issue at `https://github.com/KurtLehnardt/OpenSlate/issues` |
 | Website | Optional, "highly recommended" | `https://skylite.app` |
 | Phone | Optional | leave blank unless a line is actually answered |
-| Privacy policy URL | **Mandatory** for this app | `https://skylite.app/privacy` |
+| Privacy policy URL | **Mandatory** for this app | `https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md` |
 
 OpenSlate handles accounts, personal names, email addresses, and household
 calendar content, so the privacy policy is not optional in practice. It must

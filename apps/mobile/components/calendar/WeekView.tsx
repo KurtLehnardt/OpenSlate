@@ -5,17 +5,20 @@ import {
   TouchableOpacity,
   ScrollView,
   StyleSheet,
-  PanResponder,
 } from 'react-native'
-import { useAppTheme } from '../../theme'
+import { Ionicons } from '@expo/vector-icons'
+import { useAppTheme, readableOnLoose, withAlpha, type Palette } from '../../theme'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { useLayoutWidth } from '../../hooks/useLayoutWidth'
 import { calendarFontSize, dayColumnWidth } from '../../lib/calendar-layout'
+import { useTimeFormat } from '../../hooks/useTimeFormat'
+import { usePeriodSwipe } from '../../hooks/usePeriodSwipe'
+import { PERIOD_ACTIONS } from '../../lib/calendar-swipe'
+import { resolveEventColor } from '../../lib/event-colors'
 
 const HOUR_HEIGHT = 60
 const TIME_GUTTER_WIDTH = 50
 const TOTAL_HEIGHT = HOUR_HEIGHT * 24
-const SWIPE_THRESHOLD = 50
 const MINUTES_PER_DAY = 24 * 60
 const MIN_BLOCK_HEIGHT = 20
 const CHIP_HIT_SLOP = { top: 12, bottom: 12, left: 6, right: 6 }
@@ -30,6 +33,8 @@ interface CalendarEvent {
   members?: { name: string; color: string } | null
   member_id?: string
   isSynced?: boolean
+  /** The device calendar an external event comes from, named in its VoiceOver label. */
+  sourceName?: string
 }
 
 interface WeekViewProps {
@@ -65,7 +70,7 @@ function isSameDay(a: Date, b: Date): boolean {
 }
 
 function getEventColor(event: CalendarEvent, fallback: string): string {
-  return event.color_override || event.members?.color || fallback
+  return resolveEventColor(event, fallback)
 }
 
 function formatShortDay(date: Date): string {
@@ -73,22 +78,15 @@ function formatShortDay(date: Date): string {
   return `${days[date.getDay()]} ${date.getDate()}`
 }
 
-function formatHour(hour: number): string {
-  if (hour === 0) return '12 AM'
-  if (hour === 12) return '12 PM'
-  return hour < 12 ? `${hour} AM` : `${hour - 12} PM`
-}
+const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
-function formatTimeRange(start: Date, end: Date | null): string {
-  const fmt = (d: Date) => {
-    const h = d.getHours()
-    const m = d.getMinutes()
-    const ampm = h < 12 ? 'AM' : 'PM'
-    const hour12 = h === 0 ? 12 : h > 12 ? h - 12 : h
-    return `${hour12}:${m.toString().padStart(2, '0')} ${ampm}`
-  }
-  if (!end) return fmt(start)
-  return `${fmt(start)} to ${fmt(end)}`
+/** "Dec 6 - Dec 12, 2026" for the days shown. */
+function formatWeekRange(days: Date[]): string {
+  const first = days[0]
+  const last = days[days.length - 1]
+  if (!first || !last) return ''
+  const short = (d: Date) => `${MONTH_ABBR[d.getMonth()]} ${d.getDate()}`
+  return `${short(first)} - ${short(last)}, ${last.getFullYear()}`
 }
 
 /** Resolve an event's end. Falls back to +1h, and never lets end precede start. */
@@ -145,6 +143,8 @@ export default function WeekView({
   const [containerWidth, onContainerLayout] = useLayoutWidth()
   const { breakpoint: bp } = useBreakpoint()
   const { accent, colors } = useAppTheme()
+  const timeFmt = useTimeFormat()
+  const styles = useMemo(() => makeStyles(colors), [colors])
   const dayColWidth = useMemo(
     () => dayColumnWidth(containerWidth, TIME_GUTTER_WIDTH),
     [containerWidth]
@@ -190,17 +190,7 @@ export default function WeekView({
     [currentWeekStart, onWeekChange]
   )
 
-  const panResponder = useMemo(
-    () =>
-      PanResponder.create({
-        onMoveShouldSetPanResponder: (_, gs) => Math.abs(gs.dx) > 15,
-        onPanResponderRelease: (_, gs) => {
-          if (gs.dx < -SWIPE_THRESHOLD) navigateWeek(1)
-          else if (gs.dx > SWIPE_THRESHOLD) navigateWeek(-1)
-        },
-      }),
-    [navigateWeek]
-  )
+  const swipe = usePeriodSwipe(navigateWeek)
 
   /**
    * Bucket events per day, clipping each timed event to that day's bounds.
@@ -297,7 +287,36 @@ export default function WeekView({
   )
 
   return (
-    <View style={styles.container} onLayout={onContainerLayout} {...panResponder.panHandlers}>
+    <View style={styles.container} onLayout={onContainerLayout} {...swipe.panHandlers}>
+      {/* Week navigation: the accessible alternative to swiping */}
+      <View style={styles.weekNav}>
+        <TouchableOpacity
+          onPress={() => navigateWeek(-1)}
+          style={styles.navButton}
+          accessibilityLabel="Previous week"
+          accessibilityRole="button"
+        >
+          <Ionicons name="chevron-back" size={22} color={accent} />
+        </TouchableOpacity>
+        <Text
+          style={styles.weekNavText}
+          accessible
+          accessibilityRole="header"
+          accessibilityActions={PERIOD_ACTIONS.map((a) => ({ ...a }))}
+          onAccessibilityAction={swipe.accessibilityAction}
+        >
+          {formatWeekRange(weekDays)}
+        </Text>
+        <TouchableOpacity
+          onPress={() => navigateWeek(1)}
+          style={styles.navButton}
+          accessibilityLabel="Next week"
+          accessibilityRole="button"
+        >
+          <Ionicons name="chevron-forward" size={22} color={accent} />
+        </TouchableOpacity>
+      </View>
+
       {/* Day column headers */}
       <View style={styles.headerRow}>
         <View style={styles.timeGutterHeader} />
@@ -333,10 +352,16 @@ export default function WeekView({
                     styles.allDayChip,
                     { backgroundColor: getEventColor(event, accent) },
                   ]}
-                  accessibilityLabel={`${event.title}, all day`}
+                  accessibilityLabel={`${event.title}, all day${event.sourceName ? `, ${event.sourceName}` : ''}`}
                   accessibilityRole="button"
                 >
-                  <Text style={[styles.allDayChipText, { fontSize: labelFont }]} numberOfLines={1}>
+                  <Text
+                    style={[
+                      styles.allDayChipText,
+                      { fontSize: labelFont, color: readableOnLoose(getEventColor(event, accent)) },
+                    ]}
+                    numberOfLines={1}
+                  >
                     {event.title}
                   </Text>
                 </TouchableOpacity>
@@ -353,7 +378,7 @@ export default function WeekView({
           {Array.from({ length: 24 }, (_, hour) => (
             <View key={hour} style={[styles.hourRow, { top: hour * HOUR_HEIGHT }]}>
               <View style={styles.timeGutter}>
-                <Text style={[styles.hourLabel, { fontSize: labelFont }]}>{formatHour(hour)}</Text>
+                <Text style={[styles.hourLabel, { fontSize: labelFont }]}>{timeFmt.formatHour(hour)}</Text>
               </View>
               <View style={styles.hourLine} />
             </View>
@@ -368,7 +393,7 @@ export default function WeekView({
                     key={hour}
                     style={[styles.hourSlot, { top: hour * HOUR_HEIGHT }]}
                     onPress={() => handleTimeSlotPress(dayIndex, hour)}
-                    accessibilityLabel={`Create event on ${formatShortDay(weekDays[dayIndex])} at ${formatHour(hour)}`}
+                    accessibilityLabel={`Create event on ${formatShortDay(weekDays[dayIndex])} at ${timeFmt.formatHour(hour)}`}
                     accessibilityRole="button"
                   />
                 ))}
@@ -386,6 +411,8 @@ export default function WeekView({
               const start = new Date(event.start_time)
               const end = event.end_time ? new Date(event.end_time) : null
               const memberName = event.members?.name || ''
+              const eventColor = getEventColor(event, accent)
+              const onEvent = readableOnLoose(eventColor)
               const continuation = continuesBefore
                 ? ', continued from previous day'
                 : continuesAfter
@@ -402,7 +429,7 @@ export default function WeekView({
                       left,
                       width: colWidth - 2,
                       height,
-                      backgroundColor: getEventColor(event, accent),
+                      backgroundColor: eventColor,
                     },
                     // Square off the edge that runs into the day boundary so the
                     // block reads as continuing rather than ending there.
@@ -410,15 +437,21 @@ export default function WeekView({
                     continuesAfter && styles.continuesAfter,
                   ]}
                   onPress={() => onSelectEvent(event)}
-                  accessibilityLabel={`${event.title}, ${formatTimeRange(start, end)}${memberName ? `, ${memberName}` : ''}${continuation}`}
+                  accessibilityLabel={`${event.title}, ${timeFmt.formatTimeRange(start, end, { separator: ' to ' })}${memberName ? `, ${memberName}` : ''}${event.sourceName ? `, ${event.sourceName}` : ''}${continuation}`}
                   accessibilityRole="button"
                 >
-                  <Text style={styles.eventBlockTitle} numberOfLines={1}>
+                  <Text style={[styles.eventBlockTitle, { color: onEvent }]} numberOfLines={1}>
                     {continuesBefore ? `… ${event.title}` : event.title}
                   </Text>
                   {height > minHeightForTime && (
-                    <Text style={[styles.eventBlockTime, { fontSize: smallFont }]} numberOfLines={1}>
-                      {formatTimeRange(start, end)}
+                    <Text
+                      style={[
+                        styles.eventBlockTime,
+                        { fontSize: smallFont, color: withAlpha(onEvent, 0.85) },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {timeFmt.formatTimeRange(start, end, { separator: ' to ' })}
                     </Text>
                   )}
                 </TouchableOpacity>
@@ -449,15 +482,34 @@ export default function WeekView({
   )
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: colors.surface,
+  },
+  weekNav: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  navButton: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  weekNavText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: colors.textPrimary,
   },
   headerRow: {
     flexDirection: 'row',
     borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: colors.border,
   },
   timeGutterHeader: {
     width: TIME_GUTTER_WIDTH,
@@ -473,18 +525,18 @@ const styles = StyleSheet.create({
   dayHeaderText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#666',
+    color: colors.textSecondary,
   },
   allDayRow: {
     flexDirection: 'row',
     borderBottomWidth: 1,
-    borderBottomColor: '#E5E7EB',
+    borderBottomColor: colors.border,
     minHeight: 32,
     paddingVertical: 2,
   },
   allDayLabel: {
     fontSize: 10,
-    color: '#999',
+    color: colors.textTertiary,
   },
   allDayCol: {
     flex: 1,
@@ -500,7 +552,6 @@ const styles = StyleSheet.create({
   },
   allDayChipText: {
     fontSize: 10,
-    color: '#fff',
     fontWeight: '600',
   },
   scrollArea: {
@@ -523,13 +574,13 @@ const styles = StyleSheet.create({
   },
   hourLabel: {
     fontSize: 10,
-    color: '#999',
+    color: colors.textTertiary,
     marginTop: -6,
   },
   hourLine: {
     flex: 1,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#E5E7EB',
+    borderTopColor: colors.border,
   },
   dayColumnsContainer: {
     position: 'absolute',
@@ -543,7 +594,7 @@ const styles = StyleSheet.create({
     top: 0,
     bottom: 0,
     borderLeftWidth: StyleSheet.hairlineWidth,
-    borderLeftColor: '#F3F4F6',
+    borderLeftColor: colors.borderLight,
   },
   hourSlot: {
     position: 'absolute',
@@ -557,7 +608,7 @@ const styles = StyleSheet.create({
     padding: 4,
     overflow: 'hidden',
     borderLeftWidth: 3,
-    borderLeftColor: 'rgba(0,0,0,0.15)',
+    borderLeftColor: withAlpha(colors.black, 0.15),
   },
   continuesBefore: {
     borderTopLeftRadius: 0,
@@ -570,11 +621,9 @@ const styles = StyleSheet.create({
   eventBlockTitle: {
     fontSize: 11,
     fontWeight: '600',
-    color: '#fff',
   },
   eventBlockTime: {
     fontSize: 9,
-    color: 'rgba(255,255,255,0.85)',
     marginTop: 1,
   },
   currentTimeLine: {
@@ -587,12 +636,12 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: '#EF4444',
+    backgroundColor: colors.currentTime,
     marginLeft: -4,
   },
   currentTimeBar: {
     flex: 1,
     height: 2,
-    backgroundColor: '#EF4444',
+    backgroundColor: colors.currentTime,
   },
 })

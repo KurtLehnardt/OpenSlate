@@ -112,3 +112,51 @@ export function contrastRatio(a: string, b: string): number {
   const lo = Math.min(la, lb)
   return (hi + 0.05) / (lo + 0.05)
 }
+
+/** Near-black ink (dark enough that white-or-ink always reaches 4.5:1 on any fill) used for text on light fills, and white for text on dark ones. */
+export const INK_DARK = '#050505'
+export const INK_LIGHT = '#FFFFFF'
+
+/**
+ * The readable text color (white or near-black) for text drawn on `bg`.
+ * Use it for fills that are data rather than theme (member colors, reward
+ * colors), where no fixed token can know the background.
+ */
+export function readableOn(bg: string, light: string = INK_LIGHT, dark: string = INK_DARK): string {
+  return contrastRatio(light, bg) >= contrastRatio(dark, bg) ? light : dark
+}
+
+/**
+ * Same as `readableOn` but for a color the user stored, which may be missing or
+ * malformed. Anything that is not #RRGGBB falls back to `fallback`.
+ */
+export function readableOnLoose(bg: string | null | undefined, fallback: string = INK_LIGHT): string {
+  return typeof bg === 'string' && /^#[0-9a-f]{6}$/i.test(bg.trim()) ? readableOn(bg.trim()) : fallback
+}
+
+/** `#RRGGBB` with an alpha, as an rgba() string React Native accepts. */
+export function withAlpha(hex: string, alpha: number): string {
+  const { r, g, b } = hexToRgba(hex)
+  return `rgba(${r},${g},${b},${clamp01(alpha)})`
+}
+
+/**
+ * Nudge `fg` toward black (`'darken'`) or white (`'lighten'`) until it reaches
+ * `min` contrast against every color in `against`. Returns `fg` untouched when
+ * it already passes, so themes that are already readable keep their exact color.
+ */
+export function ensureContrast(
+  fg: string,
+  against: readonly string[],
+  min: number,
+  direction: 'darken' | 'lighten',
+): string {
+  const target = direction === 'darken' ? '#000000' : '#FFFFFF'
+  const ok = (c: string) => against.every((bg) => contrastRatio(c, bg) >= min)
+  if (ok(fg)) return fg
+  for (let step = 1; step <= 100; step++) {
+    const candidate = mixHex(fg, target, step / 100)
+    if (ok(candidate)) return candidate
+  }
+  return target
+}

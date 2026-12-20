@@ -2,6 +2,8 @@ import type { Driver, SqlValue } from '../driver'
 import { emit } from '../bus'
 import { decodeRow, decodeRows, encodeRow, type MealRecord } from '../rows'
 import { generateId } from '../../utils'
+import { dateKeyDiffDays } from '../../meal-event-time'
+import { shiftWallClock } from '../../recurrence'
 import type { MealsRepo, Patch } from './types'
 
 const MEAL_ORDER = `ORDER BY date ASC,
@@ -32,13 +34,37 @@ export function createMealsRepo(d: Driver): MealsRepo {
     async update(id, patch: Patch<MealRecord>) {
       const cols = encodeRow('meals', { ...patch, id: undefined, created_at: undefined })
       const names = Object.keys(cols)
-      if (names.length > 0) {
-        const res = await d.run(
+      if (names.length === 0) return get(id)
+      let mealsChanged = false
+      let eventMoved = false
+      // One transaction: the meal and its linked event move together or not at all.
+      await d.tx(async (t) => {
+        const old = await t.get<{ date: string }>('SELECT date FROM meals WHERE id = ?', [id])
+        const res = await t.run(
           `UPDATE meals SET ${names.map((n) => `${n} = ?`).join(', ')} WHERE id = ?`,
           [...names.map((n) => cols[n] as SqlValue), id]
         )
-        if (res.changes > 0) emit('meals')
-      }
+        mealsChanged = res.changes > 0
+        if (!old || typeof cols.date !== 'string' || cols.date === old.date) return
+        // The meal moved to another day, so its calendar event follows by the same
+        // whole days and keeps its time of day (even one the user edited). Done
+        // here, where the old date is known, and not guessed at a later replan:
+        // upsertForMeal only ever updates the title.
+        const event = await t.get<{ id: string; start_time: string; end_time: string | null }>(
+          'SELECT id, start_time, end_time FROM events WHERE meal_id = ?',
+          [id]
+        )
+        if (!event) return
+        const ms = dateKeyDiffDays(old.date, cols.date) * 86_400_000
+        await t.run('UPDATE events SET start_time = ?, end_time = ? WHERE id = ?', [
+          shiftWallClock(event.start_time, ms),
+          event.end_time === null ? null : shiftWallClock(event.end_time, ms),
+          event.id,
+        ])
+        eventMoved = true
+      })
+      if (mealsChanged) emit('meals')
+      if (eventMoved) emit('events')
       return get(id)
     },
 

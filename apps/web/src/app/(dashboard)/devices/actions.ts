@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import type { Json } from '@/types/database'
+import { DEVICE_LIST_COLUMNS } from '@/lib/device-list'
 
 function generateCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789' // no O/0/1/I/L for readability
@@ -60,7 +61,7 @@ export async function generatePairingCode(householdId: string) {
       pairing_code_expires_at: expiresAt,
       device_name: 'Pending device',
     })
-    .select()
+    .select('id')
     .single()
 
   if (error) {
@@ -93,7 +94,7 @@ export async function pairDevice(
   // Find device link by pairing code
   const { data: deviceLink, error: findError } = await admin
     .from('device_links')
-    .select('*')
+    .select('id, household_id')
     .eq('pairing_code', code.toUpperCase())
     .is('linked_at', null)
     .gt('pairing_code_expires_at', new Date().toISOString())
@@ -151,9 +152,11 @@ export async function getDevices(householdId: string) {
     return { error: 'You are not a member of this household', devices: [] }
   }
 
+  // Never '*': that includes device_token, and this is a server action, so
+  // the result goes straight to the browser.
   const { data: devices, error } = await admin
     .from('device_links')
-    .select('*')
+    .select(DEVICE_LIST_COLUMNS)
     .eq('household_id', householdId)
     .not('linked_at', 'is', null)
     .order('created_at', { ascending: false })

@@ -31,7 +31,7 @@ export default async function MembersPage() {
 
   const { data: household } = await admin
     .from('households')
-    .select('*')
+    .select('id, name')
     .eq('id', currentMember.household_id)
     .single()
 

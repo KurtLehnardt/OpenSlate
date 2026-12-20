@@ -1,6 +1,8 @@
-import React from 'react';
-import { TouchableOpacity, Text, StyleSheet } from 'react-native';
+import React, { useMemo } from 'react';
+import { TouchableOpacity, Text, View, StyleSheet } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import { useAppTheme, withAlpha, type Palette } from '../../theme';
 import { useBreakpoint } from '../../hooks/useBreakpoint';
 import type { MealWithRecipe } from '../../hooks/queries/useMealsQuery';
 import type { MealType } from '@skylite/shared';
@@ -10,12 +12,16 @@ interface MealCellProps {
   date: string;
   mealType: MealType;
   onAddMeal: (date: string, mealType: MealType) => void;
+  /** Why this meal breaks the household's dietary restrictions (lib/meal-plan/diet-check.ts), if it does. Shows a badge. */
+  dietProblem?: string;
 }
 
-function MealCellComponent({ meal, date, mealType, onAddMeal }: MealCellProps) {
+function MealCellComponent({ meal, date, mealType, onAddMeal, dietProblem }: MealCellProps) {
   const router = useRouter();
   const { breakpoint } = useBreakpoint();
   const roomy = breakpoint !== 'compact';
+  const { colors } = useAppTheme();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
 
   const handlePress = () => {
     if (meal?.recipe_id) {
@@ -43,11 +49,19 @@ function MealCellComponent({ meal, date, mealType, onAddMeal }: MealCellProps) {
       style={[styles.cell, roomy && styles.cellRoomy, styles.filledCell]}
       onPress={handlePress}
       accessibilityRole="button"
-      accessibilityLabel={`${mealType}: ${meal.title}`}
+      accessibilityLabel={dietProblem ? `${mealType}: ${meal.title}. Warning: ${dietProblem}` : `${mealType}: ${meal.title}`}
     >
       <Text style={[styles.mealTitle, roomy && styles.textRoomy]} numberOfLines={2}>
         {meal.title}
       </Text>
+      {dietProblem ? (
+        <View style={styles.badge} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+          <Ionicons name="warning" size={12} color={colors.textPrimary} />
+          <Text style={styles.badgeText} numberOfLines={1}>
+            Check diet
+          </Text>
+        </View>
+      ) : null}
     </TouchableOpacity>
   );
 }
@@ -56,7 +70,7 @@ function MealCellComponent({ meal, date, mealType, onAddMeal }: MealCellProps) {
  *  week change, picker toggle and keystroke in the custom-meal field. */
 export const MealCell = React.memo(MealCellComponent);
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   cell: {
     flex: 1,
     minHeight: 56,
@@ -73,24 +87,39 @@ const styles = StyleSheet.create({
     fontSize: 15,
   },
   emptyCell: {
-    backgroundColor: '#F0F0F0',
+    backgroundColor: colors.surfaceSecondary,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: colors.border,
     borderStyle: 'dashed',
   },
   filledCell: {
-    backgroundColor: '#E8F5E9',
+    backgroundColor: colors.successLight,
     borderWidth: 1,
-    borderColor: '#A5D6A7',
+    borderColor: withAlpha(colors.success, 0.4),
   },
   addText: {
     fontSize: 14,
-    color: '#999',
+    color: colors.textTertiary,
+  },
+  badge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 8,
+    backgroundColor: colors.warningLight,
+  },
+  badgeText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: colors.textPrimary,
   },
   mealTitle: {
     fontSize: 13,
     fontWeight: '500',
-    color: '#2E7D32',
+    color: colors.successText,
     textAlign: 'center',
   },
 });

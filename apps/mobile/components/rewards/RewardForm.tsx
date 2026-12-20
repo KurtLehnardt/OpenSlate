@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react'
+import { usePresented } from '../../hooks/usePresented'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   View,
   Text,
@@ -10,14 +11,31 @@ import {
   Platform,
   Alert,
   ActivityIndicator,
+  Image,
 } from 'react-native'
-import { Ionicons } from '@expo/vector-icons'
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons'
+import * as DocumentPicker from 'expo-document-picker'
 import { getRepos } from '../../lib/db/client'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { ADMIN_ACCESS_EXPIRED_MESSAGE, ADMIN_ACCESS_EXPIRED_TITLE, hasAdminAccessNow } from '../../lib/pin-guard'
 import { createSubmitGuard } from '../../lib/submit-guard'
-import { useAppTheme, MIN_TAP_TARGET } from '../../theme'
+import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme'
 import { useContentStyle } from '../layout/ScreenContainer'
+import { generateId } from '../../lib/utils'
+import {
+  REWARD_ICONS,
+  buildFileValue,
+  buildIconValue,
+  DEFAULT_REWARD_ICON,
+  IMAGE_UNREADABLE_MESSAGE,
+  checkPickedImage,
+  imageDimensionsError,
+  rewardImageFileName,
+  type ImageExtension,
+} from '../../lib/reward-image'
+import { deleteRewardImageFile, storeRewardImage } from '../../lib/reward-image-files'
+import { deleteFileQuietly } from '../../lib/backup/cache-files'
+import { RewardIconBadge } from './RewardImage'
 
 const MIN_STAR_COST = 1
 const MAX_STAR_COST = 100
@@ -30,35 +48,103 @@ interface RewardFormProps {
   onSaved: () => void
 }
 
+/** Pixel size of a local picture; rejects with a short message when it cannot be read. */
+const imageSize = (uri: string) =>
+  new Promise<{ width: number; height: number }>((resolve, reject) => {
+    Image.getSize(
+      uri,
+      (width, height) => resolve({ width, height }),
+      () => reject(new Error(IMAGE_UNREADABLE_MESSAGE))
+    )
+  })
+
+/** What the user picked for the reward's picture; nothing is copied until Save. */
+type Choice =
+  | { kind: 'none' }
+  | { kind: 'icon'; key: string }
+  | { kind: 'picture'; uri: string; ext: ImageExtension }
+
 /**
- * Create a reward. Mirrors apps/web reward-form.tsx: title, description,
- * star cost and an image URL (the web form takes a URL too — there is no
- * upload pipeline). `is_active` is left to the column default.
+ * Create a reward: title, description, star cost and a picture. The picture is
+ * a default icon ('icon:<key>') or an image picked from the device, copied to
+ * the documents folder on Save ('file:<name>'); the form never writes a web
+ * address. `is_active` is left to the column default.
  *
  * Saves to the local database through `repos.rewards`. The caller gates the
  * form behind the parental lock; there is no server-side admin check locally.
  */
 export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
+  const modalVisible = usePresented(visible)
   const { household } = useHousehold()
   const { accent, colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
   const contentStyle = useContentStyle('form')
 
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [starCost, setStarCost] = useState(5)
-  const [imageUrl, setImageUrl] = useState('')
+  const [choice, setChoice] = useState<Choice>({ kind: 'none' })
+  const [picking, setPicking] = useState(false)
+  const [previewFailed, setPreviewFailed] = useState(false)
+  // The picker's temporary copy (Caches), deleted once replaced, saved or dismissed.
+  const tempUri = useRef<string | null>(null)
   const [saving, setSaving] = useState(false)
   // One save at a time, taken before the first await (lib/submit-guard.ts).
   const [submit] = useState(createSubmitGuard)
+
+  const dropTemp = () => {
+    if (tempUri.current) deleteFileQuietly(tempUri.current)
+    tempUri.current = null
+  }
 
   useEffect(() => {
     if (visible) {
       setTitle('')
       setDescription('')
       setStarCost(5)
-      setImageUrl('')
+      setChoice({ kind: 'none' })
+    } else {
+      dropTemp()
     }
+    return dropTemp
   }, [visible])
+
+  const chooseIcon = (key: string) => {
+    dropTemp()
+    // Tapping the chosen icon again clears it.
+    setChoice((c) => (c.kind === 'icon' && c.key === key ? { kind: 'none' } : { kind: 'icon', key }))
+  }
+
+  const choosePicture = async () => {
+    if (picking || saving) return
+    setPicking(true)
+    try {
+      const picked = await DocumentPicker.getDocumentAsync({ type: 'image/*', copyToCacheDirectory: true, multiple: false })
+      const asset = picked.canceled ? null : picked.assets?.[0]
+      if (!asset) return
+      const check = checkPickedImage({ name: asset.name, size: asset.size, mimeType: asset.mimeType })
+      if (!check.ok) {
+        deleteFileQuietly(asset.uri)
+        Alert.alert('Picture not used', check.error)
+        return
+      }
+      const { width, height } = await imageSize(asset.uri).catch(() => ({ width: 0, height: 0 }))
+      const sizeError = imageDimensionsError(width, height)
+      if (sizeError) {
+        deleteFileQuietly(asset.uri)
+        Alert.alert('Picture not used', sizeError)
+        return
+      }
+      dropTemp()
+      tempUri.current = asset.uri
+      setPreviewFailed(false)
+      setChoice({ kind: 'picture', uri: asset.uri, ext: check.ext })
+    } catch (err) {
+      Alert.alert('Could not choose a picture', err instanceof Error ? err.message : 'Please try again.')
+    } finally {
+      setPicking(false)
+    }
+  }
 
   const clampCost = (value: number) =>
     Math.min(MAX_STAR_COST, Math.max(MIN_STAR_COST, Math.floor(value)))
@@ -87,23 +173,26 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
       return
     }
 
-    const trimmedUrl = imageUrl.trim()
-    if (trimmedUrl && !/^https?:\/\/\S+$/i.test(trimmedUrl)) {
-      Alert.alert('Invalid Image URL', 'Enter a full URL starting with http:// or https://, or leave it blank.')
-      return
-    }
-
     setSaving(true)
+    let storedName: string | null = null
     try {
+      let image_url: string | null = null
+      if (choice.kind === 'icon') {
+        image_url = buildIconValue(choice.key)
+      } else if (choice.kind === 'picture') {
+        storedName = storeRewardImage(choice.uri, rewardImageFileName(generateId(), choice.ext))
+        image_url = buildFileValue(storedName)
+      }
       const repos = await getRepos()
       await repos.rewards.create({
         household_id: household.id,
         title: title.trim(),
         description: description.trim() || null,
         star_cost: clampCost(starCost),
-        image_url: trimmedUrl || null,
+        image_url,
       })
 
+      dropTemp()
       onSaved()
       onClose()
     } catch (err) {
@@ -111,6 +200,8 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
         'Could not create reward',
         err instanceof Error ? err.message : 'Please try again.'
       )
+      // The reward was not saved, so its copied picture would be orphaned.
+      if (storedName) deleteRewardImageFile(storedName)
     } finally {
       setSaving(false)
     }
@@ -123,7 +214,7 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
 
   return (
     <Modal
-      visible={visible}
+      visible={modalVisible}
       animationType="slide"
       presentationStyle="pageSheet"
       onRequestClose={handleCancel}
@@ -171,6 +262,7 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
             value={title}
             onChangeText={setTitle}
             placeholder="e.g. Movie night pick"
+            placeholderTextColor={colors.placeholder}
             accessibilityLabel="Reward title"
             autoFocus
           />
@@ -181,6 +273,7 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
             value={description}
             onChangeText={setDescription}
             placeholder="Optional description"
+            placeholderTextColor={colors.placeholder}
             accessibilityLabel="Reward description"
             multiline
             numberOfLines={3}
@@ -240,7 +333,7 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
                   <Ionicons
                     name="star"
                     size={13}
-                    color={selected ? colors.white : colors.warning}
+                    color={selected ? colors.textOnAccent : colors.warning}
                   />
                   <Text style={[styles.presetText, selected && styles.presetTextSelected]}>
                     {preset}
@@ -250,28 +343,81 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
             })}
           </View>
 
-          <Text style={styles.label}>Image URL</Text>
-          <TextInput
-            style={styles.input}
-            value={imageUrl}
-            onChangeText={setImageUrl}
-            placeholder="https://..."
-            accessibilityLabel="Reward image URL"
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="url"
-          />
-          <Text style={styles.hint}>Optional. Shown as the reward thumbnail.</Text>
+          <Text style={styles.label}>Picture</Text>
+          <View style={styles.iconGrid}>
+            {REWARD_ICONS.map((i) => {
+              const selected = choice.kind === 'icon' && choice.key === i.key
+              return (
+                <TouchableOpacity
+                  key={i.key}
+                  style={[styles.iconCell, selected && { borderColor: accent, backgroundColor: `${accent}14` }]}
+                  onPress={() => chooseIcon(i.key)}
+                  accessibilityRole="button"
+                  accessibilityLabel={i.label}
+                  accessibilityState={{ selected }}
+                >
+                  <RewardIconBadge icon={i} size={44} />
+                  <Text style={styles.iconLabel} numberOfLines={2}>
+                    {i.label}
+                  </Text>
+                </TouchableOpacity>
+              )
+            })}
+          </View>
+
+          <TouchableOpacity
+            style={[styles.pictureButton, { borderColor: accent }]}
+            onPress={choosePicture}
+            disabled={picking || saving}
+            accessibilityRole="button"
+            accessibilityLabel="Choose a picture"
+            accessibilityState={{ disabled: picking || saving, busy: picking }}
+          >
+            {picking ? (
+              <ActivityIndicator size="small" color={accent} />
+            ) : (
+              <>
+                <MaterialCommunityIcons name="image-outline" size={20} color={accent} />
+                <Text style={[styles.pictureButtonText, { color: accent }]}>Choose a picture</Text>
+              </>
+            )}
+          </TouchableOpacity>
+
+          {choice.kind === 'picture' ? (
+            <View style={styles.preview}>
+              {previewFailed ? (
+                <RewardIconBadge icon={DEFAULT_REWARD_ICON} size={80} />
+              ) : (
+                <Image
+                  source={{ uri: choice.uri }}
+                  style={styles.previewImage}
+                  accessibilityLabel="Chosen picture"
+                  onError={() => setPreviewFailed(true)}
+                />
+              )}
+              <TouchableOpacity
+                style={styles.removeButton}
+                onPress={() => {
+                  dropTemp()
+                  setChoice({ kind: 'none' })
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Remove picture"
+              >
+                <Text style={styles.removeText}>Remove</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
         </ScrollView>
       </View>
     </Modal>
   )
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F8F9FA',
+    backgroundColor: colors.background,
   },
   header: {
     flexDirection: 'row',
@@ -281,8 +427,8 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'ios' ? 16 : 12,
     paddingBottom: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#E0E0E0',
-    backgroundColor: '#FFF',
+    borderBottomColor: colors.border,
+    backgroundColor: colors.surface,
   },
   headerButton: {
     minWidth: MIN_TAP_TARGET,
@@ -293,18 +439,18 @@ const styles = StyleSheet.create({
   headerTitle: {
     fontSize: 17,
     fontWeight: '600',
-    color: '#1A1A1A',
+    color: colors.textPrimary,
   },
   cancelText: {
     fontSize: 16,
-    color: '#666',
+    color: colors.textSecondary,
   },
   saveText: {
     fontSize: 16,
     fontWeight: '600',
   },
   saveTextDisabled: {
-    color: '#CCC',
+    color: colors.textDisabled,
   },
   form: {
     flex: 1,
@@ -316,28 +462,83 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#333',
+    color: colors.textPrimary,
     marginBottom: 6,
     marginTop: 16,
   },
   input: {
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 12,
     fontSize: 16,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: colors.border,
+    color: colors.textPrimary,
     minHeight: MIN_TAP_TARGET,
   },
   textArea: {
     height: 80,
     textAlignVertical: 'top',
   },
-  hint: {
+  iconGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  iconCell: {
+    width: 92,
+    minHeight: 92,
+    paddingVertical: 8,
+    paddingHorizontal: 4,
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+    gap: 4,
+    borderRadius: 12,
+    borderWidth: 2,
+    borderColor: 'transparent',
+    backgroundColor: colors.surface,
+  },
+  iconLabel: {
     fontSize: 12,
-    color: '#888',
-    marginTop: 6,
+    color: colors.textPrimary,
+    textAlign: 'center',
+  },
+  pictureButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 12,
+    minHeight: MIN_TAP_TARGET,
+    borderRadius: 10,
+    borderWidth: 1,
+    backgroundColor: colors.surface,
+  },
+  pictureButtonText: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  preview: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 16,
+    marginTop: 12,
+  },
+  previewImage: {
+    width: 80,
+    height: 80,
+    borderRadius: 8,
+  },
+  removeButton: {
+    minHeight: MIN_TAP_TARGET,
+    minWidth: MIN_TAP_TARGET,
+    justifyContent: 'center',
+    paddingHorizontal: 8,
+  },
+  removeText: {
+    fontSize: 16,
+    color: colors.dangerText,
   },
   stepper: {
     flexDirection: 'row',
@@ -348,23 +549,23 @@ const styles = StyleSheet.create({
     width: MIN_TAP_TARGET,
     height: MIN_TAP_TARGET,
     borderRadius: 22,
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: colors.border,
     justifyContent: 'center',
     alignItems: 'center',
   },
   costInput: {
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: colors.border,
     paddingHorizontal: 14,
     minHeight: MIN_TAP_TARGET,
     minWidth: 80,
     fontSize: 16,
     textAlign: 'center',
-    color: '#1A1A1A',
+    color: colors.textPrimary,
   },
   presetRow: {
     flexDirection: 'row',
@@ -377,17 +578,17 @@ const styles = StyleSheet.create({
     gap: 4,
     paddingHorizontal: 14,
     borderRadius: 20,
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: colors.border,
     minHeight: MIN_TAP_TARGET,
   },
   presetText: {
     fontSize: 14,
-    color: '#333',
+    color: colors.textPrimary,
     fontWeight: '600',
   },
   presetTextSelected: {
-    color: '#FFF',
+    color: colors.textOnAccent,
   },
 })

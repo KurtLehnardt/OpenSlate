@@ -88,7 +88,7 @@ describe('expo driver', () => {
     expect(await d.all('SELECT id FROM t')).toEqual([])
   })
 
-  it('still exports deleteLegacyDatabase for the purge task', async () => {
+  it('still exports deleteLegacyDatabase for a later cleanup', async () => {
     expect(await deleteLegacyDatabase()).toBe(true)
     expect(native.deleted).toEqual([LEGACY_DB_NAME])
   })

@@ -111,6 +111,22 @@ export const TX_CLOSED_MESSAGE = 'transaction driver used after commit/rollback'
 export const TX_ABORTED_MESSAGE =
   'transaction was aborted by SQLite (a savepoint rollback failed); every later statement in it is rejected'
 
+export const NUL_PARAM_MESSAGE =
+  'a bound text parameter contains a NUL character (U+0000); expo-sqlite on iOS binds text as a C string and ' +
+  'would silently cut it at the NUL'
+
+/**
+ * Throws when a bound text parameter contains NUL. expo-sqlite 16 binds text
+ * with length -1 on iOS, so SQLite stops at the first NUL and stores a
+ * shortened value (often ''), which the Node driver the tests use would keep.
+ * Refusing it in the shared driver makes both behave the same.
+ */
+function assertNoNul(params: SqlParams): void {
+  for (const p of params) {
+    if (typeof p === 'string' && p.includes('\u0000')) throw new Error(NUL_PARAM_MESSAGE)
+  }
+}
+
 export const STALL_MESSAGE =
   'openslate.db: a database call has been waiting for more than 2s behind a transaction that is not ' +
   'running any SQL. Likely cause: code inside tx(fn) / repos.tx(fn) called the outer driver or repos ' +
@@ -188,13 +204,23 @@ export function createDriver(conn: Connection, opts: DriverOptions = {}): Driver
     return { changes }
   }
 
+  // Checked inside track(), so the rejection reaches the caller like a SQL error.
+  const checked = <T>(params: SqlParams, op: () => Promise<T>): Promise<T> =>
+    track(async () => {
+      assertNoNul(params)
+      return op()
+    })
+
   const c = {
-    run: (sql: string, params: SqlParams) => track(() => conn.run(sql, params)),
-    all: <T>(sql: string, params: SqlParams) => track(() => conn.all<T>(sql, params)),
-    get: <T>(sql: string, params: SqlParams) => track(() => conn.get<T>(sql, params)),
+    run: (sql: string, params: SqlParams) => checked(params, () => conn.run(sql, params)),
+    all: <T>(sql: string, params: SqlParams) => checked(params, () => conn.all<T>(sql, params)),
+    get: <T>(sql: string, params: SqlParams) => checked(params, () => conn.get<T>(sql, params)),
     exec: (sql: string) => track(() => conn.exec(sql)),
     batch: (sql: string, rows: readonly SqlParams[]) =>
-      track(() => (conn.batch ? conn.batch(sql, rows) : loopBatch(sql, rows))),
+      track(async () => {
+        for (const params of rows) assertNoNul(params)
+        return conn.batch ? conn.batch(sql, rows) : loopBatch(sql, rows)
+      }),
     inTransaction: () => track(() => (conn.isInTransaction ? conn.isInTransaction() : probeInTransaction(conn))),
   }
 

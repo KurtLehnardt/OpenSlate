@@ -25,7 +25,7 @@ export const colors = {
   accentLight: '#EEF2FF',
 
   /** Success green */
-  success: '#059669',
+  success: '#047857',
   successLight: '#ECFDF5',
 
   /** Warning amber */
@@ -43,10 +43,27 @@ export const colors = {
   /** Text colors */
   textPrimary: '#111827',
   textSecondary: '#6B7280',
-  textTertiary: '#9CA3AF',
+  /** Hints, timestamps and icons that sit beside real text: 3:1 on page, card and muted surface in every theme. */
+  textTertiary: '#767D8A',
+  /** Placeholder text inside inputs: 4.5:1 (WCAG AA text) on page, card, muted surface and tab bar. Use for every `placeholderTextColor`. */
+  placeholder: '#656C78',
+  /** Placeholder text in an input drawn over a dark scrim (photo viewer caption): white at 70%, at least 4.5:1 even where the scrim sits over a white photo. */
+  placeholderOnDark: 'rgba(255,255,255,0.7)',
   textDisabled: '#D1D5DB',
   /** Text drawn on top of an accent-filled surface */
   textOnAccent: '#FFFFFF',
+  /** Text on a `danger` fill (destructive buttons). Picked per theme for 4.5:1. */
+  textOnDanger: '#FFFFFF',
+  /** Text on a `success` fill. */
+  textOnSuccess: '#FFFFFF',
+  /** Text on a `warning` fill. */
+  textOnWarning: '#050505',
+  /** Text or icon on a `taskComplete` fill. */
+  textOnTaskComplete: '#050505',
+  /** Danger as TEXT (errors, destructive labels) on page, card and its tint: 4.5:1. `danger` itself is a fill/icon color. */
+  dangerText: '#B91C1C',
+  /** Success as TEXT on page, card and its tint: 4.5:1. */
+  successText: '#047857',
 
   /** Background colors */
   background: '#F8F9FA',

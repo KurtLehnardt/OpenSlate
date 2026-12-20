@@ -68,6 +68,43 @@ describe('getDb', () => {
   })
 })
 
+describe('getDb pantry key check', () => {
+  const seed = async (node: Driver) => {
+    await runMigrations(node)
+    await node.exec(`
+      INSERT INTO households (id, name) VALUES ('h1', 'Home');
+      INSERT INTO pantry_items (id, household_id, name, name_key, created_at) VALUES
+        ('p1', 'h1', 'Eggs', 'eggs', '2026-01-01T00:00:00.000Z'),
+        ('p2', 'h1', 'Egg', 'egg', '2026-02-01T00:00:00.000Z');
+      INSERT INTO kv (key, value) VALUES ('pantry.keyVersion', '0');
+    `)
+  }
+
+  it('re-keys and merges at startup when the stored key version differs, then stamps it', async () => {
+    const node = openNodeDriver()
+    await seed(node)
+    expo.next = node
+    const d = await getDb()
+    expect(await d.all('SELECT id, name_key FROM pantry_items')).toEqual([{ id: 'p1', name_key: 'egg' }])
+    expect(await kvGet(d, KV_KEYS.pantryKeyVersion)).toBe('1')
+    node.close()
+  })
+
+  it('a failing re-key does not stop the app from opening and changes nothing', async () => {
+    const node = openNodeDriver()
+    await seed(node)
+    await node.exec(`CREATE TRIGGER boom BEFORE DELETE ON pantry_items BEGIN SELECT RAISE(ABORT, 'boom'); END`)
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expo.next = node
+    const d = await getDb()
+    expect(await d.all('SELECT name_key FROM pantry_items ORDER BY id')).toEqual([{ name_key: 'eggs' }, { name_key: 'egg' }])
+    expect(await kvGet(d, KV_KEYS.pantryKeyVersion)).toBe('0')
+    expect(err).toHaveBeenCalled()
+    err.mockRestore()
+    node.close()
+  })
+})
+
 describe('getRepos', () => {
   it('returns one repos object per driver, without a raw driver on it', async () => {
     const node = openNodeDriver()

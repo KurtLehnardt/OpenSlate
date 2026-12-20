@@ -1,3 +1,4 @@
+import { usePresented } from '../../hooks/usePresented';
 import React, { useState } from 'react';
 import {
   View,
@@ -13,25 +14,29 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useHousehold } from '../../contexts/HouseholdContext';
-import { useAppTheme } from '../../theme';
+import { useAppTheme, type Palette } from '../../theme';
 import { useCreateTask, useUpdateTask } from '../../hooks/mutations/useTaskMutations';
 import { useTasksQuery } from '../../hooks/queries/useTasksQuery';
 import { ScreenContainer } from '../layout/ScreenContainer';
 import { ChipSelect } from '../ui/ChipSelect';
 import { DEFAULT_TASK_CATEGORIES, canonicalOption, commitNewOptions, mergeOptions } from '../../lib/chips';
+import { pickerInitialIds, toggleMemberId } from '../../lib/member-assign';
 import type { Task } from '@skylite/shared';
 
 interface TaskFormProps {
   visible: boolean;
   onClose: () => void;
-  editTask?: Task | null;
+  /** The task being edited; memberIds (schema v4) is read when present. */
+  editTask?: (Task & { memberIds?: string[] | null }) | null;
 }
 
 const RECURRENCE_OPTIONS = ['none', 'daily', 'weekly', 'monthly'] as const;
 
 export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
+  const modalVisible = usePresented(visible);
   const { members } = useHousehold();
   const { accent, colors } = useAppTheme();
+  const styles = React.useMemo(() => makeStyles(colors), [colors]);
   const createTask = useCreateTask();
   const updateTask = useUpdateTask();
   const [saving, setSaving] = useState(false);
@@ -42,7 +47,8 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
   const [category, setCategory] = useState('');
   // Text still sitting in the category '+' input; committed on Save.
   const categoryDraft = React.useRef('');
-  const [assignedMemberId, setAssignedMemberId] = useState('');
+  // Every assigned member, primary first (schema v4: several members per task).
+  const [assignedMemberIds, setAssignedMemberIds] = useState<string[]>([]);
   const [starValue, setStarValue] = useState(1);
   const [recurrence, setRecurrence] = useState<string>('none');
 
@@ -59,7 +65,8 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
       setTitle(editTask?.title ?? '');
       setDescription(editTask?.description ?? '');
       setCategory(editTask?.category ?? '');
-      setAssignedMemberId(editTask?.assigned_member_id ?? '');
+      // Soft-deleted members are not in the picker: leave them out of the state.
+      setAssignedMemberIds(editTask ? pickerInitialIds(editTask, editTask.assigned_member_id, members) : []);
       setStarValue(editTask?.star_value ?? 1);
       setRecurrence(editTask?.recurrence ?? 'none');
     }
@@ -87,7 +94,8 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
       description: description.trim() || undefined,
       // Chip spelling, so 'chores' and 'Chores' never become two filters.
       category: chosen.trim() ? canonicalOption(chosen, categoryOptions) : undefined,
-      assigned_member_id: assignedMemberId || undefined,
+      assigned_member_id: assignedMemberIds[0],
+      memberIds: assignedMemberIds,
       star_value: starValue,
       recurrence: recurrence === 'none' ? undefined : recurrence,
     };
@@ -116,7 +124,7 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
     setDescription('');
     setCategory('');
     categoryDraft.current = '';
-    setAssignedMemberId('');
+    setAssignedMemberIds([]);
     setStarValue(1);
     setRecurrence('none');
   };
@@ -128,7 +136,7 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
   };
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={handleCancel}>
+    <Modal visible={modalVisible} animationType="slide" presentationStyle="pageSheet" onRequestClose={handleCancel}>
       <View style={styles.container}>
         <View style={styles.header}>
           <TouchableOpacity
@@ -179,6 +187,7 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
               value={title}
               onChangeText={setTitle}
               placeholder="Task title"
+              placeholderTextColor={colors.placeholder}
               accessibilityLabel="Task title"
               autoFocus
             />
@@ -190,6 +199,7 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
               value={description}
               onChangeText={setDescription}
               placeholder="Optional description"
+              placeholderTextColor={colors.placeholder}
               accessibilityLabel="Task description"
               multiline
               numberOfLines={3}
@@ -209,46 +219,63 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
               groupLabel="Category"
             />
 
-            {/* Assigned Member */}
-            <Text style={styles.label}>Assign To</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.memberPicker}>
+            {/* Assigned Members: several can share one task */}
+            <Text style={styles.label} nativeID="task-assign-label">
+              Assign To
+            </Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.memberPicker}
+              accessibilityLabel="Assign to, choose one or more members"
+            >
               <TouchableOpacity
                 style={[
                   styles.memberChip,
-                  !assignedMemberId && { backgroundColor: accent, borderColor: accent },
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                  assignedMemberIds.length === 0 && { backgroundColor: accent, borderColor: accent },
                 ]}
-                onPress={() => setAssignedMemberId('')}
+                onPress={() => setAssignedMemberIds([])}
                 accessibilityRole="button"
-                accessibilityLabel="Unassigned"
-                accessibilityState={{ selected: !assignedMemberId }}
+                accessibilityLabel="Anyone, no member assigned"
+                accessibilityState={{ selected: assignedMemberIds.length === 0 }}
               >
-                <Text style={[styles.memberChipText, !assignedMemberId && styles.memberChipTextSelected]}>
+                <Text
+                  style={[
+                    styles.memberChipText,
+                    { color: colors.textPrimary },
+                    assignedMemberIds.length === 0 && { color: colors.textOnAccent },
+                  ]}
+                >
                   Anyone
                 </Text>
               </TouchableOpacity>
-              {members.map((member) => (
-                <TouchableOpacity
-                  key={member.id}
-                  style={[
-                    styles.memberChip,
-                    assignedMemberId === member.id && { backgroundColor: accent, borderColor: accent },
-                  ]}
-                  onPress={() => setAssignedMemberId(member.id)}
-                  accessibilityRole="button"
-                  accessibilityLabel={member.name}
-                  accessibilityState={{ selected: assignedMemberId === member.id }}
-                >
-                  <View style={[styles.chipDot, { backgroundColor: member.color ?? colors.textTertiary }]} />
-                  <Text
+              {members.map((member) => {
+                const on = assignedMemberIds.includes(member.id);
+                return (
+                  <TouchableOpacity
+                    key={member.id}
                     style={[
-                      styles.memberChipText,
-                      assignedMemberId === member.id && styles.memberChipTextSelected,
+                      styles.memberChip,
+                      { backgroundColor: colors.surface, borderColor: colors.border },
+                      on && { backgroundColor: accent, borderColor: accent },
                     ]}
+                    onPress={() => setAssignedMemberIds((ids) => toggleMemberId(ids, member.id))}
+                    accessibilityRole="checkbox"
+                    accessibilityLabel={`Assign to ${member.name}`}
+                    accessibilityState={{ checked: on }}
                   >
-                    {member.name}
-                  </Text>
-                </TouchableOpacity>
-              ))}
+                    {on ? (
+                      <Ionicons name="checkmark" size={14} color={colors.textOnAccent} style={styles.chipCheck} />
+                    ) : (
+                      <View style={[styles.chipDot, { backgroundColor: member.color ?? colors.textTertiary }]} />
+                    )}
+                    <Text style={[styles.memberChipText, { color: colors.textPrimary }, on && { color: colors.textOnAccent }]}>
+                      {member.name}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
             </ScrollView>
 
             {/* Star Value */}
@@ -312,10 +339,10 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F8F9FA',
+    backgroundColor: colors.background,
   },
   header: {
     flexDirection: 'row',
@@ -325,8 +352,8 @@ const styles = StyleSheet.create({
     paddingTop: Platform.OS === 'ios' ? 16 : 12,
     paddingBottom: 12,
     borderBottomWidth: 1,
-    borderBottomColor: '#E0E0E0',
-    backgroundColor: '#FFF',
+    borderBottomColor: colors.border,
+    backgroundColor: colors.surface,
   },
   headerButton: {
     minWidth: 44,
@@ -337,18 +364,18 @@ const styles = StyleSheet.create({
   headerTitle: {
     fontSize: 17,
     fontWeight: '600',
-    color: '#1A1A1A',
+    color: colors.textPrimary,
   },
   cancelText: {
     fontSize: 16,
-    color: '#666',
+    color: colors.textSecondary,
   },
   saveText: {
     fontSize: 16,
     fontWeight: '600',
   },
   saveTextDisabled: {
-    color: '#CCC',
+    color: colors.textDisabled,
   },
   // Horizontal padding comes from ScreenContainer (16pt on phones, as before).
   form: {
@@ -360,19 +387,20 @@ const styles = StyleSheet.create({
   label: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#333',
+    color: colors.textPrimary,
     marginBottom: 6,
     marginTop: 16,
   },
   input: {
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 12,
     fontSize: 16,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: colors.border,
     minHeight: 44,
+    color: colors.textPrimary,
   },
   textArea: {
     height: 80,
@@ -387,18 +415,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 20,
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: colors.border,
     marginRight: 8,
     minHeight: 44,
   },
   memberChipText: {
     fontSize: 14,
-    color: '#333',
+    color: colors.textPrimary,
   },
-  memberChipTextSelected: {
-    color: '#FFF',
+  chipCheck: {
+    marginRight: 6,
   },
   chipDot: {
     width: 8,
@@ -415,9 +443,9 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: colors.border,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -434,17 +462,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 20,
-    backgroundColor: '#FFF',
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: '#E0E0E0',
+    borderColor: colors.border,
     minHeight: 44,
     justifyContent: 'center',
   },
   recurrenceChipText: {
     fontSize: 14,
-    color: '#333',
+    color: colors.textPrimary,
   },
   recurrenceChipTextSelected: {
-    color: '#FFF',
+    color: colors.textOnAccent,
   },
 });

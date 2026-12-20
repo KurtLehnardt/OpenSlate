@@ -1,9 +1,25 @@
-import React, { Component, ErrorInfo } from 'react'
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native'
-import { colors } from '../theme'
+import React, { Component, ErrorInfo, useMemo } from 'react'
+import { View, Text, TouchableOpacity, ScrollView, StyleSheet } from 'react-native'
+import { useAppTheme, type Palette } from '../theme'
 
 interface Props { children: React.ReactNode }
 interface State { hasError: boolean; error: Error | null }
+
+function ErrorFallback({ error, onReset }: { error: Error | null; onReset: () => void }) {
+  const { colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
+  return (
+    <View style={styles.container}>
+      <Text style={styles.title}>Something went wrong</Text>
+      <ScrollView style={styles.messageScroll} contentContainerStyle={styles.messageContent}>
+        <Text style={styles.message}>{error?.message || 'An unexpected error occurred'}</Text>
+      </ScrollView>
+      <TouchableOpacity style={styles.button} onPress={onReset} accessibilityRole="button">
+        <Text style={styles.buttonText}>Try Again</Text>
+      </TouchableOpacity>
+    </View>
+  )
+}
 
 export class ErrorBoundary extends Component<Props, State> {
   state: State = { hasError: false, error: null }
@@ -23,24 +39,19 @@ export class ErrorBoundary extends Component<Props, State> {
 
   render() {
     if (this.state.hasError) {
-      return (
-        <View style={styles.container}>
-          <Text style={styles.title}>Something went wrong</Text>
-          <Text style={styles.message}>{this.state.error?.message || 'An unexpected error occurred'}</Text>
-          <TouchableOpacity style={styles.button} onPress={this.handleReset} accessibilityRole="button">
-            <Text style={styles.buttonText}>Try Again</Text>
-          </TouchableOpacity>
-        </View>
-      )
+      return <ErrorFallback error={this.state.error} onReset={this.handleReset} />
     }
     return this.props.children
   }
 }
 
-const styles = StyleSheet.create({
-  container: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: '#fff' },
-  title: { fontSize: 20, fontWeight: 'bold', marginBottom: 8 },
-  message: { fontSize: 14, color: '#666', textAlign: 'center', marginBottom: 24 },
+const makeStyles = (colors: Palette) => StyleSheet.create({
+  container: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: colors.background },
+  title: { fontSize: 20, fontWeight: 'bold', marginBottom: 8, color: colors.textPrimary },
+  // Long error text scrolls instead of pushing the button off screen.
+  messageScroll: { flexGrow: 0, flexShrink: 1, maxWidth: '100%', marginBottom: 24 },
+  messageContent: { flexGrow: 1, justifyContent: 'center' },
+  message: { fontSize: 14, color: colors.textSecondary, textAlign: 'center' },
   button: { backgroundColor: colors.primary, borderRadius: 8, padding: 14, minWidth: 160, alignItems: 'center' },
-  buttonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
+  buttonText: { color: colors.textOnAccent, fontSize: 16, fontWeight: '600' },
 })

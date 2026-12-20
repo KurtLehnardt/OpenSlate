@@ -30,8 +30,9 @@ interface PushPayload {
 
 /**
  * Send a push notification to a single subscription.
- * Returns { gone: true } if the subscription is expired (410),
- * so the caller can delete it.
+ * Returns { gone: true } if the push service says the endpoint no longer
+ * exists (404 or 410), so the caller can delete it. Any other error is
+ * rethrown and the subscription is kept.
  */
 export async function sendPushNotification(
   subscription: PushSubscriptionKeys,
@@ -43,7 +44,7 @@ export async function sendPushNotification(
     return { gone: false }
   } catch (err: unknown) {
     const error = err as { statusCode?: number }
-    if (error.statusCode === 410) {
+    if (error.statusCode === 404 || error.statusCode === 410) {
       return { gone: true }
     }
     console.error('Push notification error:', error)
@@ -51,38 +52,68 @@ export async function sendPushNotification(
   }
 }
 
+/** What happened when pushing to one member's subscriptions. */
+export interface MemberSendResult {
+  /** The subscription lookup itself failed; nothing was attempted. */
+  lookupFailed: boolean
+  /** Pushes the push service accepted. */
+  delivered: number
+  /** Pushes that errored (not counting expired 404/410 subscriptions). */
+  failed: number
+}
+
 /**
  * Send a push notification to all subscriptions for a given member.
- * Automatically deletes expired (410) subscriptions.
+ * Only web subscriptions with an endpoint are used: mobile rows (platform
+ * ios/android) have a NULL endpoint and are delivered through Expo instead.
+ * Automatically deletes expired (404/410) subscriptions.
+ *
+ * Never rejects. Callers that must not record a delivery that did not happen
+ * (the reminder cron) inspect the returned counts.
  */
 export async function sendToMember(
   memberId: string,
   payload: PushPayload
-): Promise<void> {
+): Promise<MemberSendResult> {
   const admin = createAdminClient()
 
   const { data: subscriptions, error } = await admin
     .from('push_subscriptions')
     .select('id, endpoint, p256dh, auth')
     .eq('member_id', memberId)
+    .eq('platform', 'web')
+    .not('endpoint', 'is', null)
 
   if (error) {
     console.error('Failed to fetch push subscriptions for member:', error)
-    return
+    return { lookupFailed: true, delivered: 0, failed: 0 }
   }
 
-  if (!subscriptions || subscriptions.length === 0) return
+  if (!subscriptions || subscriptions.length === 0) {
+    return { lookupFailed: false, delivered: 0, failed: 0 }
+  }
 
   const expiredIds: string[] = []
+  let delivered = 0
+  let failed = 0
 
   await Promise.allSettled(
     subscriptions.map(async (sub) => {
-      const result = await sendPushNotification(
-        { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
-        payload
-      )
-      if (result.gone) {
-        expiredIds.push(sub.id)
+      try {
+        const result = await sendPushNotification(
+          { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+          payload
+        )
+        if (result.gone) {
+          expiredIds.push(sub.id)
+        } else {
+          delivered++
+        }
+      } catch {
+        // Push-service errors are logged by sendPushNotification; a missing
+        // VAPID configuration also lands here. Either way the caller sees it
+        // in `failed`.
+        failed++
       }
     })
   )
@@ -93,11 +124,14 @@ export async function sendToMember(
       .delete()
       .in('id', expiredIds)
   }
+
+  return { lookupFailed: false, delivered, failed }
 }
 
 /**
  * Send a push notification to all subscribed members in a household.
- * Automatically deletes expired (410) subscriptions.
+ * Only web subscriptions with an endpoint are used. Automatically deletes
+ * expired (404/410) subscriptions.
  */
 export async function sendToHousehold(
   householdId: string,
@@ -109,6 +143,8 @@ export async function sendToHousehold(
     .from('push_subscriptions')
     .select('id, endpoint, p256dh, auth')
     .eq('household_id', householdId)
+    .eq('platform', 'web')
+    .not('endpoint', 'is', null)
 
   if (error) {
     console.error('Failed to fetch push subscriptions for household:', error)

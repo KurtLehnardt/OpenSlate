@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   View,
   Text,
@@ -9,33 +9,32 @@ import {
   Platform,
   Alert,
   ActivityIndicator,
+  Switch,
   findNodeHandle,
 } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import Constants from 'expo-constants'
-import { useRouter } from 'expo-router'
+import { useFocusEffect, useRouter } from 'expo-router'
 import { useAppTheme } from '../../theme'
+import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
-import { appEraseDeps, appUi, runRestoreFlow } from '../../components/backup/restoreFlow'
+import { appArchiveDeps, appEraseDeps, appUi, runRestoreFlow } from '../../components/backup/restoreFlow'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { getDb } from '../../lib/db/client'
 import { subscribe } from '../../lib/db/bus'
 import { KV_KEYS, kvGet } from '../../lib/db/kv'
 import { isBackupStale } from '../../lib/db/backup'
-import { backupFlow, eraseFlow, NOT_ADMIN_MESSAGE } from '../../lib/backup/flows'
+import { backupFlow, eraseFlow, NOT_ADMIN_MESSAGE, BACKUP_ADDRESS_NOTE } from '../../lib/backup/flows'
 import { deleteFileQuietly, writeCacheFile } from '../../lib/backup/cache-files'
+import { estimatePhotoBackup, formatBytes, type PhotoEstimate } from '../../lib/backup/archive'
+import { INCLUDE_PHOTOS_HINT, getIncludePhotos, setIncludePhotos } from '../../lib/backup/include-photos'
+import { currentBackupJob, subscribeBackupJob } from '../../lib/backup/busy'
 import { showAdminControls } from '../../lib/pin-guard'
 import { usePinSet } from '../../hooks/useAdminGate'
 import { logError } from '../../lib/logger'
 import { HOME_PATH, ONBOARDING_PATH } from '../../lib/shell/route'
 
 type Busy = null | 'backup' | 'restore' | 'erase'
-
-function formatDate(iso: string | null): string {
-  if (!iso) return 'Never'
-  const d = new Date(iso)
-  return Number.isNaN(d.getTime()) ? 'Unknown' : d.toLocaleString()
-}
 
 /**
  * Backup & Restore. "Back up now" is open to every profile (it changes
@@ -45,6 +44,12 @@ function formatDate(iso: string | null): string {
  */
 export default function DataSettingsScreen() {
   const { accent, colors } = useAppTheme()
+  const { formatDateTime } = useTimeFormat()
+  const formatDate = (iso: string | null): string => {
+    if (!iso) return 'Never'
+    const d = new Date(iso)
+    return Number.isNaN(d.getTime()) ? 'Unknown' : formatDateTime(d)
+  }
   const contentStyle = useContentStyle('form')
   const router = useRouter()
   const { refresh, currentMember, household, onboardingComplete } = useHousehold()
@@ -60,7 +65,14 @@ export default function DataSettingsScreen() {
 
   const backupButtonRef = useRef<React.ElementRef<typeof TouchableOpacity>>(null)
   const [lastBackupAt, setLastBackupAt] = useState<string | null>(null)
-  const [busy, setBusy] = useState<Busy>(null)
+  const [localBusy, setBusy] = useState<Busy>(null)
+  // The app-wide lock (lib/backup/busy): a restore started before this screen
+  // was opened again, or from onboarding, still disables every button.
+  const job = useSyncExternalStore(subscribeBackupJob, currentBackupJob)
+  const busy: Busy = localBusy ?? job
+  // Off by default (issue #207); stored per device.
+  const [includePhotos, setIncludePhotosState] = useState(false)
+  const [estimate, setEstimate] = useState<PhotoEstimate | null>(null)
 
   const appVersion = Constants.expoConfig?.version ?? 'unknown'
 
@@ -77,6 +89,43 @@ export default function DataSettingsScreen() {
     void loadLastBackup()
     return subscribe(() => void loadLastBackup())
   }, [loadLastBackup])
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        setIncludePhotosState(await getIncludePhotos(await getDb()))
+      } catch {
+        setIncludePhotosState(false)
+      }
+    })()
+  }, [])
+
+  // The extra size, shown under the switch while it is on. Worked out when the
+  // switch turns on and each time the screen gains focus (photos may have
+  // been added meanwhile), not on every data change (one size lookup per photo).
+  const loadEstimate = useCallback(async () => {
+    try {
+      const archive = appArchiveDeps()
+      setEstimate(await estimatePhotoBackup(await getDb(), archive.io, archive.paths))
+    } catch {
+      setEstimate(null)
+    }
+  }, [])
+
+  useFocusEffect(
+    useCallback(() => {
+      if (includePhotos) void loadEstimate()
+    }, [includePhotos, loadEstimate])
+  )
+
+  const toggleIncludePhotos = async (on: boolean) => {
+    setIncludePhotosState(on)
+    try {
+      await setIncludePhotos(await getDb(), on)
+    } catch (err) {
+      logError('backup', err, { op: 'include-photos' })
+    }
+  }
 
   const stale = isBackupStale(lastBackupAt, new Date())
 
@@ -111,6 +160,9 @@ export default function DataSettingsScreen() {
         share,
         deleteFile: (uri) => void deleteFileQuietly(uri),
         onError: (err) => logError('backup', err, { op: 'backup' }),
+        includePhotos,
+        archive: appArchiveDeps(),
+        confirm: appUi.confirm,
       })
       await loadLastBackup()
     } finally {
@@ -150,7 +202,7 @@ export default function DataSettingsScreen() {
 
   return (
     <ScrollView style={{ flex: 1, backgroundColor: colors.background }} contentContainerStyle={[contentStyle, styles.content]}>
-      <View style={[styles.card, { backgroundColor: colors.surface }]}>
+      <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.black }]}>
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>Backup</Text>
         <Text style={[styles.body, { color: colors.textPrimary }]}>
           Last backup: <Text style={styles.bold}>{formatDate(lastBackupAt)}</Text>
@@ -167,8 +219,28 @@ export default function DataSettingsScreen() {
         )}
         <Text style={[styles.hint, { color: colors.textSecondary }]}>
           Saves everything to a file you can keep in Files, iCloud Drive or AirDrop to another device. The Security PIN
-          is never included.
+          is never included. Photo, video, recipe picture and reward picture files are included only when Include photos is on;
+          otherwise the backup keeps references to them. {BACKUP_ADDRESS_NOTE}
         </Text>
+        <View style={styles.switchRow}>
+          <View style={styles.switchText}>
+            <Text style={[styles.body, { color: colors.textPrimary }]}>Include photos</Text>
+            <Text style={[styles.hint, { color: colors.textSecondary }]}>{INCLUDE_PHOTOS_HINT}</Text>
+            {includePhotos && (
+              <Text style={[styles.hint, { color: colors.textPrimary }]} accessibilityLiveRegion="polite">
+                {estimate
+                  ? `Adds about ${formatBytes(estimate.bytes)} (${estimate.count} file${estimate.count === 1 ? '' : 's'}).`
+                  : 'Working out the extra size...'}
+              </Text>
+            )}
+          </View>
+          <Switch
+            value={includePhotos}
+            onValueChange={(on) => void toggleIncludePhotos(on)}
+            disabled={disabled}
+            accessibilityLabel="Include photos in backups"
+          />
+        </View>
         <TouchableOpacity
           ref={backupButtonRef}
           style={[styles.button, { backgroundColor: accent }, disabled && styles.disabled]}
@@ -195,7 +267,7 @@ export default function DataSettingsScreen() {
         </View>
       )}
 
-      <View style={[styles.card, { backgroundColor: colors.surface }]}>
+      <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.black }]}>
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>Restore</Text>
         <Text style={[styles.hint, { color: colors.textSecondary }]}>
           Replaces all data on this iPad with a backup file. You will see what the backup contains before anything is
@@ -219,8 +291,8 @@ export default function DataSettingsScreen() {
         </TouchableOpacity>
       </View>
 
-      <View style={[styles.card, { backgroundColor: colors.surface }]}>
-        <Text style={[styles.sectionTitle, { color: colors.danger }]}>Danger zone</Text>
+      <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.black }]}>
+        <Text style={[styles.sectionTitle, { color: colors.dangerText }]}>Danger zone</Text>
         <Text style={[styles.hint, { color: colors.textSecondary }]}>
           Deletes all data on this iPad and starts setup again. This cannot be undone.
         </Text>
@@ -232,11 +304,11 @@ export default function DataSettingsScreen() {
           accessibilityLabel="Erase all data"
         >
           {busy === 'erase' ? (
-            <ActivityIndicator color={colors.textOnAccent} />
+            <ActivityIndicator color={colors.textOnDanger} />
           ) : (
             <>
-              <Ionicons name="trash-outline" size={20} color={colors.textOnAccent} style={styles.icon} />
-              <Text style={[styles.buttonText, { color: colors.textOnAccent }]}>Erase all data</Text>
+              <Ionicons name="trash-outline" size={20} color={colors.textOnDanger} style={styles.icon} />
+              <Text style={[styles.buttonText, { color: colors.textOnDanger }]}>Erase all data</Text>
             </>
           )}
         </TouchableOpacity>
@@ -252,7 +324,6 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: 16,
     gap: 12,
-    shadowColor: '#000',
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.05,
     shadowRadius: 4,
@@ -263,6 +334,8 @@ const styles = StyleSheet.create({
   bold: { fontWeight: '600' },
   hint: { fontSize: 14, lineHeight: 20 },
   nudge: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 8, padding: 12 },
+  switchRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  switchText: { flex: 1, gap: 4 },
   nudgeText: { flex: 1, fontSize: 14, lineHeight: 20 },
   button: {
     flexDirection: 'row',

@@ -30,6 +30,11 @@ export async function getActiveDriveToken(
   const { data: conn } = await admin
     .from('google_drive_connections')
     .select('id, oauth_token, oauth_refresh_token')
+    // Filtering on household_id as well lets the lookup use the UNIQUE
+    // (household_id, member_id) index instead of scanning the table; the
+    // order of the .eq() calls does not matter. Same rows: the member was
+    // checked against householdId above.
+    .eq('household_id', householdId)
     .eq('member_id', memberId)
     .single()
 
