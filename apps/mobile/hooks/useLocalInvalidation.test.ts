@@ -57,7 +57,7 @@ describe('planInvalidation (local table -> query keys)', () => {
   })
 
   it('refreshes HouseholdContext when kv changes (current member, onboarding)', () => {
-    expect(planInvalidation(['kv'])).toEqual({ keys: ['screensaver-settings', 'sleep-settings', 'time-format'], household: true })
+    expect(planInvalidation(['kv'])).toEqual({ keys: ['screensaver-settings', 'sleep-settings', 'time-format', 'external-events'], household: true })
   })
 
   it('has a key family for pantry_items', () => {
@@ -150,5 +150,11 @@ describe('createInvalidationBatcher (the hook flush)', () => {
     batcher.dispose()
     await Promise.resolve()
     expect(apply).not.toHaveBeenCalled()
+  })
+})
+
+describe('device calendar settings (R7.1)', () => {
+  it('a kv change refetches the device events, so a new selection or mapping shows at once', () => {
+    expect(planInvalidation(['kv']).keys).toContain('external-events')
   })
 })

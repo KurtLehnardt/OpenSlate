@@ -1,0 +1,53 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { EXTERNAL_EVENTS_KEY, POLL_INTERVAL_MS, createPoller, externalEventsKey, isForegroundTransition } from './refresh'
+
+describe('refresh policy (R7)', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  it('polls every five minutes while started (R7.2)', () => {
+    expect(POLL_INTERVAL_MS).toBe(5 * 60 * 1000)
+    const tick = vi.fn()
+    const poller = createPoller(tick)
+    poller.start()
+    vi.advanceTimersByTime(POLL_INTERVAL_MS - 1)
+    expect(tick).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(tick).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(POLL_INTERVAL_MS * 2)
+    expect(tick).toHaveBeenCalledTimes(3)
+  })
+
+  it('stops polling when the screen is not visible', () => {
+    const tick = vi.fn()
+    const poller = createPoller(tick)
+    poller.start()
+    poller.stop()
+    vi.advanceTimersByTime(POLL_INTERVAL_MS * 3)
+    expect(tick).not.toHaveBeenCalled()
+    expect(poller.running).toBe(false)
+  })
+
+  it('starting twice does not double the polling', () => {
+    const tick = vi.fn()
+    const poller = createPoller(tick)
+    poller.start()
+    poller.start()
+    vi.advanceTimersByTime(POLL_INTERVAL_MS)
+    expect(tick).toHaveBeenCalledTimes(1)
+  })
+
+  it('refreshes when the app comes back to the foreground, and only then (R7.1)', () => {
+    expect(isForegroundTransition('background', 'active')).toBe(true)
+    expect(isForegroundTransition('inactive', 'active')).toBe(true)
+    expect(isForegroundTransition('active', 'active')).toBe(false)
+    expect(isForegroundTransition('active', 'background')).toBe(false)
+  })
+
+  it('keys the query by the visible range, so a new range refreshes (R7.1)', () => {
+    const a = externalEventsKey({ start: new Date('2026-12-01T00:00:00Z'), end: new Date('2026-12-08T00:00:00Z') })
+    const b = externalEventsKey({ start: new Date('2026-12-08T00:00:00Z'), end: new Date('2026-12-15T00:00:00Z') })
+    expect(a[0]).toBe(EXTERNAL_EVENTS_KEY)
+    expect(a).not.toEqual(b)
+  })
+})
