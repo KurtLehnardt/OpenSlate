@@ -1,14 +1,15 @@
-import { useEffect } from 'react'
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
 import { AppState } from 'react-native'
 import { useQuery } from '@tanstack/react-query'
-import { deviceTempUnit, getWeatherRefresher } from '../components/weather/weatherRuntime'
+import { deviceTempUnit, getWeatherRefresher, weatherStatus } from '../components/weather/weatherRuntime'
 import { getDb } from '../lib/db/client'
 import { startAutoRefresh } from '../lib/external-calendar/ics/auto-refresh'
 import { logError } from '../lib/logger'
 import { cacheFits, loadWeatherCache } from '../lib/weather/cache'
-import type { ForecastDay } from '../lib/weather/parse'
+import type { ForecastDay, PlaceZone } from '../lib/weather/parse'
 import { DEFAULT_WEATHER_SETTINGS, effectiveUnit, loadWeatherSettings, type WeatherSettings } from '../lib/weather/settings'
-import type { TempUnit } from '../lib/weather/units'
+import { placeKey, type WeatherFailureInfo } from '../lib/weather/status'
+import { convertTemp, type TempUnit } from '../lib/weather/units'
 
 /** Query key; the db bus invalidates it when kv changes (hooks/useLocalInvalidation.ts). */
 export const WEATHER_KEY = ['weather'] as const
@@ -16,13 +17,20 @@ export const WEATHER_KEY = ['weather'] as const
 /** How often the app checks whether the forecast is older than an hour while it is in front. */
 export const WEATHER_CHECK_MS = 30 * 60 * 1000
 
+/** One array for "no forecast", so a render without data does not hand out a new array each time. */
+const NO_DAYS: ForecastDay[] = []
+
 export interface WeatherView {
   settings: WeatherSettings
   unit: TempUnit
-  /** The cached forecast for the chosen place and unit; empty when there is none. */
+  /** The cached forecast for the chosen place, in the chosen unit; empty when there is none. */
   days: ForecastDay[]
   /** When the cached forecast was fetched (epoch ms), or null. */
   fetchedAt: number | null
+  /** The time zone of the forecast's place, or null when there is no forecast or it did not say. */
+  zone: PlaceZone | null
+  /** Why the last attempt to update the forecast for the chosen place failed (this run of the app only), or null. */
+  failure: WeatherFailureInfo | null
 }
 
 /** The weather settings and the cached forecast (kv, this device). Nothing is fetched here. */
@@ -35,17 +43,39 @@ export function useWeather(): WeatherView {
       return { settings, cache }
     },
   })
+  const failureNow = useSyncExternalStore(weatherStatus.subscribe, weatherStatus.get)
   const settings = data?.settings ?? DEFAULT_WEATHER_SETTINGS
   const unit = effectiveUnit(settings, deviceTempUnit())
-  const fits = settings.enabled && cacheFits(data?.cache ?? null, settings.place, unit)
-  return { settings, unit, days: fits && data?.cache ? data.cache.days : [], fetchedAt: fits && data?.cache ? data.cache.fetchedAt : null }
+  const cache = data?.cache ?? null
+  const fits = settings.enabled && cacheFits(cache, settings.place)
+  // A forecast saved in the other unit is converted here, so switching units needs no connection.
+  const days = useMemo(() => (fits && cache ? (cache.unit === unit ? cache.days : cache.days.map((d) => ({ ...d, high: convertTemp(d.high, cache.unit, unit), low: convertTemp(d.low, cache.unit, unit) }))) : NO_DAYS), [fits, cache, unit])
+  const failure = settings.enabled && settings.place && failureNow && failureNow.place === placeKey(settings.place.lat, settings.place.lon) ? failureNow : null
+  return { settings, unit, days, fetchedAt: fits && cache ? cache.fetchedAt : null, zone: fits && cache ? cache.zone : null, failure }
+}
+
+/**
+ * Asks for the forecast now, whatever its age and whatever failed lately: for the user's own pull to
+ * refresh and Try again. Never throws.
+ */
+export function useWeatherRefreshNow(): () => Promise<void> {
+  return useCallback(async () => {
+    try {
+      const r = await getWeatherRefresher(await getDb()).refresh({ force: true })
+      if (r.status === 'failed' && r.code !== 'offline') logError('weather', new Error(r.code), { op: 'refresh_now' })
+    } catch (err) {
+      logError('weather', err, { op: 'refresh_now' })
+    }
+  }, [])
 }
 
 /**
  * Keeps the forecast current while the app is open (R10): when the app comes to the foreground, and
  * every 30 minutes while it stays there, the refresher asks Open-Meteo only if the cached forecast is
- * over an hour old. No background task, and with weather off (or no place chosen) there is no timer.
- * `ready` is false until the household exists.
+ * over an hour old and no attempt failed in the last hour (the refresher keeps that in memory). No
+ * background task, and with weather off (or no place chosen) there is no timer. The first check after
+ * the place or unit changes (or after the app starts) ignores that wait. `ready` is false until the
+ * household exists.
  */
 export function useWeatherAutoRefresh(ready: boolean): void {
   const { settings } = useWeather()
@@ -56,9 +86,12 @@ export function useWeatherAutoRefresh(ready: boolean): void {
   useEffect(() => {
     if (!active) return
     const abort = new AbortController()
+    let first = true
     const stop = startAutoRefresh({
       refreshStale: async () => {
-        const r = await getWeatherRefresher(await getDb()).refresh({ signal: abort.signal })
+        const ignoreBackoff = first
+        first = false
+        const r = await getWeatherRefresher(await getDb()).refresh({ signal: abort.signal, ignoreBackoff })
         if (r.status === 'failed' && r.code !== 'offline') logError('weather', new Error(r.code), { op: 'refresh' })
       },
       getState: () => AppState.currentState,
