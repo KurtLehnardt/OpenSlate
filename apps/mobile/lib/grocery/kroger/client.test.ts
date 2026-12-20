@@ -236,11 +236,11 @@ describe('token refresh: what survives a bad refresh', () => {
     expect(mem.peek().tokens?.refreshToken).toBe('fake-refresh-token-dddd')
   })
 
-  it('does not wipe the tokens when the token endpoint answers 401, and says the client id or secret was not accepted', async () => {
+  it('does not wipe the tokens when the token endpoint answers 401 on a refresh, and says Kroger signed the user out', async () => {
     const { mem, client } = setup([{ status: 401, body: {} }], stale)
     await expect(client.addToCart([{ upc: '1', quantity: 1 }], 'PICKUP')).rejects.toMatchObject({
-      code: 'bad_credentials',
-      message: 'Kroger did not accept your client id or secret. Check them in Settings, Grocery store.',
+      code: 'signed_out',
+      message: 'Kroger signed you out. Connect again in Settings, Grocery store.',
     })
     expect(mem.peek().tokens).toEqual(stale)
     expect(mem.writes).not.toContain('clearTokens')

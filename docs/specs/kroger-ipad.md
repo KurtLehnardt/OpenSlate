@@ -183,7 +183,7 @@ Critic findings on PR #261 and where each was fixed. B1 is the rebase onto main 
 
 Open, not fixed here: N8, the owner's decision on whether the Add button should ask for the admin PIN.
 
-Known gaps: if the user leaves the send screen after an unknown outcome and comes back, the screen starts fresh and does not remember that a send may have gone through. The Basic-auth-on-refresh question stays open until the spike (#90).
+Known gaps: after an unknown outcome the send guard is kept in memory only, for the life of the app process. If the user leaves the send screen and comes back, the guard still blocks a second send. If the app is closed or killed, or the Keychain is erased, the guard is gone and the screen does not remember that a send may have gone through, so the user must check the Kroger cart themselves. The Basic-auth-on-refresh question stays open until the spike (#90).
 
 ## Status
 

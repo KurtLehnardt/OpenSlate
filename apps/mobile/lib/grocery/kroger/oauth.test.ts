@@ -117,7 +117,7 @@ describe('token requests', () => {
     expect(f.calls[0].init.body).toBe('grant_type=client_credentials&scope=product.compact')
   })
 
-  it('maps invalid_grant, 401 (bad client id or secret), 429 and 500 to their own error codes', async () => {
+  it('maps on a refresh: invalid_grant, 401 (signed out), 429 and 500 to their own error codes', async () => {
     const codes = async (reply: { status: number; body?: unknown }) => {
       const f = scriptedFetch([reply])
       try {
@@ -129,9 +129,16 @@ describe('token requests', () => {
     }
     expect(await codes({ status: 400, body: AUTH_ERROR_INVALID_GRANT })).toBe('invalid_grant')
     expect(await codes({ status: 400, body: { error: 'invalid_request' } })).toBe('bad_request')
-    expect(await codes({ status: 401, body: { error: 'unauthorized' } })).toBe('bad_credentials')
+    expect(await codes({ status: 401, body: { error: 'unauthorized' } })).toBe('signed_out')
     expect(await codes({ status: 429 })).toBe('rate_limited')
     expect(await codes({ status: 500 })).toBe('server')
+  })
+
+  it('maps a 401 to bad credentials on the code exchange and on the app token', async () => {
+    const f1 = scriptedFetch([{ status: 401, body: {} }])
+    await expect(exchangeCode({ code: 'c', verifier: 'v' }, creds, { fetchImpl: f1.fetchImpl })).rejects.toMatchObject({ code: 'bad_credentials' })
+    const f2 = scriptedFetch([{ status: 401, body: {} }])
+    await expect(clientCredentialsToken(creds, { fetchImpl: f2.fetchImpl })).rejects.toMatchObject({ code: 'bad_credentials' })
   })
 
   it('rejects an answer with no access token', async () => {

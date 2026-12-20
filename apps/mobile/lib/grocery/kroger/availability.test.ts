@@ -9,7 +9,7 @@ vi.mock('expo-secure-store', () => ({
 
 const { runMigrations } = await import('../../db/migrations')
 const { openNodeDriver } = await import('../../db/testing/node-driver')
-const { groceryRowVisible, groceryScreenAccess, grocerySections, hasKrogerDetails, krogerSupported, turnOffKrogerLabs } = await import('./availability')
+const { groceryRowVisible, groceryScreenAccess, hasKrogerDetails, krogerSupported, turnOffKrogerLabs } = await import('./availability')
 const { entryVisible, decideEntry } = await import('./entry')
 const { isKrogerLabsOn, setKrogerLabs } = await import('./labs')
 const { getSavedStore, saveStore } = await import('./store')
@@ -102,11 +102,7 @@ describe('turning Labs off', () => {
 })
 
 describe('the Grocery store screen with Labs off and details kept', () => {
-  it('shows only Disconnect, no Connect or Choose store', () => {
-    expect(grocerySections({ labsOn: false })).toBe('disconnect_only')
+  it('keeps the screen open so the saved details can be removed', () => {
     expect(groceryScreenAccess({ os: 'ios', labsOn: false, hasDetails: true })).toBe('open')
-  })
-  it('shows the whole form with Labs on', () => {
-    expect(grocerySections({ labsOn: true })).toBe('full')
   })
 })

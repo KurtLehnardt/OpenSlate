@@ -38,7 +38,7 @@ import {
 } from './send-state'
 
 /** A failure of this kind will fail every other item the same way, so a search stops at the first. */
-const FATAL_SEARCH_CODES = ['invalid_grant', 'unauthorized', 'bad_credentials', 'rate_limited', 'not_connected', 'forbidden']
+const FATAL_SEARCH_CODES = ['invalid_grant', 'unauthorized', 'bad_credentials', 'signed_out', 'rate_limited', 'not_connected', 'forbidden']
 
 export interface SendControllerState {
   rows: SendRow[]

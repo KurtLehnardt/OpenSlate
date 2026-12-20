@@ -311,7 +311,7 @@ export default function GrocerySettingsScreen() {
         </Text>
       ) : null}
 
-      {hasCredentials || connected || store ? (
+      {hasDetails ? (
         <TouchableOpacity style={styles.danger} onPress={disconnect} accessibilityRole="button" accessibilityLabel="Disconnect from Kroger">
           <Text style={styles.dangerText}>Disconnect</Text>
         </TouchableOpacity>

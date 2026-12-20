@@ -21,6 +21,7 @@ export type KrogerErrorCode =
   | 'bad_request'
   | 'invalid_grant'
   | 'bad_credentials'
+  | 'signed_out'
   | 'server'
   | 'bad_response'
   | 'not_connected'
@@ -37,6 +38,7 @@ const MESSAGES: Record<KrogerErrorCode, string> = {
   bad_request: 'Kroger did not accept the request.',
   invalid_grant: 'Kroger no longer accepts this sign-in. Connect again in Settings, Grocery store.',
   bad_credentials: 'Kroger did not accept your client id or secret. Check them in Settings, Grocery store.',
+  signed_out: 'Kroger signed you out. Connect again in Settings, Grocery store.',
   server: 'Kroger reported a problem. Try again later.',
   bad_response: 'Kroger sent an answer the app could not read.',
   not_connected: 'Connect your Kroger account in Settings, Grocery store.',
