@@ -124,7 +124,9 @@ export async function fetchFeed(rawUrl: string, options: FetchFeedOptions): Prom
   }
 
   const stopped = () => fail(timedOut ? 'timeout' : 'cancelled')
-  // The feed address may be a secret and the text is kept in the database, so the system's URL cache must not keep a second copy.
+  // The feed address may be a secret and the text is kept in the database, so the request asks that no copy be kept (Cache-Control: no-store).
+  // expo/fetch passes on only credentials, headers, method and redirect, so a `cache` option would be dropped, and the header is a request,
+  // not a guarantee that the system's URL cache holds nothing (see item 18 of the device checklist in docs/specs/ics-subscriptions.md).
   const headers: Record<string, string> = { 'User-Agent': options.userAgent, Accept: 'text/calendar, text/plain;q=0.8, */*;q=0.1', 'Cache-Control': 'no-store' }
   if (options.cache?.etag) headers['If-None-Match'] = options.cache.etag
   if (options.cache?.lastModified) headers['If-Modified-Since'] = options.cache.lastModified
@@ -143,7 +145,7 @@ export async function fetchFeed(rawUrl: string, options: FetchFeedOptions): Prom
       let resp: PageResponse
       try {
         resp = await Promise.race([
-          options.fetchImpl(current, { method: 'GET', headers: { ...headers }, redirect: 'manual', credentials: 'omit', cache: 'no-store', signal: controller.signal }),
+          options.fetchImpl(current, { method: 'GET', headers: { ...headers }, redirect: 'manual', credentials: 'omit', signal: controller.signal }),
           aborted,
         ])
       } catch {

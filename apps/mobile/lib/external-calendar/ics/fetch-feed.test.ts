@@ -29,7 +29,8 @@ describe('R2 a plain successful download', () => {
   it('sends a plain GET with no cookies, no credentials and no conditional headers when there is no cache', async () => {
     const { calls } = await run([ok()])
     const init = calls[0].init
-    expect(init).toMatchObject({ method: 'GET', redirect: 'manual', credentials: 'omit', cache: 'no-store' })
+    expect(init).toMatchObject({ method: 'GET', redirect: 'manual', credentials: 'omit' })
+    expect(init).not.toHaveProperty('cache')
     expect(Object.keys(init.headers).map((h) => h.toLowerCase()).sort()).toEqual(['accept', 'cache-control', 'user-agent'])
     expect(init.headers['Cache-Control']).toBe('no-store')
     expect(init.headers['User-Agent']).toBe('OpenSlate/1 (test)')
