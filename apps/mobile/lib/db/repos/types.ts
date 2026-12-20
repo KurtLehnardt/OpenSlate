@@ -305,6 +305,13 @@ type TaskCreate = Pick<TaskRecord, 'household_id' | 'title'> &
 export interface TasksRepo extends CrudRepo<TaskWithMembers, TaskCreate> {
   /** created_at desc, with members. `memberId` keeps only tasks that member is in. */
   list(householdId: string, opts?: { memberId?: string }): Promise<TaskWithMembers[]>
+  /**
+   * The newest 'done' completion of each member since the task's schedule
+   * started ({memberId: UTC ISO}; skips and earlier rows never count): what
+   * listWithCompletions returns as lastDoneBy, for one task, whatever the
+   * length of its history.
+   */
+  lastDoneBy(id: string): Promise<Record<string, string>>
   /** Replace the task's member set; see EventsRepo.setMembers. */
   setMembers(id: string, memberIds: readonly string[]): Promise<TaskWithMembers | null>
   /**
@@ -312,12 +319,19 @@ export interface TasksRepo extends CrudRepo<TaskWithMembers, TaskCreate> {
    * desc) attached, in one query. `completionsSinceIso` (UTC ISO) limits the
    * attached completions to completed_at >= it (e.g. today's, for a daily
    * chore board); every task is returned either way. `memberId` keeps only
-   * tasks that member is in.
+   * tasks that member is in. `lastDoneAt` (schema v9) is the newest
+   * completed_at of a 'done' row over the task's whole history (skips never
+   * count), whatever `completionsSinceIso` is: the anchor of "repeat after
+   * completion" and of one-off chores (lib/task-schedule.ts). Only rows at or
+   * after the task's `schedule_from` count (a task given a date or a repeat
+   * starts fresh). `lastDoneBy` is the same per member ({memberId: instant},
+   * members who never completed it are absent); `lastDoneAt` is the newest of
+   * them.
    */
   listWithCompletions(
     householdId: string,
     opts?: { completionsSinceIso?: string; memberId?: string }
-  ): Promise<(TaskWithMembers & { completions: TaskCompletionRecord[] })[]>
+  ): Promise<(TaskWithMembers & { completions: TaskCompletionRecord[]; lastDoneAt: string | null; lastDoneBy: Record<string, string> })[]>
   /**
    * Record a completion. stars_earned is always the task's CURRENT
    * star_value, read in the same statement (INSERT ... SELECT star_value FROM
@@ -347,6 +361,20 @@ export interface TasksRepo extends CrudRepo<TaskWithMembers, TaskCreate> {
   ): Promise<TaskCompletionRecord | null>
   /** Remove a member's most recent completion of the task inside the given window. */
   uncomplete(taskId: string, memberId: string, sinceIso: string): Promise<boolean>
+  /**
+   * Skip for today (schema v9): a task_completions row with status 'skipped'
+   * and stars_earned 0, for `memberId`. The same rules as complete with
+   * `onceSinceIso`: one row (done or skipped) per member since that instant,
+   * resolved null when there already is one; the member (and a named
+   * `completedBy`, who skipped it) must be active members of the household.
+   */
+  skip(
+    taskId: string,
+    memberId: string,
+    opts: { onceSinceIso: string; completedBy?: string | null; skippedAt?: string }
+  ): Promise<TaskCompletionRecord | null>
+  /** Undo a skip: removes the member's skipped rows since `sinceIso`, never a completion. */
+  unskip(taskId: string, memberId: string, sinceIso: string): Promise<boolean>
 }
 
 /**

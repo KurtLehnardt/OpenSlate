@@ -68,18 +68,49 @@ export type EventRecord = Local<'events', Tables<'events'>> & {
   original_start: string | null
   meal_id: string | null
 }
-export type TaskRecord = Tables<'tasks'>
+/** A routine's time-of-day block (v9). */
+export type TimeBlock = 'morning' | 'afternoon' | 'evening'
+/** How a repeating task counts (v9): by its schedule, or N days after the last completion. */
+export type RepeatMode = 'schedule' | 'completion'
+/**
+ * The scheduling columns (schema v9, docs/specs/routines-and-chore-scheduling.md):
+ * time_block (NULL for a chore, set for a routine), due_date and end_date
+ * ('YYYY-MM-DD'), due_time ('HH:mm', household wall clock), repeat_mode and
+ * repeat_every_days (required for 'completion').
+ */
+export interface TaskScheduleFields {
+  time_block: TimeBlock | null
+  due_date: string | null
+  due_time: string | null
+  end_date: string | null
+  repeat_mode: RepeatMode
+  repeat_every_days: number | null
+}
+export type TaskRecord = Tables<'tasks'> &
+  TaskScheduleFields & {
+    /**
+     * UTC ISO instant the schedule started: set by the repo whenever the date,
+     * repeat or type changes. Only 'done' rows at or after it count for a
+     * one-off chore and for repeat after completion; NULL counts the whole
+     * history (every task before v9, and a new one).
+     */
+    schedule_from: string | null
+  }
+/** A completion (v1) or, since v9, a skip for today (0 stars). */
+export type CompletionStatus = 'done' | 'skipped'
 /**
  * task_id is null once the task has been deleted: the completion (and the
  * stars_earned it snapshotted) is kept so balances do not change.
  * completed_by (v7): the member who marked it done (member_id earns the
  * stars); null for completions recorded before v7, or with nobody picked.
+ * status (v9): 'done', or 'skipped' for skip for today (stars_earned 0).
  */
 export type TaskCompletionRecord = Omit<Tables<'task_completions'>, 'task_id'> & {
   task_id: string | null
   created_at: string
   updated_at: string
   completed_by: string | null
+  status: CompletionStatus
 }
 /** list_type (v3): 'shopping' (the default, and every pre-v3 list), 'todo' or 'other'. */
 export type ListType = 'shopping' | 'todo' | 'other'
@@ -235,11 +266,11 @@ export const TABLES: Readonly<Record<LocalTable, TableSpec>> = {
   tasks: {
     columns: [
       'id', 'household_id', 'assigned_member_id', 'title', 'description', 'category', 'recurrence',
-      'star_value', ...TS,
+      'star_value', ...TS, 'time_block', 'due_date', 'due_time', 'end_date', 'repeat_mode', 'repeat_every_days', 'schedule_from',
     ],
   },
   task_completions: {
-    columns: ['id', 'task_id', 'member_id', 'completed_at', 'stars_earned', ...TS, 'completed_by'],
+    columns: ['id', 'task_id', 'member_id', 'completed_at', 'stars_earned', ...TS, 'completed_by', 'status'],
   },
   lists: {
     columns: ['id', 'household_id', 'name', 'is_default', 'sort_order', ...TS, 'list_type'],

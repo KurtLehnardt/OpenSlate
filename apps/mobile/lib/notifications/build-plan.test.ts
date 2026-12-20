@@ -168,4 +168,42 @@ describe('buildNotificationPlan (same expansion as the calendar)', () => {
     // Tomorrow the daily task done today is due again.
     expect(plan[1].body).toBe('3 tasks: open, daily-done-today, daily-done-yesterday')
   })
+
+  it('a skip (schema v9) drops a task from today only: a skipped one-off comes back tomorrow', () => {
+    const today = '2026-03-07T14:00:00.000Z'
+    const plan = buildNotificationPlan({
+      eventRows: [],
+      tasks: [
+        { id: 'skipped-oneoff', title: 'skipped-oneoff', recurrence: null, created_at: '2026-01-01T00:00:00.000Z', completions: [{ completed_at: today, status: 'skipped' }] },
+        { id: 'open', title: 'open', recurrence: null, created_at: '2026-01-01T00:00:00.000Z', completions: [] },
+      ],
+      prefs: { ...prefs, event_reminders: false, task_digest: true, task_digest_time: '20:00' },
+      household,
+      now: NOW,
+    })
+    expect(plan[0].body).toBe('1 task: open')
+    expect(plan[1].body).toBe('2 tasks: skipped-oneoff, open')
+  })
+
+  it('scheduled tasks are listed on their days only (schema v9)', () => {
+    const base = { created_at: '2026-01-01T00:00:00.000Z', completions: [] }
+    const plan = buildNotificationPlan({
+      eventRows: [],
+      tasks: [
+        // 2026-03-09 is a Monday.
+        { ...base, id: 'mondays', title: 'mondays', recurrence: 'weekly', due_date: '2026-03-09' },
+        { ...base, id: 'on-the-10th', title: 'on-the-10th', recurrence: null, due_date: '2026-03-10' },
+        { ...base, id: 'ended', title: 'ended', recurrence: 'daily', due_date: '2026-01-01', end_date: '2026-03-08' },
+      ],
+      prefs: { ...prefs, event_reminders: false, task_digest: true, task_digest_time: '20:00' },
+      household,
+      now: NOW,
+    })
+    const byDay = Object.fromEntries(plan.map((n) => [n.data.day, n.body]))
+    expect(byDay['2026-03-07']).toBe('1 task: ended')
+    expect(byDay['2026-03-08']).toBe('1 task: ended')
+    expect(byDay['2026-03-09']).toBe('1 task: mondays')
+    expect(byDay['2026-03-10']).toBe('1 task: on-the-10th')
+    expect(byDay['2026-03-11']).toBe('1 task: on-the-10th') // carried over until done
+  })
 })

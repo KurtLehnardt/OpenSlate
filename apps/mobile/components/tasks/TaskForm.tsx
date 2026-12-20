@@ -21,16 +21,18 @@ import { ScreenContainer } from '../layout/ScreenContainer';
 import { ChipSelect } from '../ui/ChipSelect';
 import { DEFAULT_TASK_CATEGORIES, canonicalOption, commitNewOptions, mergeOptions } from '../../lib/chips';
 import { pickerInitialIds, toggleMemberId } from '../../lib/member-assign';
+import { scheduleFields, scheduleFormFrom, scheduleProblem, type ScheduleForm } from '../../lib/task-form-schedule';
+import type { TaskScheduleFields as TaskScheduleColumns } from '../../lib/db/rows';
+import { useHouseholdToday } from '../../hooks/useHouseholdToday';
+import { TaskScheduleFields } from './TaskScheduleFields';
 import type { Task } from '@skylite/shared';
 
 interface TaskFormProps {
   visible: boolean;
   onClose: () => void;
-  /** The task being edited; memberIds (schema v4) is read when present. */
-  editTask?: (Task & { memberIds?: string[] | null }) | null;
+  /** The task being edited; memberIds (schema v4) and the schedule (schema v9) are read when present. */
+  editTask?: (Task & Partial<TaskScheduleColumns> & { memberIds?: string[] | null }) | null;
 }
-
-const RECURRENCE_OPTIONS = ['none', 'daily', 'weekly', 'monthly'] as const;
 
 export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
   const modalVisible = usePresented(visible);
@@ -50,7 +52,9 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
   // Every assigned member, primary first (schema v4: several members per task).
   const [assignedMemberIds, setAssignedMemberIds] = useState<string[]>([]);
   const [starValue, setStarValue] = useState(1);
-  const [recurrence, setRecurrence] = useState<string>('none');
+  // Type, block, date, time and repeat (schema v9; lib/task-form-schedule.ts).
+  const [schedule, setSchedule] = useState<ScheduleForm>(() => scheduleFormFrom(null));
+  const today = useHouseholdToday();
 
   // Defaults, then every category already used by a task, then the selection
   // (so a just-added or legacy value always has a chip).
@@ -68,7 +72,7 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
       // Soft-deleted members are not in the picker: leave them out of the state.
       setAssignedMemberIds(editTask ? pickerInitialIds(editTask, editTask.assigned_member_id, members) : []);
       setStarValue(editTask?.star_value ?? 1);
-      setRecurrence(editTask?.recurrence ?? 'none');
+      setSchedule(scheduleFormFrom(editTask ? storedSchedule(editTask) : null));
     }
   }, [visible, editTask]);
 
@@ -89,6 +93,14 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
       chosen = commit.selected[0] ?? category;
     }
 
+    const problem = scheduleProblem(schedule, today);
+    if (problem) {
+      Alert.alert('Check the schedule', problem);
+      return;
+    }
+    const columns = scheduleFields(schedule, editTask ? storedSchedule(editTask) : null, today);
+    const { recurrence, ...scheduleColumns } = columns;
+
     const data = {
       title: title.trim(),
       description: description.trim() || undefined,
@@ -97,7 +109,8 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
       assigned_member_id: assignedMemberIds[0],
       memberIds: assignedMemberIds,
       star_value: starValue,
-      recurrence: recurrence === 'none' ? undefined : recurrence,
+      recurrence: recurrence ?? undefined,
+      schedule: scheduleColumns,
     };
 
     setSaving(true);
@@ -126,7 +139,7 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
     categoryDraft.current = '';
     setAssignedMemberIds([]);
     setStarValue(1);
-    setRecurrence('none');
+    setSchedule(scheduleFormFrom(null));
   };
 
   const handleCancel = () => {
@@ -306,32 +319,8 @@ export function TaskForm({ visible, onClose, editTask }: TaskFormProps) {
               </TouchableOpacity>
             </View>
 
-            {/* Recurrence */}
-            <Text style={styles.label}>Recurrence</Text>
-            <View style={styles.recurrenceRow}>
-              {RECURRENCE_OPTIONS.map((option) => (
-                <TouchableOpacity
-                  key={option}
-                  style={[
-                    styles.recurrenceChip,
-                    recurrence === option && { backgroundColor: accent, borderColor: accent },
-                  ]}
-                  onPress={() => setRecurrence(option)}
-                  accessibilityRole="button"
-                  accessibilityLabel={option}
-                  accessibilityState={{ selected: recurrence === option }}
-                >
-                  <Text
-                    style={[
-                      styles.recurrenceChipText,
-                      recurrence === option && styles.recurrenceChipTextSelected,
-                    ]}
-                  >
-                    {option.charAt(0).toUpperCase() + option.slice(1)}
-                  </Text>
-                </TouchableOpacity>
-              ))}
-            </View>
+            {/* Type, time of day, date, time and repeat (schema v9) */}
+            <TaskScheduleFields form={schedule} onChange={setSchedule} today={today} />
           </ScrollView>
         </ScreenContainer>
       </View>
@@ -454,25 +443,17 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     alignItems: 'center',
     gap: 2,
   },
-  recurrenceRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  recurrenceChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 20,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    minHeight: 44,
-    justifyContent: 'center',
-  },
-  recurrenceChipText: {
-    fontSize: 14,
-    color: colors.textPrimary,
-  },
-  recurrenceChipTextSelected: {
-    color: colors.textOnAccent,
-  },
 });
+
+/** The stored schedule of a task being edited (pre-v9 rows lack the columns: their defaults). */
+function storedSchedule(task: Partial<TaskScheduleColumns> & { recurrence: string | null }) {
+  return {
+    recurrence: task.recurrence ?? null,
+    time_block: task.time_block ?? null,
+    due_date: task.due_date ?? null,
+    due_time: task.due_time ?? null,
+    end_date: task.end_date ?? null,
+    repeat_mode: task.repeat_mode ?? 'schedule',
+    repeat_every_days: task.repeat_every_days ?? null,
+  };
+}

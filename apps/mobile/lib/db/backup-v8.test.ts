@@ -57,8 +57,9 @@ describe('R4.5 the backup format is 8 and carries subscriptions', () => {
   it('exports every subscription column, and no cached feed', async () => {
     await seed(db)
     const backup = await exportJson(db)
-    expect(SCHEMA_VERSION).toBe(8)
-    expect(backup).toMatchObject({ format: BACKUP_FORMAT, schemaVersion: 8 })
+    // v9 (task scheduling) came after: the format carries subscriptions from 8 on.
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(8)
+    expect(backup).toMatchObject({ format: BACKUP_FORMAT, schemaVersion: SCHEMA_VERSION })
     expect(BACKUP_TABLES).toContain('ics_subscriptions')
     expect(Object.keys(backup.tables)).not.toContain('ics_feed_cache')
     expect(JSON.stringify(backup)).not.toContain('BEGIN:VCALENDAR')

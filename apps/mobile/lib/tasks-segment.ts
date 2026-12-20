@@ -158,7 +158,8 @@ export interface CompletionState {
  * whose members were all removed behaves like an unassigned task.
  *
  * - No member or one member: done when anyone completed it today. Anyone may
- *   complete it (unchanged behaviour).
+ *   complete it (unchanged behaviour). A skip (schema v9) of an unassigned
+ *   task handles it only for the member who skipped it.
  * - Several members (schema v4): each member completes it separately and earns
  *   its stars once per household day (tasks.complete onceSinceIso).
  *   - Viewer is one of the members: done when the viewer completed it, so one
@@ -174,7 +175,12 @@ export interface CompletionState {
  * household day.
  */
 export function completionState(
-  task: FilterableTask & { isCompletedToday: boolean; completedTodayBy?: readonly string[] | null },
+  task: FilterableTask & {
+    isCompletedToday: boolean
+    completedTodayBy?: readonly string[] | null
+    /** Members whose only row today is a skip (schema v9); a subset of completedTodayBy. */
+    skippedTodayBy?: readonly string[] | null
+  },
   viewerId: string | null | undefined,
   activeMemberIds?: readonly string[] | null,
 ): CompletionState {
@@ -182,10 +188,19 @@ export function completionState(
   const active = activeMemberIds ? new Set(activeMemberIds) : null
   const ids = active ? all.filter((id) => active.has(id)) : all
   if (ids.length <= 1) {
+    // An unassigned task ("Anyone") is done when anyone did it, but a SKIP
+    // handles it only for the member who skipped (schema v9): it must not
+    // lock the chore for the rest of the household. A single-member task has
+    // nobody else, so any row handles it.
+    let handled = task.isCompletedToday
+    if (ids.length === 0 && task.completedTodayBy) {
+      const skipped = new Set(task.skippedTodayBy ?? [])
+      handled = task.completedTodayBy.some((m) => !skipped.has(m)) || (!!viewerId && skipped.has(viewerId))
+    }
     return {
-      done: task.isCompletedToday,
+      done: handled,
       shared: false,
-      doneCount: task.isCompletedToday ? 1 : 0,
+      doneCount: handled ? 1 : 0,
       total: ids.length,
       canComplete: true,
     }

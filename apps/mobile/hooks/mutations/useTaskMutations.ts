@@ -2,7 +2,9 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { householdDayWindow } from '../../lib/taskDay';
-import { completeTaskFor } from '../../lib/mark-done-for';
+import { householdTodayKey } from '../../lib/dates';
+import { completeTaskFor, memberDueToday, skipTaskFor, undoSkipFor } from '../../lib/mark-done-for';
+import type { TaskScheduleFields } from '../../lib/db/rows';
 import { requireAdminAccess } from '../../lib/pin-guard';
 import { buildTaskPatch } from './taskPatch';
 import type { Task } from '@skylite/shared';
@@ -16,6 +18,8 @@ type CreateTaskInput = {
   memberIds?: string[];
   star_value?: number;
   recurrence?: string;
+  /** The schema v9 schedule (lib/task-form-schedule.ts scheduleFields). */
+  schedule?: TaskScheduleFields;
 };
 
 type UpdateTaskInput = {
@@ -39,6 +43,7 @@ export function useCreateTask() {
         memberIds: input.memberIds,
         star_value: input.star_value ?? 1,
         recurrence: input.recurrence ?? null,
+        ...input.schedule,
       });
     },
     onSuccess: () => {
@@ -110,10 +115,30 @@ function useCompleteRunner() {
       requireAdmin: (reason) => requireAdminAccess(reason),
       alreadyDone: async (taskId, id, sinceIso) =>
         (await repos.taskCompletions.listForMember(id, { sinceIso })).some((c) => c.task_id === taskId),
+      dueFor: (taskId, id) => memberDueToday(repos, taskId, id, members.map((m) => m.id), { today: householdTodayKey(timezone), tz: timezone }),
       complete: (taskId, id, opts) => repos.tasks.complete(taskId, id, opts),
       targetName: members.find((m) => m.id === memberId)?.name,
     });
   };
+
+  const skip = async (task: CompletableTask, memberId: string) => {
+    const repos = await getRepos();
+    return skipTaskFor(task, memberId, {
+      actorId: currentMember?.id,
+      actorIsStored: currentMemberStored,
+      activeMemberIds: members.map((m) => m.id),
+      dayStartIso: householdDayWindow(timezone).startIso,
+      requireAdmin: (reason) => requireAdminAccess(reason),
+      alreadyDone: async (taskId, id, sinceIso) =>
+        (await repos.taskCompletions.listForMember(id, { sinceIso })).some((c) => c.task_id === taskId),
+      dueFor: (taskId, id) => memberDueToday(repos, taskId, id, members.map((m) => m.id), { today: householdTodayKey(timezone), tz: timezone }),
+      skip: (taskId, id, opts) => repos.tasks.skip(taskId, id, opts),
+      targetName: members.find((m) => m.id === memberId)?.name,
+    });
+  };
+
+  const unskip = async (task: { id: string }, memberId: string) =>
+    (await getRepos()).tasks.unskip(task.id, memberId, householdDayWindow(timezone).startIso);
 
   // Returned (awaited) on purpose: the mutation stays pending until the
   // refetches land, so screens' in-flight guards cover the stale window in
@@ -125,7 +150,7 @@ function useCompleteRunner() {
       queryClient.invalidateQueries({ queryKey: ['task-completions', task.id] }),
     ]);
 
-  return { run, refresh, currentMember };
+  return { run, skip, unskip, refresh, currentMember };
 }
 
 /**
@@ -157,5 +182,41 @@ export function useCompleteTaskFor() {
   return useMutation({
     mutationFn: ({ task, memberId }: { task: CompletableTask; memberId: string }) => run(task, memberId),
     onSuccess: (_completion, { task }) => refresh(task),
+  });
+}
+
+/**
+ * Skip for today (schema v9): `memberId` skips the task for the household
+ * day, earning no stars. Skipping for yourself is free; skipping for anyone
+ * else asks for the PIN (skipTaskFor rejects with AdminAccessDeniedError
+ * when it is cancelled). Resolves null when it was already handled today.
+ */
+export function useSkipTask() {
+  const { skip, refresh } = useCompleteRunner();
+
+  return useMutation({
+    mutationFn: ({ task, memberId }: { task: CompletableTask; memberId: string }) => skip(task, memberId),
+    onSuccess: (_row, { task }) => refresh(task),
+  });
+}
+
+/**
+ * Undo a skip for today: removes `memberId`'s skip of the task for the
+ * household day (never a completion). Undoing your own skip is free; undoing
+ * someone else's asks for the PIN (undoSkipFor), also for a skip made on an
+ * unassigned chore.
+ */
+export function useUndoSkip() {
+  const { unskip, refresh, currentMember } = useCompleteRunner();
+
+  return useMutation({
+    mutationFn: ({ task, memberId, name }: { task: { id: string }; memberId: string; name?: string }) =>
+      undoSkipFor(task.id, memberId, {
+        actorId: currentMember?.id,
+        requireAdmin: (reason) => requireAdminAccess(reason),
+        unskip: (taskId, id) => unskip({ id: taskId }, id),
+        targetName: name,
+      }),
+    onSuccess: (_removed, { task }) => refresh(task),
   });
 }

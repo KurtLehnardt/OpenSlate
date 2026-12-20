@@ -11,8 +11,9 @@
  * v5-schema.json pins the v5 schema (photo albums and media), now frozen too.
  * v6-schema.json pins the v6 schema (recipes.source_url), now frozen too.
  * v7-schema.json pins the v7 schema (task_completions.completed_by), now frozen too.
- * v8-schema.json pins the v8 schema (ics_subscriptions, ics_feed_cache); once v8
- * ships it is frozen as well.
+ * v8-schema.json pins the v8 schema (ics_subscriptions, ics_feed_cache), frozen
+ * too. v9-schema.json pins the v9 schema (task scheduling and
+ * task_completions.status); once v9 ships it is frozen as well.
  */
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -49,6 +50,8 @@ export const V6_SCHEMA: SchemaFixture = loadFixture('./v6-schema.json')
 export const V7_SCHEMA: SchemaFixture = loadFixture('./v7-schema.json')
 /** The v8 schema (ics_subscriptions, ics_feed_cache). */
 export const V8_SCHEMA: SchemaFixture = loadFixture('./v8-schema.json')
+/** The v9 schema (task scheduling columns, task_completions.status). */
+export const V9_SCHEMA: SchemaFixture = loadFixture('./v9-schema.json')
 
 export const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 
@@ -95,6 +98,11 @@ export async function buildShippedV6(d: Driver): Promise<void> {
 /** The same as buildShippedV1, for the shipped v7 schema (user_version 7). */
 export async function buildShippedV7(d: Driver): Promise<void> {
   await buildFromFixture(d, V7_SCHEMA)
+}
+
+/** The same as buildShippedV1, for the shipped v8 schema (user_version 8). */
+export async function buildShippedV8(d: Driver): Promise<void> {
+  await buildFromFixture(d, V8_SCHEMA)
 }
 
 async function buildFromFixture(d: Driver, fixture: SchemaFixture): Promise<void> {

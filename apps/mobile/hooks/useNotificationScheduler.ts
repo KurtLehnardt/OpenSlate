@@ -22,11 +22,12 @@ const rescheduler = createRescheduler({
     const prefs = await repos.notificationPrefs.get()
     if (!prefs.event_reminders && !prefs.task_digest) return { prefs, household, eventRows: [], tasks: [] }
     const win = eventWindow(now, household.timezone)
-    const [eventRows, tasks] = await Promise.all([
+    const [eventRows, tasks, members] = await Promise.all([
       prefs.event_reminders ? repos.events.listRange(household.id, win.start, win.end) : Promise.resolve([]),
       prefs.task_digest ? repos.tasks.listWithCompletions(household.id) : Promise.resolve([]),
+      prefs.task_digest ? repos.members.list(household.id) : Promise.resolve([]),
     ])
-    return { prefs, household, eventRows, tasks, timeFormat: await loadTimeFormat(await getDb()) }
+    return { prefs, household, eventRows, tasks, activeMemberIds: members.map((m) => m.id), timeFormat: await loadTimeFormat(await getDb()) }
   },
 })
 

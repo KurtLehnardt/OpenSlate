@@ -28,6 +28,8 @@
  *     household timezone, so DST days come out right.
  */
 import { DEFAULT_TIME_FORMAT, formatHHmm, type TimeFormatPreference } from '../dates'
+import { assignedIds } from '../member-assign'
+import { lastDoneFor, scheduleKind, taskDay, type LastDoneBy, type ScheduleOwners, type ScheduleTask } from '../task-schedule'
 import { parseWallClock, toWallClock } from '../wallclock'
 
 /** iOS caps pending local notifications at 64; stay below it. */
@@ -61,10 +63,22 @@ export interface PlannerTask {
   recurrence?: string | null
   /** UTC ISO; anchors the weekday (weekly) and day of month (monthly). */
   created_at?: string | null
-  /** A one-off task that was completed at some point is never listed again. */
+  /** A one-off task that was completed at some point is never listed again (skips do not count). */
   done_ever?: boolean
-  /** Completed on the household's current day: left out of today's digest. */
+  /** Completed or skipped on the household's current day: left out of today's digest. */
   done_today?: boolean
+  /**
+   * The schema v9 scheduling columns and the last 'done' completion. When the
+   * task has a schedule (lib/task-schedule.ts scheduleKind is not 'legacy'),
+   * the digest lists it on the days the board shows it as due; a legacy task
+   * keeps the rule below.
+   */
+  schedule?: ScheduleTask &
+    ScheduleOwners & {
+      lastDoneAt: string | null
+      /** The newest 'done' of each member; a shared chore is listed while any member still has it due. */
+      lastDoneBy?: LastDoneBy
+    }
 }
 
 /** The subset of notification_prefs the planner reads. */
@@ -106,6 +120,8 @@ export interface PlanInput {
   windowDays?: number
   /** How times in the notification text are written. Defaults to Automatic. */
   timeFormat?: TimeFormatPreference
+  /** The household's active member ids: a removed member no longer owes a shared chore. Absent, every assigned member counts. */
+  activeMemberIds?: readonly string[]
 }
 
 /** Prefs a fresh install behaves with (mirrors the notification_prefs defaults). */
@@ -215,12 +231,29 @@ const daysInMonth = (day: string) => {
  * zone). Tasks carry no due date, so recurrence says when they come up:
  * daily every day; weekly on the weekday, monthly on the day of the month
  * (clamped to the month's last day) of created_at in the household zone; a
- * one-off (no recurrence) every day until it is completed. A task done on the
- * household's current day is left out of today's digest.
+ * one-off (no recurrence) every day until it is completed. A task done (or
+ * skipped) on the household's current day is left out of today's digest.
+ *
+ * A task with a schedule (schema v9: a due date, an RRULE repeat or a repeat
+ * after completion) is listed on the days lib/task-schedule.ts taskDay says
+ * it is due, the same rule as the board: a one-off or after-completion chore
+ * every day from its due day until it is done, a schedule repeat on its days,
+ * nothing after the end date. An end date also ends a legacy task.
  */
-export function tasksDueOn(tasks: readonly PlannerTask[], day: string, isToday: boolean, tz: string): PlannerTask[] {
+export function tasksDueOn(tasks: readonly PlannerTask[], day: string, isToday: boolean, tz: string, activeMemberIds?: readonly string[]): PlannerTask[] {
   return tasks.filter((t) => {
     if (isToday && t.done_today) return false
+    if (t.schedule && scheduleKind(t.schedule) !== 'legacy') {
+      const sch = t.schedule
+      if (!sch.lastDoneBy) return taskDay(sch, { today: day, tz, lastDoneAt: sch.lastDoneAt }).dueToday
+      // A shared chore is done per member: it is due while any ACTIVE member still has it due.
+      const active = activeMemberIds ? new Set(activeMemberIds) : null
+      const all = assignedIds(sch, sch.assigned_member_id)
+      const ids = active ? all.filter((id) => active.has(id)) : all
+      const viewers: Array<string | null> = ids.length > 1 ? ids : [null]
+      return viewers.some((v) => taskDay(sch, { today: day, tz, lastDoneAt: lastDoneFor(sch, sch.lastDoneBy, v, activeMemberIds) }).dueToday)
+    }
+    if (t.schedule?.end_date && day > t.schedule.end_date) return false
     if (t.recurrence === undefined) return true
     if (t.recurrence === null || t.recurrence === 'none' || t.recurrence === '') return !t.done_ever
     if (t.recurrence === 'daily') return true
@@ -291,7 +324,7 @@ export function planNotifications(input: PlanInput): PlannedNotification[] {
       const day = addDays(today, i)
       const fire = afterQuietHours(parseWallClock(atTime(day, digestMinutes), tz), quiet, tz)
       if (fire.getTime() <= nowMs || !inWindow(fire)) continue
-      const due = tasksDueOn(tasks, day, day === today, tz)
+      const due = tasksDueOn(tasks, day, day === today, tz, input.activeMemberIds)
       if (due.length === 0) continue
       const id = `digest:${day}`
       byId.set(id, {

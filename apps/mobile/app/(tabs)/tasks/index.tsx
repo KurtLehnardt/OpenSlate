@@ -15,6 +15,7 @@ import {
   chipA11yLabel,
   chipBalanceLabel,
   emptyTasksCopy,
+  hasActiveFilter,
   categoryKey,
   filterTasks,
   parseSegment,
@@ -28,8 +29,16 @@ import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../../theme';
 import { TaskCard, TASK_CARD_SHADOW_BLEED } from '../../../components/tasks/TaskCard';
 import { MemberProgress } from '../../../components/tasks/MemberProgress';
 import { TasksWallView } from '../../../components/tasks/TasksWallView';
-import { memberProgress } from '../../../lib/task-progress';
-import { useHouseholdToday } from '../../../hooks/useHouseholdToday';
+import { useBoardClock } from '../../../hooks/useBoardClock';
+import {
+  DEFAULT_BOARD_SCOPE,
+  boardProgress,
+  buildBoard,
+  emptyNowCopy,
+  scopeLabel,
+  upcomingDueTimes,
+  type BoardScope,
+} from '../../../lib/task-board';
 import { MarkDoneForSheet } from '../../../components/tasks/MarkDoneForSheet';
 import { TaskForm } from '../../../components/tasks/TaskForm';
 import { TaskGroupHeader } from '../../../components/tasks/TaskGroupHeader';
@@ -117,19 +126,46 @@ export default function TasksScreen() {
   // Active members only (soft-deleted ones are not in `members`): a task whose
   // only members were removed filters as unassigned (issue #202).
   const activeMemberIds = useMemo(() => members.map((m) => m.id), [members]);
+
+  // Now / Show all (issues #245, #246; lib/task-board.ts). "Now" shows the
+  // tasks due today whose block is the current one. The board clock re-reads
+  // at each block, sleep and midnight boundary and when a card turns overdue,
+  // so an always-on iPad changes by itself.
+  const [scope, setScope] = useState<BoardScope>(DEFAULT_BOARD_SCOPE);
+  const [dueTimes, setDueTimes] = useState<number[]>([]);
+  const clock = useBoardClock(dueTimes);
+  const board = useMemo(
+    () =>
+      buildBoard(tasks ?? [], {
+        scope,
+        block: clock.block,
+        today: clock.today,
+        tz: timezone,
+        now: clock.now,
+        viewerId: currentMember?.id,
+        activeMemberIds,
+      }),
+    [tasks, scope, clock, timezone, currentMember?.id, activeMemberIds]
+  );
+  const nextDueKey = upcomingDueTimes(board, clock.now).join(',');
+  useEffect(() => {
+    setDueTimes(nextDueKey ? nextDueKey.split(',').map(Number) : []);
+  }, [nextDueKey]);
+
   const filteredTasks = useMemo(
-    () => (tasks ? filterTasks(tasks, activeFilters, currentMember?.id, activeMemberIds) : []),
-    [tasks, activeFilters, currentMember?.id, activeMemberIds]
+    () => filterTasks(board, activeFilters, currentMember?.id, activeMemberIds),
+    [board, activeFilters, currentMember?.id, activeMemberIds]
   );
 
-  // Today's chores done out of assigned, per active member (lib/task-progress).
-  // The day key re-renders the strip at each household midnight, before the
-  // refetch lands, so yesterday's ticks never show as today's.
-  const todayKey = useHouseholdToday();
+  // Today's chores done out of assigned, per active member (lib/task-progress),
+  // over what the scope shows. The board clock re-renders the strip at each
+  // household midnight, before the refetch lands, so yesterday's ticks never
+  // show as today's.
+  // Each member is counted as their own viewer (a shared one-off chore is done
+  // per member), and only what is due today counts, also under Show all.
   const progress = useMemo(
-    () => memberProgress(tasks ?? [], members, timezone),
-    // todayKey is the clock: it changes when the household day does.
-    [tasks, members, timezone, todayKey]
+    () => boardProgress(tasks ?? [], members, { scope, block: clock.block, today: clock.today, tz: timezone, now: clock.now }),
+    [tasks, members, scope, clock, timezone]
   );
 
   // Sections by category. Counts use the same rule as the cards: the current
@@ -195,7 +231,8 @@ export default function TasksScreen() {
   );
 
   const renderEmpty = () => {
-    const copy = emptyTasksCopy(activeFilters);
+    const nothingNow = scope === 'now' && !hasActiveFilter(activeFilters) && (tasks?.length ?? 0) > 0;
+    const copy = nothingNow ? emptyNowCopy(clock.block) : emptyTasksCopy(activeFilters);
     return (
       <View style={styles.empty}>
         <Text style={styles.emptyText}>{copy.title}</Text>
@@ -312,6 +349,30 @@ export default function TasksScreen() {
       >
       <MemberProgress progress={progress} paddingHorizontal={padding} />
 
+      {/* Now / Show all (issue #245): its own control group, apart from the filter chips' tablist. */}
+      <View style={[styles.filterBarWrap, styles.scopeRow, { paddingHorizontal: padding }]}>
+        <View style={styles.scopeGroup} accessibilityRole="tablist" accessibilityLabel="Tasks to show">
+          {(['now', 'all'] as const).map((s) => (
+            <TouchableOpacity
+              key={`scope-${s}`}
+              style={[styles.filterChip, styles.scopeChip, scope === s && { backgroundColor: accent }]}
+              onPress={() => setScope(s)}
+              accessibilityRole="tab"
+              accessibilityLabel={s === 'now' ? scopeLabel('now', clock.block) : 'Show all tasks'}
+              accessibilityHint={s === 'now' ? 'Shows only what is due in this part of the day' : undefined}
+              accessibilityState={{ selected: scope === s }}
+            >
+              {s === 'now' && (
+                <Ionicons name="time-outline" size={16} color={scope === s ? colors.textOnAccent : colors.textSecondary} />
+              )}
+              <Text style={[styles.filterText, scope === s && [styles.filterTextActive, { color: colors.textOnAccent }]]}>
+                {scopeLabel(s, clock.block)}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </View>
+
       {/* Filter bar: scrolls sideways when the categories outgrow the width. */}
       <View style={styles.filterBarWrap}>
         <ScrollView
@@ -319,6 +380,7 @@ export default function TasksScreen() {
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={[styles.filterBar, { paddingHorizontal: padding }]}
           accessibilityRole="tablist"
+          accessibilityLabel="Filter tasks"
         >
           <TouchableOpacity
             style={[styles.filterChip, filter === 'mine' && { backgroundColor: accent }]}
@@ -375,7 +437,17 @@ export default function TasksScreen() {
       </View>
       </View>
 
-      {wall && <TasksWallView tasks={tasks ?? []} onExit={exitWall} onMarkDoneFor={handleMarkDoneFor} />}
+      {wall && (
+        <TasksWallView
+          tasks={tasks ?? []}
+          clock={clock}
+          onExit={exitWall}
+          onMarkDoneFor={handleMarkDoneFor}
+          scope={scope}
+          block={clock.block}
+          onScopeChange={setScope}
+        />
+      )}
 
       <TaskForm visible={showForm} onClose={handleCloseForm} editTask={editingTask} />
       <MarkDoneForSheet task={markDoneTask} preselectId={markDone?.preselectId} onClose={handleCloseMarkDoneFor} />
@@ -507,6 +579,19 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   filterTextActive: {
     color: colors.textOnAccent,
     fontWeight: '600',
+  },
+  scopeChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  scopeRow: {
+    borderBottomWidth: 0,
+    paddingTop: 12,
+  },
+  scopeGroup: {
+    flexDirection: 'row',
+    gap: 8,
   },
   singleCell: {
     flex: 1,

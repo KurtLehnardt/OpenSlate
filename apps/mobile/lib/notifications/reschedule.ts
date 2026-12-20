@@ -24,6 +24,8 @@ export interface RescheduleInputs {
   household: Pick<HouseholdRecord, 'timezone'>
   eventRows: readonly EventRecord[]
   tasks: readonly PlanTask[]
+  /** The household's active member ids; a removed member no longer owes a shared chore. */
+  activeMemberIds?: readonly string[]
   timeFormat?: TimeFormatPreference
 }
 
@@ -59,7 +61,7 @@ export function createRescheduler(deps: {
         await deps.scheduler.cancelAll()
         return { status: 'cancelled' }
       }
-      const plan = buildNotificationPlan({ eventRows: inputs.eventRows, tasks: inputs.tasks, prefs, household, now, timeFormat: inputs.timeFormat })
+      const plan = buildNotificationPlan({ eventRows: inputs.eventRows, tasks: inputs.tasks, prefs, household, now, timeFormat: inputs.timeFormat, activeMemberIds: inputs.activeMemberIds })
       await deps.scheduler.schedulePlan(plan)
       return { status: 'scheduled', plan, tz: household.timezone }
     },

@@ -7,6 +7,8 @@
  * task card always agree.
  */
 import { markDoneRoute } from './mark-done-for'
+import { completionState } from './tasks-segment'
+import { boardInfo, countsInProgress, type BoardInfo, type BoardInput, type BoardableTask } from './task-board'
 import { householdDayWindow, type DayWindow } from './taskDay'
 import {
   activeAssignees,
@@ -14,6 +16,7 @@ import {
   isDoneForMember,
   memberProgress,
   progressLabel,
+  isSkippedFor,
   todayState,
   type ProgressMember,
   type ProgressTask,
@@ -21,8 +24,12 @@ import {
 
 export interface WallItem<T> {
   task: T
-  /** Done today for the column's member (anyone, for the Anyone column). */
+  /** Done (or skipped) today for the column's member (anyone, for the Anyone column). */
   done: boolean
+  /** Handled today by a skip only (schema v9): shown with a skip mark instead of a tick. */
+  skipped: boolean
+  /** The task's board info as the column's member sees it (with `board` given to buildWallColumns). */
+  board?: BoardInfo
 }
 
 export interface WallColumn<T> {
@@ -56,6 +63,14 @@ export function buildWallColumns<T extends ProgressTask>(
   now: Date = new Date(),
   /** The household day, computed once for every chore (and the progress counts) below. */
   window: DayWindow = householdDayWindow(tz, now),
+  /**
+   * The board (lib/task-board.ts) to show: with it every column is the board
+   * as ITS member sees it (a one-off or after-completion chore is done per
+   * member; overdue is per member), "Now" keeps what is due now for that
+   * member, and the counts are of what is due today. Without it every chore
+   * of the member is listed and counted by the day's completions alone.
+   */
+  board?: Omit<BoardInput, 'viewerId' | 'activeMemberIds' | 'window' | 'tz' | 'now'>,
 ): Array<WallColumn<T>> {
   const active = activeMembers(members)
   const activeIds = active.map((m) => m.id)
@@ -63,36 +78,68 @@ export function buildWallColumns<T extends ProgressTask>(
   const states = tasks.map((task) => ({ task, assignees: activeAssignees(task, activeSet), today: todayState(task, tz, now, window) }))
   const progress = new Map(memberProgress(tasks, members, tz, now, window).map((p) => [p.memberId, p]))
 
+  /** The items of one column: the board as `viewerId` sees it, or the plain day state. */
+  const itemsFor = (list: typeof states, viewerId: string | null): { items: Array<WallItem<T>>; done: number; total: number } => {
+    const items: Array<WallItem<T>> = []
+    let done = 0
+    let total = 0
+    for (const s of list) {
+      if (board) {
+        const info = boardInfo(
+          s.task as unknown as BoardableTask,
+          { ...board, tz, now, viewerId, activeMemberIds: activeIds, window },
+          window,
+          { today: s.today, streak: false },
+        )
+        if (board.scope === 'now' && !info.now) continue
+        items.push({ task: s.task, done: info.done, skipped: info.skipped, board: info })
+        if (countsInProgress(info, board.scope)) {
+          total++
+          if (info.done) done++
+        }
+      } else {
+        const item = viewerId
+          ? { task: s.task, done: isDoneForMember({ ...s.task, ...s.today }, viewerId, activeIds), skipped: isSkippedFor({ ...s.task, ...s.today }, viewerId, activeIds) }
+          : { task: s.task, done: completionState({ ...s.task, ...s.today, category: null }, null, activeIds).done, skipped: isSkippedFor({ ...s.task, ...s.today }, null, activeIds) }
+        items.push(item)
+        total++
+        if (item.done) done++
+      }
+    }
+    return { items, done, total }
+  }
+
   const columns: Array<WallColumn<T>> = active.map((m) => {
     const p = progress.get(m.id)!
+    const col = itemsFor(states.filter((s) => s.assignees.includes(m.id)), m.id)
+    const percent = col.total > 0 ? Math.round((col.done / col.total) * 100) : 0
     return {
       id: m.id,
       memberId: m.id,
       name: p.name,
       color: p.color,
-      done: p.done,
-      total: p.total,
-      percent: p.percent,
-      a11yLabel: p.a11yLabel,
-      items: states
-        .filter((s) => s.assignees.includes(m.id))
-        .map((s) => ({ task: s.task, done: isDoneForMember({ ...s.task, ...s.today }, m.id, activeIds) })),
+      done: col.done,
+      total: col.total,
+      percent,
+      a11yLabel: progressLabel(p.name, col.done, col.total),
+      items: col.items,
     }
   })
 
   const anyone = states.filter((s) => s.assignees.length === 0)
-  if (anyone.length > 0) {
-    const items = anyone.map((s) => ({ task: s.task, done: s.today.isCompletedToday }))
-    const done = items.filter((i) => i.done).length
+  const anyoneCol = itemsFor(anyone, null)
+  if (anyoneCol.items.length > 0) {
+    const items = anyoneCol.items
+    const done = anyoneCol.done
     columns.push({
       id: ANYONE_COLUMN_ID,
       memberId: null,
       name: ANYONE_COLUMN_NAME,
       color: null,
       done,
-      total: items.length,
-      percent: Math.round((done / items.length) * 100),
-      a11yLabel: progressLabel(ANYONE_COLUMN_NAME, done, items.length),
+      total: anyoneCol.total,
+      percent: anyoneCol.total > 0 ? Math.round((done / anyoneCol.total) * 100) : 0,
+      a11yLabel: progressLabel(ANYONE_COLUMN_NAME, done, anyoneCol.total),
       items,
     })
   }
@@ -101,7 +148,7 @@ export function buildWallColumns<T extends ProgressTask>(
 
 export type WallTap =
   /** Nothing to do: already done today, or the column's member is not in the household any more. */
-  | { kind: 'ignore'; reason: 'done' | 'unavailable' }
+  | { kind: 'ignore'; reason: 'done' | 'unavailable' | 'not-due' }
   /** The viewer is the column's member: complete it for them (free, no PIN). */
   | { kind: 'complete'; memberId: string }
   /** Crediting someone else, or anyone: open "Mark done for…", which asks for admin access. */
@@ -113,6 +160,12 @@ export interface WallTapInput {
   columnMemberId: string | null
   /** Already done today in that column (WallItem.done). */
   done: boolean
+  /**
+   * Whether the chore is due today for the column (BoardInfo day.dueToday;
+   * default true). One that is not due (shown under Show all) cannot be done
+   * early from the wall: it would not count for its schedule.
+   */
+  dueToday?: boolean
   /** The device's current member, or null. */
   viewerId: string | null | undefined
   activeMemberIds: readonly string[]
@@ -134,6 +187,7 @@ export interface WallTapInput {
 export function wallTapRoute(input: WallTapInput): WallTap {
   const { task, columnMemberId, done, viewerId, activeMemberIds } = input
   if (done) return { kind: 'ignore', reason: 'done' }
+  if (input.dueToday === false) return { kind: 'ignore', reason: 'not-due' }
   if (columnMemberId === null) return { kind: 'sheet', preselectId: null }
   if (!activeMemberIds.includes(columnMemberId)) return { kind: 'ignore', reason: 'unavailable' }
   if (viewerId && viewerId === columnMemberId && markDoneRoute(task, viewerId, activeMemberIds).kind === 'self') {
@@ -143,9 +197,9 @@ export function wallTapRoute(input: WallTapInput): WallTap {
 }
 
 /** VoiceOver label of a chore on the wall: "Take out bins, Ann, 2 stars, not done". */
-export function wallItemLabel(title: string, starValue: number, done: boolean, columnName: string): string {
+export function wallItemLabel(title: string, starValue: number, done: boolean, columnName: string, skipped = false): string {
   const stars = Math.max(0, Math.floor(starValue || 0))
-  const state = done ? 'done today' : 'not done'
+  const state = skipped ? 'skipped today' : done ? 'done today' : 'not done'
   return `${title}, ${columnName}, ${stars} ${stars === 1 ? 'star' : 'stars'}, ${state}`
 }
 
