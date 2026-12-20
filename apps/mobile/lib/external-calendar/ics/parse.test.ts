@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MAX_DATES_PER_EVENT, MAX_RRULE_CHARS, looksLikeCalendar, parseCalendar } from './parse'
+import { zoneCacheSize } from './zones'
 import { GOOGLE, ICLOUD, OUTLOOK, asCrlf, asLf, calendar } from './testing/fixtures'
 
 const byUid = (feed: ReturnType<typeof parseCalendar>, uid: string) => feed.events.filter((e) => e.uid === uid)
@@ -222,6 +223,60 @@ describe('F2 long values are linear, not quadratic', () => {
     const feed = one(`RRULE:FREQ=DAILY;BYDAY=${'MO,'.repeat(MAX_RRULE_CHARS)}MO`)
     expect(feed.events).toHaveLength(1)
     expect(feed.events[0].rrule).toBeNull()
+  })
+})
+
+describe('R2-1 a hostile TZID is linear and does not fill the zone cache', () => {
+  const withTzid = (tzid: string, extra = '') => parseCalendar(calendar(`UID:a\nDTSTART;TZID=${tzid}:20261201T100000\n${extra}`))
+
+  it.each([
+    ['a megabyte of quotes', () => '"'.repeat(1_000_000)],
+    ['quotes around a letter', () => `a${'"'.repeat(1_000_000)}b`],
+    ['a megabyte of path segments', () => '/a'.repeat(500_000)],
+  ])('%s is read in under 100 ms and left unplaced', (_name, make) => {
+    const tzid = make()
+    const started = Date.now()
+    const feed = withTzid(tzid)
+    expect(Date.now() - started).toBeLessThan(100)
+    expect(feed.events).toHaveLength(1)
+    expect(feed.events[0].start).toMatchObject({ kind: 'zoned', zone: null })
+  })
+
+  it('a 100 KB TZID on the start and on 5000 RDATE values is resolved at once', () => {
+    const tzid = 'X'.repeat(100_000)
+    const dates = Array.from({ length: 5000 }, (_, i) => `20261201T${String(i % 24).padStart(2, '0')}0000`).join(',')
+    const started = Date.now()
+    withTzid(tzid, `RDATE;TZID=${tzid}:${dates}\nEXDATE;TZID=${tzid}:${dates}`)
+    expect(Date.now() - started).toBeLessThan(100)
+  })
+
+  it('a parameter value is cut to 256 characters', () => {
+    const feed = withTzid('Q'.repeat(5000))
+    const start = feed.events[0].start
+    expect(start.kind === 'zoned' && start.tzid.length).toBe(256)
+  })
+
+  it('a TZID longer than 128 characters is never looked up, even when it ends in a real zone', () => {
+    const tzid = `/${'a'.repeat(130)}/America/New_York`
+    const start = withTzid(tzid).events[0].start
+    expect(start).toMatchObject({ kind: 'zoned', zone: null })
+  })
+
+  it('the zone cache stays small however many different names a feed uses', () => {
+    const before = zoneCacheSize()
+    const lines = Array.from({ length: 3000 }, (_, i) => `BEGIN:VEVENT\nUID:e${i}\nDTSTART;TZID=Bogus/Zone${i}:20261201T100000\nEND:VEVENT`).join('\n')
+    parseCalendar(`BEGIN:VCALENDAR\n${lines}\nEND:VCALENDAR\n`)
+    expect(zoneCacheSize()).toBeLessThanOrEqual(Math.max(before, 512))
+  })
+
+  it.each(['P' + '1'.repeat(1_000_000), 'P' + '1'.repeat(1_000_000) + 'X', 'PT' + '1W'.repeat(300_000)])('a megabyte DURATION is read in under 100 ms', (duration) => {
+    const started = Date.now()
+    withTzid('America/New_York', `DURATION:${duration}`)
+    expect(Date.now() - started).toBeLessThan(100)
+  })
+
+  it('a real zone with a short path in front is still found', () => {
+    expect(withTzid('/freeassociation.sourceforge.net/America/New_York').events[0].start).toMatchObject({ zone: 'America/New_York' })
   })
 })
 

@@ -9,7 +9,7 @@
  * instants for a window.
  */
 import { unfoldLines } from './unfold'
-import { resolveZone } from './zones'
+import { MAX_TZID_LENGTH, resolveZone } from './zones'
 
 export const MAX_EVENTS = 20_000
 export const MAX_TITLE_CHARS = 200
@@ -107,7 +107,7 @@ function parseLine(line: string): Prop | null {
   for (const p of parts.slice(1)) {
     const eq = p.indexOf('=')
     if (eq <= 0) continue
-    params[p.slice(0, eq).toUpperCase()] = p.slice(eq + 1).replace(/^"|"$/g, '')
+    params[p.slice(0, eq).toUpperCase()] = p.slice(eq + 1, eq + 1 + MAX_PARAM_LENGTH).replace(/^"|"$/g, '')
   }
   return { name: parts[0].trim().toUpperCase(), params, value }
 }
@@ -159,6 +159,22 @@ function validDate(y: number, m: number, d: number): boolean {
 
 const pad = (n: number, w = 2) => String(n).padStart(w, '0')
 
+/** The longest parameter value kept (the rest is dropped); a zone name is never this long. */
+const MAX_PARAM_LENGTH = 256
+
+/** The zones already resolved in this parse, by the parse's hints map (a new one per parse): each TZID is resolved once. */
+const zoneMemo = new WeakMap<ReadonlyMap<string, string>, Map<string, string | null>>()
+
+function zoneOf(tzid: string, hints: ReadonlyMap<string, string>): string | null {
+  if (tzid.length > MAX_TZID_LENGTH) return null
+  let memo = zoneMemo.get(hints)
+  if (!memo) zoneMemo.set(hints, (memo = new Map()))
+  if (memo.has(tzid)) return memo.get(tzid) ?? null
+  const zone = resolveZone(tzid, hints)
+  memo.set(tzid, zone)
+  return zone
+}
+
 /** One date or date-time value, with the TZID and VALUE parameters of its property. */
 function parseTime(value: string, params: Record<string, string>, hints: ReadonlyMap<string, string>, unresolved: Set<string>): IcsTime | null {
   const v = value.trim()
@@ -179,7 +195,7 @@ function parseTime(value: string, params: Record<string, string>, hints: Readonl
   if (m[7]) return { kind: 'utc', date, time }
   const tzid = params.TZID
   if (tzid) {
-    const zone = resolveZone(tzid, hints)
+    const zone = zoneOf(tzid, hints)
     if (zone === null) unresolved.add(tzid)
     return { kind: 'zoned', date, time, tzid, zone }
   }

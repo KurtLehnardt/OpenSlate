@@ -167,6 +167,17 @@ const DESCRIPTIVE: readonly [RegExp, string][] = [
 
 const validCache = new Map<string, boolean>()
 
+/** Only short names are cached (a feed may name anything), and the cache is emptied when it is full. */
+const CACHE_NAME_MAX = 64
+const CACHE_MAX_ENTRIES = 512
+/** A name longer than this is never a zone: it is not looked up. */
+export const MAX_TZID_LENGTH = 128
+/** How many trailing path segments are tried as a zone ("/prefix/America/New_York"; the longest real zone has three). */
+const PATH_SEGMENTS = 3
+
+/** For tests: how many names the cache holds. */
+export const zoneCacheSize = () => validCache.size
+
 /** True when this engine knows the zone. */
 export function isKnownZone(zone: string): boolean {
   const cached = validCache.get(zone)
@@ -178,7 +189,10 @@ export function isKnownZone(zone: string): boolean {
   } catch {
     ok = false
   }
-  validCache.set(zone, ok)
+  if (zone.length <= CACHE_NAME_MAX) {
+    if (validCache.size >= CACHE_MAX_ENTRIES) validCache.clear()
+    validCache.set(zone, ok)
+  }
   return ok
 }
 
@@ -188,7 +202,7 @@ function asIana(tzid: string): string | null {
   if (isKnownZone(tzid) && (tzid.includes('/') || /^(UTC|GMT|Z)$/i.test(tzid))) return tzid
   if (tzid.startsWith('/')) {
     const parts = tzid.split('/').filter(Boolean)
-    for (let i = 0; i < parts.length - 1; i++) {
+    for (let i = Math.max(0, parts.length - PATH_SEGMENTS); i < parts.length - 1; i++) {
       const candidate = parts.slice(i).join('/')
       if (candidate.includes('/') && isKnownZone(candidate)) return candidate
     }
@@ -196,9 +210,19 @@ function asIana(tzid: string): string | null {
   return null
 }
 
+/** The text without the double quotes at either end. A loop, not a regular expression: a long run of quotes stays linear. */
+function stripQuotes(text: string): string {
+  let a = 0
+  let b = text.length
+  while (a < b && text.charCodeAt(a) === 34) a++
+  while (b > a && text.charCodeAt(b - 1) === 34) b--
+  return text.slice(a, b)
+}
+
 export function resolveZone(tzid: string, hints?: ReadonlyMap<string, string>): string | null {
-  const id = (tzid ?? '').trim().replace(/^"+|"+$/g, '').trim()
-  if (id === '') return null
+  if (typeof tzid !== 'string' || tzid.length > MAX_TZID_LENGTH * 2) return null
+  const id = stripQuotes(tzid.trim()).trim()
+  if (id === '' || id.length > MAX_TZID_LENGTH) return null
   const iana = asIana(id)
   if (iana) return iana
   const windows = WINDOWS_LOWER.get(id.toLowerCase())

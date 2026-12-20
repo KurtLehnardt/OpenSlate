@@ -35,6 +35,13 @@ describe('R3.2 time zone names', () => {
     expect(resolveZone('/mozilla.org/20050126_1/Europe/Paris')).toBe('Europe/Paris')
   })
 
+  it('reads a quoted name, and a name longer than 128 characters is never a zone', () => {
+    expect(resolveZone('"America/New_York"')).toBe('America/New_York')
+    expect(resolveZone(`"${'"'.repeat(300)}America/New_York`)).toBeNull()
+    expect(resolveZone('a'.repeat(129))).toBeNull()
+    expect(resolveZone(`/${'a/'.repeat(100)}America/New_York`)).toBeNull()
+  })
+
   it('uses a hint from the feed (X-LIC-LOCATION) for a custom id', () => {
     const hints = new Map([['Custom Zone 7', 'Europe/Paris']])
     expect(resolveZone('Custom Zone 7', hints)).toBe('Europe/Paris')
