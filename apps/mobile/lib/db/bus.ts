@@ -19,6 +19,12 @@
  * reported and does not stop the others.
  */
 
+/**
+ * Not a table: emitted when only the update status of a calendar subscription changed (a 304, an error), so the
+ * subscription list refreshes and the events shown from the calendars are not reloaded.
+ */
+export const ICS_STATUS_TABLE = 'ics_status'
+
 /** Delivered to subscribers in place of a table name after `emitAll()`. */
 export const ALL_TABLES = '*'
 

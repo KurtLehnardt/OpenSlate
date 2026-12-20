@@ -50,8 +50,9 @@ A SHARED FAMILY CALENDAR
 See the week in whichever view fits: month, week, day, or a running agenda. Add
 an event in a few taps, give it to a family member, and it appears in their
 colour on everyone's phone straight away. All-day events, events that run past
-midnight, and events pulled in from a calendar you have already connected on
-the web all show up in the same place.
+midnight, and events from calendars you subscribe to (a school, team or Google Calendar link,
+which the app downloads straight from the address you paste and only reads) all
+show up in the same place.
 
 YOUR IPAD'S OWN CALENDARS
 Turn on the iCloud, Google, Outlook or Exchange calendars already set up on your iPad, give each one to a family member, and add or change events in them from OpenSlate. Calendar data is read and written on this device only. OpenSlate never sends it anywhere, and you choose which calendars it can see.

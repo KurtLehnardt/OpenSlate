@@ -22,13 +22,28 @@
 import { useCallback, useMemo } from 'react'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useExternalRefresh } from '../../hooks/useExternalRefresh'
+import { deviceTimeZone } from '../wallclock'
 import { logError } from '../logger'
+import { getRepos } from '../db/client'
 import { deviceProvider } from './device/provider'
+import { createIcsProvider, TOO_COMPLEX_MESSAGE } from './ics/provider'
 import { collectEvents, listFromProvider, mergeExternalEvents } from './merge'
 import { EXTERNAL_EVENTS_KEY, providerEventsKey } from './refresh'
 import type { ExternalEvent, ExternalEventProvider } from './types'
 
-export const EXTERNAL_PROVIDERS: ExternalEventProvider[] = [deviceProvider]
+/** iCal subscriptions (Settings, Calendar subscriptions). */
+export const icsProvider = createIcsProvider({
+  getContext: async () => {
+    const household = await (await getRepos()).households.get()
+    // All-day events sit on whole days of the calendar the iPad shows (the device zone), as the device provider's do.
+    return household ? { householdId: household.id, timezone: household.timezone, allDayZone: deviceTimeZone() } : null
+  },
+  list: async (householdId) => (await getRepos()).icsSubscriptions.list(householdId),
+  loadCache: async (id) => (await getRepos()).icsSubscriptions.loadCache(id),
+  onTooComplex: async (id) => (await getRepos()).icsSubscriptions.saveError(id, TOO_COMPLEX_MESSAGE),
+})
+
+export const EXTERNAL_PROVIDERS: ExternalEventProvider[] = [deviceProvider, icsProvider]
 
 export interface ExternalRange {
   start: Date

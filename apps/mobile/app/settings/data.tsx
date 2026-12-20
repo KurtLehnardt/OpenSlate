@@ -24,7 +24,7 @@ import { getDb } from '../../lib/db/client'
 import { subscribe } from '../../lib/db/bus'
 import { KV_KEYS, kvGet } from '../../lib/db/kv'
 import { isBackupStale } from '../../lib/db/backup'
-import { backupFlow, eraseFlow, NOT_ADMIN_MESSAGE } from '../../lib/backup/flows'
+import { backupFlow, eraseFlow, NOT_ADMIN_MESSAGE, BACKUP_ADDRESS_NOTE } from '../../lib/backup/flows'
 import { deleteFileQuietly, writeCacheFile } from '../../lib/backup/cache-files'
 import { estimatePhotoBackup, formatBytes, type PhotoEstimate } from '../../lib/backup/archive'
 import { INCLUDE_PHOTOS_HINT, getIncludePhotos, setIncludePhotos } from '../../lib/backup/include-photos'
@@ -228,7 +228,7 @@ export default function DataSettingsScreen() {
         <Text style={[styles.hint, { color: colors.textSecondary }]}>
           Saves everything to a file you can keep in Files, iCloud Drive or AirDrop to another device. The Security PIN
           is never included. Photo, video, recipe picture and reward picture files are included only when Include photos is on;
-          otherwise the backup keeps references to them.
+          otherwise the backup keeps references to them. {BACKUP_ADDRESS_NOTE}
         </Text>
         <View style={styles.switchRow}>
           <View style={styles.switchText}>

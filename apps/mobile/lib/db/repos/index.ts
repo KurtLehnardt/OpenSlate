@@ -23,6 +23,7 @@ import { createRewardsRepo } from './rewards'
 import { createRedemptionsRepo } from './redemptions'
 import { createAlbumsRepo } from './albums'
 import { createMediaRepo } from './media'
+import { createIcsSubscriptionsRepo } from './ics-subscriptions'
 import { createNotificationPrefsRepo } from './notification-prefs'
 import type { RepoHooks, RepoSet, Repos } from './types'
 
@@ -68,6 +69,7 @@ function build(d: Driver, hooks: RepoHooks, queue: Release[] | null): Repos {
     redemptions: createRedemptionsRepo(d),
     albums: createAlbumsRepo(d, effective),
     media: createMediaRepo(d, effective),
+    icsSubscriptions: createIcsSubscriptionsRepo(d),
     notificationPrefs: createNotificationPrefsRepo(d),
   }
   return {
