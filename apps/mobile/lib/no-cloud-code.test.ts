@@ -300,3 +300,126 @@ describe('the Kroger network allowance', () => {
     expect(scan({ ...tree, 'lib/grocery/kroger/x.ts': "import { createClient } from '@supabase/supabase-js'" }).join('\n')).toContain('lib/grocery/kroger/x.ts')
   })
 })
+
+/**
+ * "Sign in with Kroger" (docs/specs/kroger-token-broker.md, M6). The one server the app may call
+ * that is not Kroger is the OpenSlate token server, and only for the two token operations:
+ *   - its address comes only from EXPO_PUBLIC_KROGER_BROKER_URL, and that name, the client id
+ *     variable and the token path may be written only in lib/grocery/kroger/broker.ts;
+ *   - broker.ts sends only grant_type authorization_code and refresh_token, never
+ *     client_credentials, a password or any other grant;
+ *   - broker.ts imports only ./http and ./oauth, so it cannot reach a shopping list, a product,
+ *     a store or the cart;
+ *   - only connect.ts, client.ts and components/grocery/krogerRuntime.ts import broker.ts;
+ *   - krogerRuntime.ts never hands out the platform fetch unguarded: every use of it is wrapped by
+ *     guardFetch, so the token server fetch is limited to the token server's origin.
+ */
+const BROKER_FILE = 'lib/grocery/kroger/broker.ts'
+const BROKER_IMPORTERS = new Set(['lib/grocery/kroger/connect.ts', 'lib/grocery/kroger/client.ts', KROGER_FETCH_BINDING])
+const BROKER_NAMES = /EXPO_PUBLIC_KROGER_BROKER_URL|EXPO_PUBLIC_KROGER_CLIENT_ID|\/api\/grocery\/kroger\/token/
+const ALLOWED_GRANTS = new Set(['authorization_code', 'refresh_token'])
+
+/** Every token server rule broken in the given source files. Empty means clean. */
+export function scanBroker(files: Files): string[] {
+  const problems: string[] = []
+  for (const [file, raw] of Object.entries(files)) {
+    if (!isScannedKrogerFile(file)) continue
+    const text = stripComments(raw)
+    if (file !== BROKER_FILE && BROKER_NAMES.test(text)) problems.push(`${file} names the token server or its variables; only ${BROKER_FILE} may`)
+    if (file !== BROKER_FILE && !BROKER_IMPORTERS.has(file)) {
+      for (const spec of specsOf(text)) {
+        if (spec.startsWith('.') && resolveInTree(files, file, spec) === BROKER_FILE) problems.push(`${file} imports ${BROKER_FILE}; only connect.ts, client.ts and krogerRuntime.ts may`)
+      }
+    }
+  }
+  const broker = files[BROKER_FILE]
+  if (broker === undefined) return [...problems, `${BROKER_FILE} is missing`]
+  const text = stripComments(broker)
+  if (/client_credentials|\bpassword\b|urn:ietf:params:oauth/i.test(text)) problems.push(`${BROKER_FILE} names a grant other than the two token operations`)
+  const grants = [...text.matchAll(/grant_type['"]?\s*:\s*['"`]([^'"`]*)['"`]/g)].map((m) => m[1])
+  if (grants.length === 0) problems.push(`${BROKER_FILE} sends no grant_type the scanner can read`)
+  for (const g of grants) if (!ALLOWED_GRANTS.has(g)) problems.push(`${BROKER_FILE} sends grant_type ${g}`)
+  if (/grant_type['"]?\s*:\s*(?!['"`])/.test(text)) problems.push(`${BROKER_FILE} sends a grant_type that is not a fixed string`)
+  for (const spec of specsOf(text)) if (spec !== './http' && spec !== './oauth') problems.push(`${BROKER_FILE} imports ${spec}; only ./http and ./oauth are allowed`)
+  if (/(?<![.\w])fetch\s*\(/.test(text)) problems.push(`${BROKER_FILE} calls fetch itself`)
+  const binding = files[KROGER_FETCH_BINDING]
+  if (binding !== undefined) {
+    const b = stripComments(binding)
+    const uses = (b.match(/\brawFetch\b/g) ?? []).length
+    const guarded = (b.match(/guardFetch\(\s*rawFetch\s*,/g) ?? []).length
+    if (uses !== guarded + 1) problems.push(`${KROGER_FETCH_BINDING} uses the platform fetch outside guardFetch`)
+    if (/export\s+(const|let|function)\s+rawFetch\b|export\s*\{[^}]*\brawFetch\b/.test(b)) problems.push(`${KROGER_FETCH_BINDING} exports the platform fetch`)
+  }
+  return problems
+}
+
+describe('the token server allowance (Sign in with Kroger)', () => {
+  const tree = loadTree()
+  const withFile = (path: string, text: string): Files => ({ ...tree, [path]: text })
+
+  it('finds broker.ts and the files allowed to use it', () => {
+    expect(Object.keys(tree)).toContain(BROKER_FILE)
+    for (const f of BROKER_IMPORTERS) expect(Object.keys(tree)).toContain(f)
+  })
+
+  it('passes on the clean tree', () => {
+    expect(scanBroker(tree)).toEqual([])
+  })
+
+  it('leaves the Kroger API rules in force', () => {
+    expect(scanKroger(tree)).toEqual([])
+  })
+
+  describe('mutation tests', () => {
+    it.each([
+      ['lib/grocery/kroger/client.ts', 'const u = process.env.EXPO_PUBLIC_KROGER_BROKER_URL'],
+      ['lib/grocery/kroger/send-controller.ts', "const p = '/api/grocery/kroger/token'"],
+      ['components/grocery/Other.tsx', 'const id = process.env.EXPO_PUBLIC_KROGER_CLIENT_ID'],
+      ['app/settings/grocery.tsx', "import { brokerRefresh } from '../../lib/grocery/kroger/broker'"],
+      ['lib/grocery/kroger/send-controller.ts', "import { brokerRefresh } from './broker'"],
+      ['lib/lists/sync.ts', "import { projectApp } from '../grocery/kroger/broker'"],
+    ])('fails when %s breaks the rules', (path, text) => {
+      expect(scanBroker(withFile(path, text)).join('\n')).toContain(path)
+    })
+
+    it.each([
+      ['a client credentials grant', "const b = JSON.stringify({ grant_type: 'client_credentials' })"],
+      ['a password grant', "const b = { grant_type: 'password', password: p }"],
+      ['a device grant', "const g = 'urn:ietf:params:oauth:grant-type:device_code'"],
+      ['another grant', "const b = { grant_type: 'implicit' }"],
+      ['a grant from a variable', 'const b = { grant_type: kind }'],
+      ['an import of the list code', "import { getList } from '../../lists/store'"],
+      ['an import of the client', "import { createKrogerClient } from './client'"],
+      ['an import of the send state', "import { cartLines } from './send-state'"],
+      ['a direct fetch', "const r = await fetch('https://x.example/api/grocery/kroger/token')"],
+    ])('fails when broker.ts adds %s', (_name, line) => {
+      const problems = scanBroker(withFile(BROKER_FILE, `${tree[BROKER_FILE]}\n${line}\n`))
+      expect(problems.join('\n')).toContain(BROKER_FILE)
+    })
+
+    it('fails when broker.ts sends no readable grant at all', () => {
+      expect(scanBroker(withFile(BROKER_FILE, "import { hardenedFetch } from './http'\nexport const x = 1")).join('\n')).toContain('no grant_type')
+    })
+
+    it('fails when broker.ts is missing', () => {
+      const { [BROKER_FILE]: _gone, ...rest } = tree
+      expect(scanBroker(rest).join('\n')).toContain('missing')
+    })
+
+    it('fails when the runtime binding uses or exports the platform fetch unguarded', () => {
+      const binding = tree[KROGER_FETCH_BINDING]
+      expect(scanBroker(withFile(KROGER_FETCH_BINDING, `${binding}\nexport const leak: KrogerFetch = (u, i) => rawFetch(u, i)\n`)).join('\n')).toContain(KROGER_FETCH_BINDING)
+      expect(scanBroker(withFile(KROGER_FETCH_BINDING, `${binding}\nexport { rawFetch }\n`)).join('\n')).toContain(KROGER_FETCH_BINDING)
+    })
+
+    it('allows the three importers, comments and test files', () => {
+      expect(scanBroker(withFile('lib/grocery/kroger/connect.ts', `${tree['lib/grocery/kroger/connect.ts']}\nimport { brokerExchangeCode } from './broker'`))).toEqual([])
+      expect(scanBroker(withFile('lib/grocery/kroger/x.test.ts', "const u = 'EXPO_PUBLIC_KROGER_BROKER_URL /api/grocery/kroger/token'"))).toEqual([])
+      expect(scanBroker(withFile('lib/a.ts', '// EXPO_PUBLIC_KROGER_BROKER_URL is read in broker.ts\nexport const a = 1'))).toEqual([])
+    })
+  })
+
+  it('still blocks the removed cloud packages in broker.ts', () => {
+    expect(scan(withFile(BROKER_FILE, `${tree[BROKER_FILE]}\nimport { createClient } from '@supabase/supabase-js'`)).join('\n')).toContain(BROKER_FILE)
+  })
+})

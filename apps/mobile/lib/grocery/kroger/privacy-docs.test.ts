@@ -58,4 +58,19 @@ describe('privacy documents cover the Kroger Labs feature', () => {
       expect(listing, f).toMatch(/item names on the list and your chosen\s+store are sent from your device to Kroger/)
     }
   })
+
+  it('M7: says what passes through the OpenSlate token server in Sign in with Kroger mode', () => {
+    expect(policy).toMatch(/Sign in with Kroger/)
+    expect(policy).toMatch(/OpenSlate token server/)
+    expect(policy).toMatch(/one-time sign-in code, the code verifier and the refresh token/)
+    expect(policy).toMatch(/keeps nothing/)
+    expect(policy).toMatch(/list item names[^.]*still go straight from your device to Kroger/i)
+    expect(policy).toMatch(/\| 2026-12-20 \|[^\n]*Sign in with Kroger/)
+    const safety = read('apps/mobile/store/data-safety.md')
+    expect(safety).toMatch(/Sign in with Kroger/)
+    expect(safety).toMatch(/changes the App Store privacy answers/)
+    for (const f of ['apps/mobile/store/app-store-listing.md', 'apps/mobile/store/play-store-listing.md']) {
+      expect(read(f), f).toMatch(/OpenSlate token server/)
+    }
+  })
 })

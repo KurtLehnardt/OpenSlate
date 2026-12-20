@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { KROGER_REDIRECT_URI, validateCredentials, validateZip } from './settings-state'
+import { KROGER_REDIRECT_URI, connectedLabel, connectionLayout, validateCredentials, validateZip } from './settings-state'
 
 describe('credentials form', () => {
   it('trims the pasted values', () => {
@@ -30,5 +30,23 @@ describe('ZIP', () => {
 describe('redirect', () => {
   it('is the custom scheme the app owns', () => {
     expect(KROGER_REDIRECT_URI).toBe('skylite://kroger/callback')
+  })
+})
+
+describe('M2: which connection modes the Grocery store screen offers', () => {
+  it('offers only your own developer app when this build has no token server', () => {
+    expect(connectionLayout({ projectConfigured: false, hasOwnCredentials: false })).toEqual({ signInWithKroger: false, advancedOpen: true })
+    expect(connectionLayout({ projectConfigured: false, hasOwnCredentials: true })).toEqual({ signInWithKroger: false, advancedOpen: true })
+  })
+  it('leads with Sign in with Kroger and folds the developer app form away when the token server is configured', () => {
+    expect(connectionLayout({ projectConfigured: true, hasOwnCredentials: false })).toEqual({ signInWithKroger: true, advancedOpen: false })
+  })
+  it('opens the advanced section when the user already saved their own credentials', () => {
+    expect(connectionLayout({ projectConfigured: true, hasOwnCredentials: true })).toEqual({ signInWithKroger: true, advancedOpen: true })
+  })
+  it('names the connected mode', () => {
+    expect(connectedLabel('project')).toBe('Connected with your Kroger account.')
+    expect(connectedLabel('byo')).toBe('Connected with your own Kroger developer app.')
+    expect(connectedLabel(null)).toBe('Not connected.')
   })
 })
