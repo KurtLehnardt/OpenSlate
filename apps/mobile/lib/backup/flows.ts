@@ -138,7 +138,12 @@ const COUNT_LABELS: [keyof BackupCounts, string][] = [
   ['reward_redemptions', 'redemptions'],
   ['albums', 'photo albums'],
   ['media', 'photos and videos'],
+  ['ics_subscriptions', 'calendar subscriptions'],
 ]
+
+/** A backup holds the address of every calendar subscription, and an address may be a secret. */
+export const BACKUP_ADDRESS_NOTE =
+  'It includes the addresses of the calendars you subscribe to, and an address can let anyone who has it read that calendar, so keep the file private.'
 
 /**
  * Restore confirm note about photo files. Backups carry photo references only

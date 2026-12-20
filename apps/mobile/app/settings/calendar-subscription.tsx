@@ -41,6 +41,11 @@ export default function CalendarSubscriptionScreen() {
   const [del, dispatchDelete] = useReducer((s: 'idle' | 'confirming', a: 'ask' | 'keep' | 'confirm') => deleteFlowReducer(s, a).state, 'idle')
   const loaded = useRef(false)
   const abort = useRef<AbortController | null>(null)
+  const mounted = useRef(true)
+  // router.back() after the screen went away would pop whatever screen is now on top.
+  const goBack = useCallback(() => {
+    if (mounted.current) router.back()
+  }, [router])
 
   // Fill the form once from the subscription being edited.
   useEffect(() => {
@@ -48,10 +53,17 @@ export default function CalendarSubscriptionScreen() {
       loaded.current = true
       setName(existing.name)
       setColor(existing.color)
-      setMemberIds(existing.memberIds)
+      // Only members who are still active: a removed member (or one missing after a restore) must not be sent back with the save.
+      setMemberIds(existing.memberIds.filter((m) => members.some((a) => a.id === m)))
     }
-  }, [existing])
-  useEffect(() => () => abort.current?.abort(), [])
+  }, [existing, members])
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      abort.current?.abort()
+    }
+  }, [])
 
   const chosenColor = color ?? nextFreeColor(subs.map((s) => s.color))
   const toggleMember = (memberId: string) => setMemberIds((cur) => (cur.includes(memberId) ? cur.filter((m) => m !== memberId) : [...cur, memberId]))
@@ -68,11 +80,11 @@ export default function CalendarSubscriptionScreen() {
         abort.current.signal
       )
       if (!result.ok) setError(result.message)
-      else router.back()
+      else goBack()
     } finally {
       setSaving(false)
     }
-  }, [saving, url, name, chosenColor, memberIds, subs, router])
+  }, [saving, url, name, chosenColor, memberIds, subs, goBack])
 
   const save = useCallback(async () => {
     if (!existing || saving) return
@@ -80,14 +92,16 @@ export default function CalendarSubscriptionScreen() {
     setSaving(true)
     setError(null)
     try {
-      await (await getRepos()).icsSubscriptions.update(existing.id, { name, color: chosenColor, memberIds })
-      router.back()
+      // An empty name falls back to the address's host, as a new subscription falls back to the calendar's own name or its host.
+      const finalName = name.trim() === '' ? feedHost(existing.url) : name
+      await (await getRepos()).icsSubscriptions.update(existing.id, { name: finalName, color: chosenColor, memberIds })
+      goBack()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save.')
     } finally {
       setSaving(false)
     }
-  }, [existing, saving, name, chosenColor, memberIds, router])
+  }, [existing, saving, name, chosenColor, memberIds, goBack])
 
   const remove = useCallback(async () => {
     if (!existing) return
@@ -95,11 +109,11 @@ export default function CalendarSubscriptionScreen() {
     if (!(await requireAdminAccess('Remove a calendar'))) return
     try {
       await (await getRepos()).icsSubscriptions.remove(existing.id)
-      router.back()
+      goBack()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not remove.')
     }
-  }, [existing, del, router])
+  }, [existing, del, goBack])
 
   const refreshNow = useCallback(async () => {
     if (!existing) return
