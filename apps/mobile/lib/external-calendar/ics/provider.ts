@@ -8,7 +8,7 @@
  * has no cached copy yet, contributes nothing and never fails the others.
  */
 import type { ExternalEvent, ExternalEventProvider } from '../types'
-import { expandFeedWithin } from './expand'
+import { DEFAULT_BUDGET_MS, expandFeedWithin } from './expand'
 import { routeForIcsEvent } from './key'
 import { parseCalendar, type ParsedCalendar } from './parse'
 import type { IcsFeedCache, IcsSubscription } from './types'
@@ -44,12 +44,14 @@ export function createIcsProvider(deps: IcsProviderDeps): IcsProvider {
   const memo = new Map<string, { fetchedAt: string; feed: ParsedCalendar }>()
 
   /** The parsed copy of an enabled subscription; the body is read and parsed only when the memo does not hold this copy. */
-  const feedOf = async (sub: IcsSubscription): Promise<ParsedCalendar | null> => {
+  const feedOf = async (sub: IcsSubscription, outOfTime: () => boolean): Promise<ParsedCalendar | null> => {
     if (sub.fetched_at === null) return null
     const hit = memo.get(sub.id)
     if (hit && hit.fetchedAt === sub.fetched_at) return hit.feed
+    // A parse cannot be stopped half way, so none starts once the budget is spent; the next call parses it.
+    if (outOfTime()) return null
     const cache = await deps.loadCache(sub.id)
-    if (!cache) return null
+    if (!cache || outOfTime()) return null
     const feed = parse(cache.body)
     memo.set(sub.id, { fetchedAt: cache.fetched_at, feed })
     return feed
@@ -68,16 +70,22 @@ export function createIcsProvider(deps: IcsProviderDeps): IcsProvider {
       if (!ctx) return []
       const out: ExternalEvent[] = []
       const live = new Set<string>()
+      // One budget for the whole call, however many feeds there are: the screen waits for all of them.
+      const now = deps.now ?? Date.now
+      const began = now()
+      const total = deps.budgetMs ?? DEFAULT_BUDGET_MS
+      const outOfTime = () => now() - began >= total
       for (const sub of await deps.list(ctx.householdId)) {
         live.add(sub.id)
         if (!sub.enabled) continue
         try {
-          const feed = await feedOf(sub)
+          if (outOfTime()) continue
+          const feed = await feedOf(sub, outOfTime)
           if (!feed) continue
           const { occurrences, tooComplex } = expandFeedWithin(feed, range, {
             floatingZone: ctx.timezone,
             allDayZone: ctx.allDayZone ?? ctx.timezone,
-            budgetMs: deps.budgetMs,
+            budgetMs: Math.max(1, total - (now() - began)),
             now: deps.now,
           })
           if (tooComplex && sub.last_error !== TOO_COMPLEX_MESSAGE) {

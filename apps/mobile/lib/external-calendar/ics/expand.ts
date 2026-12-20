@@ -205,8 +205,14 @@ function assertWorkableRule(rule: RuleOptions): void {
   }
 }
 
-/** Makes the rule throw once it has taken more than MAX_RULE_STEPS steps (it reads `interval` on every step). */
-function limitSteps(rule: RRule): void {
+/** How many steps a rule takes between looks at the clock. */
+const CLOCK_EVERY_STEPS = 1000
+
+/**
+ * Makes the rule throw once it has taken more than MAX_RULE_STEPS steps (it reads `interval` on every step),
+ * or when `outOfTime` says so (asked every CLOCK_EVERY_STEPS steps, so one heavy series cannot outlast the budget).
+ */
+function limitSteps(rule: RRule, outOfTime: () => boolean): void {
   const options = rule.options as { interval: number }
   const interval = options.interval
   let reads = 0
@@ -214,6 +220,7 @@ function limitSteps(rule: RRule): void {
     configurable: true,
     get() {
       if (++reads > MAX_RULE_STEPS * 2) throw new Error('too many steps')
+      if (reads % CLOCK_EVERY_STEPS === 0 && outOfTime()) throw new Error('out of time')
       return interval
     },
   })
@@ -225,7 +232,7 @@ const hasBy = (r: RuleOptions) =>
   )
 
 /** Slots of a recurring event whose start falls in (or near) the window. */
-function seriesSlots(ev: RawEvent, w: Window, z: Zones, spanMs: number, useRule: boolean, rdates: readonly IcsTime[]): Slot[] {
+function seriesSlots(ev: RawEvent, w: Window, z: Zones, spanMs: number, useRule: boolean, rdates: readonly IcsTime[], outOfTime: () => boolean): Slot[] {
   const zone = z.of(ev.start)
   const isDate = ev.start.kind === 'date'
   const isUtc = ev.start.kind === 'utc'
@@ -288,7 +295,7 @@ function seriesSlots(ev: RawEvent, w: Window, z: Zones, spanMs: number, useRule:
         if (Number.isFinite(untilMs)) options.until = new Date(untilMs)
       }
       const series = new RRule({ ...options, dtstart: new Date(`${ff.start}Z`) }, true)
-      limitSteps(series)
+      limitSteps(series, outOfTime)
       floatSlots = series.between(new Date(winFrom), new Date(winTo), true, (_d, i) => i < MAX_OCCURRENCES_PER_SERIES)
     } catch {
       // An unreadable, impossible or runaway rule: the event is shown once, at its start.
@@ -492,7 +499,7 @@ export function expandFeedWithin(feed: ParsedCalendar, range: { start: Date; end
       for (const t of ev.exdates) if (within(wallOf(t))) excluded.add(slotKeyOfTime(t, z))
       for (const o of prep.overridesByUid.get(ev.uid) ?? []) if (within(wallOf(o.recurrenceId!))) excluded.add(slotKeyOfTime(o.recurrenceId!, z))
       const seen = new Set<string>()
-      for (const slot of seriesSlots(ev, w, z, spanMs, ruleAlive || startAlive, rdates)) {
+      for (const slot of seriesSlots(ev, w, z, spanMs, ruleAlive || startAlive, rdates, outOfTime)) {
         if (excluded.has(slot.key) || seen.has(slot.key)) continue
         seen.add(slot.key)
         push(ev, slot, eventSpan)

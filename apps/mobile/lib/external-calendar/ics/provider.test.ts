@@ -206,7 +206,7 @@ describe('F3 the time budget of a feed', () => {
       getContext: async () => ({ householdId: 'h1', timezone: 'UTC' }),
       ...r,
       budgetMs: 100,
-      now: () => (clock += 30),
+      now: () => (clock += 5),
       onTooComplex: (id) => void marked.push(id),
     })
     const events = await provider.list({ start: new Date('2026-12-01T00:00:00Z'), end: new Date('2026-12-08T00:00:00Z') })
@@ -222,7 +222,7 @@ describe('F3 the time budget of a feed', () => {
       getContext: async () => ({ householdId: 'h1', timezone: 'UTC' }),
       ...reads(() => [{ sub: makeSub({ id: 'big', last_error: TOO_COMPLEX_MESSAGE }), body: busy() }]),
       budgetMs: 100,
-      now: () => (clock += 30),
+      now: () => (clock += 5),
       onTooComplex: (id) => void marked.push(id),
     })
     await slow.list(range)
@@ -235,3 +235,78 @@ describe('F3 the time budget of a feed', () => {
     expect(marked).toEqual([])
   })
 })
+
+describe('R2-2 one budget for the whole list call', () => {
+  const day = { start: new Date('2026-12-01T00:00:00Z'), end: new Date('2026-12-08T00:00:00Z') }
+  const small = (n: number) => `BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:u${n}\r\nDTSTART:20261203T100000Z\r\nSUMMARY:e${n}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`
+
+  it('stops reading feeds when the shared deadline has passed, not 1.5 s per feed', async () => {
+    let clock = 0
+    const entries = Array.from({ length: 20 }, (_, i) => ({ sub: makeSub({ id: `s${i}` }), body: small(i) }))
+    const r = reads(() => entries)
+    let parses = 0
+    const provider = createIcsProvider({
+      getContext: async () => ({ householdId: 'h1', timezone: 'UTC' }),
+      ...r,
+      parse: (text) => {
+        parses++
+        clock += 40 // every parse costs 40 ms
+        return parseCalendar(text)
+      },
+      budgetMs: 100,
+      now: () => clock,
+    })
+    const events = await provider.list(day)
+    expect(parses).toBe(3)
+    expect(events).toHaveLength(3)
+    // The feeds that were left are parsed by the next call, which then finds the first ones in the memo.
+    await provider.list(day)
+    expect(parses).toBe(6)
+  })
+
+  it('does not start a cache-miss parse once the budget is spent', async () => {
+    let clock = 0
+    const r = reads(() => [{ sub: makeSub({ id: 'a' }), body: small(1) }])
+    let parses = 0
+    const provider = createIcsProvider({
+      getContext: async () => ({ householdId: 'h1', timezone: 'UTC' }),
+      list: r.list,
+      loadCache: async (id) => {
+        clock += 500 // reading the saved copy is slow
+        return r.loadCache(id)
+      },
+      parse: (text) => {
+        parses++
+        return parseCalendar(text)
+      },
+      budgetMs: 100,
+      now: () => clock,
+    })
+    expect(await provider.list(day)).toEqual([])
+    expect(parses).toBe(0)
+  })
+
+  it('gives a feed only what is left of the budget', async () => {
+    let clock = 0
+    const marked: string[] = []
+    const busy = ['BEGIN:VCALENDAR']
+      .concat(Array.from({ length: 30 }, (_, i) => `BEGIN:VEVENT\r\nUID:s${i}\r\nDTSTART:20261201T100000Z\r\nRRULE:FREQ=DAILY\r\nEND:VEVENT`))
+      .concat('END:VCALENDAR', '')
+      .join('\r\n')
+    const provider = createIcsProvider({
+      getContext: async () => ({ householdId: 'h1', timezone: 'UTC' }),
+      ...reads(() => [{ sub: makeSub({ id: 'first' }), body: small(1) }, { sub: makeSub({ id: 'second' }), body: busy }]),
+      parse: (text) => {
+        clock += 90 // the first feed uses 90 of the 100 ms
+        return parseCalendar(text)
+      },
+      budgetMs: 100,
+      now: () => clock,
+      onTooComplex: (id) => void marked.push(id),
+    })
+    await provider.list(day)
+    // The second feed is not even parsed: 90 ms were spent, 10 left, and its parse alone would take 90 more.
+    expect(marked).toEqual([])
+  })
+})
+

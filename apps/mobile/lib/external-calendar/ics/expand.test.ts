@@ -472,3 +472,30 @@ describe('F8 big RDATE and EXDATE lists', () => {
     expect(result.length).toBeGreaterThan(20)
   })
 })
+
+describe('R2-2 one heavy series cannot outlast the budget', () => {
+  const win = { start: new Date('2026-12-01T00:00:00Z'), end: new Date('2027-01-05T00:00:00Z') }
+  const one = (start: string, rule: string) =>
+    parseCalendar(`BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART;TZID=America/New_York:${start}\r\nRRULE:${rule}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`)
+
+  it.each([
+    ['00010101T100000', 'FREQ=DAILY;BYHOUR=1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23;COUNT=99999999'],
+    ['00010101T100000', `FREQ=YEARLY;BYDAY=MO,TU,WE,TH,FR,SA,SU;BYSETPOS=${Array.from({ length: 200 }, (_, i) => i + 1).join(',')};COUNT=99999999`],
+  ])('reads the clock inside one rule and reports tooComplex (%s %s)', (start, rule) => {
+    const f = one(start, rule)
+    let clock = 0
+    // The clock moves 1 ms per look; a rule that takes thousands of steps must look more than once.
+    const res = expandFeedWithin(f, win, { floatingZone: 'America/New_York', budgetMs: 3, now: () => clock++ })
+    expect(res.tooComplex).toBe(true)
+    expect(clock).toBeLessThan(50)
+  })
+
+  it('a rule that finishes in a few steps never asks the clock more than the loop does', () => {
+    const f = one('20261201T100000', 'FREQ=DAILY;COUNT=5')
+    let looks = 0
+    const res = expandFeedWithin(f, win, { floatingZone: 'America/New_York', now: () => (looks++, 0) })
+    expect(res.tooComplex).toBe(false)
+    expect(looks).toBeLessThan(10)
+  })
+})
+
