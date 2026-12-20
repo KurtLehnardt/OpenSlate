@@ -860,8 +860,8 @@
       "type": "table",
       "name": "ics_feed_cache",
       "tbl_name": "ics_feed_cache",
-      "sql": "CREATE TABLE ics_feed_cache (\n  subscription_id TEXT PRIMARY KEY REFERENCES ics_subscriptions(id) ON DELETE CASCADE,\n  body TEXT,\n  fetched_at TEXT CHECK (fetched_at IS NULL OR fetched_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),\n  etag TEXT,\n  last_modified TEXT,\n  last_success_at TEXT CHECK (last_success_at IS NULL OR last_success_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),\n  last_error TEXT,\n  CHECK ((body IS NULL) = (fetched_at IS NULL))\n)",
-      "sha256": "874cfa400ed957dcff11571b370172783e432e40729fe532e5519d7e6aaaed92"
+      "sql": "CREATE TABLE ics_feed_cache (\n  subscription_id TEXT PRIMARY KEY REFERENCES ics_subscriptions(id) ON DELETE CASCADE,\n  fetched_at TEXT CHECK (fetched_at IS NULL OR fetched_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),\n  etag TEXT,\n  last_modified TEXT,\n  last_success_at TEXT CHECK (last_success_at IS NULL OR last_success_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),\n  last_error TEXT,\n  body TEXT,\n  CHECK ((body IS NULL) = (fetched_at IS NULL))\n)",
+      "sha256": "7b8e97c8180d442c0ef00bddd845de86f515c86b798627fa1f7a64069bb2f808"
     },
     {
       "type": "index",

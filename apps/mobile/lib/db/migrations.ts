@@ -838,6 +838,7 @@ async function installV7Triggers(t: Driver): Promise<void> {
  * feed text. A subscription without a row has never been updated on this device
  * (a restored backup is in that state), so it counts as stale and is refreshed.
  * body and fetched_at are NULL together, for a row that only holds an error.
+ * body, the one large column, is last, so reading the small columns of a row does not walk past the text.
  */
 const V8 = `
 CREATE TABLE ics_subscriptions (
@@ -853,12 +854,12 @@ CREATE INDEX ics_subscriptions_household ON ics_subscriptions (household_id, cre
 
 CREATE TABLE ics_feed_cache (
   subscription_id TEXT PRIMARY KEY REFERENCES ics_subscriptions(id) ON DELETE CASCADE,
-  body TEXT,
   fetched_at TEXT CHECK (fetched_at IS NULL OR fetched_at GLOB ${ISO_UTC_GLOB}),
   etag TEXT,
   last_modified TEXT,
   last_success_at TEXT CHECK (last_success_at IS NULL OR last_success_at GLOB ${ISO_UTC_GLOB}),
   last_error TEXT,
+  body TEXT,
   CHECK ((body IS NULL) = (fetched_at IS NULL))
 );
 `
