@@ -1,0 +1,185 @@
+/**
+ * The Kroger API client: locations, products and the cart, with token refresh.
+ *
+ * - The customer token (cart) is refreshed when it expires in under 60 seconds, and once after a
+ *   401, then the request is retried once. Refreshes share one request, because Kroger kills a
+ *   refresh token the moment it is used.
+ * - Locations and Products are app level calls in Kroger's docs, so they use a client credentials
+ *   token that is kept in memory only.
+ * - Only the origin in oauth.ts is requested. Errors carry fixed text, never a token, a secret or a body.
+ */
+import { KrogerHttpError, codeForStatus, hardenedFetch, parseJson, type KrogerFetch } from './http'
+import { parseProducts, type KrogerProduct } from './match'
+import { KROGER_API_ORIGIN, clientCredentialsToken, refreshTokens, type KrogerCredentials, type KrogerTokens } from './oauth'
+import type { KrogerStorage } from './storage'
+
+export const REFRESH_MARGIN_MS = 60_000
+
+export interface KrogerStore {
+  locationId: string
+  name: string
+  chain: string | null
+  addressLine: string
+}
+
+export type Modality = 'PICKUP' | 'DELIVERY'
+
+export interface CartLine {
+  upc: string
+  quantity: number
+}
+
+export interface ClientDeps {
+  fetchImpl: KrogerFetch
+  storage: KrogerStorage
+  now?: () => number
+  timeoutMs?: number
+}
+
+export interface KrogerClient {
+  searchStores(zip: string, signal?: AbortSignal): Promise<KrogerStore[]>
+  searchProducts(term: string, locationId: string, signal?: AbortSignal): Promise<KrogerProduct[]>
+  addToCart(lines: readonly CartLine[], modality: Modality, signal?: AbortSignal): Promise<void>
+}
+
+const ZIP = /^[0-9]{5}$/
+const LOCATION_ID = /^[0-9A-Za-z]{8}$/
+
+function obj(v: unknown): Record<string, unknown> | null {
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
+}
+
+function text(v: unknown): string | null {
+  return typeof v === 'string' && v.trim() !== '' ? v : null
+}
+
+/** The stores in a Locations API answer, with the fields as Kroger returned them. */
+export function parseStores(body: unknown): KrogerStore[] {
+  const data = obj(body)?.data
+  if (!Array.isArray(data)) return []
+  const out: KrogerStore[] = []
+  for (const entry of data) {
+    const s = obj(entry)
+    if (!s) continue
+    const locationId = text(s.locationId)
+    const name = text(s.name)
+    if (!locationId || !name || !LOCATION_ID.test(locationId)) continue
+    const a = obj(s.address)
+    const parts = [text(a?.addressLine1), text(a?.city), [text(a?.state), text(a?.zipCode)].filter(Boolean).join(' ') || null].filter(
+      (p): p is string => p !== null
+    )
+    out.push({ locationId, name, chain: text(s.chain), addressLine: parts.join(', ') })
+  }
+  return out
+}
+
+export function createKrogerClient(deps: ClientDeps): KrogerClient {
+  const now = deps.now ?? Date.now
+  let appToken: KrogerTokens | null = null
+  let refreshing: Promise<KrogerTokens> | null = null
+
+  const base = (signal?: AbortSignal) => ({
+    fetchImpl: deps.fetchImpl,
+    allowedOrigin: KROGER_API_ORIGIN,
+    signal,
+    timeoutMs: deps.timeoutMs,
+  })
+
+  async function credentials(): Promise<KrogerCredentials> {
+    const creds = await deps.storage.getCredentials()
+    if (!creds) throw new KrogerHttpError('not_connected')
+    return creds
+  }
+
+  /** One refresh at a time. The new refresh token is stored before anyone uses the new access token. */
+  function refresh(signal?: AbortSignal): Promise<KrogerTokens> {
+    if (refreshing) return refreshing
+    const run = (async () => {
+      const current = await deps.storage.getTokens()
+      if (!current) throw new KrogerHttpError('not_connected')
+      const creds = await credentials()
+      try {
+        const next = await refreshTokens(current.refreshToken ?? '', creds, { fetchImpl: deps.fetchImpl, now, signal, timeoutMs: deps.timeoutMs })
+        if (!next.refreshToken) throw new KrogerHttpError('bad_response')
+        await deps.storage.saveTokens({ ...next, refreshToken: next.refreshToken })
+        return next
+      } catch (err) {
+        if (err instanceof KrogerHttpError && (err.code === 'invalid_grant' || err.code === 'unauthorized')) {
+          // The sign-in is dead; the user has to connect again.
+          await deps.storage.clearTokens()
+          throw new KrogerHttpError('invalid_grant')
+        }
+        throw err
+      }
+    })()
+    refreshing = run
+    const clear = () => {
+      if (refreshing === run) refreshing = null
+    }
+    run.then(clear, clear)
+    return run
+  }
+
+  async function customerToken(signal?: AbortSignal): Promise<KrogerTokens> {
+    const t = await deps.storage.getTokens()
+    if (!t) throw new KrogerHttpError('not_connected')
+    return t.expiresAt - now() < REFRESH_MARGIN_MS ? refresh(signal) : t
+  }
+
+  async function appLevelToken(force: boolean, signal?: AbortSignal): Promise<KrogerTokens> {
+    if (!force && appToken && appToken.expiresAt - now() >= REFRESH_MARGIN_MS) return appToken
+    appToken = await clientCredentialsToken(await credentials(), { fetchImpl: deps.fetchImpl, now, signal, timeoutMs: deps.timeoutMs })
+    return appToken
+  }
+
+  async function send(
+    path: string,
+    method: 'GET' | 'PUT',
+    body: string | undefined,
+    kind: 'customer' | 'app',
+    signal?: AbortSignal
+  ): Promise<{ status: number; text: string }> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const token = kind === 'customer' ? await customerToken(signal) : await appLevelToken(attempt > 0, signal)
+      const res = await hardenedFetch(
+        {
+          url: `${KROGER_API_ORIGIN}${path}`,
+          method,
+          headers: {
+            Accept: 'application/json',
+            Authorization: `Bearer ${token.accessToken}`,
+            ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+          },
+          body,
+        },
+        base(signal)
+      )
+      if (res.status === 401 && attempt === 0) {
+        if (kind === 'customer') await refresh(signal)
+        continue
+      }
+      if (res.status < 200 || res.status >= 300) throw new KrogerHttpError(codeForStatus(res.status), res.status)
+      return res
+    }
+    throw new KrogerHttpError('unauthorized', 401)
+  }
+
+  return {
+    async searchStores(zip, signal) {
+      if (!ZIP.test(zip)) throw new KrogerHttpError('bad_request')
+      const res = await send(`/v1/locations?filter.zipCode.near=${zip}&filter.limit=10`, 'GET', undefined, 'app', signal)
+      return parseStores(parseJson(res.text))
+    },
+    async searchProducts(term, locationId, signal) {
+      if (!LOCATION_ID.test(locationId) || term.trim().length < 3) throw new KrogerHttpError('bad_request')
+      const q = `filter.term=${encodeURIComponent(term)}&filter.locationId=${locationId}&filter.limit=10`
+      const res = await send(`/v1/products?${q}`, 'GET', undefined, 'app', signal)
+      return parseProducts(parseJson(res.text))
+    },
+    async addToCart(lines, modality, signal) {
+      if (lines.length === 0) throw new KrogerHttpError('bad_request')
+      const items = lines.map((l) => ({ upc: l.upc, quantity: Math.max(1, Math.floor(l.quantity)), modality }))
+      await send('/v1/cart/add', 'PUT', JSON.stringify({ items }), 'customer', signal)
+    },
+  }
+}

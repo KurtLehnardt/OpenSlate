@@ -1,0 +1,45 @@
+/**
+ * The real platform pieces for the Kroger cart: expo's fetch, the iOS web authentication session
+ * and the Keychain storage. The rules live in lib/grocery/kroger/ and take these as inputs, so
+ * they are tested on Node. This is the only file that binds expo/fetch for the grocery code.
+ */
+import { fetch as expoFetch } from 'expo/fetch'
+import * as WebBrowser from 'expo-web-browser'
+import { AppState } from 'react-native'
+import { createKrogerClient, type KrogerClient } from '../../lib/grocery/kroger/client'
+import { choiceMemory } from '../../lib/grocery/kroger/session'
+import type { KrogerFetch } from '../../lib/grocery/kroger/http'
+import { keychainStorage } from '../../lib/grocery/kroger/storage'
+import type { OpenAuth } from '../../lib/grocery/kroger/connect'
+
+export const krogerFetch: KrogerFetch = (url, init) => expoFetch(url, init) as unknown as ReturnType<KrogerFetch>
+
+export const krogerStorage = keychainStorage
+
+let client: KrogerClient | null = null
+
+/** One client for the app. It holds no secret itself; every call reads the Keychain. */
+export function getKrogerClient(): KrogerClient {
+  if (!client) client = createKrogerClient({ fetchImpl: krogerFetch, storage: krogerStorage })
+  return client
+}
+
+/** Opens Kroger's sign-in in an ASWebAuthenticationSession. Resolves with the return address, or null when the user closes it. */
+export const openKrogerAuth: OpenAuth = async (url, callbackScheme) => {
+  const result = await WebBrowser.openAuthSessionAsync(url, `${callbackScheme}://`)
+  return result.type === 'success' ? result.url : null
+}
+
+let watching = false
+
+/**
+ * What the user picked earlier in a visit is dropped as soon as the app leaves the foreground
+ * (Kroger's terms: cart-derived data ends when the user closes the app). Call once; safe to repeat.
+ */
+export function watchAppStateForKroger(): void {
+  if (watching) return
+  watching = true
+  AppState.addEventListener('change', (state) => {
+    if (state !== 'active') choiceMemory.clear()
+  })
+}

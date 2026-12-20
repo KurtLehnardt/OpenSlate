@@ -101,6 +101,17 @@ export const KV_KEYS = {
    * Device state; not in BACKUP_KV_KEYS.
    */
   restoreStagingAttempts: 'backup.stagingAttempts',
+  /**
+   * '1' when Settings > Labs > Kroger grocery cart is on (lib/grocery/kroger/labs.ts). Absent
+   * means off, the default. Device preference; not in BACKUP_KV_KEYS.
+   */
+  krogerLabs: 'labs.kroger',
+  /**
+   * The Kroger store the user picked: JSON { locationId, name, addressLine } exactly as Kroger
+   * returned them (lib/grocery/kroger/store.ts). The ZIP typed to find it is never saved. Device
+   * preference; not in BACKUP_KV_KEYS.
+   */
+  krogerStore: 'grocery.kroger.store',
 } as const
 
 export type KvKey = (typeof KV_KEYS)[keyof typeof KV_KEYS]

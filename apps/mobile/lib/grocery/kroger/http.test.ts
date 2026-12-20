@@ -1,0 +1,69 @@
+import { describe, expect, it } from 'vitest'
+import { KrogerHttpError, hardenedFetch, isAllowedUrl, type KrogerFetch } from './http'
+import { scriptedFetch } from './testing/fake-fetch'
+
+const ORIGIN = 'https://api.example.test'
+const req = (url: string) => ({ url, method: 'GET' as const, headers: {} })
+
+describe('isAllowedUrl', () => {
+  it.each([
+    [`${ORIGIN}/v1/x`, true],
+    [`${ORIGIN}/v1/x?a=b%20c`, true],
+    ['http://api.example.test/v1/x', false],
+    [`${ORIGIN}.evil.test/v1/x`, false],
+    ['https://api.example.test@evil.test/v1/x', false],
+    [`${ORIGIN}@evil.test/v1/x`, false],
+    [`${ORIGIN}//evil.test/x`, false],
+    [`${ORIGIN}/v1/x#frag`, false],
+    [`${ORIGIN}/v1/x y`, false],
+    ['https://api-ce.example.test/v1/x', false],
+    [`${ORIGIN}`, false],
+  ])('%s -> %s', (url, expected) => {
+    expect(isAllowedUrl(url, ORIGIN)).toBe(expected)
+  })
+  it('refuses an allowed origin that is not https or ends with a slash', () => {
+    expect(isAllowedUrl('http://a.test/x', 'http://a.test')).toBe(false)
+    expect(isAllowedUrl('https://a.test//x', 'https://a.test/')).toBe(false)
+  })
+})
+
+describe('hardenedFetch', () => {
+  it('refuses another host without making a request', async () => {
+    const f = scriptedFetch([])
+    await expect(hardenedFetch(req('https://evil.test/x'), { fetchImpl: f.fetchImpl, allowedOrigin: ORIGIN })).rejects.toMatchObject({ code: 'refused' })
+    expect(f.calls).toHaveLength(0)
+  })
+
+  it('sends no cookies, follows no redirects and passes a signal', async () => {
+    const f = scriptedFetch([{ status: 200, raw: 'ok' }])
+    const r = await hardenedFetch(req(`${ORIGIN}/v1/x`), { fetchImpl: f.fetchImpl, allowedOrigin: ORIGIN })
+    expect(r).toEqual({ status: 200, text: 'ok' })
+    expect(f.calls[0].init.redirect).toBe('manual')
+    expect(f.calls[0].init.credentials).toBe('omit')
+    expect(f.calls[0].init.signal).toBeInstanceOf(AbortSignal)
+  })
+
+  it('times out when the server never answers', async () => {
+    const hang: KrogerFetch = (_u, init) => new Promise((_res, rej) => init.signal.addEventListener('abort', () => rej(new Error('x'))))
+    await expect(hardenedFetch(req(`${ORIGIN}/v1/x`), { fetchImpl: hang, allowedOrigin: ORIGIN, timeoutMs: 20 })).rejects.toMatchObject({ code: 'timeout' })
+  })
+
+  it('stops when the user cancels', async () => {
+    const hang: KrogerFetch = (_u, init) => new Promise((_res, rej) => init.signal.addEventListener('abort', () => rej(new Error('x'))))
+    const ctl = new AbortController()
+    const p = hardenedFetch(req(`${ORIGIN}/v1/x`), { fetchImpl: hang, allowedOrigin: ORIGIN, signal: ctl.signal })
+    ctl.abort()
+    await expect(p).rejects.toMatchObject({ code: 'cancelled' })
+    await expect(hardenedFetch(req(`${ORIGIN}/v1/x`), { fetchImpl: hang, allowedOrigin: ORIGIN, signal: ctl.signal })).rejects.toMatchObject({ code: 'cancelled' })
+  })
+
+  it('turns a thrown network error into a fixed message without the original text', async () => {
+    const boom: KrogerFetch = async () => {
+      throw new Error('socket hang up Bearer SECRET-TOKEN-123')
+    }
+    const err = await hardenedFetch(req(`${ORIGIN}/v1/x`), { fetchImpl: boom, allowedOrigin: ORIGIN }).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(KrogerHttpError)
+    expect((err as KrogerHttpError).code).toBe('network')
+    expect((err as KrogerHttpError).message).not.toContain('SECRET-TOKEN-123')
+  })
+})
