@@ -15,7 +15,9 @@ const raw = (over: Record<string, unknown>) => ({
   ...over,
 })
 
-beforeEach(() => cal.getCalendarsAsync.mockReset())
+beforeEach(() => {
+  cal.getCalendarsAsync.mockReset()
+})
 
 describe('normalizeCalendars (R2.1)', () => {
   it('keeps the name, colour, source and whether it can be changed', () => {
