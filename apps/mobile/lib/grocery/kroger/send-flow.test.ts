@@ -53,7 +53,7 @@ describe('one confirmation and one send at a time', () => {
     expect(first.proceed).toBe(true)
     const second = beginConfirm(first.phase, 2)
     expect(second.proceed).toBe(false)
-    expect(second.phase).toEqual({ kind: 'confirming' })
+    expect(second.phase).toMatchObject({ kind: 'confirming' })
   })
 
   it('cancelling the alert makes Add work again', () => {

@@ -100,3 +100,9 @@ describe('turning Labs off', () => {
     expect(await hasKrogerDetails(memoryStorage().storage, store)).toBe(true)
   })
 })
+
+describe('the Grocery store screen with Labs off and details kept', () => {
+  it('keeps the screen open so the saved details can be removed', () => {
+    expect(groceryScreenAccess({ os: 'ios', labsOn: false, hasDetails: true })).toBe('open')
+  })
+})

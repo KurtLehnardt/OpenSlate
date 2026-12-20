@@ -32,6 +32,7 @@ import { currentBackupJob, subscribeBackupJob } from '../../lib/backup/busy'
 import { showAdminControls } from '../../lib/pin-guard'
 import { usePinSet } from '../../hooks/useAdminGate'
 import { logError } from '../../lib/logger'
+import { resetKrogerClient, sendGuard } from '../../components/grocery/krogerRuntime'
 import { HOME_PATH, ONBOARDING_PATH } from '../../lib/shell/route'
 
 type Busy = null | 'backup' | 'restore' | 'erase'
@@ -175,6 +176,9 @@ export default function DataSettingsScreen() {
     setBusy('restore')
     try {
       if (await runRestoreFlow(currentMemberNow, { requireAdmin, pin: true })) {
+        // The Keychain was wiped too: forget the cached Kroger client, and a send guard that no longer means anything.
+        resetKrogerClient()
+        sendGuard.acknowledge()
         await refresh()
         router.replace(HOME_PATH as never)
       }
@@ -188,6 +192,10 @@ export default function DataSettingsScreen() {
     setBusy('erase')
     try {
       if (await eraseFlow(appEraseDeps(currentMemberNow), { stale })) {
+        // The Keychain was wiped: forget the cached Kroger client and its in-memory app token.
+        resetKrogerClient()
+        // An unconfirmed cart add belongs to the sign-in that was just erased.
+        sendGuard.acknowledge()
         await refresh()
         router.replace(ONBOARDING_PATH as never)
       }

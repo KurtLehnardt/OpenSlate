@@ -233,6 +233,29 @@ describe('kv', () => {
       secure.store.clear()
     })
 
+    it('Kroger keys in an install that is in use do not wedge the reset, so PIN and Kroger writes work again', async () => {
+      await kvSet(db, KV_KEYS.onboardingComplete, '1')
+      secure.store.set(SECURE_KEYS.krogerClientId, 'id')
+      secure.store.set(SECURE_KEYS.krogerClientSecret, 'secret')
+      secure.store.set(SECURE_KEYS.krogerRefreshToken, 'rt')
+      await expect(assertSecureReady(db)).resolves.toBeUndefined()
+      expect(await kvGet(db, KV_KEYS.secureResetDone)).toBe('1')
+      // The user's own sign-in is kept.
+      expect(secure.store.get(SECURE_KEYS.krogerRefreshToken)).toBe('rt')
+      secure.store.clear()
+    })
+
+    it('a PIN key in an install that is in use still blocks the reset, even with Kroger keys present', async () => {
+      const spies = quiet()
+      await kvSet(db, KV_KEYS.onboardingComplete, '1')
+      secure.store.set(SECURE_KEYS.krogerClientId, 'id')
+      secure.store.set(SECURE_KEYS.pinHash, 'user-pin')
+      await expect(assertSecureReady(db)).rejects.toThrow(/not ready/)
+      expect(secure.store.get(SECURE_KEYS.pinHash)).toBe('user-pin')
+      spies.forEach((s) => s.mockRestore())
+      secure.store.clear()
+    })
+
     it('after onboarding with an empty Keychain, the reset only sets the flag', async () => {
       await kvSet(db, KV_KEYS.onboardingComplete, '1')
       expect(await ensureFreshInstallSecureReset(db)).toBe(true)

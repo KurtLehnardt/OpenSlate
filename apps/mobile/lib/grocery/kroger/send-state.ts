@@ -7,6 +7,7 @@
 import type { CartLine, KrogerStore, Modality } from './client'
 import { KrogerHttpError } from './http'
 import { searchTermFor, type KrogerProduct } from './match'
+import type { GuardState } from './send-guard'
 
 /** At most this many list items are searched in one visit (the Products API allows 10,000 calls a day per Kroger app). */
 export const MAX_ITEMS_PER_VISIT = 50
@@ -66,9 +67,11 @@ export function selectedProduct(row: SendRow): KrogerProduct | undefined {
 /** Tap a product: include it, or tap the included one again to leave the item out. */
 export function toggleSelect(row: SendRow, upc: string): SendRow {
   if (!row.matches.some((m) => m.upc === upc)) return row
-  if (row.selectedUpc === upc) return { ...row, selectedUpc: null }
+  // Changing the choice ends the "Kroger did not accept this item" mark from an earlier one-at-a-time send.
+  const cleared = row.rejected ? { rejected: false, error: null } : {}
+  if (row.selectedUpc === upc) return { ...row, ...cleared, selectedUpc: null }
   const product = row.matches.find((m) => m.upc === upc)
-  return { ...row, selectedUpc: upc, quantity: clampQuantity(product, row.quantity) }
+  return { ...row, ...cleared, selectedUpc: upc, quantity: clampQuantity(product, row.quantity) }
 }
 
 export function setQuantity(row: SendRow, quantity: number): SendRow {
@@ -111,9 +114,10 @@ export function confirmTitle(count: number): string {
   return `Add ${count} ${count === 1 ? 'item' : 'items'} to your Kroger cart?`
 }
 
-export function confirmMessage(store: KrogerStore, modality: 'PICKUP' | 'DELIVERY'): string {
+export function confirmMessage(store: KrogerStore, modality: 'PICKUP' | 'DELIVERY', oneByOne = false): string {
   const how = modality === 'PICKUP' ? 'for pickup' : 'for delivery'
-  return `These items go into your own Kroger cart ${how}. Prices shown are for ${store.name}; your Kroger cart uses the store set in your Kroger account. Nothing is bought: you check out yourself on kroger.com or in the Kroger app.`
+  const each = oneByOne ? 'Each item is sent to Kroger separately. ' : ''
+  return `${each}These items go into your own Kroger cart ${how}. Prices shown are for ${store.name}; your Kroger cart uses the store set in your Kroger account. Nothing is bought: you check out yourself on kroger.com or in the Kroger app.`
 }
 
 export function addedMessage(count: number): string {
@@ -125,6 +129,7 @@ export function searchingLabel(itemText: string): string {
   return `Searching Kroger for ${itemText}`
 }
 
+export const NOTHING_INCLUDED_MESSAGE = 'Nothing is included. Tap the products you want first.'
 export const UNCERTAIN_MESSAGE = 'Kroger may have added these items. Open your Kroger cart to check before trying again.'
 export const ONE_BY_ONE_LABEL = 'Send items one at a time'
 export const REJECTED_ITEM_MESSAGE = 'Kroger did not accept this item.'
@@ -137,8 +142,8 @@ export const REJECTED_ITEM_MESSAGE = 'Kroger did not accept this item.'
  */
 export type SendPhase =
   | { kind: 'idle' }
-  /** The confirmation alert is showing. */
-  | { kind: 'confirming' }
+  /** The confirmation alert is showing. `back` is where Cancel returns to. */
+  | { kind: 'confirming'; oneByOne?: boolean; back?: SendPhase }
   | { kind: 'sending' }
   /** Everything included was added. */
   | { kind: 'added'; count: number }
@@ -153,22 +158,29 @@ export interface Step {
   phase: SendPhase
   /** Whether the caller should go ahead with the action it asked for. */
   proceed: boolean
+  /** For beginSend: the confirmed send is the one-at-a-time send. */
+  oneByOne?: boolean
 }
 
-/** The user tapped the Add button. Only one confirmation can be open, and none while sending or unsure. */
-export function beginConfirm(phase: SendPhase, includedItems: number): Step {
-  if ((phase.kind === 'idle' || phase.kind === 'rejected') && includedItems > 0) return { phase: { kind: 'confirming' }, proceed: true }
+/**
+ * The user tapped the Add button, or "Send items one at a time" (`oneByOne`, which is offered only after a
+ * rejected batch). Only one confirmation can be open, none while sending or unsure, none while the app wide
+ * send guard is taken, and none with nothing included.
+ */
+export function beginConfirm(phase: SendPhase, includedItems: number, oneByOne = false, guard: GuardState = 'free'): Step {
+  const allowed = oneByOne ? phase.kind === 'rejected' && phase.oneByOne : phase.kind === 'idle' || phase.kind === 'rejected'
+  if (allowed && includedItems > 0 && guard === 'free') return { phase: { kind: 'confirming', oneByOne, back: phase }, proceed: true }
   return { phase, proceed: false }
 }
 
-/** The user dismissed the confirmation alert. */
+/** The user dismissed the confirmation alert. They return to where they were. */
 export function cancelConfirm(phase: SendPhase): SendPhase {
-  return phase.kind === 'confirming' ? IDLE : phase
+  return phase.kind === 'confirming' ? (phase.back ?? IDLE) : phase
 }
 
 /** The user chose Add in the confirmation. Only the one open confirmation can start a send. */
 export function beginSend(phase: SendPhase): Step {
-  return phase.kind === 'confirming' ? { phase: { kind: 'sending' }, proceed: true } : { phase, proceed: false }
+  return phase.kind === 'confirming' ? { phase: { kind: 'sending' }, proceed: true, oneByOne: phase.oneByOne === true } : { phase, proceed: false }
 }
 
 /** The user says they checked their Kroger cart; Add works again. */
@@ -176,8 +188,8 @@ export function acknowledgeUncertain(phase: SendPhase): SendPhase {
   return phase.kind === 'uncertain' ? IDLE : phase
 }
 
-export function canAdd(phase: SendPhase, includedItems: number, searching: boolean): boolean {
-  return (phase.kind === 'idle' || phase.kind === 'rejected') && includedItems > 0 && !searching
+export function canAdd(phase: SendPhase, includedItems: number, searching: boolean, guard: GuardState = 'free'): boolean {
+  return (phase.kind === 'idle' || phase.kind === 'rejected') && includedItems > 0 && !searching && guard === 'free'
 }
 
 /** A failure after which Kroger may or may not have applied the add. */
@@ -216,6 +228,8 @@ export async function performSend(add: AddToCart, rows: readonly SendRow[], moda
  * line would not be safe to send.
  */
 export async function performOneByOne(add: AddToCart, rows: readonly SendRow[], modality: Modality): Promise<SendOutcome> {
+  // With no line to send there is nothing to report as added, and the rows stay as they are.
+  if (cartLines(rows).length === 0) return { phase: { kind: 'rejected', message: NOTHING_INCLUDED_MESSAGE, oneByOne: false }, rows: [...rows] }
   const accepted = new Set<string>()
   const refused = new Set<string>()
   let stop: SendPhase | null = null
@@ -245,4 +259,27 @@ export async function performOneByOne(add: AddToCart, rows: readonly SendRow[], 
   const n = `${addedCount} ${addedCount === 1 ? 'item' : 'items'}`
   const message = addedCount > 0 ? `Added ${n}. Kroger did not accept the items marked below.` : 'Kroger did not accept any of the items. They are marked below.'
   return { phase: { kind: 'rejected', message, oneByOne: false }, rows: left }
+}
+
+/** The rows a Search tap looks up: only those not searched yet. */
+export function rowsToSearch(rows: readonly SendRow[]): SendRow[] {
+  return rows.filter((r) => r.status === 'idle')
+}
+
+/** Whether the Search button is offered: while any row has not been searched. */
+export function showSearch(rows: readonly SendRow[]): boolean {
+  return rowsToSearch(rows).length > 0
+}
+
+/** After a search was stopped (a fatal error, leaving): rows still spinning go back to idle, so Search can run them again. */
+export function settleAborted(rows: readonly SendRow[]): SendRow[] {
+  return rows.map((r) => (r.status === 'loading' ? { ...r, status: 'idle' as const } : r))
+}
+
+/**
+ * The app left the foreground: Kroger's terms end cart and search derived data then, so every row goes
+ * back to what it was before Search (matches, choices, suggestions and marks are dropped).
+ */
+export function wipeRows(rows: readonly SendRow[]): SendRow[] {
+  return rows.map((r) => newRow(r.itemId, r.text))
 }

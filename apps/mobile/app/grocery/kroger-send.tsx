@@ -1,47 +1,33 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Alert, ActivityIndicator, Linking } from 'react-native'
+import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { AppState, View, Text, TouchableOpacity, StyleSheet, ScrollView, Alert, ActivityIndicator, Linking } from 'react-native'
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { ProductMatchRow } from '../../components/grocery/ProductMatchRow'
-import { getKrogerClient, krogerStorage, watchAppStateForKroger } from '../../components/grocery/krogerRuntime'
+import { getKrogerClient, krogerStorage, sendGuard, watchAppStateForKroger } from '../../components/grocery/krogerRuntime'
 import { useListDetailQuery } from '../../hooks/queries/useListsQuery'
 import { getDb } from '../../lib/db/client'
 import type { Modality } from '../../lib/grocery/kroger/client'
 import { isConnected } from '../../lib/grocery/kroger/connect'
 import { decideEntry, setupMessage } from '../../lib/grocery/kroger/entry'
-import { KrogerHttpError } from '../../lib/grocery/kroger/http'
 import { isKrogerLabsOn } from '../../lib/grocery/kroger/labs'
 import { KROGER_CART_URL } from '../../lib/grocery/kroger/links'
-import { rankProducts, searchTermFor } from '../../lib/grocery/kroger/match'
 import { choiceMemory } from '../../lib/grocery/kroger/session'
+import { createSendController } from '../../lib/grocery/kroger/send-controller'
 import {
-  IDLE,
   MAX_ITEMS_PER_VISIT,
   ONE_BY_ONE_LABEL,
   UNCERTAIN_MESSAGE,
-  acknowledgeUncertain,
   addedMessage,
-  beginConfirm,
-  beginSend,
   canAdd,
-  cancelConfirm,
   cartButtonLabel,
   confirmMessage,
   confirmTitle,
   includedCount,
-  performOneByOne,
-  performSend,
-  rowsForItems,
-  selectedProduct,
-  setQuantity,
-  toggleSelect,
-  withResults,
-  type SendOutcome,
-  type SendPhase,
-  type SendRow,
-  type Step,
+  rowsToSearch,
+  showSearch,
 } from '../../lib/grocery/kroger/send-state'
+import type { GuardState } from '../../lib/grocery/kroger/send-guard'
 import { getSavedStore } from '../../lib/grocery/kroger/store'
 import type { KrogerStore } from '../../lib/grocery/kroger/client'
 import { logError } from '../../lib/logger'
@@ -62,43 +48,54 @@ export default function KrogerSendScreen() {
   const { colors, accent } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const contentStyle = useContentStyle('form')
-  const { data: list } = useListDetailQuery(listId)
+  const { data: list, isPending: listPending } = useListDetailQuery(listId)
 
   const [ready, setReady] = useState<null | { ok: true; store: KrogerStore } | { ok: false; message: string }>(null)
-  const [rows, setRows] = useState<SendRow[]>([])
-  const [skipped, setSkipped] = useState(0)
-  const [searched, setSearched] = useState(false)
-  const [searching, setSearching] = useState(false)
   const [modality, setModality] = useState<Modality>('PICKUP')
-  const [error, setError] = useState<string | null>(null)
-  // The send phase lives in a ref as well as in state, so two quick taps cannot both pass the check.
-  const phaseRef = useRef<SendPhase>(IDLE)
-  const [phase, setPhaseState] = useState<SendPhase>(IDLE)
-  const setPhase = useCallback((p: SendPhase) => {
-    phaseRef.current = p
-    setPhaseState(p)
-  }, [])
-  const step = useCallback(
-    (fn: (p: SendPhase) => Step): boolean => {
-      const r = fn(phaseRef.current)
-      setPhase(r.phase)
-      return r.proceed
-    },
-    [setPhase]
+
+  // The send, search and wipe rules live in the controller (lib/grocery/kroger/send-controller.ts).
+  const ctl = useMemo(
+    () =>
+      createSendController({
+        searchProducts: (term, locationId, signal) => getKrogerClient().searchProducts(term, locationId, signal),
+        addToCart: (lines, m) => getKrogerClient().addToCart(lines, m),
+        guard: sendGuard,
+        memory: choiceMemory,
+        logError,
+      }),
+    []
   )
-  const sending = phase.kind === 'sending'
+  const { rows, skipped, searched, searching, error, phase } = useSyncExternalStore(ctl.subscribe, ctl.getState)
+  // The app wide guard, so a send started before the user left this screen still blocks a second one.
+  const [guard, setGuard] = useState<GuardState>(sendGuard.state())
+  useEffect(() => {
+    setGuard(sendGuard.state())
+    return sendGuard.subscribe(setGuard)
+  }, [])
+  const sending = phase.kind === 'sending' || guard === 'in_flight'
+  const unsure = phase.kind === 'uncertain' || guard === 'unsure'
   const added = phase.kind === 'added' ? phase.count : null
-  const abort = useRef<AbortController | null>(null)
 
   useEffect(() => {
     watchAppStateForKroger()
-    return () => abort.current?.abort()
-  }, [])
+    return () => ctl.dispose()
+  }, [ctl])
+
+  // When the app leaves the foreground, what Kroger returned is dropped from the screen too (Kroger's terms).
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') ctl.background()
+    })
+    return () => sub.remove()
+  }, [ctl])
 
   // Check Labs, the connection and the store each time the screen is shown (the user may have come back from Settings).
   useFocusEffect(
     useCallback(() => {
       let current = true
+      // Wait for the list: its type is part of the decision, and "not turned on" must not flash before it loads.
+      // Without a list id there is no list to wait for.
+      if (listId && listPending) return
       void (async () => {
         const d = await getDb()
         const labsOn = await isKrogerLabsOn(d)
@@ -116,130 +113,49 @@ export default function KrogerSendScreen() {
       return () => {
         current = false
       }
-    }, [list?.list_type])
+    }, [list?.list_type, listPending, listId])
   )
 
-  // Build the rows once the list is loaded (never from a stale list after a send).
+  // Build the rows once the list is loaded (never from a stale list after a send). The controller skips
+  // this while a search is on screen or after the items were added; leaving the foreground rebuilds them.
   useEffect(() => {
-    if (!list || searched || added !== null) return
-    const built = rowsForItems(list.items)
-    setRows(built.rows)
-    setSkipped(built.skipped)
-  }, [list, searched, added])
+    if (list) ctl.loadItems(list.items)
+  }, [ctl, list, searched, added])
 
-  const patchRow = useCallback((itemId: string, fn: (r: SendRow) => SendRow) => setRows((rs) => rs.map((r) => (r.itemId === itemId ? fn(r) : r))), [])
-
-  const searchOne = useCallback(
-    async (row: SendRow, store: KrogerStore, signal: AbortSignal) => {
-      const term = searchTermFor(row.text)
-      if (!term) return
-      patchRow(row.itemId, (r) => ({ ...r, status: 'loading', error: null }))
-      try {
-        const found = await getKrogerClient().searchProducts(term, store.locationId, signal)
-        const matches = rankProducts(row.text, found)
-        patchRow(row.itemId, (r) => withResults(r, matches, choiceMemory.get(row.text)))
-      } catch (err) {
-        if (signal.aborted) return
-        const message = err instanceof KrogerHttpError ? err.message : 'Could not search Kroger.'
-        if (!(err instanceof KrogerHttpError)) logError('kroger-send', err)
-        patchRow(row.itemId, (r) => ({ ...r, status: 'error', error: message }))
-        // A dead sign-in or a daily limit will fail every other item the same way, so stop here.
-        if (err instanceof KrogerHttpError && ['invalid_grant', 'unauthorized', 'rate_limited', 'not_connected', 'forbidden'].includes(err.code)) throw err
-      }
-    },
-    [patchRow]
-  )
-
-  const search = useCallback(async () => {
-    if (!ready?.ok) return
-    abort.current?.abort()
-    const ctl = new AbortController()
-    abort.current = ctl
-    setSearching(true)
-    setSearched(true)
-    setError(null)
-    try {
-      const todo = rows.filter((r) => r.status !== 'too_short')
-      let next = 0
-      const worker = async () => {
-        while (next < todo.length && !ctl.signal.aborted) await searchOne(todo[next++], ready.store, ctl.signal)
-      }
-      // Three at a time keeps the screen lively without a burst of requests.
-      await Promise.all([worker(), worker(), worker()])
-    } catch (err) {
-      ctl.abort()
-      setError(err instanceof KrogerHttpError ? err.message : 'Could not search Kroger.')
-    } finally {
-      setSearching(false)
-    }
-  }, [ready, rows, searchOne])
-
+  const search = useCallback(() => {
+    if (ready?.ok) void ctl.search(ready.store)
+  }, [ready, ctl])
   const retry = useCallback(
     (itemId: string) => {
-      if (!ready?.ok) return
-      const row = rows.find((r) => r.itemId === itemId)
-      if (row) void searchOne(row, ready.store, new AbortController().signal).catch(() => undefined)
+      if (ready?.ok) void ctl.retry(itemId, ready.store)
     },
-    [ready, rows, searchOne]
+    [ready, ctl]
   )
-
-  const onToggle = useCallback(
-    (itemId: string, upc: string) =>
-      patchRow(itemId, (r) => {
-        const next = toggleSelect(r, upc)
-        const p = selectedProduct(next)
-        if (p) choiceMemory.set(r.text, p.upc)
-        return next
-      }),
-    [patchRow]
-  )
-  const onQuantity = useCallback((itemId: string, q: number) => patchRow(itemId, (r) => setQuantity(r, q)), [patchRow])
+  const onToggle = ctl.toggle
+  const onQuantity = ctl.setQuantity
 
   const count = includedCount(rows)
+  const toSearch = rowsToSearch(rows).length
 
-  const finish = useCallback(
-    (outcome: SendOutcome) => {
-      if (outcome.phase.kind === 'added') {
-        // Done: drop what Kroger returned for this list and the remembered choices.
-        choiceMemory.clear()
-        setRows([])
-      } else {
-        setRows(outcome.rows)
-      }
-      setError(null)
-      setPhase(outcome.phase)
+  /** Both sends go through the same confirmation. `oneByOne` is the "Send items one at a time" send. */
+  const confirmAndSend = useCallback(
+    (oneByOne: boolean) => {
+      if (!ready?.ok) return
+      if (!ctl.requestConfirm(oneByOne, modality)) return
+      Alert.alert(
+        confirmTitle(count),
+        confirmMessage(ready.store, modality, oneByOne),
+        [
+          { text: 'Cancel', style: 'cancel', onPress: () => ctl.cancelConfirm() },
+          { text: oneByOne ? 'Add one at a time' : 'Add to my Kroger cart', onPress: () => void ctl.confirmSend() },
+        ],
+        { onDismiss: () => ctl.cancelConfirm() }
+      )
     },
-    [setPhase]
+    [ready, count, modality, ctl]
   )
-
-  const send = useCallback(() => {
-    if (!ready?.ok) return
-    if (!step((p) => beginConfirm(p, count))) return
-    const currentRows = rows
-    Alert.alert(
-      confirmTitle(count),
-      confirmMessage(ready.store, modality),
-      [
-        { text: 'Cancel', style: 'cancel', onPress: () => setPhase(cancelConfirm(phaseRef.current)) },
-        {
-          text: 'Add to my Kroger cart',
-          onPress: () => {
-            // Only the one open confirmation can start a send, so a double tap never adds twice.
-            if (!step(beginSend)) return
-            setError(null)
-            void performSend((lines, m) => getKrogerClient().addToCart(lines, m), currentRows, modality).then(finish)
-          },
-        },
-      ],
-      { onDismiss: () => setPhase(cancelConfirm(phaseRef.current)) }
-    )
-  }, [ready, count, rows, modality, step, setPhase, finish])
-
-  const sendOneByOne = useCallback(() => {
-    if (phaseRef.current.kind !== 'rejected' || !phaseRef.current.oneByOne) return
-    setPhase({ kind: 'sending' })
-    void performOneByOne((lines, m) => getKrogerClient().addToCart(lines, m), rows, modality).then(finish)
-  }, [rows, modality, setPhase, finish])
+  const send = useCallback(() => confirmAndSend(false), [confirmAndSend])
+  const sendOneByOne = useCallback(() => confirmAndSend(true), [confirmAndSend])
 
   const body = () => {
     if (!ready) return <ActivityIndicator color={accent} style={styles.wait} />
@@ -280,16 +196,17 @@ export default function KrogerSendScreen() {
             quantities, and confirm.
           </Text>
           {skipped > 0 ? <Text style={styles.hint}>Only the first {MAX_ITEMS_PER_VISIT} items are searched. {skipped} more are left out this time.</Text> : null}
-          {!searched ? (
+          {rows.length === 0 ? <Text style={styles.hint}>No unchecked items.</Text> : null}
+          {showSearch(rows) ? (
             <TouchableOpacity
-              style={[styles.primary, { backgroundColor: accent }, rows.length === 0 && styles.dim]}
+              style={[styles.primary, { backgroundColor: accent }, searching && styles.dim]}
               onPress={search}
-              disabled={rows.length === 0}
+              disabled={searching}
               accessibilityRole="button"
-              accessibilityLabel={`Search Kroger for ${rows.length} items`}
-              accessibilityState={{ disabled: rows.length === 0 }}
+              accessibilityLabel={`Search Kroger for ${toSearch} ${toSearch === 1 ? 'item' : 'items'}`}
+              accessibilityState={{ disabled: searching }}
             >
-              <Text style={styles.primaryText}>{rows.length === 0 ? 'No unchecked items' : `Search Kroger for ${rows.length} ${rows.length === 1 ? 'item' : 'items'}`}</Text>
+              <Text style={styles.primaryText}>{`Search Kroger for ${toSearch} ${toSearch === 1 ? 'item' : 'items'}`}</Text>
             </TouchableOpacity>
           ) : null}
           <View style={styles.chips} accessibilityRole="radiogroup">
@@ -324,7 +241,7 @@ export default function KrogerSendScreen() {
             ) : null}
           </View>
         ) : null}
-        {phase.kind === 'uncertain' ? (
+        {unsure ? (
           <View style={styles.panel}>
             <Text style={styles.panelTitle} accessibilityRole="alert">
               {UNCERTAIN_MESSAGE}
@@ -332,7 +249,7 @@ export default function KrogerSendScreen() {
             <TouchableOpacity style={[styles.primary, { backgroundColor: accent }]} onPress={() => void Linking.openURL(KROGER_CART_URL)} accessibilityRole="button" accessibilityLabel="Open cart">
               <Text style={styles.primaryText}>Open cart</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.secondary} onPress={() => setPhase(acknowledgeUncertain(phaseRef.current))} accessibilityRole="button" accessibilityLabel="I checked my Kroger cart">
+            <TouchableOpacity style={styles.secondary} onPress={ctl.acknowledge} accessibilityRole="button" accessibilityLabel="I checked my Kroger cart">
               <Text style={styles.secondaryText}>I checked my Kroger cart</Text>
             </TouchableOpacity>
           </View>
@@ -348,17 +265,18 @@ export default function KrogerSendScreen() {
 
   return (
     <View style={styles.container}>
-      <Stack.Screen options={{ title: list?.name ? `Send to Kroger: ${list.name}` : 'Send to Kroger' }} />
+      {/* A beforeRemove listener cannot stop the native back button or the edge swipe, so they are turned off while sending. */}
+      <Stack.Screen options={{ title: list?.name ? `Send to Kroger: ${list.name}` : 'Send to Kroger', gestureEnabled: !sending, headerBackVisible: !sending }} />
       <ScrollView contentContainerStyle={[styles.content, contentStyle, showBar && { paddingBottom: 100 + insets.bottom }]}>{body()}</ScrollView>
       {showBar ? (
         <View style={[styles.bar, { paddingBottom: insets.bottom + 12 }]}>
           <TouchableOpacity
-            style={[styles.primary, styles.barButton, { backgroundColor: accent }, !canAdd(phase, count, searching) && styles.dim]}
+            style={[styles.primary, styles.barButton, { backgroundColor: accent }, !canAdd(phase, count, searching, guard) && styles.dim]}
             onPress={send}
-            disabled={!canAdd(phase, count, searching)}
+            disabled={!canAdd(phase, count, searching, guard)}
             accessibilityRole="button"
-            accessibilityLabel={phase.kind === 'uncertain' ? 'Add to Kroger cart. Check your Kroger cart first.' : count === 0 ? 'Add to Kroger cart. Include at least one product first.' : cartButtonLabel(count)}
-            accessibilityState={{ disabled: !canAdd(phase, count, searching), busy: sending }}
+            accessibilityLabel={unsure ? 'Add to Kroger cart. Check your Kroger cart first.' : count === 0 ? 'Add to Kroger cart. Include at least one product first.' : cartButtonLabel(count)}
+            accessibilityState={{ disabled: !canAdd(phase, count, searching, guard), busy: sending }}
           >
             {sending ? <ActivityIndicator color={colors.textOnAccent} /> : <Text style={styles.primaryText}>{cartButtonLabel(count)}</Text>}
           </TouchableOpacity>

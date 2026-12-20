@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createKrogerClient, parseStores, REFRESH_MARGIN_MS } from './client'
+import { KrogerHttpError } from './http'
 import {
   API_ERROR_403,
   APP_TOKEN_RESPONSE,
@@ -235,9 +236,12 @@ describe('token refresh: what survives a bad refresh', () => {
     expect(mem.peek().tokens?.refreshToken).toBe('fake-refresh-token-dddd')
   })
 
-  it('does not wipe the tokens when the token endpoint answers 401', async () => {
+  it('does not wipe the tokens when the token endpoint answers 401 on a refresh, and says Kroger signed the user out', async () => {
     const { mem, client } = setup([{ status: 401, body: {} }], stale)
-    await expect(client.addToCart([{ upc: '1', quantity: 1 }], 'PICKUP')).rejects.toMatchObject({ code: 'unauthorized' })
+    await expect(client.addToCart([{ upc: '1', quantity: 1 }], 'PICKUP')).rejects.toMatchObject({
+      code: 'signed_out',
+      message: 'Kroger signed you out. Connect again in Settings, Grocery store.',
+    })
     expect(mem.peek().tokens).toEqual(stale)
     expect(mem.writes).not.toContain('clearTokens')
   })
@@ -272,6 +276,90 @@ describe('token refresh: what survives a bad refresh', () => {
       now: () => NOW,
     })
     await expect(client.addToCart([{ upc: '1', quantity: 1 }], 'PICKUP')).rejects.toMatchObject({ code: 'bad_response' })
+  })
+})
+
+describe('token refresh: the user removes the sign-in while Kroger is answering', () => {
+  const stale = { accessToken: 'AT-0', refreshToken: 'RT-1', expiresAt: NOW - 1000 }
+  /** A client whose refresh answer is held until `during` has run against the storage. */
+  const raced = async (during: (mem: ReturnType<typeof memoryStorage>) => Promise<void>) => {
+    const mem = memoryStorage({ creds, tokens: stale })
+    const client = createKrogerClient({
+      fetchImpl: async () => {
+        await during(mem)
+        return { status: 200, text: async () => JSON.stringify(REFRESHED_TOKEN_RESPONSE) }
+      },
+      storage: mem.storage,
+      now: () => NOW,
+    })
+    await expect(client.addToCart([{ upc: '1', quantity: 1 }], 'PICKUP')).rejects.toMatchObject({ code: 'not_connected' })
+    return mem
+  }
+
+  it('Disconnect: the refreshed tokens are not written back', async () => {
+    const mem = await raced((m) => m.storage.clearAll())
+    expect(mem.peek()).toEqual({ creds: null, tokens: null })
+    expect(mem.writes).not.toContain('tokens')
+  })
+  it('Save credentials (which clears the tokens): the refreshed tokens are not written back', async () => {
+    const mem = await raced(async (m) => {
+      await m.storage.saveCredentials({ clientId: 'new-id', clientSecret: 'new-secret' })
+      await m.storage.clearTokens()
+    })
+    expect(mem.peek().tokens).toBeNull()
+    expect(mem.peek().creds).toEqual({ clientId: 'new-id', clientSecret: 'new-secret' })
+  })
+  it('Labs off with removal and Erase (everything cleared): nothing is written back', async () => {
+    const mem = await raced(async (m) => {
+      await m.storage.clearAll()
+    })
+    expect(mem.peek().tokens).toBeNull()
+  })
+  it('a new sign-in made meanwhile is not overwritten by the older refresh, and the request goes on with it', async () => {
+    const newer = { accessToken: 'AT-9', refreshToken: 'RT-9', expiresAt: NOW + 600_000 }
+    const mem = memoryStorage({ creds, tokens: stale })
+    const seen: string[] = []
+    const client = createKrogerClient({
+      fetchImpl: async (url, init) => {
+        if (String(url).includes('/connect/oauth2/token')) {
+          await mem.storage.saveTokens(newer)
+          return { status: 200, text: async () => JSON.stringify(REFRESHED_TOKEN_RESPONSE) }
+        }
+        seen.push(init.headers.Authorization)
+        return { status: 200, text: async () => '{}' }
+      },
+      storage: mem.storage,
+      now: () => NOW,
+    })
+    await client.addToCart([{ upc: '1', quantity: 1 }], 'PICKUP')
+    expect(mem.peek().tokens).toEqual(newer)
+    expect(seen).toEqual(['Bearer AT-9'])
+  })
+  it('does not spend the refresh token when the secure storage cannot be written', async () => {
+    let calls = 0
+    const mem = memoryStorage({
+      creds,
+      tokens: stale,
+      ensureWritable: async () => {
+        throw new KrogerHttpError('storage_not_ready')
+      },
+    })
+    const client = createKrogerClient({
+      fetchImpl: async () => {
+        calls++
+        return { status: 200, text: async () => JSON.stringify(REFRESHED_TOKEN_RESPONSE) }
+      },
+      storage: mem.storage,
+      now: () => NOW,
+    })
+    await expect(client.addToCart([{ upc: '1', quantity: 1 }], 'PICKUP')).rejects.toMatchObject({ code: 'storage_not_ready' })
+    expect(calls).toBe(0)
+    expect(mem.peek().tokens).toEqual(stale)
+  })
+  it('still stores the refreshed tokens when nothing changed meanwhile', async () => {
+    const { mem, client } = setup([{ status: 200, body: REFRESHED_TOKEN_RESPONSE }, { status: 200 }], stale)
+    await client.addToCart([{ upc: '1', quantity: 1 }], 'PICKUP')
+    expect(mem.peek().tokens?.refreshToken).toBe('fake-refresh-token-dddd')
   })
 })
 

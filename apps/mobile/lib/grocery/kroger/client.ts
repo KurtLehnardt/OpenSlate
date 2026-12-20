@@ -112,21 +112,30 @@ export function createKrogerClient(deps: ClientDeps): KrogerClient {
       if (!current) throw new KrogerHttpError('not_connected')
       const creds = await credentials()
       const used = current.refreshToken ?? ''
+      // Kroger kills the old refresh token on use, so be sure the new one can be written before spending it.
+      await deps.storage.ensureWritable()
       try {
         const next = await refreshTokens(used, creds, { fetchImpl: deps.fetchImpl, now, timeoutMs: deps.refreshTimeoutMs ?? REFRESH_TIMEOUT_MS })
         // RFC 6749 section 6: when the answer has no new refresh token, the old one stays valid.
         const refreshToken = next.refreshToken ?? used
         if (refreshToken === '') throw new KrogerHttpError('bad_response')
         const saved = { ...next, refreshToken }
-        await deps.storage.saveTokens(saved)
-        return saved
+        // The user may have disconnected, saved new credentials, turned Labs off with removal or erased
+        // all data while Kroger was answering. The storage saves only while the refresh token on file is
+        // still the one that was used (checked right before the write); otherwise the result is dropped,
+        // so a removed sign-in is not written back.
+        if (await deps.storage.saveTokens(saved, used)) return saved
+        // A sign-in made meanwhile is newer than this refresh: use it. Nothing on file means the user removed it.
+        const onFile = await deps.storage.getTokens()
+        if (onFile) return onFile
+        throw new KrogerHttpError('not_connected')
       } catch (err) {
         // Only an invalid_grant for the refresh token still on file means the sign-in is dead. Another
         // refresh may already have replaced it, and a 401 from the token endpoint may only be the way the
         // credentials are sent (unverified until the spike, #90), so neither of those wipes anything.
         if (err instanceof KrogerHttpError && err.code === 'invalid_grant') {
-          const now = await deps.storage.getTokens()
-          if (!now || now.refreshToken === used) {
+          const onFile = await deps.storage.getTokens()
+          if (!onFile || onFile.refreshToken === used) {
             await deps.storage.clearTokens()
             throw new KrogerHttpError('invalid_grant')
           }

@@ -29,6 +29,14 @@ export async function hasKrogerDetails(storage: KrogerStorage, saved: KrogerStor
   return saved !== null || (await storage.getCredentials()) !== null || (await storage.getTokens()) !== null
 }
 
+/**
+ * What the Grocery store screen shows. With Labs off and details still saved, only Disconnect is
+ * offered: no way to Connect, save credentials or choose a store while the feature is off.
+ */
+export function grocerySections(input: { labsOn: boolean }): 'full' | 'disconnect_only' {
+  return input.labsOn ? 'full' : 'disconnect_only'
+}
+
 export interface TurnOffDeps {
   d: Driver
   storage: KrogerStorage

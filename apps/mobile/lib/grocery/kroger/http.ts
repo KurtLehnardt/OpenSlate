@@ -20,10 +20,13 @@ export type KrogerErrorCode =
   | 'rate_limited'
   | 'bad_request'
   | 'invalid_grant'
+  | 'bad_credentials'
+  | 'signed_out'
   | 'server'
   | 'bad_response'
   | 'not_connected'
   | 'refused'
+  | 'storage_not_ready'
 
 const MESSAGES: Record<KrogerErrorCode, string> = {
   network: 'Could not reach Kroger. Check your internet connection and try again.',
@@ -34,10 +37,13 @@ const MESSAGES: Record<KrogerErrorCode, string> = {
   rate_limited: 'Kroger says the daily limit for your Kroger app was reached. Try again tomorrow.',
   bad_request: 'Kroger did not accept the request.',
   invalid_grant: 'Kroger no longer accepts this sign-in. Connect again in Settings, Grocery store.',
+  bad_credentials: 'Kroger did not accept your client id or secret. Check them in Settings, Grocery store.',
+  signed_out: 'Kroger signed you out. Connect again in Settings, Grocery store.',
   server: 'Kroger reported a problem. Try again later.',
   bad_response: 'Kroger sent an answer the app could not read.',
   not_connected: 'Connect your Kroger account in Settings, Grocery store.',
   refused: 'The app refused to send that request.',
+  storage_not_ready: 'Secure storage on this device is not ready yet. Unlock the device and try again in a moment.',
 }
 
 export class KrogerHttpError extends Error {

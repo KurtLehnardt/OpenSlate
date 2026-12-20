@@ -111,7 +111,13 @@ function options(deps: OAuthDeps): HardenedOptions {
   return { fetchImpl: deps.fetchImpl, allowedOrigin: KROGER_API_ORIGIN, signal: deps.signal, timeoutMs: deps.timeoutMs }
 }
 
-async function tokenRequest(form: Array<[string, string]>, creds: KrogerCredentials, deps: OAuthDeps): Promise<KrogerTokens> {
+async function tokenRequest(
+  form: Array<[string, string]>,
+  creds: KrogerCredentials,
+  deps: OAuthDeps,
+  /** What a 401 from the token endpoint means for this grant. */
+  unauthorized: 'bad_credentials' | 'signed_out' = 'bad_credentials'
+): Promise<KrogerTokens> {
   const body = form.map(([k, v]) => `${k}=${enc(v)}`).join('&')
   const res = await hardenedFetch(
     {
@@ -138,6 +144,10 @@ async function tokenRequest(form: Array<[string, string]>, creds: KrogerCredenti
       const err = json && typeof json === 'object' ? (json as { error?: unknown }).error : null
       throw new KrogerHttpError(err === 'invalid_grant' ? 'invalid_grant' : 'bad_request', 400)
     }
+    // On the code exchange and the app token, a 401 means the endpoint did not accept the client id and
+    // secret sent with Basic auth. On a refresh it may only be the way they are sent (unverified until the
+    // spike, #90) or a sign-in Kroger ended, so it is reported as being signed out and nothing is wiped.
+    if (res.status === 401) throw new KrogerHttpError(unauthorized, 401)
     throw new KrogerHttpError(codeForStatus(res.status), res.status)
   }
   const json = parseJson(res.text)
@@ -179,7 +189,8 @@ export function refreshTokens(refreshToken: string, creds: KrogerCredentials, de
       ['refresh_token', refreshToken],
     ],
     creds,
-    deps
+    deps,
+    'signed_out'
   )
 }
 
