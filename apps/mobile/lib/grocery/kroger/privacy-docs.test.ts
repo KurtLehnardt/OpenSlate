@@ -1,0 +1,46 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+
+const repo = join(import.meta.dirname, '../../../../..')
+const read = (p: string) => readFileSync(join(repo, p), 'utf8')
+
+describe('privacy documents cover the Kroger Labs feature', () => {
+  const policy = read('PRIVACY.md')
+
+  it('keeps the docs copy identical to PRIVACY.md', () => {
+    expect(read('docs/privacy-policy.md')).toBe(policy)
+  })
+
+  it('says list item names are sent to Kroger when the user turns it on and searches', () => {
+    expect(policy).toMatch(/Kroger grocery cart \(Settings, Labs, off by default\)/)
+    expect(policy).toMatch(/names of the unchecked items on that list/)
+  })
+
+  it('says the credentials stay in the Keychain on the device and out of backups', () => {
+    expect(policy).toMatch(/client id, client secret, sign-in access token, sign-in refresh token/)
+    expect(policy).toMatch(/never put in a backup file/)
+    expect(policy).toMatch(/Erase all data/)
+  })
+
+  it('says the app saves nothing Kroger returns and never checks out', () => {
+    expect(policy).toMatch(/nothing that Kroger returns is saved/i)
+    expect(policy).toMatch(/never checks out/)
+  })
+
+  it('no longer claims the app writes no Keychain items beyond the PIN, and has a change history row', () => {
+    expect(policy).not.toMatch(/The app writes no other Keychain items\./)
+    expect(policy).toMatch(/\| 2026-12-19 \|[^\n]*Kroger/)
+  })
+
+  it('is in the data safety notes and both store listings', () => {
+    const safety = read('apps/mobile/store/data-safety.md')
+    expect(safety).toMatch(/Kroger grocery cart \(Labs, off by default\)/)
+    expect(safety).toMatch(/iOS Keychain, this device only, never in a backup/)
+    for (const f of ['apps/mobile/store/app-store-listing.md', 'apps/mobile/store/play-store-listing.md']) {
+      const listing = read(f)
+      expect(listing, f).toMatch(/LABS \(OPTIONAL, OFF BY DEFAULT\)/)
+      expect(listing, f).toMatch(/item names on the list and your chosen\s+store are sent from your device to Kroger/)
+    }
+  })
+})

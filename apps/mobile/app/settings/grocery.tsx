@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, ActivityIndicator, Linking } from 'react-native'
 import { useFocusEffect, useRouter } from 'expo-router'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
-import { getKrogerClient, krogerFetch, krogerStorage, openKrogerAuth } from '../../components/grocery/krogerRuntime'
+import { getKrogerClient, krogerFetch, krogerStorage, openKrogerAuth, resetKrogerClient } from '../../components/grocery/krogerRuntime'
 import { useAdminGate } from '../../hooks/useAdminGate'
 import { getDb } from '../../lib/db/client'
 import type { KrogerStore } from '../../lib/grocery/kroger/client'
@@ -81,6 +81,7 @@ export default function GrocerySettingsScreen() {
         await krogerStorage.saveCredentials(v.value)
         // New credentials mean the old sign-in no longer matches.
         await krogerStorage.clearTokens()
+        resetKrogerClient()
         setClientId('')
         setClientSecret('')
         setMessage('Saved. Now tap Connect to Kroger.')
@@ -138,6 +139,7 @@ export default function GrocerySettingsScreen() {
         onPress: () =>
           void guarded('Disconnect from Kroger', async () => {
             await disconnectKroger(krogerStorage)
+            resetKrogerClient()
             await clearStore(await getDb())
             setChoices(null)
             setMessage('Disconnected.')

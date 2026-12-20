@@ -1,6 +1,6 @@
 # Kroger grocery cart on the iPad app (Labs, bring your own credentials)
 
-Status: draft. Issues: closes #91, #92, #93; refs #90 (the spike, which needs a real Kroger developer app and so cannot be closed from code).
+Status: implemented, awaiting the owner's device checklist. Issues: closes #91, #92, #93; refs #90 (the spike, which needs a real Kroger developer app and so cannot be closed from code).
 
 ## Goal
 
@@ -69,70 +69,70 @@ Each requirement has acceptance criteria. Test files are under apps/mobile and t
 - A device preference `labs.kroger` (kv, not in backups) is off by default.
 - While off: no Grocery store row in More, no Kroger button on a list, no network request, and the Grocery store route redirects back.
 - Settings > Labs has one switch for it and a short note that list item names are sent to Kroger when it is on.
-- Tests: lib/grocery/kroger/labs.test.ts.
+- Tests: store.test.ts ("Labs switch": off by default, on and off, any value but 1 is off), entry.test.ts ("is hidden while Labs is off").
 
 ### R2. PKCE and state (issue #91)
 - The verifier is 64 characters from the RFC 7636 alphabet, from a CSPRNG. The challenge is base64url(SHA-256(verifier)) with no padding. State is 32 random characters. Matches the RFC 7636 appendix B vector.
-- Tests: lib/grocery/kroger/pkce.test.ts.
+- Tests: pkce.test.ts ("derives the S256 challenge of the RFC 7636 appendix B example").
 
 ### R3. OAuth flow (issue #91)
 - The authorize URL has `response_type=code`, `client_id`, `redirect_uri=skylite://kroger/callback`, `scope=product.compact cart.basic:write`, `state`, `code_challenge`, `code_challenge_method=S256`.
 - The callback is accepted only when its state matches and it carries a `code`. A user cancel, an `error` parameter, a missing or wrong state, and a replayed callback are errors and nothing is stored.
 - The token exchange is a POST to `https://api.kroger.com/v1/connect/oauth2/token`, form encoded, with Basic auth and `code_verifier`. The result is stored in SecureStore with its expiry time.
-- Tests: lib/grocery/kroger/oauth.test.ts.
+- Tests: oauth.test.ts ("authorize address", "callback", "token requests"), connect.test.ts ("runs the code flow", "stores nothing and makes no token request when the state does not match").
 
 ### R4. Credentials and tokens only in SecureStore (issue #92)
 - `SECURE_KEYS` gains the client id, client secret, access token, refresh token and expiry. They use `WHEN_UNLOCKED_THIS_DEVICE_ONLY`, so they are not in iCloud or device backups.
 - Erase all and restore delete them (the existing `clearSecureKeys` loop, proven by a test), and they are not in any backup file or kv key.
 - The store the user picked is a kv key that is not in `BACKUP_KV_KEYS`.
-- Tests: lib/db/kv.test.ts additions, lib/grocery/kroger/storage.test.ts, lib/db/backup.test.ts additions.
+- Tests: storage.test.ts ("keeps the credentials and tokens only in the Keychain, this device only", "is wiped by clearSecureKeys", "has no Kroger value in the backup key list"). The existing loops over every `SECURE_KEYS` entry in lib/db/kv.test.ts and lib/db/backup.test.ts (restore, erase, and the exported text holding no key name) now cover the five Kroger keys.
 
 ### R5. Refresh (issue #91)
 - A token is refreshed when it expires within 60 seconds, and once after a 401, then the request is retried once. A second 401 is an error that says to reconnect.
 - Refresh calls are single flight, so two requests share one refresh. The new refresh token is stored before the retry. A refresh that is rejected (`invalid_grant`) disconnects: the tokens are removed and the app asks the user to connect again.
-- Tests: lib/grocery/kroger/client.test.ts.
+- Tests: client.test.ts ("token refresh": 60 second margin, once after a 401, single flight, rejected refresh token disconnects).
 
 ### R6. Network allowance and no leaks (issue #91)
 - Only `https://api.kroger.com/` is requested. No redirects are followed, no cookies, a 15 second timeout, https only, and the certification host is refused.
 - A static test in lib/no-cloud-code.test.ts fails if `api.kroger.com` appears in any source file other than lib/grocery/kroger/client.ts and oauth.ts, and fails if any other `kroger.com` host appears outside lib/grocery/kroger/links.ts and image-url.ts (the cart link and the product image check). It also fails if lib/grocery/kroger/ imports a removed cloud package, and has mutation tests like the existing ones.
 - Tokens, secrets and authorization codes are never logged and never put in an error message or a URL that is logged. Tests feed a secret through every failing path and check that the thrown messages and logger calls do not contain it.
-- Tests: lib/no-cloud-code.test.ts, lib/grocery/kroger/client.test.ts, lib/grocery/kroger/no-leak.test.ts.
+- Tests: lib/no-cloud-code.test.ts ("the Kroger network allowance" and its mutation tests), http.test.ts (other hosts refused, timeout, cancel, no redirects or cookies), no-leak.test.ts.
 
 ### R7. Store choice (issue #92)
 - The user enters a 5 digit ZIP, sees up to 10 Kroger-family stores exactly as returned (name, address), and taps one. The ZIP is not saved. The chosen store is saved locally.
-- Tests: lib/grocery/kroger/client.test.ts (locations), lib/grocery/kroger/store.test.ts.
+- Tests: client.test.ts ("locations"), store.test.ts ("saves nothing but the four store fields"), settings-state.test.ts ("ZIP").
 
 ### R8. Product search and ranking (issue #91)
 - One search per unchecked item with `filter.term` (at most 8 words, at least 3 characters; a shorter item is shown as "too short to search" so the user can edit the words) and `filter.locationId`. Results are ranked and the top three kept: more words from the item that appear in the description or brand first, then available (not `TEMPORARILY_OUT_OF_STOCK`) over unavailable, then has a price, then Kroger's own order. Nothing about a product is changed.
-- Tests: lib/grocery/kroger/match.test.ts, lib/grocery/kroger/client.test.ts (products).
+- Tests: match.test.ts ("ranking", "search term", "parsing"), client.test.ts ("products").
 
 ### R9. Confirm each item and quantity (issue #93)
 - For each unchecked item the user sees up to three products with image, name, brand, size and price, taps one to include it (none is included until tapped, so nothing is sent by default) and sets a quantity from 1 up to the product's maximum order quantity (or 99).
 - A choice made earlier in the same visit is pre-highlighted but still not included until tapped. It is kept in memory only (see A3), is dropped when the app goes to the background and after a send, and is never written to SQLite, kv, SecureStore or a file.
-- Tests: lib/grocery/kroger/send-state.test.ts, lib/grocery/kroger/session.test.ts.
+- Tests: send-state.test.ts ("confirming each item", "quantity"), session.test.ts ("never touches the database, the Keychain or the file system").
 
 ### R10. Send to cart (issue #93)
 - The button reads "Add N to Kroger cart", N being the included items, and is disabled at zero. Tapping it shows a confirmation that names the store and says it is the user's Kroger cart. Only after "Add" does the app call `PUT /v1/cart/add`, once, with the chosen `upc` and `quantity` and a modality chosen on the screen (Pickup or Delivery, default Pickup).
 - On `204` it shows "Added N items" and a button that opens https://www.kroger.com/cart (iOS opens the Kroger app for that link when it is installed). The app never calls a checkout endpoint and never opens checkout.
 - Errors: 401 after one refresh asks to reconnect; 403 says the Kroger app is missing the cart permission; 429 says the daily limit was reached; others say Kroger could not be reached. Nothing is retried automatically after a successful 204.
-- Tests: lib/grocery/kroger/client.test.ts (cart), lib/grocery/kroger/send-state.test.ts.
+- Tests: client.test.ts ("cart"), send-state.test.ts ("what is sent"), a11y-source.test.ts ("nothing is sent before the confirmation alert", "searching starts only from a button press").
 
 ### R11. Settings > Grocery store (issue #92)
 - Fields: client id, client secret (secure text entry), a Save button, Connect, ZIP then Choose store, Disconnect. The screen shows the exact redirect URI to register. Every change is behind the admin PIN gate like other settings (`useAdminGate`, `requireAdminAccess`).
 - Disconnect deletes the tokens, the id and secret, and the saved store.
-- Tests: lib/grocery/kroger/settings-state.test.ts and a source test for the PIN gate in app/settings/grocery.tsx.
+- Tests: settings-state.test.ts, connect.test.ts ("disconnect"), storage.test.ts ("clearTokens keeps the credentials; clearAll removes everything"), a11y-source.test.ts (PIN gate, secret field hidden).
 
 ### R12. Entry point on shopping lists only (issue #93)
 - A "Send to Kroger" button on a list whose type is shopping, only when Labs is on. If not connected or no store chosen it says what is missing and opens Settings > Grocery store.
-- Tests: lib/grocery/kroger/entry.test.ts (uses `isShoppingList`).
+- Tests: entry.test.ts ("is hidden on to-do and other lists", "shows on shopping lists", "sends the user to setup"), a11y-source.test.ts ("the entry point is on shopping lists through decideEntry").
 
 ### R13. Privacy and store copy
 - PRIVACY.md, docs/privacy-policy.md, apps/mobile/store/data-safety.md and the App Store and Play listing copy say: only when you turn on Kroger and tap Search, list item names (and the store id) are sent directly from the device to Kroger; your Kroger credentials stay in the iOS Keychain on the device, never in a backup; the app saves nothing from Kroger's answers.
-- Test: lib/grocery/kroger/privacy-docs.test.ts checks the docs mention it.
+- Test: privacy-docs.test.ts.
 
 ### R14. Design rules
 - Theme tokens only (the colour-literal guard passes), 44 point targets (`MIN_TAP_TARGET`), VoiceOver labels on every control and image, `usePresented` for each new Modal, no truncated product text.
-- Tests: the existing guards plus lib/grocery/kroger/a11y-source.test.ts.
+- Tests: a11y-source.test.ts, plus the existing colour-literal guard (theme/no-color-literals.test.ts). Product pictures use expo-image directly (components/grocery/ProductImage.tsx) because the existing RecipeImage only loads local files; it keeps nothing on disk.
 
 ## Test plan
 
@@ -159,3 +159,7 @@ Each requirement has acceptance criteria. Test files are under apps/mobile and t
 - Kroger logo in the Add to Cart button (allowed for non-monetized apps, skipped to avoid any appearance of endorsement).
 - Choosing the store on every visit instead of saving it (see A3).
 - An iPhone layout pass; this PR targets the iPad.
+
+## Status
+
+Unit and source tests, typecheck and lint pass. Nothing in R1 to R14 has been run on a device: the sign-in sheet, the Keychain, the screens and the real Kroger API are covered only by the manual checklist above, and by mocks shaped like Kroger's documented examples. The red-first order was bent for the core library (the first tests were written right after the first implementation), and every behaviour above has a test that fails if the behaviour is removed.

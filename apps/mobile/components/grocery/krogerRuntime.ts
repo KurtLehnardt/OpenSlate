@@ -24,6 +24,11 @@ export function getKrogerClient(): KrogerClient {
   return client
 }
 
+/** Forget the cached client, and with it the in-memory app token, after the credentials change or are removed. */
+export function resetKrogerClient(): void {
+  client = null
+}
+
 /** Opens Kroger's sign-in in an ASWebAuthenticationSession. Resolves with the return address, or null when the user closes it. */
 export const openKrogerAuth: OpenAuth = async (url, callbackScheme) => {
   const result = await WebBrowser.openAuthSessionAsync(url, `${callbackScheme}://`)
