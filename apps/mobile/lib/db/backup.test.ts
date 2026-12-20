@@ -2229,6 +2229,19 @@ describe('schema v9 backups (task scheduling and skips)', () => {
     expect(await kvGet(db, KV_KEYS.taskTimeBlocks)).toBe('{"afternoon":"11:30","evening":"18:00"}')
   })
 
+  it('carries the weather settings (kv weather.settings) and not the forecast cache (kv weather.cache)', async () => {
+    await seedRich(db)
+    const settings = '{"enabled":true,"unit":"c","place":{"name":"Denver, Colorado","lat":39.74,"lon":-104.98}}'
+    await kvSet(db, KV_KEYS.weatherSettings, settings)
+    await kvSet(db, KV_KEYS.weatherCache, '{"fetchedAt":1,"lat":39.74,"lon":-104.98,"unit":"c","days":[]}')
+    const backup = await exportJson(db)
+    expect(backup.tables.kv).toContainEqual({ key: 'weather.settings', value: settings })
+    expect(JSON.stringify(backup.tables.kv)).not.toContain('weather.cache')
+    await kvSet(db, KV_KEYS.weatherSettings, '{"enabled":false,"unit":null,"place":null}')
+    await importBackup(db, JSON.stringify(backup))
+    expect(await kvGet(db, KV_KEYS.weatherSettings)).toBe(settings)
+  })
+
   it('BACKUP_UPGRADES[9] gives every task the defaults and every completion "done", keeps values a row has, and tolerates odd input', () => {
     expect(typeof BACKUP_UPGRADES[9]).toBe('function')
     expect(BACKUP_UPGRADES[9]({})).toEqual({})

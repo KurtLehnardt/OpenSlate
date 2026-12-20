@@ -1,4 +1,5 @@
 import React, { useMemo, useCallback, useRef, useEffect, useState } from 'react'
+import { formatDateForInput } from '@skylite/shared'
 import {
   View,
   Text,
@@ -15,6 +16,9 @@ import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { usePeriodSwipe } from '../../hooks/usePeriodSwipe'
 import { PERIOD_ACTIONS } from '../../lib/calendar-swipe'
 import { resolveEventColor } from '../../lib/event-colors'
+import { WeatherIcon } from '../weather/WeatherIcon'
+import { spokenDay } from '../../lib/weather/labels'
+import type { ForecastDay } from '../../lib/weather/parse'
 
 const HOUR_HEIGHT = 60
 const TIME_GUTTER_WIDTH = 50
@@ -43,6 +47,8 @@ interface WeekViewProps {
   onCreateAtTime: (date: Date, hour: number, minute: number) => void
   currentWeekStart: Date
   onWeekChange: (date: Date) => void
+  /** The saved forecast, when weather is on: each day it covers shows its icon in the day header. */
+  forecast?: ForecastDay[]
 }
 
 /**
@@ -138,7 +144,9 @@ export default function WeekView({
   onCreateAtTime,
   currentWeekStart,
   onWeekChange,
+  forecast,
 }: WeekViewProps) {
+  const forecastByDate = useMemo(() => new Map((forecast ?? []).map((f) => [f.date, f])), [forecast])
   // Measured container width, so columns stay correct inside a pane.
   const [containerWidth, onContainerLayout] = useLayoutWidth()
   const { breakpoint: bp } = useBreakpoint()
@@ -322,14 +330,18 @@ export default function WeekView({
         <View style={styles.timeGutterHeader} />
         {weekDays.map((day, i) => {
           const today = isSameDay(day, new Date())
+          const weather = forecastByDate.get(formatDateForInput(day))
           return (
             <View
               key={i}
               style={[styles.dayHeader, today && { backgroundColor: colors.primaryLight }]}
+              accessible={weather ? true : undefined}
+              accessibilityLabel={weather ? `${formatShortDay(day)}, ${spokenDay(weather)}` : undefined}
             >
               <Text style={[styles.dayHeaderText, today && { color: accent, fontWeight: '700' }]}>
                 {formatShortDay(day)}
               </Text>
+              {weather && <WeatherIcon code={weather.code} size={14} color={accent} />}
             </View>
           )
         })}
