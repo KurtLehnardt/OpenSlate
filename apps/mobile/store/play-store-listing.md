@@ -53,6 +53,9 @@ colour on everyone's phone straight away. All-day events, events that run past
 midnight, and events pulled in from a calendar you have already connected on
 the web all show up in the same place.
 
+YOUR IPAD'S OWN CALENDARS
+Turn on the iCloud, Google, Outlook or Exchange calendars already set up on your iPad, give each one to a family member, and add or change events in them from OpenSlate. Calendar data is read and written on this device only. OpenSlate never sends it anywhere, and you choose which calendars it can see.
+
 CHORES THAT EARN STARS
 Set up the jobs that need doing, decide what each one is worth from one to five
 stars, and assign them — or leave them open to whoever gets there first. Swipe
