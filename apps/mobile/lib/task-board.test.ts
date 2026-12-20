@@ -136,9 +136,9 @@ describe('overdue, skipped and streaks as the viewer sees them', () => {
 describe('labels', () => {
   it('reads the scope and the empty state', () => {
     expect(scopeLabel('now', 'morning')).toBe('Now: Morning')
-    expect(scopeLabel('all', 'evening')).toBe('All')
+    expect(scopeLabel('all', 'evening')).toBe('Show all')
     expect(scopeA11yLabel('now', 'afternoon')).toBe('Showing what is due now, afternoon')
     expect(scopeA11yLabel('all', 'afternoon')).toBe('Showing all tasks')
-    expect(emptyNowCopy('evening')).toEqual({ title: 'Nothing due this evening', subtitle: 'Tap All to see every task' })
+    expect(emptyNowCopy('evening')).toEqual({ title: 'Nothing due this evening', subtitle: 'Tap Show all to see every task' })
   })
 })

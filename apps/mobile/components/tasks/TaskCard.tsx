@@ -5,19 +5,26 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import type { TaskWithCompletions } from '../../hooks/queries/useTasksQuery';
 import { useHousehold } from '../../contexts/HouseholdContext';
-import { useCompleteTask, useDeleteTask } from '../../hooks/mutations/useTaskMutations';
+import { useCompleteTask, useDeleteTask, useSkipTask, useUndoSkip } from '../../hooks/mutations/useTaskMutations';
+import { useTimeFormat } from '../../hooks/useTimeFormat';
+import type { BoardInfo } from '../../lib/task-board';
+import { describeTaskRepeat, dueLabel, repeatRule, scheduleKind, streakLabel } from '../../lib/task-schedule';
+import { TIME_BLOCK_LABELS } from '../../lib/time-blocks';
 import { useAppTheme, type Palette } from '../../theme';
 import { assignedIds, joinNames, membersFor } from '../../lib/member-assign';
 import { assignedToHint, completionState, sharedProgressLabel } from '../../lib/tasks-segment';
-import { canMarkDoneForAnyone, markDoneRoute, markDoneTargets } from '../../lib/mark-done-for';
+import { AdminAccessDeniedError, canMarkDoneForAnyone, markDoneRoute, markDoneTargets, skipTarget } from '../../lib/mark-done-for';
 import { MemberAvatarStack } from '../household/MemberAvatarStack';
 
 /** Stars rendered as icons before falling back to a "xN" multiplier. */
 const MAX_STAR_ICONS = 5;
 const MARK_DONE_FOR_LABEL = 'Mark done for…';
+const SKIP_LABEL = 'Skip for today';
+const UNDO_SKIP_LABEL = 'Undo skip';
 
 interface TaskCardProps {
-  task: TaskWithCompletions;
+  /** The task; `board` (lib/task-board.ts) adds its schedule as seen today, when the list built one. */
+  task: TaskWithCompletions & { board?: BoardInfo };
   onEdit?: (task: TaskWithCompletions) => void;
   /**
    * Opens "Mark done for…" (long press, the overflow action, or plain Mark Done
@@ -33,6 +40,9 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const completeTask = useCompleteTask();
   const deleteTask = useDeleteTask();
+  const skipTask = useSkipTask();
+  const undoSkip = useUndoSkip();
+  const { formatHHmm } = useTimeFormat();
   const swipeableRef = useRef<Swipeable>(null);
   // iPad shows the action sheet as a popover, which needs a view to point at.
   const cardRef = useRef<React.ComponentRef<typeof TouchableOpacity>>(null);
@@ -76,6 +86,38 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
     () => markDoneRoute(task, currentMember?.id, activeIds),
     [task, currentMember?.id, activeIds]
   );
+
+  // Skip for today (schema v8): for the viewer, or a single assignee's chore
+  // (an admin action, asked for in skipTaskFor). Undo removes that skip.
+  const skipFor = React.useMemo(() => skipTarget(task, currentMember?.id, activeIds), [task, currentMember?.id, activeIds]);
+  const skipped = task.board?.skipped ?? false;
+  const canSkip = !done && canComplete && skipFor !== null;
+  const canUndoSkip = skipFor !== null && task.skippedTodayBy.includes(skipFor);
+  const skipName = members.find((m) => m.id === skipFor)?.name;
+  const handleSkip = useCallback(() => {
+    if (!skipFor || skipTask.isPending) return;
+    skipTask.mutate(
+      { task, memberId: skipFor },
+      {
+        onError: (error) => {
+          if (error instanceof AdminAccessDeniedError) return;
+          Alert.alert('Could not skip task', error instanceof Error ? error.message : 'Please try again.');
+        },
+      }
+    );
+  }, [skipFor, skipTask, task]);
+  const handleUndoSkip = useCallback(() => {
+    if (!skipFor || undoSkip.isPending) return;
+    undoSkip.mutate(
+      { task, memberId: skipFor, name: skipName },
+      {
+        onError: (error) => {
+          if (error instanceof AdminAccessDeniedError) return;
+          Alert.alert('Could not undo the skip', error instanceof Error ? error.message : 'Please try again.');
+        },
+      }
+    );
+  }, [skipFor, undoSkip, task, skipName]);
 
   /**
    * Idempotent. Both the swipe gesture (`onSwipeableOpen`) and the revealed
@@ -121,6 +163,8 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
     const options = [
       ...(done || !canComplete ? [] : ['Mark Done']),
       ...(canMarkDoneFor ? [MARK_DONE_FOR_LABEL] : []),
+      ...(canSkip ? [SKIP_LABEL] : []),
+      ...(canUndoSkip ? [UNDO_SKIP_LABEL] : []),
       'Edit',
       'Delete',
       'Cancel',
@@ -136,6 +180,8 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
           const selected = options[buttonIndex];
           if (selected === 'Mark Done') handleComplete();
           else if (selected === MARK_DONE_FOR_LABEL) handleMarkDoneFor();
+          else if (selected === SKIP_LABEL) handleSkip();
+          else if (selected === UNDO_SKIP_LABEL) handleUndoSkip();
           else if (selected === 'Edit') onEdit?.(task);
           else if (selected === 'Delete') handleDelete();
         }
@@ -149,12 +195,14 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
       if (canMarkDoneFor) {
         buttons.push({ text: MARK_DONE_FOR_LABEL, onPress: handleMarkDoneFor });
       }
+      if (canSkip) buttons.push({ text: SKIP_LABEL, onPress: handleSkip });
+      if (canUndoSkip) buttons.push({ text: UNDO_SKIP_LABEL, onPress: handleUndoSkip });
       buttons.push({ text: 'Edit', onPress: () => onEdit?.(task) });
       buttons.push({ text: 'Delete', style: 'destructive' as const, onPress: handleDelete });
       buttons.push({ text: 'Cancel', style: 'cancel' as const });
       Alert.alert(task.title, undefined, buttons);
     }
-  }, [task, onEdit, handleComplete, handleMarkDoneFor, handleDelete, done, canComplete, canMarkDoneFor]);
+  }, [task, onEdit, handleComplete, handleMarkDoneFor, handleDelete, handleSkip, handleUndoSkip, done, canComplete, canMarkDoneFor, canSkip, canUndoSkip]);
 
   const renderRightActions = useCallback(
     () => (
@@ -181,11 +229,23 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
   const starValue = Math.max(0, Math.floor(task.star_value ?? 0));
   const starIcons = Math.min(starValue, MAX_STAR_ICONS);
 
+  // Schedule (schema v8): the block of a routine, when it is due, how it repeats, the streak.
+  const board = task.board;
+  const blockLabel = task.time_block ? `${TIME_BLOCK_LABELS[task.time_block]} routine` : null;
+  const overdue = board?.overdue ?? false;
+  const dueText = board ? dueLabel(task, board.day, board.today, formatHHmm, overdue) : null;
+  const repeatText = repeatRule(task.recurrence) || scheduleKind(task) === 'completion' ? describeTaskRepeat(task) : null;
+  const streak = streakLabel(board?.streak ?? null);
+
   const accessibilityLabel = [
     task.title,
+    ...(blockLabel ? [blockLabel] : []),
     assigned.length > 0 ? `assigned to ${joinNames(assigned.map((m) => m.name))}` : 'unassigned',
     `${starValue} star${starValue !== 1 ? 's' : ''}`,
-    done ? 'completed today' : 'not completed',
+    skipped ? 'skipped today' : done ? 'completed today' : 'not completed',
+    ...(dueText ? [dueText] : []),
+    ...(repeatText ? [`repeats ${repeatText.toLowerCase()}`] : []),
+    ...(streak ? [streak] : []),
     ...(completion.shared ? [sharedProgressLabel(completion)] : []),
     ...(!canComplete ? [assignedToHint(activeAssigned.map((m) => m.name))] : []),
   ].join(', ');
@@ -208,9 +268,15 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
         accessible
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel}
-        accessibilityActions={canMarkDoneFor ? [{ name: 'markDoneFor', label: MARK_DONE_FOR_LABEL }] : undefined}
+        accessibilityActions={[
+          ...(canMarkDoneFor ? [{ name: 'markDoneFor', label: MARK_DONE_FOR_LABEL }] : []),
+          ...(canSkip ? [{ name: 'skip', label: SKIP_LABEL }] : []),
+          ...(canUndoSkip ? [{ name: 'undoSkip', label: UNDO_SKIP_LABEL }] : []),
+        ]}
         onAccessibilityAction={(e) => {
           if (e.nativeEvent.actionName === 'markDoneFor') handleMarkDoneFor();
+          else if (e.nativeEvent.actionName === 'skip') handleSkip();
+          else if (e.nativeEvent.actionName === 'undoSkip') handleUndoSkip();
         }}
       >
         <View style={styles.header}>
@@ -220,7 +286,7 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
                 style={[styles.colorDot, { backgroundColor: assignedMember.color ?? colors.textTertiary }]}
               />
             )}
-            <Text style={[styles.title, done && styles.titleCompleted]} numberOfLines={1}>
+            <Text style={[styles.title, done && !skipped && styles.titleCompleted, skipped && styles.titleSkipped]} numberOfLines={1}>
               {task.title}
             </Text>
           </View>
@@ -238,7 +304,7 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
           </Animated.View>
         </View>
 
-        <View style={styles.footer}>
+        <View style={[styles.footer, styles.footerWrap]}>
           {assigned.length > 0 && (
             <View style={styles.assignees}>
               <MemberAvatarStack members={assigned} size={20} />
@@ -252,11 +318,23 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
               <Text style={styles.categoryText}>{task.category}</Text>
             </View>
           )}
-          {task.recurrence && (
-            <View style={styles.recurrenceBadge}>
-              <Text style={styles.recurrenceText}>{task.recurrence}</Text>
+          {blockLabel && task.time_block && (
+            <View style={styles.categoryBadge}>
+              <Text style={styles.categoryText}>{TIME_BLOCK_LABELS[task.time_block]}</Text>
             </View>
           )}
+          {repeatText && (
+            <View style={styles.recurrenceBadge}>
+              <Text style={styles.recurrenceText}>{repeatText}</Text>
+            </View>
+          )}
+          {skipped && <Text style={styles.progress}>Skipped today</Text>}
+          {!done && dueText && (
+            <View style={overdue ? [styles.dueBadge, { backgroundColor: colors.dangerLight }] : undefined}>
+              <Text style={[styles.dueText, overdue && { color: colors.dangerText, fontWeight: '600' }]}>{dueText}</Text>
+            </View>
+          )}
+          {streak && <Text style={styles.progress}>{streak}</Text>}
           {completion.shared && <Text style={styles.progress}>{sharedProgressLabel(completion)}</Text>}
           {!canComplete && <Text style={styles.progress}>{assignedToHint(activeAssigned.map((m) => m.name))}</Text>}
         </View>
@@ -321,6 +399,18 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     textDecorationLine: 'line-through',
     color: colors.textTertiary,
   },
+  titleSkipped: {
+    color: colors.textTertiary,
+  },
+  dueBadge: {
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  dueText: {
+    fontSize: 12,
+    color: colors.textSecondary,
+  },
   stars: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -337,6 +427,9 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     alignItems: 'center',
     marginTop: 8,
     gap: 8,
+  },
+  footerWrap: {
+    flexWrap: 'wrap',
   },
   progress: {
     fontSize: 12,

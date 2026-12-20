@@ -186,6 +186,11 @@ export default function MoreScreen() {
           subtitle: 'Experimental features',
           route: '/settings/labs',
         },
+        {
+          label: 'Routines',
+          subtitle: 'When morning, afternoon and evening start',
+          route: '/settings/routines',
+        },
       ],
     },
     {

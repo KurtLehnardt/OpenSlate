@@ -339,6 +339,7 @@ describe('due labels and repeat text', () => {
   it('says when a chore is due, overdue, next, done or ended', () => {
     const once = task({ due_date: '2026-12-20', due_time: '15:00' })
     expect(dueLabel(once, day(once, '2026-12-20'), '2026-12-20', fmt)).toBe('Due <15:00>')
+    expect(dueLabel(once, day(once, '2026-12-20'), '2026-12-20', fmt, true)).toBe('Overdue since <15:00>')
     expect(dueLabel(once, day(once, '2026-12-22'), '2026-12-22', fmt)).toBe('Overdue since Dec 20')
     expect(dueLabel(once, day(once, '2026-12-18'), '2026-12-18', fmt)).toBe('Next: Dec 20')
     expect(dueLabel(once, day(once, '2026-12-23', iso('2026-12-22T10:00:00')), '2026-12-23', fmt)).toBe('Done')

@@ -33,6 +33,8 @@ export type BoardableTask = ScheduleTask & {
 }
 
 export interface BoardInfo {
+  /** The household day this info is for. */
+  today: string
   day: TaskDayInfo
   /** The current block holds this task: a chore, or a routine of the current block. */
   inBlock: boolean
@@ -72,6 +74,7 @@ export function boardInfo(task: BoardableTask, input: BoardInput, window: DayWin
   // A shared task's streak is the viewer's own; a viewer outside it has none to show.
   const subject = state.shared ? (state.canComplete && input.viewerId ? input.viewerId : undefined) : null
   return {
+    today: input.today,
     day,
     inBlock,
     now: day.dueToday && inBlock,
@@ -110,9 +113,9 @@ export function upcomingDueTimes(entries: ReadonlyArray<BoardEntry<BoardableTask
   return [...out].sort((a, b) => a - b)
 }
 
-/** The scope chip's text: "Now: Morning" or "All". */
+/** The scope chips' text: "Now: Morning" and "Show all". */
 export function scopeLabel(scope: BoardScope, block: TimeBlock): string {
-  return scope === 'now' ? `Now: ${TIME_BLOCK_LABELS[block]}` : 'All'
+  return scope === 'now' ? `Now: ${TIME_BLOCK_LABELS[block]}` : 'Show all'
 }
 
 /** VoiceOver label of the scope choice. */
@@ -124,5 +127,5 @@ export function scopeA11yLabel(scope: BoardScope, block: TimeBlock): string {
 
 /** Copy for an empty list in "Now" when tasks exist but none is due in this block. */
 export function emptyNowCopy(block: TimeBlock): { title: string; subtitle: string } {
-  return { title: `Nothing due this ${TIME_BLOCK_LABELS[block].toLowerCase()}`, subtitle: 'Tap All to see every task' }
+  return { title: `Nothing due this ${TIME_BLOCK_LABELS[block].toLowerCase()}`, subtitle: 'Tap Show all to see every task' }
 }

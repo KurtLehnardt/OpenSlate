@@ -343,12 +343,15 @@ export function dueLabel(
   info: TaskDayInfo,
   today: string,
   formatHHmm: (hhmm: string) => string,
+  /** The board's overdue flag (isOverdue): "Overdue since 3:00 PM" instead of "Due 3:00 PM". */
+  overdue = false,
 ): string | null {
   if (info.ended) return info.kind === 'once' ? 'Done' : 'Ended'
   if (!info.dueToday) return info.nextDay ? `Next: ${shortDate(info.nextDay, today)}` : null
   const time = typeof task.due_time === 'string' && info.dueAt ? formatHHmm(task.due_time) : null
   if (info.dueDay && info.dueDay < today) return `Overdue since ${shortDate(info.dueDay, today)}`
-  if (time) return `Due ${time}`
+  if (time) return overdue ? `Overdue since ${time}` : `Due ${time}`
+  if (overdue) return 'Overdue'
   return info.kind === 'once' ? 'Due today' : null
 }
 

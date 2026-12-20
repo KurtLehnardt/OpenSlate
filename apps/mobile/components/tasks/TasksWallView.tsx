@@ -20,6 +20,10 @@ import {
   type WallItem,
   type WallTap,
 } from '../../lib/task-wall';
+import { scopeA11yLabel, type BoardInfo, type BoardScope } from '../../lib/task-board';
+import { dueLabel } from '../../lib/task-schedule';
+import { useTimeFormat } from '../../hooks/useTimeFormat';
+import { TIME_BLOCK_LABELS, type TimeBlock } from '../../lib/time-blocks';
 import { useAppTheme, type Palette } from '../../theme';
 import { ProgressBar } from './MemberProgress';
 
@@ -37,6 +41,11 @@ interface TasksWallViewProps {
   onExit: () => void;
   /** Opens "Mark done for…" (the Tasks screen owns the sheet); `preselectId` is the member to highlight. */
   onMarkDoneFor: (task: TaskWithCompletions, preselectId: string | null) => void;
+  /** Now / Show all (lib/task-board.ts); `tasks` is already the scope's list. */
+  scope: BoardScope;
+  /** The current routine block, for the title. */
+  block: TimeBlock;
+  onScopeChange: (scope: BoardScope) => void;
 }
 
 /**
@@ -57,7 +66,7 @@ interface TasksWallViewProps {
  * - Columns share the width when they fit and scroll sideways when they do
  *   not (measured width, so portrait, landscape and Split View all work).
  */
-export function TasksWallView({ tasks, onExit, onMarkDoneFor }: TasksWallViewProps) {
+export function TasksWallView({ tasks, onExit, onMarkDoneFor, scope, block, onScopeChange }: TasksWallViewProps) {
   const { members, currentMember, currentMemberStored, timezone } = useHousehold();
   const { colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -127,9 +136,18 @@ export function TasksWallView({ tasks, onExit, onMarkDoneFor }: TasksWallViewPro
   return (
     <View style={styles.container} onLayout={onLayout}>
       <View style={styles.header}>
-        <Text style={styles.title} accessibilityRole="header">
-          Today&apos;s chores
+        <Text style={styles.title} accessibilityRole="header" accessibilityLabel={scopeA11yLabel(scope, block)}>
+          {scope === 'now' ? `${TIME_BLOCK_LABELS[block]} chores` : 'All chores'}
         </Text>
+        <TouchableOpacity
+          style={[styles.exit, styles.scopeButton]}
+          onPress={() => onScopeChange(scope === 'now' ? 'all' : 'now')}
+          accessibilityRole="button"
+          accessibilityLabel={scope === 'now' ? 'Show all chores' : `Show ${TIME_BLOCK_LABELS[block].toLowerCase()} chores only`}
+        >
+          <Ionicons name={scope === 'now' ? 'list-outline' : 'time-outline'} size={24} color={colors.textPrimary} />
+          <Text style={styles.exitText}>{scope === 'now' ? 'Show all' : 'Show now'}</Text>
+        </TouchableOpacity>
         <TouchableOpacity
           style={styles.exit}
           onPress={onExit}
@@ -162,6 +180,7 @@ export function TasksWallView({ tasks, onExit, onMarkDoneFor }: TasksWallViewPro
               height={colHeight}
               routeFor={routeFor}
               onTap={handleTap}
+              emptyText={scope === 'now' ? 'Nothing due now' : 'No chores'}
             />
           ))}
         </ScrollView>
@@ -177,9 +196,11 @@ interface ColumnProps {
   height: number | undefined;
   routeFor: (column: WallColumn<TaskWithCompletions>, item: WallItem<TaskWithCompletions>) => WallTap;
   onTap: (column: WallColumn<TaskWithCompletions>, item: WallItem<TaskWithCompletions>) => void;
+  /** Shown in a column with no chores. */
+  emptyText: string;
 }
 
-function WallColumnViewComponent({ column, width, height, routeFor, onTap }: ColumnProps) {
+function WallColumnViewComponent({ column, width, height, routeFor, onTap, emptyText }: ColumnProps) {
   const { colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const accent = column.color ?? colors.textSecondary;
@@ -207,7 +228,7 @@ function WallColumnViewComponent({ column, width, height, routeFor, onTap }: Col
       </View>
       <ScrollView style={styles.choresScroll} contentContainerStyle={styles.chores}>
         {column.items.length === 0 ? (
-          <Text style={styles.noChores}>No chores today</Text>
+          <Text style={styles.noChores}>{emptyText}</Text>
         ) : (
           column.items.map((item) => (
             <WallChore key={item.task.id} column={column} item={item} routeFor={routeFor} onTap={onTap} />
@@ -234,6 +255,10 @@ function WallChoreComponent({ column, item, routeFor, onTap }: ChoreProps) {
   const pop = useRef(new Animated.Value(0)).current;
   const { task, done } = item;
   const stars = Math.max(0, Math.floor(task.star_value ?? 0));
+  const { formatHHmm } = useTimeFormat();
+  // When it is due (schema v8), from the board the list built; nothing once it is done.
+  const board = (task as TaskWithCompletions & { board?: BoardInfo }).board;
+  const due = board && !done ? dueLabel(task, board.day, board.today, formatHHmm, board.overdue) : null;
 
   const route = routeFor(column, item);
   const press = useCallback(() => {
@@ -255,22 +280,35 @@ function WallChoreComponent({ column, item, routeFor, onTap }: ChoreProps) {
       onPress={press}
       activeOpacity={0.7}
       accessibilityRole="button"
-      accessibilityLabel={wallItemLabel(task.title, stars, done, column.name)}
+      accessibilityLabel={[wallItemLabel(task.title, stars, done, column.name, item.skipped), ...(due ? [due] : [])].join(', ')}
       accessibilityHint={wallTapHint(route)}
       accessibilityState={{ checked: done }}
     >
       <Animated.View
         style={[
           styles.check,
-          done ? { backgroundColor: colors.taskComplete, borderColor: colors.taskComplete } : { borderColor: colors.textSecondary },
+          done && item.skipped
+            ? { backgroundColor: colors.surfaceSecondary, borderColor: colors.textSecondary }
+            : done
+              ? { backgroundColor: colors.taskComplete, borderColor: colors.taskComplete }
+              : { borderColor: colors.textSecondary },
           { transform: [{ scale }] },
         ]}
       >
-        {done && <Ionicons name="checkmark" size={36} color={colors.textOnTaskComplete} />}
+        {done &&
+          (item.skipped ? (
+            <Ionicons name="play-skip-forward" size={30} color={colors.textSecondary} />
+          ) : (
+            <Ionicons name="checkmark" size={36} color={colors.textOnTaskComplete} />
+          ))}
       </Animated.View>
-      <Text style={[styles.choreTitle, done && styles.choreTitleDone]} numberOfLines={3}>
-        {task.title}
-      </Text>
+      <View style={styles.choreText}>
+        <Text style={[styles.choreTitle, done && !item.skipped && styles.choreTitleDone]} numberOfLines={3}>
+          {task.title}
+        </Text>
+        {due && <Text style={[styles.choreDue, board?.overdue && { color: colors.dangerText }]}>{due}</Text>}
+        {item.skipped && <Text style={styles.choreDue}>Skipped today</Text>}
+      </View>
       <View style={styles.stars}>
         <Ionicons name="star" size={22} color={colors.warning} />
         <Text style={styles.starCount}>{stars}</Text>
@@ -307,6 +345,10 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     paddingHorizontal: 18,
     borderRadius: 28,
     backgroundColor: colors.surfaceSecondary,
+  },
+  scopeButton: {
+    marginLeft: 'auto',
+    marginRight: 12,
   },
   exitText: {
     fontSize: 20,
@@ -382,8 +424,16 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  choreTitle: {
+  choreText: {
     flex: 1,
+  },
+  choreDue: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: colors.textSecondary,
+    marginTop: 2,
+  },
+  choreTitle: {
     fontSize: 22,
     fontWeight: '600',
     color: colors.textPrimary,
