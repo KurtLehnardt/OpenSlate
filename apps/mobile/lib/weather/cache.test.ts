@@ -12,7 +12,7 @@ const { STALE_AFTER_MS, cacheFits, isFresh, loadWeatherCache, parseWeatherCache,
 
 const DAYS = [{ date: '2026-12-20', code: 0, high: 54, low: 38 }]
 const PLACE = { name: 'Denver', lat: 39.74, lon: -104.98 }
-const CACHE = { fetchedAt: 1_000_000, lat: 39.74, lon: -104.98, unit: 'f' as const, days: DAYS }
+const CACHE = { fetchedAt: 1_000_000, lat: 39.74, lon: -104.98, unit: 'f' as const, days: DAYS, zone: { name: 'America/Denver', offsetSeconds: -25200 } }
 
 describe('R7 forecast cache', () => {
   let db: ReturnType<typeof openNodeDriver>
@@ -42,19 +42,25 @@ describe('R7 forecast cache', () => {
     expect(isFresh(CACHE, CACHE.fetchedAt - 1)).toBe(false)
   })
 
-  it('fits only the same place and unit', () => {
-    expect(cacheFits(CACHE, PLACE, 'f')).toBe(true)
-    expect(cacheFits(CACHE, PLACE, 'c')).toBe(false)
-    expect(cacheFits(CACHE, { ...PLACE, lat: 40 }, 'f')).toBe(false)
-    expect(cacheFits(CACHE, { ...PLACE, lon: -105 }, 'f')).toBe(false)
-    expect(cacheFits(CACHE, null, 'f')).toBe(false)
-    expect(cacheFits(null, PLACE, 'f')).toBe(false)
+  it('fits only the same place, whatever the unit', () => {
+    expect(cacheFits(CACHE, PLACE)).toBe(true)
+    expect(cacheFits({ ...CACHE, unit: 'c' }, PLACE)).toBe(true)
+    expect(cacheFits(CACHE, { ...PLACE, lat: 40 })).toBe(false)
+    expect(cacheFits(CACHE, { ...PLACE, lon: -105 })).toBe(false)
+    expect(cacheFits(CACHE, null)).toBe(false)
+    expect(cacheFits(null, PLACE)).toBe(false)
+  })
+
+  it('reads a cache saved without a zone, and drops a junk zone', () => {
+    const { zone: _z, ...old } = CACHE
+    expect(parseWeatherCache(JSON.stringify(old))?.zone).toBeNull()
+    expect(parseWeatherCache(JSON.stringify({ ...CACHE, zone: { name: '../x', offsetSeconds: 1e9 } }))?.zone).toEqual({ name: null, offsetSeconds: null })
   })
 
   it('stores no place name, only the numbers it needs', async () => {
     await saveWeatherCache(db, CACHE)
     const raw = JSON.parse((await kvGet(db, KV_KEYS.weatherCache)) as string)
-    expect(Object.keys(raw).sort()).toEqual(['days', 'fetchedAt', 'lat', 'lon', 'unit'])
+    expect(Object.keys(raw).sort()).toEqual(['days', 'fetchedAt', 'lat', 'lon', 'unit', 'zone'])
   })
 
   it.each([

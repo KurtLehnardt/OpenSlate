@@ -4,6 +4,7 @@ export const FORECAST_FIXTURE = {
   latitude: 39.74,
   longitude: -104.98,
   timezone: 'America/Denver',
+  utc_offset_seconds: -25200,
   daily_units: { time: 'iso8601', weather_code: 'wmo code', temperature_2m_max: '°F', temperature_2m_min: '°F' },
   daily: {
     time: ['2026-12-20', '2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-25', '2026-12-26'],

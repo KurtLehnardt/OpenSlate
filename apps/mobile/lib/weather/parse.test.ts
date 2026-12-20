@@ -117,3 +117,12 @@ describe('R3 place parsing', () => {
     expect(Object.keys(p).sort()).toEqual(['lat', 'lon', 'name'])
   })
 })
+
+describe('the forecast time zone', () => {
+  it('reads the place zone from the answer', async () => {
+    const { parseForecastResponse } = await import('./parse')
+    expect(parseForecastResponse(FORECAST_FIXTURE)?.zone).toEqual({ name: 'America/Denver', offsetSeconds: -25200 })
+    expect(parseForecastResponse({ ...FORECAST_FIXTURE, timezone: 5, utc_offset_seconds: 'x' })?.zone).toEqual({ name: null, offsetSeconds: null })
+    expect(parseForecastResponse({ hello: 1 })).toBeNull()
+  })
+})

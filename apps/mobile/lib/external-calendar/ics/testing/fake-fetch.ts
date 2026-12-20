@@ -9,6 +9,8 @@ export interface FakeReply {
   throws?: unknown
   /** Never answer (until the request is aborted). */
   hang?: boolean
+  /** Answer with the headers, give the body, then never finish it (until the request is aborted). */
+  stall?: boolean
 }
 
 export interface FakeCall {
@@ -40,7 +42,10 @@ export function fakeFetch(replies: FakeReply[]): { fetchImpl: PageFetch; calls: 
       body: {
         getReader: () => ({
           read: async () => {
-            if (i >= chunks.length) return { done: true }
+            if (i >= chunks.length) {
+              if (reply.stall) return new Promise<never>((_, reject) => init.signal.addEventListener('abort', () => reject(new Error('aborted'))))
+              return { done: true }
+            }
             call.chunksRead++
             return { done: false, value: chunks[i++] }
           },

@@ -13,7 +13,7 @@ export interface Condition {
   icon: WeatherIconName
 }
 
-export const UNKNOWN_CONDITION: Condition = { label: 'unknown conditions', icon: 'cloud-outline' }
+export const UNKNOWN_CONDITION: Condition = { label: 'unknown', icon: 'cloud-outline' }
 
 const TABLE: Record<number, Condition> = {
   0: { label: 'sunny', icon: 'sunny' },

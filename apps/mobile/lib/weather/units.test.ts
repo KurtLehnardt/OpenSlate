@@ -31,3 +31,16 @@ describe('R4 units', () => {
     expect(roundTemp(-3.5)).toBe(-3)
   })
 })
+
+describe('R4 converting a saved forecast between units', () => {
+  it('converts once, to a whole degree, and never gives minus zero', async () => {
+    const { convertTemp } = await import('./units')
+    expect(convertTemp(54, 'f', 'c')).toBe(12)
+    expect(convertTemp(32, 'f', 'c')).toBe(0)
+    expect(convertTemp(31, 'f', 'c')).toBe(-1)
+    expect(convertTemp(12, 'c', 'f')).toBe(54)
+    expect(convertTemp(-40, 'c', 'f')).toBe(-40)
+    expect(Object.is(convertTemp(32.4, 'f', 'c'), -0)).toBe(false)
+    expect(convertTemp(20, 'c', 'c')).toBe(20)
+  })
+})

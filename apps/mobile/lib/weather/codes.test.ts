@@ -11,6 +11,10 @@ describe('R14 weather codes', () => {
     expect(WEATHER_ICONS).toContain(c.icon)
   })
 
+  it('labels an unknown code "unknown"', () => {
+    expect(describeCode(4).label).toBe('unknown')
+  })
+
   it('maps clear to sunny and thunderstorms to the storm icon', () => {
     expect(describeCode(0)).toEqual({ label: 'sunny', icon: 'sunny' })
     expect(describeCode(95).icon).toBe('thunderstorm')

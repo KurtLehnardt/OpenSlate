@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { fakeFetch, type FakeReply } from '../external-calendar/ics/testing/fake-fetch'
-import { WEATHER_MAX_BYTES, WEATHER_TIMEOUT_MS, buildForecastUrl, buildSearchUrl, createWeatherClient } from './client'
+import { WEATHER_MAX_BYTES, WEATHER_TIMEOUT_MS, createJsonGetter, createWeatherClient, isAllowedUrl } from './client'
 import { FORECAST_FIXTURE, GEOCODING_FIXTURE } from './testing/fixtures'
 
 const json = (body: unknown, extra: Partial<FakeReply> = {}): FakeReply => ({ status: 200, headers: { 'content-type': 'application/json; charset=utf-8' }, body: JSON.stringify(body), ...extra })
@@ -17,9 +17,23 @@ describe('R9 limits', () => {
   })
 })
 
+/** The address the client requested for a forecast. */
+async function forecastUrl(place: { lat: number; lon: number }, unit: 'f' | 'c'): Promise<string> {
+  const { client, calls } = make([json(FORECAST_FIXTURE)])
+  await client.getForecast(place, unit)
+  return calls[0].url
+}
+const buildForecastUrl = forecastUrl
+/** The address the client requested for a search. */
+async function searchUrl(q: string): Promise<string> {
+  const { client, calls } = make([json(GEOCODING_FIXTURE)])
+  await client.searchPlaces(q)
+  return calls[0].url
+}
+
 describe('R8 the requests', () => {
-  it('builds the forecast address with only the rounded place and fixed parameters', () => {
-    const u = new URL(buildForecastUrl(PLACE, 'f'))
+  it('builds the forecast address with only the rounded place and fixed parameters', async () => {
+    const u = new URL(await buildForecastUrl(PLACE, 'f'))
     expect(u.origin).toBe('https://api.open-meteo.com')
     expect(u.pathname).toBe('/v1/forecast')
     expect(Object.fromEntries(u.searchParams)).toEqual({
@@ -32,18 +46,18 @@ describe('R8 the requests', () => {
     })
   })
 
-  it('asks for Celsius', () => {
-    expect(new URL(buildForecastUrl(PLACE, 'c')).searchParams.get('temperature_unit')).toBe('celsius')
+  it('asks for Celsius', async () => {
+    expect(new URL(await buildForecastUrl(PLACE, 'c')).searchParams.get('temperature_unit')).toBe('celsius')
   })
 
-  it('rounds coordinates again, so more precision can never leave the device', () => {
-    const u = new URL(buildForecastUrl({ lat: 39.739151234, lon: -104.984712345 }, 'c'))
+  it('rounds coordinates again, so more precision can never leave the device', async () => {
+    const u = new URL(await buildForecastUrl({ lat: 39.739151234, lon: -104.984712345 }, 'c'))
     expect(u.searchParams.get('latitude')).toBe('39.74')
     expect(u.searchParams.get('longitude')).toBe('-104.98')
   })
 
-  it('builds the search address with the typed text encoded', () => {
-    const u = new URL(buildSearchUrl('  São Paulo & co#1 '))
+  it('builds the search address with the typed text encoded', async () => {
+    const u = new URL(await searchUrl('  São Paulo & co#1 '))
     expect(u.origin).toBe('https://geocoding-api.open-meteo.com')
     expect(u.pathname).toBe('/v1/search')
     expect(u.searchParams.get('name')).toBe('São Paulo & co#1')
@@ -60,9 +74,10 @@ describe('forecast', () => {
     const r = await client.getForecast(PLACE, 'f')
     expect(r.ok && r.days).toHaveLength(7)
     expect(calls).toHaveLength(1)
-    expect(calls[0].url).toBe(buildForecastUrl(PLACE, 'f'))
+    expect(calls[0].url).toBe(await forecastUrl(PLACE, 'f'))
     expect(calls[0].init).toMatchObject({ method: 'GET', redirect: 'manual', credentials: 'omit' })
-    expect(Object.keys(calls[0].init.headers).map((h) => h.toLowerCase()).sort()).toEqual(['accept', 'user-agent'])
+    expect(Object.keys(calls[0].init.headers).map((h) => h.toLowerCase()).sort()).toEqual(['accept', 'cache-control', 'user-agent'])
+    expect(calls[0].init.headers['Cache-Control']).toBe('no-store')
   })
 
   it('refuses a place with a bad coordinate without a request', async () => {
@@ -95,14 +110,20 @@ describe('forecast', () => {
     expect(calls).toHaveLength(1)
   })
 
-  it('refuses a web page or other content type', async () => {
-    const { client } = make([{ status: 200, headers: { 'content-type': 'text/html' }, body: '<html></html>' }])
+  it('sends Cache-Control: no-store on the search too, so iOS has no reason to keep the answer', async () => {
+    const { client, calls } = make([json(GEOCODING_FIXTURE)])
+    await client.searchPlaces('Denver')
+    expect(calls[0].init.headers['Cache-Control']).toBe('no-store')
+  })
+
+  it('requires a JSON content type: an answer with none is refused', async () => {
+    const { client } = make([{ status: 200, body: JSON.stringify(FORECAST_FIXTURE) }])
     expect(await client.getForecast(PLACE, 'f')).toMatchObject({ ok: false, code: 'bad_response' })
   })
 
-  it('accepts an answer with no content type if the body is JSON', async () => {
-    const { client } = make([{ status: 200, body: JSON.stringify(FORECAST_FIXTURE) }])
-    expect((await client.getForecast(PLACE, 'f')).ok).toBe(true)
+  it('refuses a web page or other content type', async () => {
+    const { client } = make([{ status: 200, headers: { 'content-type': 'text/html' }, body: '<html></html>' }])
+    expect(await client.getForecast(PLACE, 'f')).toMatchObject({ ok: false, code: 'bad_response' })
   })
 
   it('refuses a body that is not JSON, or JSON that is not a forecast', async () => {
@@ -141,6 +162,12 @@ describe('forecast', () => {
     expect(f.calls).toHaveLength(1)
   })
 
+  it('times out when the body stalls after the headers', async () => {
+    const f = fakeFetch([{ status: 200, headers: { 'content-type': 'application/json' }, body: '{"a":', stall: true }])
+    const client = createWeatherClient({ fetchImpl: f.fetchImpl, userAgent: 'x', timeoutMs: 30 })
+    expect(await client.getForecast(PLACE, 'f')).toMatchObject({ ok: false, code: 'timeout' })
+  })
+
   it('never puts the address, the coordinates or the response in an error message', async () => {
     for (const reply of [{ status: 500, body: 'secret-body-39.74' }, { throws: new Error('https://api.open-meteo.com/v1/forecast?latitude=39.74') }, json({ bad: 1 })] as FakeReply[]) {
       const r = await make([reply]).client.getForecast(PLACE, 'f')
@@ -153,12 +180,46 @@ describe('forecast', () => {
   })
 })
 
+describe('the refusal path', () => {
+  it.each([
+    'http://api.open-meteo.com/v1/forecast',
+    'https://evil.example/v1/forecast',
+    'https://api.open-meteo.com.evil.example/v1/forecast',
+    'https://api.open-meteo.com@evil.example/v1/forecast',
+    'https://api.open-meteo.com:8443/v1/forecast',
+    'https://api.open-meteo.com',
+    'https://api.open-meteo.com/v1/forecast#x',
+    'https://api.open-meteo.com/v1/a b',
+    '',
+  ])('isAllowedUrl refuses %j', (u) => {
+    expect(isAllowedUrl(u)).toBe(false)
+  })
+
+  it('isAllowedUrl allows the two hosts over https', () => {
+    expect(isAllowedUrl('https://api.open-meteo.com/v1/forecast?x=1')).toBe(true)
+    expect(isAllowedUrl('https://geocoding-api.open-meteo.com/v1/search?name=a')).toBe(true)
+  })
+
+  it.each(['http://api.open-meteo.com/v1/forecast', 'https://evil.example/x'])('the getter sends no request for %s', async (u) => {
+    const f = fakeFetch([json(FORECAST_FIXTURE)])
+    const get = createJsonGetter({ fetchImpl: f.fetchImpl, userAgent: 'x' })
+    expect(await get(u)).toMatchObject({ ok: false, code: 'refused' })
+    expect(f.calls).toHaveLength(0)
+  })
+})
+
 describe('R3 and R5 place search', () => {
+  it('answers bad_query, not a throw, for a lone surrogate', async () => {
+    const { client, calls } = make([json(GEOCODING_FIXTURE)])
+    expect(await client.searchPlaces('ab\ud800')).toMatchObject({ ok: false, code: 'bad_query' })
+    expect(calls).toHaveLength(0)
+  })
+
   it('returns places', async () => {
     const { client, calls } = make([json(GEOCODING_FIXTURE)])
     const r = await client.searchPlaces('Denver')
     expect(r.ok && r.places).toHaveLength(3)
-    expect(calls[0].url).toBe(buildSearchUrl('Denver'))
+    expect(calls[0].url).toBe(await searchUrl('Denver'))
   })
 
   it('returns an empty list for a place that does not exist', async () => {

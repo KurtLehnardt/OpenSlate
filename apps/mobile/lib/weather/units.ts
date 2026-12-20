@@ -18,3 +18,13 @@ export function roundTemp(n: number): number {
   const r = Math.round(n)
   return r === 0 ? 0 : r
 }
+
+/**
+ * A temperature in the other unit, to a whole degree. Used when the unit is switched with a saved
+ * forecast and no connection: the saved whole degrees are converted once (never chained), so the
+ * result can be up to one degree off from what the service would answer in that unit.
+ */
+export function convertTemp(n: number, from: TempUnit, to: TempUnit): number {
+  if (from === to) return n
+  return roundTemp(from === 'c' ? (n * 9) / 5 + 32 : ((n - 32) * 5) / 9)
+}

@@ -6,12 +6,22 @@
  * Rules: https only, and only the two hosts below (any other address is refused before a request);
  * redirects are not followed (a redirect is a failure); no cookies or credentials; 15 seconds in
  * total, body included, and the caller can cancel; the body is read as a stream and stops at 256 KB;
- * the answer must be JSON. What is sent is the rounded coordinates or the typed town and fixed
- * parameters, nothing from the household. Failures are fixed messages that never contain the request,
- * the coordinates or the response.
+ * the answer must be JSON (a content type of application/json is required). What is sent is the
+ * rounded coordinates or the typed town and fixed parameters, nothing from the household. Failures
+ * are fixed messages that never contain the request, the coordinates or the response.
+ *
+ * Both requests send `Cache-Control: no-store`. iOS's shared URL cache keeps what a server allows it
+ * to keep (the geocoding service answers `Cache-Control: public, max-age=86400`), and expo/fetch does
+ * not pass the `cache` option on to iOS, so the header is a request and not a guarantee: iOS may keep
+ * a temporary copy if the header is not honoured (docs/specs/weather.md says how that is checked
+ * before a release and PRIVACY.md says so).
+ *
+ * The two address builders are private to this file (lib/no-cloud-code.test.ts flags any other file
+ * that names them), so every request goes through `createJsonGetter`, which refuses any address that
+ * is not https on one of the two hosts before a request is made.
  */
 import { decodeUtf8, readBody, type PageFetch, type PageResponse } from '../recipe-import/fetch-page'
-import { parseForecast, parsePlaces, type ForecastDay } from './parse'
+import { parseForecastResponse, parsePlaces, type ForecastDay, type PlaceZone } from './parse'
 import { roundCoord, type Place } from './place'
 import type { TempUnit } from './units'
 
@@ -42,7 +52,7 @@ export const WEATHER_ERROR_MESSAGES: Record<WeatherErrorCode, string> = {
 }
 
 export type WeatherFailure = { ok: false; code: WeatherErrorCode; message: string }
-export type ForecastResult = { ok: true; days: ForecastDay[] } | WeatherFailure
+export type ForecastResult = { ok: true; days: ForecastDay[]; zone: PlaceZone } | WeatherFailure
 export type SearchResult = { ok: true; places: Place[] } | WeatherFailure
 
 const fail = (code: WeatherErrorCode): WeatherFailure => ({ ok: false, code, message: WEATHER_ERROR_MESSAGES[code] })
@@ -51,7 +61,7 @@ const validCoords = (p: Pick<Place, 'lat' | 'lon'>) =>
   Number.isFinite(p.lat) && Number.isFinite(p.lon) && Math.abs(p.lat) <= 90 && Math.abs(p.lon) <= 180
 
 /** The forecast address for a place. The coordinates are rounded here too, whatever the caller passes. */
-export function buildForecastUrl(place: Pick<Place, 'lat' | 'lon'>, unit: TempUnit): string {
+function buildForecastUrl(place: Pick<Place, 'lat' | 'lon'>, unit: TempUnit): string {
   const q = [
     `latitude=${roundCoord(place.lat)}`,
     `longitude=${roundCoord(place.lon)}`,
@@ -64,12 +74,17 @@ export function buildForecastUrl(place: Pick<Place, 'lat' | 'lon'>, unit: TempUn
 }
 
 /** The place search address for typed text. */
-export function buildSearchUrl(query: string): string {
+function buildSearchUrl(query: string): string {
   return `${GEOCODING_ORIGIN}/v1/search?name=${encodeURIComponent(query.trim())}&count=${SEARCH_COUNT}&language=en&format=json`
 }
 
-function isAllowed(url: string): boolean {
-  return ALLOWED_ORIGINS.some((o) => url.startsWith(o + '/')) && !/[\s#\\]/.test(url)
+/**
+ * Whether an address may be requested at all: https on exactly one of the two hosts, with a path, and
+ * with no space, fragment, backslash or user name (`https://api.open-meteo.com@evil.example/` and
+ * `https://api.open-meteo.com.evil.example/` do not start with an origin followed by a slash).
+ */
+export function isAllowedUrl(url: unknown): boolean {
+  return typeof url === 'string' && ALLOWED_ORIGINS.some((o) => url.startsWith(o + '/')) && !/[\s#\\@]/.test(url)
 }
 
 export interface WeatherClientOptions {
@@ -88,18 +103,24 @@ export interface WeatherClient {
   searchPlaces(query: string, o?: CallOptions): Promise<SearchResult>
 }
 
-async function discard(resp: PageResponse): Promise<void> {
+/** Drops a body nobody will read. Never awaited: a cancel that does not settle must not outlive the 15 second limit. */
+function discard(resp: PageResponse): void {
   try {
-    await resp.body?.getReader().cancel('not needed')
+    void Promise.resolve(resp.body?.getReader().cancel('not needed')).catch(() => undefined)
   } catch {
     // ignore
   }
 }
 
-export function createWeatherClient(options: WeatherClientOptions): WeatherClient {
-  /** One GET. Resolves the parsed JSON, or a failure. Never throws. */
-  async function getJson(url: string, o?: CallOptions): Promise<{ ok: true; json: unknown } | WeatherFailure> {
-    if (!isAllowed(url)) return fail('refused')
+export type JsonResult = { ok: true; json: unknown } | WeatherFailure
+
+/** The one function that sends a request: `(url, call options) => parsed JSON or a failure`. Never throws. */
+export type JsonGetter = (url: string, o?: CallOptions) => Promise<JsonResult>
+
+/** One GET with every rule of this file. Exported for the tests of the refusal path; use createWeatherClient. */
+export function createJsonGetter(options: WeatherClientOptions): JsonGetter {
+  return async function getJson(url, o) {
+    if (!isAllowedUrl(url)) return fail('refused')
     const controller = new AbortController()
     let timedOut = false
     const timer = setTimeout(() => {
@@ -123,21 +144,21 @@ export function createWeatherClient(options: WeatherClientOptions): WeatherClien
       let resp: PageResponse
       try {
         resp = await Promise.race([
-          options.fetchImpl(url, { method: 'GET', headers: { Accept: 'application/json', 'User-Agent': options.userAgent }, redirect: 'manual', credentials: 'omit', signal: controller.signal }),
+          options.fetchImpl(url, { method: 'GET', headers: { Accept: 'application/json', 'Cache-Control': 'no-store', 'User-Agent': options.userAgent }, redirect: 'manual', credentials: 'omit', signal: controller.signal }),
           aborted,
         ])
       } catch {
         return controller.signal.aborted ? stopped() : fail('offline')
       }
       const status = resp.status
-      if (status >= 300 && status < 400) return (await discard(resp), fail('refused'))
-      if (status === 429) return (await discard(resp), fail('rate_limited'))
-      if (status === 400) return (await discard(resp), fail('bad_request'))
-      if (status >= 400) return (await discard(resp), fail('server_error'))
-      if (status < 200 || status >= 300 || status === 204) return (await discard(resp), fail('bad_response'))
+      if (status >= 300 && status < 400) return (discard(resp), fail('refused'))
+      if (status === 429) return (discard(resp), fail('rate_limited'))
+      if (status === 400) return (discard(resp), fail('bad_request'))
+      if (status >= 400) return (discard(resp), fail('server_error'))
+      if (status < 200 || status >= 300 || status === 204) return (discard(resp), fail('bad_response'))
       const type = resp.headers.get('content-type')
       const base = type ? type.split(';')[0].trim().toLowerCase() : ''
-      if (base !== '' && base !== 'application/json') return (await discard(resp), fail('bad_response'))
+      if (base !== 'application/json') return (discard(resp), fail('bad_response'))
       let bytes: Uint8Array | 'too_large'
       try {
         bytes = await Promise.race([readBody(resp, WEATHER_MAX_BYTES, WEATHER_MAX_BYTES), aborted])
@@ -156,19 +177,29 @@ export function createWeatherClient(options: WeatherClientOptions): WeatherClien
       o?.signal?.removeEventListener('abort', onUserAbort)
     }
   }
+}
 
+export function createWeatherClient(options: WeatherClientOptions): WeatherClient {
+  const getJson = createJsonGetter(options)
   return {
     async getForecast(place, unit, o) {
       if (!validCoords(place)) return fail('bad_request')
       const r = await getJson(buildForecastUrl(place, unit), o)
       if (!r.ok) return r
-      const days = parseForecast(r.json)
-      return days ? { ok: true, days } : fail('bad_response')
+      const parsed = parseForecastResponse(r.json)
+      return parsed ? { ok: true, days: parsed.days, zone: parsed.zone } : fail('bad_response')
     },
     async searchPlaces(query, o) {
       const q = typeof query === 'string' ? query.trim() : ''
       if (q.length < MIN_QUERY_CHARS || q.length > MAX_QUERY_CHARS) return fail('bad_query')
-      const r = await getJson(buildSearchUrl(q), o)
+      let url: string
+      try {
+        url = buildSearchUrl(q)
+      } catch {
+        // encodeURIComponent throws on a lone surrogate (a half of an emoji): not a place name.
+        return fail('bad_query')
+      }
+      const r = await getJson(url, o)
       if (!r.ok) return r
       return { ok: true, places: parsePlaces(r.json) }
     },

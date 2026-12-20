@@ -34,6 +34,34 @@ export function readDay(date: unknown, code: unknown, high: unknown, low: unknow
   return { date, code, high: roundTemp(high), low: roundTemp(low) }
 }
 
+/**
+ * The time zone of the forecast's own place, as the answer states it (the request asks for
+ * `timezone=auto`). Used to tell which of the forecast's days is "today" there, which can differ from
+ * the household's today when the place is in another zone. Either part may be missing.
+ */
+export interface PlaceZone {
+  /** An IANA name such as America/Denver. */
+  name: string | null
+  /** Seconds east of UTC when the forecast was fetched. */
+  offsetSeconds: number | null
+}
+
+const MAX_OFFSET_SECONDS = 18 * 3600
+
+/** A zone from stored or received parts; unusable parts become null. */
+export function readZone(name: unknown, offsetSeconds: unknown): PlaceZone {
+  const n = typeof name === 'string' && name.length <= 64 && /^[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+){0,2}$/.test(name) ? name : null
+  const o = typeof offsetSeconds === 'number' && Number.isInteger(offsetSeconds) && Math.abs(offsetSeconds) <= MAX_OFFSET_SECONDS ? offsetSeconds : null
+  return { name: n, offsetSeconds: o }
+}
+
+/** The forecast days and the place's time zone, or null when the answer is not a usable forecast. */
+export function parseForecastResponse(json: unknown): { days: ForecastDay[]; zone: PlaceZone } | null {
+  const days = parseForecast(json)
+  if (!days || !isRecord(json)) return null
+  return { days, zone: readZone(json.timezone, json.utc_offset_seconds) }
+}
+
 /** The forecast days, or null when the answer is not a usable forecast. A bad day is skipped. */
 export function parseForecast(json: unknown): ForecastDay[] | null {
   if (!isRecord(json) || !isRecord(json.daily)) return null

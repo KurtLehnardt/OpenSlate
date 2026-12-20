@@ -1,11 +1,12 @@
 /**
  * The last forecast, in kv (KV_KEYS.weatherCache), so the chip shows with no connection. Device state:
  * not in backups. It holds the numbers only (no place name) and is ignored when it is for another
- * place or unit.
+ * place. When it is for another unit, the numbers are converted on the device (lib/weather/units.ts
+ * convertTemp), so switching units needs no connection.
  */
 import type { Driver } from '../db/driver'
 import { KV_KEYS, kvGet, kvSet } from '../db/kv'
-import { MAX_DAYS, readDay, type ForecastDay } from './parse'
+import { MAX_DAYS, readDay, readZone, type ForecastDay, type PlaceZone } from './parse'
 import { roundCoord, type Place } from './place'
 import type { TempUnit } from './units'
 
@@ -17,8 +18,11 @@ export interface WeatherCache {
   fetchedAt: number
   lat: number
   lon: number
+  /** The unit the numbers in `days` are in. */
   unit: TempUnit
   days: ForecastDay[]
+  /** The forecast place's own time zone; null for a cache saved before this was kept. */
+  zone: PlaceZone | null
 }
 
 /** Fresh for under an hour. A fetch time in the future (the clock moved back) counts as stale. */
@@ -27,9 +31,9 @@ export function isFresh(cache: WeatherCache, now: number): boolean {
   return age >= 0 && age < STALE_AFTER_MS
 }
 
-/** Whether the cache is for this place and unit. */
-export function cacheFits(cache: WeatherCache | null, place: Pick<Place, 'lat' | 'lon'> | null, unit: TempUnit): boolean {
-  return !!cache && !!place && cache.unit === unit && cache.lat === roundCoord(place.lat) && cache.lon === roundCoord(place.lon)
+/** Whether the cache is for this place. The unit does not matter: the numbers are converted when it differs. */
+export function cacheFits(cache: WeatherCache | null, place: Pick<Place, 'lat' | 'lon'> | null): boolean {
+  return !!cache && !!place && cache.lat === roundCoord(place.lat) && cache.lon === roundCoord(place.lon)
 }
 
 export function parseWeatherCache(raw: string | null): WeatherCache | null {
@@ -56,7 +60,8 @@ export function parseWeatherCache(raw: string | null): WeatherCache | null {
     if (days.length < MAX_DAYS) days.push(day)
   }
   if (days.length === 0) return null
-  return { fetchedAt: c.fetchedAt, lat: c.lat, lon: c.lon, unit: c.unit, days }
+  const z = typeof c.zone === 'object' && c.zone !== null && !Array.isArray(c.zone) ? (c.zone as Record<string, unknown>) : null
+  return { fetchedAt: c.fetchedAt, lat: c.lat, lon: c.lon, unit: c.unit, days, zone: z ? readZone(z.name, z.offsetSeconds) : null }
 }
 
 export async function loadWeatherCache(d: Driver): Promise<WeatherCache | null> {
@@ -64,5 +69,5 @@ export async function loadWeatherCache(d: Driver): Promise<WeatherCache | null> 
 }
 
 export async function saveWeatherCache(d: Driver, c: WeatherCache): Promise<void> {
-  await kvSet(d, KV_KEYS.weatherCache, JSON.stringify({ fetchedAt: c.fetchedAt, lat: c.lat, lon: c.lon, unit: c.unit, days: c.days }))
+  await kvSet(d, KV_KEYS.weatherCache, JSON.stringify({ fetchedAt: c.fetchedAt, lat: c.lat, lon: c.lon, unit: c.unit, days: c.days, zone: c.zone }))
 }
