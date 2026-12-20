@@ -55,7 +55,7 @@ describe('privacy documents cover the Kroger Labs feature', () => {
     for (const f of ['apps/mobile/store/app-store-listing.md', 'apps/mobile/store/play-store-listing.md']) {
       const listing = read(f)
       expect(listing, f).toMatch(/LABS \(OPTIONAL, OFF BY DEFAULT\)/)
-      expect(listing, f).toMatch(/item names on the list and your chosen\s+store are sent from your device to Kroger/)
+      expect(listing, f).toMatch(/item\s+names\s+on\s+the\s+list\s+and\s+your\s+chosen\s+store\s+are\s+sent\s+from\s+your\s+device\s+to\s+Kroger/)
     }
   })
 
@@ -70,7 +70,7 @@ describe('privacy documents cover the Kroger Labs feature', () => {
     expect(safety).toMatch(/Sign in with Kroger/)
     expect(safety).toMatch(/changes the App Store privacy answers/)
     for (const f of ['apps/mobile/store/app-store-listing.md', 'apps/mobile/store/play-store-listing.md']) {
-      expect(read(f), f).toMatch(/OpenSlate token server/)
+      expect(read(f), f).toMatch(/OpenSlate\s+token\s+server/)
     }
   })
 })
