@@ -1,0 +1,437 @@
+[
+ {
+  "id": "school-month-page",
+  "today": "2026-02-15",
+  "text": "Lincoln Elementary School\nMarch 2026 Calendar\nMar 2 - Staff Development Day, No school\nMar 3 Picture Day\nMar 5 PTA Meeting 6:30 PM\nMar 9-13 Book Fair\nMar 16-20 Spring Break - No school\nMar 27 Report cards go home\nQuestions? Call the front office at 555-0142.",
+  "expected": [
+   {
+    "title": "Staff Development Day, No school",
+    "date": "2026-03-02",
+    "endDate": null,
+    "allDay": true
+   },
+   {
+    "title": "Picture Day",
+    "date": "2026-03-03",
+    "endDate": null,
+    "allDay": true
+   },
+   {
+    "title": "PTA Meeting",
+    "date": "2026-03-05",
+    "start": "18:30",
+    "end": null,
+    "allDay": false
+   },
+   {
+    "title": "Book Fair",
+    "date": "2026-03-09",
+    "endDate": "2026-03-13",
+    "allDay": true
+   },
+   {
+    "title": "Spring Break - No school",
+    "date": "2026-03-16",
+    "endDate": "2026-03-20",
+    "allDay": true
+   },
+   {
+    "title": "Report cards go home",
+    "date": "2026-03-27",
+    "endDate": null,
+    "allDay": true
+   }
+  ]
+ },
+ {
+  "id": "school-date-headers",
+  "today": "2026-02-15",
+  "text": "Tuesday, March 3\nNo school - teacher workday\nWednesday, March 4\n8:15 AM Spirit assembly\nThursday, March 5\nEarly release 12:45 PM\nMath night 6:00 PM - 7:30 PM\nFriday, March 6\nLibrary books due",
+  "expected": [
+   {
+    "title": "No school - teacher workday",
+    "date": "2026-03-03",
+    "endDate": null,
+    "allDay": true
+   },
+   {
+    "title": "Spirit assembly",
+    "date": "2026-03-04",
+    "start": "08:15",
+    "end": null,
+    "allDay": false
+   },
+   {
+    "title": "Early release",
+    "date": "2026-03-05",
+    "start": "12:45",
+    "end": null,
+    "allDay": false
+   },
+   {
+    "title": "Math night",
+    "date": "2026-03-05",
+    "start": "18:00",
+    "end": "19:30",
+    "allDay": false
+   },
+   {
+    "title": "Library books due",
+    "date": "2026-03-06",
+    "endDate": null,
+    "allDay": true
+   }
+  ]
+ },
+ {
+  "id": "soccer-schedule",
+  "today": "2026-02-15",
+  "text": "Tigers U10 Soccer - Spring 2026\nSat 3/7 9:00 AM Game vs Rockets @ Riverside Park\nSat 3/14 10:30 AM Game vs Hawks @ Maple Field\nSat 3/21 BYE WEEK\nSat 3/28 9:00 AM at Lakeview Complex\nPractice: Tuesdays and Thursdays 5:30-6:30 PM\nBring water and shin guards.",
+  "expected": [
+   {
+    "title": "Game vs Rockets",
+    "date": "2026-03-07",
+    "start": "09:00",
+    "end": null,
+    "allDay": false,
+    "location": "Riverside Park"
+   },
+   {
+    "title": "Game vs Hawks",
+    "date": "2026-03-14",
+    "start": "10:30",
+    "end": null,
+    "allDay": false,
+    "location": "Maple Field"
+   }
+  ]
+ },
+ {
+  "id": "birthday-invite",
+  "today": "2026-02-15",
+  "text": "You're Invited!\nEmma's 8th Birthday Party\nSaturday, April 11, 2026\n2:00 PM - 4:00 PM\nJump Zone Trampoline Park, 410 Industrial Way\nRSVP to Dana by April 4 at 555-0188",
+  "expected": [
+   {
+    "title": "Emma's 8th Birthday Party",
+    "date": "2026-04-11",
+    "start": "14:00",
+    "end": "16:00",
+    "allDay": false,
+    "location": "Jump Zone Trampoline Park, 410 Industrial Way"
+   }
+  ]
+ },
+ {
+  "id": "dentist-reminder",
+  "today": "2026-02-15",
+  "text": "Reminder: Your dental appointment with Dr. Patel is Thursday, March 5 at 9:15 AM.\nPlease arrive 10 minutes early. Reply C to confirm.\nBright Smiles Dental, 22 Oak Street",
+  "expected": [
+   {
+    "title": "Dental appointment with Dr. Patel",
+    "date": "2026-03-05",
+    "start": "09:15",
+    "end": null,
+    "allDay": false,
+    "location": "Bright Smiles Dental, 22 Oak Street"
+   }
+  ]
+ },
+ {
+  "id": "email-pizza-night",
+  "today": "2026-02-15",
+  "text": "From: Coach Ramirez <coach@tigersoccer.example>\nSubject: Team pizza night\nHi families,\nPlease join us for team pizza night on Tuesday, March 3 at 4:30 PM at Gino's Pizza, 88 Main Street.\nLet me know if your child has any allergies.\nThanks,\nCoach R",
+  "expected": [
+   {
+    "title": "Team pizza night",
+    "date": "2026-03-03",
+    "start": "16:30",
+    "end": null,
+    "allDay": false,
+    "location": "Gino's Pizza, 88 Main Street"
+   }
+  ]
+ },
+ {
+  "id": "email-break-conferences",
+  "today": "2026-02-15",
+  "text": "Subject: Spring break and conferences\nDear parents,\nThere will be no school Mar 16–20 for spring break.\nParent-teacher conferences are Mon, Mar 9 and Tue, Mar 10 from 3:00 to 7:00 PM.",
+  "expected": [
+   {
+    "title": "No school",
+    "date": "2026-03-16",
+    "endDate": "2026-03-20",
+    "allDay": true
+   },
+   {
+    "title": "Parent-teacher conferences",
+    "date": "2026-03-09",
+    "start": "15:00",
+    "end": "19:00",
+    "allDay": false
+   },
+   {
+    "title": "Parent-teacher conferences",
+    "date": "2026-03-10",
+    "start": "15:00",
+    "end": "19:00",
+    "allDay": false
+   }
+  ]
+ },
+ {
+  "id": "festival-flyer",
+  "today": "2026-02-15",
+  "text": "COMMUNITY\nSPRING FESTIVAL\nSaturday, April 18\n11 AM - 3 PM\nGames, food trucks and live music\nFree admission!\nWestside Park, 1500 Elm Ave\nwww.westsidefest.example\nCall 555-0199 for vendor info",
+  "expected": [
+   {
+    "title": "Spring Festival",
+    "date": "2026-04-18",
+    "start": "11:00",
+    "end": "15:00",
+    "allDay": false,
+    "location": "Westside Park, 1500 Elm Ave"
+   }
+  ]
+ },
+ {
+  "id": "choir-24h",
+  "today": "2026-02-15",
+  "text": "Choir rehearsal schedule\nWednesday March 4\n16:00 Sopranos\n17:00 Altos\n18:30 Full choir\nWednesday March 11\n16:00 Sopranos",
+  "expected": [
+   {
+    "title": "Sopranos",
+    "date": "2026-03-04",
+    "start": "16:00",
+    "end": null,
+    "allDay": false
+   },
+   {
+    "title": "Altos",
+    "date": "2026-03-04",
+    "start": "17:00",
+    "end": null,
+    "allDay": false
+   },
+   {
+    "title": "Full choir",
+    "date": "2026-03-04",
+    "start": "18:30",
+    "end": null,
+    "allDay": false
+   },
+   {
+    "title": "Sopranos",
+    "date": "2026-03-11",
+    "start": "16:00",
+    "end": null,
+    "allDay": false
+   }
+  ]
+ },
+ {
+  "id": "field-trip",
+  "today": "2026-02-15",
+  "text": "Field trip day - Thursday, March 19\nBus leaves school 8:30 a.m.\nLunch at noon\nReturn by 3 PM\nPack a sack lunch",
+  "expected": [
+   {
+    "title": "Field trip day",
+    "date": "2026-03-19",
+    "endDate": null,
+    "allDay": true
+   },
+   {
+    "title": "Bus leaves school",
+    "date": "2026-03-19",
+    "start": "08:30",
+    "end": null,
+    "allDay": false
+   },
+   {
+    "title": "Lunch",
+    "date": "2026-03-19",
+    "start": "12:00",
+    "end": null,
+    "allDay": false
+   }
+  ]
+ },
+ {
+  "id": "winter-concert-year-roll",
+  "today": "2026-12-20",
+  "text": "Winter concert\nTuesday, January 12 at 7:00 PM\nGym doors open at 6:30 PM",
+  "expected": [
+   {
+    "title": "Winter concert",
+    "date": "2027-01-12",
+    "start": "19:00",
+    "end": null,
+    "allDay": false
+   },
+   {
+    "title": "Gym doors open",
+    "date": "2027-01-12",
+    "start": "18:30",
+    "end": null,
+    "allDay": false
+   }
+  ]
+ },
+ {
+  "id": "wrong-weekday",
+  "today": "2026-02-15",
+  "text": "Science fair Thursday, March 3 at 5:00 PM",
+  "expected": []
+ },
+ {
+  "id": "receipt",
+  "today": "2026-02-15",
+  "text": "Costco Wholesale\nItem 1/2 gallon milk $3.49\nTotal 24.50\nVisa ending 4421\nThank you for shopping!\nReturn policy: 90 days\nStore hours Mon-Fri 9-8:30",
+  "expected": []
+ },
+ {
+  "id": "ambiguous-times",
+  "today": "2026-02-15",
+  "text": "Tuesday, March 3\nBoard meeting 6:30\nRoom 4 cleanup\nGrades 3-5 field day",
+  "expected": []
+ },
+ {
+  "id": "numeric-dates",
+  "today": "2026-02-15",
+  "text": "Dentist - 3/12 at 10:15 AM\nOrthodontist 3/26/2026 2:45 PM\nPiano recital 04/19/26 1 PM",
+  "expected": [
+   {
+    "title": "Dentist",
+    "date": "2026-03-12",
+    "start": "10:15",
+    "end": null,
+    "allDay": false
+   },
+   {
+    "title": "Orthodontist",
+    "date": "2026-03-26",
+    "start": "14:45",
+    "end": null,
+    "allDay": false
+   },
+   {
+    "title": "Piano recital",
+    "date": "2026-04-19",
+    "start": "13:00",
+    "end": null,
+    "allDay": false
+   }
+  ]
+ },
+ {
+  "id": "pizza-menu",
+  "today": "2026-02-15",
+  "text": "Pizza Palace\nLarge pepperoni 14.99\nOpen 11am-9pm daily\nCall 555-0123 or visit www.pizzapalace.example",
+  "expected": []
+ },
+ {
+  "id": "science-camp",
+  "today": "2026-02-15",
+  "text": "Summer Science Camp\nJune 15-19, 2026\n9:00 AM - 12:00 PM daily\nRegister by May 1",
+  "expected": [
+   {
+    "title": "Summer Science Camp",
+    "date": "2026-06-15",
+    "start": "09:00",
+    "end": "12:00",
+    "allDay": false
+   },
+   {
+    "title": "Summer Science Camp",
+    "date": "2026-06-16",
+    "start": "09:00",
+    "end": "12:00",
+    "allDay": false
+   },
+   {
+    "title": "Summer Science Camp",
+    "date": "2026-06-17",
+    "start": "09:00",
+    "end": "12:00",
+    "allDay": false
+   },
+   {
+    "title": "Summer Science Camp",
+    "date": "2026-06-18",
+    "start": "09:00",
+    "end": "12:00",
+    "allDay": false
+   },
+   {
+    "title": "Summer Science Camp",
+    "date": "2026-06-19",
+    "start": "09:00",
+    "end": "12:00",
+    "allDay": false
+   }
+  ]
+ },
+ {
+  "id": "bulleted-paste",
+  "today": "2026-02-15",
+  "text": "• Thu 3/5 – Chess club 3:15 PM\n• Fri 3/6 – Pajama day\n- Mon 3/9 - Dentist 8:00 AM",
+  "expected": [
+   {
+    "title": "Chess club",
+    "date": "2026-03-05",
+    "start": "15:15",
+    "end": null,
+    "allDay": false
+   },
+   {
+    "title": "Pajama day",
+    "date": "2026-03-06",
+    "endDate": null,
+    "allDay": true
+   },
+   {
+    "title": "Dentist",
+    "date": "2026-03-09",
+    "start": "08:00",
+    "end": null,
+    "allDay": false
+   }
+  ]
+ },
+ {
+  "id": "not-read-in-v1",
+  "today": "2026-02-15",
+  "text": "Reminder: soccer picnic tomorrow at 5 PM at the lake.\nArt show opens 3 April at 6 PM",
+  "expected": [
+   {
+    "title": "Soccer picnic",
+    "date": "2026-02-16",
+    "start": "17:00",
+    "end": null,
+    "allDay": false,
+    "deferred": true
+   },
+   {
+    "title": "Art show opens",
+    "date": "2026-04-03",
+    "start": "18:00",
+    "end": null,
+    "allDay": false,
+    "deferred": true
+   }
+  ]
+ },
+ {
+  "id": "bare-weekday",
+  "today": "2026-02-15",
+  "text": "Soccer practice Tuesday 4:30 PM\nLibrary open Mon-Fri 9am-5pm",
+  "expected": [
+   {
+    "title": "Soccer practice",
+    "date": "2026-02-17",
+    "start": "16:30",
+    "end": null,
+    "allDay": false
+   }
+  ]
+ }
+]

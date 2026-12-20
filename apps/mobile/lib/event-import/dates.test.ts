@@ -1,0 +1,116 @@
+import { describe, expect, it } from 'vitest'
+import { addDays, findDates, nextWeekday, resolveDate, weekdayOf, type YearContext } from './dates'
+
+const NONE: YearContext = { yearHint: null, schoolYear: null }
+const TODAY = '2026-02-15'
+
+function one(text: string, today = TODAY, ctx: YearContext = NONE) {
+  const found = findDates(text)
+  expect(found, text).toHaveLength(1)
+  return resolveDate(found[0], today, ctx)
+}
+
+describe('findDates', () => {
+  it.each([
+    ['March 3', '2026-03-03'],
+    ['Mar 3', '2026-03-03'],
+    ['Mar. 3rd', '2026-03-03'],
+    ['Tuesday, March 3', '2026-03-03'],
+    ['Tue 3/3', '2026-03-03'],
+    ['3/3', '2026-03-03'],
+    ['3/3/26', '2026-03-03'],
+    ['3/3/2026', '2026-03-03'],
+    ['March 3, 2026', '2026-03-03'],
+    ['2026-03-03', '2026-03-03'],
+    ['SEPT 8', '2026-09-08'],
+  ])('reads %s', (text, expected) => {
+    const r = one(text)
+    expect(r).toMatchObject({ ok: true, start: expected })
+  })
+
+  it.each([
+    ['Mar 3-7', '2026-03-03', '2026-03-07'],
+    ['Mar 3 - 7', '2026-03-03', '2026-03-07'],
+    ['March 30 - April 3', '2026-03-30', '2026-04-03'],
+    ['3/9-3/13', '2026-03-09', '2026-03-13'],
+    ['March 3-7, 2027', '2027-03-03', '2027-03-07'],
+    ['Dec 28 - Jan 3', '2026-12-28', '2027-01-03'],
+  ])('reads the range %s', (text, start, end) => {
+    expect(one(text)).toMatchObject({ ok: true, start, end })
+  })
+
+  it('does not take a time after a dash for the end of a range', () => {
+    const r = one('Mar 3 - 4:30 PM')
+    expect(r).toMatchObject({ ok: true, start: '2026-03-03', end: null })
+    expect(one('Mar 3 - 5 PM')).toMatchObject({ ok: true, end: null })
+  })
+
+  it.each(['1/2 cup of sugar', '3/4 tsp salt', 'Score was 13/45', 'pay $3/4', 'page 14', 'Mar 2026', '555-0142', 'in 2026-2027'])(
+    'finds no date in %s',
+    (text) => {
+      expect(findDates(text).filter((d) => !d.weekdayOnly)).toEqual([])
+    }
+  )
+
+  it('finds a bare weekday but not Mon-Fri or a plural', () => {
+    expect(findDates('Tuesday 4pm')).toHaveLength(1)
+    expect(findDates('Mon-Fri')).toHaveLength(0)
+    expect(findDates('Tuesdays')).toHaveLength(0)
+  })
+
+  it('finds two dates in one line', () => {
+    expect(findDates('Mon, Mar 9 and Tue, Mar 10')).toHaveLength(2)
+  })
+})
+
+describe('resolveDate', () => {
+  it('uses the next occurrence when no year is shown', () => {
+    expect(one('Jan 12', '2026-12-20')).toMatchObject({ start: '2027-01-12', warnings: ['Year assumed: 2027'] })
+    expect(one('Mar 3', '2026-03-03')).toMatchObject({ start: '2026-03-03' })
+  })
+
+  it('uses the year the page shows', () => {
+    expect(one('Mar 3', '2026-12-20', { yearHint: 2027, schoolYear: null })).toMatchObject({ start: '2027-03-03' })
+  })
+
+  it('splits a school year at July', () => {
+    const ctx: YearContext = { yearHint: null, schoolYear: [2025, 2026] }
+    expect(one('Sep 8', TODAY, ctx)).toMatchObject({ start: '2025-09-08' })
+    expect(one('Jan 12', TODAY, ctx)).toMatchObject({ start: '2026-01-12' })
+  })
+
+  it('rejects a weekday that does not match', () => {
+    expect(one('Thursday, March 3')).toMatchObject({ ok: false })
+    expect(one('Tuesday, March 3')).toMatchObject({ ok: true })
+    expect(one('Tuesday, March 3, 2026')).toMatchObject({ ok: true })
+    expect(one('Thursday, March 3, 2026')).toMatchObject({ ok: false })
+  })
+
+  it('rejects dates that do not exist', () => {
+    expect(one('Feb 30')).toMatchObject({ ok: false })
+    expect(one('2/29/2027')).toMatchObject({ ok: false })
+    expect(one('2/29/2028')).toMatchObject({ ok: true })
+  })
+
+  it('rejects a range that runs backwards or is too long', () => {
+    expect(one('Mar 7 - 3, 2026')).toMatchObject({ ok: false })
+    expect(one('Mar 7 - 3')).toMatchObject({ ok: false }) // would roll to next March: a year long
+    expect(one('Jan 1 - Mar 30, 2026')).toMatchObject({ ok: false })
+  })
+
+  it('takes a bare weekday as the next one', () => {
+    expect(one('Tuesday')).toMatchObject({ ok: true, start: '2026-02-17' })
+    expect(one('Sunday')).toMatchObject({ ok: true, start: '2026-02-15' })
+  })
+})
+
+describe('calendar helpers', () => {
+  it('adds days across months and years', () => {
+    expect(addDays('2026-12-30', 3)).toBe('2027-01-02')
+    expect(addDays('2028-02-28', 1)).toBe('2028-02-29')
+  })
+  it('knows weekdays', () => {
+    expect(weekdayOf(2026, 3, 3)).toBe(2)
+    expect(nextWeekday('2026-02-15', 1)).toBe('2026-02-16')
+  })
+})
