@@ -120,6 +120,8 @@ export interface PlanInput {
   windowDays?: number
   /** How times in the notification text are written. Defaults to Automatic. */
   timeFormat?: TimeFormatPreference
+  /** The household's active member ids: a removed member no longer owes a shared chore. Absent, every assigned member counts. */
+  activeMemberIds?: readonly string[]
 }
 
 /** Prefs a fresh install behaves with (mirrors the notification_prefs defaults). */
@@ -238,16 +240,18 @@ const daysInMonth = (day: string) => {
  * every day from its due day until it is done, a schedule repeat on its days,
  * nothing after the end date. An end date also ends a legacy task.
  */
-export function tasksDueOn(tasks: readonly PlannerTask[], day: string, isToday: boolean, tz: string): PlannerTask[] {
+export function tasksDueOn(tasks: readonly PlannerTask[], day: string, isToday: boolean, tz: string, activeMemberIds?: readonly string[]): PlannerTask[] {
   return tasks.filter((t) => {
     if (isToday && t.done_today) return false
     if (t.schedule && scheduleKind(t.schedule) !== 'legacy') {
       const sch = t.schedule
       if (!sch.lastDoneBy) return taskDay(sch, { today: day, tz, lastDoneAt: sch.lastDoneAt }).dueToday
-      // A shared chore is done per member: it is due while any member still has it due.
-      const ids = assignedIds(sch, sch.assigned_member_id)
+      // A shared chore is done per member: it is due while any ACTIVE member still has it due.
+      const active = activeMemberIds ? new Set(activeMemberIds) : null
+      const all = assignedIds(sch, sch.assigned_member_id)
+      const ids = active ? all.filter((id) => active.has(id)) : all
       const viewers: Array<string | null> = ids.length > 1 ? ids : [null]
-      return viewers.some((v) => taskDay(sch, { today: day, tz, lastDoneAt: lastDoneFor(sch, sch.lastDoneBy, v) }).dueToday)
+      return viewers.some((v) => taskDay(sch, { today: day, tz, lastDoneAt: lastDoneFor(sch, sch.lastDoneBy, v, activeMemberIds) }).dueToday)
     }
     if (t.schedule?.end_date && day > t.schedule.end_date) return false
     if (t.recurrence === undefined) return true
@@ -320,7 +324,7 @@ export function planNotifications(input: PlanInput): PlannedNotification[] {
       const day = addDays(today, i)
       const fire = afterQuietHours(parseWallClock(atTime(day, digestMinutes), tz), quiet, tz)
       if (fire.getTime() <= nowMs || !inWindow(fire)) continue
-      const due = tasksDueOn(tasks, day, day === today, tz)
+      const due = tasksDueOn(tasks, day, day === today, tz, input.activeMemberIds)
       if (due.length === 0) continue
       const id = `digest:${day}`
       byId.set(id, {

@@ -190,7 +190,7 @@ const isV5Table = (t: string) => t === 'albums' || t === 'media'
 const isV8Table = (t: string) => t === 'ics_subscriptions'
 const isAfterV3 = (t: string) => isV4JoinTable(t) || isV5Table(t) || isV8Table(t)
 
-/** What a pre-v8 task restores with (schema v8): a dateless chore with a schedule repeat. */
+/** What a pre-v9 task restores with (schema v9): a dateless chore with a schedule repeat. */
 const V9_TASK_DEFAULTS = {
   time_block: null,
   due_date: null,

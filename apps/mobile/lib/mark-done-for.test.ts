@@ -84,7 +84,7 @@ describe('markDoneTargets', () => {
 
   it('uses the legacy column when memberIds is absent, trims names, marks the viewer', () => {
     const t = { id: 't', category: null, assigned_member_id: 'ann', ...today }
-    expect(markDoneTargets(t, members, 'ann')).toEqual([{ id: 'ann', name: 'Ann', color: '#222', isSelf: true, done: false, skipped: false }])
+    expect(markDoneTargets(t, members, 'ann')).toEqual([{ id: 'ann', name: 'Ann', color: '#222', isSelf: true, done: false, skipped: false, due: true, notDueText: null }])
   })
 
   it('marks per-member done state for a shared task', () => {

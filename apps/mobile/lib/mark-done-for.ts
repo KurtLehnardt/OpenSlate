@@ -9,6 +9,7 @@
  * PIN set it is open, like every other admin action).
  */
 import { assignedIds } from './member-assign'
+import { dueLabel, lastDoneFor, taskDay, type LastDoneBy, type ScheduleTask } from './task-schedule'
 import { completionState } from './tasks-segment'
 
 export type CreditAccess = 'self' | 'admin'
@@ -29,6 +30,37 @@ interface MarkDoneTask {
   memberIds?: readonly string[] | null
   /** Only so the task fits completionState's input; not used here. */
   category: string | null
+  /**
+   * The schedule columns and each member's newest 'done' (schema v9), so a
+   * member the task is not due for today can be told apart (targetDay). Absent
+   * or without lastDoneBy, every target counts as due.
+   */
+  lastDoneBy?: LastDoneBy | null
+  recurrence?: string | null
+  created_at?: string
+}
+
+/** The household's today and zone: what "due" is judged against. */
+export interface DueContext {
+  today: string
+  tz: string
+}
+
+/**
+ * When `task` is due for `targetId` on `ctx.today`, as that member sees it
+ * (lastDoneFor): a shared one-off Ann finished yesterday is over for her even
+ * while Bo still owes it. Null when it cannot be told (no schedule columns or
+ * no lastDoneBy yet), which callers read as "due".
+ */
+export function targetDay(
+  task: MarkDoneTask & Partial<ScheduleTask>,
+  targetId: string,
+  activeMemberIds: readonly string[],
+  ctx: DueContext,
+) {
+  if (!task.lastDoneBy || typeof task.created_at !== 'string' || task.recurrence === undefined) return null
+  const lastDoneAt = lastDoneFor(task, task.lastDoneBy, targetId, activeMemberIds)
+  return taskDay(task as ScheduleTask, { today: ctx.today, tz: ctx.tz, lastDoneAt })
 }
 
 export interface MarkDoneMember {
@@ -55,6 +87,10 @@ export interface MarkDoneTarget {
   done: boolean
   /** Handled by a skip, not a completion: the sheet says "Skipped today", not "Done today". */
   skipped: boolean
+  /** The task is due for this member today; false rows cannot be credited (a finished one-off, an after-done chore not due yet). */
+  due: boolean
+  /** Why a not-due row is closed: "Done", "Next: Dec 22", "Ended"; null when due. */
+  notDueText: string | null
 }
 
 /**
@@ -67,6 +103,7 @@ export function markDoneTargets(
   task: MarkDoneTask & TodayCompletions,
   members: readonly MarkDoneMember[],
   viewerId: string | null | undefined,
+  ctx?: DueContext,
 ): MarkDoneTarget[] {
   const active = members.filter((m) => !m.deleted_at)
   const activeIds = active.map((m) => m.id)
@@ -76,6 +113,8 @@ export function markDoneTargets(
   const candidates = assigned.length > 0 ? assigned : activeIds
   return [...new Set(candidates)].map((id) => {
     const m = byId.get(id)!
+    const day = ctx ? targetDay(task, id, activeIds, ctx) : null
+    const due = day === null || day.dueToday
     return {
       id,
       name: m.name.trim() || 'Someone',
@@ -83,6 +122,8 @@ export function markDoneTargets(
       isSelf: id === viewerId,
       done: completionState(task, id, activeIds).done,
       skipped: completionState(task, id, activeIds).done && (task.skippedTodayBy ?? []).includes(id),
+      due,
+      notDueText: due || !day || !ctx ? null : (dueLabel(task as ScheduleTask, day, ctx.today, (t) => t) ?? 'Not due today'),
     }
   })
 }
@@ -112,13 +153,14 @@ export function markDoneRoute(
 
 /** Whether the "Mark done for…" action is worth offering: someone can still be credited. */
 export function canMarkDoneForAnyone(targets: readonly MarkDoneTarget[]): boolean {
-  return targets.some((t) => !t.done)
+  return targets.some((t) => !t.done && t.due)
 }
 
 /** Accessibility label of a picker row, for example "Mark done for Ann". */
-export function markDoneForLabel(target: Pick<MarkDoneTarget, 'name' | 'isSelf' | 'done'> & { skipped?: boolean }): string {
+export function markDoneForLabel(target: Pick<MarkDoneTarget, 'name' | 'isSelf' | 'done'> & { skipped?: boolean; due?: boolean }): string {
   if (target.done && target.skipped) return `${target.name}, skipped today`
   if (target.done) return `${target.name}, already done today`
+  if (target.due === false) return `${target.name}, not due today`
   return `Mark done for ${target.name}${target.isSelf ? ' (you)' : ''}`
 }
 
@@ -153,6 +195,13 @@ export interface CompleteForDeps<C> {
    */
   alreadyDone: (taskId: string, memberId: string, sinceIso: string) => Promise<boolean>
   /**
+   * Whether the task is due for `memberId` today (targetDay). Omitted, every
+   * member counts as due. Checked after alreadyDone and before the PIN, so
+   * nobody is credited, or asked for a PIN, for a chore that is not theirs to
+   * do today (a shared one-off they finished yesterday).
+   */
+  dueFor?: (taskId: string, memberId: string) => Promise<boolean>
+  /**
    * repos.tasks.complete; resolves null when the member already completed it
    * this day. completedBy is who marked it done (schema v7): the actor.
    */
@@ -169,7 +218,8 @@ export interface CompleteForDeps<C> {
  *    admin; unassigned and single-member tasks stay open to any member;
  * 3. a member who already completed (or skipped) it today resolves false at
  *    once, before any PIN prompt;
- * 4. acting for anyone other than the actor needs admin access
+ * 4. a member the task is not due for today (dueFor) is refused;
+ * 5. acting for anyone other than the actor needs admin access
  *    (AdminAccessDeniedError when it is refused; the PIN is only asked once
  *    the action is known to be valid).
  * Resolves true when the action may go ahead.
@@ -177,7 +227,7 @@ export interface CompleteForDeps<C> {
 async function mayActFor(
   task: MarkDoneTask,
   targetId: string,
-  deps: Pick<CompleteForDeps<unknown>, 'actorId' | 'activeMemberIds' | 'dayStartIso' | 'requireAdmin' | 'alreadyDone' | 'targetName'>,
+  deps: Pick<CompleteForDeps<unknown>, 'actorId' | 'activeMemberIds' | 'dayStartIso' | 'requireAdmin' | 'alreadyDone' | 'dueFor' | 'targetName'>,
   verb: 'Mark done for' | 'Skip for today for',
 ): Promise<boolean> {
   const self = decideCreditAccess(deps.actorId, targetId) === 'self'
@@ -185,6 +235,7 @@ async function mayActFor(
   const { canComplete } = completionState({ ...task, isCompletedToday: false }, targetId, deps.activeMemberIds)
   if (!canComplete) throw new Error('Only the members assigned to this task can complete it')
   if (await deps.alreadyDone(task.id, targetId, deps.dayStartIso)) return false
+  if (deps.dueFor && !(await deps.dueFor(task.id, targetId))) throw new Error('This task is not due for that member today')
   if (!self && !(await deps.requireAdmin(`${verb} ${deps.targetName ?? 'a family member'}`))) {
     throw new AdminAccessDeniedError()
   }
@@ -293,4 +344,23 @@ export async function undoSkipFor(taskId: string, targetId: string, deps: UndoSk
     throw new AdminAccessDeniedError()
   }
   return deps.unskip(taskId, targetId)
+}
+
+/**
+ * Whether the task is due for `memberId` today, read fresh from the database
+ * (the task row and each member's last 'done'), not from a list on screen: a
+ * stale card must not credit a chore the member finished yesterday or on
+ * another device. True when it cannot be told (no such task).
+ */
+export async function memberDueToday(
+  repos: { tasks: { get(id: string): Promise<(MarkDoneTask & Partial<ScheduleTask>) | null>; lastDoneBy(id: string): Promise<LastDoneBy> } },
+  taskId: string,
+  memberId: string,
+  activeMemberIds: readonly string[],
+  ctx: DueContext,
+): Promise<boolean> {
+  const current = await repos.tasks.get(taskId)
+  if (!current) return true
+  const day = targetDay({ ...current, lastDoneBy: await repos.tasks.lastDoneBy(taskId) }, memberId, activeMemberIds, ctx)
+  return day === null || day.dueToday
 }

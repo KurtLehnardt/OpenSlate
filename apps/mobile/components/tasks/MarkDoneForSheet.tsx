@@ -4,6 +4,7 @@ import { View, Text, Modal, TouchableOpacity, ScrollView, StyleSheet, Platform, 
 import { Ionicons } from '@expo/vector-icons'
 import * as Haptics from 'expo-haptics'
 import { useHousehold } from '../../contexts/HouseholdContext'
+import { useHouseholdToday } from '../../hooks/useHouseholdToday'
 import { useCompleteTaskFor } from '../../hooks/mutations/useTaskMutations'
 import { createAfterDismiss } from '../../lib/after-dismiss'
 import {
@@ -16,7 +17,7 @@ import { useAppTheme, readableOnLoose, MIN_TAP_TARGET, type Palette } from '../.
 import type { TaskWithMembers } from '../../lib/db/repos/types'
 
 /** A task with today's completions per member (TaskWithCompletions fits). */
-export type MarkDoneForTask = TaskWithMembers & { isCompletedToday: boolean; completedTodayBy: string[]; skippedTodayBy?: string[] }
+export type MarkDoneForTask = TaskWithMembers & { isCompletedToday: boolean; completedTodayBy: string[]; skippedTodayBy?: string[]; lastDoneBy?: Record<string, string> }
 
 interface MarkDoneForSheetProps {
   /** The task to complete; null while closed. */
@@ -38,7 +39,8 @@ interface MarkDoneForSheetProps {
 export function MarkDoneForSheet({ task, preselectId = null, onClose }: MarkDoneForSheetProps) {
   const visible = task !== null
   const modalVisible = usePresented(visible)
-  const { members, currentMember } = useHousehold()
+  const { members, currentMember, timezone } = useHousehold()
+  const today = useHouseholdToday()
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const completeFor = useCompleteTaskFor()
@@ -52,13 +54,13 @@ export function MarkDoneForSheet({ task, preselectId = null, onClose }: MarkDone
   const picking = useRef(false)
 
   const targets = useMemo(
-    () => (shown ? markDoneTargets(shown, members, currentMember?.id) : []),
-    [shown, members, currentMember?.id]
+    () => (shown ? markDoneTargets(shown, members, currentMember?.id, { today, tz: timezone }) : []),
+    [shown, members, currentMember?.id, today, timezone]
   )
-  const anyOther = targets.some((t) => !t.isSelf && !t.done)
+  const anyOther = targets.some((t) => !t.isSelf && !t.done && t.due)
 
   const choose = (target: MarkDoneTarget) => {
-    if (!shown || target.done || picking.current || completeFor.isPending) return
+    if (!shown || target.done || !target.due || picking.current || completeFor.isPending) return
     picking.current = true
     const picked = shown
     afterDismiss.arm(() => {
@@ -126,14 +128,14 @@ export function MarkDoneForSheet({ task, preselectId = null, onClose }: MarkDone
               key={target.id}
               style={[
                 styles.row,
-                target.done && styles.rowDone,
-                !target.done && target.id === preselectId && { borderColor: accent, backgroundColor: colors.primaryLight },
+                (target.done || !target.due) && styles.rowDone,
+                !target.done && target.due && target.id === preselectId && { borderColor: accent, backgroundColor: colors.primaryLight },
               ]}
               onPress={() => choose(target)}
-              disabled={target.done}
+              disabled={target.done || !target.due}
               accessibilityRole="button"
               accessibilityLabel={markDoneForLabel(target)}
-              accessibilityState={{ disabled: target.done, selected: !target.done && target.id === preselectId }}
+              accessibilityState={{ disabled: target.done || !target.due, selected: !target.done && target.due && target.id === preselectId }}
             >
               <View style={[styles.avatar, { backgroundColor: target.color ?? colors.textTertiary }]}>
                 <Text style={[styles.avatarText, { color: readableOnLoose(target.color ?? colors.textTertiary) }]}>
@@ -142,7 +144,7 @@ export function MarkDoneForSheet({ task, preselectId = null, onClose }: MarkDone
               </View>
               <View style={styles.rowText}>
                 <Text style={styles.name}>{target.isSelf ? `${target.name} (you)` : target.name}</Text>
-                <Text style={styles.status}>{target.skipped ? 'Skipped today' : target.done ? 'Done today' : 'Not done today'}</Text>
+                <Text style={styles.status}>{target.skipped ? 'Skipped today' : target.done ? 'Done today' : target.notDueText ?? 'Not done today'}</Text>
               </View>
               {target.skipped ? (
                 <Ionicons name="play-skip-forward-circle" size={22} color={colors.textTertiary} />

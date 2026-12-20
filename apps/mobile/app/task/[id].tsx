@@ -130,12 +130,12 @@ export default function TaskDetailScreen() {
   // "Mark done for…" (issue #202): offered while someone can still be credited,
   // also when the viewer may not complete a shared task themselves (a parent).
   const markDoneTask = useMemo<MarkDoneForTask | null>(
-    () => (task ? { ...task, ...todayCompletions } : null),
-    [task, todayCompletions]
+    () => (task ? { ...task, ...todayCompletions, lastDoneBy } : null),
+    [task, todayCompletions, lastDoneBy]
   )
   const canMarkDoneFor = useMemo(
-    () => !!markDoneTask && canMarkDoneForAnyone(markDoneTargets(markDoneTask, members, currentMember?.id)),
-    [markDoneTask, members, currentMember?.id]
+    () => !!markDoneTask && lastDoneBy !== undefined && canMarkDoneForAnyone(markDoneTargets(markDoneTask, members, currentMember?.id, { today, tz: householdTimezone })),
+    [markDoneTask, members, currentMember?.id, lastDoneBy, today, householdTimezone]
   )
   const completedToday = completion?.done ?? false
   const activeIds = useMemo(() => members.map((m) => m.id), [members])
@@ -169,6 +169,9 @@ export default function TaskDetailScreen() {
     [task, undoSkip]
   )
   // When it is due (schema v9), as of the household's today, as the viewer sees it.
+  // lastDoneBy is undefined while it loads: without it a chore that is not due
+  // would read as due, so Mark Done stays disabled until it lands.
+  const scheduleLoading = lastDoneBy === undefined
   const lastDoneAt = task ? lastDoneFor(task, lastDoneBy, currentMember?.id, activeIds) : null
   const day = task ? taskDay(task, { today, tz: householdTimezone, lastDoneAt }) : null
   // Not due today (reached from Show all): it cannot be done or skipped early,
@@ -177,7 +180,7 @@ export default function TaskDetailScreen() {
   const dueText = task && day ? dueLabel(task, day, today, timeFmt.formatHHmm) : null
   // A viewer outside a shared task's members may not complete it (completionState).
   const canComplete = completion?.canComplete ?? true
-  const blocked = completedToday || !canComplete || notDue
+  const blocked = completedToday || !canComplete || notDue || scheduleLoading
 
   // The earner, looked up with removed members included: a removed one reads
   // "A former member" (lib/completion-actor), like the actor line.
@@ -190,7 +193,7 @@ export default function TaskDetailScreen() {
   // the synchronous gap before React re-renders with isPending.
   const isCompleting = useRef(false)
   const handleComplete = useCallback(() => {
-    if (!task || isCompleting.current || completeTask.isPending || completedToday || !canComplete || notDue) return
+    if (!task || isCompleting.current || completeTask.isPending || completedToday || !canComplete || notDue || scheduleLoading) return
     // A chore assigned to someone else must not credit the viewer (a parent on
     // a child's task): open "Mark done for…" with the sole assignee preselected.
     const route = markDoneRoute(task, currentMember?.id, members.map((m) => m.id))
@@ -210,7 +213,7 @@ export default function TaskDetailScreen() {
         )
       },
     })
-  }, [task, completeTask, completedToday, canComplete, notDue, currentMember?.id, members])
+  }, [task, completeTask, completedToday, canComplete, notDue, scheduleLoading, currentMember?.id, members])
 
   const handleDelete = useCallback(() => {
     if (!task) return
@@ -472,7 +475,7 @@ export default function TaskDetailScreen() {
               </TouchableOpacity>
             ) : null}
 
-            {skipFor && !completedToday && !notDue ? (
+            {skipFor && !completedToday && !notDue && !scheduleLoading ? (
               <TouchableOpacity
                 style={[styles.primaryButton, { backgroundColor: colors.surfaceSecondary }]}
                 onPress={handleSkip}

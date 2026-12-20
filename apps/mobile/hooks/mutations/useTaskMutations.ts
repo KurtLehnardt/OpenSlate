@@ -2,7 +2,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { householdDayWindow } from '../../lib/taskDay';
-import { completeTaskFor, skipTaskFor, undoSkipFor } from '../../lib/mark-done-for';
+import { householdTodayKey } from '../../lib/dates';
+import { completeTaskFor, memberDueToday, skipTaskFor, undoSkipFor } from '../../lib/mark-done-for';
 import type { TaskScheduleFields } from '../../lib/db/rows';
 import { requireAdminAccess } from '../../lib/pin-guard';
 import { buildTaskPatch } from './taskPatch';
@@ -114,6 +115,7 @@ function useCompleteRunner() {
       requireAdmin: (reason) => requireAdminAccess(reason),
       alreadyDone: async (taskId, id, sinceIso) =>
         (await repos.taskCompletions.listForMember(id, { sinceIso })).some((c) => c.task_id === taskId),
+      dueFor: (taskId, id) => memberDueToday(repos, taskId, id, members.map((m) => m.id), { today: householdTodayKey(timezone), tz: timezone }),
       complete: (taskId, id, opts) => repos.tasks.complete(taskId, id, opts),
       targetName: members.find((m) => m.id === memberId)?.name,
     });
@@ -129,6 +131,7 @@ function useCompleteRunner() {
       requireAdmin: (reason) => requireAdminAccess(reason),
       alreadyDone: async (taskId, id, sinceIso) =>
         (await repos.taskCompletions.listForMember(id, { sinceIso })).some((c) => c.task_id === taskId),
+      dueFor: (taskId, id) => memberDueToday(repos, taskId, id, members.map((m) => m.id), { today: householdTodayKey(timezone), tz: timezone }),
       skip: (taskId, id, opts) => repos.tasks.skip(taskId, id, opts),
       targetName: members.find((m) => m.id === memberId)?.name,
     });

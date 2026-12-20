@@ -8,8 +8,10 @@ export const RESCHEDULE_TABLES: readonly string[] = [
   // A completion removes a task from today's digest (and ends a one-off task).
   'task_completions',
   'notification_prefs',
-  // The timezone lives on the household; member changes rename events' members only.
+  // The timezone lives on the household.
   'households',
+  // A removed member no longer owes a shared chore, so it leaves the digest.
+  'members',
 ]
 
 /** Does a db bus table name call for a reschedule? ('*' = everything changed.) */

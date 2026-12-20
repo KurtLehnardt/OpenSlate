@@ -30,18 +30,20 @@ const joinRows = (table: 'event_members' | 'task_members') =>
 /** A driver that counts the statements run through it. */
 function counting(d: Driver): { driver: Driver; reads: () => number } {
   let n = 0
-  const driver: Driver = {
-    ...d,
+  const wrap = (x: Driver): Driver => ({
+    ...x,
     all: (sql, params) => {
       n++
-      return d.all(sql, params)
+      return x.all(sql, params)
     },
     get: (sql, params) => {
       n++
-      return d.get(sql, params)
+      return x.get(sql, params)
     },
-  }
-  return { driver, reads: () => n }
+    // Reads inside a transaction count too.
+    tx: (fn) => x.tx((t) => fn(wrap(t))),
+  })
+  return { driver: wrap(d), reads: () => n }
 }
 
 const event = (extra: Record<string, unknown> = {}) =>

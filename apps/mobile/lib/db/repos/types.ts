@@ -733,7 +733,7 @@ export interface RepoHooks {
   releaseMediaFile?: (fileName: string) => void
 }
 
-// --- Calendar subscriptions (v9) -------------------------------------------
+// --- Calendar subscriptions (v8) -------------------------------------------
 
 /**
  * What this device knows from fetching a feed (the device-only ics_feed_cache

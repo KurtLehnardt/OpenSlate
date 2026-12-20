@@ -9,6 +9,8 @@ import type { EventRecord, HouseholdRecord, NotificationPrefsRecord, TaskComplet
 import type { TimeFormatPreference } from '../dates'
 import { expandEventRows } from '../recurrence'
 import { householdDayWindow } from '../taskDay'
+import { todayState } from '../task-progress'
+import { completionState } from '../tasks-segment'
 import { toWallClock } from '../wallclock'
 import { DEFAULT_WINDOW_DAYS, planNotifications, type PlannedNotification, type PlannerEvent, type PlannerTask } from './planner'
 
@@ -27,7 +29,7 @@ export function eventWindow(now: Date, tz: string, windowDays = DEFAULT_WINDOW_D
 /** A task row with its completions (tasks.listWithCompletions, no `since`). */
 export type PlanTask = Pick<TaskRecord, 'id' | 'title' | 'recurrence' | 'created_at'> &
   Partial<TaskScheduleFields> & {
-    completions: readonly (Pick<TaskCompletionRecord, 'completed_at'> & { status?: TaskCompletionRecord['status'] })[]
+    completions: readonly (Pick<TaskCompletionRecord, 'completed_at'> & { status?: TaskCompletionRecord['status']; member_id?: string })[]
     /** Newest 'done' completion since the schedule started (schema v9); computed from `completions` when absent. */
     lastDoneAt?: string | null
     /** The same per member; computed from `completions` when absent. */
@@ -47,6 +49,8 @@ export interface BuildPlanInput {
   now: Date
   /** How times in the text are written (the household's choice). */
   timeFormat?: TimeFormatPreference
+  /** The household's active member ids; absent, every assigned member counts (removed ones too). */
+  activeMemberIds?: readonly string[]
 }
 
 export function buildNotificationPlan(input: BuildPlanInput): PlannedNotification[] {
@@ -65,16 +69,36 @@ export function buildNotificationPlan(input: BuildPlanInput): PlannedNotificatio
     : []
   return planNotifications({
     events,
-    tasks: prefs.task_digest ? input.tasks.map((t) => toPlannerTask(t, tz, now)) : [],
+    tasks: prefs.task_digest ? input.tasks.map((t) => toPlannerTask(t, tz, now, input.activeMemberIds)) : [],
     prefs,
     now,
     tz,
     timeFormat: input.timeFormat,
+    activeMemberIds: input.activeMemberIds,
   })
 }
 
-function toPlannerTask(t: PlanTask, tz: string, now: Date): PlannerTask {
+/**
+ * Whether the digest drops the task today: handled by the rule of
+ * completionState with nobody as the viewer, so one member's skip of an
+ * unassigned chore does not drop it for the others, and a shared chore stays
+ * until every member has handled it. Rows without a member (older callers)
+ * count as handled.
+ */
+function handledToday(t: PlanTask, tz: string, now: Date, activeMemberIds?: readonly string[]): boolean {
   const day = householdDayWindow(tz, now)
+  const rows = t.completions.filter((c) => c.completed_at >= day.startIso && c.completed_at < day.endIso)
+  if (rows.length === 0) return false
+  if (!rows.every((c) => c.member_id)) return true
+  const today = todayState({ completions: rows as Array<{ member_id: string; completed_at: string; status?: TaskCompletionRecord['status'] }> }, tz, now, day)
+  return completionState(
+    { assigned_member_id: t.assigned_member_id ?? null, memberIds: t.memberIds ?? null, category: null, ...today },
+    null,
+    activeMemberIds,
+  ).done
+}
+
+function toPlannerTask(t: PlanTask, tz: string, now: Date, activeMemberIds?: readonly string[]): PlannerTask {
   // A skip (schema v9) handles today only; it is never "done" for a one-off.
   const done = t.completions.filter((c) => (c.status ?? 'done') === 'done')
   const counted = done.filter((c) => !t.schedule_from || c.completed_at >= t.schedule_from)
@@ -92,7 +116,7 @@ function toPlannerTask(t: PlanTask, tz: string, now: Date): PlannerTask {
     recurrence: t.recurrence,
     created_at: t.created_at,
     done_ever: done.length > 0,
-    done_today: t.completions.some((c) => c.completed_at >= day.startIso && c.completed_at < day.endIso),
+    done_today: handledToday(t, tz, now, activeMemberIds),
     schedule: {
       recurrence: t.recurrence,
       created_at: t.created_at,

@@ -138,7 +138,10 @@ export function createTasksRepo(d: Driver): TasksRepo {
         const current = await t.get<TaskRecord>('SELECT * FROM tasks WHERE id = ?', [id])
         if (!current) return null
         // A changed date, repeat or type starts a new schedule: what was done
-        // before no longer counts as "done" for it (schedule_from).
+        // before no longer counts as "done" for it (schedule_from). Design
+        // trade-off: schedule_from is the instant of the edit, so a completion
+        // made earlier the same day, before the edit, no longer counts either
+        // and the task shows as due again today.
         if (cols.length > 0 && patch.schedule_from === undefined) {
           const next = { ...current } as Record<string, unknown>
           cols.forEach((c, i) => (next[c] = vals[i]))
@@ -212,29 +215,34 @@ export function createTasksRepo(d: Driver): TasksRepo {
       if (memberId !== undefined) taskParams.push(memberId, memberId)
       // Two queries, not one join: the per-task subqueries (members, last
       // done) run once per task instead of once per joined completion row.
-      const rows = await d.all<TaskRow>(
-        `SELECT ${TASK_COLUMNS.map((c) => `t.${c}`).join(', ')}, ${ASSIGNED}, ${LAST_DONE_BY}
-           FROM tasks t
-          WHERE t.household_id = ?${memberId === undefined ? '' : MEMBER_FILTER}
-          ORDER BY t.created_at DESC, t.id`,
-        taskParams
-      )
-      const byTask = new Map<string, TaskCompletionRecord[]>()
-      if (rows.length > 0) {
-        const completions = await d.all<TaskCompletionRecord>(
-          `SELECT ${COMPLETION_COLUMNS.map((c) => `c.${c}`).join(', ')}
-             FROM task_completions c
-            WHERE c.task_id IN (SELECT t.id FROM tasks t WHERE t.household_id = ?${memberId === undefined ? '' : MEMBER_FILTER})
-              ${since === undefined ? '' : 'AND c.completed_at >= ?'}
-            ORDER BY c.completed_at DESC, c.id`,
-          since === undefined ? taskParams : [...taskParams, since]
+      // One transaction, so a completion landing between them cannot show in
+      // one list and not the other.
+      const { rows, byTask } = await d.tx(async (t) => {
+        const rows = await t.all<TaskRow>(
+          `SELECT ${TASK_COLUMNS.map((c) => `t.${c}`).join(', ')}, ${ASSIGNED}, ${LAST_DONE_BY}
+             FROM tasks t
+            WHERE t.household_id = ?${memberId === undefined ? '' : MEMBER_FILTER}
+            ORDER BY t.created_at DESC, t.id`,
+          taskParams
         )
-        for (const c of completions) {
-          const list = byTask.get(c.task_id!)
-          if (list) list.push({ ...c, status: c.status ?? 'done' })
-          else byTask.set(c.task_id!, [{ ...c, status: c.status ?? 'done' }])
+        const byTask = new Map<string, TaskCompletionRecord[]>()
+        if (rows.length > 0) {
+          const completions = await t.all<TaskCompletionRecord>(
+            `SELECT ${COMPLETION_COLUMNS.map((c) => `c.${c}`).join(', ')}
+               FROM task_completions c
+              WHERE c.task_id IN (SELECT t.id FROM tasks t WHERE t.household_id = ?${memberId === undefined ? '' : MEMBER_FILTER})
+                ${since === undefined ? '' : 'AND c.completed_at >= ?'}
+              ORDER BY c.completed_at DESC, c.id`,
+            since === undefined ? taskParams : [...taskParams, since]
+          )
+          for (const c of completions) {
+            const list = byTask.get(c.task_id!)
+            if (list) list.push({ ...c, status: c.status ?? 'done' })
+            else byTask.set(c.task_id!, [{ ...c, status: c.status ?? 'done' }])
+          }
         }
-      }
+        return { rows, byTask }
+      })
       return rows.map((row) => {
         const { last_done_by, ...task } = row
         const lastDoneBy = parseLastDoneBy(last_done_by)

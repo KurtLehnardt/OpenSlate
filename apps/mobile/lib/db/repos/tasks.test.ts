@@ -319,9 +319,17 @@ describe('listWithCompletions', () => {
 
   it('is two queries (tasks, then their completions) regardless of task count', async () => {
     for (let i = 0; i < 5; i++) await repos.tasks.complete((await task(`T${i}`)).id, 'ann')
-    const spy = vi.spyOn(db, 'all')
+    // Both reads run inside one transaction (a consistent snapshot).
+    let reads = 0
+    let txs = 0
+    const real = db.tx.bind(db)
+    vi.spyOn(db, 'tx').mockImplementation((fn) => {
+      txs++
+      return real((t) => fn({ ...t, all: (sql, params) => (reads++, t.all(sql, params)) }))
+    })
     await repos.tasks.listWithCompletions('h1')
-    expect(spy).toHaveBeenCalledTimes(2)
+    expect(txs).toBe(1)
+    expect(reads).toBe(2)
   })
 })
 

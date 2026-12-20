@@ -191,7 +191,7 @@ export interface MediaRecord {
 }
 
 /**
- * A calendar subscription (v9): an iCal feed the household follows, read only.
+ * A calendar subscription (v8): an iCal feed the household follows, read only.
  * member_ids is the JSON column decoded (empty means the whole family).
  * `url` may be a secret: show only its host (lib/external-calendar/ics/url.ts).
  * What the device learned by fetching (validators, last success, last error) is not

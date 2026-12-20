@@ -34,7 +34,7 @@ interface TaskCardProps {
 }
 
 function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
-  const { members, currentMember } = useHousehold();
+  const { members, currentMember, timezone } = useHousehold();
   const { colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const completeTask = useCompleteTask();
@@ -76,8 +76,8 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
   // "Mark done for…" is offered while someone can still be credited, also to a
   // viewer who may not complete a shared task themselves (a parent's profile).
   const canMarkDoneFor = React.useMemo(
-    () => !!onMarkDoneFor && !notDue && canMarkDoneForAnyone(markDoneTargets(task, members, currentMember?.id)),
-    [onMarkDoneFor, notDue, task, members, currentMember?.id]
+    () => !!onMarkDoneFor && !notDue && canMarkDoneForAnyone(markDoneTargets(task, members, currentMember?.id, task.board ? { today: task.board.today, tz: timezone } : undefined)),
+    [onMarkDoneFor, notDue, task, members, currentMember?.id, timezone]
   );
   const handleMarkDoneFor = useCallback(() => {
     if (canMarkDoneFor) onMarkDoneFor?.(task);

@@ -206,6 +206,9 @@ export function scheduleFields(form: ScheduleForm, stored: StoredSchedule | null
   if (!dueDate && repeatChanged && repeatMode === 'schedule' && recurrence !== null && (recurrence === 'weekly' || recurrence === 'monthly')) {
     dueDate = today
   }
+  // An after-done repeat with no date would anchor on the day the task was
+  // created (months ago for an old task) and read "Overdue since" at once.
+  if (!dueDate && repeatChanged && repeatMode === 'completion') dueDate = today
   const repeating = repeat !== 'none'
   return {
     time_block: routine ? form.block : null,

@@ -62,7 +62,8 @@ describe('task form schedule fields', () => {
   it('repeat after completion stores the mode and N, and no recurrence', () => {
     const f = form({ repeat: 'after', everyDays: 14, endDate: '2027-06-30' })
     expect(scheduleFields(f, null, TODAY)).toEqual(
-      stored({ repeat_mode: 'completion', repeat_every_days: 14, end_date: '2027-06-30' })
+      // no date: anchored on today, never on the day the task was created
+      stored({ repeat_mode: 'completion', repeat_every_days: 14, end_date: '2027-06-30', due_date: TODAY })
     )
     expect(scheduleFormFrom(scheduleFields(f, null, TODAY))).toMatchObject({ repeat: 'after', everyDays: 14, endDate: '2027-06-30' })
     // N is clamped
