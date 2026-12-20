@@ -172,7 +172,7 @@ export async function fetchFeed(rawUrl: string, options: FetchFeedOptions): Prom
       }
       if (bytes === 'too_large') return fail('too_large')
       if (controller.signal.aborted) return stopped()
-      const text = decodePage(bytes, type).replace(/^﻿/, '')
+      const text = decodePage(bytes, type).replace(/^\uFEFF/, '')
       if (!looksLikeCalendar(text)) return fail('not_a_feed')
       return { ok: true, notModified: false, text, etag: resp.headers.get('etag'), lastModified: resp.headers.get('last-modified') }
     }

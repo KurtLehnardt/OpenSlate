@@ -139,7 +139,7 @@ describe('R3.1 content line details', () => {
 
 describe('R3.8 hostile and broken input', () => {
   it('looksLikeCalendar needs BEGIN:VCALENDAR (after a BOM or blank lines)', () => {
-    expect(looksLikeCalendar('﻿\r\n  BEGIN:VCALENDAR\r\nEND:VCALENDAR')).toBe(true)
+    expect(looksLikeCalendar('\uFEFF\r\n  BEGIN:VCALENDAR\r\nEND:VCALENDAR')).toBe(true)
     expect(looksLikeCalendar('<!doctype html><html></html>')).toBe(false)
     expect(looksLikeCalendar('')).toBe(false)
   })

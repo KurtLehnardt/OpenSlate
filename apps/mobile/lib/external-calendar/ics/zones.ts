@@ -8,6 +8,7 @@
  * The rules of a zone (when it changes between standard and daylight time) are
  * not read from the feed's VTIMEZONE: the IANA zone is the rule.
  */
+import { toWallClock } from '../../wallclock'
 
 /** Windows zone name to IANA zone (the CLDR primary mapping). */
 export const WINDOWS_ZONES: Readonly<Record<string, string>> = {
@@ -172,7 +173,7 @@ export function isKnownZone(zone: string): boolean {
   if (cached !== undefined) return cached
   let ok = false
   try {
-    new Intl.DateTimeFormat('en-US', { timeZone: zone })
+    toWallClock(new Date(0), zone)
     ok = true
   } catch {
     ok = false

@@ -35,7 +35,7 @@ describe('R2 a plain successful download', () => {
   })
 
   it('strips a byte order mark and decodes UTF-8', async () => {
-    const text = '﻿BEGIN:VCALENDAR\r\nSUMMARY:Café ☕\r\nEND:VCALENDAR\r\n'
+    const text = '\uFEFFBEGIN:VCALENDAR\r\nSUMMARY:Café ☕\r\nEND:VCALENDAR\r\n'
     const { result } = await run([ok({ body: new TextEncoder().encode(text) })])
     expect(result).toMatchObject({ ok: true, text: text.slice(1) })
   })
@@ -208,7 +208,7 @@ describe('R2.5 what counts as a calendar', () => {
   })
 
   it('accepts a body that starts with a byte order mark or blank lines', async () => {
-    expect((await run([ok({ body: `﻿\r\n${ICS}` })])).result).toMatchObject({ ok: true })
+    expect((await run([ok({ body: `\uFEFF\r\n${ICS}` })])).result).toMatchObject({ ok: true })
   })
 })
 

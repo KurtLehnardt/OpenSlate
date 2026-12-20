@@ -45,7 +45,6 @@ interface Window {
   end: number
 }
 
-const wallMs = (t: IcsTime) => Date.parse(`${t.date}T${t.time}Z`)
 const addDays = (date: string, n: number) => new Date(Date.parse(`${date}T00:00:00Z`) + n * DAY_MS).toISOString().slice(0, 10)
 const diffDays = (a: string, b: string) => Math.round((Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / DAY_MS)
 

@@ -61,7 +61,7 @@ export interface ParsedCalendar {
 
 /** True when the text starts like a calendar (after a byte order mark and blank space). */
 export function looksLikeCalendar(text: string): boolean {
-  return /^﻿?\s*BEGIN:VCALENDAR/i.test(text.slice(0, 2048))
+  return /^\uFEFF?\s*BEGIN:VCALENDAR/i.test(text.slice(0, 2048))
 }
 
 interface Prop {
@@ -360,7 +360,7 @@ export function parseCalendar(text: string): ParsedCalendar {
     }
     finish()
     result.events = [...found.values()]
-    if (capped) result.warnings.push(`This calendar has more than ${MAX_EVENTS.toLocaleString('en-US')} events; only the first ${MAX_EVENTS.toLocaleString('en-US')} are shown.`)
+    if (capped) result.warnings.push('This calendar has more than 20,000 events; only the first 20,000 are shown.')
     if (unresolved.size > 0) result.warnings.push('Some times use a time zone the app does not know. They are shown in your household time zone, so they may be off by a few hours.')
   } catch {
     result.warnings.push('Part of this calendar could not be read.')

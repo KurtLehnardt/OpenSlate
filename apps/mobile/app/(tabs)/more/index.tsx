@@ -114,6 +114,11 @@ export default function MoreScreen() {
           detail: 'household',
         },
         {
+          label: 'Calendars',
+          subtitle: 'Subscribe to school, team and Google calendars',
+          route: '/settings/calendars',
+        },
+        {
           label: 'Meal planning',
           subtitle: 'Meal times, diet, staples',
           route: '/settings/meal-planning',

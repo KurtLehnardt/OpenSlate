@@ -8,6 +8,7 @@ import { HouseholdProvider, useHousehold } from '../contexts/HouseholdContext'
 import { ThemeProvider } from '../contexts/ThemeContext'
 import { useFirstRunGate } from '../hooks/useFirstRunGate'
 import { useHouseholdDayRollover } from '../hooks/useHouseholdDayRollover'
+import { useIcsAutoRefresh } from '../hooks/useIcsAutoRefresh'
 import { useLocalInvalidation } from '../hooks/useLocalInvalidation'
 import { useNotificationScheduler } from '../hooks/useNotificationScheduler'
 import { usePinLifecycle } from '../hooks/usePinLifecycle'
@@ -111,6 +112,9 @@ function RootLayoutInner() {
   // Refetch "done today" data at household midnight (idle until ready).
   useHouseholdDayRollover()
 
+  // Keep subscribed calendars current while the app is open (no background tasks).
+  useIcsAutoRefresh(ready)
+
   const readyRef = useRef(ready)
   useEffect(() => {
     readyRef.current = ready
@@ -182,6 +186,10 @@ function RootLayoutInner() {
             options={{ presentation: 'modal', title: 'Event' }}
           />
           <Stack.Screen
+            name="event/external"
+            options={{ title: 'Calendar event' }}
+          />
+          <Stack.Screen
             name="task/[id]"
             options={{ presentation: 'modal', title: 'Task' }}
           />
@@ -206,6 +214,8 @@ function RootLayoutInner() {
           <Stack.Screen name="settings/appearance" options={{ title: 'Appearance' }} />
           <Stack.Screen name="settings/screensaver" options={{ title: 'Screensaver' }} />
           <Stack.Screen name="settings/sleep" options={{ title: 'Sleep mode' }} />
+          <Stack.Screen name="settings/calendars" options={{ title: 'Calendars' }} />
+          <Stack.Screen name="settings/calendar-subscription" options={{ title: 'Calendar' }} />
           <Stack.Screen name="settings/about" options={{ title: 'About' }} />
           <Stack.Screen name="settings/report-issue" options={{ title: 'Report an issue' }} />
           <Stack.Screen name="settings/security" options={{ title: 'Security PIN' }} />

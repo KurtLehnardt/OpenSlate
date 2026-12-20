@@ -3,7 +3,6 @@ import { emit } from '../bus'
 import { decodeRow } from '../rows'
 import { generateId } from '../../utils'
 import { feedUrlKey, isStorableFeedUrl } from '../../external-calendar/ics/url'
-import { isEventColor } from '../../event-colors'
 import type { IcsFeedCache, IcsSubscription, IcsSubscriptionsRepo } from './types'
 
 /** At most this many subscriptions per household. */
@@ -97,14 +96,23 @@ export function createIcsSubscriptionsRepo(d: Driver): IcsSubscriptionsRepo {
       if (!current) return null
       const sets: string[] = []
       const values: (string | number)[] = []
-      if (patch.name !== undefined) (sets.push('name = ?'), values.push(cleanName(patch.name)))
-      if (patch.color !== undefined) (sets.push('color = ?'), values.push(cleanColor(patch.color)))
+      if (patch.name !== undefined) {
+        sets.push('name = ?')
+        values.push(cleanName(patch.name))
+      }
+      if (patch.color !== undefined) {
+        sets.push('color = ?')
+        values.push(cleanColor(patch.color))
+      }
       if (patch.memberIds !== undefined) {
         const members = await cleanMembers(d, current.household_id, patch.memberIds)
         sets.push('member_ids = ?')
         values.push(JSON.stringify(members))
       }
-      if (patch.enabled !== undefined) (sets.push('enabled = ?'), values.push(patch.enabled ? 1 : 0))
+      if (patch.enabled !== undefined) {
+        sets.push('enabled = ?')
+        values.push(patch.enabled ? 1 : 0)
+      }
       if (sets.length > 0) {
         await d.run(`UPDATE ics_subscriptions SET ${sets.join(', ')} WHERE id = ?`, [...values, id])
         emit('ics_subscriptions')

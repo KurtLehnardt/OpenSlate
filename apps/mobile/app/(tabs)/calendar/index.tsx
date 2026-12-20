@@ -11,6 +11,10 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
 import { formatDateForInput } from '@skylite/shared'
+import { externalToCalendarEvent, isExternalCalendarEvent, mergeCalendarEvents } from '../../../lib/external-calendar/convert'
+import { useExternalEvents } from '../../../lib/external-calendar/providers'
+import { selectExternalEvent } from '../../../lib/external-calendar/selection'
+import { parseWallClock } from '../../../lib/wallclock'
 import { useHousehold } from '../../../contexts/HouseholdContext'
 import { useAppTheme, type Palette } from '../../../theme'
 import { useEventsQuery } from '../../../hooks/queries/useEventsQuery'
@@ -49,9 +53,19 @@ function getWeekStart(date: Date): Date {
   return d
 }
 
+/** The calendar's wall-clock window as instants in the household zone (null until the zone is known). */
+function externalWindow(range: { start: string; end: string }, timezone: string | undefined): { start: Date; end: Date } | null {
+  if (!timezone) return null
+  try {
+    return { start: parseWallClock(range.start, timezone), end: parseWallClock(range.end, timezone) }
+  } catch {
+    return null
+  }
+}
+
 export default function CalendarScreen() {
   const router = useRouter()
-  const { household, members, currentMember } = useHousehold()
+  const { household, members, currentMember, timezone } = useHousehold()
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const { breakpoint: bp } = useBreakpoint()
@@ -86,7 +100,16 @@ export default function CalendarScreen() {
     return { start: localDayStart(start), end: localDayStart(end) }
   }, [viewType, currentMonth, currentWeekStart, selectedDate])
 
-  const { data: fetchedEvents = [] } = useEventsQuery(dateRange.start, dateRange.end)
+  const { data: localEvents = [] } = useEventsQuery(dateRange.start, dateRange.end)
+
+  // Subscribed calendars (read only) for the same window, merged with the local events.
+  const externalRange = useMemo(() => externalWindow(dateRange, timezone), [dateRange, timezone])
+  const { data: externalEvents } = useExternalEvents(externalRange)
+  const externalEntries = useMemo(
+    () => (externalEvents ?? []).map((e) => externalToCalendarEvent(e, { timezone, members })),
+    [externalEvents, timezone, members]
+  )
+  const fetchedEvents = useMemo(() => mergeCalendarEvents(localEvents, externalEntries), [localEvents, externalEntries])
 
   // Member filter chips: the stored selection reduced to active members, so a
   // removed member can never hide the whole calendar.
@@ -130,12 +153,22 @@ export default function CalendarScreen() {
     [splitMonth, selectedDate, dateRange]
   )
   const dayQuery = dayQueryRange ?? dateRange
-  const { data: dayQueryEvents } = useEventsQuery(dayQuery.start, dayQuery.end)
+  const { data: localDayEvents } = useEventsQuery(dayQuery.start, dayQuery.end)
+  const dayExternalRange = useMemo(() => externalWindow(dayQuery, timezone), [dayQuery, timezone])
+  const { data: dayExternalEvents } = useExternalEvents(dayExternalRange)
+  const dayQueryEvents = useMemo(
+    () =>
+      mergeCalendarEvents(
+        localDayEvents ?? [],
+        (dayExternalEvents ?? []).map((e) => externalToCalendarEvent(e, { timezone, members }))
+      ),
+    [localDayEvents, dayExternalEvents, timezone, members]
+  )
   // ScheduleView (singleDay) filters these down to the selected day.
   const scheduleEvents = useMemo(
     () =>
       dayQueryRange
-        ? filterEvents(dayQueryEvents ?? [], filterSelection, activeMemberIds)
+        ? filterEvents(dayQueryEvents, filterSelection, activeMemberIds)
         : events,
     [dayQueryRange, dayQueryEvents, filterSelection, activeMemberIds, events]
   )
@@ -167,6 +200,12 @@ export default function CalendarScreen() {
 
   const handleSelectEvent = useCallback(
     (event: { id: string; isSynced?: boolean }) => {
+      // A subscribed event opens the read-only detail, never the editor.
+      if (isExternalCalendarEvent(event)) {
+        selectExternalEvent(event)
+        router.push('/event/external')
+        return
+      }
       if (event.isSynced) return // Can't edit synced events
       router.push(`/event/${event.id}`)
     },

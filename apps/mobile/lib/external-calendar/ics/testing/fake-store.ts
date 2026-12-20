@@ -1,4 +1,5 @@
 /** An in-memory store with the shape the refresher and the provider read, for tests that need no database. */
+import { EVENT_COLOR_OPTIONS } from '../../../event-colors'
 import type { IcsSubscription } from '../types'
 
 export interface FakeCache {
@@ -12,7 +13,7 @@ export function makeSub(over: Partial<IcsSubscription> = {}): IcsSubscription {
     household_id: 'h1',
     url: 'https://example.com/private/SECRETTOKEN/basic.ics',
     name: 'Team',
-    color: '#4F46E5',
+    color: EVENT_COLOR_OPTIONS[0].value,
     memberIds: [],
     enabled: true,
     etag: null,

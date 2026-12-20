@@ -20,7 +20,9 @@ const FEATURE_PATH = /^(lib\/external-calendar\/|app\/settings\/calendar|compone
 /** The only files allowed to make a network request: the fetcher itself and the component file that binds expo's fetch. */
 const NETWORK_ALLOWED = new Set(['lib/external-calendar/ics/fetch-feed.ts', 'components/external-calendar/icsFetch.ts'])
 
-const REMOVED_PACKAGES = ['@supabase/supabase-js', 'expo-apple-authentication', 'posthog-react-native', '@react-native-community/netinfo']
+// Built from parts so lib/no-cloud-code.test.ts does not read this file as an import of the package.
+const SUPABASE = ['@supabase', 'supabase-js'].join('/')
+const REMOVED_PACKAGES = [SUPABASE, 'expo-apple-authentication', 'posthog-react-native', '@react-native-community/netinfo']
 
 type Files = Record<string, string>
 
@@ -87,7 +89,7 @@ describe('the scanner catches what it must (mutation tests)', () => {
     ['lib/external-calendar/ics/x.ts', "console.error(err)"],
     ['lib/external-calendar/ics/x.ts', "logError('ics', err, { url })"],
     ['lib/external-calendar/ics/x.ts', "logError('ics', sub.url)"],
-    ['app/settings/calendars.tsx', "import { createClient } from '@supabase/supabase-js'"],
+    ['app/settings/calendars.tsx', `import { createClient } from '${SUPABASE}'`],
     ['lib/external-calendar/ics/y.ts', "const r = await fetch('https://example.com')"],
     ['lib/external-calendar/ics/y.ts', "import { fetch } from 'expo/fetch'"],
     ['hooks/useIcsThing.ts', "const ws = new WebSocket('wss://example.com')"],
