@@ -1,0 +1,161 @@
+# Kroger grocery cart on the iPad app (Labs, bring your own credentials)
+
+Status: draft. Issues: closes #91, #92, #93; refs #90 (the spike, which needs a real Kroger developer app and so cannot be closed from code).
+
+## Goal
+
+From a shopping list in OpenSlate (apps/mobile), the user can search Kroger products for each unchecked item, confirm one product and a quantity per item, and add the confirmed items to their own Kroger cart. The app never checks out and never sends anything the user has not confirmed. The feature is a Labs feature, off by default, and it uses credentials that the user registers themselves at developer.kroger.com. There is no backend: the app talks to Kroger directly from the device.
+
+## Phase A: what Kroger's published terms and docs say
+
+All quotes were read from the live pages on 2026-12-19. The developer portal is a client-rendered site, so the pages were read through a page reader rather than a raw download.
+
+### A1. PKCE and the client secret
+
+- PKCE is supported. The Customer authentication guide says: "For browser-based and native applications, implement the Authorization Code flow with PKCE." The authorize request takes `code_challenge` and `code_challenge_method=S256`, and the token request takes `code_verifier`. Source: https://developer.kroger.com/documentation/public/security/customer
+- The client secret is still sent on the token exchange. The documented token request carries `Authorization: Basic {{base64(CLIENT_ID:CLIENT_SECRET)}}`, and the guide says: "If your application is a confidential client, continue to authenticate it with the authorization header shown above. PKCE adds the `code_verifier` requirement to the token exchange; it does not replace the authorization code itself." The page does not show a way to leave the secret out, and Kroger issues every registered app a secret (https://developer.kroger.com/documentation/support/website-help/applications). Conclusion: treat the secret as mandatory for the exchange. This is why the feature is bring your own credentials: a secret shipped inside a public app would be shared by everyone, and Kroger's terms forbid that (see A3).
+- Refresh: the same guide shows `grant_type=refresh_token&refresh_token=...` with no Authorization header in the example, while Kroger's authorization tutorial sends Basic on every token call (https://developer.kroger.com/documentation/public/security/auth-tutorial). The app sends Basic with the client id and secret on refresh too. This is unverified against a live app and is on the manual checklist.
+- Token lifetimes: "Access tokens are valid for 1800 seconds (30 minutes)" and refresh tokens "are valid for 15,768,000 seconds (6 months)". The OAuth guide adds that refresh tokens "become invalid once they are used", and the refresh response "issues both a new access and refresh token". So every refresh must store the new refresh token before anything else happens, and two refreshes must never run at once. Sources: https://developer.kroger.com/support/faq and https://developer.kroger.com/documentation/public/security/guides-oauth
+
+### A2. Redirect URI (custom scheme or https)
+
+- Not documented either way. The docs only show examples: "`https://your-app.com/callback` or `http://localhost:8000/callback`" (https://developer.kroger.com/support/faq), and the registration form field is named "Web Redirect URL" (https://developer.kroger.com/documentation/support/website-help/applications). The authorize call fails with `redirect_uri did not match the registered redirect_uri` when the value differs from what was registered, so matching is exact.
+- Whether Kroger's registration form accepts `skylite://kroger/callback` cannot be learned without registering an app, which needs the owner's login. That is the spike (#90). It is on the manual checklist as step 1, and it blocks everything else on a real device.
+- Design: the app opens the authorize URL with `ASWebAuthenticationSession` (through expo-web-browser's `openAuthSessionAsync`) and the callback scheme `skylite`. That needs no backend and no associated-domains entitlement. The redirect URI is `skylite://kroger/callback`.
+- If Kroger rejects a custom scheme, there is still a backend-free fallback: a static page on GitHub Pages (https) that forwards its query string to `skylite://kroger/callback`. The authorization code would then appear in the static host's request log, so the PKCE verifier and the client secret remain what protect it. That fallback is deferred. It is not built in this PR.
+
+### A3. Do the terms allow this approach
+
+The terms are the Terms of Service (https://developer.kroger.com/terms, last modified April 9, 2019), the Acceptable Use of Public APIs page (https://developer.kroger.com/documentation/public/getting-started/acceptable-use) and the Branding Guidelines (https://developer.kroger.com/documentation/public/getting-started/branding). The FAQ states these three are required: "we require that you adhere to the following terms and guidelines: Terms or Service, API Acceptable Use, Branding Guidelines".
+
+Allowed or neutral for this design:
+
+- Each person registers their own app. Terms 4b: "Developer credentials ... are intended to be used by you and identify your API Client. You will keep your credentials confidential and make reasonable efforts to prevent and discourage other API Clients from using your credentials. Developer credentials may not be embedded in open source projects." OpenSlate is open source, so the app must not ship any Kroger credentials, and it does not: the user pastes their own. Each household is then its own API client, using its own credentials, on its own device. Nothing is sublicensed (4a.1) and no credentials are shared.
+- Storing the credentials on the device is not forbidden. The guidance is "You should never share your credentials with anyone or store them in a place that can be accessed by anyone but the application owner" (OAuth guide). The iOS Keychain, readable only by the app on that device, in this-device-only mode, is that kind of place. The credentials never enter a backup file.
+- Adding items to the cart is the documented use of the Cart API: "Adding an item to a customer's cart." Checkout is out of the app: "To allow the customer to checkout, you must redirect them to the Kroger site (`www.kroger.com` or `www.kroger.com/checkout`)."
+- Third-party apps are expected to ship an end-user privacy policy that says what is shared with Kroger (Terms 3d). PRIVACY.md and docs/privacy-policy.md get that.
+
+Rules that shape the design (these are why some of issue #93 changes):
+
+- "Adding items to a customer's cart without their knowledge" is prohibited, and so is "Tracking, sharing, or storing data derived from items added to a customer's cart" and "Tracking, sharing, or storing data derived from customer searches or frequently viewed products." Issue #93 asks for the last choice per item to be remembered. A remembered choice is stored data derived from items added to the cart, so it is not persisted. The choice is kept in memory for the current visit only and is dropped when the app goes to the background or the send finishes. The Cart API page also allows "Temporarily storing or caching data for displaying items added to a cart. All data should be terminated when a user closes the application, site, or browser." A persistent "remember my choice" would need Kroger's written consent and is deferred. This is the one deliberate deviation from #93.
+- "Tracking, sharing, or storing data about the location of a customer" is prohibited. The ZIP code the user types is held in memory only and is never saved. What is saved is the store the user picked (its `locationId`, name and address line, exactly as Kroger returned them), because the Products API needs a `locationId` to return prices. The user can clear it with Disconnect. The owner should confirm that they read a chosen store as a retail location rather than the customer's own location. The conservative alternative is to pick the store on every visit; that is a one-line change and is noted under deferred work.
+- Product and location data must be shown "exactly as it is returned from the server. For example, don't shorten or alter product descriptions." Descriptions wrap and are never truncated. Prices, names and sizes are not reformatted beyond showing the number as a price. The app may omit parts it does not need. Product images: "All images should be displayed in their original form" (no cropping, filters or overlays), so the image uses `contentFit="contain"` with nothing drawn over it. Image caching is memory only.
+- "Systematically scraping or gathering response data to create a database" and bots are prohibited. The app makes one search per unchecked item, only when the user opens the send screen and taps Search, and never in the background.
+- Comparing prices with other retailers is prohibited. The app does not.
+- "Remove, obscure, or alter any Kroger terms of service" and "Manipulating product data": ranking the top three only reorders and filters the items Kroger returned. It does not change any value.
+- Branding: the app uses text only and no Kroger logo. "When using the Add to Cart API, always make it clear to users which cart they're adding items to": the confirm step names the store and says "your Kroger cart". The user's registered app name "Cannot have Kroger anywhere in the name" (Branding Guidelines and the registration form); the setup steps below give a name.
+- Terms 3d and 3b: the app keeps a privacy policy that lists what Kroger receives, and protects user information with reasonable measures.
+- Terms 2c: "You will only access (or attempt to access) an API by the means described in the documentation of that API." The app calls only the documented endpoints below.
+
+Verdict: the approach is allowed. Nothing in the terms forbids a user registering their own app and using its credentials in their own copy of an app, provided the app does not embed credentials, does not persist cart or search derived data, and shows Kroger data unchanged. Phase B proceeds with the changes above.
+
+### A4. Scopes, rate limits, environments
+
+- Scopes: `product.compact` for the Products API and `cart.basic:write` for the Cart API ("if you make a request to the Public Cart API, you must include the `cart.basic:write` scope in the token request"). The cart scope cannot be used with `client_credentials`: `scope cart.basic:write cannot be used for grant_type client_credentials`. `profile.full` and the Identity API are not needed, and the app does not request them: storing a profile id is prohibited. The app's Kroger registration must select the Cart, Products and Locations public APIs; the scopes follow from that ("your client credentials are assigned the appropriate OAuth2 Scopes").
+- Rate limits per registered app, per day: Products 10,000, Cart 5,000, Locations 1,600 per endpoint, and "If you receive a `429` response from an API, you have reached the daily rate limit." A household uses its own app, so the limits are per household. The app searches once per item (at most 50 items per visit) and shows a plain message on 429.
+- Environments: production is `https://api.kroger.com/v1/` and certification is `https://api-ce.kroger.com/v1/`. Credentials are locked to the environment chosen at registration. "At this time, user accounts are not available in the certification environment", so the Cart API can only be tested in production. The app uses production only and the certification host is not allowed anywhere.
+- Endpoints used (all documented):
+  - `GET /v1/connect/oauth2/authorize` (in the system browser session), `POST /v1/connect/oauth2/token` (authorization_code, refresh_token, client_credentials).
+  - `GET /v1/locations?filter.zipCode.near=ZIP&filter.limit=10`, then the location fields `locationId`, `name`, `chain`, `address`.
+  - `GET /v1/products?filter.term=...&filter.locationId=...&filter.limit=10`; fields `productId`, `upc`, `description`, `brand`, `images[].sizes[].url`, `items[0].size`, `items[0].price.regular|promo`, `items[0].inventory.stockLevel`, `items[0].fulfillment`.
+  - `PUT /v1/cart/add` with `{ "items": [{ "upc": "...", "quantity": 1, "modality": "PICKUP" }] }`, answering `204 No Content`.
+- Locations and Products are documented with "ClientContext" authorization, so the app gets a short-lived `client_credentials` token (scope `product.compact`, kept in memory only) for those two calls and uses the customer token only for the cart. Whether Locations needs a scope is not stated; step 4 of the manual checklist verifies it.
+
+## Requirements
+
+Each requirement has acceptance criteria. Test files are under apps/mobile and the names are filled in as they are written.
+
+### R1. Labs toggle, off by default (issue #92)
+- A device preference `labs.kroger` (kv, not in backups) is off by default.
+- While off: no Grocery store row in More, no Kroger button on a list, no network request, and the Grocery store route redirects back.
+- Settings > Labs has one switch for it and a short note that list item names are sent to Kroger when it is on.
+- Tests: lib/grocery/kroger/labs.test.ts.
+
+### R2. PKCE and state (issue #91)
+- The verifier is 64 characters from the RFC 7636 alphabet, from a CSPRNG. The challenge is base64url(SHA-256(verifier)) with no padding. State is 32 random characters. Matches the RFC 7636 appendix B vector.
+- Tests: lib/grocery/kroger/pkce.test.ts.
+
+### R3. OAuth flow (issue #91)
+- The authorize URL has `response_type=code`, `client_id`, `redirect_uri=skylite://kroger/callback`, `scope=product.compact cart.basic:write`, `state`, `code_challenge`, `code_challenge_method=S256`.
+- The callback is accepted only when its state matches and it carries a `code`. A user cancel, an `error` parameter, a missing or wrong state, and a replayed callback are errors and nothing is stored.
+- The token exchange is a POST to `https://api.kroger.com/v1/connect/oauth2/token`, form encoded, with Basic auth and `code_verifier`. The result is stored in SecureStore with its expiry time.
+- Tests: lib/grocery/kroger/oauth.test.ts.
+
+### R4. Credentials and tokens only in SecureStore (issue #92)
+- `SECURE_KEYS` gains the client id, client secret, access token, refresh token and expiry. They use `WHEN_UNLOCKED_THIS_DEVICE_ONLY`, so they are not in iCloud or device backups.
+- Erase all and restore delete them (the existing `clearSecureKeys` loop, proven by a test), and they are not in any backup file or kv key.
+- The store the user picked is a kv key that is not in `BACKUP_KV_KEYS`.
+- Tests: lib/db/kv.test.ts additions, lib/grocery/kroger/storage.test.ts, lib/db/backup.test.ts additions.
+
+### R5. Refresh (issue #91)
+- A token is refreshed when it expires within 60 seconds, and once after a 401, then the request is retried once. A second 401 is an error that says to reconnect.
+- Refresh calls are single flight, so two requests share one refresh. The new refresh token is stored before the retry. A refresh that is rejected (`invalid_grant`) disconnects: the tokens are removed and the app asks the user to connect again.
+- Tests: lib/grocery/kroger/client.test.ts.
+
+### R6. Network allowance and no leaks (issue #91)
+- Only `https://api.kroger.com/` is requested. No redirects are followed, no cookies, a 15 second timeout, https only, and the certification host is refused.
+- A static test in lib/no-cloud-code.test.ts fails if `api.kroger.com` appears in any source file other than lib/grocery/kroger/client.ts and oauth.ts, and fails if any other `kroger.com` host appears outside lib/grocery/kroger/links.ts and image-url.ts (the cart link and the product image check). It also fails if lib/grocery/kroger/ imports a removed cloud package, and has mutation tests like the existing ones.
+- Tokens, secrets and authorization codes are never logged and never put in an error message or a URL that is logged. Tests feed a secret through every failing path and check that the thrown messages and logger calls do not contain it.
+- Tests: lib/no-cloud-code.test.ts, lib/grocery/kroger/client.test.ts, lib/grocery/kroger/no-leak.test.ts.
+
+### R7. Store choice (issue #92)
+- The user enters a 5 digit ZIP, sees up to 10 Kroger-family stores exactly as returned (name, address), and taps one. The ZIP is not saved. The chosen store is saved locally.
+- Tests: lib/grocery/kroger/client.test.ts (locations), lib/grocery/kroger/store.test.ts.
+
+### R8. Product search and ranking (issue #91)
+- One search per unchecked item with `filter.term` (at most 8 words, at least 3 characters; a shorter item is shown as "too short to search" so the user can edit the words) and `filter.locationId`. Results are ranked and the top three kept: more words from the item that appear in the description or brand first, then available (not `TEMPORARILY_OUT_OF_STOCK`) over unavailable, then has a price, then Kroger's own order. Nothing about a product is changed.
+- Tests: lib/grocery/kroger/match.test.ts, lib/grocery/kroger/client.test.ts (products).
+
+### R9. Confirm each item and quantity (issue #93)
+- For each unchecked item the user sees up to three products with image, name, brand, size and price, taps one to include it (none is included until tapped, so nothing is sent by default) and sets a quantity from 1 up to the product's maximum order quantity (or 99).
+- A choice made earlier in the same visit is pre-highlighted but still not included until tapped. It is kept in memory only (see A3), is dropped when the app goes to the background and after a send, and is never written to SQLite, kv, SecureStore or a file.
+- Tests: lib/grocery/kroger/send-state.test.ts, lib/grocery/kroger/session.test.ts.
+
+### R10. Send to cart (issue #93)
+- The button reads "Add N to Kroger cart", N being the included items, and is disabled at zero. Tapping it shows a confirmation that names the store and says it is the user's Kroger cart. Only after "Add" does the app call `PUT /v1/cart/add`, once, with the chosen `upc` and `quantity` and a modality chosen on the screen (Pickup or Delivery, default Pickup).
+- On `204` it shows "Added N items" and a button that opens https://www.kroger.com/cart (iOS opens the Kroger app for that link when it is installed). The app never calls a checkout endpoint and never opens checkout.
+- Errors: 401 after one refresh asks to reconnect; 403 says the Kroger app is missing the cart permission; 429 says the daily limit was reached; others say Kroger could not be reached. Nothing is retried automatically after a successful 204.
+- Tests: lib/grocery/kroger/client.test.ts (cart), lib/grocery/kroger/send-state.test.ts.
+
+### R11. Settings > Grocery store (issue #92)
+- Fields: client id, client secret (secure text entry), a Save button, Connect, ZIP then Choose store, Disconnect. The screen shows the exact redirect URI to register. Every change is behind the admin PIN gate like other settings (`useAdminGate`, `requireAdminAccess`).
+- Disconnect deletes the tokens, the id and secret, and the saved store.
+- Tests: lib/grocery/kroger/settings-state.test.ts and a source test for the PIN gate in app/settings/grocery.tsx.
+
+### R12. Entry point on shopping lists only (issue #93)
+- A "Send to Kroger" button on a list whose type is shopping, only when Labs is on. If not connected or no store chosen it says what is missing and opens Settings > Grocery store.
+- Tests: lib/grocery/kroger/entry.test.ts (uses `isShoppingList`).
+
+### R13. Privacy and store copy
+- PRIVACY.md, docs/privacy-policy.md, apps/mobile/store/data-safety.md and the App Store and Play listing copy say: only when you turn on Kroger and tap Search, list item names (and the store id) are sent directly from the device to Kroger; your Kroger credentials stay in the iOS Keychain on the device, never in a backup; the app saves nothing from Kroger's answers.
+- Test: lib/grocery/kroger/privacy-docs.test.ts checks the docs mention it.
+
+### R14. Design rules
+- Theme tokens only (the colour-literal guard passes), 44 point targets (`MIN_TAP_TARGET`), VoiceOver labels on every control and image, `usePresented` for each new Modal, no truncated product text.
+- Tests: the existing guards plus lib/grocery/kroger/a11y-source.test.ts.
+
+## Test plan
+
+- Unit tests with sanitized fixtures shaped exactly like the documented examples (`lib/grocery/kroger/fixtures.ts`): token response, locations list, products list, cart 204 and the documented error bodies. No real token or id appears in any fixture.
+- Network is an injected `fetchImpl`, so no test touches the network.
+- `pnpm --filter @skylite/mobile test`, `typecheck` and `lint` pass, and CI runs `pnpm install --frozen-lockfile`.
+
+## Manual checklist (needs the owner)
+
+1. Create an app at developer.kroger.com with redirect URI `skylite://kroger/callback`. If the form refuses a non-https value, stop: the spike (#90) answer is "custom scheme rejected", and the GitHub Pages forwarder in the deferred list is the next step.
+2. In OpenSlate: More > Labs > turn on Kroger grocery cart. More > Grocery store: paste the client id and secret, Save, Connect, sign in with a Kroger account, allow, and see "Connected".
+3. Confirm after a force quit that the app is still connected, then wait 31 minutes and send a list to confirm the refresh works with Basic auth on refresh.
+4. Enter a ZIP, check that stores appear (this verifies the Locations call with the client credentials token), choose one.
+5. Open a shopping list, tap Send to Kroger, check matches show image, size and price with nothing cropped.
+6. Include two items, change a quantity, tap Add 2 to Kroger cart, confirm. Open https://www.kroger.com/cart through the button and see exactly those items.
+7. Disconnect, and check that Settings shows no id, secret or store, and that Send to Kroger asks to connect.
+8. Erase all data, and confirm no Kroger key is left (a fresh install shows an empty Grocery store screen).
+9. VoiceOver pass over the three screens, and the screensaver coming on while a Kroger sheet is up.
+
+## Deferred
+
+- Persistent "remember my last choice per item" (needs Kroger's written consent, see A3).
+- The https forwarder page, only if Kroger rejects a custom scheme.
+- Kroger logo in the Add to Cart button (allowed for non-monetized apps, skipped to avoid any appearance of endorsement).
+- Choosing the store on every visit instead of saving it (see A3).
+- An iPhone layout pass; this PR targets the iPad.
