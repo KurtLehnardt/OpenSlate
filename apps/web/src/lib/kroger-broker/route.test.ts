@@ -8,7 +8,7 @@ const MIDDLEWARE_FILE = join(import.meta.dirname, '../../middleware.ts')
 /** The middleware matcher as a regular expression, the way Next.js applies this pattern. */
 function matcher(): RegExp {
   const text = readFileSync(MIDDLEWARE_FILE, 'utf8')
-  const m = /matcher:\s*\[[\s\S]*?'([^']+)'/.exec(text)
+  const m = /matcher:\s*\[[\s\S]*?\n\s*'(\/[^']+)'/.exec(text)
   if (!m) throw new Error('matcher not found')
   return new RegExp(`^${m[1].replace(/\\\\/g, '\\')}$`)
 }
