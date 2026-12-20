@@ -12,6 +12,20 @@ describe('privacy documents cover the Kroger Labs feature', () => {
     expect(read('docs/privacy-policy.md')).toBe(policy)
   })
 
+  it('keeps what the Calendar sync change (#259) added, next to the Kroger text', () => {
+    expect(policy).toMatch(/\*\*Calendars\.\*\* Calendar data is read and written on this device only/)
+    expect(policy).toMatch(/- \[x\] Calendar sync with the iPad's own calendars/)
+    expect(policy).toMatch(/- \[ \] Calendar sync by network \(ICS subscriptions/)
+    expect(policy).toMatch(/- \[x\] Kroger \(Labs, bring your own credentials\)/)
+    expect(policy).toMatch(/\| 2026-12-12 \|[^\n]*videos/)
+    // The "not in this version" list names both the calendar subscriptions and the grocery providers beyond Kroger.
+    expect(policy).toMatch(/Calendar subscriptions by web address \(ICS/)
+    expect(policy).toMatch(/Grocery and delivery providers other than Kroger/)
+    const safety = read('apps/mobile/store/data-safety.md')
+    expect(safety).toMatch(/calendar subscriptions by web address \(ICS\)/)
+    expect(safety).toMatch(/grocery or delivery providers other than the Kroger Labs feature/)
+  })
+
   it('says list item names are sent to Kroger when the user turns it on and searches', () => {
     expect(policy).toMatch(/Kroger grocery cart \(Settings, Labs, off by default\)/)
     expect(policy).toMatch(/names of the unchecked items on that list/)

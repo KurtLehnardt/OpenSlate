@@ -1,6 +1,6 @@
 # Kroger grocery cart on the iPad app (Labs, bring your own credentials)
 
-Status: implemented, awaiting the owner's device checklist. Issues: closes #91, #92, #93; refs #90 (the spike, which needs a real Kroger developer app and so cannot be closed from code).
+Status: implemented, review fixes applied (see the table at the end), awaiting the owner's device checklist. Issues: closes #91, #92, #93; refs #90 (the spike, which needs a real Kroger developer app and so cannot be closed from code).
 
 ## Goal
 
@@ -38,7 +38,7 @@ Allowed or neutral for this design:
 Rules that shape the design (these are why some of issue #93 changes):
 
 - "Adding items to a customer's cart without their knowledge" is prohibited, and so is "Tracking, sharing, or storing data derived from items added to a customer's cart" and "Tracking, sharing, or storing data derived from customer searches or frequently viewed products." Issue #93 asks for the last choice per item to be remembered. A remembered choice is stored data derived from items added to the cart, so it is not persisted. The choice is kept in memory for the current visit only and is dropped when the app goes to the background or the send finishes. The Cart API page also allows "Temporarily storing or caching data for displaying items added to a cart. All data should be terminated when a user closes the application, site, or browser." A persistent "remember my choice" would need Kroger's written consent and is deferred. This is the one deliberate deviation from #93.
-- "Tracking, sharing, or storing data about the location of a customer" is prohibited. The ZIP code the user types is held in memory only and is never saved. What is saved is the store the user picked (its `locationId`, name and address line, exactly as Kroger returned them), because the Products API needs a `locationId` to return prices. The user can clear it with Disconnect. The owner should confirm that they read a chosen store as a retail location rather than the customer's own location. The conservative alternative is to pick the store on every visit; that is a one-line change and is noted under deferred work.
+- "Tracking, sharing, or storing data about the location of a customer" is prohibited. The ZIP code the user types is held in memory only and is never saved. What is saved is the store the user picked, as its `locationId` and name only (no street address, city, state or ZIP; the address is shown in the list of results while the user chooses and is then dropped), because the Products API needs a `locationId` to return prices. The user can clear it with Disconnect. The owner should confirm that they read a chosen store as a retail location rather than the customer's own location. The conservative alternative is to pick the store on every visit; that is a one-line change and is noted under deferred work.
 - Product and location data must be shown "exactly as it is returned from the server. For example, don't shorten or alter product descriptions." Descriptions wrap and are never truncated. Prices, names and sizes are not reformatted beyond showing the number as a price. The app may omit parts it does not need. Product images: "All images should be displayed in their original form" (no cropping, filters or overlays), so the image uses `contentFit="contain"` with nothing drawn over it. Image caching is memory only.
 - "Systematically scraping or gathering response data to create a database" and bots are prohibited. The app makes one search per unchecked item, only when the user opens the send screen and taps Search, and never in the background.
 - Comparing prices with other retailers is prohibited. The app does not.
@@ -68,6 +68,7 @@ Each requirement has acceptance criteria. Test files are under apps/mobile and t
 ### R1. Labs toggle, off by default (issue #92)
 - A device preference `labs.kroger` (kv, not in backups) is off by default.
 - While off: no Grocery store row in More, no Kroger button on a list, no network request, and the Grocery store route redirects back.
+- The switch is offered on iOS only. Turning it off asks "Also disconnect and remove your Kroger details?"; yes disconnects, clears the saved store and resets the client, no keeps the Grocery store row in More (and the screen open) while any Kroger detail is saved. With Labs off and nothing saved, the Grocery store screen leaves.
 - Settings > Labs has one switch for it and a short note that list item names are sent to Kroger when it is on.
 - Tests: store.test.ts ("Labs switch": off by default, on and off, any value but 1 is off), entry.test.ts ("is hidden while Labs is off").
 
@@ -83,24 +84,24 @@ Each requirement has acceptance criteria. Test files are under apps/mobile and t
 
 ### R4. Credentials and tokens only in SecureStore (issue #92)
 - `SECURE_KEYS` gains the client id, client secret, access token, refresh token and expiry. They use `WHEN_UNLOCKED_THIS_DEVICE_ONLY`, so they are not in iCloud or device backups.
-- Erase all and restore delete them (the existing `clearSecureKeys` loop, proven by a test), and they are not in any backup file or kv key.
-- The store the user picked is a kv key that is not in `BACKUP_KV_KEYS`.
+- Erase all and restore delete them (the existing `clearSecureKeys` loop, proven by a test), and they are not in any OpenSlate backup file or kv key. An iOS device backup includes the app's own data (the database), so the saved store (id and name) can be in one; the credentials and tokens cannot, because they are this-device-only Keychain items.
+- The store the user picked is a kv key that is not in `BACKUP_KV_KEYS`, so it is not in OpenSlate backup files.
 - Tests: storage.test.ts ("keeps the credentials and tokens only in the Keychain, this device only", "is wiped by clearSecureKeys", "has no Kroger value in the backup key list"). The existing loops over every `SECURE_KEYS` entry in lib/db/kv.test.ts and lib/db/backup.test.ts (restore, erase, and the exported text holding no key name) now cover the five Kroger keys.
 
 ### R5. Refresh (issue #91)
 - A token is refreshed when it expires within 60 seconds, and once after a 401, then the request is retried once. A second 401 is an error that says to reconnect.
-- Refresh calls are single flight, so two requests share one refresh. The new refresh token is stored before the retry. A refresh that is rejected (`invalid_grant`) disconnects: the tokens are removed and the app asks the user to connect again.
-- Tests: client.test.ts ("token refresh": 60 second margin, once after a 401, single flight, rejected refresh token disconnects).
+- Refresh calls are single flight, so two requests share one refresh. The new refresh token is stored before the retry. The refresh does not take a caller's abort signal and has its own 30 second timeout, because Kroger retires the old refresh token as soon as it issues the new one. If the answer has no `refresh_token`, the old one is kept (RFC 6749 section 6). A rejected refresh (`invalid_grant`) disconnects (the tokens are removed and the app asks the user to connect again) only if the refresh token on file is still the one that was used. A 401 from the token endpoint is reported as `unauthorized` and wipes nothing, because Basic auth on refresh is unverified until #90. A timeout wipes nothing. The app level `client_credentials` token is single flight too, so three parallel searches make one token request.
+- Tests: client.test.ts ("token refresh": 60 second margin, once after a 401, single flight, rejected refresh token disconnects; "token refresh: what survives a bad refresh": no refresh_token in the answer, refresh timeout, caller cancel, 401 from the token endpoint, invalid_grant for an older token; "app level token": three searches, one token request).
 
 ### R6. Network allowance and no leaks (issue #91)
 - Only `https://api.kroger.com/` is requested. No redirects are followed, no cookies, a 15 second timeout, https only, and the certification host is refused.
-- A static test in lib/no-cloud-code.test.ts fails if `api.kroger.com` appears in any source file other than lib/grocery/kroger/client.ts and oauth.ts, and fails if any other `kroger.com` host appears outside lib/grocery/kroger/links.ts and image-url.ts (the cart link and the product image check). It also fails if lib/grocery/kroger/ imports a removed cloud package, and has mutation tests like the existing ones.
+- A static test in lib/no-cloud-code.test.ts fails if `api.kroger.com` appears in any source file other than lib/grocery/kroger/oauth.ts (which owns the one origin constant; client.ts imports it), and fails if any other `kroger.com` host appears outside lib/grocery/kroger/links.ts and image-url.ts (the cart link and the product image check). Product pictures are the one kroger.com load that is not an API call: they are fetched by the image component from `*.kroger.com` hosts that image-url.ts allows (https only), and Kroger sees the device's IP address when one loads. The platform fetch is bound once in components/grocery/krogerRuntime.ts and is exported only after it is wrapped with the same origin check (`guardFetch`). The test also fails if lib/grocery/kroger/ imports a removed cloud package, and has mutation tests like the existing ones.
 - Tokens, secrets and authorization codes are never logged and never put in an error message or a URL that is logged. Tests feed a secret through every failing path and check that the thrown messages and logger calls do not contain it.
 - Tests: lib/no-cloud-code.test.ts ("the Kroger network allowance" and its mutation tests), http.test.ts (other hosts refused, timeout, cancel, no redirects or cookies), no-leak.test.ts.
 
 ### R7. Store choice (issue #92)
 - The user enters a 5 digit ZIP, sees up to 10 Kroger-family stores exactly as returned (name, address), and taps one. The ZIP is not saved. The chosen store is saved locally.
-- Tests: client.test.ts ("locations"), store.test.ts ("saves nothing but the four store fields"), settings-state.test.ts ("ZIP").
+- Tests: client.test.ts ("locations"), store.test.ts ("saves nothing but the id and the name", "drops an address that an earlier build saved"), settings-state.test.ts ("ZIP").
 
 ### R8. Product search and ranking (issue #91)
 - One search per unchecked item with `filter.term` (at most 8 words, at least 3 characters; a shorter item is shown as "too short to search" so the user can edit the words) and `filter.locationId`. Results are ranked and the top three kept: more words from the item that appear in the description or brand first, then available (not `TEMPORARILY_OUT_OF_STOCK`) over unavailable, then has a price, then Kroger's own order. Nothing about a product is changed.
@@ -109,22 +110,22 @@ Each requirement has acceptance criteria. Test files are under apps/mobile and t
 ### R9. Confirm each item and quantity (issue #93)
 - For each unchecked item the user sees up to three products with image, name, brand, size and price, taps one to include it (none is included until tapped, so nothing is sent by default) and sets a quantity from 1 up to the product's maximum order quantity (or 99).
 - A choice made earlier in the same visit is pre-highlighted but still not included until tapped. It is kept in memory only (see A3), is dropped when the app goes to the background and after a send, and is never written to SQLite, kv, SecureStore or a file.
-- Tests: send-state.test.ts ("confirming each item", "quantity"), session.test.ts ("never touches the database, the Keychain or the file system").
+- Tests: send-state.test.ts ("confirming each item", "quantity"), session.test.ts ("is dropped when the app leaves the foreground", "writes nothing to the database or the Keychain").
 
 ### R10. Send to cart (issue #93)
 - The button reads "Add N to Kroger cart", N being the included items, and is disabled at zero. Tapping it shows a confirmation that names the store and says it is the user's Kroger cart. Only after "Add" does the app call `PUT /v1/cart/add`, once, with the chosen `upc` and `quantity` and a modality chosen on the screen (Pickup or Delivery, default Pickup).
 - On `204` it shows "Added N items" and a button that opens https://www.kroger.com/cart (iOS opens the Kroger app for that link when it is installed). The app never calls a checkout endpoint and never opens checkout.
-- Errors: 401 after one refresh asks to reconnect; 403 says the Kroger app is missing the cart permission; 429 says the daily limit was reached; others say Kroger could not be reached. Nothing is retried automatically after a successful 204.
-- Tests: client.test.ts ("cart"), send-state.test.ts ("what is sent"), a11y-source.test.ts ("nothing is sent before the confirmation alert", "searching starts only from a button press").
+- Errors: 401 after one refresh asks to reconnect; 403 says the Kroger app is missing the cart permission; 429 says the daily limit was reached; others say Kroger could not be reached. Nothing is retried automatically after a successful 204. The cart add is additive, so a second add puts the items in the cart twice: only one confirmation can be open, only that confirmation can start a send, and the send phase is a pure state machine in send-state.ts. When a PUT times out, loses its connection or gets a 5xx, Kroger may have added the items: the screen says "Kroger may have added these items. Open your Kroger cart to check before trying again.", offers Open cart, and keeps Add disabled until the user taps "I checked my Kroger cart". A 400 on several lines offers "Send items one at a time" and marks the items Kroger refused. Merged quantities never pass the product's own maximum. The confirmation says: "Prices shown are for {store}; your Kroger cart uses the store set in your Kroger account."
+- Tests: client.test.ts ("cart"), send-state.test.ts ("what is sent"), send-flow.test.ts ("one confirmation and one send at a time", "a send whose outcome is unknown", "sending one at a time", "nothing happens before the user asks").
 
 ### R11. Settings > Grocery store (issue #92)
-- Fields: client id, client secret (secure text entry), a Save button, Connect, ZIP then Choose store, Disconnect. The screen shows the exact redirect URI to register. Every change is behind the admin PIN gate like other settings (`useAdminGate`, `requireAdminAccess`).
+- Fields: client id, client secret (secure text entry), a Save button, Connect, ZIP then Choose store, Disconnect. The screen shows the exact redirect URI to register. Every change is behind the admin PIN gate like other settings (`useAdminGate`, `requireAdminAccess`). The sign-in sheet registers with the screensaver presentation gate before it opens and releases it when it closes, cancels or fails (auth-session.ts), so keep-awake cannot hold the screen on all night.
 - Disconnect deletes the tokens, the id and secret, and the saved store.
 - Tests: settings-state.test.ts, connect.test.ts ("disconnect"), storage.test.ts ("clearTokens keeps the credentials; clearAll removes everything"), a11y-source.test.ts (PIN gate, secret field hidden).
 
 ### R12. Entry point on shopping lists only (issue #93)
 - A "Send to Kroger" button on a list whose type is shopping, only when Labs is on. If not connected or no store chosen it says what is missing and opens Settings > Grocery store.
-- Tests: entry.test.ts ("is hidden on to-do and other lists", "shows on shopping lists", "sends the user to setup"), a11y-source.test.ts ("the entry point is on shopping lists through decideEntry").
+- Tests: entry.test.ts ("is hidden on to-do and other lists", "shows on shopping lists", "sends the user to setup"), availability.test.ts ("the Send to Kroger button on a list", "turning Labs off").
 
 ### R13. Privacy and store copy
 - PRIVACY.md, docs/privacy-policy.md, apps/mobile/store/data-safety.md and the App Store and Play listing copy say: only when you turn on Kroger and tap Search, list item names (and the store id) are sent directly from the device to Kroger; your Kroger credentials stay in the iOS Keychain on the device, never in a backup; the app saves nothing from Kroger's answers.
@@ -159,6 +160,30 @@ Each requirement has acceptance criteria. Test files are under apps/mobile and t
 - Kroger logo in the Add to Cart button (allowed for non-monetized apps, skipped to avoid any appearance of endorsement).
 - Choosing the store on every visit instead of saving it (see A3).
 - An iPhone layout pass; this PR targets the iPad.
+
+## Review fixes
+
+Critic findings on PR #261 and where each was fixed. B1 is the rebase onto main (PR #259, Calendar sync); its resolution is in the privacy documents commit.
+
+| Finding | Commit | Test |
+| --- | --- | --- |
+| B1 PR conflicts with main in PRIVACY.md, docs/privacy-policy.md, data-safety.md | c976377 (rebased onto 9069f8a) | privacy-docs.test.ts ("keeps the docs copy identical", "keeps what the Calendar sync change (#259) added") |
+| B2 Sign-in sheet does not block the screensaver | 13390db | auth-session.test.ts (register before open, release on sign-in, cancel and error) |
+| B3 Duplicate cart adds | 6fc07bc | send-flow.test.ts (double confirm, unknown outcome keeps Add disabled, acknowledge); client.test.ts ("cart: when the outcome is unknown") |
+| N1 Labs off strands the secret and refresh token | 170620d | availability.test.ts ("turning Labs off") |
+| N2 Source-text tests replaced by behavioural tests | 8a3fe51, 6fc07bc, fdbabea | session.test.ts, no-leak.test.ts, send-flow.test.ts, oauth.test.ts (look-alike callbacks), client.test.ts (no refresh_token, refresh timeout), availability.test.ts (list button hidden with Labs off) |
+| N3 Refresh token loss | fdbabea | client.test.ts ("token refresh: what survives a bad refresh") |
+| N4 Store only id and name; backup wording | 45fec7e | store.test.ts, privacy-docs.test.ts |
+| N5 Confirm text names the price store and the account store | 6fc07bc | send-flow.test.ts ("the confirmation text") |
+| N6 Clamp merged quantities; one at a time on a 400 | 6fc07bc | send-flow.test.ts ("quantities when two items chose the same product", "sending one at a time") |
+| N7 Labs switch iOS only; Play listing | 170620d | availability.test.ts ("where the feature is offered") |
+| N9 Narrow the network guard; no raw fetch export | 8a3fe51 | no-cloud-code.test.ts (mutation test for client.ts), http.test.ts ("guardFetch") |
+| N10 Single flight app level token | fdbabea | client.test.ts ("app level token") |
+| N11 Exact callback path; dead @ check; random values import; data-safety item 8; R6 images; grocery settings redirect; loading row label | 8a3fe51, 170620d, 45fec7e, 8cb8bcb | oauth.test.ts, availability.test.ts ("a stale link ... leaves"), send-flow.test.ts ("the spinner row has a spoken label") |
+
+Open, not fixed here: N8, the owner's decision on whether the Add button should ask for the admin PIN.
+
+Known gaps: if the user leaves the send screen after an unknown outcome and comes back, the screen starts fresh and does not remember that a send may have gone through. The Basic-auth-on-refresh question stays open until the spike (#90).
 
 ## Status
 
