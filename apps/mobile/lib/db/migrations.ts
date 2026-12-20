@@ -14,7 +14,8 @@
  * is pinned the same way (v2-schema.json), as is v3 (v3-schema.json), in
  * migrations-v3.test.ts, v4 (v4-schema.json) in migrations-v4.test.ts, v5
  * (v5-schema.json) in migrations-v5.test.ts, v6 (v6-schema.json) in
- * migrations-v6.test.ts, and v7 (v7-schema.json) in migrations-v7.test.ts.
+ * migrations-v6.test.ts, v7 (v7-schema.json) in migrations-v7.test.ts, and v8
+ * (v8-schema.json) in migrations-v8.test.ts.
  *
  * Conventions (v1):
  *   - ids: TEXT uuid v4 (generated in JS by lib/utils generateId)
@@ -802,6 +803,67 @@ async function installV7Triggers(t: Driver): Promise<void> {
   await installSyncTriggers(t, 'task_completions')
 }
 
+/**
+ * v8: routines by time of day and chore scheduling (#245, #246; spec
+ * docs/specs/routines-and-chore-scheduling.md).
+ *
+ * tasks gains six columns and task_completions one, all added in place with
+ * ADD COLUMN, not a table rebuild: each is nullable or has a constant
+ * default, so SQLite only appends to the stored CREATE TABLE text. No row is
+ * copied, deleted or rewritten, no cascade fires, no updated_at is touched,
+ * nothing is logged and the step does not need fkOff. SQLite tests a new
+ * column's CHECK against every existing row while adding it; every existing
+ * row passes, because each new value is NULL or the default.
+ *
+ * tasks:
+ *   - time_block: NULL for a chore, 'morning' / 'afternoon' / 'evening' for a
+ *     routine in that block. The task type is derived from it, so a type and a
+ *     block can never disagree.
+ *   - due_date: 'YYYY-MM-DD'. A one-off chore's due day, or the first day
+ *     (anchor) of a repeating task. NULL keeps the pre-v8 behaviour (shown
+ *     every day), which is what every existing task gets.
+ *   - due_time: 'HH:mm' (00:00 to 23:59), household wall clock on the due day.
+ *   - end_date: 'YYYY-MM-DD', the last day (inclusive) a repeating task shows;
+ *     never before due_date when both are set.
+ *   - repeat_mode: 'schedule' (the recurrence column, as before) or
+ *     'completion' (every repeat_every_days days after the last completion).
+ *   - repeat_every_days: 1 to 365; required in 'completion' mode.
+ * task_completions:
+ *   - status: 'done' (every existing row, which is what it is) or 'skipped'
+ *     (skip for today). A skipped row must earn 0 stars, so a skip can never
+ *     add to a balance.
+ *
+ * The date and time CHECKs are shape checks (like meals.date); the app
+ * validates the values. An app build from before v8 still opens a v8
+ * database: it selects * and drops the unknown columns (rows.ts decodeRow),
+ * and its inserts leave them at their defaults.
+ */
+const HHMM_CHECK = (col: string) => `(${col} GLOB '[01][0-9]:[0-5][0-9]' OR ${col} GLOB '2[0-3]:[0-5][0-9]')`
+const V8 = `
+ALTER TABLE tasks ADD COLUMN time_block TEXT
+  CONSTRAINT tasks_time_block CHECK (time_block IS NULL OR time_block IN ('morning', 'afternoon', 'evening'));
+ALTER TABLE tasks ADD COLUMN due_date TEXT
+  CONSTRAINT tasks_due_date CHECK (due_date IS NULL OR due_date GLOB ${DATE_GLOB});
+ALTER TABLE tasks ADD COLUMN due_time TEXT
+  CONSTRAINT tasks_due_time CHECK (due_time IS NULL OR ${HHMM_CHECK('due_time')});
+ALTER TABLE tasks ADD COLUMN end_date TEXT
+  CONSTRAINT tasks_end_date CHECK (end_date IS NULL OR (end_date GLOB ${DATE_GLOB} AND (due_date IS NULL OR end_date >= due_date)));
+ALTER TABLE tasks ADD COLUMN repeat_mode TEXT NOT NULL DEFAULT 'schedule'
+  CONSTRAINT tasks_repeat_mode CHECK (repeat_mode IN ('schedule', 'completion'));
+ALTER TABLE tasks ADD COLUMN repeat_every_days INTEGER
+  CONSTRAINT tasks_repeat_every_days CHECK ((repeat_every_days IS NULL OR repeat_every_days BETWEEN 1 AND 365)
+    AND (repeat_mode = 'schedule' OR repeat_every_days IS NOT NULL));
+ALTER TABLE task_completions ADD COLUMN status TEXT NOT NULL DEFAULT 'done'
+  CONSTRAINT task_completions_status CHECK (status IN ('done', 'skipped') AND (status = 'done' OR stars_earned = 0));
+`
+
+async function installV8Triggers(t: Driver): Promise<void> {
+  // Both tables gained columns: regenerate their triggers so the no-op
+  // guards cover them.
+  await installSyncTriggers(t, 'tasks')
+  await installSyncTriggers(t, 'task_completions')
+}
+
 /** Ordered, append-only. */
 export const MIGRATIONS: readonly Migration[] = [
   { v: 1, name: 'initial', sql: V1, run: installV1Triggers },
@@ -811,6 +873,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { v: 5, name: 'photos', sql: V5, run: installV5Triggers },
   { v: 6, name: 'recipe_source_url', sql: V6, run: runV6 },
   { v: 7, name: 'completion_completed_by', sql: V7, run: installV7Triggers },
+  { v: 8, name: 'task_scheduling', sql: V8, run: installV8Triggers },
 ]
 
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v

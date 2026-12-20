@@ -15,12 +15,22 @@ import {
 } from './assignees'
 import type { TaskWithMembers, TasksRepo } from './types'
 
-const COLUMNS = 'id, household_id, assigned_member_id, title, description, category, recurrence, star_value, created_at, updated_at'
+const TASK_COLUMNS = [
+  'id', 'household_id', 'assigned_member_id', 'title', 'description', 'category', 'recurrence', 'star_value',
+  'created_at', 'updated_at', 'time_block', 'due_date', 'due_time', 'end_date', 'repeat_mode', 'repeat_every_days',
+] as const
+const COLUMNS = TASK_COLUMNS.join(', ')
 
 /** Columns create() and update() may write (id and created_at are handled apart). */
-const WRITABLE = ['household_id', 'assigned_member_id', 'title', 'description', 'category', 'recurrence', 'star_value'] as const
+const WRITABLE = [
+  'household_id', 'assigned_member_id', 'title', 'description', 'category', 'recurrence', 'star_value',
+  'time_block', 'due_date', 'due_time', 'end_date', 'repeat_mode', 'repeat_every_days',
+] as const
 
-const COMPLETION_COLUMNS = ['id', 'task_id', 'member_id', 'completed_at', 'stars_earned', 'created_at', 'updated_at', 'completed_by'] as const
+const COMPLETION_COLUMNS = ['id', 'task_id', 'member_id', 'completed_at', 'stars_earned', 'created_at', 'updated_at', 'completed_by', 'status'] as const
+
+/** Newest 'done' completion over the whole history (schema v8); skips never count. Alias `t`. */
+const LAST_DONE = `(SELECT max(x.completed_at) FROM task_completions x WHERE x.task_id = t.id AND x.status = 'done') AS last_done_at`
 
 /** The task's members as JSON (assignedMembersSql); the alias must be `t`. */
 const ASSIGNED = `${assignedMembersSql(A, 't')} AS assigned`
@@ -35,7 +45,9 @@ function withMembers(row: WithAssigned): TaskWithMembers {
   return { ...task, memberIds: decodeAssigned(assigned, task.assigned_member_id).map((m) => m.id) }
 }
 
-type JoinedRow = WithAssigned & { [K in (typeof COMPLETION_COLUMNS)[number] as `c_${K}`]: TaskCompletionRecord[K] | null }
+type JoinedRow = WithAssigned & { last_done_at: string | null } & {
+  [K in (typeof COMPLETION_COLUMNS)[number] as `c_${K}`]: TaskCompletionRecord[K] | null
+}
 
 function pick(input: object, keys: readonly string[]): [string[], (string | number | null)[]] {
   const cols: string[] = []
@@ -160,7 +172,7 @@ export function createTasksRepo(d: Driver): TasksRepo {
       params.push(householdId)
       if (memberId !== undefined) params.push(memberId, memberId)
       const rows = await d.all<JoinedRow>(
-        `SELECT ${COLUMNS.split(', ').map((c) => `t.${c}`).join(', ')}, ${ASSIGNED},
+        `SELECT ${TASK_COLUMNS.map((c) => `t.${c}`).join(', ')}, ${ASSIGNED}, ${LAST_DONE},
                 ${COMPLETION_COLUMNS.map((c) => `c.${c} AS c_${c}`).join(', ')}
            FROM tasks t
            LEFT JOIN task_completions c ON c.task_id = t.id${since === undefined ? '' : ' AND c.completed_at >= ?'}
@@ -168,15 +180,13 @@ export function createTasksRepo(d: Driver): TasksRepo {
           ORDER BY t.created_at DESC, t.id, c.completed_at DESC, c.id`,
         params
       )
-      const out: (TaskWithMembers & { completions: TaskCompletionRecord[] })[] = []
+      const out: (TaskWithMembers & { completions: TaskCompletionRecord[]; lastDoneAt: string | null })[] = []
       let current: (typeof out)[number] | undefined
       for (const row of rows) {
         if (!current || current.id !== row.id) {
-          const { id, household_id, assigned_member_id, title, description, category, recurrence, star_value, created_at, updated_at, assigned } = row
-          current = {
-            ...withMembers({ id, household_id, assigned_member_id, title, description, category, recurrence, star_value, created_at, updated_at, assigned }),
-            completions: [],
-          }
+          const task: Record<string, unknown> = { assigned: row.assigned }
+          for (const c of TASK_COLUMNS) task[c] = row[c]
+          current = { ...withMembers(task as unknown as WithAssigned), completions: [], lastDoneAt: row.last_done_at }
           out.push(current)
         }
         if (row.c_id !== null) {
@@ -189,6 +199,7 @@ export function createTasksRepo(d: Driver): TasksRepo {
             created_at: row.c_created_at!,
             updated_at: row.c_updated_at!,
             completed_by: row.c_completed_by,
+            status: row.c_status ?? 'done',
           })
         }
       }
@@ -204,6 +215,30 @@ export function createTasksRepo(d: Driver): TasksRepo {
       if (row) emit('task_completions')
       return row
     }) as TasksRepo['complete'],
+
+    async skip(taskId, memberId, opts) {
+      const row = await d.tx((t) =>
+        insertCompletion(t, taskId, memberId, {
+          completedAt: opts.skippedAt,
+          onceSinceIso: opts.onceSinceIso,
+          completedBy: opts.completedBy,
+          status: 'skipped',
+        })
+      )
+      if (row) emit('task_completions')
+      return row
+    },
+
+    async unskip(taskId, memberId, sinceIso) {
+      const since = normalizeInstant(sinceIso, 'sinceIso')
+      const { changes } = await d.run(
+        `DELETE FROM task_completions WHERE task_id = ? AND member_id = ? AND status = 'skipped' AND completed_at >= ?`,
+        [taskId, memberId, since]
+      )
+      if (changes === 0) return false
+      emit('task_completions')
+      return true
+    },
 
     async uncomplete(taskId, memberId, sinceIso) {
       const since = normalizeInstant(sinceIso, 'sinceIso')

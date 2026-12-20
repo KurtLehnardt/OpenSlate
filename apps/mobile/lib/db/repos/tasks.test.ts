@@ -422,3 +422,121 @@ describe('bus', () => {
     off()
   })
 })
+
+describe('schedule columns (schema v8)', () => {
+  it('creates and reads every scheduling field; defaults make a dateless chore', async () => {
+    const plain = await task('Plain')
+    expect(plain).toMatchObject({
+      time_block: null,
+      due_date: null,
+      due_time: null,
+      end_date: null,
+      repeat_mode: 'schedule',
+      repeat_every_days: null,
+    })
+    const routine = await task('Brush teeth', {
+      time_block: 'morning',
+      due_date: '2026-12-21',
+      recurrence: 'RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR',
+      end_date: '2027-06-30',
+    })
+    expect(await repos.tasks.get(routine.id)).toMatchObject({ time_block: 'morning', due_date: '2026-12-21', end_date: '2027-06-30' })
+    const listed = (await repos.tasks.listWithCompletions('h1')).find((t) => t.id === routine.id)!
+    expect(listed).toMatchObject({ time_block: 'morning', recurrence: 'RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', repeat_mode: 'schedule' })
+  })
+
+  it('update sets and clears them; the schema refuses inconsistent values', async () => {
+    const t = await task('Sheets')
+    expect(await repos.tasks.update(t.id, { due_date: '2026-12-20', due_time: '15:30', repeat_mode: 'completion', repeat_every_days: 14 })).toMatchObject({
+      due_date: '2026-12-20',
+      due_time: '15:30',
+      repeat_mode: 'completion',
+      repeat_every_days: 14,
+    })
+    await expect(repos.tasks.update(t.id, { end_date: '2026-12-01' })).rejects.toThrow(/CHECK/)
+    await expect(repos.tasks.update(t.id, { repeat_every_days: null })).rejects.toThrow(/CHECK/)
+    expect(await repos.tasks.update(t.id, { repeat_mode: 'schedule', repeat_every_days: null, due_time: null })).toMatchObject({
+      repeat_mode: 'schedule',
+      repeat_every_days: null,
+      due_time: null,
+    })
+  })
+
+  it('listWithCompletions carries the newest done completion over the whole history, never a skip', async () => {
+    const t = await task('Sheets', { star_value: 2 })
+    await repos.tasks.complete(t.id, 'ann', { completedAt: '2026-01-10T08:00:00.000Z' })
+    await repos.tasks.complete(t.id, 'bo', { completedAt: '2026-02-10T08:00:00.000Z' })
+    await repos.tasks.skip(t.id, 'ann', { onceSinceIso: '2026-03-01T00:00:00.000Z', skippedAt: '2026-03-01T08:00:00.000Z' })
+    const [row] = await repos.tasks.listWithCompletions('h1', { completionsSinceIso: '2026-03-01T00:00:00.000Z' })
+    expect(row.lastDoneAt).toBe('2026-02-10T08:00:00.000Z')
+    expect(row.completions.map((c) => [c.member_id, c.status])).toEqual([['ann', 'skipped']])
+    const [never] = await repos.tasks.listWithCompletions('h1', { memberId: 'nobody' }).then(async () => {
+      await task('Fresh')
+      return (await repos.tasks.listWithCompletions('h1')).filter((x) => x.title === 'Fresh')
+    })
+    expect(never.lastDoneAt).toBeNull()
+  })
+})
+
+describe('skip for today (schema v8)', () => {
+  const day = '2026-12-19T00:00:00.000Z'
+
+  it('records a skipped row with 0 stars whatever the task is worth, and who skipped it', async () => {
+    const t = await task('Vacuum', { star_value: 5 })
+    const s = await repos.tasks.skip(t.id, 'bo', { onceSinceIso: day, completedBy: 'ann', skippedAt: '2026-12-19T09:00:00.000Z' })
+    expect(s).toMatchObject({ task_id: t.id, member_id: 'bo', stars_earned: 0, status: 'skipped', completed_by: 'ann' })
+    expect((await repos.balances.forHousehold('h1')).find((b) => b.memberId === 'bo')).toMatchObject({ earned: 0, balance: 0 })
+    expect((await repos.taskCompletions.listForTask(t.id))[0].status).toBe('skipped')
+  })
+
+  it('one row per member and day: a skip after a completion (or a second skip) does nothing, and vice versa', async () => {
+    const t = await task('Vacuum', { star_value: 2 })
+    expect(await repos.tasks.complete(t.id, 'ann', { onceSinceIso: day, completedAt: '2026-12-19T08:00:00.000Z' })).not.toBeNull()
+    expect(await repos.tasks.skip(t.id, 'ann', { onceSinceIso: day, skippedAt: '2026-12-19T09:00:00.000Z' })).toBeNull()
+    expect(await repos.tasks.skip(t.id, 'bo', { onceSinceIso: day, skippedAt: '2026-12-19T09:00:00.000Z' })).not.toBeNull()
+    expect(await repos.tasks.skip(t.id, 'bo', { onceSinceIso: day, skippedAt: '2026-12-19T09:30:00.000Z' })).toBeNull()
+    expect(await repos.tasks.complete(t.id, 'bo', { onceSinceIso: day, completedAt: '2026-12-19T10:00:00.000Z' })).toBeNull()
+    expect((await repos.taskCompletions.listForTask(t.id)).length).toBe(2)
+  })
+
+  it('unskip removes only the skip, never a completion, and reports whether it removed anything', async () => {
+    const t = await task('Vacuum', { star_value: 2 })
+    await repos.tasks.complete(t.id, 'ann', { onceSinceIso: day, completedAt: '2026-12-19T08:00:00.000Z' })
+    await repos.tasks.skip(t.id, 'bo', { onceSinceIso: day, skippedAt: '2026-12-19T09:00:00.000Z' })
+    expect(await repos.tasks.unskip(t.id, 'ann', day)).toBe(false)
+    expect(await repos.tasks.unskip(t.id, 'bo', day)).toBe(true)
+    expect(await repos.tasks.unskip(t.id, 'bo', day)).toBe(false)
+    expect((await repos.taskCompletions.listForTask(t.id)).map((c) => [c.member_id, c.status])).toEqual([['ann', 'done']])
+    // after an undo the member can complete it after all
+    expect(await repos.tasks.complete(t.id, 'bo', { onceSinceIso: day, completedAt: '2026-12-19T11:00:00.000Z' })).not.toBeNull()
+  })
+
+  it('refuses a removed member or actor, and emits task_completions only when something changed', async () => {
+    const t = await task('Vacuum')
+    await db.run(`UPDATE members SET deleted_at = '2026-12-01T00:00:00.000Z' WHERE id = 'bo'`)
+    await expect(repos.tasks.skip(t.id, 'bo', { onceSinceIso: day })).rejects.toThrow(/Cannot complete/)
+    await expect(repos.tasks.skip(t.id, 'ann', { onceSinceIso: day, completedBy: 'bo' })).rejects.toThrow(/Cannot complete/)
+    const flush = () => new Promise((r) => setTimeout(r, 5))
+    await flush()
+    const seen: string[] = []
+    const off = subscribe((table) => seen.push(table))
+    try {
+      await repos.tasks.skip(t.id, 'ann', { onceSinceIso: day, skippedAt: '2026-12-19T09:00:00.000Z' })
+      await flush()
+      expect(seen).toEqual(['task_completions'])
+      seen.length = 0
+      // nothing to undo after the window: no emit
+      expect(await repos.tasks.unskip(t.id, 'ann', '2027-01-01T00:00:00.000Z')).toBe(false)
+      await flush()
+      expect(seen).toEqual([])
+    } finally {
+      off()
+    }
+  })
+
+  it('a completion status cannot be changed afterwards', async () => {
+    const t = await task('Vacuum')
+    const s = (await repos.tasks.skip(t.id, 'ann', { onceSinceIso: day, skippedAt: '2026-12-19T09:00:00.000Z' }))!
+    await expect(repos.taskCompletions.update(s.id, { status: 'done' })).rejects.toThrow(/status cannot be changed/)
+  })
+})

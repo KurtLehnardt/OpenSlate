@@ -1,11 +1,11 @@
 import type { Driver } from '../driver'
 import { emit } from '../bus'
-import type { TaskCompletionRecord } from '../rows'
+import type { CompletionStatus, TaskCompletionRecord } from '../rows'
 import { generateId } from '../../utils'
 import { toIsoUtc } from '../../wallclock'
 import type { TaskCompletionsRepo } from './types'
 
-const COLUMNS = 'id, task_id, member_id, completed_at, stars_earned, created_at, updated_at, completed_by'
+const COLUMNS = 'id, task_id, member_id, completed_at, stars_earned, created_at, updated_at, completed_by, status'
 
 const INSTANT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/
 
@@ -35,17 +35,24 @@ export function normalizeInstant(value: string, field: string): string {
  * acting member; null records nobody (no member picked on this device). A
  * given actor must be an active member of the task's household too, or the
  * insert is refused.
+ *
+ * `status` (schema v8): 'skipped' records a skip for today instead, with
+ * stars_earned 0 whatever the task is worth (the schema refuses anything
+ * else). `onceSinceIso` counts skips and completions alike: one row per
+ * member and household day.
  */
 export async function insertCompletion(
   d: Driver,
   taskId: string,
   memberId: string,
-  opts: { id?: string; completedAt?: string; onceSinceIso?: string; completedBy?: string | null } = {}
+  opts: { id?: string; completedAt?: string; onceSinceIso?: string; completedBy?: string | null; status?: CompletionStatus } = {}
 ): Promise<TaskCompletionRecord | null> {
   const id = opts.id ?? generateId()
   const completedAt = normalizeInstant(opts.completedAt ?? toIsoUtc(new Date()), 'completedAt')
   const once = opts.onceSinceIso === undefined ? undefined : normalizeInstant(opts.onceSinceIso, 'onceSinceIso')
   const actor = opts.completedBy === undefined ? memberId : opts.completedBy
+  const status: CompletionStatus = opts.status ?? 'done'
+  if (status !== 'done' && status !== 'skipped') throw new Error(`Unknown completion status ${JSON.stringify(status)}`)
   // a: the actor, joined like the member (active, same household); a NULL
   // actor joins nothing and is allowed, a named one must match.
   const usableFrom = `FROM tasks t
@@ -54,8 +61,8 @@ export async function insertCompletion(
       WHERE t.id = ? AND (? IS NULL OR a.id IS NOT NULL)`
   const usableParams = [memberId, actor, taskId, actor]
   const { changes } = await d.run(
-    `INSERT INTO task_completions (id, task_id, member_id, completed_at, stars_earned, completed_by)
-     SELECT ?, t.id, m.id, ?, t.star_value, a.id
+    `INSERT INTO task_completions (id, task_id, member_id, completed_at, stars_earned, completed_by, status)
+     SELECT ?, t.id, m.id, ?, ${status === 'skipped' ? '0' : 't.star_value'}, a.id, '${status}'
        ${usableFrom}${
         once === undefined
           ? ''
@@ -98,10 +105,12 @@ export function createTaskCompletionsRepo(d: Driver): TaskCompletionsRepo {
      * completion time, task_id only ever becomes null through deleting the
      * task, and member_id and completed_by are pinned (a different value
      * throws, the same value is a no-op): who earned it and who marked it
-     * done are the audit trail.
+     * done are the audit trail. status (v8) cannot change either: a skip
+     * that became a completion would have earned no stars.
      */
     async update(id, patch) {
       if (patch.stars_earned !== undefined) throw new Error('stars_earned cannot be set: it is snapshotted from the task')
+      if (patch.status !== undefined) throw new Error('status cannot be changed on an existing completion')
       if (patch.task_id !== undefined) throw new Error('task_id cannot be changed on an existing completion')
       if (patch.member_id !== undefined || patch.completed_by !== undefined) {
         const existing = await repo.get(id)

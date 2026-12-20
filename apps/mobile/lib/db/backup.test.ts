@@ -4,7 +4,15 @@ import type { BackupFile } from './backup'
 import type { Driver } from './driver'
 import { MIGRATIONS, SCHEMA_VERSION, runMigrations } from './migrations'
 import { openNodeDriver } from './testing/node-driver'
-import { buildShippedV1, buildShippedV2, buildShippedV3, buildShippedV4, buildShippedV5, buildShippedV6 } from './testing/v1-fixture'
+import {
+  buildShippedV1,
+  buildShippedV2,
+  buildShippedV3,
+  buildShippedV4,
+  buildShippedV5,
+  buildShippedV6,
+  buildShippedV7,
+} from './testing/v1-fixture'
 
 // The Keychain, as a Map. `stuck` keys survive deleteItemAsync without an
 // error, like expo-secure-store's iOS delete when SecItemDelete fails.
@@ -178,6 +186,16 @@ const isV4JoinTable = (t: string) => t === 'event_members' || t === 'task_member
 const isV5Table = (t: string) => t === 'albums' || t === 'media'
 /** Tables a shipped v1-v3 database does not have. */
 const isAfterV3 = (t: string) => isV4JoinTable(t) || isV5Table(t)
+
+/** What a pre-v8 task restores with (schema v8): a dateless chore with a schedule repeat. */
+const V8_TASK_DEFAULTS = {
+  time_block: null,
+  due_date: null,
+  due_time: null,
+  end_date: null,
+  repeat_mode: 'schedule',
+  repeat_every_days: null,
+} as const
 
 async function count(d: Driver, table: string): Promise<number> {
   return (await d.get<{ n: number }>(`SELECT count(*) AS n FROM "${table}"`))!.n
@@ -767,7 +785,8 @@ describe('schema v2 backups (pantry_items, events.meal_id)', () => {
       if (t === 'pantry_items' || isAfterV3(t)) continue
       const restored = await db.all<Record<string, unknown>>(`SELECT * FROM "${t}" ORDER BY rowid`)
       // v1 rows gain the later columns' defaults: an unlinked event (v2), a shopping list (v3),
-      // no recipe source link (v6), nobody recorded as marking a completion done (v7).
+      // no recipe source link (v6), nobody recorded as marking a completion done (v7), a dateless
+      // chore and a 'done' completion (v8).
       const expected =
         t === 'events'
           ? rows[t].map((r) => ({ ...(r as object), meal_id: null }))
@@ -776,8 +795,10 @@ describe('schema v2 backups (pantry_items, events.meal_id)', () => {
             : t === 'recipes'
               ? rows[t].map((r) => ({ ...(r as object), source_url: null }))
               : t === 'task_completions'
-                ? rows[t].map((r) => ({ ...(r as object), completed_by: null }))
-                : rows[t]
+                ? rows[t].map((r) => ({ ...(r as object), completed_by: null, status: 'done' }))
+                : t === 'tasks'
+                  ? rows[t].map((r) => ({ ...(r as object), ...V8_TASK_DEFAULTS }))
+                  : rows[t]
       expect(restored, t).toEqual(expected)
     }
     expect(await db.all('PRAGMA foreign_key_check')).toEqual([])
@@ -1130,8 +1151,10 @@ describe('schema v3 backups (lists.list_type)', () => {
           : t === 'recipes'
             ? rows[t].map((r) => ({ ...r, source_url: null })) // v6
             : t === 'task_completions'
-              ? rows[t].map((r) => ({ ...r, completed_by: null })) // v7
-              : rows[t]
+              ? rows[t].map((r) => ({ ...r, completed_by: null, status: 'done' })) // v7, v8
+              : t === 'tasks'
+                ? rows[t].map((r) => ({ ...r, ...V8_TASK_DEFAULTS })) // v8
+                : rows[t]
       expect(restored, t).toEqual(expected)
     }
     expect(await db.all('PRAGMA foreign_key_check')).toEqual([])
@@ -1982,12 +2005,12 @@ describe('schema v7 backups (task_completions.completed_by)', () => {
     }
   }
 
-  it('the backup format is 7: exports completed_by with every completion row', async () => {
+  it('the backup format is at least 7: exports completed_by with every completion row', async () => {
     await seedRich(db)
     await seedActors(db)
     const backup = await exportJson(db)
-    expect(SCHEMA_VERSION).toBe(7)
-    expect(backup.schemaVersion).toBe(7)
+    expect(SCHEMA_VERSION).toBeGreaterThanOrEqual(7)
+    expect(backup.schemaVersion).toBe(SCHEMA_VERSION)
     const byId = new Map(backup.tables.task_completions!.map((r) => [r.id, r.completed_by]))
     expect(Object.fromEntries(byId)).toEqual({ c1: 'm1', c2: 'm2', c3: 'm3' })
   })
@@ -2091,6 +2114,156 @@ describe('schema v7 backups (task_completions.completed_by)', () => {
   it('a v7 backup fails cleanly on an older app (a newer data version) and changes nothing', async () => {
     await seedRich(db)
     await seedActors(db)
+    const backup = await exportJson(db)
+    const newer = { ...backup, schemaVersion: SCHEMA_VERSION + 1 }
+    const before = await snapshot(db)
+    const err = await importBackup(db, JSON.stringify(newer)).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(BackupError)
+    expect((err as Error).message).toContain(`data version ${SCHEMA_VERSION + 1}; this app supports up to ${SCHEMA_VERSION}`)
+    expect(await snapshot(db)).toEqual(before)
+  })
+})
+
+describe('schema v8 backups (task scheduling and skips)', () => {
+  /** seedRich plus a morning routine, a scheduled chore, an after-completion chore and a skip. */
+  async function seedSchedules(d: Driver, prefix = ''): Promise<void> {
+    const id = (x: string) => `${prefix}${x}`
+    await d.run(
+      `UPDATE tasks SET time_block = 'morning', due_date = '2026-12-01', recurrence = 'RRULE:FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR',
+         end_date = '2027-06-30' WHERE id = ?`,
+      [id('t1')]
+    )
+    await d.run(`UPDATE tasks SET due_date = '2026-12-20', due_time = '15:30', repeat_mode = 'completion', repeat_every_days = 3 WHERE id = ?`, [
+      id('t2'),
+    ])
+    await d.run(
+      `INSERT INTO task_completions (id, task_id, member_id, stars_earned, status, completed_by) VALUES (?, ?, ?, 0, 'skipped', ?)`,
+      [id('s1'), id('t1'), id('m2'), id('m1')]
+    )
+  }
+
+  /** A backup written by a database at the shipped v7 schema. */
+  async function v7Backup(): Promise<Record<string, unknown>> {
+    const old = openNodeDriver()
+    try {
+      await buildShippedV7(old)
+      await seedRich(old)
+      const tables: Record<string, unknown[]> = {}
+      for (const t of BACKUP_TABLES) tables[t] = await old.all(`SELECT * FROM "${t}" ORDER BY rowid`)
+      tables.kv = await old.all(`SELECT key, value FROM kv WHERE key = 'current_member_id'`)
+      for (const r of tables.tasks as Record<string, unknown>[]) expect(r).not.toHaveProperty('due_date')
+      for (const r of tables.task_completions as Record<string, unknown>[]) expect(r).not.toHaveProperty('status')
+      return { format: BACKUP_FORMAT, schemaVersion: 7, appVersion: '1.7.0', exportedAt: '2026-12-12T00:00:00.000Z', tables }
+    } finally {
+      old.close()
+    }
+  }
+
+  it('the backup format is 8: exports every scheduling column and the completion status', async () => {
+    await seedRich(db)
+    await seedSchedules(db)
+    const backup = await exportJson(db)
+    expect(SCHEMA_VERSION).toBe(8)
+    expect(backup.schemaVersion).toBe(8)
+    const t1 = backup.tables.tasks!.find((r) => r.id === 't1')!
+    expect(t1).toMatchObject({ time_block: 'morning', due_date: '2026-12-01', end_date: '2027-06-30', repeat_mode: 'schedule' })
+    const t2 = backup.tables.tasks!.find((r) => r.id === 't2')!
+    expect(t2).toMatchObject({ due_time: '15:30', repeat_mode: 'completion', repeat_every_days: 3 })
+    expect(Object.fromEntries(backup.tables.task_completions!.map((r) => [r.id, r.status]))).toEqual({ c1: 'done', c2: 'done', s1: 'skipped' })
+  })
+
+  it('round-trips routines, dates, repeats and skips exactly, into a database with other data, and passes the pre-share check', async () => {
+    const { exportBackup, assertRestorable } = await import('./backup')
+    await seedRich(db)
+    await seedSchedules(db)
+    const before = await snapshot(db)
+    const exported = await exportBackup(db)
+    expect(exported).toMatchObject({ nulledReferences: 0, brokenReferences: [] })
+    const text = JSON.stringify(exported.backup)
+    await expect(assertRestorable(db, exported, text)).resolves.toBeUndefined()
+    const other = openNodeDriver()
+    try {
+      await runMigrations(other)
+      await seedRich(other, 'x-')
+      await seedSchedules(other, 'x-')
+      await importBackup(other, text)
+      expect(await snapshot(other)).toEqual(before)
+      expect(await other.all(`SELECT id, status, stars_earned, completed_by FROM task_completions WHERE id = 's1'`)).toEqual([
+        { id: 's1', status: 'skipped', stars_earned: 0, completed_by: 'm1' },
+      ])
+    } finally {
+      other.close()
+    }
+  })
+
+  it('carries the routine block boundaries (kv tasks.timeBlocks)', async () => {
+    await seedRich(db)
+    await kvSet(db, KV_KEYS.taskTimeBlocks, '{"afternoon":"11:30","evening":"18:00"}')
+    const backup = await exportJson(db)
+    expect(backup.tables.kv).toContainEqual({ key: 'tasks.timeBlocks', value: '{"afternoon":"11:30","evening":"18:00"}' })
+    await kvSet(db, KV_KEYS.taskTimeBlocks, '{"afternoon":"13:00","evening":"19:00"}')
+    await importBackup(db, JSON.stringify(backup))
+    expect(await kvGet(db, KV_KEYS.taskTimeBlocks)).toBe('{"afternoon":"11:30","evening":"18:00"}')
+  })
+
+  it('BACKUP_UPGRADES[8] gives every task the defaults and every completion "done", keeps values a row has, and tolerates odd input', () => {
+    expect(typeof BACKUP_UPGRADES[8]).toBe('function')
+    expect(BACKUP_UPGRADES[8]({})).toEqual({})
+    const odd = { tasks: 'junk', task_completions: 7 }
+    expect(BACKUP_UPGRADES[8](odd)).toEqual(odd)
+    expect(
+      BACKUP_UPGRADES[8]({
+        tasks: [{ id: 'a' }, { id: 'b', due_date: '2026-12-20', repeat_mode: 'completion' }, null],
+        task_completions: [{ id: 'c' }, { id: 'd', status: 'skipped' }, 'junk'],
+        members: [{ id: 'm1' }],
+      })
+    ).toEqual({
+      tasks: [{ id: 'a', ...V8_TASK_DEFAULTS }, { ...V8_TASK_DEFAULTS, id: 'b', due_date: '2026-12-20', repeat_mode: 'completion' }, null],
+      task_completions: [{ id: 'c', status: 'done' }, { id: 'd', status: 'skipped' }, 'junk'],
+      members: [{ id: 'm1' }],
+    })
+  })
+
+  it('restores a shipped v7 backup with every task a dateless chore and every completion done', async () => {
+    const backup = await v7Backup()
+    await seedRich(db, 'x-')
+    await seedSchedules(db, 'x-')
+    const { counts } = await importBackup(db, JSON.stringify(backup))
+    expect(counts.tasks).toBe(2)
+    expect(counts.task_completions).toBe(2)
+    expect(await db.all(`SELECT id, recurrence, time_block, due_date, due_time, end_date, repeat_mode, repeat_every_days FROM tasks ORDER BY id`)).toEqual([
+      { id: 't1', recurrence: 'daily', ...V8_TASK_DEFAULTS },
+      { id: 't2', recurrence: null, ...V8_TASK_DEFAULTS },
+    ])
+    expect(await db.all(`SELECT id, stars_earned, status FROM task_completions ORDER BY id`)).toEqual([
+      { id: 'c1', stars_earned: 3, status: 'done' },
+      { id: 'c2', stars_earned: 5, status: 'done' },
+    ])
+    expect(await db.all('PRAGMA foreign_key_check')).toEqual([])
+  })
+
+  it.each([
+    ['a due date that is not a real day', 'tasks', 't1', 'due_date', '2026-02-30', /invalid due date/],
+    ['an end date that is not a date', 'tasks', 't1', 'end_date', 'soon', /invalid end date/],
+    ['a due time out of range', 'tasks', 't1', 'due_time', '25:00', /invalid due time/],
+    ['an unknown time of day', 'tasks', 't1', 'time_block', 'night', /unknown time of day/],
+    ['an unknown repeat mode', 'tasks', 't1', 'repeat_mode', 'yearly', /unknown repeat mode/],
+    ['an end date before the due date', 'tasks', 't1', 'end_date', '2026-11-01', /CHECK/],
+    ['an unknown completion status', 'task_completions', 'c1', 'status', 'maybe', /unknown status/],
+    ['a skip that earned stars', 'task_completions', 'c1', 'status', 'skipped', /CHECK/],
+  ])('refuses %s and changes nothing', async (_label, table, rowId, col, value, message) => {
+    await seedRich(db)
+    await seedSchedules(db)
+    const backup = await exportJson(db)
+    ;((backup.tables as Record<string, Record<string, unknown>[]>)[table].find((r) => r.id === rowId) as Record<string, unknown>)[col] = value
+    const before = await snapshot(db)
+    await expect(importBackup(db, JSON.stringify(backup))).rejects.toThrow(message)
+    expect(await snapshot(db)).toEqual(before)
+  })
+
+  it('a v8 backup fails cleanly on an older app (a newer data version) and changes nothing', async () => {
+    await seedRich(db)
+    await seedSchedules(db)
     const backup = await exportJson(db)
     const newer = { ...backup, schemaVersion: SCHEMA_VERSION + 1 }
     const before = await snapshot(db)

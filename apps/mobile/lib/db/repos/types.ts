@@ -311,12 +311,15 @@ export interface TasksRepo extends CrudRepo<TaskWithMembers, TaskCreate> {
    * desc) attached, in one query. `completionsSinceIso` (UTC ISO) limits the
    * attached completions to completed_at >= it (e.g. today's, for a daily
    * chore board); every task is returned either way. `memberId` keeps only
-   * tasks that member is in.
+   * tasks that member is in. `lastDoneAt` (schema v8) is the newest
+   * completed_at of a 'done' row over the task's whole history (skips never
+   * count), whatever `completionsSinceIso` is: the anchor of "repeat after
+   * completion" and of one-off chores (lib/task-schedule.ts).
    */
   listWithCompletions(
     householdId: string,
     opts?: { completionsSinceIso?: string; memberId?: string }
-  ): Promise<(TaskWithMembers & { completions: TaskCompletionRecord[] })[]>
+  ): Promise<(TaskWithMembers & { completions: TaskCompletionRecord[]; lastDoneAt: string | null })[]>
   /**
    * Record a completion. stars_earned is always the task's CURRENT
    * star_value, read in the same statement (INSERT ... SELECT star_value FROM
@@ -346,6 +349,20 @@ export interface TasksRepo extends CrudRepo<TaskWithMembers, TaskCreate> {
   ): Promise<TaskCompletionRecord | null>
   /** Remove a member's most recent completion of the task inside the given window. */
   uncomplete(taskId: string, memberId: string, sinceIso: string): Promise<boolean>
+  /**
+   * Skip for today (schema v8): a task_completions row with status 'skipped'
+   * and stars_earned 0, for `memberId`. The same rules as complete with
+   * `onceSinceIso`: one row (done or skipped) per member since that instant,
+   * resolved null when there already is one; the member (and a named
+   * `completedBy`, who skipped it) must be active members of the household.
+   */
+  skip(
+    taskId: string,
+    memberId: string,
+    opts: { onceSinceIso: string; completedBy?: string | null; skippedAt?: string }
+  ): Promise<TaskCompletionRecord | null>
+  /** Undo a skip: removes the member's skipped rows since `sinceIso`, never a completion. */
+  unskip(taskId: string, memberId: string, sinceIso: string): Promise<boolean>
 }
 
 /**

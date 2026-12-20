@@ -8,8 +8,8 @@
  *
  * Rows are the raw SQLite rows (booleans as 0/1, JSON columns as TEXT), so a
  * restore writes back exactly what was read. schemaVersion is the backup's
- * format number: the schema version that wrote it (7 since
- * task_completions.completed_by). An older backup is upgraded step by step
+ * format number: the schema version that wrote it (8 since the task
+ * scheduling columns and task_completions.status). An older backup is upgraded step by step
  * (BACKUP_UPGRADES); a newer one is refused before anything is changed.
  *
  * What is NOT in a backup:
@@ -38,10 +38,11 @@
  *     an erase both wipe SECURE_KEYS, so the PIN has to be set again.
  *   - Device-specific kv keys. Only BACKUP_KV_KEYS (current_member_id, the
  *     "who am I" choice, so a restored iPad opens as the same person, and
- *     time_format, the 12-hour / 24-hour / Automatic choice, and sleep.settings,
- *     the sleep mode weekdays, dim clock and last times; the times in use are household columns, and
+ *     time_format, the 12-hour / 24-hour / Automatic choice, sleep.settings,
+ *     the sleep mode weekdays, dim clock and last times (the times in use are household columns),
  *     calendar.device.selected / .members / .target, the device calendars shown in the app, their
- *     member mapping and the default calendar for new events) are
+ *     member mapping and the default calendar for new events, and tasks.timeBlocks, where the
+ *     routine blocks start) are
  *     exported or restored. device_id (sync identity of THIS device),
  *     secure_reset_done / secure_reset_pending (THIS Keychain's state),
  *     last_backup_at (when THIS device last backed up) and backgrounded_at
@@ -74,6 +75,8 @@ import { isDateKey, pantryNameKey } from '../pantry-key'
 import { INGREDIENT_KEY_VERSION } from '@skylite/shared'
 import { foldDuplicates, type PantryFields } from './pantry-keys'
 import { isListType } from '../list-types'
+import { isTimeBlock } from '../time-blocks'
+import { parseHHmm } from '../screensaver/sleep-window'
 import { MAX_CAPTION_CHARS, MAX_MEDIA_ITEMS, isIsoUtc, isMediaType, isSafeMediaFileName } from '../media'
 import { generateId } from '../utils'
 import { emitAll } from './bus'
@@ -110,6 +113,7 @@ export const BACKUP_KV_KEYS = [
   KV_KEYS.deviceCalendarSelected,
   KV_KEYS.deviceCalendarMembers,
   KV_KEYS.deviceCalendarTarget,
+  KV_KEYS.taskTimeBlocks,
 ] as const
 
 /** Upper bound on the backup text the importer will parse (characters). */
@@ -212,6 +216,47 @@ export const BACKUP_UPGRADES: Readonly<Record<number, (tables: Record<string, un
   // recorded, so every completion restores with NULL: no guess, exactly what
   // the v7 migration leaves on an upgraded device.
   7: (tables) => withCompletedByNull(tables),
+  // v8 added the task scheduling columns (time_block, due_date, due_time,
+  // end_date, repeat_mode, repeat_every_days) and task_completions.status. A
+  // v1-v7 backup has none of them: every task restores as a chore with no
+  // date and a schedule repeat, and every completion as 'done', exactly what
+  // the v8 migration leaves on an upgraded device.
+  8: (tables) => withTaskSchedulingDefaults(tables),
+}
+
+/** The v8 defaults, written only where a row lacks the column. */
+const V8_TASK_DEFAULTS: Readonly<Record<string, string | null>> = {
+  time_block: null,
+  due_date: null,
+  due_time: null,
+  end_date: null,
+  repeat_mode: 'schedule',
+  repeat_every_days: null,
+}
+
+/**
+ * The v8 upgrade: every task row gets the scheduling columns it lacks, at the
+ * migration's defaults, and every completion row its status, 'done'. Every
+ * row, not only some (validateBackup requires one shape per table); a value a
+ * row already has (a hand edit) is kept. Rows are only read when they have
+ * the expected shape; anything else is left for validateBackup.
+ */
+function withTaskSchedulingDefaults(tables: Record<string, unknown>): Record<string, unknown> {
+  const out = { ...tables }
+  if (Array.isArray(tables.tasks)) {
+    out.tasks = tables.tasks.map((row: unknown) => {
+      if (!isPlainObject(row)) return row
+      const next = { ...row }
+      for (const [col, value] of Object.entries(V8_TASK_DEFAULTS)) if (!has(next, col)) next[col] = value
+      return next
+    })
+  }
+  if (Array.isArray(tables.task_completions)) {
+    out.task_completions = tables.task_completions.map((row: unknown) =>
+      !isPlainObject(row) || has(row, 'status') ? row : { ...row, status: 'done' }
+    )
+  }
+  return out
 }
 
 /**
@@ -581,6 +626,21 @@ function checkSemantics(table: string, row: BackupRow): void {
       throw damaged(`a recipe source link is longer than ${MAX_SOURCE_URL_CHARS} characters`)
     }
     if (!isStorableSourceUrl(row.source_url)) throw damaged('a recipe has an invalid source link')
+  }
+  if (table === 'tasks') {
+    // Schema v8. The SQL CHECKs only test the shape (a date GLOB admits
+    // 2026-13-45); these give a clear message and refuse impossible values.
+    for (const col of ['due_date', 'end_date'] as const) {
+      if (has(row, col) && row[col] !== null && !isDateKey(row[col])) throw damaged(`a task has an invalid ${col === 'due_date' ? 'due date' : 'end date'}`)
+    }
+    if (has(row, 'due_time') && row.due_time !== null && parseHHmm(row.due_time) === null) throw damaged('a task has an invalid due time')
+    if (has(row, 'time_block') && row.time_block !== null && !isTimeBlock(row.time_block)) throw damaged('a task has an unknown time of day')
+    if (has(row, 'repeat_mode') && row.repeat_mode !== 'schedule' && row.repeat_mode !== 'completion') {
+      throw damaged('a task has an unknown repeat mode')
+    }
+  }
+  if (table === 'task_completions' && has(row, 'status') && row.status !== 'done' && row.status !== 'skipped') {
+    throw damaged('a completion has an unknown status')
   }
   if (table === 'lists' && has(row, 'list_type') && !isListType(row.list_type)) {
     throw damaged('a list has an unknown type')

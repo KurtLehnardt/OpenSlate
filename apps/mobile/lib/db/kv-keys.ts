@@ -79,6 +79,12 @@ export const KV_KEYS = {
    */
   deviceCalendarTarget: 'calendar.device.target',
   /**
+   * Where the routine blocks start: JSON { afternoon: 'HH:mm', evening: 'HH:mm' }
+   * (lib/time-blocks.ts; morning starts at midnight). In BACKUP_KV_KEYS, so a
+   * restored iPad keeps the household's boundaries. Absent means the defaults.
+   */
+  taskTimeBlocks: 'tasks.timeBlocks',
+  /**
    * Set while Erase all data still owes the deletion of its files (photos,
    * cached backup copies): JSON { at: erase time ISO, attempts }, written
    * INSIDE the erase transaction (lib/db/backup.ts eraseAll) and cleared once
