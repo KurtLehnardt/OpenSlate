@@ -21,6 +21,8 @@ import MonthView from '../../../components/calendar/MonthView'
 import WeekView from '../../../components/calendar/WeekView'
 import DayView from '../../../components/calendar/DayView'
 import ScheduleView from '../../../components/calendar/ScheduleView'
+import { useWeather } from '../../../hooks/useWeather'
+import { WeatherChip } from '../../../components/weather/WeatherChip'
 import MemberFilterBar from '../../../components/calendar/MemberFilterBar'
 import { effectiveSelection, filterEvents, filterSummary, toggleActiveMember } from '../../../lib/calendar-filter'
 import EventForm from '../../../components/events/EventForm'
@@ -83,6 +85,7 @@ export default function CalendarScreen() {
   const { breakpoint: bp } = useBreakpoint()
   const [calendarWidth, onCalendarLayout] = useLayoutWidth()
 
+  const weather = useWeather()
   const [viewType, setViewType] = useState<CalendarViewType>('month')
   const [selectedDate, setSelectedDate] = useState(new Date())
   const [currentMonth, setCurrentMonth] = useState(new Date())
@@ -308,6 +311,7 @@ export default function CalendarScreen() {
           </TouchableOpacity>
         ))}
       </View>
+      <WeatherChip />
       </View>
 
       {/* Member filter chips: All plus each active member; several can be on. */}
@@ -366,6 +370,7 @@ export default function CalendarScreen() {
             onCreateAtTime={handleCreateAtTime}
             currentWeekStart={currentWeekStart}
             onWeekChange={handleWeekChange}
+            forecast={weather.settings.enabled ? weather.days : undefined}
           />
         )}
         {viewType === 'day' && (
@@ -450,14 +455,17 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     backgroundColor: colors.surface,
   },
   viewSwitcherBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingRight: 12,
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
   viewSwitcher: {
     flexDirection: 'row',
-    width: '100%',
+    flex: 1,
     maxWidth: 480,
-    alignSelf: 'center',
     paddingHorizontal: 12,
     paddingVertical: 8,
     gap: 4,

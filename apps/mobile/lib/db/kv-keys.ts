@@ -118,6 +118,17 @@ export const KV_KEYS = {
    * preference; not in BACKUP_KV_KEYS.
    */
   krogerStore: 'grocery.kroger.store',
+  /**
+   * Settings > Weather: JSON { enabled, unit, place } where place is { name, lat, lon } with the
+   * coordinates rounded to 2 decimals (lib/weather/settings.ts). Absent means off. In BACKUP_KV_KEYS;
+   * a restored value is parsed defensively when read.
+   */
+  weatherSettings: 'weather.settings',
+  /**
+   * The last forecast: JSON { fetchedAt, lat, lon, unit, days } (lib/weather/cache.ts). Device
+   * state, shown when offline; not in BACKUP_KV_KEYS.
+   */
+  weatherCache: 'weather.cache',
 } as const
 
 export type KvKey = (typeof KV_KEYS)[keyof typeof KV_KEYS]

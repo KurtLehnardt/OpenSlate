@@ -46,7 +46,7 @@ Fetching
 
 - R8. The only network calls are `GET https://api.open-meteo.com/v1/forecast` and `GET https://geocoding-api.open-meteo.com/v1/search`. The request carries only the rounded coordinates (or the search text) and fixed parameters. No device or household identifier is sent.
 - R9. Requests use the existing hardened pieces: https only, the origin checked against an allow-list of those two hosts, no redirects followed, no cookies, a 15 second timeout that covers the body, a 256 KB body cap, and a JSON content type. Failures become fixed messages that never contain the request.
-- R10. The forecast is refreshed when the app comes to the foreground if the cache is older than 1 hour, and at most once an hour while the app stays open. There are no background tasks. With weather off or no place chosen there is no timer and no request.
+- R10. The forecast is refreshed when the app comes to the foreground if the cache is older than 1 hour, and, while the app stays open, a check every 30 minutes that asks Open-Meteo only if the cache is over an hour old (so a request happens at most about once an hour). There are no background tasks. With weather off or no place chosen there is no timer and no request.
 - R11. Offline or failed: the last cached forecast stays on screen with "Updated <time>" in the user's time format, and nothing else changes. With no cache the chip is hidden. A failure is silent on the calendar and shown as plain text in the sheet.
 
 Display
@@ -54,7 +54,7 @@ Display
 - R12. A weather chip in the calendar header row shows today's icon and "high/low" in the chosen unit. It is hidden when weather is off, when no place is chosen, or when there is no forecast at all. Tapping it opens a forecast sheet. The sheet lists 7 days (weekday, icon, short condition, high and low), then "Updated <time>", then the attribution link "Weather data by Open-Meteo.com" (CC BY 4.0).
 - R13. The week view shows each day's icon in its day header when a forecast covers that day. The month view is not changed (see Deferred).
 - R14. Icons come from the already installed Ionicons set, mapped from WMO weather codes by one pure table. Unknown codes map to a neutral cloud icon and the label "Unknown".
-- R15. Accessibility: the chip reads "Today, sunny, high 54, low 38" (condition and unit words in full), the sheet rows read "Tuesday, light rain, high 48, low 39", the chip and every row target is at least 44 pt, and decorative icons are hidden from VoiceOver.
+- R15. Accessibility: the chip reads "Today, sunny, high 54, low 38" (a negative number is read as "minus 3"), the sheet rows read "Tuesday, light rain, high 48, low 39", the chip and every row target is at least 44 pt, and decorative icons are hidden from VoiceOver.
 - R16. Design rules: theme tokens only (the colour-literal guard passes with no new allowlist entry), the sheet uses `usePresented`, times go through `useTimeFormat` (the time-format guard passes with no new allowlist entry), and the screensaver, sleep mode and idle timer are unaffected (a new sheet only blocks the screensaver while it is visible, like every modal).
 
 Guards and privacy
@@ -76,8 +76,8 @@ Unit tests (Vitest, run with `pnpm --filter @skylite/mobile test`):
 - `lib/weather/settings.test.ts`: defaults, round trip, rounding on save, malformed and hostile stored JSON, lat/lon range checks, and the backup key list.
 - `lib/weather/cache.test.ts`: round trip, mismatch of place or unit, staleness at the 1 hour boundary, future `fetchedAt`.
 - `lib/weather/client.test.ts`: exact URLs and parameters, host allow-list, refusal of other hosts and http, no redirect following, timeout, body cap, content type, status mapping, no secret or request text in errors.
-- `lib/weather/schedule.test.ts`: foreground refresh when stale, hourly timer only while active, nothing when disabled.
-- `lib/weather/a11y.test.ts`: the spoken labels for the chip and rows.
+- `lib/weather/refresh.test.ts`: nothing while off, no request while the cache is fresh and fits, a request when it is an hour old or for another place or unit, the old cache kept on failure, one request for two triggers, and a late answer dropped when the settings changed.
+- `lib/weather/labels.test.ts`: the spoken labels for the chip and rows, and which days show.
 - `lib/no-cloud-code.test.ts`: the Open-Meteo allowance and its mutation tests.
 - `lib/db/backup.test.ts` and a weather settings test: `weather.settings` travels with a backup and `weather.cache` does not.
 - `lib/weather/privacy-docs.test.ts`: the policy, data safety notes and listings say what R18 requires, and the two policy copies are byte-identical.
