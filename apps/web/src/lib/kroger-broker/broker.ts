@@ -20,7 +20,8 @@
  * - The log line is built from a fixed set of fields. Never a code, verifier, token, secret,
  *   header, address or body.
  * - A token answer is passed back only when its scope is a subset of ALLOWED_SCOPES, so the
- *   broker never hands out a token with more access than the iPad app asks for.
+ *   broker never hands out a token with more access than the iPad app asks for. A refresh answer
+ *   may leave the scope out (see grantedScopeAllowed); a code exchange answer may not.
  * - It uses its own Kroger app (KROGER_BROKER_CLIENT_ID and KROGER_BROKER_CLIENT_SECRET), never
  *   the web app's, because anyone holding a refresh token for the broker's client id can redeem it
  *   here without the secret.
@@ -120,6 +121,14 @@ export type Outcome =
   | 'upstream_scope'
   | 'upstream_unreachable'
 
+/**
+ * Which kind of rate limit key a request was counted under: its own address ('ip'), or a key that
+ * many callers share ('shared': every request on a self-hosted server, or a request on Vercel without
+ * a usable address). Logged in place of the key, so the owner can see when the per-client limit is
+ * really a limit for everyone.
+ */
+export type KeyKind = 'ip' | 'shared'
+
 /** The whole log line. Every field is a fixed word or a number. */
 export interface BrokerLogLine {
   event: 'kroger_token'
@@ -128,6 +137,7 @@ export interface BrokerLogLine {
   status: number
   upstreamStatus: number | null
   ms: number
+  key: KeyKind
 }
 
 export interface BrokerLimiter {
@@ -221,6 +231,14 @@ export function clientKeyFrom(headers: { get(name: string): string | null }, onV
   if (!onVercel) return 'self-hosted'
   const real = headers.get('x-real-ip')?.trim()
   return real ? rateKeyForAddress(real) : 'unknown'
+}
+
+/** The keys that clientKeyFrom and rateKeyForAddress give to every request without a usable address. */
+const SHARED_KEYS: ReadonlySet<string> = new Set(['self-hosted', 'unknown', 'invalid'])
+
+/** Whether a rate limit key is one client's address or a key many callers share. */
+export function keyKind(clientKey: string): KeyKind {
+  return SHARED_KEYS.has(clientKey) ? 'shared' : 'ip'
 }
 
 /**
@@ -326,16 +344,35 @@ export function scopeAllowed(scope: string | undefined): boolean {
   return names.length > 0 && names.every((n) => ALLOWED_SCOPES.has(n))
 }
 
-/** Only the token fields, each with the right type. Null without an access token. */
-export function tokenFields(text: string): TokenFields | null {
+/**
+ * Whether the scope in Kroger's token answer lets the broker pass the tokens back.
+ *
+ * A scope that is present must be a string naming at least one scope, every one in ALLOWED_SCOPES;
+ * an empty, malformed or wider scope is refused on both grants. A missing scope is accepted only on a
+ * refresh: RFC 6749 section 6 does not let a refresh widen the grant, and the code exchange that
+ * started it was already checked here. A code exchange answer without a scope is refused, because
+ * there is then nothing to check.
+ */
+export function grantedScopeAllowed(grant: Grant, answer: Record<string, unknown>): boolean {
+  if (!Object.prototype.hasOwnProperty.call(answer, 'scope')) return grant === 'refresh_token'
+  return typeof answer.scope === 'string' && scopeAllowed(answer.scope)
+}
+
+/** The answer as a plain JSON object, or null. */
+function jsonObject(text: string): Record<string, unknown> | null {
   let json: unknown
   try {
     json = JSON.parse(text)
   } catch {
     return null
   }
-  if (!json || typeof json !== 'object' || Array.isArray(json)) return null
-  const o = json as Record<string, unknown>
+  return json && typeof json === 'object' && !Array.isArray(json) ? (json as Record<string, unknown>) : null
+}
+
+/** Only the token fields, each with the right type. Null without an access token. */
+export function tokenFields(text: string): TokenFields | null {
+  const o = jsonObject(text)
+  if (!o) return null
   if (typeof o.access_token !== 'string' || o.access_token === '') return null
   const out: TokenFields = { access_token: o.access_token }
   if (typeof o.refresh_token === 'string' && o.refresh_token !== '') out.refresh_token = o.refresh_token
@@ -365,7 +402,7 @@ export async function handleTokenRequest(req: BrokerRequest, deps: BrokerDeps): 
   let grant: BrokerLogLine['grant'] = 'invalid'
   let upstreamStatus: number | null = null
   const done = (res: BrokerResponse, outcome: Outcome): BrokerResponse => {
-    deps.log({ event: 'kroger_token', grant, outcome, status: res.status, upstreamStatus, ms: Math.max(0, deps.now() - started) })
+    deps.log({ event: 'kroger_token', grant, outcome, status: res.status, upstreamStatus, ms: Math.max(0, deps.now() - started), key: keyKind(req.clientKey) })
     return res
   }
 
@@ -430,8 +467,8 @@ export async function handleTokenRequest(req: BrokerRequest, deps: BrokerDeps): 
   if (status >= 200 && status < 300) {
     const fields = tokenFields(text)
     if (!fields) return done(answer(502, { error: 'upstream_unavailable' }), 'upstream_unreadable')
-    // A token with a scope the app never asks for (or with no scope to check) is not passed back.
-    if (!scopeAllowed(fields.scope)) return done(answer(502, { error: 'upstream_unavailable' }), 'upstream_scope')
+    // A token with a scope the app never asks for (or, from a code exchange, with no scope to check) is not passed back.
+    if (!grantedScopeAllowed(parsed.grant, jsonObject(text) ?? {})) return done(answer(502, { error: 'upstream_unavailable' }), 'upstream_scope')
     return done(answer(200, fields), 'ok')
   }
   if (status === 400) {

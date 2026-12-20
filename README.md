@@ -28,6 +28,7 @@ This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-
   - [Web: wall display and kiosk tips](#web-wall-display-and-kiosk-tips)
   - [Web: troubleshooting](#web-troubleshooting)
   - [Web: security notes](#web-security-notes)
+  - [Web: self-hosting the Kroger token server](#web-self-hosting-the-kroger-token-server)
 - [Privacy policy](#privacy-policy)
 - [Getting Started](#getting-started)
 - [Learn More](#learn-more)
@@ -391,6 +392,15 @@ Never commit keys or `.env` files. The repo ignores `.env*` files except `.env.e
 The Supabase secret key (service role key) bypasses all database access rules. Use it only on the server, in the `SUPABASE_SERVICE_ROLE_KEY` variable. Never put it in a `NEXT_PUBLIC_` variable, in client code or in a screenshot. The publishable (anon) key is meant to be public.
 
 If a secret key was exposed, rotate it right away. In the Supabase dashboard, create a new secret key under Project Settings > API Keys and delete the old one (for the legacy keys, rotate the JWT secret). Then update `SUPABASE_SERVICE_ROLE_KEY` in Vercel and redeploy. Do the same for any exposed AI, Stripe or OAuth key in that provider's dashboard. If you change `CRON_SECRET`, update the vault value too.
+
+### Web: self-hosting the Kroger token server
+
+This applies only if you set `KROGER_BROKER_CLIENT_ID` and `KROGER_BROKER_CLIENT_SECRET` and run the web app somewhere other than Vercel (for example `next start` on your own server). The details are in [`docs/specs/kroger-token-broker.md`](docs/specs/kroger-token-broker.md).
+
+- Off Vercel, the token route (`/api/grocery/kroger/token`) trusts no forwarding header. A client can send any `x-real-ip` or `x-forwarded-for` it likes, so the route ignores them, and every request shares one rate limit key. The limit of 10 requests a minute and 60 an hour is then a limit for all your users together, and one caller can use it up for everyone. Each log line says `"key":"shared"` when this happens.
+- This is so even behind a proxy that sets the real address, such as `x-real-ip` from nginx's real IP module or `CF-Connecting-IP` from Cloudflare. The route does not read those headers off Vercel, because a client that reaches your server without going through the proxy could set them itself.
+- For per-client limits, rate-limit the path in the proxy instead (for example a Cloudflare rate limiting rule, or nginx `limit_req`), and make sure the server can be reached only through the proxy.
+- Do not set `VERCEL=1` yourself to make the route use `x-real-ip`. The route would then trust a header any client can send, unless your proxy always overwrites it, and without `VERCEL_ENV=production` the route answers 503.
 
 ## Privacy policy
 

@@ -212,11 +212,83 @@ describe('the Next.js route', () => {
     const off: number[] = []
     for (let i = 0; i < 11; i++) off.push((await post(mod.POST, `203.0.113.${i}`)).status)
     expect(off.filter((s) => s === 429)).toHaveLength(1)
-    // On Vercel: each address has its own limit.
+    // On Vercel (Production): each address has its own limit.
     vi.stubEnv('VERCEL', '1')
+    vi.stubEnv('VERCEL_ENV', 'production')
     mod = await load()
     const on: number[] = []
     for (let i = 0; i < 11; i++) on.push((await post(mod.POST, `203.0.113.${i}`)).status)
     expect(on).not.toContain(429)
+  })
+
+  describe('off on a Vercel deployment that is not Production', () => {
+    const body = { grant_type: 'refresh_token', refresh_token: 'refreshroute1' }
+    const post = (POST: (r: Request) => Promise<Response>) =>
+      POST(
+        new Request('https://example.test/api/grocery/kroger/token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-real-ip': '203.0.113.60' },
+          body: JSON.stringify(body),
+        })
+      )
+    const okFetch = () => vi.fn(async () => new Response(JSON.stringify({ access_token: 'at-route', scope: 'product.compact' }), { status: 200 }))
+
+    it.each([
+      ['Preview', '1', 'preview'],
+      ['Development', '1', 'development'],
+      ['VERCEL_ENV unset', '1', undefined],
+      ['VERCEL_ENV empty', '1', ''],
+      ['VERCEL_ENV whitespace', '1', '   '],
+      ['VERCEL with whitespace, Preview', ' 1 ', 'preview'],
+      ['a production look-alike', '1', 'production-preview'],
+    ])('answers 503 and contacts nobody: %s', async (_name, vercel, vercelEnv) => {
+      vi.stubEnv('KROGER_BROKER_CLIENT_ID', 'route-test-id')
+      vi.stubEnv('KROGER_BROKER_CLIENT_SECRET', 'route-test-secret')
+      vi.stubEnv('VERCEL', vercel)
+      vi.stubEnv('VERCEL_ENV', vercelEnv)
+      const fetchMock = okFetch()
+      vi.stubGlobal('fetch', fetchMock)
+      const { POST } = await load()
+      const res = await post(POST)
+      expect(res.status).toBe(503)
+      expect(await res.json()).toEqual({ error: 'not_configured' })
+      expect(fetchMock).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['Vercel Production', '1', 'production'],
+      ['Vercel Production with whitespace', ' 1 ', ' production '],
+      ['self-hosted (no VERCEL), whatever VERCEL_ENV says', undefined, 'preview'],
+      ['self-hosted with an empty VERCEL', '   ', undefined],
+    ])('works on %s', async (_name, vercel, vercelEnv) => {
+      vi.stubEnv('KROGER_BROKER_CLIENT_ID', 'route-test-id')
+      vi.stubEnv('KROGER_BROKER_CLIENT_SECRET', 'route-test-secret')
+      vi.stubEnv('VERCEL', vercel)
+      vi.stubEnv('VERCEL_ENV', vercelEnv)
+      const fetchMock = okFetch()
+      vi.stubGlobal('fetch', fetchMock)
+      const { POST } = await load()
+      expect((await post(POST)).status).toBe(200)
+      expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('treats whitespace-only credentials as unset, and sends trimmed ones', async () => {
+      vi.stubEnv('VERCEL', undefined)
+      vi.stubEnv('KROGER_BROKER_CLIENT_ID', '   ')
+      vi.stubEnv('KROGER_BROKER_CLIENT_SECRET', ' \n ')
+      let fetchMock = okFetch()
+      vi.stubGlobal('fetch', fetchMock)
+      let mod = await load()
+      expect((await post(mod.POST)).status).toBe(503)
+      expect(fetchMock).not.toHaveBeenCalled()
+      vi.stubEnv('KROGER_BROKER_CLIENT_ID', ' route-test-id ')
+      vi.stubEnv('KROGER_BROKER_CLIENT_SECRET', 'route-test-secret\n')
+      fetchMock = okFetch()
+      vi.stubGlobal('fetch', fetchMock)
+      mod = await load()
+      expect((await post(mod.POST)).status).toBe(200)
+      const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+      expect((init.headers as Record<string, string>).Authorization).toBe(`Basic ${Buffer.from('route-test-id:route-test-secret').toString('base64')}`)
+    })
   })
 })

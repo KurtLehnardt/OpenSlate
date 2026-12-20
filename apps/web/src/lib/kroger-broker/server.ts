@@ -6,6 +6,10 @@
  * never the web app's KROGER_CLIENT_ID and KROGER_CLIENT_SECRET. The broker makes its Kroger app's
  * refresh tokens redeemable without the secret, so it must not hold the credentials of the web
  * app's confidential client, and it must stay off (503) wherever only the web app's are set.
+ *
+ * On a Vercel deployment that is not Production (Preview or Development) the broker is off (503)
+ * whatever is set, so a variable scoped to the wrong environment cannot open a token server at a
+ * preview address.
  */
 import 'server-only'
 import {
@@ -37,9 +41,29 @@ function log(line: BrokerLogLine): void {
   console.info(JSON.stringify(line))
 }
 
+/** A variable's value with surrounding whitespace removed, or undefined when it is unset, empty or only whitespace. */
+function envValue(name: string): string | undefined {
+  const value = process.env[name]?.trim()
+  return value ? value : undefined
+}
+
+/** True when the server runs on Vercel (Vercel sets VERCEL=1 at build and run time). */
+function onVercel(): boolean {
+  return envValue('VERCEL') === '1'
+}
+
+/**
+ * The broker's credentials. None (so the route answers 503) on a Vercel deployment whose VERCEL_ENV
+ * is not 'production', including one where VERCEL_ENV is unset or empty.
+ */
+export function brokerEnv(): BrokerDeps['env'] {
+  if (onVercel() && envValue('VERCEL_ENV') !== 'production') return {}
+  return { clientId: envValue('KROGER_BROKER_CLIENT_ID'), clientSecret: envValue('KROGER_BROKER_CLIENT_SECRET') }
+}
+
 function deps(): BrokerDeps {
   return {
-    env: { clientId: process.env.KROGER_BROKER_CLIENT_ID, clientSecret: process.env.KROGER_BROKER_CLIENT_SECRET },
+    env: brokerEnv(),
     fetchImpl: upstreamFetch,
     limiter,
     log,
@@ -65,7 +89,7 @@ export async function handleTokenRoute(request: Request): Promise<Response> {
         method: request.method,
         contentType: request.headers.get('content-type'),
         forwardedProto: request.headers.get('x-forwarded-proto'),
-        clientKey: clientKeyFrom(request.headers, process.env.VERCEL === '1'),
+        clientKey: clientKeyFrom(request.headers, onVercel()),
         body,
       },
       deps()

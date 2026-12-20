@@ -6,6 +6,7 @@ import {
   REDIRECT_URI,
   UPSTREAM_TIMEOUT_MS,
   clientKeyFrom,
+  keyKind,
   rateKeyForAddress,
   createBrokerLimiter,
   handleTokenRequest,
@@ -336,9 +337,10 @@ describe('B4: scope limit', () => {
     ['a broader cart scope', 'cart.basic:rw'],
     ['a scope that only looks similar', 'product.compact.extra'],
     ['an empty scope', ''],
-    ['no scope at all', undefined],
     ['a scope that is not a string', ['product.compact']],
-  ])('refuses a 2xx answer with %s, and passes back no token', async (_name, scope) => {
+    ['a null scope', null],
+    ['a whitespace-only scope', '   '],
+  ])('refuses a 2xx answer with %s on either grant, and passes back no token', async (_name, scope) => {
     for (const body of [exchange, refresh]) {
       const { d, logs } = deps({}, upstream({ status: 200, text: answerWith(scope) }).fetchImpl)
       const res = await handleTokenRequest(req(body), d)
@@ -347,6 +349,22 @@ describe('B4: scope limit', () => {
       expect(JSON.stringify(res)).not.toContain(NEW_REFRESH)
       expect(logs[0]).toMatchObject({ outcome: 'upstream_scope', status: 502, upstreamStatus: 200 })
     }
+  })
+
+  it('refuses a code exchange answer with no scope at all, since there is nothing to check', async () => {
+    const { d, logs } = deps({}, upstream({ status: 200, text: answerWith(undefined) }).fetchImpl)
+    const res = await handleTokenRequest(req(exchange), d)
+    expect(res).toEqual({ status: 502, headers: expect.any(Object), body: { error: 'upstream_unavailable' } })
+    expect(JSON.stringify(res)).not.toContain(ACCESS)
+    expect(logs[0]).toMatchObject({ grant: 'authorization_code', outcome: 'upstream_scope', status: 502, upstreamStatus: 200 })
+  })
+
+  it('passes back a refresh answer with no scope (RFC 6749 section 6: a refresh cannot widen the grant)', async () => {
+    const { d, logs } = deps({}, upstream({ status: 200, text: answerWith(undefined) }).fetchImpl)
+    const res = await handleTokenRequest(req(refresh), d)
+    expect(res).toMatchObject({ status: 200, body: { access_token: ACCESS, refresh_token: NEW_REFRESH, expires_in: 1800 } })
+    expect(res.body).not.toHaveProperty('scope')
+    expect(logs[0]).toMatchObject({ grant: 'refresh_token', outcome: 'ok' })
   })
 })
 
@@ -529,8 +547,27 @@ describe('B7: no secrets in logs', () => {
     const { d, logs } = deps()
     await handleTokenRequest(req(exchange), d)
     expect(logs).toHaveLength(1)
-    expect(Object.keys(logs[0]).sort()).toEqual(['event', 'grant', 'ms', 'outcome', 'status', 'upstreamStatus'])
-    expect(logs[0]).toMatchObject({ event: 'kroger_token', grant: 'authorization_code', outcome: 'ok', status: 200, upstreamStatus: 200 })
+    expect(Object.keys(logs[0]).sort()).toEqual(['event', 'grant', 'key', 'ms', 'outcome', 'status', 'upstreamStatus'])
+    expect(logs[0]).toMatchObject({ event: 'kroger_token', grant: 'authorization_code', outcome: 'ok', status: 200, upstreamStatus: 200, key: 'ip' })
+  })
+
+  it("logs only whether the rate limit key was the caller's own address or a shared key, never the key", async () => {
+    const h = (o: Record<string, string>) => new Headers(o)
+    const cases: Array<[string, 'ip' | 'shared']> = [
+      [clientKeyFrom(h({ 'x-real-ip': '203.0.113.7' }), true), 'ip'],
+      [clientKeyFrom(h({ 'x-real-ip': '2001:db8:1:2::a' }), true), 'ip'],
+      [clientKeyFrom(h({}), true), 'shared'],
+      [clientKeyFrom(h({ 'x-real-ip': '2001:db8::1::2' }), true), 'shared'],
+      [clientKeyFrom(h({ 'x-real-ip': '203.0.113.7' }), false), 'shared'],
+    ]
+    for (const [clientKey, kind] of cases) {
+      expect(keyKind(clientKey)).toBe(kind)
+      const { d, logs } = deps()
+      await handleTokenRequest(req('{nope', { clientKey }), d)
+      expect(logs[0].key).toBe(kind)
+      expect(JSON.stringify(logs[0])).not.toContain('203.0.113.7')
+      expect(JSON.stringify(logs[0])).not.toContain('2001:db8')
+    }
   })
 
   it('never logs or answers with a code, verifier, token, secret or address on any path', async () => {
