@@ -14,6 +14,8 @@ import { KROGER_API_ORIGIN, clientCredentialsToken, refreshTokens, type KrogerCr
 import type { KrogerStorage } from './storage'
 
 export const REFRESH_MARGIN_MS = 60_000
+/** The shared token refresh has its own timeout, longer than a normal request, because it cannot be repeated safely. */
+export const REFRESH_TIMEOUT_MS = 30_000
 
 /** The store the app keeps: only its id and name. The address is never saved. */
 export interface KrogerStore {
@@ -38,6 +40,7 @@ export interface ClientDeps {
   storage: KrogerStorage
   now?: () => number
   timeoutMs?: number
+  refreshTimeoutMs?: number
 }
 
 export interface KrogerClient {
@@ -81,6 +84,7 @@ export function createKrogerClient(deps: ClientDeps): KrogerClient {
   const now = deps.now ?? Date.now
   let appToken: KrogerTokens | null = null
   let refreshing: Promise<KrogerTokens> | null = null
+  let appTokenRequest: Promise<KrogerTokens> | null = null
 
   const base = (signal?: AbortSignal) => ({
     fetchImpl: deps.fetchImpl,
@@ -95,23 +99,38 @@ export function createKrogerClient(deps: ClientDeps): KrogerClient {
     return creds
   }
 
-  /** One refresh at a time. The new refresh token is stored before anyone uses the new access token. */
-  function refresh(signal?: AbortSignal): Promise<KrogerTokens> {
+  /**
+   * One refresh at a time, shared by every caller. It does not take a caller's abort signal: one
+   * caller cancelling must not cancel the refresh for the others, and Kroger kills the old refresh
+   * token the moment the new one is issued, so the call has to be allowed to finish and be stored.
+   * It has its own, longer timeout.
+   */
+  function refresh(): Promise<KrogerTokens> {
     if (refreshing) return refreshing
     const run = (async () => {
       const current = await deps.storage.getTokens()
       if (!current) throw new KrogerHttpError('not_connected')
       const creds = await credentials()
+      const used = current.refreshToken ?? ''
       try {
-        const next = await refreshTokens(current.refreshToken ?? '', creds, { fetchImpl: deps.fetchImpl, now, signal, timeoutMs: deps.timeoutMs })
-        if (!next.refreshToken) throw new KrogerHttpError('bad_response')
-        await deps.storage.saveTokens({ ...next, refreshToken: next.refreshToken })
-        return next
+        const next = await refreshTokens(used, creds, { fetchImpl: deps.fetchImpl, now, timeoutMs: deps.refreshTimeoutMs ?? REFRESH_TIMEOUT_MS })
+        // RFC 6749 section 6: when the answer has no new refresh token, the old one stays valid.
+        const refreshToken = next.refreshToken ?? used
+        if (refreshToken === '') throw new KrogerHttpError('bad_response')
+        const saved = { ...next, refreshToken }
+        await deps.storage.saveTokens(saved)
+        return saved
       } catch (err) {
-        if (err instanceof KrogerHttpError && (err.code === 'invalid_grant' || err.code === 'unauthorized')) {
-          // The sign-in is dead; the user has to connect again.
-          await deps.storage.clearTokens()
-          throw new KrogerHttpError('invalid_grant')
+        // Only an invalid_grant for the refresh token still on file means the sign-in is dead. Another
+        // refresh may already have replaced it, and a 401 from the token endpoint may only be the way the
+        // credentials are sent (unverified until the spike, #90), so neither of those wipes anything.
+        if (err instanceof KrogerHttpError && err.code === 'invalid_grant') {
+          const now = await deps.storage.getTokens()
+          if (!now || now.refreshToken === used) {
+            await deps.storage.clearTokens()
+            throw new KrogerHttpError('invalid_grant')
+          }
+          throw new KrogerHttpError('unauthorized')
         }
         throw err
       }
@@ -124,16 +143,29 @@ export function createKrogerClient(deps: ClientDeps): KrogerClient {
     return run
   }
 
-  async function customerToken(signal?: AbortSignal): Promise<KrogerTokens> {
+  async function customerToken(): Promise<KrogerTokens> {
     const t = await deps.storage.getTokens()
     if (!t) throw new KrogerHttpError('not_connected')
-    return t.expiresAt - now() < REFRESH_MARGIN_MS ? refresh(signal) : t
+    return t.expiresAt - now() < REFRESH_MARGIN_MS ? refresh() : t
   }
 
-  async function appLevelToken(force: boolean, signal?: AbortSignal): Promise<KrogerTokens> {
-    if (!force && appToken && appToken.expiresAt - now() >= REFRESH_MARGIN_MS) return appToken
-    appToken = await clientCredentialsToken(await credentials(), { fetchImpl: deps.fetchImpl, now, signal, timeoutMs: deps.timeoutMs })
-    return appToken
+  /**
+   * The app level token for Locations and Products, in memory only. Searches run three at a time, so
+   * callers that find no usable token at the same moment share one token request.
+   */
+  function appLevelToken(force: boolean): Promise<KrogerTokens> {
+    if (!force && appToken && appToken.expiresAt - now() >= REFRESH_MARGIN_MS) return Promise.resolve(appToken)
+    if (appTokenRequest) return appTokenRequest
+    const run = (async () => {
+      appToken = await clientCredentialsToken(await credentials(), { fetchImpl: deps.fetchImpl, now, timeoutMs: deps.timeoutMs })
+      return appToken
+    })()
+    appTokenRequest = run
+    const clear = () => {
+      if (appTokenRequest === run) appTokenRequest = null
+    }
+    run.then(clear, clear)
+    return run
   }
 
   async function send(
@@ -144,7 +176,7 @@ export function createKrogerClient(deps: ClientDeps): KrogerClient {
     signal?: AbortSignal
   ): Promise<{ status: number; text: string }> {
     for (let attempt = 0; attempt < 2; attempt++) {
-      const token = kind === 'customer' ? await customerToken(signal) : await appLevelToken(attempt > 0, signal)
+      const token = kind === 'customer' ? await customerToken() : await appLevelToken(attempt > 0)
       let res: { status: number; text: string }
       try {
         res = await hardenedFetch(
@@ -168,7 +200,7 @@ export function createKrogerClient(deps: ClientDeps): KrogerClient {
         throw err
       }
       if (res.status === 401 && attempt === 0) {
-        if (kind === 'customer') await refresh(signal)
+        if (kind === 'customer') await refresh()
         continue
       }
       if (res.status < 200 || res.status >= 300) throw new KrogerHttpError(codeForStatus(res.status), res.status, method === 'PUT' && res.status >= 500)

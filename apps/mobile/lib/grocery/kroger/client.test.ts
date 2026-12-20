@@ -190,3 +190,120 @@ describe('cart: when the outcome is unknown', () => {
     await expect(client.searchProducts('milk', '01400376')).rejects.toMatchObject({ code: 'server', mayHaveApplied: false })
   })
 })
+
+describe('token refresh: what survives a bad refresh', () => {
+  const stale = { ...fresh, expiresAt: NOW + 1000 }
+
+  it('keeps the old refresh token when the answer has none (RFC 6749 section 6)', async () => {
+    const { mem, client } = setup([{ status: 200, body: { access_token: 'AT-2', expires_in: 1800, token_type: 'bearer' } }, { status: 204 }], stale)
+    await client.addToCart([{ upc: '1', quantity: 1 }], 'PICKUP')
+    expect(mem.peek().tokens?.accessToken).toBe('AT-2')
+    expect(mem.peek().tokens?.refreshToken).toBe('RT-1')
+  })
+
+  it('a refresh that takes too long is a timeout and wipes nothing', async () => {
+    const mem = memoryStorage({ creds, tokens: stale })
+    const client = createKrogerClient({ fetchImpl: () => new Promise(() => undefined), storage: mem.storage, now: () => NOW, refreshTimeoutMs: 20 })
+    await expect(client.addToCart([{ upc: '1', quantity: 1 }], 'PICKUP')).rejects.toMatchObject({ code: 'timeout' })
+    expect(mem.peek().tokens).toEqual(stale)
+  })
+
+  it('the caller cancelling does not cancel the shared refresh, which finishes and is stored', async () => {
+    const mem = memoryStorage({ creds, tokens: stale })
+    let seenSignal: AbortSignal | undefined
+    let release: (() => void) | undefined
+    const gate = new Promise<void>((r) => (release = r))
+    const client = createKrogerClient({
+      fetchImpl: async (url, init) => {
+        if (url.includes('/token')) {
+          seenSignal = init.signal
+          await gate
+          return { status: 200, text: async () => JSON.stringify(REFRESHED_TOKEN_RESPONSE) }
+        }
+        return { status: 204, text: async () => '' }
+      },
+      storage: mem.storage,
+      now: () => NOW,
+    })
+    const ctl = new AbortController()
+    const call = client.addToCart([{ upc: '1', quantity: 1 }], 'PICKUP', ctl.signal)
+    await new Promise((r) => setTimeout(r, 10))
+    ctl.abort()
+    expect(seenSignal?.aborted).toBe(false)
+    release?.()
+    await call.catch(() => undefined)
+    expect(mem.peek().tokens?.refreshToken).toBe('fake-refresh-token-dddd')
+  })
+
+  it('does not wipe the tokens when the token endpoint answers 401', async () => {
+    const { mem, client } = setup([{ status: 401, body: {} }], stale)
+    await expect(client.addToCart([{ upc: '1', quantity: 1 }], 'PICKUP')).rejects.toMatchObject({ code: 'unauthorized' })
+    expect(mem.peek().tokens).toEqual(stale)
+    expect(mem.writes).not.toContain('clearTokens')
+  })
+
+  it('wipes on invalid_grant when the refresh token on file is still the one that was used', async () => {
+    const { mem, client } = setup([{ status: 400, body: AUTH_ERROR_INVALID_GRANT }], stale)
+    await expect(client.addToCart([{ upc: '1', quantity: 1 }], 'PICKUP')).rejects.toMatchObject({ code: 'invalid_grant' })
+    expect(mem.peek().tokens).toBeNull()
+  })
+
+  it('does not wipe on invalid_grant when a newer refresh token was stored in the meantime', async () => {
+    const mem = memoryStorage({ creds, tokens: stale })
+    const newer = { accessToken: 'AT-9', refreshToken: 'RT-9', expiresAt: NOW + 600_000 }
+    const client = createKrogerClient({
+      fetchImpl: async () => {
+        // While Kroger answers, another refresh stores a newer token.
+        await mem.storage.saveTokens(newer)
+        return { status: 400, text: async () => JSON.stringify(AUTH_ERROR_INVALID_GRANT) }
+      },
+      storage: mem.storage,
+      now: () => NOW,
+    })
+    await expect(client.addToCart([{ upc: '1', quantity: 1 }], 'PICKUP')).rejects.toMatchObject({ code: 'unauthorized' })
+    expect(mem.peek().tokens).toEqual(newer)
+  })
+
+  it('treats an answer with neither a new nor an old refresh token as unreadable and keeps what is stored', async () => {
+    const mem = memoryStorage({ creds, tokens: { ...stale, refreshToken: '' } })
+    const client = createKrogerClient({
+      fetchImpl: async () => ({ status: 200, text: async () => JSON.stringify({ access_token: 'AT-2', expires_in: 1800 }) }),
+      storage: mem.storage,
+      now: () => NOW,
+    })
+    await expect(client.addToCart([{ upc: '1', quantity: 1 }], 'PICKUP')).rejects.toMatchObject({ code: 'bad_response' })
+  })
+})
+
+describe('app level token', () => {
+  it('three searches at the same time make one token request', async () => {
+    let tokenRequests = 0
+    let productRequests = 0
+    const mem = memoryStorage({ creds })
+    const client = createKrogerClient({
+      fetchImpl: async (url) => {
+        if (url.includes('/token')) {
+          tokenRequests++
+          await new Promise((r) => setTimeout(r, 10))
+          return { status: 200, text: async () => JSON.stringify(APP_TOKEN_RESPONSE) }
+        }
+        productRequests++
+        return { status: 200, text: async () => JSON.stringify(PRODUCTS_RESPONSE) }
+      },
+      storage: mem.storage,
+      now: () => NOW,
+    })
+    await Promise.all(['milk', 'eggs', 'bread'].map((t) => client.searchProducts(t, '01400376')))
+    expect(tokenRequests).toBe(1)
+    expect(productRequests).toBe(3)
+    await client.searchProducts('apples', '01400376')
+    expect(tokenRequests).toBe(1)
+  })
+
+  it('a failed token request is not remembered, so the next search tries again', async () => {
+    const replies = [{ status: 500, body: {} }, { status: 200, body: APP_TOKEN_RESPONSE }, { status: 200, body: PRODUCTS_RESPONSE }]
+    const { client } = setup(replies, null)
+    await expect(client.searchProducts('milk', '01400376')).rejects.toMatchObject({ code: 'server' })
+    await expect(client.searchProducts('milk', '01400376')).resolves.toBeDefined()
+  })
+})
