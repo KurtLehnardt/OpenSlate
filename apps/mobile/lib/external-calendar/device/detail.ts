@@ -6,11 +6,13 @@
 import * as Calendar from 'expo-calendar'
 import { getDb } from '../../db/client'
 import { wallClockFields } from '../to-calendar-event'
+import { reminderMinutes } from './alarms'
 import { loadDeviceCalendars, type DeviceCalendar } from './calendars'
 import { parseEventRef, type DeviceEventRef } from './event-ref'
 import { mapDeviceEvent } from './map-event'
-import { nativeToRule } from './recurrence-map'
-import { loadDeviceSettings, type DeviceCalendarSettings } from './settings'
+import { findOccurrence, realOccurrenceDeps, type OccurrenceDeps } from './occurrence'
+import { readNativeRepeat } from './recurrence-map'
+import { loadDeviceSettings, resolveDeviceSettings, type DeviceCalendarSettings } from './settings'
 
 export interface DeviceEventDetail {
   /** The reference this detail was loaded with. */
@@ -26,7 +28,13 @@ export interface DeviceEventDetail {
   memberIds: string[]
   color_override: string | null
   recurrence_rule: string | null
+  /** The repeat has parts the form cannot show, so it is read only and never rewritten. */
+  repeatLocked: boolean
+  repeatDescription: string | null
   reminder_minutes: number | null
+  /** The event's own alarms and availability, sent back unchanged on every edit (EventKit resets what is omitted). */
+  alarms: Calendar.Alarm[]
+  availability: string | null
   readOnly: boolean
   recurring: boolean
   calendarId: string
@@ -39,12 +47,6 @@ function missingCalendar(id: string): DeviceCalendar {
   return { id, title: 'Calendar', color: null, sourceId: '', sourceName: '', sourceType: '', allowsModifications: false }
 }
 
-/** The first alarm that is a plain "N minutes before", as N. */
-function reminderMinutes(alarms: readonly Calendar.Alarm[] | undefined): number | null {
-  const offset = alarms?.find((a) => typeof a.relativeOffset === 'number' && a.relativeOffset < 0)?.relativeOffset
-  return offset === undefined ? null : Math.round(-offset)
-}
-
 export function buildDeviceDetail(
   raw: Calendar.Event,
   calendar: DeviceCalendar | null,
@@ -55,7 +57,7 @@ export function buildDeviceDetail(
   const event = mapDeviceEvent(raw, cal, memberIds)
   if (!event) return null
   const ref: DeviceEventRef = { eventId: event.eventId, start: event.start.toISOString() }
-  const rule = nativeToRule(raw.recurrenceRule)
+  const repeat = readNativeRepeat(raw.recurrenceRule)
   return {
     id: event.key,
     ref,
@@ -67,8 +69,12 @@ export function buildDeviceDetail(
     member_id: memberIds[0] ?? null,
     memberIds: [...memberIds],
     color_override: memberIds.length > 0 ? null : event.color,
-    recurrence_rule: rule,
+    recurrence_rule: repeat.rule,
+    repeatLocked: repeat.locked,
+    repeatDescription: repeat.description,
     reminder_minutes: reminderMinutes(raw.alarms),
+    alarms: (raw.alarms ?? []).map((a) => ({ ...a })),
+    availability: typeof raw.availability === 'string' ? raw.availability : null,
     readOnly: event.readOnly,
     recurring: !!raw.recurrenceRule,
     calendarId: cal.id,
@@ -77,18 +83,20 @@ export function buildDeviceDetail(
   }
 }
 
-export interface DetailDeps {
-  getEvent(id: string, options: Calendar.RecurringEventOptions): Promise<Calendar.Event>
+export interface DetailDeps extends OccurrenceDeps {
   calendars(): Promise<DeviceCalendar[]>
   settings(): Promise<DeviceCalendarSettings>
+  /** The ids of the household's active members, so a removed member does not change the colour. */
+  activeMemberIds(): string[]
   tz: string
 }
 
-export function realDetailDeps(tz: string): DetailDeps {
+export function realDetailDeps(tz: string, activeMemberIds: () => string[]): DetailDeps {
   return {
-    getEvent: (id, options) => Calendar.getEventAsync(id, options),
+    ...realOccurrenceDeps(),
     calendars: loadDeviceCalendars,
     settings: async () => loadDeviceSettings(await getDb()),
+    activeMemberIds,
     tz,
   }
 }
@@ -97,14 +105,11 @@ export function realDetailDeps(tz: string): DetailDeps {
 export async function loadDeviceEventDetail(refText: string, deps: DetailDeps): Promise<DeviceEventDetail | null> {
   const ref = parseEventRef(refText)
   if (!ref) return null
-  let raw: Calendar.Event
-  try {
-    raw = await deps.getEvent(ref.eventId, { instanceStartDate: ref.start })
-  } catch {
-    return null
-  }
+  const raw = await findOccurrence(ref, deps)
   if (!raw) return null
   const [calendars, settings] = await Promise.all([deps.calendars(), deps.settings()])
   const calendar = calendars.find((c) => c.id === raw.calendarId) ?? null
-  return buildDeviceDetail(raw, calendar, settings.members[raw.calendarId] ?? [], deps.tz)
+  // The same members the list uses: only calendars that exist and members who are still active.
+  const resolved = resolveDeviceSettings(settings, calendars, deps.activeMemberIds())
+  return buildDeviceDetail(raw, calendar, resolved.members[raw.calendarId] ?? [], deps.tz)
 }

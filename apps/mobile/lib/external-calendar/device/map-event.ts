@@ -29,7 +29,9 @@ export function mapDeviceEvent(
   calendar: DeviceCalendar,
   memberIds: readonly string[]
 ): ExternalEvent | null {
-  if (String(raw.status) === 'canceled') return null
+  // iOS reports 'cancelled' (expo-calendar's EnumConversions); 'canceled' is accepted too.
+  const status = String(raw.status)
+  if (status === 'cancelled' || status === 'canceled') return null
   const s = toDate(raw.startDate)
   if (!s || typeof raw.id !== 'string') return null
   const e = toDate(raw.endDate) ?? s

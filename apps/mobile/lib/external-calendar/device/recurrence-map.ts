@@ -61,3 +61,76 @@ export function nativeToRule(rule: RecurrenceRule | null | undefined): string | 
   }
   return buildCustomRule(custom)
 }
+
+/**
+ * How the form treats the repeat of an existing device event. A rule the
+ * form can express is editable. A rule with parts the form cannot show (the
+ * second Tuesday of the month, a yearly rule by month, several weekdays on a
+ * monthly rule and so on) is locked: the form shows it as text and it is
+ * never written back, so editing the title cannot rewrite it.
+ */
+export interface NativeRepeat {
+  /** The form's RRULE for an editable rule, else null. */
+  rule: string | null
+  locked: boolean
+  /** A short human description of a locked rule, for example "Repeats monthly on the 2nd Tuesday". */
+  description: string | null
+}
+
+const WEEKDAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+const UNITS: Record<string, [string, string]> = {
+  daily: ['day', 'days'],
+  weekly: ['week', 'weeks'],
+  monthly: ['month', 'months'],
+  yearly: ['year', 'years'],
+}
+
+const filled = (list: readonly unknown[] | undefined): boolean => Array.isArray(list) && list.length > 0
+
+function ordinal(n: number): string {
+  if (n === -1) return 'last'
+  const abs = Math.abs(n)
+  const suffix = abs % 100 >= 11 && abs % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][abs % 10] ?? 'th'
+  return n < 0 ? `${abs}${suffix} to last` : `${abs}${suffix}`
+}
+
+function describeLocked(rule: RecurrenceRule): string {
+  const unit = UNITS[String(rule.frequency)]
+  const interval = rule.interval ?? 1
+  let text = unit ? (interval > 1 ? `Repeats every ${interval} ${unit[1]}` : `Repeats ${String(rule.frequency)}`) : 'Repeats'
+  const parts: string[] = []
+  const days = (rule.daysOfTheWeek ?? []).map((d) => {
+    const name = WEEKDAY_NAMES[Number(d.dayOfTheWeek) - 1]
+    if (!name) return null
+    return d.weekNumber ? `the ${ordinal(d.weekNumber)} ${name}` : name
+  })
+  const dayNames = days.filter((d): d is string => !!d)
+  if (dayNames.length > 0) parts.push(`on ${dayNames.join(', ')}`)
+  if (filled(rule.daysOfTheMonth)) parts.push(`on day ${rule.daysOfTheMonth!.join(', ')} of the month`)
+  if (filled(rule.monthsOfTheYear)) {
+    parts.push(`in ${rule.monthsOfTheYear!.map((m) => MONTH_NAMES[Number(m) - 1] ?? String(m)).join(', ')}`)
+  }
+  if (parts.length > 0) text += ` ${parts.join(' ')}`
+  return text
+}
+
+export function readNativeRepeat(rule: RecurrenceRule | null | undefined): NativeRepeat {
+  if (!rule) return { rule: null, locked: false, description: null }
+  const freq = FREQ_OF[String(rule.frequency)]
+  const weekdaysFit =
+    !filled(rule.daysOfTheWeek) || (freq === 'WEEKLY' && rule.daysOfTheWeek!.every((d) => !d.weekNumber))
+  const unrepresentable =
+    !freq ||
+    !weekdaysFit ||
+    filled(rule.daysOfTheMonth) ||
+    filled(rule.monthsOfTheYear) ||
+    filled(rule.weeksOfTheYear) ||
+    filled(rule.daysOfTheYear) ||
+    filled(rule.setPositions) ||
+    (rule.interval ?? 1) > 99 ||
+    (rule.interval ?? 1) < 1 ||
+    (!!rule.occurrence && rule.occurrence > 0 && !!rule.endDate)
+  if (unrepresentable) return { rule: null, locked: true, description: describeLocked(rule) }
+  return { rule: nativeToRule(rule), locked: false, description: null }
+}

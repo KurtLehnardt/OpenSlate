@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('expo-calendar', () => ({}))
-const { nativeToRule, ruleToNative } = await import('./recurrence-map')
+const { nativeToRule, readNativeRepeat, ruleToNative } = await import('./recurrence-map')
 
 describe('ruleToNative (R5.5)', () => {
   it('maps no rule to no recurrence', () => {
@@ -65,5 +65,52 @@ describe('nativeToRule', () => {
       expect(native.ok).toBe(true)
       if (native.ok) expect(nativeToRule(native.rule as never)).toBe(rule)
     }
+  })
+})
+
+describe('readNativeRepeat: rules the form cannot show stay read only', () => {
+  it('has no repeat for no rule', () => {
+    expect(readNativeRepeat(null)).toEqual({ rule: null, locked: false, description: null })
+  })
+
+  it('edits presets, intervals, weekly weekdays, counts and end dates', () => {
+    expect(readNativeRepeat({ frequency: 'weekly' } as never)).toEqual({ rule: 'RRULE:FREQ=WEEKLY', locked: false, description: null })
+    const weekly = readNativeRepeat({ frequency: 'weekly', interval: 2, daysOfTheWeek: [{ dayOfTheWeek: 2 }], occurrence: 4 } as never)
+    expect(weekly.locked).toBe(false)
+    expect(weekly.rule).toContain('INTERVAL=2')
+  })
+
+  it('locks a monthly rule on the nth weekday and describes it', () => {
+    const r = readNativeRepeat({ frequency: 'monthly', daysOfTheWeek: [{ dayOfTheWeek: 3, weekNumber: 2 }] } as never)
+    expect(r).toEqual({ rule: null, locked: true, description: 'Repeats monthly on the 2nd Tuesday' })
+  })
+
+  it('locks the last weekday of the month', () => {
+    expect(readNativeRepeat({ frequency: 'monthly', daysOfTheWeek: [{ dayOfTheWeek: 6, weekNumber: -1 }] } as never).description).toBe(
+      'Repeats monthly on the last Friday'
+    )
+  })
+
+  it('locks monthly rules by day of the month and yearly rules by month', () => {
+    expect(readNativeRepeat({ frequency: 'monthly', daysOfTheMonth: [1, 15] } as never)).toMatchObject({
+      locked: true,
+      description: 'Repeats monthly on day 1, 15 of the month',
+    })
+    expect(readNativeRepeat({ frequency: 'yearly', monthsOfTheYear: [3, 9] } as never)).toMatchObject({
+      locked: true,
+      description: 'Repeats yearly in March, September',
+    })
+  })
+
+  it('locks weekdays on a rule that is not weekly, set positions and unknown frequencies', () => {
+    expect(readNativeRepeat({ frequency: 'daily', daysOfTheWeek: [{ dayOfTheWeek: 2 }] } as never).locked).toBe(true)
+    expect(readNativeRepeat({ frequency: 'monthly', setPositions: [-1] } as never).locked).toBe(true)
+    expect(readNativeRepeat({ frequency: 'hourly' } as never)).toMatchObject({ locked: true, rule: null })
+  })
+
+  it('names the interval in the description', () => {
+    expect(readNativeRepeat({ frequency: 'monthly', interval: 3, daysOfTheMonth: [-1] } as never).description).toBe(
+      'Repeats every 3 months on day -1 of the month'
+    )
   })
 })

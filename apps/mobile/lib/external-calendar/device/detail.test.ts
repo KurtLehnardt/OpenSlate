@@ -74,21 +74,91 @@ describe('buildDeviceDetail (R6.1, R6.2, R6.5)', () => {
   })
 })
 
+describe('buildDeviceDetail keeps what an edit must send back (finding 2, repeat lock)', () => {
+  it('carries the original alarms and availability', () => {
+    const alarms = [{ relativeOffset: -15 }, { absoluteDate: '2026-12-21T12:00:00.000Z', relativeOffset: 0 }]
+    const d = buildDeviceDetail(raw({ alarms, availability: 'free' }) as never, calendar, [], TZ)!
+    expect(d.alarms).toEqual(alarms)
+    expect(d.availability).toBe('free')
+    expect(d.calendarId).toBe('cal1')
+  })
+
+  it('locks the repeat of an event whose rule the form cannot show, and describes it', () => {
+    const d = buildDeviceDetail(
+      raw({ recurrenceRule: { frequency: 'monthly', daysOfTheWeek: [{ dayOfTheWeek: 3, weekNumber: 2 }] } }) as never,
+      calendar,
+      [],
+      TZ
+    )!
+    expect(d.repeatLocked).toBe(true)
+    expect(d.recurrence_rule).toBeNull()
+    expect(d.repeatDescription).toBe('Repeats monthly on the 2nd Tuesday')
+    expect(d.recurring).toBe(true)
+  })
+
+  it('does not lock a repeat the form can express', () => {
+    const d = buildDeviceDetail(raw({ recurrenceRule: { frequency: 'weekly' } }) as never, calendar, [], TZ)!
+    expect(d.repeatLocked).toBe(false)
+    expect(d.repeatDescription).toBeNull()
+  })
+})
+
 describe('loadDeviceEventDetail (R6.1, R6.6)', () => {
   const ref = encodeEventRef({ eventId: 'ev1', start: '2026-12-21T22:00:00.000Z' })
   const deps = (over: Record<string, unknown> = {}) => ({
-    getEvent: vi.fn(async () => raw()),
+    getEvent: vi.fn(async (..._args: unknown[]) => raw()),
+    getEvents: vi.fn(async (..._args: unknown[]) => [] as unknown[]),
     calendars: vi.fn(async () => [calendar]),
     settings: vi.fn(async () => ({ selected: ['cal1'], members: { cal1: ['m1'] }, target: 'local' })),
+    activeMemberIds: () => ['m1'],
     tz: TZ,
     ...over,
   })
 
-  it('asks EventKit for that occurrence and applies the calendar members', async () => {
-    const d = deps()
-    const out = await loadDeviceEventDetail(ref, d as never)
-    expect(d.getEvent).toHaveBeenCalledWith('ev1', { instanceStartDate: '2026-12-21T22:00:00.000Z' })
+  it('applies the calendar members', async () => {
+    const out = await loadDeviceEventDetail(ref, deps() as never)
     expect(out?.memberIds).toEqual(['m1'])
+  })
+
+  it('loads a plain event without an instance start, so a stale or shifted start never loses it (finding 3)', async () => {
+    const d = deps({ getEvent: vi.fn(async () => raw({ startDate: '2026-12-22T22:00:00.000Z' })) })
+    const out = await loadDeviceEventDetail(ref, d as never)
+    expect(d.getEvent).toHaveBeenCalledTimes(1)
+    expect(d.getEvent).toHaveBeenCalledWith('ev1')
+    expect(out).not.toBeNull()
+    expect(d.getEvents).not.toHaveBeenCalled()
+  })
+
+  it('returns a repeating event as is when its first start is the tapped one', async () => {
+    const d = deps({ getEvent: vi.fn(async () => raw({ recurrenceRule: { frequency: 'weekly' } })) })
+    const out = await loadDeviceEventDetail(ref, d as never)
+    expect(out?.title).toBe('Dentist')
+    expect(d.getEvents).not.toHaveBeenCalled()
+  })
+
+  it('finds the tapped occurrence of a repeating event in the calendar, not the series first event (finding 1)', async () => {
+    const dec20 = encodeEventRef({ eventId: 'ev1', start: '2026-12-20T22:00:00.000Z' })
+    const master = raw({ startDate: '2026-12-06T22:00:00.000Z', endDate: '2026-12-06T23:00:00.000Z', recurrenceRule: { frequency: 'weekly' } })
+    const occurrence = raw({ title: 'Dentist (Dec 20)', startDate: '2026-12-20T22:00:00.000Z', endDate: '2026-12-20T23:00:00.000Z', recurrenceRule: { frequency: 'weekly' } })
+    const other = raw({ id: 'someone-else', startDate: '2026-12-20T22:00:00.000Z' })
+    const d = deps({
+      getEvent: vi.fn(async () => master),
+      getEvents: vi.fn(async () => [other, occurrence]),
+    })
+    const out = await loadDeviceEventDetail(dec20, d as never)
+    expect(out?.title).toBe('Dentist (Dec 20)')
+    expect(out?.start_time).toBe('2026-12-20T15:00:00')
+    const [calendarIds, start, end] = d.getEvents.mock.calls[0] as [string[], Date, Date]
+    expect(calendarIds).toEqual(['cal1'])
+    expect(start.toISOString()).toBe('2026-12-20T22:00:00.000Z')
+    expect(end.getTime() - start.getTime()).toBe(1000)
+  })
+
+  it('is gone when the repeating event has no occurrence at that start any more', async () => {
+    const dec20 = encodeEventRef({ eventId: 'ev1', start: '2026-12-20T22:00:00.000Z' })
+    const master = raw({ startDate: '2026-12-06T22:00:00.000Z', recurrenceRule: { frequency: 'weekly' } })
+    const d = deps({ getEvent: vi.fn(async () => master), getEvents: vi.fn(async () => []) })
+    expect(await loadDeviceEventDetail(dec20, d as never)).toBeNull()
   })
 
   it('returns null when the event is gone, so the screen can say so', async () => {
@@ -103,5 +173,15 @@ describe('loadDeviceEventDetail (R6.1, R6.6)', () => {
   it('treats an event whose calendar disappeared as read only', async () => {
     const out = await loadDeviceEventDetail(ref, deps({ calendars: vi.fn(async () => []) }) as never)
     expect(out?.readOnly).toBe(true)
+  })
+
+  it('uses only members who are still active, so the colour matches the list (finding: detail colour)', async () => {
+    const d = deps({
+      settings: vi.fn(async () => ({ selected: ['cal1'], members: { cal1: ['removed'] }, target: 'local' })),
+      activeMemberIds: () => ['m1'],
+    })
+    const out = await loadDeviceEventDetail(ref, d as never)
+    expect(out?.memberIds).toEqual([])
+    expect(out?.color_override).toBe('#336699')
   })
 })

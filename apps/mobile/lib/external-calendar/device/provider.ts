@@ -8,6 +8,7 @@ import * as Calendar from 'expo-calendar'
 import { getDb } from '../../db/client'
 import type { ExternalEvent, ExternalEventProvider } from '../types'
 import { loadDeviceCalendars, type DeviceCalendar } from './calendars'
+import { encodeEventRef } from './event-ref'
 import { mapDeviceEvent } from './map-event'
 import { getCalendarAccess, type CalendarAccess } from './permission'
 import { loadDeviceSettings, type DeviceCalendarSettings } from './settings'
@@ -41,6 +42,8 @@ export function createDeviceProvider(deps: DeviceProviderDeps): ExternalEventPro
       }
       return out
     },
+    /** The shared event detail screen, by a reference to this occurrence (see event-ref.ts). */
+    routeFor: (event) => `/event/${encodeURIComponent(encodeEventRef({ eventId: event.eventId, start: event.start.toISOString() }))}`,
   }
 }
 

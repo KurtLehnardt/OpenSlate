@@ -57,6 +57,15 @@ describe('permission screen copy (R1.1, R1.4)', () => {
     expect(c.body).toMatch(/Screen Time|restricted/i)
   })
 
+  it('explains that "Add Events Only" is not enough, because iPadOS reports it as a refusal', () => {
+    const c = describeAccess('denied')
+    expect(c.body).toMatch(/Add Events Only/)
+    expect(c.body).toMatch(/Full Calendar Access/)
+    expect(c.body).toMatch(/full access/i)
+    expect(c.action).toBe('open-settings')
+    expect(c.actionLabel).toBe('Open Settings')
+  })
+
   it('has no button when access is granted', () => {
     expect(describeAccess('granted').action).toBeNull()
   })

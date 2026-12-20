@@ -68,8 +68,10 @@ export function describeAccess(access: CalendarAccess): AccessCopy {
       return {
         title: 'Calendar access is off',
         body:
-          'OpenSlate cannot see the calendars on this iPad. To turn it on, open Settings, choose OpenSlate, then Calendars, ' +
-          'and allow full access. If the choice cannot be changed, it may be restricted, for example by Screen Time or by ' +
+          'OpenSlate cannot see the calendars on this iPad. It needs full access to show and change your events. ' +
+          'To turn it on, open Settings, choose OpenSlate, then Calendars, and choose Full Calendar Access. ' +
+          'If it says Add Events Only, that is not enough: OpenSlate cannot read events with it, so change it to Full Calendar Access. ' +
+          'If the choice cannot be changed, it may be restricted, for example by Screen Time or by ' +
           'a device manager. OpenSlate works as usual without it.',
         action: 'open-settings',
         actionLabel: 'Open Settings',

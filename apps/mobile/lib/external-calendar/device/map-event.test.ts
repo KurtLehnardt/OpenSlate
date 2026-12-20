@@ -61,6 +61,8 @@ describe('mapDeviceEvent (R4)', () => {
 
   it('hides cancelled events (R4.7)', () => {
     expect(mapDeviceEvent(raw({ status: 'canceled' }) as never, calendar, [])).toBeNull()
+    // iOS reports the British spelling (expo-calendar EnumConversions.swift).
+    expect(mapDeviceEvent(raw({ status: 'cancelled' }) as never, calendar, [])).toBeNull()
   })
 
   it('skips an event with an unusable date instead of throwing', () => {

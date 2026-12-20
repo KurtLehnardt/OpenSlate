@@ -4,6 +4,8 @@ const cal = vi.hoisted(() => ({
   createEventAsync: vi.fn(),
   updateEventAsync: vi.fn(),
   deleteEventAsync: vi.fn(),
+  getEventAsync: vi.fn(),
+  getEventsAsync: vi.fn(),
 }))
 vi.mock('expo-calendar', () => cal)
 
@@ -21,14 +23,25 @@ const input = {
   reminder_minutes: undefined as number | undefined,
 }
 const ref = { eventId: 'ev1', start: '2026-12-21T22:00:00.000Z' }
-const single = { recurring: false, readOnly: false, recurrence_rule: null, reminder_minutes: null }
-const series = { recurring: true, readOnly: false, recurrence_rule: 'RRULE:FREQ=WEEKLY', reminder_minutes: null }
+const base = {
+  calendarId: 'cal1',
+  all_day: false,
+  repeatLocked: false,
+  alarms: [] as { relativeOffset?: number; absoluteDate?: string }[],
+  availability: null as string | null,
+}
+const single = { ...base, recurring: false, readOnly: false, recurrence_rule: null, reminder_minutes: null }
+const seriesInput = { ...input, recurrence_rule: 'RRULE:FREQ=WEEKLY' }
+const series = { ...base, recurring: true, readOnly: false, recurrence_rule: 'RRULE:FREQ=WEEKLY', reminder_minutes: null }
 
 beforeEach(() => {
   for (const f of Object.values(cal)) f.mockReset()
   cal.createEventAsync.mockResolvedValue('new-id')
   cal.updateEventAsync.mockResolvedValue('ev1')
   cal.deleteEventAsync.mockResolvedValue(undefined)
+  // The native lookup finds the occurrence that was asked for; after a write the calendar shows the new title and no deleted event.
+  cal.getEventAsync.mockImplementation(async (_id: string, o?: { instanceStartDate?: string }) => ({ id: 'ev1', startDate: o?.instanceStartDate }))
+  cal.getEventsAsync.mockImplementation(async (_ids: string[], start: Date) => [{ id: 'ev1-new', title: input.title, startDate: start.toISOString() }])
 })
 
 describe('createDeviceEvent (R5.2, R5.5, R5.6)', () => {
@@ -82,17 +95,17 @@ describe('updateDeviceEvent (R6.3, R6.4, R6.7)', () => {
   })
 
   it('never edits a repeating event without a choice', async () => {
-    await expect(updateDeviceEvent({ ref, input, tz: TZ, original: series })).rejects.toThrow(/This event only|All future events/)
+    await expect(updateDeviceEvent({ ref, input: seriesInput, tz: TZ, original: series })).rejects.toThrow(/This event only|All future events/)
     expect(cal.updateEventAsync).not.toHaveBeenCalled()
   })
 
   it('"This event only" edits one occurrence', async () => {
-    await updateDeviceEvent({ ref, input, tz: TZ, original: series, editMode: 'this' })
+    await updateDeviceEvent({ ref, input: seriesInput, tz: TZ, original: series, editMode: 'this' })
     expect(cal.updateEventAsync.mock.calls[0][2]).toEqual({ futureEvents: false, instanceStartDate: ref.start })
   })
 
   it('"All future events" edits this and later occurrences', async () => {
-    await updateDeviceEvent({ ref, input, tz: TZ, original: series, editMode: 'thisAndFollowing' })
+    await updateDeviceEvent({ ref, input: seriesInput, tz: TZ, original: series, editMode: 'thisAndFollowing' })
     expect(cal.updateEventAsync.mock.calls[0][2]).toEqual({ futureEvents: true, instanceStartDate: ref.start })
   })
 
@@ -101,24 +114,28 @@ describe('updateDeviceEvent (R6.3, R6.4, R6.7)', () => {
       ref,
       input: { ...input, recurrence_rule: 'RRULE:FREQ=WEEKLY', reminder_minutes: 15 },
       tz: TZ,
-      original: { ...series, reminder_minutes: 15 },
+      original: { ...series, reminder_minutes: 15, alarms: [{ relativeOffset: -15 }] },
       editMode: 'this',
     })
     const details = cal.updateEventAsync.mock.calls[0][1]
     expect('recurrenceRule' in details).toBe(false)
-    expect('alarms' in details).toBe(false)
+    expect('clearRecurrenceRule' in details).toBe(false)
+    expect(details.alarms).toEqual([{ relativeOffset: -15 }])
   })
 
   it('rewrites the reminder only when it changed, and clears it when removed', async () => {
-    await updateDeviceEvent({ ref, input: { ...input, reminder_minutes: 30 }, tz: TZ, original: { ...single, reminder_minutes: 15 } })
+    const fifteen = { ...single, reminder_minutes: 15, alarms: [{ relativeOffset: -15 }] }
+    await updateDeviceEvent({ ref, input: { ...input, reminder_minutes: 30 }, tz: TZ, original: fifteen })
     expect(cal.updateEventAsync.mock.calls[0][1].alarms).toEqual([{ relativeOffset: -30 }])
-    await updateDeviceEvent({ ref, input: { ...input, reminder_minutes: undefined }, tz: TZ, original: { ...single, reminder_minutes: 15 } })
+    await updateDeviceEvent({ ref, input: { ...input, reminder_minutes: undefined }, tz: TZ, original: fifteen })
     expect(cal.updateEventAsync.mock.calls[1][1].alarms).toEqual([])
   })
 
   it('removes the repeat when it was cleared, and sets it when it was added', async () => {
     await updateDeviceEvent({ ref, input, tz: TZ, original: series, editMode: 'thisAndFollowing' })
-    expect(cal.updateEventAsync.mock.calls[0][1].recurrenceRule).toBeNull()
+    const cleared = cal.updateEventAsync.mock.calls[0][1]
+    expect('recurrenceRule' in cleared).toBe(false)
+    expect(cleared.clearRecurrenceRule).toBe(true)
     await updateDeviceEvent({ ref, input: { ...input, recurrence_rule: 'RRULE:FREQ=DAILY' }, tz: TZ, original: single })
     expect(cal.updateEventAsync.mock.calls[1][1].recurrenceRule).toEqual({ frequency: 'daily' })
   })
@@ -126,12 +143,151 @@ describe('updateDeviceEvent (R6.3, R6.4, R6.7)', () => {
   it('does not send attendees, URLs or other fields it does not edit', async () => {
     await updateDeviceEvent({ ref, input, tz: TZ, original: single })
     const keys = Object.keys(cal.updateEventAsync.mock.calls[0][1]).sort()
-    expect(keys).toEqual(['allDay', 'endDate', 'location', 'notes', 'startDate', 'title'])
+    expect(keys).toEqual(['alarms', 'allDay', 'endDate', 'location', 'notes', 'startDate', 'title'])
   })
 
   it('refuses to write to a read only calendar', async () => {
     await expect(updateDeviceEvent({ ref, input, tz: TZ, original: { ...single, readOnly: true } })).rejects.toThrow(/read only/i)
     expect(cal.updateEventAsync).not.toHaveBeenCalled()
+  })
+})
+
+describe('updateDeviceEvent keeps what the form does not edit (finding 2)', () => {
+  const original = {
+    ...single,
+    alarms: [{ relativeOffset: -15 }, { relativeOffset: -1440 }, { absoluteDate: '2026-12-21T12:00:00.000Z' }],
+    availability: 'free',
+    reminder_minutes: 15,
+  }
+
+  it('sends the original alarms and availability back on every edit', async () => {
+    await updateDeviceEvent({ ref, input: { ...input, title: 'Renamed', reminder_minutes: 15 }, tz: TZ, original })
+    const details = cal.updateEventAsync.mock.calls[0][1]
+    expect(details.alarms).toEqual(original.alarms)
+    expect(details.availability).toBe('free')
+  })
+
+  it('replaces only the matching relative alarm when the reminder changed', async () => {
+    await updateDeviceEvent({ ref, input: { ...input, reminder_minutes: 30 }, tz: TZ, original })
+    expect(cal.updateEventAsync.mock.calls[0][1].alarms).toEqual([
+      { relativeOffset: -30 },
+      { relativeOffset: -1440 },
+      { absoluteDate: '2026-12-21T12:00:00.000Z' },
+    ])
+  })
+
+  it('removes only the matching alarm when the reminder was cleared', async () => {
+    await updateDeviceEvent({ ref, input: { ...input, reminder_minutes: undefined }, tz: TZ, original })
+    expect(cal.updateEventAsync.mock.calls[0][1].alarms).toEqual([
+      { relativeOffset: -1440 },
+      { absoluteDate: '2026-12-21T12:00:00.000Z' },
+    ])
+  })
+
+  it('adds a reminder to an event that had none, keeping its other alarms', async () => {
+    await updateDeviceEvent({
+      ref,
+      input: { ...input, reminder_minutes: 10 },
+      tz: TZ,
+      original: { ...single, alarms: [{ absoluteDate: '2026-12-21T12:00:00.000Z' }] },
+    })
+    expect(cal.updateEventAsync.mock.calls[0][1].alarms).toEqual([{ absoluteDate: '2026-12-21T12:00:00.000Z' }, { relativeOffset: -10 }])
+  })
+
+  it('does not send an availability the event did not report', async () => {
+    await updateDeviceEvent({ ref, input, tz: TZ, original: single })
+    expect('availability' in cal.updateEventAsync.mock.calls[0][1]).toBe(false)
+  })
+})
+
+describe('updateDeviceEvent repeat handling (finding 5 and the repeat read-only rule)', () => {
+  it('"Never" on a repeating event removes the repeat through the explicit flag, not a null rule', async () => {
+    await updateDeviceEvent({ ref, input: { ...input, recurrence_rule: undefined }, tz: TZ, original: series, editMode: 'thisAndFollowing' })
+    const details = cal.updateEventAsync.mock.calls[0][1]
+    expect(details.clearRecurrenceRule).toBe(true)
+    expect('recurrenceRule' in details).toBe(false)
+  })
+
+  it('refuses to stop a repeat for "This event only" instead of doing nothing', async () => {
+    await expect(
+      updateDeviceEvent({ ref, input: { ...input, recurrence_rule: undefined }, tz: TZ, original: series, editMode: 'this' })
+    ).rejects.toThrow(/All future events/)
+    expect(cal.updateEventAsync).not.toHaveBeenCalled()
+  })
+
+  it('never writes the repeat of an event whose rule the form cannot show', async () => {
+    const locked = { ...series, recurrence_rule: null, repeatLocked: true }
+    await updateDeviceEvent({ ref, input: { ...input, recurrence_rule: 'RRULE:FREQ=DAILY' }, tz: TZ, original: locked, editMode: 'this' })
+    const details = cal.updateEventAsync.mock.calls[0][1]
+    expect('recurrenceRule' in details).toBe(false)
+    expect('clearRecurrenceRule' in details).toBe(false)
+  })
+})
+
+describe('updateDeviceEvent time zone and spans', () => {
+  it('sets the time zone explicitly when an all-day event becomes timed', async () => {
+    await updateDeviceEvent({ ref, input, tz: TZ, original: { ...single, all_day: true } })
+    expect(typeof cal.updateEventAsync.mock.calls[0][1].timeZone).toBe('string')
+    await updateDeviceEvent({ ref, input, tz: TZ, original: single })
+    expect('timeZone' in cal.updateEventAsync.mock.calls[1][1]).toBe(false)
+  })
+
+  it('throws on "all" instead of treating it as "this and future"', async () => {
+    await expect(updateDeviceEvent({ ref, input: seriesInput, tz: TZ, original: series, editMode: 'all' })).rejects.toThrow(/All events/)
+    await expect(updateDeviceEvent({ ref, input, tz: TZ, original: single, editMode: 'all' })).rejects.toThrow(/All events/)
+    await expect(deleteDeviceEvent({ ref, original: series, editMode: 'all' })).rejects.toThrow(/All events/)
+    expect(cal.updateEventAsync).not.toHaveBeenCalled()
+    expect(cal.deleteEventAsync).not.toHaveBeenCalled()
+  })
+})
+
+describe('a write never lands on the wrong occurrence (finding 1)', () => {
+  const dec20 = { eventId: 'ev1', start: '2026-12-20T22:00:00.000Z' }
+  // What the unpatched native module did: asked for Dec 20, it answered with the series' first event.
+  const masterAnswer = async () => ({ id: 'ev1', startDate: '2026-12-06T22:00:00.000Z' })
+
+  it('refuses to edit when the native lookup answers with another occurrence', async () => {
+    cal.getEventAsync.mockImplementation(masterAnswer)
+    await expect(updateDeviceEvent({ ref: dec20, input: seriesInput, tz: TZ, original: series, editMode: 'this' })).rejects.toThrow(/could not find this occurrence/)
+    expect(cal.updateEventAsync).not.toHaveBeenCalled()
+  })
+
+  it('refuses to delete when the native lookup answers with another occurrence', async () => {
+    cal.getEventAsync.mockImplementation(masterAnswer)
+    await expect(deleteDeviceEvent({ ref: dec20, original: series, editMode: 'this' })).rejects.toThrow(/could not find this occurrence/)
+    expect(cal.deleteEventAsync).not.toHaveBeenCalled()
+  })
+
+  it('refuses when the native lookup cannot find the occurrence at all', async () => {
+    cal.getEventAsync.mockRejectedValue(new Error('not found'))
+    await expect(deleteDeviceEvent({ ref: dec20, original: series, editMode: 'this' })).rejects.toThrow(/could not find this occurrence/)
+    expect(cal.deleteEventAsync).not.toHaveBeenCalled()
+  })
+
+  it('asks the native lookup for the tapped occurrence of a repeating event', async () => {
+    await deleteDeviceEvent({ ref: dec20, original: series, editMode: 'this' })
+    expect(cal.getEventAsync).toHaveBeenCalledWith('ev1', { instanceStartDate: dec20.start })
+  })
+
+  it('does not ask the native lookup for an instance of a plain event', async () => {
+    await deleteDeviceEvent({ ref, original: single })
+    expect(cal.getEventAsync).not.toHaveBeenCalled()
+    expect(cal.deleteEventAsync).toHaveBeenCalledWith('ev1', undefined)
+  })
+
+  it('reports a delete that left the occurrence on the calendar', async () => {
+    cal.getEventsAsync.mockResolvedValue([{ id: 'ev1', title: 'Dentist', startDate: dec20.start }])
+    await expect(deleteDeviceEvent({ ref: dec20, original: series, editMode: 'this' })).rejects.toThrow(/still on the calendar/)
+  })
+
+  it('reports an edit it cannot find on the calendar afterwards', async () => {
+    cal.getEventsAsync.mockResolvedValue([])
+    await expect(updateDeviceEvent({ ref: dec20, input: seriesInput, tz: TZ, original: series, editMode: 'this' })).rejects.toThrow(/may not have reached/)
+  })
+
+  it('passes a native failure (the patched module rejects a missing event) on to the screen', async () => {
+    cal.deleteEventAsync.mockRejectedValue(new Error('Event with id ev1 could not be found'))
+    await expect(deleteDeviceEvent({ ref, original: single })).rejects.toThrow(/could not be found/)
   })
 })
 

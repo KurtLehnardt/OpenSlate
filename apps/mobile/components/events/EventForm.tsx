@@ -32,6 +32,7 @@ import { useAppTheme, readableOnLoose, MIN_TAP_TARGET, type Palette } from '../.
 import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { pickerInitialIds, toggleMemberId } from '../../lib/member-assign'
 import { ScreenContainer } from '../layout/ScreenContainer'
+import { editPrompt, modeForButton } from '../../lib/event-edit-prompt'
 import { LOCAL_TARGET } from '../../lib/external-calendar/device/constants'
 import { targetLabel, type CalendarTarget } from '../../lib/external-calendar/device/targets'
 import {
@@ -80,6 +81,11 @@ interface EventFormProps {
   defaultCalendarId?: string
   /** Editing a device event: the calendar it is in, shown as a fixed label (an event is not moved between calendars). */
   fixedCalendar?: { name: string; sourceName: string }
+  /**
+   * Editing an event whose repeat has parts this form cannot show (for example "the second Tuesday"): the repeat is
+   * shown as this text, cannot be changed here and is never rewritten.
+   */
+  repeatReadOnly?: { description: string }
   isRecurring?: boolean
   onSave: (values: Record<string, unknown>, editMode?: EditMode) => void
   onDelete?: (editMode?: EditMode) => void
@@ -136,6 +142,7 @@ export default function EventForm({
   calendarTargets,
   defaultCalendarId,
   fixedCalendar,
+  repeatReadOnly,
   isRecurring,
   onSave,
   onDelete,
@@ -147,6 +154,13 @@ export default function EventForm({
   const isEditing = !!initialValues?.id
   // Calendar field: a new event can go to OpenSlate or a device calendar; a device event being edited stays where it is.
   const [calendarId, setCalendarId] = useState(defaultCalendarId ?? LOCAL_TARGET)
+  // The default calendar can arrive after the form opens (the permission and the settings load asynchronously):
+  // follow it until the person has picked a calendar themselves.
+  const calendarTouched = useRef(false)
+  useEffect(() => {
+    if (calendarTouched.current) return
+    setCalendarId(defaultCalendarId ?? LOCAL_TARGET)
+  }, [defaultCalendarId])
   const isDeviceEvent = !!fixedCalendar || (!isEditing && calendarId !== LOCAL_TARGET)
   const showCalendarChoice = !isEditing && (calendarTargets?.length ?? 0) > 1
 
@@ -324,17 +338,21 @@ export default function EventForm({
         return
       }
 
-      const repeat = resolveRepeatRule({
-        rule: recurrenceRule,
-        custom: customRepeat,
-        startDate,
-        stored: initialValues?.recurrence_rule,
-      })
-      if (repeat.problem) {
-        Alert.alert('Check the repeat', repeat.problem)
-        return
+      // A repeat this form cannot show is left alone: it is not read back from the form.
+      let rule: string | null | undefined
+      if (!repeatReadOnly) {
+        const repeat = resolveRepeatRule({
+          rule: recurrenceRule,
+          custom: customRepeat,
+          startDate,
+          stored: initialValues?.recurrence_rule,
+        })
+        if (repeat.problem) {
+          Alert.alert('Check the repeat', repeat.problem)
+          return
+        }
+        rule = repeat.rule
       }
-      const rule = repeat.rule
 
       onSave(
         {
@@ -354,7 +372,7 @@ export default function EventForm({
         editMode
       )
     },
-    [title, allDay, startDate, startTime, endDate, endTime, location, description, memberIds, recurrenceRule, customRepeat, colorOverride, initialValues?.recurrence_rule, reminderMinutes, onSave, isEditing, calendarId]
+    [title, allDay, startDate, startTime, endDate, endTime, location, description, memberIds, recurrenceRule, customRepeat, colorOverride, initialValues?.recurrence_rule, reminderMinutes, onSave, isEditing, calendarId, repeatReadOnly]
   )
 
   const handleDelete = useCallback(
@@ -373,11 +391,7 @@ export default function EventForm({
       }
 
       // A device event (EventKit) has two spans: this event, or this and every later one.
-      const modes: EditMode[] = fixedCalendar ? ['this', 'thisAndFollowing'] : ['this', 'thisAndFollowing', 'all']
-      const verb = action === 'save' ? 'Edit' : 'Delete'
-      const labels = fixedCalendar
-        ? [`${verb} this event only`, 'All future events']
-        : [`${verb} this event only`, 'This and following events', 'All events']
+      const prompt = editPrompt(action, !!fixedCalendar)
       const run = (mode: EditMode) => (action === 'save' ? handleSave(mode) : handleDelete(mode))
 
       if (Platform.OS === 'ios') {
@@ -388,13 +402,14 @@ export default function EventForm({
 
         ActionSheetIOS.showActionSheetWithOptions(
           {
-            options: [...labels, 'Cancel'],
-            destructiveButtonIndex: action === 'delete' ? 0 : undefined,
-            cancelButtonIndex: labels.length,
+            options: [...prompt.labels, 'Cancel'],
+            destructiveButtonIndex: prompt.destructiveIndex,
+            cancelButtonIndex: prompt.cancelIndex,
             anchor,
           },
           (buttonIndex) => {
-            if (buttonIndex < labels.length) run(modes[buttonIndex])
+            const mode = modeForButton(prompt, buttonIndex)
+            if (mode) run(mode)
           }
         )
       } else {
@@ -403,7 +418,7 @@ export default function EventForm({
           action === 'save' ? 'Edit Recurring Event' : 'Delete Recurring Event',
           'How would you like to apply this change?',
           [
-            ...modes.map((mode, i) => ({ text: i === 0 ? 'This event only' : labels[i], onPress: () => run(mode) })),
+            ...prompt.modes.map((mode, i) => ({ text: prompt.alertLabels[i], onPress: () => run(mode) })),
             { text: 'Cancel', style: 'cancel' as const },
           ]
         )
@@ -653,7 +668,10 @@ export default function EventForm({
                   <TouchableOpacity
                     key={t.id}
                     style={[styles.calendarChip, { backgroundColor: colors.surfaceSecondary }, selected && { backgroundColor: accent }]}
-                    onPress={() => setCalendarId(t.id)}
+                    onPress={() => {
+                      calendarTouched.current = true
+                      setCalendarId(t.id)
+                    }}
                     accessibilityRole="radio"
                     accessibilityLabel={`Calendar ${targetLabel(t)}`}
                     accessibilityState={{ selected }}
@@ -747,6 +765,15 @@ export default function EventForm({
         {/* Recurrence */}
         <View style={styles.field}>
           <Text style={styles.label}>Repeat</Text>
+          {repeatReadOnly ? (
+            <View
+              accessible
+              accessibilityLabel={`Repeat: ${repeatReadOnly.description}. This repeat cannot be changed here.`}
+            >
+              <Text style={styles.calendarFixed}>{repeatReadOnly.description}</Text>
+              <Text style={styles.deviceNote}>This repeat cannot be changed here, and editing the event keeps it as it is.</Text>
+            </View>
+          ) : (
           <TouchableOpacity
             style={styles.pickerButton}
             onPress={() => togglePicker('recurrence', showRecurrencePicker)}
@@ -756,7 +783,8 @@ export default function EventForm({
           >
             <Text style={styles.pickerButtonText}>{recurrenceLabel}</Text>
           </TouchableOpacity>
-          {showRecurrencePicker && (
+          )}
+          {!repeatReadOnly && showRecurrencePicker && (
             <View style={styles.optionsList}>
               {(keptRule ? [{ value: keptRule as string | null, label: recurrenceLabelFor(keptRule) }, ...RECURRENCE_OPTIONS] : RECURRENCE_OPTIONS).map((opt) => {
                 const selected = !customRepeat && presetValue(recurrenceRule) === opt.value
@@ -800,7 +828,7 @@ export default function EventForm({
               </TouchableOpacity>
             </View>
           )}
-          {customRepeat ? (
+          {!repeatReadOnly && customRepeat ? (
             <CustomRepeatEditor
               value={customRepeat}
               startDate={startDate}
