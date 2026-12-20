@@ -253,7 +253,7 @@ describe('R2-1 a hostile TZID is linear and does not fill the zone cache', () =>
   it('a parameter value is cut to 256 characters', () => {
     const feed = withTzid('Q'.repeat(5000))
     const start = feed.events[0].start
-    expect(start.kind === 'zoned' && start.tzid.length).toBe(256)
+    expect(start.kind === 'zoned' ? start.tzid?.length : -1).toBe(256)
   })
 
   it('a TZID longer than 128 characters is never looked up, even when it ends in a real zone', () => {
