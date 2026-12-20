@@ -1,10 +1,13 @@
 import React, { useCallback, useMemo, useState } from 'react'
-import { View, Text, Switch, StyleSheet, ScrollView, Alert } from 'react-native'
+import { View, Text, Switch, StyleSheet, ScrollView, Alert, Platform } from 'react-native'
 import { useFocusEffect } from 'expo-router'
+import { krogerStorage, resetKrogerClient } from '../../components/grocery/krogerRuntime'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { useAdminGate } from '../../hooks/useAdminGate'
 import { getDb } from '../../lib/db/client'
+import { hasKrogerDetails, krogerSupported, turnOffKrogerLabs } from '../../lib/grocery/kroger/availability'
 import { isKrogerLabsOn, setKrogerLabs } from '../../lib/grocery/kroger/labs'
+import { getSavedStore } from '../../lib/grocery/kroger/store'
 import { logError } from '../../lib/logger'
 import { requireAdminAccess } from '../../lib/pin-guard'
 import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme'
@@ -34,22 +37,52 @@ export default function LabsSettingsScreen() {
     }, [])
   )
 
-  const toggle = useCallback(async (next: boolean) => {
-    if (!(await requireAdminAccess('Change Labs settings'))) return
+  const turnOff = useCallback(async (removeDetails: boolean) => {
     try {
-      await setKrogerLabs(await getDb(), next)
-      setKroger(next)
+      await turnOffKrogerLabs({ d: await getDb(), storage: krogerStorage, resetClient: resetKrogerClient }, removeDetails)
+      setKroger(false)
     } catch (err) {
       logError('labs', err)
       Alert.alert('Could not save', 'Please try again.')
     }
   }, [])
 
+  const toggle = useCallback(
+    async (next: boolean) => {
+      if (!(await requireAdminAccess('Change Labs settings'))) return
+      try {
+        if (next) {
+          await setKrogerLabs(await getDb(), true)
+          setKroger(true)
+          return
+        }
+        // Turning it off would leave the client secret and the sign-in on the device with no screen to remove them.
+        const d = await getDb()
+        if (!(await hasKrogerDetails(krogerStorage, await getSavedStore(d)))) return void (await turnOff(false))
+        Alert.alert('Also disconnect and remove your Kroger details?', 'This removes your Kroger client id, client secret, sign-in and chosen store from this device. Your Kroger account is not changed.', [
+          { text: 'Cancel', style: 'cancel' },
+          { text: 'Keep my details', onPress: () => void turnOff(false) },
+          { text: 'Disconnect and remove', style: 'destructive', onPress: () => void turnOff(true) },
+        ])
+      } catch (err) {
+        logError('labs', err)
+        Alert.alert('Could not save', 'Please try again.')
+      }
+    },
+    [turnOff]
+  )
+
   if (!allowed) return <View style={styles.container} />
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={[styles.content, contentStyle]}>
       <Text style={styles.notice}>Labs features are experimental. They are off until you turn them on.</Text>
+      {!krogerSupported(Platform.OS) ? (
+        <View style={styles.section}>
+          <Text style={styles.label}>Kroger grocery cart</Text>
+          <Text style={styles.hint}>This Labs feature is available on iPad and iPhone only.</Text>
+        </View>
+      ) : (
       <View style={styles.section}>
         <View style={styles.row}>
           <View style={styles.rowText}>
@@ -69,6 +102,7 @@ export default function LabsSettingsScreen() {
           />
         </View>
       </View>
+      )}
     </ScrollView>
   )
 }

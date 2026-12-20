@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, ActivityIndicator, Linking } from 'react-native'
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, ActivityIndicator, Linking, Platform } from 'react-native'
 import { useFocusEffect, useRouter } from 'expo-router'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { getKrogerClient, krogerFetch, krogerStorage, openKrogerAuth, resetKrogerClient } from '../../components/grocery/krogerRuntime'
@@ -7,6 +7,7 @@ import { useAdminGate } from '../../hooks/useAdminGate'
 import { getDb } from '../../lib/db/client'
 import type { KrogerStore, KrogerStoreChoice } from '../../lib/grocery/kroger/client'
 import { connectKroger, disconnectKroger, isConnected } from '../../lib/grocery/kroger/connect'
+import { groceryScreenAccess, hasKrogerDetails } from '../../lib/grocery/kroger/availability'
 import { KrogerHttpError } from '../../lib/grocery/kroger/http'
 import { isKrogerLabsOn } from '../../lib/grocery/kroger/labs'
 import { KROGER_DEVELOPER_URL } from '../../lib/grocery/kroger/links'
@@ -32,6 +33,7 @@ export default function GrocerySettingsScreen() {
 
   const [labsOn, setLabsOn] = useState<boolean | null>(null)
   const [hasCredentials, setHasCredentials] = useState(false)
+  const [hasDetails, setHasDetails] = useState<boolean | null>(null)
   const [connected, setConnected] = useState(false)
   const [store, setStore] = useState<KrogerStore | null>(null)
   const [clientId, setClientId] = useState('')
@@ -45,7 +47,9 @@ export default function GrocerySettingsScreen() {
   const refresh = useCallback(async () => {
     const d = await getDb()
     setLabsOn(await isKrogerLabsOn(d))
-    setStore(await getSavedStore(d))
+    const saved = await getSavedStore(d)
+    setStore(saved)
+    setHasDetails(await hasKrogerDetails(krogerStorage, saved))
     setConnected(await isConnected(krogerStorage))
     setHasCredentials((await krogerStorage.getCredentials()) !== null)
   }, [])
@@ -57,10 +61,15 @@ export default function GrocerySettingsScreen() {
     }, [refresh])
   )
 
-  // With Labs off this screen is not reachable from More; a stale link goes back.
+  // With Labs off and nothing saved this screen is not reachable from More; a stale link or a deep link leaves.
+  // While details are still saved after Labs was turned off, it stays open so they can be removed.
   useEffect(() => {
-    if (labsOn === false && router.canGoBack()) router.back()
-  }, [labsOn, router])
+    if (labsOn === null || hasDetails === null) return
+    if (groceryScreenAccess({ os: Platform.OS, labsOn, hasDetails }) === 'redirect') {
+      if (router.canGoBack()) router.back()
+      else router.replace('/(tabs)/more' as never)
+    }
+  }, [labsOn, hasDetails, router])
 
   const guarded = useCallback(async (reason: string, fn: () => Promise<void>) => {
     if (!(await requireAdminAccess(reason))) return
@@ -149,7 +158,7 @@ export default function GrocerySettingsScreen() {
       },
     ])
 
-  if (!allowed || labsOn === null) return <View style={[styles.container, styles.wait]}>{allowed ? <ActivityIndicator color={accent} /> : null}</View>
+  if (!allowed || labsOn === null || hasDetails === null) return <View style={[styles.container, styles.wait]}>{allowed ? <ActivityIndicator color={accent} /> : null}</View>
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={[styles.content, contentStyle]} keyboardShouldPersistTaps="handled">

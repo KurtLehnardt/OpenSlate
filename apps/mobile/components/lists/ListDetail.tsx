@@ -19,7 +19,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useListDetailQuery } from '../../hooks/queries/useListsQuery';
 import { useKrogerLabs } from '../../hooks/useKrogerLabs';
-import { decideEntry } from '../../lib/grocery/kroger/entry';
+import { entryVisible } from '../../lib/grocery/kroger/entry';
 import {
   useAddItem,
   useClearChecked,
@@ -291,7 +291,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
   );
 
   // Labs: send a shopping list to the user's Kroger cart. Shopping lists only, and only with the Labs switch on.
-  const showKroger = !!list && decideEntry({ labsOn: krogerLabsOn, listType, connected: true, storeChosen: true }) !== 'hidden';
+  const showKroger = !!list && entryVisible({ labsOn: krogerLabsOn, listType });
   const krogerButton = showKroger ? (
     <TouchableOpacity
       onPress={() => router.push({ pathname: '/grocery/kroger-send', params: { listId: id } } as never)}
