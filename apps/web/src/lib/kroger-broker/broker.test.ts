@@ -1,9 +1,12 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  ALLOWED_SCOPES,
   KROGER_TOKEN_URL,
   MAX_BODY_BYTES,
   REDIRECT_URI,
+  UPSTREAM_TIMEOUT_MS,
   clientKeyFrom,
+  rateKeyForAddress,
   createBrokerLimiter,
   handleTokenRequest,
   readBodyLimited,
@@ -140,7 +143,11 @@ describe('B2: input checks', () => {
   }
 
   it('refuses a body over the limit (413)', async () => {
-    expect(await status(req(exchange, { body: null }))).toMatchObject({ status: 413, calls: 0 })
+    expect(await status(req(exchange, { body: { problem: 'too_large' } }))).toMatchObject({ status: 413, calls: 0, body: { error: 'too_large' } })
+  })
+
+  it('refuses a body that did not arrive in time (408)', async () => {
+    expect(await status(req(exchange, { body: { problem: 'timeout' } }))).toMatchObject({ status: 408, calls: 0, body: { error: 'request_timeout' } })
   })
 
   it('refuses a content type other than JSON (415)', async () => {
@@ -175,11 +182,28 @@ describe('B2: input checks', () => {
 
   it('reads at most the limit from a body stream', async () => {
     const small = new Blob([JSON.stringify(exchange)]).stream()
-    expect(await readBodyLimited(small, MAX_BODY_BYTES)).toBe(JSON.stringify(exchange))
+    expect(await readBodyLimited(small, MAX_BODY_BYTES, 1000)).toBe(JSON.stringify(exchange))
     const big = new Blob(['x'.repeat(MAX_BODY_BYTES + 1)]).stream()
-    expect(await readBodyLimited(big, MAX_BODY_BYTES)).toBeNull()
-    expect(await readBodyLimited(null, MAX_BODY_BYTES)).toBe('')
+    expect(await readBodyLimited(big, MAX_BODY_BYTES, 1000)).toEqual({ problem: 'too_large' })
+    expect(await readBodyLimited(null, MAX_BODY_BYTES, 1000)).toBe('')
     expect(MAX_BODY_BYTES).toBe(4096)
+  })
+
+  it('gives up on a body that stops arriving, and cancels the stream', async () => {
+    let cancelled = false
+    const slow = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new TextEncoder().encode('{"grant_type":'))
+        // ...and never sends the rest.
+      },
+      cancel() {
+        cancelled = true
+      },
+    })
+    const started = Date.now()
+    expect(await readBodyLimited(slow, MAX_BODY_BYTES, 30)).toEqual({ problem: 'timeout' })
+    expect(Date.now() - started).toBeLessThan(1000)
+    expect(cancelled).toBe(true)
   })
 })
 
@@ -221,6 +245,39 @@ describe('B3: fixed upstream', () => {
   })
 })
 
+describe('B3: upstream timeouts per grant', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('waits 25 s for a refresh and 10 s for a code exchange, each below the app timeout for that call', () => {
+    expect(UPSTREAM_TIMEOUT_MS.refresh_token).toBe(25_000)
+    // The app gives the refresh 30 s (REFRESH_TIMEOUT_MS) and the code exchange 15 s (KROGER_TIMEOUT_MS).
+    expect(UPSTREAM_TIMEOUT_MS.refresh_token).toBeLessThan(30_000)
+    expect(UPSTREAM_TIMEOUT_MS.authorization_code).toBeLessThan(15_000)
+  })
+
+  it.each([
+    ['refresh_token', refresh, 25_000],
+    ['authorization_code', exchange, 10_000],
+  ] as const)('aborts the %s call exactly at its timeout', async (_grant, body, ms) => {
+    vi.useFakeTimers()
+    let signal: AbortSignal | undefined
+    const fetchImpl: UpstreamFetch = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        signal = init.signal
+        init.signal.addEventListener('abort', () => reject(new Error('aborted')))
+      })
+    const { d } = deps({}, fetchImpl)
+    const pending = handleTokenRequest(req(body), d)
+    await vi.advanceTimersByTimeAsync(ms - 1)
+    expect(signal?.aborted).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(signal?.aborted).toBe(true)
+    expect(await pending).toMatchObject({ status: 502, body: { error: 'upstream_unavailable' } })
+  })
+})
+
 describe('B4: token fields only', () => {
   it('passes back only the token fields, with no-store', async () => {
     const { d } = deps()
@@ -237,11 +294,11 @@ describe('B4: token fields only', () => {
   })
 
   it('drops fields of the wrong type and keeps a missing refresh token missing', async () => {
-    const u = upstream({ status: 200, text: JSON.stringify({ access_token: ACCESS, expires_in: '1800', refresh_token: 5, token_type: null }) })
+    const u = upstream({ status: 200, text: JSON.stringify({ access_token: ACCESS, expires_in: '1800', refresh_token: 5, token_type: null, scope: 'cart.basic:write' }) })
     const { d } = deps({}, u.fetchImpl)
     const res = await handleTokenRequest(req(refresh), d)
-    expect(res).toMatchObject({ status: 200, body: { access_token: ACCESS } })
-    expect(Object.keys(res.body)).toEqual(['access_token'])
+    expect(res).toMatchObject({ status: 200, body: { access_token: ACCESS, scope: 'cart.basic:write' } })
+    expect(Object.keys(res.body)).toEqual(['access_token', 'scope'])
   })
 
   it.each([
@@ -253,6 +310,43 @@ describe('B4: token fields only', () => {
     const u = upstream({ status: 200, text })
     const { d } = deps({}, u.fetchImpl)
     expect(await handleTokenRequest(req(exchange), d)).toMatchObject({ status: 502, body: { error: 'upstream_unavailable' } })
+  })
+})
+
+describe('B4: scope limit', () => {
+  const answerWith = (scope: unknown) => JSON.stringify({ access_token: ACCESS, refresh_token: NEW_REFRESH, expires_in: 1800, token_type: 'bearer', ...(scope === undefined ? {} : { scope }) })
+
+  it('allows only the two scopes the app asks for', () => {
+    expect([...ALLOWED_SCOPES].sort()).toEqual(['cart.basic:write', 'product.compact'])
+  })
+
+  it.each(['product.compact cart.basic:write', 'cart.basic:write product.compact', 'product.compact', 'cart.basic:write', ' product.compact  cart.basic:write '])(
+    'passes back a token with scope %j',
+    async (scope) => {
+      for (const body of [exchange, refresh]) {
+        const { d } = deps({}, upstream({ status: 200, text: answerWith(scope) }).fetchImpl)
+        expect(await handleTokenRequest(req(body), d)).toMatchObject({ status: 200, body: { access_token: ACCESS, scope } })
+      }
+    }
+  )
+
+  it.each([
+    ['an identity scope added', 'product.compact cart.basic:write profile.compact'],
+    ['only an identity scope', 'profile.compact'],
+    ['a broader cart scope', 'cart.basic:rw'],
+    ['a scope that only looks similar', 'product.compact.extra'],
+    ['an empty scope', ''],
+    ['no scope at all', undefined],
+    ['a scope that is not a string', ['product.compact']],
+  ])('refuses a 2xx answer with %s, and passes back no token', async (_name, scope) => {
+    for (const body of [exchange, refresh]) {
+      const { d, logs } = deps({}, upstream({ status: 200, text: answerWith(scope) }).fetchImpl)
+      const res = await handleTokenRequest(req(body), d)
+      expect(res).toEqual({ status: 502, headers: expect.any(Object), body: { error: 'upstream_unavailable' } })
+      expect(JSON.stringify(res)).not.toContain(ACCESS)
+      expect(JSON.stringify(res)).not.toContain(NEW_REFRESH)
+      expect(logs[0]).toMatchObject({ outcome: 'upstream_scope', status: 502, upstreamStatus: 200 })
+    }
   })
 })
 
@@ -329,18 +423,104 @@ describe('B6: rate limits', () => {
     expect(ok).toBe(600)
   })
 
-  it('counts invalid requests too', async () => {
+  it('does not let junk requests use up the instance cap', async () => {
+    const u = upstream({ status: 200, text: OK_ANSWER })
+    const { d } = deps({}, u.fetchImpl)
+    // 900 requests from 900 addresses that fail the content type, size, body or JSON checks.
+    const junk: Array<Partial<BrokerRequest> & { body?: BrokerRequest['body'] }> = [
+      { contentType: 'text/plain' },
+      { contentType: null },
+      { body: { problem: 'too_large' } },
+      { body: { problem: 'timeout' } },
+      { body: '{nope' },
+      { body: JSON.stringify({ grant_type: 'client_credentials' }) },
+    ]
+    const seen = new Set<number>()
+    for (let i = 0; i < 900; i++) {
+      const res = await handleTokenRequest(req(refresh, { clientKey: `junk${i}`, ...junk[i % junk.length] }), d)
+      seen.add(res.status)
+    }
+    expect([...seen].sort()).toEqual([400, 408, 413, 415])
+    expect(u.calls).toHaveLength(0)
+    // The instance still has its whole share for real requests.
+    let ok = 0
+    for (let i = 0; i < 600; i++) if ((await handleTokenRequest(req(refresh, { clientKey: `real${i}` }), d)).status === 200) ok++
+    expect(ok).toBe(600)
+  })
+
+  it('does not count requests the server cannot serve (not configured) against the instance cap', async () => {
+    const limiter = createBrokerLimiter()
+    for (let i = 0; i < 700; i++) {
+      const { d } = deps({ env: {}, limiter })
+      await handleTokenRequest(req(refresh, { clientKey: `n${i}` }), d)
+    }
+    const { d } = deps({ limiter })
+    expect((await handleTokenRequest(req(refresh, { clientKey: 'after' }), d)).status).toBe(200)
+  })
+
+  it('counts invalid requests against the sender\'s own limit', async () => {
     const { d } = deps()
     for (let i = 0; i < 10; i++) await handleTokenRequest(req('{nope'), d)
     expect((await handleTokenRequest(req(refresh), d)).status).toBe(429)
+    for (let i = 0; i < 10; i++) await handleTokenRequest(req(refresh, { clientKey: '198.51.100.20', contentType: 'text/plain' }), d)
+    expect((await handleTokenRequest(req(refresh, { clientKey: '198.51.100.20' }), d)).status).toBe(429)
   })
 
-  it('takes the client address from x-real-ip, then the first x-forwarded-for entry', () => {
+  it('on Vercel, keys by the platform-set x-real-ip and ignores x-forwarded-for', () => {
     const h = (o: Record<string, string>) => new Headers(o)
-    expect(clientKeyFrom(h({ 'x-real-ip': '203.0.113.7', 'x-forwarded-for': '1.1.1.1' }))).toBe('203.0.113.7')
-    expect(clientKeyFrom(h({ 'x-forwarded-for': ' 198.51.100.2 , 10.0.0.1' }))).toBe('198.51.100.2')
-    expect(clientKeyFrom(h({}))).toBe('unknown')
-    expect(clientKeyFrom(h({ 'x-real-ip': 'x'.repeat(500) })).length).toBeLessThanOrEqual(64)
+    expect(clientKeyFrom(h({ 'x-real-ip': '203.0.113.7', 'x-forwarded-for': '1.1.1.1' }), true)).toBe('203.0.113.7')
+    expect(clientKeyFrom(h({ 'x-forwarded-for': '198.51.100.2, 10.0.0.1' }), true)).toBe('unknown')
+    expect(clientKeyFrom(h({}), true)).toBe('unknown')
+    expect(clientKeyFrom(h({ 'x-real-ip': 'x'.repeat(500) }), true).length).toBeLessThanOrEqual(64)
+  })
+
+  it('off Vercel, trusts no forwarding header: every request shares one key', () => {
+    const h = (o: Record<string, string>) => new Headers(o)
+    const keys = [
+      clientKeyFrom(h({ 'x-real-ip': '203.0.113.7' }), false),
+      clientKeyFrom(h({ 'x-real-ip': '203.0.113.8' }), false),
+      clientKeyFrom(h({ 'x-forwarded-for': '198.51.100.2' }), false),
+      clientKeyFrom(h({}), false),
+    ]
+    expect(new Set(keys)).toEqual(new Set(['self-hosted']))
+  })
+
+  it('off Vercel, a client cannot dodge the limit by changing its forwarding headers', async () => {
+    const { d } = deps()
+    let ok = 0
+    for (let i = 0; i < 20; i++) {
+      const clientKey = clientKeyFrom(new Headers({ 'x-real-ip': `203.0.113.${i}`, 'x-forwarded-for': `198.51.100.${i}` }), false)
+      if ((await handleTokenRequest(req(refresh, { clientKey }), d)).status === 200) ok++
+    }
+    expect(ok).toBe(10)
+  })
+
+  it('keys an IPv6 address by its /64 network', () => {
+    const k = rateKeyForAddress
+    expect(k('2001:db8:1:2::a')).toBe('2001:db8:1:2::/64')
+    expect(k('2001:db8:1:2:ffff:ffff:ffff:ffff')).toBe('2001:db8:1:2::/64')
+    expect(k('2001:0DB8:0001:0002:0000:0000:0000:0001')).toBe('2001:db8:1:2::/64')
+    expect(k('[2001:db8:1:2::1]')).toBe('2001:db8:1:2::/64')
+    expect(k('fe80::1%en0')).toBe('fe80:0:0:0::/64')
+    expect(k('2001:db8:1:3::a')).toBe('2001:db8:1:3::/64')
+    expect(k('::1')).toBe('0:0:0:0::/64')
+    expect(k('2001:db8::')).toBe('2001:db8:0:0::/64')
+    // IPv4-mapped addresses count as their IPv4 address.
+    expect(k('::ffff:203.0.113.7')).toBe('203.0.113.7')
+    expect(k('::ffff:cb00:7107')).toBe('203.0.113.7')
+    expect(k('203.0.113.7')).toBe('203.0.113.7')
+    // Not addresses: one shared key, never the raw text.
+    expect(k('2001:db8::1::2')).toBe('invalid')
+    expect(k('2001:db8:zz::1')).toBe('invalid')
+    expect(k('1:2:3:4:5:6:7:8:9')).toBe('invalid')
+  })
+
+  it('limits a whole IPv6 /64 together, but not the next /64', async () => {
+    const { d } = deps()
+    const on = (ip: string) => clientKeyFrom(new Headers({ 'x-real-ip': ip }), true)
+    for (let i = 0; i < 10; i++) expect((await handleTokenRequest(req(refresh, { clientKey: on(`2001:db8:1:2::${(i + 1).toString(16)}`) }), d)).status).toBe(200)
+    expect((await handleTokenRequest(req(refresh, { clientKey: on('2001:db8:1:2:abcd:ef01:2345:6789') }), d)).status).toBe(429)
+    expect((await handleTokenRequest(req(refresh, { clientKey: on('2001:db8:1:3::1') }), d)).status).toBe(200)
   })
 })
 

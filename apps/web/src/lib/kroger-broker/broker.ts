@@ -19,6 +19,11 @@
  * - The answer carries only the token fields, or a fixed error word. Never Kroger's body.
  * - The log line is built from a fixed set of fields. Never a code, verifier, token, secret,
  *   header, address or body.
+ * - A token answer is passed back only when its scope is a subset of ALLOWED_SCOPES, so the
+ *   broker never hands out a token with more access than the iPad app asks for.
+ * - It uses its own Kroger app (KROGER_BROKER_CLIENT_ID and KROGER_BROKER_CLIENT_SECRET), never
+ *   the web app's, because anyone holding a refresh token for the broker's client id can redeem it
+ *   here without the secret.
  */
 import { createRateLimiter } from '@/lib/rate-limit'
 
@@ -27,7 +32,15 @@ export const KROGER_TOKEN_URL = 'https://api.kroger.com/v1/connect/oauth2/token'
 /** The redirect address registered for the project's Kroger app. The caller cannot choose another. */
 export const REDIRECT_URI = 'skylite://kroger/callback'
 export const MAX_BODY_BYTES = 4096
-export const UPSTREAM_TIMEOUT_MS = 10_000
+/**
+ * How long the broker waits for Kroger, per grant. The refresh gets the longer time: Kroger retires
+ * the old refresh token as soon as it answers, so giving up early can lose the new one. Each stays
+ * below the app's own timeout for that call (15 s for the code exchange, 30 s for the refresh), so
+ * the app never gives up while the broker is still waiting.
+ */
+export const UPSTREAM_TIMEOUT_MS: Record<Grant, number> = { authorization_code: 10_000, refresh_token: 25_000 }
+/** The only scopes a token passed back may carry: what the iPad app asks for at sign-in. */
+export const ALLOWED_SCOPES: ReadonlySet<string> = new Set(['product.compact', 'cart.basic:write'])
 
 const TOKEN_VALUE = /^[A-Za-z0-9._~+/=-]{8,1024}$/
 /** RFC 7636 section 4.1. */
@@ -51,13 +64,28 @@ export interface BrokerRequest {
   contentType: string | null
   /** The `x-forwarded-proto` the platform set, when any. */
   forwardedProto: string | null
-  /** The client address, used only as a rate limit key in memory. */
+  /** The client address, used only as a rate limit key in memory (see clientKeyFrom). */
   clientKey: string
-  /** The body text, or null when it was larger than MAX_BODY_BYTES. */
-  body: string | null
+  /** The body text, or why it could not be read. */
+  body: string | BodyProblem
 }
 
-export type ErrorWord = 'invalid_request' | 'invalid_grant' | 'rate_limited' | 'server_error' | 'upstream_unavailable' | 'not_configured' | 'method_not_allowed' | 'too_large' | 'unsupported_media_type'
+/** A body that was not read: larger than MAX_BODY_BYTES, or not complete within the read deadline. */
+export interface BodyProblem {
+  problem: 'too_large' | 'timeout'
+}
+
+export type ErrorWord =
+  | 'invalid_request'
+  | 'invalid_grant'
+  | 'rate_limited'
+  | 'server_error'
+  | 'upstream_unavailable'
+  | 'not_configured'
+  | 'method_not_allowed'
+  | 'too_large'
+  | 'request_timeout'
+  | 'unsupported_media_type'
 
 export interface TokenFields {
   access_token: string
@@ -80,6 +108,7 @@ export type Outcome =
   | 'rate_limited'
   | 'media_type'
   | 'too_large'
+  | 'body_timeout'
   | 'invalid'
   | 'not_configured'
   | 'invalid_grant'
@@ -88,6 +117,7 @@ export type Outcome =
   | 'upstream_rate_limited'
   | 'upstream_error'
   | 'upstream_unreadable'
+  | 'upstream_scope'
   | 'upstream_unreachable'
 
 /** The whole log line. Every field is a fixed word or a number. */
@@ -101,7 +131,10 @@ export interface BrokerLogLine {
 }
 
 export interface BrokerLimiter {
-  take(key: string, now: number): { ok: true } | { ok: false; retryAfterMs: number }
+  /** Counts every request from one client key, whatever it holds. */
+  takeClient(key: string, now: number): { ok: true } | { ok: false; retryAfterMs: number }
+  /** Counts only well-formed requests that are about to be sent to Kroger. */
+  takeInstance(now: number): { ok: true } | { ok: false; retryAfterMs: number }
 }
 
 export interface BrokerDeps {
@@ -110,10 +143,16 @@ export interface BrokerDeps {
   limiter: BrokerLimiter
   log: (line: BrokerLogLine) => void
   now: () => number
+  /** Overrides UPSTREAM_TIMEOUT_MS for both grants (tests). */
   timeoutMs?: number
 }
 
-/** Per client address: 10 a minute and 60 an hour. Per instance: 600 an hour. In memory only. */
+/**
+ * Per client key: 10 a minute and 60 an hour, counting every request. Per instance: 600 an hour,
+ * counting only requests that passed every check and are about to go to Kroger, so junk cannot use
+ * up the instance's share. In memory only: each warm instance keeps its own counts, so this is a
+ * burst limit, not a global quota. The global limit is the Vercel Firewall rule in the owner steps.
+ */
 export function createBrokerLimiter(): BrokerLimiter {
   const perClient = createRateLimiter([
     { limit: 10, windowMs: 60_000 },
@@ -121,37 +160,100 @@ export function createBrokerLimiter(): BrokerLimiter {
   ])
   const perInstance = createRateLimiter([{ limit: 600, windowMs: 3_600_000 }])
   return {
-    take(key, now) {
-      const a = perClient.take(`c:${key}`, now)
-      if (!a.ok) return a
-      return perInstance.take('all', now)
-    },
+    takeClient: (key, now) => perClient.take(`c:${key}`, now),
+    takeInstance: (now) => perInstance.take('all', now),
   }
 }
 
-/** The client address Vercel reports, as a short opaque key. It is never logged. */
-export function clientKeyFrom(headers: { get(name: string): string | null }): string {
-  const real = headers.get('x-real-ip')?.trim()
-  const forwarded = headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-  const key = real || forwarded || 'unknown'
-  return key.slice(0, 64)
+/** The 16 bit groups of an IPv6 address, or null when it is not one. Accepts :: and a dotted IPv4 tail. */
+function ipv6Groups(text: string): number[] | null {
+  let a = text
+  const v4 = /(?:^|:)(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(a)
+  if (v4) {
+    const b = v4.slice(1, 5).map(Number)
+    if (b.some((x) => x > 255)) return null
+    const tail = `${((b[0] << 8) | b[1]).toString(16)}:${((b[2] << 8) | b[3]).toString(16)}`
+    a = a.slice(0, a.length - v4[0].length + (v4[0].startsWith(':') ? 1 : 0)) + tail
+  }
+  const halves = a.split('::')
+  if (halves.length > 2) return null
+  const part = (h: string) => (h === '' ? [] : h.split(':'))
+  const head = part(halves[0])
+  const tail = halves.length === 2 ? part(halves[1]) : []
+  const all = [...head, ...tail]
+  if (!all.every((g) => /^[0-9a-f]{1,4}$/.test(g))) return null
+  if (halves.length === 1 ? all.length !== 8 : all.length > 7) return null
+  const zeros = new Array<string>(8 - all.length).fill('0')
+  return [...head, ...(halves.length === 2 ? zeros : []), ...tail].map((g) => parseInt(g, 16))
 }
 
-/** Reads a body stream, giving up (null) as soon as it passes `max` bytes. */
-export async function readBodyLimited(stream: ReadableStream<Uint8Array> | null, max: number): Promise<string | null> {
+/**
+ * The rate limit key for one client address. An IPv4 address is its own key. An IPv6 address is
+ * keyed by its /64 network, because one home or phone is usually given a whole /64 and can pick any
+ * address in it. An IPv4-mapped IPv6 address is keyed as its IPv4 address.
+ */
+export function rateKeyForAddress(raw: string): string {
+  let a = raw.trim().toLowerCase()
+  if (a.startsWith('[')) a = a.slice(1, a.includes(']') ? a.indexOf(']') : undefined)
+  const zone = a.indexOf('%')
+  if (zone >= 0) a = a.slice(0, zone)
+  if (!a.includes(':')) return a.slice(0, 64) || 'unknown'
+  const g = ipv6Groups(a)
+  if (!g) return 'invalid'
+  if (g.slice(0, 5).every((x) => x === 0) && g[5] === 0xffff) return `${g[6] >> 8}.${g[6] & 255}.${g[7] >> 8}.${g[7] & 255}`
+  return `${g
+    .slice(0, 4)
+    .map((x) => x.toString(16))
+    .join(':')}::/64`
+}
+
+/**
+ * The rate limit key for a request. It is never logged.
+ *
+ * - On Vercel (`onVercel`), the client address is Vercel's `x-real-ip`, which Vercel sets itself
+ *   and does not take from the client.
+ * - Anywhere else (a self-hosted `next start`), no forwarding header is trusted, because a client
+ *   can send any `x-real-ip` or `x-forwarded-for` it likes. Every request then shares the one key
+ *   'self-hosted', so the per-client limit becomes a limit for the whole server. A self-hoster who
+ *   wants per-client limits puts the route behind a proxy that rate-limits it.
+ */
+export function clientKeyFrom(headers: { get(name: string): string | null }, onVercel: boolean): string {
+  if (!onVercel) return 'self-hosted'
+  const real = headers.get('x-real-ip')?.trim()
+  return real ? rateKeyForAddress(real) : 'unknown'
+}
+
+/**
+ * Reads a body stream, giving up as soon as it passes `max` bytes, or when it is not complete
+ * within `deadlineMs` (a client that sends a body slowly cannot hold the function open).
+ */
+export async function readBodyLimited(stream: ReadableStream<Uint8Array> | null, max: number, deadlineMs: number): Promise<string | BodyProblem> {
   if (!stream) return ''
   const reader = stream.getReader()
   const chunks: Uint8Array[] = []
   let size = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    size += value.byteLength
-    if (size > max) {
-      await reader.cancel().catch(() => undefined)
-      return null
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<'timeout'>((resolve) => {
+    timer = setTimeout(() => resolve('timeout'), deadlineMs)
+  })
+  try {
+    for (;;) {
+      const step = await Promise.race([reader.read(), deadline])
+      if (step === 'timeout') {
+        await reader.cancel().catch(() => undefined)
+        return { problem: 'timeout' }
+      }
+      const { done, value } = step
+      if (done) break
+      size += value.byteLength
+      if (size > max) {
+        await reader.cancel().catch(() => undefined)
+        return { problem: 'too_large' }
+      }
+      chunks.push(value)
     }
-    chunks.push(value)
+  } finally {
+    clearTimeout(timer)
   }
   const all = new Uint8Array(size)
   let at = 0
@@ -217,6 +319,13 @@ function formOf(p: Parsed): string {
   return new URLSearchParams(pairs).toString()
 }
 
+/** True when `scope` names at least one scope and every one is in ALLOWED_SCOPES. */
+export function scopeAllowed(scope: string | undefined): boolean {
+  if (scope === undefined) return false
+  const names = scope.split(/\s+/).filter((n) => n !== '')
+  return names.length > 0 && names.every((n) => ALLOWED_SCOPES.has(n))
+}
+
 /** Only the token fields, each with the right type. Null without an access token. */
 export function tokenFields(text: string): TokenFields | null {
   let json: unknown
@@ -263,14 +372,18 @@ export async function handleTokenRequest(req: BrokerRequest, deps: BrokerDeps): 
   if (req.method !== 'POST') return done(answer(405, { error: 'method_not_allowed' }, { Allow: 'POST' }), 'method')
   if (req.forwardedProto !== null && req.forwardedProto.toLowerCase() !== 'https') return done(answer(400, { error: 'invalid_request' }), 'insecure')
 
-  const limit = deps.limiter.take(req.clientKey, deps.now())
-  if (!limit.ok) {
-    return done(answer(429, { error: 'rate_limited' }, { 'Retry-After': String(Math.max(1, Math.ceil(limit.retryAfterMs / 1000))) }), 'rate_limited')
-  }
+  const rateLimited = (retryAfterMs: number) =>
+    answer(429, { error: 'rate_limited' }, { 'Retry-After': String(Math.max(1, Math.ceil(retryAfterMs / 1000))) })
+
+  // Every request counts against its own client's limit, junk included.
+  const perClient = deps.limiter.takeClient(req.clientKey, deps.now())
+  if (!perClient.ok) return done(rateLimited(perClient.retryAfterMs), 'rate_limited')
 
   const type = (req.contentType ?? '').split(';')[0].trim().toLowerCase()
   if (type !== 'application/json') return done(answer(415, { error: 'unsupported_media_type' }), 'media_type')
-  if (req.body === null) return done(answer(413, { error: 'too_large' }), 'too_large')
+  if (typeof req.body !== 'string') {
+    return req.body.problem === 'timeout' ? done(answer(408, { error: 'request_timeout' }), 'body_timeout') : done(answer(413, { error: 'too_large' }), 'too_large')
+  }
 
   const parsed = parseGrant(req.body)
   if (!parsed) return done(answer(400, { error: 'invalid_request' }), 'invalid')
@@ -279,8 +392,12 @@ export async function handleTokenRequest(req: BrokerRequest, deps: BrokerDeps): 
   const { clientId, clientSecret } = deps.env
   if (!clientId || !clientSecret) return done(answer(503, { error: 'not_configured' }), 'not_configured')
 
+  // Only a well-formed request that is about to go to Kroger counts against the instance's share.
+  const perInstance = deps.limiter.takeInstance(deps.now())
+  if (!perInstance.ok) return done(rateLimited(perInstance.retryAfterMs), 'rate_limited')
+
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), deps.timeoutMs ?? UPSTREAM_TIMEOUT_MS)
+  const timer = setTimeout(() => controller.abort(), deps.timeoutMs ?? UPSTREAM_TIMEOUT_MS[parsed.grant])
   let status: number
   let text: string
   try {
@@ -312,7 +429,10 @@ export async function handleTokenRequest(req: BrokerRequest, deps: BrokerDeps): 
 
   if (status >= 200 && status < 300) {
     const fields = tokenFields(text)
-    return fields ? done(answer(200, fields), 'ok') : done(answer(502, { error: 'upstream_unavailable' }), 'upstream_unreadable')
+    if (!fields) return done(answer(502, { error: 'upstream_unavailable' }), 'upstream_unreadable')
+    // A token with a scope the app never asks for (or with no scope to check) is not passed back.
+    if (!scopeAllowed(fields.scope)) return done(answer(502, { error: 'upstream_unavailable' }), 'upstream_scope')
+    return done(answer(200, fields), 'ok')
   }
   if (status === 400) {
     return upstreamError(text) === 'invalid_grant'

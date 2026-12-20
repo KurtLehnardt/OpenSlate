@@ -326,6 +326,7 @@ Optional features. Leave these out and the matching feature is simply off or use
 | `GOOGLE_WEBHOOK_SECRET` | Server | Google Calendar change notifications. Without it they are ignored. | Make one: `openssl rand -hex 32` |
 | `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET` | Server | Outlook calendar sync | Microsoft Entra app registration |
 | `KROGER_CLIENT_ID`, `KROGER_CLIENT_SECRET` | Server | Kroger grocery connection | Kroger developer portal |
+| `KROGER_BROKER_CLIENT_ID`, `KROGER_BROKER_CLIENT_SECRET` | Server, Production only | The iPad app's Sign in with Kroger token server. Must be a separate Kroger app from the one above. Without them the route answers 503. | Kroger developer portal; see `docs/specs/kroger-token-broker.md` |
 | `IMPORT_WEBHOOK_SECRET` | Server | The inbound email import webhook | Make one: `openssl rand -hex 32` |
 | `NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | Public (first), server (other two) | Web push notifications. `VAPID_SUBJECT` is a `mailto:` address or a site URL. | `npx web-push generate-vapid-keys` |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Server | Paid plans. Without the webhook secret the Stripe webhook answers 500 and does nothing. | Stripe dashboard |

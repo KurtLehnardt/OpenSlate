@@ -3,24 +3,30 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const ROUTE_FILE = join(import.meta.dirname, '../../app/api/grocery/kroger/token/route.ts')
-const MIDDLEWARE_FILE = join(import.meta.dirname, '../../middleware.ts')
 
-/** The middleware matcher as a regular expression, the way Next.js applies this pattern. */
-function matcher(): RegExp {
-  const text = readFileSync(MIDDLEWARE_FILE, 'utf8')
-  const m = /matcher:\s*\[[\s\S]*?\n\s*'(\/[^']+)'/.exec(text)
-  if (!m) throw new Error('matcher not found')
-  return new RegExp(`^${m[1].replace(/\\\\/g, '\\')}$`)
+vi.mock('@/lib/supabase/middleware', () => ({ updateSession: vi.fn() }))
+
+/** The middleware matchers, compiled by Next.js's own matcher compiler, as Next applies them. */
+async function matchers(): Promise<RegExp[]> {
+  const { config } = await import('@/middleware')
+  const { getMiddlewareMatchers } = (await import('next/dist/build/analysis/get-page-static-info')) as unknown as {
+    getMiddlewareMatchers: (m: unknown, c: object) => Array<{ regexp: string }>
+  }
+  return getMiddlewareMatchers(config.matcher, {}).map((m) => new RegExp(m.regexp))
 }
 
 describe('B8: the token route is outside the session middleware', () => {
-  it('is not matched by the middleware, while ordinary routes still are', () => {
-    const re = matcher()
-    expect(re.test('/api/grocery/kroger/token')).toBe(false)
-    expect(re.test('/api/grocery/kroger/token/')).toBe(false)
-    expect(re.test('/api/grocery/kroger/connect')).toBe(true)
-    expect(re.test('/api/grocery/kroger/tokens')).toBe(true)
-    expect(re.test('/dashboard')).toBe(true)
+  it('is not matched by the middleware, while ordinary routes still are', async () => {
+    const res = await matchers()
+    expect(res.length).toBeGreaterThan(0)
+    const matched = (path: string) => res.some((re) => re.test(path))
+    expect(matched('/api/grocery/kroger/token')).toBe(false)
+    expect(matched('/api/grocery/kroger/token/')).toBe(false)
+    expect(matched('/api/grocery/kroger/connect')).toBe(true)
+    expect(matched('/api/grocery/kroger/tokens')).toBe(true)
+    expect(matched('/api/grocery/kroger/token/x')).toBe(true)
+    expect(matched('/dashboard')).toBe(true)
+    expect(matched('/')).toBe(true)
   })
 
   it('imports nothing from Supabase', () => {
@@ -44,9 +50,9 @@ describe('the Next.js route', () => {
   }
 
   it('trades a code through the fixed Kroger address, reading the secret from the environment', async () => {
-    vi.stubEnv('KROGER_CLIENT_ID', 'route-test-id')
-    vi.stubEnv('KROGER_CLIENT_SECRET', 'route-test-secret')
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ access_token: 'at-route', refresh_token: 'rt-route', expires_in: 1800 }), { status: 200 }))
+    vi.stubEnv('KROGER_BROKER_CLIENT_ID', 'route-test-id')
+    vi.stubEnv('KROGER_BROKER_CLIENT_SECRET', 'route-test-secret')
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ access_token: 'at-route', refresh_token: 'rt-route', expires_in: 1800, scope: 'product.compact cart.basic:write' }), { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
     const { POST } = await load()
     const res = await POST(
@@ -59,7 +65,7 @@ describe('the Next.js route', () => {
     expect(res.status).toBe(200)
     expect(res.headers.get('cache-control')).toBe('no-store')
     expect(res.headers.get('access-control-allow-origin')).toBeNull()
-    expect(await res.json()).toEqual({ access_token: 'at-route', refresh_token: 'rt-route', expires_in: 1800 })
+    expect(await res.json()).toEqual({ access_token: 'at-route', refresh_token: 'rt-route', expires_in: 1800, scope: 'product.compact cart.basic:write' })
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
     expect(url).toBe('https://api.kroger.com/v1/connect/oauth2/token')
@@ -67,8 +73,8 @@ describe('the Next.js route', () => {
   })
 
   it('refuses an oversized body before reading all of it', async () => {
-    vi.stubEnv('KROGER_CLIENT_ID', 'route-test-id')
-    vi.stubEnv('KROGER_CLIENT_SECRET', 'route-test-secret')
+    vi.stubEnv('KROGER_BROKER_CLIENT_ID', 'route-test-id')
+    vi.stubEnv('KROGER_BROKER_CLIENT_SECRET', 'route-test-secret')
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
     const { POST } = await load()
@@ -83,6 +89,57 @@ describe('the Next.js route', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
+  it('refuses a declared content-length over the limit without reading the body at all', async () => {
+    vi.stubEnv('KROGER_BROKER_CLIENT_ID', 'route-test-id')
+    vi.stubEnv('KROGER_BROKER_CLIENT_SECRET', 'route-test-secret')
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    let pulled = 0
+    // A small, valid body: only the declared length can make this a 413.
+    const body = new ReadableStream<Uint8Array>({
+      pull(c) {
+        pulled++
+        c.enqueue(new TextEncoder().encode(JSON.stringify({ grant_type: 'refresh_token', refresh_token: 'refreshroute1' })))
+        c.close()
+      },
+    })
+    const fake = {
+      method: 'POST',
+      headers: new Headers({ 'content-type': 'application/json', 'content-length': '4097' }),
+      body,
+    } as unknown as Request
+    const { POST } = await load()
+    const res = await POST(fake)
+    expect(res.status).toBe(413)
+    expect(await res.json()).toEqual({ error: 'too_large' })
+    // The stream may be primed once when it is created; nothing reads it after that.
+    expect(pulled).toBeLessThanOrEqual(1)
+    expect(body.locked).toBe(false)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('reads a body whose declared length is at the limit', async () => {
+    vi.stubEnv('KROGER_BROKER_CLIENT_ID', 'route-test-id')
+    vi.stubEnv('KROGER_BROKER_CLIENT_SECRET', 'route-test-secret')
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ access_token: 'at-route', scope: 'product.compact' }), { status: 200 })))
+    const text = JSON.stringify({ grant_type: 'refresh_token', refresh_token: 'refreshroute1' })
+    const fake = {
+      method: 'POST',
+      headers: new Headers({ 'content-type': 'application/json', 'content-length': '4096' }),
+      body: new Blob([text]).stream(),
+    } as unknown as Request
+    const { POST } = await load()
+    expect((await POST(fake)).status).toBe(200)
+  })
+
+  it('sets maxDuration to cover the body deadline and the longest upstream wait', async () => {
+    const route = await load()
+    const { BODY_READ_DEADLINE_MS } = await import('./server')
+    const { UPSTREAM_TIMEOUT_MS } = await import('./broker')
+    expect(route.maxDuration).toBe(30)
+    expect(BODY_READ_DEADLINE_MS + Math.max(...Object.values(UPSTREAM_TIMEOUT_MS))).toBeLessThan(route.maxDuration * 1000)
+  })
+
   it('answers 405 to GET and OPTIONS with no CORS headers', async () => {
     const { GET, OPTIONS } = await load()
     for (const handler of [GET, OPTIONS]) {
@@ -93,9 +150,36 @@ describe('the Next.js route', () => {
     }
   })
 
+  it("is a 503 when only the web app's Kroger credentials are set, and never uses them", async () => {
+    vi.stubEnv('KROGER_CLIENT_ID', 'web-app-client-id')
+    vi.stubEnv('KROGER_CLIENT_SECRET', 'web-app-client-secret')
+    vi.stubEnv('KROGER_BROKER_CLIENT_ID', '')
+    vi.stubEnv('KROGER_BROKER_CLIENT_SECRET', '')
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    const { POST } = await load()
+    for (const body of [
+      { grant_type: 'refresh_token', refresh_token: 'refreshroute1' },
+      { grant_type: 'authorization_code', code: 'routecode1234', code_verifier: 'v'.repeat(43) },
+    ]) {
+      const res = await POST(
+        new Request('https://example.test/api/grocery/kroger/token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        })
+      )
+      expect(res.status).toBe(503)
+      expect(await res.json()).toEqual({ error: 'not_configured' })
+    }
+    expect(fetchMock).not.toHaveBeenCalled()
+    const server = readFileSync(join(import.meta.dirname, 'server.ts'), 'utf8')
+    expect(server).not.toMatch(/process\.env\.KROGER_CLIENT_(ID|SECRET)\b/)
+  })
+
   it('is a 503 when the environment has no Kroger credentials', async () => {
-    vi.stubEnv('KROGER_CLIENT_ID', '')
-    vi.stubEnv('KROGER_CLIENT_SECRET', '')
+    vi.stubEnv('KROGER_BROKER_CLIENT_ID', '')
+    vi.stubEnv('KROGER_BROKER_CLIENT_SECRET', '')
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
     const { POST } = await load()
@@ -108,5 +192,31 @@ describe('the Next.js route', () => {
     )
     expect(res.status).toBe(503)
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('keys the rate limit by x-real-ip only on Vercel', async () => {
+    vi.stubEnv('KROGER_BROKER_CLIENT_ID', 'route-test-id')
+    vi.stubEnv('KROGER_BROKER_CLIENT_SECRET', 'route-test-secret')
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 400 })))
+    const post = (POST: (r: Request) => Promise<Response>, ip: string) =>
+      POST(
+        new Request('https://example.test/api/grocery/kroger/token', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-real-ip': ip },
+          body: JSON.stringify({ grant_type: 'refresh_token', refresh_token: 'refreshroute1' }),
+        })
+      )
+    // Off Vercel: a new spoofed address per request does not help.
+    vi.stubEnv('VERCEL', '')
+    let mod = await load()
+    const off: number[] = []
+    for (let i = 0; i < 11; i++) off.push((await post(mod.POST, `203.0.113.${i}`)).status)
+    expect(off.filter((s) => s === 429)).toHaveLength(1)
+    // On Vercel: each address has its own limit.
+    vi.stubEnv('VERCEL', '1')
+    mod = await load()
+    const on: number[] = []
+    for (let i = 0; i < 11; i++) on.push((await post(mod.POST, `203.0.113.${i}`)).status)
+    expect(on).not.toContain(429)
   })
 })

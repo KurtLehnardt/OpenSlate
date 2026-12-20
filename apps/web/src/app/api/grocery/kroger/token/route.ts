@@ -10,6 +10,8 @@ import { handleTokenRoute, methodNotAllowed } from '@/lib/kroger-broker/server'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
+/** Seconds. Covers the body read deadline (3 s) plus the longest upstream wait (25 s, the refresh). */
+export const maxDuration = 30
 
 export async function POST(request: Request): Promise<Response> {
   return handleTokenRoute(request)
