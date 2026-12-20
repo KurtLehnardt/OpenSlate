@@ -43,11 +43,17 @@ const MESSAGES: Record<KrogerErrorCode, string> = {
 export class KrogerHttpError extends Error {
   readonly code: KrogerErrorCode
   readonly status?: number
-  constructor(code: KrogerErrorCode, status?: number) {
+  /**
+   * True when a state-changing request (the cart add) was sent and its outcome is unknown: it
+   * timed out, the connection dropped, or Kroger answered with a 5xx. Kroger may have applied it.
+   */
+  readonly mayHaveApplied: boolean
+  constructor(code: KrogerErrorCode, status?: number, mayHaveApplied = false) {
     super(MESSAGES[code])
     this.name = 'KrogerHttpError'
     this.code = code
     this.status = status
+    this.mayHaveApplied = mayHaveApplied
   }
 }
 

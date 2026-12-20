@@ -2,7 +2,7 @@ import React, { useMemo } from 'react'
 import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
 import { formatDollars, shownPrice, type KrogerProduct } from '../../lib/grocery/kroger/match'
-import { maxQuantityFor, selectedProduct, type SendRow } from '../../lib/grocery/kroger/send-state'
+import { REJECTED_ITEM_MESSAGE, maxQuantityFor, selectedProduct, type SendRow } from '../../lib/grocery/kroger/send-state'
 import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme'
 import { ProductImage } from './ProductImage'
 
@@ -44,7 +44,7 @@ function ProductMatchRowComponent({ row, onToggle, onQuantity, onRetry }: Produc
 
       {row.status === 'idle' ? <Text style={styles.hint}>Not searched yet.</Text> : null}
       {row.status === 'loading' ? (
-        <View style={styles.statusRow} accessibilityLabel={`Searching Kroger for ${row.text}`}>
+        <View style={styles.statusRow} accessible accessibilityLabel={`Searching Kroger for ${row.text}`}>
           <ActivityIndicator color={accent} />
           <Text style={styles.hint}>Searching Kroger</Text>
         </View>
@@ -59,6 +59,11 @@ function ProductMatchRowComponent({ row, onToggle, onQuantity, onRetry }: Produc
             <Text style={[styles.linkText, { color: accent }]}>Search again</Text>
           </TouchableOpacity>
         </View>
+      ) : null}
+      {row.rejected ? (
+        <Text style={styles.error} accessibilityRole="alert">
+          {row.error ?? REJECTED_ITEM_MESSAGE}
+        </Text>
       ) : null}
       {row.status === 'done' && row.matches.length === 0 ? <Text style={styles.hint}>Kroger found nothing for this item at your store.</Text> : null}
 

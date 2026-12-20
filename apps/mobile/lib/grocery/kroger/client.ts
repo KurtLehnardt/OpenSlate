@@ -141,24 +141,33 @@ export function createKrogerClient(deps: ClientDeps): KrogerClient {
   ): Promise<{ status: number; text: string }> {
     for (let attempt = 0; attempt < 2; attempt++) {
       const token = kind === 'customer' ? await customerToken(signal) : await appLevelToken(attempt > 0, signal)
-      const res = await hardenedFetch(
-        {
-          url: `${KROGER_API_ORIGIN}${path}`,
-          method,
-          headers: {
-            Accept: 'application/json',
-            Authorization: `Bearer ${token.accessToken}`,
-            ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      let res: { status: number; text: string }
+      try {
+        res = await hardenedFetch(
+          {
+            url: `${KROGER_API_ORIGIN}${path}`,
+            method,
+            headers: {
+              Accept: 'application/json',
+              Authorization: `Bearer ${token.accessToken}`,
+              ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+            },
+            body,
           },
-          body,
-        },
-        base(signal)
-      )
+          base(signal)
+        )
+      } catch (err) {
+        // A PUT that timed out or lost its connection may still have been applied (the cart add is additive).
+        if (method === 'PUT' && err instanceof KrogerHttpError && ['timeout', 'network', 'cancelled'].includes(err.code)) {
+          throw new KrogerHttpError(err.code, err.status, true)
+        }
+        throw err
+      }
       if (res.status === 401 && attempt === 0) {
         if (kind === 'customer') await refresh(signal)
         continue
       }
-      if (res.status < 200 || res.status >= 300) throw new KrogerHttpError(codeForStatus(res.status), res.status)
+      if (res.status < 200 || res.status >= 300) throw new KrogerHttpError(codeForStatus(res.status), res.status, method === 'PUT' && res.status >= 500)
       return res
     }
     throw new KrogerHttpError('unauthorized', 401)

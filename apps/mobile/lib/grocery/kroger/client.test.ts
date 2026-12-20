@@ -154,3 +154,39 @@ describe('token refresh', () => {
     expect(mem.peek().creds).not.toBeNull()
   })
 })
+
+describe('cart: when the outcome is unknown', () => {
+  const line = [{ upc: '1', quantity: 1 }]
+  it('flags a PUT whose connection dropped, and does not retry it', async () => {
+    let calls = 0
+    const mem = memoryStorage({ creds, tokens: fresh })
+    const client = createKrogerClient({
+      fetchImpl: async () => {
+        calls++
+        throw new Error('offline')
+      },
+      storage: mem.storage,
+      now: () => NOW,
+    })
+    await expect(client.addToCart(line, 'PICKUP')).rejects.toMatchObject({ code: 'network', mayHaveApplied: true })
+    expect(calls).toBe(1)
+  })
+  it('flags a PUT that timed out', async () => {
+    const mem = memoryStorage({ creds, tokens: fresh })
+    const client = createKrogerClient({ fetchImpl: () => new Promise(() => undefined), storage: mem.storage, now: () => NOW, timeoutMs: 20 })
+    await expect(client.addToCart(line, 'PICKUP')).rejects.toMatchObject({ code: 'timeout', mayHaveApplied: true })
+  })
+  it('flags a 5xx answer to the PUT', async () => {
+    const { f, client } = setup([{ status: 503, body: {} }])
+    await expect(client.addToCart(line, 'PICKUP')).rejects.toMatchObject({ code: 'server', mayHaveApplied: true })
+    expect(f.calls).toHaveLength(1)
+  })
+  it.each([[400], [403], [429]])('does not flag a %i answer, which says nothing was added', async (status) => {
+    const { client } = setup([{ status, body: {} }])
+    await expect(client.addToCart(line, 'PICKUP')).rejects.toMatchObject({ mayHaveApplied: false })
+  })
+  it('does not flag a failed search, which changes nothing', async () => {
+    const { client } = setup([{ status: 200, body: APP_TOKEN_RESPONSE }, { status: 503, body: {} }])
+    await expect(client.searchProducts('milk', '01400376')).rejects.toMatchObject({ code: 'server', mayHaveApplied: false })
+  })
+})

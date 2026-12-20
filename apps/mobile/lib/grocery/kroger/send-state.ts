@@ -4,7 +4,8 @@
  * confirmation. Nothing is included until the user taps it, and nothing is sent without the
  * confirmation.
  */
-import type { CartLine, KrogerStore } from './client'
+import type { CartLine, KrogerStore, Modality } from './client'
+import { KrogerHttpError } from './http'
 import { searchTermFor, type KrogerProduct } from './match'
 
 /** At most this many list items are searched in one visit (the Products API allows 10,000 calls a day per Kroger app). */
@@ -24,6 +25,8 @@ export interface SendRow {
   suggestedUpc: string | null
   quantity: number
   error: string | null
+  /** True when Kroger did not accept this item in a one-at-a-time send. */
+  rejected: boolean
 }
 
 export function newRow(itemId: string, text: string): SendRow {
@@ -36,6 +39,7 @@ export function newRow(itemId: string, text: string): SendRow {
     suggestedUpc: null,
     quantity: 1,
     error: null,
+    rejected: false,
   }
 }
 
@@ -77,6 +81,7 @@ export function withResults(row: SendRow, matches: KrogerProduct[], suggestedUpc
     status: 'done',
     matches,
     error: null,
+    rejected: false,
     selectedUpc: null,
     suggestedUpc: suggestedUpc && matches.some((m) => m.upc === suggestedUpc) ? suggestedUpc : null,
   }
@@ -92,7 +97,8 @@ export function cartLines(rows: readonly SendRow[]): CartLine[] {
   for (const r of rows) {
     const p = selectedProduct(r)
     if (!p) continue
-    byUpc.set(p.upc, Math.min(MAX_QUANTITY, (byUpc.get(p.upc) ?? 0) + clampQuantity(p, r.quantity)))
+    // Two rows that chose the same product are added together, but never past that product's own maximum.
+    byUpc.set(p.upc, Math.min(maxQuantityFor(p), (byUpc.get(p.upc) ?? 0) + clampQuantity(p, r.quantity)))
   }
   return [...byUpc].map(([upc, quantity]) => ({ upc, quantity }))
 }
@@ -107,9 +113,131 @@ export function confirmTitle(count: number): string {
 
 export function confirmMessage(store: KrogerStore, modality: 'PICKUP' | 'DELIVERY'): string {
   const how = modality === 'PICKUP' ? 'for pickup' : 'for delivery'
-  return `These items go into your own Kroger cart ${how}, for ${store.name}. Nothing is bought: you check out yourself on kroger.com or in the Kroger app.`
+  return `These items go into your own Kroger cart ${how}. Prices shown are for ${store.name}; your Kroger cart uses the store set in your Kroger account. Nothing is bought: you check out yourself on kroger.com or in the Kroger app.`
 }
 
 export function addedMessage(count: number): string {
   return `Added ${count} ${count === 1 ? 'item' : 'items'} to your Kroger cart.`
+}
+
+export const UNCERTAIN_MESSAGE = 'Kroger may have added these items. Open your Kroger cart to check before trying again.'
+export const ONE_BY_ONE_LABEL = 'Send items one at a time'
+export const REJECTED_ITEM_MESSAGE = 'Kroger did not accept this item.'
+
+/**
+ * Where the send is. The cart add (PUT /v1/cart/add) is additive, so a second send of the same
+ * lines puts the items in the cart twice. The phase therefore allows only one confirmation and
+ * one send at a time, and after a send whose outcome is unknown it keeps Add disabled until the
+ * user has acknowledged that they checked their Kroger cart.
+ */
+export type SendPhase =
+  | { kind: 'idle' }
+  /** The confirmation alert is showing. */
+  | { kind: 'confirming' }
+  | { kind: 'sending' }
+  /** Everything included was added. */
+  | { kind: 'added'; count: number }
+  /** Kroger said no. Nothing was added by the failed call; Add is available again. */
+  | { kind: 'rejected'; message: string; oneByOne: boolean }
+  /** A send timed out, dropped or hit a server error: Kroger may have added it. */
+  | { kind: 'uncertain' }
+
+export const IDLE: SendPhase = { kind: 'idle' }
+
+export interface Step {
+  phase: SendPhase
+  /** Whether the caller should go ahead with the action it asked for. */
+  proceed: boolean
+}
+
+/** The user tapped the Add button. Only one confirmation can be open, and none while sending or unsure. */
+export function beginConfirm(phase: SendPhase, includedItems: number): Step {
+  if ((phase.kind === 'idle' || phase.kind === 'rejected') && includedItems > 0) return { phase: { kind: 'confirming' }, proceed: true }
+  return { phase, proceed: false }
+}
+
+/** The user dismissed the confirmation alert. */
+export function cancelConfirm(phase: SendPhase): SendPhase {
+  return phase.kind === 'confirming' ? IDLE : phase
+}
+
+/** The user chose Add in the confirmation. Only the one open confirmation can start a send. */
+export function beginSend(phase: SendPhase): Step {
+  return phase.kind === 'confirming' ? { phase: { kind: 'sending' }, proceed: true } : { phase, proceed: false }
+}
+
+/** The user says they checked their Kroger cart; Add works again. */
+export function acknowledgeUncertain(phase: SendPhase): SendPhase {
+  return phase.kind === 'uncertain' ? IDLE : phase
+}
+
+export function canAdd(phase: SendPhase, includedItems: number, searching: boolean): boolean {
+  return (phase.kind === 'idle' || phase.kind === 'rejected') && includedItems > 0 && !searching
+}
+
+/** A failure after which Kroger may or may not have applied the add. */
+export function isAmbiguousCartFailure(err: unknown): boolean {
+  return err instanceof KrogerHttpError && err.mayHaveApplied
+}
+
+function failureMessage(err: unknown): string {
+  return err instanceof KrogerHttpError ? err.message : 'Could not add the items to Kroger.'
+}
+
+export interface SendOutcome {
+  phase: SendPhase
+  rows: SendRow[]
+}
+
+export type AddToCart = (lines: CartLine[], modality: Modality) => Promise<void>
+
+/** One call for every included line. A 400 on several lines offers the one-at-a-time send. */
+export async function performSend(add: AddToCart, rows: readonly SendRow[], modality: Modality): Promise<SendOutcome> {
+  const lines = cartLines(rows)
+  try {
+    await add(lines, modality)
+    return { phase: { kind: 'added', count: includedCount(rows) }, rows: [] }
+  } catch (err) {
+    if (isAmbiguousCartFailure(err)) return { phase: { kind: 'uncertain' }, rows: [...rows] }
+    const oneByOne = err instanceof KrogerHttpError && err.status === 400 && lines.length > 1
+    return { phase: { kind: 'rejected', message: failureMessage(err), oneByOne }, rows: [...rows] }
+  }
+}
+
+/**
+ * One call per line, in order, for when Kroger refused the whole batch. Lines Kroger accepts are
+ * removed from the rows. Lines it refuses stay, marked. A refusal that is not about one line
+ * (sign-in, limit, permission) stops the run, and so does an unknown outcome, because the next
+ * line would not be safe to send.
+ */
+export async function performOneByOne(add: AddToCart, rows: readonly SendRow[], modality: Modality): Promise<SendOutcome> {
+  const accepted = new Set<string>()
+  const refused = new Set<string>()
+  let stop: SendPhase | null = null
+  for (const line of cartLines(rows)) {
+    try {
+      await add([line], modality)
+      accepted.add(line.upc)
+    } catch (err) {
+      if (isAmbiguousCartFailure(err)) {
+        stop = { kind: 'uncertain' }
+        break
+      }
+      if (err instanceof KrogerHttpError && err.status === 400) {
+        refused.add(line.upc)
+        continue
+      }
+      stop = { kind: 'rejected', message: failureMessage(err), oneByOne: false }
+      break
+    }
+  }
+  const addedCount = rows.filter((r) => r.selectedUpc && accepted.has(r.selectedUpc)).length
+  const left = rows
+    .filter((r) => !(r.selectedUpc && accepted.has(r.selectedUpc)))
+    .map((r) => (r.selectedUpc && refused.has(r.selectedUpc) ? { ...r, rejected: true, selectedUpc: null, error: REJECTED_ITEM_MESSAGE } : r))
+  if (stop) return { phase: stop, rows: left }
+  if (refused.size === 0) return { phase: { kind: 'added', count: addedCount }, rows: [] }
+  const n = `${addedCount} ${addedCount === 1 ? 'item' : 'items'}`
+  const message = addedCount > 0 ? `Added ${n}. Kroger did not accept the items marked below.` : 'Kroger did not accept any of the items. They are marked below.'
+  return { phase: { kind: 'rejected', message, oneByOne: false }, rows: left }
 }
