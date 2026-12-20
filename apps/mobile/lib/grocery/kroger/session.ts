@@ -4,8 +4,8 @@
  * Kroger's Acceptable Use rules forbid "storing data derived from items added to a customer's
  * cart" and allow only "temporarily storing or caching data for displaying items added to a cart"
  * that is "terminated when a user closes the application". So this map is never written to the
- * database, the Keychain or a file (a source test checks the imports), and it is emptied when the
- * app leaves the foreground and after a send.
+ * database, the Keychain or a file, and it is emptied when the app leaves the foreground
+ * (forgetWhenLeaving) and after a send.
  */
 export interface ChoiceMemory {
   get(itemText: string): string | undefined
@@ -26,6 +26,11 @@ export function createChoiceMemory(): ChoiceMemory {
       return map.size
     },
   }
+}
+
+/** Call with each app state change: anything but the foreground ends the visit, so the choices are dropped. */
+export function forgetWhenLeaving(state: string, memory: ChoiceMemory): void {
+  if (state !== 'active') memory.clear()
 }
 
 /** The one memory the send screen uses. */

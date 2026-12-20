@@ -96,7 +96,8 @@ function queryOf(url: string): Record<string, string> {
  */
 export function parseCallback(url: string | null, expectedState: string, redirectUri: string = KROGER_REDIRECT_URI): CallbackResult {
   if (!url) return { ok: false, reason: 'cancelled', message: 'Sign-in cancelled.' }
-  if (!url.startsWith(redirectUri)) return { ok: false, reason: 'no_code', message: 'Kroger sent you back to an unexpected address.' }
+  // The address must be the registered one exactly. A longer path or host that merely starts with it is another address.
+  if (url.split(/[?#]/)[0] !== redirectUri) return { ok: false, reason: 'no_code', message: 'Kroger sent you back to an unexpected address.' }
   const q = queryOf(url)
   if (q.state === undefined || q.state !== expectedState) {
     return { ok: false, reason: 'state', message: 'The sign-in could not be checked. Try again.' }

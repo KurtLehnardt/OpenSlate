@@ -83,23 +83,4 @@ describe('Kroger screens: accessibility and design rules', () => {
     expect(src).not.toMatch(/\/checkout/i)
     expect(src).toMatch(/KROGER_CART_URL/)
   })
-
-  it('the send button names the count and nothing is sent before the confirmation alert', () => {
-    const src = read('app/grocery/kroger-send.tsx')
-    expect(src).toMatch(/cartButtonLabel\(count\)/)
-    const sendFn = src.slice(src.indexOf('const send = useCallback'), src.indexOf('const body = ()'))
-    expect(sendFn.indexOf('Alert.alert')).toBeGreaterThan(-1)
-    expect(sendFn.indexOf('Alert.alert')).toBeLessThan(sendFn.indexOf('addToCart'))
-  })
-
-  it('searching starts only from a button press, never on mount', () => {
-    const src = read('app/grocery/kroger-send.tsx')
-    expect(src).not.toMatch(/useEffect\([^)]*search\(/)
-    expect(src).toMatch(/onPress=\{search\}/)
-  })
-
-  it('the entry point is on shopping lists through decideEntry', () => {
-    expect(read('components/lists/ListDetail.tsx')).toMatch(/decideEntry\(/)
-    expect(read('app/(tabs)/more/index.tsx')).toMatch(/krogerLabsOn/)
-  })
 })

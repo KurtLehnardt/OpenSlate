@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { KrogerHttpError, hardenedFetch, isAllowedUrl, type KrogerFetch } from './http'
+import { KrogerHttpError, guardFetch, hardenedFetch, isAllowedUrl, type KrogerFetch } from './http'
 import { scriptedFetch } from './testing/fake-fetch'
 
 const ORIGIN = 'https://api.example.test'
@@ -25,6 +25,26 @@ describe('isAllowedUrl', () => {
     expect(isAllowedUrl('http://a.test/x', 'http://a.test')).toBe(false)
     expect(isAllowedUrl('https://a.test//x', 'https://a.test/')).toBe(false)
   })
+})
+
+describe('guardFetch', () => {
+  const okFetch: KrogerFetch = async () => ({ status: 200, text: async () => '{}' })
+  const init = { method: 'GET' as const, headers: {}, redirect: 'manual' as const, credentials: 'omit' as const, signal: new AbortController().signal }
+  it('passes a request to the allowed origin through', async () => {
+    const calls: string[] = []
+    const guarded = guardFetch(async (u, i) => (calls.push(u), okFetch(u, i)), ORIGIN)
+    await expect(guarded(`${ORIGIN}/v1/x`, init)).resolves.toMatchObject({ status: 200 })
+    expect(calls).toEqual([`${ORIGIN}/v1/x`])
+  })
+  it.each(['https://evil.test/v1/x', 'http://api.example.test/v1/x', `${ORIGIN}.evil.test/v1/x`, 'https://api-ce.example.test/v1/x'])(
+    'refuses %s without calling the real fetch',
+    async (url) => {
+      let called = 0
+      const guarded = guardFetch(async (u, i) => (called++, okFetch(u, i)), ORIGIN)
+      await expect(guarded(url, init)).rejects.toMatchObject({ code: 'refused' })
+      expect(called).toBe(0)
+    }
+  )
 })
 
 describe('hardenedFetch', () => {

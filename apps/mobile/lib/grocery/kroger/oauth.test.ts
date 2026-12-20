@@ -50,6 +50,19 @@ describe('callback', () => {
     expect(parseCallback(ok, 'S1').ok).toBe(true)
     expect(parseCallback(ok, 'NEWSTATE')).toMatchObject({ ok: false })
   })
+  it.each([
+    ['a longer path', 'skylite://kroger/callback/extra'],
+    ['a path that only starts the same', 'skylite://kroger/callbackevil'],
+    ['a look-alike with a dot', 'skylite://kroger/callback.evil'],
+    ['a look-alike host', 'skylite://kroger.evil/callback'],
+    ['another scheme', 'skylite2://kroger/callback'],
+    ['a trailing slash', 'skylite://kroger/callback/'],
+  ])('refuses %s even with a good state and code', (_name, base) => {
+    expect(parseCallback(`${base}?code=zWrT1Gkd&state=S1`, 'S1')).toMatchObject({ ok: false, reason: 'no_code' })
+  })
+  it('accepts the registered address with a fragment after the query', () => {
+    expect(parseCallback(`${ok}#done`, 'S1')).toEqual({ ok: true, code: 'zWrT1Gkd' })
+  })
   it('treats a closed sheet as cancelled', () => {
     expect(parseCallback(null, 'S1')).toMatchObject({ ok: false, reason: 'cancelled' })
   })

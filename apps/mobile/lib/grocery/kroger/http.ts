@@ -109,7 +109,16 @@ export function isAllowedUrl(url: string, allowedOrigin: string): boolean {
     const c = url.charCodeAt(i)
     if (c <= 0x20 || c === 0x7f || url[i] === '#' || url[i] === '\\') return false
   }
-  return !rest.startsWith('//') && !url.slice(8, allowedOrigin.length).includes('@')
+  return !rest.startsWith('//')
+}
+
+/**
+ * Wraps a raw fetch so it can only reach the allowed origin. The platform fetch is bound once, in
+ * components/grocery/krogerRuntime.ts, and only this wrapped version leaves that file, so no caller
+ * can use it to reach another address, even by mistake.
+ */
+export function guardFetch(raw: KrogerFetch, allowedOrigin: string): KrogerFetch {
+  return (url, init) => (isAllowedUrl(url, allowedOrigin) ? raw(url, init) : Promise.reject(new KrogerHttpError('refused')))
 }
 
 /** Sends one request and returns the status and the body text. Throws only KrogerHttpError. */

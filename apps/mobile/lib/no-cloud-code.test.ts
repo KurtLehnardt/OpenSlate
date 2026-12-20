@@ -200,9 +200,10 @@ describe('the scanner catches cloud code that comes back (mutation tests)', () =
 /**
  * The Kroger grocery cart (Labs) is the one place the app talks to a third party API that the
  * user opts into with their own credentials. The allowance is narrow:
- *   - api.kroger.com (and any api-ce.kroger.com) may be written only in lib/grocery/kroger/oauth.ts
- *     and client.ts, the two files that build requests; every request goes through http.ts, which
- *     refuses any other origin;
+ *   - api.kroger.com (and any api-ce.kroger.com) may be written only in lib/grocery/kroger/oauth.ts,
+ *     which owns the one origin constant. client.ts and the runtime binding import that constant;
+ *     every request goes through http.ts, which refuses any other origin, and the fetch bound in
+ *     components/grocery/krogerRuntime.ts is wrapped with the same origin check;
  *   - any other kroger.com address (the cart page, the developer site, product pictures) may be
  *     written only in lib/grocery/kroger/links.ts and image-url.ts, and only to open or show,
  *     never to call;
@@ -210,7 +211,7 @@ describe('the scanner catches cloud code that comes back (mutation tests)', () =
  *     components/grocery/krogerRuntime.ts.
  * Test files and test fixtures are not scanned (they may name hosts to prove a refusal).
  */
-const KROGER_API_FILES = new Set(['lib/grocery/kroger/oauth.ts', 'lib/grocery/kroger/client.ts'])
+const KROGER_API_FILES = new Set(['lib/grocery/kroger/oauth.ts'])
 const KROGER_LINK_FILES = new Set(['lib/grocery/kroger/links.ts', 'lib/grocery/kroger/image-url.ts'])
 const KROGER_FETCH_BINDING = 'components/grocery/krogerRuntime.ts'
 const KROGER_API_HOST = /\bapi(?:-ce)?\.kroger\.com\b/i
@@ -230,9 +231,9 @@ export function scanKroger(files: Files): string[] {
   for (const [file, raw] of Object.entries(files)) {
     if (!isScannedKrogerFile(file)) continue
     const text = stripComments(raw)
-    if (KROGER_API_HOST.test(text) && !KROGER_API_FILES.has(file)) problems.push(`${file} names the Kroger API host; only oauth.ts and client.ts may`)
+    if (KROGER_API_HOST.test(text) && !KROGER_API_FILES.has(file)) problems.push(`${file} names the Kroger API host; only oauth.ts (the origin constant) may`)
     if (KROGER_URL.test(text) && !KROGER_API_FILES.has(file) && !KROGER_LINK_FILES.has(file)) {
-      problems.push(`${file} has a kroger.com address; only links.ts and image-url.ts (and the two API files) may`)
+      problems.push(`${file} has a kroger.com address; only links.ts and image-url.ts (and oauth.ts for the API origin) may`)
     }
     if (/\bapi-ce\.kroger\.com\b/i.test(text)) problems.push(`${file} names the Kroger certification host, which the app never uses`)
     if (file.startsWith('lib/grocery/kroger/') && (/(?<![.\w])fetch\s*\(/.test(text) || /from\s*['"]expo\/fetch['"]/.test(text))) {
@@ -254,7 +255,7 @@ describe('the Kroger network allowance', () => {
     expect(Object.keys(tree)).toContain('lib/grocery/kroger/http.ts')
   })
 
-  it('has the Kroger API host only in oauth.ts and client.ts, and no other Kroger address outside links.ts and image-url.ts', () => {
+  it('has the Kroger API host only in oauth.ts, and no other Kroger address outside links.ts and image-url.ts', () => {
     expect(scanKroger(tree)).toEqual([])
   })
 
@@ -274,12 +275,14 @@ describe('the Kroger network allowance', () => {
       ['lib/grocery/kroger/store.ts', "const r = await fetch(url)"],
       ['lib/grocery/kroger/session.ts', "import { fetch } from 'expo/fetch'"],
       ['components/grocery/other.ts', "import { fetch } from 'expo/fetch'"],
+      ['lib/grocery/kroger/client.ts', "const o = 'https://api.kroger.com'"],
     ])('fails when %s breaks the rules', (path, text) => {
       expect(scanKroger(withFile(path, text)).join('\n')).toContain(path)
     })
 
-    it('allows the two API files and the two link files their addresses', () => {
+    it('allows oauth.ts its origin and the two link files their addresses', () => {
       expect(scanKroger(withFile('lib/grocery/kroger/oauth.ts', "const o = 'https://api.kroger.com'"))).toEqual([])
+      expect(scanKroger(withFile('lib/grocery/kroger/client.ts', "import { KROGER_API_ORIGIN } from './oauth'"))).toEqual([])
       expect(scanKroger(withFile('lib/grocery/kroger/links.ts', "const o = 'https://www.kroger.com/cart'"))).toEqual([])
     })
 

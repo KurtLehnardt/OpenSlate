@@ -3,18 +3,23 @@
  * and the Keychain storage. The rules live in lib/grocery/kroger/ and take these as inputs, so
  * they are tested on Node. This is the only file that binds expo/fetch for the grocery code.
  */
+import 'react-native-get-random-values'
 import { fetch as expoFetch } from 'expo/fetch'
 import * as WebBrowser from 'expo-web-browser'
 import { AppState } from 'react-native'
 import { createKrogerClient, type KrogerClient } from '../../lib/grocery/kroger/client'
 import { gatedOpenAuth } from '../../lib/grocery/kroger/auth-session'
 import { presentation } from '../../lib/screensaver/presented'
-import { choiceMemory } from '../../lib/grocery/kroger/session'
-import type { KrogerFetch } from '../../lib/grocery/kroger/http'
+import { choiceMemory, forgetWhenLeaving } from '../../lib/grocery/kroger/session'
+import { guardFetch, type KrogerFetch } from '../../lib/grocery/kroger/http'
+import { KROGER_API_ORIGIN } from '../../lib/grocery/kroger/oauth'
 import { keychainStorage } from '../../lib/grocery/kroger/storage'
 import type { OpenAuth } from '../../lib/grocery/kroger/connect'
 
-export const krogerFetch: KrogerFetch = (url, init) => expoFetch(url, init) as unknown as ReturnType<KrogerFetch>
+const rawFetch: KrogerFetch = (url, init) => expoFetch(url, init) as unknown as ReturnType<KrogerFetch>
+
+/** The platform fetch, limited to the one Kroger API origin. The unwrapped fetch is not exported. */
+export const krogerFetch: KrogerFetch = guardFetch(rawFetch, KROGER_API_ORIGIN)
 
 export const krogerStorage = keychainStorage
 
@@ -46,7 +51,5 @@ let watching = false
 export function watchAppStateForKroger(): void {
   if (watching) return
   watching = true
-  AppState.addEventListener('change', (state) => {
-    if (state !== 'active') choiceMemory.clear()
-  })
+  AppState.addEventListener('change', (state) => forgetWhenLeaving(state, choiceMemory))
 }

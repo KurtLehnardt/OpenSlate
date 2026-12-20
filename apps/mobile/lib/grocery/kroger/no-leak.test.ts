@@ -7,6 +7,9 @@ import { createKrogerClient } from './client'
 import { connectKroger } from './connect'
 import { KrogerHttpError, type KrogerFetch } from './http'
 import { KROGER_REDIRECT_URI, exchangeCode, refreshTokens } from './oauth'
+import { parseProducts } from './match'
+import { newRow, performSend, toggleSelect, withResults } from './send-state'
+import { PRODUCTS_RESPONSE } from './testing/fixtures'
 import { memoryStorage } from './testing/fake-fetch'
 
 const SECRET = 'LEAK-CHECK-SECRET-7731'
@@ -60,14 +63,28 @@ describe('no secret in errors, results or logs', () => {
     }
   })
 
-  it('the Kroger source files never call a logger or console', async () => {
-    const { readdirSync, readFileSync } = await import('node:fs')
-    const { join } = await import('node:path')
-    const dir = import.meta.dirname
-    const files = readdirSync(dir, { recursive: true }).filter((f) => /\.tsx?$/.test(f) && !/\.test\./.test(f) && !f.startsWith('testing'))
-    for (const f of files) {
-      const code = readFileSync(join(dir, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
-      expect(code, f).not.toMatch(/console\.|logError|logWarn|logInfo/)
+  it('searching, refreshing and sending, failing in every way, never reach a logger or the console', async () => {
+    const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => undefined))
+    const stale = { accessToken: TOKEN, refreshToken: TOKEN, expiresAt: 1000 }
+    const bodies = [{ status: 400, text: `{"error":"invalid_grant","echo":"${SECRET} ${TOKEN} ${CODE}"}` }, { status: 500, text: `${SECRET} ${TOKEN}` }]
+    const results: unknown[] = []
+    for (const fetchImpl of [failing(401), failing(500), throwing, async () => ({ status: bodies[0].status, text: async () => bodies[0].text }), async () => ({ status: bodies[1].status, text: async () => bodies[1].text })] as KrogerFetch[]) {
+      for (const tokens of [stale, { ...stale, expiresAt: Date.now() + 600_000 }]) {
+        const client = createKrogerClient({ fetchImpl, storage: memoryStorage({ creds, tokens }).storage })
+        results.push(await client.addToCart([{ upc: '1', quantity: 1 }], 'PICKUP').catch((e: unknown) => e))
+        results.push(await client.searchProducts('milk', '01400376').catch((e: unknown) => e))
+        results.push(await client.searchStores('45039').catch((e: unknown) => e))
+        const found = parseProducts(PRODUCTS_RESPONSE)
+        const row = toggleSelect(withResults(newRow('a', 'milk'), found, undefined), found[0].upc)
+        const outcome = await performSend((lines, m) => client.addToCart(lines, m), [row], 'PICKUP')
+        results.push(outcome)
+      }
+    }
+    expect(results.length).toBeGreaterThan(20)
+    for (const r of results) expect(mentions(r)).toBe(false)
+    for (const s of spies) {
+      expect(s).not.toHaveBeenCalled()
+      s.mockRestore()
     }
   })
 })
