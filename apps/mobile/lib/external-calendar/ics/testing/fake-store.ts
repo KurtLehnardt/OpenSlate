@@ -20,6 +20,7 @@ export function makeSub(over: Partial<IcsSubscription> = {}): IcsSubscription {
     last_modified: null,
     last_success_at: null,
     last_error: null,
+    fetched_at: null,
     created_at: '2026-12-01T00:00:00.000Z',
     updated_at: '2026-12-01T00:00:00.000Z',
     ...over,
@@ -40,6 +41,7 @@ export function makeFakeStore(subs: IcsSubscription[], caches: Record<string, Fa
       if (!r) return
       if (p.feed) {
         cache.set(id, { body: p.feed.body, fetched_at: p.at })
+        r.fetched_at = p.at
         r.etag = p.feed.etag
         r.last_modified = p.feed.lastModified
       }

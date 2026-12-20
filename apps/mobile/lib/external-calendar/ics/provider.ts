@@ -16,7 +16,10 @@ import type { IcsFeedCache, IcsSubscription } from './types'
 export interface IcsProviderDeps {
   /** The household and its time zone (floating times are read in it), and the zone all-day dates are read in (default: the household's); null before onboarding. */
   getContext: () => Promise<{ householdId: string; timezone: string; allDayZone?: string } | null>
-  listWithCache: (householdId: string) => Promise<{ sub: IcsSubscription; cache: IcsFeedCache | null }[]>
+  /** The household's subscriptions with their fetch state (fetched_at says whether, and which, copy exists); never the feed text. */
+  list: (householdId: string) => Promise<IcsSubscription[]>
+  /** The saved copy of one feed; read only when the memo does not hold it. */
+  loadCache: (subscriptionId: string) => Promise<IcsFeedCache | null>
   /** For tests. */
   parse?: (text: string) => ParsedCalendar
 }
@@ -28,9 +31,13 @@ export function createIcsProvider(deps: IcsProviderDeps): IcsProvider {
   const parse = deps.parse ?? parseCalendar
   const memo = new Map<string, { fetchedAt: string; feed: ParsedCalendar }>()
 
-  const feedOf = (sub: IcsSubscription, cache: IcsFeedCache): ParsedCalendar => {
+  /** The parsed copy of an enabled subscription; the body is read and parsed only when the memo does not hold this copy. */
+  const feedOf = async (sub: IcsSubscription): Promise<ParsedCalendar | null> => {
+    if (sub.fetched_at === null) return null
     const hit = memo.get(sub.id)
-    if (hit && hit.fetchedAt === cache.fetched_at) return hit.feed
+    if (hit && hit.fetchedAt === sub.fetched_at) return hit.feed
+    const cache = await deps.loadCache(sub.id)
+    if (!cache) return null
     const feed = parse(cache.body)
     memo.set(sub.id, { fetchedAt: cache.fetched_at, feed })
     return feed
@@ -44,11 +51,12 @@ export function createIcsProvider(deps: IcsProviderDeps): IcsProvider {
       if (!ctx) return []
       const out: ExternalEvent[] = []
       const live = new Set<string>()
-      for (const { sub, cache } of await deps.listWithCache(ctx.householdId)) {
+      for (const sub of await deps.list(ctx.householdId)) {
         live.add(sub.id)
-        if (!sub.enabled || !cache) continue
+        if (!sub.enabled) continue
         try {
-          const feed = feedOf(sub, cache)
+          const feed = await feedOf(sub)
+          if (!feed) continue
           for (const o of expandFeed(feed, range, { floatingZone: ctx.timezone, allDayZone: ctx.allDayZone ?? ctx.timezone })) {
             out.push({
               key: `ics:${sub.id}:${o.uid}:${o.start.toISOString()}`,

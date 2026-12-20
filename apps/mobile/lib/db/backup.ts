@@ -524,8 +524,8 @@ const FREE_TEXT_COLUMNS: Readonly<Record<string, readonly string[]>> = {
   pantry_items: ['name', 'quantity', 'unit', 'category'],
   albums: ['title'],
   media: ['caption'],
-  // The address, colour, members and validators are not free text: a NUL there refuses the backup.
-  ics_subscriptions: ['name', 'last_error'],
+  // The address, colour and members are not free text: a NUL there refuses the backup.
+  ics_subscriptions: ['name'],
 }
 
 /** Storage-class check against the column's declared type. `onStrip` is told about each NUL-stripped value. */

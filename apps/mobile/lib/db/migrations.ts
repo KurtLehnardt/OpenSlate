@@ -823,17 +823,21 @@ async function installV7Triggers(t: Driver): Promise<void> {
  *     row, and backs up as one table. It cannot be a foreign key, so a member
  *     who is removed simply stops being active and the calendar filter treats
  *     the subscription as unassigned, as it does for events.
- *   - etag, last_modified: the validators of the cached copy, for conditional
- *     requests. They are only sent while a cached copy exists.
- *   - last_success_at: when the feed last downloaded (or was confirmed
- *     unchanged) and parsed; NULL until then. last_error: the plain reason
- *     the last attempt failed (never the address), NULL after a success.
+ *   - Nothing about fetching lives here: refreshing a feed must not write a
+ *     change_log row, bump updated_at or travel in a backup, so the validators,
+ *     the last success and the last error are in ics_feed_cache below.
  *
- * ics_feed_cache: the last good download of each feed, as text, so events
- * show offline. Derived, device-local data: no updated_at, no triggers, not in
- * change_log and not in backups (it is downloaded again). One row per
- * subscription, removed with it (ON DELETE CASCADE), so deleting a
- * subscription, restoring a backup and erasing all data leave no feed text.
+ * ics_feed_cache: the device-local fetch state of each feed: the last good
+ * download as text (body, fetched_at) so events show offline, its validators
+ * (etag, last_modified), when the feed last downloaded or was confirmed
+ * unchanged (last_success_at; NULL until then) and the plain reason the last
+ * attempt failed (last_error, never the address; NULL after a success). Derived,
+ * device-local data: no updated_at, no triggers, not in change_log and not in
+ * backups. One row per subscription, removed with it (ON DELETE CASCADE), so
+ * deleting a subscription, restoring a backup and erasing all data leave no
+ * feed text. A subscription without a row has never been updated on this device
+ * (a restored backup is in that state), so it counts as stale and is refreshed.
+ * body and fetched_at are NULL together, for a row that only holds an error.
  */
 const V8 = `
 CREATE TABLE ics_subscriptions (
@@ -843,18 +847,19 @@ CREATE TABLE ics_subscriptions (
   name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 100),
   color TEXT NOT NULL CHECK (color GLOB '#[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]'),
   member_ids TEXT NOT NULL DEFAULT '[]' ${jsonOf('member_ids', 'array')},
-  ${bool('enabled', 1)},
-  etag TEXT,
-  last_modified TEXT,
-  last_success_at TEXT CHECK (last_success_at IS NULL OR last_success_at GLOB ${ISO_UTC_GLOB}),
-  last_error TEXT,${timestamps}
+  ${bool('enabled', 1)},${timestamps}
 );
 CREATE INDEX ics_subscriptions_household ON ics_subscriptions (household_id, created_at);
 
 CREATE TABLE ics_feed_cache (
   subscription_id TEXT PRIMARY KEY REFERENCES ics_subscriptions(id) ON DELETE CASCADE,
-  body TEXT NOT NULL,
-  fetched_at TEXT NOT NULL CHECK (fetched_at GLOB ${ISO_UTC_GLOB})
+  body TEXT,
+  fetched_at TEXT CHECK (fetched_at IS NULL OR fetched_at GLOB ${ISO_UTC_GLOB}),
+  etag TEXT,
+  last_modified TEXT,
+  last_success_at TEXT CHECK (last_success_at IS NULL OR last_success_at GLOB ${ISO_UTC_GLOB}),
+  last_error TEXT,
+  CHECK ((body IS NULL) = (fetched_at IS NULL))
 );
 `
 

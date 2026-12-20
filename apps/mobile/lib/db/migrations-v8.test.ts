@@ -306,6 +306,17 @@ describe('R4.3 an interrupted v8 migration', () => {
 // ---------------------------------------------------------------------------
 
 describe('ics_subscriptions and ics_feed_cache at v8', () => {
+  it('F4 the fetch state columns are checked in the device-only table', async () => {
+    const db = await ready()
+    await insertSub(db)
+    const add = (cols: string, values: (string | null)[]) =>
+      db.run(`INSERT INTO ics_feed_cache (subscription_id, ${cols}) VALUES ('s1', ${values.map(() => '?').join(', ')})`, values)
+    await expect(add('last_success_at', ['yesterday'])).rejects.toThrow(/CHECK/)
+    await expect(add('body', ['BEGIN:VCALENDAR'])).rejects.toThrow(/CHECK/) // a copy needs its fetched_at
+    await add('last_error', ['not found']) // an error with no copy is fine
+    expect(await db.get(`SELECT body, fetched_at, last_success_at, last_error FROM ics_feed_cache`)).toEqual({ body: null, fetched_at: null, last_success_at: null, last_error: 'not found' })
+  })
+
   const insertSub = (d: Driver, over: Record<string, string | number | null> = {}) => {
     const row = { id: 's1', household_id: 'h1', url: 'https://example.com/c.ics', name: 'Team', color: '#4F46E5', ...over }
     const cols = Object.keys(row)
@@ -322,12 +333,12 @@ describe('ics_subscriptions and ics_feed_cache at v8', () => {
   it('has the columns and defaults the spec lists', async () => {
     const db = await ready()
     const cols = (await db.all<{ name: string; notnull: number; dflt_value: string | null }>(`PRAGMA table_info(ics_subscriptions)`)).map((c) => c.name)
-    expect(cols).toEqual(['id', 'household_id', 'url', 'name', 'color', 'member_ids', 'enabled', 'etag', 'last_modified', 'last_success_at', 'last_error', 'created_at', 'updated_at'])
+    expect(cols).toEqual(['id', 'household_id', 'url', 'name', 'color', 'member_ids', 'enabled', 'created_at', 'updated_at'])
     await insertSub(db)
-    expect(await db.get(`SELECT member_ids, enabled, etag, last_modified, last_success_at, last_error FROM ics_subscriptions`)).toEqual({
-      member_ids: '[]', enabled: 1, etag: null, last_modified: null, last_success_at: null, last_error: null,
-    })
-    expect(await db.all(`PRAGMA table_info(ics_feed_cache)`).then((r) => r.map((c) => (c as { name: string }).name))).toEqual(['subscription_id', 'body', 'fetched_at'])
+    expect(await db.get(`SELECT member_ids, enabled FROM ics_subscriptions`)).toEqual({ member_ids: '[]', enabled: 1 })
+    expect(await db.all(`PRAGMA table_info(ics_feed_cache)`).then((r) => r.map((c) => (c as { name: string }).name))).toEqual([
+      'subscription_id', 'body', 'fetched_at', 'etag', 'last_modified', 'last_success_at', 'last_error',
+    ])
   })
 
   it.each([
@@ -340,16 +351,15 @@ describe('ics_subscriptions and ics_feed_cache at v8', () => {
     ['member_ids that is not an array', { member_ids: '{"a":1}' }],
     ['member_ids that is not JSON', { member_ids: 'nope' }],
     ['enabled outside 0 and 1', { enabled: 2 }],
-    ['a last_success_at that is not a UTC timestamp', { last_success_at: 'yesterday' }],
     ['a household that does not exist', { household_id: 'nobody' }],
   ])('refuses %s', async (_l, over) => {
     const db = await ready()
     await expect(insertSub(db, over)).rejects.toThrow()
   })
 
-  it('accepts an https address in any case of scheme, and a valid last_success_at', async () => {
+  it('accepts an https address in any case of scheme', async () => {
     const db = await ready()
-    await insertSub(db, { url: 'HTTPS://example.com/c.ics', last_success_at: '2026-12-10T12:00:00.000Z', member_ids: '["m1","m2"]' })
+    await insertSub(db, { url: 'HTTPS://example.com/c.ics', member_ids: '["m1","m2"]' })
     expect(await db.get('SELECT count(*) AS n FROM ics_subscriptions')).toEqual({ n: 1 })
   })
 

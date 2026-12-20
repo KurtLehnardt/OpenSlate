@@ -19,6 +19,9 @@ vi.mock('expo-secure-store', () => ({
 
 const { BACKUP_FORMAT, BACKUP_TABLES, BACKUP_UPGRADES, BackupError, assertRestorable, eraseAll, exportBackup, exportJson, importBackup, validateBackup } = await import('./backup')
 const { SCHEMA_VERSION } = await import('./migrations')
+const { createIcsSubscriptionsRepo } = await import('./repos/ics-subscriptions')
+const { isStale } = await import('../external-calendar/ics/refresh')
+const { describeUpdateState } = await import('../external-calendar/ics/relative-time')
 
 let db: ReturnType<typeof openNodeDriver>
 beforeEach(async () => {
@@ -35,12 +38,16 @@ async function seed(d: Driver, prefix = ''): Promise<void> {
   await d.run(`INSERT INTO households (id, name, timezone) VALUES (?, 'Home', 'America/Denver')`, [id('h1')])
   await d.run(`INSERT INTO members (id, household_id, name, role, color) VALUES (?, ?, 'Ann', 'admin', '#f00'), (?, ?, 'Bo', 'child', '#0f0')`, [id('m1'), id('h1'), id('m2'), id('h1')])
   await d.run(
-    `INSERT INTO ics_subscriptions (id, household_id, url, name, color, member_ids, enabled, etag, last_modified, last_success_at, last_error, created_at, updated_at)
-     VALUES (?, ?, ?, 'Family cal', '#10B981', ?, 1, '"e1"', 'Wed, 02 Dec 2026 10:00:00 GMT', '2026-12-10T12:00:00.000Z', NULL, '2026-12-01T00:00:00.000Z', '2026-12-02T00:00:00.000Z'),
-            (?, ?, ?, 'School "quoted" é', '#EF4444', '[]', 0, NULL, NULL, NULL, 'not found', '2026-12-03T00:00:00.000Z', '2026-12-03T00:00:00.000Z')`,
+    `INSERT INTO ics_subscriptions (id, household_id, url, name, color, member_ids, enabled, created_at, updated_at)
+     VALUES (?, ?, ?, 'Family cal', '#10B981', ?, 1, '2026-12-01T00:00:00.000Z', '2026-12-02T00:00:00.000Z'),
+            (?, ?, ?, 'School "quoted" é', '#EF4444', '[]', 0, '2026-12-03T00:00:00.000Z', '2026-12-03T00:00:00.000Z')`,
     [id('s1'), id('h1'), URL1, JSON.stringify([id('m1'), id('m2')]), id('s2'), id('h1'), URL2]
   )
-  await d.run(`INSERT INTO ics_feed_cache (subscription_id, body, fetched_at) VALUES (?, 'BEGIN:VCALENDAR', '2026-12-10T12:00:00.000Z')`, [id('s1')])
+  await d.run(
+    `INSERT INTO ics_feed_cache (subscription_id, body, fetched_at, etag, last_modified, last_success_at) VALUES (?, 'BEGIN:VCALENDAR', '2026-12-10T12:00:00.000Z', '"e1"', 'Wed, 02 Dec 2026 10:00:00 GMT', '2026-12-10T12:00:00.000Z')`,
+    [id('s1')]
+  )
+  await d.run(`INSERT INTO ics_feed_cache (subscription_id, last_error) VALUES (?, 'not found')`, [id('s2')])
 }
 
 const subs = (d: Driver) => d.all('SELECT * FROM ics_subscriptions ORDER BY id')
@@ -57,7 +64,8 @@ describe('R4.5 the backup format is 8 and carries subscriptions', () => {
     expect(JSON.stringify(backup)).not.toContain('BEGIN:VCALENDAR')
     const rows = backup.tables.ics_subscriptions!
     expect(rows).toHaveLength(2)
-    expect(rows.find((r) => r.id === 's1')).toMatchObject({ url: URL1, name: 'Family cal', color: '#10B981', member_ids: '["m1","m2"]', enabled: 1, etag: '"e1"' })
+    expect(rows.find((r) => r.id === 's1')).toMatchObject({ url: URL1, name: 'Family cal', color: '#10B981', member_ids: '["m1","m2"]', enabled: 1 })
+    for (const row of rows) for (const col of ['etag', 'last_modified', 'last_success_at', 'last_error']) expect(row, col).not.toHaveProperty(col)
   })
 
   it('round-trips exactly into a database that holds other data, and passes the pre-share check', async () => {
@@ -87,10 +95,47 @@ describe('R4.5 the backup format is 8 and carries subscriptions', () => {
     try {
       await runMigrations(other)
       await seed(other, 'x-')
-      expect(await cacheCount(other)).toBe(1)
+      expect(await cacheCount(other)).toBe(2)
       await importBackup(other, text)
       expect(await cacheCount(other)).toBe(0)
       expect(await other.get(`SELECT count(*) AS n FROM ics_subscriptions WHERE id LIKE 'x-%'`)).toEqual({ n: 0 })
+    } finally {
+      other.close()
+    }
+  })
+
+  it('F4 R4.9 after a restore every subscription is stale, shows "Not updated yet" and has no validators, even if the old device had fetched it', async () => {
+    await seed(db) // s1 was fetched, s2 failed, on this "old" device
+    const text = JSON.stringify(await exportJson(db))
+    const other = openNodeDriver()
+    try {
+      await runMigrations(other)
+      await importBackup(other, text)
+      const repo = createIcsSubscriptionsRepo(other)
+      const now = new Date('2026-12-10T12:01:00.000Z') // one minute after the old device's last success
+      for (const sub of await repo.list('h1')) {
+        expect(sub).toMatchObject({ etag: null, last_modified: null, last_success_at: null, last_error: null, fetched_at: null })
+        expect(isStale(sub.last_success_at, now)).toBe(true)
+        expect(describeUpdateState(sub, now)).toEqual({ kind: 'never', text: 'Not updated yet', detail: null })
+        expect(await repo.loadCache(sub.id)).toBeNull()
+      }
+    } finally {
+      other.close()
+    }
+  })
+
+  it('F4 restoring sends no change for the fetch state of the subscriptions it replaces', async () => {
+    await seed(db)
+    const text = JSON.stringify(await exportJson(db))
+    const other = openNodeDriver()
+    try {
+      await runMigrations(other)
+      await importBackup(other, text)
+      await other.run('DELETE FROM change_log')
+      const repo = createIcsSubscriptionsRepo(other)
+      await repo.saveSuccess('s1', { feed: { body: 'BEGIN:VCALENDAR', etag: null, lastModified: null }, at: '2026-12-11T00:00:00.000Z' })
+      await repo.saveError('s2', 'down')
+      expect(await other.get('SELECT count(*) AS n FROM change_log')).toEqual({ n: 0 })
     } finally {
       other.close()
     }

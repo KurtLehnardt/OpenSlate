@@ -839,8 +839,8 @@
       "type": "table",
       "name": "ics_subscriptions",
       "tbl_name": "ics_subscriptions",
-      "sql": "CREATE TABLE ics_subscriptions (\n  id TEXT PRIMARY KEY,\n  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,\n  url TEXT NOT NULL CHECK (length(url) BETWEEN 9 AND 2048 AND lower(substr(url, 1, 8)) = 'https://'),\n  name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 100),\n  color TEXT NOT NULL CHECK (color GLOB '#[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]'),\n  member_ids TEXT NOT NULL DEFAULT '[]' CHECK (CASE WHEN json_valid(member_ids) THEN json_type(member_ids) = 'array' ELSE 0 END),\n  enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),\n  etag TEXT,\n  last_modified TEXT,\n  last_success_at TEXT CHECK (last_success_at IS NULL OR last_success_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),\n  last_error TEXT,\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n)",
-      "sha256": "de3607dfb337ca96344ce3295701cb480ef7ad51549d76b4ebaed876a5fc9017"
+      "sql": "CREATE TABLE ics_subscriptions (\n  id TEXT PRIMARY KEY,\n  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,\n  url TEXT NOT NULL CHECK (length(url) BETWEEN 9 AND 2048 AND lower(substr(url, 1, 8)) = 'https://'),\n  name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 100),\n  color TEXT NOT NULL CHECK (color GLOB '#[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]'),\n  member_ids TEXT NOT NULL DEFAULT '[]' CHECK (CASE WHEN json_valid(member_ids) THEN json_type(member_ids) = 'array' ELSE 0 END),\n  enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),\n  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n)",
+      "sha256": "a788017f71b535b46e6f8ede036f702be097801722979bb8343e1673e33c338c"
     },
     {
       "type": "index",
@@ -860,8 +860,8 @@
       "type": "table",
       "name": "ics_feed_cache",
       "tbl_name": "ics_feed_cache",
-      "sql": "CREATE TABLE ics_feed_cache (\n  subscription_id TEXT PRIMARY KEY REFERENCES ics_subscriptions(id) ON DELETE CASCADE,\n  body TEXT NOT NULL,\n  fetched_at TEXT NOT NULL CHECK (fetched_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z')\n)",
-      "sha256": "fb7af46898c2a897fa5b6c1cbf518a2b9640424c029805d64a8123fcb1a721a7"
+      "sql": "CREATE TABLE ics_feed_cache (\n  subscription_id TEXT PRIMARY KEY REFERENCES ics_subscriptions(id) ON DELETE CASCADE,\n  body TEXT,\n  fetched_at TEXT CHECK (fetched_at IS NULL OR fetched_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),\n  etag TEXT,\n  last_modified TEXT,\n  last_success_at TEXT CHECK (last_success_at IS NULL OR last_success_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),\n  last_error TEXT,\n  CHECK ((body IS NULL) = (fetched_at IS NULL))\n)",
+      "sha256": "874cfa400ed957dcff11571b370172783e432e40729fe532e5519d7e6aaaed92"
     },
     {
       "type": "index",
@@ -874,8 +874,8 @@
       "type": "trigger",
       "name": "ics_subscriptions_au",
       "tbl_name": "ics_subscriptions",
-      "sql": "CREATE TRIGGER ics_subscriptions_au AFTER UPDATE ON ics_subscriptions FOR EACH ROW\nWHEN (OLD.\"id\", OLD.\"household_id\", OLD.\"url\", OLD.\"name\", OLD.\"color\", OLD.\"member_ids\", OLD.\"enabled\", OLD.\"etag\", OLD.\"last_modified\", OLD.\"last_success_at\", OLD.\"last_error\", OLD.\"created_at\", OLD.\"updated_at\") IS NOT (NEW.\"id\", NEW.\"household_id\", NEW.\"url\", NEW.\"name\", NEW.\"color\", NEW.\"member_ids\", NEW.\"enabled\", NEW.\"etag\", NEW.\"last_modified\", NEW.\"last_success_at\", NEW.\"last_error\", NEW.\"created_at\", NEW.\"updated_at\")\nBEGIN\n  UPDATE ics_subscriptions SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')\n    WHERE id = NEW.id AND NEW.updated_at IS OLD.updated_at;\n  INSERT INTO change_log (table_name, row_id, op) VALUES ('ics_subscriptions', NEW.id, 'U');\nEND",
-      "sha256": "75d168a53383ed322d0db7efdbe5ed8af939951aa610f2342a1c5d14bb414048"
+      "sql": "CREATE TRIGGER ics_subscriptions_au AFTER UPDATE ON ics_subscriptions FOR EACH ROW\nWHEN (OLD.\"id\", OLD.\"household_id\", OLD.\"url\", OLD.\"name\", OLD.\"color\", OLD.\"member_ids\", OLD.\"enabled\", OLD.\"created_at\", OLD.\"updated_at\") IS NOT (NEW.\"id\", NEW.\"household_id\", NEW.\"url\", NEW.\"name\", NEW.\"color\", NEW.\"member_ids\", NEW.\"enabled\", NEW.\"created_at\", NEW.\"updated_at\")\nBEGIN\n  UPDATE ics_subscriptions SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')\n    WHERE id = NEW.id AND NEW.updated_at IS OLD.updated_at;\n  INSERT INTO change_log (table_name, row_id, op) VALUES ('ics_subscriptions', NEW.id, 'U');\nEND",
+      "sha256": "009d03a5f4ae591264859f93dd0e31f2a4a05031831f360afe3cb917df145e84"
     },
     {
       "type": "trigger",

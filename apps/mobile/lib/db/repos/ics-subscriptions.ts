@@ -13,9 +13,24 @@ export const MAX_ICS_ERROR_CHARS = 300
 
 const PATCHABLE = new Set(['name', 'color', 'memberIds', 'enabled'])
 
+/** Every subscription column plus this device's fetch state, joined from ics_feed_cache (never its body). */
+const SELECT_SUBSCRIPTION = `SELECT s.*, c.etag AS etag, c.last_modified AS last_modified, c.last_success_at AS last_success_at,
+       c.last_error AS last_error, c.fetched_at AS fetched_at
+  FROM ics_subscriptions s LEFT JOIN ics_feed_cache c ON c.subscription_id = s.id`
+
+const text = (v: unknown): string | null => (typeof v === 'string' ? v : null)
+
 function toSubscription(raw: Record<string, unknown>): IcsSubscription {
   const { member_ids, ...rest } = decodeRow('ics_subscriptions', raw)
-  return { ...rest, memberIds: member_ids.filter((m): m is string => typeof m === 'string') }
+  return {
+    ...rest,
+    memberIds: member_ids.filter((m): m is string => typeof m === 'string'),
+    etag: text(raw.etag),
+    last_modified: text(raw.last_modified),
+    last_success_at: text(raw.last_success_at),
+    last_error: text(raw.last_error),
+    fetched_at: text(raw.fetched_at),
+  }
 }
 
 function cleanName(value: unknown): string {
@@ -30,18 +45,24 @@ function cleanColor(value: unknown): string {
   return value.trim()
 }
 
-/** Every id must be an active member of the household; duplicates are dropped. */
-async function cleanMembers(d: Driver, householdId: string, ids: readonly string[] | undefined): Promise<string[]> {
+/**
+ * Duplicates are dropped. With `dropInactive` an id that is not an active member
+ * of the household is dropped too (an update: a member who was removed, or who is
+ * missing after a restore, must not make the subscription uneditable); otherwise
+ * such an id is refused (a new subscription).
+ */
+async function cleanMembers(d: Driver, householdId: string, ids: readonly string[] | undefined, dropInactive = false): Promise<string[]> {
   const unique = [...new Set(ids ?? [])]
   if (unique.length === 0) return []
   const rows = await d.all<{ id: string }>(`SELECT id FROM members WHERE household_id = ? AND deleted_at IS NULL`, [householdId])
   const active = new Set(rows.map((r) => r.id))
+  if (dropInactive) return unique.filter((id) => typeof id === 'string' && active.has(id))
   if (!unique.every((id) => typeof id === 'string' && active.has(id))) throw new Error('A chosen member is not part of this household.')
   return unique
 }
 
 async function getRow(d: Driver, id: string): Promise<IcsSubscription | null> {
-  const row = await d.get<Record<string, unknown>>('SELECT * FROM ics_subscriptions WHERE id = ?', [id])
+  const row = await d.get<Record<string, unknown>>(`${SELECT_SUBSCRIPTION} WHERE s.id = ?`, [id])
   return row ? toSubscription(row) : null
 }
 
@@ -53,7 +74,7 @@ export function createIcsSubscriptionsRepo(d: Driver): IcsSubscriptionsRepo {
   return {
     async list(householdId) {
       const rows = await d.all<Record<string, unknown>>(
-        'SELECT * FROM ics_subscriptions WHERE household_id = ? ORDER BY created_at ASC, id ASC',
+        `${SELECT_SUBSCRIPTION} WHERE s.household_id = ? ORDER BY s.created_at ASC, s.id ASC`,
         [householdId]
       )
       return rows.map(toSubscription)
@@ -75,12 +96,14 @@ export function createIcsSubscriptionsRepo(d: Driver): IcsSubscriptionsRepo {
         const key = feedUrlKey(input.url)
         if (existing.some((e) => feedUrlKey(e.url) === key)) throw new Error('You already follow this calendar.')
         await t.run(
-          `INSERT INTO ics_subscriptions (id, household_id, url, name, color, member_ids, etag, last_modified, last_success_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          [id, input.household_id, input.url, name, color, JSON.stringify(memberIds), feed?.etag ?? null, feed?.lastModified ?? null, feed?.at ?? null]
+          `INSERT INTO ics_subscriptions (id, household_id, url, name, color, member_ids) VALUES (?, ?, ?, ?, ?, ?)`,
+          [id, input.household_id, input.url, name, color, JSON.stringify(memberIds)]
         )
         if (feed) {
-          await t.run('INSERT INTO ics_feed_cache (subscription_id, body, fetched_at) VALUES (?, ?, ?)', [id, feed.body, feed.at])
+          await t.run(
+            `INSERT INTO ics_feed_cache (subscription_id, body, fetched_at, etag, last_modified, last_success_at) VALUES (?, ?, ?, ?, ?, ?)`,
+            [id, feed.body, feed.at, feed.etag, feed.lastModified, feed.at]
+          )
         }
         return (await getRow(t, id))!
       })
@@ -105,7 +128,7 @@ export function createIcsSubscriptionsRepo(d: Driver): IcsSubscriptionsRepo {
         values.push(cleanColor(patch.color))
       }
       if (patch.memberIds !== undefined) {
-        const members = await cleanMembers(d, current.household_id, patch.memberIds)
+        const members = await cleanMembers(d, current.household_id, patch.memberIds, true)
         sets.push('member_ids = ?')
         values.push(JSON.stringify(members))
       }
@@ -128,19 +151,22 @@ export function createIcsSubscriptionsRepo(d: Driver): IcsSubscriptionsRepo {
     },
 
     async saveSuccess(id, { feed, at }) {
+      // Only the device-only ics_feed_cache is written: no change_log row, no updated_at bump.
       const changed = await d.tx(async (t) => {
-        const { changes } = feed
-          ? await t.run(
-              `UPDATE ics_subscriptions SET etag = ?, last_modified = ?, last_success_at = ?, last_error = NULL WHERE id = ?`,
-              [feed.etag, feed.lastModified, at, id]
-            )
-          : await t.run(`UPDATE ics_subscriptions SET last_success_at = ?, last_error = NULL WHERE id = ?`, [at, id])
-        if (changes === 0) return false
+        if (!(await t.get('SELECT 1 FROM ics_subscriptions WHERE id = ?', [id]))) return false
         if (feed) {
           await t.run(
-            `INSERT INTO ics_feed_cache (subscription_id, body, fetched_at) VALUES (?, ?, ?)
-             ON CONFLICT (subscription_id) DO UPDATE SET body = excluded.body, fetched_at = excluded.fetched_at`,
-            [id, feed.body, at]
+            `INSERT INTO ics_feed_cache (subscription_id, body, fetched_at, etag, last_modified, last_success_at, last_error)
+             VALUES (?, ?, ?, ?, ?, ?, NULL)
+             ON CONFLICT (subscription_id) DO UPDATE SET body = excluded.body, fetched_at = excluded.fetched_at, etag = excluded.etag,
+               last_modified = excluded.last_modified, last_success_at = excluded.last_success_at, last_error = NULL`,
+            [id, feed.body, at, feed.etag, feed.lastModified, at]
+          )
+        } else {
+          await t.run(
+            `INSERT INTO ics_feed_cache (subscription_id, last_success_at) VALUES (?, ?)
+             ON CONFLICT (subscription_id) DO UPDATE SET last_success_at = excluded.last_success_at, last_error = NULL`,
+            [id, at]
           )
         }
         return true
@@ -149,25 +175,20 @@ export function createIcsSubscriptionsRepo(d: Driver): IcsSubscriptionsRepo {
     },
 
     async saveError(id, message) {
-      const { changes } = await d.run('UPDATE ics_subscriptions SET last_error = ? WHERE id = ?', [String(message).slice(0, MAX_ICS_ERROR_CHARS), id])
-      if (changes > 0) emit('ics_subscriptions')
+      const changed = await d.tx(async (t) => {
+        if (!(await t.get('SELECT 1 FROM ics_subscriptions WHERE id = ?', [id]))) return false
+        await t.run(
+          `INSERT INTO ics_feed_cache (subscription_id, last_error) VALUES (?, ?)
+           ON CONFLICT (subscription_id) DO UPDATE SET last_error = excluded.last_error`,
+          [id, String(message).slice(0, MAX_ICS_ERROR_CHARS)]
+        )
+        return true
+      })
+      if (changed) emit('ics_subscriptions')
     },
 
     async loadCache(id) {
-      return (await d.get<IcsFeedCache>('SELECT body, fetched_at FROM ics_feed_cache WHERE subscription_id = ?', [id])) ?? null
-    },
-
-    async listWithCache(householdId) {
-      const rows = await d.all<Record<string, unknown>>(
-        `SELECT s.*, c.body AS cache_body, c.fetched_at AS cache_fetched_at
-           FROM ics_subscriptions s LEFT JOIN ics_feed_cache c ON c.subscription_id = s.id
-          WHERE s.household_id = ? ORDER BY s.created_at ASC, s.id ASC`,
-        [householdId]
-      )
-      return rows.map((r) => ({
-        sub: toSubscription(r),
-        cache: typeof r.cache_body === 'string' ? { body: r.cache_body, fetched_at: String(r.cache_fetched_at) } : null,
-      }))
+      return (await d.get<IcsFeedCache>('SELECT body, fetched_at FROM ics_feed_cache WHERE subscription_id = ? AND body IS NOT NULL', [id])) ?? null
     },
   }
 }

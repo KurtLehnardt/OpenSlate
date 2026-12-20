@@ -163,6 +163,8 @@ export interface MediaRecord {
  * A calendar subscription (v8): an iCal feed the household follows, read only.
  * member_ids is the JSON column decoded (empty means the whole family).
  * `url` may be a secret: show only its host (lib/external-calendar/ics/url.ts).
+ * What the device learned by fetching (validators, last success, last error) is not
+ * part of the row: it lives in the device-only ics_feed_cache table.
  */
 export interface IcsSubscriptionRecord {
   id: string
@@ -172,10 +174,6 @@ export interface IcsSubscriptionRecord {
   color: string
   member_ids: string[]
   enabled: boolean
-  etag: string | null
-  last_modified: string | null
-  last_success_at: string | null
-  last_error: string | null
   created_at: string
   updated_at: string
 }
@@ -286,8 +284,7 @@ export const TABLES: Readonly<Record<LocalTable, TableSpec>> = {
   },
   ics_subscriptions: {
     columns: [
-      'id', 'household_id', 'url', 'name', 'color', 'member_ids', 'enabled', 'etag', 'last_modified',
-      'last_success_at', 'last_error', ...TS,
+      'id', 'household_id', 'url', 'name', 'color', 'member_ids', 'enabled', ...TS,
     ],
     bools: ['enabled'],
     json: { member_ids: [] },

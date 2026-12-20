@@ -707,8 +707,25 @@ export interface RepoHooks {
 
 // --- Calendar subscriptions (v8) -------------------------------------------
 
-/** A subscription as the app reads it: member_ids is exposed as memberIds. */
-export type IcsSubscription = Omit<IcsSubscriptionRecord, 'member_ids'> & { memberIds: string[] }
+/**
+ * What this device knows from fetching a feed (the device-only ics_feed_cache
+ * row; all null for a subscription this device has not fetched yet, such as one
+ * that came back with a restored backup).
+ *   - etag, last_modified: the validators of the cached copy, for conditional requests.
+ *   - last_success_at: when the feed last downloaded or was confirmed unchanged.
+ *   - last_error: the plain reason the last attempt failed (never the address).
+ *   - fetched_at: when the cached copy was downloaded (null when there is no copy).
+ */
+export interface IcsFetchState {
+  etag: string | null
+  last_modified: string | null
+  last_success_at: string | null
+  last_error: string | null
+  fetched_at: string | null
+}
+
+/** A subscription as the app reads it: member_ids is exposed as memberIds, plus this device's fetch state. */
+export type IcsSubscription = Omit<IcsSubscriptionRecord, 'member_ids'> & { memberIds: string[] } & IcsFetchState
 
 /** The cached download of a feed. */
 export interface IcsFeedCache {
@@ -747,12 +764,13 @@ export interface IcsSubscriptionPatch {
  * subscription.
  */
 export interface IcsSubscriptionsRepo {
-  /** Oldest first. */
+  /** Oldest first, with this device's fetch state (never the feed text). */
   list(householdId: string): Promise<IcsSubscription[]>
   get(id: string): Promise<IcsSubscription | null>
   /**
    * Validates, then stores the subscription and, when given, its first
-   * download (copy, validators and last_success_at = feed.at) in one
+   * download (copy, validators and last_success_at = feed.at, in the device-only
+   * ics_feed_cache) in one
    * transaction. Refuses: an address that is not https, a name that is empty or
    * over 100 characters, a colour that is not #rrggbb, a member that is not an
    * active member of the household, a duplicate address, and the 21st
@@ -766,14 +784,14 @@ export interface IcsSubscriptionsRepo {
   /**
    * A feed was downloaded (feed given) or confirmed unchanged (feed null):
    * stores the copy and validators when given, sets last_success_at to `at` and
-   * clears last_error. A subscription deleted meanwhile is ignored.
+   * clears last_error. Only the device-only ics_feed_cache is written: no
+   * change_log row and no updated_at change. A subscription deleted meanwhile is ignored.
    */
   saveSuccess(id: string, result: { feed: IcsFeedDownload | null; at: string }): Promise<void>
-  /** Records why the last attempt failed (cut to 300 characters); the copy and last_success_at stay. */
+  /** Records why the last attempt failed (cut to 300 characters; device-only, like saveSuccess); the copy and last_success_at stay. */
   saveError(id: string, message: string): Promise<void>
+  /** The copy of one feed (null when there is none). */
   loadCache(id: string): Promise<IcsFeedCache | null>
-  /** Every subscription of the household with its copy (null when it has none). */
-  listWithCache(householdId: string): Promise<{ sub: IcsSubscription; cache: IcsFeedCache | null }[]>
 }
 
 /** The individual repositories. */

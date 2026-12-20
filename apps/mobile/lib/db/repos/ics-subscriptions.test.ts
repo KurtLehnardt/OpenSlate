@@ -100,12 +100,13 @@ describe('reading', () => {
     expect(await repo().get('nope')).toBeNull()
   })
 
-  it('listWithCache pairs each subscription with its copy or null', async () => {
+  it('F6 list carries when each copy was fetched but never the feed text', async () => {
     const a = await repo().create(input({ url: 'https://example.com/a.ics' }), feed)
     const b = await repo().create(input({ url: 'https://example.com/b.ics' }))
-    const pairs = await repo().listWithCache('h1')
-    expect(pairs.find((p) => p.sub.id === a.id)!.cache).toEqual({ body: feed.body, fetched_at: feed.at })
-    expect(pairs.find((p) => p.sub.id === b.id)!.cache).toBeNull()
+    const list = await repo().list('h1')
+    expect(list.find((s) => s.id === a.id)!.fetched_at).toBe(feed.at)
+    expect(list.find((s) => s.id === b.id)!.fetched_at).toBeNull()
+    for (const s of list) expect(JSON.stringify(s)).not.toContain('BEGIN:VCALENDAR')
   })
 })
 
@@ -128,7 +129,19 @@ describe('R7.1 updating', () => {
     const sub = await repo().create(input())
     await expect(repo().update(sub.id, { name: '' })).rejects.toThrow()
     await expect(repo().update(sub.id, { color: 'x' })).rejects.toThrow()
-    await expect(repo().update(sub.id, { memberIds: ['nope'] })).rejects.toThrow()
+  })
+
+  it('F7 drops members who are no longer active instead of refusing the update, so the subscription stays editable', async () => {
+    const sub = await repo().create(input({ memberIds: ['m1'] }))
+    // m2 was removed (see beforeEach); 'nope' was never a member (a restored backup can name either).
+    await db.run(`UPDATE ics_subscriptions SET member_ids = '["m1","m2","nope"]' WHERE id = ?`, [sub.id])
+    const next = await repo().update(sub.id, { name: 'Renamed', memberIds: ['m1', 'm2', 'nope'] })
+    expect(next).toMatchObject({ name: 'Renamed', memberIds: ['m1'] })
+    expect((await repo().update(sub.id, { memberIds: ['m2'] }))!.memberIds).toEqual([])
+  })
+
+  it('still refuses an inactive member when creating', async () => {
+    await expect(repo().create(input({ memberIds: ['m2'] }))).rejects.toThrow(/member/)
   })
 
   it('resolves null for an unknown id', async () => {
@@ -169,6 +182,35 @@ describe('R6.4 recording a fetch', () => {
     const sub = await repo().create(input())
     await repo().saveError(sub.id, 'e'.repeat(1000))
     expect((await repo().get(sub.id))!.last_error!.length).toBeLessThanOrEqual(300)
+  })
+})
+
+describe('F4 fetch state is device-only', () => {
+  const changeLogRows = async () => (await db.get<{ n: number }>(`SELECT count(*) AS n FROM change_log WHERE table_name = 'ics_subscriptions'`))!.n
+
+  it('ten refreshes (a download, 304s and failures) add no change_log row and do not touch updated_at', async () => {
+    const sub = await repo().create(input(), feed)
+    const before = (await db.get<{ updated_at: string }>('SELECT updated_at FROM ics_subscriptions WHERE id = ?', [sub.id]))!.updated_at
+    const logged = await changeLogRows()
+    await repo().saveSuccess(sub.id, { feed: { body: 'NEW', etag: '"e2"', lastModified: null }, at: '2026-12-11T00:00:00.000Z' })
+    for (let i = 1; i <= 5; i++) await repo().saveSuccess(sub.id, { feed: null, at: `2026-12-11T00:0${i}:00.000Z` })
+    for (let i = 1; i <= 4; i++) await repo().saveError(sub.id, `down ${i}`)
+    expect(await changeLogRows()).toBe(logged)
+    expect((await db.get<{ updated_at: string }>('SELECT updated_at FROM ics_subscriptions WHERE id = ?', [sub.id]))!.updated_at).toBe(before)
+  })
+
+  it('a failure before any download is remembered even though there is no copy', async () => {
+    const sub = await repo().create(input())
+    await repo().saveError(sub.id, 'not found')
+    expect(await repo().get(sub.id)).toMatchObject({ last_error: 'not found', last_success_at: null, fetched_at: null })
+    expect(await repo().loadCache(sub.id)).toBeNull()
+    await repo().saveSuccess(sub.id, { feed: { body: 'B', etag: null, lastModified: null }, at: feed.at })
+    expect(await repo().get(sub.id)).toMatchObject({ last_error: null, last_success_at: feed.at, fetched_at: feed.at })
+  })
+
+  it('the subscriptions table has no fetch columns', async () => {
+    const cols = (await db.all<{ name: string }>('PRAGMA table_info(ics_subscriptions)')).map((c) => c.name)
+    for (const c of ['etag', 'last_modified', 'last_success_at', 'last_error']) expect(cols).not.toContain(c)
   })
 })
 

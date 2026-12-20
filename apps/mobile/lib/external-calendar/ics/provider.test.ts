@@ -7,17 +7,36 @@ import type { IcsSubscription } from './types'
 
 const range = { start: new Date('2026-09-01T00:00:00Z'), end: new Date('2027-04-01T00:00:00Z') }
 
-function setup(entries: { sub: IcsSubscription; body: string | null; fetched_at?: string }[], timezone = 'America/Denver') {
+type Entry = { sub: IcsSubscription; body: string | null; fetched_at?: string }
+const AT = '2026-12-01T00:00:00.000Z'
+
+/** The two reads the provider makes: the light list (fetched_at, no text) and the text of one copy. */
+function reads(entries: () => Entry[]) {
+  const loads: string[] = []
+  return {
+    loads,
+    list: async () => entries().map((e) => ({ ...e.sub, fetched_at: e.body === null ? null : (e.fetched_at ?? AT) })),
+    loadCache: async (id: string) => {
+      loads.push(id)
+      const e = entries().find((x) => x.sub.id === id)
+      return e && e.body !== null ? { body: e.body, fetched_at: e.fetched_at ?? AT } : null
+    },
+  }
+}
+
+function setup(entries: Entry[], timezone = 'America/Denver') {
   let parses = 0
+  const r = reads(() => entries)
   const provider = createIcsProvider({
     getContext: async () => ({ householdId: 'h1', timezone }),
-    listWithCache: async () => entries.map((e) => ({ sub: e.sub, cache: e.body === null ? null : { body: e.body, fetched_at: e.fetched_at ?? '2026-12-01T00:00:00.000Z' } })),
+    list: r.list,
+    loadCache: r.loadCache,
     parse: (text) => {
       parses++
       return parseCalendar(text)
     },
   })
-  return { provider, parses: () => parses }
+  return { provider, parses: () => parses, loads: r.loads }
 }
 
 describe('R5 the ICS provider', () => {
@@ -68,7 +87,7 @@ describe('R5 the ICS provider', () => {
   it('reads all-day dates in the zone the context names (the device zone), not the household zone', async () => {
     const provider = createIcsProvider({
       getContext: async () => ({ householdId: 'h1', timezone: 'America/Denver', allDayZone: 'Europe/Paris' }),
-      listWithCache: async () => [{ sub: makeSub(), cache: { body: ICLOUD(), fetched_at: '2026-12-01T00:00:00.000Z' } }],
+      ...reads(() => [{ sub: makeSub(), body: ICLOUD() }]),
     })
     const events = await provider.list(range)
     expect(events.find((e) => e.title === 'Staff day')!.start).toEqual(new Date('2026-10-11T22:00:00.000Z')) // 00:00 CEST
@@ -78,6 +97,17 @@ describe('R5 the ICS provider', () => {
   it('R5.5 a disabled subscription contributes nothing', async () => {
     const { provider } = setup([{ sub: makeSub({ enabled: false }), body: GOOGLE() }])
     expect(await provider.list(range)).toEqual([])
+  })
+
+  it('never reads the text of a disabled subscription, and reads an enabled one only when the memo misses', async () => {
+    const { provider, loads } = setup([
+      { sub: makeSub({ id: 'off', enabled: false }), body: GOOGLE() },
+      { sub: makeSub({ id: 'on' }), body: GOOGLE() },
+    ])
+    await provider.list(range)
+    await provider.list(range)
+    await provider.list(range)
+    expect(loads).toEqual(['on'])
   })
 
   it('R5.6 a subscription with no cached copy contributes nothing and does not fail', async () => {
@@ -116,7 +146,7 @@ describe('R5 the ICS provider', () => {
     let parses = 0
     const provider = createIcsProvider({
       getContext: async () => ({ householdId: 'h1', timezone: 'UTC' }),
-      listWithCache: async () => [{ sub: makeSub(), cache: { body: GOOGLE(), fetched_at: fetchedAt } }],
+      ...reads(() => [{ sub: makeSub(), body: GOOGLE(), fetched_at: fetchedAt }]),
       parse: (t) => (parses++, parseCalendar(t)),
     })
     await provider.list(range)
@@ -126,7 +156,7 @@ describe('R5 the ICS provider', () => {
   })
 
   it('returns nothing before there is a household', async () => {
-    const provider = createIcsProvider({ getContext: async () => null, listWithCache: async () => [], parse: parseCalendar })
+    const provider = createIcsProvider({ getContext: async () => null, list: async () => [], loadCache: async () => null, parse: parseCalendar })
     expect(await provider.list(range)).toEqual([])
   })
 })

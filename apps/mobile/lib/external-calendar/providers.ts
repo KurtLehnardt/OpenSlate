@@ -18,7 +18,8 @@ export const icsProvider = createIcsProvider({
     // All-day events sit on whole days of the calendar the iPad shows (the device zone), as the other providers' do.
     return household ? { householdId: household.id, timezone: household.timezone, allDayZone: deviceTimeZone() } : null
   },
-  listWithCache: async (householdId) => (await getRepos()).icsSubscriptions.listWithCache(householdId),
+  list: async (householdId) => (await getRepos()).icsSubscriptions.list(householdId),
+  loadCache: async (id) => (await getRepos()).icsSubscriptions.loadCache(id),
 })
 
 export const EXTERNAL_PROVIDERS: ExternalEventProvider[] = [icsProvider]
