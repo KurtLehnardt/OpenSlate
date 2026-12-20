@@ -219,9 +219,14 @@ export function decodePage(bytes: Uint8Array, contentType: string | null): strin
   return decodeUtf8(bytes)
 }
 
-async function readBody(resp: PageResponse): Promise<Uint8Array | 'too_large'> {
+/**
+ * Reads a response body as a stream and stops at `maxBytes` (a declared
+ * Content-Length over the cap is refused before anything is read). Shared with
+ * the calendar feed fetcher (lib/external-calendar/ics/fetch-feed.ts).
+ */
+export async function readBody(resp: PageResponse, maxBytes = MAX_PAGE_BYTES, maxChars = MAX_HTML_CHARS): Promise<Uint8Array | 'too_large'> {
   const declared = Number(resp.headers.get('content-length'))
-  if (Number.isFinite(declared) && declared > MAX_PAGE_BYTES) {
+  if (Number.isFinite(declared) && declared > maxBytes) {
     try {
       await resp.body?.getReader().cancel('too large')
     } catch {
@@ -231,7 +236,7 @@ async function readBody(resp: PageResponse): Promise<Uint8Array | 'too_large'> {
   }
   if (!resp.body) {
     const text = resp.text ? await resp.text() : ''
-    if (text.length > MAX_HTML_CHARS) return 'too_large'
+    if (text.length > maxChars) return 'too_large'
     const bytes = new Uint8Array(text.length * 3)
     // Rare path (no stream): re-encode so the rest of the code sees bytes.
     let o = 0
@@ -257,7 +262,7 @@ async function readBody(resp: PageResponse): Promise<Uint8Array | 'too_large'> {
     if (done) break
     if (!value) continue
     total += value.length
-    if (total > MAX_PAGE_BYTES) {
+    if (total > maxBytes) {
       try {
         await reader.cancel('too large')
       } catch {

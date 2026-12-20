@@ -81,8 +81,10 @@ describe('R3.1 content line details', () => {
   const one = (lines: string) => parseCalendar(calendar(lines)).events[0]
 
   it('reads a long folded SUMMARY and unescapes backslashes, commas, semicolons and newlines', () => {
-    const e = one('UID:a\nDTSTART:20261201T100000Z\nSUMMARY:Escaped \\\\ back\\, comma\; semi\\nnewline\\Ncap')
-    expect(e.title).toBe('Escaped \\ back, comma; semi\nnewline\ncap')
+    const e = one('UID:a\nDTSTART:20261201T100000Z\nSUMMARY:Escaped \\\\ back\\, comma\\; semi\\nnewline\\Ncap\nDESCRIPTION:line one\\nline two')
+    // A title is one line; notes keep their line breaks.
+    expect(e.title).toBe('Escaped \\ back, comma; semi newline cap')
+    expect(e.notes).toBe('line one\nline two')
     const folded = parseCalendar(
       'BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nDTSTART:20261201T100000Z\r\nSUMMARY:A very long title that was fol\r\n ded by the generator in the middle of a\r\n  word\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n'
     )
