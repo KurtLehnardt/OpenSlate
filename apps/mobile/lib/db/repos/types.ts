@@ -314,12 +314,16 @@ export interface TasksRepo extends CrudRepo<TaskWithMembers, TaskCreate> {
    * tasks that member is in. `lastDoneAt` (schema v8) is the newest
    * completed_at of a 'done' row over the task's whole history (skips never
    * count), whatever `completionsSinceIso` is: the anchor of "repeat after
-   * completion" and of one-off chores (lib/task-schedule.ts).
+   * completion" and of one-off chores (lib/task-schedule.ts). Only rows at or
+   * after the task's `schedule_from` count (a task given a date or a repeat
+   * starts fresh). `lastDoneBy` is the same per member ({memberId: instant},
+   * members who never completed it are absent); `lastDoneAt` is the newest of
+   * them.
    */
   listWithCompletions(
     householdId: string,
     opts?: { completionsSinceIso?: string; memberId?: string }
-  ): Promise<(TaskWithMembers & { completions: TaskCompletionRecord[]; lastDoneAt: string | null })[]>
+  ): Promise<(TaskWithMembers & { completions: TaskCompletionRecord[]; lastDoneAt: string | null; lastDoneBy: Record<string, string> })[]>
   /**
    * Record a completion. stars_earned is always the task's CURRENT
    * star_value, read in the same statement (INSERT ... SELECT star_value FROM

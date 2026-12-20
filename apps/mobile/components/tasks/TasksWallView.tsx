@@ -22,6 +22,7 @@ import {
 } from '../../lib/task-wall';
 import { scopeA11yLabel, type BoardInfo, type BoardScope } from '../../lib/task-board';
 import { dueLabel } from '../../lib/task-schedule';
+import type { BoardClock } from '../../hooks/useBoardClock';
 import { useTimeFormat } from '../../hooks/useTimeFormat';
 import { TIME_BLOCK_LABELS, type TimeBlock } from '../../lib/time-blocks';
 import { useAppTheme, type Palette } from '../../theme';
@@ -41,7 +42,9 @@ interface TasksWallViewProps {
   onExit: () => void;
   /** Opens "Mark done for…" (the Tasks screen owns the sheet); `preselectId` is the member to highlight. */
   onMarkDoneFor: (task: TaskWithCompletions, preselectId: string | null) => void;
-  /** Now / Show all (lib/task-board.ts); `tasks` is already the scope's list. */
+  /** The board clock (block, household today, now) the columns are built at. */
+  clock: Pick<BoardClock, 'block' | 'today' | 'now'>;
+  /** Now / Show all (lib/task-board.ts); every column applies it for its own member. */
   scope: BoardScope;
   /** The current routine block, for the title. */
   block: TimeBlock;
@@ -66,7 +69,7 @@ interface TasksWallViewProps {
  * - Columns share the width when they fit and scroll sideways when they do
  *   not (measured width, so portrait, landscape and Split View all work).
  */
-export function TasksWallView({ tasks, onExit, onMarkDoneFor, scope, block, onScopeChange }: TasksWallViewProps) {
+export function TasksWallView({ tasks, clock, onExit, onMarkDoneFor, scope, block, onScopeChange }: TasksWallViewProps) {
   const { members, currentMember, currentMemberStored, timezone } = useHousehold();
   const { colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -76,9 +79,9 @@ export function TasksWallView({ tasks, onExit, onMarkDoneFor, scope, block, onSc
   // The day key is the clock: it changes at the household midnight, which re-derives "done today".
   const todayKey = useHouseholdToday();
   const columns = useMemo(
-    () => buildWallColumns(tasks, members, timezone),
+    () => buildWallColumns(tasks, members, timezone, clock.now, undefined, { scope, block: clock.block, today: clock.today }),
     // todayKey changes when the household day does.
-    [tasks, members, timezone, todayKey]
+    [tasks, members, timezone, todayKey, clock, scope]
   );
   const activeIds = useMemo(() => members.map((m) => m.id), [members]);
   // One completion per chore and member at a time. Not the mutation's own
@@ -257,7 +260,7 @@ function WallChoreComponent({ column, item, routeFor, onTap }: ChoreProps) {
   const stars = Math.max(0, Math.floor(task.star_value ?? 0));
   const { formatHHmm } = useTimeFormat();
   // When it is due (schema v8), from the board the list built; nothing once it is done.
-  const board = (task as TaskWithCompletions & { board?: BoardInfo }).board;
+  const board: BoardInfo | undefined = item.board;
   const due = board && !done ? dueLabel(task, board.day, board.today, formatHHmm, board.overdue) : null;
 
   const route = routeFor(column, item);

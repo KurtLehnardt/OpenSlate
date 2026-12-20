@@ -28,7 +28,8 @@
  *     household timezone, so DST days come out right.
  */
 import { DEFAULT_TIME_FORMAT, formatHHmm, type TimeFormatPreference } from '../dates'
-import { scheduleKind, taskDay, type ScheduleTask } from '../task-schedule'
+import { assignedIds } from '../member-assign'
+import { lastDoneFor, scheduleKind, taskDay, type LastDoneBy, type ScheduleOwners, type ScheduleTask } from '../task-schedule'
 import { parseWallClock, toWallClock } from '../wallclock'
 
 /** iOS caps pending local notifications at 64; stay below it. */
@@ -72,7 +73,12 @@ export interface PlannerTask {
    * the digest lists it on the days the board shows it as due; a legacy task
    * keeps the rule below.
    */
-  schedule?: ScheduleTask & { lastDoneAt: string | null }
+  schedule?: ScheduleTask &
+    ScheduleOwners & {
+      lastDoneAt: string | null
+      /** The newest 'done' of each member; a shared chore is listed while any member still has it due. */
+      lastDoneBy?: LastDoneBy
+    }
 }
 
 /** The subset of notification_prefs the planner reads. */
@@ -236,7 +242,12 @@ export function tasksDueOn(tasks: readonly PlannerTask[], day: string, isToday: 
   return tasks.filter((t) => {
     if (isToday && t.done_today) return false
     if (t.schedule && scheduleKind(t.schedule) !== 'legacy') {
-      return taskDay(t.schedule, { today: day, tz, lastDoneAt: t.schedule.lastDoneAt }).dueToday
+      const sch = t.schedule
+      if (!sch.lastDoneBy) return taskDay(sch, { today: day, tz, lastDoneAt: sch.lastDoneAt }).dueToday
+      // A shared chore is done per member: it is due while any member still has it due.
+      const ids = assignedIds(sch, sch.assigned_member_id)
+      const viewers: Array<string | null> = ids.length > 1 ? ids : [null]
+      return viewers.some((v) => taskDay(sch, { today: day, tz, lastDoneAt: lastDoneFor(sch, sch.lastDoneBy, v) }).dueToday)
     }
     if (t.schedule?.end_date && day > t.schedule.end_date) return false
     if (t.recurrence === undefined) return true

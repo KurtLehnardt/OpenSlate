@@ -807,7 +807,7 @@ async function installV7Triggers(t: Driver): Promise<void> {
  * v8: routines by time of day and chore scheduling (#245, #246; spec
  * docs/specs/routines-and-chore-scheduling.md).
  *
- * tasks gains six columns and task_completions one, all added in place with
+ * tasks gains seven columns and task_completions one, all added in place with
  * ADD COLUMN, not a table rebuild: each is nullable or has a constant
  * default, so SQLite only appends to the stored CREATE TABLE text. No row is
  * copied, deleted or rewritten, no cascade fires, no updated_at is touched,
@@ -828,6 +828,11 @@ async function installV7Triggers(t: Driver): Promise<void> {
  *   - repeat_mode: 'schedule' (the recurrence column, as before) or
  *     'completion' (every repeat_every_days days after the last completion).
  *   - repeat_every_days: 1 to 365; required in 'completion' mode.
+ *   - schedule_from: UTC ISO instant, set by the app whenever a task's date,
+ *     repeat or type changes. Only 'done' rows completed at or after it count
+ *     as "done" for a one-off chore and for repeat after completion, so a
+ *     task with old history that is given a date starts fresh. NULL (every
+ *     existing task, and a new one) counts the whole history.
  * task_completions:
  *   - status: 'done' (every existing row, which is what it is) or 'skipped'
  *     (skip for today). A skipped row must earn 0 stars, so a skip can never
@@ -853,6 +858,8 @@ ALTER TABLE tasks ADD COLUMN repeat_mode TEXT NOT NULL DEFAULT 'schedule'
 ALTER TABLE tasks ADD COLUMN repeat_every_days INTEGER
   CONSTRAINT tasks_repeat_every_days CHECK ((repeat_every_days IS NULL OR repeat_every_days BETWEEN 1 AND 365)
     AND (repeat_mode = 'schedule' OR repeat_every_days IS NOT NULL));
+ALTER TABLE tasks ADD COLUMN schedule_from TEXT
+  CONSTRAINT tasks_schedule_from CHECK (schedule_from IS NULL OR schedule_from GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*');
 ALTER TABLE task_completions ADD COLUMN status TEXT NOT NULL DEFAULT 'done'
   CONSTRAINT task_completions_status CHECK (status IN ('done', 'skipped') AND (status = 'done' OR stars_earned = 0));
 `

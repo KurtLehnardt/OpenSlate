@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { getRepos } from '../../lib/db/client';
 import { useHousehold } from '../../contexts/HouseholdContext';
-import { householdDayWindow, isCompletedToday } from '../../lib/taskDay';
+import { householdDayWindow } from '../../lib/taskDay';
+import { withTodayState } from '../../lib/task-progress';
 import { STREAK_LOOKBACK_DAYS, addDays } from '../../lib/task-schedule';
 import { householdTodayKey } from '../../lib/dates';
 import { parseWallClock } from '../../lib/wallclock';
@@ -18,8 +19,10 @@ export interface TaskWithCompletions extends TaskWithMembers {
    * rest the streaks (lib/task-schedule.ts).
    */
   completions: TaskCompletionRecord[];
-  /** Newest 'done' completion over the whole history (repeat after completion, one-off chores). */
+  /** Newest 'done' completion since the schedule started (repeat after completion, one-off chores). */
   lastDoneAt: string | null;
+  /** The same per member (a shared one-off or after-completion chore is done per member). */
+  lastDoneBy: Record<string, string>;
   /** Handled today: completed or skipped. */
   isCompletedToday: boolean;
   /** Members with a completion or a skip in the household's current day (per-member completion of shared tasks). */
@@ -56,17 +59,8 @@ export function useTasksQuery() {
         completionsSinceIso: streakWindowStartIso(householdTimezone),
       });
 
-      return tasks.map((task) => {
-        const today = task.completions.filter((c) => isCompletedToday([c.completed_at], householdTimezone));
-        const by = [...new Set(today.map((c) => c.member_id))];
-        const doneBy = new Set(today.filter((c) => c.status !== 'skipped').map((c) => c.member_id));
-        return {
-          ...task,
-          isCompletedToday: today.length > 0,
-          completedTodayBy: by,
-          skippedTodayBy: by.filter((id) => !doneBy.has(id)),
-        };
-      });
+      // The household day is computed once for every task.
+      return withTodayState(tasks, householdTimezone);
     },
     enabled: !!household?.id,
   });

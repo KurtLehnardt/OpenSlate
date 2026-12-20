@@ -317,11 +317,11 @@ describe('listWithCompletions', () => {
     expect(since[1].completions).toHaveLength(1)
   })
 
-  it('is one query regardless of task count', async () => {
+  it('is two queries (tasks, then their completions) regardless of task count', async () => {
     for (let i = 0; i < 5; i++) await repos.tasks.complete((await task(`T${i}`)).id, 'ann')
     const spy = vi.spyOn(db, 'all')
     await repos.tasks.listWithCompletions('h1')
-    expect(spy).toHaveBeenCalledTimes(1)
+    expect(spy).toHaveBeenCalledTimes(2)
   })
 })
 

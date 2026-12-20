@@ -494,6 +494,13 @@ describe('tasksDueOn with a schedule (schema v8)', () => {
     },
   })
 
+  it('a shared one-off chore stays in the digest until every member did it (review B2)', () => {
+    const shared = (by: Record<string, string>) =>
+      sched({ due_date: '2026-01-10', assigned_member_id: 'ann', memberIds: ['ann', 'bo'], lastDoneBy: by, lastDoneAt: Object.values(by)[0] ?? null })
+    expect(tasksDueOn([shared({ ann: '2026-01-11T15:00:00.000Z' })], '2026-01-13', false, NY)).toHaveLength(1)
+    expect(tasksDueOn([shared({ ann: '2026-01-11T15:00:00.000Z', bo: '2026-01-12T15:00:00.000Z' })], '2026-01-13', false, NY)).toEqual([])
+  })
+
   it('repeat after completion: due from N days after the last done row, every day until done', () => {
     const t = sched({ repeat_mode: 'completion', repeat_every_days: 3, due_date: '2026-01-01', lastDoneAt: '2026-01-15T15:00:00.000Z' })
     expect(tasksDueOn([t], '2026-01-17', false, NY)).toEqual([])

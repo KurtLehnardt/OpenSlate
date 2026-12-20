@@ -57,6 +57,7 @@ const V8_BACKUP = {
         end_date: null,
         repeat_mode: 'schedule',
         repeat_every_days: null,
+        schedule_from: null,
       },
     ],
     task_completions: [{ id: 'c9', task_id: 't9', member_id: 'bo', stars_earned: 0, completed_by: 'bo', status: 'skipped' }],

@@ -29,10 +29,10 @@ import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../../theme';
 import { TaskCard, TASK_CARD_SHADOW_BLEED } from '../../../components/tasks/TaskCard';
 import { MemberProgress } from '../../../components/tasks/MemberProgress';
 import { TasksWallView } from '../../../components/tasks/TasksWallView';
-import { memberProgress } from '../../../lib/task-progress';
 import { useBoardClock } from '../../../hooks/useBoardClock';
 import {
   DEFAULT_BOARD_SCOPE,
+  boardProgress,
   buildBoard,
   emptyNowCopy,
   scopeLabel,
@@ -161,9 +161,11 @@ export default function TasksScreen() {
   // over what the scope shows. The board clock re-renders the strip at each
   // household midnight, before the refetch lands, so yesterday's ticks never
   // show as today's.
+  // Each member is counted as their own viewer (a shared one-off chore is done
+  // per member), and only what is due today counts, also under Show all.
   const progress = useMemo(
-    () => memberProgress(board, members, timezone, clock.now),
-    [board, members, timezone, clock.now]
+    () => boardProgress(tasks ?? [], members, { scope, block: clock.block, today: clock.today, tz: timezone, now: clock.now }),
+    [tasks, members, scope, clock, timezone]
   );
 
   // Sections by category. Counts use the same rule as the cards: the current
@@ -432,7 +434,8 @@ export default function TasksScreen() {
 
       {wall && (
         <TasksWallView
-          tasks={board}
+          tasks={tasks ?? []}
+          clock={clock}
           onExit={exitWall}
           onMarkDoneFor={handleMarkDoneFor}
           scope={scope}

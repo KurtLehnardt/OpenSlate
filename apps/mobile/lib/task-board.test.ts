@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildBoard, emptyNowCopy, scopeA11yLabel, scopeLabel, upcomingDueTimes, type BoardInput, type BoardableTask } from './task-board'
+import { boardProgress, buildBoard, emptyNowCopy, scopeA11yLabel, scopeLabel, upcomingDueTimes, type BoardInput, type BoardableTask } from './task-board'
 import { memberProgress } from './task-progress'
 import { buildWallColumns } from './task-wall'
 import { filterTasks } from './tasks-segment'
@@ -140,5 +140,43 @@ describe('labels', () => {
     expect(scopeA11yLabel('now', 'afternoon')).toBe('Showing what is due now, afternoon')
     expect(scopeA11yLabel('all', 'afternoon')).toBe('Showing all tasks')
     expect(emptyNowCopy('evening')).toEqual({ title: 'Nothing due this evening', subtitle: 'Tap Show all to see every task' })
+  })
+})
+
+describe('a shared one-off chore is done per member (review B2)', () => {
+  // Ann did it yesterday, Bo never did.
+  const shared = t('shared', {
+    assigned_member_id: 'ann',
+    memberIds: ['ann', 'bo'],
+    due_date: '2026-12-18',
+    lastDoneBy: { ann: at('2026-12-18T09:00:00').toISOString() },
+    lastDoneAt: at('2026-12-18T09:00:00').toISOString(),
+    completions: [{ member_id: 'ann', completed_at: at('2026-12-18T09:00:00').toISOString(), status: 'done' }],
+  })
+  const members = [
+    { id: 'ann', name: 'Ann' },
+    { id: 'bo', name: 'Bo' },
+  ]
+
+  it('the list shows it to Bo and not to Ann, and a parent sees it until both are done', () => {
+    expect(ids(buildBoard([shared], input({ viewerId: 'ann' })))).toEqual([])
+    expect(ids(buildBoard([shared], input({ viewerId: 'bo' })))).toEqual(['shared'])
+    expect(ids(buildBoard([shared], input({ viewerId: null })))).toEqual(['shared'])
+    expect(buildBoard([shared], input({ viewerId: 'bo' }))[0].board.overdue).toBe(true)
+  })
+
+  it('the progress strip counts it for Bo only', () => {
+    const p = boardProgress([shared], members, { scope: 'now', block: 'morning', today: TODAY, tz: TZ, now: NOW })
+    expect(p.map((m) => [m.name, m.done, m.total])).toEqual([['Ann', 0, 0], ['Bo', 0, 1]])
+  })
+
+  it('each wall column is the board as its member sees it, with its own overdue', () => {
+    const cols = buildWallColumns([shared], members, TZ, NOW, undefined, { scope: 'now', block: 'morning', today: TODAY })
+    expect(cols.map((c) => [c.name, c.items.length, c.total])).toEqual([['Ann', 0, 0], ['Bo', 1, 1]])
+    expect(cols[1].items[0].board?.overdue).toBe(true)
+    const all = buildWallColumns([shared], members, TZ, NOW, undefined, { scope: 'all', block: 'morning', today: TODAY })
+    expect(all[0].items[0].board).toMatchObject({ overdue: false })
+    expect(all[0].items[0].board?.day.ended).toBe(true)
+    expect(all[1].items[0].board?.overdue).toBe(true)
   })
 })

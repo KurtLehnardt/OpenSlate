@@ -14,8 +14,8 @@
 import type { TimeBlock } from './db/rows'
 import { completionState } from './tasks-segment'
 import { householdDayWindow, type DayWindow } from './taskDay'
-import { isSkippedFor, todayState, type DayCompletion } from './task-progress'
-import { isOverdue, taskDay, taskStreak, type ScheduleTask, type Streak, type TaskDayInfo } from './task-schedule'
+import { activeAssignees, activeMembers, displayName, isSkippedFor, progressLabel, todayState, type DayCompletion, type MemberProgress, type ProgressMember, type TodayState } from './task-progress'
+import { isOverdue, lastDoneFor, taskDay, taskStreak, type LastDoneBy, type ScheduleTask, type Streak, type TaskDayInfo } from './task-schedule'
 import { TIME_BLOCK_LABELS } from './time-blocks'
 
 export type BoardScope = 'now' | 'all'
@@ -28,8 +28,10 @@ export type BoardableTask = ScheduleTask & {
   memberIds?: readonly string[] | null
   /** Completions loaded for the board (today's, and the streak lookback). */
   completions: readonly DayCompletion[]
-  /** Newest 'done' completion over the whole history (tasks.listWithCompletions). */
+  /** Newest 'done' completion since the schedule started (tasks.listWithCompletions); used when `lastDoneBy` is absent. */
   lastDoneAt: string | null
+  /** The same per member (tasks.listWithCompletions): a one-off and an after-completion chore are done per member, like completionState. */
+  lastDoneBy?: LastDoneBy
 }
 
 export interface BoardInfo {
@@ -42,6 +44,8 @@ export interface BoardInfo {
   now: boolean
   /** Not handled by the viewer and past its due time (or carried over). */
   overdue: boolean
+  /** Handled today (completed or skipped) as the viewer sees it (completionState). */
+  done: boolean
   /** Handled today by a skip only, as the viewer sees it. */
   skipped: boolean
   streak: Streak | null
@@ -65,9 +69,15 @@ export interface BoardInput {
 }
 
 /** The board info of one task (both scopes). */
-export function boardInfo(task: BoardableTask, input: BoardInput, window: DayWindow): BoardInfo {
-  const day = taskDay(task, { today: input.today, tz: input.tz, lastDoneAt: task.lastDoneAt })
-  const today = todayState(task, input.tz, input.now, window)
+export function boardInfo(
+  task: BoardableTask,
+  input: BoardInput,
+  window: DayWindow,
+  opts: { today?: TodayState; streak?: boolean } = {},
+): BoardInfo {
+  const lastDoneAt = task.lastDoneBy ? lastDoneFor(task, task.lastDoneBy, input.viewerId, input.activeMemberIds) : task.lastDoneAt
+  const day = taskDay(task, { today: input.today, tz: input.tz, lastDoneAt })
+  const today = opts.today ?? todayState(task, input.tz, input.now, window)
   const withToday = { ...task, ...today }
   const state = completionState({ ...withToday, category: null }, input.viewerId, input.activeMemberIds)
   const inBlock = !task.time_block || task.time_block === input.block
@@ -79,8 +89,9 @@ export function boardInfo(task: BoardableTask, input: BoardInput, window: DayWin
     inBlock,
     now: day.dueToday && inBlock,
     overdue: isOverdue(day, state.done, input.today, input.now),
+    done: state.done,
     skipped: isSkippedFor(withToday, input.viewerId, input.activeMemberIds),
-    streak: subject === undefined ? null : taskStreak(task, task.completions, subject, input.today, input.tz),
+    streak: opts.streak === false || subject === undefined ? null : taskStreak(task, task.completions, subject, input.today, input.tz),
   }
 }
 
@@ -97,6 +108,50 @@ export function buildBoard<T extends BoardableTask>(tasks: readonly T[], input: 
     out.push({ ...task, board })
   }
   return out
+}
+
+/** Whether a task counts in a progress bar or a wall column of `scope`: due today, and in the current block in "Now". */
+export function countsInProgress(info: BoardInfo, scope: BoardScope): boolean {
+  return info.day.dueToday && (scope === 'all' || info.inBlock)
+}
+
+/**
+ * Per-member progress over the board (the strip above the list). Each member
+ * is a viewer of their own tasks: a one-off or after-completion chore is done
+ * per member (completionState), and only tasks due today count (in "Now" also
+ * only the current block), so "Show all" does not count what is not due.
+ */
+export function boardProgress(
+  tasks: readonly BoardableTask[],
+  members: readonly ProgressMember[],
+  input: Omit<BoardInput, 'viewerId' | 'activeMemberIds'>,
+): MemberProgress[] {
+  const window = input.window ?? householdDayWindow(input.tz, input.now)
+  const active = activeMembers(members)
+  const activeIds = active.map((m) => m.id)
+  const activeSet = new Set(activeIds)
+  const states = tasks.map((task) => ({ task, assignees: activeAssignees(task, activeSet), today: todayState(task, input.tz, input.now, window) }))
+  return active.map((m) => {
+    let done = 0
+    let total = 0
+    for (const { task, assignees, today } of states) {
+      if (!assignees.includes(m.id)) continue
+      const info = boardInfo(task, { ...input, viewerId: m.id, activeMemberIds: activeIds, window }, window, { today, streak: false })
+      if (!countsInProgress(info, input.scope)) continue
+      total++
+      if (info.done) done++
+    }
+    const name = displayName(m)
+    return {
+      memberId: m.id,
+      name,
+      color: m.color ?? null,
+      done,
+      total,
+      percent: total > 0 ? Math.round((done / total) * 100) : 0,
+      a11yLabel: progressLabel(name, done, total),
+    }
+  })
 }
 
 /**

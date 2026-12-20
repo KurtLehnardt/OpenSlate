@@ -86,7 +86,16 @@ export interface TaskScheduleFields {
   repeat_mode: RepeatMode
   repeat_every_days: number | null
 }
-export type TaskRecord = Tables<'tasks'> & TaskScheduleFields
+export type TaskRecord = Tables<'tasks'> &
+  TaskScheduleFields & {
+    /**
+     * UTC ISO instant the schedule started: set by the repo whenever the date,
+     * repeat or type changes. Only 'done' rows at or after it count for a
+     * one-off chore and for repeat after completion; NULL counts the whole
+     * history (every task before v8, and a new one).
+     */
+    schedule_from: string | null
+  }
 /** A completion (v1) or, since v8, a skip for today (0 stars). */
 export type CompletionStatus = 'done' | 'skipped'
 /**
@@ -237,7 +246,7 @@ export const TABLES: Readonly<Record<LocalTable, TableSpec>> = {
   tasks: {
     columns: [
       'id', 'household_id', 'assigned_member_id', 'title', 'description', 'category', 'recurrence',
-      'star_value', ...TS, 'time_block', 'due_date', 'due_time', 'end_date', 'repeat_mode', 'repeat_every_days',
+      'star_value', ...TS, 'time_block', 'due_date', 'due_time', 'end_date', 'repeat_mode', 'repeat_every_days', 'schedule_from',
     ],
   },
   task_completions: {

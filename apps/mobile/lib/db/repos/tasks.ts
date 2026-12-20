@@ -17,20 +17,48 @@ import type { TaskWithMembers, TasksRepo } from './types'
 
 const TASK_COLUMNS = [
   'id', 'household_id', 'assigned_member_id', 'title', 'description', 'category', 'recurrence', 'star_value',
-  'created_at', 'updated_at', 'time_block', 'due_date', 'due_time', 'end_date', 'repeat_mode', 'repeat_every_days',
+  'created_at', 'updated_at', 'time_block', 'due_date', 'due_time', 'end_date', 'repeat_mode', 'repeat_every_days', 'schedule_from',
 ] as const
 const COLUMNS = TASK_COLUMNS.join(', ')
 
 /** Columns create() and update() may write (id and created_at are handled apart). */
 const WRITABLE = [
   'household_id', 'assigned_member_id', 'title', 'description', 'category', 'recurrence', 'star_value',
-  'time_block', 'due_date', 'due_time', 'end_date', 'repeat_mode', 'repeat_every_days',
+  'time_block', 'due_date', 'due_time', 'end_date', 'repeat_mode', 'repeat_every_days', 'schedule_from',
 ] as const
 
 const COMPLETION_COLUMNS = ['id', 'task_id', 'member_id', 'completed_at', 'stars_earned', 'created_at', 'updated_at', 'completed_by', 'status'] as const
 
-/** Newest 'done' completion over the whole history (schema v8); skips never count. Alias `t`. */
-const LAST_DONE = `(SELECT max(x.completed_at) FROM task_completions x WHERE x.task_id = t.id AND x.status = 'done') AS last_done_at`
+/**
+ * Newest 'done' completion of each member since the task's schedule started
+ * (schema v8), as a JSON object {memberId: completed_at}; skips never count,
+ * and neither do completions before `schedule_from` (a task given a date or
+ * a repeat starts fresh). Alias `t`; evaluated once per task.
+ */
+const LAST_DONE_BY = `(SELECT json_group_object(d.member_id, d.at) FROM (
+    SELECT x.member_id AS member_id, max(x.completed_at) AS at FROM task_completions x
+     WHERE x.task_id = t.id AND x.status = 'done' AND (t.schedule_from IS NULL OR x.completed_at >= t.schedule_from)
+     GROUP BY x.member_id) d) AS last_done_by`
+
+/**
+ * What the schedule of a task is made of, to tell when an edit starts a new
+ * one: the date, the repeat (mode, count and recurrence, 'none' and '' being
+ * no repeat) and the type (a chore or a routine, not which block).
+ */
+function scheduleKey(r: { due_date: string | null; recurrence: string | null; repeat_mode: string; repeat_every_days: number | null; time_block: string | null }): string {
+  const rec = r.recurrence?.trim()
+  return JSON.stringify([r.due_date, !rec || rec === 'none' ? null : rec, r.repeat_mode, r.repeat_every_days, r.time_block !== null])
+}
+
+function parseLastDoneBy(json: string | null): Record<string, string> {
+  if (!json) return {}
+  try {
+    const v: unknown = JSON.parse(json)
+    return v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, string>) : {}
+  } catch {
+    return {}
+  }
+}
 
 /** The task's members as JSON (assignedMembersSql); the alias must be `t`. */
 const ASSIGNED = `${assignedMembersSql(A, 't')} AS assigned`
@@ -45,9 +73,7 @@ function withMembers(row: WithAssigned): TaskWithMembers {
   return { ...task, memberIds: decodeAssigned(assigned, task.assigned_member_id).map((m) => m.id) }
 }
 
-type JoinedRow = WithAssigned & { last_done_at: string | null } & {
-  [K in (typeof COMPLETION_COLUMNS)[number] as `c_${K}`]: TaskCompletionRecord[K] | null
-}
+type TaskRow = WithAssigned & { last_done_by: string | null }
 
 function pick(input: object, keys: readonly string[]): [string[], (string | number | null)[]] {
   const cols: string[] = []
@@ -109,8 +135,18 @@ export function createTasksRepo(d: Driver): TasksRepo {
       const [cols, vals] = pick(patch, WRITABLE.filter((k) => k !== 'assigned_member_id'))
       if (cols.length === 0 && !touchesMembers) return repo.get(id)
       const outcome = await d.tx(async (t) => {
-        const current = await t.get<{ assigned_member_id: string | null }>('SELECT assigned_member_id FROM tasks WHERE id = ?', [id])
+        const current = await t.get<TaskRecord>('SELECT * FROM tasks WHERE id = ?', [id])
         if (!current) return null
+        // A changed date, repeat or type starts a new schedule: what was done
+        // before no longer counts as "done" for it (schedule_from).
+        if (cols.length > 0 && patch.schedule_from === undefined) {
+          const next = { ...current } as Record<string, unknown>
+          cols.forEach((c, i) => (next[c] = vals[i]))
+          if (scheduleKey(next as unknown as typeof current) !== scheduleKey(current)) {
+            cols.push('schedule_from')
+            vals.push(normalizeInstant(new Date().toISOString(), 'schedule_from'))
+          }
+        }
         if (cols.length > 0) {
           await t.run(`UPDATE tasks SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`, [...vals, id])
         }
@@ -167,43 +203,44 @@ export function createTasksRepo(d: Driver): TasksRepo {
     async listWithCompletions(householdId, opts) {
       const since = opts?.completionsSinceIso === undefined ? undefined : normalizeInstant(opts.completionsSinceIso, 'completionsSinceIso')
       const memberId = opts?.memberId
-      const params: string[] = []
-      if (since !== undefined) params.push(since)
-      params.push(householdId)
-      if (memberId !== undefined) params.push(memberId, memberId)
-      const rows = await d.all<JoinedRow>(
-        `SELECT ${TASK_COLUMNS.map((c) => `t.${c}`).join(', ')}, ${ASSIGNED}, ${LAST_DONE},
-                ${COMPLETION_COLUMNS.map((c) => `c.${c} AS c_${c}`).join(', ')}
+      const taskParams: string[] = [householdId]
+      if (memberId !== undefined) taskParams.push(memberId, memberId)
+      // Two queries, not one join: the per-task subqueries (members, last
+      // done) run once per task instead of once per joined completion row.
+      const rows = await d.all<TaskRow>(
+        `SELECT ${TASK_COLUMNS.map((c) => `t.${c}`).join(', ')}, ${ASSIGNED}, ${LAST_DONE_BY}
            FROM tasks t
-           LEFT JOIN task_completions c ON c.task_id = t.id${since === undefined ? '' : ' AND c.completed_at >= ?'}
           WHERE t.household_id = ?${memberId === undefined ? '' : MEMBER_FILTER}
-          ORDER BY t.created_at DESC, t.id, c.completed_at DESC, c.id`,
-        params
+          ORDER BY t.created_at DESC, t.id`,
+        taskParams
       )
-      const out: (TaskWithMembers & { completions: TaskCompletionRecord[]; lastDoneAt: string | null })[] = []
-      let current: (typeof out)[number] | undefined
-      for (const row of rows) {
-        if (!current || current.id !== row.id) {
-          const task: Record<string, unknown> = { assigned: row.assigned }
-          for (const c of TASK_COLUMNS) task[c] = row[c]
-          current = { ...withMembers(task as unknown as WithAssigned), completions: [], lastDoneAt: row.last_done_at }
-          out.push(current)
-        }
-        if (row.c_id !== null) {
-          current.completions.push({
-            id: row.c_id,
-            task_id: row.c_task_id,
-            member_id: row.c_member_id!,
-            completed_at: row.c_completed_at!,
-            stars_earned: row.c_stars_earned!,
-            created_at: row.c_created_at!,
-            updated_at: row.c_updated_at!,
-            completed_by: row.c_completed_by,
-            status: row.c_status ?? 'done',
-          })
+      const byTask = new Map<string, TaskCompletionRecord[]>()
+      if (rows.length > 0) {
+        const completions = await d.all<TaskCompletionRecord>(
+          `SELECT ${COMPLETION_COLUMNS.map((c) => `c.${c}`).join(', ')}
+             FROM task_completions c
+            WHERE c.task_id IN (SELECT t.id FROM tasks t WHERE t.household_id = ?${memberId === undefined ? '' : MEMBER_FILTER})
+              ${since === undefined ? '' : 'AND c.completed_at >= ?'}
+            ORDER BY c.completed_at DESC, c.id`,
+          since === undefined ? taskParams : [...taskParams, since]
+        )
+        for (const c of completions) {
+          const list = byTask.get(c.task_id!)
+          if (list) list.push({ ...c, status: c.status ?? 'done' })
+          else byTask.set(c.task_id!, [{ ...c, status: c.status ?? 'done' }])
         }
       }
-      return out
+      return rows.map((row) => {
+        const { last_done_by, ...task } = row
+        const lastDoneBy = parseLastDoneBy(last_done_by)
+        const times = Object.values(lastDoneBy)
+        return {
+          ...withMembers(task),
+          completions: byTask.get(row.id) ?? [],
+          lastDoneBy,
+          lastDoneAt: times.length > 0 ? times.reduce((a, b) => (b > a ? b : a)) : null,
+        }
+      })
     },
 
     complete: (async (

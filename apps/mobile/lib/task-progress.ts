@@ -70,6 +70,21 @@ export interface TodayState {
   skippedTodayBy: string[]
 }
 
+const CANONICAL_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
+
+/**
+ * `tasks` with today's state (isCompletedToday, completedTodayBy,
+ * skippedTodayBy) added. The household day is computed ONCE for all of them.
+ */
+export function withTodayState<T extends Pick<ProgressTask, 'completions'>>(
+  tasks: readonly T[],
+  tz: string,
+  now: Date = new Date(),
+): Array<T & TodayState> {
+  const window = householdDayWindow(tz, now)
+  return tasks.map((task) => ({ ...task, ...todayState(task, tz, now, window) }))
+}
+
 /** The completions of `task` inside the household day containing `now`, as completionState expects them. */
 export function todayState(
   task: Pick<ProgressTask, 'completions'>,
@@ -83,9 +98,14 @@ export function todayState(
   const done = new Set<string>()
   let any = false
   for (const c of task.completions) {
-    const t = new Date(c.completed_at)
-    if (Number.isNaN(t.getTime())) continue
-    const at = t.toISOString()
+    // Stored instants are canonical (UTC, millis, Z), so they compare as text;
+    // anything else is parsed first.
+    let at = c.completed_at
+    if (!CANONICAL_INSTANT.test(at)) {
+      const t = new Date(at)
+      if (Number.isNaN(t.getTime())) continue
+      at = t.toISOString()
+    }
     if (at >= startIso && at < endIso) {
       any = true
       by.add(c.member_id)

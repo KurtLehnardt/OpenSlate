@@ -27,6 +27,7 @@
  */
 import { RRule } from 'rrule'
 import type { CompletionStatus, TaskScheduleFields } from './db/rows'
+import { assignedIds } from './member-assign'
 import { describeCustomRepeat, formatRepeatDate, parseRepeat } from './event-repeat'
 import { fastForwardSeries, floating, fromFloating, isSeriesOccurrence } from './recurrence'
 import { deviceTimeZone, parseWallClock, toWallClock } from './wallclock'
@@ -39,6 +40,15 @@ export type ScheduleTask = Partial<TaskScheduleFields> & {
   /** UTC ISO; the anchor of a repeat without a due date. */
   created_at: string
 }
+
+/** Who a task is for (lastDoneFor); the same fields lib/member-assign reads. */
+export interface ScheduleOwners {
+  assigned_member_id?: string | null
+  memberIds?: readonly string[] | null
+}
+
+/** The newest 'done' instant of each member since the schedule started ({memberId: UTC ISO}). */
+export type LastDoneBy = Readonly<Record<string, string>>
 
 export interface ScheduleCompletion {
   member_id: string
@@ -84,6 +94,51 @@ export function dayOfInstant(iso: string | null | undefined, tz: string): string
   const t = new Date(iso)
   if (Number.isNaN(t.getTime())) return null
   return toWallClock(t, usableZone(t, tz)).slice(0, 10)
+}
+
+const CANONICAL_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/
+
+/** The start instants of consecutive household days, to place many instants on a day without Intl per instant. */
+interface DayIndex {
+  tz: string
+  days: string[]
+  /** starts[i] is the UTC ISO start of days[i]; the last entry is the end of the last day. */
+  starts: string[]
+}
+
+let lastDayIndex: (DayIndex & { today: string; back: number }) | null = null
+
+function dayIndex(tz: string, today: string, back: number): DayIndex | null {
+  if (lastDayIndex && lastDayIndex.tz === tz && lastDayIndex.today === today && lastDayIndex.back === back) return lastDayIndex
+  try {
+    const zone = usableZone(new Date(), tz)
+    const days: string[] = []
+    const starts: string[] = []
+    for (let i = -back; i <= 1; i++) {
+      const day = addDays(today, i)
+      if (i < 1) days.push(day)
+      starts.push(parseWallClock(`${day}T00:00:00`, zone).toISOString())
+    }
+    lastDayIndex = { tz, today, back, days, starts }
+    return lastDayIndex
+  } catch {
+    return null
+  }
+}
+
+/** The household day of `iso`, from `index` when it falls inside it (one string search), else dayOfInstant. */
+function dayIn(index: DayIndex | null, iso: string, tz: string): string | null {
+  if (index && CANONICAL_INSTANT.test(iso) && iso >= index.starts[0] && iso < index.starts[index.starts.length - 1]) {
+    let lo = 0
+    let hi = index.days.length - 1
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1
+      if (index.starts[mid] <= iso) lo = mid
+      else hi = mid - 1
+    }
+    return index.days[lo]
+  }
+  return dayOfInstant(iso, tz)
 }
 
 const isDateKey = (v: unknown): v is string => typeof v === 'string' && DATE_KEY.test(v)
@@ -135,6 +190,30 @@ export function scheduleOccursOn(task: ScheduleTask, day: string, tz: string): b
   return isSeriesOccurrence({ start_time: `${anchor}T00:00:00`, recurrence_rule: rule }, `${day}T00:00:00`)
 }
 
+/**
+ * The days in [from, to] a 'schedule' task falls on (anchor and end date
+ * included), expanded once with `rrule.between` instead of once per day.
+ */
+export function scheduleDays(task: ScheduleTask, from: string, to: string, tz: string): Set<string> {
+  const out = new Set<string>()
+  const rule = repeatRule(task.recurrence)
+  if (!rule) return out
+  const anchor = anchorDay(task, tz)
+  const first = from < anchor ? anchor : from
+  const last = isDateKey(task.end_date) && task.end_date < to ? task.end_date : to
+  if (first > last) return out
+  try {
+    const lo = floating(`${first}T00:00:00`)
+    const hi = floating(`${last}T00:00:00`)
+    const ff = fastForwardSeries(rule, `${anchor}T00:00:00`, lo)
+    const r = new RRule({ ...RRule.fromString(ff.rule).origOptions, dtstart: floating(ff.start) })
+    for (const d of r.between(lo, hi, true)) out.add(fromFloating(d).slice(0, 10))
+  } catch {
+    // an unusable rule has no days
+  }
+  return out
+}
+
 /** The first day after `day` a 'schedule' task falls on, or null (ended, or none within four years). */
 export function nextScheduleDay(task: ScheduleTask, day: string, tz: string): string | null {
   const rule = repeatRule(task.recurrence)
@@ -179,8 +258,47 @@ export interface TaskDayInput {
   today: string
   /** Household timezone (IANA). */
   tz: string
-  /** Newest completed_at of a 'done' row over the task's whole history (tasks.listWithCompletions lastDoneAt). */
+  /**
+   * The newest 'done' instant the viewer sees: lastDoneFor of the task's
+   * `lastDoneBy` (tasks.listWithCompletions), which only counts rows since
+   * `schedule_from`.
+   */
   lastDoneAt: string | null
+}
+
+/**
+ * The last 'done' instant of a task as `viewerId` sees it, by the rules of
+ * completionState (lib/tasks-segment.ts), so a shared task is done per member:
+ * - no member or one member: anyone's completion counts (the newest);
+ * - several members, the viewer one of them: the viewer's own;
+ * - several members, the viewer not one of them (a parent, or nobody): the
+ *   OLDEST of the members' newest completions, null while any member has
+ *   none, so it reads done only when every member is.
+ * `activeMemberIds` limits the members to the household's active ones.
+ */
+export function lastDoneFor(
+  task: ScheduleOwners,
+  lastDoneBy: LastDoneBy | null | undefined,
+  viewerId: string | null | undefined,
+  activeMemberIds?: readonly string[] | null,
+): string | null {
+  const by = lastDoneBy ?? {}
+  const all = assignedIds(task, task.assigned_member_id)
+  const active = activeMemberIds ? new Set(activeMemberIds) : null
+  const ids = active ? all.filter((id) => active.has(id)) : all
+  if (ids.length <= 1) {
+    let newest: string | null = null
+    for (const at of Object.values(by)) if (newest === null || at > newest) newest = at
+    return newest
+  }
+  if (viewerId && ids.includes(viewerId)) return by[viewerId] ?? null
+  let oldest: string | null = null
+  for (const id of ids) {
+    const at = by[id]
+    if (at === undefined) return null
+    if (oldest === null || at < oldest) oldest = at
+  }
+  return oldest
 }
 
 function dueAtOf(task: ScheduleTask, day: string | null, tz: string): Date | null {
@@ -294,19 +412,22 @@ export function taskStreak(
   if (!hasStreak(task)) return null
   const kind = scheduleKind(task)
   const byDay = new Map<string, 'done' | 'skipped'>()
+  const index = dayIndex(tz, today, lookbackDays)
   for (const c of completions) {
     if (subject !== null && c.member_id !== subject) continue
-    const day = dayOfInstant(c.completed_at, tz)
+    const day = dayIn(index, c.completed_at, tz)
     if (!day) continue
     if ((c.status ?? 'done') === 'done') byDay.set(day, 'done')
     else if (!byDay.has(day)) byDay.set(day, 'skipped')
   }
   const anchor = kind === 'schedule' ? anchorDay(task, tz) : null
+  // The occurrence days of the whole lookback, expanded once.
+  const occurrences = kind === 'schedule' ? scheduleDays(task, addDays(today, -lookbackDays), today, tz) : null
   let count = 0
   for (let i = 0; i <= lookbackDays; i++) {
     const day = addDays(today, -i)
     if (anchor !== null && day < anchor) return { count, capped: false }
-    if (kind === 'schedule' && !scheduleOccursOn(task, day, tz)) continue
+    if (occurrences && !occurrences.has(day)) continue
     const state = byDay.get(day)
     if (state === 'done') count++
     else if (state === 'skipped') continue

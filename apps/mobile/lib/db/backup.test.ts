@@ -195,6 +195,7 @@ const V8_TASK_DEFAULTS = {
   end_date: null,
   repeat_mode: 'schedule',
   repeat_every_days: null,
+  schedule_from: null,
 } as const
 
 async function count(d: Driver, table: string): Promise<number> {
@@ -2231,7 +2232,7 @@ describe('schema v8 backups (task scheduling and skips)', () => {
     const { counts } = await importBackup(db, JSON.stringify(backup))
     expect(counts.tasks).toBe(2)
     expect(counts.task_completions).toBe(2)
-    expect(await db.all(`SELECT id, recurrence, time_block, due_date, due_time, end_date, repeat_mode, repeat_every_days FROM tasks ORDER BY id`)).toEqual([
+    expect(await db.all(`SELECT id, recurrence, time_block, due_date, due_time, end_date, repeat_mode, repeat_every_days, schedule_from FROM tasks ORDER BY id`)).toEqual([
       { id: 't1', recurrence: 'daily', ...V8_TASK_DEFAULTS },
       { id: 't2', recurrence: null, ...V8_TASK_DEFAULTS },
     ])
@@ -2248,9 +2249,12 @@ describe('schema v8 backups (task scheduling and skips)', () => {
     ['a due time out of range', 'tasks', 't1', 'due_time', '25:00', /invalid due time/],
     ['an unknown time of day', 'tasks', 't1', 'time_block', 'night', /unknown time of day/],
     ['an unknown repeat mode', 'tasks', 't1', 'repeat_mode', 'yearly', /unknown repeat mode/],
-    ['an end date before the due date', 'tasks', 't1', 'end_date', '2026-11-01', /CHECK/],
+    ['an end date before the due date', 'tasks', 't1', 'end_date', '2026-11-01', /ends before it starts/],
+    ['an after-completion repeat without a number of days', 'tasks', 't1', 'repeat_mode', 'completion', /after it is done has no number of days/],
+    ['a repeat count outside 1 to 365', 'tasks', 't1', 'repeat_every_days', 400, /outside 1 to 365/],
+    ['a schedule start that is not an instant', 'tasks', 't1', 'schedule_from', 'yesterday', /invalid schedule start/],
     ['an unknown completion status', 'task_completions', 'c1', 'status', 'maybe', /unknown status/],
-    ['a skip that earned stars', 'task_completions', 'c1', 'status', 'skipped', /CHECK/],
+    ['a skip that earned stars', 'task_completions', 'c1', 'status', 'skipped', /skipped completion earned stars/],
   ])('refuses %s and changes nothing', async (_label, table, rowId, col, value, message) => {
     await seedRich(db)
     await seedSchedules(db)

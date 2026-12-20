@@ -239,7 +239,7 @@ describe('tasks with several members', () => {
     expect((await joinRows('task_members')).map((r) => [r.p, r.m])).toEqual([[t.id, 'ann']])
   })
 
-  it('list and listWithCompletions carry members, filter by member, and stay one query', async () => {
+  it('list and listWithCompletions carry members, filter by member, and stay two queries', async () => {
     const a = await task({ title: 'A', memberIds: ['ann', 'bo'] })
     const b = await task({ title: 'B', memberIds: ['bo'] })
     await task({ title: 'C' })
@@ -248,7 +248,8 @@ describe('tasks with several members', () => {
     const { driver, reads } = counting(db)
     const r = createRepos(driver)
     const withC = await r.tasks.listWithCompletions('h1')
-    expect(reads()).toBe(1)
+    // The tasks, then their completions: two queries, however many tasks.
+    expect(reads()).toBe(2)
     const byTitle = Object.fromEntries(withC.map((x) => [x.title, x]))
     expect(byTitle.A).toMatchObject({ memberIds: ['ann', 'bo'] })
     expect(byTitle.A.completions).toHaveLength(2)

@@ -163,7 +163,7 @@ const freshV8 = async () => {
   return d
 }
 
-const NEW_TASK_COLUMNS = ['time_block', 'due_date', 'due_time', 'end_date', 'repeat_mode', 'repeat_every_days'] as const
+const NEW_TASK_COLUMNS = ['time_block', 'due_date', 'due_time', 'end_date', 'repeat_mode', 'repeat_every_days', 'schedule_from'] as const
 
 /** Rows without the v8 columns, to compare with the pre-upgrade snapshot. */
 const withoutV8 = (rows: Record<string, unknown>[]) =>
@@ -193,6 +193,7 @@ async function expectDefaults(d: Driver): Promise<void> {
       end_date: null,
       repeat_mode: 'schedule',
       repeat_every_days: null,
+      schedule_from: null,
     })
   }
   const statuses = await d.all<{ status: string }>(`SELECT DISTINCT status FROM task_completions`)
@@ -236,13 +237,13 @@ describe('v8 golden schema', () => {
     expect(changed).toEqual(['table:task_completions', 'table:tasks', 'trigger:task_completions_au', 'trigger:tasks_au'])
   })
 
-  it('appends the six task columns and the completion status with their defaults', async () => {
+  it('appends the seven task columns and the completion status with their defaults', async () => {
     const d = await freshV8()
-    expect((await columns(d, 'tasks')).slice(-6)).toEqual([...NEW_TASK_COLUMNS])
+    expect((await columns(d, 'tasks')).slice(-7)).toEqual([...NEW_TASK_COLUMNS])
     expect((await columns(d, 'task_completions')).slice(-1)).toEqual(['status'])
     const info = async (table: string, name: string) =>
       (await d.all<{ name: string; notnull: number; dflt_value: unknown }>(`PRAGMA table_info(${table})`)).find((c) => c.name === name)!
-    for (const c of ['time_block', 'due_date', 'due_time', 'end_date', 'repeat_every_days']) {
+    for (const c of ['time_block', 'due_date', 'due_time', 'end_date', 'repeat_every_days', 'schedule_from']) {
       expect(await info('tasks', c), c).toMatchObject({ notnull: 0, dflt_value: null })
     }
     expect(await info('tasks', 'repeat_mode')).toMatchObject({ notnull: 1, dflt_value: "'schedule'" })

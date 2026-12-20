@@ -232,6 +232,7 @@ const V8_TASK_DEFAULTS: Readonly<Record<string, string | null>> = {
   end_date: null,
   repeat_mode: 'schedule',
   repeat_every_days: null,
+  schedule_from: null,
 }
 
 /**
@@ -638,9 +639,27 @@ function checkSemantics(table: string, row: BackupRow): void {
     if (has(row, 'repeat_mode') && row.repeat_mode !== 'schedule' && row.repeat_mode !== 'completion') {
       throw damaged('a task has an unknown repeat mode')
     }
+    if (has(row, 'schedule_from') && row.schedule_from !== null && !isIsoUtc(row.schedule_from)) throw damaged('a task has an invalid schedule start')
+    // The SQL CHECKs refuse these too, with a message that names no task.
+    if (has(row, 'repeat_mode') && row.repeat_mode === 'completion') {
+      const n = has(row, 'repeat_every_days') ? row.repeat_every_days : null
+      if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > 365) {
+        throw damaged('a task that repeats after it is done has no number of days between 1 and 365')
+      }
+    }
+    if (has(row, 'repeat_every_days') && row.repeat_every_days !== null) {
+      const n = row.repeat_every_days
+      if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > 365) throw damaged('a task repeats every number of days outside 1 to 365')
+    }
+    if (has(row, 'due_date') && has(row, 'end_date') && typeof row.due_date === 'string' && typeof row.end_date === 'string' && row.end_date < row.due_date) {
+      throw damaged('a task ends before it starts')
+    }
   }
   if (table === 'task_completions' && has(row, 'status') && row.status !== 'done' && row.status !== 'skipped') {
     throw damaged('a completion has an unknown status')
+  }
+  if (table === 'task_completions' && has(row, 'status') && row.status === 'skipped' && has(row, 'stars_earned') && row.stars_earned !== 0) {
+    throw damaged('a skipped completion earned stars')
   }
   if (table === 'lists' && has(row, 'list_type') && !isListType(row.list_type)) {
     throw damaged('a list has an unknown type')

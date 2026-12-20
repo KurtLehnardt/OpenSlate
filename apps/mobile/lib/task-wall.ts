@@ -7,6 +7,7 @@
  * task card always agree.
  */
 import { markDoneRoute } from './mark-done-for'
+import { boardInfo, countsInProgress, type BoardInfo, type BoardInput, type BoardableTask } from './task-board'
 import { householdDayWindow, type DayWindow } from './taskDay'
 import {
   activeAssignees,
@@ -26,6 +27,8 @@ export interface WallItem<T> {
   done: boolean
   /** Handled today by a skip only (schema v8): shown with a skip mark instead of a tick. */
   skipped: boolean
+  /** The task's board info as the column's member sees it (with `board` given to buildWallColumns). */
+  board?: BoardInfo
 }
 
 export interface WallColumn<T> {
@@ -59,6 +62,14 @@ export function buildWallColumns<T extends ProgressTask>(
   now: Date = new Date(),
   /** The household day, computed once for every chore (and the progress counts) below. */
   window: DayWindow = householdDayWindow(tz, now),
+  /**
+   * The board (lib/task-board.ts) to show: with it every column is the board
+   * as ITS member sees it (a one-off or after-completion chore is done per
+   * member; overdue is per member), "Now" keeps what is due now for that
+   * member, and the counts are of what is due today. Without it every chore
+   * of the member is listed and counted by the day's completions alone.
+   */
+  board?: Omit<BoardInput, 'viewerId' | 'activeMemberIds' | 'window' | 'tz' | 'now'>,
 ): Array<WallColumn<T>> {
   const active = activeMembers(members)
   const activeIds = active.map((m) => m.id)
@@ -66,44 +77,68 @@ export function buildWallColumns<T extends ProgressTask>(
   const states = tasks.map((task) => ({ task, assignees: activeAssignees(task, activeSet), today: todayState(task, tz, now, window) }))
   const progress = new Map(memberProgress(tasks, members, tz, now, window).map((p) => [p.memberId, p]))
 
+  /** The items of one column: the board as `viewerId` sees it, or the plain day state. */
+  const itemsFor = (list: typeof states, viewerId: string | null): { items: Array<WallItem<T>>; done: number; total: number } => {
+    const items: Array<WallItem<T>> = []
+    let done = 0
+    let total = 0
+    for (const s of list) {
+      if (board) {
+        const info = boardInfo(
+          s.task as unknown as BoardableTask,
+          { ...board, tz, now, viewerId, activeMemberIds: activeIds, window },
+          window,
+          { today: s.today, streak: false },
+        )
+        if (board.scope === 'now' && !info.now) continue
+        items.push({ task: s.task, done: info.done, skipped: info.skipped, board: info })
+        if (countsInProgress(info, board.scope)) {
+          total++
+          if (info.done) done++
+        }
+      } else {
+        const item = viewerId
+          ? { task: s.task, done: isDoneForMember({ ...s.task, ...s.today }, viewerId, activeIds), skipped: isSkippedFor({ ...s.task, ...s.today }, viewerId, activeIds) }
+          : { task: s.task, done: s.today.isCompletedToday, skipped: isSkippedFor({ ...s.task, ...s.today }, null, activeIds) }
+        items.push(item)
+        total++
+        if (item.done) done++
+      }
+    }
+    return { items, done, total }
+  }
+
   const columns: Array<WallColumn<T>> = active.map((m) => {
     const p = progress.get(m.id)!
+    const col = itemsFor(states.filter((s) => s.assignees.includes(m.id)), m.id)
+    const percent = col.total > 0 ? Math.round((col.done / col.total) * 100) : 0
     return {
       id: m.id,
       memberId: m.id,
       name: p.name,
       color: p.color,
-      done: p.done,
-      total: p.total,
-      percent: p.percent,
-      a11yLabel: p.a11yLabel,
-      items: states
-        .filter((s) => s.assignees.includes(m.id))
-        .map((s) => ({
-          task: s.task,
-          done: isDoneForMember({ ...s.task, ...s.today }, m.id, activeIds),
-          skipped: isSkippedFor({ ...s.task, ...s.today }, m.id, activeIds),
-        })),
+      done: col.done,
+      total: col.total,
+      percent,
+      a11yLabel: progressLabel(p.name, col.done, col.total),
+      items: col.items,
     }
   })
 
   const anyone = states.filter((s) => s.assignees.length === 0)
-  if (anyone.length > 0) {
-    const items = anyone.map((s) => ({
-      task: s.task,
-      done: s.today.isCompletedToday,
-      skipped: isSkippedFor({ ...s.task, ...s.today }, null, activeIds),
-    }))
-    const done = items.filter((i) => i.done).length
+  const anyoneCol = itemsFor(anyone, null)
+  if (anyoneCol.items.length > 0) {
+    const items = anyoneCol.items
+    const done = anyoneCol.done
     columns.push({
       id: ANYONE_COLUMN_ID,
       memberId: null,
       name: ANYONE_COLUMN_NAME,
       color: null,
       done,
-      total: items.length,
-      percent: Math.round((done / items.length) * 100),
-      a11yLabel: progressLabel(ANYONE_COLUMN_NAME, done, items.length),
+      total: anyoneCol.total,
+      percent: anyoneCol.total > 0 ? Math.round((done / anyoneCol.total) * 100) : 0,
+      a11yLabel: progressLabel(ANYONE_COLUMN_NAME, done, anyoneCol.total),
       items,
     })
   }

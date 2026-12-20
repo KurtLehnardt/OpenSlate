@@ -28,8 +28,14 @@ export function eventWindow(now: Date, tz: string, windowDays = DEFAULT_WINDOW_D
 export type PlanTask = Pick<TaskRecord, 'id' | 'title' | 'recurrence' | 'created_at'> &
   Partial<TaskScheduleFields> & {
     completions: readonly (Pick<TaskCompletionRecord, 'completed_at'> & { status?: TaskCompletionRecord['status'] })[]
-    /** Newest 'done' completion (schema v8); computed from `completions` when absent. */
+    /** Newest 'done' completion since the schedule started (schema v8); computed from `completions` when absent. */
     lastDoneAt?: string | null
+    /** The same per member; computed from `completions` when absent. */
+    lastDoneBy?: Record<string, string>
+    /** UTC ISO; completions before it do not count (see TaskRecord). */
+    schedule_from?: string | null
+    assigned_member_id?: string | null
+    memberIds?: readonly string[] | null
   }
 
 export interface BuildPlanInput {
@@ -71,8 +77,15 @@ function toPlannerTask(t: PlanTask, tz: string, now: Date): PlannerTask {
   const day = householdDayWindow(tz, now)
   // A skip (schema v8) handles today only; it is never "done" for a one-off.
   const done = t.completions.filter((c) => (c.status ?? 'done') === 'done')
+  const counted = done.filter((c) => !t.schedule_from || c.completed_at >= t.schedule_from)
+  const lastDoneBy: Record<string, string> = t.lastDoneBy ?? {}
+  if (!t.lastDoneBy) {
+    for (const c of counted as Array<{ completed_at: string; member_id?: string }>) {
+      if (c.member_id && (lastDoneBy[c.member_id] === undefined || c.completed_at > lastDoneBy[c.member_id])) lastDoneBy[c.member_id] = c.completed_at
+    }
+  }
   const lastDoneAt =
-    t.lastDoneAt !== undefined ? t.lastDoneAt : done.reduce<string | null>((max, c) => (max === null || c.completed_at > max ? c.completed_at : max), null)
+    t.lastDoneAt !== undefined ? t.lastDoneAt : counted.reduce<string | null>((max, c) => (max === null || c.completed_at > max ? c.completed_at : max), null)
   return {
     id: t.id,
     title: t.title,
@@ -90,6 +103,9 @@ function toPlannerTask(t: PlanTask, tz: string, now: Date): PlannerTask {
       repeat_mode: t.repeat_mode ?? 'schedule',
       repeat_every_days: t.repeat_every_days ?? null,
       lastDoneAt,
+      lastDoneBy,
+      assigned_member_id: t.assigned_member_id ?? null,
+      memberIds: t.memberIds ?? null,
     },
   }
 }
