@@ -7,6 +7,8 @@ import { fetch as expoFetch } from 'expo/fetch'
 import * as WebBrowser from 'expo-web-browser'
 import { AppState } from 'react-native'
 import { createKrogerClient, type KrogerClient } from '../../lib/grocery/kroger/client'
+import { gatedOpenAuth } from '../../lib/grocery/kroger/auth-session'
+import { presentation } from '../../lib/screensaver/presented'
 import { choiceMemory } from '../../lib/grocery/kroger/session'
 import type { KrogerFetch } from '../../lib/grocery/kroger/http'
 import { keychainStorage } from '../../lib/grocery/kroger/storage'
@@ -30,10 +32,10 @@ export function resetKrogerClient(): void {
 }
 
 /** Opens Kroger's sign-in in an ASWebAuthenticationSession. Resolves with the return address, or null when the user closes it. */
-export const openKrogerAuth: OpenAuth = async (url, callbackScheme) => {
+export const openKrogerAuth: OpenAuth = gatedOpenAuth(presentation, async (url, callbackScheme) => {
   const result = await WebBrowser.openAuthSessionAsync(url, `${callbackScheme}://`)
   return result.type === 'success' ? result.url : null
-}
+})
 
 let watching = false
 
