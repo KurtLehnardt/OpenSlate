@@ -107,7 +107,11 @@ export const BACKUP_FORMAT = 'openslate-backup'
 export const BACKUP_TABLES = SYNCED_TABLES
 export type BackupTable = (typeof BACKUP_TABLES)[number]
 
-/** Device-only tables: never in a backup, kept by a restore, wiped by eraseAll. */
+/**
+ * Device-only tables: never in a backup, kept by a restore, wiped by eraseAll.
+ * ics_feed_cache holds the downloaded copy of each subscribed calendar and its update status (last success, last error, validators),
+ * so after a restore every subscription reads "Not updated yet" until it is refreshed.
+ */
 export const DEVICE_ONLY_TABLES = [...LOCAL_TOUCHED_TABLES, 'ics_feed_cache'] as const
 
 /** kv keys that travel with a backup. See the header comment. */

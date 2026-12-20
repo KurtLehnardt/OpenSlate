@@ -14,7 +14,7 @@ import { requireAdminAccess } from '../../lib/pin-guard'
 import { useAppTheme, type Palette } from '../../theme'
 
 /**
- * Settings, Calendars: the iCal subscriptions of the household (docs/specs/ics-subscriptions.md).
+ * More, Calendar subscriptions: the iCal subscriptions of the household (docs/specs/ics-subscriptions.md).
  * An admin area like the other settings screens. A row shows the calendar's name,
  * only the HOST of its address (the address may be a secret), who it is for and
  * when it was last updated.

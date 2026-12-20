@@ -75,7 +75,7 @@ tests that prove it.
 
 ### R1. Add a subscription
 
-Settings, Calendars, "Subscribe to a calendar" opens a form with:
+More, Calendar subscriptions, "Subscribe to a calendar" opens a form with:
 
 - Address (required). `webcal://` and `webcals://` are rewritten to
   `https://`. A plain `http://` address is rejected with the message "Plain
@@ -717,11 +717,14 @@ Each requirement's acceptance criteria are named in the test titles
     saving change; an all-day multi-day event spans the right days.
 17. Confirm the address is never shown in a list and is masked in the edit
     form until "Show address".
-18. Confirm the feed is not kept by iOS's URL cache: after subscribing, inspect
-    the app container (Xcode, Devices and Simulators, Download Container) and
-    check that `Library/Caches/<bundle id>/Cache.db` holds no entry for the
-    feed address (requests are sent with `cache: 'no-store'` and
-    `Cache-Control: no-store`).
+18. REQUIRED before release. Check whether iOS's URL cache keeps the feed:
+    after subscribing, inspect the app container (Xcode, Devices and
+    Simulators, Download Container) and look in
+    `Library/Caches/<bundle id>/Cache.db` for an entry for the feed address.
+    Requests send `Cache-Control: no-store`, but expo/fetch passes on only
+    credentials, headers, method and redirect, so the `cache: 'no-store'`
+    option does not reach iOS and the header is only a request. If an entry
+    is there, the privacy policy must say so, or the app must clear it.
 19. Restore a backup on a second iPad: each subscription says "Not updated
     yet" and refreshes by itself within a moment of opening the app.
 
