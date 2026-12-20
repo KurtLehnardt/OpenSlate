@@ -258,9 +258,38 @@ describe('F9 a download is checked before it replaces the saved copy', () => {
   it('refuses a download with no events when the saved copy had events', async () => {
     const empty = 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n'
     const { store, refresher } = setup([stale()], OLD, [goodFeed({ text: empty })])
-    expect(await refresher.refresh('s1')).toEqual({ id: 's1', ok: false, message: EMPTY_CALENDAR_MESSAGE })
+    expect(await refresher.refreshStale()).toEqual([{ id: 's1', ok: false, message: EMPTY_CALENDAR_MESSAGE }])
     expect(store.cache.get('s1')!.body).toBe(GOOGLE())
     expect(store.rows.get('s1')!.last_error).toBe(EMPTY_CALENDAR_MESSAGE)
+  })
+
+  it('a manual refresh accepts a genuinely empty calendar, and replaces the saved copy with it', async () => {
+    const empty = 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n'
+    for (const call of ['refresh', 'refreshAll'] as const) {
+      const { store, refresher } = setup([stale()], OLD, [goodFeed({ text: empty })])
+      const out = call === 'refresh' ? await refresher.refresh('s1') : (await refresher.refreshAll())[0]
+      expect(out).toEqual({ id: 's1', ok: true })
+      expect(store.cache.get('s1')!.body).toBe(empty)
+      expect(store.rows.get('s1')!.last_error).toBeNull()
+    }
+  })
+
+  it('every subscription of one automatic run records the start of the run, however long the feeds take', async () => {
+    const { store, refresher, clock } = setup(
+      [makeSub({ id: 'a' }), makeSub({ id: 'b' }), makeSub({ id: 'c' })],
+      {},
+      [
+        () => {
+          clock.now += 40_000 // each download takes 40 s
+          return goodFeed()
+        },
+      ]
+    )
+    await refresher.refreshStale()
+    for (const id of ['a', 'b', 'c']) expect(store.rows.get(id)!.last_success_at).toBe(T0.toISOString())
+    // Thirty minutes after the run began, all three are stale again.
+    const next = new Date(T0.getTime() + STALE_AFTER_MS)
+    for (const id of ['a', 'b', 'c']) expect(isStale(store.rows.get(id)!.last_success_at, next, 60_000)).toBe(true)
   })
 
   it('accepts a calendar with no events when the saved copy had none either (or there was no copy)', async () => {
@@ -274,6 +303,8 @@ describe('F9 a download is checked before it replaces the saved copy', () => {
   it('endsLikeCalendar needs END:VCALENDAR at the end, ignoring trailing blank space and case', () => {
     expect(endsLikeCalendar('BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n\r\n')).toBe(true)
     expect(endsLikeCalendar('begin:vcalendar\nend:vcalendar')).toBe(true)
+    expect(endsLikeCalendar('BEGIN:VCALENDAR\r\nEND:VCALENDAR' + ' \r\n\0\0 '.repeat(100))).toBe(true)
+    expect(endsLikeCalendar('BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n' + 'x'.repeat(5000))).toBe(false)
     expect(endsLikeCalendar('BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:cut')).toBe(false)
   })
 })

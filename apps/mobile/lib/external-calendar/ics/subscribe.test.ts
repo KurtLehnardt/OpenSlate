@@ -50,6 +50,14 @@ describe('R1.4 subscribing fetches and parses first', () => {
     expect(created).toEqual([])
   })
 
+  it('saves nothing when the download is cut off, and tolerates trailing blank space', async () => {
+    const cut = setup(ok('BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:cut'))
+    expect(await subscribeToFeed(cut.deps, cut.input)).toMatchObject({ ok: false, field: 'url', message: expect.stringContaining('cut off') })
+    expect(cut.created).toEqual([])
+    const padded = setup(ok(GOOGLE() + '\r\n\r\n   \r\n'))
+    expect(await subscribeToFeed(padded.deps, padded.input)).toMatchObject({ ok: true })
+  })
+
   it('does not fetch an invalid, plain http or duplicate address', async () => {
     for (const [url, existing] of [['http://example.com/c.ics', []], ['nonsense', []], ['webcal://example.com/c.ics', ['https://example.com/c.ics']]] as const) {
       const { deps, input, fetched } = setup(ok(), [...existing])

@@ -16,9 +16,14 @@
  * - A cancelled request (the screen went away) is not a failure: it records no
  *   error and does not start the retry pause.
  * - A download is parsed before it replaces the saved copy. It must be a whole
- *   calendar (ends with END:VCALENDAR) and must not have no events when the
- *   saved copy had some; otherwise the last good copy stays and the reason is
- *   recorded.
+ *   calendar (END:VCALENDAR near its end). An automatic refresh also refuses a
+ *   download with no events when the saved copy had some (a glitch on the
+ *   server); a manual "Refresh now" accepts it, since the user asked and the
+ *   calendar may really be empty. A refused download leaves the last good copy
+ *   and records the reason.
+ * - The time recorded for every subscription of one automatic run is the start
+ *   of the whole run, so the ones queued behind a slow feed are not late for the
+ *   next 30-minute tick.
  * - Refreshes run one subscription at a time, so a 5 MB feed does not multiply
  *   memory use, and one failure never stops the rest.
  * - A failure keeps the cached copy and the last success time, and stores a plain
@@ -47,9 +52,12 @@ export function isStale(lastSuccessAt: string | null, now: Date, slackMs = 0): b
   return age >= STALE_AFTER_MS - slackMs
 }
 
-/** True when the text ends the calendar (END:VCALENDAR near its end), so a download that was cut off is not mistaken for a whole one. */
+/** How much of the end of a download is searched for END:VCALENDAR (a feed may be followed by blank space or stray bytes). */
+const END_WINDOW_CHARS = 4096
+
+/** True when END:VCALENDAR is near the end of the text, so a download that was cut off is not mistaken for a whole one. */
 export function endsLikeCalendar(text: string): boolean {
-  return /END:VCALENDAR\s*$/i.test(text.slice(-256))
+  return text.slice(-END_WINDOW_CHARS).toLowerCase().includes('end:vcalendar')
 }
 
 const hasEvents = (text: string) => /BEGIN:VEVENT/i.test(text)
@@ -71,9 +79,17 @@ export interface RefresherDeps {
   now: () => Date
 }
 
+export interface RefreshOptions {
+  signal?: AbortSignal
+  /** An automatic refresh (see the header): refuses a download with no events when the saved copy had some. Default: false. */
+  auto?: boolean
+  /** The time to record as the update time (default: when this subscription's attempt started). */
+  startedAt?: Date
+}
+
 export interface Refresher {
   /** Refreshes one subscription now (the manual "Refresh now"); shares a request already in flight. */
-  refresh(id: string, opts?: { signal?: AbortSignal }): Promise<RefreshResult>
+  refresh(id: string, opts?: RefreshOptions): Promise<RefreshResult>
   /** Every enabled subscription, one at a time. */
   refreshAll(opts?: { signal?: AbortSignal }): Promise<RefreshResult[]>
   /** Enabled subscriptions that are stale and not in their retry pause (the automatic triggers). */
@@ -93,8 +109,8 @@ export function createRefresher(deps: RefresherDeps): Refresher {
   const failedAt = new Map<string, number>()
   const cancelled = (id: string): RefreshResult => ({ id, ok: false, message: 'cancelled', cancelled: true })
 
-  async function run(id: string, signal: AbortSignal): Promise<RefreshResult> {
-    const startedAt = deps.now().toISOString()
+  async function run(id: string, signal: AbortSignal, auto: boolean, began: Date | undefined): Promise<RefreshResult> {
+    const startedAt = (began ?? deps.now()).toISOString()
     const fail = async (message: string): Promise<RefreshResult> => {
       failedAt.set(id, deps.now().getTime())
       try {
@@ -121,7 +137,7 @@ export function createRefresher(deps: RefresherDeps): Refresher {
         if (!looksLikeCalendar(res.text)) return await fail(INVALID_CALENDAR_MESSAGE)
         if (!endsLikeCalendar(res.text)) return await fail(TRUNCATED_CALENDAR_MESSAGE)
         const parsed = parseCalendar(res.text)
-        if (parsed.events.length === 0 && cached && hasEvents(cached.body)) return await fail(EMPTY_CALENDAR_MESSAGE)
+        if (auto && parsed.events.length === 0 && cached && hasEvents(cached.body)) return await fail(EMPTY_CALENDAR_MESSAGE)
         await store.saveSuccess(id, { feed: { body: res.text, etag: res.etag, lastModified: res.lastModified }, at: startedAt })
       }
       failedAt.delete(id)
@@ -131,11 +147,11 @@ export function createRefresher(deps: RefresherDeps): Refresher {
     }
   }
 
-  function refresh(id: string, opts: { signal?: AbortSignal } = {}): Promise<RefreshResult> {
+  function refresh(id: string, opts: RefreshOptions = {}): Promise<RefreshResult> {
     let flight = inFlight.get(id)
     if (!flight) {
       const controller = new AbortController()
-      const created: Flight = { controller, waiting: 0, promise: run(id, controller.signal).finally(() => {
+      const created: Flight = { controller, waiting: 0, promise: run(id, controller.signal, opts.auto === true, opts.startedAt).finally(() => {
           if (inFlight.get(id) === created) inFlight.delete(id)
         }) }
       inFlight.set(id, created)
@@ -168,7 +184,7 @@ export function createRefresher(deps: RefresherDeps): Refresher {
     })
   }
 
-  async function each(ids: string[], opts: { signal?: AbortSignal }): Promise<RefreshResult[]> {
+  async function each(ids: string[], opts: RefreshOptions): Promise<RefreshResult[]> {
     const results: RefreshResult[] = []
     for (const id of ids) {
       if (opts.signal?.aborted) break
@@ -181,13 +197,13 @@ export function createRefresher(deps: RefresherDeps): Refresher {
     refresh,
     refreshAll: async (opts = {}) => each((await store.list()).filter((s) => s.enabled).map((s) => s.id), opts),
     refreshStale: async (opts = {}) => {
-      const now = deps.now()
+      const now = deps.now() // the start of the whole run
       const due = (await store.list()).filter((s) => {
         if (!s.enabled || !isStale(s.last_success_at, now, AUTO_REFRESH_SLACK_MS)) return false
         const failed = failedAt.get(s.id)
         return failed === undefined || now.getTime() - failed >= RETRY_AFTER_ERROR_MS
       })
-      return each(due.map((s) => s.id), opts)
+      return each(due.map((s) => s.id), { ...opts, auto: true, startedAt: now })
     },
   }
 }

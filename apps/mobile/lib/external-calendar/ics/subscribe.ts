@@ -5,7 +5,7 @@
  */
 import type { FetchFeedResult } from './fetch-feed'
 import { resolveName, validateSubscribe } from './form'
-import { INVALID_CALENDAR_MESSAGE } from './refresh'
+import { INVALID_CALENDAR_MESSAGE, endsLikeCalendar } from './refresh'
 import { looksLikeCalendar, parseCalendar } from './parse'
 import type { IcsSubscription } from './types'
 
@@ -41,6 +41,8 @@ export async function subscribeToFeed(deps: SubscribeDeps, input: SubscribeInput
   const res = await deps.fetch(check.url, { cache: null, signal: opts.signal })
   if (!res.ok) return cantSubscribe(res.message)
   if (res.notModified || !looksLikeCalendar(res.text)) return cantSubscribe(INVALID_CALENDAR_MESSAGE)
+
+  if (!endsLikeCalendar(res.text)) return cantSubscribe('the calendar download was cut off, so it was not saved')
 
   const feed = parseCalendar(res.text)
   const name = resolveName({ typed: input.name, feedName: feed.name, host: check.host })
