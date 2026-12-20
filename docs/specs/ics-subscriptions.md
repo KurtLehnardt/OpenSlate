@@ -289,9 +289,13 @@ any "today" surface that exists, merged with local events and read-only.
   (`app/event/external.tsx`, a normal pushed screen, so it needs no
   `usePresented` gate) with title, date and time, location, notes, the source
   name and colour, and the line "From a calendar you subscribe to. It cannot
-  be edited here." The tapped event is handed to it in memory
-  (`lib/external-calendar/selection.ts`), never in the route, so nothing about
-  an event travels in navigation state.
+  be edited here." The route is `/event/external?key=<occurrence key>`
+  (`lib/external-calendar/ics/key.ts`; the key holds the subscription id, the
+  event UID and the start, never the address). The tapped event is also handed
+  over in memory (`selection.ts`); without it the screen reads the event again
+  from the saved copy. The provider exposes `routeFor(event)` returning this
+  route, for the optional `routeFor` of the shared seam, and its `list()` reads
+  only the saved copy and never touches the network.
 - Calendar create, edit and delete are never offered for a subscribed event.
 - Today surfaces: at the time of writing no dashboard or screensaver surface
   lists events (only the Calendar tab reads them), so no surface other than

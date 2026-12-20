@@ -9,6 +9,7 @@
  */
 import type { ExternalEvent, ExternalEventProvider } from '../types'
 import { expandFeed } from './expand'
+import { routeForIcsEvent } from './key'
 import { parseCalendar, type ParsedCalendar } from './parse'
 import type { IcsFeedCache, IcsSubscription } from './types'
 
@@ -20,7 +21,10 @@ export interface IcsProviderDeps {
   parse?: (text: string) => ParsedCalendar
 }
 
-export function createIcsProvider(deps: IcsProviderDeps): ExternalEventProvider {
+/** The provider, plus the route its events open (the optional routeFor of the shared seam). */
+export type IcsProvider = ExternalEventProvider & { routeFor(event: ExternalEvent): string }
+
+export function createIcsProvider(deps: IcsProviderDeps): IcsProvider {
   const parse = deps.parse ?? parseCalendar
   const memo = new Map<string, { fetchedAt: string; feed: ParsedCalendar }>()
 
@@ -34,6 +38,7 @@ export function createIcsProvider(deps: IcsProviderDeps): ExternalEventProvider 
 
   return {
     kind: 'ics',
+    routeFor: routeForIcsEvent,
     async list(range) {
       const ctx = await deps.getContext()
       if (!ctx) return []

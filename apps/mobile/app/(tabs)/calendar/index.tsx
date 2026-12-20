@@ -13,6 +13,7 @@ import { useRouter } from 'expo-router'
 import { formatDateForInput } from '@skylite/shared'
 import { externalToCalendarEvent, isExternalCalendarEvent, mergeCalendarEvents } from '../../../lib/external-calendar/convert'
 import { useExternalEvents } from '../../../lib/external-calendar/providers'
+import { icsEventRoute } from '../../../lib/external-calendar/ics/key'
 import { selectExternalEvent } from '../../../lib/external-calendar/selection'
 import { parseWallClock } from '../../../lib/wallclock'
 import { useHousehold } from '../../../contexts/HouseholdContext'
@@ -203,7 +204,7 @@ export default function CalendarScreen() {
       // A subscribed event opens the read-only detail, never the editor.
       if (isExternalCalendarEvent(event)) {
         selectExternalEvent(event)
-        router.push('/event/external')
+        router.push(icsEventRoute(event.external.key) as never)
         return
       }
       if (event.isSynced) return // Can't edit synced events

@@ -12,7 +12,7 @@ import { loadExternalEvents } from './collect'
 import type { ExternalEvent, ExternalEventProvider } from './types'
 
 /** iCal subscriptions (Settings, Calendars). */
-export const icsProvider: ExternalEventProvider = createIcsProvider({
+export const icsProvider = createIcsProvider({
   getContext: async () => {
     const household = await (await getRepos()).households.get()
     // All-day events sit on whole days of the calendar the iPad shows (the device zone), as the other providers' do.

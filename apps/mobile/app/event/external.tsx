@@ -1,6 +1,11 @@
 import React, { useMemo } from 'react'
 import { View, Text, ScrollView, StyleSheet, TouchableOpacity } from 'react-native'
-import { useRouter } from 'expo-router'
+import { useLocalSearchParams, useRouter } from 'expo-router'
+import { useQuery } from '@tanstack/react-query'
+import { useHousehold } from '../../contexts/HouseholdContext'
+import { externalToCalendarEvent } from '../../lib/external-calendar/convert'
+import { parseIcsKey } from '../../lib/external-calendar/ics/key'
+import { icsProvider } from '../../lib/external-calendar/providers'
 import { ScreenContainer } from '../../components/layout/ScreenContainer'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { getSelectedExternalEvent } from '../../lib/external-calendar/selection'
@@ -18,7 +23,22 @@ export default function ExternalEventDetailScreen() {
   const { colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const timeFmt = useTimeFormat()
-  const event = getSelectedExternalEvent()
+  const { key } = useLocalSearchParams<{ key?: string }>()
+  const { timezone, members } = useHousehold()
+  const selected = getSelectedExternalEvent()
+  // The route carries only the key; read the event again from the saved copy when it was not handed over in memory.
+  const { data: resolved } = useQuery({
+    queryKey: ['external-event', key],
+    enabled: !!key && selected?.external.key !== key,
+    queryFn: async () => {
+      const parts = key ? parseIcsKey(key) : null
+      if (!parts) return null
+      const start = new Date(parts.startISO)
+      const found = (await icsProvider.list({ start, end: new Date(start.getTime() + 1) })).find((e) => e.key === key)
+      return found ? externalToCalendarEvent(found, { timezone, members }) : null
+    },
+  })
+  const event = selected && (!key || selected.external.key === key) ? selected : (resolved ?? null)
 
   if (!event) {
     return (
