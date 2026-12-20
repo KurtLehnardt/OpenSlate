@@ -1,6 +1,9 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+
+vi.mock('expo-secure-store', () => ({}))
+const { KROGER_SECURE_KEYS, SECURE_KEYS } = await import('../../db/kv')
 
 /**
  * Absolute claims that stopped being true once Sign in with Kroger sends data through the
@@ -18,6 +21,7 @@ const ABSOLUTE_CLAIMS: Array<{ claim: RegExp; needs: RegExp[] }> = [
   { claim: /\bnobody\b[^.]*\bsigns? (?:up|in)\b/i, needs: [/Sign in with Kroger/] },
   { claim: /\bdeveloper receives nothing\b/i, needs: [/Sign in with Kroger/] },
   { claim: /\bkeeps nothing\b/i, needs: [/Sign in with Kroger|token server/, /\blogs?\b/] },
+  { claim: /\bno cloud\b/i, needs: [/Sign in with Kroger/] },
 ]
 
 /** A document cut into bullets, numbered items and paragraphs, each with its wrapped lines joined. */
@@ -41,6 +45,28 @@ export function unqualifiedClaims(text: string): string[] {
 
 const repo = join(import.meta.dirname, '../../../../..')
 const read = (p: string) => readFileSync(join(repo, p), 'utf8')
+
+/**
+ * The words a screen shows, as text for unqualifiedClaims: each JSX text node and each string literal
+ * becomes its own paragraph, so a claim and its exception count only when they are in the same string.
+ */
+export function screenStrings(source: string): string {
+  const jsxText = /(?<=>)([^<>{}]*[A-Za-z][^<>{}]*)(?=<)/g
+  const texts = [...source.matchAll(jsxText)].map((m) => m[1])
+  const rest = source.replace(jsxText, '')
+  const literals = [...rest.matchAll(/'((?:[^'\\\n]|\\.)*)'|"((?:[^"\\\n]|\\.)*)"|`((?:[^`\\]|\\.)*)`/g)].map((m) => m[1] ?? m[2] ?? m[3])
+  return [...texts, ...literals].map((t) => t.replace(/\s+/g, ' ').trim()).filter((t) => t !== '').join('\n\n')
+}
+
+/** What each Kroger Keychain item is called in the privacy documents. */
+const KEYCHAIN_WORDS: Record<(typeof KROGER_SECURE_KEYS)[number], RegExp> = {
+  [SECURE_KEYS.krogerClientId]: /client id/,
+  [SECURE_KEYS.krogerClientSecret]: /client secret/,
+  [SECURE_KEYS.krogerAccessToken]: /access token/,
+  [SECURE_KEYS.krogerRefreshToken]: /refresh token/,
+  [SECURE_KEYS.krogerExpiresAt]: /expiry/,
+  [SECURE_KEYS.krogerTokenIssuer]: /which Kroger app issued the tokens[^.]*`openslate\.kroger_token_issuer`/,
+}
 
 describe('privacy documents cover the Kroger Labs feature', () => {
   const policy = read('PRIVACY.md')
@@ -128,6 +154,57 @@ describe('privacy documents cover the Kroger Labs feature', () => {
     for (const f of ['apps/mobile/store/app-store-listing.md', 'apps/mobile/store/play-store-listing.md']) {
       expect(read(f).replace(/\s+/g, ' '), f).toMatch(/its host may log your IP address/)
     }
+  })
+
+  it('documents every Kroger Keychain item the app writes, and no other', () => {
+    // Adding a key to KROGER_SECURE_KEYS without a word for it here (and in the documents) fails.
+    expect(Object.keys(KEYCHAIN_WORDS).sort()).toEqual([...KROGER_SECURE_KEYS].sort())
+    const keychainItem = (text: string, marker: RegExp) => {
+      const unit = units(text).find((u) => marker.test(u))
+      expect(unit, String(marker)).toBeDefined()
+      return unit ?? ''
+    }
+    const documented = [
+      ['PRIVACY.md', keychainItem(policy, /^- \*\*Kroger Labs feature \(off by default\):\*\*[^.]*Keychain/)],
+      ['data-safety.md', keychainItem(read('apps/mobile/store/data-safety.md'), /^9\. \*\*Kroger grocery cart/)],
+    ] as const
+    for (const [name, unit] of documented) {
+      for (const key of KROGER_SECURE_KEYS) expect(unit, `${name}: ${key}`).toMatch(KEYCHAIN_WORDS[key])
+      // Any Keychain item named in the text is one the app really writes.
+      for (const m of unit.matchAll(/`(openslate\.kroger_[a-z_]+)`/g)) expect(KROGER_SECURE_KEYS as readonly string[], name).toContain(m[1])
+    }
+  })
+
+  it('makes no absolute claim without the Sign in with Kroger exception in the Settings screens', () => {
+    const dir = join(repo, 'apps/mobile/app/settings')
+    const screens = readdirSync(dir, { recursive: true }).filter((f) => f.endsWith('.tsx'))
+    expect(screens).toEqual(expect.arrayContaining(['about.tsx', 'grocery.tsx']))
+    for (const f of screens) expect(unqualifiedClaims(screenStrings(readFileSync(join(dir, f), 'utf8'))), f).toEqual([])
+    // The grocery screen says what the token server sees and that its host may log it.
+    const grocery = screenStrings(read('apps/mobile/app/settings/grocery.tsx'))
+    expect(grocery).toMatch(/token server, which stores none of them\. The server sees this device's IP address, and its host may keep it in request logs\./)
+  })
+
+  it('flags the old Settings wording', () => {
+    const oldGrocery = `<Text style={styles.hint}>
+                Kroger's own sign-in page opens. The app never sees your Kroger password. The one-time sign-in code and the renewal token pass through
+                OpenSlate's token server, which keeps nothing. Your list items go straight from this device to Kroger.
+              </Text>`
+    const oldAbout = `<Text style={styles.localNote}>
+          Everything is stored on this device. No account, no cloud.
+        </Text>`
+    expect(unqualifiedClaims(screenStrings(oldGrocery))).not.toEqual([])
+    expect(unqualifiedClaims(screenStrings(oldAbout))).not.toEqual([])
+    // A claim in one string and its exception in another does not count.
+    expect(unqualifiedClaims(screenStrings(`const a = 'No cloud.'\nconst b = 'Sign in with Kroger'`))).not.toEqual([])
+    expect(unqualifiedClaims(screenStrings(`<Text>No cloud, except Sign in with Kroger.</Text>`))).toEqual([])
+  })
+
+  it('names the token server secret KROGER_BROKER_CLIENT_SECRET in the app env example, and a separate Kroger app', () => {
+    const env = read('apps/mobile/.env.example')
+    expect(env).toMatch(/KROGER_BROKER_CLIENT_SECRET/)
+    expect(env).not.toMatch(/\bKROGER_CLIENT_SECRET\b/)
+    expect(env.replace(/[#\s]+/g, ' ')).toMatch(/a separate Kroger app, never the web app's/)
   })
 
   describe('the absolute claim check fails on the old wording', () => {

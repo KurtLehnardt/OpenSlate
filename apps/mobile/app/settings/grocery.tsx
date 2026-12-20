@@ -352,7 +352,8 @@ export default function GrocerySettingsScreen() {
               </Text>
               <Text style={styles.hint}>
                 Kroger's own sign-in page opens. The app never sees your Kroger password. The one-time sign-in code and the renewal token pass through
-                OpenSlate's token server, which keeps nothing. Your list items go straight from this device to Kroger.
+                OpenSlate's token server, which stores none of them. The server sees this device's IP address, and its host may keep it in request logs.
+                Your list items go straight from this device to Kroger.
               </Text>
               <TouchableOpacity
                 style={[styles.primary, { backgroundColor: accent }, busy !== null && styles.dim]}
