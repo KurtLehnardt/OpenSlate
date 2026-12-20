@@ -48,7 +48,7 @@ const MESSAGES: Record<KrogerErrorCode, string> = {
   refused: 'The app refused to send that request.',
   storage_not_ready: 'Secure storage on this device is not ready yet. Unlock the device and try again in a moment.',
   token_server: "OpenSlate's Kroger sign-in server could not be reached or could not finish the sign-in. Try again later.",
-  token_server_busy: 'Too many Kroger sign-in attempts from this network. Wait a minute and try again.',
+  token_server_busy: "OpenSlate's Kroger sign-in server is busy. Wait a minute and try again.",
   shared_limit:
     'Kroger says the daily limit shared by everyone who signs in with Kroger through OpenSlate was reached. Try again tomorrow, or use your own Kroger developer app (Settings, Grocery store, Advanced).',
 }
@@ -132,6 +132,16 @@ export function isAllowedUrl(url: string, allowedOrigin: string): boolean {
  */
 export function guardFetch(raw: KrogerFetch, allowedOrigin: string): KrogerFetch {
   return (url, init) => (isAllowedUrl(url, allowedOrigin) ? raw(url, init) : Promise.reject(new KrogerHttpError('refused')))
+}
+
+/**
+ * Wraps a raw fetch so it can reach exactly one address, with POST only: the token server's token
+ * route. Unlike guardFetch it allows no other path, query or method on that origin, so a fetch handed
+ * out for the token server cannot be used to send anything anywhere else on the same server.
+ */
+export function guardExactPost(raw: KrogerFetch, exactUrl: string): KrogerFetch {
+  const allowed = (url: string, init: KrogerRequestInit) => exactUrl.startsWith('https://') && url === exactUrl && init.method === 'POST'
+  return (url, init) => (allowed(url, init) ? raw(url, init) : Promise.reject(new KrogerHttpError('refused')))
 }
 
 /** Sends one request and returns the status and the body text. Throws only KrogerHttpError. */

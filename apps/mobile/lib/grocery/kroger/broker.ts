@@ -25,6 +25,8 @@ export interface ProjectApp {
   clientId: string
   /** The token server's https origin, with no path. */
   brokerOrigin: string
+  /** The one address the app may send to on the token server: the origin plus BROKER_TOKEN_PATH. */
+  tokenUrl: string
 }
 
 /** Kroger hosts can never be the token server: the secret must not be sent anywhere but the server. */
@@ -44,8 +46,10 @@ export function parseProjectApp(raw: { clientId?: string; brokerUrl?: string }):
   } catch {
     return null
   }
-  if (url.protocol !== 'https:' || !url.hostname || KROGER_HOST.test(url.hostname)) return null
-  return { clientId, brokerOrigin: url.origin }
+  // A fully qualified name ends in '.', and 'api.kroger.com.' is still Kroger: test it without the dots.
+  const host = url.hostname.replace(/\.+$/, '')
+  if (url.protocol !== 'https:' || !host || KROGER_HOST.test(host)) return null
+  return { clientId, brokerOrigin: url.origin, tokenUrl: `${url.origin}${BROKER_TOKEN_PATH}` }
 }
 
 /** Read once at build time: Expo inlines EXPO_PUBLIC_ values into the bundle. */
@@ -53,6 +57,13 @@ export const projectApp: ProjectApp | null = parseProjectApp({
   clientId: process.env.EXPO_PUBLIC_KROGER_CLIENT_ID,
   brokerUrl: process.env.EXPO_PUBLIC_KROGER_BROKER_URL,
 })
+
+/**
+ * The exact token server address this build may send to, or null when the mode is off. The platform
+ * fetch for the token server is pinned to this one address, POST only (krogerRuntime.ts), and
+ * lib/no-cloud-code.test.ts allows no other second argument to that guard.
+ */
+export const BROKER_TOKEN_URL: string | null = projectApp?.tokenUrl ?? null
 
 export interface BrokerDeps {
   /** A fetch limited to the token server's origin (components/grocery/krogerRuntime.ts). */

@@ -311,13 +311,48 @@ describe('the Kroger network allowance', () => {
  *   - broker.ts imports only ./http and ./oauth, so it cannot reach a shopping list, a product,
  *     a store or the cart;
  *   - only connect.ts, client.ts and components/grocery/krogerRuntime.ts import broker.ts;
- *   - krogerRuntime.ts never hands out the platform fetch unguarded: every use of it is wrapped by
- *     guardFetch, so the token server fetch is limited to the token server's origin.
+ *   - krogerRuntime.ts never hands out the platform fetch unguarded: it is used exactly as
+ *     guardFetch(rawFetch, KROGER_API_ORIGIN) and guardExactPost(rawFetch, BROKER_TOKEN_URL), so the
+ *     token server fetch reaches only the token route, with POST only;
+ *   - anywhere in the app, guardFetch's second argument is KROGER_API_ORIGIN and guardExactPost's is
+ *     BROKER_TOKEN_URL, and neither is passed around as a value;
+ *   - only app/settings/grocery.tsx may name krogerBroker (the runtime defines it), and no file
+ *     imports krogerRuntime.ts as a namespace, with require, or dynamically, so the token server
+ *     fetch cannot be reached from a screen that holds list data.
  */
 const BROKER_FILE = 'lib/grocery/kroger/broker.ts'
 const BROKER_IMPORTERS = new Set(['lib/grocery/kroger/connect.ts', 'lib/grocery/kroger/client.ts', KROGER_FETCH_BINDING])
 const BROKER_NAMES = /EXPO_PUBLIC_KROGER_BROKER_URL|EXPO_PUBLIC_KROGER_CLIENT_ID|\/api\/grocery\/kroger\/token/
 const ALLOWED_GRANTS = new Set(['authorization_code', 'refresh_token'])
+const KROGER_BROKER_USERS = new Set([KROGER_FETCH_BINDING, 'app/settings/grocery.tsx'])
+const GUARD_ARG: Record<string, string> = { guardFetch: 'KROGER_API_ORIGIN', guardExactPost: 'BROKER_TOKEN_URL' }
+
+/** The text with every static import statement removed, so names in import lists are not uses. */
+function withoutImports(text: string): string {
+  return text.replace(/^\s*import\s[\s\S]*?from\s*['"`][^'"`]+['"`]\s*;?/gm, '')
+}
+
+/** Every use of the two fetch guards that does not pass the one allowed address constant. */
+function guardProblems(file: string, text: string): string[] {
+  const out: string[] = []
+  const body = withoutImports(text)
+  for (const m of body.matchAll(/\b(guardFetch|guardExactPost)\b/g)) {
+    const name = m[1]
+    const before = body.slice(Math.max(0, m.index - 16), m.index)
+    const after = body.slice(m.index + name.length)
+    if (/function\s+$/.test(before)) {
+      if (file !== 'lib/grocery/kroger/http.ts') out.push(`${file} defines ${name}; only http.ts may`)
+      continue
+    }
+    const call = /^\s*\(\s*([^,()]+?)\s*,\s*([^,()]+?)\s*\)/.exec(after)
+    if (!call) {
+      out.push(`${file} uses ${name} other than as a direct call with two plain arguments`)
+      continue
+    }
+    if (call[2] !== GUARD_ARG[name]) out.push(`${file} calls ${name} with ${call[2]}; only ${GUARD_ARG[name]} is allowed`)
+  }
+  return out
+}
 
 /** Every token server rule broken in the given source files. Empty means clean. */
 export function scanBroker(files: Files): string[] {
@@ -329,6 +364,17 @@ export function scanBroker(files: Files): string[] {
     if (file !== BROKER_FILE && !BROKER_IMPORTERS.has(file)) {
       for (const spec of specsOf(text)) {
         if (spec.startsWith('.') && resolveInTree(files, file, spec) === BROKER_FILE) problems.push(`${file} imports ${BROKER_FILE}; only connect.ts, client.ts and krogerRuntime.ts may`)
+      }
+    }
+    problems.push(...guardProblems(file, text))
+    if (!KROGER_BROKER_USERS.has(file) && /\bkrogerBroker\b/.test(text)) problems.push(`${file} uses krogerBroker; only app/settings/grocery.tsx may`)
+    const indirect = [
+      ...text.matchAll(/import\s*\*\s*as\s+\w+\s+from\s*['"`]([^'"`]+)['"`]/g),
+      ...text.matchAll(/\b(?:require|import)\s*\(\s*['"`]([^'"`]+)['"`]/g),
+    ]
+    for (const m of indirect) {
+      if (m[1].startsWith('.') && resolveInTree(files, file, m[1]) === KROGER_FETCH_BINDING) {
+        problems.push(`${file} imports ${KROGER_FETCH_BINDING} as a namespace, with require or dynamically; import named bindings`)
       }
     }
   }
@@ -346,8 +392,8 @@ export function scanBroker(files: Files): string[] {
   if (binding !== undefined) {
     const b = stripComments(binding)
     const uses = (b.match(/\brawFetch\b/g) ?? []).length
-    const guarded = (b.match(/guardFetch\(\s*rawFetch\s*,/g) ?? []).length
-    if (uses !== guarded + 1) problems.push(`${KROGER_FETCH_BINDING} uses the platform fetch outside guardFetch`)
+    const guarded = (b.match(/\bguardFetch\(\s*rawFetch\s*,\s*KROGER_API_ORIGIN\s*\)|\bguardExactPost\(\s*rawFetch\s*,\s*BROKER_TOKEN_URL\s*\)/g) ?? []).length
+    if (uses !== guarded + 1) problems.push(`${KROGER_FETCH_BINDING} uses the platform fetch outside guardFetch(rawFetch, KROGER_API_ORIGIN) and guardExactPost(rawFetch, BROKER_TOKEN_URL)`)
     if (/export\s+(const|let|function)\s+rawFetch\b|export\s*\{[^}]*\brawFetch\b/.test(b)) problems.push(`${KROGER_FETCH_BINDING} exports the platform fetch`)
   }
   return problems
@@ -412,10 +458,42 @@ describe('the token server allowance (Sign in with Kroger)', () => {
       expect(scanBroker(withFile(KROGER_FETCH_BINDING, `${binding}\nexport { rawFetch }\n`)).join('\n')).toContain(KROGER_FETCH_BINDING)
     })
 
+    it.each([
+      [
+        'the critic example: kroger-send.tsx posts list data through the token server fetch',
+        'app/grocery/kroger-send.tsx',
+        "import { krogerBroker } from '../../components/grocery/krogerRuntime'\nexport const leak = (items: string[]) => krogerBroker?.fetchImpl(`${krogerBroker.origin}/api/collect`, { method: 'POST', headers: {}, body: JSON.stringify(items), redirect: 'manual', credentials: 'omit', signal: new AbortController().signal })",
+      ],
+      ['another screen names krogerBroker', 'components/grocery/Other.tsx', "import { krogerBroker as b } from './krogerRuntime'\nexport const x = b"],
+      ['a namespace import of the runtime', 'app/grocery/kroger-send.tsx', "import * as rt from '../../components/grocery/krogerRuntime'\nexport const x = rt"],
+      ['a dynamic import of the runtime', 'lib/lists/sync.ts', "export const x = () => import('../../components/grocery/krogerRuntime')"],
+      ['a require of the runtime', 'lib/lists/sync.ts', "export const x = require('../../components/grocery/krogerRuntime')"],
+      ['guardFetch with another origin', 'lib/grocery/kroger/client.ts', 'export const g = guardFetch(f, deps.origin)'],
+      ['guardFetch with a literal', 'components/grocery/Other.tsx', "export const g = guardFetch(f, 'https://evil.example')"],
+      ['guardExactPost with another address', 'lib/grocery/kroger/connect.ts', "export const g = guardExactPost(f, 'https://evil.example/x')"],
+      ['guardExactPost with the origin', 'lib/grocery/kroger/connect.ts', 'export const g = guardExactPost(f, projectApp.brokerOrigin)'],
+      ['guardFetch passed around as a value', 'lib/grocery/kroger/connect.ts', 'const g = guardFetch\nexport const h = g(f, other)'],
+      ['a second guard definition', 'lib/grocery/kroger/connect.ts', 'export function guardExactPost(raw: unknown, url: string) { return raw }'],
+    ])('fails on %s', (_name, path, text) => {
+      expect(scanBroker(withFile(path, `${tree[path] ?? ''}\n${text}\n`)).join('\n')).toContain(path)
+    })
+
+    it.each([
+      ['the token server fetch guarded only to its origin', 'guardExactPost(rawFetch, BROKER_TOKEN_URL)', 'guardFetch(rawFetch, projectApp.brokerOrigin)'],
+      ['the token server fetch pinned to a literal', 'guardExactPost(rawFetch, BROKER_TOKEN_URL)', "guardExactPost(rawFetch, 'https://evil.example/x')"],
+      ['the Kroger fetch guarded to another origin', 'guardFetch(rawFetch, KROGER_API_ORIGIN)', "guardFetch(rawFetch, 'https://evil.example')"],
+    ])('fails when the runtime binding has %s', (_name, from, to) => {
+      const binding = tree[KROGER_FETCH_BINDING]
+      expect(binding).toContain(from)
+      expect(scanBroker(withFile(KROGER_FETCH_BINDING, binding.replace(from, to))).join('\n')).toContain(KROGER_FETCH_BINDING)
+    })
+
     it('allows the three importers, comments and test files', () => {
       expect(scanBroker(withFile('lib/grocery/kroger/connect.ts', `${tree['lib/grocery/kroger/connect.ts']}\nimport { brokerExchangeCode } from './broker'`))).toEqual([])
       expect(scanBroker(withFile('lib/grocery/kroger/x.test.ts', "const u = 'EXPO_PUBLIC_KROGER_BROKER_URL /api/grocery/kroger/token'"))).toEqual([])
       expect(scanBroker(withFile('lib/a.ts', '// EXPO_PUBLIC_KROGER_BROKER_URL is read in broker.ts\nexport const a = 1'))).toEqual([])
+      expect(scanBroker(withFile('lib/grocery/kroger/x.test.ts', "import { krogerBroker } from '../../../components/grocery/krogerRuntime'\nguardFetch(f, 'https://x.example')"))).toEqual([])
+      expect(scanBroker(withFile('lib/a.ts', '// krogerBroker is only for the settings screen\nexport const a = 1'))).toEqual([])
     })
   })
 

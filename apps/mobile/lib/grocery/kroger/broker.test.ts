@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { BROKER_TOKEN_PATH, brokerExchangeCode, brokerRefresh, parseProjectApp } from './broker'
-import { KrogerHttpError } from './http'
+import { KrogerHttpError, guardExactPost, type KrogerFetch } from './http'
 import { REFRESHED_TOKEN_RESPONSE, TOKEN_RESPONSE } from './testing/fixtures'
 import { scriptedFetch } from './testing/fake-fetch'
 
@@ -12,6 +12,7 @@ describe('M1: the project app config', () => {
     expect(parseProjectApp({ clientId: 'openslate-ipad', brokerUrl: 'https://openslate.example.com' })).toEqual({
       clientId: 'openslate-ipad',
       brokerOrigin: 'https://openslate.example.com',
+      tokenUrl: 'https://openslate.example.com/api/grocery/kroger/token',
     })
     expect(parseProjectApp({ clientId: 'openslate-ipad' })).toBeNull()
     expect(parseProjectApp({ brokerUrl: 'https://openslate.example.com' })).toBeNull()
@@ -23,6 +24,7 @@ describe('M1: the project app config', () => {
     expect(parseProjectApp({ clientId: ' id-1 ', brokerUrl: ' https://openslate.example.com/ ' })).toEqual({
       clientId: 'id-1',
       brokerOrigin: 'https://openslate.example.com',
+      tokenUrl: 'https://openslate.example.com/api/grocery/kroger/token',
     })
   })
 
@@ -36,8 +38,17 @@ describe('M1: the project app config', () => {
     'openslate.example.com',
     'https://',
     'https://api.kroger.com',
+    'https://api.kroger.com.',
+    'https://api.kroger.com../',
+    'https://KROGER.COM.',
+    'https://www.kroger.com./',
   ])('refuses the broker address %s', (brokerUrl) => {
     expect(parseProjectApp({ clientId: 'id-1', brokerUrl })).toBeNull()
+  })
+
+  it('still accepts a fully qualified name that is not Kroger', () => {
+    expect(parseProjectApp({ clientId: 'id-1', brokerUrl: 'https://openslate.example.com.' })?.brokerOrigin).toBe('https://openslate.example.com.')
+    expect(parseProjectApp({ clientId: 'id-1', brokerUrl: 'https://notkroger.com.example' })).not.toBeNull()
   })
 
   it.each(['has space', 'has:colon', 'x'.repeat(201), 'tab\there'])('refuses the client id %j', (clientId) => {
@@ -116,5 +127,68 @@ describe('M4: the refresh through the token server', () => {
       expect(String((err as Error).message)).not.toContain('fake-refresh-token-bbbb')
       expect(String((err as Error).message)).not.toContain('AUTHCODE1')
     }
+  })
+})
+
+describe('the token server fetch is pinned to the token route, POST only', () => {
+  const URL_ = 'https://broker.example.test/api/grocery/kroger/token'
+  const init = (method: 'GET' | 'POST' | 'PUT') => ({ method, headers: {}, redirect: 'manual' as const, credentials: 'omit' as const, signal: new AbortController().signal })
+  const recorder = () => {
+    const calls: string[] = []
+    const raw: KrogerFetch = async (u) => (calls.push(u), { status: 200, text: async () => '' })
+    return { calls, f: guardExactPost(raw, URL_) }
+  }
+
+  it('lets a POST to the token route through', async () => {
+    const r = recorder()
+    expect((await r.f(URL_, init('POST'))).status).toBe(200)
+    expect(r.calls).toEqual([URL_])
+  })
+
+  it.each([
+    'https://broker.example.test/api/collect',
+    'https://broker.example.test/api/grocery/kroger/token/x',
+    'https://broker.example.test/api/grocery/kroger/token?x=1',
+    'https://broker.example.test/api/grocery/kroger/token#x',
+    'https://broker.example.test/api/grocery/kroger/tokens',
+    'https://broker.example.test/',
+    'https://broker.example.test',
+    'http://broker.example.test/api/grocery/kroger/token',
+    'https://evil.example/api/grocery/kroger/token',
+    'https://api.kroger.com/v1/cart/add',
+  ])('refuses %s without sending', async (u) => {
+    const r = recorder()
+    await expect(r.f(u, init('POST'))).rejects.toMatchObject({ code: 'refused' })
+    expect(r.calls).toHaveLength(0)
+  })
+
+  it.each(['GET', 'PUT'] as const)('refuses %s to the token route', async (m) => {
+    const r = recorder()
+    await expect(r.f(URL_, init(m))).rejects.toMatchObject({ code: 'refused' })
+    expect(r.calls).toHaveLength(0)
+  })
+
+  it('refuses everything when pinned to an address that is not https', async () => {
+    const calls: string[] = []
+    const f = guardExactPost(async (u) => (calls.push(u), { status: 200, text: async () => '' }), 'http://broker.example.test/api/grocery/kroger/token')
+    await expect(f('http://broker.example.test/api/grocery/kroger/token', init('POST'))).rejects.toMatchObject({ code: 'refused' })
+    expect(calls).toHaveLength(0)
+  })
+
+  it('works end to end with the two token calls', async () => {
+    const f = scriptedFetch([{ status: 200, body: TOKEN_RESPONSE }, { status: 200, body: REFRESHED_TOKEN_RESPONSE }])
+    const pinned = guardExactPost(f.fetchImpl, `${ORIGIN}${BROKER_TOKEN_PATH}`)
+    await brokerExchangeCode({ code: 'AUTHCODE1', verifier: 'v'.repeat(64) }, deps(pinned))
+    await brokerRefresh('fake-refresh-token-bbbb', deps(pinned))
+    expect(f.calls.map((c) => [c.init.method, c.url])).toEqual([
+      ['POST', `${ORIGIN}${BROKER_TOKEN_PATH}`],
+      ['POST', `${ORIGIN}${BROKER_TOKEN_PATH}`],
+    ])
+  })
+
+  it('says the server is busy, without blaming the network', () => {
+    const m = new KrogerHttpError('token_server_busy').message
+    expect(m).toMatch(/busy/)
+    expect(m).not.toMatch(/network/i)
   })
 })
