@@ -337,7 +337,7 @@ describe('ics_subscriptions and ics_feed_cache at v8', () => {
     await insertSub(db)
     expect(await db.get(`SELECT member_ids, enabled FROM ics_subscriptions`)).toEqual({ member_ids: '[]', enabled: 1 })
     expect(await db.all(`PRAGMA table_info(ics_feed_cache)`).then((r) => r.map((c) => (c as { name: string }).name))).toEqual([
-      'subscription_id', 'body', 'fetched_at', 'etag', 'last_modified', 'last_success_at', 'last_error',
+      'subscription_id', 'fetched_at', 'etag', 'last_modified', 'last_success_at', 'last_error', 'body',
     ])
   })
 
