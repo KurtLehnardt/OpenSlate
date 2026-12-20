@@ -1,12 +1,26 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const secure = vi.hoisted(() => ({ store: new Map<string, string>(), options: new Map<string, unknown>(), failDelete: false }))
+const secure = vi.hoisted(() => ({
+  store: new Map<string, string>(),
+  options: new Map<string, unknown>(),
+  failDelete: false,
+  /** When set, writing this key fails (the Keychain locked part-way through a save). */
+  failSetOn: null as string | null,
+  /** Every write and delete, in order. */
+  ops: [] as string[],
+}))
 vi.mock('expo-secure-store', () => ({
   WHEN_UNLOCKED_THIS_DEVICE_ONLY: 'WHEN_UNLOCKED_THIS_DEVICE_ONLY',
   getItemAsync: async (k: string) => secure.store.get(k) ?? null,
-  setItemAsync: async (k: string, v: string, o?: unknown) => void (secure.store.set(k, v), secure.options.set(k, o)),
+  setItemAsync: async (k: string, v: string, o?: unknown) => {
+    if (secure.failSetOn === k) throw new Error('errSecInteractionNotAllowed')
+    secure.ops.push(`set ${k}`)
+    secure.store.set(k, v)
+    secure.options.set(k, o)
+  },
   deleteItemAsync: async (k: string) => {
     if (secure.failDelete) throw new Error('errSecInteractionNotAllowed')
+    secure.ops.push(`delete ${k}`)
     secure.store.delete(k)
   },
 }))
@@ -30,6 +44,8 @@ beforeEach(() => {
   secure.store.clear()
   secure.options.clear()
   secure.failDelete = false
+  secure.failSetOn = null
+  secure.ops = []
 })
 
 describe('Kroger secure storage', () => {
@@ -91,6 +107,30 @@ describe('Kroger secure storage', () => {
     await keychainStorage.saveTokens({ accessToken: 'a', refreshToken: 'r', expiresAt: 1 })
     expect(order[0]).toBe(SECURE_KEYS.krogerRefreshToken)
     secure.store.set = set
+  })
+
+  it('removes the old issuer before writing the refresh token, and writes the new issuer last', async () => {
+    await keychainStorage.saveTokens({ accessToken: 'a', refreshToken: 'r', expiresAt: 1, issuer: { mode: 'byo', clientId: 'byo-1' } })
+    secure.ops = []
+    await keychainStorage.saveTokens({ accessToken: 'a2', refreshToken: 'r2', expiresAt: 2, issuer: { mode: 'project', clientId: 'proj-1' } })
+    expect(secure.ops[0]).toBe(`delete ${SECURE_KEYS.krogerTokenIssuer}`)
+    expect(secure.ops[1]).toBe(`set ${SECURE_KEYS.krogerRefreshToken}`)
+    expect(secure.ops.at(-1)).toBe(`set ${SECURE_KEYS.krogerTokenIssuer}`)
+  })
+
+  it.each([
+    ['the access token', SECURE_KEYS.krogerAccessToken],
+    ['the expiry', SECURE_KEYS.krogerExpiresAt],
+    ['the issuer', SECURE_KEYS.krogerTokenIssuer],
+  ])('a save that fails at %s never leaves the new refresh token marked with the old issuer', async (_name, failing) => {
+    await keychainStorage.saveTokens({ accessToken: 'a1', refreshToken: 'r1', expiresAt: 1, issuer: { mode: 'byo', clientId: 'byo-1' } })
+    secure.failSetOn = failing
+    await expect(keychainStorage.saveTokens({ accessToken: 'a2', refreshToken: 'r2', expiresAt: 2, issuer: { mode: 'project', clientId: 'proj-1' } })).rejects.toThrow()
+    secure.failSetOn = null
+    // The new refresh token is kept (Kroger has retired the old one), and no issuer claims it.
+    expect(secure.store.get(SECURE_KEYS.krogerRefreshToken)).toBe('r2')
+    expect(secure.store.has(SECURE_KEYS.krogerTokenIssuer)).toBe(false)
+    expect((await keychainStorage.getTokens())?.issuer).toBeUndefined()
   })
 
   it('clearTokens keeps the credentials; clearAll removes everything', async () => {

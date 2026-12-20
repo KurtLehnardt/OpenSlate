@@ -97,14 +97,15 @@ export function createKeychainStorage(check: SecureReady): KrogerStorage {
     async saveTokens(tokens, replacing) {
       await ready()
       if (replacing !== undefined && (await SecureStore.getItemAsync(SECURE_KEYS.krogerRefreshToken)) !== replacing) return false
+      // The old issuer goes before anything new is written, and the new one is written last, so a save that
+      // stops part-way never leaves new tokens marked with the app that issued the old ones.
+      await SecureStore.deleteItemAsync(SECURE_KEYS.krogerTokenIssuer)
       // The refresh token goes first: Kroger kills the old one on use, so it is the one that must not be lost.
       await SecureStore.setItemAsync(SECURE_KEYS.krogerRefreshToken, tokens.refreshToken, options())
       await SecureStore.setItemAsync(SECURE_KEYS.krogerAccessToken, tokens.accessToken, options())
       await SecureStore.setItemAsync(SECURE_KEYS.krogerExpiresAt, String(Math.floor(tokens.expiresAt)), options())
       if (tokens.issuer) {
         await SecureStore.setItemAsync(SECURE_KEYS.krogerTokenIssuer, JSON.stringify({ mode: tokens.issuer.mode, clientId: tokens.issuer.clientId }), options())
-      } else {
-        await SecureStore.deleteItemAsync(SECURE_KEYS.krogerTokenIssuer)
       }
       return true
     },

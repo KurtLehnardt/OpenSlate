@@ -58,9 +58,10 @@ export const SECURE_KEYS = {
    */
   pinResetAt: 'openslate.parental_pin_reset_at',
   /**
-   * The user's own Kroger developer app (Labs, lib/grocery/kroger). The client id and secret
-   * are pasted by the user, and the tokens come from the sign-in. All five are Keychain-only,
-   * this device only, so they are in no backup file and are wiped by erase and restore.
+   * The Kroger grocery cart (Labs, lib/grocery/kroger). The client id and secret of the user's own
+   * Kroger developer app are pasted by the user, and the tokens come from the sign-in (with those
+   * credentials, or with Sign in with Kroger). All six, with the token issuer below, are
+   * Keychain-only, this device only, so they are in no backup file and are wiped by erase and restore.
    */
   krogerClientId: 'openslate.kroger_client_id',
   krogerClientSecret: 'openslate.kroger_client_secret',
@@ -80,7 +81,7 @@ export const SECURE_KEYS = {
  * sign-in, not a previous install's leftovers, so they must not stop the reset from finishing (which
  * would block every PIN and Kroger write for good).
  */
-const KROGER_SECURE_KEYS = [
+export const KROGER_SECURE_KEYS = [
   SECURE_KEYS.krogerClientId,
   SECURE_KEYS.krogerClientSecret,
   SECURE_KEYS.krogerAccessToken,
