@@ -48,7 +48,7 @@ Settings, Calendars explains what is read and asks for full calendar access thro
 - R1.1 The screen states in plain words that events are read from and written to the iPad's calendars on this device only, and that nothing is sent anywhere by OpenSlate.
 - R1.2 When access has not been asked for, the screen shows a button that asks for it. Pressing it calls `requestCalendarPermissionsAsync` and the screen updates to the answer.
 - R1.3 Full access is requested, not write-only access. `app.config.ts` adds the `expo-calendar` config plugin with a `calendarPermission` text, which produces `NSCalendarsFullAccessUsageDescription` (and the older `NSCalendarsUsageDescription`). The reminders usage string is disabled because OpenSlate does not use reminders.
-- R1.4 When access is denied or restricted, the screen says so, explains how to turn it on (iPad Settings, OpenSlate, Calendars) and shows a button that opens the app's settings page (`Linking.openSettings`). A restricted state (for example Screen Time) that cannot be changed by the user is described as such.
+- R1.4 When access is denied or restricted, the screen says so, explains how to turn it on (iPad Settings, OpenSlate, Calendars) and shows a button that opens the app's settings page (`Linking.openSettings`). `expo-calendar` reports a restricted state (for example Screen Time or a device manager) the same way as a refusal, so there are three states (granted, undetermined, denied) and the denied text also mentions that the choice may be restricted.
 - R1.5 When access is never granted, no `expo-calendar` read or write call is made by the calendar views, and the app behaves exactly as it did before this feature.
 - R1.6 The permission state is read again when the app returns to the foreground, so a change made in iPad Settings shows without a restart.
 
@@ -127,7 +127,7 @@ Settings live in kv, as small JSON strings, and all three keys are added to `BAC
 
 - R10.1 Colours come from theme tokens. A device calendar's colour is data and is only passed through `resolveEventColor` or as a style value from data. No colour literal is added, and the colour literal guard passes.
 - R10.2 Every control is at least 44 points tall.
-- R10.3 VoiceOver labels include the source calendar name, for example "Dentist, 3 PM to 4 PM, Gmail, Work calendar".
+- R10.3 VoiceOver labels include the source calendar name, for example "Dentist, 3 PM to 4 PM, Family, Work". The source name read is the calendar's own name; the account name is read in the Calendars settings screen and on the event detail.
 - R10.4 Any new modal goes through `usePresented`, so the screensaver gate holds.
 - R10.5 Switches and chips expose role and state.
 
@@ -178,13 +178,13 @@ Tests run under vitest in node with `expo-calendar` mocked at the module boundar
 | Requirement | Tests (file) |
 | --- | --- |
 | R1.1, R1.3 | `lib/external-calendar/device/config.test.ts` reads `app.config.ts`: plugin, `calendarPermission` text, reminders disabled |
-| R1.2, R1.4, R1.5, R1.6 | `lib/external-calendar/device/permission.test.ts`: state mapping, request, open settings text, provider makes no read when not granted |
+| R1.2, R1.4, R1.5, R1.6 | `lib/external-calendar/device/permission.test.ts` (state mapping, request, settings text) and `device/provider.test.ts` (no read when not granted) |
 | R2.1 to R2.5 | `lib/external-calendar/device/calendars.test.ts`: normalising, grouping, ordering, stale ids |
 | R3.1 to R3.5 | `lib/external-calendar/device/settings.test.ts` (members) and `lib/external-calendar/to-calendar-event.test.ts` (labels, colour, filter) |
 | R4.1, R4.9 | `lib/external-calendar/merge.test.ts`, `providers.test.ts` |
 | R4.2, R4.3, R4.7 | `lib/external-calendar/device/provider.test.ts` |
 | R4.4, R4.5, R4.6 | `lib/external-calendar/device/map-event.test.ts`, `to-calendar-event.test.ts` |
-| R5.1, R5.3 | `lib/external-calendar/device/targets.test.ts` |
+| R5.1, R5.3 | `lib/external-calendar/device/targets.test.ts`, and `a11y.test.ts` for the form field |
 | R5.2, R5.5, R5.6 | `lib/external-calendar/device/write.test.ts`, `recurrence-map.test.ts` |
 | R6.1, R6.5, R6.6 | `lib/external-calendar/device/event-ref.test.ts`, `detail.test.ts` |
 | R6.2, R6.3, R6.4, R6.7 | `lib/external-calendar/device/write.test.ts`, `detail.test.ts` |

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { AppState } from 'react-native'
 import { useFocusEffect } from 'expo-router'
 import { createPoller, isForegroundTransition } from '../lib/external-calendar/refresh'
@@ -24,10 +24,13 @@ export function useExternalRefresh(refetch: () => unknown, enabled: boolean): vo
     return () => subscription.remove()
   }, [enabled])
 
-  useFocusEffect(() => {
-    if (!enabled) return
-    const poller = createPoller(() => void refetchRef.current())
-    poller.start()
-    return () => poller.stop()
-  })
+  // The callback must be stable: a new one each render would restart the poll each render.
+  useFocusEffect(
+    useCallback(() => {
+      if (!enabled) return
+      const poller = createPoller(() => void refetchRef.current())
+      poller.start()
+      return () => poller.stop()
+    }, [enabled])
+  )
 }
