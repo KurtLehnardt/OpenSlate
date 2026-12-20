@@ -10,8 +10,9 @@
  * day (lib/taskDay.ts) and display sleep mode.
  *
  * Sleep mode: while display sleep mode has the screen dark, the block is
- * 'evening' until midnight and 'morning' after it, whatever the boundaries
- * say, so a child who wakes the screen early sees the morning routine.
+ * 'evening' when the wall clock is at or after 12:00 and 'morning' before it,
+ * whatever the boundaries say, so a child who wakes the screen early sees the
+ * morning routine, also when the bedtime is at or after midnight.
  */
 import type { TimeBlock } from './db/rows'
 import { parseHHmm, sleepWindowAt, nextSleepBoundary, type SleepSettings } from './screensaver/sleep-window'
@@ -101,6 +102,9 @@ function usableZone(at: Date, tz: string): string {
   }
 }
 
+/** While the screen sleeps, the wall clock from this time of day (12:00) is the evening, before it the morning. */
+export const SLEEP_EVENING_FROM_MINUTES = 12 * 60
+
 /**
  * The block that is current at `now` (epoch ms) for a household in `tz`.
  * `sleep`: the display sleep settings; while their window has the screen dark
@@ -112,10 +116,8 @@ export function currentTimeBlock(now: number, tz: string, bounds: TimeBlockBound
   const zone = usableZone(at, tz)
   const wall = toWallClock(at, zone)
   if (sleep) {
-    const night = sleepWindowAt(now, sleep, zone)
-    if (night) {
-      const nightStartDay = toWallClock(new Date(night.start), zone).slice(0, 10)
-      return wall.slice(0, 10) === nightStartDay ? 'evening' : 'morning'
+    if (sleepWindowAt(now, sleep, zone)) {
+      return Number(wall.slice(11, 13)) * 60 + Number(wall.slice(14, 16)) >= SLEEP_EVENING_FROM_MINUTES ? 'evening' : 'morning'
     }
   }
   return blockAtMinutes(Number(wall.slice(11, 13)) * 60 + Number(wall.slice(14, 16)), bounds)
@@ -142,7 +144,7 @@ export function nextTimeBlockChange(now: number, tz: string, bounds: TimeBlockBo
   const today = toWallClock(new Date(now), zone).slice(0, 10)
   const candidates: number[] = []
   for (const day of [today, addDayKey(today, 1)]) {
-    for (const time of ['00:00', b.afternoon, b.evening]) {
+    for (const time of sleep ? ['00:00', '12:00', b.afternoon, b.evening] : ['00:00', b.afternoon, b.evening]) {
       candidates.push(parseWallClock(`${day}T${time}:00`, zone).getTime())
     }
   }

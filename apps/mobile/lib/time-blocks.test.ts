@@ -109,9 +109,22 @@ describe('currentTimeBlock', () => {
       expect(currentTimeBlock(at('2026-12-19T21:00:00'), NY, late, null)).toBe('afternoon')
     })
 
-    it('a night that does not cross midnight is evening throughout', () => {
+    it('a night that does not cross midnight is morning before noon, whatever the bedtime', () => {
       const early = { ...sleep, bedtime: '00:30', wakeTime: '06:00' }
-      expect(currentTimeBlock(at('2026-12-20T01:00:00'), NY, D, early)).toBe('evening')
+      expect(currentTimeBlock(at('2026-12-20T01:00:00'), NY, D, early)).toBe('morning')
+    })
+
+    it('a bedtime at midnight wakes into the morning routine, not the evening one', () => {
+      const midnight = { ...sleep, bedtime: '00:00', wakeTime: '06:30' }
+      expect(currentTimeBlock(at('2026-12-20T05:45:00'), NY, D, midnight)).toBe('morning')
+      expect(currentTimeBlock(at('2026-12-20T00:00:00'), NY, D, midnight)).toBe('morning')
+    })
+
+    it('is evening from noon while asleep, and re-decides at noon', () => {
+      const nap = { ...sleep, bedtime: '11:00', wakeTime: '14:00' }
+      expect(currentTimeBlock(at('2026-12-20T11:30:00'), NY, D, nap)).toBe('morning')
+      expect(currentTimeBlock(at('2026-12-20T12:30:00'), NY, D, nap)).toBe('evening')
+      expect(nextTimeBlockChange(at('2026-12-20T11:30:00'), NY, D, nap)).toBe(at('2026-12-20T12:00:00') + BLOCK_CHANGE_MARGIN_MS)
     })
   })
 })

@@ -107,7 +107,7 @@ The anchor of a repeating task is `due_date`, or, when it has none, the househol
 
 - Morning runs from midnight until the afternoon boundary, afternoon until the evening boundary, evening until midnight. Defaults: afternoon from 12:00, evening from 17:00. Both are set in Settings > Routines in five-minute steps; the afternoon must start before the evening.
 - The current block uses the device clock read in the household timezone (the same clock as the household day).
-- Sleep mode: while display sleep mode has the screen dark, the block is "evening" until midnight and "morning" after midnight, whatever the boundaries say. A child who wakes the screen before the wake time sees the morning routine, and a late evening never shows the afternoon.
+- Sleep mode: while display sleep mode has the screen dark, the block is "evening" when the wall clock is at or after 12:00 and "morning" before it, whatever the boundaries say. A child who wakes the screen before the wake time sees the morning routine (also when the bedtime is at or after midnight, as in 00:00 to 06:30), and a late evening never shows the afternoon.
 - The screen re-decides the block at the next boundary (block boundary, sleep boundary or household midnight, whichever is first) with one timer, and again whenever the app returns to the foreground, so it updates without a restart (the same approach as `useSleepMode`).
 
 ## 6. Requirements
@@ -187,7 +187,7 @@ Each requirement lists its acceptance criteria and the tests that cover it.
 2. Create a morning routine on weekdays for one child: it shows on a weekday morning, not in the afternoon "Now", and under "All" at any time.
 3. Settings > Routines: move the evening start to the current time plus five minutes; the board switches block within a minute of that time without touching the screen.
 4. Leave the wall display open across a block boundary: the title and columns change by themselves.
-5. Turn on sleep mode with a bedtime a few minutes away; after bedtime, wake the screen: the evening block shows; set the clock past midnight (or wait): the morning block shows.
+5. Turn on sleep mode with a bedtime a few minutes away; after bedtime, wake the screen: the evening block shows; set the clock past midnight (or wait): the morning block shows. With a bedtime of 00:00 and a wake time of 06:30, the morning block shows at 05:45.
 6. Chore due today at a time a few minutes away: after the time passes it shows as overdue (red text) on the card.
 7. "Every 3 days after done": mark it done; it disappears tomorrow and returns in three days.
 8. Weekly chore with an end date next week: it shows on its weekday this week and next, then never again.
