@@ -86,6 +86,8 @@ export interface PageRequestInit {
   headers: Record<string, string>
   redirect: 'manual'
   credentials: 'omit'
+  /** Asks the system not to keep the response in its URL cache. */
+  cache?: 'no-store'
   signal: AbortSignal
 }
 

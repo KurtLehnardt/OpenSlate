@@ -54,13 +54,13 @@ export interface FetchFeedOptions {
   cache?: { etag: string | null; lastModified: string | null } | null
 }
 
-/** The reasons, written to follow "Couldn't update: ". */
+/** The reasons, written to follow "Couldn't update: " or "Couldn't subscribe: ", so they start in lower case. */
 export const FEED_ERROR_MESSAGES: Record<Exclude<FetchFeedErrorCode, 'bad_url'>, string> = {
   offline: 'you appear to be offline, or the server could not be reached',
   timeout: 'the calendar server took too long to answer (over 15 seconds)',
   cancelled: 'cancelled',
   too_large: 'that calendar file is too large (over 5 MB)',
-  not_a_feed: 'That address did not return a calendar feed.',
+  not_a_feed: 'that address did not return a calendar feed',
   forbidden: 'the calendar owner has not shared this address, or it has been reset',
   not_found: 'that calendar address was not found. It may have been reset or deleted',
   rate_limited: 'the calendar server says there were too many requests. Try again later',
@@ -68,16 +68,25 @@ export const FEED_ERROR_MESSAGES: Record<Exclude<FetchFeedErrorCode, 'bad_url'>,
   too_many_redirects: 'that calendar address redirected too many times',
 }
 
-export const NOT_A_PAGE_MESSAGE = 'That address is a web page, not a calendar feed.'
+export const NOT_A_PAGE_MESSAGE = 'that address is a web page, not a calendar feed'
 
 const fail = (code: FetchFeedErrorCode, message?: string): FetchFeedResult => ({
   ok: false,
   code,
-  message: message ?? (code === 'bad_url' ? 'That address cannot be used.' : FEED_ERROR_MESSAGES[code]),
+  message: message ?? (code === 'bad_url' ? 'that address cannot be used' : FEED_ERROR_MESSAGES[code]),
 })
 
 const ACCEPTED_TYPES = new Set(['text/calendar', 'application/ics', 'text/x-vcalendar', 'application/calendar', 'text/plain', 'application/octet-stream', 'application/x-ical'])
 const WEB_PAGE_TYPES = new Set(['text/html', 'application/xhtml+xml'])
+
+/**
+ * A calendar is UTF-8 (RFC 5545) unless the HTTP Content-Type header names a
+ * charset. A charset hint inside the body is a web page convention and is ignored,
+ * so a calendar whose text happens to contain "charset=..." is not misread.
+ */
+export function decodeFeed(bytes: Uint8Array, contentType: string | null): string {
+  return decodePage(bytes, /charset\s*=/i.test(contentType ?? '') ? contentType : 'text/calendar; charset=utf-8')
+}
 
 async function discard(resp: PageResponse): Promise<void> {
   try {
@@ -115,7 +124,8 @@ export async function fetchFeed(rawUrl: string, options: FetchFeedOptions): Prom
   }
 
   const stopped = () => fail(timedOut ? 'timeout' : 'cancelled')
-  const headers: Record<string, string> = { 'User-Agent': options.userAgent, Accept: 'text/calendar, text/plain;q=0.8, */*;q=0.1' }
+  // The feed address may be a secret and the text is kept in the database, so the system's URL cache must not keep a second copy.
+  const headers: Record<string, string> = { 'User-Agent': options.userAgent, Accept: 'text/calendar, text/plain;q=0.8, */*;q=0.1', 'Cache-Control': 'no-store' }
   if (options.cache?.etag) headers['If-None-Match'] = options.cache.etag
   if (options.cache?.lastModified) headers['If-Modified-Since'] = options.cache.lastModified
 
@@ -126,14 +136,14 @@ export async function fetchFeed(rawUrl: string, options: FetchFeedOptions): Prom
         const check = checkWebUrl(current)
         if (!check.ok) {
           const insecure = /^http:/i.test(current)
-          return fail('bad_url', insecure ? 'That calendar redirected to an insecure (http) address, so it was not followed.' : 'That calendar redirected to an address that cannot be used.')
+          return fail('bad_url', insecure ? 'that calendar redirected to an insecure (http) address, so it was not followed' : 'that calendar redirected to an address that cannot be used')
         }
         current = check.url
       }
       let resp: PageResponse
       try {
         resp = await Promise.race([
-          options.fetchImpl(current, { method: 'GET', headers: { ...headers }, redirect: 'manual', credentials: 'omit', signal: controller.signal }),
+          options.fetchImpl(current, { method: 'GET', headers: { ...headers }, redirect: 'manual', credentials: 'omit', cache: 'no-store', signal: controller.signal }),
           aborted,
         ])
       } catch {
@@ -145,7 +155,7 @@ export async function fetchFeed(rawUrl: string, options: FetchFeedOptions): Prom
         await discard(resp)
         if (!location) return fail('server_error')
         const next = resolveWebUrl(location, current)
-        if (!next) return fail('bad_url', 'That calendar redirected to an address that cannot be used.')
+        if (!next) return fail('bad_url', 'that calendar redirected to an address that cannot be used')
         current = next
         continue
       }
@@ -172,7 +182,7 @@ export async function fetchFeed(rawUrl: string, options: FetchFeedOptions): Prom
       }
       if (bytes === 'too_large') return fail('too_large')
       if (controller.signal.aborted) return stopped()
-      const text = decodePage(bytes, type).replace(/^\uFEFF/, '')
+      const text = decodeFeed(bytes, type).replace(/^\uFEFF/, '')
       if (!looksLikeCalendar(text)) return fail('not_a_feed')
       return { ok: true, notModified: false, text, etag: resp.headers.get('etag'), lastModified: resp.headers.get('last-modified') }
     }

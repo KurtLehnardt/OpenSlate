@@ -29,8 +29,9 @@ describe('R2 a plain successful download', () => {
   it('sends a plain GET with no cookies, no credentials and no conditional headers when there is no cache', async () => {
     const { calls } = await run([ok()])
     const init = calls[0].init
-    expect(init).toMatchObject({ method: 'GET', redirect: 'manual', credentials: 'omit' })
-    expect(Object.keys(init.headers).map((h) => h.toLowerCase()).sort()).toEqual(['accept', 'user-agent'])
+    expect(init).toMatchObject({ method: 'GET', redirect: 'manual', credentials: 'omit', cache: 'no-store' })
+    expect(Object.keys(init.headers).map((h) => h.toLowerCase()).sort()).toEqual(['accept', 'cache-control', 'user-agent'])
+    expect(init.headers['Cache-Control']).toBe('no-store')
     expect(init.headers['User-Agent']).toBe('OpenSlate/1 (test)')
   })
 
@@ -38,6 +39,20 @@ describe('R2 a plain successful download', () => {
     const text = '\uFEFFBEGIN:VCALENDAR\r\nSUMMARY:Café ☕\r\nEND:VCALENDAR\r\n'
     const { result } = await run([ok({ body: new TextEncoder().encode(text) })])
     expect(result).toMatchObject({ ok: true, text: text.slice(1) })
+  })
+
+  it('F14 reads a calendar as UTF-8 and ignores a charset named inside the body', async () => {
+    const text = 'BEGIN:VCALENDAR\r\nCOMMENT:charset=iso-8859-1\r\nSUMMARY:Café ☕\r\nEND:VCALENDAR\r\n'
+    for (const headers of [{ 'content-type': 'text/calendar' } as Record<string, string>, {} as Record<string, string>]) {
+      const { result } = await run([{ status: 200, headers, body: new TextEncoder().encode(text) }])
+      expect(result).toMatchObject({ ok: true, text })
+    }
+  })
+
+  it('F14 still honours a charset the HTTP header names', async () => {
+    const latin1 = Uint8Array.from([...'BEGIN:VCALENDAR\r\nSUMMARY:Caf'].map((c) => c.charCodeAt(0)).concat(0xe9, ...[...'\r\nEND:VCALENDAR\r\n'].map((c) => c.charCodeAt(0))))
+    const { result } = await run([ok({ headers: { 'content-type': 'text/calendar; charset=iso-8859-1' }, body: latin1 })])
+    expect(result).toMatchObject({ ok: true, text: 'BEGIN:VCALENDAR\r\nSUMMARY:Café\r\nEND:VCALENDAR\r\n' })
   })
 
   it('accepts a webcal address', async () => {
@@ -127,7 +142,7 @@ describe('R2.1 / R2.2 address policy at every hop', () => {
 
   it('does not send the address of an earlier hop as validators or headers', async () => {
     const { calls } = await run([redirect('https://other.example.org/real.ics'), ok()])
-    expect(Object.keys(calls[1].init.headers).map((h) => h.toLowerCase()).sort()).toEqual(['accept', 'user-agent'])
+    expect(Object.keys(calls[1].init.headers).map((h) => h.toLowerCase()).sort()).toEqual(['accept', 'cache-control', 'user-agent'])
   })
 })
 
@@ -195,7 +210,7 @@ describe('R2.5 what counts as a calendar', () => {
 
   it('refuses a web page with the clear message', async () => {
     const { result } = await run([ok({ headers: { 'content-type': 'text/html; charset=utf-8' }, body: '<html>Sign in</html>' })])
-    expect(result).toEqual({ ok: false, code: 'not_a_feed', message: 'That address is a web page, not a calendar feed.' })
+    expect(result).toEqual({ ok: false, code: 'not_a_feed', message: 'that address is a web page, not a calendar feed' })
   })
 
   it.each(['application/json', 'image/png', 'application/pdf'])('refuses %s', async (type) => {
