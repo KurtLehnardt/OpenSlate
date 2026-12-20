@@ -14,10 +14,12 @@ import {
   AccessibilityInfo,
   useWindowDimensions,
 } from 'react-native';
-import { Stack } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useListDetailQuery } from '../../hooks/queries/useListsQuery';
+import { useKrogerLabs } from '../../hooks/useKrogerLabs';
+import { entryVisible } from '../../lib/grocery/kroger/entry';
 import {
   useAddItem,
   useClearChecked,
@@ -85,6 +87,8 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
   const updateList = useUpdateList();
   const reorderItems = useReorderItems();
   const clearChecked = useClearChecked();
+  const router = useRouter();
+  const krogerLabsOn = useKrogerLabs();
 
   const [newItemText, setNewItemText] = useState('');
   const [editingName, setEditingName] = useState(false);
@@ -286,6 +290,21 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
     </TouchableOpacity>
   );
 
+  // Labs: send a shopping list to the user's Kroger cart. Shopping lists only, and only with the Labs switch on.
+  const showKroger = !!list && entryVisible({ labsOn: krogerLabsOn, listType });
+  const krogerButton = showKroger ? (
+    <TouchableOpacity
+      onPress={() => router.push({ pathname: '/grocery/kroger-send', params: { listId: id } } as never)}
+      style={styles.typeButton}
+      accessibilityRole="button"
+      accessibilityLabel="Send to Kroger"
+      accessibilityHint="Search Kroger for the unchecked items and add the ones you pick to your Kroger cart"
+    >
+      <MaterialCommunityIcons name="cart-arrow-right" size={18} color={accent} />
+      <Text style={[styles.typeButtonText, { color: accent }]}>Send to Kroger</Text>
+    </TouchableOpacity>
+  ) : null;
+
   const deleteButton = (
     <TouchableOpacity
       onPress={handleDeleteList}
@@ -380,6 +399,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
         <View style={styles.embeddedHeader}>
           <View style={styles.embeddedTitleWrap}>{title}</View>
           {typeButton}
+          {krogerButton}
           {deleteButton}
         </View>
         {addBar}
@@ -402,6 +422,7 @@ export function ListDetail({ id, embedded = false, onDeleted }: ListDetailProps)
             headerRight: () => (
               <View style={styles.headerActions}>
                 {typeButton}
+                {krogerButton}
                 {deleteButton}
               </View>
             ),

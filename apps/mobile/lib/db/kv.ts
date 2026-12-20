@@ -57,6 +57,17 @@ export const SECURE_KEYS = {
    * ";acknowledged" once an admin has acknowledged the banner.
    */
   pinResetAt: 'openslate.parental_pin_reset_at',
+  /**
+   * The user's own Kroger developer app (Labs, lib/grocery/kroger). The client id and secret
+   * are pasted by the user, and the tokens come from the sign-in. All five are Keychain-only,
+   * this device only, so they are in no backup file and are wiped by erase and restore.
+   */
+  krogerClientId: 'openslate.kroger_client_id',
+  krogerClientSecret: 'openslate.kroger_client_secret',
+  krogerAccessToken: 'openslate.kroger_access_token',
+  krogerRefreshToken: 'openslate.kroger_refresh_token',
+  /** When the access token expires: epoch milliseconds, decimal. */
+  krogerExpiresAt: 'openslate.kroger_expires_at',
 } as const
 
 export type SecureKey = (typeof SECURE_KEYS)[keyof typeof SECURE_KEYS]

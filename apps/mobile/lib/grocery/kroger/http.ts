@@ -1,0 +1,176 @@
+/**
+ * The one hardened request function for the Kroger calls. It has no host name of its own: the
+ * caller passes the single allowed origin (oauth.ts owns it), and any other address is refused
+ * before a request is made.
+ *
+ * Rules: https only; the address must start with the allowed origin; a 15 second timeout that
+ * also covers the body; redirects are not followed; no cookies or credentials; nothing is logged
+ * here. Failures become a KrogerHttpError whose message is fixed text, never the request or the
+ * response, so a token or secret cannot leak through an error.
+ */
+
+export const KROGER_TIMEOUT_MS = 15_000
+
+export type KrogerErrorCode =
+  | 'network'
+  | 'timeout'
+  | 'cancelled'
+  | 'unauthorized'
+  | 'forbidden'
+  | 'rate_limited'
+  | 'bad_request'
+  | 'invalid_grant'
+  | 'server'
+  | 'bad_response'
+  | 'not_connected'
+  | 'refused'
+
+const MESSAGES: Record<KrogerErrorCode, string> = {
+  network: 'Could not reach Kroger. Check your internet connection and try again.',
+  timeout: 'Kroger took too long to answer. Try again later.',
+  cancelled: 'Cancelled.',
+  unauthorized: 'Kroger did not accept the sign-in. Connect again in Settings, Grocery store.',
+  forbidden: 'Kroger refused this request. Check that your Kroger app has the Cart, Products and Locations APIs selected.',
+  rate_limited: 'Kroger says the daily limit for your Kroger app was reached. Try again tomorrow.',
+  bad_request: 'Kroger did not accept the request.',
+  invalid_grant: 'Kroger no longer accepts this sign-in. Connect again in Settings, Grocery store.',
+  server: 'Kroger reported a problem. Try again later.',
+  bad_response: 'Kroger sent an answer the app could not read.',
+  not_connected: 'Connect your Kroger account in Settings, Grocery store.',
+  refused: 'The app refused to send that request.',
+}
+
+export class KrogerHttpError extends Error {
+  readonly code: KrogerErrorCode
+  readonly status?: number
+  /**
+   * True when a state-changing request (the cart add) was sent and its outcome is unknown: it
+   * timed out, the connection dropped, or Kroger answered with a 5xx. Kroger may have applied it.
+   */
+  readonly mayHaveApplied: boolean
+  constructor(code: KrogerErrorCode, status?: number, mayHaveApplied = false) {
+    super(MESSAGES[code])
+    this.name = 'KrogerHttpError'
+    this.code = code
+    this.status = status
+    this.mayHaveApplied = mayHaveApplied
+  }
+}
+
+/** The slice of a fetch Response the Kroger code uses. */
+export interface KrogerResponse {
+  status: number
+  text(): Promise<string>
+}
+
+export interface KrogerRequestInit {
+  method: 'GET' | 'POST' | 'PUT'
+  headers: Record<string, string>
+  body?: string
+  redirect: 'manual'
+  credentials: 'omit'
+  signal: AbortSignal
+}
+
+export type KrogerFetch = (url: string, init: KrogerRequestInit) => Promise<KrogerResponse>
+
+export interface HardenedRequest {
+  url: string
+  method: KrogerRequestInit['method']
+  headers: Record<string, string>
+  body?: string
+}
+
+export interface HardenedOptions {
+  fetchImpl: KrogerFetch
+  /** The only origin that may be requested, for example https://host (no trailing slash). */
+  allowedOrigin: string
+  timeoutMs?: number
+  /** The user's Cancel. */
+  signal?: AbortSignal
+}
+
+/** Maps a failed HTTP status to an error code. */
+export function codeForStatus(status: number): KrogerErrorCode {
+  if (status === 401) return 'unauthorized'
+  if (status === 403) return 'forbidden'
+  if (status === 429) return 'rate_limited'
+  if (status >= 500) return 'server'
+  if (status >= 300 && status < 400) return 'refused'
+  return 'bad_request'
+}
+
+export function isAllowedUrl(url: string, allowedOrigin: string): boolean {
+  if (!allowedOrigin.startsWith('https://') || allowedOrigin.endsWith('/')) return false
+  if (!url.startsWith(allowedOrigin + '/')) return false
+  // No user name or password, no fragment, no control characters or spaces.
+  const rest = url.slice(allowedOrigin.length)
+  for (let i = 0; i < url.length; i++) {
+    const c = url.charCodeAt(i)
+    if (c <= 0x20 || c === 0x7f || url[i] === '#' || url[i] === '\\') return false
+  }
+  return !rest.startsWith('//')
+}
+
+/**
+ * Wraps a raw fetch so it can only reach the allowed origin. The platform fetch is bound once, in
+ * components/grocery/krogerRuntime.ts, and only this wrapped version leaves that file, so no caller
+ * can use it to reach another address, even by mistake.
+ */
+export function guardFetch(raw: KrogerFetch, allowedOrigin: string): KrogerFetch {
+  return (url, init) => (isAllowedUrl(url, allowedOrigin) ? raw(url, init) : Promise.reject(new KrogerHttpError('refused')))
+}
+
+/** Sends one request and returns the status and the body text. Throws only KrogerHttpError. */
+export async function hardenedFetch(req: HardenedRequest, options: HardenedOptions): Promise<{ status: number; text: string }> {
+  if (!isAllowedUrl(req.url, options.allowedOrigin)) throw new KrogerHttpError('refused')
+  const controller = new AbortController()
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, options.timeoutMs ?? KROGER_TIMEOUT_MS)
+  const onUserAbort = () => controller.abort()
+  if (options.signal) {
+    if (options.signal.aborted) {
+      clearTimeout(timer)
+      throw new KrogerHttpError('cancelled')
+    }
+    options.signal.addEventListener('abort', onUserAbort)
+  }
+  const aborted = new Promise<never>((_, reject) => {
+    controller.signal.addEventListener('abort', () => reject(new Error('aborted')))
+  })
+  aborted.catch(() => undefined)
+  try {
+    const resp = await Promise.race([
+      options.fetchImpl(req.url, {
+        method: req.method,
+        headers: req.headers,
+        body: req.body,
+        redirect: 'manual',
+        credentials: 'omit',
+        signal: controller.signal,
+      }),
+      aborted,
+    ])
+    const text = await Promise.race([resp.text(), aborted])
+    return { status: resp.status, text }
+  } catch (err) {
+    if (err instanceof KrogerHttpError) throw err
+    throw new KrogerHttpError(controller.signal.aborted ? (timedOut ? 'timeout' : 'cancelled') : 'network')
+  } finally {
+    clearTimeout(timer)
+    options.signal?.removeEventListener('abort', onUserAbort)
+  }
+}
+
+/** Parses a JSON body; an empty body is null. Throws bad_response on malformed JSON. */
+export function parseJson(text: string): unknown {
+  if (text.trim() === '') return null
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    throw new KrogerHttpError('bad_response')
+  }
+}
