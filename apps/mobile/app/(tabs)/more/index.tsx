@@ -187,6 +187,11 @@ export default function MoreScreen() {
           route: '/settings/sleep',
         },
         {
+          label: 'Weather',
+          subtitle: 'Forecast on the calendar (off by default)',
+          route: '/settings/weather',
+        },
+        {
           label: 'Labs',
           subtitle: 'Experimental features',
           route: '/settings/labs',

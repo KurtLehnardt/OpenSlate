@@ -105,6 +105,13 @@ and renewal token pass through the OpenSlate token server, which stores neither
 Your Kroger sign-in details stay on your device. OpenSlate never checks out for
 you.
 
+WEATHER (OPTIONAL, OFF BY DEFAULT)
+Weather: turn it on in Settings, choose your town, and see today's forecast on
+the Calendar, with a 7 day forecast one tap away. With Weather on, a rounded location
+(about 1 km, for the town you chose, never your device's location) is
+sent from your device to Open-Meteo, a free weather service with no account.
+Nothing goes through OpenSlate. Weather data by Open-Meteo.com (CC BY 4.0).
+
 OpenSlate is free to use.
 
 Privacy policy: https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md

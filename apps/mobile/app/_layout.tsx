@@ -9,6 +9,7 @@ import { ThemeProvider } from '../contexts/ThemeContext'
 import { useFirstRunGate } from '../hooks/useFirstRunGate'
 import { useHouseholdDayRollover } from '../hooks/useHouseholdDayRollover'
 import { useIcsAutoRefresh } from '../hooks/useIcsAutoRefresh'
+import { useWeatherAutoRefresh } from '../hooks/useWeather'
 import { useLocalInvalidation } from '../hooks/useLocalInvalidation'
 import { useNotificationScheduler } from '../hooks/useNotificationScheduler'
 import { usePinLifecycle } from '../hooks/usePinLifecycle'
@@ -114,6 +115,9 @@ function RootLayoutInner() {
 
   // Keep subscribed calendars current while the app is open (no background tasks).
   useIcsAutoRefresh(ready)
+
+  // Keep the weather forecast current while the app is open and weather is on (no background tasks).
+  useWeatherAutoRefresh(ready)
 
   const readyRef = useRef(ready)
   useEffect(() => {
@@ -223,6 +227,7 @@ function RootLayoutInner() {
           <Stack.Screen name="settings/security" options={{ title: 'Security PIN' }} />
           <Stack.Screen name="settings/data" options={{ title: 'Backup & Restore' }} />
           <Stack.Screen name="settings/meal-planning" options={{ title: 'Meal planning' }} />
+          <Stack.Screen name="settings/weather" options={{ title: 'Weather' }} />
           <Stack.Screen name="settings/labs" options={{ title: 'Labs' }} />
           <Stack.Screen name="settings/grocery" options={{ title: 'Grocery store' }} />
           <Stack.Screen name="grocery/kroger-send" options={{ title: 'Send to Kroger' }} />

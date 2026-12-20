@@ -49,7 +49,7 @@
  *     the sleep mode weekdays, dim clock and last times (the times in use are household columns),
  *     calendar.device.selected / .members / .target, the device calendars shown in the app, their
  *     member mapping and the default calendar for new events, and tasks.timeBlocks, where the
- *     routine blocks start) are
+ *     routine blocks start, and weather.settings, the weather switch, place and unit) are
  *     exported or restored. device_id (sync identity of THIS device),
  *     secure_reset_done / secure_reset_pending (THIS Keychain's state),
  *     last_backup_at (when THIS device last backed up) and backgrounded_at
@@ -127,6 +127,7 @@ export const BACKUP_KV_KEYS = [
   KV_KEYS.deviceCalendarMembers,
   KV_KEYS.deviceCalendarTarget,
   KV_KEYS.taskTimeBlocks,
+  KV_KEYS.weatherSettings,
 ] as const
 
 /** Upper bound on the backup text the importer will parse (characters). */

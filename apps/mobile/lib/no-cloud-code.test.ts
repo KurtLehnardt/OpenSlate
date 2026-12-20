@@ -464,6 +464,58 @@ export function scanBroker(files: Files): string[] {
   return problems
 }
 
+/**
+ * Weather (Settings, Weather, off by default) is the second place the app talks to a third party,
+ * and it needs no account or key. The allowance is narrow:
+ *   - the two Open-Meteo API hosts (api.open-meteo.com for the forecast and
+ *     geocoding-api.open-meteo.com for place search) may be written only in lib/weather/client.ts,
+ *     which refuses every other address before it sends a request;
+ *   - the one address that is opened rather than called (the attribution link and its licence) may be
+ *     written only in lib/weather/attribution.ts;
+ *   - nothing under lib/weather may call fetch itself: the fetch is injected, and expo/fetch is bound
+ *     only in components/weather/weatherRuntime.ts;
+ *   - the two address builders are private to client.ts: no other file may name them, and no file that
+ *     imports lib/weather/* (other than weatherRuntime.ts) may call fetch or import expo/fetch;
+ *   - client.ts must keep its allow-list check in front of every request.
+ * Test files and test fixtures are not scanned (they may name hosts to prove a refusal).
+ */
+const WEATHER_API_FILES = new Set(['lib/weather/client.ts'])
+const WEATHER_LINK_FILES = new Set(['lib/weather/attribution.ts'])
+const WEATHER_FETCH_BINDING = 'components/weather/weatherRuntime.ts'
+const WEATHER_API_HOST = /\bapi\.open-meteo\.com\b/i
+const WEATHER_BUILDERS = /\b(?:buildForecastUrl|buildSearchUrl)\b/
+const WEATHER_IMPORT = /from\s*['"][^'"]*\/weather\/[^'"]*['"]|(?:\bimport|\brequire)\s*\(\s*['"][^'"]*\/weather\/[^'"]*['"]/
+const GLOBAL_FETCH = /(?:globalThis|window|global|self)\s*\.\s*fetch\s*\(/
+const ANY_FETCH = /(?<![.\w])fetch\s*\(|(?:globalThis|window|global|self)\s*\.\s*fetch\s*\(|from\s*['"]expo\/fetch['"]/
+const WEATHER_URL = /\bhttps?:\/\/(?:[a-z0-9-]+\.)*(?:open-meteo\.com|creativecommons\.org)\b/i
+
+/** Every Open-Meteo network rule broken in the given source files. Empty means clean. */
+export function scanWeather(files: Files): string[] {
+  const problems: string[] = []
+  for (const [file, raw] of Object.entries(files)) {
+    if (/\.test\.(ts|tsx)$/.test(file) || file.includes('/testing/')) continue
+    const text = stripComments(raw)
+    if (WEATHER_API_HOST.test(text) && !WEATHER_API_FILES.has(file)) problems.push(`${file} names an Open-Meteo API host; only lib/weather/client.ts may`)
+    if (WEATHER_URL.test(text) && !WEATHER_API_FILES.has(file) && !WEATHER_LINK_FILES.has(file)) {
+      problems.push(`${file} has an Open-Meteo or licence address; only client.ts and attribution.ts may`)
+    }
+    if (file.startsWith('lib/weather/') && (/(?<![.\w])fetch\s*\(/.test(text) || GLOBAL_FETCH.test(text) || /from\s*['"]expo\/fetch['"]/.test(text))) {
+      problems.push(`${file} calls fetch itself; the weather code takes an injected fetch`)
+    }
+    if (WEATHER_BUILDERS.test(text) && !WEATHER_API_FILES.has(file)) problems.push(`${file} names a Open-Meteo address builder; only lib/weather/client.ts may`)
+    if (file !== WEATHER_FETCH_BINDING && WEATHER_IMPORT.test(text) && ANY_FETCH.test(text)) {
+      problems.push(`${file} imports lib/weather and also calls fetch or imports expo/fetch; the weather requests go only through the injected client`)
+    }
+    if (WEATHER_API_FILES.has(file) && !(/ALLOWED_ORIGINS\.some\(.*startsWith/.test(text) && /if\s*\(\s*!isAllowedUrl\(url\)\s*\)\s*return fail\('refused'\)/.test(text) && !/redirect:\s*['"]follow['"]/.test(text))) {
+      problems.push(`${file} must keep its address allow-list check before every request and must not follow redirects`)
+    }
+    if (file !== WEATHER_FETCH_BINDING && /from\s*['"]expo\/fetch['"]/.test(text) && /(^|\/)weather\//.test(file)) {
+      problems.push(`${file} imports expo/fetch; in the weather code only ${WEATHER_FETCH_BINDING} may bind it`)
+    }
+  }
+  return problems
+}
+
 describe('the token server allowance (Sign in with Kroger)', () => {
   const tree = loadTree()
   const withFile = (path: string, text: string): Files => ({ ...tree, [path]: text })
@@ -596,5 +648,76 @@ describe('the token server allowance (Sign in with Kroger)', () => {
 
   it('still blocks the removed cloud packages in broker.ts', () => {
     expect(scan(withFile(BROKER_FILE, `${tree[BROKER_FILE]}\nimport { createClient } from '@supabase/supabase-js'`)).join('\n')).toContain(BROKER_FILE)
+  })
+})
+
+describe('the Open-Meteo network allowance', () => {
+  const tree = loadTree()
+
+  it('finds the weather files it is supposed to guard', () => {
+    expect(Object.keys(tree)).toContain('lib/weather/client.ts')
+    expect(Object.keys(tree)).toContain('lib/weather/attribution.ts')
+    expect(Object.keys(tree)).toContain(WEATHER_FETCH_BINDING)
+  })
+
+  it('has the API hosts only in client.ts and the one link only in attribution.ts', () => {
+    expect(scanWeather(tree)).toEqual([])
+  })
+
+  it('names exactly the two Open-Meteo hosts in client.ts', () => {
+    const client = tree['lib/weather/client.ts']
+    expect(client).toContain("'https://api.open-meteo.com'")
+    expect(client).toContain("'https://geocoding-api.open-meteo.com'")
+    expect([...new Set(stripComments(client).match(/[a-z0-9.-]+\.[a-z]{2,}(?=['/])/gi) ?? [])].sort()).toEqual(['api.open-meteo.com', 'geocoding-api.open-meteo.com'])
+  })
+
+  describe('mutation tests', () => {
+    const withFile = (path: string, text: string): Files => ({ ...tree, [path]: text })
+    it.each([
+      ['lib/weather/forecast.ts', "const u = 'https://api.open-meteo.com/v1/forecast'"],
+      ['components/weather/Chip.tsx', "fetch('https://geocoding-api.open-meteo.com/v1/search')"],
+      ['app/settings/weather.tsx', "const A = 'api.open-meteo.com'"],
+      ['lib/other.ts', "const u = 'https://open-meteo.com/en/terms'"],
+      ['lib/other2.ts', "const u = 'https://archive.open-meteo.com/x'"],
+      ['lib/weather/parse.ts', "const u = 'https://creativecommons.org/licenses/by/4.0/'"],
+      ['lib/weather/refresh.ts', 'const r = await fetch(url)'],
+      ['lib/weather/session.ts', "import { fetch } from 'expo/fetch'"],
+      ['components/weather/other.ts', "import { fetch } from 'expo/fetch'"],
+      ['hooks/useWeather.ts', "import { buildForecastUrl } from '../lib/weather/client'\nexport const go = (p) => fetch(buildForecastUrl(p, 'f'))"],
+      ['components/weather/WeatherChip.tsx', "import { buildSearchUrl } from '../../lib/weather/client'\nfetch(buildSearchUrl('x'))"],
+      ['app/settings/weather.tsx', "import { fetch } from 'expo/fetch'\nimport { buildSearchUrl } from '../../lib/weather/client'\nfetch(buildSearchUrl('x'), { redirect: 'follow' })"],
+      ['hooks/useThing.ts', "import { getWeatherClient } from '../components/weather/weatherRuntime'\nimport { ATTRIBUTION_URL } from '../lib/weather/attribution'\nconst r = await fetch(ATTRIBUTION_URL)"],
+      ['lib/weather/x3.ts', 'const r = await globalThis.fetch(u)'],
+      ['lib/weather/x4.ts', 'const r = await window.fetch(u)'],
+      ['hooks/x1.ts', "const c = require('../lib/weather/client')\nfetch(c.u)"],
+      ['hooks/x2.ts', "const c = await import('../lib/weather/client')\nfetch(c.u)"],
+      ['hooks/x5.ts', "const c = await import('../lib/weather/client')\nglobalThis.fetch(c.u)"],
+      ['lib/weather/client.ts', "const A = 'https://api.open-meteo.com'\nconst B = 'https://geocoding-api.open-meteo.com'\nfunction isAllowed(u){ return true }"],
+    ])('fails when %s breaks the rules', (path, text) => {
+      expect(scanWeather(withFile(path, text)).join('\n')).toContain(path)
+    })
+
+    it('allows client.ts its hosts, attribution.ts its links and the runtime its fetch', () => {
+      expect(scanWeather({ 'lib/weather/client.ts': tree['lib/weather/client.ts'] })).toEqual([])
+      expect(scanWeather(withFile('lib/weather/attribution.ts', "const o = 'https://open-meteo.com/'\nconst l = 'https://creativecommons.org/licenses/by/4.0/'"))).toEqual([])
+      expect(scanWeather(withFile(WEATHER_FETCH_BINDING, "import { fetch } from 'expo/fetch'"))).toEqual([])
+    })
+
+    it('ignores comments, user-facing words without a scheme and test files', () => {
+      expect(scanWeather(withFile('components/weather/Note.tsx', "// see https://api.open-meteo.com\nconst t = 'Weather data by Open-Meteo.com'"))).toEqual([])
+      expect(scanWeather(withFile('lib/weather/x.test.ts', "const u = 'https://api.open-meteo.com'"))).toEqual([])
+    })
+
+    it('does not flag look-alike words', () => {
+      expect(scanWeather(withFile('lib/a.ts', "const n = 'notopen-meteo.com.example'"))).toEqual([])
+    })
+  })
+
+  it('still blocks the removed cloud packages inside the weather folder', () => {
+    expect(scan({ ...tree, 'lib/weather/x.ts': "import { createClient } from '@supabase/supabase-js'" }).join('\n')).toContain('lib/weather/x.ts')
+  })
+
+  it('does not widen the Kroger rule', () => {
+    expect(scanKroger({ ...tree, 'lib/weather/client.ts': "const o = 'https://api.kroger.com'" }).join('\n')).toContain('lib/weather/client.ts')
   })
 })
