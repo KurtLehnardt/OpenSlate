@@ -50,6 +50,8 @@ interface CalendarEvent {
   color_override?: string
   members?: { name: string; color: string } | null
   isSynced?: boolean
+  /** The device calendar an external event comes from, named in its VoiceOver label. */
+  sourceName?: string
 }
 
 interface MonthViewProps {
@@ -443,7 +445,7 @@ export default function MonthView({
                     onPress={() => onSelectEvent?.(bar.event)}
                     disabled={!onSelectEvent}
                     accessibilityRole="button"
-                    accessibilityLabel={`${bar.event.title}, multi-day event${
+                    accessibilityLabel={`${bar.event.title}, multi-day event${bar.event.sourceName ? `, ${bar.event.sourceName}` : ''}${
                       bar.continuesBefore ? ', continued from previous week' : ''
                     }${bar.continuesAfter ? ', continues next week' : ''}`}
                   >

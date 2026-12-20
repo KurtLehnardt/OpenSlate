@@ -171,6 +171,24 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     ],
     [
       /**
+       * Calendar sync (issue #188): OpenSlate reads and writes the iPad's own calendars (iCloud,
+       * and any Google, Outlook or Exchange account added in iPadOS Settings) through EventKit.
+       * Adding this plugin needs a native rebuild.
+       *
+       * Full access is requested because the app must read events to show them. The plugin writes
+       * NSCalendarsFullAccessUsageDescription (iOS 17 and later) and NSCalendarsUsageDescription
+       * from the text below. The reminders string is disabled (false): the app never touches the
+       * Reminders lists. Nothing is uploaded; there is no network code for calendars.
+       */
+      'expo-calendar',
+      {
+        calendarPermission:
+          'OpenSlate shows the events of the calendars on this iPad that you choose, and saves new events to the calendars you pick. Your calendar data stays on this iPad and is never sent anywhere by OpenSlate.',
+        remindersPermission: false,
+      },
+    ],
+    [
+      /**
        * Splash via the config plugin (the legacy top-level `splash` key used the
        * 1024x1024 splash-icon.png at resizeMode 'contain', which scaled with the
        * screen and looked oversized on iPad). A centred
