@@ -7,11 +7,25 @@ import * as SecureStore from 'expo-secure-store'
 import { SECURE_KEYS } from '../../db/kv'
 import { logError } from '../../logger'
 import { KrogerHttpError } from './http'
-import type { KrogerCredentials, KrogerTokens } from './oauth'
+import type { KrogerCredentials, KrogerTokens, TokenIssuer } from './oauth'
 
 const options = (): SecureStore.SecureStoreOptions => ({
   keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
 })
+
+/** The saved issuer, or undefined when it is missing or not one we wrote. */
+export function parseIssuer(raw: string | null): TokenIssuer | undefined {
+  if (!raw) return undefined
+  try {
+    const v = JSON.parse(raw) as unknown
+    if (!v || typeof v !== 'object') return undefined
+    const { mode, clientId } = v as Record<string, unknown>
+    if ((mode === 'byo' || mode === 'project') && typeof clientId === 'string' && clientId !== '') return { mode, clientId }
+  } catch {
+    // fall through
+  }
+  return undefined
+}
 
 export interface KrogerStorage {
   getCredentials(): Promise<KrogerCredentials | null>
@@ -30,6 +44,8 @@ export interface KrogerStorage {
   ensureWritable(): Promise<void>
   /** Removes the tokens only (the user must sign in again). */
   clearTokens(): Promise<void>
+  /** Removes the client id and secret of the user's own developer app only. */
+  clearCredentials(): Promise<void>
   /** Removes the credentials and the tokens. */
   clearAll(): Promise<void>
 }
@@ -74,7 +90,8 @@ export function createKeychainStorage(check: SecureReady): KrogerStorage {
       const exp = await SecureStore.getItemAsync(SECURE_KEYS.krogerExpiresAt)
       const expiresAt = exp && /^[0-9]{1,16}$/.test(exp) ? Number(exp) : NaN
       if (!accessToken || !refreshToken || !Number.isFinite(expiresAt)) return null
-      return { accessToken, refreshToken, expiresAt }
+      const issuer = parseIssuer(await SecureStore.getItemAsync(SECURE_KEYS.krogerTokenIssuer))
+      return issuer ? { accessToken, refreshToken, expiresAt, issuer } : { accessToken, refreshToken, expiresAt }
     },
     ensureWritable: () => ready(),
     async saveTokens(tokens, replacing) {
@@ -84,17 +101,26 @@ export function createKeychainStorage(check: SecureReady): KrogerStorage {
       await SecureStore.setItemAsync(SECURE_KEYS.krogerRefreshToken, tokens.refreshToken, options())
       await SecureStore.setItemAsync(SECURE_KEYS.krogerAccessToken, tokens.accessToken, options())
       await SecureStore.setItemAsync(SECURE_KEYS.krogerExpiresAt, String(Math.floor(tokens.expiresAt)), options())
+      if (tokens.issuer) {
+        await SecureStore.setItemAsync(SECURE_KEYS.krogerTokenIssuer, JSON.stringify({ mode: tokens.issuer.mode, clientId: tokens.issuer.clientId }), options())
+      } else {
+        await SecureStore.deleteItemAsync(SECURE_KEYS.krogerTokenIssuer)
+      }
       return true
     },
     async clearTokens() {
       await SecureStore.deleteItemAsync(SECURE_KEYS.krogerAccessToken)
       await SecureStore.deleteItemAsync(SECURE_KEYS.krogerRefreshToken)
       await SecureStore.deleteItemAsync(SECURE_KEYS.krogerExpiresAt)
+      await SecureStore.deleteItemAsync(SECURE_KEYS.krogerTokenIssuer)
+    },
+    async clearCredentials() {
+      await SecureStore.deleteItemAsync(SECURE_KEYS.krogerClientId)
+      await SecureStore.deleteItemAsync(SECURE_KEYS.krogerClientSecret)
     },
     async clearAll() {
       await this.clearTokens()
-      await SecureStore.deleteItemAsync(SECURE_KEYS.krogerClientId)
-      await SecureStore.deleteItemAsync(SECURE_KEYS.krogerClientSecret)
+      await this.clearCredentials()
     },
   }
 }

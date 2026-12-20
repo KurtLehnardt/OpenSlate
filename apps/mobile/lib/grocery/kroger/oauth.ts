@@ -38,6 +38,35 @@ export interface KrogerTokens {
   refreshToken: string | null
   /** Epoch milliseconds. */
   expiresAt: number
+  /**
+   * Which Kroger app issued a customer token, saved next to it: the user's own developer app ('byo')
+   * or the project's app through the token server ('project'), with that app's client id. A refresh
+   * goes only to the issuer: a project token is never refreshed with the user's own credentials, and
+   * a token of the user's own app never through the token server. Absent on tokens saved by builds
+   * before the token server, which had only the user's own developer app.
+   */
+  issuer?: TokenIssuer
+}
+
+export interface TokenIssuer {
+  mode: 'byo' | 'project'
+  clientId: string
+}
+
+/**
+ * Which way saved tokens may be refreshed, decided by the issuer saved with them, never by whether
+ * credentials happen to be on file:
+ * - 'project': issued through the token server. Refreshed only there.
+ * - 'byo': issued to the user's own developer app, and the credentials on file are that app's.
+ *   Refreshed only with them.
+ * - null: no usable way (the credentials on file belong to another app, or are gone).
+ * Tokens without an issuer come from builds that had only the user's own developer app.
+ */
+export function tokenMode(tokens: Pick<KrogerTokens, 'issuer'>, creds: KrogerCredentials | null): 'byo' | 'project' | null {
+  const issuer = tokens.issuer
+  if (issuer?.mode === 'project') return 'project'
+  if (!creds) return null
+  return !issuer || issuer.clientId === creds.clientId ? 'byo' : null
 }
 
 export interface OAuthDeps {

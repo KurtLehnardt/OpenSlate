@@ -52,6 +52,7 @@ describe('M3: Sign in with Kroger', () => {
     expect(body.code).toBe('AUTHCODE')
     expect(challengeFor(body.code_verifier)).toBe(q.get('code_challenge'))
     expect(mem.peek().tokens?.refreshToken).toBe('fake-refresh-token-bbbb')
+    expect(mem.peek().tokens?.issuer).toEqual({ mode: 'project', clientId: PROJECT_ID })
     expect(mem.peek().creds).toBeNull()
   })
 
@@ -84,12 +85,25 @@ describe('M3: Sign in with Kroger', () => {
     expect(mem.peek().creds).toEqual(own)
   })
 
-  it('replaces the saved BYO credentials only after the exchange succeeded', async () => {
+  it('removes the saved BYO credentials only after the tokens were saved', async () => {
     const mem = memoryStorage({ creds: own })
     const { result } = run({ mem })
     expect(await result).toEqual({ ok: true })
     expect(mem.peek().creds).toBeNull()
-    expect(mem.writes.slice(-2)).toEqual(['clearAll', 'tokens'])
+    expect(mem.writes.slice(-2)).toEqual(['tokens', 'clearCredentials'])
+    expect(mem.writes).not.toContain('clearAll')
+  })
+
+  it('keeps the saved BYO credentials (and their sign-in) when saving the new tokens fails', async () => {
+    const byoTokens = { accessToken: 'a', refreshToken: 'r', expiresAt: 1, issuer: { mode: 'byo', clientId: 'own-id' } } as const
+    const mem = memoryStorage({ creds: own, tokens: byoTokens })
+    mem.storage.saveTokens = async () => {
+      throw new KrogerHttpError('storage_not_ready')
+    }
+    const { result } = run({ mem })
+    expect(await result).toEqual({ ok: false, message: new KrogerHttpError('storage_not_ready').message })
+    expect(mem.peek()).toEqual({ creds: own, tokens: byoTokens })
+    expect(mem.writes).not.toContain('clearCredentials')
   })
 
   it('refuses an answer without a refresh token', async () => {
@@ -101,17 +115,32 @@ describe('M3: Sign in with Kroger', () => {
 })
 
 describe('which mode is connected', () => {
-  const tokens = { accessToken: 'a', refreshToken: 'r', expiresAt: 1 }
-  it('is BYO with saved credentials, Sign in with Kroger without, nothing without tokens', async () => {
-    expect(await connectionMode(memoryStorage({ creds: own, tokens }).storage)).toBe('byo')
-    expect(await connectionMode(memoryStorage({ tokens }).storage)).toBe('project')
+  const plain = { accessToken: 'a', refreshToken: 'r', expiresAt: 1 }
+  const project = { ...plain, issuer: { mode: 'project', clientId: PROJECT_ID } } as const
+  const byo = { ...plain, issuer: { mode: 'byo', clientId: 'own-id' } } as const
+
+  it('comes from the issuer saved with the tokens, not from whether credentials are on file', async () => {
+    expect(await connectionMode(memoryStorage({ creds: own, tokens: byo }).storage)).toBe('byo')
+    expect(await connectionMode(memoryStorage({ tokens: project }).storage)).toBe('project')
+    // Project tokens stay project tokens when BYO credentials are also on file.
+    expect(await connectionMode(memoryStorage({ creds: own, tokens: project }).storage)).toBe('project')
+    // BYO tokens without their credentials, or next to another app's, cannot be refreshed.
+    expect(await connectionMode(memoryStorage({ tokens: byo }).storage)).toBeNull()
+    expect(await connectionMode(memoryStorage({ creds: { clientId: 'other-id', clientSecret: 's' }, tokens: byo }).storage)).toBeNull()
     expect(await connectionMode(memoryStorage({ creds: own }).storage)).toBeNull()
   })
 
-  it('counts project tokens as connected only when this build has the token server', async () => {
-    expect(await isConnected(memoryStorage({ tokens }).storage, true)).toBe(true)
-    expect(await isConnected(memoryStorage({ tokens }).storage, false)).toBe(false)
-    expect(await isConnected(memoryStorage({ tokens }).storage)).toBe(false)
-    expect(await isConnected(memoryStorage({ creds: own, tokens }).storage, false)).toBe(true)
+  it('treats tokens saved before issuers existed as BYO, and only with credentials', async () => {
+    expect(await connectionMode(memoryStorage({ creds: own, tokens: plain }).storage)).toBe('byo')
+    expect(await connectionMode(memoryStorage({ tokens: plain }).storage)).toBeNull()
+  })
+
+  it('counts project tokens as connected only when this build has the token server for the same client id', async () => {
+    expect(await isConnected(memoryStorage({ tokens: project }).storage, { clientId: PROJECT_ID })).toBe(true)
+    expect(await isConnected(memoryStorage({ tokens: project }).storage, { clientId: 'another-project-id' })).toBe(false)
+    expect(await isConnected(memoryStorage({ tokens: project }).storage, null)).toBe(false)
+    expect(await isConnected(memoryStorage({ tokens: project }).storage)).toBe(false)
+    expect(await isConnected(memoryStorage({ creds: own, tokens: byo }).storage, null)).toBe(true)
+    expect(await isConnected(memoryStorage({ tokens: byo }).storage, { clientId: PROJECT_ID })).toBe(false)
   })
 })

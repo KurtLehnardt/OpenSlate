@@ -15,7 +15,7 @@
 import { brokerRefresh } from './broker'
 import { KrogerHttpError, codeForStatus, hardenedFetch, parseJson, type KrogerFetch } from './http'
 import { parseProducts, type KrogerProduct } from './match'
-import { KROGER_API_ORIGIN, clientCredentialsToken, refreshTokens, type KrogerCredentials, type KrogerTokens } from './oauth'
+import { KROGER_API_ORIGIN, clientCredentialsToken, refreshTokens, tokenMode, type KrogerCredentials, type KrogerTokens, type TokenIssuer } from './oauth'
 import type { KrogerStorage } from './storage'
 
 export const REFRESH_MARGIN_MS = 60_000
@@ -46,8 +46,11 @@ export interface ClientDeps {
   now?: () => number
   timeoutMs?: number
   refreshTimeoutMs?: number
-  /** The token server for "Sign in with Kroger" mode, with a fetch limited to its origin. Absent when the build has none. */
-  broker?: { fetchImpl: KrogerFetch; origin: string } | null
+  /**
+   * The token server for "Sign in with Kroger" mode, with a fetch pinned to its token route and the
+   * project client id it serves. Absent when the build has none.
+   */
+  broker?: { fetchImpl: KrogerFetch; origin: string; clientId: string } | null
 }
 
 export interface KrogerClient {
@@ -106,10 +109,25 @@ export function createKrogerClient(deps: ClientDeps): KrogerClient {
     return creds
   }
 
-  /** Saved credentials mean the user's own developer app; none means "Sign in with Kroger", which needs the token server. */
+  /** True when project tokens from this issuer can be refreshed by this build's token server. */
+  function brokerServes(issuer: TokenIssuer | undefined): boolean {
+    return !!deps.broker && issuer?.mode === 'project' && issuer.clientId === deps.broker.clientId
+  }
+
+  /**
+   * The mode comes from the issuer saved with the tokens (oauth.ts, tokenMode), not from whether
+   * credentials are on file. Before any sign-in, saved credentials allow the app level searches.
+   */
   async function mode(): Promise<'byo' | 'project'> {
-    if (await deps.storage.getCredentials()) return 'byo'
-    if (deps.broker) return 'project'
+    const tokens = await deps.storage.getTokens()
+    const creds = await deps.storage.getCredentials()
+    if (!tokens) {
+      if (creds) return 'byo'
+      throw new KrogerHttpError('not_connected')
+    }
+    const m = tokenMode(tokens, creds)
+    if (m === 'byo') return 'byo'
+    if (m === 'project' && brokerServes(tokens.issuer)) return 'project'
     throw new KrogerHttpError('not_connected')
   }
 
@@ -128,13 +146,18 @@ export function createKrogerClient(deps: ClientDeps): KrogerClient {
       const broker = deps.broker ?? null
       const used = current.refreshToken ?? ''
       const timeoutMs = deps.refreshTimeoutMs ?? REFRESH_TIMEOUT_MS
-      // The user's own developer app refreshes at Kroger with its credentials; "Sign in with Kroger" through the token server.
-      const call = creds
-        ? () => refreshTokens(used, creds, { fetchImpl: deps.fetchImpl, now, timeoutMs })
-        : broker
-          ? () => brokerRefresh(used, { fetchImpl: broker.fetchImpl, origin: broker.origin, now, timeoutMs })
-          : null
-      if (!call) throw new KrogerHttpError('not_connected')
+      // Only the issuer refreshes: the user's own developer app at Kroger with its own credentials,
+      // "Sign in with Kroger" through the token server. Never one with the other's.
+      const m = tokenMode(current, creds)
+      const issuer: TokenIssuer | null =
+        m === 'byo' && creds ? { mode: 'byo', clientId: creds.clientId } : m === 'project' && brokerServes(current.issuer) && current.issuer ? current.issuer : null
+      const call =
+        issuer?.mode === 'byo' && creds
+          ? () => refreshTokens(used, creds, { fetchImpl: deps.fetchImpl, now, timeoutMs })
+          : issuer?.mode === 'project' && broker
+            ? () => brokerRefresh(used, { fetchImpl: broker.fetchImpl, origin: broker.origin, now, timeoutMs })
+            : null
+      if (!call || !issuer) throw new KrogerHttpError('not_connected')
       // Kroger kills the old refresh token on use, so be sure the new one can be written before spending it.
       await deps.storage.ensureWritable()
       try {
@@ -142,7 +165,7 @@ export function createKrogerClient(deps: ClientDeps): KrogerClient {
         // RFC 6749 section 6: when the answer has no new refresh token, the old one stays valid.
         const refreshToken = next.refreshToken ?? used
         if (refreshToken === '') throw new KrogerHttpError('bad_response')
-        const saved = { ...next, refreshToken }
+        const saved = { ...next, refreshToken, issuer }
         // The user may have disconnected, saved new credentials, turned Labs off with removal or erased
         // all data while Kroger was answering. The storage saves only while the refresh token on file is
         // still the one that was used (checked right before the write); otherwise the result is dropped,

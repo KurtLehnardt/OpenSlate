@@ -47,6 +47,34 @@ describe('Kroger secure storage', () => {
     expect(await keychainStorage.getTokens()).toEqual({ accessToken: 'a', refreshToken: 'r', expiresAt: 123456 })
   })
 
+  it('saves the issuer next to the tokens, this device only, and reads it back', async () => {
+    await keychainStorage.saveTokens({ accessToken: 'a', refreshToken: 'r', expiresAt: 123456, issuer: { mode: 'project', clientId: 'proj-1' } })
+    expect(await keychainStorage.getTokens()).toEqual({ accessToken: 'a', refreshToken: 'r', expiresAt: 123456, issuer: { mode: 'project', clientId: 'proj-1' } })
+    expect(secure.options.get(SECURE_KEYS.krogerTokenIssuer)).toEqual({ keychainAccessible: 'WHEN_UNLOCKED_THIS_DEVICE_ONLY' })
+    // Tokens saved without an issuer do not inherit an old one.
+    await keychainStorage.saveTokens({ accessToken: 'a2', refreshToken: 'r2', expiresAt: 1 })
+    expect(await keychainStorage.getTokens()).toEqual({ accessToken: 'a2', refreshToken: 'r2', expiresAt: 1 })
+    expect(secure.store.has(SECURE_KEYS.krogerTokenIssuer)).toBe(false)
+  })
+
+  it('ignores an issuer it did not write', async () => {
+    for (const raw of ['nope', '{"mode":"other","clientId":"x"}', '{"mode":"byo"}', '{"mode":"byo","clientId":""}', '[]']) {
+      await keychainStorage.saveTokens({ accessToken: 'a', refreshToken: 'r', expiresAt: 1 })
+      secure.store.set(SECURE_KEYS.krogerTokenIssuer, raw)
+      expect((await keychainStorage.getTokens())?.issuer).toBeUndefined()
+    }
+  })
+
+  it('clearTokens removes the issuer with the tokens; clearCredentials keeps the tokens', async () => {
+    await keychainStorage.saveCredentials({ clientId: 'id-1', clientSecret: 'secret-1' })
+    await keychainStorage.saveTokens({ accessToken: 'a', refreshToken: 'r', expiresAt: 1, issuer: { mode: 'project', clientId: 'proj-1' } })
+    await keychainStorage.clearCredentials()
+    expect(await keychainStorage.getCredentials()).toBeNull()
+    expect((await keychainStorage.getTokens())?.issuer).toEqual({ mode: 'project', clientId: 'proj-1' })
+    await keychainStorage.clearTokens()
+    expect(secure.store.size).toBe(0)
+  })
+
   it('says not connected when a part is missing or the expiry is not a number', async () => {
     expect(await keychainStorage.getTokens()).toBeNull()
     secure.store.set(SECURE_KEYS.krogerAccessToken, 'a')

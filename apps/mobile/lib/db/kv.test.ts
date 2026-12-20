@@ -238,6 +238,7 @@ describe('kv', () => {
       secure.store.set(SECURE_KEYS.krogerClientId, 'id')
       secure.store.set(SECURE_KEYS.krogerClientSecret, 'secret')
       secure.store.set(SECURE_KEYS.krogerRefreshToken, 'rt')
+      secure.store.set(SECURE_KEYS.krogerTokenIssuer, '{"mode":"project","clientId":"p"}')
       await expect(assertSecureReady(db)).resolves.toBeUndefined()
       expect(await kvGet(db, KV_KEYS.secureResetDone)).toBe('1')
       // The user's own sign-in is kept.

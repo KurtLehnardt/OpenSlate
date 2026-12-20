@@ -68,6 +68,11 @@ export const SECURE_KEYS = {
   krogerRefreshToken: 'openslate.kroger_refresh_token',
   /** When the access token expires: epoch milliseconds, decimal. */
   krogerExpiresAt: 'openslate.kroger_expires_at',
+  /**
+   * Which Kroger app issued the tokens: JSON {"mode":"byo"|"project","clientId":"..."}
+   * (lib/grocery/kroger/storage.ts). Decides which way the tokens are refreshed.
+   */
+  krogerTokenIssuer: 'openslate.kroger_token_issuer',
 } as const
 
 /**
@@ -81,6 +86,7 @@ const KROGER_SECURE_KEYS = [
   SECURE_KEYS.krogerAccessToken,
   SECURE_KEYS.krogerRefreshToken,
   SECURE_KEYS.krogerExpiresAt,
+  SECURE_KEYS.krogerTokenIssuer,
 ] as const
 
 export type SecureKey = (typeof SECURE_KEYS)[keyof typeof SECURE_KEYS]

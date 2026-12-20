@@ -49,6 +49,7 @@ export function memoryStorage(initial?: { creds?: KrogerCredentials; tokens?: Kr
       return true
     },
     clearTokens: async () => void ((tokens = null), writes.push('clearTokens')),
+    clearCredentials: async () => void ((creds = null), writes.push('clearCredentials')),
     clearAll: async () => void ((tokens = null), (creds = null), writes.push('clearAll')),
   }
   return { storage, writes, peek: () => ({ creds, tokens }) }

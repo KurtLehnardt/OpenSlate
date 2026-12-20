@@ -99,7 +99,7 @@ export default function KrogerSendScreen() {
       void (async () => {
         const d = await getDb()
         const labsOn = await isKrogerLabsOn(d)
-        const connected = await isConnected(krogerStorage, krogerProjectApp !== null)
+        const connected = await isConnected(krogerStorage, krogerProjectApp)
         const store = await getSavedStore(d)
         const decision = decideEntry({ labsOn, listType: list?.list_type ?? undefined, connected, storeChosen: store !== null })
         if (!current) return

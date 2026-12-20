@@ -11,14 +11,16 @@ import { memoryStorage, scriptedFetch } from './testing/fake-fetch'
 
 const NOW = 10_000_000
 const ORIGIN = 'https://broker.example.test'
-const fresh = { accessToken: 'AT-1', refreshToken: 'RT-1', expiresAt: NOW + 20 * 60_000 }
+const PROJECT_ID = 'openslate-project-client-id'
+const PROJECT = { mode: 'project', clientId: PROJECT_ID } as const
+const fresh = { accessToken: 'AT-1', refreshToken: 'RT-1', expiresAt: NOW + 20 * 60_000, issuer: PROJECT }
 const stale = { ...fresh, expiresAt: NOW + 30_000 }
 
 function setup(kroger: Parameters<typeof scriptedFetch>[0], broker: Parameters<typeof scriptedFetch>[0], tokens = fresh) {
   const k = scriptedFetch(kroger)
   const b = scriptedFetch(broker)
   const mem = memoryStorage({ tokens })
-  const client = createKrogerClient({ fetchImpl: k.fetchImpl, storage: mem.storage, now: () => NOW, broker: { fetchImpl: b.fetchImpl, origin: ORIGIN } })
+  const client = createKrogerClient({ fetchImpl: k.fetchImpl, storage: mem.storage, now: () => NOW, broker: { fetchImpl: b.fetchImpl, origin: ORIGIN, clientId: PROJECT_ID } })
   return { k, b, mem, client }
 }
 
@@ -135,7 +137,7 @@ describe('M4: refresh goes through the token server and keeps the PR #263 rules'
         throw new Error('locked')
       },
     })
-    const client = createKrogerClient({ fetchImpl: k.fetchImpl, storage: mem.storage, now: () => NOW, broker: { fetchImpl: b.fetchImpl, origin: ORIGIN } })
+    const client = createKrogerClient({ fetchImpl: k.fetchImpl, storage: mem.storage, now: () => NOW, broker: { fetchImpl: b.fetchImpl, origin: ORIGIN, clientId: PROJECT_ID } })
     await expect(client.addToCart([{ upc: '0001111041700', quantity: 1 }], 'PICKUP')).rejects.toBeTruthy()
     expect(b.calls).toHaveLength(0)
   })
@@ -150,8 +152,8 @@ describe('BYO mode is unchanged when a token server is also configured', () => {
       { status: 204 },
     ])
     const b = scriptedFetch([])
-    const mem = memoryStorage({ creds: { clientId: 'own-id', clientSecret: 'own-secret' }, tokens: stale })
-    const client = createKrogerClient({ fetchImpl: k.fetchImpl, storage: mem.storage, now: () => NOW, broker: { fetchImpl: b.fetchImpl, origin: ORIGIN } })
+    const mem = memoryStorage({ creds: { clientId: 'own-id', clientSecret: 'own-secret' }, tokens: { ...stale, issuer: { mode: 'byo', clientId: 'own-id' } } })
+    const client = createKrogerClient({ fetchImpl: k.fetchImpl, storage: mem.storage, now: () => NOW, broker: { fetchImpl: b.fetchImpl, origin: ORIGIN, clientId: PROJECT_ID } })
     await client.searchProducts('milk', '01400376')
     await client.addToCart([{ upc: '0001111041700', quantity: 1 }], 'PICKUP')
     expect(k.calls[0].url).toBe('https://api.kroger.com/v1/connect/oauth2/token')
@@ -162,8 +164,74 @@ describe('BYO mode is unchanged when a token server is also configured', () => {
 
   it('keeps the BYO 429 message', async () => {
     const k = scriptedFetch([{ status: 200, body: { access_token: 'fake-app-token-eeee', expires_in: 1800 } }, { status: 429 }])
-    const mem = memoryStorage({ creds: { clientId: 'own-id', clientSecret: 'own-secret' }, tokens: fresh })
-    const client = createKrogerClient({ fetchImpl: k.fetchImpl, storage: mem.storage, now: () => NOW, broker: { fetchImpl: scriptedFetch([]).fetchImpl, origin: ORIGIN } })
+    const mem = memoryStorage({ creds: { clientId: 'own-id', clientSecret: 'own-secret' }, tokens: { ...fresh, issuer: { mode: 'byo', clientId: 'own-id' } } })
+    const client = createKrogerClient({ fetchImpl: k.fetchImpl, storage: mem.storage, now: () => NOW, broker: { fetchImpl: scriptedFetch([]).fetchImpl, origin: ORIGIN, clientId: PROJECT_ID } })
     await expect(client.searchProducts('milk', '01400376')).rejects.toMatchObject({ code: 'rate_limited' })
+  })
+})
+
+describe('the issuer saved with the tokens decides how they are refreshed', () => {
+  const own = { clientId: 'own-id', clientSecret: 'own-secret' }
+  const make = (tokens: Parameters<typeof memoryStorage>[0], kroger: Parameters<typeof scriptedFetch>[0], broker: Parameters<typeof scriptedFetch>[0], brokerId = PROJECT_ID) => {
+    const k = scriptedFetch(kroger)
+    const b = scriptedFetch(broker)
+    const mem = memoryStorage(tokens)
+    const client = createKrogerClient({ fetchImpl: k.fetchImpl, storage: mem.storage, now: () => NOW, broker: { fetchImpl: b.fetchImpl, origin: ORIGIN, clientId: brokerId } })
+    return { k, b, mem, client }
+  }
+
+  it('never refreshes a project token with BYO credentials that happen to be on file', async () => {
+    const { k, b, mem, client } = make({ creds: own, tokens: stale }, [{ status: 204 }], [{ status: 200, body: REFRESHED_TOKEN_RESPONSE }])
+    await client.addToCart([{ upc: '0001111041700', quantity: 1 }], 'PICKUP')
+    expect(b.calls).toHaveLength(1)
+    // Kroger saw only the cart add, never a token request with the user's own credentials.
+    expect(k.calls.map((c) => c.url)).toEqual(['https://api.kroger.com/v1/cart/add'])
+    expect(mem.peek().tokens).toMatchObject({ refreshToken: 'fake-refresh-token-dddd', issuer: PROJECT })
+  })
+
+  it('uses the user token, not an app token, for searches with project tokens even when BYO credentials are on file', async () => {
+    const { k, b, client } = make({ creds: own, tokens: fresh }, [{ status: 200, body: PRODUCTS_RESPONSE }], [])
+    await client.searchProducts('milk', '01400376')
+    expect(k.calls).toHaveLength(1)
+    expect(k.calls[0].init.headers.Authorization).toBe('Bearer AT-1')
+    expect(b.calls).toHaveLength(0)
+  })
+
+  it('never refreshes a BYO token through the token server, even when its credentials are gone', async () => {
+    const byo = { ...stale, issuer: { mode: 'byo', clientId: 'own-id' } } as const
+    const { k, b, client } = make({ tokens: byo }, [], [])
+    await expect(client.addToCart([{ upc: '0001111041700', quantity: 1 }], 'PICKUP')).rejects.toMatchObject({ code: 'not_connected' })
+    expect(b.calls).toHaveLength(0)
+    expect(k.calls).toHaveLength(0)
+  })
+
+  it('never refreshes a BYO token with the credentials of another developer app', async () => {
+    const byo = { ...stale, issuer: { mode: 'byo', clientId: 'old-app-id' } } as const
+    const { k, b, client } = make({ creds: own, tokens: byo }, [], [])
+    await expect(client.addToCart([{ upc: '0001111041700', quantity: 1 }], 'PICKUP')).rejects.toMatchObject({ code: 'not_connected' })
+    expect(b.calls).toHaveLength(0)
+    expect(k.calls).toHaveLength(0)
+  })
+
+  it('never sends a project token of another client id to this build\'s token server', async () => {
+    const { k, b, client } = make({ tokens: stale }, [], [], 'a-different-project-id')
+    await expect(client.addToCart([{ upc: '0001111041700', quantity: 1 }], 'PICKUP')).rejects.toMatchObject({ code: 'not_connected' })
+    expect(b.calls).toHaveLength(0)
+    expect(k.calls).toHaveLength(0)
+  })
+
+  it('refreshes a BYO token saved before issuers existed with its credentials, and records the issuer', async () => {
+    const legacy = { accessToken: 'AT-1', refreshToken: 'RT-1', expiresAt: NOW + 30_000 }
+    const { k, b, mem, client } = make({ creds: own, tokens: legacy }, [{ status: 200, body: REFRESHED_TOKEN_RESPONSE }, { status: 204 }], [])
+    await client.addToCart([{ upc: '0001111041700', quantity: 1 }], 'PICKUP')
+    expect(k.calls[0].url).toBe('https://api.kroger.com/v1/connect/oauth2/token')
+    expect(b.calls).toHaveLength(0)
+    expect(mem.peek().tokens?.issuer).toEqual({ mode: 'byo', clientId: 'own-id' })
+  })
+
+  it('keeps the project issuer on a refreshed token', async () => {
+    const { mem, client } = make({ tokens: stale }, [{ status: 204 }], [{ status: 200, body: REFRESHED_TOKEN_RESPONSE }])
+    await client.addToCart([{ upc: '0001111041700', quantity: 1 }], 'PICKUP')
+    expect(mem.peek().tokens?.issuer).toEqual(PROJECT)
   })
 })

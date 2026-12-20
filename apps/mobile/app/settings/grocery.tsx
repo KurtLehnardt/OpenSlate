@@ -54,7 +54,7 @@ export default function GrocerySettingsScreen() {
     const saved = await getSavedStore(d)
     setStore(saved)
     setHasDetails(await hasKrogerDetails(krogerStorage, saved))
-    setConnected(await isConnected(krogerStorage, krogerProjectApp !== null))
+    setConnected(await isConnected(krogerStorage, krogerProjectApp))
     setMode(await connectionMode(krogerStorage))
     setHasCredentials((await krogerStorage.getCredentials()) !== null)
   }, [])
@@ -97,9 +97,10 @@ export default function GrocerySettingsScreen() {
       if (!v.ok) return setMessage(v.message)
       setBusy('save')
       try {
-        await krogerStorage.saveCredentials(v.value)
-        // New credentials mean the old sign-in no longer matches.
+        // New credentials mean the old sign-in no longer matches. It goes first, so a sign-in of another
+        // app (the project's, or an earlier developer app) is never left next to these credentials.
         await krogerStorage.clearTokens()
+        await krogerStorage.saveCredentials(v.value)
         resetKrogerClient()
         setClientId('')
         setClientSecret('')
