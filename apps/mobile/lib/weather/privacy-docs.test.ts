@@ -33,9 +33,40 @@ describe('R18 privacy documents cover the weather feature', () => {
     expect(policy).toMatch(/never in the background/)
   })
 
+  it('names both automatic refreshes (calendar subscriptions and weather) in the short version and the network list', () => {
+    expect(policy).toMatch(/with two exceptions: a calendar you subscribe to and, if you turn on Weather, the weather forecast/)
+    expect(policy).not.toMatch(/with one exception/)
+    expect(policy).toMatch(/except two that the app also repeats by itself while it is open: a calendar you subscribed to \(item 6\), and, if you turned Weather on, the forecast \(item 8\)/)
+  })
+
+  it('numbers the network list 1 to 8 once each, and the checklist points at the right items', () => {
+    const list = policy.slice(policy.indexOf('### What the app sends over the network'), policy.indexOf('That is the complete list.'))
+    const nums = [...list.matchAll(/^(\d+)\. \*\*/gm)].map((m) => Number(m[1]))
+    expect(nums).toEqual([1, 2, 3, 4, 5, 6, 7, 8])
+    expect(list).toMatch(/^6\. \*\*Subscribe to a calendar/m)
+    expect(list).toMatch(/^7\. \*\*Kroger/m)
+    expect(list).toMatch(/^8\. \*\*Weather/m)
+    expect(policy).toMatch(/- \[x\] Kroger[^\n]*\(item 7\)/)
+    expect(policy).toMatch(/- \[x\] Weather[^\n]*\(item 8\)/)
+    expect(policy).toMatch(/- \[x\] Calendar subscriptions[^\n]*item 6/)
+  })
+
+  it('says a failed try counts and when it is tried again, so "at most once an hour" is true on failures', () => {
+    expect(policy).toMatch(/A try that fails counts as the hour's try/)
+    expect(policy).toMatch(/unless you pull down on the forecast, tap Try again, or change the place or unit/)
+    expect(read('apps/mobile/store/data-safety.md')).toMatch(/a failed try counts/)
+  })
+
+  it('says iOS may keep a temporary copy if it ignores no-store', () => {
+    expect(policy).toMatch(/Cache-Control: no-store/)
+    expect(policy).toMatch(/if iOS does not honour that, it may keep a temporary copy/)
+    expect(read('apps/mobile/store/data-safety.md')).toMatch(/may keep a temporary copy/)
+  })
+
   it('credits Open-Meteo under CC BY 4.0', () => {
     expect(policy).toMatch(/Weather data by Open-Meteo\.com/)
     expect(policy).toMatch(/CC BY 4\.0/)
+    expect(policy).toMatch(/Weather data by Open-Meteo\.com \(CC BY 4\.0\)", say that the data was changed/)
   })
 
   it('has a change history row and no longer lists weather as not in this version', () => {
