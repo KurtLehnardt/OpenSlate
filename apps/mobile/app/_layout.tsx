@@ -185,6 +185,7 @@ function RootLayoutInner() {
             name="event/[id]"
             options={{ presentation: 'modal', title: 'Event' }}
           />
+          <Stack.Screen name="event/import" options={{ title: 'Import events' }} />
           <Stack.Screen
             name="event/external"
             options={{ title: 'Calendar event' }}

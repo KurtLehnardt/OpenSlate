@@ -1,0 +1,585 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  ActivityIndicator, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View,
+} from 'react-native'
+import { SafeAreaView } from 'react-native-safe-area-context'
+import { Stack, useRouter } from 'expo-router'
+import { useQueryClient } from '@tanstack/react-query'
+import { usePresented } from '../../hooks/usePresented'
+import { useHousehold } from '../../contexts/HouseholdContext'
+import { useCalendarTargets } from '../../hooks/useDeviceCalendars'
+import { MIN_TAP_TARGET, spacing, useAppTheme, type Palette } from '../../theme'
+import { useContentStyle } from '../../components/layout/ScreenContainer'
+import EventForm from '../../components/events/EventForm'
+import { ReviewRow } from '../../components/event-import/ReviewRow'
+import { openAppSettings } from '../../components/recipes/importPhoto'
+import { pdfReadingAvailable, pickPdfText, pickPhotoText, type PickedText } from '../../components/event-import/pickers'
+import { getRepos } from '../../lib/db/client'
+import { householdTodayKey } from '../../lib/dates'
+import { createEvent, deleteEvent, eventFieldsFromForm } from '../../lib/event-series'
+import { expandEventRows } from '../../lib/recurrence'
+import { LOCAL_TARGET } from '../../lib/external-calendar/device/constants'
+import { createDeviceEvent, deleteDeviceEvent, type DeviceEventInput } from '../../lib/external-calendar/device/write'
+import { targetLabel } from '../../lib/external-calendar/device/targets'
+import { parseWallClock } from '../../lib/wallclock'
+import { toggleMemberId } from '../../lib/member-assign'
+import { addDays } from '../../lib/event-import/dates'
+import { parseEvents } from '../../lib/event-import/parse'
+import { addBatch, undoBatch, type AddDeps, type CreatedRef } from '../../lib/event-import/add-batch'
+import {
+  addLabel, existingKeys, itemsFromCandidates, selectedItems, setAllChecked, toggleItem, updateItemValues,
+  type ReviewItem, type ReviewValues,
+} from '../../lib/event-import/review'
+import type { SkippedLine } from '../../lib/event-import/types'
+import type { PhotoSource } from '../../lib/recipe-import/photo-flow'
+
+type Phase = 'source' | 'review' | 'added'
+
+const MAX_SKIPPED_SHOWN = 8
+
+/**
+ * Import events (Calendar "+" menu). The text of a photo, a PDF or a paste is
+ * found by the pure parser in lib/event-import, shown for review, and only the
+ * ticked events are saved when the person taps Add. Everything happens on the
+ * device: photos are read with Apple Vision, a PDF with PDFKit, and nothing is
+ * sent anywhere. Photos are not kept.
+ */
+export default function ImportEventsScreen() {
+  const router = useRouter()
+  const queryClient = useQueryClient()
+  const { household, members, timezone } = useHousehold()
+  const { accent, colors } = useAppTheme()
+  const styles = useMemo(() => makeStyles(colors), [colors])
+  const contentStyle = useContentStyle('form')
+  const { targets, defaultId } = useCalendarTargets()
+
+  const [phase, setPhase] = useState<Phase>('source')
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState<string | null>(null)
+  const [cameraDenied, setCameraDenied] = useState(false)
+  const [items, setItems] = useState<ReviewItem[]>([])
+  const [skipped, setSkipped] = useState<SkippedLine[]>([])
+  const [existing, setExisting] = useState<Set<string>>(new Set())
+  const [memberIds, setMemberIds] = useState<string[]>([])
+  const [calendarId, setCalendarId] = useState<string | null>(null)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [created, setCreated] = useState<CreatedRef[]>([])
+  const [outcome, setOutcome] = useState<string | null>(null)
+  const editorVisible = usePresented(editingId !== null)
+
+  const mounted = useRef(true)
+  const running = useRef(false)
+  useEffect(
+    () => () => {
+      mounted.current = false
+    },
+    []
+  )
+
+  const chosenCalendar = calendarId ?? defaultId
+  const tz = timezone ?? null
+  const pdfOk = pdfReadingAvailable()
+
+  // ---- Reading a source ----
+
+  const append = useCallback((incoming: string) => {
+    setText((prev) => (prev.trim() === '' ? incoming : `${prev.trimEnd()}\n\n${incoming}`))
+    setMessage('Check the text below against your document and fix any mistakes, then tap Find events.')
+  }, [])
+
+  const handlePicked = useCallback(
+    (r: PickedText) => {
+      if (!mounted.current) return
+      if (r.kind === 'text') append(r.text)
+      else if (r.kind !== 'cancelled') {
+        setMessage(r.message)
+        setCameraDenied(r.kind === 'denied')
+      }
+    },
+    [append]
+  )
+
+  const read = useCallback(
+    async (pick: () => Promise<PickedText>) => {
+      if (running.current) return
+      running.current = true
+      setBusy(true)
+      setMessage(null)
+      setCameraDenied(false)
+      try {
+        handlePicked(await pick())
+      } finally {
+        running.current = false
+        if (mounted.current) setBusy(false)
+      }
+    },
+    [handlePicked]
+  )
+
+  const readPhoto = (source: PhotoSource) => void read(() => pickPhotoText(source))
+  const readPdf = () => void read(pickPdfText)
+
+  // ---- Finding events ----
+
+  const findEvents = useCallback(async () => {
+    if (running.current || text.trim() === '' || !household?.id) return
+    running.current = true
+    setBusy(true)
+    try {
+      const today = householdTodayKey(tz)
+      const parsed = parseEvents(text, today)
+      let keys = new Set<string>()
+      if (parsed.candidates.length > 0) {
+        try {
+          const first = parsed.candidates.reduce((a, c) => (c.date < a ? c.date : a), parsed.candidates[0].date)
+          const last = parsed.candidates.reduce((a, c) => ((c.endDate ?? c.date) > a ? c.endDate ?? c.date : a), parsed.candidates[0].date)
+          const start = `${first}T00:00:00`
+          const end = `${addDays(last, 1)}T00:00:00`
+          const rows = await (await getRepos()).events.listRange(household.id, start, end)
+          keys = existingKeys(expandEventRows(rows, start, end))
+        } catch {
+          // Without the check every event is simply ticked; nothing is lost.
+        }
+      }
+      if (!mounted.current) return
+      setExisting(keys)
+      setItems(itemsFromCandidates(parsed.candidates, keys))
+      setSkipped(parsed.skipped)
+      setPhase('review')
+    } finally {
+      running.current = false
+      if (mounted.current) setBusy(false)
+    }
+  }, [text, household?.id, tz])
+
+  // ---- Reviewing ----
+
+  const onToggle = useCallback((id: string) => setItems((prev) => toggleItem(prev, id)), [])
+  const onTitle = useCallback(
+    (id: string, title: string) =>
+      setItems((prev) => {
+        const it = prev.find((p) => p.id === id)
+        return it ? updateItemValues(prev, id, { ...it.values, title }, existing) : prev
+      }),
+    [existing]
+  )
+  const onFormSave = useCallback(
+    (values: Record<string, unknown>) => {
+      if (editingId === null) return
+      const id = editingId
+      setItems((prev) => updateItemValues(prev, id, values as unknown as ReviewValues, existing))
+      setEditingId(null)
+    },
+    [editingId, existing]
+  )
+
+  const selected = selectedItems(items)
+  const editing = items.find((i) => i.id === editingId) ?? null
+
+  // ---- Adding and undoing ----
+
+  const deps = useMemo<AddDeps>(
+    () => ({
+      createLocal: async (values) => {
+        if (!household?.id) throw new Error('No household')
+        return createEvent(await getRepos(), household.id, eventFieldsFromForm(values as unknown as Record<string, unknown>))
+      },
+      createDevice: async (calendarId, values) => {
+        if (!tz) throw new Error('The household time zone is not known yet.')
+        return createDeviceEvent(calendarId, values as unknown as DeviceEventInput, tz)
+      },
+      deleteLocal: async (id) => deleteEvent(await getRepos(), { id }),
+      deleteDevice: async (calendarId, id, startTime, allDay) => {
+        if (!tz) throw new Error('The household time zone is not known yet.')
+        const [y, m, d] = startTime.slice(0, 10).split('-').map(Number)
+        const start = allDay ? new Date(y, m - 1, d, 0, 0, 0) : parseWallClock(startTime, tz)
+        await deleteDeviceEvent({
+          ref: { eventId: id, start: start.toISOString() },
+          original: { recurring: false, readOnly: false, calendarId },
+        })
+      },
+    }),
+    [household?.id, tz]
+  )
+
+  const refreshCalendar = useCallback(async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['events', household?.id] }),
+      queryClient.invalidateQueries({ queryKey: ['external-events'] }),
+    ])
+  }, [queryClient, household?.id])
+
+  const add = useCallback(async () => {
+    if (running.current || selected.length === 0) return
+    running.current = true
+    setBusy(true)
+    try {
+      const result = await addBatch(items, { calendarId: chosenCalendar, localTarget: LOCAL_TARGET, memberIds }, deps)
+      await refreshCalendar()
+      if (!mounted.current) return
+      setCreated(result.created)
+      const added = result.created.length
+      const failed = result.failed.length
+      setOutcome(
+        `Added ${added} ${added === 1 ? 'event' : 'events'}.` +
+          (failed > 0 ? ` ${failed} could not be added: ${result.failed.map((f) => `${f.title} (${f.message})`).join('; ')}` : '')
+      )
+      setPhase('added')
+    } finally {
+      running.current = false
+      if (mounted.current) setBusy(false)
+    }
+  }, [items, selected.length, chosenCalendar, memberIds, deps, refreshCalendar])
+
+  const undo = useCallback(async () => {
+    if (running.current || created.length === 0) return
+    running.current = true
+    setBusy(true)
+    try {
+      const r = await undoBatch(created, deps)
+      await refreshCalendar()
+      if (!mounted.current) return
+      setCreated([])
+      setOutcome(
+        `Removed ${r.removed} ${r.removed === 1 ? 'event' : 'events'}.` +
+          (r.failed > 0 ? ` ${r.failed} could not be removed. Delete them from the calendar.` : '')
+      )
+    } finally {
+      running.current = false
+      if (mounted.current) setBusy(false)
+    }
+  }, [created, deps, refreshCalendar])
+
+  const pickButton = (label: string, a11y: string, onPress: () => void, disabled = false) => (
+    <TouchableOpacity
+      key={label}
+      style={[styles.sourceButton, { borderColor: accent }, (busy || disabled) && styles.disabled]}
+      onPress={onPress}
+      disabled={busy || disabled}
+      accessibilityRole="button"
+      accessibilityLabel={a11y}
+      accessibilityState={{ disabled: busy || disabled }}
+    >
+      <Text style={[styles.sourceButtonText, { color: accent }]}>{label}</Text>
+    </TouchableOpacity>
+  )
+
+  // ---- Screens ----
+
+  const header = <Stack.Screen options={{ title: 'Import events' }} />
+
+  if (phase === 'source') {
+    const canFind = text.trim() !== '' && !busy
+    return (
+      <View style={styles.container}>
+        {header}
+        <ScrollView contentContainerStyle={[contentStyle, styles.content]} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
+          <Text style={styles.help}>
+            Choose a photo or a PDF of a school calendar, a team schedule or an invitation, or paste an email. The iPad reads
+            it on this device: nothing is uploaded and photos are not kept. You check every event before anything is added.
+          </Text>
+          <View style={styles.buttons}>
+            {pickButton('Take photo', 'Take a photo of the document', () => readPhoto('camera'))}
+            {pickButton('Choose photo', 'Choose a photo from your library', () => readPhoto('library'))}
+            {pickButton('Choose PDF', 'Choose a PDF file', readPdf, !pdfOk)}
+          </View>
+          {!pdfOk ? <Text style={styles.small}>Reading a PDF needs the latest version of the app.</Text> : null}
+          {busy ? (
+            <View style={styles.busyRow} accessibilityLiveRegion="polite">
+              <ActivityIndicator color={accent} />
+              <Text style={styles.small}>Reading on this iPad...</Text>
+            </View>
+          ) : null}
+          {message ? (
+            <View accessibilityLiveRegion="polite">
+              <Text style={styles.message}>{message}</Text>
+              {cameraDenied ? (
+                <TouchableOpacity
+                  style={[styles.sourceButton, { borderColor: accent }]}
+                  onPress={() => void openAppSettings()}
+                  accessibilityRole="button"
+                  accessibilityLabel="Open Settings to allow the camera"
+                >
+                  <Text style={[styles.sourceButtonText, { color: accent }]}>Open Settings</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ) : null}
+          <Text style={styles.label}>Text to read (paste here)</Text>
+          <TextInput
+            style={styles.textBox}
+            value={text}
+            onChangeText={setText}
+            multiline
+            textAlignVertical="top"
+            placeholder="Paste an email, a schedule or a list of dates"
+            placeholderTextColor={colors.placeholder}
+            accessibilityLabel="Text to read for events"
+            autoCorrect={false}
+          />
+          <Text style={styles.small}>
+            Works best on lines such as "Mar 5 Picture Day" or a date followed by its events. Times with no morning or evening marker are skipped unless they use 24 hours, like 16:30. Month grids, tables and
+            handwriting are read poorly: fix the text above before you continue.
+          </Text>
+          <TouchableOpacity
+            style={[styles.primary, { backgroundColor: canFind ? accent : colors.surfaceSecondary }]}
+            onPress={() => void findEvents()}
+            disabled={!canFind}
+            accessibilityRole="button"
+            accessibilityLabel="Find events in the text"
+            accessibilityState={{ disabled: !canFind }}
+          >
+            <Text style={[styles.primaryText, { color: canFind ? colors.textOnAccent : colors.textDisabled }]}>Find events</Text>
+          </TouchableOpacity>
+        </ScrollView>
+      </View>
+    )
+  }
+
+  if (phase === 'added') {
+    return (
+      <View style={styles.container}>
+        {header}
+        <ScrollView contentContainerStyle={[contentStyle, styles.content]}>
+          <Text style={styles.heading} accessibilityLiveRegion="polite">
+            {outcome}
+          </Text>
+          <View style={styles.buttons}>
+            {created.length > 0 ? (
+              <TouchableOpacity
+                style={[styles.sourceButton, { borderColor: colors.danger }, busy && styles.disabled]}
+                onPress={() => void undo()}
+                disabled={busy}
+                accessibilityRole="button"
+                accessibilityLabel={`Undo: remove the ${created.length} events just added`}
+                accessibilityState={{ disabled: busy }}
+              >
+                <Text style={[styles.sourceButtonText, { color: colors.danger }]}>Undo</Text>
+              </TouchableOpacity>
+            ) : (
+              <TouchableOpacity
+                style={[styles.sourceButton, { borderColor: accent }]}
+                onPress={() => setPhase('review')}
+                accessibilityRole="button"
+                accessibilityLabel="Back to the list of events"
+              >
+                <Text style={[styles.sourceButtonText, { color: accent }]}>Back to the list</Text>
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity
+              style={[styles.primaryInline, { backgroundColor: accent }]}
+              onPress={() => router.back()}
+              accessibilityRole="button"
+              accessibilityLabel="Done"
+            >
+              <Text style={[styles.primaryText, { color: colors.textOnAccent }]}>Done</Text>
+            </TouchableOpacity>
+          </View>
+          {created.length > 0 ? <Text style={styles.small}>Undo is available until you leave this screen.</Text> : null}
+        </ScrollView>
+      </View>
+    )
+  }
+
+  const anyChecked = selected.length > 0
+  return (
+    <View style={styles.container}>
+      {header}
+      <ScrollView contentContainerStyle={[contentStyle, styles.content]} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
+        {items.length === 0 ? (
+          <Text style={styles.message} accessibilityLiveRegion="polite">
+            No events were found. Go back and check the text: each event needs a date, and a time or a title on the same line.
+          </Text>
+        ) : (
+          <>
+            <View style={styles.summaryRow}>
+              <Text style={styles.heading} accessibilityLiveRegion="polite">
+                {items.length} {items.length === 1 ? 'event' : 'events'} found
+              </Text>
+              <TouchableOpacity
+                style={styles.linkButton}
+                onPress={() => setItems((prev) => setAllChecked(prev, !prev.every((p) => p.checked)))}
+                accessibilityRole="button"
+                accessibilityLabel={items.every((i) => i.checked) ? 'Untick all events' : 'Tick all events'}
+              >
+                <Text style={[styles.linkText, { color: accent }]}>{items.every((i) => i.checked) ? 'Select none' : 'Select all'}</Text>
+              </TouchableOpacity>
+            </View>
+            {items.map((item) => (
+              <ReviewRow key={item.id} item={item} onToggle={onToggle} onTitle={onTitle} onEdit={setEditingId} />
+            ))}
+
+            {members.length > 0 ? (
+              <>
+                <Text style={styles.label}>Who is it for? (optional)</Text>
+                <View style={styles.chips}>
+                  {members.map((m) => {
+                    const on = memberIds.includes(m.id)
+                    return (
+                      <TouchableOpacity
+                        key={m.id}
+                        style={[styles.chip, on && { backgroundColor: accent, borderColor: accent }]}
+                        onPress={() => setMemberIds((prev) => toggleMemberId(prev, m.id))}
+                        accessibilityRole="checkbox"
+                        accessibilityLabel={m.name}
+                        accessibilityState={{ checked: on }}
+                      >
+                        <Text style={[styles.chipText, on && { color: colors.textOnAccent }]}>{m.name}</Text>
+                      </TouchableOpacity>
+                    )
+                  })}
+                </View>
+              </>
+            ) : null}
+
+            {targets.length > 1 ? (
+              <>
+                <Text style={styles.label}>Add to calendar</Text>
+                <View style={styles.chips}>
+                  {targets.map((t) => {
+                    const on = t.id === chosenCalendar
+                    return (
+                      <TouchableOpacity
+                        key={t.id}
+                        style={[styles.chip, on && { backgroundColor: accent, borderColor: accent }]}
+                        onPress={() => setCalendarId(t.id)}
+                        accessibilityRole="radio"
+                        accessibilityLabel={targetLabel(t)}
+                        accessibilityState={{ selected: on }}
+                      >
+                        <Text style={[styles.chipText, on && { color: colors.textOnAccent }]}>{t.label}</Text>
+                      </TouchableOpacity>
+                    )
+                  })}
+                </View>
+              </>
+            ) : null}
+          </>
+        )}
+
+        {skipped.length > 0 ? (
+          <View style={styles.skipped}>
+            <Text style={styles.label}>
+              {skipped.length} {skipped.length === 1 ? 'line looked' : 'lines looked'} like an event but was left out
+            </Text>
+            {skipped.slice(0, MAX_SKIPPED_SHOWN).map((s, i) => (
+              <Text key={`${i}-${s.line}`} style={styles.small}>
+                {s.line} ({s.reason})
+              </Text>
+            ))}
+          </View>
+        ) : null}
+
+        <View style={styles.buttons}>
+          <TouchableOpacity
+            style={[styles.sourceButton, { borderColor: accent }]}
+            onPress={() => setPhase('source')}
+            accessibilityRole="button"
+            accessibilityLabel="Back to the text"
+          >
+            <Text style={[styles.sourceButtonText, { color: accent }]}>Back to the text</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.primaryInline, { backgroundColor: anyChecked && !busy ? accent : colors.surfaceSecondary }]}
+            onPress={() => void add()}
+            disabled={!anyChecked || busy}
+            accessibilityRole="button"
+            accessibilityLabel={addLabel(selected.length)}
+            accessibilityState={{ disabled: !anyChecked || busy }}
+          >
+            <Text style={[styles.primaryText, { color: anyChecked && !busy ? colors.textOnAccent : colors.textDisabled }]}>
+              {addLabel(selected.length)}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </ScrollView>
+
+      <Modal visible={editorVisible} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setEditingId(null)}>
+        <SafeAreaView style={styles.modalContainer}>
+          <View style={styles.modalHeader}>
+            <Text style={styles.heading}>Edit event</Text>
+          </View>
+          {editing ? (
+            <EventForm
+              initialValues={editing.values}
+              members={members.map((m) => ({ id: m.id, name: m.name, color: m.color }))}
+              onSave={onFormSave}
+              onCancel={() => setEditingId(null)}
+            />
+          ) : null}
+        </SafeAreaView>
+      </Modal>
+    </View>
+  )
+}
+
+const makeStyles = (colors: Palette) =>
+  StyleSheet.create({
+    container: { flex: 1, backgroundColor: colors.background },
+    content: { paddingVertical: spacing.lg, paddingBottom: spacing.xxl },
+    help: { fontSize: 15, color: colors.textSecondary, marginBottom: spacing.lg, lineHeight: 21 },
+    buttons: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm, marginVertical: spacing.md },
+    sourceButton: {
+      minHeight: MIN_TAP_TARGET,
+      paddingHorizontal: spacing.lg,
+      borderRadius: 10,
+      borderWidth: 1.5,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    sourceButtonText: { fontSize: 16, fontWeight: '600' },
+    disabled: { opacity: 0.45 },
+    busyRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginVertical: spacing.sm },
+    message: { fontSize: 15, color: colors.textPrimary, marginVertical: spacing.sm, lineHeight: 21 },
+    label: { fontSize: 14, fontWeight: '600', color: colors.textSecondary, marginTop: spacing.lg, marginBottom: spacing.xs },
+    textBox: {
+      minHeight: 200,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 10,
+      backgroundColor: colors.surface,
+      color: colors.textPrimary,
+      padding: spacing.md,
+      fontSize: 16,
+    },
+    small: { fontSize: 13, color: colors.textSecondary, marginTop: spacing.xs, lineHeight: 18 },
+    primary: {
+      minHeight: MIN_TAP_TARGET,
+      borderRadius: 10,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginTop: spacing.lg,
+    },
+    primaryInline: {
+      minHeight: MIN_TAP_TARGET,
+      paddingHorizontal: spacing.xl,
+      borderRadius: 10,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    primaryText: { fontSize: 16, fontWeight: '700' },
+    heading: { fontSize: 18, fontWeight: '700', color: colors.textPrimary },
+    summaryRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: spacing.sm },
+    linkButton: { minHeight: MIN_TAP_TARGET, justifyContent: 'center', paddingHorizontal: spacing.sm },
+    linkText: { fontSize: 16, fontWeight: '600' },
+    chips: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+    chip: {
+      minHeight: MIN_TAP_TARGET,
+      paddingHorizontal: spacing.lg,
+      borderRadius: 22,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    chipText: { fontSize: 15, color: colors.textPrimary, fontWeight: '500' },
+    skipped: { marginTop: spacing.lg },
+    modalContainer: { flex: 1, backgroundColor: colors.surface },
+    modalHeader: {
+      padding: spacing.lg,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+    },
+  })

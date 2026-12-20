@@ -1,6 +1,6 @@
 # Import events from a photo, PDF or text (on device)
 
-Status: in progress in this pull request. Closes #184, refs #183 and #185.
+Status: implemented in this pull request. Closes #184, refs #183 and #185.
 
 ## 1. Problem
 
@@ -159,7 +159,8 @@ Unit tests (vitest, no network, no native code):
 - `parse.test.ts`: the corpus below and focused cases (state carried between lines, blank lines, merge of title and time lines).
 - `review.test.ts`: items from candidates, ticking, duplicates, edits, counts and labels.
 - `add-batch.test.ts`: create and undo with fake dependencies, partial failure, nothing written before confirmation.
-- `time-format-guard`, `no-cloud-code`: unchanged, must stay green (the parser's am/pm reader is allow-listed in the time-format guard as it reads times and never formats one).
+- `pdf.test.ts`, `screen-source.test.ts`: the PDF checks, and source checks of the screen (usePresented, labels, 44 pt, theme tokens, nothing saved before Add).
+- `time-format-guard`, `no-cloud-code`: unchanged, must stay green. The parser reads times without any of the patterns the time-format guard looks for.
 
 Corpus (`lib/event-import/corpus.json`): realistic synthetic inputs, each with the date of "today" and the
 events a person would expect. The corpus test reports precision and recall over all documents and fails if
@@ -216,3 +217,14 @@ Run on a device with the native module present (a development or TestFlight buil
 - Recurring events, relative dates, other date formats and languages.
 - Scanned PDFs (rendering pages to images and reading them with Vision).
 - Month-grid and table layouts using the box positions rather than lines.
+
+## 9. Results
+
+Corpus run (`corpus.test.ts`): 20 documents, 43 events a person would expect, 41 found, 41 correct, 0 invented.
+Precision 1.000, recall 0.953. The two misses are the deliberately deferred cases ("tomorrow" and "3 April").
+The test fails if precision drops below 1.0 or recall below 0.90. These numbers come from inputs written by the
+same author as the parser; treat them as a regression guard, not as accuracy on real photos.
+
+The PDF reader (PDFKit) was compiled and run against a generated PDF on macOS. PDFKit may return a PDF's lines joined
+with spaces, depending on how the PDF was made; the text box in R5 is where the person repairs that.
+The photo path and the PDF path need a native rebuild and an iPad check (section 7): they have not been run on a device.

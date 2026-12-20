@@ -44,4 +44,12 @@ describe('openslate-text-recognition native files', () => {
     expect(swift).toContain('class OpenSlateTextRecognitionModule: Module')
     expect(config.apple.modules).toEqual(['OpenSlateTextRecognitionModule'])
   })
+
+  it('the Swift module and the JS interface both have PDF text reading', () => {
+    const swift = readFileSync(join(MODULE_DIR, 'ios/OpenSlateTextRecognitionModule.swift'), 'utf8')
+    const js = readFileSync(join(MODULE_DIR, 'index.ts'), 'utf8')
+    expect(swift).toContain('AsyncFunction("extractPdfTextAsync")')
+    expect(swift).toContain('import PDFKit')
+    expect(js).toContain('extractPdfTextAsync?(')
+  })
 })

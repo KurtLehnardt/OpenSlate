@@ -1,5 +1,6 @@
 import ExpoModulesCore
 import ImageIO
+import PDFKit
 import Vision
 
 /// Reads the text in an image file with Apple Vision. Everything happens on the
@@ -19,6 +20,33 @@ public class OpenSlateTextRecognitionModule: Module {
       return try Self.recognize(uri: uri, maxDimension: maxDimension)
     }
     .runOnQueue(DispatchQueue.global(qos: .userInitiated))
+
+    // extractPdfTextAsync(uri, maxPages) -> { pageCount, pages: [String] }
+    // The text layer of a PDF, one string per page, read with PDFKit on the device. A scanned PDF has no
+    // text layer, so its pages come back empty.
+    AsyncFunction("extractPdfTextAsync") { (uri: String, maxPages: Int) -> [String: Any] in
+      return try Self.extractPdfText(uri: uri, maxPages: maxPages)
+    }
+    .runOnQueue(DispatchQueue.global(qos: .userInitiated))
+  }
+
+  private static func extractPdfText(uri: String, maxPages: Int) throws -> [String: Any] {
+    let url = uri.hasPrefix("/") ? URL(fileURLWithPath: uri) : URL(string: uri)
+    guard let fileUrl = url, fileUrl.isFileURL else {
+      throw RecognitionException("Only a file on this device can be read.")
+    }
+    guard let document = PDFDocument(url: fileUrl) else {
+      throw RecognitionException("Could not open that PDF.")
+    }
+    if document.isLocked {
+      throw RecognitionException("That PDF is password protected.")
+    }
+    var pages: [String] = []
+    let count = min(document.pageCount, max(1, maxPages))
+    for index in 0..<count {
+      pages.append(document.page(at: index)?.string ?? "")
+    }
+    return ["pageCount": document.pageCount, "pages": pages]
   }
 
   private static func recognize(uri: String, maxDimension: Int) throws -> [String: Any] {

@@ -268,6 +268,21 @@ export default function CalendarScreen() {
     [createEvent, timezone, queryClient]
   )
 
+  // The "+" menu: a new event as before, or the import screen (photo, PDF or text, read on the device).
+  const openAddMenu = useCallback(() => {
+    Alert.alert('Add to calendar', undefined, [
+      {
+        text: 'New event',
+        onPress: () => {
+          setNewEventDefaults(null)
+          setShowEventForm(true)
+        },
+      },
+      { text: 'Import events', onPress: () => router.push('/event/import' as never) },
+      { text: 'Cancel', style: 'cancel' },
+    ])
+  }, [router])
+
   const handleJumpToToday = useCallback(() => {
     const today = new Date()
     setSelectedDate(today)
@@ -401,11 +416,9 @@ export default function CalendarScreen() {
       {/* FAB - Create Event */}
       <TouchableOpacity
         style={[styles.fab, { backgroundColor: accent }]}
-        onPress={() => {
-          setNewEventDefaults(null)
-          setShowEventForm(true)
-        }}
-        accessibilityLabel="Create new event"
+        onPress={openAddMenu}
+        accessibilityLabel="Add to calendar"
+        accessibilityHint="Opens a menu to create an event or import events from a photo, PDF or text"
         accessibilityRole="button"
       >
         <Text style={[styles.fabText, { color: colors.textOnAccent }]}>+</Text>

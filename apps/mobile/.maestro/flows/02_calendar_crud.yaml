@@ -82,7 +82,9 @@ name: Calendar CRUD
 
 # --- CREATE ---------------------------------------------------------------
 - tapOn:
-    id: "Create new event"
+    id: "Add to calendar"
+- tapOn:
+    text: "New event"
 - assertVisible:
     text: "New Event"
 - tapOn:
