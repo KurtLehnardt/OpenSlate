@@ -17,6 +17,7 @@ import type { ImportResult } from '../../lib/db/backup'
 import { hasAdminAccessNow, requireAdminAccess } from '../../lib/pin-guard'
 import { hasPinOrUnknown } from '../../lib/pin'
 import { logError } from '../../lib/logger'
+import { getIcsRefresher } from '../external-calendar/icsRuntime'
 import { cancelScheduledNotifications } from '../../hooks/useNotificationScheduler'
 
 export const appUi: FlowUi = {
@@ -76,7 +77,11 @@ export function appRestoreDeps(currentMember: GateDeps['currentMember']): Restor
     readText: (uri) => new File(uri).text(),
     deleteFile: (uri) => void deleteFileQuietly(uri),
     // 'restore' never deletes a photo, even while an erase is pending.
-    afterRestore: (d) => sweepOrphanFiles(d, { mode: 'restore' }),
+    afterRestore: async (d) => {
+      // A restored subscription has no saved copy on this device (the copy is never in a backup): start downloading them now.
+      void getIcsRefresher().refreshStale().catch(() => undefined)
+      return sweepOrphanFiles(d, { mode: 'restore' })
+    },
     onError: onError('restore'),
     archive: appArchiveDeps(),
   }

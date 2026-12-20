@@ -267,9 +267,13 @@ AC:
   `backup-v8-on-v7.test.ts`).
 - R4.8 Restore and erase-all leave no cached feed behind (the cache rows
   cascade with their subscriptions).
-- R4.9 A restored subscription has no cache, so the next refresh is a full
-  fetch whatever `etag` and `last_modified` it carries; restore does not
-  invent a "last updated" time.
+- R4.9 A restored subscription has no fetch state, so it is stale at once, the
+  next refresh is a full fetch, and it shows "Not updated yet"; restore does
+  not invent a "last updated" time. After a restore the app runs
+  `refreshStale`, which downloads every enabled subscription.
+- R4.10 What this device learned by fetching (validators, last success, last
+  error) is device-only: refreshing a feed, including a 304, writes no
+  `change_log` row and does not change the subscription's `updated_at`.
 
 ### R5. Display
 
@@ -291,9 +295,8 @@ any "today" surface that exists, merged with local events and read-only.
   name and colour, and the line "From a calendar you subscribe to. It cannot
   be edited here." The route is `/event/external?key=<occurrence key>`
   (`lib/external-calendar/ics/key.ts`; the key holds the subscription id, the
-  event UID and the start, never the address). The tapped event is also handed
-  over in memory (`selection.ts`); without it the screen reads the event again
-  from the saved copy. The provider exposes `routeFor(event)` returning this
+  event UID and the start, never the address). The screen reads the event again
+  from the saved copy by that key. The provider exposes `routeFor(event)` returning this
   route, for the optional `routeFor` of the shared seam, and its `list()` reads
   only the saved copy and never touches the network.
 - Calendar create, edit and delete are never offered for a subscribed event.
@@ -320,8 +323,17 @@ AC:
 ### R6. Refresh
 
 - On app foreground, each enabled subscription whose last successful update
-  is older than 30 minutes (or has none) is refreshed.
-- While the app is open (foreground), the same check runs every 30 minutes.
+  is older than 30 minutes (or has none) is refreshed. The time recorded is
+  when the attempt started, and the automatic triggers allow a minute of
+  slack, so the 30-minute timer refreshes every tick.
+- While the app is open (foreground) and a subscription is enabled, the same
+  check runs every 30 minutes; with none enabled there is no timer.
+- A download replaces the saved copy only when it is a whole calendar (ends
+  with END:VCALENDAR) and has events when the saved copy had some; otherwise the
+  last good copy is kept and the reason is recorded.
+- A request cancelled because the screen went away is not a failure: no error
+  is recorded and no retry pause starts. A request several callers share stops
+  only when all of them have cancelled.
 - A failed subscription is not retried more often than every 5 minutes by
   those automatic triggers (in-memory throttle; manual refresh always runs).
 - Settings has "Refresh now" per subscription and "Refresh all".
@@ -444,18 +456,19 @@ CREATE TABLE ics_subscriptions (
   color TEXT NOT NULL CHECK (color GLOB '#[0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f][0-9A-Fa-f]'),
   member_ids TEXT NOT NULL DEFAULT '[]' CHECK (json array),
   enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
-  etag TEXT,
-  last_modified TEXT,
-  last_success_at TEXT CHECK (NULL or ISO-8601 UTC with millis and Z),
-  last_error TEXT,
   created_at / updated_at  -- the standard timestamps
 );
 CREATE INDEX ics_subscriptions_household ON ics_subscriptions (household_id, created_at);
 
 CREATE TABLE ics_feed_cache (
   subscription_id TEXT PRIMARY KEY REFERENCES ics_subscriptions(id) ON DELETE CASCADE,
-  body TEXT NOT NULL,
-  fetched_at TEXT NOT NULL CHECK (ISO-8601 UTC with millis and Z)
+  body TEXT,                -- the last good download; NULL while there is none
+  fetched_at TEXT CHECK (NULL or ISO-8601 UTC with millis and Z),
+  etag TEXT,                -- validators of that download
+  last_modified TEXT,
+  last_success_at TEXT CHECK (NULL or ISO-8601 UTC with millis and Z),
+  last_error TEXT,
+  CHECK ((body IS NULL) = (fetched_at IS NULL))
 );
 ```
 
@@ -469,11 +482,17 @@ Decisions:
   to one table. A member who is later removed is simply not active any more,
   and the filter treats the subscription as unassigned (shown), exactly as for
   events.
-- `ics_feed_cache` is derived, device-local data (up to 5 MB per feed). It has
-  no `updated_at`, no triggers and no change log, is not in backups (raw feed
-  text could be large and is re-downloaded), and goes away with its
-  subscription (`ON DELETE CASCADE`). Erase-all and restore delete
-  subscriptions, which deletes the cache.
+- `ics_feed_cache` is derived, device-local fetch state (up to 5 MB per feed):
+  the last good download, its validators, when the feed last succeeded and why
+  the last attempt failed. It has no `updated_at`, no triggers and no change
+  log, is not in backups (raw feed text could be large and is re-downloaded),
+  and goes away with its subscription (`ON DELETE CASCADE`). Erase-all and
+  restore delete subscriptions, which deletes the cache. A subscription with
+  no row has never been updated on this device (a restored backup is in that
+  state): it is stale, shows "Not updated yet" and is refreshed. This keeps a
+  refresh from writing a `change_log` row or bumping `updated_at` on a synced
+  table, and keeps a restored subscription from looking freshly updated with no
+  saved copy.
 - The raw feed text is cached, not a parsed form: parsing is cheap relative to
   the network, the cache then needs no format version, and an improved parser
   fixes old feeds without a refetch. The parsed feed is memoised in memory per
@@ -487,40 +506,43 @@ Decisions:
 ### 5.2 Repository
 
 `lib/db/repos/ics-subscriptions.ts`, exposed as `repos.icsSubscriptions`:
-`list(householdId)`, `get(id)`, `create(input)`, `update(id, patch)` (name,
-colour, members, enabled), `remove(id)`, `saveFetchSuccess(id, {body, etag,
-lastModified, fetchedAt})`, `saveFetchError(id, message)`, `loadCache(id)`,
-`listWithCache(householdId)`. Writes emit `ics_subscriptions`; the bus maps it
+`list(householdId)` (each subscription with its fetch state and `fetched_at`,
+never the feed text), `get(id)`, `create(input)`, `update(id, patch)` (name,
+colour, members, enabled; members who are no longer active are dropped instead
+of refusing the save), `remove(id)`, `saveSuccess(id, {feed, at})`,
+`saveError(id, message)` (both write only `ics_feed_cache`) and `loadCache(id)`
+(the text; the provider reads it only when its memo misses). Writes emit `ics_subscriptions`; the bus maps it
 to the query keys `ics-subscriptions` and `external-events`.
 
 ### 5.3 Shared seam with the EventKit branch
 
-`lib/external-calendar/types.ts` holds exactly the `ExternalSourceKind`,
-`ExternalEvent` and `ExternalEventProvider` types agreed with the parallel
-`feat/eventkit-sync` branch. `lib/external-calendar/providers.ts` holds the
-registry array and `useExternalEvents(range)` (returning `{ events, refresh,
-refreshing }`, the shape the EventKit branch uses), which calls every
-provider's `list` through `lib/external-calendar/collect.ts`, isolates a
-failing provider, merges and sorts. If that branch merges first, this branch
-rebases and keeps both providers in the registry.
+The EventKit work (#259) merged first, so this feature sits on its seam:
+`lib/external-calendar/types.ts` (`ExternalSourceKind`, `ExternalEvent`,
+`ExternalEventProvider` with the optional `routeFor` and `isActive`),
+`providers.ts` (the registry `EXTERNAL_PROVIDERS = [deviceProvider,
+icsProvider]` and `useExternalEvents(range)`, one query per provider, a
+10-second timeout, a synchronous throw isolated as a rejection) and
+`merge.ts`. The ICS provider adds no seam code of its own:
 
-Overlap with that branch, for whoever merges second: `types.ts` is
-byte-identical; `providers.ts` is one registry array (take the other branch's
-file and add `icsProvider`); the calendar screen reads `useExternalEvents` in
-both and each branch has its own converter (`convert.ts` here,
-`to-calendar-event.ts` there). The converters differ in one rule: here a
-subscribed event is drawn in its subscription's colour (R5), there a device
-event takes its member's colour when it has one. The two should then be
-merged into one converter that picks the rule by `sourceKind`.
+- `routeFor(event)` returns `/event/external?key=<key>`; the calendar tab opens
+  an event through `routeForExternalEvent`, so each source says which screen
+  opens its events.
+- `isActive()` is true when any subscription is enabled, so polling and the
+  foreground refresh do not depend on EventKit permission.
+- One converter, `to-calendar-event.ts`, serves both: a subscribed event is
+  drawn in its subscription's colour and labelled with its name (R5), a device
+  event takes its members' colour and names.
+- A feed that needs more than 1.5 seconds to expand a window stops, shows the
+  events found so far, and the subscription's status says the calendar is too
+  complex to show in full.
 
-Conventions this feature adds on top of the types:
+Conventions this feature follows on top of the types:
 
 - `ExternalEvent.start` and `end` are instants. For `allDay`, `start` is
-  midnight of the first day and `end` is midnight of the day after the last
-  day (an exclusive end, like iCal), both in the device time zone: all-day
-  events sit on whole days of the calendar the iPad shows, and the EventKit
-  provider and its converter read all-day events the same way. Floating times
-  (no zone in the feed) are read in the household time zone.
+  device-local midnight of the first day and `end` is 23:59:59.999 of the last
+  day, inclusive (the convention written in `types.ts`); an iCalendar all-day
+  end is exclusive, so the provider moves it back one millisecond. Floating
+  times (no zone in the feed) are read in the household time zone.
 - `key` is `ics:<subscriptionId>:<uid>:<startISO>` (`startISO` is
   `start.toISOString()`), unique per occurrence including overrides.
 - `readOnly` is always true for `ics`. `memberIds` is the subscription's
@@ -569,7 +591,18 @@ impossible dates.
 
 ### 6.4 Expand
 
-As R3. Zone rules are not evaluated from `VTIMEZONE` (`STANDARD` and
+As R3. The cost of a window does not depend on the size of the feed: a feed is
+prepared once per parsed copy (each wall clock read as if UTC, single events
+sorted), a window binary-searches the events within 15 hours of it and only
+those are converted between time zones; a series that starts after the window
+or whose UNTIL is before it, and RDATE and EXDATE values outside it, are
+skipped by wall clock first (20 000 events: about 30 ms, it was about 1700 ms).
+A rule that can never match, has a value out of range, or repeats every minute
+or second is shown once at its start without iterating; any other rule is
+stopped after 50 000 steps and shown once. Parse limits: text is cut to four
+times its final length before it is cleaned, and an event keeps at most 5 000
+RDATE and 5 000 EXDATE values (the rest are counted and a warning says so).
+Zone rules are not evaluated from `VTIMEZONE` (`STANDARD` and
 `DAYLIGHT` sub-components); the IANA zone does that. A custom zone name that
 is neither IANA, Windows, nor has `X-LIC-LOCATION` is read as floating with a
 warning. This is the one deliberate gap and it is listed in section 8.
@@ -638,7 +671,7 @@ lines, escaped commas, semicolons and newlines, and CRLF and LF variants.
 | R2 | `ics/fetch-feed.test.ts` (policy at every hop, redirects, timeout, cancel, byte cap, content type, conditional GET, status mapping, no address in messages) |
 | R3 | `ics/unfold.test.ts`, `ics/parse.test.ts` (fixtures, text, params, dates, hostile input), `ics/zones.test.ts` (Windows and IANA, fallback), `ics/expand.test.ts` (recurrence, EXDATE, RDATE, overrides, cancelled, all-day, DST, window, caps) |
 | R4 | `db/migrations-v8.test.ts` (golden schema, upgrades from v1 to v7, interrupted step, triggers, cascade), `db/backup.test.ts` additions (v8 round trip, restore older, validation, no cache after restore, erase), `db/backup-v8-on-v7.test.ts`, `db/migrations.test.ts` updates, `db/repos/ics-subscriptions.test.ts` |
-| R5 | `external-calendar/convert.test.ts`, `external-calendar/providers.test.ts` (merge, isolate, disabled, empty), `ics/provider.test.ts`, filter cases in `calendar-filter.test.ts` for subscribed events |
+| R5 | `external-calendar/to-calendar-event.test.ts` (subscribed events, merged converter), `external-calendar/providers.test.ts` (registry holds both providers, routing), `external-calendar/merge.test.ts` (isolation, timeout), `ics/provider.test.ts` (all-day end, `isActive`, time budget, lazy copy), `ics/expand.test.ts` (window cost, impossible and runaway rules) |
 | R6 | `ics/refresh.test.ts` (stale rule, throttle, dedupe, success and failure bookkeeping, refresh all isolation), `ics/relative-time.test.ts` |
 | R7 | `ics/form.test.ts` (mask and reveal, delete confirmation reducer), repo tests (update scope, delete cascade, member validation) |
 | R8 | `ics/guards.test.ts` (no console, no address logging, no removed packages, mutation tests), error-message tests in `fetch-feed.test.ts`, `no-cloud-code.test.ts` unchanged |
@@ -649,16 +682,16 @@ Each requirement's acceptance criteria are named in the test titles
 
 ## 10. Manual iPad test checklist
 
-0. The Calendars entry is under More, Household.
-1. Settings, Calendars: the empty state explains subscriptions and shows the
+0. The Calendar subscriptions entry is under More, Household.
+1. Settings, Calendar subscriptions: the empty state explains subscriptions and shows the
    help text, including the warning about the secret address.
 2. Subscribe with a public test feed (for example a public holiday calendar
    from a school or country feed): it saves, the name defaults sensibly, and
    events appear in Month, Week, Day and Schedule.
 3. Paste a `webcal://` address: it works. Paste an `http://` address: the
    message is shown and nothing is saved.
-4. Paste a web page address (not a feed): "That address is a web page, not a
-   calendar feed."
+4. Paste a web page address (not a feed): "Couldn't subscribe: that address is
+   a web page, not a calendar feed".
 5. Assign the subscription to one member: the member chip filters it; with no
    member it shows under every chip ("Family").
 6. Change the colour and name: events update at once.
@@ -684,6 +717,13 @@ Each requirement's acceptance criteria are named in the test titles
     saving change; an all-day multi-day event spans the right days.
 17. Confirm the address is never shown in a list and is masked in the edit
     form until "Show address".
+18. Confirm the feed is not kept by iOS's URL cache: after subscribing, inspect
+    the app container (Xcode, Devices and Simulators, Download Container) and
+    check that `Library/Caches/<bundle id>/Cache.db` holds no entry for the
+    feed address (requests are sent with `cache: 'no-store'` and
+    `Cache-Control: no-store`).
+19. Restore a backup on a second iPad: each subscription says "Not updated
+    yet" and refreshes by itself within a moment of opening the app.
 
 ## 11. Delivery
 

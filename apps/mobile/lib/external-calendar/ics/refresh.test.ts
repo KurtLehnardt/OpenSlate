@@ -338,3 +338,14 @@ describe('F15 a cancelled request is not a failure', () => {
     expect((await p).every((r) => !r.ok && r.cancelled)).toBe(true)
   })
 })
+
+describe('F4 R4.9 after a restore', () => {
+  it('refreshStale downloads a restored subscription at once, as a full fetch with no validators', async () => {
+    // A restored subscription has no fetch state at all: no last success, no validators, no copy.
+    const { refresher, calls, store } = setup([makeSub({ last_success_at: null, etag: null, last_modified: null, fetched_at: null })])
+    expect(await refresher.refreshStale()).toEqual([{ id: 's1', ok: true }])
+    expect(calls).toHaveLength(1)
+    expect(calls[0].cache).toBeNull()
+    expect(store.cache.get('s1')!.body).toBe(GOOGLE())
+  })
+})
