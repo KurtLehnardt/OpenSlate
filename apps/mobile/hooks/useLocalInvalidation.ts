@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { ALL_TABLES, subscribe, type BusListener } from '../lib/db/bus'
+import { ALL_TABLES, ICS_STATUS_TABLE, subscribe, type BusListener } from '../lib/db/bus'
 
 /**
  * Query key prefixes that read each local table. The local successor of
@@ -60,6 +60,8 @@ export const LOCAL_TABLE_QUERY_KEYS: Readonly<Record<string, readonly string[]>>
   media: ['albums', 'media'],
   // Schema v8 calendar subscriptions: the settings list, and the events they add to the calendar.
   ics_subscriptions: ['ics-subscriptions', 'external-events'],
+  // Only the update status moved (a 304, an error): the settings list, not the events.
+  [ICS_STATUS_TABLE]: ['ics-subscriptions'],
 }
 
 /**

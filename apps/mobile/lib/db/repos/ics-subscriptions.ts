@@ -1,5 +1,5 @@
 import type { Driver } from '../driver'
-import { emit } from '../bus'
+import { ICS_STATUS_TABLE, emit } from '../bus'
 import { decodeRow } from '../rows'
 import { generateId } from '../../utils'
 import { feedUrlKey, isStorableFeedUrl } from '../../external-calendar/ics/url'
@@ -171,7 +171,8 @@ export function createIcsSubscriptionsRepo(d: Driver): IcsSubscriptionsRepo {
         }
         return true
       })
-      if (changed) emit('ics_subscriptions')
+      // A new copy can change the events, so everything reloads; a 304 only moves the update time (status only).
+      if (changed) emit(feed ? 'ics_subscriptions' : ICS_STATUS_TABLE)
     },
 
     async saveError(id, message) {
@@ -184,7 +185,8 @@ export function createIcsSubscriptionsRepo(d: Driver): IcsSubscriptionsRepo {
         )
         return true
       })
-      if (changed) emit('ics_subscriptions')
+      // An error (including "too complex") changes only the status line, not the events.
+      if (changed) emit(ICS_STATUS_TABLE)
     },
 
     async loadCache(id) {

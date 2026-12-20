@@ -760,7 +760,7 @@ export interface IcsSubscriptionPatch {
 
 /**
  * Calendar subscriptions and their cached feeds (docs/specs/ics-subscriptions.md).
- * Every write emits 'ics_subscriptions'. A feed's copy lives and dies with its
+ * Every write emits 'ics_subscriptions', except those that move only the update status (a 304, an error), which emit the narrower 'ics_status'. A feed's copy lives and dies with its
  * subscription.
  */
 export interface IcsSubscriptionsRepo {

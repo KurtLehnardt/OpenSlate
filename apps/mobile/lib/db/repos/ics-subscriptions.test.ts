@@ -225,24 +225,36 @@ describe('R7.2 deleting', () => {
 })
 
 describe('the change bus', () => {
-  it('announces ics_subscriptions after create, update, fetch results and delete', async () => {
+  const tick = () => new Promise<void>((r) => setTimeout(r, 0))
+  const seenAfter = async (act: () => Promise<unknown>) => {
     const seen: string[] = []
     const off = subscribe((t) => seen.push(t))
-    const tick = () => new Promise<void>((r) => setTimeout(r, 0))
-    const sub = await repo().create(input(), feed)
+    await act()
     await tick()
-    expect(seen).toContain('ics_subscriptions')
-    for (const act of [
-      () => repo().update(sub.id, { name: 'x' }),
-      () => repo().saveSuccess(sub.id, { feed: null, at: feed.at }),
-      () => repo().saveError(sub.id, 'e'),
-      () => repo().remove(sub.id),
-    ]) {
-      seen.length = 0
-      await act()
-      await tick()
-      expect(seen).toContain('ics_subscriptions')
-    }
     off()
+    return seen
+  }
+
+  it('announces ics_subscriptions after create, update, a new copy and delete', async () => {
+    const sub = await seenAfter(() => repo().create(input(), feed))
+    expect(sub).toContain('ics_subscriptions')
+    const made = (await repo().list('h1'))[0]
+    expect(await seenAfter(() => repo().update(made.id, { name: 'x' }))).toContain('ics_subscriptions')
+    expect(await seenAfter(() => repo().saveSuccess(made.id, { feed: { body: 'B', etag: null, lastModified: null }, at: feed.at }))).toContain('ics_subscriptions')
+    expect(await seenAfter(() => repo().remove(made.id))).toContain('ics_subscriptions')
+  })
+
+  it('a 304 and an error announce only the status, so the events are not reloaded', async () => {
+    const made = await repo().create(input(), feed)
+    await tick()
+    for (const act of [() => repo().saveSuccess(made.id, { feed: null, at: feed.at }), () => repo().saveError(made.id, 'this calendar is too complex to show in full')]) {
+      const seen = await seenAfter(act)
+      expect(seen).toEqual(['ics_status'])
+    }
+  })
+
+  it('writes for a subscription that is gone announce nothing', async () => {
+    expect(await seenAfter(() => repo().saveError('nobody', 'e'))).toEqual([])
+    expect(await seenAfter(() => repo().saveSuccess('nobody', { feed: null, at: feed.at }))).toEqual([])
   })
 })

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { ALL_TABLES, createBus } from '../lib/db/bus'
+import { ALL_TABLES, ICS_STATUS_TABLE, createBus } from '../lib/db/bus'
 import { SYNCED_TABLES } from '../lib/db/migrations'
 import {
   HOUSEHOLD_CONTEXT_TABLES,
@@ -30,6 +30,11 @@ const REALTIME_TABLE_QUERY_KEYS: Readonly<Record<string, readonly string[]>> = {
 const sorted = (xs: string[]) => [...xs].sort()
 
 describe('planInvalidation (local table -> query keys)', () => {
+  it('a status-only calendar subscription change refreshes the list but not the events', () => {
+    expect(planInvalidation([ICS_STATUS_TABLE])).toEqual({ keys: ['ics-subscriptions'], household: false })
+    expect(sorted(planInvalidation(['ics_subscriptions']).keys)).toEqual(['external-events', 'ics-subscriptions'])
+  })
+
   it('maps one table to its keys', () => {
     expect(planInvalidation(['events'])).toEqual({ keys: ['events', 'event'], household: false })
     expect(sorted(planInvalidation(['reward_redemptions']).keys)).toEqual(
