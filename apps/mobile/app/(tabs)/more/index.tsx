@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Keyboard } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
+import { useKrogerGroceryRow } from '../../../hooks/useKrogerLabs'
 import Constants from 'expo-constants'
 import { Ionicons } from '@expo/vector-icons'
 import { useHousehold } from '../../../contexts/HouseholdContext'
@@ -66,6 +67,7 @@ export default function MoreScreen() {
   const { currentMember, household } = useHousehold()
   const { colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
+  const krogerGroceryRow = useKrogerGroceryRow()
   const [showMemberPicker, setShowMemberPicker] = useState(false)
   const [selected, setSelected] = useState<DetailKey>('profile')
   // Detail screens mount on first visit and then stay mounted (hidden), so
@@ -118,6 +120,16 @@ export default function MoreScreen() {
           subtitle: 'Meal times, diet, staples',
           route: '/settings/meal-planning',
         },
+        // Labs: while the Kroger switch is on, and while Kroger details are still saved after it was turned off.
+        ...(krogerGroceryRow
+          ? [
+              {
+                label: 'Grocery store',
+                subtitle: 'Kroger cart (Labs)',
+                route: '/settings/grocery',
+              },
+            ]
+          : []),
       ],
     },
     {
@@ -168,6 +180,11 @@ export default function MoreScreen() {
           label: 'Sleep mode',
           subtitle: 'Bedtime and wake time',
           route: '/settings/sleep',
+        },
+        {
+          label: 'Labs',
+          subtitle: 'Experimental features',
+          route: '/settings/labs',
         },
       ],
     },
