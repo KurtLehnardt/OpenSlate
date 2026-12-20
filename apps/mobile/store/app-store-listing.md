@@ -90,7 +90,7 @@ OpenSlate will write a recipe for it.
 
 BUILT FOR A HOUSEHOLD
 Add the family, give each person a colour and a role. Admins can lock the
-settings behind a PIN. There is no account and no sign-in.
+settings behind a PIN. There is no OpenSlate account to create.
 
 LOCAL FIRST, WORKS OFFLINE
 Everything is stored on your iPad or iPhone, so OpenSlate works with no signal
@@ -109,9 +109,10 @@ developer app, search Kroger for the items on a shopping list, pick the products
 you want, and add them to your Kroger cart. When you tap Search, the item names
 on the list and your chosen store are sent from your device to Kroger. If you
 choose Sign in with Kroger, the one-time sign-in code and renewal token pass
-through the OpenSlate token server, which keeps nothing; your list items still
-go straight to Kroger. Your Kroger sign-in details stay on your device, in the
-iOS Keychain. OpenSlate never checks out for you.
+through the OpenSlate token server, which stores neither (its host may log your
+IP address); your list items still go straight to Kroger. Your Kroger sign-in
+details stay on your device, in the iOS Keychain. OpenSlate never checks out for
+you.
 
 OpenSlate is free to use.
 

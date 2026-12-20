@@ -100,9 +100,10 @@ connect your own Kroger developer app, search Kroger for the items on a shopping
 list, pick the products you want, and add them to your Kroger cart. When you tap
 Search, the item names on the list and your chosen store are sent from your
 device to Kroger. If you choose Sign in with Kroger, the one-time sign-in code
-and renewal token pass through the OpenSlate token server, which keeps nothing;
-your list items still go straight to Kroger. Your Kroger sign-in details stay on
-your device. OpenSlate never checks out for you.
+and renewal token pass through the OpenSlate token server, which stores neither
+(its host may log your IP address); your list items still go straight to Kroger.
+Your Kroger sign-in details stay on your device. OpenSlate never checks out for
+you.
 
 OpenSlate is free to use.
 

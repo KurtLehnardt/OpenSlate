@@ -2,6 +2,43 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
+/**
+ * Absolute claims that stopped being true once Sign in with Kroger sends data through the
+ * developer's token server. Each may still be made, but only in the same sentence group (a bullet,
+ * a numbered item or a paragraph) as a "Sign in with Kroger" exception; "keeps nothing" also needs
+ * the host's logs mentioned next to it.
+ */
+const ABSOLUTE_CLAIMS: Array<{ claim: RegExp; needs: RegExp[] }> = [
+  { claim: /\bruns no server\b/i, needs: [/Sign in with Kroger/] },
+  { claim: /\bno developer server\b/i, needs: [/Sign in with Kroger/] },
+  { claim: /\bsends nothing to the developer\b/i, needs: [/Sign in with Kroger/] },
+  { claim: /\bno log\b/i, needs: [/Sign in with Kroger/] },
+  // "No sign-in to OpenSlate" (or to a calendar account) stays true; a bare "no sign-in" does not.
+  { claim: /\bno sign-in\b(?!\s+to\s+(?:OpenSlate|Google))/i, needs: [/Sign in with Kroger/] },
+  { claim: /\bnobody\b[^.]*\bsigns? (?:up|in)\b/i, needs: [/Sign in with Kroger/] },
+  { claim: /\bdeveloper receives nothing\b/i, needs: [/Sign in with Kroger/] },
+  { claim: /\bkeeps nothing\b/i, needs: [/Sign in with Kroger|token server/, /\blogs?\b/] },
+]
+
+/** A document cut into bullets, numbered items and paragraphs, each with its wrapped lines joined. */
+function units(text: string): string[] {
+  return text
+    .split(/\n\s*\n|\n(?=\s*(?:[-*]|\d+\.)\s)/)
+    .map((u) => u.replace(/\s+/g, ' ').trim())
+    .filter((u) => u !== '')
+}
+
+/** Every unit that makes an absolute claim without the Sign in with Kroger exception next to it. */
+export function unqualifiedClaims(text: string): string[] {
+  const out: string[] = []
+  for (const u of units(text)) {
+    for (const { claim, needs } of ABSOLUTE_CLAIMS) {
+      if (claim.test(u) && !needs.every((n) => n.test(u))) out.push(`${claim.source}: ${u.slice(0, 160)}`)
+    }
+  }
+  return out
+}
+
 const repo = join(import.meta.dirname, '../../../../..')
 const read = (p: string) => readFileSync(join(repo, p), 'utf8')
 
@@ -63,7 +100,7 @@ describe('privacy documents cover the Kroger Labs feature', () => {
     expect(policy).toMatch(/Sign in with Kroger/)
     expect(policy).toMatch(/OpenSlate token server/)
     expect(policy).toMatch(/one-time sign-in code, the code verifier and the refresh token/)
-    expect(policy).toMatch(/keeps nothing/)
+    expect(policy).toMatch(/stores none of them/)
     expect(policy).toMatch(/list item names[^.]*still go straight from your device to Kroger/i)
     expect(policy).toMatch(/\| 2026-12-20 \|[^\n]*Sign in with Kroger/)
     const safety = read('apps/mobile/store/data-safety.md')
@@ -72,5 +109,43 @@ describe('privacy documents cover the Kroger Labs feature', () => {
     for (const f of ['apps/mobile/store/app-store-listing.md', 'apps/mobile/store/play-store-listing.md']) {
       expect(read(f), f).toMatch(/OpenSlate\s+token\s+server/)
     }
+  })
+
+  it('makes no absolute "no server, nothing to the developer" claim without the Sign in with Kroger exception', () => {
+    const docs = ['PRIVACY.md', 'docs/privacy-policy.md', 'apps/mobile/store/data-safety.md', 'apps/mobile/store/app-store-listing.md', 'apps/mobile/store/play-store-listing.md']
+    for (const f of docs) expect(unqualifiedClaims(read(f)), f).toEqual([])
+  })
+
+  it('says the IP address and the sign-in code, verifier and refresh token pass through the developer\'s server, and the host may log IPs', () => {
+    const safety = read('apps/mobile/store/data-safety.md')
+    for (const [name, text] of [
+      ['PRIVACY.md', policy],
+      ['data-safety.md', safety],
+    ]) {
+      expect(text, name).toMatch(/IP address and the Kroger sign-in code, (?:its )?code verifier and (?:the )?refresh token pass through the developer's token server/)
+      expect(text, name).toMatch(/host \(Vercel\) may log (?:your|the) IP address/)
+    }
+    for (const f of ['apps/mobile/store/app-store-listing.md', 'apps/mobile/store/play-store-listing.md']) {
+      expect(read(f).replace(/\s+/g, ' '), f).toMatch(/its host may log your IP address/)
+    }
+  })
+
+  describe('the absolute claim check fails on the old wording', () => {
+    it.each([
+      ['PRIVACY.md short version', '- The developer runs no server for this app, and the app sends nothing to the developer. The developer sees only what someone chooses to post.'],
+      ['PRIVACY.md children', '- The app has no accounts. Nobody, including children, signs up, signs in, or gives personal information to the developer through the app.'],
+      ['PRIVACY.md third parties', '- The app sends nothing to the developer. There is no developer server, no database and no log.'],
+      ['data-safety.md fact 1', '1. **No accounts and no developer server.** All household data is local. The app sends nothing to the developer.'],
+      ['a listing', 'Admins can lock the\nsettings behind a PIN. There is no account and no sign-in.'],
+      ['a token server line without the logs', '- With Sign in with Kroger, the code passes through the OpenSlate token server, which keeps nothing.'],
+      ['a claim whose exception is in another bullet', '- The developer runs no server.\n- Sign in with Kroger sends the code to the developer.'],
+    ])('%s', (_name, text) => {
+      expect(unqualifiedClaims(text)).not.toEqual([])
+    })
+
+    it('accepts each claim with its exception in the same item', () => {
+      expect(unqualifiedClaims('- The developer runs no server for this app, except Sign in with Kroger (item 7).')).toEqual([])
+      expect(unqualifiedClaims('The token server keeps nothing for Sign in with Kroger, but its host logs IP addresses.')).toEqual([])
+    })
   })
 })
