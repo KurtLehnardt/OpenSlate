@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { RETRY_AFTER_ERROR_MS, STALE_AFTER_MS, createRefresher, isStale } from './refresh'
+import { EMPTY_CALENDAR_MESSAGE, RETRY_AFTER_ERROR_MS, STALE_AFTER_MS, TRUNCATED_CALENDAR_MESSAGE, createRefresher, endsLikeCalendar, isStale } from './refresh'
 import type { FetchFeedResult } from './fetch-feed'
 import { GOOGLE } from './testing/fixtures'
 import { makeFakeStore, makeSub } from './testing/fake-store'
@@ -192,5 +192,149 @@ describe('R2.8 / R6.2 refreshing many', () => {
     clock.now += 31 * MIN
     await refresher.refreshStale()
     expect(calls).toHaveLength(2)
+  })
+})
+
+describe('F5 the 30 minute timer finds the subscription stale', () => {
+  it('refreshes on every 30 minute tick, even though a refresh takes a moment (ticks 0, 30, 60, 90)', async () => {
+    let clock = 0
+    let fetches = 0
+    const store = makeFakeStore([makeSub()], { s1: { body: GOOGLE(), fetched_at: at(-999) } })
+    const refresher = createRefresher({
+      store,
+      now: () => new Date(T0.getTime() + clock),
+      fetch: async () => {
+        fetches++
+        clock += 1500 // the download itself takes a moment
+        return { ok: true, notModified: true }
+      },
+    })
+    const fetched: boolean[] = []
+    for (const tick of [0, 30, 60, 90]) {
+      clock = tick * MIN
+      const before = fetches
+      await refresher.refreshStale()
+      fetched.push(fetches > before)
+    }
+    expect(fetched).toEqual([true, true, true, true])
+  })
+
+  it('records the time the attempt started, not when it finished', async () => {
+    const { store, refresher, clock } = setup()
+    const started = new Date(clock.now).toISOString()
+    await refresher.refresh('s1')
+    clock.now += 5000
+    expect(store.rows.get('s1')!.last_success_at).toBe(started)
+  })
+
+  it('a timer that fires a minute early still refreshes, one that fires 2 minutes early does not', async () => {
+    const { refresher, calls, clock } = setup([makeSub({ last_success_at: at(-29) })])
+    await refresher.refreshStale()
+    expect(calls).toHaveLength(1)
+    clock.now = T0.getTime() + 100 * MIN
+    const second = setup([makeSub({ last_success_at: at(-28) })])
+    await second.refresher.refreshStale()
+    expect(second.calls).toHaveLength(0)
+  })
+
+  it('isStale without slack is still exact', () => {
+    expect(isStale(at(-29.5), T0)).toBe(false)
+    expect(isStale(at(-29.5), T0, 60_000)).toBe(true)
+  })
+})
+
+describe('F9 a download is checked before it replaces the saved copy', () => {
+  const OLD = { s1: { body: GOOGLE(), fetched_at: at(-120) } }
+  const stale = () => makeSub({ last_success_at: at(-120), etag: '"e0"' })
+
+  it('keeps the last good copy and records the error for a download that was cut off', async () => {
+    const cut = GOOGLE().slice(0, GOOGLE().indexOf('END:VCALENDAR'))
+    const { store, refresher } = setup([stale()], OLD, [goodFeed({ text: cut })])
+    expect(await refresher.refresh('s1')).toEqual({ id: 's1', ok: false, message: TRUNCATED_CALENDAR_MESSAGE })
+    expect(store.cache.get('s1')!.body).toBe(GOOGLE())
+    expect(store.rows.get('s1')).toMatchObject({ last_error: TRUNCATED_CALENDAR_MESSAGE, last_success_at: at(-120), etag: '"e0"' })
+  })
+
+  it('refuses a download with no events when the saved copy had events', async () => {
+    const empty = 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n'
+    const { store, refresher } = setup([stale()], OLD, [goodFeed({ text: empty })])
+    expect(await refresher.refresh('s1')).toEqual({ id: 's1', ok: false, message: EMPTY_CALENDAR_MESSAGE })
+    expect(store.cache.get('s1')!.body).toBe(GOOGLE())
+    expect(store.rows.get('s1')!.last_error).toBe(EMPTY_CALENDAR_MESSAGE)
+  })
+
+  it('accepts a calendar with no events when the saved copy had none either (or there was no copy)', async () => {
+    const empty = 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n'
+    const had = setup([stale()], { s1: { body: empty, fetched_at: at(-120) } }, [goodFeed({ text: empty })])
+    expect(await had.refresher.refresh('s1')).toEqual({ id: 's1', ok: true })
+    const none = setup([makeSub()], {}, [goodFeed({ text: empty })])
+    expect(await none.refresher.refresh('s1')).toEqual({ id: 's1', ok: true })
+  })
+
+  it('endsLikeCalendar needs END:VCALENDAR at the end, ignoring trailing blank space and case', () => {
+    expect(endsLikeCalendar('BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n\r\n')).toBe(true)
+    expect(endsLikeCalendar('begin:vcalendar\nend:vcalendar')).toBe(true)
+    expect(endsLikeCalendar('BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nSUMMARY:cut')).toBe(false)
+  })
+})
+
+describe('F15 a cancelled request is not a failure', () => {
+  function gated() {
+    const store = makeFakeStore([makeSub()], { s1: { body: GOOGLE(), fetched_at: at(-120) } })
+    let release: () => void = () => {}
+    const gate = new Promise<void>((r) => (release = r))
+    const seen: AbortSignal[] = []
+    const refresher = createRefresher({
+      store,
+      now: () => T0,
+      fetch: async (_url, opts) => {
+        seen.push(opts.signal!)
+        await Promise.race([gate, new Promise<void>((r) => opts.signal!.addEventListener('abort', () => r()))])
+        return opts.signal!.aborted ? { ok: false, code: 'cancelled', message: 'cancelled' } : goodFeed()
+      },
+    })
+    return { store, refresher, release, seen }
+  }
+
+  it('an abort from an unmount records no error and does not start the retry pause', async () => {
+    const { store, refresher, release } = gated()
+    const abort = new AbortController()
+    const pending = refresher.refreshStale({ signal: abort.signal })
+    await new Promise((r) => setTimeout(r, 5))
+    abort.abort()
+    const results = await pending
+    expect(results[0]).toMatchObject({ ok: false, cancelled: true })
+    expect(store.rows.get('s1')!.last_error).toBeNull()
+    // The next trigger is not held back by a retry pause.
+    release()
+    const second = await refresher.refreshStale()
+    expect(second.length).toBe(1)
+  })
+
+  it('a manual refresh that shares the request is not told "cancelled" when the other caller goes away', async () => {
+    const { store, refresher, release, seen } = gated()
+    const abort = new AbortController()
+    const auto = refresher.refresh('s1', { signal: abort.signal })
+    const manual = refresher.refresh('s1')
+    await new Promise((r) => setTimeout(r, 5))
+    abort.abort()
+    expect(await auto).toMatchObject({ ok: false, cancelled: true })
+    expect(seen[0].aborted).toBe(false) // the manual caller still waits for it
+    release()
+    expect(await manual).toEqual({ id: 's1', ok: true })
+    expect(store.rows.get('s1')!.last_error).toBeNull()
+  })
+
+  it('the request stops when every caller has cancelled', async () => {
+    const { refresher, seen } = gated()
+    const a = new AbortController()
+    const b = new AbortController()
+    const p = Promise.all([refresher.refresh('s1', { signal: a.signal }), refresher.refresh('s1', { signal: b.signal })])
+    await new Promise((r) => setTimeout(r, 5))
+    a.abort()
+    expect(seen[0].aborted).toBe(false)
+    b.abort()
+    expect(seen[0].aborted).toBe(true)
+    expect((await p).every((r) => !r.ok && r.cancelled)).toBe(true)
   })
 })

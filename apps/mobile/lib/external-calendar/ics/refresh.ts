@@ -4,33 +4,55 @@
  * components/external-calendar/.
  *
  * - A subscription is stale when it has no successful update or the last one is
- *   30 minutes old.
+ *   30 minutes old. The time recorded is when the attempt STARTED, and the
+ *   automatic triggers allow a minute of slack, so the 30-minute timer always
+ *   finds the subscription stale (it used to wait for the next tick, 60 minutes).
  * - Automatic refreshes (foreground, every 30 minutes) go through refreshStale,
  *   which retries a failing subscription at most every 5 minutes.
  * - A refresh of one subscription is never started twice at once: callers share
- *   the request in flight.
+ *   the request in flight. The request stops only when every caller that is
+ *   waiting for it has cancelled, and a caller that cancels hears "cancelled"
+ *   while the others still get the real answer.
+ * - A cancelled request (the screen went away) is not a failure: it records no
+ *   error and does not start the retry pause.
+ * - A download is parsed before it replaces the saved copy. It must be a whole
+ *   calendar (ends with END:VCALENDAR) and must not have no events when the
+ *   saved copy had some; otherwise the last good copy stays and the reason is
+ *   recorded.
  * - Refreshes run one subscription at a time, so a 5 MB feed does not multiply
  *   memory use, and one failure never stops the rest.
  * - A failure keeps the cached copy and the last success time, and stores a plain
  *   reason (never the address).
  */
 import type { FetchFeedResult } from './fetch-feed'
-import { looksLikeCalendar } from './parse'
+import { looksLikeCalendar, parseCalendar } from './parse'
 import type { IcsFeedCache, IcsFeedDownload, IcsSubscription } from './types'
 
 export const STALE_AFTER_MS = 30 * 60_000
 export const RETRY_AFTER_ERROR_MS = 5 * 60_000
 
-export const INVALID_CALENDAR_MESSAGE = 'that address did not return a valid calendar'
+/** The automatic triggers treat a subscription as stale this much before 30 minutes, so a timer that fires a little early still refreshes. */
+export const AUTO_REFRESH_SLACK_MS = 60_000
 
-/** True when the last successful update is missing, unreadable, or 30 minutes old or more. */
-export function isStale(lastSuccessAt: string | null, now: Date): boolean {
+export const INVALID_CALENDAR_MESSAGE = 'that address did not return a valid calendar'
+export const TRUNCATED_CALENDAR_MESSAGE = 'the calendar download was cut off, so the saved copy was kept'
+export const EMPTY_CALENDAR_MESSAGE = 'the calendar came back with no events, so the saved copy was kept'
+
+/** True when the last successful update is missing, unreadable, or 30 minutes (less `slackMs`) old or more. */
+export function isStale(lastSuccessAt: string | null, now: Date, slackMs = 0): boolean {
   if (!lastSuccessAt) return true
   const at = Date.parse(lastSuccessAt)
   if (!Number.isFinite(at)) return true
   const age = now.getTime() - at
-  return age >= STALE_AFTER_MS
+  return age >= STALE_AFTER_MS - slackMs
 }
+
+/** True when the text ends the calendar (END:VCALENDAR near its end), so a download that was cut off is not mistaken for a whole one. */
+export function endsLikeCalendar(text: string): boolean {
+  return /END:VCALENDAR\s*$/i.test(text.slice(-256))
+}
+
+const hasEvents = (text: string) => /BEGIN:VEVENT/i.test(text)
 
 export interface RefreshStore {
   list(): Promise<IcsSubscription[]>
@@ -40,7 +62,8 @@ export interface RefreshStore {
   saveError(id: string, message: string): Promise<void>
 }
 
-export type RefreshResult = { id: string; ok: true } | { id: string; ok: false; message: string }
+/** `cancelled` is set when the caller (or everyone waiting) cancelled: not a failure of the feed, and not recorded. */
+export type RefreshResult = { id: string; ok: true } | { id: string; ok: false; message: string; cancelled?: true }
 
 export interface RefresherDeps {
   store: RefreshStore
@@ -57,12 +80,21 @@ export interface Refresher {
   refreshStale(opts?: { signal?: AbortSignal }): Promise<RefreshResult[]>
 }
 
+interface Flight {
+  promise: Promise<RefreshResult>
+  controller: AbortController
+  /** Callers still waiting; the request is aborted when the last one cancels. */
+  waiting: number
+}
+
 export function createRefresher(deps: RefresherDeps): Refresher {
   const { store } = deps
-  const inFlight = new Map<string, Promise<RefreshResult>>()
+  const inFlight = new Map<string, Flight>()
   const failedAt = new Map<string, number>()
+  const cancelled = (id: string): RefreshResult => ({ id, ok: false, message: 'cancelled', cancelled: true })
 
-  async function run(id: string, signal?: AbortSignal): Promise<RefreshResult> {
+  async function run(id: string, signal: AbortSignal): Promise<RefreshResult> {
+    const startedAt = deps.now().toISOString()
     const fail = async (message: string): Promise<RefreshResult> => {
       failedAt.set(id, deps.now().getTime())
       try {
@@ -79,28 +111,61 @@ export function createRefresher(deps: RefresherDeps): Refresher {
       // Validators only mean something while a copy exists to keep (a restored backup has none).
       const cache = cached ? { etag: sub.etag, lastModified: sub.last_modified } : null
       const res = await deps.fetch(sub.url, { cache, signal })
-      if (!res.ok) return await fail(res.message)
-      const at = deps.now().toISOString()
+      if (!res.ok) return res.code === 'cancelled' || signal.aborted ? cancelled(id) : await fail(res.message)
+      if (signal.aborted) return cancelled(id)
+      // The time of the attempt's start: the next 30-minute tick then finds the subscription stale.
       if (res.notModified) {
         if (!cached) return await fail('the calendar server did not send the calendar')
-        await store.saveSuccess(id, { feed: null, at })
+        await store.saveSuccess(id, { feed: null, at: startedAt })
       } else {
         if (!looksLikeCalendar(res.text)) return await fail(INVALID_CALENDAR_MESSAGE)
-        await store.saveSuccess(id, { feed: { body: res.text, etag: res.etag, lastModified: res.lastModified }, at })
+        if (!endsLikeCalendar(res.text)) return await fail(TRUNCATED_CALENDAR_MESSAGE)
+        const parsed = parseCalendar(res.text)
+        if (parsed.events.length === 0 && cached && hasEvents(cached.body)) return await fail(EMPTY_CALENDAR_MESSAGE)
+        await store.saveSuccess(id, { feed: { body: res.text, etag: res.etag, lastModified: res.lastModified }, at: startedAt })
       }
       failedAt.delete(id)
       return { id, ok: true }
     } catch {
-      return await fail('something went wrong while updating')
+      return signal.aborted ? cancelled(id) : await fail('something went wrong while updating')
     }
   }
 
   function refresh(id: string, opts: { signal?: AbortSignal } = {}): Promise<RefreshResult> {
-    const running = inFlight.get(id)
-    if (running) return running
-    const p = run(id, opts.signal).finally(() => inFlight.delete(id))
-    inFlight.set(id, p)
-    return p
+    let flight = inFlight.get(id)
+    if (!flight) {
+      const controller = new AbortController()
+      const created: Flight = { controller, waiting: 0, promise: run(id, controller.signal).finally(() => {
+          if (inFlight.get(id) === created) inFlight.delete(id)
+        }) }
+      inFlight.set(id, created)
+      flight = created
+    }
+    const f = flight
+    f.waiting++
+    const { signal } = opts
+    if (!signal) return f.promise
+    const leave = () => {
+      if (--f.waiting > 0) return
+      // Nobody is waiting any more: stop the request, and let the next caller start a fresh one.
+      f.controller.abort()
+      if (inFlight.get(id) === f) inFlight.delete(id)
+    }
+    if (signal.aborted) {
+      leave()
+      return Promise.resolve(cancelled(id))
+    }
+    return new Promise<RefreshResult>((resolve) => {
+      const onAbort = () => {
+        leave()
+        resolve(cancelled(id))
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      void f.promise.then((r) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(r)
+      })
+    })
   }
 
   async function each(ids: string[], opts: { signal?: AbortSignal }): Promise<RefreshResult[]> {
@@ -118,7 +183,7 @@ export function createRefresher(deps: RefresherDeps): Refresher {
     refreshStale: async (opts = {}) => {
       const now = deps.now()
       const due = (await store.list()).filter((s) => {
-        if (!s.enabled || !isStale(s.last_success_at, now)) return false
+        if (!s.enabled || !isStale(s.last_success_at, now, AUTO_REFRESH_SLACK_MS)) return false
         const failed = failedAt.get(s.id)
         return failed === undefined || now.getTime() - failed >= RETRY_AFTER_ERROR_MS
       })

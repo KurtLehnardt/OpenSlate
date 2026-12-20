@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { startAutoRefresh } from './auto-refresh'
 
-function setup(initial = 'active') {
+function setup(initial = 'active', hasEnabled?: () => boolean) {
   let state = initial
   let listener: ((s: string) => void) | null = null
   const timers = new Map<number, { fn: () => void; ms: number }>()
@@ -22,6 +22,7 @@ function setup(initial = 'active') {
       return next++
     },
     clearInterval: (h) => void timers.delete(h as number),
+    hasEnabled,
   })
   return {
     stop,
@@ -98,5 +99,21 @@ describe('R6 automatic refresh schedule', () => {
     ).not.toThrow()
     await Promise.resolve()
     expect(refreshStale).toHaveBeenCalled()
+  })
+})
+
+describe('F15 no timer without an enabled subscription', () => {
+  it('refreshes once at the start but never starts the 30 minute timer when nothing is enabled', () => {
+    const t = setup('active', () => false)
+    expect(t.refreshStale).toHaveBeenCalledTimes(1)
+    expect(t.timers.size).toBe(0)
+    t.change('background')
+    t.change('active')
+    expect(t.timers.size).toBe(0)
+  })
+
+  it('starts the timer when something is enabled', () => {
+    const t = setup('active', () => true)
+    expect(t.timers.size).toBe(1)
   })
 })
