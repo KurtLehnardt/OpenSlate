@@ -25,6 +25,7 @@ export type KrogerErrorCode =
   | 'bad_response'
   | 'not_connected'
   | 'refused'
+  | 'storage_not_ready'
 
 const MESSAGES: Record<KrogerErrorCode, string> = {
   network: 'Could not reach Kroger. Check your internet connection and try again.',
@@ -40,6 +41,7 @@ const MESSAGES: Record<KrogerErrorCode, string> = {
   bad_response: 'Kroger sent an answer the app could not read.',
   not_connected: 'Connect your Kroger account in Settings, Grocery store.',
   refused: 'The app refused to send that request.',
+  storage_not_ready: 'Secure storage on this device is not ready yet. Unlock the device and try again in a moment.',
 }
 
 export class KrogerHttpError extends Error {

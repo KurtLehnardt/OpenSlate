@@ -40,6 +40,8 @@ export async function connectKroger(deps: ConnectDeps): Promise<ConnectResult> {
   const parsed = parseCallback(back, state, KROGER_REDIRECT_URI)
   if (!parsed.ok) return { ok: false, message: parsed.message }
   try {
+    // The sign-in code works once, so be sure the tokens can be written before it is spent.
+    await deps.storage.ensureWritable()
     const tokens = await exchangeCode({ code: parsed.code, verifier }, creds, { fetchImpl: deps.fetchImpl, now: deps.now, signal: deps.signal })
     if (!tokens.refreshToken) return { ok: false, message: new KrogerHttpError('bad_response').message }
     await deps.storage.saveTokens({ ...tokens, refreshToken: tokens.refreshToken })

@@ -5,6 +5,8 @@
  */
 import * as SecureStore from 'expo-secure-store'
 import { SECURE_KEYS } from '../../db/kv'
+import { logError } from '../../logger'
+import { KrogerHttpError } from './http'
 import type { KrogerCredentials, KrogerTokens } from './oauth'
 
 const options = (): SecureStore.SecureStoreOptions => ({
@@ -15,7 +17,17 @@ export interface KrogerStorage {
   getCredentials(): Promise<KrogerCredentials | null>
   saveCredentials(creds: KrogerCredentials): Promise<void>
   getTokens(): Promise<KrogerTokens | null>
-  saveTokens(tokens: KrogerTokens & { refreshToken: string }): Promise<void>
+  /**
+   * Saves the tokens. With `replacing`, the write happens only while the refresh token on file is still that
+   * one (checked right before writing), and the answer is false when it is not, so a refresh that was
+   * overtaken by Disconnect or a newer sign-in does not write back.
+   */
+  saveTokens(tokens: KrogerTokens & { refreshToken: string }, replacing?: string): Promise<boolean>
+  /**
+   * Resolves when tokens and credentials can be written, rejects with a KrogerHttpError (storage_not_ready)
+   * when they cannot. Callers run it before anything single use is spent (a sign-in code, a refresh token).
+   */
+  ensureWritable(): Promise<void>
   /** Removes the tokens only (the user must sign in again). */
   clearTokens(): Promise<void>
   /** Removes the credentials and the tokens. */
@@ -35,7 +47,16 @@ const deviceReady: SecureReady = async () => {
   await assertSecureReady(await getDb())
 }
 
-export function createKeychainStorage(ready: SecureReady): KrogerStorage {
+export function createKeychainStorage(check: SecureReady): KrogerStorage {
+  // A failed check becomes a message the screens can show, not "Something went wrong".
+  const ready: SecureReady = async () => {
+    try {
+      await check()
+    } catch (err) {
+      logError('kroger-storage', err)
+      throw new KrogerHttpError('storage_not_ready')
+    }
+  }
   return {
     async getCredentials() {
       const clientId = await SecureStore.getItemAsync(SECURE_KEYS.krogerClientId)
@@ -55,12 +76,15 @@ export function createKeychainStorage(ready: SecureReady): KrogerStorage {
       if (!accessToken || !refreshToken || !Number.isFinite(expiresAt)) return null
       return { accessToken, refreshToken, expiresAt }
     },
-    async saveTokens(tokens) {
+    ensureWritable: () => ready(),
+    async saveTokens(tokens, replacing) {
       await ready()
+      if (replacing !== undefined && (await SecureStore.getItemAsync(SECURE_KEYS.krogerRefreshToken)) !== replacing) return false
       // The refresh token goes first: Kroger kills the old one on use, so it is the one that must not be lost.
       await SecureStore.setItemAsync(SECURE_KEYS.krogerRefreshToken, tokens.refreshToken, options())
       await SecureStore.setItemAsync(SECURE_KEYS.krogerAccessToken, tokens.accessToken, options())
       await SecureStore.setItemAsync(SECURE_KEYS.krogerExpiresAt, String(Math.floor(tokens.expiresAt)), options())
+      return true
     },
     async clearTokens() {
       await SecureStore.deleteItemAsync(SECURE_KEYS.krogerAccessToken)

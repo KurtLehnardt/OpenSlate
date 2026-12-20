@@ -31,7 +31,7 @@ export function scriptedFetch(replies: Array<Reply | ((r: Recorded) => Reply)>) 
 import type { KrogerStorage } from '../storage'
 import type { KrogerCredentials, KrogerTokens } from '../oauth'
 
-export function memoryStorage(initial?: { creds?: KrogerCredentials; tokens?: KrogerTokens }) {
+export function memoryStorage(initial?: { creds?: KrogerCredentials; tokens?: KrogerTokens; ensureWritable?: () => Promise<void> }) {
   let creds = initial?.creds ?? null
   let tokens = initial?.tokens ?? null
   const writes: string[] = []
@@ -39,7 +39,15 @@ export function memoryStorage(initial?: { creds?: KrogerCredentials; tokens?: Kr
     getCredentials: async () => creds,
     saveCredentials: async (c) => void ((creds = c), writes.push('creds')),
     getTokens: async () => tokens,
-    saveTokens: async (t) => void ((tokens = t), writes.push('tokens')),
+    ensureWritable: async () => {
+      await initial?.ensureWritable?.()
+    },
+    saveTokens: async (t, replacing) => {
+      if (replacing !== undefined && tokens?.refreshToken !== replacing) return false
+      tokens = t
+      writes.push('tokens')
+      return true
+    },
     clearTokens: async () => void ((tokens = null), writes.push('clearTokens')),
     clearAll: async () => void ((tokens = null), (creds = null), writes.push('clearAll')),
   }

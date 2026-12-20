@@ -27,7 +27,7 @@ interface Harness {
   ctl: SendController
   guard: ReturnType<typeof createSendGuard>
   memory: ReturnType<typeof createChoiceMemory>
-  adds: Array<{ upcs: string[]; done: ReturnType<typeof deferred> }>
+  adds: Array<{ upcs: string[]; done: ReturnType<typeof deferred<void>> }>
   searches: Array<{ term: string; signal: AbortSignal; done: ReturnType<typeof deferred<typeof products>> }>
 }
 
@@ -137,7 +137,7 @@ describe('the background wipe during a send', () => {
     expect(h.memory.size).toBeGreaterThan(0)
     h.ctl.requestConfirm(false, 'PICKUP')
     const sent = h.ctl.confirmSend()
-    h.adds[0].done.resolve()
+    h.adds[0].done.resolve(undefined)
     await sent
     expect(h.ctl.getState()).toMatchObject({ rows: [], phase: { kind: 'added', count: 1 } })
     expect(h.memory.size).toBe(0)
@@ -176,7 +176,7 @@ describe('the confirmation and the background', () => {
     const first = h.ctl.confirmSend()
     await h.ctl.confirmSend()
     expect(h.adds).toHaveLength(1)
-    h.adds[0].done.resolve()
+    h.adds[0].done.resolve(undefined)
     await first
   })
 

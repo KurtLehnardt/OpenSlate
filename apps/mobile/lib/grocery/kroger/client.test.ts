@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createKrogerClient, parseStores, REFRESH_MARGIN_MS } from './client'
+import { KrogerHttpError } from './http'
 import {
   API_ERROR_403,
   APP_TOKEN_RESPONSE,
@@ -314,10 +315,46 @@ describe('token refresh: the user removes the sign-in while Kroger is answering'
     })
     expect(mem.peek().tokens).toBeNull()
   })
-  it('a new sign-in made meanwhile is not overwritten by the older refresh', async () => {
+  it('a new sign-in made meanwhile is not overwritten by the older refresh, and the request goes on with it', async () => {
     const newer = { accessToken: 'AT-9', refreshToken: 'RT-9', expiresAt: NOW + 600_000 }
-    const mem = await raced((m) => m.storage.saveTokens(newer))
+    const mem = memoryStorage({ creds, tokens: stale })
+    const seen: string[] = []
+    const client = createKrogerClient({
+      fetchImpl: async (url, init) => {
+        if (String(url).includes('/connect/oauth2/token')) {
+          await mem.storage.saveTokens(newer)
+          return { status: 200, text: async () => JSON.stringify(REFRESHED_TOKEN_RESPONSE) }
+        }
+        seen.push(init.headers.Authorization)
+        return { status: 200, text: async () => '{}' }
+      },
+      storage: mem.storage,
+      now: () => NOW,
+    })
+    await client.addToCart([{ upc: '1', quantity: 1 }], 'PICKUP')
     expect(mem.peek().tokens).toEqual(newer)
+    expect(seen).toEqual(['Bearer AT-9'])
+  })
+  it('does not spend the refresh token when the secure storage cannot be written', async () => {
+    let calls = 0
+    const mem = memoryStorage({
+      creds,
+      tokens: stale,
+      ensureWritable: async () => {
+        throw new KrogerHttpError('storage_not_ready')
+      },
+    })
+    const client = createKrogerClient({
+      fetchImpl: async () => {
+        calls++
+        return { status: 200, text: async () => JSON.stringify(REFRESHED_TOKEN_RESPONSE) }
+      },
+      storage: mem.storage,
+      now: () => NOW,
+    })
+    await expect(client.addToCart([{ upc: '1', quantity: 1 }], 'PICKUP')).rejects.toMatchObject({ code: 'storage_not_ready' })
+    expect(calls).toBe(0)
+    expect(mem.peek().tokens).toEqual(stale)
   })
   it('still stores the refreshed tokens when nothing changed meanwhile', async () => {
     const { mem, client } = setup([{ status: 200, body: REFRESHED_TOKEN_RESPONSE }, { status: 200 }], stale)

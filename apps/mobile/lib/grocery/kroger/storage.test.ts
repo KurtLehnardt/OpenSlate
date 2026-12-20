@@ -117,6 +117,24 @@ describe('Kroger writes wait for the Keychain reset, like PIN writes', () => {
     expect([...secure.store.keys()]).toEqual([SECURE_KEYS.pinHash])
   })
 
+  it('saveTokens with a replaced refresh token writes only while that token is still on file', async () => {
+    secure.failDelete = false
+    await storage().saveTokens({ accessToken: 'a1', refreshToken: 'r1', expiresAt: 1 })
+    expect(await storage().saveTokens({ accessToken: 'a2', refreshToken: 'r2', expiresAt: 2 }, 'r1')).toBe(true)
+    // A newer sign-in or a Disconnect changed it meanwhile.
+    expect(await storage().saveTokens({ accessToken: 'a3', refreshToken: 'r3', expiresAt: 3 }, 'r1')).toBe(false)
+    await storage().clearTokens()
+    expect(await storage().saveTokens({ accessToken: 'a4', refreshToken: 'r4', expiresAt: 4 }, 'r2')).toBe(false)
+    expect(await storage().getTokens()).toBeNull()
+  })
+
+  it('ensureWritable rejects while the reset cannot complete', async () => {
+    await kvSet(db, KV_KEYS.onboardingComplete, '1')
+    secure.store.set(SECURE_KEYS.pinHash, 'a-pin')
+    secure.failDelete = true
+    await expect(storage().ensureWritable()).rejects.toMatchObject({ code: 'storage_not_ready' })
+  })
+
   it('reading and clearing never wait for the reset', async () => {
     secure.failDelete = false
     secure.store.set(SECURE_KEYS.krogerClientId, 'x')

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { connectKroger, disconnectKroger, isConnected } from './connect'
+import { KrogerHttpError } from './http'
 import { KROGER_CALLBACK_SCHEME, KROGER_REDIRECT_URI } from './oauth'
 import { challengeFor } from './pkce'
 import { FAKE_CLIENT_ID, FAKE_CLIENT_SECRET, TOKEN_RESPONSE } from './testing/fixtures'
@@ -13,6 +14,25 @@ function params(url: string) {
 }
 
 describe('connect', () => {
+  it('does not spend the sign-in code when the secure storage cannot be written', async () => {
+    const mem = memoryStorage({
+      creds,
+      ensureWritable: async () => {
+        throw new KrogerHttpError('storage_not_ready')
+      },
+    })
+    const f = scriptedFetch([{ status: 200, body: TOKEN_RESPONSE }])
+    const r = await connectKroger({
+      storage: mem.storage,
+      fetchImpl: f.fetchImpl,
+      random,
+      now: () => 0,
+      openAuth: async (url) => `${KROGER_REDIRECT_URI}?code=AUTHCODE&state=${params(url).get('state')}`,
+    })
+    expect(r).toEqual({ ok: false, message: new KrogerHttpError('storage_not_ready').message })
+    expect(f.calls).toHaveLength(0)
+  })
+
   it('runs the code flow: sign-in, state check, token exchange with the verifier, tokens stored', async () => {
     const mem = memoryStorage({ creds })
     const f = scriptedFetch([{ status: 200, body: TOKEN_RESPONSE }])

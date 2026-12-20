@@ -70,6 +70,19 @@ export const SECURE_KEYS = {
   krogerExpiresAt: 'openslate.kroger_expires_at',
 } as const
 
+/**
+ * The Kroger Labs entries of SECURE_KEYS. In an install that is already in use they are the user's own
+ * sign-in, not a previous install's leftovers, so they must not stop the reset from finishing (which
+ * would block every PIN and Kroger write for good).
+ */
+const KROGER_SECURE_KEYS = [
+  SECURE_KEYS.krogerClientId,
+  SECURE_KEYS.krogerClientSecret,
+  SECURE_KEYS.krogerAccessToken,
+  SECURE_KEYS.krogerRefreshToken,
+  SECURE_KEYS.krogerExpiresAt,
+] as const
+
 export type SecureKey = (typeof SECURE_KEYS)[keyof typeof SECURE_KEYS]
 
 /** Delete every SECURE_KEYS entry from SecureStore. Deleting a missing key is a no-op. */
@@ -78,9 +91,10 @@ export async function clearSecureKeys(): Promise<void> {
 }
 
 /** The SECURE_KEYS entries still present in SecureStore (empty when all are gone). */
-async function remainingSecureKeys(): Promise<string[]> {
+async function remainingSecureKeys(ignoreKroger = false): Promise<string[]> {
   const left: string[] = []
   for (const key of Object.values(SECURE_KEYS)) {
+    if (ignoreKroger && (KROGER_SECURE_KEYS as readonly string[]).includes(key)) continue
     if ((await SecureStore.getItemAsync(key)) !== null) left.push(key)
   }
   return left
@@ -138,7 +152,7 @@ export async function ensureFreshInstallSecureReset(d: Driver): Promise<boolean>
     if (!inUse) {
       await clearSecureKeys()
     }
-    const left = await remainingSecureKeys()
+    const left = await remainingSecureKeys(inUse)
     if (left.length > 0) {
       logWarn(
         'kv',
