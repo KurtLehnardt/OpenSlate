@@ -16,6 +16,8 @@ import {
   newRow,
   performOneByOne,
   performSend,
+  rowsForItems,
+  searchingLabel,
   setQuantity,
   toggleSelect,
   withResults,
@@ -193,6 +195,18 @@ describe('quantities when two items chose the same product', () => {
   }
   it('never goes past the product maximum when merged', () => {
     expect(cartLines([mk('a', 3), mk('b', 3)])).toEqual([{ upc: capped.upc, quantity: 4 }])
+  })
+})
+
+describe('nothing happens before the user asks', () => {
+  it('new rows are idle with no matches and nothing included, so nothing is searched or sent until Search and the confirmation', () => {
+    const { rows } = rowsForItems([{ id: 'a', text: 'whole milk', checked: false }])
+    expect(rows.map((r) => [r.status, r.matches.length, r.selectedUpc])).toEqual([['idle', 0, null]])
+    expect(cartLines(rows)).toEqual([])
+    expect(beginConfirm(IDLE, 0).proceed).toBe(false)
+  })
+  it('the spinner row has a spoken label naming the item', () => {
+    expect(searchingLabel('whole milk')).toBe('Searching Kroger for whole milk')
   })
 })
 

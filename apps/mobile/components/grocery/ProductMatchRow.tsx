@@ -2,7 +2,7 @@ import React, { useMemo } from 'react'
 import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native'
 import { MaterialCommunityIcons } from '@expo/vector-icons'
 import { formatDollars, shownPrice, type KrogerProduct } from '../../lib/grocery/kroger/match'
-import { REJECTED_ITEM_MESSAGE, maxQuantityFor, selectedProduct, type SendRow } from '../../lib/grocery/kroger/send-state'
+import { REJECTED_ITEM_MESSAGE, maxQuantityFor, searchingLabel, selectedProduct, type SendRow } from '../../lib/grocery/kroger/send-state'
 import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme'
 import { ProductImage } from './ProductImage'
 
@@ -44,7 +44,7 @@ function ProductMatchRowComponent({ row, onToggle, onQuantity, onRetry }: Produc
 
       {row.status === 'idle' ? <Text style={styles.hint}>Not searched yet.</Text> : null}
       {row.status === 'loading' ? (
-        <View style={styles.statusRow} accessible accessibilityLabel={`Searching Kroger for ${row.text}`}>
+        <View style={styles.statusRow} accessible accessibilityLabel={searchingLabel(row.text)}>
           <ActivityIndicator color={accent} />
           <Text style={styles.hint}>Searching Kroger</Text>
         </View>

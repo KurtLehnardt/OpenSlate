@@ -120,6 +120,11 @@ export function addedMessage(count: number): string {
   return `Added ${count} ${count === 1 ? 'item' : 'items'} to your Kroger cart.`
 }
 
+/** What VoiceOver reads for the spinner row of an item that is being searched. */
+export function searchingLabel(itemText: string): string {
+  return `Searching Kroger for ${itemText}`
+}
+
 export const UNCERTAIN_MESSAGE = 'Kroger may have added these items. Open your Kroger cart to check before trying again.'
 export const ONE_BY_ONE_LABEL = 'Send items one at a time'
 export const REJECTED_ITEM_MESSAGE = 'Kroger did not accept this item.'
