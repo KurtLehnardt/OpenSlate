@@ -224,3 +224,19 @@ The critic review of the pull request found the following. Each row names the co
 | NIT13. Now / Show all in its own control group | 964609e | structural (a separate tablist in `app/(tabs)/tasks/index.tsx`); manual checklist item 12 |
 | `useBoardClock` timer re-arm and cleanup | 964609e | `hooks/useBoardClock.test.ts` |
 | NIT14. Renumber to v9 after #260 merged | 384c1b7 | `migrations-v9.test.ts`, `backup-v9-on-v8.test.ts`, `backup.test.ts` "schema v9 backups" (v7 and v8 backups restore) |
+
+### Review fixes (round 2)
+
+Tests are under `apps/mobile/`; all are in `lib/review-round2.test.ts` unless named. Commit c20d675.
+
+| Finding | Fix | Test |
+|---|---|---|
+| 1. Switching to "After done" with no date read "Overdue since" the creation day | `scheduleFields` sets the date to today when the repeat changed to after completion and no date is set | "switching a task to After done with no date" (through the form, the repo and the board label, with and without old history) |
+| 2. "Mark done for" re-credited a member the task is not due for (shared one-off finished yesterday, after-done chore not due) | Each target is judged by its own last done (`targetDay`); not-due rows are disabled with "Done" or "Next: ..."; `completeTaskFor` and `skipTaskFor` refuse it through `dueFor` (`memberDueToday`, read fresh from the database) | "Mark done for only credits members the task is due for today" (sheet rows, labels, refused credit, no second stars) |
+| 3. A removed member kept a shared one-off in the digest forever | The digest takes the active member ids; member changes reschedule it | "a removed member does not keep a shared one-off in the digest forever" |
+| 4. `done_today` counted any row, so one member's skip of an unassigned chore dropped it for others | `done_today` follows `completionState` with no viewer | the three other digest tests (unassigned skip, single assignee skip, shared chore) |
+| 5. Task screen treated an unloaded last done as "due" | Mark Done, Skip and "Mark done for" stay disabled until it loads | not covered by a test: a screen with no component test setup; checked by reading the guard |
+| 6. An edit that sets `schedule_from` hides a same-day completion made before it | Documented as a design trade-off in `tasks.ts` and here: the schedule starts at the instant of the edit. Not changed, to keep round 1 behaviour | existing `tasks-schedule-from.test.ts` |
+| 7. The two reads of `listWithCompletions` were not one snapshot | Both run in one `d.tx` | `tasks.test.ts` and `assignees.test.ts` (one transaction, two reads) |
+| 8. Wall-clock assertions in the board performance test could flake | Timings are logged, not asserted (one generous 30 s bound) | `tasks-board-perf.test.ts` |
+| 9. Stale version comments | Calendar subscriptions are v8; the pre-v9 task defaults comment | comments only |
