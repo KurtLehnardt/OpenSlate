@@ -98,10 +98,10 @@ The anchor of a repeating task is `due_date`, or, when it has none, the househol
 
 ### Streaks
 
-- A streak is the number of consecutive occurrences (newest first) that were done. It is computed for repeating tasks with a schedule (rules 2 and 4) whose recurrence is set; one-off and after-completion tasks have none.
+- A streak is the number of consecutive occurrences (newest first) that were done. It is computed for schedule repeats (rule 4) and for tasks without a date that repeat daily (rule 2, where every day is an occurrence); one-off and after-completion tasks, and dateless weekly or monthly tasks, have none.
 - For a shared task the streak is the viewer's own; for any other task, any member's completion counts.
 - Walk the occurrence days backwards from today: a day with a `done` row adds one; a day with only a `skipped` row is passed over (it neither adds nor breaks); a day with neither ends the streak. Today counts only once it is handled, so a streak never looks broken in the morning before the chore is done.
-- The card shows "N in a row" when N is at least 2. Streaks are computed from the completions of the last 60 household days (`STREAK_LOOKBACK_DAYS`); a longer streak shows as "60+ in a row".
+- The card shows "N in a row" when N is at least 2. Streaks are computed from the completions of the last 60 household days (`STREAK_LOOKBACK_DAYS`); a streak that reaches past them shows with a plus ("60+ in a row").
 
 ## 5. Time-of-day blocks
 
@@ -117,55 +117,58 @@ Each requirement lists its acceptance criteria and the tests that cover it.
 **R1. Task type and time block.** A task is saved as a chore or a routine; a routine has a block (morning, afternoon or evening).
 - The form offers Type (Chore / Routine) and, for a routine, the block. Saving a routine stores `time_block`; saving a chore stores NULL and clears it from a former routine.
 - The card and the task detail screen show the block of a routine.
-- Tests: `task-schedule.test.ts` "task type", `taskPatch.test.ts` "schedule fields", `tasks.test.ts` "schedule columns".
+- Tests: `task-schedule.test.ts` "task type and schedule kind"; `task-form-schedule.test.ts` "a routine stores its block, never a due time, and repeats daily or on days"; `taskPatch.test.ts` "schedule fields (schema v8)"; `repos/tasks.test.ts` "schedule columns (schema v8)".
 
 **R2. Configurable block boundaries and the current block.**
 - Boundaries are stored in kv `tasks.timeBlocks`, parsed leniently, and travel with backups.
 - `currentTimeBlock` returns the block for any instant, honours the household zone and the sleep-mode rule, and `nextTimeBlockChange` returns the next instant the answer can change.
-- Tests: `time-blocks.test.ts` (defaults, custom boundaries, invalid stored values, zone, DST days, sleep mode, next change), `backup.test.ts` "kv tasks.timeBlocks".
+- Settings > Routines (`app/settings/routines.tsx`) sets the boundaries, behind the admin gate like Sleep mode.
+- Tests: `time-blocks.test.ts` "time block boundaries", "currentTimeBlock" (zone, DST days, "with display sleep mode"), "nextTimeBlockChange"; `time-block-store.test.ts`; `backup.test.ts` "carries the routine block boundaries (kv tasks.timeBlocks)".
 
 **R3. Now / All on the Tasks list and the wall display.**
 - "Now" (the default) shows routines of the current block only, chores that are due today, and hides tasks that are not due today (rules in section 4). The current block's name is shown in the choice ("Now: Morning") and as the wall's title.
 - "All" shows every task, with its next due day when it is not due today, so a task that is hidden today can still be opened, edited or done early.
 - Member filters, category filters and the "My Tasks" filter apply on top of the choice.
 - The per-member progress bars and the wall's columns count only the tasks visible in the current choice.
-- Tests: `task-board.test.ts` (visibility, Now/All, block filter, progress over visible tasks, filters combined), `task-wall.test.ts` "skipped".
+- Tests: `task-board.test.ts` "Now shows chores due today and the current block routines only", "All shows every task, in input order, each with its day info", "member and category filters apply on top of Now", "the progress bars and the wall count only what Now shows".
 
 **R4. Live update.** The view changes at a block boundary and at the household midnight without restarting the app or touching it.
-- Tests: `time-blocks.test.ts` "nextTimeBlockChange", existing `taskDay.test.ts` midnight tests; manual checklist item 4.
+- `hooks/useBoardClock.ts` sets one timer to the next change and re-reads when the app returns to the foreground.
+- Tests: `time-blocks.test.ts` "nextTimeBlockChange" (boundaries, midnight, DST, sleep), `board-clock.test.ts` (due times, timer bounds), `task-board.test.ts` "upcomingDueTimes ..."; manual checklist items 3 and 4.
 
 **R5. Due date and due time.** A chore can have a due date and an optional due time; both show on the card, the wall and the detail screen; overdue chores are marked.
-- Times go through `lib/dates.ts` (`formatHHmm` with the 12-hour / 24-hour setting); dates through `formatChipDate`.
-- Tests: `task-schedule.test.ts` "due labels", "overdue" (due time passed, carried over, done today is never overdue, DST gap day).
+- Times go through `lib/dates.ts` (`formatHHmm` with the 12-hour / 24-hour setting, via `useTimeFormat`); dates through `formatChipDate` and `formatRepeatDate`.
+- Tests: `task-schedule.test.ts` "one-off chores with a date" (due, overdue after the due time, carried over, done), "says when a chore is due, overdue, next, done or ended", "a due time on a DST spring-forward day still resolves ..."; `task-board.test.ts` "overdue after the due time unless the viewer handled it".
 
 **R6. Schedule repeat.** A task repeats daily, weekly, monthly or on chosen weekdays, anchored on its date, and shows only on its days. A task without a date keeps today's behaviour.
-- Tests: `task-schedule.test.ts` "schedule repeat" (weekly on the anchor weekday, weekdays rule, monthly on the 31st skips short months, before the anchor, legacy tasks every day), `planner.test.ts` legacy digest tests unchanged.
+- Tests: `task-schedule.test.ts` "schedule repeats" (weekly on the anchor weekday, chosen weekdays, monthly on the 31st, fast-forward), "legacy tasks keep the pre-v8 board"; `task-form-schedule.test.ts` "a legacy task opens and saves unchanged ...", "a weekly or monthly repeat without a date is anchored on today"; the existing `planner.test.ts` legacy digest tests pass unchanged.
 
 **R7. End date.** A repeating task does not show after its end date; the end date cannot be before the start date.
-- Tests: `task-schedule.test.ts` "end date", `migrations-v8.test.ts` "CHECK end_date", `task-form-schedule.test.ts` "problems".
+- Tests: `task-schedule.test.ts` "end date"; `migrations-v8.test.ts` "CHECK refuses an end date before the due date"; `task-form-schedule.test.ts` "refuses what cannot be saved".
 
 **R8. Repeat after completion.** A chore repeats N days after it was last done.
-- Tests: `task-schedule.test.ts` "repeat after completion": across a month end, a year end, a leap day, both DST changes in two zones (a completion late in the evening on the change day stays on its day), never before `due_date`, never done yet, a skip does not move the next due day, carried over and overdue.
+- Tests: `task-schedule.test.ts` "repeat after completion": across a month end, a 30-day month, a year end, into and over a leap day, both DST changes in New York, London and Auckland (a completion at 23:30 on the change day stays on its day), never before `due_date`, never done yet, carried over and overdue; `repos/tasks.test.ts` "listWithCompletions carries the newest done completion ..., never a skip" (a skip does not move the next due day).
 
 **R9. Skip for today.** A task can be skipped for one member for today: no stars, progress treats it as handled, streaks are not broken, it can be undone.
-- Tests: `tasks.test.ts` "skip" (0 stars even when star_value is 5, one row per member and day, unskip removes only the skip, a done row blocks a skip), `mark-done-for.test.ts` "skipTaskFor" (self free, others need the PIN, non-members refused), `task-progress.test.ts` "skipped counts as handled", `balances.test.ts` "skip earns nothing", `migrations-v8.test.ts` "skipped rows earn 0 (CHECK)".
+- Tests: `repos/tasks.test.ts` "skip for today (schema v8)" (0 stars when star_value is 5 and the balance unchanged, one row per member and day, unskip removes only the skip, refused for removed members, status cannot change); `mark-done-for.test.ts` "skipTaskFor (schema v8)" (self free, others need the PIN, non-members refused, skipTarget); `task-progress.test.ts` "skipped for today (schema v8)"; `task-wall.test.ts` "skipped chores on the wall"; `migrations-v8.test.ts` "a skipped completion must earn 0 stars"; `build-plan.test.ts` "a skip drops a task from today only".
 
 **R10. Streaks.** As defined in section 4.
-- Tests: `task-schedule.test.ts` "streak" (daily, weekly, skip passes over, missing day breaks, today pending does not break, shared task per member, lookback cap).
+- Tests: `task-schedule.test.ts` "streaks" (consecutive days, today pending, a skipped day passes over, a missing day ends it, weekly occurrence days, per member, anchor and cap, labels); `task-board.test.ts` "a shared task shows the viewer their own streak".
 
 **R11. Daily digest.** The digest lists the tasks due on each day by the same rules as the board, and leaves out tasks handled today.
-- Tests: `planner.test.ts` "scheduled tasks", `build-plan.test.ts` "status".
+- Tests: `planner.test.ts` "tasksDueOn with a schedule (schema v8)"; `build-plan.test.ts` "scheduled tasks are listed on their days only", "a skip ... drops a task from today only".
 
 **R12. Schema v8 and backup format 8.** The upgrade never loses or corrupts an existing household.
 - Every shipped schema (v1 to v7), populated, upgrades to v8 with every row and count kept, nothing logged, no `updated_at` touched, the new columns at their defaults, and ends with exactly the schema of a fresh install; an on-disk file upgrades across a close and reopen; an interrupted step rolls back to v7 and succeeds on the next launch.
 - A frozen golden fixture `testing/v8-schema.json` pins the v8 schema, generated from the real migrated database.
 - v1 to v7 backups restore (new columns at their defaults, every completion `done`); a v8 backup round-trips every new field and a skip; a v8 backup on a v7 app is refused before anything changes; damaged values are refused with a clear message.
-- Tests: `migrations-v8.test.ts`, `backup.test.ts` "schema v8 backups", `backup-v8-on-v7.test.ts`, `migrations.test.ts`, `static-rules.test.ts`.
+- Tests: `migrations-v8.test.ts` (golden schema, upgrades from v7 and from every shipped v1 to v6, balances kept, on-disk reopen, interrupted step, triggers, CHECKs); `backup.test.ts` "schema v8 backups (task scheduling and skips)"; `backup-v8-on-v7.test.ts`; `migrations.test.ts`.
 
 **R13. Accessibility, theme and guards.**
 - Every new control is at least `MIN_TAP_TARGET` (44 points) with an `accessibilityLabel` and `accessibilityRole`; state is in `accessibilityState`.
 - Colours come from theme tokens (`no-color-literals.test.ts`); times go through `lib/dates.ts` (`time-format-guard.test.ts`); no network code (`no-cloud-code.test.ts`).
-- New modals (none are added; the form is the existing modal) would use `usePresented`.
+- No new modal is added: the schedule fields live in the existing task form (which uses `usePresented`), and Settings > Routines is a stack screen.
+- Tests: the existing guard tests above; manual checklist item 12.
 
 ## 7. Interactions with existing features
 
