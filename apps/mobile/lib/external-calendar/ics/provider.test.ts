@@ -1,0 +1,122 @@
+import { describe, expect, it } from 'vitest'
+import { createIcsProvider } from './provider'
+import { parseCalendar } from './parse'
+import { GOOGLE, ICLOUD } from './testing/fixtures'
+import { makeSub } from './testing/fake-store'
+import type { IcsSubscription } from './types'
+
+const range = { start: new Date('2026-09-01T00:00:00Z'), end: new Date('2027-04-01T00:00:00Z') }
+
+function setup(entries: { sub: IcsSubscription; body: string | null; fetched_at?: string }[], timezone = 'America/Denver') {
+  let parses = 0
+  const provider = createIcsProvider({
+    getContext: async () => ({ householdId: 'h1', timezone }),
+    listWithCache: async () => entries.map((e) => ({ sub: e.sub, cache: e.body === null ? null : { body: e.body, fetched_at: e.fetched_at ?? '2026-12-01T00:00:00.000Z' } })),
+    parse: (text) => {
+      parses++
+      return parseCalendar(text)
+    },
+  })
+  return { provider, parses: () => parses }
+}
+
+describe('R5 the ICS provider', () => {
+  it('is the ics provider', () => {
+    expect(setup([]).provider.kind).toBe('ics')
+  })
+
+  it('turns occurrences into read-only external events carrying the subscription', async () => {
+    const sub = makeSub({ id: 'sub-1', name: 'Family cal', color: '#10B981', memberIds: ['m1'] })
+    const { provider } = setup([{ sub, body: GOOGLE() }])
+    const events = await provider.list(range)
+    const dentist = events.find((e) => e.title === 'Dentist, Dr. Example')!
+    expect(dentist).toMatchObject({
+      sourceKind: 'ics',
+      sourceId: 'sub-1',
+      sourceName: 'Family cal',
+      color: '#10B981',
+      memberIds: ['m1'],
+      readOnly: true,
+      allDay: false,
+      location: 'Main St, Suite 4',
+      notes: 'Bring forms, card; ask about\nbraces',
+    })
+    expect(dentist.start).toEqual(new Date('2026-12-01T15:00:00.000Z'))
+    expect(dentist.end).toEqual(new Date('2026-12-01T16:00:00.000Z'))
+    expect(dentist.key).toBe(`ics:sub-1:${dentist.eventId}:2026-12-01T15:00:00.000Z`)
+    expect(dentist.eventId).toContain('dentist-1@example.invalid')
+  })
+
+  it('keys are unique per occurrence, including a moved occurrence', async () => {
+    const { provider } = setup([{ sub: makeSub(), body: GOOGLE() }])
+    const events = await provider.list(range)
+    const keys = events.map((e) => e.key)
+    expect(new Set(keys).size).toBe(keys.length)
+    expect(events.filter((e) => e.title.startsWith('Practice')).length).toBe(4)
+  })
+
+  it('uses the household zone for all-day events and floating times', async () => {
+    const { provider } = setup([{ sub: makeSub(), body: ICLOUD() }], 'America/Denver')
+    const events = await provider.list(range)
+    const bell = events.find((e) => e.title === 'Morning bell')!
+    expect(bell.start).toEqual(new Date('2026-10-14T14:30:00.000Z'))
+    const staff = events.find((e) => e.title === 'Staff day')!
+    expect(staff).toMatchObject({ allDay: true })
+    expect(staff.start).toEqual(new Date('2026-10-12T06:00:00.000Z'))
+  })
+
+  it('R5.5 a disabled subscription contributes nothing', async () => {
+    const { provider } = setup([{ sub: makeSub({ enabled: false }), body: GOOGLE() }])
+    expect(await provider.list(range)).toEqual([])
+  })
+
+  it('R5.6 a subscription with no cached copy contributes nothing and does not fail', async () => {
+    const { provider } = setup([{ sub: makeSub(), body: null }])
+    expect(await provider.list(range)).toEqual([])
+  })
+
+  it('a corrupt cached copy contributes nothing and does not fail the others', async () => {
+    const good = makeSub({ id: 'good' })
+    const bad = makeSub({ id: 'bad' })
+    const { provider } = setup([{ sub: bad, body: '<html>not a calendar</html>' }, { sub: good, body: GOOGLE() }])
+    const events = await provider.list(range)
+    expect(new Set(events.map((e) => e.sourceId))).toEqual(new Set(['good']))
+  })
+
+  it('merges several subscriptions, sorted by start', async () => {
+    const { provider } = setup([
+      { sub: makeSub({ id: 'a', name: 'A' }), body: GOOGLE() },
+      { sub: makeSub({ id: 'b', name: 'B' }), body: ICLOUD() },
+    ])
+    const events = await provider.list(range)
+    expect(new Set(events.map((e) => e.sourceName))).toEqual(new Set(['A', 'B']))
+    const starts = events.map((e) => e.start.getTime())
+    expect(starts).toEqual([...starts].sort((x, y) => x - y))
+  })
+
+  it('parses a cached copy once, not once per window', async () => {
+    const { provider, parses } = setup([{ sub: makeSub(), body: GOOGLE() }])
+    await provider.list(range)
+    await provider.list({ start: new Date('2026-12-01T00:00:00Z'), end: new Date('2026-12-31T00:00:00Z') })
+    expect(parses()).toBe(1)
+  })
+
+  it('parses again when the copy was fetched again', async () => {
+    let fetchedAt = '2026-12-01T00:00:00.000Z'
+    let parses = 0
+    const provider = createIcsProvider({
+      getContext: async () => ({ householdId: 'h1', timezone: 'UTC' }),
+      listWithCache: async () => [{ sub: makeSub(), cache: { body: GOOGLE(), fetched_at: fetchedAt } }],
+      parse: (t) => (parses++, parseCalendar(t)),
+    })
+    await provider.list(range)
+    fetchedAt = '2026-12-02T00:00:00.000Z'
+    await provider.list(range)
+    expect(parses).toBe(2)
+  })
+
+  it('returns nothing before there is a household', async () => {
+    const provider = createIcsProvider({ getContext: async () => null, listWithCache: async () => [], parse: parseCalendar })
+    expect(await provider.list(range)).toEqual([])
+  })
+})
