@@ -140,3 +140,54 @@ describe('normalizeLine', () => {
     expect(normalizeLine('•  Mar 3 – Emma’s   party')).toBe("Mar 3 - Emma's party")
   })
 })
+
+describe('parseEvents: input that was cut off is reported', () => {
+  it('says when lines past 600 and lines over 300 characters were left out', () => {
+    const many = Array.from({ length: 700 }, () => 'x').join('\n')
+    expect(parse(many).notes.join(' ')).toMatch(/first 600 lines/)
+    expect(parse(`Mar 3 Picture day\n${'word '.repeat(80)}`).notes.join(' ')).toMatch(/1 line was over 300 characters/)
+  })
+  it('says when more than 200 events were found', () => {
+    const lines = Array.from({ length: 250 }, (_v, i) => `Mar 3 Event number ${i}`).join('\n')
+    const r = parse(lines.split('\n').slice(0, 250).join('\n'))
+    expect(r.candidates).toHaveLength(200)
+    expect(r.notes.join(' ')).toMatch(/first 200 events/)
+  })
+  it('skips a range of more than 14 days with a time, with a reason', () => {
+    const r = parse('Mar 2-20 Swim lessons 4 PM')
+    expect(r.candidates).toEqual([])
+    expect(r.skipped[0].reason).toMatch(/more than 14 days/)
+  })
+})
+
+describe('parseEvents: weekday ranges and lists', () => {
+  it('leaves the weekend out of a range that starts and ends on a weekday', () => {
+    const r = parse('Mar 2-13 Swim lessons 4 PM')
+    expect(r.candidates.map((c) => c.date)).toEqual(['03-02', '03-03', '03-04', '03-05', '03-06', '03-09', '03-10', '03-11', '03-12', '03-13'].map((d) => `2026-${d}`))
+    expect(r.candidates[0].warnings.join(' ')).toMatch(/Saturday and Sunday/)
+  })
+  it('keeps up to three title lines under a date and drops a longer list', () => {
+    expect(titles('Mar 3\nPicture Day\nBook Fair\nBake Sale')).toEqual(['Picture Day', 'Book Fair', 'Bake Sale'])
+    expect(titles('Mar 3\nPicture Day\nBook Fair\nBake Sale\nSpirit Day')).toEqual([])
+  })
+  it('does not let a blank line keep a date header for a timed line', () => {
+    expect(titles('Tuesday, March 3\nGame 7 PM\n\n6 PM Dinner')).toEqual(['Game'])
+  })
+})
+
+describe('parseEvents: email and print lines', () => {
+  it.each([
+    'Date: Tue, Mar 3, 2026 at 9:15 AM',
+    'On Tue, Mar 3, 2026 at 9:15 AM Dana wrote:',
+    'Posted Mar 3, 2026 9:15 AM',
+    'Updated Mar 3, 2026 9:15 AM',
+    'Printed 3/3/2026 4:00 PM',
+    'Order placed Mar 3, 2026 4:00 PM',
+  ])('%s is never an event', (line) => {
+    expect(parse(`Picture day reminder\n${line}`).candidates).toEqual([])
+  })
+  it('uses the Subject only for the first date and time line, before the body', () => {
+    expect(titles('Subject: Picture day\nTuesday, March 3, 2026 9:15 AM')).toEqual(['Picture day'])
+    expect(titles('Subject: Picture day\nHello families\nTuesday, March 3, 2026 9:15 AM')).toEqual([])
+  })
+})

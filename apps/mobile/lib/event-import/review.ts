@@ -3,6 +3,7 @@
  * ticked, which are already on the calendar. Pure; the screen holds the array
  * and calls these to make the next one.
  */
+import { shiftWallClock } from '../recurrence'
 import type { ImportCandidate } from './types'
 
 /** What the event form shows and saves for one event. */
@@ -27,6 +28,8 @@ export interface ReviewItem {
   checked: boolean
   /** The same title and start are already on the calendar. */
   duplicate: boolean
+  /** The person ticked or unticked this row themselves; it then no longer follows the duplicate check. */
+  userChecked: boolean
   warnings: string[]
   /** The text the event was read from. */
   source: string
@@ -46,7 +49,10 @@ export function existingKeys(events: readonly ExistingEvent[]): Set<string> {
   return new Set(events.map((e) => duplicateKey(e.title, e.start_time)))
 }
 
-/** The wall-clock values for a candidate: an all-day event runs the whole day, or days. */
+/** How long an event with a start and no end lasts, as the event form and a device event default to. */
+export const DEFAULT_DURATION_MINUTES = 60
+
+/** The wall-clock values for a candidate: an all-day event runs the whole day, or days. A timed one with no end lasts an hour. */
 export function candidateToValues(c: ImportCandidate): ReviewValues {
   if (c.allDay || !c.startTime) {
     return {
@@ -57,33 +63,46 @@ export function candidateToValues(c: ImportCandidate): ReviewValues {
       location: c.location,
     }
   }
+  const start = `${c.date}T${c.startTime}:00`
   return {
     title: c.title,
-    start_time: `${c.date}T${c.startTime}:00`,
-    end_time: c.endTime ? `${c.date}T${c.endTime}:00` : null,
+    start_time: start,
+    end_time: c.endTime ? `${c.date}T${c.endTime}:00` : shiftWallClock(start, DEFAULT_DURATION_MINUTES * 60_000),
     all_day: false,
     location: c.location,
   }
 }
+
+export const hasTitle = (values: ReviewValues): boolean => values.title.trim() !== ''
 
 /** Rows for the review. Everything is ticked except what is already on the calendar. */
 export function itemsFromCandidates(candidates: readonly ImportCandidate[], existing: ReadonlySet<string>): ReviewItem[] {
   return candidates.map((c, i) => {
     const values = candidateToValues(c)
     const duplicate = existing.has(duplicateKey(values.title, values.start_time))
-    return { id: `import-${i}`, values, checked: !duplicate, duplicate, warnings: c.warnings, source: c.source }
+    return { id: `import-${i}`, values, checked: !duplicate, userChecked: false, duplicate, warnings: c.warnings, source: c.source }
   })
 }
 
+/** Ticks or unticks one row. A row with no title cannot be ticked. */
 export function toggleItem(items: readonly ReviewItem[], id: string): ReviewItem[] {
-  return items.map((it) => (it.id === id ? { ...it, checked: !it.checked } : it))
+  return items.map((it) => (it.id === id ? { ...it, checked: hasTitle(it.values) ? !it.checked : false, userChecked: true } : it))
 }
 
 export function setAllChecked(items: readonly ReviewItem[], checked: boolean): ReviewItem[] {
-  return items.map((it) => ({ ...it, checked }))
+  return items.map((it) => ({ ...it, checked: checked && hasTitle(it.values), userChecked: true }))
 }
 
-/** Replaces an item's values (from the event form or an inline edit) and checks it against the calendar again. */
+/** What a row's tick is when the person has not chosen: ticked unless it is on the calendar already. */
+const followDuplicate = (it: ReviewItem, duplicate: boolean, values: ReviewValues): boolean => {
+  if (!hasTitle(values)) return false
+  return it.userChecked ? it.checked : !duplicate
+}
+
+/**
+ * Replaces an item's values (from the event form or an inline edit) and checks it against the calendar again.
+ * Typing never flips a row the person ticked or unticked; a row with no title is unticked.
+ */
 export function updateItemValues(
   items: readonly ReviewItem[],
   id: string,
@@ -93,12 +112,19 @@ export function updateItemValues(
   return items.map((it) => {
     if (it.id !== id) return it
     const duplicate = existing.has(duplicateKey(values.title, values.start_time))
-    // A row that just became a duplicate is unticked; one that stopped being one keeps the person's choice.
-    return { ...it, values, duplicate, checked: duplicate && !it.duplicate ? false : it.checked }
+    return { ...it, values, duplicate, checked: followDuplicate(it, duplicate, values) }
   })
 }
 
-export const selectedItems = (items: readonly ReviewItem[]): ReviewItem[] => items.filter((it) => it.checked)
+/** Checks every row against a new set of existing events (the calendar to add to changed, or the check finished). */
+export function applyExisting(items: readonly ReviewItem[], existing: ReadonlySet<string>): ReviewItem[] {
+  return items.map((it) => {
+    const duplicate = existing.has(duplicateKey(it.values.title, it.values.start_time))
+    return { ...it, duplicate, checked: followDuplicate(it, duplicate, it.values) }
+  })
+}
+
+export const selectedItems = (items: readonly ReviewItem[]): ReviewItem[] => items.filter((it) => it.checked && hasTitle(it.values))
 
 /** "Add 3 events", "Add 1 event", or "Add events" when nothing is ticked. */
 export function addLabel(count: number): string {
@@ -124,4 +150,15 @@ export function whenParts(values: ReviewValues): {
     end: values.end_time ? values.end_time.slice(11, 16) : null,
     allDay: false,
   }
+}
+
+/**
+ * A day such as "Tue, Mar 3", or "Tue, Jan 5, 2027" when it is not in the current year. The day is a calendar date,
+ * so it is read in the device's own zone.
+ */
+export function dayLabel(iso: string, currentYear: number = new Date().getFullYear()): string {
+  const [y, m, d] = iso.split('-').map(Number)
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, {
+    weekday: 'short', month: 'short', day: 'numeric', ...(y !== currentYear ? { year: 'numeric' as const } : {}),
+  })
 }

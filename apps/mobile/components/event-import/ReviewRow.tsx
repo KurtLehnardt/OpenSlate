@@ -3,7 +3,7 @@ import { StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-nativ
 import { Ionicons } from '@expo/vector-icons'
 import { MIN_TAP_TARGET, spacing, useAppTheme, type Palette } from '../../theme'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
-import { whenParts, type ReviewItem } from '../../lib/event-import/review'
+import { dayLabel, hasTitle, whenParts, type ReviewItem } from '../../lib/event-import/review'
 
 interface Props {
   item: ReviewItem
@@ -12,14 +12,8 @@ interface Props {
   onEdit: (id: string) => void
 }
 
-/** A day such as "Tue, Mar 3". The day is a calendar date, so it is read in the device's own zone. */
-export function dayLabel(iso: string): string {
-  const [y, m, d] = iso.split('-').map(Number)
-  return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
-}
-
 /** One candidate: a checkbox, the title (editable in place), when and where, and a button for the full form. */
-export function ReviewRow({ item, onToggle, onTitle, onEdit }: Props) {
+function ReviewRowImpl({ item, onToggle, onTitle, onEdit }: Props) {
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const { formatHHmm } = useTimeFormat()
@@ -33,7 +27,8 @@ export function ReviewRow({ item, onToggle, onTitle, onEdit }: Props) {
       : formatHHmm(when.start ?? '')
   const where = item.values.location ? `, ${item.values.location}` : ''
   const summary = `${day}, ${time}${where}`
-  const label = `${item.values.title}, ${summary}${item.duplicate ? ', already on your calendar' : ''}`
+  const titled = hasTitle(item.values)
+  const label = `${item.values.title || 'Untitled event'}, ${summary}${item.duplicate ? ', already on your calendar' : ''}`
 
   return (
     <View style={[styles.row, !item.checked && styles.rowOff]}>
@@ -61,6 +56,7 @@ export function ReviewRow({ item, onToggle, onTitle, onEdit }: Props) {
           returnKeyType="done"
         />
         <Text style={styles.when}>{summary}</Text>
+        {!titled ? <Text style={[styles.note, { color: colors.warning }]}>Add a title to include this event</Text> : null}
         {item.duplicate ? <Text style={[styles.note, { color: colors.warning }]}>Already on your calendar</Text> : null}
         {item.warnings.map((w) => (
           <Text key={w} style={styles.note}>
@@ -80,6 +76,9 @@ export function ReviewRow({ item, onToggle, onTitle, onEdit }: Props) {
   )
 }
 
+/** Rows are rebuilt only when their own item changes, so typing in one title does not redraw a long list. */
+export const ReviewRow = React.memo(ReviewRowImpl)
+
 const makeStyles = (colors: Palette) =>
   StyleSheet.create({
     row: {
@@ -97,7 +96,7 @@ const makeStyles = (colors: Palette) =>
     check: { width: MIN_TAP_TARGET, minHeight: MIN_TAP_TARGET, alignItems: 'center', justifyContent: 'center' },
     body: { flex: 1, paddingHorizontal: spacing.xs },
     title: {
-      minHeight: MIN_TAP_TARGET - spacing.sm,
+      minHeight: MIN_TAP_TARGET,
       fontSize: 17,
       fontWeight: '600',
       color: colors.textPrimary,

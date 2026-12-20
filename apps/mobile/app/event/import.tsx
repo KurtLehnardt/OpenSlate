@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ActivityIndicator, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View,
+  ActivityIndicator, FlatList, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View,
 } from 'react-native'
+import * as Calendar from 'expo-calendar'
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { Stack, useRouter } from 'expo-router'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { usePresented } from '../../hooks/usePresented'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useCalendarTargets } from '../../hooks/useDeviceCalendars'
@@ -23,12 +24,12 @@ import { createDeviceEvent, deleteDeviceEvent, type DeviceEventInput } from '../
 import { targetLabel } from '../../lib/external-calendar/device/targets'
 import { parseWallClock } from '../../lib/wallclock'
 import { toggleMemberId } from '../../lib/member-assign'
-import { addDays } from '../../lib/event-import/dates'
 import { parseEvents } from '../../lib/event-import/parse'
 import { addBatch, undoBatch, type AddDeps, type CreatedRef } from '../../lib/event-import/add-batch'
+import { candidateDays, deviceEventToExisting, loadExistingKeys } from '../../lib/event-import/existing'
 import {
-  addLabel, existingKeys, itemsFromCandidates, selectedItems, setAllChecked, toggleItem, updateItemValues,
-  type ReviewItem, type ReviewValues,
+  addLabel, applyExisting, itemsFromCandidates, selectedItems, setAllChecked, toggleItem, updateItemValues,
+  type ExistingEvent, type ReviewItem, type ReviewValues,
 } from '../../lib/event-import/review'
 import type { SkippedLine } from '../../lib/event-import/types'
 import type { PhotoSource } from '../../lib/recipe-import/photo-flow'
@@ -61,6 +62,10 @@ export default function ImportEventsScreen() {
   const [items, setItems] = useState<ReviewItem[]>([])
   const [skipped, setSkipped] = useState<SkippedLine[]>([])
   const [existing, setExisting] = useState<Set<string>>(new Set())
+  const [notes, setNotes] = useState<string[]>([])
+  /** The days the duplicate check reads: where the found events start. */
+  const [days, setDays] = useState<string[]>([])
+  const [checking, setChecking] = useState(false)
   const [memberIds, setMemberIds] = useState<string[]>([])
   const [calendarId, setCalendarId] = useState<string | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -78,6 +83,13 @@ export default function ImportEventsScreen() {
   )
 
   const chosenCalendar = calendarId ?? defaultId
+  const deviceTarget = chosenCalendar !== LOCAL_TARGET
+  // The reminder lead from Settings, which the event form also starts a new event with.
+  const { data: notificationPrefs } = useQuery({
+    queryKey: ['notification-prefs'],
+    queryFn: async () => (await getRepos()).notificationPrefs.get(),
+  })
+  const defaultReminder = notificationPrefs?.event_reminders ? notificationPrefs.event_reminder_minutes : null
   const tz = timezone ?? null
   const pdfOk = pdfReadingAvailable()
 
@@ -91,8 +103,10 @@ export default function ImportEventsScreen() {
   const handlePicked = useCallback(
     (r: PickedText) => {
       if (!mounted.current) return
-      if (r.kind === 'text') append(r.text)
-      else if (r.kind !== 'cancelled') {
+      if (r.kind === 'text') {
+        append(r.text)
+        if (r.note) setMessage((m) => `${m ?? ''} ${r.note}`.trim())
+      } else if (r.kind !== 'cancelled') {
         setMessage(r.message)
         setCameraDenied(r.kind === 'denied')
       }
@@ -127,31 +141,49 @@ export default function ImportEventsScreen() {
     running.current = true
     setBusy(true)
     try {
-      const today = householdTodayKey(tz)
-      const parsed = parseEvents(text, today)
-      let keys = new Set<string>()
-      if (parsed.candidates.length > 0) {
-        try {
-          const first = parsed.candidates.reduce((a, c) => (c.date < a ? c.date : a), parsed.candidates[0].date)
-          const last = parsed.candidates.reduce((a, c) => ((c.endDate ?? c.date) > a ? c.endDate ?? c.date : a), parsed.candidates[0].date)
-          const start = `${first}T00:00:00`
-          const end = `${addDays(last, 1)}T00:00:00`
-          const rows = await (await getRepos()).events.listRange(household.id, start, end)
-          keys = existingKeys(expandEventRows(rows, start, end))
-        } catch {
-          // Without the check every event is simply ticked; nothing is lost.
-        }
-      }
-      if (!mounted.current) return
-      setExisting(keys)
-      setItems(itemsFromCandidates(parsed.candidates, keys))
+      const parsed = parseEvents(text, householdTodayKey(tz))
+      // The duplicate check runs in the effect below, so it also runs again when the calendar to add to changes.
+      setExisting(new Set())
+      setDays(candidateDays(parsed.candidates))
+      setItems(itemsFromCandidates(parsed.candidates, new Set()))
       setSkipped(parsed.skipped)
+      setNotes(parsed.notes)
       setPhase('review')
     } finally {
       running.current = false
       if (mounted.current) setBusy(false)
     }
   }, [text, household?.id, tz])
+
+  // Which of the found events are already on the calendar: OpenSlate's and the chosen device calendar's. Read only.
+  useEffect(() => {
+    if (phase !== 'review' || !household?.id || days.length === 0) return
+    let cancelled = false
+    setChecking(true)
+    const householdId = household.id
+    void (async () => {
+      const repos = await getRepos()
+      const keys = await loadExistingKeys(days, {
+        local: async (start, end): Promise<ExistingEvent[]> => expandEventRows(await repos.events.listRange(householdId, start, end), start, end),
+        device:
+          deviceTarget && tz
+            ? async (day, next): Promise<ExistingEvent[]> => {
+                const events = await Calendar.getEventsAsync([chosenCalendar], parseWallClock(`${day}T00:00:00`, tz), parseWallClock(`${next}T00:00:00`, tz))
+                return events.map((e) => deviceEventToExisting(e, tz)).filter((e): e is ExistingEvent => e !== null)
+              }
+            : undefined,
+      })
+      if (cancelled || !mounted.current) return
+      setExisting(keys)
+      setItems((prev) => applyExisting(prev, keys))
+      setChecking(false)
+    })().catch(() => {
+      if (!cancelled && mounted.current) setChecking(false)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [phase, household?.id, days, deviceTarget, chosenCalendar, tz])
 
   // ---- Reviewing ----
 
@@ -168,7 +200,10 @@ export default function ImportEventsScreen() {
     (values: Record<string, unknown>) => {
       if (editingId === null) return
       const id = editingId
-      setItems((prev) => updateItemValues(prev, id, values as unknown as ReviewValues, existing))
+      // The form reports "None" as no value; 0 keeps that choice from being replaced by the Settings reminder later.
+      const saved = { ...(values as unknown as ReviewValues) }
+      saved.reminder_minutes = saved.reminder_minutes ?? 0
+      setItems((prev) => updateItemValues(prev, id, saved, existing))
       setEditingId(null)
     },
     [editingId, existing]
@@ -181,22 +216,32 @@ export default function ImportEventsScreen() {
 
   const deps = useMemo<AddDeps>(
     () => ({
-      createLocal: async (values) => {
-        if (!household?.id) throw new Error('No household')
-        return createEvent(await getRepos(), household.id, eventFieldsFromForm(values as unknown as Record<string, unknown>))
+      createLocalBatch: async (list) => {
+        const householdId = household?.id
+        if (!householdId) throw new Error('No household')
+        // One transaction: if one event cannot be saved, none of them is.
+        return (await getRepos()).tx(async (r) => {
+          const ids: string[] = []
+          for (const values of list) {
+            ids.push(await createEvent(r, householdId, eventFieldsFromForm(values as unknown as Record<string, unknown>)))
+          }
+          return ids
+        })
       },
       createDevice: async (calendarId, values) => {
         if (!tz) throw new Error('The household time zone is not known yet.')
         return createDeviceEvent(calendarId, values as unknown as DeviceEventInput, tz)
       },
       deleteLocal: async (id) => deleteEvent(await getRepos(), { id }),
-      deleteDevice: async (calendarId, id, startTime, allDay) => {
+      deleteDevice: async (calendarId, id, startTime, allDay, recurring) => {
         if (!tz) throw new Error('The household time zone is not known yet.')
         const [y, m, d] = startTime.slice(0, 10).split('-').map(Number)
         const start = allDay ? new Date(y, m - 1, d, 0, 0, 0) : parseWallClock(startTime, tz)
         await deleteDeviceEvent({
           ref: { eventId: id, start: start.toISOString() },
-          original: { recurring: false, readOnly: false, calendarId },
+          original: { recurring, readOnly: false, calendarId },
+          // A repeating event goes from its first occurrence onward, so none of the repeats is left behind.
+          editMode: recurring ? 'thisAndFollowing' : undefined,
         })
       },
     }),
@@ -215,7 +260,7 @@ export default function ImportEventsScreen() {
     running.current = true
     setBusy(true)
     try {
-      const result = await addBatch(items, { calendarId: chosenCalendar, localTarget: LOCAL_TARGET, memberIds }, deps)
+      const result = await addBatch(items, { calendarId: chosenCalendar, localTarget: LOCAL_TARGET, memberIds: deviceTarget ? [] : memberIds, defaultReminderMinutes: defaultReminder }, deps)
       await refreshCalendar()
       if (!mounted.current) return
       setCreated(result.created)
@@ -230,7 +275,7 @@ export default function ImportEventsScreen() {
       running.current = false
       if (mounted.current) setBusy(false)
     }
-  }, [items, selected.length, chosenCalendar, memberIds, deps, refreshCalendar])
+  }, [items, selected.length, chosenCalendar, deviceTarget, memberIds, defaultReminder, deps, refreshCalendar])
 
   const undo = useCallback(async () => {
     if (running.current || created.length === 0) return
@@ -267,7 +312,8 @@ export default function ImportEventsScreen() {
 
   // ---- Screens ----
 
-  const header = <Stack.Screen options={{ title: 'Import events' }} />
+  // While a read or an add runs, the person cannot leave: the swipe back and the back button are off.
+  const header = <Stack.Screen options={{ title: 'Import events', gestureEnabled: !busy, headerBackVisible: !busy }} />
 
   if (phase === 'source') {
     const canFind = text.trim() !== '' && !busy
@@ -352,7 +398,7 @@ export default function ImportEventsScreen() {
                 onPress={() => void undo()}
                 disabled={busy}
                 accessibilityRole="button"
-                accessibilityLabel={`Undo: remove the ${created.length} events just added`}
+                accessibilityLabel={`Undo: remove the ${created.length} ${created.length === 1 ? 'event' : 'events'} just added`}
                 accessibilityState={{ disabled: busy }}
               >
                 <Text style={[styles.sourceButtonText, { color: colors.danger }]}>Undo</Text>
@@ -383,117 +429,140 @@ export default function ImportEventsScreen() {
   }
 
   const anyChecked = selected.length > 0
+  const canAdd = anyChecked && !busy && !checking
+
+  const listHeader =
+    items.length === 0 ? (
+      <Text style={styles.message} accessibilityLiveRegion="polite">
+        No events were found. Go back and check the text: each event needs a date, and a time or a title on the same line.
+      </Text>
+    ) : (
+      <View>
+        {notes.map((n) => (
+          <Text key={n} style={styles.message}>
+            {n}
+          </Text>
+        ))}
+        <View style={styles.summaryRow}>
+          <Text style={styles.heading} accessibilityLiveRegion="polite">
+            {items.length} {items.length === 1 ? 'event' : 'events'} found
+          </Text>
+          <TouchableOpacity
+            style={styles.linkButton}
+            onPress={() => setItems((prev) => setAllChecked(prev, !prev.every((p) => p.checked)))}
+            accessibilityRole="button"
+            accessibilityLabel={items.every((i) => i.checked) ? 'Untick all events' : 'Tick all events'}
+          >
+            <Text style={[styles.linkText, { color: accent }]}>{items.every((i) => i.checked) ? 'Select none' : 'Select all'}</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    )
+
+  const listFooter = (
+    <View>
+      {items.length > 0 && !deviceTarget && members.length > 0 ? (
+        <>
+          <Text style={styles.label}>Who is it for? (optional)</Text>
+          <View style={styles.chips}>
+            {members.map((m) => {
+              const on = memberIds.includes(m.id)
+              return (
+                <TouchableOpacity
+                  key={m.id}
+                  style={[styles.chip, on && { backgroundColor: accent, borderColor: accent }]}
+                  onPress={() => setMemberIds((prev) => toggleMemberId(prev, m.id))}
+                  accessibilityRole="checkbox"
+                  accessibilityLabel={m.name}
+                  accessibilityState={{ checked: on }}
+                >
+                  <Text style={[styles.chipText, on && { color: colors.textOnAccent }]}>{m.name}</Text>
+                </TouchableOpacity>
+              )
+            })}
+          </View>
+        </>
+      ) : null}
+
+      {items.length > 0 && targets.length > 1 ? (
+        <>
+          <Text style={styles.label}>Add to calendar</Text>
+          <View style={styles.chips}>
+            {targets.map((t) => {
+              const on = t.id === chosenCalendar
+              return (
+                <TouchableOpacity
+                  key={t.id}
+                  style={[styles.chip, on && { backgroundColor: accent, borderColor: accent }]}
+                  onPress={() => setCalendarId(t.id)}
+                  accessibilityRole="radio"
+                  accessibilityLabel={targetLabel(t)}
+                  accessibilityState={{ selected: on }}
+                >
+                  <Text style={[styles.chipText, on && { color: colors.textOnAccent }]}>{t.label}</Text>
+                </TouchableOpacity>
+              )
+            })}
+          </View>
+        </>
+      ) : null}
+
+      {skipped.length > 0 ? (
+        <View style={styles.skipped}>
+          <Text style={styles.label}>
+            {skipped.length} {skipped.length === 1 ? 'line looked' : 'lines looked'} like an event but was left out
+          </Text>
+          {skipped.slice(0, MAX_SKIPPED_SHOWN).map((s, i) => (
+            <Text key={`${i}-${s.line}`} style={styles.small}>
+              {s.line} ({s.reason})
+            </Text>
+          ))}
+        </View>
+      ) : null}
+
+      <View style={styles.buttons}>
+        <TouchableOpacity
+          style={[styles.sourceButton, { borderColor: accent }, busy && styles.disabled]}
+          onPress={() => setPhase('source')}
+          disabled={busy}
+          accessibilityRole="button"
+          accessibilityLabel="Back to the text"
+          accessibilityState={{ disabled: busy }}
+        >
+          <Text style={[styles.sourceButtonText, { color: accent }]}>Back to the text</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.primaryInline, { backgroundColor: canAdd ? accent : colors.surfaceSecondary }]}
+          onPress={() => void add()}
+          disabled={!canAdd}
+          accessibilityRole="button"
+          accessibilityLabel={addLabel(selected.length)}
+          accessibilityState={{ disabled: !canAdd }}
+        >
+          <Text style={[styles.primaryText, { color: canAdd ? colors.textOnAccent : colors.textDisabled }]}>
+            {addLabel(selected.length)}
+          </Text>
+        </TouchableOpacity>
+      </View>
+      {checking ? <Text style={styles.small}>Checking your calendar for events that are already there...</Text> : null}
+    </View>
+  )
+
   return (
     <View style={styles.container}>
       {header}
-      <ScrollView contentContainerStyle={[contentStyle, styles.content]} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
-        {items.length === 0 ? (
-          <Text style={styles.message} accessibilityLiveRegion="polite">
-            No events were found. Go back and check the text: each event needs a date, and a time or a title on the same line.
-          </Text>
-        ) : (
-          <>
-            <View style={styles.summaryRow}>
-              <Text style={styles.heading} accessibilityLiveRegion="polite">
-                {items.length} {items.length === 1 ? 'event' : 'events'} found
-              </Text>
-              <TouchableOpacity
-                style={styles.linkButton}
-                onPress={() => setItems((prev) => setAllChecked(prev, !prev.every((p) => p.checked)))}
-                accessibilityRole="button"
-                accessibilityLabel={items.every((i) => i.checked) ? 'Untick all events' : 'Tick all events'}
-              >
-                <Text style={[styles.linkText, { color: accent }]}>{items.every((i) => i.checked) ? 'Select none' : 'Select all'}</Text>
-              </TouchableOpacity>
-            </View>
-            {items.map((item) => (
-              <ReviewRow key={item.id} item={item} onToggle={onToggle} onTitle={onTitle} onEdit={setEditingId} />
-            ))}
-
-            {members.length > 0 ? (
-              <>
-                <Text style={styles.label}>Who is it for? (optional)</Text>
-                <View style={styles.chips}>
-                  {members.map((m) => {
-                    const on = memberIds.includes(m.id)
-                    return (
-                      <TouchableOpacity
-                        key={m.id}
-                        style={[styles.chip, on && { backgroundColor: accent, borderColor: accent }]}
-                        onPress={() => setMemberIds((prev) => toggleMemberId(prev, m.id))}
-                        accessibilityRole="checkbox"
-                        accessibilityLabel={m.name}
-                        accessibilityState={{ checked: on }}
-                      >
-                        <Text style={[styles.chipText, on && { color: colors.textOnAccent }]}>{m.name}</Text>
-                      </TouchableOpacity>
-                    )
-                  })}
-                </View>
-              </>
-            ) : null}
-
-            {targets.length > 1 ? (
-              <>
-                <Text style={styles.label}>Add to calendar</Text>
-                <View style={styles.chips}>
-                  {targets.map((t) => {
-                    const on = t.id === chosenCalendar
-                    return (
-                      <TouchableOpacity
-                        key={t.id}
-                        style={[styles.chip, on && { backgroundColor: accent, borderColor: accent }]}
-                        onPress={() => setCalendarId(t.id)}
-                        accessibilityRole="radio"
-                        accessibilityLabel={targetLabel(t)}
-                        accessibilityState={{ selected: on }}
-                      >
-                        <Text style={[styles.chipText, on && { color: colors.textOnAccent }]}>{t.label}</Text>
-                      </TouchableOpacity>
-                    )
-                  })}
-                </View>
-              </>
-            ) : null}
-          </>
-        )}
-
-        {skipped.length > 0 ? (
-          <View style={styles.skipped}>
-            <Text style={styles.label}>
-              {skipped.length} {skipped.length === 1 ? 'line looked' : 'lines looked'} like an event but was left out
-            </Text>
-            {skipped.slice(0, MAX_SKIPPED_SHOWN).map((s, i) => (
-              <Text key={`${i}-${s.line}`} style={styles.small}>
-                {s.line} ({s.reason})
-              </Text>
-            ))}
-          </View>
-        ) : null}
-
-        <View style={styles.buttons}>
-          <TouchableOpacity
-            style={[styles.sourceButton, { borderColor: accent }]}
-            onPress={() => setPhase('source')}
-            accessibilityRole="button"
-            accessibilityLabel="Back to the text"
-          >
-            <Text style={[styles.sourceButtonText, { color: accent }]}>Back to the text</Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.primaryInline, { backgroundColor: anyChecked && !busy ? accent : colors.surfaceSecondary }]}
-            onPress={() => void add()}
-            disabled={!anyChecked || busy}
-            accessibilityRole="button"
-            accessibilityLabel={addLabel(selected.length)}
-            accessibilityState={{ disabled: !anyChecked || busy }}
-          >
-            <Text style={[styles.primaryText, { color: anyChecked && !busy ? colors.textOnAccent : colors.textDisabled }]}>
-              {addLabel(selected.length)}
-            </Text>
-          </TouchableOpacity>
-        </View>
-      </ScrollView>
+      <FlatList
+        data={items}
+        keyExtractor={(item) => item.id}
+        renderItem={({ item }) => <ReviewRow item={item} onToggle={onToggle} onTitle={onTitle} onEdit={setEditingId} />}
+        ListHeaderComponent={listHeader}
+        ListFooterComponent={listFooter}
+        contentContainerStyle={[contentStyle, styles.content]}
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
+        initialNumToRender={12}
+        windowSize={7}
+      />
 
       <Modal visible={editorVisible} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setEditingId(null)}>
         <SafeAreaView style={styles.modalContainer}>
@@ -503,7 +572,7 @@ export default function ImportEventsScreen() {
           {editing ? (
             <EventForm
               initialValues={editing.values}
-              members={members.map((m) => ({ id: m.id, name: m.name, color: m.color }))}
+              members={deviceTarget ? [] : members.map((m) => ({ id: m.id, name: m.name, color: m.color }))}
               onSave={onFormSave}
               onCancel={() => setEditingId(null)}
             />

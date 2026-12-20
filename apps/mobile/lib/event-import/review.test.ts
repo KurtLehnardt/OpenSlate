@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  addLabel, candidateToValues, duplicateKey, existingKeys, itemsFromCandidates, selectedItems, setAllChecked, toggleItem,
+  addLabel, applyExisting, candidateToValues, dayLabel, duplicateKey, existingKeys, itemsFromCandidates, selectedItems, setAllChecked, toggleItem,
   updateItemValues, whenParts,
 } from './review'
 import type { ImportCandidate } from './types'
@@ -16,8 +16,9 @@ describe('candidateToValues', () => {
       title: 'PTA Meeting', start_time: '2026-03-05T18:30:00', end_time: '2026-03-05T19:30:00', all_day: false, location: 'Gym',
     })
   })
-  it('leaves the end open when the text gave none', () => {
-    expect(candidateToValues(cand()).end_time).toBeNull()
+  it('ends a timed event with no end an hour after it starts, as the event form does, so the form can save it', () => {
+    expect(candidateToValues(cand()).end_time).toBe('2026-03-05T19:30:00')
+    expect(candidateToValues(cand({ startTime: '23:30' })).end_time).toBe('2026-03-06T00:30:00')
   })
   it('runs an all-day event through the end of its last day, as the event form does', () => {
     expect(candidateToValues(cand({ allDay: true, startTime: null, endDate: '2026-03-13', date: '2026-03-09' }))).toMatchObject({
@@ -65,8 +66,33 @@ describe('editing the review', () => {
     const existing = existingKeys([{ title: 'Picture Day', start_time: '2026-03-06T00:00:00' }])
     const edited = updateItemValues(items, items[0].id, { ...items[0].values, title: 'Picture Day', start_time: '2026-03-06T00:00:00' }, existing)
     expect(edited[0]).toMatchObject({ duplicate: true, checked: false })
+    // The row was never ticked by hand, so it follows the check again once it stops being a duplicate.
     const back = updateItemValues(edited, items[0].id, { ...items[0].values, title: 'Other' }, existing)
-    expect(back[0]).toMatchObject({ duplicate: false, checked: false })
+    expect(back[0]).toMatchObject({ duplicate: false, checked: true })
+  })
+
+  it('does not flip a row the person ticked while they type in its title', () => {
+    const existing = existingKeys([{ title: 'Picture Day', start_time: '2026-03-05T18:30:00' }])
+    const ticked = toggleItem(toggleItem(items, items[1].id), items[1].id)
+    expect(ticked[1]).toMatchObject({ checked: true, userChecked: true })
+    const typed = updateItemValues(ticked, items[1].id, { ...items[1].values, title: 'Picture Day' }, existing)
+    expect(typed[1]).toMatchObject({ duplicate: true, checked: true })
+    const unticked = toggleItem(items, items[0].id)
+    expect(updateItemValues(unticked, items[0].id, { ...items[0].values, title: 'Other' }, new Set())[0].checked).toBe(false)
+  })
+
+  it('unticks a row whose title is cleared and will not tick it again', () => {
+    const cleared = updateItemValues(items, items[0].id, { ...items[0].values, title: '  ' }, new Set())
+    expect(cleared[0].checked).toBe(false)
+    expect(toggleItem(cleared, items[0].id)[0].checked).toBe(false)
+    expect(selectedItems(setAllChecked(cleared, true)).map((i) => i.id)).toEqual([items[1].id])
+  })
+
+  it('follows a new duplicate check when the calendar to add to changes', () => {
+    const onDevice = existingKeys([{ title: 'PTA Meeting', start_time: '2026-03-05T18:30:00' }])
+    const checked = applyExisting(items, onDevice)
+    expect(checked.map((i) => [i.duplicate, i.checked])).toEqual([[true, false], [false, true]])
+    expect(applyExisting(checked, new Set()).map((i) => [i.duplicate, i.checked])).toEqual([[false, true], [false, true]])
   })
 })
 
@@ -86,5 +112,12 @@ describe('whenParts', () => {
     expect(whenParts(candidateToValues(cand({ allDay: true, startTime: null, endDate: '2026-03-07' })))).toMatchObject({
       endDate: '2026-03-07', allDay: true, start: null,
     })
+  })
+})
+
+describe('dayLabel', () => {
+  it('shows the year only when it is not the current one', () => {
+    expect(dayLabel('2027-01-05', 2026)).toContain('2027')
+    expect(dayLabel('2026-12-22', 2026)).not.toContain('2026')
   })
 })

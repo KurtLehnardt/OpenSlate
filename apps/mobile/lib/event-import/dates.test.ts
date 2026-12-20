@@ -114,3 +114,42 @@ describe('calendar helpers', () => {
     expect(nextWeekday('2026-02-15', 1)).toBe('2026-02-16')
   })
 })
+
+describe('resolveDate: the year a heading and today imply', () => {
+  const DEC = '2026-12-20'
+  const hint = (yearHint: number, monthHint: number): YearContext => ({ yearHint, schoolYear: null, monthHint })
+
+  it('puts January after a December heading in the next year, and says the year was assumed', () => {
+    expect(one('Jan 5', DEC, hint(2026, 12))).toMatchObject({ ok: true, start: '2027-01-05', warnings: ['Year assumed: 2027'] })
+  })
+  it('puts December after a January heading in the last year', () => {
+    expect(one('Dec 22', DEC, hint(2027, 1))).toMatchObject({ ok: true, start: '2026-12-22' })
+  })
+  it('keeps a month far from the heading in the heading year, and still warns', () => {
+    expect(one('Mar 3', DEC, hint(2026, 3))).toMatchObject({ ok: true, start: '2026-03-03', warnings: ['Year assumed: 2026'] })
+  })
+  it('checks a written weekday against the corrected year', () => {
+    expect(one('Tuesday, January 5', DEC, hint(2026, 12))).toMatchObject({ ok: true, start: '2027-01-05' })
+  })
+  it('keeps a date that passed in the last 60 days as a past date, and moves an older one to next year', () => {
+    expect(one('Dec 18', DEC)).toMatchObject({ ok: true, start: '2026-12-18', warnings: ['This date has already passed'] })
+    expect(one('Oct 1', DEC)).toMatchObject({ ok: true, start: '2027-10-01', warnings: ['Year assumed: 2027'] })
+  })
+  it('judges a range by its end', () => {
+    expect(one('Dec 18 - Jan 2', DEC)).toMatchObject({ ok: true, start: '2026-12-18', end: '2027-01-02', warnings: [] })
+  })
+  it('refuses years more than two away from today', () => {
+    expect(one('3/3/99', TODAY)).toEqual({ ok: false, reason: 'the year looks wrong' })
+    expect(one('Mar 3, 2031', TODAY)).toEqual({ ok: false, reason: 'the year looks wrong' })
+  })
+})
+
+describe('findDates: 3/9-13', () => {
+  it('reads a slash range with a bare end day', () => {
+    const [d] = findDates('3/9-13 Book fair')
+    expect(d).toMatchObject({ month: 3, day: 9, endMonth: 3, endDay: 13, isRange: true })
+  })
+  it('does not take a time after the dash as an end day', () => {
+    expect(findDates('3/9 - 7 PM Book fair')[0].isRange).toBe(false)
+  })
+})

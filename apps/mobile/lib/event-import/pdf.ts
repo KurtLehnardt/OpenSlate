@@ -13,6 +13,7 @@ export const PDF_NO_TEXT_MESSAGE =
   'That PDF has no text the iPad can read, which usually means it is a scan. Take a photo of the page instead.'
 export const PDF_FAILED_MESSAGE = 'Could not read that PDF. Try another one, or paste its text.'
 export const PDF_TOO_LARGE_MESSAGE = 'That PDF is too large to read here (over 20 MB). Choose a smaller one.'
+export const PDF_PASSWORD_MESSAGE = 'That PDF is password protected.'
 export const NOT_A_PDF_MESSAGE = 'That is not a PDF file.'
 
 export interface PickedPdfInfo {
@@ -31,13 +32,27 @@ export function checkPdfFile(file: PickedPdfInfo): PdfCheck {
   return { ok: true }
 }
 
-export type PdfTextResult = { kind: 'text'; text: string } | { kind: 'empty'; message: string }
+export type PdfTextResult = { kind: 'text'; text: string; note?: string } | { kind: 'empty'; message: string }
 
-/** Joins the pages of a PDF's text. Pages are separated by a blank line, which ends any date block. */
-export function pdfPagesToText(result: { pages: readonly string[] }): PdfTextResult {
+/** The message for a failure of the native reader. The Swift side words a locked PDF as "password protected". */
+export function pdfErrorMessage(err: unknown): string {
+  const text = err instanceof Error ? err.message : typeof err === 'string' ? err : ''
+  return /password/i.test(text) ? PDF_PASSWORD_MESSAGE : PDF_FAILED_MESSAGE
+}
+
+/**
+ * Joins the pages of a PDF's text. Pages are separated by a blank line, which ends the date header and any list
+ * under it. `pageCount` is the whole document; when it is more than was read, a note says so.
+ */
+export function pdfPagesToText(result: { pages: readonly string[]; pageCount?: number }): PdfTextResult {
   const pages = result.pages
     .map((p) => (typeof p === 'string' ? p.replace(/\r\n?/g, '\n').trim() : ''))
     .filter((p) => p !== '')
   if (pages.length === 0) return { kind: 'empty', message: PDF_NO_TEXT_MESSAGE }
-  return { kind: 'text', text: pages.join('\n\n') }
+  const total = typeof result.pageCount === 'number' ? result.pageCount : result.pages.length
+  const note =
+    total > result.pages.length
+      ? `Only the first ${result.pages.length} of ${total} pages were read. Import the rest from a separate PDF.`
+      : undefined
+  return note ? { kind: 'text', text: pages.join('\n\n'), note } : { kind: 'text', text: pages.join('\n\n') }
 }

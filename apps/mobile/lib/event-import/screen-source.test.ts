@@ -2,13 +2,17 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-// There is no React renderer in this repo, so these read the screen source (as calendar-screen-a11y does).
+/**
+ * There is no React renderer in this repo, so the parts of the screen that only exist as JSX are guarded by reading
+ * the source (as calendar-screen-a11y does). Everything that can run without a screen is tested by behaviour in
+ * add-batch.test.ts, review.test.ts, existing.test.ts and parse.test.ts; this file keeps only what cannot be.
+ */
 const read = (...p: string[]) => readFileSync(join(import.meta.dirname, '..', '..', ...p), 'utf8')
 const screen = read('app', 'event', 'import.tsx')
 const row = read('components', 'event-import', 'ReviewRow.tsx')
 const calendar = read('app', '(tabs)', 'calendar', 'index.tsx')
 
-describe('import events screen', () => {
+describe('import events screen (static guards)', () => {
   it('is reached from the Calendar plus menu, which still offers New event', () => {
     expect(calendar).toMatch(/text: 'New event'/)
     expect(calendar).toMatch(/text: 'Import events'[^\n]*\/event\/import/)
@@ -19,14 +23,14 @@ describe('import events screen', () => {
     expect(screen).toMatch(/<Modal visible=\{editorVisible\}/)
   })
 
-  it('saves only inside the Add handler, never while parsing or reviewing', () => {
-    const writes = [...screen.matchAll(/createEvent\(|createDeviceEvent\(/g)]
-    expect(writes).toHaveLength(2)
-    // Both writers sit in the deps object that only addBatch calls.
-    expect(screen.indexOf('createLocal:')).toBeGreaterThan(screen.indexOf('const deps'))
-    expect(screen).toMatch(/addBatch\(items,/)
-    const find = screen.slice(screen.indexOf('const findEvents'), screen.indexOf('// ---- Reviewing'))
-    expect(find).not.toMatch(/createEvent|createDeviceEvent|addBatch/)
+  it('cannot be left while a read or an add runs', () => {
+    expect(screen).toMatch(/gestureEnabled: !busy/)
+    expect(screen).toMatch(/headerBackVisible: !busy/)
+  })
+
+  it('lists the review rows in a FlatList, not a ScrollView of every row', () => {
+    expect(screen).toMatch(/<FlatList/)
+    expect(screen).not.toMatch(/items\.map\(/)
   })
 
   it('labels every button, checkbox and field, and shows times through the time setting', () => {
@@ -38,9 +42,9 @@ describe('import events screen', () => {
     expect(row).toMatch(/formatHHmm/)
   })
 
-  it('uses 44 point targets and theme tokens, not literal colours', () => {
+  it('uses 44 point targets (the title field too) and theme tokens, not literal colours', () => {
     expect(screen).toMatch(/MIN_TAP_TARGET/)
-    expect(row).toMatch(/MIN_TAP_TARGET/)
+    expect(row).toMatch(/minHeight: MIN_TAP_TARGET,\n\s+fontSize: 17/)
     expect(screen + row).not.toMatch(/#[0-9a-fA-F]{3,8}\b/)
     expect(screen + row).not.toMatch(/rgba?\(/)
   })

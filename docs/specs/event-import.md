@@ -104,8 +104,18 @@ Parser (pure, no network, no AI, no native imports)
   time, fractions and amounts that look like dates (`1/2 cup`, `$3/4`), phone numbers, web and email addresses,
   and a bare weekday written as a range or beside "hours", "open" or "closed" (`Mon-Fri 9-5`). A bare weekday with
   a time and a title (`Soccer practice Tuesday 4:30 PM`) is the next such weekday, with a warning shown.
+  Also skipped, each with a reason: email, print and receipt lines (`Date:`, `On ... wrote:`, posted, updated,
+  printed, order, statement, receipt), a document with a receipt total, times that cannot be read (`6.30pm`, `11-12`,
+  `at 7`), times with a time zone, scores and age or grade ranges, deadlines, cancellations and closings, a date
+  with a number beside it (`Mar 3, 7 Book fair`), "or" between dates, lists of more than three title lines under
+  one date, and years more than two away from today.
+- R19a. The year of a date with none comes from a heading ("December 2026", "2025-2026") by choosing the year that puts
+  the date nearest the heading's month, and the row says "Year assumed". With no heading, a date up to 60 days
+  past is kept as past and an older one is next year. A range is judged by its end.
 - R20. Candidates that repeat the same title and start are listed once. A date range with times is one timed
-  event for each day, up to 14 days.
+  event for each day, up to 14 days; when it starts and ends on weekdays, Saturday and Sunday are left out with a
+  warning. Input that was cut off (over 600 lines, lines over 300 characters, over 200 events, a PDF over 30 pages) is
+  reported on the review screen.
 
 Review and save
 
@@ -220,10 +230,12 @@ Run on a device with the native module present (a development or TestFlight buil
 
 ## 9. Results
 
-Corpus run (`corpus.test.ts`): 20 documents, 43 events a person would expect, 41 found, 41 correct, 0 invented.
-Precision 1.000, recall 0.953. The two misses are the deliberately deferred cases ("tomorrow" and "3 April").
-The test fails if precision drops below 1.0 or recall below 0.90. These numbers come from inputs written by the
-same author as the parser; treat them as a regression guard, not as accuracy on real photos.
+Corpus run (`corpus.test.ts`): 66 documents, 63 events a person would expect, 61 found, 61 correct, 0 invented.
+Precision 1.000, recall 0.968. The two misses are the deliberately deferred cases ("tomorrow" and "3 April").
+The test fails if precision drops below 1.0 or recall below 0.90. 20 of the documents were written by the author of
+the parser; the other 46 (marked `"origin": "reviewer"` in `corpus.json`) were written by the reviewer from inputs that
+had broken the first version, most of them with no event expected. Treat the numbers as a regression guard, not as
+accuracy on real photos.
 
 The PDF reader (PDFKit) was compiled and run against a generated PDF on macOS. PDFKit may return a PDF's lines joined
 with spaces, depending on how the PDF was made; the text box in R5 is where the person repairs that.
