@@ -94,11 +94,11 @@ date from wherever they are. The wall display, external calendar sync, photos,
 and grocery ordering are set up from the OpenSlate web dashboard.
 
 LABS (OPTIONAL, OFF BY DEFAULT)
-Kroger grocery cart: connect your own Kroger developer app, search Kroger for
+Kroger grocery cart (iPad and iPhone only): connect your own Kroger developer app, search Kroger for
 the items on a shopping list, pick the products you want, and add them to your
 Kroger cart. When you tap Search, the item names on the list and your chosen
 store are sent from your device to Kroger. Your Kroger sign-in details stay on
-your device, in the iOS Keychain. OpenSlate never checks out for you.
+your device. OpenSlate never checks out for you.
 
 OpenSlate is free to use.
 

@@ -26,7 +26,7 @@ describe('locations', () => {
   it('lists up to 10 stores near a ZIP using an app level token', async () => {
     const { f, client } = setup([{ status: 200, body: APP_TOKEN_RESPONSE }, { status: 200, body: LOCATIONS_RESPONSE }])
     const stores = await client.searchStores('45039')
-    expect(stores[0]).toEqual({ locationId: '01400376', name: 'Kroger Landen', chain: 'KROGER', addressLine: '2900 W. St. Rt. 22 & 3, Maineville, OH 45039' })
+    expect(stores[0]).toEqual({ locationId: '01400376', name: 'Kroger Landen', addressLine: '2900 W. St. Rt. 22 & 3, Maineville, OH 45039' })
     expect(stores).toHaveLength(2)
     expect(f.calls[1].url).toBe('https://api.kroger.com/v1/locations?filter.zipCode.near=45039&filter.limit=10')
     expect(f.calls[1].init.headers.Authorization).toBe('Bearer fake-app-token-eeee')

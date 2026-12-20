@@ -5,7 +5,7 @@ import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { getKrogerClient, krogerFetch, krogerStorage, openKrogerAuth, resetKrogerClient } from '../../components/grocery/krogerRuntime'
 import { useAdminGate } from '../../hooks/useAdminGate'
 import { getDb } from '../../lib/db/client'
-import type { KrogerStore } from '../../lib/grocery/kroger/client'
+import type { KrogerStore, KrogerStoreChoice } from '../../lib/grocery/kroger/client'
 import { connectKroger, disconnectKroger, isConnected } from '../../lib/grocery/kroger/connect'
 import { KrogerHttpError } from '../../lib/grocery/kroger/http'
 import { isKrogerLabsOn } from '../../lib/grocery/kroger/labs'
@@ -37,7 +37,7 @@ export default function GrocerySettingsScreen() {
   const [clientId, setClientId] = useState('')
   const [clientSecret, setClientSecret] = useState('')
   const [zip, setZip] = useState('')
-  const [choices, setChoices] = useState<KrogerStore[] | null>(null)
+  const [choices, setChoices] = useState<KrogerStoreChoice[] | null>(null)
   const [busy, setBusy] = useState<null | 'save' | 'connect' | 'stores'>(null)
   const [message, setMessage] = useState<string | null>(null)
   const cancel = useRef<AbortController | null>(null)
@@ -120,9 +120,10 @@ export default function GrocerySettingsScreen() {
       }
     })
 
-  const choose = (s: KrogerStore) =>
+  const choose = (s: KrogerStoreChoice) =>
     guarded('Choose a Kroger store', async () => {
-      await saveStore(await getDb(), s)
+      // Only the id and name are kept; the address was shown for choosing and is dropped.
+      await saveStore(await getDb(), { locationId: s.locationId, name: s.name })
       // The ZIP is not kept.
       setZip('')
       setChoices(null)
@@ -236,7 +237,7 @@ export default function GrocerySettingsScreen() {
       <View style={styles.section}>
         <Text style={styles.sectionTitle}>3. Your store</Text>
         <Text style={styles.status} accessibilityLiveRegion="polite">
-          {store ? `${store.name}${store.addressLine ? `, ${store.addressLine}` : ''}` : 'No store chosen.'}
+          {store ? store.name : 'No store chosen.'}
         </Text>
         <Text style={styles.hint}>Enter a ZIP code to see nearby stores. The ZIP code is used for this search only and is not saved.</Text>
         <View style={styles.zipRow}>

@@ -15,10 +15,14 @@ import type { KrogerStorage } from './storage'
 
 export const REFRESH_MARGIN_MS = 60_000
 
+/** The store the app keeps: only its id and name. The address is never saved. */
 export interface KrogerStore {
   locationId: string
   name: string
-  chain: string | null
+}
+
+/** A store in a list of search results, with its address shown while the user chooses. Not saved. */
+export interface KrogerStoreChoice extends KrogerStore {
   addressLine: string
 }
 
@@ -37,7 +41,7 @@ export interface ClientDeps {
 }
 
 export interface KrogerClient {
-  searchStores(zip: string, signal?: AbortSignal): Promise<KrogerStore[]>
+  searchStores(zip: string, signal?: AbortSignal): Promise<KrogerStoreChoice[]>
   searchProducts(term: string, locationId: string, signal?: AbortSignal): Promise<KrogerProduct[]>
   addToCart(lines: readonly CartLine[], modality: Modality, signal?: AbortSignal): Promise<void>
 }
@@ -54,10 +58,10 @@ function text(v: unknown): string | null {
 }
 
 /** The stores in a Locations API answer, with the fields as Kroger returned them. */
-export function parseStores(body: unknown): KrogerStore[] {
+export function parseStores(body: unknown): KrogerStoreChoice[] {
   const data = obj(body)?.data
   if (!Array.isArray(data)) return []
-  const out: KrogerStore[] = []
+  const out: KrogerStoreChoice[] = []
   for (const entry of data) {
     const s = obj(entry)
     if (!s) continue
@@ -68,7 +72,7 @@ export function parseStores(body: unknown): KrogerStore[] {
     const parts = [text(a?.addressLine1), text(a?.city), [text(a?.state), text(a?.zipCode)].filter(Boolean).join(' ') || null].filter(
       (p): p is string => p !== null
     )
-    out.push({ locationId, name, chain: text(s.chain), addressLine: parts.join(', ') })
+    out.push({ locationId, name, addressLine: parts.join(', ') })
   }
   return out
 }

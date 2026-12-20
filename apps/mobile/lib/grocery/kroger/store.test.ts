@@ -35,14 +35,21 @@ describe('Labs switch', () => {
 })
 
 describe('saved store', () => {
-  const store = { locationId: '01400376', name: 'Kroger Landen', chain: 'KROGER', addressLine: '2900 W. St. Rt. 22 & 3, Maineville, OH 45039' }
-  it('saves and reads the store exactly as Kroger returned it', async () => {
+  const store = { locationId: '01400376', name: 'Kroger Landen' }
+  it('saves and reads the store id and name', async () => {
     await saveStore(db, store)
     expect(await getSavedStore(db)).toEqual(store)
   })
-  it('saves nothing but the four store fields (no ZIP, no coordinates)', async () => {
-    await saveStore(db, { ...store, zip: '45039', latitude: 1 } as never)
-    expect(Object.keys(JSON.parse((await kvGet(db, KV_KEYS.krogerStore)) ?? '{}')).sort()).toEqual(['addressLine', 'chain', 'locationId', 'name'])
+  it('saves nothing but the id and the name (no address, city, ZIP or coordinates)', async () => {
+    await saveStore(db, { ...store, addressLine: '2900 W. St. Rt. 22 & 3, Maineville, OH 45039', zip: '45039', latitude: 1 } as never)
+    const raw = (await kvGet(db, KV_KEYS.krogerStore)) ?? '{}'
+    expect(Object.keys(JSON.parse(raw)).sort()).toEqual(['locationId', 'name'])
+    expect(raw).not.toMatch(/Maineville|45039|OH/)
+  })
+  it('drops an address that an earlier build saved, the first time the store is read', async () => {
+    await kvSet(db, KV_KEYS.krogerStore, JSON.stringify({ ...store, chain: 'KROGER', addressLine: '2900 W. St. Rt. 22 & 3, Maineville, OH 45039' }))
+    expect(await getSavedStore(db)).toEqual(store)
+    expect(JSON.parse((await kvGet(db, KV_KEYS.krogerStore)) ?? '{}')).toEqual(store)
   })
   it('clears, and reads damaged values as no store', async () => {
     await saveStore(db, store)
@@ -50,7 +57,7 @@ describe('saved store', () => {
     expect(await getSavedStore(db)).toBeNull()
     await kvSet(db, KV_KEYS.krogerStore, '{nope')
     expect(await getSavedStore(db)).toBeNull()
-    await kvSet(db, KV_KEYS.krogerStore, JSON.stringify({ locationId: '1', name: 'x', addressLine: '' }))
+    await kvSet(db, KV_KEYS.krogerStore, JSON.stringify({ locationId: '1', name: 'x' }))
     expect(await getSavedStore(db)).toBeNull()
   })
 })

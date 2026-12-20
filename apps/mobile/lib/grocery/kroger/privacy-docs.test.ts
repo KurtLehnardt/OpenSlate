@@ -19,7 +19,8 @@ describe('privacy documents cover the Kroger Labs feature', () => {
 
   it('says the credentials stay in the Keychain on the device and out of backups', () => {
     expect(policy).toMatch(/client id, client secret, sign-in access token, sign-in refresh token/)
-    expect(policy).toMatch(/never put in a backup file/)
+    expect(policy).toMatch(/never put in an OpenSlate backup file/)
+    expect(policy).toMatch(/not in OpenSlate backup files, but an iOS device backup[^.]*includes the app's data/)
     expect(policy).toMatch(/Erase all data/)
   })
 
@@ -36,7 +37,7 @@ describe('privacy documents cover the Kroger Labs feature', () => {
   it('is in the data safety notes and both store listings', () => {
     const safety = read('apps/mobile/store/data-safety.md')
     expect(safety).toMatch(/Kroger grocery cart \(Labs, off by default\)/)
-    expect(safety).toMatch(/iOS Keychain, this device only, never in a backup/)
+    expect(safety).toMatch(/iOS Keychain, this device only, never in an OpenSlate backup file/)
     for (const f of ['apps/mobile/store/app-store-listing.md', 'apps/mobile/store/play-store-listing.md']) {
       const listing = read(f)
       expect(listing, f).toMatch(/LABS \(OPTIONAL, OFF BY DEFAULT\)/)

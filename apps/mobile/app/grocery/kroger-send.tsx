@@ -273,8 +273,7 @@ export default function KrogerSendScreen() {
       <>
         <View style={styles.panel}>
           <Text style={styles.panelText}>
-            Store: {ready.store.name}
-            {ready.store.addressLine ? `, ${ready.store.addressLine}` : ''}
+            Prices for: {ready.store.name}
           </Text>
           <Text style={styles.hint}>
             When you tap Search, the names of the unchecked items below and your store are sent to Kroger. Then tap the products you want, set the

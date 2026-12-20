@@ -107,8 +107,8 @@ export const KV_KEYS = {
    */
   krogerLabs: 'labs.kroger',
   /**
-   * The Kroger store the user picked: JSON { locationId, name, addressLine } exactly as Kroger
-   * returned them (lib/grocery/kroger/store.ts). The ZIP typed to find it is never saved. Device
+   * The Kroger store the user picked: JSON { locationId, name } as Kroger returned them, with no
+   * address (lib/grocery/kroger/store.ts). The ZIP typed to find it is never saved. Device
    * preference; not in BACKUP_KV_KEYS.
    */
   krogerStore: 'grocery.kroger.store',

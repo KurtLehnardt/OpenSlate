@@ -103,7 +103,7 @@ describe('what is sent', () => {
     expect(cartButtonLabel(3)).toBe('Add 3 to Kroger cart')
     expect(confirmTitle(1)).toBe('Add 1 item to your Kroger cart?')
     expect(confirmTitle(2)).toBe('Add 2 items to your Kroger cart?')
-    const msg = confirmMessage({ locationId: '01400376', name: 'Kroger Landen', chain: null, addressLine: '' }, 'PICKUP')
+    const msg = confirmMessage({ locationId: '01400376', name: 'Kroger Landen' }, 'PICKUP')
     expect(msg).toContain('your own Kroger cart')
     expect(msg).toContain('Kroger Landen')
     expect(msg).toContain('Nothing is bought')
