@@ -148,7 +148,7 @@ export function buildWallColumns<T extends ProgressTask>(
 
 export type WallTap =
   /** Nothing to do: already done today, or the column's member is not in the household any more. */
-  | { kind: 'ignore'; reason: 'done' | 'unavailable' }
+  | { kind: 'ignore'; reason: 'done' | 'unavailable' | 'not-due' }
   /** The viewer is the column's member: complete it for them (free, no PIN). */
   | { kind: 'complete'; memberId: string }
   /** Crediting someone else, or anyone: open "Mark done for…", which asks for admin access. */
@@ -160,6 +160,12 @@ export interface WallTapInput {
   columnMemberId: string | null
   /** Already done today in that column (WallItem.done). */
   done: boolean
+  /**
+   * Whether the chore is due today for the column (BoardInfo day.dueToday;
+   * default true). One that is not due (shown under Show all) cannot be done
+   * early from the wall: it would not count for its schedule.
+   */
+  dueToday?: boolean
   /** The device's current member, or null. */
   viewerId: string | null | undefined
   activeMemberIds: readonly string[]
@@ -181,6 +187,7 @@ export interface WallTapInput {
 export function wallTapRoute(input: WallTapInput): WallTap {
   const { task, columnMemberId, done, viewerId, activeMemberIds } = input
   if (done) return { kind: 'ignore', reason: 'done' }
+  if (input.dueToday === false) return { kind: 'ignore', reason: 'not-due' }
   if (columnMemberId === null) return { kind: 'sheet', preselectId: null }
   if (!activeMemberIds.includes(columnMemberId)) return { kind: 'ignore', reason: 'unavailable' }
   if (viewerId && viewerId === columnMemberId && markDoneRoute(task, viewerId, activeMemberIds).kind === 'self') {

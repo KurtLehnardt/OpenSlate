@@ -46,8 +46,13 @@ export function historyMemberHeading(memberId: string, members: readonly ActorMe
  * member" when the actor was removed (soft-deleted) or is not in `members`.
  * `members` should include removed members (members.list includeDeleted).
  */
-export function completedByLabel(completion: ActorCompletion, members: readonly ActorMember[]): string | null {
+export function completedByLabel(
+  completion: ActorCompletion,
+  members: readonly ActorMember[],
+  /** 'Skipped by' for a skip (schema v8). */
+  verb: 'Marked done by' | 'Skipped by' = 'Marked done by',
+): string | null {
   const actorId = completion.completed_by
   if (!actorId || actorId === completion.member_id) return null
-  return `Marked done by ${historyMemberName(actorId, members)}`
+  return `${verb} ${historyMemberName(actorId, members)}`
 }

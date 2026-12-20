@@ -190,6 +190,11 @@ export function createTasksRepo(d: Driver): TasksRepo {
       return true
     },
 
+    async lastDoneBy(id) {
+      const row = await d.get<{ last_done_by: string | null }>(`SELECT ${LAST_DONE_BY} FROM tasks t WHERE t.id = ?`, [id])
+      return parseLastDoneBy(row?.last_done_by ?? null)
+    },
+
     async list(householdId, opts) {
       const memberId = opts?.memberId
       const rows = await d.all<WithAssigned>(

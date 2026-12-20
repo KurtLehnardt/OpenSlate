@@ -84,7 +84,7 @@ describe('markDoneTargets', () => {
 
   it('uses the legacy column when memberIds is absent, trims names, marks the viewer', () => {
     const t = { id: 't', category: null, assigned_member_id: 'ann', ...today }
-    expect(markDoneTargets(t, members, 'ann')).toEqual([{ id: 'ann', name: 'Ann', color: '#222', isSelf: true, done: false }])
+    expect(markDoneTargets(t, members, 'ann')).toEqual([{ id: 'ann', name: 'Ann', color: '#222', isSelf: true, done: false, skipped: false }])
   })
 
   it('marks per-member done state for a shared task', () => {
@@ -354,5 +354,17 @@ describe('skipTaskFor (schema v8)', () => {
     expect(skipTarget({ assigned_member_id: 'ann', memberIds: ['ann', 'bo'] }, 'bo', active)).toBe('bo')
     expect(skipTarget({ assigned_member_id: 'ann', memberIds: ['ann', 'bo'] }, 'mom', active)).toBeNull()
     expect(skipTarget({ assigned_member_id: null, memberIds: [] }, null, active)).toBeNull()
+  })
+})
+
+describe('a skip in "Mark done for…" (review NIT12)', () => {
+  it('says skipped, not done, for a member whose only row today is a skip', () => {
+    const members = [{ id: 'ann', name: 'Ann' }, { id: 'bo', name: 'Bo' }]
+    const task = { id: 't', assigned_member_id: 'ann', memberIds: ['ann', 'bo'], category: null, isCompletedToday: true, completedTodayBy: ['ann', 'bo'], skippedTodayBy: ['ann'] }
+    const [ann, bo] = markDoneTargets(task, members, 'bo')
+    expect(ann).toMatchObject({ done: true, skipped: true })
+    expect(bo).toMatchObject({ done: true, skipped: false })
+    expect(markDoneForLabel(ann)).toBe('Ann, skipped today')
+    expect(markDoneForLabel(bo)).toBe('Bo, already done today')
   })
 })

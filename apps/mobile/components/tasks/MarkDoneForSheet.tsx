@@ -16,7 +16,7 @@ import { useAppTheme, readableOnLoose, MIN_TAP_TARGET, type Palette } from '../.
 import type { TaskWithMembers } from '../../lib/db/repos/types'
 
 /** A task with today's completions per member (TaskWithCompletions fits). */
-export type MarkDoneForTask = TaskWithMembers & { isCompletedToday: boolean; completedTodayBy: string[] }
+export type MarkDoneForTask = TaskWithMembers & { isCompletedToday: boolean; completedTodayBy: string[]; skippedTodayBy?: string[] }
 
 interface MarkDoneForSheetProps {
   /** The task to complete; null while closed. */
@@ -142,9 +142,13 @@ export function MarkDoneForSheet({ task, preselectId = null, onClose }: MarkDone
               </View>
               <View style={styles.rowText}>
                 <Text style={styles.name}>{target.isSelf ? `${target.name} (you)` : target.name}</Text>
-                <Text style={styles.status}>{target.done ? 'Done today' : 'Not done today'}</Text>
+                <Text style={styles.status}>{target.skipped ? 'Skipped today' : target.done ? 'Done today' : 'Not done today'}</Text>
               </View>
-              {target.done ? <Ionicons name="checkmark-circle" size={22} color={colors.success} /> : null}
+              {target.skipped ? (
+                <Ionicons name="play-skip-forward-circle" size={22} color={colors.textTertiary} />
+              ) : target.done ? (
+                <Ionicons name="checkmark-circle" size={22} color={colors.success} />
+              ) : null}
             </TouchableOpacity>
           ))}
           {anyOther ? (

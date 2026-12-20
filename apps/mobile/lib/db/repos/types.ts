@@ -304,6 +304,13 @@ type TaskCreate = Pick<TaskRecord, 'household_id' | 'title'> &
 export interface TasksRepo extends CrudRepo<TaskWithMembers, TaskCreate> {
   /** created_at desc, with members. `memberId` keeps only tasks that member is in. */
   list(householdId: string, opts?: { memberId?: string }): Promise<TaskWithMembers[]>
+  /**
+   * The newest 'done' completion of each member since the task's schedule
+   * started ({memberId: UTC ISO}; skips and earlier rows never count): what
+   * listWithCompletions returns as lastDoneBy, for one task, whatever the
+   * length of its history.
+   */
+  lastDoneBy(id: string): Promise<Record<string, string>>
   /** Replace the task's member set; see EventsRepo.setMembers. */
   setMembers(id: string, memberIds: readonly string[]): Promise<TaskWithMembers | null>
   /**

@@ -116,6 +116,21 @@ describe('B1: history before the schedule started does not count', () => {
   })
 })
 
+describe('L10: the last done comes from the repo, not from a page of history', () => {
+  it('lastDoneBy(id) sees past 20 newer skips and ignores rows before schedule_from', async () => {
+    const t = await repos.tasks.create({ household_id: 'h1', title: 'Long history', memberIds: ['ann', 'bo'] })
+    await repos.tasks.complete(t.id, 'bo', { completedAt: '2026-10-01T15:00:00.000Z' })
+    for (let d = 1; d <= 30; d++) {
+      const day = String(d).padStart(2, '0')
+      await repos.tasks.skip(t.id, 'ann', { onceSinceIso: `2026-11-${day}T00:00:00.000Z`, skippedAt: `2026-11-${day}T15:00:00.000Z` })
+    }
+    expect(await repos.tasks.lastDoneBy(t.id)).toEqual({ bo: '2026-10-01T15:00:00.000Z' })
+    await repos.tasks.update(t.id, { due_date: '2026-12-30' })
+    expect(await repos.tasks.lastDoneBy(t.id)).toEqual({})
+    expect(await repos.tasks.lastDoneBy('nope')).toEqual({})
+  })
+})
+
 describe('B2: shared one-off and after-completion chores are done per member', () => {
   it('a shared one-off done by Ann yesterday is still due for Bo, and for a parent', async () => {
     const t = await repos.tasks.create({ household_id: 'h1', title: 'Clean room', memberIds: ['ann', 'bo'], due_date: '2026-12-18' })

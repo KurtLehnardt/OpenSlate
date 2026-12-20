@@ -41,6 +41,8 @@ export interface MarkDoneMember {
 export interface TodayCompletions {
   isCompletedToday: boolean
   completedTodayBy?: readonly string[] | null
+  /** Members whose only row today is a skip (schema v8). */
+  skippedTodayBy?: readonly string[] | null
 }
 
 export interface MarkDoneTarget {
@@ -49,8 +51,10 @@ export interface MarkDoneTarget {
   color: string | null
   /** The current member: crediting them needs no admin access. */
   isSelf: boolean
-  /** Already done today for this member (one completion per member and household day). */
+  /** Already handled today for this member (one completion or skip per member and household day). */
   done: boolean
+  /** Handled by a skip, not a completion: the sheet says "Skipped today", not "Done today". */
+  skipped: boolean
 }
 
 /**
@@ -78,6 +82,7 @@ export function markDoneTargets(
       color: m.color ?? null,
       isSelf: id === viewerId,
       done: completionState(task, id, activeIds).done,
+      skipped: completionState(task, id, activeIds).done && (task.skippedTodayBy ?? []).includes(id),
     }
   })
 }
@@ -111,7 +116,8 @@ export function canMarkDoneForAnyone(targets: readonly MarkDoneTarget[]): boolea
 }
 
 /** Accessibility label of a picker row, for example "Mark done for Ann". */
-export function markDoneForLabel(target: Pick<MarkDoneTarget, 'name' | 'isSelf' | 'done'>): string {
+export function markDoneForLabel(target: Pick<MarkDoneTarget, 'name' | 'isSelf' | 'done'> & { skipped?: boolean }): string {
+  if (target.done && target.skipped) return `${target.name}, skipped today`
   if (target.done) return `${target.name}, already done today`
   return `Mark done for ${target.name}${target.isSelf ? ' (you)' : ''}`
 }

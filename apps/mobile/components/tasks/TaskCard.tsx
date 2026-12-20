@@ -7,7 +7,7 @@ import type { TaskWithCompletions } from '../../hooks/queries/useTasksQuery';
 import { useHousehold } from '../../contexts/HouseholdContext';
 import { useCompleteTask, useDeleteTask, useSkipTask, useUndoSkip } from '../../hooks/mutations/useTaskMutations';
 import { useTimeFormat } from '../../hooks/useTimeFormat';
-import type { BoardInfo } from '../../lib/task-board';
+import { canActToday, type BoardInfo } from '../../lib/task-board';
 import { describeTaskRepeat, dueLabel, repeatRule, scheduleKind, streakLabel } from '../../lib/task-schedule';
 import { TIME_BLOCK_LABELS } from '../../lib/time-blocks';
 import { useAppTheme, type Palette } from '../../theme';
@@ -63,7 +63,11 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
   const done = completion.done;
   // A viewer who is not a member of a shared task may not complete it: no
   // Mark Done, no swipe action, and the card says who it is assigned to.
-  const canComplete = completion.canComplete;
+  // Not due today (reached through Show all): it cannot be done, credited or
+  // skipped early, that would not count for its schedule. A task without a
+  // board (no schedule info) is always due.
+  const notDue = !canActToday(task.board);
+  const canComplete = completion.canComplete && !notDue;
   const activeAssigned = React.useMemo(
     () => assigned.filter((m) => activeIds.includes(m.id)),
     [assigned, activeIds]
@@ -72,8 +76,8 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
   // "Mark done for…" is offered while someone can still be credited, also to a
   // viewer who may not complete a shared task themselves (a parent's profile).
   const canMarkDoneFor = React.useMemo(
-    () => !!onMarkDoneFor && canMarkDoneForAnyone(markDoneTargets(task, members, currentMember?.id)),
-    [onMarkDoneFor, task, members, currentMember?.id]
+    () => !!onMarkDoneFor && !notDue && canMarkDoneForAnyone(markDoneTargets(task, members, currentMember?.id)),
+    [onMarkDoneFor, notDue, task, members, currentMember?.id]
   );
   const handleMarkDoneFor = useCallback(() => {
     if (canMarkDoneFor) onMarkDoneFor?.(task);
@@ -256,7 +260,7 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
     ...(repeatText ? [`repeats ${repeatText.toLowerCase()}`] : []),
     ...(streak ? [streak] : []),
     ...(completion.shared ? [sharedProgressLabel(completion)] : []),
-    ...(!canComplete ? [assignedToHint(activeAssigned.map((m) => m.name))] : []),
+    ...(!completion.canComplete ? [assignedToHint(activeAssigned.map((m) => m.name))] : []),
   ].join(', ');
 
   return (
@@ -348,7 +352,7 @@ function TaskCardComponent({ task, onEdit, onMarkDoneFor }: TaskCardProps) {
           )}
           {streak && <Text style={styles.progress}>{streak}</Text>}
           {completion.shared && <Text style={styles.progress}>{sharedProgressLabel(completion)}</Text>}
-          {!canComplete && <Text style={styles.progress}>{assignedToHint(activeAssigned.map((m) => m.name))}</Text>}
+          {!completion.canComplete && <Text style={styles.progress}>{assignedToHint(activeAssigned.map((m) => m.name))}</Text>}
         </View>
       </TouchableOpacity>
     </Swipeable>

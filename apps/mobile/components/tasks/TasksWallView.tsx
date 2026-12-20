@@ -98,6 +98,7 @@ export function TasksWallView({ tasks, clock, onExit, onMarkDoneFor, scope, bloc
         task: item.task,
         columnMemberId: column.memberId,
         done: item.done,
+        dueToday: item.board?.day.dueToday,
         viewerId,
         activeMemberIds: activeIds,
       }),

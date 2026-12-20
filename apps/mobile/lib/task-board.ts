@@ -110,6 +110,16 @@ export function buildBoard<T extends BoardableTask>(tasks: readonly T[], input: 
   return out
 }
 
+/**
+ * Whether a task may be done, credited or skipped now: it must be due today
+ * (the Mark Done button, the swipe action, "Mark done for…", Skip and the wall
+ * tap are hidden otherwise). Done early from Show all would not satisfy the
+ * schedule's repeat. A task without board info (no schedule) is always due.
+ */
+export function canActToday(info: Pick<BoardInfo, 'day'> | null | undefined): boolean {
+  return info ? info.day.dueToday : true
+}
+
 /** Whether a task counts in a progress bar or a wall column of `scope`: due today, and in the current block in "Now". */
 export function countsInProgress(info: BoardInfo, scope: BoardScope): boolean {
   return info.day.dueToday && (scope === 'all' || info.inBlock)

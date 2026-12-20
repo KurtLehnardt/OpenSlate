@@ -18,8 +18,9 @@ import { useHousehold } from '../../contexts/HouseholdContext'
 import { isCompletedToday } from '../../lib/taskDay'
 import { useCompleteTask, useDeleteTask, useSkipTask, useUndoSkip } from '../../hooks/mutations/useTaskMutations'
 import { useHouseholdToday } from '../../hooks/useHouseholdToday'
-import { describeTaskRepeat, dueLabel, repeatRule, scheduleKind, shortDate, taskDay } from '../../lib/task-schedule'
+import { describeTaskRepeat, dueLabel, lastDoneFor, repeatRule, scheduleKind, shortDate, taskDay } from '../../lib/task-schedule'
 import { TIME_BLOCK_LABELS } from '../../lib/time-blocks'
+import { canActToday } from '../../lib/task-board'
 import { isSkippedFor } from '../../lib/task-progress'
 import { MarkDoneForSheet, type MarkDoneForTask } from '../../components/tasks/MarkDoneForSheet'
 import { AdminAccessDeniedError, canMarkDoneForAnyone, markDoneRoute, markDoneTargets, skipTarget, undoSkipLabel, undoSkipTargets } from '../../lib/mark-done-for'
@@ -70,6 +71,15 @@ export default function TaskDetailScreen() {
       if (!id) return []
       return (await getRepos()).taskCompletions.listForTask(id, { limit: HISTORY_LIMIT })
     },
+    enabled: !!id,
+  })
+
+  // When each member last did it (since the schedule started), straight from
+  // the repo: the 20 history rows above say nothing about a long history.
+  // Under 'task-completions' so every completion and skip refreshes it.
+  const { data: lastDoneBy } = useQuery({
+    queryKey: ['task-completions', id, 'last-done'],
+    queryFn: async (): Promise<Record<string, string>> => (id ? (await getRepos()).tasks.lastDoneBy(id) : {}),
     enabled: !!id,
   })
 
@@ -158,14 +168,16 @@ export default function TaskDetailScreen() {
     },
     [task, undoSkip]
   )
-  // When it is due (schema v8), as of the household's today. The history here
-  // is the last 20 rows, so the last 'done' row is taken from it.
-  const lastDoneAt = completions.find((c) => c.status !== 'skipped')?.completed_at ?? null
+  // When it is due (schema v8), as of the household's today, as the viewer sees it.
+  const lastDoneAt = task ? lastDoneFor(task, lastDoneBy, currentMember?.id, activeIds) : null
   const day = task ? taskDay(task, { today, tz: householdTimezone, lastDoneAt }) : null
+  // Not due today (reached from Show all): it cannot be done or skipped early,
+  // that would not count for its schedule.
+  const notDue = !canActToday(day ? { day } : null)
   const dueText = task && day ? dueLabel(task, day, today, timeFmt.formatHHmm) : null
   // A viewer outside a shared task's members may not complete it (completionState).
   const canComplete = completion?.canComplete ?? true
-  const blocked = completedToday || !canComplete
+  const blocked = completedToday || !canComplete || notDue
 
   // The earner, looked up with removed members included: a removed one reads
   // "A former member" (lib/completion-actor), like the actor line.
@@ -178,7 +190,7 @@ export default function TaskDetailScreen() {
   // the synchronous gap before React re-renders with isPending.
   const isCompleting = useRef(false)
   const handleComplete = useCallback(() => {
-    if (!task || isCompleting.current || completeTask.isPending || completedToday || !canComplete) return
+    if (!task || isCompleting.current || completeTask.isPending || completedToday || !canComplete || notDue) return
     // A chore assigned to someone else must not credit the viewer (a parent on
     // a child's task): open "Mark done for…" with the sole assignee preselected.
     const route = markDoneRoute(task, currentMember?.id, members.map((m) => m.id))
@@ -198,7 +210,7 @@ export default function TaskDetailScreen() {
         )
       },
     })
-  }, [task, completeTask, completedToday, canComplete, currentMember?.id, members])
+  }, [task, completeTask, completedToday, canComplete, notDue, currentMember?.id, members])
 
   const handleDelete = useCallback(() => {
     if (!task) return
@@ -288,15 +300,15 @@ export default function TaskDetailScreen() {
             <Text style={styles.sectionLabel}>STATUS</Text>
             <View style={styles.statusRow}>
               <Ionicons
-                name={completedToday ? 'checkmark-circle' : 'ellipse-outline'}
+                name={skippedToday ? 'play-skip-forward-circle' : completedToday ? 'checkmark-circle' : 'ellipse-outline'}
                 size={20}
-                color={completedToday ? colors.success : colors.textTertiary}
+                color={completedToday && !skippedToday ? colors.success : colors.textTertiary}
               />
               <Text
                 style={[
                   styles.sectionValue,
                   styles.statusText,
-                  completedToday && { color: colors.successText },
+                  completedToday && !skippedToday && { color: colors.successText },
                 ]}
               >
                 {skippedToday ? 'Skipped today' : completedToday ? 'Completed today' : 'Not completed today'}
@@ -373,9 +385,13 @@ export default function TaskDetailScreen() {
             {completions.length === 0 ? (
               <Text style={styles.emptyHistory}>Not completed yet.</Text>
             ) : (
-              completions.map((completion) => {
+              <>
+              {completions.every((c) => c.status === 'skipped') ? (
+                <Text style={styles.emptyHistory}>Only skipped so far. Not completed yet.</Text>
+              ) : null}
+              {completions.map((completion) => {
                 const isSkip = completion.status === 'skipped'
-                const markedBy = isSkip ? null : completedByLabel(completion, historyMembers)
+                const markedBy = completedByLabel(completion, historyMembers, isSkip ? 'Skipped by' : 'Marked done by')
                 return (
                   <View
                     key={completion.id}
@@ -407,7 +423,8 @@ export default function TaskDetailScreen() {
                     )}
                   </View>
                 )
-              })
+              })}
+              </>
             )}
           </View>
 
@@ -427,7 +444,9 @@ export default function TaskDetailScreen() {
                   ? 'Already completed today'
                   : !canComplete
                     ? assignedToHint(assigned.map((m) => m.name))
-                    : 'Mark task done'
+                    : notDue
+                      ? 'Not due today'
+                      : 'Mark task done'
               }
               accessibilityRole="button"
               accessibilityState={{ disabled: blocked || completeTask.isPending }}
@@ -438,11 +457,11 @@ export default function TaskDetailScreen() {
                   { color: blocked ? colors.textPrimary : colors.textOnTaskComplete },
                 ]}
               >
-                {skippedToday ? 'Skipped Today' : completedToday ? 'Completed Today' : !canComplete ? assignedToHint(assigned.map((m) => m.name)) : 'Mark Done'}
+                {skippedToday ? 'Skipped Today' : completedToday ? 'Completed Today' : !canComplete ? assignedToHint(assigned.map((m) => m.name)) : notDue ? 'Not due today' : 'Mark Done'}
               </Text>
             </TouchableOpacity>
 
-            {canMarkDoneFor && markDoneTask ? (
+            {canMarkDoneFor && markDoneTask && !notDue ? (
               <TouchableOpacity
                 style={[styles.primaryButton, { backgroundColor: colors.surfaceSecondary }]}
                 onPress={() => setMarkDoneFor({ preselectId: null })}
@@ -453,7 +472,7 @@ export default function TaskDetailScreen() {
               </TouchableOpacity>
             ) : null}
 
-            {skipFor && !completedToday ? (
+            {skipFor && !completedToday && !notDue ? (
               <TouchableOpacity
                 style={[styles.primaryButton, { backgroundColor: colors.surfaceSecondary }]}
                 onPress={handleSkip}

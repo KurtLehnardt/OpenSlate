@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { boardProgress, buildBoard, emptyNowCopy, scopeA11yLabel, scopeLabel, upcomingDueTimes, type BoardInput, type BoardableTask } from './task-board'
+import { boardProgress, buildBoard, canActToday, emptyNowCopy, scopeA11yLabel, scopeLabel, upcomingDueTimes, type BoardInput, type BoardableTask } from './task-board'
 import { memberProgress } from './task-progress'
 import { buildWallColumns } from './task-wall'
 import { filterTasks } from './tasks-segment'
@@ -178,5 +178,15 @@ describe('a shared one-off chore is done per member (review B2)', () => {
     expect(all[0].items[0].board).toMatchObject({ overdue: false })
     expect(all[0].items[0].board?.day.ended).toBe(true)
     expect(all[1].items[0].board?.overdue).toBe(true)
+  })
+})
+
+describe('done early from Show all (review M6)', () => {
+  it('only a task due today can be done, credited or skipped', () => {
+    const board = buildBoard([t('legacy'), t('future', { due_date: '2026-12-24' }), t('weekly', { recurrence: 'weekly', due_date: '2026-12-14' })], input({ scope: 'all' }))
+    const byId = Object.fromEntries(board.map((e) => [e.id, canActToday(e.board)]))
+    // 2026-12-19 is a Saturday: the weekly chore anchored on Monday 12-14 is next due 12-21.
+    expect(byId).toEqual({ legacy: true, future: false, weekly: false })
+    expect(canActToday(undefined)).toBe(true)
   })
 })

@@ -238,3 +238,14 @@ describe('skipped chores on the wall (schema v8)', () => {
     expect(wallItemLabel('Bins', 2, true, 'Ann', true)).toBe('Bins, Ann, 2 stars, skipped today')
   })
 })
+
+describe('a chore that is not due today (review M6)', () => {
+  it('cannot be done from the wall, in any column', () => {
+    const base = { task: { assigned_member_id: 'ann', memberIds: ['ann'] }, done: false, viewerId: 'ann', activeMemberIds: ['ann', 'ben'], dueToday: false }
+    expect(wallTapRoute({ ...base, columnMemberId: 'ann' })).toEqual({ kind: 'ignore', reason: 'not-due' })
+    expect(wallTapRoute({ ...base, columnMemberId: 'ben' })).toEqual({ kind: 'ignore', reason: 'not-due' })
+    expect(wallTapRoute({ ...base, columnMemberId: null })).toEqual({ kind: 'ignore', reason: 'not-due' })
+    expect(wallTapRoute({ ...base, columnMemberId: 'ann', dueToday: true })).toEqual({ kind: 'complete', memberId: 'ann' })
+    expect(wallTapHint({ kind: 'ignore', reason: 'not-due' })).toBeUndefined()
+  })
+})
