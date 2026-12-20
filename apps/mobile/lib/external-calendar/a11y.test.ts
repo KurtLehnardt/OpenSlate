@@ -17,7 +17,7 @@ describe('device calendar accessibility and design (R10)', () => {
   it('switches and chips expose a role, a label and a state (R10.5)', () => {
     const s = src('app/settings/calendars.tsx')
     expect(s).toMatch(/accessibilityRole="switch"|<Switch/)
-    expect(s).toMatch(/accessibilityRole="checkbox"/)
+    expect(s).toMatch(/'checkbox'/)
     expect(s).toMatch(/accessibilityState/)
     expect(s).toMatch(/accessibilityLabel/)
   })

@@ -32,6 +32,8 @@ interface CalendarEvent {
   color_override?: string
   members?: { name: string; color: string } | null
   isSynced?: boolean
+  /** The device calendar an external event comes from, named in its VoiceOver label. */
+  sourceName?: string
 }
 
 interface DayViewProps {
@@ -277,7 +279,7 @@ export default function DayView({
               style={[styles.allDayChip, { backgroundColor: getEventColor(event, accent) }]}
               onPress={() => onSelectEvent(event)}
               hitSlop={CHIP_HIT_SLOP}
-              accessibilityLabel={`${event.title}, all day`}
+              accessibilityLabel={`${event.title}, all day${event.sourceName ? `, ${event.sourceName}` : ''}`}
               accessibilityRole="button"
             >
               <Text
@@ -342,7 +344,7 @@ export default function DayView({
                   continuesAfter && styles.continuesAfter,
                 ]}
                 onPress={() => onSelectEvent(event)}
-                accessibilityLabel={`${event.title}, ${timeFmt.formatTimeRange(start, end)}${memberName ? `, ${memberName}` : ''}${continuation}`}
+                accessibilityLabel={`${event.title}, ${timeFmt.formatTimeRange(start, end)}${memberName ? `, ${memberName}` : ''}${event.sourceName ? `, ${event.sourceName}` : ''}${continuation}`}
                 accessibilityRole="button"
               >
                 <Text style={[styles.eventTitle, { color: onBlock }]} numberOfLines={1}>

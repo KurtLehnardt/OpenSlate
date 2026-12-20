@@ -32,6 +32,8 @@ import { useAppTheme, readableOnLoose, MIN_TAP_TARGET, type Palette } from '../.
 import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { pickerInitialIds, toggleMemberId } from '../../lib/member-assign'
 import { ScreenContainer } from '../layout/ScreenContainer'
+import { LOCAL_TARGET } from '../../lib/external-calendar/device/constants'
+import { targetLabel, type CalendarTarget } from '../../lib/external-calendar/device/targets'
 import {
   addMinutesToTime,
   formatDateForInput,
@@ -69,6 +71,15 @@ interface EventFormProps {
     reminder_minutes?: number | null
   }
   members: Member[]
+  /**
+   * New event: the calendars it can be saved to (OpenSlate first, then the writable device calendars the user
+   * chose). The Calendar field shows only when there is more than one.
+   */
+  calendarTargets?: CalendarTarget[]
+  /** The target a new event starts on (default OpenSlate). */
+  defaultCalendarId?: string
+  /** Editing a device event: the calendar it is in, shown as a fixed label (an event is not moved between calendars). */
+  fixedCalendar?: { name: string; sourceName: string }
   isRecurring?: boolean
   onSave: (values: Record<string, unknown>, editMode?: EditMode) => void
   onDelete?: (editMode?: EditMode) => void
@@ -122,6 +133,9 @@ function formatDisplayDate(date: Date): string {
 export default function EventForm({
   initialValues,
   members,
+  calendarTargets,
+  defaultCalendarId,
+  fixedCalendar,
   isRecurring,
   onSave,
   onDelete,
@@ -131,6 +145,10 @@ export default function EventForm({
   const timeFmt = useTimeFormat()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const isEditing = !!initialValues?.id
+  // Calendar field: a new event can go to OpenSlate or a device calendar; a device event being edited stays where it is.
+  const [calendarId, setCalendarId] = useState(defaultCalendarId ?? LOCAL_TARGET)
+  const isDeviceEvent = !!fixedCalendar || (!isEditing && calendarId !== LOCAL_TARGET)
+  const showCalendarChoice = !isEditing && (calendarTargets?.length ?? 0) > 1
 
   // Buttons that open the recurring-edit action sheet. On iPad the sheet is a
   // popover and needs an anchor view, or it appears detached from the tap.
@@ -331,11 +349,12 @@ export default function EventForm({
           color_override: colorOverride ?? undefined,
           recurrence_rule: rule || undefined,
           reminder_minutes: reminderMinutes || undefined,
+          calendar_id: isEditing ? undefined : calendarId,
         },
         editMode
       )
     },
-    [title, allDay, startDate, startTime, endDate, endTime, location, description, memberIds, recurrenceRule, customRepeat, colorOverride, initialValues?.recurrence_rule, reminderMinutes, onSave]
+    [title, allDay, startDate, startTime, endDate, endTime, location, description, memberIds, recurrenceRule, customRepeat, colorOverride, initialValues?.recurrence_rule, reminderMinutes, onSave, isEditing, calendarId]
   )
 
   const handleDelete = useCallback(
@@ -353,12 +372,15 @@ export default function EventForm({
         return
       }
 
-      if (Platform.OS === 'ios') {
-        const options =
-          action === 'save'
-            ? ['Edit this event only', 'This and following events', 'All events', 'Cancel']
-            : ['Delete this event only', 'This and following events', 'All events', 'Cancel']
+      // A device event (EventKit) has two spans: this event, or this and every later one.
+      const modes: EditMode[] = fixedCalendar ? ['this', 'thisAndFollowing'] : ['this', 'thisAndFollowing', 'all']
+      const verb = action === 'save' ? 'Edit' : 'Delete'
+      const labels = fixedCalendar
+        ? [`${verb} this event only`, 'All future events']
+        : [`${verb} this event only`, 'This and following events', 'All events']
+      const run = (mode: EditMode) => (action === 'save' ? handleSave(mode) : handleDelete(mode))
 
+      if (Platform.OS === 'ios') {
         const anchorRef = action === 'save' ? saveButtonRef : deleteButtonRef
         const anchor = Platform.isPad
           ? (findNodeHandle(anchorRef.current) ?? undefined)
@@ -366,17 +388,13 @@ export default function EventForm({
 
         ActionSheetIOS.showActionSheetWithOptions(
           {
-            options,
+            options: [...labels, 'Cancel'],
             destructiveButtonIndex: action === 'delete' ? 0 : undefined,
-            cancelButtonIndex: 3,
+            cancelButtonIndex: labels.length,
             anchor,
           },
           (buttonIndex) => {
-            const modes: EditMode[] = ['this', 'thisAndFollowing', 'all']
-            if (buttonIndex < 3) {
-              if (action === 'save') handleSave(modes[buttonIndex])
-              else handleDelete(modes[buttonIndex])
-            }
+            if (buttonIndex < labels.length) run(modes[buttonIndex])
           }
         )
       } else {
@@ -385,15 +403,13 @@ export default function EventForm({
           action === 'save' ? 'Edit Recurring Event' : 'Delete Recurring Event',
           'How would you like to apply this change?',
           [
-            { text: 'This event only', onPress: () => action === 'save' ? handleSave('this') : handleDelete('this') },
-            { text: 'This and following', onPress: () => action === 'save' ? handleSave('thisAndFollowing') : handleDelete('thisAndFollowing') },
-            { text: 'All events', onPress: () => action === 'save' ? handleSave('all') : handleDelete('all') },
-            { text: 'Cancel', style: 'cancel' },
+            ...modes.map((mode, i) => ({ text: i === 0 ? 'This event only' : labels[i], onPress: () => run(mode) })),
+            { text: 'Cancel', style: 'cancel' as const },
           ]
         )
       }
     },
-    [isRecurring, handleSave, handleDelete]
+    [isRecurring, fixedCalendar, handleSave, handleDelete]
   )
 
   // A stored rule the form cannot edit is offered as its own selected option.
@@ -621,8 +637,54 @@ export default function EventForm({
           />
         </View>
 
+        {/* Calendar: OpenSlate or a device calendar for a new event; fixed for an existing device event. */}
+        {showCalendarChoice && calendarTargets ? (
+          <View style={styles.field}>
+            <Text style={styles.label}>Calendar</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              accessibilityLabel="Calendar, choose where to save the event"
+              accessibilityRole="radiogroup"
+            >
+              {calendarTargets.map((t) => {
+                const selected = t.id === calendarId
+                return (
+                  <TouchableOpacity
+                    key={t.id}
+                    style={[styles.calendarChip, { backgroundColor: colors.surfaceSecondary }, selected && { backgroundColor: accent }]}
+                    onPress={() => setCalendarId(t.id)}
+                    accessibilityRole="radio"
+                    accessibilityLabel={`Calendar ${targetLabel(t)}`}
+                    accessibilityState={{ selected }}
+                  >
+                    {/* The calendar's own colour is data. */}
+                    {t.color ? <View style={[styles.calendarDot, { backgroundColor: t.color }]} /> : null}
+                    <Text style={[styles.calendarChipText, selected && { color: colors.textOnAccent }]}>{t.label}</Text>
+                  </TouchableOpacity>
+                )
+              })}
+            </ScrollView>
+          </View>
+        ) : null}
+        {fixedCalendar ? (
+          <View
+            style={styles.field}
+            accessible
+            accessibilityLabel={`Calendar: ${fixedCalendar.name}${fixedCalendar.sourceName ? `, ${fixedCalendar.sourceName}` : ''}`}
+          >
+            <Text style={styles.label}>Calendar</Text>
+            <Text style={styles.calendarFixed}>{fixedCalendar.name}</Text>
+          </View>
+        ) : null}
+        {isDeviceEvent ? (
+          <Text style={styles.deviceNote}>
+            Members and color come from this calendar's setting in More, Calendars.
+          </Text>
+        ) : null}
+
         {/* Member Picker: several members can share one event */}
-        {members.length > 0 && (
+        {!isDeviceEvent && members.length > 0 && (
           <View style={styles.field}>
             <Text style={styles.label}>Assign To</Text>
             <ScrollView
@@ -675,10 +737,12 @@ export default function EventForm({
         )}
 
         {/* Color: the member's, or one palette color (saved in color_override) */}
-        <View style={styles.field}>
-          <Text style={styles.label}>Color</Text>
-          <EventColorRow value={colorOverride} onChange={setColorOverride} defaultColor={defaultEventColor} />
-        </View>
+        {!isDeviceEvent ? (
+          <View style={styles.field}>
+            <Text style={styles.label}>Color</Text>
+            <EventColorRow value={colorOverride} onChange={setColorOverride} defaultColor={defaultEventColor} />
+          </View>
+        ) : null}
 
         {/* Recurrence */}
         <View style={styles.field}>
@@ -871,6 +935,19 @@ function AndroidKeyboardAvoider({ children }: { children: React.ReactNode }) {
 }
 
 const makeStyles = (colors: Palette) => StyleSheet.create({
+  calendarChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+    minHeight: 44,
+    borderRadius: 22,
+    marginRight: 8,
+  },
+  calendarDot: { width: 10, height: 10, borderRadius: 5 },
+  calendarChipText: { fontSize: 14, fontWeight: '600', color: colors.textSecondary },
+  calendarFixed: { fontSize: 16, color: colors.textPrimary },
+  deviceNote: { fontSize: 13, color: colors.textSecondary, marginBottom: 12 },
   container: {
     flex: 1,
     backgroundColor: colors.surface,
