@@ -41,8 +41,8 @@ export function pdfErrorMessage(err: unknown): string {
 }
 
 /**
- * Joins the pages of a PDF's text. Pages are separated by a blank line, which ends the date header and any list
- * under it. `pageCount` is the whole document; when it is more than was read, a note says so.
+ * Joins the pages of a PDF's text. Pages are separated by two blank lines, which end the date header and any list
+ * under it (one blank line does not: OCR puts one between the lines of a flyer). `pageCount` is the whole document; when it is more than was read, a note says so.
  */
 export function pdfPagesToText(result: { pages: readonly string[]; pageCount?: number }): PdfTextResult {
   const pages = result.pages
@@ -54,5 +54,5 @@ export function pdfPagesToText(result: { pages: readonly string[]; pageCount?: n
     total > result.pages.length
       ? `Only the first ${result.pages.length} of ${total} pages were read. Import the rest from a separate PDF.`
       : undefined
-  return note ? { kind: 'text', text: pages.join('\n\n'), note } : { kind: 'text', text: pages.join('\n\n') }
+  return note ? { kind: 'text', text: pages.join('\n\n\n'), note } : { kind: 'text', text: pages.join('\n\n\n') }
 }

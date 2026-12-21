@@ -13,6 +13,7 @@ import {
   findDates,
   monthIndex,
   resolveDate,
+  weekdayWithin,
   type DateMatch,
   type ResolvedDate,
   type YearContext,
@@ -58,22 +59,58 @@ const RECURRING = new RegExp(
   'i'
 )
 /** Email and print furniture: lines that carry a date or time but never an event, and never set a date header. */
-const METADATA = /^(?:posted|updated|printed|order(?:ed)?|statement|receipt|invoice|transaction|newsletter|store\s*#?\s*\d)\b/i
+const METADATA = new RegExp(
+  [
+    '^(?:posted|updated|printed|order(?:ed)?|statement|receipt|invoice|transaction|newsletter|store\\s*#?\\s*\\d)\\b',
+    '^(?:revised|as\\s+of|effective|generated|filled|discard\\s+after|autopay|billing\\s+period|delivered|arriving)\\b',
+    '^(?:depart|arrive)s?\\s*:',
+    '^page\\s+\\d+\\s+of\\s+\\d+',
+    '^(?:entry|exit|read)\\s+(?=\\d)',
+    '\\blast\\s+updated\\b',
+    // A browser's print header: "12/18/26, 10:42 AM  Page title".
+    '^\\d{1,2}/\\d{1,2}/\\d{2,4},\\s+\\d{1,2}:\\d{2}\\s*[ap]\\.?m\\b',
+    // A mail client's sender line: "Sam Lee <sam@example.com>  Mon, Dec 14 at 8:02 PM".
+    '<[^<>\\s]+@[^<>\\s]+>',
+  ].join('|'),
+  'i'
+)
+/** "moved from Jan 8 to Jan 9": only the new date is an event. */
+const MOVED_FROM = /\b(?:moved|changed|switched|shifted|rescheduled)\s+from\b/i
+const EMAIL_HEADER_FIELD = /^(?:from|to|cc|bcc|sent|reply-to)\s*:/i
 const EMAIL_DATE = /^date\s*:/i
 const EMAIL_WROTE = /^on\s.+\swrote:?$/i
 /** A receipt: a total with cents, a cashier, items sold. Nothing on one is an event. */
-const RECEIPT = /^\s*(?:sub-?total|total|tax|change(?:\s+due)?|balance(?:\s+due)?|amount\s+due)\b[^\n]*\d+\.\d{2}\b|\b(?:cashier|items?\s+sold|tran(?:saction)?\s*#)/im
-const TIME_ZONE = /\b(?:[ECMP][SD]?T|UTC|GMT)\b|\b(?:eastern|pacific|central|mountain)(?:\s+time)?\b/i
+const RECEIPT = /^[ \t]*(?:sub-?total|total|tax|change(?:[ \t]+due)?|balance(?:[ \t]+due)?|amount(?:[ \t]+due)?)\b[^\n]*\d+\.\d{2}\b|^[ \t]*cashier\b|\b(?:items?[ \t]+sold|tran(?:saction)?[ \t]*#)/im
+/** A time zone names the time before it: "6 PM ET", "9 AM Eastern". Abbreviations are upper case, so "PT appointment" and "CT scan" stay events. */
+const TIME_ZONE_ABBR = /(?:\d:\d{2}|\d\s*[AaPp]\.?[Mm]\.?)\s*(?:[AaPp]\.?[Mm]\.?\s*)?(?:[ECMP][SD]?T|UTC|GMT)\b/
+const TIME_ZONE_NAME = /(?:\d:\d{2}|\d\s*[ap]\.?m\.?)\s*(?:[ap]\.?m\.?\s*)?(?:eastern|pacific|central|mountain)(?:\s+time\b|(?=\s*(?:$|[,;.)])))/i
+const timeZoneNamed = (s: string) => TIME_ZONE_ABBR.test(s) || TIME_ZONE_NAME.test(s)
+/** The title of a document that carries its own date ("St. Mark's Bulletin - Sunday, December 20"): that date is the issue, not an event. */
+const DOCUMENT_TITLE = /\b(?:bulletin|newsletter|minutes|edition)\b/i
+/** "Week of Jan 11" heads a week; it is not an event. */
+const WEEK_HEADING = /\bweek\s+of\b/i
+/** "around 1/4": a date the writer is not sure of. */
+const APPROXIMATE_BEFORE_DATE = /\b(?:around|about|approximately|approx\.?|roughly)\s*\(?\s*$/i
+/** Several times in a row ("5 & 11 PM", "4, 6 and 11 PM") cannot be told apart from one. */
+const LIST_BEFORE_TIME = /\b\d{1,2}(?::\d{2})?\s*(?:,|&|and|or|\/)\s*$/i
+/** A short heading line that names a menu. */
+const MENU_HEADING = /\bmenu\b/i
+/** A line that says a year is not the page's year: a founding date, a revision, a copyright. */
+const NOT_A_PAGE_YEAR = /\b(?:founded|established|since|est\.?|copyright|revised|updated|as\s+of|effective|printed|generated|posted|copyright)\b|©/i
+/** A heading is short: a long line with a month and year in it is a sentence. */
+const MAX_HEADING_WORDS = 8
 const PHONE = /\(?\b\d{3}\)?[-. ]\d{3}[-. ]\d{4}\b|\b\d{3}[-.]\d{4}\b/
 /** A title that is a deadline, an expiry, a cancellation or a closing, not something to attend. */
 const NOT_ATTENDABLE =
-  /\b(?:due|deadline|expires?|expiry|exp\.?|valid\s+(?:thru|through|until)|last\s+day\s+to|(?:applications?|registration|sign-?ups?)\s+close|cancel(?:l?ed|lation)|postponed|rescheduled)\b|\b(?:office|library|store|building|school\s+office)\s+closed\b|^(?:closed|no\s+(?:practice|game|class(?:es)?|meeting))\b/i
+  /\bclosed$|\b(?:due|deadline|expires?|expiry|exp\.?|valid\s+(?:thru|through|until)|last\s+day\s+to|(?:applications?|registration|sign-?ups?)\s+close|cancel(?:l?ed|lation)|postponed|rescheduled)\b|\b(?:office|library|store|building|school\s+office)\s+closed\b|^(?:closed|no\s+(?:practice|game|class(?:es)?|meeting))\b/i
 /** A purchase or an order, not an event. */
 const TRANSACTION = /\b(?:purchase|visa|mastercard|payment|invoice|receipt|shipped|delivered|refund)\b/i
 /** Hedged or past: "last year there was no school", "we hope there is no school". */
 const HEDGE = /\b(?:last\s+year|hope|hoping|if|may\s+be|might|could|possibl[ey]|maybe|because|make-?up|decid\w+|will\s+let)\b/i
 /** Digits in a title that read like a score, a grade range or a time that could not be read ("7-3", "Tigers 3, Rockets 1", "-5"). */
-const UNCLEAR_NUMBERS = /\b\d{1,2}\s*-\s*\d{1,2}\b|\s-\s*\d{1,2}\b|\b[A-Z][a-z]+\s+\d{1,2}\s*[-,]\s*[A-Z][a-z]+\s+\d{1,2}\b/
+const UNCLEAR_NUMBERS = /\b\d{1,2}\s*-\s*\d{1,2}\b|\s-\s*\d{1,2}\b|\b[A-Z][a-z]+\s+\d{1,3}\s*[-,]?\s*[A-Z][a-z]+\s+\d{1,3}\b/
+/** "ages 6-10", "grades 3-5": a range of numbers that is not a score. */
+const AGE_RANGE = /\b(?:ages?|grades?|gr\.?|levels?)\s*\d{1,2}\s*-\s*\d{1,2}\b/gi
 const AGE_BEFORE_TIME = /\b(?:ages?|grades?|rooms?|levels?|pages?)[\s,:]*$/i
 const DEADLINE_BEFORE_DATE = /\b(?:by|before|until|till|due|due\s+on|deadline|no\s+later\s+than)\s*$/i
 const HOURS_LINE = /\bhours\b|\b(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?\s*(?:-|to|through)\s*(?:mon|tue|wed|thu|fri|sat|sun)/i
@@ -85,6 +122,10 @@ interface Header {
   warnings: string[]
   /** The title that sat on the line before the date, for a time line that has none. */
   headerTitle: string | null
+  /** The line that set it. */
+  line: number
+  /** Set by an event line (a date with its title); a blank line or a title line ends it. A date-only line's header survives one blank line. */
+  fromEvent: boolean
 }
 
 /** Dashes, spaces, quotes and bullets made plain. */
@@ -150,24 +191,31 @@ function run(text: string, today: string, out: ImportCandidate[], skipped: Skipp
   if (allLines.length > MAX_LINES) notes.push(`Only the first ${MAX_LINES} lines were read; the rest of the text was left out.`)
   const tooLong = lines.filter((l) => l.length > MAX_LINE_LENGTH).length
   if (tooLong > 0) notes.push(`${tooLong} ${tooLong === 1 ? 'line was' : 'lines were'} over ${MAX_LINE_LENGTH} characters and ${tooLong === 1 ? 'was' : 'were'} not read.`)
-  if (RECEIPT.test(text)) {
+  const capped = lines.join('\n')
+  if (RECEIPT.test(capped)) {
     skipped.push({ line: lines.find((l) => l.trim() !== '') ?? '', reason: 'this looks like a receipt, not a schedule' })
     return
   }
-  const menuDoc = /\bmenu\b/i.test(text)
+  const menuDoc = lines.some((l) => {
+    const t = normalizeLine(l)
+    return MENU_HEADING.test(t) && wordCount(t) <= 6 && !/[.!?]$/.test(t) && !/^(?:subject|re|fwd?)\s*:/i.test(t) && findDates(t).length === 0
+  })
   const years: YearContext = { yearHint: null, schoolYear: null, monthHint: null }
 
   let header: Header | null = null
   /** Title-only lines directly under a header are all-day events. */
   let blockOpen = false
   let pending: { title: string; line: number } | null = null
-  let subject: string | null = null
   let lastEvent = null as ImportCandidate | null
   let sinceEvent = 0
   let lastBlockEvent: { event: ImportCandidate; line: number } | null = null
   let blockEvents: ImportCandidate[] = []
-  let bodyStarted = false
+  let subject: string | null = null
   let subjectUsed = false
+  let bodyStarted = false
+  let inEmailHeader = false
+  /** Blank lines directly above the current line. */
+  let gap = 0
 
   const skip = (line: string, reason: string) => skipped.push({ line, reason })
 
@@ -213,28 +261,50 @@ function run(text: string, today: string, out: ImportCandidate[], skipped: Skipp
 
   for (let i = 0; i < lines.length; i++) {
     const raw = lines[i]
-    const line = raw.length > MAX_LINE_LENGTH ? '' : normalizeLine(raw)
-    if (line === '') {
-      // A blank line (and a PDF page break) ends the date header, the title list under it and any title waiting for a date.
-      header = null
-      blockOpen = false
-      blockEvents = []
-      pending = null
-      lastBlockEvent = null
+    // A quoted reply ("> I have the dentist Dec 17"): what someone else wrote earlier, not a plan.
+    if (/^\s*>/.test(raw)) {
+      if (/\d/.test(raw)) skipped.push({ line: normalizeLine(raw), reason: 'quoted from an earlier message' })
       continue
     }
+    const line = raw.length > MAX_LINE_LENGTH ? '' : normalizeLine(raw)
+    if (line === '') {
+      gap++
+      // The list under a date ends at once. The header of a date-only line, and a title waiting above it, survive one blank
+      // line (OCR puts one between a flyer's lines); two blank lines, or a PDF page break, end them, and so does any blank
+      // line after a date that came with its own event.
+      blockOpen = false
+      blockEvents = []
+      lastBlockEvent = null
+      if (gap >= 2 || (header && (header.fromEvent || header.line !== i - 1))) header = null
+      if (gap >= 2) pending = null
+      inEmailHeader = false
+      continue
+    }
+    const gapAbove = gap
+    gap = 0
     sinceEvent++
-    const adjacentPending = pending && pending.line === i - 1 ? pending.title : null
+    const adjacentPending = pending && pending.line + 1 + gapAbove === i ? pending.title : null
 
     // Email headers and labelled lines.
-    if (/^(?:from|to|cc|bcc|sent|reply-to)\s*:/i.test(line) || EMAIL_DATE.test(line) || EMAIL_WROTE.test(line)) continue
+    if (EMAIL_HEADER_FIELD.test(line)) {
+      inEmailHeader = true
+      continue
+    }
+    // "Date:" is an email header only inside an email's header block; in "Date: ... / Time: ..." it is the event's date.
+    // A "Date:" with a clock time on it is a mail's sent time even when no From: line came first.
+    if ((EMAIL_DATE.test(line) && (inEmailHeader || /\d{1,2}:\d{2}|\b\d{1,2}\s*[ap]\.?m\b/i.test(line))) || EMAIL_WROTE.test(line)) continue
     // Posted, updated, printed, order and receipt lines carry a date that is not an event and must not head a block.
     if (METADATA.test(line)) {
       pending = null
+      // Listed under "left out" when it carries a date or a time, so the person can see why it was not an event.
+      const m = mask(line)
+      if (findDates(m).length > 0 || readTimes(m).status !== 'none') skip(line, 'a date or time on a posted, printed, order or footer line, not an event')
       continue
     }
+    // A subject line is not an event: a mail's subject and its timestamp say nothing of when something happens.
     const sub = /^subject\s*:\s*(.*)$/i.exec(line)
     if (sub) {
+      inEmailHeader = true
       subject = cleanTitle(sub[1].replace(/^(?:re|fwd?)\s*:\s*/i, '')) || null
       continue
     }
@@ -253,7 +323,30 @@ function run(text: string, today: string, out: ImportCandidate[], skipped: Skipp
       continue
     }
 
-    const masked = mask(line)
+    let masked = mask(line)
+    // "moved from Jan 8 to Jan 9": only the new date is kept, and the old one is taken out of the line.
+    let moved = false
+    const mv = MOVED_FROM.exec(masked)
+    if (mv) {
+      const found = findDates(masked).filter((d) => d.index > mv.index)
+      const last = found[found.length - 1]
+      if (found.length >= 2) {
+        masked = masked.slice(0, mv.index) + ' '.repeat(last.index - mv.index) + masked.slice(last.index)
+        moved = true
+      } else if (found.length === 1 && found[0].isRange) {
+        // "moved from Jan 8 to Jan 9" reads as one range; the new date is the part after "to".
+        const part = masked.slice(found[0].index, found[0].index + found[0].length)
+        const cut = /\s+(?:to|through|thru)\s+(?=[A-Za-z0-9])/i.exec(part)
+        const rest = cut ? part.slice(cut.index + cut[0].length) : ''
+        if (/[A-Za-z]|\//.test(rest)) {
+          masked = masked.slice(0, mv.index) + ' '.repeat(found[0].index + found[0].length - rest.length - mv.index) + masked.slice(found[0].index + found[0].length - rest.length)
+          moved = true
+        } else {
+          skip(line, 'a moved event with no clear new date')
+          continue
+        }
+      }
+    }
 
     // A page's year: "March 2026", "2025-2026", or a year on its own line.
     const dated = findDates(masked)
@@ -265,7 +358,10 @@ function run(text: string, today: string, out: ImportCandidate[], skipped: Skipp
         if (second === first + 1) years.schoolYear = [first, second]
       }
       const monthYear = new RegExp(`\\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?,?\\s+(20\\d{2})\\b`, 'i').exec(masked)
-      if (monthYear && monthIndex(monthYear[1]) !== null) {
+      const heading = wordCount(masked) <= MAX_HEADING_WORDS && !NOT_A_PAGE_YEAR.test(masked)
+      if (!heading) {
+        // A year inside a sentence or a footer ("Founded in May 2025", "Revised March 2025") is not the page's year.
+      } else if (monthYear && monthIndex(monthYear[1]) !== null) {
         years.yearHint = Number(monthYear[2])
         years.monthHint = monthIndex(monthYear[1])
         years.schoolYear = null
@@ -287,7 +383,7 @@ function run(text: string, today: string, out: ImportCandidate[], skipped: Skipp
       continue
     }
 
-    if (hasTimeWords && TIME_ZONE.test(masked)) {
+    if (hasTimeWords && timeZoneNamed(masked)) {
       skip(line, 'the time has a time zone')
       header = null
       blockOpen = false
@@ -304,6 +400,14 @@ function run(text: string, today: string, out: ImportCandidate[], skipped: Skipp
     let dates = dated
     const weekdayOnly = dates.filter((d) => d.weekdayOnly)
     if (weekdayOnly.length > 0 && (dates.length > 1 || !hasTimeWords)) dates = dates.filter((d) => !d.weekdayOnly)
+    // A line that is only a weekday ("Tuesday") starts a new day that is not known: the date above no longer holds.
+    if (dates.length === 0 && weekdayOnly.length > 0 && !hasTimeWords && wordCount(masked.replace(/[^A-Za-z ]/g, ' ').trim()) === weekdayOnly.length) {
+      header = null
+      blockOpen = false
+      pending = null
+      lastBlockEvent = null
+      continue
+    }
 
     // Deadlines and RSVPs are not events.
     if (dates.some((d) => DEADLINE_BEFORE_DATE.test(masked.slice(0, d.index))) || (dates.length > 0 && /\brsvp\b/i.test(masked) && !hasTimeWords)) {
@@ -331,10 +435,17 @@ function run(text: string, today: string, out: ImportCandidate[], skipped: Skipp
     const resolved: Extract<ResolvedDate, { ok: true }>[] = []
     let failed: string | null = null
     for (const d of dates) {
+      // A bare weekday under a dated header is a day of that header's week: the header's days, or the six days after.
+      if (d.weekdayOnly && header) {
+        const day = weekdayWithin(header.date, header.end, d.weekday!)
+        resolved.push({ ok: true, start: day, end: null, warnings: [...header.warnings, 'The day comes from the weekday and the date above it'] })
+        continue
+      }
       const r = resolveDate(d, today, years)
       if (r.ok) resolved.push(r)
       else failed = r.reason
     }
+    if (moved) for (const r of resolved) r.warnings = [...r.warnings, 'This event was moved: check the new date']
     if (failed !== null) {
       skip(line, failed)
       header = null
@@ -343,13 +454,18 @@ function run(text: string, today: string, out: ImportCandidate[], skipped: Skipp
       continue
     }
 
+    if (WEEK_HEADING.test(masked) || APPROXIMATE_BEFORE_DATE.test(masked.slice(0, dates[0]?.index ?? 0))) {
+      skip(line, WEEK_HEADING.test(masked) ? 'a week heading, not an event' : 'an approximate date')
+      header = null
+      continue
+    }
     // Take the dates, then the times, out of the line.
     const dateSpans: TimeSpan[] = [...dates.map((d: DateMatch) => ({ index: d.index, length: d.length })), ...gapSpans]
     const noDates = blankOut(masked, dateSpans)
     const reading = readTimes(noDates)
     const noTimes = blankOut(noDates, reading.status === 'none' ? [] : reading.spans)
     // Something that still looks like a time after the real ones were taken out ("6.30pm", "6:3O PM") is a time we cannot read.
-    const leftoverTime = /\d[\d:.]*\s*[ap]\.?\s?m\b|\d[:.]\d|\b[ap]\.\s?m\b/i.test(noTimes)
+    const leftoverTime = /\d[\d:.]*\s*[ap]\.?\s?m\b|\d[:.]\d|\b[ap]\.\s?m\b|\d:[\dOolI]*[OolI][\dOolI]*\b/i.test(noTimes)
 
     // ---- A line with no date ----
     if (dates.length === 0) {
@@ -388,7 +504,10 @@ function run(text: string, today: string, out: ImportCandidate[], skipped: Skipp
           lastEvent.location = cleanPlace(title)
           continue
         }
-        pending = titleLike(title) ? { title, line: i } : null
+        // A title line ends a header that an event line set: what follows is not under that date.
+        if (header && header.fromEvent) header = null
+        // "Patient: Ava M." is a labelled field, not a title.
+        pending = titleLike(title) && !/^[A-Za-z][A-Za-z ]{1,20}:\s/.test(title) ? { title, line: i } : null
         continue
       }
       if (reading.status !== 'ok') {
@@ -432,6 +551,8 @@ function run(text: string, today: string, out: ImportCandidate[], skipped: Skipp
         skip(line, 'a time with no title')
         continue
       }
+      // The next title line, or a blank line, ends this date: what follows is not under it.
+      ;(header as Header).fromEvent = true
       emit(make(title, { ok: true, start: header.date, end: header.end, warnings: header.warnings }, reading, split.location, line))
       continue
     }
@@ -475,6 +596,21 @@ function run(text: string, today: string, out: ImportCandidate[], skipped: Skipp
         header = null
         continue
       }
+      if (DOCUMENT_TITLE.test(title)) {
+        skip(line, 'the date of the document, not an event')
+        header = null
+        continue
+      }
+      if (reading.status === 'ok' && noDates.slice(0, reading.spans[0].index).match(LIST_BEFORE_TIME)) {
+        skip(line, 'several times on the line')
+        header = null
+        continue
+      }
+      if (UNCLEAR_NUMBERS.test(split.rest.replace(AGE_RANGE, ' ')) && !UNCLEAR_NUMBERS.test(title)) {
+        skip(line, 'numbers that look like a score or a time that could not be read')
+        header = null
+        continue
+      }
       if (NOT_ATTENDABLE.test(title) && !NO_SCHOOL.test(title)) {
         skip(line, 'a deadline, a cancellation or a closing, not an event')
         header = null
@@ -488,25 +624,30 @@ function run(text: string, today: string, out: ImportCandidate[], skipped: Skipp
     }
     if (reading.status !== 'none' && reading.status !== 'ok') {
       skip(line, reading.status === 'deadline' ? 'a deadline, not an event' : reading.status === 'ambiguous' ? 'the time could be morning or evening' : 'the time could not be read')
-      header = { date: resolved[0].start, end: resolved[0].end, warnings: resolved[0].warnings, headerTitle: null }
+      header = { date: resolved[0].start, end: resolved[0].end, warnings: resolved[0].warnings, headerTitle: null, line: i, fromEvent: false }
       lastEvent = null
       continue
     }
 
-    const setHeader = (headerTitle: string | null) => {
-      header = { date: resolved[0].start, end: resolved[0].end, warnings: resolved[0].warnings, headerTitle }
+    // A bare weekday never sets a header: it is a day inside the one above, or a guess from today.
+    const setHeader = (headerTitle: string | null, fromEvent = false) => {
+      if (first.weekdayOnly) return
+      header = { date: resolved[0].start, end: resolved[0].end, warnings: resolved[0].warnings, headerTitle, line: i, fromEvent }
     }
 
     if (title === '') {
       // Only a date (and perhaps a time): a header, or an event whose title is on the line above.
       if (reading.status === 'ok') {
-        const t = adjacentPending ?? (subject && firstBodyLine && !subjectUsed ? subject : null)
+        // The Subject names an event only for a date written for the event. A date with a year and a time right under
+        // a Subject is the time the mail was sent, not an event.
+        const subjectOk = subject !== null && firstBodyLine && !subjectUsed && first.year === null
+        const t = adjacentPending ?? (subjectOk ? subject : null)
         if (!adjacentPending && t) subjectUsed = true
-        setHeader(adjacentPending)
         if (!t || first.weekdayOnly) {
           skip(line, 'a date and time with no title')
           continue
         }
+        setHeader(adjacentPending)
         for (const r of resolved) emit(make(t, r, reading, split.location, line))
         continue
       }
@@ -527,7 +668,7 @@ function run(text: string, today: string, out: ImportCandidate[], skipped: Skipp
 
     if (reading.status === 'ok') {
       for (const r of resolved) emit(make(title, r, reading, split.location, line))
-      if (!prose) setHeader(null)
+      if (!prose) setHeader(null, true)
       continue
     }
 
@@ -540,11 +681,16 @@ function run(text: string, today: string, out: ImportCandidate[], skipped: Skipp
       for (const r of resolved) emit(make('No school', r, reading, null, line))
       continue
     }
+    // In a menu every dated line is a dish, not an event; an event in a menu has a time.
+    if (menuDoc) {
+      skip(line, 'a menu or list, not an event')
+      continue
+    }
     const atStart = beforeText.trim() === ''
     const atEnd = a.title === ''
     if (!prose && (atStart || atEnd) && plausibleTitle(title, 8) && !first.weekdayOnly) {
       for (const r of resolved) emit(make(title, r, reading, split.location, line))
-      setHeader(null)
+      setHeader(null, true)
       continue
     }
     skip(line, 'a date in a sentence with no time')

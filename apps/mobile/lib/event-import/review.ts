@@ -4,6 +4,7 @@
  * and calls these to make the next one.
  */
 import { shiftWallClock } from '../recurrence'
+import { addDays } from './dates'
 import type { ImportCandidate } from './types'
 
 /** What the event form shows and saves for one event. */
@@ -152,13 +153,38 @@ export function whenParts(values: ReviewValues): {
   }
 }
 
+/** Today's calendar date in the device's own zone, as YYYY-MM-DD. */
+export function deviceToday(): string {
+  const n = new Date()
+  return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`
+}
+
+/** True when `iso` is today or within the next 12 months of `today`. */
+export function withinNextYear(iso: string, today: string): boolean {
+  return iso >= today && iso < addDays(today, 365)
+}
+
 /**
- * A day such as "Tue, Mar 3", or "Tue, Jan 5, 2027" when it is not in the current year. The day is a calendar date,
- * so it is read in the device's own zone.
+ * A day such as "Tue, Mar 3", or "Tue, Jan 5, 2027" when it is not within the next 12 months (so a date that has passed,
+ * or one a year or more away, always shows its year). The day is a calendar date, so it is read in the device's own zone.
  */
-export function dayLabel(iso: string, currentYear: number = new Date().getFullYear()): string {
+export function dayLabel(iso: string, today: string = deviceToday()): string {
   const [y, m, d] = iso.split('-').map(Number)
   return new Date(y, m - 1, d).toLocaleDateString(undefined, {
-    weekday: 'short', month: 'short', day: 'numeric', ...(y !== currentYear ? { year: 'numeric' as const } : {}),
+    weekday: 'short', month: 'short', day: 'numeric', ...(withinNextYear(iso, today) ? {} : { year: 'numeric' as const }),
   })
+}
+
+/**
+ * The days the duplicate check reads, plus the day an edited event now starts on. Without it an event moved to a day the
+ * check never looked at would never be compared with what is already on the calendar there.
+ */
+export function daysWithEdited(days: readonly string[], values: Pick<ReviewValues, 'start_time'>): string[] {
+  const day = values.start_time.slice(0, 10)
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) && !days.includes(day) ? [...days, day].sort() : [...days]
+}
+
+/** Whether Add is enabled: something is ticked and nothing is running, the duplicate check is done and Settings' reminder is known. */
+export function canAdd(state: { selected: number; busy: boolean; checking: boolean; reminderPending: boolean }): boolean {
+  return state.selected > 0 && !state.busy && !state.checking && !state.reminderPending
 }

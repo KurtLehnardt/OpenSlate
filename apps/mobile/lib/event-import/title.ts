@@ -3,18 +3,20 @@
  * into a title and a place. Pure.
  */
 
-const LABEL = /^(?:what|event|title|subject|re|fwd?|reminder|when|date|time|where|location|place|venue|details?|note)\s*:\s*/i
+const LABEL = /^(?:what|event|title|subject|re|fwd?|reminder|when|date|time|where|location|place|venue|details?|note|inclement\s+weather|weather\s+alert|alert|notice|important)\s*:\s*/i
 const LEAD_IN =
   /^(?:(?:please\s+)?join\s+us\s+(?:for|at)|you(?:'|’)re\s+invited\s+to|you\s+are\s+invited\s+to|don(?:'|’)t\s+forget(?:\s+about)?|(?:just\s+a\s+|friendly\s+)?reminder\s*(?:that|about|for)?|come\s+(?:to|join)|save\s+the\s+date\s*(?:for)?)\s*(?:the\s+|a\s+|an\s+|our\s+|your\s+)?/i
+/** "Hi all, the party is ...": a greeting at the start of a sentence is not part of the title. */
+const GREETING = /^(?:hi|hello|hey|dear)\b[^,.!:]{0,30}[,!]\s*/i
 const POSSESSIVE = /^(?:your|our|my)\s+/i
 const TRAILING = /(?:\s+|^)(?:is|are|will\s+be|will\s+take\s+place|begins|starts|at|on|from|by|to|for|in|the|and|&|@|-|:|,|;|\|)\s*$/i
-const LEADING = /^(?:at|on|from|-|:|,|;|\||@|\.)\s+/i
+const LEADING = /^(?:at|on|from|to|-|:|,|;|\||@|\.)\s+/i
 const LEADING_PUNCT = /^[\s\-:,;|.@)]+/
 const TRAILING_PUNCT = /[\s\-:,;|(@]+$/
 const FILLER = /\b(?:daily)\b/gi
 
 /** Titles that are not events. */
-const NOT_EVENTS = /^(?:bye(?:\s+week)?|no\s+game|tbd|tba|n\/a|date|time|location|rsvp|free(?:\s+admission)?|page\s*\d+|thank\s+you|thanks|total|subtotal)$/i
+const NOT_EVENTS = /^(?:bye(?:\s+week)?|no\s+game|tbd|tba|n\/a|date|time|location|rsvp|free(?:\s+admission)?|(?:appointment\s+)?reminders?|upcoming\s+(?:appointments?|dates?|events?)|important\s+dates|page\s*\d+|thank\s+you|thanks|total|subtotal)$/i
 
 /** A number, up to three capitalised words, then a street-type word ("410 Industrial Way", "1500 Elm Ave"). */
 const STREET_TYPES = 'street|st|avenue|ave|road|rd|boulevard|blvd|drive|dr|lane|ln|court|ct|way|place|pl|circle|cir|parkway|pkwy|highway|hwy'
@@ -58,8 +60,8 @@ export function cleanTitle(raw: string): string {
 export function cleanTitleDetailed(raw: string): { title: string; stopped: boolean } {
   let s = stripBullets(raw).replace(/\s+/g, ' ').trim()
   for (let i = 0; i < 3 && LABEL.test(s); i++) s = s.replace(LABEL, '')
-  s = s.replace(LEAD_IN, '').replace(POSSESSIVE, '')
-  s = s.replace(FILLER, ' ').replace(/\s+/g, ' ').trim()
+  s = s.replace(GREETING, '').replace(LEAD_IN, '').replace(POSSESSIVE, '')
+  s = s.replace(FILLER, ' ').replace(/\s+([,;:])/g, '$1').replace(/\s+/g, ' ').trim()
   for (let i = 0; i < 6; i++) {
     const next = s.replace(TRAILING_PUNCT, '').replace(TRAILING, '').replace(LEADING_PUNCT, '').replace(LEADING, '').trim()
     if (next === s) break

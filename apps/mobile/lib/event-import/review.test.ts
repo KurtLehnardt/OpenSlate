@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  addLabel, applyExisting, candidateToValues, dayLabel, duplicateKey, existingKeys, itemsFromCandidates, selectedItems, setAllChecked, toggleItem,
+  addLabel, applyExisting, candidateToValues, canAdd, dayLabel, daysWithEdited, duplicateKey, existingKeys, itemsFromCandidates, selectedItems, setAllChecked, toggleItem,
   updateItemValues, whenParts,
 } from './review'
 import type { ImportCandidate } from './types'
@@ -116,8 +116,43 @@ describe('whenParts', () => {
 })
 
 describe('dayLabel', () => {
-  it('shows the year only when it is not the current one', () => {
-    expect(dayLabel('2027-01-05', 2026)).toContain('2027')
-    expect(dayLabel('2026-12-22', 2026)).not.toContain('2026')
+  it('shows the year when the day is not within the next 12 months', () => {
+    expect(dayLabel('2026-12-22', '2026-12-20')).not.toContain('2026')
+    // January 2027 is in the next 12 months, so no year, and a day that passed shows its year.
+    expect(dayLabel('2027-01-05', '2026-12-20')).not.toContain('2027')
+    expect(dayLabel('2026-12-18', '2026-12-20')).toContain('2026')
+    expect(dayLabel('2028-01-05', '2026-12-20')).toContain('2028')
+    expect(dayLabel('2027-12-20', '2026-12-20')).toContain('2027')
+    expect(dayLabel('2027-12-19', '2026-12-20')).not.toContain('2027')
+  })
+  it('shows the year for a day in the last year when today is early in the next', () => {
+    expect(dayLabel('2026-12-28', '2027-01-02')).toContain('2026')
+  })
+})
+
+describe('daysWithEdited', () => {
+  it('adds the day an edited event moved to, once, in order', () => {
+    expect(daysWithEdited(['2027-01-05', '2027-01-20'], { start_time: '2027-01-12T09:00:00' })).toEqual(['2027-01-05', '2027-01-12', '2027-01-20'])
+    expect(daysWithEdited(['2027-01-05'], { start_time: '2027-01-05T09:00:00' })).toEqual(['2027-01-05'])
+    expect(daysWithEdited(['2027-01-05'], { start_time: '' })).toEqual(['2027-01-05'])
+  })
+  it('lets the check mark a moved event as a duplicate once the new day is read', () => {
+    const items = itemsFromCandidates([cand({ date: '2026-03-05' })], new Set())
+    const moved = updateItemValues(items, items[0].id, { ...items[0].values, start_time: '2026-03-09T18:30:00' }, new Set())
+    const days = daysWithEdited(['2026-03-05'], moved[0].values)
+    expect(days).toContain('2026-03-09')
+    const found = new Set([duplicateKey(moved[0].values.title, moved[0].values.start_time)])
+    expect(applyExisting(moved, found)[0]).toMatchObject({ duplicate: true, checked: false })
+  })
+})
+
+describe('canAdd', () => {
+  const ready = { selected: 2, busy: false, checking: false, reminderPending: false }
+  it('is on only when something is ticked and nothing is still loading', () => {
+    expect(canAdd(ready)).toBe(true)
+    expect(canAdd({ ...ready, selected: 0 })).toBe(false)
+    expect(canAdd({ ...ready, busy: true })).toBe(false)
+    expect(canAdd({ ...ready, checking: true })).toBe(false)
+    expect(canAdd({ ...ready, reminderPending: true })).toBe(false)
   })
 })

@@ -52,4 +52,30 @@ describe('import events screen (static guards)', () => {
   it('does not log what it read', () => {
     expect(screen).not.toMatch(/console\.|logError|logger/)
   })
+
+  it('cannot leave with Done while an Undo runs', () => {
+    const done = screen.slice(screen.indexOf('onPress={() => router.back()}'))
+    expect(done.slice(0, 300)).toMatch(/disabled=\{busy\}/)
+  })
+
+  it('waits for the Settings reminder before Add, and re-reads the days after a date edit', () => {
+    expect(screen).toMatch(/isPending: reminderPending/)
+    expect(screen).toMatch(/canAddNow\(\{ selected: selected\.length, busy, checking, reminderPending \}\)/)
+    expect(screen).toMatch(/setDays\(\(prev\) => daysWithEdited\(prev, saved\)\)/)
+  })
+
+  it('tells the event form which calendar it saves to, so the Color row hides for a device calendar', () => {
+    expect(screen).toMatch(/defaultCalendarId=\{chosenCalendar\}/)
+    expect(screen).toMatch(/fixedCalendar=\{deviceTarget && chosenTarget/)
+  })
+
+  it('shows the PDF page-limit note on the review screen too', () => {
+    expect(screen).toMatch(/setSourceNote\(r\.note\)/)
+    expect(screen).toMatch(/setNotes\(sourceNote \? \[\.\.\.parsed\.notes, sourceNote\] : parsed\.notes\)/)
+  })
+
+  it('gives every row today, so a day outside the next 12 months shows its year', () => {
+    expect(screen).toMatch(/<ReviewRow item=\{item\} today=\{todayKey\}/)
+    expect(row).toMatch(/dayLabel\(when\.date, today\)/)
+  })
 })

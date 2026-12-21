@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addDays, findDates, nextWeekday, resolveDate, weekdayOf, type YearContext } from './dates'
+import { addDays, findDates, nextWeekday, resolveDate, weekdayOf, weekdayWithin, type YearContext } from './dates'
 
 const NONE: YearContext = { yearHint: null, schoolYear: null }
 const TODAY = '2026-02-15'
@@ -34,7 +34,6 @@ describe('findDates', () => {
     ['March 30 - April 3', '2026-03-30', '2026-04-03'],
     ['3/9-3/13', '2026-03-09', '2026-03-13'],
     ['March 3-7, 2027', '2027-03-03', '2027-03-07'],
-    ['Dec 28 - Jan 3', '2026-12-28', '2027-01-03'],
   ])('reads the range %s', (text, start, end) => {
     expect(one(text)).toMatchObject({ ok: true, start, end })
   })
@@ -126,7 +125,8 @@ describe('resolveDate: the year a heading and today imply', () => {
     expect(one('Dec 22', DEC, hint(2027, 1))).toMatchObject({ ok: true, start: '2026-12-22' })
   })
   it('keeps a month far from the heading in the heading year, and still warns', () => {
-    expect(one('Mar 3', DEC, hint(2026, 3))).toMatchObject({ ok: true, start: '2026-03-03', warnings: ['Year assumed: 2026'] })
+    expect(one('Mar 3', DEC, hint(2026, 12))).toMatchObject({ ok: true, start: '2027-03-03', warnings: ['Year assumed: 2027'] })
+    expect(one('Mar 3', '2026-02-15', hint(2026, 2))).toMatchObject({ ok: true, start: '2026-03-03', warnings: ['Year assumed: 2026'] })
   })
   it('checks a written weekday against the corrected year', () => {
     expect(one('Tuesday, January 5', DEC, hint(2026, 12))).toMatchObject({ ok: true, start: '2027-01-05' })
@@ -151,5 +151,55 @@ describe('findDates: 3/9-13', () => {
   })
   it('does not take a time after the dash as an end day', () => {
     expect(findDates('3/9 - 7 PM Book fair')[0].isRange).toBe(false)
+  })
+})
+
+describe('resolveDate: recent past across New Year', () => {
+  const JAN = '2027-01-02'
+  const one = (text: string, today: string) => resolveDate(findDates(text)[0], today, { yearHint: null, schoolYear: null })
+  it('reads a winter break that is still running as last December to this January', () => {
+    expect(one('Dec 21 - Jan 4', JAN)).toMatchObject({ ok: true, start: '2026-12-21', end: '2027-01-04' })
+  })
+  it('reads a December date from the last 60 days as last year, with a warning', () => {
+    expect(one('Dec 28', JAN)).toMatchObject({ ok: true, start: '2026-12-28', warnings: ['This date has already passed'] })
+  })
+  it('still reads the next break in December as this year', () => {
+    expect(one('Dec 28 - Jan 3', '2026-02-15')).toMatchObject({ ok: true, start: '2025-12-28', end: '2026-01-03' })
+    expect(one('Dec 28 - Jan 3', '2026-12-20')).toMatchObject({ ok: true, start: '2026-12-28', end: '2027-01-03' })
+  })
+})
+
+describe('resolveDate: a year hint that puts a date in the past', () => {
+  const ctx = (y: number, mo: number): YearContext => ({ yearHint: y, schoolYear: null, monthHint: mo })
+  const at = (text: string, today: string, c: YearContext) => resolveDate(findDates(text)[0], today, c) as { start: string; warnings: string[] }
+  it('warns when the hinted date passed in the last 60 days', () => {
+    const r = at('Nov 10', '2026-12-20', ctx(2026, 11))
+    expect(r.start).toBe('2026-11-10')
+    expect(r.warnings).toContain('This date has already passed')
+  })
+  it('reads the date as if there were no heading when the hint puts it more than 60 days back', () => {
+    const r = at('Jan 5', '2026-12-20', ctx(2026, 6))
+    expect(r.start).toBe('2027-01-05')
+    expect(r.warnings).toEqual(['Year assumed: 2027'])
+  })
+  it('reads a school year that began in August: spring dates are next year', () => {
+    expect(at('Mar 15-19', '2026-08-20', ctx(2026, 8)).start).toBe('2027-03-15')
+  })
+})
+
+describe('findDates: OCR letters beside digits', () => {
+  it.each(['Mar 1O Picture Day', 'Dec 2l Holiday party', 'Jan 1S Ski trip', '1/1O Picture Day'])('%s is not a date', (text) => {
+    expect(findDates(text)).toEqual([])
+  })
+  it('still reads an ordinal', () => {
+    expect(findDates('Mar 3rd Picture Day')).toHaveLength(1)
+  })
+})
+
+describe('weekdayWithin', () => {
+  it('finds the weekday in the header days or the six after', () => {
+    expect(weekdayWithin('2027-01-22', '2027-01-24', 5)).toBe('2027-01-22')
+    expect(weekdayWithin('2027-01-22', '2027-01-24', 0)).toBe('2027-01-24')
+    expect(weekdayWithin('2027-01-22', '2027-01-24', 3)).toBe('2027-01-27')
   })
 })

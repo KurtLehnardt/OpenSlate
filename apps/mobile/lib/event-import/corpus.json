@@ -909,5 +909,1086 @@
     "allDay": true
    }
   ]
+ },
+ {
+  "id": "r2-nl-jan",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Maple Grove Middle School - January 2027 Newsletter\n\nImportant Dates\nJan 5 Classes resume\nJan 18 No school - MLK Day\nJan 22 Science Fair 6:00-8:00 PM, Cafeteria\nFeb 12 Valentine dance 7 PM",
+  "expected": [
+   {
+    "title": "Classes resume",
+    "date": "2027-01-05",
+    "endDate": null,
+    "allDay": true
+   },
+   {
+    "title": "No school - MLK Day",
+    "date": "2027-01-18",
+    "endDate": null,
+    "allDay": true
+   },
+   {
+    "title": "Science Fair, Cafeteria",
+    "date": "2027-01-22",
+    "endDate": null,
+    "start": "18:00",
+    "end": "20:00",
+    "allDay": false
+   },
+   {
+    "title": "Valentine dance",
+    "date": "2027-02-12",
+    "endDate": null,
+    "start": "19:00",
+    "end": null,
+    "allDay": false
+   }
+  ]
+ },
+ {
+  "id": "r2-nl-blank-hdr",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Friday, January 8\n\n6:30 PM Family Movie Night in the gym",
+  "expected": [
+   {
+    "title": "Family Movie Night in the gym",
+    "date": "2027-01-08",
+    "endDate": null,
+    "start": "18:30",
+    "end": null,
+    "allDay": false
+   }
+  ]
+ },
+ {
+  "id": "r2-nl-blank-hdr2",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Saturday, January 9\n\n9:00 AM U10 Tigers vs Rockets\n10:30 AM U12 Hawks vs Eagles",
+  "expected": [
+   {
+    "title": "U10 Tigers vs Rockets",
+    "date": "2027-01-09",
+    "endDate": null,
+    "start": "09:00",
+    "end": null,
+    "allDay": false
+   },
+   {
+    "title": "U12 Hawks vs Eagles",
+    "date": "2027-01-09",
+    "endDate": null,
+    "start": "10:30",
+    "end": null,
+    "allDay": false
+   }
+  ]
+ },
+ {
+  "id": "r2-nl-week",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Week at a Glance\nMon 1/11 Spirit Day - wear red\nTue 1/12 Band concert 7pm\nWed 1/13 Early dismissal 1:30 PM\nThu 1/14 Picture retakes\nFri 1/15 No school",
+  "expected": [
+   {
+    "title": "Spirit Day - wear red",
+    "date": "2027-01-11",
+    "endDate": null,
+    "allDay": true
+   },
+   {
+    "title": "Band concert",
+    "date": "2027-01-12",
+    "endDate": null,
+    "start": "19:00",
+    "end": null,
+    "allDay": false
+   },
+   {
+    "title": "Early dismissal",
+    "date": "2027-01-13",
+    "endDate": null,
+    "start": "13:30",
+    "end": null,
+    "allDay": false
+   },
+   {
+    "title": "Picture retakes",
+    "date": "2027-01-14",
+    "endDate": null,
+    "allDay": true
+   },
+   {
+    "title": "No school",
+    "date": "2027-01-15",
+    "endDate": null,
+    "allDay": true
+   }
+  ]
+ },
+ {
+  "id": "r2-sports-table",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Date Time Opponent Location\n1/9 10:00 AM Eagles Home\n1/16 11:30 AM @ Falcons Lincoln HS\n1/23 9:00 AM Hawks Home",
+  "expected": [
+   {
+    "title": "Eagles Home",
+    "date": "2027-01-09",
+    "endDate": null,
+    "start": "10:00",
+    "end": null,
+    "allDay": false
+   },
+   {
+    "title": "Falcons",
+    "date": "2027-01-16",
+    "endDate": null,
+    "start": "11:30",
+    "end": null,
+    "allDay": false,
+    "deferred": true
+   },
+   {
+    "title": "Hawks Home",
+    "date": "2027-01-23",
+    "endDate": null,
+    "start": "09:00",
+    "end": null,
+    "allDay": false
+   }
+  ]
+ },
+ {
+  "id": "r2-sports-results",
+  "origin": "reviewer-r2",
+  "today": "2027-01-20",
+  "text": "Week 1 Sat 1/9 W 24-10 vs Eagles\nWeek 2 Sat 1/16 L 7-14 @ Falcons\nWeek 3 Sat 1/23 1:00 PM vs Hawks",
+  "expected": [
+   {
+    "title": "Week 3",
+    "date": "2027-01-23",
+    "endDate": null,
+    "start": "13:00",
+    "end": null,
+    "allDay": false
+   }
+  ]
+ },
+ {
+  "id": "r2-sports-jv-varsity",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Tue 1/12 vs Central 6:00/7:30 PM\nFri 1/15 @ North 5:30 PM",
+  "expected": [
+   {
+    "title": "Central JV",
+    "date": "2027-01-12",
+    "endDate": null,
+    "start": "18:00",
+    "end": null,
+    "allDay": false,
+    "deferred": true
+   },
+   {
+    "title": "Central varsity",
+    "date": "2027-01-12",
+    "endDate": null,
+    "start": "19:30",
+    "end": null,
+    "allDay": false,
+    "deferred": true
+   },
+   {
+    "title": "North",
+    "date": "2027-01-15",
+    "endDate": null,
+    "start": "17:30",
+    "end": null,
+    "allDay": false,
+    "deferred": true
+   }
+  ]
+ },
+ {
+  "id": "r2-sports-scores-nocomma",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "12/12 Tigers 52 Eagles 48\nFinal: Tigers 3 Rockets 1 (Dec 12)",
+  "expected": []
+ },
+ {
+  "id": "r2-dr-sms",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Hi Sam, this is Lakeview Pediatrics reminding you of Ava's appointment on Thu 1/7 at 3:45 PM with Dr. Chen. Reply Y to confirm or call 555-201-3344.",
+  "expected": [
+   {
+    "title": "Appointment",
+    "date": "2027-01-07",
+    "endDate": null,
+    "start": "15:45",
+    "end": null,
+    "allDay": false,
+    "deferred": true
+   }
+  ]
+ },
+ {
+  "id": "r2-dr-form",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Appointment Reminder\nPatient: Ava M.\nDate: Thursday, January 7, 2027\nTime: 3:45 PM\nProvider: Dr. Chen\nLocation: Lakeview Pediatrics, 220 Oak St",
+  "expected": [
+   {
+    "title": "Appointment",
+    "date": "2027-01-07",
+    "endDate": null,
+    "start": "15:45",
+    "end": null,
+    "allDay": false,
+    "deferred": true
+   }
+  ]
+ },
+ {
+  "id": "r2-invite-what-date",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "What: Liam's 6th birthday party\nDate: Saturday, January 16\nTime: 1-3 PM\nWhere: Bounce Town",
+  "expected": [
+   {
+    "title": "Liam's 6th birthday party",
+    "date": "2027-01-16",
+    "endDate": null,
+    "start": "13:00",
+    "end": "15:00",
+    "allDay": false,
+    "location": "Bounce Town"
+   }
+  ]
+ },
+ {
+  "id": "r2-dr-portal",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Upcoming Appointments\nJan 7, 2027 3:45 PM\nAva M. with Chen, Linda MD\nLakeview Pediatrics",
+  "expected": [
+   {
+    "title": "Appointment with Chen",
+    "date": "2027-01-07",
+    "endDate": null,
+    "start": "15:45",
+    "end": null,
+    "allDay": false,
+    "deferred": true
+   }
+  ]
+ },
+ {
+  "id": "r2-church-bulletin",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "St. Mark's Parish Bulletin - Sunday, December 20, 2026\nMass Times: Sat 5 PM, Sun 8 & 10:30 AM\nChristmas Eve Mass Dec 24 4 PM & 10 PM\nChristmas Day Mass Dec 25 9 AM\nNew Year's Day Jan 1 10 AM Mass\nBible study Wednesdays 7 PM in the parish hall\nYouth group Sunday nights 6 PM",
+  "expected": [
+   {
+    "title": "Christmas Eve Mass",
+    "date": "2026-12-24",
+    "endDate": null,
+    "start": "16:00",
+    "end": null,
+    "allDay": false,
+    "deferred": true
+   },
+   {
+    "title": "Christmas Eve Mass",
+    "date": "2026-12-24",
+    "endDate": null,
+    "start": "22:00",
+    "end": null,
+    "allDay": false,
+    "deferred": true
+   },
+   {
+    "title": "Christmas Day Mass",
+    "date": "2026-12-25",
+    "endDate": null,
+    "start": "09:00",
+    "end": null,
+    "allDay": false
+   },
+   {
+    "title": "New Year's Day",
+    "date": "2027-01-01",
+    "endDate": null,
+    "start": "10:00",
+    "end": null,
+    "allDay": false
+   }
+  ]
+ },
+ {
+  "id": "r2-church-week",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "This Week at Grace Church\nSunday\n9:00 AM Worship\n10:30 AM Sunday School\nWednesday\n6:30 PM Choir practice",
+  "expected": []
+ },
+ {
+  "id": "r2-church-services",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Dec 24 Christmas Eve Candlelight Service 5 & 11 PM\nDec 24 Christmas Eve services at 4, 6 and 11 PM",
+  "expected": [
+   {
+    "title": "Christmas Eve Candlelight Service",
+    "date": "2026-12-24",
+    "endDate": null,
+    "start": "17:00",
+    "end": null,
+    "allDay": false,
+    "deferred": true
+   },
+   {
+    "title": "Christmas Eve Candlelight Service",
+    "date": "2026-12-24",
+    "endDate": null,
+    "start": "23:00",
+    "end": null,
+    "allDay": false,
+    "deferred": true
+   }
+  ]
+ },
+ {
+  "id": "r2-receipt-restaurant",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Olive Garden #1234\n12/18/2026 7:42 PM\nServer: Jen\nTable 12\nGuests: 4\nAMOUNT $86.40\nTip ____\nTotal ____",
+  "expected": []
+ },
+ {
+  "id": "r2-receipt-parking",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "City Parking\nEntry 12/18/26 08:02 AM\nExit 12/18/26 05:47 PM\nPaid $12.00",
+  "expected": []
+ },
+ {
+  "id": "r2-shipping",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Arriving Tuesday, Dec 22\nYour package was shipped",
+  "expected": []
+ },
+ {
+  "id": "r2-flight",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Flight UA 1234\nDepart: Sat, Jan 2, 2027 7:15 AM (DEN)\nArrive: Sat, Jan 2, 2027 10:40 AM (SFO)",
+  "expected": [
+   {
+    "title": "Flight UA 1234",
+    "date": "2027-01-02",
+    "endDate": null,
+    "start": "07:15",
+    "end": null,
+    "allDay": false,
+    "deferred": true
+   }
+  ]
+ },
+ {
+  "id": "r2-email-quoted",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Subject: Re: Carpool this week\n\nSounds good!\n\nOn Mon, Dec 14, 2026 at 8:02 PM Jenny Park <jenny@example.com> wrote:\n> Can you take the kids Thursday at 3:15 PM?\n> I have the dentist Dec 17 at 3:30 PM.",
+  "expected": []
+ },
+ {
+  "id": "r2-ocr-O-for-0",
+  "origin": "reviewer-r2",
+  "today": "2026-02-15",
+  "text": "Mar 1O Picture Day\nDec 2l Holiday party\nJan 1S Ski trip",
+  "expected": [
+   {
+    "title": "Picture Day",
+    "date": "2026-03-10",
+    "endDate": null,
+    "allDay": true,
+    "deferred": true
+   },
+   {
+    "title": "Holiday party",
+    "date": "2026-12-21",
+    "endDate": null,
+    "allDay": true,
+    "deferred": true
+   }
+  ]
+ },
+ {
+  "id": "r2-ocr-time-OO",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Jan 8 Concert 7:OO PM\nJan 9 Recital 2:3O PM",
+  "expected": [
+   {
+    "title": "Concert",
+    "date": "2027-01-08",
+    "endDate": null,
+    "start": "19:00",
+    "end": null,
+    "allDay": false,
+    "deferred": true
+   },
+   {
+    "title": "Recital",
+    "date": "2027-01-09",
+    "endDate": null,
+    "start": "14:30",
+    "end": null,
+    "allDay": false,
+    "deferred": true
+   }
+  ]
+ },
+ {
+  "id": "r2-ocr-split-cols",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Jan 8 Concert 7 PM Jan 9 Art show",
+  "expected": [
+   {
+    "title": "Concert",
+    "date": "2027-01-08",
+    "endDate": null,
+    "start": "19:00",
+    "end": null,
+    "allDay": false,
+    "deferred": true
+   },
+   {
+    "title": "Art show",
+    "date": "2027-01-09",
+    "endDate": null,
+    "allDay": true,
+    "deferred": true
+   }
+  ]
+ },
+ {
+  "id": "r2-weekday-range",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Mon 1/11 - Fri 1/15 Spirit Week",
+  "expected": [
+   {
+    "title": "Spirit Week",
+    "date": "2027-01-11",
+    "endDate": "2027-01-15",
+    "allDay": true,
+    "deferred": true
+   }
+  ]
+ },
+ {
+  "id": "r2-lunch-weekof",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Lunch - Week of Jan 11\nMon: Chicken tenders\nTue: Taco boat\nWed: Pizza",
+  "expected": []
+ },
+ {
+  "id": "r2-shift-weekof",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Week of 12/21\nSam: Mon 7a-3p, Wed 7a-3p\nAlex: Tue 3p-11p",
+  "expected": []
+ },
+ {
+  "id": "r2-rx-label",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Filled: 12/18/2026\nDiscard after: 12/18/2027\nRefill by 01/15/27",
+  "expected": []
+ },
+ {
+  "id": "r2-autopay",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Autopay on 1/4\nBilling period 11/15/26 - 12/14/26",
+  "expected": []
+ },
+ {
+  "id": "r2-followup",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Follow-up in 2 weeks (around 1/4)",
+  "expected": []
+ },
+ {
+  "id": "r2-snack",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Snack schedule\n1/9 Smith family\n1/16 Jones family\n1/23 Patel family",
+  "expected": [
+   {
+    "title": "Smith family",
+    "date": "2027-01-09",
+    "endDate": null,
+    "allDay": true
+   },
+   {
+    "title": "Jones family",
+    "date": "2027-01-16",
+    "endDate": null,
+    "allDay": true
+   },
+   {
+    "title": "Patel family",
+    "date": "2027-01-23",
+    "endDate": null,
+    "allDay": true
+   }
+  ]
+ },
+ {
+  "id": "r2-moved-range",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Game vs. Lincoln moved from Jan 8 to Jan 9, 6 PM\nPractice changed from 1/12 to 1/13 at 4 PM",
+  "expected": [
+   {
+    "title": "Game vs. Lincoln",
+    "date": "2027-01-09",
+    "endDate": null,
+    "start": "18:00",
+    "end": null,
+    "allDay": false
+   },
+   {
+    "title": "Practice",
+    "date": "2027-01-13",
+    "endDate": null,
+    "start": "16:00",
+    "end": null,
+    "allDay": false
+   }
+  ]
+ },
+ {
+  "id": "r2-pdf-footers",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Revised 12/1/2026\nAs of 12/18/2026\nEffective 1/1/2027\nGenerated on 12/18/2026 10:42 AM\nLast updated: Dec 18, 2026\nPage 1 of 3    12/18/2026",
+  "expected": []
+ },
+ {
+  "id": "r2-browser-print",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "12/18/26, 10:42 AM    Lincoln Elementary - Calendar\nJan 5 School resumes\nJan 18 No school",
+  "expected": [
+   {
+    "title": "School resumes",
+    "date": "2027-01-05",
+    "endDate": null,
+    "allDay": true
+   },
+   {
+    "title": "No school",
+    "date": "2027-01-18",
+    "endDate": null,
+    "allDay": true
+   }
+  ]
+ },
+ {
+  "id": "r2-gmail-print",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Gmail - Holiday party\nSam Lee <sam@example.com>    Mon, Dec 14, 2026 at 8:02 PM\nTo: parents@example.com\nHi all, the party is Friday Jan 8 at 6 PM.",
+  "expected": [
+   {
+    "title": "The party",
+    "date": "2027-01-08",
+    "endDate": null,
+    "start": "18:00",
+    "end": null,
+    "allDay": false
+   }
+  ]
+ },
+ {
+  "id": "r2-imessage",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Hey are we still on for dinner\nFri, Dec 18 at 4:02 PM\nYes!\nRead 4:05 PM",
+  "expected": []
+ },
+ {
+  "id": "r2-header-leak",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Thursday, January 7\nBasketball vs Central 6 PM\nUpcoming fundraisers\nCookie dough pickup 3:30 PM",
+  "expected": [
+   {
+    "title": "Basketball vs Central",
+    "date": "2027-01-07",
+    "endDate": null,
+    "start": "18:00",
+    "end": null,
+    "allDay": false
+   }
+  ]
+ },
+ {
+  "id": "r2-menu-word-elsewhere",
+  "origin": "reviewer-r2",
+  "today": "2026-02-15",
+  "text": "Tuesday, March 3\nPicture Day\nWednesday, March 4\nBook Fair\nThe March lunch menu is on the website.",
+  "expected": [
+   {
+    "title": "Picture Day",
+    "date": "2026-03-03",
+    "endDate": null,
+    "allDay": true
+   },
+   {
+    "title": "Book Fair",
+    "date": "2026-03-04",
+    "endDate": null,
+    "allDay": true
+   }
+  ]
+ },
+ {
+  "id": "r2-school-year-single-heading",
+  "origin": "reviewer-r2",
+  "today": "2026-08-20",
+  "text": "Lincoln Elementary Calendar - August 2026\nAug 26 First day of school\nNov 25-27 Thanksgiving break\nDec 21 - Jan 1 Winter break\nMar 15-19 Spring break\nJun 3 Last day of school",
+  "expected": [
+   {
+    "title": "First day of school",
+    "date": "2026-08-26",
+    "endDate": null,
+    "allDay": true
+   },
+   {
+    "title": "Thanksgiving break",
+    "date": "2026-11-25",
+    "endDate": "2026-11-27",
+    "allDay": true
+   },
+   {
+    "title": "Winter break",
+    "date": "2026-12-21",
+    "endDate": "2027-01-01",
+    "allDay": true
+   },
+   {
+    "title": "Spring break",
+    "date": "2027-03-15",
+    "endDate": "2027-03-19",
+    "allDay": true
+   },
+   {
+    "title": "Last day of school",
+    "date": "2027-06-03",
+    "endDate": null,
+    "allDay": true
+   }
+  ]
+ },
+ {
+  "id": "r2-ongoing-break",
+  "origin": "reviewer-r2",
+  "today": "2027-01-02",
+  "text": "Dec 21 - Jan 4 Winter break\nDec 28 Party",
+  "expected": [
+   {
+    "title": "Winter break",
+    "date": "2026-12-21",
+    "endDate": "2027-01-04",
+    "allDay": true
+   },
+   {
+    "title": "Party",
+    "date": "2026-12-28",
+    "endDate": null,
+    "allDay": true
+   }
+  ]
+ },
+ {
+  "id": "r2-tournament",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Jan 15-17 MLK Tournament\nGames Fri 4 PM, Sat 8 AM - 6 PM, Sun TBD",
+  "expected": [
+   {
+    "title": "MLK Tournament",
+    "date": "2027-01-15",
+    "endDate": "2027-01-17",
+    "allDay": true
+   }
+  ]
+ },
+ {
+  "id": "r2-bullets-4",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Friday, Jan 8\n- Spirit day\n- Book orders\n- Popcorn sale\n- Movie night",
+  "expected": []
+ },
+ {
+  "id": "r2-outlook-email",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "From: Coach Kim\nSent: Monday, December 14, 2026 8:02 PM\nTo: Team\nSubject: Holiday party\n\nHi all,\nThe holiday party is Friday Dec 18 at 6 PM at Mario's.",
+  "expected": [
+   {
+    "title": "The holiday party",
+    "date": "2026-12-18",
+    "endDate": null,
+    "start": "18:00",
+    "end": null,
+    "allDay": false,
+    "location": "Mario's"
+   }
+  ]
+ },
+ {
+  "id": "r2-updated-game",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "UPDATED: Game moved to Sat 1/9 10 AM",
+  "expected": [
+   {
+    "title": "Game",
+    "date": "2027-01-09",
+    "endDate": null,
+    "start": "10:00",
+    "end": null,
+    "allDay": false,
+    "deferred": true
+   }
+  ]
+ },
+ {
+  "id": "r2-recipe-fractions",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Mix 3/4 c flour\nBake at 350 for 1/2 hour",
+  "expected": []
+ },
+ {
+  "id": "r2-dental-card",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Bright Smiles Dental\nYour next visit:\nTue Jan 12 2:15 PM\nPlease call 24 hours ahead to cancel",
+  "expected": [
+   {
+    "title": "Next visit",
+    "date": "2027-01-12",
+    "endDate": null,
+    "start": "14:15",
+    "end": null,
+    "allDay": false
+   }
+  ]
+ },
+ {
+  "id": "r2-vet",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Buddy is due for vaccines on 1/20/2027\nBoarding drop-off Dec 23 8 AM, pick-up Dec 27 4 PM",
+  "expected": [
+   {
+    "title": "Boarding drop-off",
+    "date": "2026-12-23",
+    "endDate": null,
+    "start": "08:00",
+    "end": null,
+    "allDay": false,
+    "deferred": true
+   },
+   {
+    "title": "Boarding pick-up",
+    "date": "2026-12-27",
+    "endDate": null,
+    "start": "16:00",
+    "end": null,
+    "allDay": false,
+    "deferred": true
+   }
+  ]
+ },
+ {
+  "id": "r2-library",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Storytime Tues 10:30am\nHoliday hours: closed Dec 24-25\nLego club Jan 9 2-3:30 PM, ages 6-10",
+  "expected": [
+   {
+    "title": "Storytime",
+    "date": "2026-12-22",
+    "endDate": null,
+    "start": "10:30",
+    "end": null,
+    "allDay": false
+   },
+   {
+    "title": "Lego club",
+    "date": "2027-01-09",
+    "endDate": null,
+    "start": "14:00",
+    "end": "15:30",
+    "allDay": false
+   }
+  ]
+ },
+ {
+  "id": "r2-scout",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Troop 42 Winter Campout\nJan 22-24, 2027\nDepart church lot Fri 5 PM\nReturn Sun noon",
+  "expected": [
+   {
+    "title": "Depart church lot",
+    "date": "2027-01-22",
+    "endDate": null,
+    "start": "17:00",
+    "end": null,
+    "allDay": false
+   },
+   {
+    "title": "Return",
+    "date": "2027-01-24",
+    "endDate": null,
+    "start": "12:00",
+    "end": null,
+    "allDay": false
+   }
+  ]
+ },
+ {
+  "id": "r2-swim-meet",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Winter Invitational\nSat Jan 16 - Warmups 7:00 AM, Meet 8:00 AM\nSun Jan 17 - Warmups 7:30 AM",
+  "expected": [
+   {
+    "title": "Warmups",
+    "date": "2027-01-16",
+    "endDate": null,
+    "start": "07:00",
+    "end": null,
+    "allDay": false,
+    "deferred": true
+   },
+   {
+    "title": "Meet",
+    "date": "2027-01-16",
+    "endDate": null,
+    "start": "08:00",
+    "end": null,
+    "allDay": false,
+    "deferred": true
+   },
+   {
+    "title": "Warmups",
+    "date": "2027-01-17",
+    "endDate": null,
+    "start": "07:30",
+    "end": null,
+    "allDay": false
+   }
+  ]
+ },
+ {
+  "id": "r2-pta-minutes",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "PTA Meeting Minutes - December 8, 2026\nCall to order 6:32 PM\nNext meeting January 12 at 6:30 PM",
+  "expected": [
+   {
+    "title": "Next meeting",
+    "date": "2027-01-12",
+    "endDate": null,
+    "start": "18:30",
+    "end": null,
+    "allDay": false
+   }
+  ]
+ },
+ {
+  "id": "r2-ticket",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "ADMIT ONE\nThe Nutcracker\nSat Dec 26 2026 2:00 PM\nSec 104 Row K Seat 12",
+  "expected": [
+   {
+    "title": "The Nutcracker",
+    "date": "2026-12-26",
+    "endDate": null,
+    "start": "14:00",
+    "end": null,
+    "allDay": false
+   }
+  ]
+ },
+ {
+  "id": "r2-camp-reg",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Spring Break Camp Mar 22-26 9 AM-3 PM\nRegistration opens Jan 4 at 9 AM",
+  "expected": [
+   {
+    "title": "Spring Break Camp",
+    "date": "2027-03-22",
+    "endDate": null,
+    "start": "09:00",
+    "end": "15:00",
+    "allDay": false
+   },
+   {
+    "title": "Spring Break Camp",
+    "date": "2027-03-23",
+    "endDate": null,
+    "start": "09:00",
+    "end": "15:00",
+    "allDay": false
+   },
+   {
+    "title": "Spring Break Camp",
+    "date": "2027-03-24",
+    "endDate": null,
+    "start": "09:00",
+    "end": "15:00",
+    "allDay": false
+   },
+   {
+    "title": "Spring Break Camp",
+    "date": "2027-03-25",
+    "endDate": null,
+    "start": "09:00",
+    "end": "15:00",
+    "allDay": false
+   },
+   {
+    "title": "Spring Break Camp",
+    "date": "2027-03-26",
+    "endDate": null,
+    "start": "09:00",
+    "end": "15:00",
+    "allDay": false
+   },
+   {
+    "title": "Registration opens",
+    "date": "2027-01-04",
+    "endDate": null,
+    "start": "09:00",
+    "end": null,
+    "allDay": false
+   }
+  ]
+ },
+ {
+  "id": "r2-carpool",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Carpool\nMon - Lee\nTue - Patel\nWed - Kim\nThu - Lee\nFri - Patel",
+  "expected": []
+ },
+ {
+  "id": "r2-newsletter-dates-sentence",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Our winter concert will be held on Thursday, January 14 at 7 PM in the gym. Please arrive by 6:30.",
+  "expected": [
+   {
+    "title": "Winter concert",
+    "date": "2027-01-14",
+    "endDate": null,
+    "start": "19:00",
+    "end": null,
+    "allDay": false,
+    "deferred": true
+   }
+  ]
+ },
+ {
+  "id": "r2-two-times-from",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Jan 9 Open house from 1 to 3 PM\nJan 10 Tryouts 9-11 AM",
+  "expected": [
+   {
+    "title": "Open house",
+    "date": "2027-01-09",
+    "endDate": null,
+    "start": "13:00",
+    "end": "15:00",
+    "allDay": false
+   },
+   {
+    "title": "Tryouts",
+    "date": "2027-01-10",
+    "endDate": null,
+    "start": "09:00",
+    "end": "11:00",
+    "allDay": false
+   }
+  ]
+ },
+ {
+  "id": "r2-bday-list",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "January Birthdays\nJan 4 - Emma\nJan 11 - Noah\nJan 27 - Ms. Rivera",
+  "expected": [
+   {
+    "title": "Emma",
+    "date": "2027-01-04",
+    "endDate": null,
+    "allDay": true
+   },
+   {
+    "title": "Noah",
+    "date": "2027-01-11",
+    "endDate": null,
+    "allDay": true
+   },
+   {
+    "title": "Ms. Rivera",
+    "date": "2027-01-27",
+    "endDate": null,
+    "allDay": true
+   }
+  ]
+ },
+ {
+  "id": "r2-school-closures",
+  "origin": "reviewer-r2",
+  "today": "2026-12-20",
+  "text": "Inclement weather: school closed Jan 7\nJan 8 Two-hour delay",
+  "expected": [
+   {
+    "title": "School closed",
+    "date": "2027-01-07",
+    "endDate": null,
+    "allDay": true
+   },
+   {
+    "title": "Two-hour delay",
+    "date": "2027-01-08",
+    "endDate": null,
+    "allDay": true
+   }
+  ]
  }
 ]

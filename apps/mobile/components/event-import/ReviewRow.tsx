@@ -7,19 +7,21 @@ import { dayLabel, hasTitle, whenParts, type ReviewItem } from '../../lib/event-
 
 interface Props {
   item: ReviewItem
+  /** Today's date in the household's zone, to know when a day needs its year. */
+  today: string
   onToggle: (id: string) => void
   onTitle: (id: string, title: string) => void
   onEdit: (id: string) => void
 }
 
 /** One candidate: a checkbox, the title (editable in place), when and where, and a button for the full form. */
-function ReviewRowImpl({ item, onToggle, onTitle, onEdit }: Props) {
+function ReviewRowImpl({ item, today, onToggle, onTitle, onEdit }: Props) {
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   const { formatHHmm } = useTimeFormat()
   const when = whenParts(item.values)
 
-  const day = when.endDate ? `${dayLabel(when.date)} to ${dayLabel(when.endDate)}` : dayLabel(when.date)
+  const day = when.endDate ? `${dayLabel(when.date, today)} to ${dayLabel(when.endDate, today)}` : dayLabel(when.date, today)
   const time = when.allDay
     ? 'All day'
     : when.end

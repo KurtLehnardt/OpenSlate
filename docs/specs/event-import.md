@@ -230,11 +230,22 @@ Run on a device with the native module present (a development or TestFlight buil
 
 ## 9. Results
 
-Corpus run (`corpus.test.ts`): 66 documents, 63 events a person would expect, 61 found, 61 correct, 0 invented.
-Precision 1.000, recall 0.968. The two misses are the deliberately deferred cases ("tomorrow" and "3 April").
-The test fails if precision drops below 1.0 or recall below 0.90. 20 of the documents were written by the author of
-the parser; the other 46 (marked `"origin": "reviewer"` in `corpus.json`) were written by the reviewer from inputs that
-had broken the first version, most of them with no event expected. Treat the numbers as a regression guard, not as
+Corpus run (`corpus.test.ts`): 123 documents, reported per origin. Precision is 1.000 for every origin (no invented event).
+
+| Origin | Documents | Expected events | Found | Correct | Precision | Recall |
+|---|---|---|---|---|---|---|
+| author | 20 | 43 | 41 | 41 | 1.000 | 0.953 |
+| reviewer (round 1) | 46 | 20 | 20 | 20 | 1.000 | 1.000 |
+| reviewer-r2 (round 2) | 57 | 84 | 59 | 59 | 1.000 | 0.702 |
+
+The test fails if precision drops below 1.0 for any origin, or recall below 0.90 for the first two and 0.70 for the
+round 2 set. The round 2 recall is lower because that set was written to find what the parser cannot read, and its
+expected events include ones marked `"deferred": true` (a mail's own subject as the title, two times on one line,
+a table row with only a place, a range written as "Mon 1/11 - Fri 1/15"). Those lines are left out, never guessed.
+
+The author wrote 20 of the documents; the reviewer wrote the other 103 (marked `"origin": "reviewer"` and
+`"origin": "reviewer-r2"` in `corpus.json`) from inputs that had broken the parser, most of them with no event
+expected. The parser was then tuned against those documents, so the numbers are regression guards, not held-out
 accuracy on real photos.
 
 The PDF reader (PDFKit) was compiled and run against a generated PDF on macOS. PDFKit may return a PDF's lines joined

@@ -28,7 +28,7 @@ import { parseEvents } from '../../lib/event-import/parse'
 import { addBatch, undoBatch, type AddDeps, type CreatedRef } from '../../lib/event-import/add-batch'
 import { candidateDays, deviceEventToExisting, loadExistingKeys } from '../../lib/event-import/existing'
 import {
-  addLabel, applyExisting, itemsFromCandidates, selectedItems, setAllChecked, toggleItem, updateItemValues,
+  addLabel, applyExisting, canAdd as canAddNow, daysWithEdited, itemsFromCandidates, selectedItems, setAllChecked, toggleItem, updateItemValues,
   type ExistingEvent, type ReviewItem, type ReviewValues,
 } from '../../lib/event-import/review'
 import type { SkippedLine } from '../../lib/event-import/types'
@@ -63,6 +63,8 @@ export default function ImportEventsScreen() {
   const [skipped, setSkipped] = useState<SkippedLine[]>([])
   const [existing, setExisting] = useState<Set<string>>(new Set())
   const [notes, setNotes] = useState<string[]>([])
+  /** What the PDF reader said about pages it did not read; shown with the events too. */
+  const [sourceNote, setSourceNote] = useState<string | null>(null)
   /** The days the duplicate check reads: where the found events start. */
   const [days, setDays] = useState<string[]>([])
   const [checking, setChecking] = useState(false)
@@ -84,14 +86,16 @@ export default function ImportEventsScreen() {
 
   const chosenCalendar = calendarId ?? defaultId
   const deviceTarget = chosenCalendar !== LOCAL_TARGET
+  const chosenTarget = targets.find((t) => t.id === chosenCalendar)
   // The reminder lead from Settings, which the event form also starts a new event with.
-  const { data: notificationPrefs } = useQuery({
+  const { data: notificationPrefs, isPending: reminderPending } = useQuery({
     queryKey: ['notification-prefs'],
     queryFn: async () => (await getRepos()).notificationPrefs.get(),
   })
   const defaultReminder = notificationPrefs?.event_reminders ? notificationPrefs.event_reminder_minutes : null
   const tz = timezone ?? null
   const pdfOk = pdfReadingAvailable()
+  const todayKey = householdTodayKey(tz)
 
   // ---- Reading a source ----
 
@@ -105,7 +109,10 @@ export default function ImportEventsScreen() {
       if (!mounted.current) return
       if (r.kind === 'text') {
         append(r.text)
-        if (r.note) setMessage((m) => `${m ?? ''} ${r.note}`.trim())
+        if (r.note) {
+          setMessage((m) => `${m ?? ''} ${r.note}`.trim())
+          setSourceNote(r.note)
+        }
       } else if (r.kind !== 'cancelled') {
         setMessage(r.message)
         setCameraDenied(r.kind === 'denied')
@@ -147,13 +154,13 @@ export default function ImportEventsScreen() {
       setDays(candidateDays(parsed.candidates))
       setItems(itemsFromCandidates(parsed.candidates, new Set()))
       setSkipped(parsed.skipped)
-      setNotes(parsed.notes)
+      setNotes(sourceNote ? [...parsed.notes, sourceNote] : parsed.notes)
       setPhase('review')
     } finally {
       running.current = false
       if (mounted.current) setBusy(false)
     }
-  }, [text, household?.id, tz])
+  }, [text, household?.id, tz, sourceNote])
 
   // Which of the found events are already on the calendar: OpenSlate's and the chosen device calendar's. Read only.
   useEffect(() => {
@@ -204,6 +211,8 @@ export default function ImportEventsScreen() {
       const saved = { ...(values as unknown as ReviewValues) }
       saved.reminder_minutes = saved.reminder_minutes ?? 0
       setItems((prev) => updateItemValues(prev, id, saved, existing))
+      // A date changed in the form may be on a day the duplicate check has not read yet.
+      setDays((prev) => daysWithEdited(prev, saved))
       setEditingId(null)
     },
     [editingId, existing]
@@ -414,10 +423,12 @@ export default function ImportEventsScreen() {
               </TouchableOpacity>
             )}
             <TouchableOpacity
-              style={[styles.primaryInline, { backgroundColor: accent }]}
+              style={[styles.primaryInline, { backgroundColor: accent }, busy && styles.disabled]}
               onPress={() => router.back()}
+              disabled={busy}
               accessibilityRole="button"
               accessibilityLabel="Done"
+              accessibilityState={{ disabled: busy }}
             >
               <Text style={[styles.primaryText, { color: colors.textOnAccent }]}>Done</Text>
             </TouchableOpacity>
@@ -429,7 +440,8 @@ export default function ImportEventsScreen() {
   }
 
   const anyChecked = selected.length > 0
-  const canAdd = anyChecked && !busy && !checking
+  // Add waits for the Settings reminder, so the events are not saved before their default reminder is known.
+  const canAdd = anyChecked && canAddNow({ selected: selected.length, busy, checking, reminderPending })
 
   const listHeader =
     items.length === 0 ? (
@@ -554,7 +566,7 @@ export default function ImportEventsScreen() {
       <FlatList
         data={items}
         keyExtractor={(item) => item.id}
-        renderItem={({ item }) => <ReviewRow item={item} onToggle={onToggle} onTitle={onTitle} onEdit={setEditingId} />}
+        renderItem={({ item }) => <ReviewRow item={item} today={todayKey} onToggle={onToggle} onTitle={onTitle} onEdit={setEditingId} />}
         ListHeaderComponent={listHeader}
         ListFooterComponent={listFooter}
         contentContainerStyle={[contentStyle, styles.content]}
@@ -572,6 +584,8 @@ export default function ImportEventsScreen() {
           {editing ? (
             <EventForm
               initialValues={editing.values}
+              defaultCalendarId={chosenCalendar}
+              fixedCalendar={deviceTarget && chosenTarget ? { name: chosenTarget.label, sourceName: chosenTarget.sourceName } : undefined}
               members={deviceTarget ? [] : members.map((m) => ({ id: m.id, name: m.name, color: m.color }))}
               onSave={onFormSave}
               onCancel={() => setEditingId(null)}

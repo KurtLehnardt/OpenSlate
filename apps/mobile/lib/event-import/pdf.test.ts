@@ -13,15 +13,15 @@ describe('checkPdfFile', () => {
 })
 
 describe('pdfPagesToText', () => {
-  it('joins pages with a blank line and normalises line ends', () => {
-    expect(pdfPagesToText({ pages: ['a\r\nb', '  ', 'c\n'] })).toEqual({ kind: 'text', text: 'a\nb\n\nc' })
+  it('joins pages with two blank lines and normalises line ends', () => {
+    expect(pdfPagesToText({ pages: ['a\r\nb', '  ', 'c\n'] })).toEqual({ kind: 'text', text: 'a\nb\n\n\nc' })
   })
   it('says so when there is no text layer', () => {
     expect(pdfPagesToText({ pages: ['', ' \n '] })).toEqual({ kind: 'empty', message: PDF_NO_TEXT_MESSAGE })
   })
   it('says when the PDF had more pages than were read', () => {
     expect(pdfPagesToText({ pages: ['a', 'b'], pageCount: 45 })).toEqual({
-      kind: 'text', text: 'a\n\nb', note: 'Only the first 2 of 45 pages were read. Import the rest from a separate PDF.',
+      kind: 'text', text: 'a\n\n\nb', note: 'Only the first 2 of 45 pages were read. Import the rest from a separate PDF.',
     })
   })
 })

@@ -106,7 +106,7 @@ export function findDates(line: string): DateMatch[] {
 
   // March 3, Mar. 3rd, Tuesday, March 3, March 3-7, March 30 - April 3, March 3, 2026
   const named = new RegExp(
-    `${wd}\\b(${MONTH_RE})\\.?\\s+(\\d{1,2})${ORD}(?![\\d:])` +
+    `${wd}\\b(${MONTH_RE})\\.?\\s+(\\d{1,2})${ORD}(?![\\d:A-Za-z])` +
       `(?:\\s*(?:-|to|through|thru)\\s*(?:(${MONTH_RE})\\.?\\s+)?(\\d{1,2})${ORD}(?![\\d:])(?!\\s*[ap]\\.?m\\b))?` +
       `(?:,?\\s+(20\\d{2})(?![\\d:]))?`,
     'gi'
@@ -133,7 +133,7 @@ export function findDates(line: string): DateMatch[] {
 
   // 3/3, 3/3/26, 3/3/2026, 3/9-3/13
   const numeric = new RegExp(
-    `(^|[^\\d/.$-])${wd}(\\d{1,2})/(\\d{1,2})(?:/(\\d{4}|\\d{2}))?(?![\\d/])` +
+    `(^|[^\\d/.$-])${wd}(\\d{1,2})/(\\d{1,2})(?:/(\\d{4}|\\d{2}))?(?![\\d/A-Za-z])` +
       `(?:\\s*(?:-|to)\\s*(?:(\\d{1,2})/)?(\\d{1,2})(?:/(\\d{4}|\\d{2}))?(?![\\d/:])(?!\\s*[ap]\\.?m\\b))?`,
     'gi'
   )
@@ -162,6 +162,8 @@ export function findDates(line: string): DateMatch[] {
     if (taken(i, m[0].length)) continue
     const before = line.slice(0, i)
     const after = line.slice(i + m[0].length)
+    // "Sunday School" names a thing; it is not a day.
+    if (/^\s+school\b/i.test(after)) continue
     if (new RegExp(`(?:${WEEKDAY_RE})\\.?\\s*[-/&]\\s*$`, 'i').test(before)) continue
     if (new RegExp(`^\\s*[-/&]\\s*(?:${WEEKDAY_RE})\\b`, 'i').test(after)) continue
     const d = blank()
@@ -192,6 +194,19 @@ export function nextWeekday(today: string, weekday: number): string {
   return addDays(today, delta)
 }
 
+/**
+ * The day a bare weekday names under a dated header: the first day from the header's first day to six days after its
+ * last day that falls on `weekday`. A week of days always holds every weekday, so this always finds one.
+ */
+export function weekdayWithin(start: string, end: string | null, weekday: number): string {
+  const last = addDays(end ?? start, 6)
+  for (let d = start; d <= last; d = addDays(d, 1)) {
+    const [y, m, dd] = d.split('-').map(Number)
+    if (weekdayOf(y, m, dd) === weekday) return d
+  }
+  return nextWeekday(start, weekday)
+}
+
 const MAX_RANGE_DAYS = 31
 /** A date this recent with no year is kept as past, not moved to next year. */
 const RECENT_PAST_DAYS = 60
@@ -200,26 +215,18 @@ export function resolveDate(m: DateMatch, today: string, ctx: YearContext): Reso
   const [ty] = today.split('-').map(Number)
   if (m.weekdayOnly) {
     const start = nextWeekday(today, m.weekday!)
-    return { ok: true, start, end: null, warnings: [`Assumed the next ${WEEKDAY_NAMES[m.weekday!]}`] }
+    return { ok: true, start, end: null, warnings: [`Only a weekday was written: used the first ${WEEKDAY_NAMES[m.weekday!]} on or after today`] }
   }
   const month = m.month!
   const day = m.day!
   const warnings: string[] = []
   let year: number
+  let hinted = false
   if (m.year !== null) year = m.year
   else if (ctx.schoolYear) {
     year = month >= 7 ? ctx.schoolYear[0] : ctx.schoolYear[1]
     warnings.push(`Year assumed: ${year}`)
-  } else if (ctx.yearHint !== null) {
-    year = ctx.yearHint
-    if (ctx.monthHint) {
-      // The year that puts the date nearest the heading's month: "December 2026" then "Jan 5" is January 2027.
-      const at = (y: number) => Math.abs((y * 12 + month) - (ctx.yearHint! * 12 + ctx.monthHint!))
-      for (const y of [ctx.yearHint - 1, ctx.yearHint + 1]) if (at(y) < at(year)) year = y
-    }
-    warnings.push(`Year assumed: ${year}`)
   } else {
-    year = ty
     const endOf = (y: number): string | null => {
       if (!isValidYmd(y, month, day)) return null
       if (!m.isRange) return ymd(y, month, day)
@@ -228,14 +235,42 @@ export function resolveDate(m: DateMatch, today: string, ctx: YearContext): Reso
       const ey = em < month || (em === month && ed < day) ? y + 1 : y
       return isValidYmd(ey, em, ed) ? ymd(ey, em, ed) : null
     }
-    const end = endOf(year)
-    if (end !== null && end < today) {
-      if (daysBetween(end, today) <= RECENT_PAST_DAYS) warnings.push('This date has already passed')
-      else {
-        year = ty + 1
-        warnings.push(`Year assumed: ${year}`)
+    const startOf = (y: number) => (isValidYmd(y, month, day) ? ymd(y, month, day) : null)
+    // No year on the page: the next time this date comes round, or the one that just ended or is running now.
+    const fromToday = (): number => {
+      const lastEnd = endOf(ty - 1)
+      const lastStart = startOf(ty - 1)
+      // Over New Year: last year's date still running today, or over less than 60 days ago, is the one meant.
+      if (lastEnd !== null && lastStart !== null && lastEnd >= addDays(today, -RECENT_PAST_DAYS)) {
+        if (lastEnd < today) warnings.push('This date has already passed')
+        return ty - 1
       }
+      const end = endOf(ty)
+      if (end !== null && end < today) {
+        if (daysBetween(end, today) <= RECENT_PAST_DAYS) {
+          warnings.push('This date has already passed')
+          return ty
+        }
+        warnings.push(`Year assumed: ${ty + 1}`)
+        return ty + 1
+      }
+      return ty
     }
+    if (ctx.yearHint !== null) {
+      year = ctx.yearHint
+      if (ctx.monthHint) {
+        // The year that puts the date nearest the heading's month: "December 2026" then "Jan 5" is January 2027.
+        const at = (y: number) => Math.abs((y * 12 + month) - (ctx.yearHint! * 12 + ctx.monthHint!))
+        for (const y of [ctx.yearHint - 1, ctx.yearHint + 1]) if (at(y) < at(year)) year = y
+      }
+      const end = endOf(year)
+      // A heading's year that puts the date more than 60 days back is not trusted: the date is read as if there were no heading.
+      if (end !== null && daysBetween(end, today) > RECENT_PAST_DAYS) year = fromToday()
+      else {
+        warnings.push(`Year assumed: ${year}`)
+        hinted = true
+      }
+    } else year = fromToday()
   }
   if (Math.abs(year - ty) > 2) return { ok: false, reason: 'the year looks wrong' }
   if (!isValidYmd(year, month, day)) return { ok: false, reason: 'not a real date' }
@@ -243,7 +278,13 @@ export function resolveDate(m: DateMatch, today: string, ctx: YearContext): Reso
     return { ok: false, reason: 'the weekday does not match the date' }
   }
   const start = ymd(year, month, day)
-  if (!m.isRange) return { ok: true, start, end: null, warnings }
+  const passed = (last: string) => {
+    if (hinted && last < today && !warnings.includes('This date has already passed')) warnings.push('This date has already passed')
+  }
+  if (!m.isRange) {
+    passed(start)
+    return { ok: true, start, end: null, warnings }
+  }
 
   const endMonth = m.endMonth!
   const endDay = m.endDay!
@@ -253,6 +294,7 @@ export function resolveDate(m: DateMatch, today: string, ctx: YearContext): Reso
   const end = ymd(endYear, endMonth, endDay)
   if (end < start) return { ok: false, reason: 'the range ends before it starts' }
   if (daysBetween(start, end) + 1 > MAX_RANGE_DAYS) return { ok: false, reason: 'the range is too long' }
+  passed(end)
   if (end === start) return { ok: true, start, end: null, warnings }
   return { ok: true, start, end, warnings }
 }
