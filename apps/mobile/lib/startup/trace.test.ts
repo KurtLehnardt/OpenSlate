@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { describeError, formatTrace, lastMark, mark, markError, resetTraceForTests, setTraceWriter, traceEntries } from './trace'
+import { describeError, formatTrace, lastMark, mark, markError, onMark, resetTraceForTests, setTraceWriter, traceEntries } from './trace'
 import { startupDetails } from './details'
 
 afterEach(() => resetTraceForTests())
@@ -54,5 +54,28 @@ describe('startup trace', () => {
     expect(text).toContain('Last step: db:open')
     expect(text).toContain('OS: ios 17.7')
     expect(text).toMatch(/Startup trace:\n\+\d+ms db:open$/)
+  })
+
+  it('tells mark listeners about each step, and a throwing listener changes nothing', () => {
+    const seen: string[] = []
+    onMark(() => {
+      throw new Error('listener')
+    })
+    const stop = onMark((step) => seen.push(step))
+    expect(() => mark('a')).not.toThrow()
+    stop()
+    mark('b')
+    expect(seen).toEqual(['a'])
+    expect(traceEntries().map((e) => e.step)).toEqual(['a', 'b'])
+  })
+
+  it('stops writing the file once the writer is removed (after the first screen), keeping later steps in memory', () => {
+    const writes: string[] = []
+    setTraceWriter((t) => writes.push(t))
+    mark('first-screen')
+    setTraceWriter(null)
+    mark('js-error', 'Error: later')
+    expect(writes.at(-1)).not.toContain('later')
+    expect(traceEntries().at(-1)?.step).toBe('js-error')
   })
 })

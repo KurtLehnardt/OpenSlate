@@ -19,19 +19,36 @@ interface HermesLike {
  * build both are otherwise invisible: an error thrown while the splash is up
  * leaves the app on the splash with no message.
  */
-export function traceGlobalErrors(g: { ErrorUtils?: ErrorUtilsLike; HermesInternal?: HermesLike } = globalThis as never): void {
+export function traceGlobalErrors(
+  g: { ErrorUtils?: ErrorUtilsLike; HermesInternal?: HermesLike } = globalThis as never,
+  dev: boolean = typeof __DEV__ !== 'undefined' && __DEV__
+): void {
   const utils = g.ErrorUtils
   if (utils) {
     const previous = utils.getGlobalHandler()
     utils.setGlobalHandler((error, isFatal) => {
-      mark(isFatal ? 'js-error:fatal' : 'js-error', describeError(error))
-      previous(error, isFatal)
+      try {
+        mark(isFatal ? 'js-error:fatal' : 'js-error', describeError(error))
+      } catch {
+        // Recording is best effort.
+      } finally {
+        // React Native's handler always gets the error (red screen in development, report in Release).
+        previous(error, isFatal)
+      }
     })
   }
-  // Release builds do not track unhandled rejections; this only records them.
+  // Release builds only. In development React Native installs its own tracker, which feeds the "Possible unhandled
+  // promise rejection" warnings, and Hermes keeps only the last tracker installed: replacing it would hide them.
+  if (dev) return
   g.HermesInternal?.enablePromiseRejectionTracker?.({
     allRejections: true,
-    onUnhandled: (_id, error) => mark('unhandled-rejection', describeError(error)),
+    onUnhandled: (_id, error) => {
+      try {
+        mark('unhandled-rejection', describeError(error))
+      } catch {
+        // Recording is best effort.
+      }
+    },
     onHandled: () => {},
   })
 }

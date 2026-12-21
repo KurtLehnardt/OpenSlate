@@ -13,9 +13,11 @@
  * its splash screen. patches/expo-calendar@15.0.8.patch turns the missing
  * description into "denied".
  */
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
+import ts from 'typescript'
+import { afterAll, describe, expect, it, vi } from 'vitest'
 
 vi.stubEnv('EXPO_PUBLIC_EAS_PROJECT_ID', '00000000-0000-4000-8000-000000000000')
 const { default: makeConfig } = await import('../../app.config')
@@ -72,47 +74,155 @@ describe('expo-calendar cannot stop the app from starting', () => {
   })
 })
 
-describe('the app entry loads no Expo native module before the startup guard is in place', () => {
-  // index.ts must be able to show the startup error screen when an Expo native module failed to register, so it
-  // and everything it imports may only use React, React Native core and local files. A native module is reached
-  // only through require() inside a try (trace-file.ts, watchdog.ts) or after the guard (expo-router/entry).
-  const allowed = new Set(['react', 'react-native'])
+/** One module a file depends on, as Metro sees it. */
+interface Dep {
+  spec: string
+  kind: 'import' | 'export' | 'require' | 'dynamic-import'
+  /** A require() inside a try block: a failure to load it is caught. */
+  guarded: boolean
+}
 
-  function importsOf(file: string): string[] {
-    const src = readFileSync(file, 'utf8')
-    return [...src.matchAll(/^import\s[^'"]*['"]([^'"]+)['"]/gm)].filter((m) => !/^import\s+type\s/.test(m[0])).map((m) => m[1])
-  }
-
-  function resolveLocal(from: string, spec: string): string {
-    const base = resolve(dirname(from), spec)
-    for (const candidate of [`${base}.ts`, `${base}.tsx`, join(base, 'index.ts')]) {
-      try {
-        if (statSync(candidate).isFile()) return candidate
-      } catch {}
+/** Runtime dependencies of a file, from its syntax tree (type-only imports and exports are left out: they compile away). */
+function depsOf(file: string): Dep[] {
+  const sf = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
+  const deps: Dep[] = []
+  const literal = (node: ts.Node | undefined) => (node && ts.isStringLiteralLike(node) ? node.text : null)
+  const visit = (node: ts.Node, inTry: boolean): void => {
+    if (ts.isImportDeclaration(node)) {
+      const spec = literal(node.moduleSpecifier)
+      if (spec && !node.importClause?.isTypeOnly) deps.push({ spec, kind: 'import', guarded: false })
+      return
     }
-    throw new Error(`cannot resolve ${spec} from ${from}`)
+    if (ts.isExportDeclaration(node)) {
+      const spec = literal(node.moduleSpecifier)
+      if (spec && !node.isTypeOnly) deps.push({ spec, kind: 'export', guarded: false })
+      return
+    }
+    if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
+      const spec = literal(node.moduleReference.expression)
+      if (spec && !node.isTypeOnly) deps.push({ spec, kind: 'require', guarded: inTry })
+      return
+    }
+    if (ts.isCallExpression(node)) {
+      const spec = literal(node.arguments[0])
+      if (spec && ts.isIdentifier(node.expression) && node.expression.text === 'require') deps.push({ spec, kind: 'require', guarded: inTry })
+      if (spec && node.expression.kind === ts.SyntaxKind.ImportKeyword) deps.push({ spec, kind: 'dynamic-import', guarded: false })
+    }
+    if (ts.isTryStatement(node)) {
+      visit(node.tryBlock, true)
+      if (node.catchClause) visit(node.catchClause, inTry)
+      if (node.finallyBlock) visit(node.finallyBlock, inTry)
+      return
+    }
+    ts.forEachChild(node, (child) => visit(child, inTry))
   }
+  visit(sf, false)
+  return deps
+}
 
-  it('imports only react, react-native and local modules that do the same', () => {
-    const seen = new Set<string>()
-    const bad: string[] = []
-    const visit = (file: string) => {
-      if (seen.has(file)) return
-      seen.add(file)
-      for (const spec of importsOf(file)) {
-        if (spec.startsWith('.')) visit(resolveLocal(file, spec))
-        else if (!allowed.has(spec)) bad.push(`${file.slice(appRoot.length + 1)} imports ${spec}`)
+/** Metro's order (metro-resolver resolveSourceFileForAllExts): for each source extension, .<platform>, .native, plain. */
+function resolveLocal(from: string, spec: string, platform: 'ios' | 'android'): string {
+  const base = resolve(dirname(from), spec)
+  const exts = ['.ts', '.tsx', '.js', '.jsx']
+  const forPrefix = (prefix: string) => exts.flatMap((ext) => [`${prefix}.${platform}${ext}`, `${prefix}.native${ext}`, `${prefix}${ext}`])
+  for (const candidate of [...forPrefix(base), ...forPrefix(join(base, 'index'))]) {
+    if (existsSync(candidate) && statSync(candidate).isFile()) return candidate
+  }
+  throw new Error(`cannot resolve ${spec} from ${from}`)
+}
+
+/**
+ * Walks the local files `entry` loads and lists every Expo (or other non-core) module reached without a guard: a
+ * static import or export-from, or a require() outside a try block. Only React and React Native core may be loaded
+ * that way, because the entry must run when an Expo native module failed to register.
+ */
+function unguardedNativeDeps(entry: string, platform: 'ios' | 'android', root: string): { seen: Set<string>; bad: string[] } {
+  const allowed = new Set(['react', 'react-native'])
+  const seen = new Set<string>()
+  const bad: string[] = []
+  const visit = (file: string) => {
+    if (seen.has(file)) return
+    seen.add(file)
+    for (const dep of depsOf(file)) {
+      if (dep.spec.startsWith('.')) visit(resolveLocal(file, dep.spec, platform))
+      else if (!allowed.has(dep.spec) && !(dep.kind === 'require' && dep.guarded)) {
+        bad.push(`${file.slice(root.length + 1)} ${dep.kind}s ${dep.spec}`)
       }
     }
-    visit(join(appRoot, 'index.ts'))
-    expect(seen.size).toBeGreaterThan(3)
+  }
+  visit(entry)
+  return { seen, bad }
+}
+
+describe('the app entry loads no Expo native module before the startup guard is in place', () => {
+  // index.ts must be able to show the startup error screen when an Expo native module failed to register, so it and
+  // everything it loads may only use React, React Native core and local files. A native module is reached only
+  // through require() inside a try (trace-file.ts, watchdog.ts, StartupErrorScreen.tsx) or after the guard
+  // (expo-router/entry).
+  it.each(['ios', 'android'] as const)('loads only react, react-native and local modules that do the same (%s)', (platform) => {
+    const { seen, bad } = unguardedNativeDeps(join(appRoot, 'index.ts'), platform, appRoot)
+    expect(seen.size).toBeGreaterThan(5)
+    expect([...seen].map((f) => f.slice(appRoot.length + 1))).toContain('components/StartupGuard.tsx')
     expect(bad).toEqual([])
   })
 
-  it('is the package entry and requires expo-router inside the guard', () => {
+  it('is the package entry, installs the guard first and requires expo-router inside a try', () => {
     expect(JSON.parse(readFileSync(join(appRoot, 'package.json'), 'utf8')).main).toBe('index.ts')
-    const src = readFileSync(join(appRoot, 'index.ts'), 'utf8')
-    expect(src).toMatch(/startupWatchdog\.start\(\)[\s\S]*try \{[\s\S]*require\('expo-router\/entry'\)[\s\S]*\} catch/)
-    expect(src).toMatch(/AppRegistry\.registerComponent\('main'/)
+    const file = join(appRoot, 'index.ts')
+    const sf = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
+    const statements = sf.statements.map((st) => st.getText(sf))
+    const at = (pattern: RegExp) => statements.findIndex((text) => pattern.test(text))
+    const watchdog = at(/^startupWatchdog\.start\(\)/)
+    const wrapper = at(/^AppRegistry\.setWrapperComponentProvider\(\(\) => StartupGuard\)/)
+    const router = at(/^try \{[\s\S]*require\('expo-router\/entry'\)[\s\S]*\} catch/)
+    expect(watchdog).toBeGreaterThanOrEqual(0)
+    expect(wrapper).toBeGreaterThan(watchdog)
+    expect(router).toBeGreaterThan(wrapper)
+    expect(depsOf(file).find((d) => d.spec === 'expo-router/entry')).toEqual({ spec: 'expo-router/entry', kind: 'require', guarded: true })
+  })
+
+  describe('the checker itself', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'native-startup-'))
+    afterAll(() => rmSync(dir, { recursive: true, force: true }))
+    const write = (name: string, text: string) => {
+      writeFileSync(join(dir, name), text)
+      return join(dir, name)
+    }
+    const check = (entryText: string, platform: 'ios' | 'android' = 'ios') => unguardedNativeDeps(write('entry.ts', entryText), platform, dir).bad
+
+    it.each([
+      ['a static import', "import Constants from 'expo-constants'", 'entry.ts imports expo-constants'],
+      ['a side-effect import', "import 'expo-splash-screen'", 'entry.ts imports expo-splash-screen'],
+      ['an export-from', "export { default as C } from 'expo-constants'", 'entry.ts exports expo-constants'],
+      ['a top-level require', "const S = require('expo-splash-screen')", 'entry.ts requires expo-splash-screen'],
+      ['a require in a function, outside a try', "export function f() { return require('expo-sqlite') }", 'entry.ts requires expo-sqlite'],
+      ['a require in a catch block', "try { 1 } catch { require('expo-file-system') }", 'entry.ts requires expo-file-system'],
+      ['a dynamic import', "export const f = () => import('expo-sqlite')", 'entry.ts dynamic-imports expo-sqlite'],
+    ])('flags %s', (_name, text, finding) => {
+      expect(check(text)).toEqual([finding])
+    })
+
+    it('allows type-only imports, react and react-native, and a require inside a try', () => {
+      expect(
+        check(
+          [
+            "import type { File } from 'expo-file-system'",
+            "export type { Driver } from 'expo-sqlite'",
+            "import { AppRegistry } from 'react-native'",
+            "import { useState } from 'react'",
+            "try { require('expo-file-system') } catch {}",
+            "type T = typeof import('expo-constants')",
+          ].join('\n')
+        )
+      ).toEqual([])
+    })
+
+    it("follows local files and picks the platform file first, in Metro's order", () => {
+      write('dep.ts', "export const plain = 1")
+      write('dep.ios.ts', "import 'expo-haptics'\nexport const plain = 1")
+      write('dep.native.ts', "import 'expo-video'\nexport const plain = 1")
+      expect(check("import { plain } from './dep'", 'ios')).toEqual(['dep.ios.ts imports expo-haptics'])
+      expect(check("import { plain } from './dep'", 'android')).toEqual(['dep.native.ts imports expo-video'])
+    })
   })
 })

@@ -4,12 +4,22 @@ import { startupDetails } from '../lib/startup/details'
 import { resolveThemeName, THEMES } from '../theme/themes'
 
 /**
- * Shown when startup did not reach the first screen (lib/startup/watchdog.ts)
- * or the app's code failed to load (index.ts). Self-contained on purpose: no
- * theme context, no database, no Expo module, no network. It names the last
- * startup step and copies the startup trace for a bug report.
+ * Shown when startup stalled (lib/startup/watchdog.ts) or the app's code failed
+ * to load or render (components/StartupGuard.tsx). With `updating`, it says the
+ * data is being updated instead (a long migration: closing the app then would
+ * only start it over). Self-contained on purpose: no theme context, no
+ * database, no Expo module, no network. It names the last startup step and
+ * copies the startup trace for a bug report.
  */
-export function StartupErrorScreen({ stuckAt, overlay = false }: { stuckAt: string; overlay?: boolean }) {
+export function StartupErrorScreen({
+  stuckAt,
+  overlay = false,
+  updating = false,
+}: {
+  stuckAt: string
+  overlay?: boolean
+  updating?: boolean
+}) {
   // The plain light or dark theme by the device setting: the stored theme is in the database, which may be what failed.
   const colors = THEMES[resolveThemeName('auto', useColorScheme())].palette
   const [copied, setCopied] = useState(false)
@@ -31,15 +41,16 @@ export function StartupErrorScreen({ stuckAt, overlay = false }: { stuckAt: stri
   return (
     <View style={[styles.container, overlay && StyleSheet.absoluteFill, { backgroundColor: colors.background }]}>
       <Text style={[styles.title, { color: colors.textPrimary }]} accessibilityRole="header">
-        OpenSlate did not finish starting
+        {updating ? 'Updating your data…' : 'OpenSlate did not finish starting'}
       </Text>
       <Text style={[styles.message, { color: colors.textSecondary }]}>
-        Your data is stored on this iPad and has not been changed. Close OpenSlate from the app switcher and open it
-        again. If this keeps happening, copy the details below into a bug report.
+        {updating
+          ? 'OpenSlate is updating the data stored on this iPad. This can take a few minutes. Keep OpenSlate open: it starts by itself when the update is done.'
+          : 'Your data is stored on this iPad. Close OpenSlate from the app switcher and open it again. If this keeps happening, copy the details below into a bug report.'}
       </Text>
       <ScrollView style={styles.detailScroll}>
         <Text style={[styles.detail, { color: colors.textSecondary }]} selectable>
-          Last startup step: {stuckAt}
+          {updating ? 'Current step' : 'Last startup step'}: {stuckAt}
         </Text>
       </ScrollView>
       <TouchableOpacity
