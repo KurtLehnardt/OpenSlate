@@ -84,3 +84,19 @@ describe('Kroger screens: accessibility and design rules', () => {
     expect(src).toMatch(/KROGER_CART_URL/)
   })
 })
+
+describe('M2: the Grocery store screen offers Sign in with Kroger only when the build has the token server', () => {
+  const src = read('app/settings/grocery.tsx')
+  it('lays the screen out from connectionLayout and the project app config', () => {
+    expect(src).toMatch(/connectionLayout\(/)
+    expect(src).toMatch(/krogerProjectApp/)
+  })
+  it('names both modes', () => {
+    expect(src).toMatch(/Sign in with Kroger/)
+    expect(src).toMatch(/Advanced: use your own Kroger developer app/)
+  })
+  it('signs in through connectWithKroger with the guarded token server fetch', () => {
+    expect(src).toMatch(/connectWithKroger\(/)
+    expect(src).toMatch(/krogerBroker/)
+  })
+})

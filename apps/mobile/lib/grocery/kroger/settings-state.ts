@@ -24,3 +24,21 @@ export function validateZip(input: string): FieldResult<string> {
   const m = /^\s*([0-9]{5})(?:-[0-9]{4})?\s*$/.exec(input)
   return m ? { ok: true, value: m[1] } : { ok: false, message: 'Enter a 5 digit ZIP code.' }
 }
+
+/**
+ * How the Grocery store screen lays out the two ways to connect. With the token server configured
+ * in this build, "Sign in with Kroger" leads and the developer app form is folded under Advanced
+ * (open when the user already saved their own credentials). Without it, the developer app form is
+ * the whole screen, as before.
+ */
+export function connectionLayout(input: { projectConfigured: boolean; hasOwnCredentials: boolean }): { signInWithKroger: boolean; advancedOpen: boolean } {
+  if (!input.projectConfigured) return { signInWithKroger: false, advancedOpen: true }
+  return { signInWithKroger: true, advancedOpen: input.hasOwnCredentials }
+}
+
+/** The status line for the connected mode. */
+export function connectedLabel(mode: 'byo' | 'project' | null): string {
+  if (mode === 'project') return 'Connected with your Kroger account.'
+  if (mode === 'byo') return 'Connected with your own Kroger developer app.'
+  return 'Not connected.'
+}

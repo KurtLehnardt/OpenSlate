@@ -19,7 +19,7 @@ file.
 | App Name | 2–30 chars | **26** | `OpenSlate: Family Calendar` |
 | Subtitle | 30 chars | **26** | `Chores, lists & meal plans` |
 | Promotional Text | 170 chars | **156** | see below |
-| Description | 4,000 chars | **2,589** | see below |
+| Description | 4,000 chars | **3,544** | see below |
 | Keywords | 100 **bytes** | **95** | see below |
 | What's New | 4,000 chars | **330** | see below |
 | Copyright | — | — | `2026 OpenSlate` — replace with the legal entity name once one exists |
@@ -90,7 +90,7 @@ OpenSlate will write a recipe for it.
 
 BUILT FOR A HOUSEHOLD
 Add the family, give each person a colour and a role. Admins can lock the
-settings behind a PIN. There is no account and no sign-in.
+settings behind a PIN. There is no OpenSlate account to create.
 
 LOCAL FIRST, WORKS OFFLINE
 Everything is stored on your iPad or iPhone, so OpenSlate works with no signal
@@ -104,11 +104,15 @@ date from wherever they are. The wall display, external calendar sync, photos,
 and grocery ordering are set up from the OpenSlate web dashboard.
 
 LABS (OPTIONAL, OFF BY DEFAULT)
-Kroger grocery cart: connect your own Kroger developer app, search Kroger for
-the items on a shopping list, pick the products you want, and add them to your
-Kroger cart. When you tap Search, the item names on the list and your chosen
-store are sent from your device to Kroger. Your Kroger sign-in details stay on
-your device, in the iOS Keychain. OpenSlate never checks out for you.
+Kroger grocery cart: sign in with your Kroger account or connect your own Kroger
+developer app, search Kroger for the items on a shopping list, pick the products
+you want, and add them to your Kroger cart. When you tap Search, the item names
+on the list and your chosen store are sent from your device to Kroger. If you
+choose Sign in with Kroger, the one-time sign-in code and renewal token pass
+through the OpenSlate token server, which stores neither (its host may log your
+IP address); your list items still go straight to Kroger. Your Kroger sign-in
+details stay on your device, in the iOS Keychain. OpenSlate never checks out for
+you.
 
 WEATHER (OPTIONAL, OFF BY DEFAULT)
 Weather: turn it on in Settings, choose your town, and see today's forecast on

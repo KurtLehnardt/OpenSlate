@@ -54,6 +54,8 @@ describe('connect', () => {
     // The verifier sent on the exchange hashes to the challenge sent at sign-in.
     expect(challengeFor(body.get('code_verifier') ?? '')).toBe(params(opened).get('code_challenge'))
     expect(mem.peek().tokens?.refreshToken).toBe('fake-refresh-token-bbbb')
+    // The tokens remember which app issued them, so they are only ever refreshed with its credentials.
+    expect(mem.peek().tokens?.issuer).toEqual({ mode: 'byo', clientId: FAKE_CLIENT_ID })
   })
 
   it('stores nothing and makes no token request when the state does not match', async () => {

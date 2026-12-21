@@ -27,6 +27,9 @@ export type KrogerErrorCode =
   | 'not_connected'
   | 'refused'
   | 'storage_not_ready'
+  | 'token_server'
+  | 'token_server_busy'
+  | 'shared_limit'
 
 const MESSAGES: Record<KrogerErrorCode, string> = {
   network: 'Could not reach Kroger. Check your internet connection and try again.',
@@ -44,6 +47,10 @@ const MESSAGES: Record<KrogerErrorCode, string> = {
   not_connected: 'Connect your Kroger account in Settings, Grocery store.',
   refused: 'The app refused to send that request.',
   storage_not_ready: 'Secure storage on this device is not ready yet. Unlock the device and try again in a moment.',
+  token_server: "OpenSlate's Kroger sign-in server could not be reached or could not finish the sign-in. Try again later.",
+  token_server_busy: "OpenSlate's Kroger sign-in server is busy. Wait a minute and try again.",
+  shared_limit:
+    'Kroger says the daily limit shared by everyone who signs in with Kroger through OpenSlate was reached. Try again tomorrow, or use your own Kroger developer app (Settings, Grocery store, Advanced).',
 }
 
 export class KrogerHttpError extends Error {
@@ -125,6 +132,44 @@ export function isAllowedUrl(url: string, allowedOrigin: string): boolean {
  */
 export function guardFetch(raw: KrogerFetch, allowedOrigin: string): KrogerFetch {
   return (url, init) => (isAllowedUrl(url, allowedOrigin) ? raw(url, init) : Promise.reject(new KrogerHttpError('refused')))
+}
+
+/** The exact keys of the two token server requests (lib/grocery/kroger/broker.ts). */
+const TOKEN_GRANT_KEYS: Record<string, readonly string[]> = {
+  authorization_code: ['grant_type', 'code', 'code_verifier'],
+  refresh_token: ['grant_type', 'refresh_token'],
+}
+
+/**
+ * True when a body is a JSON object with exactly the keys of one of the two token grants, each value
+ * a string. Anything else (a list item, a search term, a cart line, an extra key) is not.
+ */
+export function isTokenGrantBody(body: string | undefined): boolean {
+  if (body === undefined) return false
+  let json: unknown
+  try {
+    json = JSON.parse(body)
+  } catch {
+    return false
+  }
+  if (!json || typeof json !== 'object' || Array.isArray(json)) return false
+  const o = json as Record<string, unknown>
+  const keys = typeof o.grant_type === 'string' && Object.prototype.hasOwnProperty.call(TOKEN_GRANT_KEYS, o.grant_type) ? TOKEN_GRANT_KEYS[o.grant_type] : null
+  if (!keys) return false
+  const own = Object.keys(o)
+  return own.length === keys.length && keys.every((k) => Object.prototype.hasOwnProperty.call(o, k) && typeof o[k] === 'string')
+}
+
+/**
+ * Wraps a raw fetch so it can reach exactly one address, with POST only, and only with the body of
+ * one of the two token grants: the token server's token route. Unlike guardFetch it allows no other
+ * path, query or method on that origin, and no other body, so a fetch handed out for the token server
+ * cannot be used to send anything else to the same server or anywhere else.
+ */
+export function guardExactPost(raw: KrogerFetch, exactUrl: string): KrogerFetch {
+  const allowed = (url: string, init: KrogerRequestInit) =>
+    exactUrl.startsWith('https://') && url === exactUrl && init.method === 'POST' && isTokenGrantBody(init.body)
+  return (url, init) => (allowed(url, init) ? raw(url, init) : Promise.reject(new KrogerHttpError('refused')))
 }
 
 /** Sends one request and returns the status and the body text. Throws only KrogerHttpError. */

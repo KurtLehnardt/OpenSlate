@@ -16,7 +16,7 @@ and [Store listing contact details](https://support.google.com/googleplay/androi
 |---|---|---|---|
 | App name | 30 chars | **26** | `OpenSlate: Family Calendar` |
 | Short description | 80 chars | **76** | see below |
-| Full description | 4,000 chars | **2,579** | see below |
+| Full description | 4,000 chars | **3,669** | see below |
 
 ### App name — `OpenSlate: Family Calendar`
 
@@ -95,11 +95,15 @@ date from wherever they are. The wall display, external calendar sync, photos,
 and grocery ordering are set up from the OpenSlate web dashboard.
 
 LABS (OPTIONAL, OFF BY DEFAULT)
-Kroger grocery cart (iPad and iPhone only): connect your own Kroger developer app, search Kroger for
-the items on a shopping list, pick the products you want, and add them to your
-Kroger cart. When you tap Search, the item names on the list and your chosen
-store are sent from your device to Kroger. Your Kroger sign-in details stay on
-your device. OpenSlate never checks out for you.
+Kroger grocery cart (iPad and iPhone only): sign in with your Kroger account or
+connect your own Kroger developer app, search Kroger for the items on a shopping
+list, pick the products you want, and add them to your Kroger cart. When you tap
+Search, the item names on the list and your chosen store are sent from your
+device to Kroger. If you choose Sign in with Kroger, the one-time sign-in code
+and renewal token pass through the OpenSlate token server, which stores neither
+(its host may log your IP address); your list items still go straight to Kroger.
+Your Kroger sign-in details stay on your device. OpenSlate never checks out for
+you.
 
 WEATHER (OPTIONAL, OFF BY DEFAULT)
 Weather: turn it on in Settings, choose your town, and see today's forecast on

@@ -2,25 +2,27 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, ActivityIndicator, Linking, Platform } from 'react-native'
 import { useFocusEffect, useRouter } from 'expo-router'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
-import { getKrogerClient, krogerFetch, krogerStorage, openKrogerAuth, resetKrogerClient } from '../../components/grocery/krogerRuntime'
+import { getKrogerClient, krogerBroker, krogerFetch, krogerProjectApp, krogerStorage, openKrogerAuth, resetKrogerClient } from '../../components/grocery/krogerRuntime'
 import { useAdminGate } from '../../hooks/useAdminGate'
 import { getDb } from '../../lib/db/client'
 import type { KrogerStore, KrogerStoreChoice } from '../../lib/grocery/kroger/client'
-import { connectKroger, disconnectKroger, isConnected } from '../../lib/grocery/kroger/connect'
+import { connectKroger, connectWithKroger, connectionMode, disconnectKroger, isConnected } from '../../lib/grocery/kroger/connect'
 import { groceryScreenAccess, grocerySections, hasKrogerDetails } from '../../lib/grocery/kroger/availability'
 import { KrogerHttpError } from '../../lib/grocery/kroger/http'
 import { isKrogerLabsOn } from '../../lib/grocery/kroger/labs'
 import { KROGER_DEVELOPER_URL } from '../../lib/grocery/kroger/links'
 import { KROGER_REDIRECT_URI, KROGER_SCOPES } from '../../lib/grocery/kroger/oauth'
-import { validateCredentials, validateZip } from '../../lib/grocery/kroger/settings-state'
+import { connectedLabel, connectionLayout, validateCredentials, validateZip } from '../../lib/grocery/kroger/settings-state'
 import { clearStore, getSavedStore, saveStore } from '../../lib/grocery/kroger/store'
 import { logError } from '../../lib/logger'
 import { requireAdminAccess } from '../../lib/pin-guard'
 import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme'
 
 /**
- * Settings > Grocery store (Labs). The user pastes the client id and secret of their own Kroger
- * developer app, connects (Kroger's own sign-in page opens in a system sheet), and picks a store
+ * Settings > Grocery store (Labs). When this build has the OpenSlate token server
+ * (EXPO_PUBLIC_KROGER_CLIENT_ID and EXPO_PUBLIC_KROGER_BROKER_URL), the user signs in with their
+ * normal Kroger account, and the own-developer-app form is folded under Advanced. Otherwise, or
+ * under Advanced, the user pastes the client id and secret of their own Kroger developer app, connects (Kroger's own sign-in page opens in a system sheet), and picks a store
  * by ZIP. The ZIP is not saved. The id, secret and tokens live only in the iOS Keychain on this
  * device. Every change is behind the admin PIN, like the other settings.
  */
@@ -35,12 +37,14 @@ export default function GrocerySettingsScreen() {
   const [hasCredentials, setHasCredentials] = useState(false)
   const [hasDetails, setHasDetails] = useState<boolean | null>(null)
   const [connected, setConnected] = useState(false)
+  const [mode, setMode] = useState<'byo' | 'project' | null>(null)
+  const [advanced, setAdvanced] = useState<boolean | null>(null)
   const [store, setStore] = useState<KrogerStore | null>(null)
   const [clientId, setClientId] = useState('')
   const [clientSecret, setClientSecret] = useState('')
   const [zip, setZip] = useState('')
   const [choices, setChoices] = useState<KrogerStoreChoice[] | null>(null)
-  const [busy, setBusy] = useState<null | 'save' | 'connect' | 'stores'>(null)
+  const [busy, setBusy] = useState<null | 'save' | 'connect' | 'signin' | 'stores'>(null)
   const [message, setMessage] = useState<string | null>(null)
   const cancel = useRef<AbortController | null>(null)
 
@@ -50,7 +54,8 @@ export default function GrocerySettingsScreen() {
     const saved = await getSavedStore(d)
     setStore(saved)
     setHasDetails(await hasKrogerDetails(krogerStorage, saved))
-    setConnected(await isConnected(krogerStorage))
+    setConnected(await isConnected(krogerStorage, krogerProjectApp))
+    setMode(await connectionMode(krogerStorage))
     setHasCredentials((await krogerStorage.getCredentials()) !== null)
   }, [])
 
@@ -71,6 +76,11 @@ export default function GrocerySettingsScreen() {
     }
   }, [labsOn, hasDetails, router])
 
+  const layout = connectionLayout({ projectConfigured: krogerProjectApp !== null, hasOwnCredentials: hasCredentials })
+  // Folded unless the user opens it, or already saved their own developer app's details.
+  const advancedShown = advanced ?? layout.advancedOpen
+  const ownConnected = connected && mode === 'byo'
+
   const guarded = useCallback(async (reason: string, fn: () => Promise<void>) => {
     if (!(await requireAdminAccess(reason))) return
     try {
@@ -87,9 +97,10 @@ export default function GrocerySettingsScreen() {
       if (!v.ok) return setMessage(v.message)
       setBusy('save')
       try {
-        await krogerStorage.saveCredentials(v.value)
-        // New credentials mean the old sign-in no longer matches.
+        // New credentials mean the old sign-in no longer matches. It goes first, so a sign-in of another
+        // app (the project's, or an earlier developer app) is never left next to these credentials.
         await krogerStorage.clearTokens()
+        await krogerStorage.saveCredentials(v.value)
         resetKrogerClient()
         setClientId('')
         setClientSecret('')
@@ -112,6 +123,35 @@ export default function GrocerySettingsScreen() {
         setBusy(null)
       }
     })
+
+  const runSignIn = () =>
+    guarded('Sign in with Kroger', async () => {
+      if (!krogerProjectApp || !krogerBroker) return
+      setBusy('signin')
+      setMessage(null)
+      try {
+        const r = await connectWithKroger({ storage: krogerStorage, clientId: krogerProjectApp.clientId, broker: krogerBroker, openAuth: openKrogerAuth })
+        // The sign-in replaced any saved developer app details, and with them the cached app token.
+        if (r.ok) resetKrogerClient()
+        setMessage(r.ok ? 'Connected with your Kroger account.' : r.message)
+        if (r.ok) setAdvanced(null)
+        await refresh()
+      } finally {
+        setBusy(null)
+      }
+    })
+
+  const signIn = () => {
+    if (!hasCredentials) return void runSignIn()
+    Alert.alert(
+      'Sign in with Kroger?',
+      'Once you are signed in, the client id and secret of your own Kroger developer app are removed from this device. If the sign-in does not finish, they are kept.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Sign in', onPress: () => void runSignIn() },
+      ]
+    )
+  }
 
   const findStores = () =>
     guarded('Choose a Kroger store', async () => {
@@ -143,7 +183,7 @@ export default function GrocerySettingsScreen() {
   const disconnect = () =>
     Alert.alert(
       'Disconnect from Kroger?',
-      'This removes your Kroger client id, secret, sign-in and chosen store from this device. Your Kroger account is not changed.',
+      'This removes your Kroger sign-in, any client id and secret you saved, and your chosen store from this device. Your Kroger account is not changed.',
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -162,142 +202,209 @@ export default function GrocerySettingsScreen() {
       ]
     )
 
+  const ownAppSections = (
+    <>
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>{layout.signInWithKroger ? 'Your Kroger developer app' : '1. Your Kroger app'}</Text>
+        <Text style={styles.hint}>
+          At developer.kroger.com, create an app (its name cannot contain the word Kroger), choose the Production environment, select the Cart, Products and
+          Locations APIs, and register this redirect address (touch and hold it to copy). Scopes used: {KROGER_SCOPES}.
+        </Text>
+        <Text selectable style={styles.mono} accessibilityLabel={`Redirect address: ${KROGER_REDIRECT_URI}`}>
+          {KROGER_REDIRECT_URI}
+        </Text>
+        <View style={styles.buttonRow}>
+          <TouchableOpacity
+            style={styles.secondary}
+            onPress={() => void Linking.openURL(KROGER_DEVELOPER_URL)}
+            accessibilityRole="link"
+            accessibilityLabel="Open developer.kroger.com"
+          >
+            <Text style={styles.secondaryText}>Open developer.kroger.com</Text>
+          </TouchableOpacity>
+        </View>
+        <Text style={styles.status} accessibilityLiveRegion="polite">
+          {hasCredentials ? 'Client id and secret are saved on this device.' : 'No client id or secret saved yet.'}
+        </Text>
+        <Text style={styles.fieldLabel}>Client id</Text>
+        <TextInput
+          style={styles.input}
+          value={clientId}
+          onChangeText={setClientId}
+          autoCapitalize="none"
+          autoCorrect={false}
+          placeholder={hasCredentials ? 'Saved (paste a new one to replace)' : 'Paste client id'}
+          placeholderTextColor={colors.placeholder}
+          accessibilityLabel="Kroger client id"
+          textContentType="none"
+        />
+        <Text style={styles.fieldLabel}>Client secret</Text>
+        <TextInput
+          style={styles.input}
+          value={clientSecret}
+          onChangeText={setClientSecret}
+          autoCapitalize="none"
+          autoCorrect={false}
+          secureTextEntry
+          placeholder={hasCredentials ? 'Saved (paste a new one to replace)' : 'Paste client secret'}
+          placeholderTextColor={colors.placeholder}
+          accessibilityLabel="Kroger client secret"
+          textContentType="none"
+        />
+        <TouchableOpacity
+          style={[styles.primary, { backgroundColor: accent }, busy !== null && styles.dim]}
+          onPress={save}
+          disabled={busy !== null}
+          accessibilityRole="button"
+          accessibilityLabel="Save credentials"
+        >
+          <Text style={styles.primaryText}>Save credentials</Text>
+        </TouchableOpacity>
+      </View>
+
+      <View style={styles.section}>
+        <Text style={styles.sectionTitle}>{layout.signInWithKroger ? 'Connect with your developer app' : '2. Connect'}</Text>
+        <Text style={styles.status} accessibilityLiveRegion="polite">
+          {connected ? connectedLabel(mode) : 'Not connected.'}
+        </Text>
+        <Text style={styles.hint}>Kroger's own sign-in page opens. The app never sees your Kroger password.</Text>
+        <TouchableOpacity
+          style={[styles.primary, { backgroundColor: accent }, (!hasCredentials || busy !== null) && styles.dim]}
+          onPress={connect}
+          disabled={!hasCredentials || busy !== null}
+          accessibilityRole="button"
+          accessibilityLabel={ownConnected ? 'Connect to Kroger again' : 'Connect to Kroger'}
+          accessibilityState={{ disabled: !hasCredentials || busy !== null, busy: busy === 'connect' }}
+        >
+          {busy === 'connect' ? (
+            <ActivityIndicator color={colors.textOnAccent} />
+          ) : (
+            <Text style={styles.primaryText}>{ownConnected ? 'Connect again' : 'Connect to Kroger'}</Text>
+          )}
+        </TouchableOpacity>
+      </View>
+    </>
+  )
+
+  const storeSection = (
+    <View style={styles.section}>
+      <Text style={styles.sectionTitle}>{layout.signInWithKroger ? '2. Your store' : '3. Your store'}</Text>
+      <Text style={styles.status} accessibilityLiveRegion="polite">
+        {store ? store.name : 'No store chosen.'}
+      </Text>
+      <Text style={styles.hint}>Enter a ZIP code to see nearby stores. The ZIP code is used for this search only and is not saved.</Text>
+      <View style={styles.zipRow}>
+        <TextInput
+          style={[styles.input, styles.zipInput]}
+          value={zip}
+          onChangeText={setZip}
+          keyboardType="number-pad"
+          maxLength={10}
+          placeholder="ZIP code"
+          placeholderTextColor={colors.placeholder}
+          accessibilityLabel="ZIP code"
+          onSubmitEditing={findStores}
+          returnKeyType="search"
+        />
+        <TouchableOpacity
+          style={[styles.primary, styles.zipButton, { backgroundColor: accent }, (!connected || busy !== null) && styles.dim]}
+          onPress={findStores}
+          disabled={!connected || busy !== null}
+          accessibilityRole="button"
+          accessibilityLabel="Choose store"
+          accessibilityState={{ disabled: !connected || busy !== null, busy: busy === 'stores' }}
+        >
+          {busy === 'stores' ? <ActivityIndicator color={colors.textOnAccent} /> : <Text style={styles.primaryText}>Choose store</Text>}
+        </TouchableOpacity>
+      </View>
+      {choices?.map((s) => (
+        <TouchableOpacity
+          key={s.locationId}
+          style={styles.storeRow}
+          onPress={() => void choose(s)}
+          accessibilityRole="button"
+          accessibilityLabel={`Use ${s.name}. ${s.addressLine}`}
+        >
+          <Text style={styles.storeName}>{s.name}</Text>
+          {s.addressLine ? <Text style={styles.hint}>{s.addressLine}</Text> : null}
+        </TouchableOpacity>
+      ))}
+    </View>
+  )
+
   if (!allowed || labsOn === null || hasDetails === null)
     return <View style={[styles.container, styles.wait]}>{allowed ? <ActivityIndicator color={accent} /> : null}</View>
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={[styles.content, contentStyle]} keyboardShouldPersistTaps="handled">
       {grocerySections({ labsOn }) === 'full' ? (
-        <>
-          <Text style={styles.notice}>
-            Send a shopping list to your own Kroger cart. You use a Kroger developer app that you register yourself, so no one else shares your limits or your
-            credentials. The app never checks out and never adds anything you have not confirmed.
-          </Text>
+        layout.signInWithKroger ? (
+          <>
+            <Text style={styles.notice}>
+              Send a shopping list to your Kroger cart. Sign in with your normal Kroger account. The app never checks out and never adds anything you have not
+              confirmed.
+            </Text>
 
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>1. Your Kroger app</Text>
-            <Text style={styles.hint}>
-              At developer.kroger.com, create an app (its name cannot contain the word Kroger), choose the Production environment, select the Cart, Products and
-              Locations APIs, and register this redirect address (touch and hold it to copy). Scopes used: {KROGER_SCOPES}.
-            </Text>
-            <Text selectable style={styles.mono} accessibilityLabel={`Redirect address: ${KROGER_REDIRECT_URI}`}>
-              {KROGER_REDIRECT_URI}
-            </Text>
-            <View style={styles.buttonRow}>
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>1. Sign in with Kroger</Text>
+              <Text style={styles.status} accessibilityLiveRegion="polite">
+                {connected ? connectedLabel(mode) : 'Not connected.'}
+              </Text>
+              <Text style={styles.hint}>
+                Kroger's own sign-in page opens. The app never sees your Kroger password. The one-time sign-in code and the renewal token pass through
+                OpenSlate's token server, which stores none of them. The server sees this device's IP address, and its host may keep it in request logs.
+                Your list items go straight from this device to Kroger.
+              </Text>
               <TouchableOpacity
-                style={styles.secondary}
-                onPress={() => void Linking.openURL(KROGER_DEVELOPER_URL)}
-                accessibilityRole="link"
-                accessibilityLabel="Open developer.kroger.com"
+                style={[styles.primary, { backgroundColor: accent }, busy !== null && styles.dim]}
+                onPress={signIn}
+                disabled={busy !== null}
+                accessibilityRole="button"
+                accessibilityLabel={mode === 'project' ? 'Sign in with Kroger again' : 'Sign in with Kroger'}
+                accessibilityState={{ disabled: busy !== null, busy: busy === 'signin' }}
               >
-                <Text style={styles.secondaryText}>Open developer.kroger.com</Text>
+                {busy === 'signin' ? (
+                  <ActivityIndicator color={colors.textOnAccent} />
+                ) : (
+                  <Text style={styles.primaryText}>{mode === 'project' ? 'Sign in again' : 'Sign in with Kroger'}</Text>
+                )}
               </TouchableOpacity>
             </View>
-            <Text style={styles.status} accessibilityLiveRegion="polite">
-              {hasCredentials ? 'Client id and secret are saved on this device.' : 'No client id or secret saved yet.'}
-            </Text>
-            <Text style={styles.fieldLabel}>Client id</Text>
-            <TextInput
-              style={styles.input}
-              value={clientId}
-              onChangeText={setClientId}
-              autoCapitalize="none"
-              autoCorrect={false}
-              placeholder={hasCredentials ? 'Saved (paste a new one to replace)' : 'Paste client id'}
-              placeholderTextColor={colors.placeholder}
-              accessibilityLabel="Kroger client id"
-              textContentType="none"
-            />
-            <Text style={styles.fieldLabel}>Client secret</Text>
-            <TextInput
-              style={styles.input}
-              value={clientSecret}
-              onChangeText={setClientSecret}
-              autoCapitalize="none"
-              autoCorrect={false}
-              secureTextEntry
-              placeholder={hasCredentials ? 'Saved (paste a new one to replace)' : 'Paste client secret'}
-              placeholderTextColor={colors.placeholder}
-              accessibilityLabel="Kroger client secret"
-              textContentType="none"
-            />
-            <TouchableOpacity
-              style={[styles.primary, { backgroundColor: accent }, busy !== null && styles.dim]}
-              onPress={save}
-              disabled={busy !== null}
-              accessibilityRole="button"
-              accessibilityLabel="Save credentials"
-            >
-              <Text style={styles.primaryText}>Save credentials</Text>
-            </TouchableOpacity>
-          </View>
 
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>2. Connect</Text>
-            <Text style={styles.status} accessibilityLiveRegion="polite">
-              {connected ? 'Connected to Kroger.' : 'Not connected.'}
-            </Text>
-            <Text style={styles.hint}>Kroger's own sign-in page opens. The app never sees your Kroger password.</Text>
-            <TouchableOpacity
-              style={[styles.primary, { backgroundColor: accent }, (!hasCredentials || busy !== null) && styles.dim]}
-              onPress={connect}
-              disabled={!hasCredentials || busy !== null}
-              accessibilityRole="button"
-              accessibilityLabel={connected ? 'Connect to Kroger again' : 'Connect to Kroger'}
-              accessibilityState={{ disabled: !hasCredentials || busy !== null, busy: busy === 'connect' }}
-            >
-              {busy === 'connect' ? (
-                <ActivityIndicator color={colors.textOnAccent} />
-              ) : (
-                <Text style={styles.primaryText}>{connected ? 'Connect again' : 'Connect to Kroger'}</Text>
-              )}
-            </TouchableOpacity>
-          </View>
+            {storeSection}
 
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>3. Your store</Text>
-            <Text style={styles.status} accessibilityLiveRegion="polite">
-              {store ? store.name : 'No store chosen.'}
+            <TouchableOpacity
+              style={styles.advancedToggle}
+              onPress={() => setAdvanced(!advancedShown)}
+              accessibilityRole="button"
+              accessibilityLabel="Advanced: use your own Kroger developer app"
+              accessibilityState={{ expanded: advancedShown }}
+            >
+              <Text style={styles.advancedText}>
+                {advancedShown ? '▾' : '▸'} Advanced: use your own Kroger developer app
+              </Text>
+            </TouchableOpacity>
+            {advancedShown ? (
+              <>
+                <Text style={styles.hint}>
+                  For people who registered their own app at developer.kroger.com. Your own app has its own daily limits, and the app then talks only to Kroger.
+                </Text>
+                {ownAppSections}
+              </>
+            ) : null}
+          </>
+        ) : (
+          <>
+            <Text style={styles.notice}>
+              Send a shopping list to your own Kroger cart. You use a Kroger developer app that you register yourself, so no one else shares your limits or your
+              credentials. The app never checks out and never adds anything you have not confirmed.
             </Text>
-            <Text style={styles.hint}>Enter a ZIP code to see nearby stores. The ZIP code is used for this search only and is not saved.</Text>
-            <View style={styles.zipRow}>
-              <TextInput
-                style={[styles.input, styles.zipInput]}
-                value={zip}
-                onChangeText={setZip}
-                keyboardType="number-pad"
-                maxLength={10}
-                placeholder="ZIP code"
-                placeholderTextColor={colors.placeholder}
-                accessibilityLabel="ZIP code"
-                onSubmitEditing={findStores}
-                returnKeyType="search"
-              />
-              <TouchableOpacity
-                style={[styles.primary, styles.zipButton, { backgroundColor: accent }, (!connected || busy !== null) && styles.dim]}
-                onPress={findStores}
-                disabled={!connected || busy !== null}
-                accessibilityRole="button"
-                accessibilityLabel="Choose store"
-                accessibilityState={{ disabled: !connected || busy !== null, busy: busy === 'stores' }}
-              >
-                {busy === 'stores' ? <ActivityIndicator color={colors.textOnAccent} /> : <Text style={styles.primaryText}>Choose store</Text>}
-              </TouchableOpacity>
-            </View>
-            {choices?.map((s) => (
-              <TouchableOpacity
-                key={s.locationId}
-                style={styles.storeRow}
-                onPress={() => void choose(s)}
-                accessibilityRole="button"
-                accessibilityLabel={`Use ${s.name}. ${s.addressLine}`}
-              >
-                <Text style={styles.storeName}>{s.name}</Text>
-                {s.addressLine ? <Text style={styles.hint}>{s.addressLine}</Text> : null}
-              </TouchableOpacity>
-            ))}
-          </View>
-        </>
+
+            {ownAppSections}
+
+            {storeSection}
+          </>
+        )
       ) : (
         <Text style={styles.notice}>
           Kroger grocery cart is turned off in Labs, but your Kroger details are still saved on this device. Disconnect removes them. Turn Labs back on to
@@ -359,6 +466,8 @@ const makeStyles = (colors: Palette) =>
       borderTopColor: colors.border,
     },
     storeName: { fontSize: 16, fontWeight: '600', color: colors.textPrimary },
+    advancedToggle: { minHeight: MIN_TAP_TARGET, justifyContent: 'center', marginBottom: 8 },
+    advancedText: { fontSize: 15, fontWeight: '600', color: colors.textPrimary },
     message: { fontSize: 14, color: colors.textPrimary, backgroundColor: colors.surfaceSecondary, padding: 12, borderRadius: 10, marginBottom: 16 },
     danger: { minHeight: MIN_TAP_TARGET, alignItems: 'center', justifyContent: 'center' },
     dangerText: { fontSize: 16, fontWeight: '600', color: colors.dangerText },

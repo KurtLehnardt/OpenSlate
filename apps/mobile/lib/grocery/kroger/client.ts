@@ -4,13 +4,18 @@
  * - The customer token (cart) is refreshed when it expires in under 60 seconds, and once after a
  *   401, then the request is retried once. Refreshes share one request, because Kroger kills a
  *   refresh token the moment it is used.
- * - Locations and Products are app level calls in Kroger's docs, so they use a client credentials
- *   token that is kept in memory only.
+ * - Locations and Products are app level calls in Kroger's docs. With the user's own developer app
+ *   (credentials saved) they use a client credentials token that is kept in memory only. In
+ *   "Sign in with Kroger" mode (no credentials saved, the token server configured) they use the
+ *   user's token, which Kroger allows for both, so no app level token is ever needed.
+ * - The refresh goes to Kroger with the user's credentials, or, in "Sign in with Kroger" mode, to
+ *   the OpenSlate token server (broker.ts) with the refresh token only.
  * - Only the origin in oauth.ts is requested. Errors carry fixed text, never a token, a secret or a body.
  */
+import { brokerRefresh } from './broker'
 import { KrogerHttpError, codeForStatus, hardenedFetch, parseJson, type KrogerFetch } from './http'
 import { parseProducts, type KrogerProduct } from './match'
-import { KROGER_API_ORIGIN, clientCredentialsToken, refreshTokens, type KrogerCredentials, type KrogerTokens } from './oauth'
+import { KROGER_API_ORIGIN, clientCredentialsToken, refreshTokens, tokenMode, type KrogerCredentials, type KrogerTokens, type TokenIssuer } from './oauth'
 import type { KrogerStorage } from './storage'
 
 export const REFRESH_MARGIN_MS = 60_000
@@ -41,6 +46,11 @@ export interface ClientDeps {
   now?: () => number
   timeoutMs?: number
   refreshTimeoutMs?: number
+  /**
+   * The token server for "Sign in with Kroger" mode, with a fetch pinned to its token route and the
+   * project client id it serves. Absent when the build has none.
+   */
+  broker?: { fetchImpl: KrogerFetch; origin: string; clientId: string } | null
 }
 
 export interface KrogerClient {
@@ -99,6 +109,28 @@ export function createKrogerClient(deps: ClientDeps): KrogerClient {
     return creds
   }
 
+  /** True when project tokens from this issuer can be refreshed by this build's token server. */
+  function brokerServes(issuer: TokenIssuer | undefined): boolean {
+    return !!deps.broker && issuer?.mode === 'project' && issuer.clientId === deps.broker.clientId
+  }
+
+  /**
+   * The mode comes from the issuer saved with the tokens (oauth.ts, tokenMode), not from whether
+   * credentials are on file. Before any sign-in, saved credentials allow the app level searches.
+   */
+  async function mode(): Promise<'byo' | 'project'> {
+    const tokens = await deps.storage.getTokens()
+    const creds = await deps.storage.getCredentials()
+    if (!tokens) {
+      if (creds) return 'byo'
+      throw new KrogerHttpError('not_connected')
+    }
+    const m = tokenMode(tokens, creds)
+    if (m === 'byo') return 'byo'
+    if (m === 'project' && brokerServes(tokens.issuer)) return 'project'
+    throw new KrogerHttpError('not_connected')
+  }
+
   /**
    * One refresh at a time, shared by every caller. It does not take a caller's abort signal: one
    * caller cancelling must not cancel the refresh for the others, and Kroger kills the old refresh
@@ -110,16 +142,30 @@ export function createKrogerClient(deps: ClientDeps): KrogerClient {
     const run = (async () => {
       const current = await deps.storage.getTokens()
       if (!current) throw new KrogerHttpError('not_connected')
-      const creds = await credentials()
+      const creds = await deps.storage.getCredentials()
+      const broker = deps.broker ?? null
       const used = current.refreshToken ?? ''
+      const timeoutMs = deps.refreshTimeoutMs ?? REFRESH_TIMEOUT_MS
+      // Only the issuer refreshes: the user's own developer app at Kroger with its own credentials,
+      // "Sign in with Kroger" through the token server. Never one with the other's.
+      const m = tokenMode(current, creds)
+      const issuer: TokenIssuer | null =
+        m === 'byo' && creds ? { mode: 'byo', clientId: creds.clientId } : m === 'project' && brokerServes(current.issuer) && current.issuer ? current.issuer : null
+      const call =
+        issuer?.mode === 'byo' && creds
+          ? () => refreshTokens(used, creds, { fetchImpl: deps.fetchImpl, now, timeoutMs })
+          : issuer?.mode === 'project' && broker
+            ? () => brokerRefresh(used, { fetchImpl: broker.fetchImpl, origin: broker.origin, now, timeoutMs })
+            : null
+      if (!call || !issuer) throw new KrogerHttpError('not_connected')
       // Kroger kills the old refresh token on use, so be sure the new one can be written before spending it.
       await deps.storage.ensureWritable()
       try {
-        const next = await refreshTokens(used, creds, { fetchImpl: deps.fetchImpl, now, timeoutMs: deps.refreshTimeoutMs ?? REFRESH_TIMEOUT_MS })
+        const next = await call()
         // RFC 6749 section 6: when the answer has no new refresh token, the old one stays valid.
         const refreshToken = next.refreshToken ?? used
         if (refreshToken === '') throw new KrogerHttpError('bad_response')
-        const saved = { ...next, refreshToken }
+        const saved = { ...next, refreshToken, issuer }
         // The user may have disconnected, saved new credentials, turned Labs off with removal or erased
         // all data while Kroger was answering. The storage saves only while the refresh token on file is
         // still the one that was used (checked right before the write); otherwise the result is dropped,
@@ -184,8 +230,11 @@ export function createKrogerClient(deps: ClientDeps): KrogerClient {
     kind: 'customer' | 'app',
     signal?: AbortSignal
   ): Promise<{ status: number; text: string }> {
+    const current = await mode()
+    // In "Sign in with Kroger" mode there is no app level token: the user's token serves the searches too.
+    const useCustomer = kind === 'customer' || current === 'project'
     for (let attempt = 0; attempt < 2; attempt++) {
-      const token = kind === 'customer' ? await customerToken() : await appLevelToken(attempt > 0)
+      const token = useCustomer ? await customerToken() : await appLevelToken(attempt > 0)
       let res: { status: number; text: string }
       try {
         res = await hardenedFetch(
@@ -209,9 +258,11 @@ export function createKrogerClient(deps: ClientDeps): KrogerClient {
         throw err
       }
       if (res.status === 401 && attempt === 0) {
-        if (kind === 'customer') await refresh()
+        if (useCustomer) await refresh()
         continue
       }
+      // The daily limits are per Kroger app, so in "Sign in with Kroger" mode they are shared by every household.
+      if (res.status === 429 && current === 'project') throw new KrogerHttpError('shared_limit', 429)
       if (res.status < 200 || res.status >= 300) throw new KrogerHttpError(codeForStatus(res.status), res.status, method === 'PUT' && res.status >= 500)
       return res
     }

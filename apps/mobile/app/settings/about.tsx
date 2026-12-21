@@ -25,7 +25,8 @@ export default function AboutScreen() {
         <Text style={styles.versionText}>Version {appVersion}{buildNumber ? ` (${buildNumber})` : ''}</Text>
 
         <Text style={styles.localNote}>
-          Everything is stored on this device. No account, no cloud.
+          Everything is stored on this device. No account, no cloud, except Sign in with Kroger (Labs): its sign-in passes through OpenSlate's token
+          server.
         </Text>
       </View>
 
