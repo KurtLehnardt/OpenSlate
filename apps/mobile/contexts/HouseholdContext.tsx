@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { getDb, getRepos } from '../lib/db/client'
+import { mark, markError } from '../lib/startup/trace'
 import { ALL_TABLES, subscribe } from '../lib/db/bus'
 import type { HouseholdRecord, MemberRecord } from '../lib/db/rows'
 import { HOUSEHOLD_CONTEXT_TABLES } from '../hooks/useLocalInvalidation'
@@ -129,6 +130,7 @@ export function HouseholdProvider({ children, canSwitchMember }: HouseholdProvid
     try {
       const [repos, d] = await Promise.all([getRepos(), getDb()])
       const snapshot = await loadHouseholdSnapshot(repos, d)
+      if (myRequest === 1) mark('household:loaded')
       if (isStale()) return
       // Keep the previous objects when nothing changed (same ids and
       // updated_at), so an unrelated kv emit does not re-render the tree.
@@ -141,6 +143,7 @@ export function HouseholdProvider({ children, canSwitchMember }: HouseholdProvid
       failing.current = false
       setError(null)
     } catch (err) {
+      if (myRequest === 1) markError('household:load', err)
       if (isStale()) return
       // Log once per failure streak: a broken database fails every bus-driven
       // refetch, and the stale data stays on screen meanwhile.

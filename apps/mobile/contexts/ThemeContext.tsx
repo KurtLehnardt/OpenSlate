@@ -4,6 +4,7 @@ import * as SecureStore from 'expo-secure-store'
 import * as SplashScreen from 'expo-splash-screen'
 import { getDb } from '../lib/db/client'
 import { logError } from '../lib/logger'
+import { mark, markError } from '../lib/startup/trace'
 import { effectiveMode } from '../lib/theme-flags'
 import { clearLegacyAccent } from '../theme/mode-codec'
 import { loadThemeMode, saveThemeMode } from '../theme/persistence'
@@ -31,12 +32,15 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let cancelled = false
+    mark('theme:load')
     getDb()
       .then(async (d) => {
         const stored = await loadThemeMode(d)
+        mark('theme:loaded')
         if (!cancelled) dispatch({ type: 'loaded', stored })
       })
       .catch((err) => {
+        markError('theme:load', err)
         logError('theme', err, { op: 'load' })
         if (!cancelled) dispatch({ type: 'load-failed' })
       })
@@ -56,7 +60,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, [mode, state.loaded])
 
   useEffect(() => {
-    if (state.loaded) SplashScreen.hideAsync().catch(() => {})
+    if (!state.loaded) return
+    mark('splash:hide')
+    SplashScreen.hideAsync().catch((err) => markError('splash:hide', err))
   }, [state.loaded])
 
   const setMode = useCallback((next: ThemeMode) => {

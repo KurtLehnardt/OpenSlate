@@ -4,6 +4,7 @@ import { ensureFreshInstallSecureReset } from './kv'
 import { compactChangeLog, runMigrations } from './migrations'
 import { ensurePantryKeys } from './pantry-keys'
 import { logError } from '../logger'
+import { mark } from '../startup/trace'
 import { createRepos } from './repos'
 import type { RepoHooks, Repos } from './repos/types'
 
@@ -28,11 +29,15 @@ let pending: Promise<Driver> | null = null
 let repos: { driver: Driver; repos: Repos } | null = null
 
 async function open(): Promise<Driver> {
+  mark('db:open')
   const d = await openExpoDriver()
-  await runMigrations(d)
+  mark('db:migrate')
+  const version = await runMigrations(d)
+  mark('db:secure-reset', `v${version}`)
   // A fresh database (first run, reinstall) must not inherit the PIN and
   // lockout state the Keychain kept from an earlier install.
   await ensureFreshInstallSecureReset(d)
+  mark('db:pantry-keys')
   // Pantry name_keys follow INGREDIENT_KEY_VERSION.storage: re-key and merge
   // duplicates in one transaction when the stored version differs. A failure
   // rolls back and must not stop the app from opening; the next pantry write
@@ -42,7 +47,9 @@ async function open(): Promise<Driver> {
   } catch (err) {
     logError('db.pantry-keys', err)
   }
+  mark('db:compact')
   await compactChangeLog(d)
+  mark('db:ready')
   return d
 }
 

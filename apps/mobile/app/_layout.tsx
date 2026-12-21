@@ -26,6 +26,7 @@ import { useAppTheme } from '../theme'
 import { createTapRouter } from '../lib/notifications/tap-route'
 import { decideShellRoute } from '../lib/shell/route'
 import { watchDeviceTimeZone } from '../lib/wallclock'
+import { startupWatchdog } from '../lib/startup/watchdog'
 
 // Refresh the cached device timezone whenever the app returns to the
 // foreground (idempotent; deviceTimeZone() may already have started it).
@@ -85,6 +86,11 @@ function RootLayoutInner() {
   const { isDark, colors } = useAppTheme()
   const { household, members, memberChosen, onboardingComplete, loading, error } = useHousehold()
   const ready = decideShellRoute({ loading, error, hasHousehold: !!household, onboardingComplete }) === 'ready'
+
+  // The theme and the household have loaded (or failed, which shows the Retry screen): startup is done.
+  useEffect(() => {
+    if (!loading) startupWatchdog.reachedFirstScreen()
+  }, [loading])
 
   // The app opens on the last used profile (or the first member). Ask who is
   // using the iPad only when no profile was ever chosen and there are several

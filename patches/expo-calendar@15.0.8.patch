@@ -111,3 +111,105 @@ index e8b535eb3c0d3f00e52083f141f6490feaeaab11..5717acb5800cb4b7ac3e721d8788dc6f
  }
  
  struct RecurringEventOptions: Record {
+diff --git a/ios/Requesters/CalendarPermissionsRequester.swift b/ios/Requesters/CalendarPermissionsRequester.swift
+index 8cffced5db62702e70b272a5fe1c52ffc5995934..1e2fe40b0152f19a14a9c45cbfa23fadc6a78929 100644
+--- a/ios/Requesters/CalendarPermissionsRequester.swift
++++ b/ios/Requesters/CalendarPermissionsRequester.swift
+@@ -12,21 +12,28 @@ public class CalendarPermissionsRequester: NSObject, EXPermissionsRequester {
+     return "calendar"
+   }
+ 
+-  public func getPermissions() -> [AnyHashable: Any] {
+-    var status: EXPermissionStatus
+-    var permissions: EKAuthorizationStatus
+-
++  // Patched for OpenSlate: whether Info.plist has the usage description this OS version needs.
++  private static func hasUsageDescription() -> Bool {
+     let description = {
+       if #available(iOS 17.0, *) {
+         return "NSCalendarsFullAccessUsageDescription"
+       }
+       return "NSCalendarsUsageDescription"
+     }()
++    return Bundle.main.object(forInfoDictionaryKey: description) != nil
++  }
+ 
+-    if Bundle.main.object(forInfoDictionaryKey: description) != nil {
++  public func getPermissions() -> [AnyHashable: Any] {
++    var status: EXPermissionStatus
++    var permissions: EKAuthorizationStatus
++
++    // Patched for OpenSlate: a missing usage description means "denied", not EXFatal. In a Release
++    // build EXFatal raises an exception while the module registry is being built (this check runs in
++    // the module's OnCreate), which aborts registration of every Expo module after this one and leaves
++    // the app on its splash screen. OpenSlate leaves the Reminders description out on purpose.
++    if Self.hasUsageDescription() {
+       permissions = EKEventStore.authorizationStatus(for: .event)
+     } else {
+-      EXFatal(MissingCalendarPListValueException(description))
+       permissions = .denied
+     }
+ 
+@@ -45,6 +52,11 @@ public class CalendarPermissionsRequester: NSObject, EXPermissionsRequester {
+   }
+ 
+   public func requestPermissions(resolver resolve: @escaping EXPromiseResolveBlock, rejecter reject: @escaping EXPromiseRejectBlock) {
++    // Patched for OpenSlate: without a usage description iOS terminates the app on a request, so refuse it.
++    if !Self.hasUsageDescription() {
++      reject("E_CALENDAR_MISSING_USAGE_DESCRIPTION", "This app has no usage description for this permission.", nil)
++      return
++    }
+     if #available(iOS 17.0, *) {
+       eventStore.requestFullAccessToEvents { [weak self] _, error in
+         guard let self else {
+diff --git a/ios/Requesters/RemindersPermissionsRequester.swift b/ios/Requesters/RemindersPermissionsRequester.swift
+index 8d2e801bb682289ea6debcc55ab45e0600f89f79..e4b3003e85dd3a121e66c0fb5bcb74d9b2c84773 100644
+--- a/ios/Requesters/RemindersPermissionsRequester.swift
++++ b/ios/Requesters/RemindersPermissionsRequester.swift
+@@ -12,21 +12,28 @@ public class RemindersPermissionRequester: NSObject, EXPermissionsRequester {
+     return "reminders"
+   }
+ 
+-  public func getPermissions() -> [AnyHashable: Any] {
+-    var status: EXPermissionStatus
+-    var permissions: EKAuthorizationStatus
+-
++  // Patched for OpenSlate: whether Info.plist has the usage description this OS version needs.
++  private static func hasUsageDescription() -> Bool {
+     let description = {
+       if #available(iOS 17.0, *) {
+         return "NSRemindersFullAccessUsageDescription"
+       }
+       return "NSRemindersUsageDescription"
+     }()
++    return Bundle.main.object(forInfoDictionaryKey: description) != nil
++  }
+ 
+-    if Bundle.main.object(forInfoDictionaryKey: description) != nil {
++  public func getPermissions() -> [AnyHashable: Any] {
++    var status: EXPermissionStatus
++    var permissions: EKAuthorizationStatus
++
++    // Patched for OpenSlate: a missing usage description means "denied", not EXFatal. In a Release
++    // build EXFatal raises an exception while the module registry is being built (this check runs in
++    // the module's OnCreate), which aborts registration of every Expo module after this one and leaves
++    // the app on its splash screen. OpenSlate leaves the Reminders description out on purpose.
++    if Self.hasUsageDescription() {
+       permissions = EKEventStore.authorizationStatus(for: .reminder)
+     } else {
+-      EXFatal(MissingCalendarPListValueException(description))
+       permissions = .denied
+     }
+ 
+@@ -45,6 +52,11 @@ public class RemindersPermissionRequester: NSObject, EXPermissionsRequester {
+   }
+ 
+   public func requestPermissions(resolver resolve: @escaping EXPromiseResolveBlock, rejecter reject: @escaping EXPromiseRejectBlock) {
++    // Patched for OpenSlate: without a usage description iOS terminates the app on a request, so refuse it.
++    if !Self.hasUsageDescription() {
++      reject("E_REMINDERS_MISSING_USAGE_DESCRIPTION", "This app has no usage description for this permission.", nil)
++      return
++    }
+     if #available(iOS 17.0, *) {
+       eventStore.requestFullAccessToReminders { [weak self] _, error in
+         guard let self else {
