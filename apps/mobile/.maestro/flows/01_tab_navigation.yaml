@@ -7,7 +7,7 @@ name: Tab Navigation
 - tapOn:
     id: "Calendar tab"
 - assertVisible:
-    id: "Create new event"
+    id: "Add to calendar"
 
 # Tasks tab
 - tapOn:

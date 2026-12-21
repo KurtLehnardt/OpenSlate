@@ -42,6 +42,18 @@ export interface TextRecognitionModule {
    * The image is decoded no larger than `maxDimension` pixels on its longest side.
    */
   recognizeAsync(uri: string, maxDimension: number): Promise<NativeRecognition>
+  /**
+   * Reads the text layer of the PDF file at `uri` (a file:// URI) with PDFKit, one string per page, the
+   * first `maxPages` pages at most. Missing in a build made before PDF reading was added. A scanned PDF has
+   * no text layer, so its pages are empty strings.
+   */
+  extractPdfTextAsync?(uri: string, maxPages: number): Promise<NativePdfText>
+}
+
+export interface NativePdfText {
+  /** Pages in the whole document, which may be more than `pages.length`. */
+  pageCount: number
+  pages: string[]
 }
 
 let cached: TextRecognitionModule | null | undefined
