@@ -1,4 +1,4 @@
-import { Component, type ErrorInfo, type ReactNode, useSyncExternalStore } from 'react'
+import { Component, type ComponentType, type ErrorInfo, type ReactNode, useSyncExternalStore } from 'react'
 import { lastMark, markError } from '../lib/startup/trace'
 import { hideSplashSafely, startupWatchdog, type StartupWatchdog } from '../lib/startup/watchdog'
 import { StartupErrorScreen } from './StartupErrorScreen'
@@ -34,6 +34,8 @@ export class StartupGuard extends Component<
 
   componentDidCatch(error: unknown, _info: ErrorInfo) {
     if (this.watchdog().state() === 'ready') return
+    // Startup failed: the error screen replaces the app, so a later stall must not turn it into the timeout screen.
+    this.watchdog().stop()
     markError('render', error)
     ;(this.props.hideSplash ?? hideSplashSafely)()
   }
@@ -59,4 +61,24 @@ function StartupWatchdogOverlay({ watchdog }: { watchdog: StartupWatchdog }) {
   if (state === 'timed-out') return <StartupErrorScreen stuckAt={watchdog.stuckAt()} overlay />
   if (state === 'updating') return <StartupErrorScreen stuckAt={watchdog.stuckAt()} overlay updating />
   return null
+}
+
+function PassThrough({ children }: { children?: ReactNode }) {
+  return <>{children}</>
+}
+
+/**
+ * The provider for AppRegistry.setWrapperComponentProvider: StartupGuard for the main surface only. React Native
+ * calls it once per surface (LogBox renders its own root in development), and a second guard would draw the
+ * watchdog's overlay and an error boundary over that surface too. The first rootTag is the main surface; any other
+ * gets its children unwrapped. Without a rootTag, the guard is skipped in __DEV__ and kept in a release build.
+ */
+export function createGuardProvider(isDev = typeof __DEV__ !== 'undefined' && __DEV__) {
+  let mainTag: unknown
+  return (params?: { rootTag?: unknown }): ComponentType<{ children?: ReactNode }> => {
+    const tag = params?.rootTag
+    if (tag == null) return isDev ? PassThrough : StartupGuard
+    if (mainTag == null) mainTag = tag
+    return tag === mainTag ? StartupGuard : PassThrough
+  }
 }

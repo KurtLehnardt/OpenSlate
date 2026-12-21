@@ -12,7 +12,7 @@
 // - a stall with no error is caught by the watchdog, which StartupGuard shows.
 // See lib/startup/.
 import { AppRegistry } from 'react-native'
-import { StartupGuard } from './components/StartupGuard'
+import { createGuardProvider } from './components/StartupGuard'
 import { traceGlobalErrors } from './lib/startup/global-errors'
 import { mark, markError } from './lib/startup/trace'
 import { installTraceFileWriter } from './lib/startup/trace-file'
@@ -24,8 +24,8 @@ traceGlobalErrors()
 startupWatchdog.start()
 
 // Wraps whatever root component is registered (expo-router's, or the one below), so StartupGuard is an error
-// boundary above expo-router and every route.
-AppRegistry.setWrapperComponentProvider(() => StartupGuard)
+// boundary above expo-router and every route (the main surface only, not LogBox's).
+AppRegistry.setWrapperComponentProvider(createGuardProvider())
 
 try {
   // A require, not an import: imports are hoisted above the setup above, and

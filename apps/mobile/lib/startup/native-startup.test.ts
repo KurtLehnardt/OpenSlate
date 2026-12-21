@@ -173,7 +173,7 @@ describe('the app entry loads no Expo native module before the startup guard is 
     const statements = sf.statements.map((st) => st.getText(sf))
     const at = (pattern: RegExp) => statements.findIndex((text) => pattern.test(text))
     const watchdog = at(/^startupWatchdog\.start\(\)/)
-    const wrapper = at(/^AppRegistry\.setWrapperComponentProvider\(\(\) => StartupGuard\)/)
+    const wrapper = at(/^AppRegistry\.setWrapperComponentProvider\(createGuardProvider\(\)\)/)
     const router = at(/^try \{[\s\S]*require\('expo-router\/entry'\)[\s\S]*\} catch/)
     expect(watchdog).toBeGreaterThanOrEqual(0)
     expect(wrapper).toBeGreaterThan(watchdog)

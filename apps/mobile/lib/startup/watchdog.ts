@@ -44,6 +44,8 @@ export interface AppStateLike {
 export interface StartupWatchdog {
   /** Arms the timer (once; later calls do nothing). */
   start(): void
+  /** Startup failed before the first screen (the guard shows the error screen): disarm for good; the state no longer changes. */
+  stop(): void
   /** The first screen is up: disarm, and clear a screen that is already showing. */
   reachedFirstScreen(): void
   state(): WatchdogState
@@ -73,6 +75,9 @@ export function createStartupWatchdog(opts: {
   let inBackground = false
   let splashHidden = false
   let stuck = ''
+  /** The latest real startup step: unlike lastMark(), never the watchdog's own marks or errors. */
+  let lastProgress = ''
+  let stopped = false
   let stopListening: (() => void)[] = []
   const listeners = new Set<() => void>()
 
@@ -101,7 +106,7 @@ export function createStartupWatchdog(opts: {
   const fire = () => {
     handle = null
     if (current !== 'waiting' && current !== 'updating') return
-    stuck = lastMark()
+    stuck = lastProgress || lastMark()
     if (LONG_WORK.test(stuck)) {
       if (current !== 'updating') mark('watchdog:updating', stuck)
       hideSplash()
@@ -117,12 +122,13 @@ export function createStartupWatchdog(opts: {
   /** (Re)starts the full timeout, unless startup is done, failed for now, or the app is in the background. */
   const arm = () => {
     disarm()
-    if (inBackground || (current !== 'waiting' && current !== 'updating')) return
+    if (stopped || inBackground || (current !== 'waiting' && current !== 'updating')) return
     handle = timers.setTimeout(fire, timeoutMs)
   }
 
   const onProgress = (step: string) => {
-    if (current === 'ready' || NOT_PROGRESS.test(step)) return
+    if (stopped || current === 'ready' || NOT_PROGRESS.test(step)) return
+    lastProgress = step
     // Startup moved on: whatever was showing no longer applies (stay on "Updating" while the data work continues).
     if (!(current === 'updating' && LONG_WORK.test(step))) set('waiting')
     arm()
@@ -142,6 +148,8 @@ export function createStartupWatchdog(opts: {
     start() {
       if (started) return
       started = true
+      const latest = lastMark()
+      if (!NOT_PROGRESS.test(latest)) lastProgress = latest
       stopListening.push(onMark(onProgress))
       try {
         const appState = opts.appState?.() ?? null
@@ -154,6 +162,12 @@ export function createStartupWatchdog(opts: {
         // No AppState: the timer simply never pauses.
       }
       arm()
+    },
+    stop() {
+      stopped = true
+      disarm()
+      for (const stop of stopListening) stop()
+      stopListening = []
     },
     reachedFirstScreen() {
       if (current === 'ready') return

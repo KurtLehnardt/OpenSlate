@@ -21,7 +21,7 @@ vi.mock('react-native', async () => {
   }
 })
 
-const { StartupGuard } = await import('./StartupGuard')
+const { StartupGuard, createGuardProvider } = await import('./StartupGuard')
 
 function Route({ fail }: { fail: boolean }) {
   if (fail) throw new Error("Cannot find native module 'FileSystem'")
@@ -96,5 +96,37 @@ describe('StartupGuard', () => {
     act(() => watchdog.reachedFirstScreen())
     expect(m.host.textContent).toBe('ROUTE')
     m.unmount()
+  })
+
+  it('stops the watchdog when a route fails, so a stall later never replaces the error screen with the timeout one', () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const watchdog = createStartupWatchdog()
+    watchdog.start()
+    mark('router-entry-loaded')
+    const { m } = guard(true, watchdog)
+    act(() => vi.advanceTimersByTime(STARTUP_TIMEOUT_MS * 3))
+    expect(watchdog.state()).toBe('waiting')
+    expect(traceEntries().map((e) => e.step)).not.toContain('watchdog:timeout')
+    expect(m.host.textContent).toContain('Last startup step: router-entry-loaded')
+    m.unmount()
+  })
+
+  it('wraps only the main surface: the first rootTag gets the guard, any other surface passes through', () => {
+    const provider = createGuardProvider(false)
+    expect(provider({ rootTag: 1 })).toBe(StartupGuard)
+    expect(provider({ rootTag: 1 })).toBe(StartupGuard)
+    const other = provider({ rootTag: 11 })
+    expect(other).not.toBe(StartupGuard)
+    const Other = other
+    const m = mount(createElement(Other, null, createElement(Route, { fail: false })))
+    expect(m.host.textContent).toBe('ROUTE')
+    m.unmount()
+  })
+
+  it('without a rootTag, skips the guard in development and keeps it in a release build', () => {
+    expect(createGuardProvider(true)({})).not.toBe(StartupGuard)
+    expect(createGuardProvider(false)({})).toBe(StartupGuard)
+    expect(createGuardProvider(false)(undefined)).toBe(StartupGuard)
   })
 })
