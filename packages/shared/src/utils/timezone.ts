@@ -1,4 +1,29 @@
 /**
+ * Building an `Intl.DateTimeFormat` is far more expensive than using one, and
+ * on Hermes (the mobile engine) it is slower still: the calendar converts two
+ * times per event on every render pass, so one formatter per call was the
+ * bulk of the work of a month change on an older iPad. A formatter is
+ * immutable and its options here depend only on the zone, so one is kept per
+ * zone. A zone the engine rejects throws from the constructor and is never
+ * cached, so it throws (or is reported as null) again next time, as before.
+ */
+const offsetFormatters = new Map<string, Intl.DateTimeFormat>()
+const wallClockFormatters = new Map<string, Intl.DateTimeFormat>()
+
+function cachedFormatter(
+  cache: Map<string, Intl.DateTimeFormat>,
+  tz: string,
+  options: () => Intl.DateTimeFormatOptions
+): Intl.DateTimeFormat {
+  let formatter = cache.get(tz)
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-US', options())
+    cache.set(tz, formatter)
+  }
+  return formatter
+}
+
+/**
  * Resolve a timezone's UTC offset, in milliseconds, **at a specific instant**.
  *
  * The instant matters: zones that observe DST have two different offsets over
@@ -12,10 +37,10 @@
 function offsetMsAt(instant: Date, tz: string): number | null {
   let tzName: string
   try {
-    const formatter = new Intl.DateTimeFormat('en-US', {
+    const formatter = cachedFormatter(offsetFormatters, tz, () => ({
       timeZone: tz,
       timeZoneName: 'shortOffset',
-    })
+    }))
     tzName =
       formatter.formatToParts(instant).find(p => p.type === 'timeZoneName')
         ?.value ?? ''
@@ -46,7 +71,7 @@ function offsetMsAt(instant: Date, tz: string): number | null {
  * meaningful — do not use it for arithmetic or storage.
  */
 export function toHouseholdTime(utcDate: Date, householdTz: string): Date {
-  const formatter = new Intl.DateTimeFormat('en-US', {
+  const formatter = cachedFormatter(wallClockFormatters, householdTz, () => ({
     timeZone: householdTz,
     year: 'numeric',
     month: '2-digit',
@@ -55,7 +80,7 @@ export function toHouseholdTime(utcDate: Date, householdTz: string): Date {
     minute: '2-digit',
     second: '2-digit',
     hour12: false,
-  })
+  }))
   const parts = formatter.formatToParts(utcDate)
   const get = (type: string) => parts.find(p => p.type === type)?.value || '0'
   // `hour12: false` can render midnight as "24" in some ICU versions.

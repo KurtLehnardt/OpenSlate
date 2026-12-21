@@ -5,6 +5,7 @@
 
 import { formatDateForInput, toHouseholdTime } from '@skylite/shared'
 import { DEFAULT_MASTER_WIDTH, DETAIL_MIN_WIDTH, type Breakpoint } from './layout'
+import { parseWallClock } from './wallclock'
 
 export const DAYS_PER_WEEK = 7
 
@@ -119,6 +120,26 @@ export function monthQueryRange(month: Date): DateRange {
   const end = new Date(year, m + 1, 0)
   end.setDate(end.getDate() + 7)
   return { start: localDayStart(start), end: localDayStart(end) }
+}
+
+/**
+ * Query ranges of the months before and after `month`, exactly as
+ * monthQueryRange gives them when the person moves there, so prefetching them
+ * fills the cache entries the month view then reads.
+ */
+export function adjacentMonthQueryRanges(month: Date): [previous: DateRange, next: DateRange] {
+  const year = month.getFullYear()
+  const m = month.getMonth()
+  return [monthQueryRange(new Date(year, m - 1, 1)), monthQueryRange(new Date(year, m + 1, 1))]
+}
+
+/** A wall-clock query range (household zone) as the instants EventKit takes; null when it cannot be read. */
+export function wallClockRange(range: DateRange, tz: string): { start: Date; end: Date } | null {
+  try {
+    return { start: parseWallClock(range.start, tz), end: parseWallClock(range.end, tz) }
+  } catch {
+    return null
+  }
 }
 
 /** Events query range for the week starting `weekStart`: all seven days, end exclusive. */

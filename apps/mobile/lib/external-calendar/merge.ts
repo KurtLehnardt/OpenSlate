@@ -18,6 +18,33 @@ export function mergeExternalEvents(lists: readonly (readonly ExternalEvent[])[]
   return out.sort((a, b) => a.start.getTime() - b.start.getTime() || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
 }
 
+const NONE: ExternalEvent[] = []
+
+/**
+ * A merge for the per-provider results of one hook instance that hands back
+ * the same array while every provider's list is the same object as last time.
+ *
+ * When the visible month changes, each provider's query shows its previous
+ * list (placeholderData) until the new range is read. Merging those unchanged
+ * lists again gave a new array, so the screen and the month grid redid every
+ * event's time zone conversion for the old month's events before the new ones
+ * had arrived. Returning the previous result keeps that pass from running.
+ * A provider without data yet (undefined) adds nothing. No events at all is
+ * always the same empty array.
+ */
+export function createMergeMemo(): (lists: readonly (readonly ExternalEvent[] | undefined)[]) => ExternalEvent[] {
+  let lastLists: readonly (readonly ExternalEvent[] | undefined)[] | null = null
+  let lastMerged: ExternalEvent[] = NONE
+  return (lists) => {
+    const previous = lastLists
+    if (previous && previous.length === lists.length && lists.every((list, i) => list === previous[i])) return lastMerged
+    lastLists = [...lists]
+    const merged = mergeExternalEvents(lists.map((list) => list ?? NONE))
+    lastMerged = merged.length === 0 ? NONE : merged
+    return lastMerged
+  }
+}
+
 /** How long one provider may take before its events are given up on, so a hung one cannot hold up the rest. */
 export const PROVIDER_TIMEOUT_MS = 10_000
 

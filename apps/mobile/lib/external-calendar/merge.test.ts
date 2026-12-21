@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ExternalEvent, ExternalEventProvider } from './types'
-import { PROVIDER_TIMEOUT_MS, collectEvents, listFromProvider, mergeExternalEvents } from './merge'
+import { PROVIDER_TIMEOUT_MS, collectEvents, createMergeMemo, listFromProvider, mergeExternalEvents } from './merge'
 
 function ev(over: Partial<ExternalEvent> & { key: string; start: Date }): ExternalEvent {
   return {
@@ -121,5 +121,40 @@ describe('one provider cannot block the others (finding 8)', () => {
   it('clears its timer when the provider answers', async () => {
     await listFromProvider(device, range)
     expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('createMergeMemo (month change: no merge pass over unchanged lists)', () => {
+  const a = [ev({ key: 'a', start: new Date('2026-12-02T10:00:00Z') })]
+  const b = [ev({ key: 'b', start: new Date('2026-12-01T10:00:00Z') })]
+
+  it('hands back the same array while every provider list is the same object (the placeholder lists of a month change)', () => {
+    const merge = createMergeMemo()
+    const first = merge([a, b])
+    expect(first.map((e) => e.key)).toEqual(['b', 'a'])
+    expect(merge([a, b])).toBe(first)
+  })
+
+  it('merges again when any provider list changes', () => {
+    const merge = createMergeMemo()
+    const first = merge([a, b])
+    const nextA = [ev({ key: 'c', start: new Date('2027-01-02T10:00:00Z') })]
+    const second = merge([nextA, b])
+    expect(second).not.toBe(first)
+    expect(second.map((e) => e.key)).toEqual(['b', 'c'])
+  })
+
+  it('treats a provider without data as empty, and no events at all as one shared empty array', () => {
+    const merge = createMergeMemo()
+    expect(merge([a, undefined]).map((e) => e.key)).toEqual(['a'])
+    const empty = merge([undefined, undefined])
+    expect(empty).toEqual([])
+    expect(createMergeMemo()([[], undefined])).toBe(empty)
+  })
+
+  it('keeps one memo per instance', () => {
+    const one = createMergeMemo()
+    const two = createMergeMemo()
+    expect(one([a, b])).not.toBe(two([a, b]))
   })
 })

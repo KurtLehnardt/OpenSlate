@@ -20,15 +20,15 @@
  * the views open an event through its own provider's `routeFor`.
  */
 import { useCallback, useMemo } from 'react'
-import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useExternalRefresh } from '../../hooks/useExternalRefresh'
 import { deviceTimeZone } from '../wallclock'
 import { logError } from '../logger'
 import { getRepos } from '../db/client'
 import { deviceProvider } from './device/provider'
 import { createIcsProvider, TOO_COMPLEX_MESSAGE } from './ics/provider'
-import { collectEvents, listFromProvider, mergeExternalEvents } from './merge'
-import { EXTERNAL_EVENTS_KEY, providerEventsKey } from './refresh'
+import { collectEvents, createMergeMemo, listFromProvider } from './merge'
+import { EXTERNAL_EVENTS_KEY, POLL_INTERVAL_MS, providerEventsKey } from './refresh'
 import type { ExternalEvent, ExternalEventProvider } from './types'
 
 /** iCal subscriptions (Settings, Calendar subscriptions). */
@@ -80,12 +80,42 @@ export async function anyProviderActive(providers: readonly ExternalEventProvide
   return answers.some(Boolean)
 }
 
-const NONE: ExternalEvent[] = []
+/**
+ * One provider's query for `range`: the hook reads it and the calendar prefetches it
+ * (prefetchExternalEvents) under the same key, so a prefetched month shows at once.
+ *
+ * `staleTime` is the poll interval: a month read (or prefetched) longer ago than
+ * that is read again when it comes on screen, while it still shows what was read.
+ * The visible month itself is kept fresh by the poll, foreground and invalidation
+ * paths, as before.
+ */
+export function providerEventsQuery(provider: ExternalEventProvider, range: ExternalRange) {
+  return {
+    queryKey: providerEventsKey(range, provider.kind),
+    queryFn: async (): Promise<ExternalEvent[]> => {
+      try {
+        return await listFromProvider(provider, range)
+      } catch (error) {
+        logError('external-calendar', error, { kind: provider.kind })
+        throw error
+      }
+    },
+    retry: false,
+    staleTime: POLL_INTERVAL_MS,
+  }
+}
 
-/** Merging the per-provider results; a provider without data yet (or one that failed) adds nothing. */
-const combineLists = (results: readonly { data: ExternalEvent[] | undefined }[]): ExternalEvent[] => {
-  const merged = mergeExternalEvents(results.map((r) => r.data ?? NONE))
-  return merged.length === 0 ? NONE : merged
+/**
+ * Read every provider's events for `range` into the query cache ahead of time
+ * (the months either side of the one on screen). A range already cached and
+ * fresh is not read again. Never rejects: a failing provider is logged by its query.
+ */
+export async function prefetchExternalEvents(
+  queryClient: QueryClient,
+  range: ExternalRange,
+  providers: readonly ExternalEventProvider[] = EXTERNAL_PROVIDERS
+): Promise<void> {
+  await Promise.all(providers.map((provider) => queryClient.prefetchQuery(providerEventsQuery(provider, range))))
 }
 
 /**
@@ -109,22 +139,24 @@ export function useExternalEvents(
     queryFn: () => anyProviderActive(),
   })
   const poll = (options.poll ?? true) && active
+  // One memo per hook instance, and a stable combine, so unchanged lists give back the same array (see createMergeMemo).
+  const combine = useMemo(() => {
+    const merge = createMergeMemo()
+    return (results: readonly { data: ExternalEvent[] | undefined }[]) => merge(results.map((r) => r.data))
+  }, [])
   const results = useQueries({
-    queries: EXTERNAL_PROVIDERS.map((provider) => ({
-      queryKey: range ? providerEventsKey(range, provider.kind) : ['external-events', 'none', provider.kind],
-      queryFn: async () => {
-        try {
-          return await listFromProvider(provider, range!)
-        } catch (error) {
-          logError('external-calendar', error, { kind: provider.kind })
-          throw error
-        }
-      },
-      enabled: range !== null,
-      retry: false,
-      placeholderData: (previous: ExternalEvent[] | undefined) => previous,
-    })),
-    combine: combineLists,
+    queries: EXTERNAL_PROVIDERS.map((provider) =>
+      range
+        ? { ...providerEventsQuery(provider, range), placeholderData: (previous: ExternalEvent[] | undefined) => previous }
+        : {
+            queryKey: ['external-events', 'none', provider.kind],
+            queryFn: async (): Promise<ExternalEvent[]> => [],
+            enabled: false,
+            retry: false,
+            placeholderData: (previous: ExternalEvent[] | undefined) => previous,
+          }
+    ),
+    combine,
   })
   const refresh = useCallback(
     () => (range ? queryClient.refetchQueries({ queryKey: [EXTERNAL_EVENTS_KEY], type: 'active' }) : Promise.resolve()),

@@ -32,7 +32,7 @@ import { routeForExternalEvent, useExternalEvents } from '../../../lib/external-
 import { externalToCalendarEvent, isExternalCalendarEvent } from '../../../lib/external-calendar/to-calendar-event'
 import { createDeviceEvent, type DeviceEventInput } from '../../../lib/external-calendar/device/write'
 import { LOCAL_TARGET } from '../../../lib/external-calendar/device/constants'
-import { parseWallClock } from '../../../lib/wallclock'
+import AdjacentMonthPrefetch from '../../../components/calendar/AdjacentMonthPrefetch'
 import { useBreakpoint } from '../../../hooks/useBreakpoint'
 import { useLayoutWidth } from '../../../hooks/useLayoutWidth'
 import {
@@ -40,6 +40,7 @@ import {
   monthMasterWidth,
   monthQueryRange,
   selectedDayQueryRange,
+  wallClockRange,
   weekQueryRange,
 } from '../../../lib/calendar-layout'
 
@@ -58,15 +59,6 @@ const VIEW_TABS: { key: CalendarViewType; label: string }[] = [
   { key: 'day', label: 'Day' },
   { key: 'schedule', label: 'Schedule' },
 ]
-
-/** A wall-clock query range (household zone) as the instants EventKit takes. */
-function wallRange(start: string, end: string, tz: string): { start: Date; end: Date } | null {
-  try {
-    return { start: parseWallClock(start, tz), end: parseWallClock(end, tz) }
-  } catch {
-    return null
-  }
-}
 
 function adaptExternal(
   events: ReturnType<typeof useExternalEvents>['events'],
@@ -128,7 +120,7 @@ export default function CalendarScreen() {
   // Events of the iPad's calendars the user chose (issue #188), read live from EventKit for the
   // visible range and merged with OpenSlate's own. Nothing is copied into the database.
   const externalRange = useMemo(
-    () => (timezone ? wallRange(dateRange.start, dateRange.end, timezone) : null),
+    () => (timezone ? wallClockRange(dateRange, timezone) : null),
     [dateRange, timezone]
   )
   // The hook polls only while a provider is active (no calendar access, nothing runs). Its refresh covers the
@@ -193,7 +185,7 @@ export default function CalendarScreen() {
   const dayQuery = dayQueryRange ?? dateRange
   const { data: dayQueryLocal } = useEventsQuery(dayQuery.start, dayQuery.end)
   const dayExternalRange = useMemo(
-    () => (dayQueryRange && timezone ? wallRange(dayQuery.start, dayQuery.end, timezone) : null),
+    () => (dayQueryRange && timezone ? wallClockRange(dayQuery, timezone) : null),
     [dayQueryRange, dayQuery, timezone]
   )
   const { events: dayExternalRaw } = useExternalEvents(dayExternalRange, { poll: false })
@@ -353,6 +345,9 @@ export default function CalendarScreen() {
         onToggle={handleToggleMember}
         onClear={handleClearFilter}
       />
+
+      {/* The months either side of the one shown are read ahead, so moving there shows its events at once. */}
+      <AdjacentMonthPrefetch month={currentMonth} enabled={viewType === 'month'} />
 
       {/* Calendar View */}
       <View style={styles.calendarContainer} onLayout={onCalendarLayout}>

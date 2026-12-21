@@ -1,4 +1,4 @@
-import React, { useMemo, useCallback, useRef, useState } from 'react'
+import React, { memo, useMemo, useCallback, useRef, useState } from 'react'
 import {
   View,
   Text,
@@ -117,7 +117,7 @@ function getEventColor(event: CalendarEvent, fallback: string): string {
   return resolveEventColor(event, fallback)
 }
 
-export default function MonthView({
+function MonthView({
   events,
   selectedDate,
   onSelectDate,
@@ -555,6 +555,14 @@ export default function MonthView({
     </View>
   )
 }
+
+/**
+ * Memoized: the Calendar screen re-renders for things the grid does not show
+ * (weather, layout, the pull spinner, each query's fetch state), and every prop
+ * here is a memoized value or a stable callback, so the grid re-renders only
+ * when what it draws changes.
+ */
+export default memo(MonthView)
 
 const makeStyles = (colors: Palette) => StyleSheet.create({
   container: {

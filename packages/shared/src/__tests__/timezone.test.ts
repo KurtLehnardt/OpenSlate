@@ -298,3 +298,54 @@ describe('toUTC / toHouseholdTime round trip', () => {
     })
   }
 })
+
+/** Counts `new Intl.DateTimeFormat(...)` calls while `fn` runs; the real class does the work. */
+function countFormatters(fn: () => void): number {
+  const Real = Intl.DateTimeFormat
+  let count = 0
+  class Counting extends Real {
+    constructor(...args: ConstructorParameters<typeof Real>) {
+      super(...args)
+      count++
+    }
+  }
+  Intl.DateTimeFormat = Counting as typeof Intl.DateTimeFormat
+  try {
+    fn()
+  } finally {
+    Intl.DateTimeFormat = Real
+  }
+  return count
+}
+
+describe('formatter reuse (calendar month change cost)', () => {
+  // Zones no other test in this file uses, so the module's per-zone cache starts empty for them.
+  it('toHouseholdTime builds one Intl.DateTimeFormat per zone, not one per call', () => {
+    const hours: number[] = []
+    const built = countFormatters(() => {
+      hours.push(toHouseholdTime(new Date('2024-01-15T14:00:00Z'), 'America/Halifax').getHours())
+      for (let i = 0; i < 200; i++) toHouseholdTime(new Date(Date.UTC(2024, 0, 1, i)), 'America/Halifax')
+      hours.push(toHouseholdTime(new Date('2024-01-15T14:00:00Z'), 'America/Halifax').getHours())
+    })
+    expect(built).toBe(1)
+    // Same answer from the reused formatter: 14:00Z is 10:00 AST.
+    expect(hours).toEqual([10, 10])
+  })
+
+  it('the offset lookup builds one formatter per zone too', () => {
+    let summer: number | null = null
+    const built = countFormatters(() => {
+      for (let i = 0; i < 50; i++) getTimezoneOffsetMinutes(new Date(Date.UTC(2024, 0, 1, i)), 'Europe/Helsinki')
+      summer = getTimezoneOffsetMinutes(new Date('2024-07-15T12:00:00Z'), 'Europe/Helsinki')
+    })
+    expect(built).toBe(1)
+    expect(summer).toBe(180)
+  })
+
+  it('an unknown zone is not cached: it fails the same way on every call', () => {
+    expect(() => toHouseholdTime(new Date(), 'Not/AZone')).toThrow(RangeError)
+    expect(() => toHouseholdTime(new Date(), 'Not/AZone')).toThrow(RangeError)
+    expect(getTimezoneOffsetMinutes(new Date(), 'Not/AZone')).toBeNull()
+    expect(getTimezoneOffsetMinutes(new Date(), 'Not/AZone')).toBeNull()
+  })
+})
