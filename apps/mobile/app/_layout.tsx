@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Stack, useRouter } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -15,6 +15,7 @@ import { useNotificationScheduler } from '../hooks/useNotificationScheduler'
 import { usePinLifecycle } from '../hooks/usePinLifecycle'
 import { useRewardImageSweep } from '../hooks/useRewardImageSweep'
 import { ErrorBoundary } from '../components/ErrorBoundary'
+import { StartupErrorScreen } from '../components/StartupErrorScreen'
 import { PinPromptHost } from '../components/PinPromptHost'
 import { ScreensaverProvider } from '../components/display/ScreensaverProvider'
 import { presentation } from '../lib/screensaver/presented'
@@ -26,6 +27,7 @@ import { useAppTheme } from '../theme'
 import { createTapRouter } from '../lib/notifications/tap-route'
 import { decideShellRoute } from '../lib/shell/route'
 import { watchDeviceTimeZone } from '../lib/wallclock'
+import { startupWatchdog } from '../lib/startup/watchdog'
 
 // Refresh the cached device timezone whenever the app returns to the
 // foreground (idempotent; deviceTimeZone() may already have started it).
@@ -61,6 +63,9 @@ const queryClient = new QueryClient({
 })
 
 export default function RootLayout() {
+  // Startup took too long (lib/startup/watchdog.ts): cover the splash with the error screen. It goes away by itself
+  // if startup does finish, since the providers below stay mounted.
+  const watchdog = useSyncExternalStore(startupWatchdog.subscribe, startupWatchdog.state)
   return (
     <GestureHandlerRootView style={styles.container}>
       <QueryClientProvider client={queryClient}>
@@ -71,6 +76,7 @@ export default function RootLayout() {
           </ThemeProvider>
         </HouseholdProvider>
       </QueryClientProvider>
+      {watchdog === 'timed-out' ? <StartupErrorScreen stuckAt={startupWatchdog.stuckAt()} overlay /> : null}
     </GestureHandlerRootView>
   )
 }
@@ -85,6 +91,11 @@ function RootLayoutInner() {
   const { isDark, colors } = useAppTheme()
   const { household, members, memberChosen, onboardingComplete, loading, error } = useHousehold()
   const ready = decideShellRoute({ loading, error, hasHousehold: !!household, onboardingComplete }) === 'ready'
+
+  // The theme and the household have loaded (or failed, which shows the Retry screen): startup is done.
+  useEffect(() => {
+    if (!loading) startupWatchdog.reachedFirstScreen()
+  }, [loading])
 
   // The app opens on the last used profile (or the first member). Ask who is
   // using the iPad only when no profile was ever chosen and there are several

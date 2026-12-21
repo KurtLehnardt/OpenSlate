@@ -99,6 +99,7 @@
  * `compactChangeLog()` (run at startup) folds the log down to the latest row
  * per (table_name, row_id) once it grows past a threshold.
  */
+import { mark } from '../startup/trace'
 import type { Driver } from './driver'
 
 export interface Migration {
@@ -1001,6 +1002,7 @@ export async function runMigrations(d: Driver, migrations: readonly Migration[] 
       throw new Error(`Migration gap: database at v${current}, next step is v${step.v}`)
     }
     try {
+      mark(`db:migrate:v${step.v}`)
       await applyStep(d, step)
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
