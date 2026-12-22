@@ -348,4 +348,14 @@ describe('formatter reuse (calendar month change cost)', () => {
     expect(getTimezoneOffsetMinutes(new Date(), 'Not/AZone')).toBeNull()
     expect(getTimezoneOffsetMinutes(new Date(), 'Not/AZone')).toBeNull()
   })
+
+  it('stays correct past the cache cap (cleared, not grown without bound)', () => {
+    // Intl accepts case variants of a zone name, so each of these is a distinct cache key.
+    const letters = 'america/new_york'.split('')
+    for (let k = 0; k < 150; k++) {
+      const zone = letters.map((c, n) => ((k >> (n % 8)) & 1 ? c.toUpperCase() : c)).join('')
+      expect(toHouseholdTime(new Date('2024-01-15T14:00:00Z'), zone).getHours()).toBe(9)
+    }
+    expect(toHouseholdTime(new Date('2024-01-15T14:00:00Z'), 'America/Halifax').getHours()).toBe(10)
+  })
 })

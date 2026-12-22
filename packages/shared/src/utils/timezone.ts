@@ -7,6 +7,7 @@
  * zone. A zone the engine rejects throws from the constructor and is never
  * cached, so it throws (or is reported as null) again next time, as before.
  */
+const MAX_CACHED_ZONES = 64
 const offsetFormatters = new Map<string, Intl.DateTimeFormat>()
 const wallClockFormatters = new Map<string, Intl.DateTimeFormat>()
 
@@ -18,6 +19,8 @@ function cachedFormatter(
   let formatter = cache.get(tz)
   if (!formatter) {
     formatter = new Intl.DateTimeFormat('en-US', options())
+    // Zone names are few in practice; the cap only bounds a caller that passes arbitrary strings.
+    if (cache.size >= MAX_CACHED_ZONES) cache.clear()
     cache.set(tz, formatter)
   }
   return formatter

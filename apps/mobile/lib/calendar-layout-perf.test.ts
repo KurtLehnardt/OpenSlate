@@ -57,6 +57,7 @@ describe('household time conversion cost (the month grid, every render pass)', (
 
   it('the split view day pane reuses it too', () => {
     const events = monthOfEvents()
+    toHouseholdDate(events[0].start_time, TZ) // warm the zone's formatter, so this test does not depend on the one above
     const built = countFormatters(() => {
       for (let d = 1; d <= 31; d++) eventsOnDay(events, new Date(2027, 0, d), TZ)
     })

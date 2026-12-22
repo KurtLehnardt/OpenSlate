@@ -27,7 +27,7 @@ import { logError } from '../logger'
 import { getRepos } from '../db/client'
 import { deviceProvider } from './device/provider'
 import { createIcsProvider, TOO_COMPLEX_MESSAGE } from './ics/provider'
-import { collectEvents, createMergeMemo, listFromProvider } from './merge'
+import { collectEvents, listFromProvider, mergeExternalEvents } from './merge'
 import { EXTERNAL_EVENTS_KEY, POLL_INTERVAL_MS, providerEventsKey } from './refresh'
 import type { ExternalEvent, ExternalEventProvider } from './types'
 
@@ -80,14 +80,14 @@ export async function anyProviderActive(providers: readonly ExternalEventProvide
   return answers.some(Boolean)
 }
 
+/** How long a prefetched month stays in the cache with no screen showing it (the default 5 min would drop it on a wall display). */
+export const PREFETCH_GC_TIME_MS = 45 * 60_000
+
 /**
  * One provider's query for `range`: the hook reads it and the calendar prefetches it
  * (prefetchExternalEvents) under the same key, so a prefetched month shows at once.
- *
- * `staleTime` is the poll interval: a month read (or prefetched) longer ago than
- * that is read again when it comes on screen, while it still shows what was read.
- * The visible month itself is kept fresh by the poll, foreground and invalidation
- * paths, as before.
+ * Staleness is set by each caller: the screen's observer always revalidates (staleTime 0),
+ * the prefetch skips a month read within the poll interval.
  */
 export function providerEventsQuery(provider: ExternalEventProvider, range: ExternalRange) {
   return {
@@ -101,8 +101,15 @@ export function providerEventsQuery(provider: ExternalEventProvider, range: Exte
       }
     },
     retry: false,
-    staleTime: POLL_INTERVAL_MS,
   }
+}
+
+const NONE: ExternalEvent[] = []
+
+/** Merging the per-provider results; a provider without data yet (or one that failed) adds nothing. TanStack keeps the result's identity while it is deep-equal. */
+const combineLists = (results: readonly { data: ExternalEvent[] | undefined }[]): ExternalEvent[] => {
+  const merged = mergeExternalEvents(results.map((r) => r.data ?? NONE))
+  return merged.length === 0 ? NONE : merged
 }
 
 /**
@@ -115,7 +122,11 @@ export async function prefetchExternalEvents(
   range: ExternalRange,
   providers: readonly ExternalEventProvider[] = EXTERNAL_PROVIDERS
 ): Promise<void> {
-  await Promise.all(providers.map((provider) => queryClient.prefetchQuery(providerEventsQuery(provider, range))))
+  await Promise.all(providers.map((provider) => queryClient.prefetchQuery({
+        ...providerEventsQuery(provider, range),
+        staleTime: POLL_INTERVAL_MS,
+        gcTime: PREFETCH_GC_TIME_MS,
+      })))
 }
 
 /**
@@ -139,15 +150,10 @@ export function useExternalEvents(
     queryFn: () => anyProviderActive(),
   })
   const poll = (options.poll ?? true) && active
-  // One memo per hook instance, and a stable combine, so unchanged lists give back the same array (see createMergeMemo).
-  const combine = useMemo(() => {
-    const merge = createMergeMemo()
-    return (results: readonly { data: ExternalEvent[] | undefined }[]) => merge(results.map((r) => r.data))
-  }, [])
   const results = useQueries({
     queries: EXTERNAL_PROVIDERS.map((provider) =>
       range
-        ? { ...providerEventsQuery(provider, range), placeholderData: (previous: ExternalEvent[] | undefined) => previous }
+        ? { ...providerEventsQuery(provider, range), staleTime: 0, placeholderData: (previous: ExternalEvent[] | undefined) => previous }
         : {
             queryKey: ['external-events', 'none', provider.kind],
             queryFn: async (): Promise<ExternalEvent[]> => [],
@@ -156,7 +162,7 @@ export function useExternalEvents(
             placeholderData: (previous: ExternalEvent[] | undefined) => previous,
           }
     ),
-    combine,
+    combine: combineLists,
   })
   const refresh = useCallback(
     () => (range ? queryClient.refetchQueries({ queryKey: [EXTERNAL_EVENTS_KEY], type: 'active' }) : Promise.resolve()),

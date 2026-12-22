@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react'
+import { InteractionManager } from 'react-native'
 import { useIsFetching, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useHousehold } from '../contexts/HouseholdContext'
 import { adjacentMonthQueryRanges, wallClockRange } from '../lib/calendar-layout'
-import { EXTERNAL_PROVIDERS, prefetchExternalEvents } from '../lib/external-calendar/providers'
+import { EXTERNAL_PROVIDERS, PREFETCH_GC_TIME_MS, prefetchExternalEvents } from '../lib/external-calendar/providers'
 import { EXTERNAL_EVENTS_KEY } from '../lib/external-calendar/refresh'
 import type { ExternalEventProvider } from '../lib/external-calendar/types'
 import { eventsQueryOptions } from './queries/useEventsQuery'
@@ -23,13 +24,20 @@ export async function prefetchAdjacentMonths(
   timezone: string,
   providers: readonly ExternalEventProvider[] = EXTERNAL_PROVIDERS
 ): Promise<void> {
-  const reads: Promise<void>[] = []
-  for (const range of adjacentMonthQueryRanges(month)) {
-    reads.push(queryClient.prefetchQuery(eventsQueryOptions(householdId, timezone, range.start, range.end)))
+  // One month at a time, the next first: ICS expansion is synchronous (up to 1.5 s a read on the JS thread), so two at once would block longer.
+  // Kept 45 min with no screen on it (the default 5 min would drop it on a display left on one month), and skipped while read within the poll interval.
+  const ranges = adjacentMonthQueryRanges(month)
+  for (const range of [ranges[1], ranges[0]]) {
+    const reads: Promise<void>[] = [
+      queryClient.prefetchQuery({
+        ...eventsQueryOptions(householdId, timezone, range.start, range.end),
+        gcTime: PREFETCH_GC_TIME_MS,
+      }),
+    ]
     const external = wallClockRange(range, timezone)
     if (external) reads.push(prefetchExternalEvents(queryClient, external, providers))
+    await Promise.all(reads)
   }
-  await Promise.all(reads)
 }
 
 const isCalendarQuery = (key: readonly unknown[]) => key[0] === 'events' || key[0] === EXTERNAL_EVENTS_KEY
@@ -56,10 +64,17 @@ export function usePrefetchAdjacentMonths(month: Date, enabled: boolean): void {
     if (!enabled || busy || !householdId || !timezone) return
     const key = `${householdId}|${timezone}|${year}-${monthIndex}`
     if (done.current === key) return
+    let task: { cancel: () => void } | null = null
     const timer = setTimeout(() => {
-      done.current = key
-      void prefetchAdjacentMonths(queryClient, new Date(year, monthIndex, 1), householdId, timezone)
+      // After running animations and touches finish, so a tap on next is not queued behind a read.
+      task = InteractionManager.runAfterInteractions(() => {
+        done.current = key
+        void prefetchAdjacentMonths(queryClient, new Date(year, monthIndex, 1), householdId, timezone)
+      })
     }, PREFETCH_IDLE_MS)
-    return () => clearTimeout(timer)
+    return () => {
+      clearTimeout(timer)
+      task?.cancel()
+    }
   }, [enabled, busy, householdId, timezone, year, monthIndex, queryClient])
 }

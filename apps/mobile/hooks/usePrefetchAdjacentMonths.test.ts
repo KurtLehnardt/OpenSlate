@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest'
-import { QueryClient } from '@tanstack/react-query'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { QueryClient, QueryObserver, environmentManager } from '@tanstack/react-query'
 import type { ExternalEvent, ExternalEventProvider } from '../lib/external-calendar/types'
 
 // The module pulls in the app's context, database and native calendar; only the prefetch is under test.
@@ -44,6 +44,11 @@ const event = (key: string): ExternalEvent => ({
 const appClient = () => new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: 1 } } })
 
 describe('prefetchAdjacentMonths', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    environmentManager.setIsServer(() => typeof window === 'undefined')
+  })
+
   it('fills the exact cache entries the month view reads after moving from December to January', async () => {
     const client = appClient()
     const device = fakeProvider('device', async () => [event('jan')])
@@ -91,5 +96,55 @@ describe('prefetchAdjacentMonths', () => {
     const jan = wallClockRange(monthQueryRange(new Date(2027, 0, 1)), TZ)!
     expect(client.getQueryData(providerEventsQuery(ics, jan).queryKey)).toEqual([])
     expect(client.getQueryData(providerEventsQuery(broken, jan).queryKey)).toBeUndefined()
+  })
+
+  it('reads the next month before the previous one, not both at once (ICS expansion blocks the JS thread)', async () => {
+    const client = appClient()
+    const order: string[] = []
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const device = fakeProvider('device', async (range) => {
+      order.push(range.start.getTime() > new Date(2026, 11, 1).getTime() ? 'jan' : 'nov')
+      await gate
+      return []
+    })
+    const done = prefetchAdjacentMonths(client, new Date(2026, 11, 21), 'h1', TZ, [device])
+    await vi.waitFor(() => expect(order).toEqual(['jan']))
+    release()
+    await done
+    expect(order).toEqual(['jan', 'nov'])
+  })
+
+  it('keeps a prefetched month for 6 minutes with no screen on it (app runtime, not the node/server gcTime)', async () => {
+    environmentManager.setIsServer(() => false)
+    vi.useFakeTimers()
+    const client = appClient()
+    const device = fakeProvider('device', async () => [event('jan')])
+    await prefetchAdjacentMonths(client, new Date(2026, 11, 21), 'h1', TZ, [device])
+    const jan = monthQueryRange(new Date(2027, 0, 1))
+    const janExternal = wallClockRange(jan, TZ)!
+    const externalKey = providerEventsQuery(device, janExternal).queryKey
+    const localKey = eventsQueryOptions('h1', TZ, jan.start, jan.end).queryKey
+
+    await vi.advanceTimersByTimeAsync(6 * 60_000)
+    expect(client.getQueryData(externalKey)).toEqual([event('jan')])
+    expect(client.getQueryData(localKey)).toEqual([])
+    await vi.advanceTimersByTimeAsync(60 * 60_000)
+    expect(client.getQueryData(externalKey)).toBeUndefined()
+  })
+
+  it('a prefetched month shows its cached events at once and is read again when it comes on screen', async () => {
+    const client = appClient()
+    let version = 'jan-v1'
+    const device = fakeProvider('device', async () => [event(version)])
+    await prefetchAdjacentMonths(client, new Date(2026, 11, 21), 'h1', TZ, [device])
+    version = 'jan-v2' // changed in another app since the prefetch
+    const janExternal = wallClockRange(monthQueryRange(new Date(2027, 0, 1)), TZ)!
+    // The options the screen's observer uses (providers.ts useExternalEvents).
+    const observer = new QueryObserver(client, { ...providerEventsQuery(device, janExternal), staleTime: 0 })
+    expect(observer.getCurrentResult().data).toEqual([event('jan-v1')])
+    const unsubscribe = observer.subscribe(() => {})
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toEqual([event('jan-v2')]))
+    unsubscribe()
   })
 })
