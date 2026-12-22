@@ -1,0 +1,236 @@
+/**
+ * Turning sync on, the resumable first upload and Replace
+ * (docs/specs/household-sync.md 7.2, 8.1 step 6, 11.2), on devices that share
+ * the owner's Apple ID and against FakeCloudKit.
+ */
+import { describe, expect, it, vi } from 'vitest'
+import { FakeCloudKit } from './testing/fake-cloudkit'
+import { makeDevice, makePair, ownerZone, seedHousehold, syncUntilQuiet, type SimDevice } from './testing/device'
+import { createSyncScheduler } from './scheduler'
+import { turnOffSync } from './state'
+
+vi.mock('expo-secure-store', () => ({
+  deleteItemAsync: async () => undefined,
+  getItemAsync: async () => null,
+  setItemAsync: async () => undefined,
+}))
+const { eraseAll, exportJson, importBackup } = await import('../db/backup')
+
+const zone = ownerZone('owner')
+
+/** The rows of the synced tables a device has, as record names. */
+async function localNames(d: SimDevice): Promise<string[]> {
+  const out: string[] = []
+  for (const t of ['households', 'members', 'tasks', 'lists', 'list_items', 'rewards']) {
+    for (const r of await d.all(t)) out.push(`${t}:${r.id}`)
+  }
+  return out.sort()
+}
+
+async function ownerWithRows(ck: FakeCloudKit, name: string, rows = 10, opts: Partial<Parameters<typeof makeDevice>[1]> = {}) {
+  const d = await makeDevice(ck, { name, user: 'owner', scope: 'private', engine: { batchSize: 3 }, ...opts })
+  await seedHousehold(d)
+  for (let i = 0; i < rows; i++) await d.insert('rewards', { id: `rw-${name}-${i}`, household_id: 'h1', title: `R${i}`, star_cost: 1 })
+  return d
+}
+
+describe('turning sync on', () => {
+  it('two devices on the same Apple ID at once: one Meta, one household; the second is told another device is uploading, then asked which copy to keep', async () => {
+    const ck = new FakeCloudKit()
+    const a = await ownerWithRows(ck, 'a')
+    const b = await ownerWithRows(ck, 'b')
+    const [ra, rb] = await Promise.all([a.engine.turnOn(), b.engine.turnOn()])
+    expect([ra.kind, rb.kind].sort()).toEqual(['busy', 'uploading'])
+    const [winner, loser] = ra.kind === 'uploading' ? [a, b] : [b, a]
+    expect(await loser.kv('sync.enabled')).toBeNull()
+    expect(ck.meta(zone)?.uploader).toBe(winner.deviceId)
+    expect(await winner.upload()).toEqual({ kind: 'uploaded' })
+    expect(ck.meta(zone)?.ready).toBe(1)
+    expect(await loser.engine.turnOn()).toEqual({ kind: 'choose', zone, householdId: 'h1' })
+    expect(ck.rowNames(zone)).toEqual(await localNames(winner))
+  })
+
+  it('without an iCloud account the device is told so and nothing changes', async () => {
+    const ck = new FakeCloudKit()
+    ck.accountStatuses.set('owner', 'noAccount')
+    const a = await ownerWithRows(ck, 'a', 1)
+    expect(await a.engine.turnOn()).toEqual({ kind: 'no_account', status: 'noAccount' })
+    expect(await a.kv('sync.enabled')).toBeNull()
+    expect(ck.calls.map((c) => c.method)).toEqual(['accountStatus'])
+  })
+
+  it('a first upload killed part way resumes from the marker through the scheduler, with no duplicate saves; Meta.ready is set only at the end', async () => {
+    const ck = new FakeCloudKit()
+    const a = await ownerWithRows(ck, 'a', 10)
+    expect(await a.engine.turnOn()).toEqual({ kind: 'uploading', mode: 'first' })
+    let saves = 0
+    ck.onAfter((c) => {
+      if (c.method === 'modifyAtomic' && ++saves === 2) throw new Error('killed')
+    })
+    await expect(a.engine.run()).rejects.toThrow('killed')
+    ck.onAfter(null)
+    expect(ck.meta(zone)?.ready).toBe(0)
+    expect(await a.kv('sync.upload')).not.toBeNull()
+    const savedSoFar = ck.rowNames(zone)
+    expect(savedSoFar.length).toBe(6) // two batches of 3 reached iCloud; the second was never acknowledged
+    const tags = Object.fromEntries(savedSoFar.map((n) => [n, ck.record(zone, n)!.changeTag]))
+
+    // The app is opened again: the scheduler resumes the upload without a tap.
+    const scheduler = createSyncScheduler({ db: a.db, run: () => a.engine.run(), isBlocked: () => false, setTimer: () => null, clearTimer: () => undefined })
+    expect(await scheduler.runNow()).toEqual({ kind: 'uploaded' })
+    scheduler.stop()
+    expect(await a.kv('sync.upload')).toBeNull()
+    expect(ck.meta(zone)?.ready).toBe(1)
+    expect(ck.rowNames(zone)).toEqual(await localNames(a))
+    // The batch saved before the crash was recognised as this device's own, not saved again.
+    for (const [n, tag] of Object.entries(tags)) expect(ck.record(zone, n)!.changeTag, n).toBe(tag)
+    expect(await a.changeLog()).toEqual([])
+    // The first cycle afterwards changes nothing.
+    expect(await a.sync()).toMatchObject({ kind: 'ok', applied: 0, pushed: 0 })
+  })
+
+  it('edits made during the upload are pushed next', async () => {
+    const ck = new FakeCloudKit()
+    const a = await ownerWithRows(ck, 'a', 6)
+    await a.engine.turnOn()
+    let n = 0
+    ck.onBefore(async (c) => {
+      if (c.method === 'modifyAtomic' && ++n === 2) {
+        await a.update('lists', 'l1', { name: 'Edited during upload' })
+        await a.insert('list_items', { id: 'li-late', list_id: 'l1', text: 'Late' })
+      }
+    })
+    expect(await a.upload()).toEqual({ kind: 'uploaded' })
+    ck.onBefore(null)
+    expect((await a.changeLog()).map((e) => e.row_id).sort()).toEqual(['l1', 'li-late'])
+    await a.sync()
+    expect(ck.rows(zone)['lists:l1']).toMatchObject({ name: 'Edited during upload' })
+    expect(ck.rowNames(zone)).toContain('list_items:li-late')
+    expect(await a.changeLog()).toEqual([])
+  })
+})
+
+describe('an upload that stopped', () => {
+  it('Turn off during the first upload, then Turn on again: it starts over through Replace; the zone ends with exactly this device\'s rows', async () => {
+    const ck = new FakeCloudKit()
+    const a = await ownerWithRows(ck, 'a', 10)
+    await a.engine.turnOn()
+    ck.inject({ method: 'modifyAtomic', code: 'serviceUnavailable', record: /rw-a-5/ })
+    expect(await a.engine.run()).toMatchObject({ kind: 'error' })
+    expect(ck.meta(zone)?.ready).toBe(0)
+    await turnOffSync(a.db)
+    // Changes while off: a reward deleted (its record is already in iCloud), a list added.
+    await a.remove('rewards', 'rw-a-0')
+    await a.insert('lists', { id: 'l2', household_id: 'h1', name: 'New' })
+    expect(await a.engine.turnOn()).toEqual({ kind: 'uploading', mode: 'replace' })
+    expect(await a.upload()).toEqual({ kind: 'uploaded' })
+    expect(ck.meta(zone)).toMatchObject({ ready: 1, uploader: a.deviceId })
+    expect(ck.rowNames(zone)).toEqual(await localNames(a))
+    expect(ck.rowNames(zone)).not.toContain('rewards:rw-a-0')
+  })
+
+  it('Erase all data during the first upload, then Turn on: Replace leaves the new household only', async () => {
+    const ck = new FakeCloudKit()
+    const a = await ownerWithRows(ck, 'a', 10)
+    await a.engine.turnOn()
+    ck.inject({ method: 'modifyAtomic', code: 'serviceUnavailable', record: /rw-a-5/ })
+    await a.engine.run()
+    expect(ck.rowNames(zone).length).toBeGreaterThan(3)
+    await eraseAll(a.db)
+    expect(await a.kv('sync.enabled')).toBeNull()
+    await a.insert('households', { id: 'h2', name: 'Fresh start', timezone: 'Europe/Paris' })
+    await a.insert('members', { id: 'n1', household_id: 'h2', name: 'New', color: '#123456' })
+    expect(await a.engine.turnOn()).toEqual({ kind: 'uploading', mode: 'replace' })
+    expect(await a.upload()).toEqual({ kind: 'uploaded' })
+    expect(ck.rowNames(zone)).toEqual(['households:h2', 'members:n1'])
+    expect(ck.meta(zone)).toMatchObject({ ready: 1, householdId: 'h2' })
+  })
+
+  it('a stalled upload (old heartbeat): another device on the Apple ID is offered Replace; afterwards the first device stops and turns sync off with a notice', async () => {
+    const ck = new FakeCloudKit()
+    const a = await ownerWithRows(ck, 'a', 10)
+    const b = await ownerWithRows(ck, 'b', 2)
+    await a.engine.turnOn()
+    ck.inject({ method: 'modifyAtomic', code: 'serviceUnavailable', record: /rw-a-5/ })
+    await a.engine.run()
+    // With a fresh heartbeat: still uploading, and nothing changes.
+    b.clock = a.clock + 60_000
+    expect(await b.engine.turnOn()).toEqual({ kind: 'busy' })
+    expect(await b.kv('sync.enabled')).toBeNull()
+    // Eleven minutes later the heartbeat is stale.
+    b.clock = a.clock + 11 * 60_000
+    expect(await b.engine.turnOn()).toEqual({ kind: 'stalled', zone })
+    expect(await b.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
+    expect(await b.upload()).toEqual({ kind: 'uploaded' })
+    expect(ck.meta(zone)).toMatchObject({ ready: 1, uploader: b.deviceId })
+    expect(ck.rowNames(zone)).toEqual(await localNames(b))
+    // The first device runs again: it stops uploading, turns sync off with a notice, keeps its data.
+    const before = await localNames(a)
+    expect(await a.engine.run()).toEqual({ kind: 'turned_off', notice: 'upload_taken_over' })
+    expect(await a.kv('sync.enabled')).toBeNull()
+    expect(JSON.parse((await a.kv('sync.status'))!)).toMatchObject({ notice: 'upload_taken_over' })
+    expect(await localNames(a)).toEqual(before)
+  })
+
+  it('Delete the household from iCloud: the zone goes, local data stays, sync is off', async () => {
+    const ck = new FakeCloudKit()
+    const a = await ownerWithRows(ck, 'a', 2)
+    const b = await ownerWithRows(ck, 'b', 2)
+    await a.engine.turnOn()
+    b.clock = a.clock + 11 * 60_000
+    expect(await b.engine.turnOn()).toEqual({ kind: 'stalled', zone })
+    await b.engine.deleteHouseholdFromCloud(zone)
+    expect(ck.zone(zone)).toBeUndefined()
+    expect(await b.kv('sync.enabled')).toBeNull()
+    expect((await b.all('rewards')).length).toBe(2)
+    expect(await b.engine.turnOn()).toEqual({ kind: 'uploading', mode: 'first' })
+  })
+
+  it('two devices choose Replace at once: one claims Meta, the other gets the conflict and is asked again', async () => {
+    const ck = new FakeCloudKit()
+    const a = await ownerWithRows(ck, 'a', 2)
+    await a.engine.turnOn()
+    await a.upload()
+    const b = await ownerWithRows(ck, 'b', 2)
+    const c = await ownerWithRows(ck, 'c', 2)
+    const [rb, rc] = await Promise.all([b.engine.replace(zone), c.engine.replace(zone)])
+    expect([rb.kind, rc.kind].sort()).toEqual(['conflict', 'uploading'])
+    const [winner, loser] = rb.kind === 'uploading' ? [b, c] : [c, b]
+    expect(await loser.kv('sync.enabled')).toBeNull()
+    expect(await winner.upload()).toEqual({ kind: 'uploaded' })
+    expect(await loser.engine.turnOn()).toEqual({ kind: 'choose', zone, householdId: 'h1' })
+  })
+})
+
+describe('Replace iCloud with this device\'s data', () => {
+  it('after restoring an older backup while the cloud has newer edits: the cloud equals this device, records it lacks are deleted, others converge', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone } = await makePair(ck)
+    const old = await exportJson(ipad.db)
+    // Newer edits everywhere, including a removed member (no sticky merge must bring it back).
+    await phone.update('lists', 'l1', { name: 'Newer name' })
+    await phone.insert('list_items', { id: 'li5', list_id: 'l1', text: 'Newer item' })
+    await phone.update('members', 'm2', { deleted_at: phone.iso() })
+    await syncUntilQuiet([phone, ipad])
+    expect((await ipad.get('lists', 'l1'))?.name).toBe('Newer name')
+
+    await turnOffSync(ipad.db)
+    await importBackup(ipad.db, old)
+    expect((await ipad.get('lists', 'l1'))?.name).toBe('Groceries')
+    const on = await ipad.engine.turnOn()
+    expect(on).toEqual({ kind: 'choose', zone, householdId: 'h1' })
+    expect(await ipad.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
+    expect(await ipad.upload()).toEqual({ kind: 'uploaded' })
+    const cloud = ck.rows(zone)
+    expect(Object.keys(cloud).sort()).toEqual(await localNames(ipad))
+    for (const [name, row] of Object.entries(cloud)) {
+      const [t, id] = name.split(':')
+      expect(row, name).toEqual(await ipad.get(t, id))
+    }
+    expect(cloud['members:m2']).toMatchObject({ deleted_at: null })
+    await syncUntilQuiet([phone, ipad])
+    expect(await phone.get('list_items', 'li5')).toBeNull()
+    expect((await phone.get('lists', 'l1'))?.name).toBe('Groceries')
+    expect((await phone.get('members', 'm2'))?.deleted_at).toBeNull()
+  })
+})

@@ -13,7 +13,9 @@
  * v7-schema.json pins the v7 schema (task_completions.completed_by), now frozen too.
  * v8-schema.json pins the v8 schema (ics_subscriptions, ics_feed_cache), frozen
  * too. v9-schema.json pins the v9 schema (task scheduling and
- * task_completions.status); once v9 ships it is frozen as well.
+ * task_completions.status), frozen as well now that v10 builds on it.
+ * v10-schema.json pins the v10 schema (household sync: sync_records,
+ * sync_quarantine); once v10 ships it is frozen too.
  */
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -52,6 +54,8 @@ export const V7_SCHEMA: SchemaFixture = loadFixture('./v7-schema.json')
 export const V8_SCHEMA: SchemaFixture = loadFixture('./v8-schema.json')
 /** The v9 schema (task scheduling columns, task_completions.status). */
 export const V9_SCHEMA: SchemaFixture = loadFixture('./v9-schema.json')
+/** The v10 schema (household sync: sync_records, sync_quarantine). */
+export const V10_SCHEMA: SchemaFixture = loadFixture('./v10-schema.json')
 
 export const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 
@@ -103,6 +107,11 @@ export async function buildShippedV7(d: Driver): Promise<void> {
 /** The same as buildShippedV1, for the shipped v8 schema (user_version 8). */
 export async function buildShippedV8(d: Driver): Promise<void> {
   await buildFromFixture(d, V8_SCHEMA)
+}
+
+/** The same as buildShippedV1, for the v9 schema (user_version 9). */
+export async function buildShippedV9(d: Driver): Promise<void> {
+  await buildFromFixture(d, V9_SCHEMA)
 }
 
 async function buildFromFixture(d: Driver, fixture: SchemaFixture): Promise<void> {

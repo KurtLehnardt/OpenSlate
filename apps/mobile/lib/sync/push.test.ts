@@ -1,0 +1,216 @@
+/**
+ * The push (docs/specs/household-sync.md 8.1): atomic batches in foreign-key
+ * order, stop at the first failed batch, per-batch acknowledgement, halving
+ * after limitExceeded, unknownItem, held-back records, and natural keys that
+ * change hands on one device.
+ */
+import { describe, expect, it } from 'vitest'
+import { FakeCloudKit } from './testing/fake-cloudkit'
+import { makePair, savedNames, sentNames, syncUntilQuiet } from './testing/device'
+
+const heldBack = async (d: { kv(k: string): Promise<string | null> }) => JSON.parse((await d.kv('sync.heldBack')) ?? '{}')
+
+describe('failed batches', () => {
+  it("a parent's batch fails while its child's batch would succeed: the push stops there; the next cycle sends both", async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck, { phone: { engine: { batchSize: 1 } } })
+    await phone.insert('lists', { id: 'l2', household_id: 'h1', name: 'Hardware' })
+    await phone.insert('list_items', { id: 'li3', list_id: 'l2', text: 'Nails' })
+    ck.inject({ method: 'modifyAtomic', code: 'serviceUnavailable', record: 'lists:l2', retryAfterSeconds: 30 })
+    const from = ck.calls.length
+    expect(await phone.sync()).toEqual({ kind: 'error', code: 'serviceUnavailable', retryAfterSeconds: 30 })
+    expect(sentNames(ck, 'parent2', from)).toEqual([['lists:l2']])
+    expect(ck.rowNames(zone)).not.toContain('list_items:li3')
+    expect(JSON.parse((await phone.kv('sync.status'))!)).toMatchObject({ lastError: 'serviceUnavailable' })
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(ck.rowNames(zone)).toEqual(expect.arrayContaining(['lists:l2', 'list_items:li3']))
+    await ipad.sync()
+    expect(await ipad.get('list_items', 'li3')).not.toBeNull()
+  })
+
+  it('an atomic batch with one conflicting record: the conflict is resolved and the batch sent again; nothing is acknowledged before it is saved', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck)
+    await phone.update('lists', 'l1', { name: 'Phone' })
+    await phone.insert('list_items', { id: 'li3', list_id: 'l1', text: 'Eggs' })
+    let call = 0
+    let seenBetween: unknown = null
+    ck.onBefore(async (c) => {
+      if (c.user !== 'parent2' || c.method !== 'modifyAtomic') return
+      call++
+      if (call === 1) {
+        ipad.clock = phone.clock - 30_000
+        await ipad.update('lists', 'l1', { name: 'iPad' })
+        await ipad.sync()
+      } else if (call === 2) {
+        // Between the failed batch and its resend: li3 is still pending and unacknowledged.
+        seenBetween = {
+          log: (await phone.changeLog()).map((e) => e.row_id),
+          known: await phone.db.get(`SELECT 1 AS x FROM sync_records WHERE row_id = 'li3'`),
+        }
+      }
+    })
+    expect((await phone.sync()).kind).toBe('ok')
+    ck.onBefore(null)
+    expect(call).toBe(2)
+    expect(seenBetween).toEqual({ log: ['l1', 'li3'], known: null })
+    expect(ck.rows(zone)['lists:l1']).toMatchObject({ name: 'Phone' })
+    expect(ck.rowNames(zone)).toContain('list_items:li3')
+    expect(await phone.changeLog()).toEqual([])
+  })
+
+  it('a batch halved after limitExceeded whose second half fails: the first half is acknowledged from the failure result, only the second half is sent again', async () => {
+    const ck = new FakeCloudKit()
+    const { phone, zone } = await makePair(ck)
+    ck.itemLimit = 2
+    for (const id of ['li3', 'li4', 'li5', 'li6']) await phone.insert('list_items', { id, list_id: 'l1', text: id })
+    ck.inject({ method: 'modifyAtomic', code: 'zoneBusy', record: 'list_items:li5', retryAfterSeconds: 5 })
+    const from = ck.calls.length
+    expect(await phone.sync()).toMatchObject({ kind: 'error', code: 'zoneBusy' })
+    expect(sentNames(ck, 'parent2', from)).toEqual([['list_items:li3', 'list_items:li4', 'list_items:li5', 'list_items:li6']])
+    expect(ck.rowNames(zone)).toEqual(expect.arrayContaining(['list_items:li3', 'list_items:li4']))
+    expect(ck.rowNames(zone)).not.toContain('list_items:li5')
+    expect((await phone.changeLog()).map((e) => e.row_id)).toEqual(['li5', 'li6'])
+    const again = ck.calls.length
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(sentNames(ck, 'parent2', again)).toEqual([['list_items:li5', 'list_items:li6']])
+    expect(await phone.changeLog()).toEqual([])
+  })
+
+  it('a save answered unknownItem whose local cascade removes rows queued for later batches: the later batches are rebuilt and never save them', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck, { phone: { engine: { batchSize: 1 } } })
+    await phone.update('lists', 'l1', { name: 'Food' })
+    await phone.insert('list_items', { id: 'li3', list_id: 'l1', text: 'Eggs' })
+    await phone.insert('list_items', { id: 'li4', list_id: 'l1', text: 'Ham' })
+    let done = false
+    ck.onBefore(async (c) => {
+      if (done || c.user !== 'parent2' || c.method !== 'modifyAtomic') return
+      done = true
+      await ipad.remove('lists', 'l1')
+      await ipad.sync()
+    })
+    const from = ck.calls.length
+    expect((await phone.sync()).kind).toBe('ok')
+    ck.onBefore(null)
+    // The cascade's own deletions (newer log entries) go out with the next cycle.
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(savedNames(ck, 'parent2', from)).toEqual(['lists:l1'])
+    for (const d of [ipad, phone]) {
+      expect(await d.all('lists')).toEqual([])
+      expect(await d.all('list_items')).toEqual([])
+    }
+    expect(ck.rowNames(zone).filter((n) => n.startsWith('list'))).toEqual([])
+    expect(await phone.changeLog()).toEqual([])
+  })
+})
+
+describe('held-back records', () => {
+  it('a row CloudKit refuses for good is held back and listed; later batches still push; it is tried again after its next edit', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck, { phone: { engine: { batchSize: 1 } } })
+    await phone.insert('rewards', { id: 'rw1', household_id: 'h1', title: 'Big', star_cost: 5 })
+    await phone.insert('pantry_items', { id: 'p1', household_id: 'h1', name: 'Rice', name_key: 'rice' })
+    ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'rewards:rw1' })
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(ck.rowNames(zone)).toContain('pantry_items:p1')
+    expect(ck.rowNames(zone)).not.toContain('rewards:rw1')
+    expect(await heldBack(phone)).toEqual({ 'rewards:rw1': { seq: expect.any(Number), code: 'invalidArguments', build: '1' } })
+    expect(JSON.parse((await phone.kv('sync.status'))!)).toMatchObject({ heldBack: 1 })
+    // Skipped while nothing changes: no further attempt.
+    const from = ck.calls.length
+    await phone.sync()
+    expect(savedNames(ck, 'parent2', from)).toEqual([])
+    expect((await phone.changeLog()).map((e) => e.row_id)).toEqual(['rw1'])
+    // The next edit tries again.
+    await phone.update('rewards', 'rw1', { title: 'Smaller' })
+    await phone.sync()
+    expect(ck.rows(zone)['rewards:rw1']).toMatchObject({ title: 'Smaller' })
+    expect(await heldBack(phone)).toEqual({})
+    await ipad.sync()
+    expect(await ipad.get('rewards', 'rw1')).not.toBeNull()
+  })
+
+  it('a restored row whose id is not a valid record name is held back before any save, and tried again after an app update', async () => {
+    const ck = new FakeCloudKit()
+    const { phone, zone } = await makePair(ck)
+    const longId = 'x'.repeat(300)
+    await phone.insert('lists', { id: 'liste-é', household_id: 'h1', name: 'Non-ASCII id' })
+    await phone.insert('lists', { id: longId, household_id: 'h1', name: 'Too long' })
+    await phone.insert('list_items', { id: 'li3', list_id: 'l1', text: 'Eggs' })
+    const from = ck.calls.length
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(sentNames(ck, 'parent2', from).flat()).toEqual(['list_items:li3'])
+    expect(Object.entries(await heldBack(phone)).map(([n, e]) => [n.slice(0, 12), (e as { code: string }).code]).sort()).toEqual([
+      ['lists:liste-', 'badName'],
+      ['lists:xxxxxx', 'badName'],
+    ])
+    expect(ck.rowNames(zone)).toContain('list_items:li3')
+    // An app update tries again (and holds them back again: the ids are still not valid names).
+    phone.remake({ build: '2' })
+    await phone.sync()
+    expect(Object.values(await heldBack(phone)).map((e) => (e as { build: string }).build)).toEqual(['2', '2'])
+  })
+
+  it('a row whose record would be too large is held back', async () => {
+    const ck = new FakeCloudKit()
+    const { phone, zone } = await makePair(ck)
+    await phone.insert('recipes', { id: 'r1', household_id: 'h1', title: 'Huge', description: 'x'.repeat(1_100_000) })
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(await heldBack(phone)).toEqual({ 'recipes:r1': expect.objectContaining({ code: 'tooLarge' }) })
+    expect(ck.rowNames(zone)).not.toContain('recipes:r1')
+  })
+})
+
+describe('natural keys that change hands on one device', () => {
+  async function offlineChanges(batchSize: number, fillers: number) {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck, {
+      phone: { engine: { batchSize } },
+      seed: async (d) => {
+        await d.insert('events', { id: 'e1', household_id: 'h1', title: 'Soccer', start_time: '2026-12-01T17:00:00' })
+        await d.insert('event_members', { id: 'em1', event_id: 'e1', member_id: 'm2' })
+        await d.insert('pantry_items', { id: 'p1', household_id: 'h1', name: 'Rice', name_key: 'rice' })
+      },
+    })
+    // Offline on the phone: a member removed from the event and added again; a pantry item deleted and added again.
+    await phone.remove('event_members', 'em1')
+    await phone.insert('event_members', { id: 'em0', event_id: 'e1', member_id: 'm2' })
+    await phone.remove('pantry_items', 'p1')
+    await phone.insert('pantry_items', { id: 'p0', household_id: 'h1', name: 'Rice', name_key: 'rice' })
+    for (let i = 0; i < fillers; i++) await phone.insert('rewards', { id: `rw${String(i).padStart(3, '0')}`, household_id: 'h1', title: `R${i}`, star_cost: 1 })
+    // The iPad pulls between every batch the phone sends.
+    ck.onBefore(async (c) => {
+      if (c.user === 'parent2' && c.method === 'modifyAtomic') await ipad.sync()
+    })
+    const from = ck.calls.length
+    await phone.sync()
+    ck.onBefore(null)
+    await syncUntilQuiet([ipad, phone])
+    return { ck, ipad, phone, zone, batches: sentNames(ck, 'parent2', from) }
+  }
+
+  for (const [label, batchSize, fillers] of [
+    ['everything in one batch', 200, 0],
+    ['more than 200 records, deletions and saves in different batches', 200, 199],
+    ['one record per batch', 1, 0],
+  ] as const) {
+    it(`the member stays on the event and the item in the pantry on every device (${label})`, async () => {
+      const { ck, ipad, phone, zone, batches } = await offlineChanges(batchSize, fillers)
+      const flat = batches.flat()
+      // The old holder's deletion goes ahead of the new holder.
+      expect(flat.indexOf('pantry_items:p1')).toBeLessThan(flat.indexOf('pantry_items:p0'))
+      expect(flat.indexOf('event_members:em1')).toBeLessThan(flat.indexOf('event_members:em0'))
+      if (fillers > 0) {
+        const batchOf = (n: string) => batches.findIndex((b) => b.includes(n))
+        expect(batchOf('pantry_items:p1')).toBeLessThan(batchOf('pantry_items:p0'))
+      }
+      for (const d of [ipad, phone]) {
+        expect((await d.all('event_members')).map((r) => [r.id, r.member_id])).toEqual([['em0', 'm2']])
+        expect((await d.all('pantry_items')).map((r) => [r.id, r.name])).toEqual([['p0', 'Rice']])
+        expect(await d.quarantine()).toEqual([])
+      }
+      expect(ck.rowNames(zone).filter((n) => /^(pantry_items|event_members):/.test(n))).toEqual(['event_members:em0', 'pantry_items:p0'])
+    })
+  }
+})

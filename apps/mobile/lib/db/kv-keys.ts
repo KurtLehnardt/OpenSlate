@@ -14,7 +14,10 @@ export const KV_KEYS = {
   themeMode: 'theme_mode',
   /** UTC ISO-8601 time of the last successful backup. */
   lastBackupAt: 'last_backup_at',
-  /** Seeded by migration v1; identifies this device to a future sync engine. Do not remove. */
+  /**
+   * Seeded by migration v1; identifies this device to the sync engine (lib/sync): the tie-break of
+   * every version stamp this device writes. Never in a backup. Do not remove.
+   */
   deviceId: 'device_id',
   /**
    * '1' once ensureFreshInstallSecureReset() has cleared SECURE_KEYS for this
@@ -129,6 +132,31 @@ export const KV_KEYS = {
    * state, shown when offline; not in BACKUP_KV_KEYS.
    */
   weatherCache: 'weather.cache',
+  /**
+   * Household sync (docs/specs/household-sync.md, section 14.4; lib/sync). Every `sync.*` key is
+   * this device's own state: none is in BACKUP_KV_KEYS, and all are cleared when sync is turned
+   * off on this device and by Erase all data.
+   *
+   * '1' when this device syncs; absent means off, the default. Nothing in lib/sync calls the
+   * transport unless this is '1' (or a person confirmed joining a household).
+   */
+  syncEnabled: 'sync.enabled',
+  /** A random value, new at every turn-on and join; a cycle stops when it changes (section 8.10). */
+  syncEpoch: 'sync.epoch',
+  /** JSON { scope: 'private' | 'shared', zoneName, ownerName }: the household zone this device syncs. */
+  syncZone: 'sync.zone',
+  /** JSON { zone, db }: the zone and database change tokens (opaque strings, not secrets). */
+  syncTokens: 'sync.tokens',
+  /** JSON sync status for the Household sharing screen (lib/sync/state.ts SyncStatus). */
+  syncStatus: 'sync.status',
+  /** The resumable upload marker, JSON { mode: 'first' | 'replace', high, table, afterId } (section 8.1 step 6). */
+  syncUpload: 'sync.upload',
+  /** JSON { "<record name>": { seq, code, build } }: records the push skips until their row or the build changes. */
+  syncHeldBack: 'sync.heldBack',
+  /** The running join's random token (section 12.4); Cancel and Turn off delete it. */
+  syncJoin: 'sync.join',
+  /** '<app build>|<iOS version>' that last checked the quarantine (section 8.6). */
+  syncQuarantineChecked: 'sync.quarantineChecked',
 } as const
 
 export type KvKey = (typeof KV_KEYS)[keyof typeof KV_KEYS]
