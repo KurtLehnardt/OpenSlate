@@ -46,6 +46,7 @@ import {
   currentEpoch,
   deleteLogEntries,
   EpochChangedError,
+  forgetSends,
   kvDelete,
   kvRead,
   kvReadJson,
@@ -175,6 +176,8 @@ interface PushItem {
   child: boolean
   /** events: the record name of an exception's master (recurrence_parent_id). */
   master?: string | null
+  /** events: a save of a series master (recurrence_rule set). */
+  series?: boolean
   /** Within its table, deletions go by this (the log's seq: a cascade logs children first). */
   rank?: number
   /** A save of a natural-key row already in the cloud that holds a key (8.1 step 2, #292). */
@@ -678,7 +681,7 @@ export class SyncEngine {
     const notSentInCloud = new Set<string>()
     /** Natural-key tables whose saves that hold a key all wait. */
     const keysWait = new Set<string>()
-    /** A series master in the cloud whose save is not sent: the saves of overrides wait (#288). */
+    /** A series master in the cloud whose save is not sent (held back or waiting): some saves of overrides wait (#288). */
     let masterHeld = false
     const hold = (name: string, table: string, live: boolean, master = false) => {
       if (!live) notSent.add(name)
@@ -688,8 +691,17 @@ export class SyncEngine {
         if (master) masterHeld = true
       }
     }
-    const isMaster = async (table: string, id: string) =>
-      table === 'events' && !!(await this.db.get(`SELECT 1 AS x FROM events WHERE id = ? AND recurrence_rule IS NOT NULL`, [id]))
+    /** Every pending save of this push, sent, held back or waiting. */
+    const pendingSaves = new Set<string>()
+    /** events: the pending saves of series masters (whether in the cloud, and whether the series ends), and of overrides. */
+    const masterSaves = new Map<string, { live: boolean; ends: boolean }>()
+    const overrideSaves: { live: boolean; master: string }[] = []
+    const noteSave = (name: string, table: string, live: boolean, ev: Readonly<Record<string, unknown>> | null) => {
+      pendingSaves.add(name)
+      if (table !== 'events' || !ev) return
+      if (ev.recurrence_rule !== null && ev.recurrence_rule !== undefined) masterSaves.set(name, { live, ends: seriesEnds(String(ev.recurrence_rule)) })
+      if (ev.recurrence_parent_id !== null && ev.recurrence_parent_id !== undefined) overrideSaves.push({ live, master: recordName('events', String(ev.recurrence_parent_id)) })
+    }
     const saves = new Map<string, { parents: string[]; live: boolean; holdsKey: boolean }>()
     for (const e of entries) {
       const name = recordName(e.table_name, e.row_id)
@@ -699,7 +711,15 @@ export class SyncEngine {
       )
       const live = !!known && known.deleted === 0
       if (heldBack[name] && !stale.has(name)) {
-        hold(name, e.table_name, live, await isMaster(e.table_name, e.row_id))
+        const ev =
+          e.table_name === 'events'
+            ? ((await this.db.get<{ recurrence_rule: string | null; recurrence_parent_id: string | null }>(
+                'SELECT recurrence_rule, recurrence_parent_id FROM events WHERE id = ?',
+                [e.row_id]
+              )) ?? null)
+            : null
+        noteSave(name, e.table_name, live, ev)
+        hold(name, e.table_name, live, !!ev && ev.recurrence_rule !== null)
         continue
       }
       let row = e.op === 'D' ? null : await this.db.get<BackupRow>(`SELECT * FROM "${e.table_name}" WHERE id = ?`, [e.row_id])
@@ -727,8 +747,10 @@ export class SyncEngine {
         stamp,
         child: e.table_name === 'events' && row.recurrence_parent_id !== null,
         master: e.table_name === 'events' && row.recurrence_parent_id !== null ? recordName('events', String(row.recurrence_parent_id)) : null,
+        ...(e.table_name === 'events' && row.recurrence_rule !== null ? { series: true } : {}),
         ...(holdsKey && live ? { keyMove: true } : {}),
       }
+      noteSave(name, e.table_name, live, e.table_name === 'events' ? row : null)
       const reason = holdBackReason(name, fields)
       if (reason) {
         toHold.push({ item, code: reason })
@@ -753,10 +775,28 @@ export class SyncEngine {
     //    row deleted here (the held-back change is that update, or a move). The push
     //    cannot tell which row (the log keeps no row data), so the whole table waits,
     //    and so do the deletions of the tables those rows reference.
-    //  - Every save of an override while a series master in the cloud is held back: the
+    //  - While a series master in the cloud is held back or waits, the saves of the
+    //    overrides whose master is not in the cloud or has a pending save here: the
     //    held-back change may be the end of the series (UNTIL or COUNT) that a split
     //    moved them off, which other devices need to tell the move from a concurrent
-    //    edit (8.3, a move survives).
+    //    edit (8.3, a move survives). A split's new master is one of those until the old
+    //    series' end has gone: masters in the cloud go first (orderForPush), so the new one
+    //    never lands ahead of it, and waits with its moves while it is held back (below).
+    //    The overrides of a master in the cloud with nothing pending go (#288, R2-1).
+    //  - Meanwhile a split waits whole: a new master that an override in the cloud moves
+    //    to, and every pending save of a series in the cloud that ends (the old master a
+    //    split keeps ends before the cut). Sent ahead, the new master would be in the cloud
+    //    in the next push, and its moves would no longer look like moves.
+    const masterLive = new Map<string, boolean>()
+    await this.readLive(overrideSaves.map((o) => o.master), masterLive)
+    /** New masters (not in the cloud, their save pending here) that a pending override in the cloud moves to: a split's. */
+    const moved = new Set(overrideSaves.filter((o) => o.live && !masterLive.get(o.master) && pendingSaves.has(o.master)).map((o) => o.master))
+    const waitsForMaster = (item: PushItem): boolean => {
+      if (!masterHeld || item.table !== 'events') return false
+      if (item.master) return pendingSaves.has(item.master) || !masterLive.get(item.master)
+      const m = masterSaves.get(item.name)
+      return !!m && moved.size > 0 && (moved.has(item.name) || (m.live && m.ends))
+    }
     let moves: readonly PushItem[] = []
     const ordered = orderForPush(items, (run) => (moves = run))
     const deleting = new Set(ordered.filter((i) => i.op.kind === 'delete').map((i) => i.table))
@@ -767,9 +807,10 @@ export class SyncEngine {
       for (const item of ordered) {
         const save = saves.get(item.name)
         if (item.op.kind !== 'save' || !save || waiting.has(item.name)) continue
-        if (!(save.holdsKey && keysWait.has(item.table)) && !save.parents.some((p) => notSent.has(p)) && !(masterHeld && item.child)) continue
+        if (!(save.holdsKey && keysWait.has(item.table)) && !save.parents.some((p) => notSent.has(p)) && !waitsForMaster(item)) continue
         waiting.add(item.name)
-        hold(item.name, item.table, save.live)
+        // A waiting master counts as held back (8.1 step 3: a row that waits counts the same way).
+        hold(item.name, item.table, save.live, masterSaves.has(item.name))
         changed = true
       }
       keep = await this.keptDeletionTables(notSentInCloud, deleting)
@@ -780,10 +821,10 @@ export class SyncEngine {
       }
     }
     const out = ordered.filter((item) => !waiting.has(item.name) && !(item.op.kind === 'delete' && keep.has(item.table)))
-    // A series split's moves and the old master's deletion (8.1 step 2, #288): the pending
-    // override saves, their pending masters and the deletions sent with them go as one
-    // atomic group when they fit in one request, so no device receives a move without the
-    // deletion of the master it left (or the deletion without the move).
+    // A series split's moves and the old master's deletion or end (8.1 step 2, #288): the
+    // pending override saves, every pending series master save and the deletions sent with
+    // them go as one atomic group when they fit in one request, so no device receives a move
+    // without the deletion, or the end, of the master it left (or those without the move).
     const inMoves = new Set(moves)
     const at = out.flatMap((item, i) => (inMoves.has(item) ? [i] : []))
     if (
@@ -938,9 +979,14 @@ export class SyncEngine {
     for (let guard = 0; items.length > 0 && guard < 100_000; guard++) {
       const batch = this.nextBatch(items)
       await this.guard(ctx)
-      const saveNames = batch.flatMap((b) => (b.op.kind === 'save' ? [b.name] : []))
-      await this.noteInflight(ctx, batch.flatMap((b) => (b.op.kind === 'save' ? [{ name: b.name, stamp: b.stamp }] : [])))
-      const res = await this.sendAtomic(ctx, batch.map((b) => b.op), saveNames)
+      const sends = batch.flatMap((b) => (b.op.kind === 'save' ? [{ name: b.name, stamp: b.stamp }] : []))
+      await this.noteInflight(ctx, sends)
+      const res = await this.sendAtomic(
+        ctx,
+        batch.map((b) => b.op),
+        sends,
+        (saved, deleted) => this.ack(ctx, batch, high, saved, deleted)
+      )
       await this.ack(ctx, batch, high, res.saved, res.deleted)
       pushed += res.saved.length + res.deleted.length
       if (res.ok) {
@@ -1036,32 +1082,48 @@ export class SyncEngine {
   }
 
   /**
-   * One atomic request of the push. The stamps of saves it certainly did not save
-   * leave sync.inflight (8.3 rule 4 keeps only those that may be in the cloud): the
-   * records a failed batch answered for, and every save of a call refused whole or
-   * never sent. After `responseLost` they stay: the request may have been applied.
+   * One atomic request of the push or the upload. The stamps of saves it certainly did
+   * not save leave sync.inflight (8.3 rule 4 keeps only those that may be in the cloud):
+   * the records a failed batch answered for, and every save of a call refused whole or
+   * never sent. After `responseLost` they stay: the request may have been applied. Only
+   * the stamps this request carried go; an earlier send of the record whose answer never
+   * came keeps its stamp. A call whose earlier halves saved before a later half threw
+   * (4.2) carries those on the error: `acknowledge` records them, and their stamps stay
+   * until it does.
    */
-  private async sendAtomic(ctx: Ctx, ops: readonly BatchOp[], saveNames: readonly string[]): Promise<ModifyResult> {
+  private async sendAtomic(
+    ctx: Ctx,
+    ops: readonly BatchOp[],
+    sends: readonly { name: string; stamp: string }[],
+    acknowledge?: (saved: ModifyResult['saved'], deleted: readonly string[]) => Promise<void>
+  ): Promise<ModifyResult> {
     let res: ModifyResult
     try {
       res = await this.transport.modifyAtomic(ctx.zone, ops)
     } catch (err) {
-      if (err instanceof SyncTransportError && NOTHING_SAVED_CODES.has(err.code)) await this.forgetInflight(ctx, saveNames)
+      if (err instanceof SyncTransportError) {
+        const earlier = err.partial ?? { saved: [], deleted: [] }
+        if (acknowledge) await acknowledge(earlier.saved, earlier.deleted)
+        if (NOTHING_SAVED_CODES.has(err.code)) {
+          const saved = new Set(earlier.saved.map((x) => x.name))
+          await this.forgetInflight(ctx, sends.filter((x) => !saved.has(x.name)))
+        }
+      }
       throw err
     }
     if (!res.ok) {
       const saved = new Set(res.saved.map((x) => x.name))
-      await this.forgetInflight(ctx, saveNames.filter((n) => !saved.has(n)))
+      await this.forgetInflight(ctx, sends.filter((x) => !saved.has(x.name)))
     }
     return res
   }
 
-  private async forgetInflight(ctx: Ctx, names: readonly string[]): Promise<void> {
-    if (names.length === 0) return
+  private async forgetInflight(ctx: Ctx, sends: readonly { name: string; stamp: string }[]): Promise<void> {
+    if (sends.length === 0) return
     try {
       await this.db.tx(async (t) => {
         await assertEpoch(t, ctx.epoch)
-        await clearInflight(t, names)
+        await forgetSends(t, sends)
       })
     } catch (err) {
       if (!(err instanceof EpochChangedError)) throw err
@@ -1544,10 +1606,12 @@ export class SyncEngine {
       if (attempt >= 3) return this.recordError(ctx, 'batchFailed')
       await this.guard(ctx)
       await this.noteInflight(ctx, pending)
+      // What an earlier half saved before a later one threw is not recorded here: the next
+      // run sends it again and takes it as this device's own save (8.3 rule 2).
       const res = await this.sendAtomic(
         ctx,
         pending.map((u) => ({ kind: 'save', name: u.name, fields: u.fields, systemFields: u.systemFields, ...(u.group ? { group: u.group } : {}) }) as BatchOp),
-        pending.map((u) => u.name)
+        pending.map((u) => ({ name: u.name, stamp: u.stamp }))
       )
       const byName = new Map(pending.map((u) => [u.name, u]))
       for (const s of res.saved) {
@@ -2094,6 +2158,11 @@ export function stronglyConnected(nodes: readonly string[], next: (node: string)
   return out
 }
 
+/** Whether a recurrence rule ends (UNTIL or COUNT), as the old master a series split keeps always does (splitRule in lib/recurrence.ts). */
+function seriesEnds(rule: string): boolean {
+  return /(^|[;:])\s*(UNTIL|COUNT)=/i.test(rule)
+}
+
 /** A record written by a build with a newer sync shape than `codec`'s. */
 function isNewerShape(rec: RemoteRecord, codec: SyncCodec): boolean {
   return typeof rec.fields.shape === 'number' && rec.fields.shape > codec.shape
@@ -2106,14 +2175,17 @@ function isNewerShape(rec: RemoteRecord, codec: SyncCodec): boolean {
  * go just ahead of that table's first save, so another device never receives
  * a key's new holder without the old holder's deletion; within such a table,
  * saves of records already in the cloud go ahead of new rows. Every pending save of
- * an events exception, with its master's when that is pending too, goes ahead
- * of the events deletions sent that early: a series split moves exceptions to
- * a new master and deletes the old one, and the move must not reach another
- * device after the deletion, whose cascade would remove the exception (#286).
- * Masters and exceptions never hold a natural key (events_meal_single).
+ * an events exception, with every pending series master save ahead of them,
+ * goes ahead of the events deletions sent that early: a series split moves
+ * exceptions to a new master and deletes the old one, and the move must not
+ * reach another device after the deletion, whose cascade would remove the
+ * exception (#286); a split that keeps the old master ends it, and that end
+ * goes with the moves too (R2-2), ahead of the new master: masters already in
+ * the cloud go first. Masters and exceptions never hold a natural key
+ * (events_meal_single).
  */
 export function orderForPush<
-  T extends { table: string; id: string; op: BatchOp; child: boolean; master?: string | null; rank?: number; keyMove?: boolean },
+  T extends { table: string; id: string; op: BatchOp; child: boolean; master?: string | null; series?: boolean; rank?: number; keyMove?: boolean },
 >(items: readonly T[], onMoves?: (run: readonly T[]) => void): T[] {
   const byId = (a: T, b: T) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   const saves = items
@@ -2133,10 +2205,15 @@ export function orderForPush<
       const early = deletes.filter((d) => !moved.has(d) && family.has(d.table))
       const from = out.length
       if (early.some((d) => d.table === 'events')) {
-        // Moves before deletions: the exceptions and their pending masters, masters first.
+        // Moves before deletions: the exceptions and every pending series master (a kept old
+        // master's end among them), masters first, and among them those already in the cloud
+        // first, so a split's old master lands no later than its new one: should CloudKit refuse
+        // the old one, the new one is still pending and its moves wait with it (8.1 step 3).
         const masters = new Set(saves.filter((s) => s.child && !sent.has(s)).map((s) => s.master))
-        for (const s of saves) {
-          if (s.table !== 'events' || sent.has(s) || !(s.child || masters.has(s.op.name))) continue
+        const inCloudFirst = (s: T) => Number(s.op.kind === 'save' && s.op.systemFields !== null)
+        const movers = saves.filter((s) => s.table === 'events' && !sent.has(s) && (s.child || s.series || masters.has(s.op.name)))
+        movers.sort((a, b) => Number(a.child) - Number(b.child) || inCloudFirst(b) - inCloudFirst(a))
+        for (const s of movers) {
           out.push(s)
           sent.add(s)
         }

@@ -83,6 +83,58 @@ describe('failed batches', () => {
     expect(await phone.changeLog()).toEqual([])
   })
 
+  for (const code of ['zoneBusy', 'responseLost'] as const) {
+    it(`a batch halved after limitExceeded whose second half fails as a whole (${code}): the first half is acknowledged from the error; the second half's stamps ${code === 'zoneBusy' ? 'leave sync.inflight' : 'stay, it may have been applied'} (R2-3)`, async () => {
+      const ck = new FakeCloudKit()
+      const { phone, zone } = await makePair(ck)
+      ck.itemLimit = 2
+      ck.separateHalves = true
+      for (const id of ['li3', 'li4', 'li5', 'li6']) await phone.insert('list_items', { id, list_id: 'l1', text: id })
+      // The first half is saved; then the second half's request fails as a whole.
+      let halves = 0
+      ck.onAfter(async (c) => {
+        if (c.user === 'parent2' && c.method === 'modifyAtomic' && ++halves === 1) ck.inject({ method: 'modifyAtomic', code, user: 'parent2', retryAfterSeconds: 5 })
+      })
+      const from = ck.calls.length
+      expect(await phone.sync()).toEqual({ kind: 'error', code, retryAfterSeconds: 5 })
+      ck.onAfter(null)
+      expect(sentNames(ck, 'parent2', from)).toEqual([
+        ['list_items:li3', 'list_items:li4', 'list_items:li5', 'list_items:li6'],
+        ['list_items:li3', 'list_items:li4'],
+        ['list_items:li5', 'list_items:li6'],
+      ])
+      expect(ck.rowNames(zone)).toEqual(expect.arrayContaining(['list_items:li3', 'list_items:li4']))
+      expect(ck.rowNames(zone)).not.toContain('list_items:li5')
+      expect((await phone.changeLog()).map((e) => e.row_id)).toEqual(['li5', 'li6'])
+      const inflight = JSON.parse((await phone.kv('sync.inflight')) ?? '{}') as Record<string, string[]>
+      expect(Object.keys(inflight)).toEqual(code === 'zoneBusy' ? [] : ['list_items:li5', 'list_items:li6'])
+      // The first half is known to be in the cloud: the next push sends only the rest, with no conflict.
+      const again = ck.calls.length
+      expect((await phone.sync()).kind).toBe('ok')
+      expect(sentNames(ck, 'parent2', again)).toEqual([['list_items:li5', 'list_items:li6']])
+      expect(ck.stats.serverRecordChanged).toBe(0)
+      expect(await phone.changeLog()).toEqual([])
+      expect(await phone.kv('sync.inflight')).toBeNull()
+    })
+  }
+
+  it('a request that certainly saved nothing forgets only the stamps it carried: an earlier send of the record whose answer never came keeps its stamp (R2-3)', async () => {
+    const ck = new FakeCloudKit()
+    const { phone } = await makePair(ck)
+    await phone.insert('list_items', { id: 'li3', list_id: 'l1', text: 'Eggs' })
+    ck.inject({ method: 'modifyAtomic', code: 'responseLost', user: 'parent2' })
+    expect(await phone.sync()).toEqual({ kind: 'error', code: 'responseLost' })
+    const lost = (JSON.parse((await phone.kv('sync.inflight'))!) as Record<string, string[]>)['list_items:li3']
+    expect(lost).toHaveLength(1)
+    phone.tick(60_000)
+    await phone.update('list_items', 'li3', { text: 'Eggs x12' })
+    ck.inject({ method: 'modifyAtomic', code: 'networkUnavailable', user: 'parent2' })
+    expect(await phone.sync()).toEqual({ kind: 'error', code: 'networkUnavailable' })
+    expect(JSON.parse((await phone.kv('sync.inflight'))!)).toEqual({ 'list_items:li3': lost })
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(await phone.kv('sync.inflight')).toBeNull()
+  })
+
   it('a save answered unknownItem whose local cascade removes rows queued for later batches: the later batches are rebuilt and never save them', async () => {
     const ck = new FakeCloudKit()
     const { ipad, phone, zone } = await makePair(ck, { phone: { engine: { batchSize: 1 } } })
