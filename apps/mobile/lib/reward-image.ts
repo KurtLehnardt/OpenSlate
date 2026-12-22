@@ -10,6 +10,7 @@
  * Only the file NAME is stored. The documents folder path changes between
  * installs and updates, so it is resolved at render time (reward-image-files).
  */
+import { IMAGE_UNREADABLE_MESSAGE, MAX_STORED_IMAGE_BYTES, isSourceImageTooBig, sourceImageTooBigMessage } from './media-limits'
 import type { ComponentProps } from 'react'
 import type { MaterialCommunityIcons } from '@expo/vector-icons'
 
@@ -54,12 +55,6 @@ export const FILE_PREFIX = 'file:'
 /** Folder under the app's documents directory. */
 export const REWARD_IMAGE_DIR = 'reward-images'
 
-/** Largest picture the form accepts. */
-export const MAX_REWARD_IMAGE_BYTES = 2 * 1024 * 1024
-
-/** Longest side, in pixels, the form accepts. */
-export const MAX_REWARD_IMAGE_SIDE = 4096
-
 /** Extensions the form accepts and the viewer will open (lower case). */
 export const ALLOWED_IMAGE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'heif'] as const
 export type ImageExtension = (typeof ALLOWED_IMAGE_EXTENSIONS)[number]
@@ -74,9 +69,10 @@ const MIME_EXTENSION: Readonly<Record<string, ImageExtension>> = {
   'image/heif': 'heif',
 }
 
-export const IMAGE_TOO_LARGE_MESSAGE = 'That picture is larger than 2 MB. Choose a smaller one.'
-export const IMAGE_DIMENSIONS_MESSAGE = 'That picture is too large (over 4096 pixels on a side). Choose a smaller one.'
-export const IMAGE_UNREADABLE_MESSAGE = 'That file could not be read as a picture.'
+// The size limits live in lib/media-limits; a picked picture is refused over the
+// source cap and shrunk to MAX_IMAGE_LONG_EDGE before it is stored.
+export { IMAGE_UNREADABLE_MESSAGE }
+export const IMAGE_TOO_LARGE_MESSAGE = sourceImageTooBigMessage()
 export const IMAGE_TYPE_MESSAGE = 'Choose a JPG, PNG, GIF, WebP or HEIC picture.'
 
 export type ParsedRewardImage =
@@ -152,21 +148,21 @@ export interface PickedImageInfo {
 
 export type PickedImageCheck = { ok: true; ext: ImageExtension } | { ok: false; error: string }
 
-/** Check a picked file before copying: a common image type and at most 2 MB. */
+/** Check a picked file before shrinking it: a common image type and at most MAX_SOURCE_IMAGE_BYTES. */
 export function checkPickedImage(info: PickedImageInfo): PickedImageCheck {
   const fromName = imageExtensionOf(info.name ?? '')
   const fromMime = info.mimeType ? MIME_EXTENSION[info.mimeType.toLowerCase()] : undefined
   const ext = isAllowedImageExtension(fromName) ? fromName : fromMime
   if (!ext) return { ok: false, error: IMAGE_TYPE_MESSAGE }
-  if (typeof info.size === 'number' && info.size > MAX_REWARD_IMAGE_BYTES) {
+  if (isSourceImageTooBig(info.size)) {
     return { ok: false, error: IMAGE_TOO_LARGE_MESSAGE }
   }
   return { ok: true, ext }
 }
 
-/** True when `bytes` is within the size cap (used again on the copied file). */
+/** True when `bytes` is within the cap for a stored (already shrunk) picture, checked again on the copy. */
 export function isWithinImageSizeCap(bytes: number): boolean {
-  return Number.isFinite(bytes) && bytes <= MAX_REWARD_IMAGE_BYTES
+  return Number.isFinite(bytes) && bytes <= MAX_STORED_IMAGE_BYTES
 }
 
 /** The file name a stored value points at, or null (for icons, urls, none). */
@@ -175,8 +171,7 @@ export function rewardImageFileNameOf(value: string | null | undefined): string 
   return p.kind === 'file' ? p.name : null
 }
 
-/** Error text when a picture is over 4096 pixels on a side or has no usable size, else null. */
-export function imageDimensionsError(width: number, height: number): string | null {
-  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return IMAGE_UNREADABLE_MESSAGE
-  return width > MAX_REWARD_IMAGE_SIDE || height > MAX_REWARD_IMAGE_SIDE ? IMAGE_DIMENSIONS_MESSAGE : null
+/** Error text when a picture has no usable size (it failed to decode), else null. Big pictures are shrunk, not refused. */
+export function imageSizeError(width: number, height: number): string | null {
+  return Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0 ? null : IMAGE_UNREADABLE_MESSAGE
 }

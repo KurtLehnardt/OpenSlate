@@ -9,12 +9,10 @@
  */
 import { imageExtensionOf } from './reward-image'
 import { VIDEO_EXTENSIONS } from './media'
+import { LEGACY_MAX_VIDEO_SECONDS, MAX_VIDEO_BYTES, MAX_VIDEO_SECONDS, videoTooBigMessage, videoTooLongMessage } from './media-limits'
 
-/** Largest video file one import accepts, in bytes. */
-export const MAX_VIDEO_BYTES = 200 * 1024 * 1024
-
-/** Longest video one import accepts, in seconds. Longer clips are skipped, not cut. */
-export const MAX_VIDEO_SECONDS = 120
+// The limits live in lib/media-limits; re-exported here for the video code.
+export { MAX_VIDEO_BYTES, MAX_VIDEO_SECONDS }
 
 /**
  * How long past its own length a video may hold the screen when it does not
@@ -24,8 +22,8 @@ export const VIDEO_END_GRACE_MS = 5000
 
 export const VIDEO_TYPE_REASON = 'Only MOV, MP4 and M4V videos can be added.'
 export const VIDEO_UNREADABLE_REASON = 'The video could not be read.'
-export const videoTooLongReason = (): string => `Videos can be at most ${MAX_VIDEO_SECONDS} seconds long.`
-export const videoTooBigReason = (): string => `Videos can be at most ${Math.round(MAX_VIDEO_BYTES / 1024 / 1024)} MB.`
+export const videoTooLongReason = videoTooLongMessage
+export const videoTooBigReason = videoTooBigMessage
 
 const MIME_EXTENSION: Readonly<Record<string, string>> = {
   'video/quicktime': 'mov',
@@ -96,11 +94,12 @@ export function spokenDuration(seconds: number | null | undefined): string {
  * its own and the slideshow moves on then (once the cycle interval has also
  * passed). This is the limit for a clip that never reports its end: its own
  * length plus a little, never below the interval and never more than
- * MAX_VIDEO_SECONDS plus the grace (a stored row's duration may be wrong or
+ * LEGACY_MAX_VIDEO_SECONDS plus the grace (clips stored before the 60 s import
+ * limit may be 120 s; a stored row's duration may be wrong or
  * missing, so the cap does not trust it).
  */
 export function videoMaxHoldMs(durationSeconds: number | null | undefined, intervalMs: number): number {
-  const ceiling = MAX_VIDEO_SECONDS * 1000 + VIDEO_END_GRACE_MS
+  const ceiling = LEGACY_MAX_VIDEO_SECONDS * 1000 + VIDEO_END_GRACE_MS
   const own =
     typeof durationSeconds === 'number' && Number.isFinite(durationSeconds) && durationSeconds >= 0
       ? durationSeconds * 1000 + VIDEO_END_GRACE_MS

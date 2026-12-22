@@ -88,15 +88,24 @@ export async function runPhotoImport(
         assets.push({ ...a, fileSize })
         continue
       }
+      // The source-size cap needs the file size; read it when the picker gave none.
+      let fileSize = a.fileSize ?? null
+      if (fileSize === null) {
+        try {
+          fileSize = deps.readFileSize?.(a.uri) ?? null
+        } catch {
+          fileSize = null
+        }
+      }
       if (a.width && a.height) {
-        assets.push(a)
+        assets.push({ ...a, fileSize })
         continue
       }
       try {
         const size = await deps.readSize(a.uri)
-        assets.push({ ...a, width: size.width, height: size.height })
+        assets.push({ ...a, fileSize, width: size.width, height: size.height })
       } catch {
-        assets.push({ ...a, width: 0, height: 0 })
+        assets.push({ ...a, fileSize, width: 0, height: 0 })
       }
     }
 

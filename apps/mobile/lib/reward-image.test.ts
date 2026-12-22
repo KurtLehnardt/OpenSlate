@@ -1,16 +1,15 @@
 import { describe, expect, it } from 'vitest'
+import { MAX_SOURCE_IMAGE_BYTES, MAX_STORED_IMAGE_BYTES } from './media-limits'
 import {
   ALLOWED_IMAGE_EXTENSIONS,
-  IMAGE_DIMENSIONS_MESSAGE,
   IMAGE_TOO_LARGE_MESSAGE,
   IMAGE_UNREADABLE_MESSAGE,
   IMAGE_TYPE_MESSAGE,
-  MAX_REWARD_IMAGE_BYTES,
   REWARD_ICONS,
   buildFileValue,
   buildIconValue,
   checkPickedImage,
-  imageDimensionsError,
+  imageSizeError,
   imageExtensionOf,
   isSafeRewardImageName,
   isWithinImageSizeCap,
@@ -118,11 +117,11 @@ describe('checkPickedImage', () => {
     }
   })
 
-  it('caps size at 2 MB inclusive', () => {
-    expect(checkPickedImage({ name: 'a.png', size: MAX_REWARD_IMAGE_BYTES })).toMatchObject({ ok: true })
-    expect(checkPickedImage({ name: 'a.png', size: MAX_REWARD_IMAGE_BYTES + 1 })).toEqual({ ok: false, error: IMAGE_TOO_LARGE_MESSAGE })
-    expect(isWithinImageSizeCap(MAX_REWARD_IMAGE_BYTES)).toBe(true)
-    expect(isWithinImageSizeCap(MAX_REWARD_IMAGE_BYTES + 1)).toBe(false)
+  it('caps the source size at 50 MB inclusive and the stored size at 10 MB', () => {
+    expect(checkPickedImage({ name: 'a.png', size: MAX_SOURCE_IMAGE_BYTES })).toMatchObject({ ok: true })
+    expect(checkPickedImage({ name: 'a.png', size: MAX_SOURCE_IMAGE_BYTES + 1 })).toEqual({ ok: false, error: IMAGE_TOO_LARGE_MESSAGE })
+    expect(isWithinImageSizeCap(MAX_STORED_IMAGE_BYTES)).toBe(true)
+    expect(isWithinImageSizeCap(MAX_STORED_IMAGE_BYTES + 1)).toBe(false)
     expect(isWithinImageSizeCap(Number.NaN)).toBe(false)
   })
 
@@ -132,20 +131,15 @@ describe('checkPickedImage', () => {
   })
 })
 
-describe('imageDimensionsError', () => {
-  it('allows up to 4096 pixels on a side', () => {
-    expect(imageDimensionsError(4096, 4096)).toBeNull()
-    expect(imageDimensionsError(100, 3000)).toBeNull()
-  })
-
-  it('rejects a longer side with a short message', () => {
-    expect(imageDimensionsError(4097, 10)).toBe(IMAGE_DIMENSIONS_MESSAGE)
-    expect(imageDimensionsError(10, 8000)).toBe(IMAGE_DIMENSIONS_MESSAGE)
+describe('imageSizeError', () => {
+  it('allows any usable size (a big picture is shrunk, not refused)', () => {
+    expect(imageSizeError(4096, 4096)).toBeNull()
+    expect(imageSizeError(10, 8000)).toBeNull()
   })
 
   it('rejects an unreadable size', () => {
     for (const [w, h] of [[0, 10], [10, 0], [Number.NaN, 5], [-1, 5]]) {
-      expect(imageDimensionsError(w, h)).toBe(IMAGE_UNREADABLE_MESSAGE)
+      expect(imageSizeError(w, h)).toBe(IMAGE_UNREADABLE_MESSAGE)
     }
   })
 })

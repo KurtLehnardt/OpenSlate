@@ -29,12 +29,13 @@ import {
   DEFAULT_REWARD_ICON,
   IMAGE_UNREADABLE_MESSAGE,
   checkPickedImage,
-  imageDimensionsError,
   rewardImageFileName,
   type ImageExtension,
 } from '../../lib/reward-image'
 import { deleteRewardImageFile, storeRewardImage } from '../../lib/reward-image-files'
 import { deleteFileQuietly } from '../../lib/backup/cache-files'
+import { prepareRewardPicture } from '../../lib/reward-picture'
+import { downscalePhoto } from '../../lib/photo-downscale'
 import { RewardIconBadge } from './RewardImage'
 
 const MIN_STAR_COST = 1
@@ -97,6 +98,9 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
     tempUri.current = null
   }
 
+  const visibleRef = useRef(visible)
+  visibleRef.current = visible
+
   useEffect(() => {
     if (visible) {
       setTitle('')
@@ -129,16 +133,22 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
         return
       }
       const { width, height } = await imageSize(asset.uri).catch(() => ({ width: 0, height: 0 }))
-      const sizeError = imageDimensionsError(width, height)
-      if (sizeError) {
-        deleteFileQuietly(asset.uri)
-        Alert.alert('Picture not used', sizeError)
+      // Pixel count is checked from the file's header (getSize) before anything is decoded.
+      const prepared = await prepareRewardPicture({ uri: asset.uri, width, height }, downscalePhoto)
+      deleteFileQuietly(asset.uri)
+      if (!prepared.ok) {
+        Alert.alert('Picture not used', prepared.error)
+        return
+      }
+      // The form closed while the picture was being shrunk: drop the result.
+      if (!visibleRef.current) {
+        deleteFileQuietly(prepared.uri)
         return
       }
       dropTemp()
-      tempUri.current = asset.uri
+      tempUri.current = prepared.uri
       setPreviewFailed(false)
-      setChoice({ kind: 'picture', uri: asset.uri, ext: check.ext })
+      setChoice({ kind: 'picture', uri: prepared.uri, ext: prepared.ext })
     } catch (err) {
       Alert.alert('Could not choose a picture', err instanceof Error ? err.message : 'Please try again.')
     } finally {
@@ -235,8 +245,8 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
             style={styles.headerButton}
             accessibilityRole="button"
             accessibilityLabel="Save reward"
-            accessibilityState={{ disabled: !title.trim() || saving, busy: saving }}
-            disabled={!title.trim() || saving}
+            accessibilityState={{ disabled: !title.trim() || saving || picking, busy: saving }}
+            disabled={!title.trim() || saving || picking}
           >
             {saving ? (
               <ActivityIndicator size="small" color={accent} />
