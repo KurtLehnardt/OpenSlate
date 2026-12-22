@@ -362,7 +362,9 @@ async function syncedRows(d: SimDevice): Promise<Map<string, Record<string, unkn
  * sync's own writes count as changes by another device: a fold's survivor,
  * and any version a device saves that is not the last one a person wrote
  * (a merge, the orphan rule, or a stale edit that wins on its stamp). So does
- * a row the writing device holds in quarantine: its person cannot see it.
+ * a row the writing device holds in quarantine: its person cannot see it. A
+ * person's write of a converged row (the same in the cloud and on every device
+ * that is on, nothing pending for it) starts it afresh.
  */
 class Ledger {
   readonly created = new Map<string, string[]>()
@@ -379,6 +381,12 @@ class Ledger {
   readonly contested = new Set<string>()
   /** Collisions between rows both last written on one device: not an excuse for a loss. */
   readonly oneDevice: string[] = []
+  /** Rows with a pending log entry on the device of the person write being noted. */
+  writerPending = new Set<string>()
+  /** Rows the sync wrote since the last person write. */
+  readonly syncWrote = new Set<string>()
+  /** Whether a record is the same on the cloud and every device that is on, nothing pending for it (the writer's copy given). */
+  converged: ((n: string, writerBefore: string | null, writer: SimDevice) => Promise<boolean>) | null = null
   folds = 0
 
   async noteCreated(d: SimDevice, names: Iterable<string>): Promise<void> {
@@ -403,6 +411,7 @@ class Ledger {
     const oneDevice = by !== undefined && by === this.lastWriter.get(winner) && !this.contested.has(loser) && !this.contested.has(winner)
     // The survivor of a fold is merged (pantry) or kept by the device that folded: a write of its own.
     this.contested.add(winner)
+    this.syncWrote.add(winner)
     if (oneDevice) {
       this.oneDevice.push(`${loser} lost to ${winner}, both last written on ${by}`)
       return
@@ -415,17 +424,22 @@ class Ledger {
   /** Versions saved to the cloud: one that is not the last a person wrote is the sync's own write. */
   noteSaved(saved: readonly { name: string; data: unknown }[]): void {
     for (const { name, data } of saved) {
-      if (typeof data === 'string' && this.lastContent.has(name) && data !== this.lastContent.get(name)) this.contested.add(name)
+      if (typeof data === 'string' && this.lastContent.has(name) && data !== this.lastContent.get(name)) {
+        this.contested.add(name)
+        this.syncWrote.add(name)
+      }
     }
   }
 
   /** What `d`'s person wrote: each row whose content changed (or went), with what it is now. */
-  noteWrites(d: SimDevice, before: Map<string, Record<string, unknown>>, after: Map<string, Record<string, unknown>>): void {
+  async noteWrites(d: SimDevice, before: Map<string, Record<string, unknown>>, after: Map<string, Record<string, unknown>>): Promise<void> {
     for (const n of new Set([...before.keys(), ...after.keys()])) {
       const b = before.has(n) ? JSON.stringify(before.get(n)) : null
       const a = after.has(n) ? JSON.stringify(after.get(n)) : null
       if (a === b) continue
-      if (this.lastContent.has(n) && this.lastContent.get(n) !== b) this.contested.add(n)
+      if ((this.lastContent.has(n) && this.lastContent.get(n) !== b) || this.syncWrote.has(n)) this.contested.add(n)
+      else if (this.converged && (await this.converged(n, b, d))) this.contested.delete(n)
+      this.syncWrote.delete(n)
       this.lastWriter.set(n, d.name)
       this.lastContent.set(n, a)
     }
@@ -433,14 +447,17 @@ class Ledger {
 
   /** Run a person's operation on `d`: rows that appear were created, rows that go were deleted by that person. */
   async userOp(d: SimDevice, op: () => Promise<void>): Promise<void> {
-    for (const q of await d.quarantine()) this.contested.add(q.record_name)
+    const quarantined = (await d.quarantine()).map((q) => q.record_name)
     const rowsBefore = await syncedRows(d)
+    const pendingBefore = new Set((await d.changeLog()).map((e: { table_name: string; row_id: string }) => `${e.table_name}:${e.row_id}`))
+    this.writerPending = pendingBefore
     const before = new Set(rowsBefore.keys())
     await op()
     const rowsAfter = await syncedRows(d)
     const after = new Set(rowsAfter.keys())
     await this.noteCreated(d, [...after].filter((n) => !before.has(n)))
-    this.noteWrites(d, rowsBefore, rowsAfter)
+    await this.noteWrites(d, rowsBefore, rowsAfter)
+    for (const q of quarantined) this.contested.add(q)
     for (const n of before) {
       if (after.has(n)) continue
       const set = this.deletedBy.get(n) ?? new Set<string>()
@@ -545,11 +562,23 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   const devices = [a, b, c]
   const zone = await setupHousehold(ck, a, [b, c])
   await ledger.noteCreated(a, (await syncedRows(a)).keys())
-  ledger.noteWrites(a, new Map(), await syncedRows(a))
+  await ledger.noteWrites(a, new Map(), await syncedRows(a))
   for (const n of ck.rowNames(zone)) ledger.everInCloud.add(n)
 
   const stats: SeedStats = { seed, ops, syncs: 0, turnOffs: 0, rejoins: 0, expired: 0, folds: 0, heldBackTurnOffs: 0, tooLarge: 0, deletionPauses: 0, cloud: ck.stats }
   const off = new Set<SimDevice>()
+  ledger.converged = async (n, writerBefore, writer) => {
+    const c = ck.record(zone, n)?.fields.data
+    if (typeof c !== 'string' || writerBefore !== c || ledger.writerPending.has(n)) return false
+    const [table, rowId] = [n.slice(0, n.indexOf(':')), n.slice(n.indexOf(':') + 1)]
+    for (const d of devices) {
+      if (d === writer || off.has(d)) continue
+      const row = await d.db.get(`SELECT * FROM "${table}" WHERE id = ?`, [rowId])
+      if (!row || JSON.stringify(row) !== c) return false
+      if ((await d.changeLog()).some((e: { table_name: string; row_id: string }) => e.table_name === table && e.row_id === rowId)) return false
+    }
+    return true
+  }
   const turnOff = async (d: SimDevice) => {
     await turnOffSync(d.db)
     off.add(d)

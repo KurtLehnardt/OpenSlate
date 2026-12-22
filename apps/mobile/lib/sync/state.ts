@@ -71,6 +71,8 @@ export interface SyncStatus {
   quarantined: number
   /** Local changes CloudKit refuses for good (sync.heldBack). */
   heldBack: number
+  /** Saves that wait for a held-back change (8.1 step 3), as of the last push; the screen shows them. */
+  savesWaiting?: number
   /** Deletions that wait for a held-back change (8.1 step 3), as of the last push. */
   deletionsWaiting?: number
   /** When the cycle should not run again before (rate limits, backoff), ISO. */
@@ -89,6 +91,8 @@ export async function readStatus(d: Driver): Promise<SyncStatus> {
 
 export async function writeStatus(d: Driver, patch: Partial<SyncStatus>): Promise<SyncStatus> {
   const next = { ...(await readStatus(d)), ...patch }
+  // pausedRecord belongs to a deletion_refused pause only.
+  if (next.paused !== 'deletion_refused' && next.pausedRecord) next.pausedRecord = null
   await kvWriteJson(d, KV_KEYS.syncStatus, next)
   return next
 }
@@ -174,7 +178,7 @@ export async function clearInflight(d: Driver, names: Iterable<string>): Promise
 export interface RefusedDeletion {
   name: string
   code: string
-  /** Cycles in a row that refused it. */
+  /** Cycles that sent it and had it refused. */
   cycles: number
   /** The app build that first saw it refused. */
   build: string

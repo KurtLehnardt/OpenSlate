@@ -82,7 +82,7 @@ import {
 
 /** Records per atomic batch (4.2): CloudKit takes about 400 per request. */
 export const BATCH_SIZE = 200
-/** A deletion CloudKit refuses for good on this many cycles in a row pauses the device (8.1 step 3). */
+/** A deletion CloudKit refuses for good on this many cycles that sent it pauses the device (8.1 step 3). */
 export const REFUSED_DELETION_CYCLES = 3
 /** Records per page of the zone change feed. */
 export const PAGE_SIZE = 400
@@ -531,9 +531,10 @@ export class SyncEngine {
 
   /**
    * The tables whose pending deletions wait (8.1 step 3): those a record in the
-   * cloud whose save is not sent references through ON DELETE SET NULL (its
-   * version there may still name a row deleted here), then those a row whose
-   * deletion waits references, since that row stays in the cloud.
+   * cloud whose save is not sent references through ON DELETE SET NULL, or an
+   * override through its master (its version there may still name a row deleted
+   * here), then those a row whose deletion waits references, since that row
+   * stays in the cloud.
    */
   private async keptDeletionTables(notSentInCloud: ReadonlySet<string>, deleting: ReadonlySet<string>): Promise<Set<string>> {
     const keep = new Set<string>()
@@ -543,7 +544,9 @@ export class SyncEngine {
       keep.add(table)
       if (deleting.has(table)) from.push(table)
     }
-    for (const table of notSentInCloud) for (const fk of await this.foreignKeys(table)) if (fk.setNull) add(fk.table)
+    // CASCADE references are not followed, except an override's master: a series split
+    // ("this and following") moves overrides to a new master and deletes the old one.
+    for (const table of notSentInCloud) for (const fk of await this.foreignKeys(table)) if (fk.setNull || (table === 'events' && fk.from === 'recurrence_parent_id')) add(fk.table)
     while (from.length > 0) for (const fk of await this.foreignKeys(from.pop()!)) add(fk.table)
     return keep
   }
@@ -706,6 +709,7 @@ export class SyncEngine {
     }
     const out = ordered.filter((item) => !waiting.has(item.name) && !(item.op.kind === 'delete' && keep.has(item.table)))
     const deletionsWaiting = ordered.filter((item) => item.op.kind === 'delete' && keep.has(item.table)).length
+    const savesWaiting = waiting.size
 
     const status = await readStatus(this.db)
     const inflight = await readInflight(this.db)
@@ -719,7 +723,8 @@ export class SyncEngine {
       localAcks.length > 0 ||
       staleInflight.length > 0 ||
       refusedGone ||
-      (status.deletionsWaiting ?? 0) !== deletionsWaiting
+      (status.deletionsWaiting ?? 0) !== deletionsWaiting ||
+      (status.savesWaiting ?? 0) !== savesWaiting
     ) {
       await this.db.tx(async (t) => {
         await assertEpoch(t, ctx.epoch)
@@ -730,7 +735,7 @@ export class SyncEngine {
         await this.ackDeletes(t, localAcks, high)
         if (staleInflight.length > 0) await clearInflight(t, staleInflight)
         if (refusedGone) await kvDelete(t, KV_KEYS.syncRefusedDeletion)
-        await writeStatus(t, { ...(await this.counts(t)), deletionsWaiting })
+        await writeStatus(t, { ...(await this.counts(t)), savesWaiting, deletionsWaiting })
       })
     }
     return out
@@ -807,9 +812,9 @@ export class SyncEngine {
   }
 
   /**
-   * A deletion CloudKit refused for good, again: count the cycles. True when the
-   * device should pause on it (refused on REFUSED_DELETION_CYCLES cycles in a
-   * row, or again after an app update).
+   * A deletion CloudKit refused for good, again: count the cycle (only a cycle
+   * that sent it gets here). True when the device should pause on it (refused
+   * on REFUSED_DELETION_CYCLES cycles, or again after an app update).
    */
   private async noteRefusedDeletion(ctx: Ctx, f: { name: string; code: string }): Promise<boolean> {
     return this.db.tx(async (t) => {

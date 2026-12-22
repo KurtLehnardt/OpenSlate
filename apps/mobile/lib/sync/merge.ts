@@ -131,8 +131,12 @@ export const parkedValue = (id: string): string => `#park:${id}`
 /**
  * The tables whose rows are removed by an ON DELETE CASCADE from a natural-key
  * table: the push sends their deletions with the table's own, ahead of its
- * first save (8.1 step 2). These children never move to another parent, so
- * sending their deletions early cannot cascade away a moved row elsewhere.
+ * first save (8.1 step 2). A meal's linked event and an event's member rows
+ * never move to another parent. An event's overrides do: a series split ("this
+ * and following", lib/event-series.ts) moves them to a new master and can
+ * delete the old one. If the old master's deletion reaches another device in an
+ * earlier batch than the override's move, that device's cascade removes the
+ * override (#286).
  */
 export const CASCADE_CHILDREN: Readonly<Record<string, readonly string[]>> = {
   meals: ['events', 'event_members'],

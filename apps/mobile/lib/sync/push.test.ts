@@ -369,6 +369,49 @@ describe('held-back records', () => {
     expect(ck.rowNames(zone).filter((n) => n.startsWith('meals'))).toEqual(['meals:mB'])
   })
 
+  it("a series split whose new master is held back keeps the old master's deletion back: the moved override is not lost (P6)", async () => {
+    for (const big of [true, false]) {
+      const ck = new FakeCloudKit()
+      const { ipad, phone, zone } = await makePair(ck, {
+        seed: async (d) => {
+          await d.insert('events', { id: 'S', household_id: 'h1', title: 'Soccer', start_time: '2026-12-02T17:00:00', end_time: '2026-12-02T18:00:00', recurrence_rule: 'FREQ=WEEKLY' })
+          await d.insert('events', {
+            id: 'O',
+            household_id: 'h1',
+            title: 'Soccer at the far field',
+            start_time: '2026-12-09T18:00:00',
+            end_time: '2026-12-09T19:00:00',
+            recurrence_parent_id: 'S',
+            original_start: '2026-12-09T17:00:00',
+          })
+        },
+      })
+      // What "this and following" does with nothing of the series before the cut (lib/event-series.ts):
+      // a new master N, the override moved to it, the old master deleted.
+      const description = big ? 'x'.repeat(1_100_000) : 'Tuesdays now'
+      await phone.insert('events', { id: 'N', household_id: 'h1', title: 'Soccer', description, start_time: '2026-12-01T17:00:00', end_time: '2026-12-01T18:00:00', recurrence_rule: 'FREQ=WEEKLY' })
+      if (!big) ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'events:N', op: 'save' })
+      await phone.update('events', 'O', { recurrence_parent_id: 'N', original_start: '2026-12-08T17:00:00' })
+      await phone.remove('events', 'S')
+      expect((await phone.sync()).kind).toBe('ok')
+      expect(ck.rowNames(zone).filter((n) => n.startsWith('events'))).toEqual(['events:O', 'events:S'])
+      expect(JSON.parse((await phone.kv('sync.status'))!)).toMatchObject({ heldBack: 1, savesWaiting: 1, deletionsWaiting: 1 })
+      await syncUntilQuiet([ipad, phone])
+      expect(await phone.get('events', 'O')).toMatchObject({ recurrence_parent_id: 'N' })
+      // Once N goes, so do the move and the deletion.
+      await phone.update('events', 'N', { description: 'Tuesdays now, at 5' })
+      await syncUntilQuiet([phone, ipad])
+      for (const d of [ipad, phone]) {
+        expect((await d.all('events')).map((e) => [e.id, e.recurrence_parent_id]), d.name).toEqual([
+          ['N', null],
+          ['O', 'N'],
+        ])
+        expect(await d.quarantine()).toEqual([])
+      }
+      expect(JSON.parse((await phone.kv('sync.status'))!)).toMatchObject({ heldBack: 0, savesWaiting: 0, deletionsWaiting: 0 })
+    }
+  })
+
   it('a dinner in the cloud that waits for a held-back recipe keeps its old day: a new dinner on that day waits too (P5)', async () => {
     for (const big of [true, false]) {
       const ck = new FakeCloudKit()
