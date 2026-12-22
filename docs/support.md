@@ -7,9 +7,9 @@ page is the App Store support page.
 
 - **In the app:** More > Help & about > Report an issue. It fills in a GitHub
   issue with your description and a short diagnostics block (app version, iOS
-  version, device type), which you can read and edit first. It contains none of
-  your household data. You can also tap Share to send the same text another
-  way.
+  version, device type), which you can read and edit first. The diagnostics
+  contain none of your household data; the description is whatever you type.
+  You can also tap Share or copy details to send the same text another way.
 - **On the web:** open an issue at
   [github.com/KurtLehnardt/OpenSlate/issues](https://github.com/KurtLehnardt/OpenSlate/issues).
   You need a free GitHub account. Issues are public, so do not include names,
@@ -22,7 +22,8 @@ The maintainer reads every issue and replies there.
 
 ## Common questions
 
-- **Do I need an account?** No. Everything is stored on your device.
+- **Do I need an account?** No OpenSlate account. Everything is stored on
+  your device.
 - **How do I move to a new device?** More > Security & data > Backup &
   Restore > Back up now, save the file, then Restore from backup on the new
   device. Turn on Include photos to bring photos along.

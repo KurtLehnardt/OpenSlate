@@ -14,7 +14,7 @@ https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md
 
 The same URL is the `PRIVACY_URL` constant in [`lib/constants.ts`](../lib/constants.ts), which the About screen opens. If the policy is later published on GitHub Pages, change that constant and the App Store Connect field together.
 
-Support URL: `https://github.com/KurtLehnardt/OpenSlate/issues`. The policy uses the same address as its contact, because no email address is published.
+Support URL: `https://github.com/KurtLehnardt/OpenSlate/blob/main/docs/support.md` (the support page, [`docs/support.md`](../../../docs/support.md), which lists the contact methods). The policy's own contact is the GitHub issues page, because no email address is published.
 
 ## Before each submission
 

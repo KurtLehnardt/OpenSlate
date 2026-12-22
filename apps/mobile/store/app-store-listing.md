@@ -21,7 +21,7 @@ file.
 | Promotional Text | 170 chars | **155** | see below |
 | Description | 4,000 chars | **3,969** | see below |
 | Keywords | 100 **bytes** | **96** | see below |
-| What's New | 4,000 chars | **280** | not shown for 1.0; copy for 1.0.1 below |
+| What's New | 4,000 chars | **264** | not shown for 1.0; copy for 1.0.1 below |
 | Copyright | — | — | `2026 OpenSlate` — replace with the legal entity name once one exists |
 
 Promotional text is the **only** field on this list that can be changed without
@@ -93,8 +93,8 @@ Privacy policy: https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md
 ```
 
 > **Two versions of the Labs paragraph.** The description above assumes the
-> release build offers Sign in with Kroger (option (b) of the decision rule in
-> `app-privacy.md`). If the release build does not set
+> release build offers Sign in with Kroger (any build that is not option (a)
+> of the decision rule in `app-privacy.md`). If the release build does not set
 > `EXPO_PUBLIC_KROGER_CLIENT_ID` and `EXPO_PUBLIC_KROGER_BROKER_URL` (option
 > (a)), replace the LABS paragraph with this one before pasting, because the
 > description cannot change without a new version (Guideline 2.3.1). The
@@ -135,8 +135,6 @@ stays empty for 1.0.0. Use this copy for the first update, edited to say what
 changed.
 
 ```
-First release.
-
 OpenSlate is a family calendar with month, week, day and schedule views,
 chores that earn stars, a rewards list to spend them on, shopping lists and a
 weekly meal planner. Everything is stored on your device, so it works offline,

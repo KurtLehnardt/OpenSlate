@@ -61,7 +61,8 @@ above** / **No** to proprietary or non-standard encryption.
 - Kroger test account: Apple may ask for one under Guideline 2.1. If the
   build offers Sign in with Kroger, the owner can create a separate test
   Kroger account (never a personal one) and give it in App Store Connect only,
-  in the notes there or the sign-in fields. Never put it in this repository.
+  in the Notes there (Sign-in required stays off, because the app itself has
+  no sign-in). Never put it in this repository.
 - If the release build does not set `EXPO_PUBLIC_KROGER_CLIENT_ID` and
   `EXPO_PUBLIC_KROGER_BROKER_URL` (option (a) of the decision rule in
   `app-privacy.md`), there is no Sign in with Kroger button. Replace the

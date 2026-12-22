@@ -14,7 +14,8 @@ import { join, relative, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 const ROOT = resolve(import.meta.dirname, '..')
-const DIRS = ['app', 'components', 'lib', 'hooks', 'contexts', 'modules', 'theme']
+// packages/shared is bundled into the app (70+ files import @skylite/shared), so it is scanned too.
+const DIRS = ['app', 'components', 'lib', 'hooks', 'contexts', 'modules', 'theme', '../../packages/shared/src']
 const SKIPPED = /(^|\/)(node_modules|ios\/Pods|android|dist|build)\//
 const SCRIPT = /\.(ts|tsx|js|jsx|mjs|cjs)$/
 const NATIVE = /\.(swift|m|mm)$/
@@ -84,6 +85,7 @@ describe('no in-app web browsing (App Store age rating, #216)', () => {
     expect(scripts).toContain('index.ts')
     expect(scripts).toContain('app.config.ts')
     expect(scripts.some((f) => f.startsWith('theme/'))).toBe(true)
+    expect(scripts.some((f) => f.startsWith('../../packages/shared/src/'))).toBe(true)
     expect(nativeFiles().map(relOf).some((f) => f.endsWith('.swift'))).toBe(true)
   })
 
