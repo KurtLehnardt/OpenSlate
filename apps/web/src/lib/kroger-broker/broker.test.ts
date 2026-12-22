@@ -3,6 +3,8 @@ import {
   ALLOWED_SCOPES,
   KROGER_TOKEN_URL,
   MAX_BODY_BYTES,
+  MAX_LOGGED_SCOPE_NAMES,
+  REDACTED_NAME,
   REDIRECT_URI,
   UPSTREAM_TIMEOUT_MS,
   clientKeyFrom,
@@ -10,7 +12,10 @@ import {
   rateKeyForAddress,
   createBrokerLimiter,
   handleTokenRequest,
+  answerStrings,
+  parseScopeList,
   readBodyLimited,
+  scopeShapeOf,
   type BrokerDeps,
   type BrokerLogLine,
   type BrokerRequest,
@@ -321,7 +326,17 @@ describe('B4: scope limit', () => {
     expect([...ALLOWED_SCOPES].sort()).toEqual(['cart.basic:write', 'product.compact'])
   })
 
-  it.each(['product.compact cart.basic:write', 'cart.basic:write product.compact', 'product.compact', 'cart.basic:write', ' product.compact  cart.basic:write '])(
+  it.each([
+    'product.compact cart.basic:write',
+    'cart.basic:write product.compact',
+    'product.compact',
+    'cart.basic:write',
+    ' product.compact  cart.basic:write ',
+    'product.compact,cart.basic:write',
+    'product.compact, cart.basic:write',
+    'cart.basic:write , product.compact',
+    'product.compact,cart.basic:write product.compact',
+  ])(
     'passes back a token with scope %j',
     async (scope) => {
       for (const body of [exchange, refresh]) {
@@ -340,6 +355,15 @@ describe('B4: scope limit', () => {
     ['a scope that is not a string', ['product.compact']],
     ['a null scope', null],
     ['a whitespace-only scope', '   '],
+    ['an identity scope added after a comma', 'product.compact,cart.basic:write,profile.compact'],
+    ['a leading comma', ',product.compact'],
+    ['a trailing comma', 'product.compact,'],
+    ['a doubled comma', 'product.compact,,cart.basic:write'],
+    ['a comma-only scope', ','],
+    ['a semicolon-separated scope', 'product.compact;cart.basic:write'],
+    ['a plus-separated scope', 'product.compact+cart.basic:write'],
+    ['a number scope', 7],
+    ['an object scope', { 'product.compact': true }],
   ])('refuses a 2xx answer with %s on either grant, and passes back no token', async (_name, scope) => {
     for (const body of [exchange, refresh]) {
       const { d, logs } = deps({}, upstream({ status: 200, text: answerWith(scope) }).fetchImpl)
@@ -351,12 +375,13 @@ describe('B4: scope limit', () => {
     }
   })
 
-  it('refuses a code exchange answer with no scope at all, since there is nothing to check', async () => {
+  it('passes back a code exchange answer with no scope (RFC 6749 section 5.1: a missing scope is the one requested)', async () => {
     const { d, logs } = deps({}, upstream({ status: 200, text: answerWith(undefined) }).fetchImpl)
     const res = await handleTokenRequest(req(exchange), d)
-    expect(res).toEqual({ status: 502, headers: expect.any(Object), body: { error: 'upstream_unavailable' } })
-    expect(JSON.stringify(res)).not.toContain(ACCESS)
-    expect(logs[0]).toMatchObject({ grant: 'authorization_code', outcome: 'upstream_scope', status: 502, upstreamStatus: 200 })
+    expect(res).toMatchObject({ status: 200, body: { access_token: ACCESS, refresh_token: NEW_REFRESH, expires_in: 1800 } })
+    expect(res.body).not.toHaveProperty('scope')
+    expect(logs[0]).toMatchObject({ grant: 'authorization_code', outcome: 'ok', status: 200, upstreamStatus: 200, scope: 'missing' })
+    expect(logs[0]).not.toHaveProperty('scopeShape')
   })
 
   it('passes back a refresh answer with no scope (RFC 6749 section 6: a refresh cannot widen the grant)', async () => {
@@ -364,7 +389,278 @@ describe('B4: scope limit', () => {
     const res = await handleTokenRequest(req(refresh), d)
     expect(res).toMatchObject({ status: 200, body: { access_token: ACCESS, refresh_token: NEW_REFRESH, expires_in: 1800 } })
     expect(res.body).not.toHaveProperty('scope')
-    expect(logs[0]).toMatchObject({ grant: 'refresh_token', outcome: 'ok' })
+    expect(logs[0]).toMatchObject({ grant: 'refresh_token', outcome: 'ok', scope: 'missing' })
+  })
+
+  it("says on every ok line whether Kroger's answer named a scope", async () => {
+    for (const body of [exchange, refresh]) {
+      const named = deps({}, upstream({ status: 200, text: answerWith('product.compact,cart.basic:write') }).fetchImpl)
+      await handleTokenRequest(req(body), named.d)
+      expect(named.logs[0]).toMatchObject({ outcome: 'ok', scope: 'checked' })
+      const left = deps({}, upstream({ status: 200, text: answerWith(undefined) }).fetchImpl)
+      await handleTokenRequest(req(body), left.d)
+      expect(left.logs[0]).toMatchObject({ outcome: 'ok', scope: 'missing' })
+    }
+  })
+
+  it('logs no scope field on a line that is not ok', async () => {
+    const { d, logs } = deps({}, upstream({ status: 200, text: answerWith('profile.compact') }).fetchImpl)
+    await handleTokenRequest(req(exchange), d)
+    await handleTokenRequest(req('{nope'), d)
+    for (const line of logs) expect(line).not.toHaveProperty('scope')
+  })
+})
+
+describe('B4: scope list parsing', () => {
+  it.each([
+    ['a b', ['a', 'b']],
+    ['a,b', ['a', 'b']],
+    ['a, b', ['a', 'b']],
+    ['a ,b', ['a', 'b']],
+    [' a  b ', ['a', 'b']],
+    ['a\tb\nc', ['a', 'b', 'c']],
+    ['a', ['a']],
+  ])('splits %j', (scope, names) => {
+    expect(parseScopeList(scope)).toEqual(names)
+  })
+
+  it.each(['', '   ', ',', 'a,', ',a', 'a,,b', 'a , , b', ' , '])('refuses %j as empty or malformed', (scope) => {
+    expect(parseScopeList(scope)).toBeNull()
+  })
+})
+
+describe('B7: scope shape on an upstream_scope refusal', () => {
+  const answerWith = (scope: unknown, extra: Record<string, unknown> = {}) =>
+    JSON.stringify({ access_token: ACCESS, refresh_token: NEW_REFRESH, expires_in: 1800, token_type: 'bearer', scope, ...extra })
+
+  async function refusedLog(text: string, body: object = exchange) {
+    const { d, logs } = deps({}, upstream({ status: 200, text }).fetchImpl)
+    const res = await handleTokenRequest(req(body), d)
+    expect(res).toMatchObject({ status: 502, body: { error: 'upstream_unavailable' } })
+    expect(logs).toHaveLength(1)
+    expect(logs[0].outcome).toBe('upstream_scope')
+    return logs[0]
+  }
+
+  it('logs the names, the separators and the type of a wider space-separated scope', async () => {
+    const line = await refusedLog(answerWith('product.compact cart.basic:write profile.compact'))
+    expect(Object.keys(line).sort()).toEqual(['event', 'grant', 'key', 'ms', 'outcome', 'scopeShape', 'status', 'upstreamStatus'])
+    expect(line.scopeShape).toEqual({
+      type: 'string',
+      separators: ['space'],
+      names: ['product.compact', 'cart.basic:write', 'profile.compact'],
+      redacted: [],
+      count: 3,
+    })
+  })
+
+  it('logs comma, plus and semicolon separators', async () => {
+    expect((await refusedLog(answerWith('product.compact,profile.compact'))).scopeShape).toMatchObject({ separators: ['comma'], names: ['product.compact', 'profile.compact'] })
+    expect((await refusedLog(answerWith('product.compact+cart.basic:write'))).scopeShape).toMatchObject({ separators: ['plus'], names: ['product.compact', 'cart.basic:write'] })
+    expect((await refusedLog(answerWith('product.compact;cart.basic:write'))).scopeShape).toMatchObject({ separators: ['semicolon'], names: ['product.compact', 'cart.basic:write'] })
+    expect((await refusedLog(answerWith('product.compact,\tprofile.compact|x'))).scopeShape).toMatchObject({ separators: ['tab_or_newline', 'comma', 'other'] })
+  })
+
+  it('logs the JSON type of a scope that is not a string', async () => {
+    expect((await refusedLog(answerWith(['product.compact', 'profile.compact', 3]))).scopeShape).toEqual({
+      type: 'array',
+      separators: [],
+      names: ['product.compact', 'profile.compact'],
+      redacted: [],
+      count: 2,
+    })
+    expect((await refusedLog(answerWith(null))).scopeShape).toEqual({ type: 'null', separators: [], names: [], redacted: [], count: 0 })
+    expect((await refusedLog(answerWith(42))).scopeShape).toMatchObject({ type: 'number', names: [] })
+    expect((await refusedLog(answerWith(true))).scopeShape).toMatchObject({ type: 'boolean', names: [] })
+    expect((await refusedLog(answerWith({ 'product.compact': true }))).scopeShape).toMatchObject({ type: 'object', names: [] })
+    expect((await refusedLog(answerWith(''))).scopeShape).toEqual({ type: 'string', separators: [], names: [], redacted: [], count: 0 })
+  })
+
+  it('redacts names that do not have the shape of a scope name, and caps the list', async () => {
+    const line = await refusedLog(
+      answerWith(`product.compact Profile.Compact ${'a'.repeat(25)}.b "quoted" ${'x'.repeat(64)} product2.compact a.b.c.d.e cart.basic:write:x profile.compact`)
+    )
+    expect(line.scopeShape?.names).toEqual([
+      'product.compact',
+      REDACTED_NAME,
+      REDACTED_NAME,
+      REDACTED_NAME,
+      REDACTED_NAME,
+      REDACTED_NAME,
+      REDACTED_NAME,
+      REDACTED_NAME,
+      'profile.compact',
+    ])
+    expect(line.scopeShape?.redacted.map((r) => r.reason)).toEqual(['pattern', 'pattern', 'pattern', 'pattern', 'pattern', 'pattern', 'pattern'])
+    expect(line.scopeShape?.redacted.map((r) => r.at)).toEqual([1, 2, 3, 4, 5, 6, 7])
+    const many = Array.from({ length: 40 }, (_, i) => `scope${i}.read`).join(' ')
+    const capped = await refusedLog(answerWith(many))
+    expect(capped.scopeShape?.names).toHaveLength(MAX_LOGGED_SCOPE_NAMES)
+    expect(capped.scopeShape?.count).toBe(40)
+  })
+
+  it('logs no scope shape on any other outcome', async () => {
+    const { d, logs } = deps()
+    await handleTokenRequest(req(exchange), d)
+    await handleTokenRequest(req('{nope'), d)
+    for (const line of logs) expect(line).not.toHaveProperty('scopeShape')
+  })
+
+  it('never lets a token, code, verifier, secret or any other answer value reach the log through the scope', async () => {
+    // Lowercase secrets, so they pass the name pattern and only the secret check stands between them and the log.
+    const code = 'lowercasecodevalue0123456789abcd'
+    const verifier = 'lowercase-verifier-0123456789-abcdefghijklmnopqrstuvwxyz'
+    const refreshSent = 'lowercaserefreshsent0123456789efgh'
+    const access = 'lowercaseaccess.0123456789.ijkl'
+    const newRefresh = 'lowercasenewrefresh0123456789mnop'
+    const idToken = 'lowercaseidtoken0123456789qrst'
+    const secrets = [code, verifier, refreshSent, access, newRefresh, idToken, CLIENT_ID, CLIENT_SECRET, CODE, VERIFIER, REFRESH, ACCESS, NEW_REFRESH]
+    const pieces = (s: string) => [s, s.slice(0, 12), s.slice(-12), `${s}x`]
+    const output: string[] = []
+    for (const [body, sent] of [
+      [{ grant_type: 'authorization_code', code, code_verifier: verifier }, [code, verifier]],
+      [{ grant_type: 'refresh_token', refresh_token: refreshSent }, [refreshSent]],
+      [exchange, [CODE, VERIFIER]],
+      [refresh, [REFRESH]],
+    ] as const) {
+      const leaked = [...sent, access, newRefresh, idToken, CLIENT_ID, CLIENT_SECRET, ACCESS, NEW_REFRESH].flatMap(pieces)
+      for (const scope of [`profile.compact ${leaked.join(' ')}`, leaked.join(','), leaked]) {
+        const text = JSON.stringify({ access_token: access, refresh_token: newRefresh, id_token: idToken, scope })
+        const line = await refusedLog(text, body)
+        expect(line.scopeShape?.count).toBeGreaterThan(0)
+        expect(line.scopeShape?.names.every((n) => n === 'profile.compact' || n === REDACTED_NAME)).toBe(true)
+        output.push(JSON.stringify(line))
+      }
+      // The same with Kroger's answer carrying the test's uppercase tokens.
+      const line = await refusedLog(answerWith(`profile.compact ${[ACCESS, NEW_REFRESH, ...sent].join(' ')}`), body)
+      output.push(JSON.stringify(line))
+    }
+    const all = output.join('\n')
+    for (const s of secrets) {
+      expect(all).not.toContain(s)
+      expect(all).not.toContain(s.slice(0, 12))
+      expect(all).not.toContain(s.slice(-12))
+    }
+    expect(all).toContain('profile.compact')
+  })
+
+  // The secrets below are lowercase letters and dots, shaped like scope names, so every piece of them
+  // passes the name pattern and only the secret check stands between them and the log.
+  const SHAPED = /^[a-z]{1,24}(\.[a-z]{1,24}){1,3}(:[a-z]{1,16})?$/
+  const shapedCode = 'authcodeval.lowercasepart.abcdefgh'
+  const shapedVerifier = 'verifierpartone.verifierparttwo.verifierpartsix'
+  const shapedRefreshSent = 'refreshsent.lowercasepart.ijklmnop'
+  const shapedAccess = 'accesstoken.lowercasepart.qrstuvwx'
+  const shapedNewRefresh = 'newrefresh.lowercasepart.yzabcdef'
+  const shapedId = 'idtokenvalues.nestedpart.ghijklmn'
+  const shapedArray = 'arrayvalue.insidelist.opqrstuv'
+  const shapedClientId = 'clientidvalue.lowercasepart.wxyzabcd'
+  const shapedClientSecret = 'clientsecrets.lowercasepart.efghijkl'
+  const shapedEnv = { env: { clientId: shapedClientId, clientSecret: shapedClientSecret } }
+  const shapedGrants = [
+    [{ grant_type: 'authorization_code', code: shapedCode, code_verifier: shapedVerifier }, [shapedCode, shapedVerifier]],
+    [{ grant_type: 'refresh_token', refresh_token: shapedRefreshSent }, [shapedRefreshSent]],
+  ] as const
+
+  async function shapedRefusal(answerJson: Record<string, unknown>, body: object) {
+    const { d, logs } = deps(shapedEnv, upstream({ status: 200, text: JSON.stringify(answerJson) }).fetchImpl)
+    const res = await handleTokenRequest(req(body), d)
+    expect(res).toMatchObject({ status: 502, body: { error: 'upstream_unavailable' } })
+    expect(logs).toHaveLength(1)
+    expect(logs[0].outcome).toBe('upstream_scope')
+    expect(logs[0].scopeShape?.names.every((n) => n === 'profile.compact' || n === REDACTED_NAME)).toBe(true)
+    expect(logs[0].scopeShape?.names).toContain('profile.compact')
+    return JSON.stringify(logs[0])
+  }
+
+  /** Fails when the log text holds any SECRET_OVERLAP characters in a row of a secret, in any case. */
+  function expectNoRun(logText: string, secrets: readonly string[]) {
+    const low = logText.toLowerCase()
+    for (const s of secrets) {
+      for (let i = 0; i + 8 <= s.length; i++) expect(low, `a run of ${s}`).not.toContain(s.slice(i, i + 8).toLowerCase())
+    }
+  }
+
+  it('never logs a name that only partly overlaps a secret, even when two names together rebuild it', async () => {
+    const pieces = (s: string) => [`${s.slice(1)}x`, `q${s.slice(0, 20)}`, `${s.slice(12)}q`]
+    for (const [body, sent] of shapedGrants) {
+      const secrets = [...sent, shapedAccess, shapedNewRefresh, shapedClientId, shapedClientSecret]
+      const leaked = secrets.flatMap(pieces)
+      for (const n of leaked) expect(n, 'every piece has the shape of a scope name').toMatch(SHAPED)
+      const logText = await shapedRefusal({ access_token: shapedAccess, refresh_token: shapedNewRefresh, scope: `profile.compact ${leaked.join(' ')}` }, body)
+      expectNoRun(logText, secrets)
+    }
+  })
+
+  it('never logs a value Kroger nested in an object or an array of its answer', async () => {
+    for (const [body] of shapedGrants) {
+      const nested = [shapedId, shapedArray, `${shapedId.slice(2)}x`, `q${shapedArray.slice(0, 20)}`]
+      for (const n of nested) expect(n).toMatch(SHAPED)
+      const logText = await shapedRefusal(
+        {
+          access_token: shapedAccess,
+          extra: { id_token: shapedId, deeper: [{ list: [shapedArray] }] },
+          scope: `profile.compact ${nested.join(' ')}`,
+        },
+        body
+      )
+      expectNoRun(logText, [shapedId, shapedArray])
+    }
+  })
+
+  it('never logs a secret written in another case', async () => {
+    const mixedRefresh = 'MixedCase.RefreshPart.AbcdEfgh'
+    const mixedAccess = 'UPPERACCESS.TOKENPART.QRSTUVWX'
+    for (const [body, sent] of [
+      [{ grant_type: 'refresh_token', refresh_token: mixedRefresh }, [mixedRefresh]],
+      [{ grant_type: 'authorization_code', code: shapedCode.toUpperCase(), code_verifier: shapedVerifier.toUpperCase() }, [shapedCode, shapedVerifier]],
+    ] as const) {
+      const secrets = [...sent, mixedAccess]
+      const lowered = secrets.map((s) => s.toLowerCase())
+      for (const n of lowered) expect(n).toMatch(SHAPED)
+      const logText = await shapedRefusal({ access_token: mixedAccess, scope: ['profile.compact', ...lowered] }, body)
+      expectNoRun(logText, secrets)
+    }
+  })
+
+  it('logs why each name was redacted and whether it is a known scope once normalized, and nothing else about it', async () => {
+    const shape = scopeShapeOf(
+      {
+        scope: [
+          'PRODUCT.COMPACT',
+          'product.compact%20cart.basic%3Awrite',
+          'Profile.Compact',
+          'cart.basic%3Awrite',
+          ACCESS,
+          '%ZZ.bad',
+          'accesstoken.lowercasepart.zzzz',
+          'product.compact',
+          'x'.repeat(600),
+        ],
+      },
+      [shapedAccess]
+    )
+    expect(shape.names).toEqual([REDACTED_NAME, REDACTED_NAME, REDACTED_NAME, REDACTED_NAME, REDACTED_NAME, REDACTED_NAME, REDACTED_NAME, 'product.compact', REDACTED_NAME])
+    expect(shape.redacted).toEqual([
+      { at: 0, reason: 'pattern', matchesAllowedIfNormalized: true },
+      { at: 1, reason: 'pattern', matchesAllowedIfNormalized: true },
+      { at: 2, reason: 'pattern', matchesAllowedIfNormalized: true },
+      { at: 3, reason: 'pattern', matchesAllowedIfNormalized: true },
+      { at: 4, reason: 'pattern', matchesAllowedIfNormalized: false },
+      { at: 5, reason: 'pattern', matchesAllowedIfNormalized: false },
+      { at: 6, reason: 'secret', matchesAllowedIfNormalized: false },
+      { at: 8, reason: 'pattern', matchesAllowedIfNormalized: false },
+    ])
+    for (const r of shape.redacted) expect(Object.keys(r).sort()).toEqual(['at', 'matchesAllowedIfNormalized', 'reason'])
+    // A known scope that also appears in a secret value is redacted as a secret, and still flagged as known.
+    expect(scopeShapeOf({ scope: 'profile.compact' }, ['nested profile.compact copy']).redacted).toEqual([{ at: 0, reason: 'secret', matchesAllowedIfNormalized: true }])
+  })
+
+  it('collects every string of the answer but the top-level scope, at any depth, without recursion limits', () => {
+    expect(answerStrings({ scope: 'top', a: 'one', b: { c: ['two', { d: 'three', scope: 'four' }], e: 5, f: null } }).sort()).toEqual(['four', 'one', 'three', 'two'])
+    let deep: unknown = 'bottom'
+    for (let i = 0; i < 100_000; i++) deep = [deep]
+    expect(answerStrings({ deep })).toEqual(['bottom'])
   })
 })
 
@@ -547,8 +843,8 @@ describe('B7: no secrets in logs', () => {
     const { d, logs } = deps()
     await handleTokenRequest(req(exchange), d)
     expect(logs).toHaveLength(1)
-    expect(Object.keys(logs[0]).sort()).toEqual(['event', 'grant', 'key', 'ms', 'outcome', 'status', 'upstreamStatus'])
-    expect(logs[0]).toMatchObject({ event: 'kroger_token', grant: 'authorization_code', outcome: 'ok', status: 200, upstreamStatus: 200, key: 'ip' })
+    expect(Object.keys(logs[0]).sort()).toEqual(['event', 'grant', 'key', 'ms', 'outcome', 'scope', 'status', 'upstreamStatus'])
+    expect(logs[0]).toMatchObject({ event: 'kroger_token', grant: 'authorization_code', outcome: 'ok', status: 200, upstreamStatus: 200, key: 'ip', scope: 'checked' })
   })
 
   it("logs only whether the rate limit key was the caller's own address or a shared key, never the key", async () => {

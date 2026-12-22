@@ -18,10 +18,14 @@
  *   build a URL or a header. Redirects are not followed.
  * - The answer carries only the token fields, or a fixed error word. Never Kroger's body.
  * - The log line is built from a fixed set of fields. Never a code, verifier, token, secret,
- *   header, address or body.
- * - A token answer is passed back only when its scope is a subset of ALLOWED_SCOPES, so the
- *   broker never hands out a token with more access than the iPad app asks for. A refresh answer
- *   may leave the scope out (see grantedScopeAllowed); a code exchange answer may not.
+ *   header, address or body. An `ok` line says whether Kroger's answer named a scope (`scope`:
+ *   'checked' or 'missing'). On an upstream_scope refusal the line also carries the scope's shape
+ *   (scopeShapeOf): its type, the separators seen and the scope names, each name checked against a
+ *   strict pattern and against every secret value of the request and the answer.
+ * - When Kroger's token answer names a scope, the answer is passed back only when that scope is a
+ *   subset of ALLOWED_SCOPES. An answer that leaves the scope out is accepted on both grants (see
+ *   grantedScopeAllowed); this check then bounds nothing, and what bounds the token's access is the
+ *   Kroger app's registration (Cart, Products and Locations only).
  * - It uses its own Kroger app (KROGER_BROKER_CLIENT_ID and KROGER_BROKER_CLIENT_SECRET), never
  *   the web app's, because anyone holding a refresh token for the broker's client id can redeem it
  *   here without the secret.
@@ -138,6 +142,53 @@ export interface BrokerLogLine {
   upstreamStatus: number | null
   ms: number
   key: KeyKind
+  /**
+   * Only on an `ok` line: 'checked' when Kroger's answer named a scope (and it passed the check),
+   * 'missing' when the answer left the scope out and the token was passed back unchecked.
+   */
+  scope?: 'checked' | 'missing'
+  /** Only on an upstream_scope refusal: the shape of the scope Kroger answered with, never its raw text. */
+  scopeShape?: ScopeShape
+}
+
+/** A separator seen between the scope names in Kroger's answer. */
+export type ScopeSeparator = 'space' | 'tab_or_newline' | 'comma' | 'plus' | 'semicolon' | 'other'
+
+/**
+ * Why a scope name was logged as REDACTED_NAME: it does not match SCOPE_NAME_LOGGABLE ('pattern'),
+ * or it matches but shares text with a secret value of the request or the answer ('secret').
+ */
+export type RedactionReason = 'pattern' | 'secret'
+
+/**
+ * One redacted name, described without any of its content: where it is in `names`, why it was
+ * redacted, and whether it would be a known Kroger scope (ALLOWED_SCOPES or KNOWN_WIDER_SCOPE) after
+ * lowercasing or percent-decoding, so the owner can tell an encoded or uppercase scope from a token.
+ */
+export interface ScopeRedaction {
+  at: number
+  reason: RedactionReason
+  matchesAllowedIfNormalized: boolean
+}
+
+/**
+ * The shape of the `scope` in a refused token answer, for the log. It is built only for a scope
+ * that is present (a missing scope is accepted, and the `ok` line says so). Scope names are not
+ * secrets, but the answer is not trusted, so a name is logged only when it matches
+ * SCOPE_NAME_LOGGABLE and shares no text with a secret value of the request or the answer; any other
+ * name is logged as REDACTED_NAME, with an entry in `redacted`. At most MAX_LOGGED_SCOPE_NAMES names
+ * are listed; `count` is the full number.
+ */
+export interface ScopeShape {
+  /** The JSON type of `scope`. */
+  type: 'string' | 'number' | 'boolean' | 'null' | 'array' | 'object'
+  /** Distinct separators seen in a string scope, in a fixed order. */
+  separators: ScopeSeparator[]
+  /** The names, split on whitespace, commas, plus signs and semicolons, empty ones dropped (a string or an array of strings). */
+  names: string[]
+  /** One entry for each REDACTED_NAME in `names`, in the same order. */
+  redacted: ScopeRedaction[]
+  count: number
 }
 
 export interface BrokerLimiter {
@@ -337,25 +388,185 @@ function formOf(p: Parsed): string {
   return new URLSearchParams(pairs).toString()
 }
 
-/** True when `scope` names at least one scope and every one is in ALLOWED_SCOPES. */
+/**
+ * The names in a scope list, or null when the list is empty or malformed.
+ *
+ * RFC 6749 section 3.3 separates scope names with spaces; any run of whitespace (`\s`: spaces,
+ * tabs, newlines and Unicode spaces), a comma, or a comma with whitespace around it is accepted as
+ * a separator. Whitespace around the whole list is ignored. An empty or whitespace-only list, and a list with an empty name (a leading, trailing or
+ * doubled comma), is malformed.
+ */
+export function parseScopeList(scope: string): string[] | null {
+  const trimmed = scope.trim()
+  if (trimmed === '') return null
+  const names = trimmed.split(/\s*,\s*|\s+/)
+  return names.every((n) => n !== '') ? names : null
+}
+
+/** True when `scope` is a well-formed list naming at least one scope, every one in ALLOWED_SCOPES. */
 export function scopeAllowed(scope: string | undefined): boolean {
   if (scope === undefined) return false
-  const names = scope.split(/\s+/).filter((n) => n !== '')
-  return names.length > 0 && names.every((n) => ALLOWED_SCOPES.has(n))
+  const names = parseScopeList(scope)
+  return names !== null && names.every((n) => ALLOWED_SCOPES.has(n))
 }
 
 /**
  * Whether the scope in Kroger's token answer lets the broker pass the tokens back.
  *
- * A scope that is present must be a string naming at least one scope, every one in ALLOWED_SCOPES;
- * an empty, malformed or wider scope is refused on both grants. A missing scope is accepted only on a
- * refresh: RFC 6749 section 6 does not let a refresh widen the grant, and the code exchange that
- * started it was already checked here. A code exchange answer without a scope is refused, because
- * there is then nothing to check.
+ * A scope that is present must be a string listing at least one scope (separated by whitespace
+ * and/or commas, see parseScopeList), every one in ALLOWED_SCOPES; an empty, malformed, non-string or wider
+ * scope is refused on both grants.
+ *
+ * A missing scope is accepted on both grants. RFC 6749 section 5.1 makes `scope` in a token answer
+ * optional "if identical to the scope requested by the client", and requires it when it differs, so
+ * a missing scope means the token carries what was asked for:
+ * - On the code exchange, what was asked for is the authorize URL's scope. The broker cannot set
+ *   it, but the OpenSlate app always sends KROGER_SCOPES there (`product.compact
+ *   cart.basic:write`), and the code exchange request to the broker carries no scope at all, so the
+ *   caller cannot choose one here. Someone who builds their own authorize URL with the public
+ *   client id can ask Kroger for more; what bounds that is the Kroger app's registration (Cart,
+ *   Products and Locations only, no Identity), which limits what Kroger can grant through this app
+ *   at all, not this check.
+ * - On a refresh, RFC 6749 section 6 does not let the new token be wider than the original grant.
  */
-export function grantedScopeAllowed(grant: Grant, answer: Record<string, unknown>): boolean {
-  if (!Object.prototype.hasOwnProperty.call(answer, 'scope')) return grant === 'refresh_token'
+export function grantedScopeAllowed(answer: Record<string, unknown>): boolean {
+  if (!Object.prototype.hasOwnProperty.call(answer, 'scope')) return true
   return typeof answer.scope === 'string' && scopeAllowed(answer.scope)
+}
+
+/**
+ * A scope name that may be logged as it is: the shape of a Kroger scope (`product.compact`,
+ * `cart.basic:write`), lowercase letters only, two to four dot-separated parts and an optional
+ * `:` suffix. No digits, so a token cannot pass as a name.
+ */
+const SCOPE_NAME_LOGGABLE = /^[a-z]{1,24}(\.[a-z]{1,24}){1,3}(:[a-z]{1,16})?$/
+export const REDACTED_NAME = '[redacted]'
+export const MAX_LOGGED_SCOPE_NAMES = 16
+/** A logged name that shares this many consecutive characters with a secret value is redacted. */
+export const SECRET_OVERLAP = 8
+/** The identity scope the iPad app never asks for, but the most likely one for Kroger to add. */
+export const KNOWN_WIDER_SCOPE = 'profile.compact'
+/** A redacted name longer than this is never checked against the known scopes (none is this long). */
+const MAX_NORMALIZED_NAME = 512
+
+const SEPARATORS: ReadonlyArray<[ScopeSeparator, RegExp]> = [
+  ['space', / /],
+  ['tab_or_newline', /[\t\n\r\f\v]/],
+  ['comma', /,/],
+  ['plus', /\+/],
+  ['semicolon', /;/],
+  // Anything else that cannot be part of a loggable name (other whitespace, quotes, slashes, ...).
+  ['other', /[^a-z0-9._:\- \t\n\r\f\v,+;]/i],
+]
+
+function jsonType(v: unknown): ScopeShape['type'] {
+  if (v === null) return 'null'
+  if (Array.isArray(v)) return 'array'
+  const t = typeof v
+  return t === 'string' || t === 'number' || t === 'boolean' ? t : 'object'
+}
+
+/**
+ * For each name, whether it shares text with any secret, ignoring case: the name is part of a
+ * secret, a secret is part of the name, or the two share SECRET_OVERLAP or more consecutive
+ * characters. Linear in the total length of the secrets: the name windows go into a map, and each
+ * secret is scanned once.
+ */
+function sharesSecret(names: readonly string[], secrets: readonly string[]): boolean[] {
+  const lowNames = names.map((n) => n.toLowerCase())
+  const lowSecrets = secrets.filter((s) => s !== '').map((s) => s.toLowerCase())
+  const hit = lowNames.map((n) => lowSecrets.some((s) => s.includes(n) || n.includes(s)))
+  const windows = new Map<string, number[]>()
+  lowNames.forEach((n, i) => {
+    for (let j = 0; j + SECRET_OVERLAP <= n.length; j++) {
+      const w = n.slice(j, j + SECRET_OVERLAP)
+      const list = windows.get(w)
+      if (list) list.push(i)
+      else windows.set(w, [i])
+    }
+  })
+  if (windows.size === 0) return hit
+  for (const s of lowSecrets) {
+    for (let j = 0; j + SECRET_OVERLAP <= s.length; j++) {
+      const at = windows.get(s.slice(j, j + SECRET_OVERLAP))
+      if (at) for (const i of at) hit[i] = true
+    }
+  }
+  return hit
+}
+
+/**
+ * Whether a redacted name would be a list of known Kroger scopes (ALLOWED_SCOPES or
+ * KNOWN_WIDER_SCOPE) once lowercased, or once percent-decoded and lowercased. Only this one bit
+ * is logged, never the name.
+ */
+function matchesAllowedIfNormalized(name: string): boolean {
+  if (name.length > MAX_NORMALIZED_NAME) return false
+  const candidates = [name.toLowerCase()]
+  try {
+    candidates.push(decodeURIComponent(name).toLowerCase())
+  } catch {
+    // Not valid percent-encoding: only the lowercased name is checked.
+  }
+  return candidates.some((c) => {
+    const names = parseScopeList(c)
+    return names !== null && names.every((n) => ALLOWED_SCOPES.has(n) || n === KNOWN_WIDER_SCOPE)
+  })
+}
+
+/**
+ * The shape of a `scope` that is present in a token answer, safe to log: never the raw text.
+ *
+ * `secrets` are every secret value the broker knows for this request (the code, verifier or refresh
+ * token sent, the client id and secret, and every other string in Kroger's answer, nested ones
+ * included). A name that does not match SCOPE_NAME_LOGGABLE is redacted with reason 'pattern'; a
+ * name that matches but shares text with a secret (sharesSecret) is redacted with reason 'secret'.
+ * So a token cannot reach the log through the scope even if Kroger put one there.
+ */
+export function scopeShapeOf(answer: Record<string, unknown>, secrets: readonly string[]): ScopeShape {
+  const value = answer.scope
+  let raw: string[] = []
+  let separators: ScopeSeparator[] = []
+  if (typeof value === 'string') {
+    separators = SEPARATORS.filter(([, re]) => re.test(value)).map(([name]) => name)
+    raw = value.split(/[\s,+;]+/).filter((n) => n !== '')
+  } else if (Array.isArray(value)) {
+    raw = value.filter((n): n is string => typeof n === 'string' && n !== '')
+  }
+  const listed = raw.slice(0, MAX_LOGGED_SCOPE_NAMES)
+  const fits = listed.map((n) => SCOPE_NAME_LOGGABLE.test(n))
+  const overlaps = sharesSecret(
+    listed.filter((_, i) => fits[i]),
+    secrets
+  )
+  let k = 0
+  const reasons: Array<RedactionReason | null> = fits.map((fit) => (!fit ? 'pattern' : overlaps[k++] ? 'secret' : null))
+  const redacted: ScopeRedaction[] = []
+  const names = listed.map((n, at) => {
+    const reason = reasons[at]
+    if (reason === null) return n
+    redacted.push({ at, reason, matchesAllowedIfNormalized: matchesAllowedIfNormalized(n) })
+    return REDACTED_NAME
+  })
+  return { type: jsonType(value), separators, names, redacted, count: raw.length }
+}
+
+/**
+ * Every string value in Kroger's answer other than the top-level `scope`, at any depth (inside
+ * nested objects and arrays): tokens and anything else it sent. Walked with a stack, not recursion,
+ * so a deeply nested answer cannot overflow the call stack.
+ */
+export function answerStrings(answer: Record<string, unknown>): string[] {
+  const out: string[] = []
+  const stack: unknown[] = []
+  for (const [k, v] of Object.entries(answer)) if (k !== 'scope') stack.push(v)
+  while (stack.length > 0) {
+    const v = stack.pop()
+    if (typeof v === 'string') out.push(v)
+    else if (Array.isArray(v)) for (const x of v) stack.push(x)
+    else if (v !== null && typeof v === 'object') for (const x of Object.values(v)) stack.push(x)
+  }
+  return out
 }
 
 /** The answer as a plain JSON object, or null. */
@@ -401,8 +612,11 @@ export async function handleTokenRequest(req: BrokerRequest, deps: BrokerDeps): 
   const started = deps.now()
   let grant: BrokerLogLine['grant'] = 'invalid'
   let upstreamStatus: number | null = null
-  const done = (res: BrokerResponse, outcome: Outcome): BrokerResponse => {
-    deps.log({ event: 'kroger_token', grant, outcome, status: res.status, upstreamStatus, ms: Math.max(0, deps.now() - started), key: keyKind(req.clientKey) })
+  const done = (res: BrokerResponse, outcome: Outcome, extra: Pick<BrokerLogLine, 'scope' | 'scopeShape'> = {}): BrokerResponse => {
+    const line: BrokerLogLine = { event: 'kroger_token', grant, outcome, status: res.status, upstreamStatus, ms: Math.max(0, deps.now() - started), key: keyKind(req.clientKey) }
+    if (extra.scope) line.scope = extra.scope
+    if (extra.scopeShape) line.scopeShape = extra.scopeShape
+    deps.log(line)
     return res
   }
 
@@ -467,9 +681,17 @@ export async function handleTokenRequest(req: BrokerRequest, deps: BrokerDeps): 
   if (status >= 200 && status < 300) {
     const fields = tokenFields(text)
     if (!fields) return done(answer(502, { error: 'upstream_unavailable' }), 'upstream_unreadable')
-    // A token with a scope the app never asks for (or, from a code exchange, with no scope to check) is not passed back.
-    if (!grantedScopeAllowed(parsed.grant, jsonObject(text) ?? {})) return done(answer(502, { error: 'upstream_unavailable' }), 'upstream_scope')
-    return done(answer(200, fields), 'ok')
+    // A token with a scope the app never asks for, or with an empty or malformed scope, is not passed back.
+    // An answer that cannot be read as an object is never treated as one without a scope.
+    const answerJson = jsonObject(text)
+    if (!answerJson) return done(answer(502, { error: 'upstream_unavailable' }), 'upstream_unreadable')
+    if (!grantedScopeAllowed(answerJson)) {
+      const sent = parsed.grant === 'authorization_code' ? [parsed.code, parsed.verifier] : [parsed.refreshToken]
+      const shape = scopeShapeOf(answerJson, [...sent, clientId, clientSecret, ...answerStrings(answerJson)])
+      return done(answer(502, { error: 'upstream_unavailable' }), 'upstream_scope', { scopeShape: shape })
+    }
+    const scope = Object.prototype.hasOwnProperty.call(answerJson, 'scope') ? 'checked' : 'missing'
+    return done(answer(200, fields), 'ok', { scope })
   }
   if (status === 400) {
     return upstreamError(text) === 'invalid_grant'
