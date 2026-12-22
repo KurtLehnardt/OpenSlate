@@ -12,7 +12,9 @@
  * item fails the whole batch; a delete of a missing record counted as done (the
  * module drops it); a save of a record deleted meanwhile answered unknownItem;
  * limitExceeded above a batch size, halved in order the way the native module
- * does, stopping at the first failing half; a create-only Meta save and
+ * does, stopping at the first failing half (inside the one call, or, with
+ * `separateHalves`, each half a call of its own that can fail as a whole after
+ * an earlier half saved, as the transport sends them); a create-only Meta save and
  * conditional Meta saves; changeTokenExpired on demand; share acceptance,
  * participant removal and zone deletion; per-call and per-record failure
  * injection (quotaExceeded, permissionFailure, participantMayNeedVerification,
@@ -37,6 +39,7 @@ import {
   type SyncTransport,
   type ZoneChanges,
   type ZoneRef,
+  withEarlier,
 } from '../types'
 
 type Fields = Record<string, string | number | null>
@@ -105,6 +108,14 @@ const zoneKey = (z: ZoneRef) => `${z.ownerName}/${z.zoneName}`
 export class FakeCloudKit {
   /** Items one request may carry; more answers limitExceeded and the module halves the batch. */
   itemLimit = 400
+  /**
+   * Each half of a batch halved after limitExceeded goes as a call of its own: logged in
+   * `calls`, through the hooks, the network switch and whole-call injections, as the
+   * transport sends each half as its own request. A whole-call failure of a later half
+   * throws with what the earlier halves saved (SyncTransportError.partial). The request
+   * refused as too large runs the before hook and the whole-call injections only.
+   */
+  separateHalves = false
   network = true
   /** Every call, in order (the "transport never called" spy). */
   readonly calls: FakeCall[] = []
@@ -382,28 +393,52 @@ export class FakeCloudKit {
     }
     await this.enter(call)
     const z = this.access(user, scope, ref)
+    if (this.separateHalves && ops.length > this.itemLimit) return this.halveAcrossCalls(user, scope, ref, ops)
     const result = this.modifyHalving(user, z, ops)
     await this.leave(call)
     return result
   }
 
+  /** separateHalves: the request was too large; each half goes as a call of its own. */
+  private async halveAcrossCalls(user: string, scope: Scope, ref: ZoneRef, ops: readonly BatchOp[]): Promise<ModifyResult> {
+    const mid = this.halfPoint(ops)
+    if (mid === null) return this.tooLarge(ops)
+    const first = await this.modifyAtomic(user, scope, ref, ops.slice(0, mid))
+    if (!first.ok) return first
+    let second: ModifyResult
+    try {
+      second = await this.modifyAtomic(user, scope, ref, ops.slice(mid))
+    } catch (err) {
+      throw withEarlier(err, first)
+    }
+    return { ...second, saved: [...first.saved, ...second.saved], deleted: [...first.deleted, ...second.deleted] }
+  }
+
   /**
-   * limitExceeded: the module halves in order, never splitting a group (the
-   * nearest boundary after the middle, else before it), and stops at the first
-   * failing half. A single record or a single group over the limit fails with
-   * limitExceeded, as the transport reports it (cloudkit-transport.ts splitPoint).
+   * Where the module halves a batch: in order, never splitting a group (the nearest
+   * boundary after the middle, else before it); null for a single record or a single
+   * group (cloudkit-transport.ts splitPoint).
    */
-  private modifyHalving(user: string, z: FakeZone, ops: readonly BatchOp[]): ModifyResult {
-    if (ops.length <= this.itemLimit) return this.modifyOnce(user, z, ops)
+  private halfPoint(ops: readonly BatchOp[]): number | null {
+    if (ops.length <= 1) return null
     const sameGroup = (i: number) => ops[i].group !== undefined && ops[i].group === ops[i - 1].group
     const half = Math.ceil(ops.length / 2)
-    let mid: number | null = null
-    for (let i = half; i < ops.length && mid === null; i++) if (!sameGroup(i)) mid = i
-    for (let i = half - 1; i > 0 && mid === null; i--) if (!sameGroup(i)) mid = i
-    if (ops.length === 1 || mid === null) {
-      this.stats.recordFailures += ops.length
-      return { ok: false, saved: [], deleted: [], conflicts: [], gone: [], failed: ops.map((o) => ({ name: o.name, code: 'limitExceeded' })) }
-    }
+    for (let i = half; i < ops.length; i++) if (!sameGroup(i)) return i
+    for (let i = half - 1; i > 0; i--) if (!sameGroup(i)) return i
+    return null
+  }
+
+  /** A single record or a single group over the limit fails with limitExceeded, as the transport reports it. */
+  private tooLarge(ops: readonly BatchOp[]): ModifyResult {
+    this.stats.recordFailures += ops.length
+    return { ok: false, saved: [], deleted: [], conflicts: [], gone: [], failed: ops.map((o) => ({ name: o.name, code: 'limitExceeded' })) }
+  }
+
+  /** limitExceeded: the module halves in order and stops at the first failing half. */
+  private modifyHalving(user: string, z: FakeZone, ops: readonly BatchOp[]): ModifyResult {
+    if (ops.length <= this.itemLimit) return this.modifyOnce(user, z, ops)
+    const mid = this.halfPoint(ops)
+    if (mid === null) return this.tooLarge(ops)
     const first = this.modifyHalving(user, z, ops.slice(0, mid))
     if (!first.ok) return first
     const second = this.modifyHalving(user, z, ops.slice(mid))

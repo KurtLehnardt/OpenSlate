@@ -86,7 +86,9 @@ export interface FailedRecord {
 /**
  * The result of one atomic batch (4.2). On failure, `saved` and `deleted` list
  * what halves sent before the failing one saved (limitExceeded halving), which
- * the engine acknowledges; nothing of the failing half was saved.
+ * the engine acknowledges; nothing of the failing half was saved. When a later
+ * half fails as a whole instead (it throws), the error carries those lists
+ * (SyncTransportError.partial).
  */
 export type ModifyResult =
   | { ok: true; saved: SavedRecord[]; deleted: string[] }
@@ -169,12 +171,29 @@ export type SyncErrorCode =
 export class SyncTransportError extends Error {
   readonly code: SyncErrorCode
   readonly retryAfterSeconds: number | undefined
+  /**
+   * modifyAtomic: what earlier requests of the call saved and deleted before this
+   * one failed (the halves of a batch halved after limitExceeded, 4.2). Those are
+   * in the cloud whatever the code says; the engine acknowledges them.
+   */
+  partial?: { saved: SavedRecord[]; deleted: string[] }
   constructor(code: SyncErrorCode, message?: string, retryAfterSeconds?: number) {
     super(message ?? code)
     this.name = 'SyncTransportError'
     this.code = code
     this.retryAfterSeconds = retryAfterSeconds
   }
+}
+
+/**
+ * A later request of a modifyAtomic call threw `err`: put what the earlier ones saved
+ * and deleted ahead of what the error already carries, and return it to rethrow.
+ * Anything but a SyncTransportError (a bug, a crash) is returned as it is.
+ */
+export function withEarlier(err: unknown, earlier: { saved: readonly SavedRecord[]; deleted: readonly string[] }): unknown {
+  if (!(err instanceof SyncTransportError) || (earlier.saved.length === 0 && earlier.deleted.length === 0)) return err
+  err.partial = { saved: [...earlier.saved, ...(err.partial?.saved ?? [])], deleted: [...earlier.deleted, ...(err.partial?.deleted ?? [])] }
+  return err
 }
 
 /** Per-record codes that cannot succeed on a retry: the record is held back (8.1 step 3). */
@@ -185,7 +204,12 @@ export const PERMANENT_RECORD_CODES: ReadonlySet<string> = new Set([
   'assetFileNotFound',
 ])
 
-/** Codes that only say "not now": the cycle waits at least retryAfterSeconds. */
+/**
+ * Codes that only say "not now": the cycle waits at least retryAfterSeconds. Nothing
+ * reads this set yet. The phase 3 runtime (#279) must treat `responseLost` exactly as
+ * it treats `networkUnavailable`: back off and retry, no pause, no error state beyond
+ * "not synced yet". The engine tells the two apart only for sync.inflight (8.3 rule 4).
+ */
 export const RETRYABLE_CODES: ReadonlySet<string> = new Set(['requestRateLimited', 'zoneBusy', 'serviceUnavailable', 'networkUnavailable', 'responseLost', 'internalError'])
 
 /**

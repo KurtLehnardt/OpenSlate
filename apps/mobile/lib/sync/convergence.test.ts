@@ -18,8 +18,10 @@
  * and the household joined again, or, on an owner device whose data drifted
  * while it was off, replaced with its data (Replace, often with saves CloudKit
  * refuses while it runs, and deletions it refuses for good, and turned off part
- * way). Overrides moved by a split are edited concurrently elsewhere, and dinners
- * move along chains and rotations through a free day. One device has a stricter
+ * way). Overrides moved by a split are edited concurrently elsewhere, series
+ * masters are made too large to send (held back) while the overrides of other
+ * series are edited and split, and dinners move along chains and rotations
+ * through a free day. One device has a stricter
  * validator, on list names, on rows of the natural-key tables and on half the
  * masters splits make, that is later updated.
  *
@@ -85,6 +87,7 @@ const HUGE_COLUMNS = [
   ['list_items', 'text'],
   ['meals', 'title'],
   ['recipes', 'description'],
+  ['events', 'description'],
 ] as const
 const PANTRY = ['Rice', 'rice', 'Milk', 'Eggs', 'eggs ', 'Oat milk']
 const LIST_NAMES = ['Groceries', 'Hardware', 'Party X', 'Camping', 'Gifts X']
@@ -379,6 +382,12 @@ async function randomOp(d: SimDevice, r: Rng, n: number): Promise<void> {
         break
       }
       case 28: {
+        // Now and then a series master too large to send (held back until shortened, or until
+        // edited back), while overrides of it and of other series are edited (#288, R2-1).
+        if (r.chance(0.3)) {
+          const m = await any('events', 'recurrence_rule IS NOT NULL')
+          if (m) await d.update('events', m, { description: r.chance(0.6) ? HUGE : `Notes ${n}` })
+        }
         // An edited occurrence is edited again, most often one this device holds without its
         // master (it shows as a single event there, #289).
         const o = (r.chance(0.7) ? await any('events', 'original_start IS NOT NULL AND recurrence_parent_id IS NULL') : null) ?? (await any('events', 'original_start IS NOT NULL'))
@@ -801,6 +810,8 @@ interface SeedStats {
   detached: number
   /** Saves of an override its device holds without its master (#289: sent with that master; a few seeds in a hundred). */
   detachedSaves: number
+  /** Saves of an override sent while its device held back the save of another series master in the cloud (R2-1). */
+  heldMasterOverrides: number
   cloud: FakeCloudKit['stats']
 }
 
@@ -878,6 +889,7 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     keyGroups: 0,
     detached: 0,
     detachedSaves: 0,
+    heldMasterOverrides: 0,
     cloud: ck.stats,
   }
   const off = new Set<SimDevice>()
@@ -1043,6 +1055,19 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     if (call.method === 'modifyAtomic' && syncing) {
       const held = JSON.parse((await syncing.kv('sync.detached')) ?? '{}') as Record<string, string>
       stats.detachedSaves += (call.saves ?? []).filter((n) => held[n]).length
+      const heldMasters = new Set<string>()
+      // The ordinary push only (a first upload or a Replace sends every row it can).
+      const pushing = (await uploadMode(syncing)) === null
+      for (const n of pushing ? Object.keys(JSON.parse((await syncing.kv('sync.heldBack')) ?? '{}') as Record<string, unknown>) : []) {
+        const id = n.startsWith('events:') ? n.slice('events:'.length) : null
+        const inCloud = id && (await syncing.db.get(`SELECT 1 AS x FROM sync_records WHERE table_name = 'events' AND row_id = ? AND deleted = 0`, [id]))
+        if (inCloud && (await syncing.db.get('SELECT 1 AS x FROM events WHERE id = ? AND recurrence_rule IS NOT NULL', [id]))) heldMasters.add(id)
+      }
+      for (const n of heldMasters.size > 0 ? (call.saves ?? []) : []) {
+        if (!n.startsWith('events:')) continue
+        const row = await syncing.db.get<{ recurrence_parent_id: string | null }>('SELECT recurrence_parent_id FROM events WHERE id = ?', [n.slice('events:'.length)])
+        if (row?.recurrence_parent_id && !heldMasters.has(row.recurrence_parent_id)) stats.heldMasterOverrides++
+      }
     }
     await noteReplaceFetch(call, syncing)
     await noteReplaceSaves(call, syncing)
@@ -1289,5 +1314,6 @@ describe('three devices converge after random operations, failures and interleav
     expect(total((s) => s.replaceRefusals)).toBeGreaterThan(0)
     expect(total((s) => s.keyGroups)).toBeGreaterThan(0)
     expect(total((s) => s.detached)).toBeGreaterThan(0)
+    expect(total((s) => s.heldMasterOverrides)).toBeGreaterThan(0)
   })
 })

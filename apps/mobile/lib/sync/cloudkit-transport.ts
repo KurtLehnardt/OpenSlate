@@ -12,7 +12,9 @@
  *     CloudKit answers limitExceeded for the request, the batch is halved in
  *     order, never splitting a group, and the halves are sent one after the
  *     other, stopping at the first failure; what earlier halves saved is still
- *     reported. A delete of a missing record (unknownItem) counts as done, and
+ *     reported, in the result or, when a later half fails as a whole (it throws),
+ *     on the error (SyncTransportError.partial). A delete of a missing record
+ *     (unknownItem) counts as done, and
  *     when nothing else failed the rest of the batch is sent again once. A save
  *     answered unknownItem is `gone`, serverRecordChanged is a conflict with the
  *     server's record, and batchRequestFailed (the collateral of an atomic
@@ -53,6 +55,7 @@ import {
   type SyncTransport,
   type ZoneChanges,
   type ZoneRef,
+  withEarlier,
 } from './types'
 
 /** CloudKit code names that are the engine's codes as they are. */
@@ -293,7 +296,13 @@ export class CloudKitTransport implements SyncTransport {
     }
     const first = await this.modifyHalving(zone, ops.slice(0, mid))
     if (!first.ok) return first
-    const second = await this.modifyHalving(zone, ops.slice(mid))
+    let second: ModifyResult
+    try {
+      second = await this.modifyHalving(zone, ops.slice(mid))
+    } catch (err) {
+      // The first half is saved whatever the second's error: the engine acknowledges it (8.1 step 4).
+      throw withEarlier(err, first)
+    }
     return { ...second, saved: [...first.saved, ...second.saved], deleted: [...first.deleted, ...second.deleted] }
   }
 
@@ -350,7 +359,12 @@ export class CloudKitTransport implements SyncTransport {
       // A delete of a record that is already gone counts as done (4.2): send the rest again once.
       const rest = ops.filter((o) => !(o.kind === 'delete' && missingDeletes.includes(o.name)))
       if (resend) {
-        const again = rest.length === 0 ? { ok: true as const, saved: [], deleted: [] } : await this.modifyOnce(zone, rest, false)
+        let again: ModifyResult | typeof TOO_LARGE
+        try {
+          again = rest.length === 0 ? { ok: true as const, saved: [], deleted: [] } : await this.modifyOnce(zone, rest, false)
+        } catch (err) {
+          throw withEarlier(err, { saved, deleted: [...deleted, ...missingDeletes] })
+        }
         if (again === TOO_LARGE) return TOO_LARGE
         return { ...again, saved: [...saved, ...again.saved], deleted: [...deleted, ...missingDeletes, ...again.deleted] }
       }

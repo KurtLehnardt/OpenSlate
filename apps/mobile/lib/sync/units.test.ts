@@ -238,4 +238,18 @@ describe('the push order', () => {
       'lists:l1',
     ])
   })
+
+  it("a split that keeps the old series: every pending series master's save goes with the moves, ahead of the overrides, so the old series' end lands with them (R2-2)", () => {
+    const series = (id: string) => ({ ...save('events', id), series: true })
+    const ordered = orderForPush([
+      del('events', 'X'),
+      save('events', 'O', 'N'),
+      series('S'),
+      series('N'),
+      series('T'),
+      save('events', 'plain'),
+      save('meals', 'm1'),
+    ]).map((i) => `${i.op.kind === 'save' ? '+' : '-'}${i.op.name}`)
+    expect(ordered).toEqual(['+events:N', '+events:S', '+events:T', '+events:O', '-events:X', '+meals:m1', '+events:plain'])
+  })
 })

@@ -160,13 +160,38 @@ export async function addInflight(d: Driver, sends: readonly { name: string; sta
   await kvWriteJson(d, KV_KEYS.syncInflight, inflight)
 }
 
-/** Forget the sends of these records (acknowledged, or nothing pending for them any more). */
+/**
+ * Forget every send of these records: acknowledged (the save carried the change tag this
+ * device knew, so no earlier send of it can be in the cloud any more), or nothing pending
+ * for them any more.
+ */
 export async function clearInflight(d: Driver, names: Iterable<string>): Promise<void> {
   const inflight = await readInflight(d)
   let changed = false
   for (const name of names) {
     if (!(name in inflight)) continue
     delete inflight[name]
+    changed = true
+  }
+  if (!changed) return
+  if (Object.keys(inflight).length === 0) await kvDelete(d, KV_KEYS.syncInflight)
+  else await kvWriteJson(d, KV_KEYS.syncInflight, inflight)
+}
+
+/**
+ * Forget these sends only, by record and stamp: the request certainly did not save them.
+ * Another stamp of the record stays (an earlier send whose answer never came may be in the cloud).
+ */
+export async function forgetSends(d: Driver, sends: readonly { name: string; stamp: string }[]): Promise<void> {
+  if (sends.length === 0) return
+  const inflight = await readInflight(d)
+  let changed = false
+  for (const { name, stamp } of sends) {
+    const list = inflight[name]
+    if (!list?.includes(stamp)) continue
+    const rest = list.filter((s) => s !== stamp)
+    if (rest.length > 0) inflight[name] = rest
+    else delete inflight[name]
     changed = true
   }
   if (!changed) return

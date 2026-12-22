@@ -479,6 +479,154 @@ describe('a split pushed across batches while the receiver edits the override (#
     await expectSplitEverywhere(ck, zone, [ipad, phone])
     for (const d of [ipad, phone]) expect((await d.get('events', 'O'))?.title, d.name).toBe('Soccer far field (iPad)')
   })
+
+  it("a forward split that keeps the old series, with another event deleted in the same push, one record per batch, the splitter's clock an hour behind: the old series' end goes in the group with the move (R2-2)", async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await seriesPair(ck, { phone: { engine: { batchSize: 1 } } })
+    await phone.insert('events', { id: 'X', household_id: 'h1', title: 'Dentist', start_time: '2026-12-05T09:00:00' })
+    expect((await phone.sync()).kind).toBe('ok')
+    expect((await ipad.sync()).kind).toBe('ok')
+    // N's created_at comes out older than S's: only the end of S can tell the move.
+    phone.clock = Date.parse(String((await ipad.get('events', 'S'))!.created_at)) - 60 * 60_000
+    ipad.tick(600_000)
+    await phone.insert('events', { id: 'N', household_id: 'h1', title: 'Soccer', start_time: '2026-12-09T17:00:00', end_time: '2026-12-09T18:00:00', recurrence_rule: 'FREQ=WEEKLY' })
+    await phone.update('events', 'O', { recurrence_parent_id: 'N' })
+    await phone.update('events', 'S', { recurrence_rule: 'FREQ=WEEKLY;UNTIL=20261208T235959Z' })
+    await phone.remove('events', 'X')
+    // The iPad's concurrent edit of the override wins on stamps; it syncs after the phone's first batch.
+    ipad.tick(2 * 60 * 60_000)
+    await ipad.update('events', 'O', { title: 'Soccer far field (iPad)' })
+    let raced = false
+    ck.onAfter(async (call) => {
+      if (raced || call.method !== 'modifyAtomic' || call.user !== 'parent2') return
+      raced = true
+      expect((await ipad.sync()).kind).toBe('ok')
+    })
+    const from = ck.calls.length
+    expect((await phone.sync()).kind).toBe('ok')
+    ck.onAfter(null)
+    expect(sentNames(ck, 'parent2', from)[0]).toEqual(['events:N', 'events:S', 'events:O', 'events:X'])
+    await syncUntilQuiet([ipad, phone])
+    await syncUntilQuiet([phone, ipad])
+    for (const d of [ipad, phone]) {
+      expect(await events(d), d.name).toEqual(['N<-', 'O<N', 'S<-'])
+      expect((await d.get('events', 'O'))?.title, d.name).toBe('Soccer far field (iPad)')
+    }
+    expect((ck.rows(zone)['events:O'] as { recurrence_parent_id: string }).recurrence_parent_id).toBe('N')
+  })
+})
+
+describe('a held-back series master keeps back only the override saves it may concern (#288, R2-1)', () => {
+  /** S with its override O (seriesPair), and another weekly series T with its override P, on both devices. */
+  async function twoSeries(ck: FakeCloudKit) {
+    const pair = await seriesPair(ck)
+    await pair.phone.insert('events', { id: 'T', household_id: 'h1', title: 'Piano', start_time: '2026-12-03T17:00:00', end_time: '2026-12-03T18:00:00', recurrence_rule: 'FREQ=WEEKLY' })
+    await pair.phone.insert('events', {
+      id: 'P',
+      household_id: 'h1',
+      title: 'Piano moved',
+      start_time: '2026-12-10T18:00:00',
+      end_time: '2026-12-10T19:00:00',
+      recurrence_parent_id: 'T',
+      original_start: '2026-12-10T17:00:00',
+    })
+    expect((await pair.phone.sync()).kind).toBe('ok')
+    expect((await pair.ipad.sync()).kind).toBe('ok')
+    return pair
+  }
+  const status = async (d: SimDevice) => JSON.parse((await d.kv('sync.status'))!) as Record<string, unknown>
+  const heldBack = async (d: SimDevice) => Object.keys(JSON.parse((await d.kv('sync.heldBack')) ?? '{}'))
+
+  for (const how of ['too large', 'refused by CloudKit'] as const) {
+    it(`S held back (${how}): an edit of the override of another series reaches the other device; an edit of S's own override waits with S`, async () => {
+      const ck = new FakeCloudKit()
+      const { ipad, phone } = await twoSeries(ck)
+      phone.tick(60_000)
+      if (how === 'too large') await phone.update('events', 'S', { description: 'x'.repeat(1_050_000) })
+      else {
+        await phone.update('events', 'S', { title: 'Soccer!' })
+        ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'events:S', op: 'save', user: 'parent2', times: 1_000_000 })
+      }
+      expect((await phone.sync()).kind).toBe('ok')
+      expect(await heldBack(phone)).toEqual(['events:S'])
+      phone.tick(60_000)
+      await phone.update('events', 'P', { title: 'Piano at the hall (phone)' })
+      await phone.update('events', 'O', { title: 'Soccer at the near field (phone)' })
+      for (let i = 0; i < 3; i++) {
+        phone.tick(60_000)
+        expect((await phone.sync()).kind).toBe('ok')
+      }
+      expect(await status(phone)).toMatchObject({ heldBack: 1, savesWaiting: 1 })
+      expect((await phone.changeLog()).map((e) => e.row_id)).toEqual(['S', 'O'])
+      expect((await ipad.sync()).kind).toBe('ok')
+      expect((await ipad.get('events', 'P'))?.title).toBe('Piano at the hall (phone)')
+      expect((await ipad.get('events', 'O'))?.title).toBe('Soccer at the far field')
+      // Once S goes (after the update, or shortened), its override follows.
+      ck.clearInjections()
+      if (how === 'too large') await phone.update('events', 'S', { description: 'Bring water' })
+      phone.remake({ build: '2' })
+      await syncUntilQuiet([phone, ipad])
+      expect((await ipad.get('events', 'O'))?.title).toBe('Soccer at the near field (phone)')
+      expect(await phone.changeLog()).toEqual([])
+    })
+  }
+
+  it("a split of a held-back series, pushed again and again before the update while the receiver edits the override, the splitter's clock far behind: the new master and the move wait with the old series' end, so the edit does not take the override back", async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await seriesPair(ck)
+    // N's created_at comes out older than S's: only the end of S can tell the move.
+    phone.clock -= 30 * 60_000
+    await phone.insert('events', { id: 'N', household_id: 'h1', title: 'Soccer', start_time: '2026-12-09T17:00:00', end_time: '2026-12-09T18:00:00', recurrence_rule: 'FREQ=WEEKLY' })
+    await phone.update('events', 'O', { recurrence_parent_id: 'N' })
+    await phone.update('events', 'S', { recurrence_rule: 'FREQ=WEEKLY;UNTIL=20261208T235959Z' })
+    ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'events:S', op: 'save', user: 'parent2', times: 1_000_000 })
+    ipad.tick(60_000)
+    await ipad.update('events', 'O', { title: 'Soccer far field (iPad)' })
+    for (let i = 0; i < 3; i++) {
+      expect((await phone.sync()).kind).toBe('ok')
+      phone.tick(60_000)
+    }
+    expect(await heldBack(phone)).toEqual(['events:S'])
+    expect(await status(phone)).toMatchObject({ heldBack: 1, savesWaiting: 2 })
+    // Nothing of the split is in the cloud: another device keeps the series as it was.
+    expect(ck.rowNames(zone)).not.toContain('events:N')
+    expect((ck.rows(zone)['events:O'] as { recurrence_parent_id: string }).recurrence_parent_id).toBe('S')
+    expect((await ipad.sync()).kind).toBe('ok')
+    expect(await events(ipad)).toEqual(['O<S', 'S<-'])
+    // CloudKit takes S after an app update: the end, the new master and the move go together, and the move survives the edit.
+    ck.clearInjections()
+    phone.remake({ build: '2' })
+    await syncUntilQuiet([phone, ipad])
+    await syncUntilQuiet([ipad, phone])
+    for (const d of [ipad, phone]) {
+      expect(await events(d), d.name).toEqual(['N<-', 'O<N', 'S<-'])
+      expect((await d.get('events', 'O'))?.title, d.name).toBe('Soccer far field (iPad)')
+    }
+  })
+
+  it("a split while another series is held back waits whole: the other device keeps the series as it was, not its end without the new series; all of it goes once the held-back series does", async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await twoSeries(ck)
+    phone.tick(60_000)
+    await phone.update('events', 'T', { description: 'x'.repeat(1_050_000) })
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(await heldBack(phone)).toEqual(['events:T'])
+    phone.tick(60_000)
+    await phone.insert('events', { id: 'N', household_id: 'h1', title: 'Soccer', start_time: '2026-12-09T17:00:00', end_time: '2026-12-09T18:00:00', recurrence_rule: 'FREQ=WEEKLY' })
+    await phone.update('events', 'O', { recurrence_parent_id: 'N' })
+    await phone.update('events', 'S', { recurrence_rule: 'FREQ=WEEKLY;UNTIL=20261208T235959Z' })
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(await status(phone)).toMatchObject({ heldBack: 1, savesWaiting: 3 })
+    expect(ck.rowNames(zone)).not.toContain('events:N')
+    expect((ck.rows(zone)['events:S'] as { recurrence_rule: string }).recurrence_rule).toBe('FREQ=WEEKLY')
+    expect((await ipad.sync()).kind).toBe('ok')
+    expect(await events(ipad)).toEqual(['O<S', 'P<T', 'S<-', 'T<-'])
+    phone.tick(60_000)
+    await phone.update('events', 'T', { description: 'Bring the music' })
+    await syncUntilQuiet([phone, ipad])
+    for (const d of [ipad, phone]) expect(await events(d), d.name).toEqual(['N<-', 'O<N', 'P<T', 'S<-', 'T<-'])
+    expect(await phone.changeLog()).toEqual([])
+  })
 })
 
 describe('a push conflict pulled first, the pull bringing a newer state of the record (#288, round 1)', () => {

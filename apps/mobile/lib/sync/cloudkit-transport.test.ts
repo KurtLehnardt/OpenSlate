@@ -486,6 +486,37 @@ describe('modifyAtomic: halving after limitExceeded', () => {
     expect(modifyCalls.slice(1).flatMap(names)).not.toContain('tasks:r6')
   })
 
+  it('a later half that fails as a whole throws with what the earlier halves saved and deleted, however deep the halving (R2-3)', async () => {
+    const { native, modifyCalls } = nativeModule({
+      modifyAtomic: modifyWith((s, d) => {
+        if (s.length + d.length > 2) return err('limitExceeded')
+        return s.some((x) => x.name === 'tasks:r6') ? err('zoneBusy', { retryAfterSeconds: 5 }) : savedAll(s, d)
+      }),
+    })
+    const e = await thrown(new CloudKitTransport(native, 'private').modifyAtomic(ZONE, [del(1), save(2), save(3), save(4), save(5), save(6)]))
+    expect(e.code).toBe('zoneBusy')
+    expect(e.retryAfterSeconds).toBe(5)
+    expect(e.partial?.saved.map((x) => x.name)).toEqual(['tasks:r2', 'tasks:r3', 'tasks:r4', 'tasks:r5'])
+    expect(e.partial?.deleted).toEqual(['tasks:d1'])
+    expect(modifyCalls.at(-1)?.saves.map((x) => x.name)).toEqual(['tasks:r6'])
+  })
+
+  it('a first half that fails as a whole throws with nothing saved', async () => {
+    const { native } = nativeModule({ modifyAtomic: modifyWith((s, d) => (s.length + d.length > 2 ? err('limitExceeded') : err('networkFailure'))) })
+    const e = await thrown(new CloudKitTransport(native, 'private').modifyAtomic(ZONE, [save(1), save(2), save(3)]))
+    expect(e.code).toBe('responseLost')
+    expect(e.partial).toBeUndefined()
+  })
+
+  it('a resend after deletes of records already gone that fails as a whole still reports those deletes as done', async () => {
+    const { native } = nativeModule({
+      modifyAtomic: modifyWith((s, d, call) => (call === 0 ? failedBatch(s, d, { 'tasks:d1': { code: 'unknownItem' } }) : err('zoneBusy'))),
+    })
+    const e = await thrown(new CloudKitTransport(native, 'private').modifyAtomic(ZONE, [del(1), save(2)]))
+    expect(e.code).toBe('zoneBusy')
+    expect(e.partial).toEqual({ saved: [], deleted: ['tasks:d1'] })
+  })
+
   it('treats limitExceeded on every failing item of a batch as a request that was too large', async () => {
     const { native, modifyCalls } = nativeModule({
       modifyAtomic: modifyWith((s, d) => (s.length > 1 ? failedBatch(s, d, Object.fromEntries(s.map((x) => [x.name, { code: 'limitExceeded' }]))) : savedAll(s, d))),
@@ -716,6 +747,28 @@ describe('the sync engine over the CloudKit transport', () => {
     expect(sent.flat().sort()).toEqual(['list_items:li1', ...Array.from({ length: 9 }, (_, i) => `list_items:n${i}`)].sort())
     expect((await ipad.sync()).kind).toBe('ok')
     expect((await ipad.all('list_items')).map((r) => r.id)).toEqual(Array.from({ length: 9 }, (_, i) => `n${i}`))
+  })
+
+  it('a halved push whose second half CloudKit refuses as a whole: the first half is acknowledged from the error, only the rest is sent again (R2-3)', async () => {
+    const ck = new NativeBackedCloudKit()
+    const { ipad, phone, zone } = await makePair(ck)
+    ck.requestLimit = 2
+    for (const id of ['n1', 'n2', 'n3', 'n4']) await phone.insert('list_items', { id, list_id: 'l1', text: id })
+    let halves = 0
+    ck.onAfter(async (c) => {
+      if (c.user === 'parent2' && c.method === 'modifyAtomic' && ++halves === 1) ck.inject({ method: 'modifyAtomic', code: 'serviceUnavailable', user: 'parent2', retryAfterSeconds: 7 })
+    })
+    expect(await phone.sync()).toEqual({ kind: 'error', code: 'serviceUnavailable', retryAfterSeconds: 7 })
+    ck.onAfter(null)
+    expect(ck.rowNames(zone)).toEqual(expect.arrayContaining(['list_items:n1', 'list_items:n2']))
+    expect((await phone.changeLog()).map((e) => e.row_id)).toEqual(['n3', 'n4'])
+    expect(await phone.kv('sync.inflight')).toBeNull()
+    const from = ck.calls.length
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(sentNames(ck, 'parent2', from)).toEqual([['list_items:n3', 'list_items:n4']])
+    expect(ck.stats.serverRecordChanged).toBe(0)
+    expect((await ipad.sync()).kind).toBe('ok')
+    expect((await ipad.all('list_items')).map((r) => r.id)).toEqual(['li1', 'n1', 'n2', 'n3', 'n4'])
   })
 
   it('a record CloudKit refuses for good is held back and the rest pushes in the same cycle', async () => {
