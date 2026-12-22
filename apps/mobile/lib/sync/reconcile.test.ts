@@ -128,4 +128,31 @@ describe('change token expired', () => {
     for (const d of [ipad, phone]) expect((await d.all('meals')).map((m) => m.id), d.name).toEqual(['mY'])
     expect(ck.rowNames(zone).filter((n) => n.startsWith('meals:'))).toEqual(['meals:mY'])
   })
+
+  it('a save that never left the device (no network) and a full fetch: the row is not taken for one deleted elsewhere; a dinner created later keeps its day, a pantry item still folds with its fields (F4)', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck)
+    phone.tick(60_000)
+    await phone.insert('meals', { id: 'mP', household_id: 'h1', date: '2026-12-08', meal_type: 'dinner', title: 'Phone dinner' })
+    await phone.insert('pantry_items', { id: 'pP', household_id: 'h1', name: 'Milk', quantity: '2', unit: 'gal', expires_on: '2026-12-20', name_key: 'milk' })
+    ck.inject({ method: 'modifyAtomic', code: 'networkUnavailable', user: 'parent2' })
+    expect(await phone.sync()).toEqual({ kind: 'error', code: 'networkUnavailable' })
+    expect(await phone.kv('sync.inflight')).toBeNull()
+    // Meanwhile the iPad plans a dinner on that day (its clock behind: created before the phone's) and adds milk.
+    ipad.clock -= 60 * 60_000
+    await ipad.insert('meals', { id: 'mJ', household_id: 'h1', date: '2026-12-08', meal_type: 'dinner', title: 'iPad dinner' })
+    await ipad.insert('pantry_items', { id: 'pI', household_id: 'h1', name: 'Milk', quantity: '1', name_key: 'milk' })
+    expect((await ipad.sync()).kind).toBe('ok')
+    ck.expireTokens(zone)
+    expect((await phone.sync()).kind).toBe('ok')
+    await syncUntilQuiet([phone, ipad])
+    for (const d of [ipad, phone]) {
+      // The dinner created last wins the day (8.5), as it would without the full fetch.
+      expect((await d.all('meals')).map((m) => m.id), d.name).toEqual(['mP'])
+      // One milk, folded with what the phone's held (its expiry), not dropped.
+      const milk = await d.all('pantry_items')
+      expect(milk.length, d.name).toBe(1)
+      expect(milk[0].expires_on, d.name).toBe('2026-12-20')
+    }
+  })
 })

@@ -28,7 +28,8 @@
  *     same data, every quarantine is empty and every reference holds;
  *   - the cloud holds exactly the household, record by record and content by
  *     content;
- *   - every override is under a master a person gave it;
+ *   - every override is under the last master a person gave it (or one a
+ *     concurrent move, a Replace or a join that dropped an unsent move gave it);
  *   - nothing was lost: every row ever created is still there, unless a person
  *     deleted it (or a parent it cascades from), a join replaced it before it
  *     ever reached iCloud, a Replace deleted it (it was in the zone when the
@@ -335,22 +336,32 @@ async function randomOp(d: SimDevice, r: Rng, n: number): Promise<void> {
         break
       }
       case 25: {
-        // "This and following" (lib/event-series.ts): a new master takes the overrides from the cut on, and
-        // the old master is deleted (nothing of it before the cut) or ends before the cut.
+        // "This and following" (lib/event-series.ts). Forward: a cut after the series' start; the new
+        // master starts there and takes the overrides from the cut on, and the old series ends the day
+        // before (UNTIL) or is deleted. Backward: the occurrence moved before the series' start; the new
+        // series starts there and takes every override, its original start shifted the same, and the
+        // old series, with nothing left before the cut, is deleted.
         const master = await any('events', 'recurrence_rule IS NOT NULL')
         if (!master) break
-        // As the app does: a cut after the series' start (a cut at its start edits the whole series).
         const start = (await d.db.get<{ start_time: string }>('SELECT start_time FROM events WHERE id = ?', [master]))!.start_time
         const cuts = ['2026-12-09T17:00:00', '2026-12-16T17:00:00'].filter((x) => x > start)
-        if (cuts.length === 0) break
-        const cut = r.pick(cuts)
         const split = id('sn')
+        const shift = (wall: string, days: number) => new Date(Date.parse(`${wall}Z`) + days * 86_400_000).toISOString().slice(0, 19)
+        if (cuts.length === 0 || r.chance(0.3)) {
+          await d.insert('events', { id: split, household_id: hh, title: `Split ${n}`, start_time: shift(start, -2), recurrence_rule: 'FREQ=WEEKLY' })
+          for (const o of await d.db.all<{ id: string; original_start: string }>('SELECT id, original_start FROM events WHERE recurrence_parent_id = ? ORDER BY id', [master])) {
+            await d.update('events', o.id, { recurrence_parent_id: split, original_start: shift(o.original_start, -2) })
+          }
+          await d.remove('events', master)
+          break
+        }
+        const cut = r.pick(cuts)
         await d.insert('events', { id: split, household_id: hh, title: `Split ${n}`, start_time: cut, recurrence_rule: 'FREQ=WEEKLY' })
         for (const o of await d.db.all<{ id: string }>('SELECT id FROM events WHERE recurrence_parent_id = ? AND original_start >= ? ORDER BY id', [master, cut])) {
           await d.update('events', o.id, { recurrence_parent_id: split })
         }
         if (r.chance(0.6)) await d.remove('events', master)
-        else await d.update('events', master, { recurrence_rule: 'FREQ=WEEKLY;UNTIL=20261208T235959Z' })
+        else await d.update('events', master, { recurrence_rule: `FREQ=WEEKLY;UNTIL=${shift(cut, -1).slice(0, 10).replace(/-/g, '')}T235959Z` })
         break
       }
       case 27: {
@@ -467,7 +478,11 @@ class Ledger {
    * under its old parent (#288).
    */
   readonly movedAway = new Map<string, Map<string, Set<string>>>()
-  /** Per override, every master a person gave it (an override's master is never cleared by a person in this test). */
+  /**
+   * Per override, the last master a person gave it, with those of moves made concurrently
+   * (without the last version) and of versions a Replace saved (an override's master is never
+   * cleared by a person in this test).
+   */
   readonly masters = new Map<string, Set<string | null>>()
   readonly discarded = new Set<string>()
   /**
@@ -565,7 +580,9 @@ class Ledger {
       const row = after.get(n)
       const was = before.get(n)
       if (row && n.startsWith('events:') && row.original_start !== null && (!was || was.recurrence_parent_id !== row.recurrence_parent_id)) {
-        this.masters.set(n, (this.masters.get(n) ?? new Set<string | null>()).add((row.recurrence_parent_id as string | null) ?? null))
+        // The last master a person gave it; a move made without the last version competes with the earlier ones.
+        const given = was && this.contested.has(n) ? (this.masters.get(n) ?? new Set<string | null>()) : new Set<string | null>()
+        this.masters.set(n, given.add((row.recurrence_parent_id as string | null) ?? null))
       }
     }
   }
@@ -601,10 +618,23 @@ class Ledger {
   async rejoin(d: SimDevice): Promise<void> {
     await this.noteUnsent(d)
     const before = new Set((await syncedRows(d)).keys())
+    const unsentNames = new Set((await d.changeLog()).map((e) => `${e.table_name}:${e.row_id}`))
     const res = await d.engine.join(ownerZone('owner'))
     if (res.kind !== 'joined') throw new Error(`rejoin ${d.name}: ${JSON.stringify(res)}`)
-    const after = new Set((await syncedRows(d)).keys())
+    const rowsAfter = await syncedRows(d)
+    const after = new Set(rowsAfter.keys())
+    // A move of an override this device had not sent is dropped by the join: the master the
+    // household has stands.
+    for (const n of unsentNames) {
+      if (!this.masters.has(n)) continue
+      // As joined: the row, or the version it holds in quarantine (a stricter build).
+      const held = await d.db.get<{ data: string }>('SELECT data FROM sync_quarantine WHERE record_name = ?', [n])
+      const row = rowsAfter.get(n) ?? (held ? (JSON.parse(held.data) as Record<string, unknown>) : undefined)
+      if (row) this.masters.get(n)!.add((row.recurrence_parent_id as string | null) ?? null)
+    }
     for (const n of before) if (!after.has(n) && !this.everInCloud.has(n)) this.discarded.add(n)
+    // Rows the join did not write because their parent is gone from the zone (the orphan rule, #291).
+    await this.noteDeletions(d, [...before].filter((n) => !after.has(n)))
     for (const n of after) {
       if (!before.has(n)) this.deletedBy.get(n)?.delete(d.name)
       // Back in the household: a later loss of it needs an account of its own.
@@ -640,7 +670,7 @@ class Ledger {
     for (const n of names) {
       if (this.deletedWithParent.has(n) || !this.created.has(n)) continue
       const replaced = this.replaceParents.get(n) ?? new Set<string>()
-      for (const p of [...this.created.get(n)!, ...replaced]) {
+      for (const p of [...this.created.get(n)!, ...replaced, ...(this.movedAway.get(n)?.keys() ?? [])]) {
         if ((replaced.has(p) || !this.outlives(n, p)) && (await this.deletedFor(d, p, new Set()))) {
           this.deletedWithParent.add(n)
           break
@@ -649,9 +679,12 @@ class Ledger {
     }
   }
 
-  /** Whether `p` is deleted on `d` for a reason the ledger accounts for. */
+  /**
+   * Whether `p` is deleted on `d` (or gone from the household: a full fetch takes a parent
+   * missing from the zone for deleted, 8.4) for a reason the ledger accounts for.
+   */
   private async deletedFor(d: SimDevice, p: string, seen: Set<string>): Promise<boolean> {
-    if (seen.has(p) || !(await deletedOn(d, p))) return false
+    if (seen.has(p) || !((await deletedOn(d, p)) || !this.inZone(p))) return false
     seen.add(p)
     if ((this.deletedBy.get(p)?.size ?? 0) > 0 || this.lostTo.has(p) || this.replacedAway.has(p) || this.discarded.has(p) || this.deletedWithParent.has(p)) return true
     const replaced = this.replaceParents.get(p) ?? new Set<string>()
@@ -668,7 +701,7 @@ class Ledger {
     return !!movers && !!deleters && deleters.size > 0 && [...deleters].every((x) => movers.has(x))
   }
 
-  /** Overrides whose master is none a person gave them (#289: a master adjusted for a move, then pushed). */
+  /** Overrides whose master is not the last a person gave them (#289: a stale or cleared master pushed). */
   wrongMasters(rows: ReadonlyMap<string, Record<string, unknown>>): string[] {
     const out: string[] = []
     for (const [n, row] of rows) {
@@ -691,8 +724,10 @@ class Ledger {
       for (const [n, parents] of this.created) {
         if (ok.has(n)) continue
         // A version a Replace saved goes with its parent even when a person had moved the row away (see noteReplaceSaves).
+        // A parent a person moved it away from still takes it when someone else deleted that parent
+        // concurrently (delete wins, 8.4).
         const viaParent =
-          parents.some((p) => !present.has(p) && ok.has(p) && !this.outlives(n, p)) ||
+          [...parents, ...(this.movedAway.get(n)?.keys() ?? [])].some((p) => !present.has(p) && ok.has(p) && !this.outlives(n, p)) ||
           [...(this.replaceParents.get(n) ?? [])].some((p) => !present.has(p) && ok.has(p))
         const viaFold = [...(this.lostTo.get(n) ?? [])].some((w) => ok.has(w))
         if (viaParent || viaFold) {
@@ -971,6 +1006,8 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     const inZone = new Set(ck.rowNames(zone))
     for (const [n, row] of local) {
       ledger.syncWrote.add(n)
+      // The master it writes, now or later (a held-back override goes with the push).
+      if (n.startsWith('events:') && row.original_start !== null && ledger.masters.has(n)) ledger.masters.get(n)!.add((row.recurrence_parent_id as string | null) ?? null)
       const back = !inZone.has(n) && ledger.everInCloud.has(n)
       if (back || (ledger.lastContent.has(n) && ledger.lastContent.get(n) !== JSON.stringify(row))) ledger.contested.add(n)
     }
@@ -991,6 +1028,8 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
       if (typeof data !== 'string') continue
       // Saved again by a Replace: back in the household (N2, #287 round 2).
       ledger.deletedWithParent.delete(n)
+      const saved = JSON.parse(data) as Record<string, unknown>
+      if (n.startsWith('events:') && saved.original_start !== null && ledger.masters.has(n)) ledger.masters.get(n)!.add((saved.recurrence_parent_id as string | null) ?? null)
       const set = ledger.replaceParents.get(n) ?? new Set<string>()
       for (const parent of await cascadeParents(d, n.slice(0, n.indexOf(':')), JSON.parse(data) as Record<string, unknown>)) set.add(parent)
       ledger.replaceParents.set(n, set)
@@ -1159,7 +1198,7 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   expect(ck.rows(zone), `seed ${seed}: cloud records`).toEqual(Object.fromEntries(local))
   // Nothing was lost.
   expect(ledger.unaccounted(new Set(local.keys())), `seed ${seed}: rows lost (${ledger.oneDevice.join('; ')})`).toEqual([])
-  expect(ledger.wrongMasters(local), `seed ${seed}: overrides under a master nobody gave them`).toEqual([])
+  expect(ledger.wrongMasters(local), `seed ${seed}: overrides not under the last master a person gave them`).toEqual([])
   stats.folds = ledger.folds
   for (const d of devices) d.db.close()
   return stats

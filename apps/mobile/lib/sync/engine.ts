@@ -68,6 +68,7 @@ import {
   type UploadMarker,
 } from './state'
 import {
+  NOTHING_SAVED_CODES,
   PERMANENT_RECORD_CODES,
   RECORD_TYPES,
   SyncTransportError,
@@ -642,8 +643,8 @@ export class SyncEngine {
 
   /**
    * Collect the pending changes up to `high` as ordered batch items (8.1 steps 1
-   * to 3). `ungrouped`: natural-key tables whose key-holding saves CloudKit refused
-   * as one request in this push; they go by id (#292).
+   * to 3). `ungrouped`: groups CloudKit refused as one request in this push; their
+   * items go one by one, in order (#288, #292).
    */
   private async plan(ctx: Ctx, high: number, ungrouped: ReadonlySet<string> = new Set()): Promise<PushItem[]> {
     const deviceId = await this.deviceId()
@@ -677,13 +678,18 @@ export class SyncEngine {
     const notSentInCloud = new Set<string>()
     /** Natural-key tables whose saves that hold a key all wait. */
     const keysWait = new Set<string>()
-    const hold = (name: string, table: string, live: boolean) => {
+    /** A series master in the cloud whose save is not sent: the saves of overrides wait (#288). */
+    let masterHeld = false
+    const hold = (name: string, table: string, live: boolean, master = false) => {
       if (!live) notSent.add(name)
       else {
         notSentInCloud.add(table)
         if (NATURAL_KEY_TABLES.has(table)) keysWait.add(table)
+        if (master) masterHeld = true
       }
     }
+    const isMaster = async (table: string, id: string) =>
+      table === 'events' && !!(await this.db.get(`SELECT 1 AS x FROM events WHERE id = ? AND recurrence_rule IS NOT NULL`, [id]))
     const saves = new Map<string, { parents: string[]; live: boolean; holdsKey: boolean }>()
     for (const e of entries) {
       const name = recordName(e.table_name, e.row_id)
@@ -693,7 +699,7 @@ export class SyncEngine {
       )
       const live = !!known && known.deleted === 0
       if (heldBack[name] && !stale.has(name)) {
-        hold(name, e.table_name, live)
+        hold(name, e.table_name, live, await isMaster(e.table_name, e.row_id))
         continue
       }
       let row = e.op === 'D' ? null : await this.db.get<BackupRow>(`SELECT * FROM "${e.table_name}" WHERE id = ?`, [e.row_id])
@@ -726,7 +732,7 @@ export class SyncEngine {
       const reason = holdBackReason(name, fields)
       if (reason) {
         toHold.push({ item, code: reason })
-        hold(name, e.table_name, live)
+        hold(name, e.table_name, live, e.table_name === 'events' && row.recurrence_rule !== null)
       } else {
         items.push(item)
         saves.set(name, { parents: await this.parentsOf(e.table_name, row), live, holdsKey })
@@ -747,7 +753,12 @@ export class SyncEngine {
     //    row deleted here (the held-back change is that update, or a move). The push
     //    cannot tell which row (the log keeps no row data), so the whole table waits,
     //    and so do the deletions of the tables those rows reference.
-    const ordered = orderForPush(items)
+    //  - Every save of an override while a series master in the cloud is held back: the
+    //    held-back change may be the end of the series (UNTIL or COUNT) that a split
+    //    moved them off, which other devices need to tell the move from a concurrent
+    //    edit (8.3, a move survives).
+    let moves: readonly PushItem[] = []
+    const ordered = orderForPush(items, (run) => (moves = run))
     const deleting = new Set(ordered.filter((i) => i.op.kind === 'delete').map((i) => i.table))
     const waiting = new Set<string>()
     let keep = new Set<string>()
@@ -756,7 +767,7 @@ export class SyncEngine {
       for (const item of ordered) {
         const save = saves.get(item.name)
         if (item.op.kind !== 'save' || !save || waiting.has(item.name)) continue
-        if (!(save.holdsKey && keysWait.has(item.table)) && !save.parents.some((p) => notSent.has(p))) continue
+        if (!(save.holdsKey && keysWait.has(item.table)) && !save.parents.some((p) => notSent.has(p)) && !(masterHeld && item.child)) continue
         waiting.add(item.name)
         hold(item.name, item.table, save.live)
         changed = true
@@ -769,12 +780,28 @@ export class SyncEngine {
       }
     }
     const out = ordered.filter((item) => !waiting.has(item.name) && !(item.op.kind === 'delete' && keep.has(item.table)))
+    // A series split's moves and the old master's deletion (8.1 step 2, #288): the pending
+    // override saves, their pending masters and the deletions sent with them go as one
+    // atomic group when they fit in one request, so no device receives a move without the
+    // deletion of the master it left (or the deletion without the move).
+    const inMoves = new Set(moves)
+    const at = out.flatMap((item, i) => (inMoves.has(item) ? [i] : []))
+    if (
+      !ungrouped.has('moves') &&
+      at.length >= 2 &&
+      at.length <= this.maxGroup &&
+      at[at.length - 1] - at[0] === at.length - 1 &&
+      at.some((i) => out[i].op.kind === 'save') &&
+      at.some((i) => out[i].op.kind === 'delete')
+    ) {
+      for (const i of at) out[i] = { ...out[i], group: 'moves', op: { ...out[i].op, group: 'moves' } }
+    }
     // Swaps and chains of natural keys (8.1 step 2, #292): the log keeps no row data, so the
     // push cannot tell which save of a row already in the cloud frees the key another takes.
     // A natural-key table's saves of such rows that hold a key go in one atomic group, which
     // no batch boundary or halving splits, when they fit in one request.
     for (const nk of NATURAL_KEY_TABLES) {
-      if (ungrouped.has(nk)) continue
+      if (ungrouped.has(`keys:${nk}`)) continue
       const at = out.flatMap((item, i) => (item.table === nk && item.keyMove ? [i] : []))
       if (at.length < 2 || at.length > this.maxGroup || at[at.length - 1] - at[0] !== at.length - 1) continue
       for (const i of at) out[i] = { ...out[i], group: `keys:${nk}`, op: { ...out[i].op, group: `keys:${nk}` } }
@@ -911,11 +938,9 @@ export class SyncEngine {
     for (let guard = 0; items.length > 0 && guard < 100_000; guard++) {
       const batch = this.nextBatch(items)
       await this.guard(ctx)
+      const saveNames = batch.flatMap((b) => (b.op.kind === 'save' ? [b.name] : []))
       await this.noteInflight(ctx, batch.flatMap((b) => (b.op.kind === 'save' ? [{ name: b.name, stamp: b.stamp }] : [])))
-      const res = await this.transport.modifyAtomic(
-        ctx.zone,
-        batch.map((b) => b.op)
-      )
+      const res = await this.sendAtomic(ctx, batch.map((b) => b.op), saveNames)
       await this.ack(ctx, batch, high, res.saved, res.deleted)
       pushed += res.saved.length + res.deleted.length
       if (res.ok) {
@@ -926,14 +951,21 @@ export class SyncEngine {
       // The batch failed: handle each record's failure, then send it again once (8.1 step 3).
       if (res.conflicts.length > 0) {
         hadConflicts = true
-        const records = res.conflicts.map((c) => c.server).filter((r) => r.type === RECORD_TYPES.row)
+        let records = res.conflicts.map((c) => c.server).filter((r) => r.type === RECORD_TYPES.row)
         // An override the server's version puts under another master (a series split on
         // another device): pulled first, so the old master's deletion, when it has been
         // sent, is resolved with it and the move survives this device's edit (8.2 step 5,
-        // #288). The resolution then sees those records as this device's own.
+        // #288). A record the pull decided (its version known here changed, or it was
+        // deleted) is not resolved again with the older version the conflict returned:
+        // the resend conflicts again with the newer one if it must.
         if (await this.movedElsewhere(records)) {
+          const before = new Map<string, string>()
+          for (const r of records) before.set(r.name, await this.recordState(r.name))
           const pulled = await this.pull(ctx)
           if (pulled.kind !== 'ok') return { pushed, hadConflicts, ended: pulled }
+          const kept: RemoteRecord[] = []
+          for (const r of records) if ((await this.recordState(r.name)) === before.get(r.name)) kept.push(r)
+          records = kept
         }
         const r = await this.applyTx(ctx, { mode: 'conflict', records, deletions: [], dropUpTo: high })
         if (r.paused) return { pushed, hadConflicts, paused: r.paused }
@@ -965,10 +997,10 @@ export class SyncEngine {
       // each of them) is not held back: it is sent again without the group (#292).
       for (const g of new Set(batch.flatMap((b) => (b.group ? [b.group] : [])))) {
         const members = batch.filter((b) => b.group === g)
-        if (members.length > 1 && members.every((m) => res.failed.some((f) => f.name === m.name && f.code === 'limitExceeded'))) ungrouped.add(members[0].table)
+        if (members.length > 1 && members.every((m) => res.failed.some((f) => f.name === m.name && f.code === 'limitExceeded'))) ungrouped.add(g)
       }
       const permanent = res.failed.filter(
-        (f) => PERMANENT_RECORD_CODES.has(f.code) && batch.some((b) => b.name === f.name && b.op.kind === 'save' && !(b.group && ungrouped.has(b.table) && f.code === 'limitExceeded'))
+        (f) => PERMANENT_RECORD_CODES.has(f.code) && batch.some((b) => b.name === f.name && b.op.kind === 'save' && !(b.group && ungrouped.has(b.group) && f.code === 'limitExceeded'))
       )
       if (permanent.length > 0) {
         await this.db.tx(async (t) => {
@@ -982,7 +1014,7 @@ export class SyncEngine {
           await writeStatus(t, await this.counts(t))
         })
       }
-      const other = res.failed.filter((f) => !permanent.includes(f) && !(f.code === 'limitExceeded' && batch.some((b) => b.name === f.name && b.group && ungrouped.has(b.table))))
+      const other = res.failed.filter((f) => !permanent.includes(f) && !(f.code === 'limitExceeded' && batch.some((b) => b.name === f.name && b.group && ungrouped.has(b.group))))
       if (other.length > 0) {
         const retry = Math.max(0, ...other.map((f) => f.retryAfterSeconds ?? 0))
         const refused = other.find((f) => PERMANENT_RECORD_CODES.has(f.code))
@@ -1001,6 +1033,51 @@ export class SyncEngine {
       items = await this.plan(ctx, high, ungrouped)
     }
     return { pushed, hadConflicts }
+  }
+
+  /**
+   * One atomic request of the push. The stamps of saves it certainly did not save
+   * leave sync.inflight (8.3 rule 4 keeps only those that may be in the cloud): the
+   * records a failed batch answered for, and every save of a call refused whole or
+   * never sent. After `responseLost` they stay: the request may have been applied.
+   */
+  private async sendAtomic(ctx: Ctx, ops: readonly BatchOp[], saveNames: readonly string[]): Promise<ModifyResult> {
+    let res: ModifyResult
+    try {
+      res = await this.transport.modifyAtomic(ctx.zone, ops)
+    } catch (err) {
+      if (err instanceof SyncTransportError && NOTHING_SAVED_CODES.has(err.code)) await this.forgetInflight(ctx, saveNames)
+      throw err
+    }
+    if (!res.ok) {
+      const saved = new Set(res.saved.map((x) => x.name))
+      await this.forgetInflight(ctx, saveNames.filter((n) => !saved.has(n)))
+    }
+    return res
+  }
+
+  private async forgetInflight(ctx: Ctx, names: readonly string[]): Promise<void> {
+    if (names.length === 0) return
+    try {
+      await this.db.tx(async (t) => {
+        await assertEpoch(t, ctx.epoch)
+        await clearInflight(t, names)
+      })
+    } catch (err) {
+      if (!(err instanceof EpochChangedError)) throw err
+    }
+  }
+
+  /** What this device knows of a record: its sync_records entry and its quarantined version. */
+  private async recordState(name: string): Promise<string> {
+    const p = parseRecordName(name)
+    if (!p) return ''
+    const k = await this.db.get<{ change_tag: string | null; deleted: number }>('SELECT change_tag, deleted FROM sync_records WHERE table_name = ? AND row_id = ?', [
+      p.table,
+      p.rowId,
+    ])
+    const q = await this.db.get<{ change_tag: string }>('SELECT change_tag FROM sync_quarantine WHERE record_name = ?', [name])
+    return JSON.stringify([k?.change_tag ?? null, k?.deleted ?? null, q?.change_tag ?? null])
   }
 
   /** The next batch: at most batchSize items, never splitting a group (one larger than a batch goes alone). */
@@ -1467,9 +1544,10 @@ export class SyncEngine {
       if (attempt >= 3) return this.recordError(ctx, 'batchFailed')
       await this.guard(ctx)
       await this.noteInflight(ctx, pending)
-      const res = await this.transport.modifyAtomic(
-        ctx.zone,
-        pending.map((u) => ({ kind: 'save', name: u.name, fields: u.fields, systemFields: u.systemFields, ...(u.group ? { group: u.group } : {}) }) as BatchOp)
+      const res = await this.sendAtomic(
+        ctx,
+        pending.map((u) => ({ kind: 'save', name: u.name, fields: u.fields, systemFields: u.systemFields, ...(u.group ? { group: u.group } : {}) }) as BatchOp),
+        pending.map((u) => u.name)
       )
       const byName = new Map(pending.map((u) => [u.name, u]))
       for (const s of res.saved) {
@@ -2036,7 +2114,7 @@ function isNewerShape(rec: RemoteRecord, codec: SyncCodec): boolean {
  */
 export function orderForPush<
   T extends { table: string; id: string; op: BatchOp; child: boolean; master?: string | null; rank?: number; keyMove?: boolean },
->(items: readonly T[]): T[] {
+>(items: readonly T[], onMoves?: (run: readonly T[]) => void): T[] {
   const byId = (a: T, b: T) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   const saves = items
     .filter((i) => i.op.kind === 'save')
@@ -2053,6 +2131,7 @@ export function orderForPush<
     if (NATURAL_KEY_TABLES.has(table)) {
       const family = new Set([table, ...(CASCADE_CHILDREN[table] ?? [])])
       const early = deletes.filter((d) => !moved.has(d) && family.has(d.table))
+      const from = out.length
       if (early.some((d) => d.table === 'events')) {
         // Moves before deletions: the exceptions and their pending masters, masters first.
         const masters = new Set(saves.filter((s) => s.child && !sent.has(s)).map((s) => s.master))
@@ -2062,10 +2141,13 @@ export function orderForPush<
           sent.add(s)
         }
       }
+      const movesEnd = out.length
       for (const d of early) {
         out.push(d)
         moved.add(d)
       }
+      // The moves and the deletions sent with them, which the push may send as one group.
+      if (movesEnd > from) onMoves?.(out.slice(from))
     }
     // In a natural-key table, the saves of records already in the cloud (a row moving off its
     // key) go ahead of new rows (which may take that key), masters still ahead of exceptions:

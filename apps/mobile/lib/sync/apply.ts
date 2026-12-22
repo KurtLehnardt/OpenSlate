@@ -21,6 +21,7 @@ import type { Driver, SqlValue } from '../db/driver'
 import { KV_KEYS } from '../db/kv-keys'
 import { foldDuplicates, type PantryFields } from '../db/pantry-keys'
 import { BackupError, columnsOf, validateRow, type BackupRow, type ColumnInfo } from '../db/row-validator'
+import { isSeriesOccurrence } from '../recurrence'
 import { toWallClock } from '../wallclock'
 import {
   isSyncTable,
@@ -435,16 +436,30 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     const name = recordName('events', id)
     return toWrite.has(name) || (!deletionNames.has(name) && pending.get(name) !== 'D' && (await rowExists('events', id)))
   }
-  const masterStart = async (id: string): Promise<string> =>
-    String(toWrite.get(recordName('events', id))?.row.start_time ?? (await t.get<{ start_time: string }>('SELECT start_time FROM events WHERE id = ?', [id]))?.start_time ?? '')
+  const masterRow = async (id: string): Promise<BackupRow | null> => toWrite.get(recordName('events', id))?.row ?? (await localRow('events', id))
   /**
-   * Of two masters that hold, the one a series split made ("this and following",
-   * lib/event-series.ts): a split that keeps the old series starts the new one after
-   * the old one's start, so it is the one that starts later (then the larger id).
+   * Of two versions of an override under two masters that both hold, the master a
+   * series split moved it to ("this and following", lib/event-series.ts):
+   *   1. the master whose series still generates the version's slot (its original
+   *      start). A split that keeps the old series ends it (UNTIL or COUNT) before the
+   *      moved slots, so the version that still names it no longer fits there;
+   *   2. otherwise the master created last (a split creates the new one), then the
+   *      larger id. A split that deletes the old series (one that starts at or before
+   *      it) falls under rule 1 of the merge once that deletion is here; the push sends
+   *      a split's moves and that deletion as one atomic group (8.1 step 2), so this
+   *      tiebreak is left for a deletion that waits behind a held-back row.
    */
-  const splitMaster = async (a: string, b: string): Promise<string> => {
-    const [sa, sb] = [await masterStart(a), await masterStart(b)]
-    return sa !== sb ? (sa > sb ? a : b) : a > b ? a : b
+  const splitWinner = async (a: { master: string; slot: unknown }, b: { master: string; slot: unknown }): Promise<string> => {
+    const generates = async (v: { master: string; slot: unknown }) => {
+      const m = await masterRow(v.master)
+      if (!m || typeof v.slot !== 'string' || typeof m.start_time !== 'string') return false
+      return isSeriesOccurrence({ start_time: m.start_time, recurrence_rule: (m.recurrence_rule as string | null) ?? null }, v.slot)
+    }
+    const [ga, gb] = [await generates(a), await generates(b)]
+    if (ga !== gb) return ga ? a.master : b.master
+    const [ca, cb] = [String((await masterRow(a.master))?.created_at ?? ''), String((await masterRow(b.master))?.created_at ?? '')]
+    if (ca !== cb) return ca > cb ? a.master : b.master
+    return a.master > b.master ? a.master : b.master
   }
 
   // --- steps 3 and 4.1: decode, the conflict rule, validation -------------------
@@ -532,7 +547,10 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
         const ours = local.recurrence_parent_id
         if (typeof theirs === 'string' && ours !== null && ours !== undefined && String(ours) !== theirs && (await masterHolds(String(ours)))) {
           const gone = await knownDeleted(recordName('events', theirs))
-          const split = effective === 'remote_wins' && (await masterHolds(theirs)) && (await splitMaster(String(ours), theirs)) === String(ours)
+          const split =
+            effective === 'remote_wins' &&
+            (await masterHolds(theirs)) &&
+            (await splitWinner({ master: String(ours), slot: local.original_start }, { master: theirs, slot: decoded.data.original_start })) === String(ours)
           if (gone || split) {
             // Pushed over R even without a pending edit here: logged once the bookkeeping is done.
             if (!pending.has(rec.name)) pushLocal.push(rowId)
@@ -668,7 +686,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       // wins, whichever version wins on stamps. The merged row is pushed.
       if (own === null || next === null || !(v.lost || v.w?.decision === 'remote_wins')) continue
       if (!(await masterHolds(own)) || !(await masterHolds(next))) continue
-      const winner = await splitMaster(own, next)
+      const winner = await splitWinner({ master: own, slot: v.local.original_start }, { master: next, slot: v.row.original_start })
       if (v.lost && winner === next) {
         // The local edit wins on every other column, and its push carries the move.
         if (await setMaster(v.id, next, v.local.updated_at, v.row.original_start)) moved.add(v.name)
@@ -723,11 +741,12 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
         )
       ).filter((r) => !incomingIds.has(String(r.id)) && !waiting(recordName(nk.table, String(r.id))))
       if (incoming.length + locals.length < 2) continue
-      if (input.mode === 'reconcile' && incoming.length > 0) {
+      if (input.mode === 'reconcile' && incoming.length > 0 && nk.rule !== 'pantry_fold') {
         // The whole zone, without its deletions (8.4): a local row it lacks whose save this
         // device sent without recording the acknowledgement (sync.inflight, no sync_records
         // entry) may have been saved and then deleted elsewhere, its key taken by the
-        // incoming row. It holds no key against a record of the zone: it loses, unmerged.
+        // incoming row. It holds no key against a record of the zone: it loses. Pantry
+        // items fold as always: the merge keeps what the row held.
         const unconfirmed: BackupRow[] = []
         for (const r of locals) {
           const name = recordName(nk.table, String(r.id))
@@ -1068,10 +1087,30 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     }
   }
 
-  // Overrides held without their master (sync.detached, #289): one whose master is here
-  // now takes it back, which is not pushed (the cloud's version names it already); one
-  // whose master is known to be deleted goes with it (the orphan rule, 8.4), and its
-  // deletion is pushed. An entry goes once its row is gone or has a master again.
+  // Overrides held without their master (sync.detached, #289). Every version this batch
+  // saw of such a row settles its entry first: a written version (with a master or
+  // none) ends it, and a newer version held in quarantine names the master it keeps.
+  // Then one whose master is here takes it back, which is not pushed (the cloud's
+  // version names it already); one whose master is known to be deleted goes with it
+  // (the orphan rule, 8.4), and its deletion is pushed. An entry also goes once its
+  // row is gone or has a master again.
+  const writtenNow = new Set(written.map((w) => w.name))
+  for (const name of Object.keys(detached)) {
+    if (writtenNow.has(name)) {
+      delete detached[name]
+      continue
+    }
+    const held = quarantineOut.get(name)
+    if (!held || !waiting(name)) continue
+    let master: unknown
+    try {
+      master = (JSON.parse(held.data) as Record<string, unknown>).recurrence_parent_id
+    } catch {
+      continue
+    }
+    if (typeof master === 'string') detached[name] = master
+    else if (master === null) delete detached[name]
+  }
   for (const [name, master] of Object.entries(detached)) {
     const id = parseRecordName(name)?.rowId
     const cur = id === undefined ? null : await localRow('events', id)
