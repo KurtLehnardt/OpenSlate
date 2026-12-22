@@ -829,8 +829,9 @@ export class SyncEngine {
     // (#314): a split that keeps the old series sends no deletion, and without the group the
     // old series' end could land in one batch or half while another series' save, refused
     // for good in a later one, holds back the new master (the wait rule above). Residual:
-    // more than maxGroup of them, or refused as one request (limitExceeded for each), they go
-    // one by one in this order, and that case remains (8.1 step 2).
+    // more than maxGroup of them, or refused as one request (limitExceeded for each, which
+    // the push does not count as a failure), they go one by one in this order, and that case
+    // remains (8.1 step 2).
     const inMoves = new Set(moves)
     const at = out.flatMap((item, i) => (inMoves.has(item) ? [i] : []))
     if (
@@ -1047,10 +1048,22 @@ export class SyncEngine {
       // and the device pauses on it when it keeps being refused.
       // A group of key-holding saves CloudKit cannot take in one request (limitExceeded for
       // each of them) is not held back: it is sent again without the group (#292).
+      const dropped = new Set<string>()
       for (const g of new Set(batch.flatMap((b) => (b.group ? [b.group] : [])))) {
         const members = batch.filter((b) => b.group === g)
-        if (members.length > 1 && members.every((m) => res.failed.some((f) => f.name === m.name && f.code === 'limitExceeded'))) ungrouped.add(g)
+        if (members.length > 1 && !ungrouped.has(g) && members.every((m) => res.failed.some((f) => f.name === m.name && f.code === 'limitExceeded'))) {
+          ungrouped.add(g)
+          dropped.add(g)
+        }
       }
+      // A batch whose only failures are those of a group just dropped does not count as a
+      // failure of the push (#314): the rest goes without the group in the same push, and a
+      // refusal there still gets its own resend. Bounded: `ungrouped` only grows.
+      const onlyDropped =
+        dropped.size > 0 &&
+        res.conflicts.length === 0 &&
+        res.gone.length === 0 &&
+        res.failed.every((f) => f.code === 'limitExceeded' && batch.some((b) => b.name === f.name && b.group !== undefined && dropped.has(b.group)))
       const permanent = res.failed.filter(
         (f) => PERMANENT_RECORD_CODES.has(f.code) && batch.some((b) => b.name === f.name && b.op.kind === 'save' && !(b.group && ungrouped.has(b.group) && f.code === 'limitExceeded'))
       )
@@ -1076,7 +1089,7 @@ export class SyncEngine {
         const code = other.some((f) => f.code === 'quotaExceeded') ? 'quotaExceeded' : other[0].code
         return { pushed, hadConflicts, stop: { code, retryAfterSeconds: retry || undefined } }
       }
-      failuresInRow++
+      if (!onlyDropped) failuresInRow++
       if (failuresInRow >= 2) return { pushed, hadConflicts, stop: { code: 'batchFailed' } }
       // Planned again with what the resolution logged (a merged row, the orphan rule): a
       // child's deletion it logged goes with its parent's, and a merged override with its
@@ -2188,9 +2201,11 @@ function isNewerShape(rec: RemoteRecord, codec: SyncCodec): boolean {
  * exception (#286); a split that keeps the old master ends it, and that end
  * goes with the moves too (R2-2), ahead of the new master: masters already in
  * the cloud go first. `split`: a series split is pending (an override in the
- * cloud moves to a new master); its moves and every pending series master save
- * then form the same run ahead of the other events saves even when no events
- * deletion is sent, so they can go as one group (#314). Masters and exceptions
+ * cloud moves to a new master); every pending exception save (of any series,
+ * the moved ones among them) and every pending series master save then form
+ * the same run at the events table even when no events deletion is sent,
+ * followed by the events-family deletions not sent yet (event_members, when no
+ * meals save went first), so they can go as one group (#314). Masters and exceptions
  * never hold a natural key (events_meal_single).
  */
 export function orderForPush<
