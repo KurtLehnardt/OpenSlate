@@ -153,6 +153,13 @@ export const KV_KEYS = {
   syncUpload: 'sync.upload',
   /** JSON { "<record name>": { seq, code, build } }: records the push skips until their row or the build changes. */
   syncHeldBack: 'sync.heldBack',
+  /**
+   * JSON { "<record name>": ["<stamp>", ...] }: stamps of saves sent whose acknowledgement is not
+   * recorded yet (section 8.3 rule 4: this device's own unacknowledged save).
+   */
+  syncInflight: 'sync.inflight',
+  /** JSON { name, code, cycles, build }: a deletion CloudKit refused for good in the last cycles (section 8.1 step 3). */
+  syncRefusedDeletion: 'sync.refusedDeletion',
   /** The running join's random token (section 12.4); Cancel and Turn off delete it. */
   syncJoin: 'sync.join',
   /** '<app build>|<iOS version>' that last checked the quarantine (section 8.6). */

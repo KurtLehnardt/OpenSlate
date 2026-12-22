@@ -5,9 +5,14 @@
  * change hands on one device.
  */
 import { describe, expect, it } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { openNodeDriver } from '../db/testing/node-driver'
+import { REFUSED_DELETION_CYCLES } from './engine'
 import { turnOffSync } from './state'
 import { FakeCloudKit } from './testing/fake-cloudkit'
-import { makeDevice, makePair, savedNames, seedHousehold, sentNames, setupHousehold, syncUntilQuiet } from './testing/device'
+import { makeDevice, makePair, savedNames, seedHousehold, sentNames, setupHousehold, SimDevice, syncUntilQuiet } from './testing/device'
 
 const heldBack = async (d: { kv(k: string): Promise<string | null> }) => JSON.parse((await d.kv('sync.heldBack')) ?? '{}')
 
@@ -143,6 +148,36 @@ describe('a save whose acknowledgement was lost (8.3 rule 2)', () => {
     expect((await ipad.get('lists', 'l1'))?.name).toBe('Two')
     expect((await phone.get('lists', 'l1'))?.name).toBe('Two')
     expect(ck.rows(zone)['lists:l1']).toMatchObject({ name: 'Two' })
+  })
+
+  it("a device restored from a backup of another (same device id) with an older edit pending does not roll back that device's later edits (P4)", async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck)
+    await phone.update('lists', 'l1', { name: 'v1' })
+    // An iOS device backup with the v1 edit still pending, restored later onto a new phone.
+    const dir = mkdtempSync(join(tmpdir(), 'sync-clone-'))
+    const file = join(dir, 'clone.db')
+    await phone.db.exec(`VACUUM INTO '${file}'`)
+    await phone.sync()
+    phone.tick(60_000)
+    await phone.update('lists', 'l1', { name: 'v2' })
+    await phone.sync()
+    const clone = new SimDevice(ck, openNodeDriver(file), {
+      name: 'clone',
+      user: 'parent2',
+      scope: 'shared',
+      deviceId: phone.deviceId,
+      start: new Date(phone.clock + 120_000).toISOString(),
+    })
+    expect(await clone.kv('device_id')).toBe(phone.deviceId)
+    try {
+      await syncUntilQuiet([clone, phone, ipad])
+      for (const d of [clone, phone, ipad]) expect((await d.get('lists', 'l1'))?.name, d.name).toBe('v2')
+      expect(ck.rows(zone)['lists:l1']).toMatchObject({ name: 'v2' })
+    } finally {
+      clone.db.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 
@@ -287,9 +322,10 @@ describe('held-back records', () => {
     expect((await phone.get('reward_redemptions', 'rd1'))?.reward_id).toBeNull()
     ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'reward_redemptions:rd1', op: 'save' })
     expect((await phone.sync()).kind).toBe('ok')
-    // The cloud's rd1 still references rw1, so rw1 stays there too.
+    // The cloud's rd1 still references rw1, so rw1 stays there too, and the status says a deletion waits.
     expect(ck.rows(zone)['reward_redemptions:rd1']).toMatchObject({ reward_id: 'rw1' })
     expect(ck.rowNames(zone)).toContain('rewards:rw1')
+    expect(JSON.parse((await phone.kv('sync.status'))!)).toMatchObject({ heldBack: 1, deletionsWaiting: 1 })
     // Turned off and joined again: the deletion is undone with the update; nothing waits on any device.
     await turnOffSync(phone.db)
     expect((await phone.engine.join(zone)).kind).toBe('joined')
@@ -305,6 +341,64 @@ describe('held-back records', () => {
     for (const d of [ipad, phone]) {
       expect(await d.all('rewards')).toEqual([])
       expect(await d.quarantine()).toEqual([])
+    }
+  })
+
+  it('a held-back event does not stop a dinner being deleted and planned again in its slot: the deletion still goes first (P1)', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck, {
+      seed: async (d) => {
+        // mA was made on a device whose clock was ahead: it was created "last".
+        await d.insert('meals', { id: 'mA', household_id: 'h1', date: '2026-12-10', meal_type: 'dinner', title: 'Tacos', created_at: '2026-12-01T12:00:00.000Z' })
+        await d.insert('events', { id: 'e1', household_id: 'h1', title: 'Swim', start_time: '2026-12-02T09:00:00' })
+      },
+    })
+    await phone.update('events', 'e1', { title: 'Swim 2' })
+    ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'events:e1', op: 'save' })
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(Object.keys(await heldBack(phone))).toEqual(['events:e1'])
+    await phone.remove('meals', 'mA')
+    await phone.insert('meals', { id: 'mB', household_id: 'h1', date: '2026-12-10', meal_type: 'dinner', title: 'Pizza' })
+    const from = ck.calls.length
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(sentNames(ck, 'parent2', from).flat()).toEqual(['meals:mA', 'meals:mB'])
+    await syncUntilQuiet([ipad, phone])
+    await phone.update('events', 'e1', { title: 'Swim 3' })
+    await syncUntilQuiet([phone, ipad])
+    for (const d of [ipad, phone]) expect((await d.all('meals')).map((m) => m.id)).toEqual(['mB'])
+    expect(ck.rowNames(zone).filter((n) => n.startsWith('meals'))).toEqual(['meals:mB'])
+  })
+
+  it('a dinner in the cloud that waits for a held-back recipe keeps its old day: a new dinner on that day waits too (P5)', async () => {
+    for (const big of [true, false]) {
+      const ck = new FakeCloudKit()
+      const { ipad, phone, zone } = await makePair(ck, {
+        seed: async (d) => {
+          await d.insert('meals', { id: 'm1', household_id: 'h1', date: '2026-12-07', meal_type: 'dinner', title: 'Tacos' })
+        },
+      })
+      await phone.insert('recipes', { id: 'r1', household_id: 'h1', title: 'Big', description: big ? 'x'.repeat(1_100_000) : 'small' })
+      if (!big) ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'recipes:r1', op: 'save' })
+      await phone.update('meals', 'm1', { date: '2026-12-08', recipe_id: 'r1' })
+      phone.tick(3_600_000)
+      await phone.insert('meals', { id: 'm2', household_id: 'h1', date: '2026-12-07', meal_type: 'dinner', title: 'Pizza' })
+      expect((await phone.sync()).kind).toBe('ok')
+      expect(ck.rowNames(zone).filter((n) => n.startsWith('meals'))).toEqual(['meals:m1'])
+      await syncUntilQuiet([ipad, phone])
+      expect((await phone.all('meals')).map((m) => [m.id, m.date])).toEqual([
+        ['m1', '2026-12-08'],
+        ['m2', '2026-12-07'],
+      ])
+      // Once the recipe goes, so do both dinners, together.
+      await phone.update('recipes', 'r1', { description: 'small again' })
+      await syncUntilQuiet([phone, ipad])
+      for (const d of [ipad, phone]) {
+        expect((await d.all('meals')).map((m) => [m.id, m.date, m.recipe_id])).toEqual([
+          ['m1', '2026-12-08', 'r1'],
+          ['m2', '2026-12-07', null],
+        ])
+        expect(await d.quarantine()).toEqual([])
+      }
     }
   })
 
@@ -349,6 +443,43 @@ describe('held-back records', () => {
     expect(ck.rowNames(zone).filter((n) => n.startsWith('list'))).toEqual([])
     expect(await ipad.all('lists')).toEqual([])
     expect(await ipad.quarantine()).toEqual([])
+  })
+
+  it('a deletion CloudKit keeps refusing pauses the device with a reason that names it; it clears once the deletion goes (P3)', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck, {
+      phone: { engine: { batchSize: 1 } },
+      seed: async (d) => {
+        await d.insert('meals', { id: 'mA', household_id: 'h1', date: '2026-12-10', meal_type: 'dinner', title: 'Tacos' })
+      },
+    })
+    await phone.remove('meals', 'mA')
+    await phone.insert('meals', { id: 'mC', household_id: 'h1', date: '2026-12-11', meal_type: 'dinner', title: 'Soup' })
+    ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'meals:mA', op: 'delete', times: 1000 })
+    const results: unknown[] = []
+    for (let i = 0; i < REFUSED_DELETION_CYCLES; i++) {
+      phone.tick(60_000)
+      results.push(await phone.sync())
+    }
+    expect(results.slice(0, -1)).toEqual(Array(REFUSED_DELETION_CYCLES - 1).fill({ kind: 'error', code: 'invalidArguments' }))
+    expect(results.at(-1)).toEqual({ kind: 'paused', reason: 'deletion_refused' })
+    expect(JSON.parse((await phone.kv('sync.status'))!)).toMatchObject({ paused: 'deletion_refused', pausedRecord: 'meals:mA', lastError: 'invalidArguments' })
+    // The meals saves behind the deletion (sent ahead of them, 8.1 step 2) were not sent.
+    expect(ck.rowNames(zone)).toContain('meals:mA')
+    expect(ck.rowNames(zone)).not.toContain('meals:mC')
+    // Refused once after an app update: paused at once.
+    ck.clearInjections()
+    await phone.kv('sync.refusedDeletion').then((v) => expect(JSON.parse(v!)).toMatchObject({ name: 'meals:mA', cycles: REFUSED_DELETION_CYCLES, build: '1' }))
+    ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'meals:mA', op: 'delete' })
+    phone.remake({ build: '2' })
+    expect(await phone.sync()).toEqual({ kind: 'paused', reason: 'deletion_refused' })
+    // Once CloudKit takes it, everything goes and the pause clears.
+    await syncUntilQuiet([phone, ipad])
+    expect(JSON.parse((await phone.kv('sync.status'))!)).toMatchObject({ paused: null, pausedRecord: null, lastError: null })
+    expect(await phone.kv('sync.refusedDeletion')).toBeNull()
+    expect(ck.rowNames(zone)).toContain('meals:mC')
+    expect(ck.rowNames(zone)).not.toContain('meals:mA')
+    expect(await ipad.get('meals', 'mA')).toBeNull()
   })
 
   it('a row whose record would be too large is held back', async () => {

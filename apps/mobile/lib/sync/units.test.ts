@@ -108,15 +108,18 @@ describe('the conflict rule', () => {
     expect(decide({ ...base, remote: at('2026-12-01T10:00:00.000Z', 'ma'), known, pendingOp: 'U' })).toBe('local_wins')
   })
 
-  it("rule 4: R is this device's own unacknowledged save and the row was edited since: the edit wins whatever the stamps say", () => {
+  it("rule 4: R is a save this device sent and never saw acknowledged, and the row was edited since: the edit wins whatever the stamps say", () => {
     // The clock stepped back after the save: the pending edit's stamp is older than R's.
     const r = { changeTag: 'tag2', stamp: '2026-12-01T10:05:00.000Z|me' }
-    expect(decide({ ...base, localMatches: false, remote: r, known, pendingOp: 'U' })).toBe('local_wins')
+    expect(decide({ ...base, localMatches: false, remote: r, known, pendingOp: 'U', ownSend: true })).toBe('local_wins')
+    // R names this device but this device never sent it (a clone restored from a backup of the device
+    // that did): the ordinary comparison.
+    expect(decide({ ...base, localMatches: false, remote: r, known, pendingOp: 'U', ownSend: false })).toBe('remote_wins')
     // The same R with the row unchanged is rule 2 or, with another stamp, the ordinary comparison.
-    expect(decide({ ...base, remote: r, known, pendingOp: 'U' })).toBe('remote_wins')
+    expect(decide({ ...base, remote: r, known, pendingOp: 'U', ownSend: true })).toBe('remote_wins')
     // Nothing pending: R is accepted; another device's R still compares stamps.
-    expect(decide({ ...base, localMatches: false, remote: r, known, pendingOp: null })).toBe('accept')
-    expect(decide({ ...base, localMatches: false, remote: { ...r, stamp: '2026-12-01T10:05:00.000Z|mf' }, known, pendingOp: 'U' })).toBe('remote_wins')
+    expect(decide({ ...base, localMatches: false, remote: r, known, pendingOp: null, ownSend: true })).toBe('accept')
+    expect(decide({ ...base, localMatches: false, remote: { ...r, stamp: '2026-12-01T10:05:00.000Z|mf' }, known, pendingOp: 'U', ownSend: true })).toBe('remote_wins')
   })
 
   it('natural-key winners (never a version stamp) and the sticky deleted_at', () => {

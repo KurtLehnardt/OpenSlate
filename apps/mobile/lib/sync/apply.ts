@@ -33,7 +33,7 @@ import {
 } from './codec'
 import { decide, keyWinner, NATURAL_KEYS, parkedValue, type Decision, type NaturalKey } from './merge'
 import { addMs, isStamp, makeStamp, maxIso, stampTime } from './stamps'
-import { deleteLogEntries, type PauseReason } from './state'
+import { deleteLogEntries, readInflight, type PauseReason } from './state'
 import { RECORD_TYPES, type MetaFields, type RemoteRecord } from './types'
 
 export interface ApplyEnv {
@@ -265,7 +265,12 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     data: string
     first_seen_at: string
   }>('SELECT * FROM sync_quarantine')
-  await loadKnown([...input.records.map((r) => r.name), ...input.deletions, ...quarantineAtStart.map((e) => e.record_name)])
+  // A join has just emptied sync_records: nothing to read.
+  const upFront = [...input.records.map((r) => r.name), ...input.deletions, ...quarantineAtStart.map((e) => e.record_name)]
+  if (input.mode === 'join') for (const name of upFront) known.set(name, null)
+  else await loadKnown(upFront)
+  // Stamps of this device's saves whose acknowledgement it has not recorded (8.3 rule 4).
+  const inflight = await readInflight(t)
   // The last op of each row up to dropUpTo. GROUP BY, not a correlated
   // subquery: change_log has no (table_name, row_id) index.
   const pending = new Map<string, 'I' | 'U' | 'D'>()
@@ -440,6 +445,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       localMatches: !!local && isPlainObject(decoded.data) && sameColumns(local, decoded.data),
       pendingOp: pending.get(rec.name) ?? null,
       deviceId: env.deviceId,
+      ownSend: inflight[rec.name]?.includes(stamp) ?? false,
     })
     if (decision === 'own' || decision === 'local_delete') {
       release(rec.name)

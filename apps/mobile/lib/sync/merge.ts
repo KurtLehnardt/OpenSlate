@@ -17,8 +17,8 @@ export type Decision =
   | 'remote_wins'
   /**
    * Rule 4: concurrent, the pending local edit wins: keep it, store R's system
-   * fields. Also when R is an earlier save of this device whose acknowledgement
-   * was lost and the row was edited since (8.3 rule 4).
+   * fields. Also when R is a save this device sent whose acknowledgement was
+   * lost and the row was edited since (8.3 rule 4).
    */
   | 'local_wins'
   /**
@@ -46,6 +46,13 @@ export interface DecideInput {
   /** The last pending change_log op for X (null: none). */
   pendingOp: 'I' | 'U' | 'D' | null
   deviceId: string
+  /**
+   * Whether R's stamp is one this device recorded as sent for X and never saw
+   * acknowledged (kv sync.inflight). A device restored from a backup of this one
+   * has the same device id but did not send the later versions: their stamps
+   * are not in its set.
+   */
+  ownSend?: boolean
 }
 
 /**
@@ -62,10 +69,10 @@ export function decide(input: DecideInput): Decision {
   if (input.localExists && input.localMatches && remote.stamp === localStamp(input.localUpdatedAt, known?.stamp, deviceId)) return 'ack_lost'
   if (pendingOp === null) return 'accept'
   if (pendingOp === 'D' || !input.localExists) return 'local_delete'
-  // R is a save of this device that it never saw acknowledged, and the row
+  // R is a save this device sent and never saw acknowledged, and the row
   // changed since: the pending edit came after R on this device, even when a
   // clock that stepped back gives it an older stamp than R (8.3 rule 4).
-  if (stampDevice(remote.stamp) === deviceId && !input.localMatches) return 'local_wins'
+  if (input.ownSend && stampDevice(remote.stamp) === deviceId && !input.localMatches) return 'local_wins'
   return compareStamps(remote.stamp, localStamp(input.localUpdatedAt, known?.stamp, deviceId)) > 0 ? 'remote_wins' : 'local_wins'
 }
 
