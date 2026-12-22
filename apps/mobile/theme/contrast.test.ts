@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { colors, type Palette } from './colors'
-import { compositeOver, contrastRatio, ensureContrast, hexToRgba, readableOn, readableOnLoose, rgbaToHex, withAlpha, type Rgba } from './color-math'
+import { compositeOver, contrastRatio, ensureContrast, hexToRgba, mixHex, readableOn, readableOnLoose, rgbaToHex, withAlpha, type Rgba } from './color-math'
 import { THEME_LIST, THEMES } from './themes'
 
 const AA_TEXT = 4.5
@@ -119,6 +119,45 @@ describe('theme contrast: every token pair, every theme', () => {
 
   it('the classic palette constant has the same keys as every theme', () => {
     for (const t of THEME_LIST) expect(Object.keys(t.palette).sort()).toEqual(Object.keys(colors).sort())
+  })
+})
+
+/**
+ * Meal category swatches (design 10.7). The swatch is graphics only (3:1, WCAG 1.4.11) on the page, card and muted
+ * surface; only `textPrimary` is drawn on a tint (4.5:1). Checked in every theme of THEME_LIST and in the classic
+ * `colors` palette, which THEME_LIST does not include.
+ */
+const SWATCHES = [
+  ['mealSaffron', 'mealSaffronTint'],
+  ['mealBasil', 'mealBasilTint'],
+  ['mealRaspberry', 'mealRaspberryTint'],
+  ['mealBlueberry', 'mealBlueberryTint'],
+] as const
+const SWATCH_SURFACES: readonly Key[] = ['background', 'surface', 'surfaceSecondary']
+const palettes: ReadonlyArray<readonly [string, Palette, boolean]> = [
+  ...THEME_LIST.map((t) => [t.name, t.palette, t.isDark] as const),
+  ['classic', colors as Palette, false],
+]
+
+describe('meal category swatches: every theme and the classic palette', () => {
+  const cases = palettes.flatMap(([name, p]) => SWATCHES.map(([swatch, tint]) => [name, p, swatch, tint] as const))
+
+  it.each(cases)('%s: %s reaches 3:1 on the page, card and muted surface', (_name, p, swatch) => {
+    for (const bg of SWATCH_SURFACES) expect(contrastRatio(p[swatch], p[bg]), bg).toBeGreaterThanOrEqual(AA_NON_TEXT)
+  })
+
+  it.each(cases)('%s: textPrimary reaches 4.5:1 on %s tint', (_name, p, _swatch, tint) => {
+    expect(contrastRatio(p.textPrimary, p[tint])).toBeGreaterThanOrEqual(AA_TEXT)
+  })
+
+  it.each(palettes.map(([name, p, dark]) => [name, p, dark] as const))('%s: each tint is the swatch mixed 90 percent (82 in dark) into the page', (_name, p, dark) => {
+    for (const [swatch, tint] of SWATCHES) expect(p[tint], tint).toBe(mixHex(p[swatch], p.background, dark ? 0.82 : 0.9))
+  })
+
+  it('uses the design colors: light family and classic, and dark', () => {
+    const light = ['#B45309', '#15803D', '#BE185D', '#4338CA']
+    const dark = ['#FBBF24', '#4ADE80', '#F472B6', '#A5B4FC']
+    for (const [name, p, isDark] of palettes) expect(SWATCHES.map(([s]) => p[s]), name).toEqual(isDark ? dark : light)
   })
 })
 

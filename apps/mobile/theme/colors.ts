@@ -40,6 +40,16 @@ export const colors = {
   purple: '#7B1FA2',
   purpleLight: '#F3E5F5',
 
+  /** Meal category colors (design 10.7): graphics only (dot, stripe, calendar item), never text. Tints are fills behind `textPrimary`. */
+  mealSaffron: '#B45309',
+  mealSaffronTint: '#F1E8E2',
+  mealBasil: '#15803D',
+  mealBasilTint: '#E1EDE7',
+  mealRaspberry: '#BE185D',
+  mealRaspberryTint: '#F2E3EA',
+  mealBlueberry: '#4338CA',
+  mealBlueberryTint: '#E6E6F5',
+
   /** Text colors */
   textPrimary: '#111827',
   textSecondary: '#6B7280',

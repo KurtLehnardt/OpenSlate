@@ -271,6 +271,20 @@ describe('database: load, add in one transaction, undo', () => {
     expect(p.stapleSkipped).toBe(0)
   })
 
+  it('leaves out the meals of a hidden category, and brings them back when it is shown again (#307)', async () => {
+    await repos.meals.upsertSlot({ household_id: 'h1', date: '2026-12-10', meal_type: 'snack', title: 'Pasta', recipe_id: 'pasta' })
+    const withSnack = await preview()
+    expect(withSnack.mealCount).toBe(3)
+    await repos.households.patchSettings({ meal_plan: { categories: { snack: { hidden: true } } } })
+    const hidden = await preview()
+    expect(hidden.mealCount).toBe(2)
+    expect(texts(hidden.rows).sort()).toEqual(['add:1 lb beef', 'add:3 cups flour', 'add:3 eggs'].sort())
+    // The meal itself is still saved.
+    expect((await repos.meals.listRange('h1', week.startDate, week.endDate)).some((m) => m.meal_type === 'snack')).toBe(true)
+    await repos.households.patchSettings({ meal_plan: { categories: { snack: { hidden: null } } } })
+    expect((await preview()).mealCount).toBe(3)
+  })
+
   it('an empty week previews nothing and confirming writes nothing', async () => {
     const p = await loadWeekGroceries({ repos, startDate: '2027-01-04', endDate: '2027-01-10', listId: 'groc' })
     expect(p).toMatchObject({ ok: true, rows: [], mealCount: 0 })

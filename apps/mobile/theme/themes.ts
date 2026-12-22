@@ -44,6 +44,8 @@
  *   overlay / overlayDark: black scrims, heavier on the dark theme.
  *   textOnDanger / textOnSuccess / textOnWarning / textOnTaskComplete: white or
  *   near-black, whichever reads better on that fill (readableOn).
+ *   meal* (saffron, basil, raspberry, blueberry): the category swatches (design 10.7), graphics only, in the semantic
+ *   groups; meal*Tint = mix(swatch, background, 90% | 82%) like accentLight, a fill behind textPrimary only.
  *   dangerText / successText: the fill color nudged to 4.5:1 for use as text.
  *   white / black: constants.
  *
@@ -84,7 +86,10 @@ const LABELS: Record<ThemeName, string> = {
   pastel: 'Pastel (Skylight)',
 }
 
-type Semantic = Pick<Palette, 'success' | 'warning' | 'purple' | 'taskComplete' | 'gold' | 'goldText' | 'currentTime'>
+type Semantic = Pick<
+  Palette,
+  'success' | 'warning' | 'purple' | 'taskComplete' | 'gold' | 'goldText' | 'currentTime' | 'mealSaffron' | 'mealBasil' | 'mealRaspberry' | 'mealBlueberry'
+>
 
 const SEMANTIC_LIGHT: Semantic = {
   success: '#047857',
@@ -94,6 +99,10 @@ const SEMANTIC_LIGHT: Semantic = {
   gold: '#FCD34D',
   goldText: '#92400E',
   currentTime: '#EF4444',
+  mealSaffron: '#B45309',
+  mealBasil: '#15803D',
+  mealRaspberry: '#BE185D',
+  mealBlueberry: '#4338CA',
 }
 
 const SEMANTIC_DARK: Semantic = {
@@ -104,6 +113,10 @@ const SEMANTIC_DARK: Semantic = {
   gold: '#FCD34D',
   goldText: '#FDE68A',
   currentTime: '#F87171',
+  mealSaffron: '#FBBF24',
+  mealBasil: '#4ADE80',
+  mealRaspberry: '#F472B6',
+  mealBlueberry: '#A5B4FC',
 }
 
 const SEMANTIC_HIGH_CONTRAST: Semantic = {
@@ -114,6 +127,10 @@ const SEMANTIC_HIGH_CONTRAST: Semantic = {
   gold: '#FCD34D',
   goldText: '#78350F',
   currentTime: '#B91C1C',
+  mealSaffron: '#B45309',
+  mealBasil: '#15803D',
+  mealRaspberry: '#BE185D',
+  mealBlueberry: '#4338CA',
 }
 
 const SEMANTIC: Record<ThemeName, Semantic> = {
@@ -234,6 +251,15 @@ export function buildPalette(name: ThemeName, tokens: WebTokens = WEB_THEME_TOKE
     goldText: sem.goldText,
 
     currentTime: sem.currentTime,
+
+    mealSaffron: sem.mealSaffron,
+    mealSaffronTint: tint(sem.mealSaffron),
+    mealBasil: sem.mealBasil,
+    mealBasilTint: tint(sem.mealBasil),
+    mealRaspberry: sem.mealRaspberry,
+    mealRaspberryTint: tint(sem.mealRaspberry),
+    mealBlueberry: sem.mealBlueberry,
+    mealBlueberryTint: tint(sem.mealBlueberry),
 
     white: '#FFFFFF',
     black: '#000000',

@@ -2,15 +2,15 @@ import React, { useMemo, useRef } from 'react';
 import { View, Text, TouchableOpacity, Switch, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { PlanSlot } from '@skylite/shared';
-import { PLAN_SLOTS, normalizeTag } from '@skylite/shared';
+import { normalizeTag } from '@skylite/shared';
+import { useHousehold } from '../../contexts/HouseholdContext';
+import { categoriesOf, shownCategories } from '../../lib/meal-plan/categories';
 import { useAppTheme, spacing, MIN_TAP_TARGET, type Palette } from '../../theme';
 import { ChipSelect } from '../ui/ChipSelect';
 import { addDaysToKey } from '../../lib/meal-week';
 import { mergeOptions, sameOption } from '../../lib/chips';
 import { ALLERGEN_CHOICES, ALLERGY_DISCLAIMER, DIET_CHOICES } from '../../lib/meal-plan/settings';
-import { mergeExclusions, slotLabel, weekText, type ReviewOptions } from '../../lib/meal-plan/review';
-
-const SLOT_OPTIONS = PLAN_SLOTS.map(slotLabel);
+import { mergeExclusions, weekText, type ReviewOptions } from '../../lib/meal-plan/review';
 
 interface Props {
   options: ReviewOptions;
@@ -78,6 +78,10 @@ export function ToggleRow({
 export function PlanOptionsPanel({ options, onChange, showPastOption = false }: Props) {
   const { accent, colors } = useAppTheme();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const { household } = useHousehold();
+  const shown = useMemo(() => shownCategories(categoriesOf(household?.settings)), [household?.settings]);
+  const slotOptions = useMemo(() => shown.map((c) => c.name), [shown]);
+  const slotNames = useMemo(() => new Map(shown.map((c) => [c.key, c.name])), [shown]);
 
   // The settings may hold a diet, ingredient or tag the default chips do not offer: it gets its own chip, which
   // stays when the user turns it off so it can be turned back on.
@@ -119,14 +123,15 @@ export function PlanOptionsPanel({ options, onChange, showPastOption = false }: 
 
       <Text style={styles.heading}>Meals to plan</Text>
       <ChipSelect
-        options={SLOT_OPTIONS}
-        selected={options.slots.map(slotLabel)}
+        options={slotOptions}
+        selected={options.slots.flatMap((s) => (slotNames.has(s) ? [slotNames.get(s)!] : []))}
         multi
         allowAdd={false}
         groupLabel="Plan"
         addLabel="Add meal"
         onChange={(labels) => {
-          const slots = PLAN_SLOTS.filter((s: PlanSlot) => labels.includes(slotLabel(s)));
+          // Only the shown categories are offered, under the household's names; hidden ones are never planned.
+          const slots = shown.filter((c) => labels.includes(c.name)).map((c) => c.key as PlanSlot);
           // At least one meal stays on.
           if (slots.length > 0) onChange({ slots });
         }}

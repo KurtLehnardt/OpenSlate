@@ -18,6 +18,7 @@
  *   staples              names the household always has (see staples below)
  *   add_to_calendar      "Add to calendar" starts on
  *   list_id              the shopping list groceries go to, or absent for the default one
+ *   categories           { breakfast|lunch|dinner|snack: { name?, color?, hidden? } } (lib/meal-plan/categories.ts)
  *
  * Reading is LENIENT (resolveMealPlanSettings): a household that never saved
  * any of this, or whose JSON was edited by hand or by an older build, gets the
@@ -46,6 +47,15 @@
  */
 import { PLAN_SLOTS, DEFAULT_NO_REPEAT_DAYS, normalizeTag, type PlanSlot } from '@skylite/shared'
 import type { HouseholdSettingsPatch } from '../db/repos/types'
+import {
+  applyCategoriesChange,
+  categoryOverridesOf,
+  defaultOverrides,
+  toStoredCategories,
+  validateCategoriesChange,
+  type CategoriesChange,
+  type CategoryOverrides,
+} from './categories'
 import { DEFAULT_MEAL_TIMES, MEAL_SLOTS, mealSlotTime, type MealSlot } from '../meal-event-time'
 
 export interface MealPlanSettings {
@@ -66,11 +76,15 @@ export interface MealPlanSettings {
   addToCalendar: boolean
   /** A shopping list id, or null for "the default shopping list". */
   listId: string | null
+  /** Saved names, colours and hidden flags of the four meal categories (lib/meal-plan/categories.ts). */
+  categories: CategoryOverrides
 }
 
 /** A change to some settings. Absent keys are left as stored; `listId: null` clears the choice. */
-export type MealPlanSettingsPatch = Partial<Omit<MealPlanSettings, 'mealTimes'>> & {
+export type MealPlanSettingsPatch = Partial<Omit<MealPlanSettings, 'mealTimes' | 'categories'>> & {
   mealTimes?: Partial<Record<MealSlot, string>>
+  /** A change to some categories; see CategoriesChange. */
+  categories?: CategoriesChange
 }
 
 export const MAX_NO_REPEAT_DAYS = 30
@@ -89,6 +103,7 @@ export const DEFAULT_MEAL_PLAN_SETTINGS: Readonly<MealPlanSettings> = Object.fre
   staples: [],
   addToCalendar: true,
   listId: null,
+  categories: defaultOverrides(),
 })
 
 /** Chips offered for diet and tags. Others can be added by typing. */
@@ -101,7 +116,7 @@ export const ALLERGY_DISCLAIMER =
   'A convenience filter, not an allergy guarantee. It cannot see hidden ingredients in a sauce, spice blend or store-bought item, so never rely on it alone.'
 
 const HH_MM = /^([01]\d|2[0-3]):([0-5]\d)$/
-const PATCH_KEYS = ['mealTimes', 'slots', 'noRepeatDays', 'diet', 'excludeIngredients', 'excludeTags', 'staples', 'addToCalendar', 'listId'] as const
+const PATCH_KEYS = ['mealTimes', 'slots', 'noRepeatDays', 'diet', 'excludeIngredients', 'excludeTags', 'staples', 'addToCalendar', 'listId', 'categories'] as const
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const isSlot = (v: unknown): v is PlanSlot => (PLAN_SLOTS as readonly unknown[]).includes(v)
@@ -217,6 +232,7 @@ export function resolveMealPlanSettings(settings: unknown): MealPlanSettings {
     staples: lenientNames(plan.staples, normalizeName),
     addToCalendar: typeof plan.add_to_calendar === 'boolean' ? plan.add_to_calendar : d.addToCalendar,
     listId: listId.ok ? listId.value : d.listId,
+    categories: categoryOverridesOf(settings),
   }
 }
 
@@ -231,7 +247,7 @@ export type ValidationResult = { ok: true; patch: MealPlanSettingsPatch } | { ok
  * are normalized (trimmed, lower case, duplicates removed) and slots put in meal
  * order; the returned patch holds the normalized values.
  */
-export function validateMealPlanPatch(input: unknown): ValidationResult {
+export function validateMealPlanPatch(input: unknown, current?: Pick<MealPlanSettings, 'categories'>): ValidationResult {
   if (!isObject(input)) return { ok: false, errors: ['settings must be an object'] }
   const errors: string[] = []
   const patch: MealPlanSettingsPatch = {}
@@ -240,7 +256,7 @@ export function validateMealPlanPatch(input: unknown): ValidationResult {
     if (!(PATCH_KEYS as readonly string[]).includes(key)) errors.push(`unknown setting "${key}"`)
   }
 
-  const take = <K extends Exclude<keyof MealPlanSettingsPatch, 'mealTimes'>>(
+  const take = <K extends Exclude<keyof MealPlanSettingsPatch, 'mealTimes' | 'categories'>>(
     key: K,
     rule: Rule<NonNullable<MealPlanSettingsPatch[K]> | null>
   ) => {
@@ -257,6 +273,13 @@ export function validateMealPlanPatch(input: unknown): ValidationResult {
   take('staples', staplesRule)
   take('addToCalendar', boolRule)
   take('listId', listIdRule)
+
+  if ('categories' in input && input.categories !== undefined) {
+    const checked = validateCategoriesChange(current?.categories ?? defaultOverrides(), input.categories)
+    if (checked.ok) {
+      if (Object.keys(checked.change).length > 0) patch.categories = checked.change
+    } else errors.push(...checked.errors)
+  }
 
   if ('mealTimes' in input && input.mealTimes !== undefined) {
     const times = input.mealTimes
@@ -296,6 +319,7 @@ export function toStoredPatch(patch: MealPlanSettingsPatch): HouseholdSettingsPa
   if (patch.staples !== undefined) plan.staples = patch.staples
   if (patch.addToCalendar !== undefined) plan.add_to_calendar = patch.addToCalendar
   if (patch.listId !== undefined) plan.list_id = patch.listId
+  if (patch.categories !== undefined) plan.categories = toStoredCategories(patch.categories)
   return { meal_plan: plan as HouseholdSettingsPatch }
 }
 
@@ -316,10 +340,16 @@ export class MealPlanSettingsError extends Error {
  * household.
  */
 export async function saveMealPlanSettings(
-  repo: { patchSettings(partial: HouseholdSettingsPatch): Promise<{ settings: unknown } | null> },
+  repo: {
+    patchSettings(partial: HouseholdSettingsPatch): Promise<{ settings: unknown } | null>
+    /** Read to check a categories change against the saved names (unique, one stays shown). */
+    get?(): Promise<{ settings: unknown } | null>
+  },
   change: unknown
 ): Promise<MealPlanSettings | null> {
-  const checked = validateMealPlanPatch(change)
+  const touchesCategories = typeof change === 'object' && change !== null && 'categories' in change
+  const stored = touchesCategories && repo.get ? await repo.get() : null
+  const checked = validateMealPlanPatch(change, stored ? resolveMealPlanSettings(stored.settings) : undefined)
   if (!checked.ok) throw new MealPlanSettingsError(checked.errors)
   if (Object.keys(checked.patch).length === 0) return null
   const updated = await repo.patchSettings(toStoredPatch(checked.patch))
@@ -328,7 +358,8 @@ export async function saveMealPlanSettings(
 
 /** Applying a patch to settings, as the stored result would read back. */
 export function applyMealPlanPatch(base: MealPlanSettings, patch: MealPlanSettingsPatch): MealPlanSettings {
-  return { ...base, ...patch, mealTimes: { ...base.mealTimes, ...patch.mealTimes } } as MealPlanSettings
+  const categories = patch.categories ? applyCategoriesChange(base.categories, patch.categories) : base.categories
+  return { ...base, ...patch, mealTimes: { ...base.mealTimes, ...patch.mealTimes }, categories } as MealPlanSettings
 }
 
 // --- Planning ------------------------------------------------------------------------------------------------------

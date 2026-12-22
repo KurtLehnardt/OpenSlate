@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { ALLERGEN_ALIASES, DEFAULT_NO_REPEAT_DAYS, PLAN_SLOTS } from '@skylite/shared'
 import { DEFAULT_MEAL_TIMES, MEAL_SLOTS, mealSlotTime } from '../meal-event-time'
 import { DEFAULT_SLOTS } from './review'
+import { defaultOverrides } from './categories'
 import {
   ALLERGEN_CHOICES,
   ALLERGY_DISCLAIMER,
@@ -91,6 +92,7 @@ describe('resolveMealPlanSettings (lenient read)', () => {
       staples: ['olive oil'],
       addToCalendar: false,
       listId: 'abc',
+      categories: defaultOverrides(),
     })
   })
 

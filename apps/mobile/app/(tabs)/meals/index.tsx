@@ -35,12 +35,12 @@ import { householdTodayKey } from '../../../lib/dates';
 import { weekDateKeys, weekRangeLabel } from '../../../lib/meal-week';
 import { customPlanInput, planAndClose, recipePlanInput } from '../../../lib/meal-picker';
 import { dietWarningText, recipeDietProblem } from '../../../lib/meal-plan/diet-check';
+import { categoriesOf, categoryColor, categoryName, shownCategories } from '../../../lib/meal-plan/categories';
 import type { MealType, Recipe } from '@skylite/shared';
 
 /** The diet problem of a meal, for its cell. */
 const dietProblemOf = (meal: MealWithRecipe | undefined, problems: ReadonlyMap<string, string>) => (meal ? problems.get(meal.id) : undefined);
 
-const MEAL_TYPES: MealType[] = ['breakfast', 'lunch', 'dinner', 'snack'];
 const DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
 export default function MealsScreen() {
@@ -66,6 +66,9 @@ export default function MealsScreen() {
   const { data: meals, isLoading, refetch } = useMealsQuery(startDate, endDate);
   const { data: recipes } = useRecipesQuery();
   const planMeal = usePlanMeal();
+  // Names, colours and hidden flags of the meal categories (Settings > Tasks & meals > Meal categories).
+  const allCategories = useMemo(() => categoriesOf(household?.settings), [household?.settings]);
+  const columns = useMemo(() => shownCategories(allCategories), [allCategories]);
 
   const [showPlanWeek, setShowPlanWeek] = useState(false);
   const [showWeekToList, setShowWeekToList] = useState(false);
@@ -202,9 +205,13 @@ export default function MealsScreen() {
         {/* Column headers */}
         <View style={styles.headerRow}>
           <View style={[styles.dayLabel, roomy && styles.dayLabelRoomy]} />
-          {MEAL_TYPES.map((type) => (
-            <View key={type} style={styles.mealTypeHeader}>
-              <Text style={styles.mealTypeText}>{type.charAt(0).toUpperCase() + type.slice(1)}</Text>
+          {columns.map((c) => (
+            <View key={c.key} style={styles.mealTypeHeader} accessible accessibilityRole="header" accessibilityLabel={c.name}>
+              <View style={styles.mealTypeLine}>
+                <View style={[styles.mealTypeDot, { backgroundColor: categoryColor(colors, c) }]} />
+                <Text style={styles.mealTypeText} numberOfLines={1}>{c.name}</Text>
+              </View>
+              <View style={[styles.mealTypeUnderline, { backgroundColor: categoryColor(colors, c) }]} />
             </View>
           ))}
         </View>
@@ -218,14 +225,16 @@ export default function MealsScreen() {
                 <Text style={[styles.dayName, isToday && styles.dayNameToday]}>{DAY_NAMES[idx]}</Text>
                 <Text style={[styles.dayDate, isToday && styles.dayDateToday]}>{date.split('-')[2]}</Text>
               </View>
-              {MEAL_TYPES.map((type) => (
+              {columns.map((c) => (
                 <MealCell
-                  key={`${date}-${type}`}
-                  meal={getMeal(date, type)}
+                  key={`${date}-${c.key}`}
+                  meal={getMeal(date, c.key)}
                   date={date}
-                  mealType={type}
+                  mealType={c.key}
+                  categoryName={c.name}
+                  stripeColor={categoryColor(colors, c)}
                   onAddMeal={handleAddMeal}
-                  dietProblem={dietProblemOf(getMeal(date, type), dietProblems)}
+                  dietProblem={dietProblemOf(getMeal(date, c.key), dietProblems)}
                 />
               ))}
             </View>
@@ -294,7 +303,7 @@ export default function MealsScreen() {
               <Text style={styles.pickerCloseText}>Cancel</Text>
             </TouchableOpacity>
             <Text style={styles.pickerTitle}>
-              {pickerMealType.charAt(0).toUpperCase() + pickerMealType.slice(1)} - {pickerDate}
+              {categoryName(allCategories, pickerMealType)} - {pickerDate}
             </Text>
             <View style={styles.pickerCloseButton} />
           </View>
@@ -389,6 +398,9 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     marginHorizontal: 4,
     alignItems: 'center',
   },
+  mealTypeLine: { flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '100%' },
+  mealTypeDot: { width: 8, height: 8, borderRadius: 4 },
+  mealTypeUnderline: { height: 3, borderRadius: 2, alignSelf: 'stretch', marginTop: 4 },
   mealTypeText: {
     fontSize: 13,
     fontWeight: '600',

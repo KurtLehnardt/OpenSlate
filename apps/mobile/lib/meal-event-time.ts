@@ -79,12 +79,15 @@ const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 /**
  * The title of a meal's calendar event: the meal's title, trimmed. A title that
  * is empty or only spaces becomes the slot name ("Dinner"), or "Meal" for an
- * unknown slot. Every place that writes a meal event (events.upsertForMeal and
+ * unknown slot. `categoryName` is the household's name for the slot (lib/meal-plan/categories.ts, "Dessert"); it
+ * replaces the default slot name. Every place that writes a meal event (events.upsertForMeal and
  * the planning helpers in lib/meal-plan) uses this one rule.
  */
-export function mealEventTitle(meal: { title?: unknown; meal_type?: unknown }): string {
+export function mealEventTitle(meal: { title?: unknown; meal_type?: unknown }, categoryName?: string): string {
   const title = typeof meal.title === 'string' ? meal.title.trim() : ''
   if (title !== '') return title
+  const named = typeof categoryName === 'string' ? categoryName.trim() : ''
+  if (named !== '' && isMealSlot(meal.meal_type)) return named
   return isMealSlot(meal.meal_type) ? capitalize(meal.meal_type) : 'Meal'
 }
 
