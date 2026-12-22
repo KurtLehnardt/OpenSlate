@@ -569,6 +569,112 @@ describe('a natural key that moves across a batch boundary', () => {
   })
 })
 
+describe('swaps and chains of natural keys among rows already in the cloud (#292)', () => {
+  const dinners = (ids: readonly string[], days: readonly string[]) => async (d: SimDevice) => {
+    for (const [i, id] of ids.entries()) await d.insert('meals', { id, household_id: 'h1', date: days[i], meal_type: 'dinner', title: `Dinner ${id}` })
+  }
+  const meals = async (d: SimDevice) => (await d.all('meals')).map((m) => [m.id, m.date])
+
+  /** The phone pushes one record per batch (a group aside); the iPad syncs after each of its batches. */
+  async function pushWithIpadBetween(ck: FakeCloudKit, ipad: SimDevice, phone: SimDevice) {
+    ck.onAfter(async (call) => {
+      if (call.method === 'modifyAtomic' && call.user === 'parent2') expect((await ipad.sync()).kind).toBe('ok')
+    })
+    const from = ck.calls.length
+    expect((await phone.sync()).kind).toBe('ok')
+    ck.onAfter(null)
+    return sentNames(ck, 'parent2', from)
+  }
+
+  it('two dinners swap days (through a free day), one record per batch, the iPad syncing in between: they go as one group, nothing is folded', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone } = await makePair(ck, { phone: { engine: { batchSize: 1 } }, seed: dinners(['m1', 'm2'], ['2026-12-07', '2026-12-08']) })
+    await phone.update('meals', 'm1', { date: '2026-12-09' })
+    await phone.update('meals', 'm2', { date: '2026-12-07' })
+    await phone.update('meals', 'm1', { date: '2026-12-08' })
+    expect(await pushWithIpadBetween(ck, ipad, phone)).toEqual([['meals:m1', 'meals:m2']])
+    await syncUntilQuiet([ipad, phone])
+    for (const d of [ipad, phone]) {
+      expect(await meals(d), d.name).toEqual([
+        ['m1', '2026-12-08'],
+        ['m2', '2026-12-07'],
+      ])
+      expect(await d.quarantine(), d.name).toEqual([])
+    }
+  })
+
+  it('a chain (every dinner one day later), with a new dinner on the first day: the moves go as one group ahead of the new row', async () => {
+    const ck = new FakeCloudKit()
+    const days = ['2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10']
+    const { ipad, phone } = await makePair(ck, { phone: { engine: { batchSize: 1 } }, seed: dinners(['m1', 'm2', 'm3'], days) })
+    await phone.update('meals', 'm3', { date: days[3] })
+    await phone.update('meals', 'm2', { date: days[2] })
+    await phone.update('meals', 'm1', { date: days[1] })
+    await phone.insert('meals', { id: 'a0', household_id: 'h1', date: days[0], meal_type: 'dinner', title: 'New' })
+    expect(await pushWithIpadBetween(ck, ipad, phone)).toEqual([['meals:m1', 'meals:m2', 'meals:m3'], ['meals:a0']])
+    await syncUntilQuiet([ipad, phone])
+    for (const d of [ipad, phone]) {
+      expect(await meals(d), d.name).toEqual([
+        ['a0', days[0]],
+        ['m1', days[1]],
+        ['m2', days[2]],
+        ['m3', days[3]],
+      ])
+      expect(await d.quarantine(), d.name).toEqual([])
+    }
+  })
+
+  it('a group CloudKit cannot take in one request is sent again without the group, not held back', async () => {
+    const ck = new FakeCloudKit()
+    const days = ['2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10']
+    const { ipad, phone } = await makePair(ck, { seed: dinners(['m1', 'm2', 'm3'], days) })
+    await phone.update('meals', 'm3', { date: days[3] })
+    await phone.update('meals', 'm2', { date: days[2] })
+    await phone.update('meals', 'm1', { date: days[1] })
+    ck.itemLimit = 2
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(await heldBack(phone)).toEqual({})
+    expect(await phone.changeLog()).toEqual([])
+    ck.itemLimit = 400
+    await syncUntilQuiet([ipad, phone])
+    for (const d of [ipad, phone]) expect(await meals(d), d.name).toEqual([['m1', days[1]], ['m2', days[2]], ['m3', days[3]]])
+  })
+
+  it('a swap a Replace left to the push (one side held back, the other waiting) goes as one group once the hold clears', async () => {
+    const ck = new FakeCloudKit()
+    const days = ['2026-12-07', '2026-12-08']
+    const { ipad, phone, zone } = await makePair(ck, { ipad: { engine: { batchSize: 1 } }, seed: dinners(['m1', 'm2'], days) })
+    await turnOffSync(ipad.db)
+    // While off, the two dinners swap days (through a free day).
+    await ipad.update('meals', 'm1', { date: '2026-12-09' })
+    await ipad.update('meals', 'm2', { date: days[0] })
+    await ipad.update('meals', 'm1', { date: days[1] })
+    // CloudKit refuses m1 on this build: the Replace holds it back, and m2, which takes m1's day, waits with it.
+    ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'meals:m1', op: 'save', times: 1_000_000 })
+    expect(await ipad.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
+    expect(await ipad.upload()).toEqual({ kind: 'uploaded' })
+    expect(Object.keys(await heldBack(ipad))).toEqual(['meals:m1'])
+    expect((ck.rows(zone)['meals:m2'] as { date: string }).date).toBe(days[1])
+    ck.clearInjections()
+    ipad.remake({ build: '2' })
+    ck.onAfter(async (call) => {
+      if (call.method === 'modifyAtomic' && call.user === 'owner') expect((await phone.sync()).kind).toBe('ok')
+    })
+    const from = ck.calls.length
+    expect((await ipad.sync()).kind).toBe('ok')
+    ck.onAfter(null)
+    expect(sentNames(ck, 'owner', from)).toEqual([['meals:m1', 'meals:m2']])
+    await syncUntilQuiet([ipad, phone])
+    for (const d of [ipad, phone]) {
+      expect(await meals(d), d.name).toEqual([
+        ['m1', days[1]],
+        ['m2', days[0]],
+      ])
+      expect(await d.quarantine(), d.name).toEqual([])
+    }
+  })
+})
+
 describe('natural keys that change hands on one device', () => {
   async function offlineChanges(batchSize: number, fillers: number) {
     const ck = new FakeCloudKit()

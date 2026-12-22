@@ -88,21 +88,23 @@ describe('join', () => {
     expect(ck.rowNames(zone)).not.toContain('pantry_items:pb')
   })
 
-  it('with one invalid row and one orphan in the zone: the join completes, both are quarantined and reported, the rest applies', async () => {
+  it('with one invalid row and one orphan in the zone: the join completes, the invalid row is quarantined and reported, the orphan is deleted, the rest applies', async () => {
     const ck = new FakeCloudKit()
     const { ipad, zone } = await ownerReady(ck)
     const stamp = '2026-12-01T11:00:00.000Z|other'
     putRow(ck, zone, 'members', { ...(await ipad.fullRow('members', { id: 'm9', household_id: 'h1', name: 'X', color: '#000' })), role: 'boss' }, stamp)
     putRow(ck, zone, 'list_items', await ipad.fullRow('list_items', { id: 'li9', list_id: 'l404', text: 'Orphan' }), stamp)
     const phone = await phoneWithData(ck)
-    expect(await phone.engine.join(zone)).toEqual({ kind: 'joined', quarantined: 2 })
-    expect((await phone.quarantine()).map((q) => [q.record_name, q.reason])).toEqual([
-      ['list_items:li9', 'parent_unknown'],
-      ['members:m9', 'invalid'],
-    ])
-    expect(JSON.parse((await phone.kv('sync.status'))!)).toMatchObject({ quarantined: 2 })
+    expect(await phone.engine.join(zone)).toEqual({ kind: 'joined', quarantined: 1 })
+    expect((await phone.quarantine()).map((q) => [q.record_name, q.reason])).toEqual([['members:m9', 'invalid']])
+    expect(JSON.parse((await phone.kv('sync.status'))!)).toMatchObject({ quarantined: 1 })
     expect((await phone.all('list_items')).map((r) => r.id)).toEqual(['li1'])
     expect((await phone.all('members')).map((r) => r.id)).toEqual(['m1', 'm2'])
+    // The whole zone has no list l404: it was deleted (the push never sends a child before
+    // its parent), so the orphan rule applies (8.4, #291) and its deletion is pushed.
+    expect(await phone.changeLog()).toEqual([{ table_name: 'list_items', row_id: 'li9', op: 'D' }])
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(ck.rowNames(zone)).not.toContain('list_items:li9')
   })
 
   it('a households record that fails here (a timezone this iOS does not know) refuses the join before any local change', async () => {

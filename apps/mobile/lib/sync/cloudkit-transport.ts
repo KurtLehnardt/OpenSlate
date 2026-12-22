@@ -20,8 +20,8 @@
  *   - a database change token that expired is replaced by a fetch from the
  *     start, which reports every zone as changed and none as deleted;
  *   - a native call that does not answer within `timeoutMs` (CloudKit's own
- *     timeouts come first, section 4.2) fails as networkUnavailable, so a hung
- *     call never stalls a sync cycle; its late answer is dropped.
+ *     timeouts come first, section 4.2) fails as responseLost (it may have been
+ *     applied), so a hung call never stalls a sync cycle; its late answer is dropped.
  *
  * Nothing here calls the network; the native module does, through CloudKit.
  * Phase 2 has no caller: components/sync/syncRuntime.ts arrives in phase 3.
@@ -58,6 +58,7 @@ import {
 /** CloudKit code names that are the engine's codes as they are. */
 const SAME_CODES: ReadonlySet<SyncErrorCode> = new Set<SyncErrorCode>([
   'networkUnavailable',
+  'responseLost',
   'changeTokenExpired',
   'zoneNotFound',
   'userDeletedZone',
@@ -75,8 +76,8 @@ const SAME_CODES: ReadonlySet<SyncErrorCode> = new Set<SyncErrorCode>([
 /** CloudKit code names the engine knows under another name. */
 const RENAMED_CODES: Readonly<Record<string, SyncErrorCode>> = {
   // The request may or may not have reached iCloud; saves are conditional, so a retry is safe.
-  networkFailure: 'networkUnavailable',
-  serverResponseLost: 'networkUnavailable',
+  networkFailure: 'responseLost',
+  serverResponseLost: 'responseLost',
   // The account needs attention in iOS Settings: pause like a signed-out account.
   accountTemporarilyUnavailable: 'notAuthenticated',
 }
@@ -211,7 +212,7 @@ export class CloudKitTransport implements SyncTransport {
       res = await Promise.race([run(), timeout])
     } catch (err) {
       if (err instanceof NativeCallTimedOut) {
-        throw new SyncTransportError('networkUnavailable', `The household sync module did not answer within ${Math.round(this.timeoutMs / 1000)} s.`)
+        throw new SyncTransportError('responseLost', `The household sync module did not answer within ${Math.round(this.timeoutMs / 1000)} s.`)
       }
       // The native call itself failed (bad arguments, a missing native method): not a CloudKit answer.
       throw new SyncTransportError('internalError', err instanceof Error ? err.message : String(err))

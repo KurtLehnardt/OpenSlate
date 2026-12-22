@@ -604,6 +604,54 @@ describe('Replace iCloud with this device\'s data', () => {
     }
   })
 
+  it('a deletion CloudKit refuses for good does not wedge the Replace: the push gets it and pauses on it, and a dinner here on its day waits for it (#290)', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone } = await makePair(ck)
+    await turnOffSync(ipad.db)
+    // While the iPad is off the phone plans a dinner; the iPad plans its own dinner on that day, another, and a pantry item.
+    await phone.insert('meals', { id: 'mL', household_id: 'h1', date: '2026-12-07', meal_type: 'dinner', title: 'Phone' })
+    expect((await phone.sync()).kind).toBe('ok')
+    await ipad.insert('meals', { id: 'mK', household_id: 'h1', date: '2026-12-07', meal_type: 'dinner', title: 'Same day' })
+    await ipad.insert('meals', { id: 'mI', household_id: 'h1', date: '2026-12-08', meal_type: 'dinner', title: 'iPad' })
+    await ipad.insert('pantry_items', { id: 'pI', household_id: 'h1', name: 'Rice', name_key: 'rice' })
+    ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'meals:mL', op: 'delete', times: 1_000_000 })
+    expect(await ipad.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
+    expect(await ipad.upload()).toEqual({ kind: 'uploaded' })
+    expect(ck.meta(zone)?.ready).toBe(1)
+    expect(await ipad.kv('sync.upload')).toBeNull()
+    expect(ck.rowNames(zone)).toEqual(expect.arrayContaining(['pantry_items:pI', 'meals:mL']))
+    // mL's record still holds its day, and the push sends that deletion ahead of the table's saves: the
+    // dinners wait for it in the log, with it, as they would for a held-back dinner (8.1 step 3).
+    expect(ck.rowNames(zone)).not.toContain('meals:mK')
+    expect(ck.rowNames(zone)).not.toContain('meals:mI')
+    expect((await ipad.changeLog()).filter((e) => e.table_name === 'meals')).toEqual(
+      expect.arrayContaining([
+        { table_name: 'meals', row_id: 'mL', op: 'D' },
+        { table_name: 'meals', row_id: 'mK', op: 'U' },
+        { table_name: 'meals', row_id: 'mI', op: 'U' },
+      ])
+    )
+    // The push sends the deletion first; it is refused, and the device pauses on it on the third cycle.
+    const kinds: string[] = []
+    for (let i = 0; i < 3; i++) {
+      ipad.tick(120_000)
+      kinds.push((await ipad.sync()).kind)
+    }
+    expect(kinds).toEqual(['error', 'error', 'paused'])
+    expect(JSON.parse((await ipad.kv('sync.status'))!)).toMatchObject({ paused: 'deletion_refused', pausedRecord: 'meals:mL' })
+    expect(ck.rowNames(zone)).not.toContain('meals:mK')
+    // CloudKit takes it: the deletion goes, then the dinner on that day, and nothing is folded.
+    ck.clearInjections()
+    await syncUntilQuiet([ipad, phone])
+    for (const d of [ipad, phone]) {
+      expect((await d.all('meals')).map((m) => [m.id, m.date]), d.name).toEqual([
+        ['mI', '2026-12-08'],
+        ['mK', '2026-12-07'],
+      ])
+      expect(await d.quarantine(), d.name).toEqual([])
+    }
+  })
+
   it('records of tables outside the synced set (a later phase\'s albums) are never deleted by Replace (F4)', async () => {
     const ck = new FakeCloudKit()
     const { ipad } = await makePair(ck)

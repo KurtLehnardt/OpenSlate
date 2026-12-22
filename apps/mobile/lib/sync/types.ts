@@ -144,7 +144,14 @@ export interface SyncTransport {
 
 /** Codes a whole transport call can fail with (CloudKit's CKError names). */
 export type SyncErrorCode =
+  /** No network: the request was not sent. */
   | 'networkUnavailable'
+  /**
+   * The request may have reached iCloud, but no answer came back (CloudKit's
+   * networkFailure or serverResponseLost, or a native call that timed out): what it
+   * saved is unknown. Saves are conditional, so a retry is safe.
+   */
+  | 'responseLost'
   | 'changeTokenExpired'
   | 'zoneNotFound'
   | 'userDeletedZone'
@@ -179,4 +186,24 @@ export const PERMANENT_RECORD_CODES: ReadonlySet<string> = new Set([
 ])
 
 /** Codes that only say "not now": the cycle waits at least retryAfterSeconds. */
-export const RETRYABLE_CODES: ReadonlySet<string> = new Set(['requestRateLimited', 'zoneBusy', 'serviceUnavailable', 'networkUnavailable', 'internalError'])
+export const RETRYABLE_CODES: ReadonlySet<string> = new Set(['requestRateLimited', 'zoneBusy', 'serviceUnavailable', 'networkUnavailable', 'responseLost', 'internalError'])
+
+/**
+ * Whole-call codes whose request saved nothing for sure: no network, or an answer
+ * from CloudKit that refused the whole call. After `responseLost` or `internalError`
+ * the request may have been applied (8.3 rule 4 keeps its stamps in sync.inflight).
+ */
+export const NOTHING_SAVED_CODES: ReadonlySet<string> = new Set([
+  'networkUnavailable',
+  'changeTokenExpired',
+  'zoneNotFound',
+  'userDeletedZone',
+  'notAuthenticated',
+  'accountChanged',
+  'quotaExceeded',
+  'permissionFailure',
+  'participantMayNeedVerification',
+  'requestRateLimited',
+  'zoneBusy',
+  'serviceUnavailable',
+])

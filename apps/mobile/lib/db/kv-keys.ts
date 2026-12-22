@@ -160,6 +160,12 @@ export const KV_KEYS = {
   syncInflight: 'sync.inflight',
   /** JSON { name, code, cycles, build }: a deletion CloudKit refused for good in the last cycles (section 8.1 step 3). */
   syncRefusedDeletion: 'sync.refusedDeletion',
+  /**
+   * JSON { "<events record name>": "<master id>" }: overrides this device holds without their
+   * master while their version in the cloud names that master, which is not here (section 8.2
+   * step 5). The push sends that master; the row takes it back once it is here.
+   */
+  syncDetached: 'sync.detached',
   /** The running join's random token (section 12.4); Cancel and Turn off delete it. */
   syncJoin: 'sync.join',
   /** '<app build>|<iOS version>' that last checked the quarantine (section 8.6). */

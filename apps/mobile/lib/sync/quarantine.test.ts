@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { FakeCloudKit } from './testing/fake-cloudkit'
 import { makePair, putRow, sentNames, syncUntilQuiet, type SimDevice } from './testing/device'
 import type { BackupRow } from '../db/row-validator'
+import { turnOffSync } from './state'
 
 const refuses =
   (name: string) =>
@@ -244,5 +245,70 @@ describe('the quarantine recheck', () => {
     expect(await phone.quarantine()).toEqual([])
     expect((await phone.get('households', 'h1'))?.timezone).toBe('America/Ciudad_Juarez')
     expect(await phone.kv('sync.quarantineChecked')).toBe('1|18.0')
+  })
+})
+
+describe('a child this device holds only in quarantine (#291)', () => {
+  it('this device deletes its parent: the child goes with it, children first; nothing stays in the zone, and a device joining later quarantines nothing', async () => {
+    const ck = new FakeCloudKit()
+    const strict = (table: string, row: Readonly<Record<string, unknown>>) => (table === 'events' && String(row.title).endsWith('!') ? 'stricter' : null)
+    const { ipad, phone, zone } = await makePair(ck, {
+      ipad: { engine: { extraValidate: strict } },
+      seed: async (d) => {
+        await d.insert('events', { id: 'S', household_id: 'h1', title: 'Soccer', start_time: '2026-12-02T17:00:00', recurrence_rule: 'FREQ=WEEKLY' })
+      },
+    })
+    // The phone edits one occurrence under a title the iPad's build refuses, with a member on it.
+    await phone.insert('events', { id: 'O', household_id: 'h1', title: 'Soccer!', start_time: '2026-12-09T18:00:00', recurrence_parent_id: 'S', original_start: '2026-12-09T17:00:00' })
+    await phone.insert('event_members', { id: 'emO', event_id: 'O', member_id: 'm2' })
+    expect((await phone.sync()).kind).toBe('ok')
+    expect((await ipad.sync()).kind).toBe('ok')
+    expect((await ipad.quarantine()).map((q) => [q.record_name, q.reason])).toEqual([
+      ['event_members:emO', 'parent_unknown'],
+      ['events:O', 'invalid'],
+    ])
+    // The phone stops syncing before it hears of the deletion; the iPad deletes the series.
+    await turnOffSync(phone.db)
+    await ipad.remove('events', 'S')
+    const from = ck.calls.length
+    expect((await ipad.sync()).kind).toBe('ok')
+    expect(sentNames(ck, 'owner', from)).toEqual([['event_members:emO', 'events:O', 'events:S']])
+    expect(ck.rowNames(zone).filter((n) => /^event/.test(n))).toEqual([])
+    expect(await ipad.quarantine()).toEqual([])
+    expect((await phone.engine.join(zone)).kind).toBe('joined')
+    expect(await phone.quarantine()).toEqual([])
+    expect(await phone.all('events')).toEqual([])
+  })
+})
+
+describe('a record created again after this device deleted it, with an older stamp (another device\'s clock is behind)', () => {
+  it('held in quarantine next to the tombstone, it is a newer version all the same: its child waits for it, and both apply after the update', async () => {
+    const ck = new FakeCloudKit()
+    const strict = (table: string, row: Readonly<Record<string, unknown>>) => (table === 'lists' && String(row.name).includes('X') ? 'stricter' : null)
+    const { ipad, phone, zone } = await makePair(ck, { phone: { engine: { extraValidate: strict } } })
+    const l1 = (await ipad.get('lists', 'l1'))!
+    const li1 = (await ipad.get('list_items', 'li1'))!
+    // The iPad's clock is twenty minutes ahead: its rename carries a late stamp, which the phone's tombstone keeps.
+    ipad.tick(20 * 60_000)
+    await ipad.update('lists', 'l1', { name: 'Groceries 2' })
+    expect((await ipad.sync()).kind).toBe('ok')
+    expect((await phone.sync()).kind).toBe('ok')
+    await phone.remove('lists', 'l1')
+    expect((await phone.sync()).kind).toBe('ok')
+    // A Replace on a device whose clock is right brings the list back, under a name the phone refuses.
+    const at = '2026-12-01T10:05:00.000Z'
+    putRow(ck, zone, 'lists', { ...l1, name: 'Groceries X', updated_at: at }, `${at}|dev-mac`)
+    putRow(ck, zone, 'list_items', { ...li1, updated_at: at }, `${at}|dev-mac`)
+    expect((await phone.sync()).kind).toBe('ok')
+    expect((await phone.quarantine()).map((q) => [q.record_name, q.reason])).toEqual([
+      ['list_items:li1', 'parent_unknown'],
+      ['lists:l1', 'invalid'],
+    ])
+    expect(ck.rowNames(zone)).toEqual(expect.arrayContaining(['lists:l1', 'list_items:li1']))
+    phone.remake({ build: '2', extraValidate: undefined })
+    expect((await phone.sync()).kind).toBe('ok')
+    expect((await phone.get('lists', 'l1'))?.name).toBe('Groceries X')
+    expect(await phone.get('list_items', 'li1')).not.toBeNull()
+    expect(await phone.quarantine()).toEqual([])
   })
 })

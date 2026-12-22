@@ -116,8 +116,8 @@ async function thrown(p: Promise<unknown>): Promise<SyncTransportError> {
 describe('CloudKit error codes to the engine codes', () => {
   it.each([
     ['networkUnavailable', 'networkUnavailable'],
-    ['networkFailure', 'networkUnavailable'],
-    ['serverResponseLost', 'networkUnavailable'],
+    ['networkFailure', 'responseLost'],
+    ['serverResponseLost', 'responseLost'],
     ['changeTokenExpired', 'changeTokenExpired'],
     ['zoneNotFound', 'zoneNotFound'],
     ['userDeletedZone', 'userDeletedZone'],
@@ -160,14 +160,14 @@ describe('CloudKit error codes to the engine codes', () => {
     expect((await thrown(new CloudKitTransport(native, 'private').findZones())).code).toBe('internalError')
   })
 
-  it('a native call that never answers fails as networkUnavailable after the timeout, and its late answer is dropped', async () => {
+  it('a native call that never answers fails as responseLost after the timeout (it may have been applied), and its late answer is dropped', async () => {
     let answer: ((v: NativeResult<NativeZoneChangesLike>) => void) | undefined
     const { native } = nativeModule({
       fetchZoneChanges: () => new Promise((resolve) => (answer = resolve as typeof answer)) as never,
     })
     const t = new CloudKitTransport(native, 'private', { timeoutMs: 20 })
     const e = await thrown(t.fetchChanges(ZONE, 'tok', 400))
-    expect(e.code).toBe('networkUnavailable')
+    expect(e.code).toBe('responseLost')
     expect(e.message).toMatch(/did not answer/)
     answer?.(ok({ records: [], deleted: [], token: 'late', moreComing: false }))
   })
@@ -369,7 +369,7 @@ describe('modifyAtomic: one atomic batch', () => {
 
   it.each([
     ['networkUnavailable', 'networkUnavailable', undefined],
-    ['networkFailure', 'networkUnavailable', undefined],
+    ['networkFailure', 'responseLost', undefined],
     ['quotaExceeded', 'quotaExceeded', undefined],
     ['requestRateLimited', 'requestRateLimited', 30],
     ['zoneNotFound', 'zoneNotFound', undefined],
