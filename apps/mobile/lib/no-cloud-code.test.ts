@@ -12,6 +12,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { CART_HOST_ALLOW_LIST } from './grocery/kroger/links'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const SELF = 'lib/no-cloud-code.test.ts'
@@ -216,6 +217,9 @@ describe('the scanner catches cloud code that comes back (mutation tests)', () =
 const KROGER_API_FILES = new Set(['lib/grocery/kroger/oauth.ts'])
 const KROGER_LINK_FILES = new Set(['lib/grocery/kroger/links.ts', 'lib/grocery/kroger/image-url.ts'])
 const KROGER_FETCH_BINDING = 'components/grocery/krogerRuntime.ts'
+/** The banner cart hosts (smithsfoodanddrug.com, ...): written only in links.ts, whose allow-list the cart link is checked against. */
+const BANNER_HOSTS = CART_HOST_ALLOW_LIST.map((h) => h.replace(/^www\./, '')).filter((h) => h !== 'kroger.com')
+const BANNER_HOST = new RegExp(`(?<![\\w.-])(?:www\\.)?(?:${BANNER_HOSTS.map((h) => h.replace(/\./g, '\\.')).join('|')})(?![\\w-])`, 'i')
 const KROGER_API_HOST = /\bapi(?:-ce)?\.kroger\.com\b/i
 const KROGER_URL = /\bhttps?:\/\/(?:[a-z0-9-]+\.)*kroger\.com\b/i
 
@@ -263,6 +267,7 @@ export function scanKroger(files: Files): string[] {
     if (KROGER_URL.test(text) && !KROGER_API_FILES.has(file) && !KROGER_LINK_FILES.has(file)) {
       problems.push(`${file} has a kroger.com address; only links.ts and image-url.ts (and oauth.ts for the API origin) may`)
     }
+    if (BANNER_HOST.test(text) && file !== 'lib/grocery/kroger/links.ts') problems.push(`${file} names a Kroger banner site; only links.ts may`)
     if (/\bapi-ce\.kroger\.com\b/i.test(text)) problems.push(`${file} names the Kroger certification host, which the app never uses`)
     if (file.startsWith('lib/grocery/kroger/') && (/(?<![.\w])fetch\s*\(/.test(text) || /from\s*['"]expo\/fetch['"]/.test(text))) {
       problems.push(`${file} calls fetch itself; the Kroger code takes an injected fetch`)
@@ -312,6 +317,13 @@ describe('the Kroger network allowance', () => {
       expect(scanKroger(withFile('lib/grocery/kroger/oauth.ts', "const o = 'https://api.kroger.com'"))).toEqual([])
       expect(scanKroger(withFile('lib/grocery/kroger/client.ts', "import { KROGER_API_ORIGIN } from './oauth'"))).toEqual([])
       expect(scanKroger(withFile('lib/grocery/kroger/links.ts', "const o = 'https://www.kroger.com/cart'"))).toEqual([])
+      expect(scanKroger(withFile('lib/grocery/kroger/links.ts', "const o = 'www.smithsfoodanddrug.com'"))).toEqual([])
+    })
+
+    it('flags a banner site named outside links.ts, for every allow-listed host', () => {
+      for (const host of CART_HOST_ALLOW_LIST.filter((h) => h !== 'www.kroger.com')) {
+        expect(scanKroger(withFile('app/grocery/x.tsx', `const u = 'https://${host}/cart'`)).join('\n'), host).toContain('banner site')
+      }
     })
 
     it('ignores comments, user-facing words without a scheme and test files', () => {

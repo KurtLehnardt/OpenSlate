@@ -166,7 +166,7 @@ Each requirement lists its tests. Web tests are under `apps/web/src/lib/kroger-b
    3. On the iPad: More, Labs, turn on Kroger grocery cart. More, Grocery store shows "Sign in with Kroger". Tap it, sign in on Kroger's page, allow, see "Connected with your Kroger account".
    4. Enter a ZIP, see stores (store search with the user token). Choose one.
    5. Open a shopping list, Send to Kroger, Search: matches show image, size and price (product search with the user token).
-   6. Add two items and check https://www.kroger.com/cart.
+   6. Add two items and check the cart on the store's banner site (https://www.kroger.com/cart for a Kroger store, https://www.smithsfoodanddrug.com/cart for a Smith's store).
    7. Wait 31 minutes, send again: the refresh through the token server works. Check the Vercel logs show only the fixed fields, and that the `refresh_token` line has `outcome` `ok`, not `upstream_scope`. A refresh answer without a `scope` is accepted; an `upstream_scope` on a refresh means Kroger answered with a scope wider than the sign-in asked for, or a malformed one (its `scopeShape` says which), so stop and report it.
    8. Disconnect, then open Advanced, save your own client id and secret, Connect: BYO mode still works.
    9. A build without the two variables shows only the BYO screen.

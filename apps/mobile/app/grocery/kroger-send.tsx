@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { AppState, View, Text, TouchableOpacity, StyleSheet, ScrollView, Alert, ActivityIndicator, Linking } from 'react-native'
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -11,7 +11,7 @@ import type { Modality } from '../../lib/grocery/kroger/client'
 import { isConnected } from '../../lib/grocery/kroger/connect'
 import { decideEntry, setupMessage } from '../../lib/grocery/kroger/entry'
 import { isKrogerLabsOn } from '../../lib/grocery/kroger/labs'
-import { KROGER_CART_URL } from '../../lib/grocery/kroger/links'
+import { CHOOSE_STORE_AGAIN_HINT, cartLinkForStore, cartStoreNote } from '../../lib/grocery/kroger/links'
 import { choiceMemory } from '../../lib/grocery/kroger/session'
 import { createSendController } from '../../lib/grocery/kroger/send-controller'
 import {
@@ -28,7 +28,7 @@ import {
   showSearch,
 } from '../../lib/grocery/kroger/send-state'
 import type { GuardState } from '../../lib/grocery/kroger/send-guard'
-import { getSavedStore } from '../../lib/grocery/kroger/store'
+import { createChainBackfill, getSavedStore } from '../../lib/grocery/kroger/store'
 import type { KrogerStore } from '../../lib/grocery/kroger/client'
 import { logError } from '../../lib/logger'
 import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme'
@@ -51,6 +51,12 @@ export default function KrogerSendScreen() {
   const { data: list, isPending: listPending } = useListDetailQuery(listId)
 
   const [ready, setReady] = useState<null | { ok: true; store: KrogerStore } | { ok: false; message: string }>(null)
+  const cart = cartLinkForStore(ready?.ok ? ready.store : null)
+  // A store saved before the banner was kept has no chain until the lookup after the Search tap fills it in.
+  const noBanner = ready?.ok === true && !ready.store.chain && !ready.store.chainChecked
+  // The banner lookup: only after a Search tap, once per store, stopped when the screen is left.
+  const backfill = useRef<ReturnType<typeof createChainBackfill> | null>(null)
+  const backfillAbort = useRef<AbortController | null>(null)
   const [modality, setModality] = useState<Modality>('PICKUP')
 
   // The send, search and wipe rules live in the controller (lib/grocery/kroger/send-controller.ts).
@@ -112,6 +118,8 @@ export default function KrogerSendScreen() {
       })
       return () => {
         current = false
+        // Leaving the screen stops a banner lookup that is still waiting for Kroger.
+        backfillAbort.current?.abort()
       }
     }, [list?.list_type, listPending, listId])
   )
@@ -123,7 +131,22 @@ export default function KrogerSendScreen() {
   }, [ctl, list, searched, added])
 
   const search = useCallback(() => {
-    if (ready?.ok) void ctl.search(ready.store)
+    if (!ready?.ok) return
+    const store = ready.store
+    void ctl.search(store)
+    // A store saved before the banner was kept: the Search tap already sends Kroger the store id, so ask
+    // for its banner now (once per store, with the sign-in the search uses). It never delays the search.
+    if (!store.chain && !store.chainChecked) {
+      // One controller serves every tap until the screen is left (which aborts it).
+      const abort = backfillAbort.current && !backfillAbort.current.signal.aborted ? backfillAbort.current : new AbortController()
+      backfillAbort.current = abort
+      void (async () => {
+        backfill.current ??= createChainBackfill(await getDb(), (id, signal) => getKrogerClient().getStore(id, signal), logError)
+        const next = await backfill.current.run(store, abort.signal)
+        if (abort.signal.aborted || next === store) return
+        setReady((prev) => (prev?.ok && prev.store.locationId === next.locationId ? { ok: true, store: next } : prev))
+      })().catch((err) => logError('kroger-send', err))
+    }
   }, [ready, ctl])
   const retry = useCallback(
     (itemId: string) => {
@@ -175,9 +198,10 @@ export default function KrogerSendScreen() {
           <Text style={styles.panelTitle} accessibilityRole="header">
             {addedMessage(added)}
           </Text>
-          <Text style={styles.panelText}>Nothing has been bought. Open your Kroger cart to review the items and check out.</Text>
-          <TouchableOpacity style={[styles.primary, { backgroundColor: accent }]} onPress={() => void Linking.openURL(KROGER_CART_URL)} accessibilityRole="button" accessibilityLabel="Open my Kroger cart">
-            <Text style={styles.primaryText}>Open my Kroger cart</Text>
+          <Text style={styles.panelText}>Nothing has been bought. Open your cart to review the items and check out.</Text>
+          <Text style={styles.panelText}>{noBanner ? CHOOSE_STORE_AGAIN_HINT : cartStoreNote(cart.banner, cart.domain)}</Text>
+          <TouchableOpacity style={[styles.primary, { backgroundColor: accent }]} onPress={() => void Linking.openURL(cart.url)} accessibilityRole="button" accessibilityLabel={`Open my ${cart.banner} cart`}>
+            <Text style={styles.primaryText}>{`Open my ${cart.banner} cart`}</Text>
           </TouchableOpacity>
           <TouchableOpacity style={styles.secondary} onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Done">
             <Text style={styles.secondaryText}>Done</Text>
@@ -246,8 +270,9 @@ export default function KrogerSendScreen() {
             <Text style={styles.panelTitle} accessibilityRole="alert">
               {UNCERTAIN_MESSAGE}
             </Text>
-            <TouchableOpacity style={[styles.primary, { backgroundColor: accent }]} onPress={() => void Linking.openURL(KROGER_CART_URL)} accessibilityRole="button" accessibilityLabel="Open cart">
-              <Text style={styles.primaryText}>Open cart</Text>
+            <Text style={styles.panelText}>{noBanner ? CHOOSE_STORE_AGAIN_HINT : cartStoreNote(cart.banner, cart.domain)}</Text>
+            <TouchableOpacity style={[styles.primary, { backgroundColor: accent }]} onPress={() => void Linking.openURL(cart.url)} accessibilityRole="button" accessibilityLabel={`Open my ${cart.banner} cart`}>
+              <Text style={styles.primaryText}>{`Open my ${cart.banner} cart`}</Text>
             </TouchableOpacity>
             <TouchableOpacity style={styles.secondary} onPress={ctl.acknowledge} accessibilityRole="button" accessibilityLabel="I checked my Kroger cart">
               <Text style={styles.secondaryText}>I checked my Kroger cart</Text>

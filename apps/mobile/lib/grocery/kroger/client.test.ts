@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createKrogerClient, parseStores, REFRESH_MARGIN_MS } from './client'
+import { createKrogerClient, parseStore, parseStores, REFRESH_MARGIN_MS } from './client'
 import { KrogerHttpError } from './http'
 import {
   API_ERROR_403,
@@ -27,7 +27,7 @@ describe('locations', () => {
   it('lists up to 10 stores near a ZIP using an app level token', async () => {
     const { f, client } = setup([{ status: 200, body: APP_TOKEN_RESPONSE }, { status: 200, body: LOCATIONS_RESPONSE }])
     const stores = await client.searchStores('45039')
-    expect(stores[0]).toEqual({ locationId: '01400376', name: 'Kroger Landen', addressLine: '2900 W. St. Rt. 22 & 3, Maineville, OH 45039' })
+    expect(stores[0]).toEqual({ locationId: '01400376', name: 'Kroger Landen', chain: 'KROGER', addressLine: '2900 W. St. Rt. 22 & 3, Maineville, OH 45039' })
     expect(stores).toHaveLength(2)
     expect(f.calls[1].url).toBe('https://api.kroger.com/v1/locations?filter.zipCode.near=45039&filter.limit=10')
     expect(f.calls[1].init.headers.Authorization).toBe('Bearer fake-app-token-eeee')
@@ -41,6 +41,43 @@ describe('locations', () => {
   it('skips entries without an id or name or with a malformed id', () => {
     expect(parseStores({ data: [{ name: 'A' }, { locationId: '1', name: 'B' }, { locationId: '01400376' }] })).toEqual([])
     expect(parseStores(null)).toEqual([])
+  })
+})
+
+describe('store chain', () => {
+  // Chain values seen in Kroger Locations answers: KROGER (Kroger's own docs), QFC and FRED (seen in
+  // location data by an open-source client). The rest are not confirmed; see the PR.
+  const loc = (chain: unknown) => ({ data: [{ locationId: '70100123', name: 'Some Store', chain }] })
+  it.each([
+    ['KROGER', 'KROGER'],
+    ['QFC', 'QFC'],
+    ['FRED', 'FRED'],
+    ['FREDMEYER', 'FREDMEYER'],
+    [' smiths ', 'SMITHS'],
+    ["Pick 'n Save", 'PICKNSAVE'],
+  ])('keeps chain %j as %j', (chain, want) => {
+    expect(parseStores(loc(chain))[0].chain).toBe(want)
+  })
+  it.each([[undefined], [''], ['   '], [7], [null], [{}], [['SMITHS']], ['://'], ['A'.repeat(33)]])('leaves out a chain of %j', (chain) => {
+    const [store] = parseStores(loc(chain))
+    expect(store).toBeDefined()
+    expect('chain' in store).toBe(false)
+  })
+  it('reads a single location answer', () => {
+    expect(parseStore({ data: { locationId: '70100123', name: "Smith's", chain: 'SMITHS' } })).toMatchObject({ locationId: '70100123', chain: 'SMITHS' })
+    expect(parseStore({ data: [] })).toBeNull()
+    expect(parseStore(null)).toBeNull()
+  })
+  it('looks one store up by id with an app level token', async () => {
+    const { f, client } = setup([{ status: 200, body: APP_TOKEN_RESPONSE }, { status: 200, body: { data: { locationId: '01400376', name: 'Kroger Landen', chain: 'KROGER' } } }])
+    expect(await client.getStore('01400376')).toMatchObject({ locationId: '01400376', chain: 'KROGER' })
+    expect(f.calls[1].url).toBe('https://api.kroger.com/v1/locations/01400376')
+  })
+  it('returns null for an answer about another store, and refuses a bad id without a request', async () => {
+    const { f, client } = setup([{ status: 200, body: APP_TOKEN_RESPONSE }, { status: 200, body: { data: { locationId: '01400943', name: 'Other', chain: 'KROGER' } } }])
+    expect(await client.getStore('01400376')).toBeNull()
+    await expect(client.getStore('../v1/cart')).rejects.toMatchObject({ code: 'bad_request' })
+    expect(f.calls).toHaveLength(2)
   })
 })
 
