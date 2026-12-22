@@ -16,7 +16,7 @@ and [Store listing contact details](https://support.google.com/googleplay/androi
 |---|---|---|---|
 | App name | 30 chars | **26** | `OpenSlate: Family Calendar` |
 | Short description | 80 chars | **78** | see below |
-| Full description | 4,000 chars | **3,787** | see below |
+| Full description | 4,000 chars | **3,146** | see below |
 
 ### App name — `OpenSlate: Family Calendar`
 
@@ -42,7 +42,7 @@ violation.
 ```
 OpenSlate keeps a household on the same page.
 
-A family calendar you can read at a glance, chores that are actually worth something, shopping lists, and a meal plan for the week ahead. No account to create, nothing to sign in to.
+A family calendar you can read at a glance, chores that are actually worth something, shopping lists, and a meal plan for the week ahead. No account to create.
 
 A FAMILY CALENDAR
 See the week in whichever view fits: month, week, day, or a running schedule. Add an event in a few taps, give it to a family member, and it shows in their colour. Repeating events, all-day events and events that run past midnight all show up in the same place. Tap a name to see one person's week.
@@ -72,24 +72,21 @@ BUILT FOR A HOUSEHOLD
 Add the family, give each person a colour and a role, and pick a colour theme. Set a PIN to keep settings and reward approvals for grown-ups. Reminders are scheduled on the device itself.
 
 LOCAL FIRST, WORKS OFFLINE
-Everything is stored on your device, so OpenSlate works with no signal. Your data is not uploaded anywhere. Back it up to a file whenever you like, and restore it from that file.
+Everything is stored on your device, so OpenSlate works with no signal. Your data is not uploaded to OpenSlate. Back it up to a file whenever you like, and restore it from that file.
 
 WEATHER (OPTIONAL, OFF BY DEFAULT)
 Turn it on in Settings, choose your town, and see today's forecast on the Calendar, with 7 days one tap away. With Weather on, a rounded location (about 1 km, for the town you chose, never your device's location) is sent from your device to Open-Meteo, a free weather service with no account. Nothing goes through OpenSlate. Weather data by Open-Meteo.com (CC BY 4.0).
-
-LABS (OPTIONAL, OFF BY DEFAULT)
-Kroger grocery cart (iPad and iPhone only): sign in with your Kroger account or connect your own Kroger developer app, search Kroger for the items on a shopping list, pick the products you want, and add them to your Kroger cart. When you tap Search, the item names on the list and your chosen store are sent from your device to Kroger. With Sign in with Kroger, the one-time sign-in code and renewal token pass through the OpenSlate token server, which stores neither (its host may log your IP address). Your Kroger sign-in details stay on your device. OpenSlate never checks out for you.
 
 OpenSlate is free to use.
 
 Privacy policy: https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md
 ```
 
-The Android copy leaves out what the Android build does not have, or marks it:
-the Kroger Labs cart is marked iPad and iPhone only (`krogerSupported`), and reading recipes and
+The Android copy leaves out what the Android build does not have: the Kroger
+Labs cart (iPad and iPhone only, `krogerSupported`; `lib/grocery/kroger/privacy-docs.test.ts`
+keeps it out of this description), reading recipes and
 school letters from a photo or PDF (the text recognition module,
-`modules/openslate-text-recognition`, is Apple-only) and iCloud calendars are
-left out.
+`modules/openslate-text-recognition`, is Apple-only) and iCloud calendars.
 Everything else matches the iOS description deliberately: divergent store copy
 for the same app looks like two products. The same copy rule applies (#296):
 household sync is not shipped, so nothing claims the calendar or lists are
@@ -142,7 +139,7 @@ optional and all of them are easy to forget:
 |---|---|---|
 | **Privacy policy** | URL above | — |
 | **Ads** | **No ads** | No ad SDK anywhere in `apps/mobile`. |
-| **App access** | All functionality is available without special access | There is no sign-in to OpenSlate. The Kroger Labs cart (Sign in with Kroger) is iPad and iPhone only, so it is not in the Android build. |
+| **App access** | All functionality is available without special access | There is no sign-in to OpenSlate. The Kroger Labs cart (and its Kroger sign-in) is iPad and iPhone only, so it is not in the Android build. |
 | **Content rating questionnaire** | Complete it | Leaving it unanswered lists the app as "Unrated", which suppresses distribution in several countries. |
 | **Target audience and content** | **Ages 13+**, *not* "designed for families" | See the warning below. |
 | **Data safety** | See [`data-safety.md`](./data-safety.md) | — |

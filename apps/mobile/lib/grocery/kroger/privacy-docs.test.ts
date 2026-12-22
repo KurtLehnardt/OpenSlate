@@ -115,11 +115,20 @@ describe('privacy documents cover the Kroger Labs feature', () => {
     const safety = read('apps/mobile/store/data-safety.md')
     expect(safety).toMatch(/Kroger grocery cart \(Labs, off by default\)/)
     expect(safety).toMatch(/iOS Keychain, this device only, never in an OpenSlate backup file/)
-    for (const f of ['apps/mobile/store/app-store-listing.md', 'apps/mobile/store/play-store-listing.md']) {
-      const listing = read(f)
-      expect(listing, f).toMatch(/LABS \(OPTIONAL, OFF BY DEFAULT\)/)
-      expect(listing, f).toMatch(/item\s+names\s+on\s+the\s+list\s+and\s+your\s+chosen\s+store\s+are\s+sent\s+from\s+your\s+device\s+to\s+Kroger/)
-    }
+    const listing = read('apps/mobile/store/app-store-listing.md')
+    expect(listing).toMatch(/LABS \(OPTIONAL, OFF BY DEFAULT\)/)
+    expect(listing).toMatch(/item\s+names\s+on\s+the\s+list\s+and\s+your\s+chosen\s+store\s+are\s+sent\s+from\s+your\s+device\s+to\s+Kroger/)
+  })
+
+  it('keeps the iPad and iPhone only Kroger feature out of the Play description', () => {
+    // krogerSupported(Platform.OS) is false on Android, so advertising the cart on Play would misdescribe the app.
+    const play = read('apps/mobile/store/play-store-listing.md')
+    const start = play.indexOf('### Full description')
+    const open = play.indexOf('```', start)
+    const description = play.slice(open + 3, play.indexOf('```', open + 3))
+    expect(start).toBeGreaterThan(-1)
+    expect(description.length).toBeGreaterThan(1000)
+    expect(description).not.toMatch(/Kroger/)
   })
 
   it('M7: says what passes through the OpenSlate token server in Sign in with Kroger mode', () => {
@@ -132,9 +141,7 @@ describe('privacy documents cover the Kroger Labs feature', () => {
     const safety = read('apps/mobile/store/data-safety.md')
     expect(safety).toMatch(/Sign in with Kroger/)
     expect(safety).toMatch(/changes the App Store privacy answers/)
-    for (const f of ['apps/mobile/store/app-store-listing.md', 'apps/mobile/store/play-store-listing.md']) {
-      expect(read(f), f).toMatch(/OpenSlate\s+token\s+server/)
-    }
+    expect(read('apps/mobile/store/app-store-listing.md')).toMatch(/OpenSlate\s+token\s+server/)
   })
 
   it('makes no absolute "no server, nothing to the developer" claim without the Sign in with Kroger exception', () => {
@@ -151,9 +158,7 @@ describe('privacy documents cover the Kroger Labs feature', () => {
       expect(text, name).toMatch(/IP address and the Kroger sign-in code, (?:its )?code verifier and (?:the )?refresh token pass through the developer's token server/)
       expect(text, name).toMatch(/host \(Vercel\) may log (?:your|the) IP address/)
     }
-    for (const f of ['apps/mobile/store/app-store-listing.md', 'apps/mobile/store/play-store-listing.md']) {
-      expect(read(f).replace(/\s+/g, ' '), f).toMatch(/its host may log your IP address/)
-    }
+    expect(read('apps/mobile/store/app-store-listing.md').replace(/\s+/g, ' ')).toMatch(/its host may log your IP address/)
   })
 
   it('documents every Kroger Keychain item the app writes, and no other', () => {

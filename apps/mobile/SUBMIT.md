@@ -34,7 +34,7 @@ paste. This file is about getting from here to a build in review.
 | A | ~~A working backend.~~ **Not needed.** The app is local first and talks to no backend of its own. | none | none |
 | B | **App icons.** Real icons exist (letter-S stopgap derived from the web icon); a designer-made mark is still open. | designer | days |
 | C | **Privacy policy: done** (`PRIVACY.md`, linked from the About screen; have it reviewed first). The listings no longer link `https://skylite.app/terms`, which does not resolve. | none | none |
-| D | **A public account-deletion page.** Play requires one *in addition to* the in-app path. | hosting | hours |
+| D | ~~A public account-deletion page.~~ **Not needed.** The app has no accounts, so neither store's account-deletion rules apply. Erase all data is the in-app path. | none | none |
 | E | **Expo account** — needed for the project ID and every build | Free | minutes |
 | F | **Apple Developer Program** | **$99/yr** | hours–days (identity verification) |
 | G | **Google Play Console** | **$25 once** | hours–days |
@@ -423,7 +423,7 @@ Build 3 (version 1.0.0) is already on App Store Connect through EAS (`ascAppId` 
 **0. Before you start**
 - [ ] Merge the pull request that adds this checklist, so the privacy policy URL shows the current text.
 - [ ] Production build environment: `OPENSLATE_ICLOUD_SYNC` is unset or `0` (household sync stays off). Check whether `EXPO_PUBLIC_KROGER_CLIENT_ID` and `EXPO_PUBLIC_KROGER_BROKER_URL` are set: that decides whether Sign in with Kroger is in the build (see `app-privacy.md` point 2 and `review-notes.md`).
-- [ ] Make a new build after the merge (`eas build -p ios --profile production --auto-submit` from `apps/mobile`). Build 3 still opens recipe links and Report an issue in an in-app browser, so it does not match the "Unrestricted Web Access: No" answer. Submit the new build, not build 3.
+- [ ] Make a new build after the merge (`eas build -p ios --profile production --auto-submit` from `apps/mobile`). Build 3 still opens recipe links and Report an issue in an in-app browser, so it does not match the "Unrestricted Web Access: No" answer, and its camera and photo permission texts mention only recipes although event import also uses them (the new texts in `app.config.ts` are native settings that only a new build carries). Submit the new build, not build 3.
 
 **1. App Information (General > App Information)**
 - [ ] Name `OpenSlate: Family Calendar`, subtitle `Chores, lists & meal plans` (`app-store-listing.md`, Metadata). Trademark clearance for the name is still open (`README.md`).
@@ -436,25 +436,41 @@ Build 3 (version 1.0.0) is already on App Store Connect through EAS (`ascAppId` 
   - Age Categories and Override: **Not Applicable**. Expected calculated rating **4+**. If it shows anything else, recheck the answers before saving.
 
 **2. Pricing and Availability**
-- [ ] Price **Free** (USD 0, tier 0). No in-app purchases (`IAP-ASSESSMENT.md`).
+- [ ] Price **Free** (the USD 0.00 price point). No in-app purchases (`IAP-ASSESSMENT.md`).
 - [ ] Availability: all countries is fine for the app itself. The Kroger Labs feature works only with Kroger-family stores, which are in the United States.
+- [ ] **EU Digital Services Act trader status** (App Store Connect > Business, or the prompt in App Information). Without a status, the app is not offered in EU storefronts. Choose on purpose: a trader's address, phone and email are shown publicly on EU product pages; a free, non-commercial open-source app can usually declare non-trader. This is the owner's call (and a legal one if unsure).
 
 **3. App Privacy**
 - [ ] Privacy Policy URL: `https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md`.
-- [ ] "Do you or your third-party partners collect data from this app?" **No** → label **Data Not Collected**.
-- [ ] First confirm the open points in `app-privacy.md`: Vercel log retention for the Kroger token server route, and the Weather / Coarse Location judgement. If you choose the conservative answers there, declare exactly what that file lists (not linked, not used for tracking, App Functionality).
+- [ ] Decide Sign in with Kroger first. The same rule is in `app-privacy.md` and `data-safety.md`:
+
+> **Decision rule: Sign in with Kroger and the App Privacy label (owner decision).**
+> "Data Not Collected" holds only if one of these is true for the release build:
+>
+> - **(a)** The release build does not set `EXPO_PUBLIC_KROGER_CLIENT_ID` and `EXPO_PUBLIC_KROGER_BROKER_URL`. Sign in with Kroger is then not offered, Kroger Labs works only with the user's own Kroger developer app, and the app sends the developer nothing.
+> - **(b)** The release build sets them, and both the request logs for `/api/grocery/kroger/token` and the Vercel Firewall records of client IP addresses for that route are turned off or cannot be read by the developer.
+>
+> Otherwise, answer **Yes, we collect data** and declare the IP address as Apple's guidance says: "Declare the relevant data types based on how you use IP address, such as precise location, coarse location, device ID, or diagnostics." The token server uses the address only as an in-memory rate-limit key, so choose the type by that use, with purpose **App Functionality** (which covers security measures) and **Not used for tracking**. On linking: Apple says "'Personal Information' and 'Personal Data', as defined under relevant privacy laws, are considered linked to the user", and an IP address is personal data under the GDPR, so the answer is likely **Linked to You** unless legal advice says otherwise.
+>
+> Facts for the decision, from Vercel's documentation checked on 2026-12-22: runtime logs are kept for 1 hour on Hobby, 1 day on Pro, 3 days on Enterprise, and 30 days with Observability Plus. On all plans, the Firewall Traffic page groups requests by Client IP Addresses, and its default view covers the past day. The token server writes no IP address into its own log lines (`apps/web/src/lib/kroger-broker/server.ts`). Whether Vercel's own request records for the route show the client address is for the owner to check in the dashboard.
+>
+> Neither option is recommended over the other here; the owner chooses. With (a), use the bring-your-own Labs paragraph in `app-store-listing.md` and the matching sentence in `review-notes.md`.
+
+- [ ] "Do you or your third-party partners collect data from this app?": **No** (label **Data Not Collected**) only if (a) or (b) above holds; otherwise **Yes**, declared as the rule says.
+- [ ] Weather: keep "Data Not Collected", or declare Coarse Location as the conservative option (`app-privacy.md` point 2).
 
 **4. Version page (iOS App > 1.0 Prepare for Submission)**
-- [ ] Promotional text, description, keywords, support URL (`https://github.com/KurtLehnardt/OpenSlate/issues`) from `app-store-listing.md`. Leave the marketing URL blank. Copyright: your legal name or entity.
+- [ ] Labs paragraph: if the release build has no Kroger variables (option (a) in step 3), paste the bring-your-own LABS paragraph from `app-store-listing.md` instead of the default one, and use the matching sentence in `review-notes.md`.
+- [ ] Promotional text, description, keywords, support URL (`https://github.com/KurtLehnardt/OpenSlate/blob/main/docs/support.md`) from `app-store-listing.md`. Leave the marketing URL blank. Copyright: your legal name or entity.
 - [ ] Screenshots: **13" iPad** (2064×2752) and **6.3" iPhone** (1206×2622) are required by Apple's current page, and **6.9" iPhone** (1320×2868) is recommended. Use 1 to 10 per set (aim for at least 3), from a filled demo household and with no real names. See `assets-spec.md` section 3 for the screens and the `simctl` commands.
-- [ ] App Review Information: Sign-in required **off**. Paste the Notes block from `review-notes.md`. Enter a contact name, phone and email (in App Store Connect only).
+- [ ] App Review Information: Sign-in required **off**. Paste the Notes block from `review-notes.md`. Enter a contact name, phone and email (in App Store Connect only). If the build offers Sign in with Kroger, you may add a separate test Kroger account (not your own) in the App Review sign-in fields or the notes, in App Store Connect only, never in this repository; or choose option (a) in step 3.
 - [ ] Build: choose the new build from step 0. The **export compliance** question is already answered, because `usesNonExemptEncryption: false` sets `ITSAppUsesNonExemptEncryption = NO`. If App Store Connect asks anyway, answer that the app uses no non-exempt encryption.
 - [ ] Release: Manual release is safest for a first version.
 - [ ] Add for Review, then Submit.
 
 **5. Kroger (recommended before submitting)**
 - [ ] Get written confirmation from Kroger (developer support at developer.kroger.com) that a free public App Store app may use the Kroger public API this way: Sign in with Kroger through the project's Kroger app and token server, product search, and adding to the user's own cart, with the Kroger name shown in the app. Guideline 5.2.2 says an app that uses a third-party service must be "specifically permitted to do so under the service's terms of use", and "authorization must be provided upon request". Keep the reply ready in case App Review asks.
-- [ ] If you do not have it yet, either submit anyway (the feature is Labs, off by default, and the reviewer can skip it), or make the release build without the Kroger variables so Sign in with Kroger is not offered.
+- [ ] If you do not have it yet, either submit anyway (the feature is Labs, off by default, and the reviewer can skip it), or choose option (a) of the decision rule in step 3 (no Kroger variables in the release build, so Sign in with Kroger is not offered).
 
 **6. Only when household sync ships (not for this submission)**
 - [ ] CloudKit Console, container `iCloud.com.openslate.app`: import `modules/openslate-household-sync/cloudkit-schema.ckdb` into Development (Console, or `xcrun cktool import-schema` after `xcrun cktool save-token`), then **Deploy Schema Changes to Production**. Builds are pinned to Production and cannot create the record types themselves (`docs/specs/household-sync.md` sections 6 and 18).
@@ -535,8 +551,8 @@ OpenSlate-specific risks worth pre-empting:
    avoids it.
 3. **Incomplete declarations** — Data safety, ads, target audience, content
    rating. Any blank one blocks publishing.
-4. **Missing the account-deletion web URL.** Play requires it *in addition to*
-   the in-app path, and OpenSlate does not have one yet.
+4. **Missing the account-deletion web URL.** Play requires it only for apps
+   that let users create accounts. OpenSlate has none, so it does not apply.
 
 ---
 

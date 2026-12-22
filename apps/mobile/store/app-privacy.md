@@ -29,8 +29,8 @@ page, checked on 2026-12-22:
 |---|---|
 | Privacy Policy URL | `https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md` |
 | User Privacy Choices URL (optional) | Leave blank |
-| Do you or your third-party partners collect data from this app? | **No, we do not collect data from this app** |
-| Resulting label | **Data Not Collected** |
+| Do you or your third-party partners collect data from this app? | **No, we do not collect data from this app**, if the decision rule below allows it. Otherwise Yes, as the rule says. |
+| Resulting label | **Data Not Collected** (subject to the rule) |
 | Data used to track you | None |
 | Data linked to you | None |
 | Data not linked to you | None |
@@ -45,10 +45,13 @@ used for tracking, purposes), so there is nothing else to fill in.
 | Household data (events, tasks, lists, recipes, names, photos) | Nowhere. Local SQLite database and app storage only. | Never transmitted. Backups are files the user shares by hand through the share sheet. |
 | Recipe web page address (Import from a web page) | The website the user typed, directly from the device | User-initiated request to a site the user chose. The developer and no partner can access it. |
 | Calendar subscription address (ICS) | The calendar server the user pasted, directly from the device | Same as above. Refreshed while the app is open, never in the background. |
-| Recipe source link, Report an issue, privacy policy, Kroger cart page | Opened in the system browser, outside the app | Ordinary link out. The Report an issue text goes to GitHub only if the user submits the issue there. |
+| Recipe source link, privacy policy, Kroger cart page | Opened in the system browser, outside the app | Ordinary link out. The developer receives nothing. |
+| Report an issue: the text the user typed and a diagnostics block (app version, build, OS version, device type, schema number, theme), in the page address | GitHub, in the system browser or the GitHub app | The user writes it, reads it and taps to send it each time, and it goes to GitHub, not to the developer's systems. GitHub is not a "third-party partner" (no GitHub code is in the app), and the developer reads the issue only as a public GitHub issue the user chose to post, so this is not collection by the app. Apple's optional-disclosure rule would not cover it on its own: the report meets every criterion (not for tracking or advertising, infrequent, not the app's main function, optional, shown to the user, sent by the user's choice each time) except that the form does not display "the user's name or account name" (GitHub shows the account only on its own page). If the owner counts the posted issue as collection, declare Other User Content and Other Diagnostic Data, App Functionality, Linked to You (the issue carries the GitHub account), not used for tracking. |
+| Reward picture from a web address (older rewards only) | The web host of that address, directly from the device | Only for a reward saved by an earlier version or restored from a backup; the reward form no longer takes an address. The host sees the request and the device's IP address. The developer receives nothing. |
+| Kroger product pictures (Labs, off by default) | kroger.com, directly from the device, while the Send to Kroger screen shows search results | Kroger sees the device's IP address with each picture request. The developer receives nothing. |
 | Weather: a typed town, then rounded coordinates (2 decimal places, about 1 km) | Open-Meteo, directly from the device. Off by default. | Open-Meteo is an API the app calls, not a vendor whose code is in the app, and the developer never receives the data. See the open point below. |
 | Kroger (Labs, off by default): list item names, store id, ZIP code, product codes | Kroger, directly from the device | A service the user turned on and signs in to on Kroger's own page. The developer never receives it. |
-| Sign in with Kroger: one-time sign-in code, code verifier, refresh token, device IP address | The OpenSlate token server (`apps/web/src/app/api/grocery/kroger/token`), then Kroger | Processed in real time and not stored. The server has no database, logs only fixed words and numbers (`apps/web/src/lib/kroger-broker/server.ts`), and holds the IP address only in memory as a rate-limit key that is never logged (`broker.ts`, `clientKeyFrom`). See the open point below. |
+| Sign in with Kroger: one-time sign-in code, code verifier, refresh token, device IP address | The OpenSlate token server (`apps/web/src/app/api/grocery/kroger/token`), then Kroger | Processed in real time and not stored by the server. The server has no database, logs only fixed words and numbers (`apps/web/src/lib/kroger-broker/server.ts`), and holds the IP address only in memory as a rate-limit key that is never logged (`broker.ts`, `clientKeyFrom`). Its host's logs and Firewall records are a separate question: see the decision rule below. |
 | Crash reports and usage statistics | Apple, if the user turned on Share With App Developers | Apple's own mechanism, not code in the app. Not declared by developers. |
 
 ---
@@ -58,26 +61,21 @@ used for tracking, purposes), so there is nothing else to fill in.
 These are the only places where "Data Not Collected" depends on something the
 code cannot prove.
 
-1. **Vercel request logs for the token server (Sign in with Kroger).** The
-   token server keeps nothing, but its host keeps its own request logs, which
-   include the device's IP address. Check what the project's Vercel plan
-   retains for `/api/grocery/kroger/token` and who can read it.
-   - If the logs are short-lived operational logs that are not used for
-     anything: keep **Data Not Collected**. This matches Apple's "IP address
-     sent on a server call and not retained" example as closely as any hosted
-     server can.
-   - To be conservative instead: answer **Yes, we collect data** and declare
-     **Other Data > Other Data Types**, purpose **App Functionality**, **Not
-     linked** to the user, **Not used for tracking**. (Not Identifiers >
-     Device ID: an IP address is not a device identifier, and the server does
-     not use it as one.)
-   - Recommendation: keep **Data Not Collected**, and turn off or shorten log
-     retention for that route if the plan allows.
-2. **Whether the release build offers Sign in with Kroger at all.** It is
-   offered only when `EXPO_PUBLIC_KROGER_CLIENT_ID` and
-   `EXPO_PUBLIC_KROGER_BROKER_URL` are set for the EAS build. If they are not
-   set, point 1 does not apply.
-3. **Weather and Coarse Location.** Apple defines Coarse Location as location
+1. **Sign in with Kroger and the token server.** Apply this rule, which is the same in `data-safety.md` and `SUBMIT.md`:
+
+> **Decision rule: Sign in with Kroger and the App Privacy label (owner decision).**
+> "Data Not Collected" holds only if one of these is true for the release build:
+>
+> - **(a)** The release build does not set `EXPO_PUBLIC_KROGER_CLIENT_ID` and `EXPO_PUBLIC_KROGER_BROKER_URL`. Sign in with Kroger is then not offered, Kroger Labs works only with the user's own Kroger developer app, and the app sends the developer nothing.
+> - **(b)** The release build sets them, and both the request logs for `/api/grocery/kroger/token` and the Vercel Firewall records of client IP addresses for that route are turned off or cannot be read by the developer.
+>
+> Otherwise, answer **Yes, we collect data** and declare the IP address as Apple's guidance says: "Declare the relevant data types based on how you use IP address, such as precise location, coarse location, device ID, or diagnostics." The token server uses the address only as an in-memory rate-limit key, so choose the type by that use, with purpose **App Functionality** (which covers security measures) and **Not used for tracking**. On linking: Apple says "'Personal Information' and 'Personal Data', as defined under relevant privacy laws, are considered linked to the user", and an IP address is personal data under the GDPR, so the answer is likely **Linked to You** unless legal advice says otherwise.
+>
+> Facts for the decision, from Vercel's documentation checked on 2026-12-22: runtime logs are kept for 1 hour on Hobby, 1 day on Pro, 3 days on Enterprise, and 30 days with Observability Plus. On all plans, the Firewall Traffic page groups requests by Client IP Addresses, and its default view covers the past day. The token server writes no IP address into its own log lines (`apps/web/src/lib/kroger-broker/server.ts`). Whether Vercel's own request records for the route show the client address is for the owner to check in the dashboard.
+>
+> Neither option is recommended over the other here; the owner chooses. With (a), use the bring-your-own Labs paragraph in `app-store-listing.md` and the matching sentence in `review-notes.md`.
+
+2. **Weather and Coarse Location.** Apple defines Coarse Location as location
    "with lower resolution than a latitude and longitude with three or more
    decimal places". The forecast request sends two decimal places to
    Open-Meteo. Open-Meteo is not a "third-party partner" under Apple's
@@ -86,7 +84,7 @@ code cannot prove.
    Collected**. The conservative alternative is to declare **Location > Coarse
    Location**, purpose **App Functionality**, **Not linked**, **Not used for
    tracking**. This is the owner's call; it was left open in `data-safety.md`.
-4. **Privacy manifest.** Required-reason APIs (file timestamps, user defaults,
+3. **Privacy manifest.** Required-reason APIs (file timestamps, user defaults,
    disk space, system boot time) are declared by each library's own privacy
    manifest, which Expo merges at build time. App Store Connect emails an
    `ITMS-91053` warning if one is missing. Build 3 was accepted; check the

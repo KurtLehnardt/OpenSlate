@@ -18,10 +18,10 @@ file.
 |---|---|---|---|
 | App Name | 2–30 chars | **26** | `OpenSlate: Family Calendar` |
 | Subtitle | 30 chars | **26** | `Chores, lists & meal plans` |
-| Promotional Text | 170 chars | **151** | see below |
-| Description | 4,000 chars | **3,988** | see below |
+| Promotional Text | 170 chars | **155** | see below |
+| Description | 4,000 chars | **3,969** | see below |
 | Keywords | 100 **bytes** | **96** | see below |
-| What's New | 4,000 chars | **280** | see below |
+| What's New | 4,000 chars | **280** | not shown for 1.0; copy for 1.0.1 below |
 | Copyright | — | — | `2026 OpenSlate` — replace with the legal entity name once one exists |
 
 Promotional text is the **only** field on this list that can be changed without
@@ -41,7 +41,7 @@ Names the three things the app does that the word "calendar" does not cover.
 ### Promotional Text
 
 ```
-The family calendar, chores that earn stars, shopping lists and a week of meals in one app. Everything stays on your device, with no account to create.
+The family calendar, chores that earn stars, shopping lists and a week of meals in one app. Everything is stored on your device, with no account to create.
 ```
 
 ### Description
@@ -49,7 +49,7 @@ The family calendar, chores that earn stars, shopping lists and a week of meals 
 ```
 OpenSlate keeps a household on the same page.
 
-A family calendar you can read at a glance, chores that are actually worth something, shopping lists, and a meal plan for the week ahead. No account to create, nothing to sign in to.
+A family calendar you can read at a glance, chores that are actually worth something, shopping lists, and a meal plan for the week ahead. No account to create.
 
 A FAMILY CALENDAR
 See the week in whichever view fits: month, week, day, or a running schedule. Add an event in a few taps, give it to a family member, and it shows in their colour. Repeating events, all-day events and events that run past midnight all show up in the same place. Tap a name to see one person's week.
@@ -79,7 +79,7 @@ BUILT FOR A HOUSEHOLD
 Add the family, give each person a colour and a role, and pick a colour theme. Set a PIN to keep settings and reward approvals for grown-ups. Reminders are scheduled on the device itself.
 
 LOCAL FIRST, WORKS OFFLINE
-Everything is stored on your device, so OpenSlate works with no signal. Your data is not uploaded anywhere. Back it up to a file whenever you like, and restore it from that file.
+Everything is stored on your device, so OpenSlate works with no signal. Your data is not uploaded to OpenSlate. Back it up to a file whenever you like, and restore it from that file.
 
 WEATHER (OPTIONAL, OFF BY DEFAULT)
 Turn it on in Settings, choose your town, and see today's forecast on the Calendar, with 7 days one tap away. With Weather on, a rounded location (about 1 km, for the town you chose, never your device's location) is sent from your device to Open-Meteo, a free weather service with no account. Nothing goes through OpenSlate. Weather data by Open-Meteo.com (CC BY 4.0).
@@ -91,6 +91,19 @@ OpenSlate is free to use.
 
 Privacy policy: https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md
 ```
+
+> **Two versions of the Labs paragraph.** The description above assumes the
+> release build offers Sign in with Kroger (option (b) of the decision rule in
+> `app-privacy.md`). If the release build does not set
+> `EXPO_PUBLIC_KROGER_CLIENT_ID` and `EXPO_PUBLIC_KROGER_BROKER_URL` (option
+> (a)), replace the LABS paragraph with this one before pasting, because the
+> description cannot change without a new version (Guideline 2.3.1). The
+> description is then 3,797 characters.
+>
+> ```
+> LABS (OPTIONAL, OFF BY DEFAULT)
+> Kroger grocery cart: connect your own Kroger developer app, search Kroger for the items on a shopping list, pick the products you want, and add them to your Kroger cart. When you tap Search, the item names on the list and your chosen store are sent from your device to Kroger. Your Kroger sign-in details stay in the iOS Keychain. Nothing goes through OpenSlate. OpenSlate never checks out for you.
+> ```
 
 > **Copy rule (#296).** Describe only what the shipped build does. Household
 > sync (`docs/specs/household-sync.md`) is not shipped and is off, so the copy
@@ -115,7 +128,11 @@ those fields too.
 chores,household,kids,stars,allowance,routine,todo,recipes,organizer,planner,grocery,tasks,chart
 ```
 
-### What's New (version 1.0.0)
+### What's New (copy for version 1.0.1)
+
+Apple: this field "isn't available for the first version of the app", so it
+stays empty for 1.0.0. Use this copy for the first update, edited to say what
+changed.
 
 ```
 First release.
@@ -155,7 +172,7 @@ pick.
 | Field | Required? | Value |
 |---|---|---|
 | Privacy Policy URL | **Mandatory** (Guideline 5.1.1(i)) | `https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md` (resolved, HTTP 200, on 2026-12-22) |
-| Support URL | **Mandatory**: "must lead to actual contact information" | `https://github.com/KurtLehnardt/OpenSlate/issues` (GitHub issues; the app's Report an issue opens a prefilled issue here) |
+| Support URL | **Mandatory**: "must lead to actual contact information" | `https://github.com/KurtLehnardt/OpenSlate/blob/main/docs/support.md` (resolves once this file is on `main`). It names the contact methods: Report an issue in the app, GitHub issues, and private security reports. A bare issues list may be challenged as not being contact information. Before submitting, the owner turns on private vulnerability reporting (repository Settings > Security) so that link works, and may add GitHub Discussions or a project contact address (never a personal one) to the page. |
 | Marketing URL | Optional | Leave blank. `https://skylite.app` did not resolve on 2026-12-22. |
 
 All URLs entered must resolve over HTTPS before submission. Apple lists broken

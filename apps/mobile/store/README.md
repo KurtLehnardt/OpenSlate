@@ -13,6 +13,7 @@ hand, filling in the two store listings is transcription rather than authorship.
 | [`data-safety.md`](./data-safety.md) | Filled-in Play Data Safety form answers and Apple Privacy Nutrition Label answers |
 | [`app-privacy.md`](./app-privacy.md) | The App Store Connect App Privacy answers in questionnaire order, with the points the owner must confirm |
 | [`review-notes.md`](./review-notes.md) | App Review Information: the reviewer notes to paste, sign-in setting and export compliance |
+| [`../../../docs/support.md`](../../../docs/support.md) | The App Store support page (Support URL): contact methods and common questions |
 | [`IAP-ASSESSMENT.md`](./IAP-ASSESSMENT.md) | Apple Guideline 3.1.1 risk analysis for the planned Stripe monetization layer, and the recorded decision: iOS v1 ships with no premium gating and no purchase surface |
 
 The ordered zero-to-submitted runbook is one level up:
