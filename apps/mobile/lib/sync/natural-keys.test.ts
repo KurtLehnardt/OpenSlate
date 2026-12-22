@@ -178,6 +178,25 @@ describe('natural keys that move within one pull (8.5)', () => {
     }
   })
 
+  it('a chain of moves in one pull (every dinner one day later, each into the day the next one leaves): all are written, nothing parked or held', async () => {
+    const N = 120
+    const day = (i: number) => new Date(Date.UTC(2027, 0, 1) + i * 86_400_000).toISOString().slice(0, 10)
+    const id = (i: number) => `ml-${String(i).padStart(4, '0')}`
+    const ck = new FakeCloudKit()
+    const { ipad, phone } = await makePair(ck, {
+      seed: async (d) => {
+        for (let i = 0; i < N; i++) await d.insert('meals', { id: id(i), household_id: 'h1', date: day(i), meal_type: 'dinner', title: `M${i}` })
+      },
+    })
+    // Written in id order on the iPad, each row first finds its new day taken by the next one.
+    for (let i = N - 1; i >= 0; i--) await phone.update('meals', id(i), { date: day(i + 1) })
+    await syncUntilQuiet([phone, ipad])
+    expect(await ipad.all('meals')).toEqual(await phone.all('meals'))
+    expect((await ipad.all('meals')).map((m) => m.date)).toEqual(Array.from({ length: N }, (_, i) => day(i + 1)))
+    expect(await ipad.quarantine()).toEqual([])
+    expect(await ipad.changeLog()).toEqual([])
+  })
+
   it('a swap whose other side this device refuses: nothing is deleted or parked for good, the move waits (checked every pull), and both apply after the update', async () => {
     const ck = new FakeCloudKit()
     const { ipad, phone } = await makePair(ck, {

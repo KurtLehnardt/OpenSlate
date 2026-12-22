@@ -11,9 +11,10 @@
  * removals and cascades. Syncs interleave at random, and failures are injected:
  * failed batches and fetches, rate limits, crashes before the acknowledgement,
  * expired change tokens (reconcile), saves of records deleted meanwhile
- * (unknownItem), records CloudKit refuses for good (held back), and sync turned
- * off mid-run and the household joined again. One device has a stricter
- * validator that is later updated.
+ * (unknownItem), records CloudKit refuses for good (parents and children, saves
+ * and deletions), and sync turned off mid-run (often while rows are held back)
+ * and the household joined again. One device has a stricter validator, on
+ * list names and on rows of the natural-key tables, that is later updated.
  *
  * When every device then syncs until quiet:
  *   - the three databases export (exportBackup, device-only kv left out) to the
@@ -414,6 +415,22 @@ class Ledger {
   }
 }
 
+/** Device b's stricter rule (an older build). */
+function stricter(table: string, row: Readonly<Record<string, unknown>>): string | null {
+  if (table === 'lists' && String(row.name).includes('X')) return 'stricter'
+  if ((table === 'meals' || table === 'events') && /[37]$/.test(String(row.title))) return 'stricter'
+  if (table === 'pantry_items' && row.quantity === '2') return 'stricter'
+  return null
+}
+
+/** Record names CloudKit refuses for good in one injection: each group has parents and their children. */
+const REFUSED = [
+  /^(lists|list_items):/,
+  /^(meals|events|event_members|recipes):/,
+  /^(households|members|tasks|task_members|task_completions):/,
+  /^(rewards|reward_redemptions|pantry_items):/,
+]
+
 interface SeedStats {
   seed: number
   ops: number
@@ -422,6 +439,8 @@ interface SeedStats {
   rejoins: number
   expired: number
   folds: number
+  /** Turn-offs of a device that had rows held back (their changes, and their children's, are discarded by the join). */
+  heldBackTurnOffs: number
   cloud: FakeCloudKit['stats']
 }
 
@@ -436,8 +455,10 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     name: 'b',
     user: 'p2',
     scope: 'shared',
-    // An older, stricter build: refuses list names with an X until it is updated.
-    engine: { batchSize: 12, pageSize: 9, onFold, extraValidate: (table, row) => (table === 'lists' && String(row.name).includes('X') ? 'stricter' : null) },
+    // An older, stricter build until it is updated: refuses list names with an X, and rows of the
+    // natural-key tables (meals and events by title, pantry items by quantity), so keys move and
+    // collide around rows it holds in quarantine.
+    engine: { batchSize: 12, pageSize: 9, onFold, extraValidate: stricter },
   })
   const c = await makeDevice(ck, { name: 'c', user: 'owner', scope: 'private', engine: { batchSize: 12, pageSize: 9, onFold } })
   // Clocks that disagree: b is ten minutes behind.
@@ -452,7 +473,7 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   await ledger.noteCreated(a, (await syncedRows(a)).keys())
   for (const n of ck.rowNames(zone)) ledger.everInCloud.add(n)
 
-  const stats: SeedStats = { seed, ops, syncs: 0, turnOffs: 0, rejoins: 0, expired: 0, folds: 0, cloud: ck.stats }
+  const stats: SeedStats = { seed, ops, syncs: 0, turnOffs: 0, rejoins: 0, expired: 0, folds: 0, heldBackTurnOffs: 0, cloud: ck.stats }
   const off = new Set<SimDevice>()
   const turnOff = async (d: SimDevice) => {
     await turnOffSync(d.db)
@@ -527,14 +548,11 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
       const failure = r.next()
       if (failure < 0.08) ck.inject({ method: 'modifyAtomic', code: 'serviceUnavailable', user: d.user, retryAfterSeconds: 3 })
       else if (failure < 0.14) ck.inject({ method: 'modifyAtomic', code: 'zoneBusy', record: /^list_items:/, user: d.user })
-      // A save CloudKit refuses for good is held back (8.1 step 3). Only saves, and only of rows nothing
-      // references: a held-back parent's children are still pushed (and a held-back child's deletion lets
-      // its parent's go first), which a later join that discards the held-back change leaves dangling.
-      else if (failure < 0.18) {
-        ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: /^(list_items|reward_redemptions|pantry_items):/, op: 'save', user: d.user })
-      }
-      else if (failure < 0.22) ck.inject({ method: 'fetchChanges', code: 'networkUnavailable', user: d.user })
-      else if (failure < 0.27) crashArmed = d.user
+      // A record CloudKit refuses for good, parents included, saves and deletions alike (8.1 step 3): a
+      // save is held back with the children that reference it, a deletion waits for the next cycle.
+      else if (failure < 0.2) ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: r.pick(REFUSED), user: d.user })
+      else if (failure < 0.24) ck.inject({ method: 'fetchChanges', code: 'networkUnavailable', user: d.user })
+      else if (failure < 0.29) crashArmed = d.user
       if (r.chance(0.03)) {
         ck.expireTokens(zone)
         stats.expired++
@@ -548,6 +566,11 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
       }
       crashArmed = null
       current = null
+      // Sync turned off while rows are held back: the join discards them and the rows waiting for them.
+      if (!off.has(d) && Object.keys(JSON.parse((await d.kv('sync.heldBack')) ?? '{}')).length > 0 && r.chance(0.3)) {
+        stats.heldBackTurnOffs++
+        await turnOff(d)
+      }
     }
     d.tick(r.int(4000))
   }
@@ -610,6 +633,7 @@ describe('three devices converge after random operations, failures and interleav
     expect(total((s) => s.cloud.recordFailures)).toBeGreaterThan(0)
     expect(total((s) => s.turnOffs)).toBeGreaterThan(0)
     expect(total((s) => s.rejoins)).toBeGreaterThan(0)
+    expect(total((s) => s.heldBackTurnOffs)).toBeGreaterThan(0)
     expect(total((s) => s.folds)).toBeGreaterThan(0)
   })
 })

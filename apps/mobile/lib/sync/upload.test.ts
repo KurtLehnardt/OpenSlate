@@ -230,6 +230,33 @@ describe('Replace iCloud with this device\'s data', () => {
     expect(ck.record(zone, 'lists:l1')?.fields.shape).toBe(2)
   })
 
+  it('paused for a newer shape, later runs on the same build call nothing (no zone fetch, no heartbeat); another build tries again', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone } = await makePair(ck)
+    const other = await makeDevice(ck, { name: 'other', user: 'owner', scope: 'private' })
+    await seedHousehold(other)
+    await turnOffSync(ipad.db)
+    expect(await ipad.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
+    putRow(ck, zone, 'lists', { ...(await phone.get('lists', 'l1'))!, icon: 'cart' }, `2026-12-01T12:00:00.000Z|dev-new`, 2)
+    expect(await ipad.engine.run()).toEqual({ kind: 'paused', reason: 'newer_shape' })
+    // The scheduler keeps running it every minute: nothing is fetched or saved.
+    const from = ck.calls.length
+    for (let i = 0; i < 11; i++) {
+      ipad.tick(60_000)
+      expect(await ipad.engine.run()).toEqual({ kind: 'paused', reason: 'newer_shape' })
+    }
+    expect(ck.calls.length).toBe(from)
+    // Without a heartbeat, another of the owner's devices sees the upload as stopped and can replace it (7.2 step 4).
+    other.clock = ipad.clock
+    expect(await other.engine.turnOn()).toEqual({ kind: 'stalled', zone })
+    // An app update tries again: still paused on a build that does not know the shape, resumed on one that does.
+    ipad.remake({ build: '2' })
+    expect(await ipad.engine.run()).toEqual({ kind: 'paused', reason: 'newer_shape' })
+    expect(ck.calls.length).toBeGreaterThan(from)
+    ipad.remake({ build: '3', codec: { shape: 2, upgrades: { 2: (_t, row) => row } } })
+    expect(await ipad.upload()).toEqual({ kind: 'uploaded' })
+  })
+
   it('records of tables outside the synced set (a later phase\'s albums) are never deleted by Replace (F4)', async () => {
     const ck = new FakeCloudKit()
     const { ipad } = await makePair(ck)

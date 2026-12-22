@@ -39,6 +39,11 @@ export function stampTime(stamp: string): string {
   return stamp.slice(0, 24)
 }
 
+/** The device id part of a stamp ('' when `stamp` is not a stamp). */
+export function stampDevice(stamp: string): string {
+  return isStamp(stamp) ? stamp.slice(25) : ''
+}
+
 /** `iso` plus `ms` milliseconds, as ISO-8601 UTC. */
 export function addMs(iso: string, ms: number): string {
   return new Date(Date.parse(iso) + ms).toISOString()

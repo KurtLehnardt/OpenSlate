@@ -52,6 +52,11 @@ export interface SyncStatus {
   /** The last error code, or null after a successful cycle. */
   lastError: string | null
   paused: PauseReason | null
+  /**
+   * The app build that recorded `paused`. A first upload or Replace paused for
+   * a newer shape is not run again on the same build (8.1 step 6, 11.2).
+   */
+  pausedBuild?: string | null
   /** Records held in quarantine on this device. */
   quarantined: number
   /** Local changes CloudKit refuses for good (sync.heldBack). */

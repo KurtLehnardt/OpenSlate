@@ -5,8 +5,9 @@
  * change hands on one device.
  */
 import { describe, expect, it } from 'vitest'
+import { turnOffSync } from './state'
 import { FakeCloudKit } from './testing/fake-cloudkit'
-import { makePair, savedNames, sentNames, syncUntilQuiet } from './testing/device'
+import { makeDevice, makePair, savedNames, seedHousehold, sentNames, setupHousehold, syncUntilQuiet } from './testing/device'
 
 const heldBack = async (d: { kv(k: string): Promise<string | null> }) => JSON.parse((await d.kv('sync.heldBack')) ?? '{}')
 
@@ -126,6 +127,23 @@ describe('a save whose acknowledgement was lost (8.3 rule 2)', () => {
     expect((await ipad.get('lists', 'l1'))?.name).toBe('C')
     expect(ck.rows(zone)['lists:l1']).toMatchObject({ name: 'C' })
   })
+
+  it("an edit made after it once the clock stepped back has an older stamp than the save: the edit still wins (8.3 rule 4)", async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck)
+    await ipad.update('lists', 'l1', { name: 'One' })
+    ck.onAfter((call) => {
+      if (call.user === 'owner' && call.method === 'modifyAtomic') throw new Error('simulated crash before the acknowledgement')
+    })
+    await expect(ipad.sync()).rejects.toThrow('simulated crash')
+    ck.onAfter(null)
+    ipad.clock -= 60_000
+    await ipad.update('lists', 'l1', { name: 'Two' })
+    await syncUntilQuiet([ipad, phone])
+    expect((await ipad.get('lists', 'l1'))?.name).toBe('Two')
+    expect((await phone.get('lists', 'l1'))?.name).toBe('Two')
+    expect(ck.rows(zone)['lists:l1']).toMatchObject({ name: 'Two' })
+  })
 })
 
 describe('a conflict on a row deleted here after the push collected it (F6)', () => {
@@ -198,6 +216,139 @@ describe('held-back records', () => {
     phone.remake({ build: '2' })
     await phone.sync()
     expect(Object.values(await heldBack(phone)).map((e) => (e as { build: string }).build)).toEqual(['2', '2'])
+  })
+
+  it("a held-back save's children wait with it, and theirs; they go once it does; nothing dangles meanwhile", async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck)
+    await phone.insert('lists', { id: 'l2', household_id: 'h1', name: 'Hardware' })
+    await phone.insert('list_items', { id: 'li3', list_id: 'l2', text: 'Nails' })
+    await phone.insert('events', { id: 'e2', household_id: 'h1', title: 'Swim', start_time: '2026-12-02T09:00:00' })
+    await phone.insert('events', { id: 'e2x', household_id: 'h1', title: 'Swim', start_time: '2026-12-09T09:00:00', recurrence_parent_id: 'e2' })
+    await phone.insert('event_members', { id: 'em2', event_id: 'e2x', member_id: 'm1' })
+    // A row in the cloud that references a held-back row is not in its way: its own children still go.
+    await phone.insert('members', { id: 'm3', household_id: 'h1', name: 'Gran', role: 'admin', color: '#123456' })
+    await phone.update('tasks', 't1', { assigned_member_id: 'm3' })
+    await phone.insert('task_members', { id: 'tm1', task_id: 't1', member_id: 'm1' })
+    await phone.insert('rewards', { id: 'rw1', household_id: 'h1', title: 'Big', star_cost: 5 })
+    for (const name of ['lists:l2', 'events:e2', 'members:m3']) ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: name, op: 'save' })
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(Object.keys(await heldBack(phone)).sort()).toEqual(['events:e2', 'lists:l2', 'members:m3'])
+    const cloud = ck.rowNames(zone)
+    for (const n of ['lists:l2', 'list_items:li3', 'events:e2', 'events:e2x', 'event_members:em2', 'members:m3']) expect(cloud).not.toContain(n)
+    expect(cloud).toEqual(expect.arrayContaining(['rewards:rw1', 'task_members:tm1']))
+    expect(ck.rows(zone)['tasks:t1']).toMatchObject({ assigned_member_id: null })
+    expect((await phone.changeLog()).map((e) => e.row_id).sort()).toEqual(['e2', 'e2x', 'em2', 'l2', 'li3', 'm3', 't1'])
+    await ipad.sync()
+    expect(await ipad.quarantine()).toEqual([])
+    // Nothing is tried again while nothing changes.
+    const from = ck.calls.length
+    await phone.sync()
+    expect(savedNames(ck, 'parent2', from)).toEqual([])
+    // Edited (or after an app update), each held-back row goes with the rows that waited for it.
+    await phone.update('lists', 'l2', { name: 'Tools' })
+    await phone.update('members', 'm3', { name: 'Granny' })
+    phone.remake({ build: '2' })
+    await syncUntilQuiet([phone, ipad])
+    expect(await heldBack(phone)).toEqual({})
+    expect(await phone.changeLog()).toEqual([])
+    for (const t of ['lists', 'list_items', 'events', 'event_members', 'members', 'tasks', 'task_members']) expect(await ipad.all(t)).toEqual(await phone.all(t))
+    expect(await ipad.quarantine()).toEqual([])
+  })
+
+  it('turned off and joined again with rows held back: what never reached iCloud goes, and no child waits anywhere', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck)
+    await phone.insert('lists', { id: 'l2', household_id: 'h1', name: 'Hardware' })
+    await phone.insert('list_items', { id: 'li3', list_id: 'l2', text: 'Nails' })
+    ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'lists:l2', op: 'save' })
+    expect((await phone.sync()).kind).toBe('ok')
+    await turnOffSync(phone.db)
+    expect((await phone.engine.join(zone)).kind).toBe('joined')
+    expect(await phone.get('lists', 'l2')).toBeNull()
+    expect(await phone.get('list_items', 'li3')).toBeNull()
+    await syncUntilQuiet([phone, ipad])
+    for (const d of [ipad, phone]) {
+      expect(await d.quarantine()).toEqual([])
+      expect(await d.db.all('PRAGMA foreign_key_check')).toEqual([])
+    }
+    expect(ck.rowNames(zone).filter((n) => n.startsWith('list'))).toEqual(['list_items:li1', 'lists:l1'])
+  })
+
+  it("a held-back update that clears a reference (ON DELETE SET NULL) keeps the referenced row's deletion back with it", async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck, {
+      seed: async (d) => {
+        await d.insert('rewards', { id: 'rw1', household_id: 'h1', title: 'Big', star_cost: 5 })
+        await d.insert('reward_redemptions', { id: 'rd1', reward_id: 'rw1', member_id: 'm2', stars_spent: 5 })
+      },
+    })
+    await phone.remove('rewards', 'rw1')
+    expect((await phone.get('reward_redemptions', 'rd1'))?.reward_id).toBeNull()
+    ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'reward_redemptions:rd1', op: 'save' })
+    expect((await phone.sync()).kind).toBe('ok')
+    // The cloud's rd1 still references rw1, so rw1 stays there too.
+    expect(ck.rows(zone)['reward_redemptions:rd1']).toMatchObject({ reward_id: 'rw1' })
+    expect(ck.rowNames(zone)).toContain('rewards:rw1')
+    // Turned off and joined again: the deletion is undone with the update; nothing waits on any device.
+    await turnOffSync(phone.db)
+    expect((await phone.engine.join(zone)).kind).toBe('joined')
+    await phone.remove('rewards', 'rw1')
+    ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'reward_redemptions:rd1', op: 'save' })
+    await syncUntilQuiet([phone, ipad])
+    expect(ck.rowNames(zone)).toContain('rewards:rw1')
+    // After an app update both go.
+    phone.remake({ build: '2' })
+    await syncUntilQuiet([phone, ipad])
+    expect(ck.rowNames(zone)).not.toContain('rewards:rw1')
+    expect(ck.rows(zone)['reward_redemptions:rd1']).toMatchObject({ reward_id: null })
+    for (const d of [ipad, phone]) {
+      expect(await d.all('rewards')).toEqual([])
+      expect(await d.quarantine()).toEqual([])
+    }
+  })
+
+  it("the first upload holds back a row's children with it, and theirs; a joining device quarantines nothing", async () => {
+    const ck = new FakeCloudKit()
+    const ipad = await makeDevice(ck, { name: 'ipad', user: 'owner', scope: 'private', engine: { batchSize: 3 } })
+    const phone = await makeDevice(ck, { name: 'phone', user: 'parent2', scope: 'shared' })
+    await seedHousehold(ipad)
+    // Refused for good by CloudKit, and an id that is not a valid record name (held before any save).
+    await ipad.insert('lists', { id: 'l2', household_id: 'h1', name: 'Hardware' })
+    await ipad.insert('list_items', { id: 'li3', list_id: 'l2', text: 'Nails' })
+    await ipad.insert('events', { id: 'ev-é', household_id: 'h1', title: 'Swim', start_time: '2026-12-02T09:00:00' })
+    await ipad.insert('events', { id: 'ev-x', household_id: 'h1', title: 'Swim', start_time: '2026-12-09T09:00:00', recurrence_parent_id: 'ev-é' })
+    await ipad.insert('event_members', { id: 'em-x', event_id: 'ev-x', member_id: 'm1' })
+    ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'lists:l2', op: 'save' })
+    const zone = await setupHousehold(ck, ipad, [phone])
+    const cloud = ck.rowNames(zone)
+    for (const n of ['lists:l2', 'list_items:li3', 'events:ev-x', 'event_members:em-x']) expect(cloud).not.toContain(n)
+    expect(cloud).toEqual(expect.arrayContaining(['lists:l1', 'list_items:li1', 'tasks:t1']))
+    expect(Object.keys(await heldBack(ipad)).map((n) => n.slice(0, 8)).sort()).toEqual(['events:e', 'lists:l2'])
+    expect(await phone.quarantine()).toEqual([])
+    // The ordinary push keeps them waiting, and sends l2 and li3 once l2 is edited.
+    await syncUntilQuiet([ipad, phone])
+    expect(ck.rowNames(zone)).not.toContain('list_items:li3')
+    await ipad.update('lists', 'l2', { name: 'Tools' })
+    await syncUntilQuiet([ipad, phone])
+    expect(ck.rowNames(zone)).toEqual(expect.arrayContaining(['lists:l2', 'list_items:li3']))
+    expect(ck.rowNames(zone)).not.toContain('events:ev-x')
+    expect(await phone.get('list_items', 'li3')).not.toBeNull()
+    expect(await phone.quarantine()).toEqual([])
+  })
+
+  it('a deletion CloudKit refuses for good is not held back: the push stops before its parent is deleted, and both go next time', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck, { phone: { engine: { batchSize: 1 } } })
+    await phone.remove('lists', 'l1')
+    ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'list_items:li1', op: 'delete' })
+    expect(await phone.sync()).toEqual({ kind: 'error', code: 'invalidArguments' })
+    expect(ck.rowNames(zone)).toEqual(expect.arrayContaining(['lists:l1', 'list_items:li1']))
+    expect(await heldBack(phone)).toEqual({})
+    await syncUntilQuiet([phone, ipad])
+    expect(ck.rowNames(zone).filter((n) => n.startsWith('list'))).toEqual([])
+    expect(await ipad.all('lists')).toEqual([])
+    expect(await ipad.quarantine()).toEqual([])
   })
 
   it('a row whose record would be too large is held back', async () => {

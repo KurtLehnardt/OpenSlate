@@ -3,7 +3,7 @@
  * (docs/specs/household-sync.md 8.3 to 8.5). Pure functions: every device runs
  * the same ones on the same versions, so every device reaches the same winner.
  */
-import { compareStamps, nextStamp } from './stamps'
+import { compareStamps, nextStamp, stampDevice } from './stamps'
 
 /** What the conflict rule decides for a pulled record R of row X (8.3). */
 export type Decision =
@@ -15,7 +15,11 @@ export type Decision =
   | 'accept'
   /** Rule 4: concurrent, R wins: apply R and drop X's pending entries. */
   | 'remote_wins'
-  /** Rule 4: concurrent, the pending local edit wins: keep it, store R's system fields. */
+  /**
+   * Rule 4: concurrent, the pending local edit wins: keep it, store R's system
+   * fields. Also when R is an earlier save of this device whose acknowledgement
+   * was lost and the row was edited since (8.3 rule 4).
+   */
   | 'local_wins'
   /**
    * 8.4: X has a pending local delete: delete wins, R is skipped and the delete
@@ -58,6 +62,10 @@ export function decide(input: DecideInput): Decision {
   if (input.localExists && input.localMatches && remote.stamp === localStamp(input.localUpdatedAt, known?.stamp, deviceId)) return 'ack_lost'
   if (pendingOp === null) return 'accept'
   if (pendingOp === 'D' || !input.localExists) return 'local_delete'
+  // R is a save of this device that it never saw acknowledged, and the row
+  // changed since: the pending edit came after R on this device, even when a
+  // clock that stepped back gives it an older stamp than R (8.3 rule 4).
+  if (stampDevice(remote.stamp) === deviceId && !input.localMatches) return 'local_wins'
   return compareStamps(remote.stamp, localStamp(input.localUpdatedAt, known?.stamp, deviceId)) > 0 ? 'remote_wins' : 'local_wins'
 }
 

@@ -204,6 +204,7 @@ export class SyncEngine {
   private readonly joinLock: { tryStart(): boolean; end(): void }
   private readonly onFold: (fold: Fold) => void
   private deviceIdCache: string | null = null
+  private readonly fkCache = new Map<string, readonly { table: string; from: string }[]>()
 
   constructor(opts: SyncEngineOptions) {
     this.db = opts.db
@@ -323,7 +324,7 @@ export class SyncEngine {
       await this.db.tx(async (t) => {
         await assertEpoch(t, ctx.epoch)
         const retryAt = retryAfterSeconds ? new Date(this.now().getTime() + retryAfterSeconds * 1000).toISOString() : null
-        await writeStatus(t, { lastError: code, retryAt, ...(paused ? { paused } : {}), ...(await this.counts(t)) })
+        await writeStatus(t, { lastError: code, retryAt, ...(paused ? { paused, pausedBuild: this.build } : {}), ...(await this.counts(t)) })
       })
     } catch (err) {
       if (!(err instanceof EpochChangedError)) throw err
@@ -482,7 +483,35 @@ export class SyncEngine {
   // Push (8.1)
   // -------------------------------------------------------------------------
 
-  /** Collect the pending changes up to `high` as ordered batch items (8.1 steps 1 and 2). */
+  /** The foreign keys of a synced table (PRAGMA foreign_key_list), cached. */
+  private async foreignKeys(table: string): Promise<readonly { table: string; from: string }[]> {
+    let fks = this.fkCache.get(table)
+    if (!fks) {
+      fks = (await this.db.all<{ table: string; from: string }>(`PRAGMA foreign_key_list("${table}")`)).filter((fk) => isSyncTable(fk.table))
+      this.fkCache.set(table, fks)
+    }
+    return fks
+  }
+
+  /** The record names `row` references through its foreign keys. */
+  private async parentsOf(table: string, row: BackupRow): Promise<string[]> {
+    const out: string[] = []
+    for (const fk of await this.foreignKeys(table)) {
+      const v = row[fk.from]
+      if (v !== null && v !== undefined) out.push(recordName(fk.table, String(v)))
+    }
+    return out
+  }
+
+  /** Whether this device knows the record is in the cloud (a live sync_records entry). */
+  private async isLive(name: string): Promise<boolean> {
+    const p = parseRecordName(name)
+    if (!p) return false
+    const r = await this.db.get<{ deleted: number }>('SELECT deleted FROM sync_records WHERE table_name = ? AND row_id = ?', [p.table, p.rowId])
+    return !!r && r.deleted === 0
+  }
+
+  /** Collect the pending changes up to `high` as ordered batch items (8.1 steps 1 to 3). */
   private async plan(ctx: Ctx, high: number): Promise<PushItem[]> {
     const deviceId = await this.deviceId()
     const tables = SYNC_TABLES
@@ -497,21 +526,37 @@ export class SyncEngine {
       [high, ...tables]
     )
     const heldBack = await readHeldBack(this.db)
-    const lastSeq = new Map(entries.map((e) => [recordName(e.table_name, e.row_id), e.seq]))
-    const stale = Object.keys(heldBack).filter((name) => {
-      const seq = lastSeq.get(name)
-      return seq === undefined || seq > heldBack[name].seq || heldBack[name].build !== this.build
-    })
+    const lastEntry = new Map(entries.map((e) => [recordName(e.table_name, e.row_id), e]))
+    // A deletion is never held back (8.1 step 3): an entry for one is tried again.
+    const stale = new Set(
+      Object.keys(heldBack).filter((name) => {
+        const e = lastEntry.get(name)
+        return e === undefined || e.seq > heldBack[name].seq || heldBack[name].build !== this.build || e.op === 'D'
+      })
+    )
     const items: PushItem[] = []
     const toHold: { item: PushItem; code: string }[] = []
     const localAcks: PushItem[] = []
+    /** Held-back records that are not in the cloud: a save that references one is not sent either (8.1 step 3). */
+    const notSent = new Set<string>()
+    /** Tables with a held-back save of a record that is in the cloud. */
+    const heldInCloud = new Set<string>()
+    const hold = (name: string, table: string, live: boolean) => {
+      if (live) heldInCloud.add(table)
+      else notSent.add(name)
+    }
+    const saves = new Map<string, { parents: string[]; live: boolean }>()
     for (const e of entries) {
       const name = recordName(e.table_name, e.row_id)
-      if (heldBack[name] && !stale.includes(name)) continue
       const known = await this.db.get<{ system_fields: string | null; stamp: string; deleted: number }>(
         'SELECT system_fields, stamp, deleted FROM sync_records WHERE table_name = ? AND row_id = ?',
         [e.table_name, e.row_id]
       )
+      const live = !!known && known.deleted === 0
+      if (heldBack[name] && !stale.has(name)) {
+        hold(name, e.table_name, live)
+        continue
+      }
       const row = e.op === 'D' ? null : await this.db.get<BackupRow>(`SELECT * FROM "${e.table_name}" WHERE id = ?`, [e.row_id])
       if (!row) {
         const item: PushItem = { name, table: e.table_name, id: e.row_id, seq: e.seq, op: { kind: 'delete', name }, stamp: '', child: false }
@@ -532,10 +577,15 @@ export class SyncEngine {
         child: e.table_name === 'events' && row.recurrence_parent_id !== null,
       }
       const reason = holdBackReason(name, fields)
-      if (reason) toHold.push({ item, code: reason })
-      else items.push(item)
+      if (reason) {
+        toHold.push({ item, code: reason })
+        hold(name, e.table_name, live)
+      } else {
+        items.push(item)
+        saves.set(name, { parents: await this.parentsOf(e.table_name, row), live })
+      }
     }
-    if (stale.length > 0 || toHold.length > 0 || localAcks.length > 0) {
+    if (stale.size > 0 || toHold.length > 0 || localAcks.length > 0) {
       await this.db.tx(async (t) => {
         await assertEpoch(t, ctx.epoch)
         const hb = await readHeldBack(t)
@@ -546,7 +596,33 @@ export class SyncEngine {
         await writeStatus(t, await this.counts(t))
       })
     }
-    return orderForPush(items)
+    // The children of a held-back save that is not in the cloud wait with it, and so
+    // do theirs: in push order a parent comes before its children. They keep their
+    // log entries and go once the parent does; they are not listed in sync.heldBack.
+    const ordered = orderForPush(items)
+    const waiting = new Set<string>()
+    for (const item of ordered) {
+      const save = saves.get(item.name)
+      if (item.op.kind !== 'save' || !save || !save.parents.some((p) => notSent.has(p))) continue
+      waiting.add(item.name)
+      hold(item.name, item.table, save.live)
+    }
+    // A record in the cloud whose save is not sent may still reference a row this
+    // device deleted: an ON DELETE SET NULL update held back with it, or a row
+    // moved to another parent. The push cannot tell which row (the log keeps no
+    // row data), so the deletions of every table such a record references wait too,
+    // and, as a row whose deletion waits stays in the cloud, those of the tables it references.
+    const deleting = new Set(ordered.filter((i) => i.op.kind === 'delete').map((i) => i.table))
+    const keep = new Set<string>()
+    const from = [...heldInCloud]
+    while (from.length > 0) {
+      for (const fk of await this.foreignKeys(from.pop()!)) {
+        if (keep.has(fk.table)) continue
+        keep.add(fk.table)
+        if (deleting.has(fk.table)) from.push(fk.table)
+      }
+    }
+    return ordered.filter((item) => !waiting.has(item.name) && !(item.op.kind === 'delete' && keep.has(item.table)))
   }
 
   /** Acknowledge deletions: their log entries up to `high` go, each keeps a tombstone. */
@@ -640,7 +716,10 @@ export class SyncEngine {
         // unknownItem on a save: the record was deleted meanwhile, a pulled deletion (8.4).
         await this.applyTx(ctx, { mode: 'conflict', records: [], deletions: res.gone, dropUpTo: high })
       }
-      const permanent = res.failed.filter((f) => PERMANENT_RECORD_CODES.has(f.code))
+      // Only a save is held back. A deletion never is: its parent's deletion, sent
+      // after it, would leave the child in the cloud without its parent, and the
+      // push cannot tell a deleted row's parent. It waits like any other failure.
+      const permanent = res.failed.filter((f) => PERMANENT_RECORD_CODES.has(f.code) && batch.some((b) => b.name === f.name && b.op.kind === 'save'))
       if (permanent.length > 0) {
         await this.db.tx(async (t) => {
           await assertEpoch(t, ctx.epoch)
@@ -653,7 +732,7 @@ export class SyncEngine {
           await writeStatus(t, await this.counts(t))
         })
       }
-      const other = res.failed.filter((f) => !PERMANENT_RECORD_CODES.has(f.code))
+      const other = res.failed.filter((f) => !permanent.includes(f))
       if (other.length > 0) {
         const retry = Math.max(0, ...other.map((f) => f.retryAfterSeconds ?? 0))
         const code = other.some((f) => f.code === 'quotaExceeded') ? 'quotaExceeded' : other[0].code
@@ -809,6 +888,11 @@ export class SyncEngine {
     const marker0 = await readUploadMarker(this.db)
     const zone = await readZone(this.db)
     if (!marker0 || !zone) return this.cycle()
+    // Paused for a newer shape: this build cannot get past that record, so until
+    // an app update a run calls nothing. No zone fetch every minute, and no
+    // heartbeat, so another device can see the upload as stopped (7.2 step 4).
+    const status = await readStatus(this.db)
+    if (status.paused === 'newer_shape' && status.pausedBuild === this.build) return { kind: 'paused', reason: 'newer_shape' }
     const ctx: Ctx = { epoch, zone }
     const deviceId = await this.deviceId()
     try {
@@ -904,8 +988,22 @@ export class SyncEngine {
       stamp: string
       fields: RowFields
       systemFields: string | null
+      /** The records it references. */
+      parents: string[]
     }
     const held: { name: string; table: string; id: string; code: string }[] = []
+    /** Rows whose parent is held back and not in the cloud: they wait with it (8.1 step 3). */
+    const waiting: { name: string; table: string; id: string }[] = []
+    /** Rows of this batch that will not be saved (held back or waiting) and are not in the zone. */
+    const dropped = new Set<string>()
+    const drop = (name: string) => {
+      if (!zoneRecords?.has(name)) dropped.add(name)
+    }
+    const pendingNames = new Set<string>()
+    // A parent is in the cloud when it is saved with this batch, was saved by an
+    // earlier one (sync_records), or (Replace) is in the zone, which keeps every
+    // record of a row this device has.
+    const parentOk = async (p: string) => !dropped.has(p) && (pendingNames.has(p) || !!zoneRecords?.has(p) || (await this.isLive(p)))
     let pending: Up[] = []
     for (const { table, row } of rows) {
       const name = recordName(table, String(row.id))
@@ -926,9 +1024,19 @@ export class SyncEngine {
       const reason = holdBackReason(name, fields)
       if (reason) {
         held.push({ name, table, id: String(row.id), code: reason })
+        drop(name)
         continue
       }
-      pending.push({ name, table, id: String(row.id), stamp, fields, systemFields: r?.systemFields ?? null })
+      const parents = await this.parentsOf(table, row)
+      let ok = true
+      for (const p of parents) if (ok && !(await parentOk(p))) ok = false
+      if (!ok) {
+        waiting.push({ name, table, id: String(row.id) })
+        drop(name)
+        continue
+      }
+      pending.push({ name, table, id: String(row.id), stamp, fields, systemFields: r?.systemFields ?? null, parents })
+      pendingNames.add(name)
     }
 
     const done: { up: Up; changeTag: string; systemFields: string }[] = []
@@ -953,7 +1061,7 @@ export class SyncEngine {
         const failed = res.failed.find((f) => f.name === up.name)
         if (conflict && isNewerShape(conflict.server, this.codec)) {
           // Never overwrite a newer build's record (8.7): keep what saved, pause until an app update.
-          await this.ackUpload(ctx, null, done, held)
+          await this.ackUpload(ctx, null, done, held, [])
           return this.recordError(ctx, 'newer_shape', undefined, 'newer_shape')
         }
         if (conflict) {
@@ -972,27 +1080,42 @@ export class SyncEngine {
           next.push({ ...up, systemFields: null })
         } else if (failed && PERMANENT_RECORD_CODES.has(failed.code)) {
           held.push({ name: up.name, table: up.table, id: up.id, code: failed.code })
+          pendingNames.delete(up.name)
+          drop(up.name)
         } else if (failed) {
           // Keep what saved; the marker stays, so the next run sends the rest of this batch again.
-          await this.ackUpload(ctx, null, done, held)
+          await this.ackUpload(ctx, null, done, held, [])
           return this.recordError(ctx, failed.code, failed.retryAfterSeconds)
         } else {
           next.push(up) // batchRequestFailed: sent again
         }
       }
-      pending = next
+      // The children of a row held back just now wait with it (in batch order, parents first).
+      pending = []
+      for (const up of next) {
+        if (up.parents.some((p) => dropped.has(p))) {
+          waiting.push({ name: up.name, table: up.table, id: up.id })
+          pendingNames.delete(up.name)
+          drop(up.name)
+        } else pending.push(up)
+      }
     }
     const last = rows[rows.length - 1]
-    await this.ackUpload(ctx, { ...marker, table: last.table, afterId: last.key }, done, held)
+    await this.ackUpload(ctx, { ...marker, table: last.table, afterId: last.key }, done, held, waiting)
     return null
   }
 
-  /** Record what an upload batch saved and held back, and move the marker forward (null: leave it). */
+  /**
+   * Record what an upload batch saved, held back and left waiting for a held-back
+   * parent, and move the marker forward (null: leave it; the next run walks the
+   * batch again).
+   */
   private async ackUpload(
     ctx: Ctx,
     marker: UploadMarker | null,
     done: readonly { up: { table: string; id: string; name: string; stamp: string }; changeTag: string; systemFields: string }[],
-    held: readonly { name: string; table: string; id: string; code: string }[]
+    held: readonly { name: string; table: string; id: string; code: string }[],
+    waiting: readonly { table: string; id: string }[]
   ): Promise<void> {
     await this.db.tx(async (t) => {
       await assertEpoch(t, ctx.epoch)
@@ -1016,6 +1139,9 @@ export class SyncEngine {
         }
         await kvWriteJson(t, KV_KEYS.syncHeldBack, hb)
       }
+      // A row waiting for a held-back parent keeps a log entry the same way, without
+      // a sync.heldBack entry: the ordinary push sends it once the parent is sent.
+      for (const w of waiting) await t.run(`INSERT INTO change_log (table_name, row_id, op) VALUES (?, ?, 'U')`, [w.table, w.id])
       if (marker) await kvWriteJson(t, KV_KEYS.syncUpload, marker)
     })
   }
