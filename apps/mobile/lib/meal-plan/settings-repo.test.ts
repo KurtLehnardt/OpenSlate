@@ -272,11 +272,13 @@ describe('meal categories through the household repo (#307)', () => {
     }
   })
 
-  it('a meal event with a blank title is named after the category, and follows a rename on the next save', async () => {
+  it('a meal event with a blank title is named after the category, and a later save follows a rename', async () => {
     const h = await repos.households.create({ name: 'Home' })
     await saveMealPlanSettings(repos.households, { categories: { snack: { name: 'Dessert' } } })
     const meal = await repos.meals.upsertSlot({ household_id: h.id, date: '2027-02-01', meal_type: 'snack', title: '  ', recipe_id: null })
     const event = await repos.events.upsertForMeal(meal.id)
     expect(event?.title).toBe('Dessert')
+    await saveMealPlanSettings(repos.households, { categories: { snack: { name: 'Treat' } } })
+    expect((await repos.events.upsertForMeal(meal.id))?.title).toBe('Treat')
   })
 })

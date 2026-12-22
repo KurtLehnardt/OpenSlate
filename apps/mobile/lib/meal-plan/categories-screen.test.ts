@@ -24,7 +24,9 @@ describe('Meal categories settings screen (#307)', () => {
   it('draws the swatches as radio buttons named by their colour, with their selected state and a check mark', () => {
     expect(screen).toMatch(/accessibilityRole="radio"/)
     expect(screen).toMatch(/accessibilityLabel=\{SWATCH_LABELS\[swatch\]\}/)
-    expect(screen).toMatch(/accessibilityState=\{\{ selected, disabled: !canEdit \}\}/)
+    expect(screen).toMatch(/accessibilityState=\{\{ selected, checked: selected, disabled: locked \}\}/)
+    expect(screen).toMatch(/accessibilityHint=\{`Colour for \$\{c\.name\}`\}/)
+    expect(screen).toMatch(/readableOn\(fill\)/)
     expect(screen).toMatch(/name="checkmark"/)
     expect(screen).toMatch(/accessibilityRole="radiogroup"/)
   })

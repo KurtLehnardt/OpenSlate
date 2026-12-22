@@ -20,12 +20,11 @@ import {
   readCategoryOverrides,
   resetNamesAndColors,
   shownCategories,
-  slotNameForA11y,
   toStoredCategories,
   validateCategoriesChange,
 } from './categories'
 import { applyMealPlanPatch, resolveMealPlanSettings, toStoredPatch, validateMealPlanPatch } from './settings'
-import { optionsFromSettings, rowA11ySummary, slotLabel, actionA11yLabel } from './review'
+import { optionsFromSettings, rowA11ySummary, slotLabel, slotName, actionA11yLabel, plannedSlots, formatSummary } from './review'
 
 const base = defaultOverrides()
 const errors = (input: unknown, current = base) => {
@@ -97,6 +96,30 @@ describe('lenient read', () => {
     expect(o.snack.name).toBe('Treat')
     const all = readCategoryOverrides({ breakfast: { hidden: true }, lunch: { hidden: true }, dinner: { hidden: true }, snack: { hidden: true } })
     expect(MEAL_CATEGORY_KEYS.every((k) => !all[k].hidden)).toBe(true)
+  })
+})
+
+describe('names that clash or hide', () => {
+  it('the lenient read repeats the duplicate pass until stable (F4)', () => {
+    const names = (raw: unknown) => categoriesOf(settingsWith(raw)).map((c) => c.name)
+    expect(names({ breakfast: { name: 'Lunch' }, lunch: { name: 'Dinner' } })).toEqual(['Breakfast', 'Lunch', 'Dinner', 'Snack'])
+    // A chain: each reset creates the next clash.
+    const chain = names({ breakfast: { name: 'Lunch' }, lunch: { name: 'Dinner' }, dinner: { name: 'Snack' } })
+    expect(new Set(chain.map((n) => n.toLowerCase())).size).toBe(4)
+  })
+
+  it('refuses a name with no visible character, and strips invisible ones (F5)', () => {
+    expect(errors({ snack: { name: '\u200B' } })).toMatch(/at least one letter or number/)
+    expect(errors({ snack: { name: '\u200B\u200D' } })).toMatch(/at least one letter or number/)
+    expect(errors({ snack: { name: '...' } })).toMatch(/at least one letter or number/)
+    expect(ok({ snack: { name: 'Des\u200Bsert' } }).result.snack.name).toBe('Dessert')
+    // Whitespace only is an empty name: the default.
+    expect(ok({ snack: { name: '   ' } }).result.snack.name).toBeNull()
+    expect(categoriesOf(settingsWith({ snack: { name: '\u200B' } }))[3].name).toBe('Snack')
+  })
+
+  it('typing the default name stores nothing', () => {
+    expect(ok({ dinner: { name: 'Dinner' } }).change).toEqual({ dinner: { name: null } })
   })
 })
 
@@ -216,8 +239,6 @@ describe('names everywhere', () => {
     expect(categoryName(cs, 'snack')).toBe('Dessert')
     expect(categoryName(cs, 'brunch')).toBe('Meal')
     expect(categoryNames(cs).snack).toBe('Dessert')
-    expect(slotNameForA11y(cs[3])).toBe('Dessert')
-    expect(slotNameForA11y(cs[2])).toBe('dinner')
   })
 
   it('a meal event with a blank title is named after the category', () => {
@@ -231,16 +252,39 @@ describe('names everywhere', () => {
     expect(slotLabel('snack')).toBe('Snack')
     expect(slotLabel('snack', categoryNames(cs))).toBe('Dessert')
     const row = { day: 'Tue 8', slot: 'snack' as const, slotText: 'Dessert', title: 'Cake' }
+    expect(slotName('2026-12-08', 'snack', { snack: 'Dessert' })).toBe('Tue 8 Dessert')
+    expect(slotName('2026-12-08', 'snack')).toBe('Tue 8 snack')
     expect(actionA11yLabel(row, 'swap')).toBe('Swap Tue 8 Dessert, Cake')
     expect(actionA11yLabel({ ...row, slotText: 'Snack' }, 'swap')).toBe('Swap Tue 8 snack, Cake')
     expect(rowA11ySummary({ ...row, status: 'proposal', locked: false, replacesTitle: null, coverage: null } as never)).toBe('Tue 8 Dessert: Cake')
   })
 })
 
+describe('a plan never reads or writes a hidden category (F7)', () => {
+  it('plannedSlots drops hidden slots and falls back to the first shown one', () => {
+    expect(plannedSlots({ slots: ['dinner', 'lunch'] }, { hiddenSlots: ['dinner'] })).toEqual(['lunch'])
+    expect(plannedSlots({ slots: ['dinner'] }, { hiddenSlots: ['dinner'] })).toEqual(['breakfast'])
+    expect(plannedSlots({ slots: ['dinner'] }, { hiddenSlots: ['breakfast', 'dinner'] })).toEqual(['lunch'])
+    expect(plannedSlots({ slots: ['dinner'] }, {})).toEqual(['dinner'])
+  })
+
+  it('the result screen names the category the household uses (F3)', () => {
+    const summary = {
+      meals: { created: 1, replaced: 1, unchanged: 0, skipped: 0 },
+      events: { created: 0, existing: 0, skipped: 0 },
+      groceries: null,
+      skipped: [],
+      slots: [{ date: '2026-12-08', slot: 'dinner', status: 'replaced', title: 'Pasta', previousTitle: 'Soup' }],
+    } as never
+    expect(JSON.stringify(formatSummary(summary, null, { dinner: 'Supper' }))).toContain('Tue 8 Supper: Pasta replaced Soup')
+    expect(JSON.stringify(formatSummary(summary, null))).toContain('Tue 8 dinner: Pasta replaced Soup')
+  })
+})
+
 describe('words', () => {
   it('the hide confirmation names the category and the count', () => {
     expect(hideConfirmMessage('Snack', 3)).toBe(
-      'Snack has 3 planned meals from today on. They stay saved and come back when you show Snack again. Until then they are not shown and not added to the shopping list.'
+      'Snack has 3 planned meals from today on. They stay saved and come back when you show Snack again. Until then they are not shown on the meal planner and not added to the shopping list.'
     )
     expect(hideConfirmMessage('Snack', 1)).toMatch(/^Snack has 1 planned meal from today on\. It stays saved and comes back/)
   })

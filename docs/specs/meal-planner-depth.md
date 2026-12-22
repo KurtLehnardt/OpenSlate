@@ -306,6 +306,7 @@ Last write wins per row (household-sync 8.3), and for a meal's dishes that is th
 | Concurrent actions | Result on every device |
 | --- | --- |
 | Two people edit the same meal's dishes or members. | One version of the meal is kept; the other person's changes to that meal are gone. |
+| Two people change household settings at once (meal categories, meal times, any other key). `households.settings` is one row, so the version saved last is kept whole; a rename on one device and a meal time on another in the same sync interval lose one of them. | One version of the settings is kept. The category reader accepts any stored value, so a lost or merged-by-hand value never breaks the planner (5.2). |
 | Two people plan the same empty slot. | One meal survives with its dishes and members (the existing `meals` fold, `created_last`). |
 | Two people skip, or one skips and one edits, the same series. | One version of the series is kept, so a skipped day can come back. |
 | "This day only" on day D (a skip on the series plus a meals row) and an edit of the same series elsewhere. | If the skip is lost, day D shows the edited meal and the repeat until someone skips D again. One day, never a run of days. |
@@ -373,7 +374,8 @@ Saving an edit or removal of an occurrence asks "This day only" or "This and fut
 A new row in Settings, Tasks & meals (`lib/settings/menu.ts`, category `tasks-meals`): "Meal categories", subtitle "Names, colours and which ones show", screen `app/settings/meal-categories.tsx`, behind the same admin gate as Meal planning (`showAdminControls`, `requireAdminAccess`).
 
 - Four rows, one per key: a name field (placeholder: the default name; empty restores it), four colour swatches (10.7) and a "Show on the meal planner" switch. The last shown category's switch is disabled, with a hint saying why. "Reset" restores all four names and colours.
-- Hiding a category that has meals or repeats from today on asks first: "Snack has 3 planned meals from today on. They stay saved and come back when you show Snack again. Until then they are not shown and not added to the shopping list."
+- Hiding a category that has meals or repeats from today on asks first: "Snack has 3 planned meals from today on. They stay saved and come back when you show Snack again. Until then they are not shown on the meal planner and not added to the shopping list."
+  - The words are "not shown on the meal planner" on purpose. Phase 3 leaves the calendar alone: a hidden category's meals that already have a calendar event keep it. Phase 7 (the read-only calendar source) leaves hidden categories out, and filters the existing meal events of hidden categories in the calendar views, so the calendar then matches the planner.
 - The meal times in Meal planning and every other place that names or colours a category read it through one pure helper, `lib/meal-plan/categories.ts`.
 
 ### 10.5 Accessibility

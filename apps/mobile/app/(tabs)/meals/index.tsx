@@ -402,6 +402,7 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
   mealTypeDot: { width: 8, height: 8, borderRadius: 4 },
   mealTypeUnderline: { height: 3, borderRadius: 2, alignSelf: 'stretch', marginTop: 4 },
   mealTypeText: {
+    flexShrink: 1,
     fontSize: 13,
     fontWeight: '600',
     color: colors.textSecondary,

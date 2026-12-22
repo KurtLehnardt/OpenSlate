@@ -1,23 +1,27 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import { View, Text, Switch, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, ActivityIndicator } from 'react-native'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, ActivityIndicator } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
-import { useRouter } from 'expo-router'
+import { useNavigation, useRouter } from 'expo-router'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useAdminGate, usePinSet } from '../../hooks/useAdminGate'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { PinNoticeBanner } from '../../components/PinNoticeBanner'
+import { ToggleRow } from '../../components/ui/ToggleRow'
 import { getRepos } from '../../lib/db/client'
 import { householdTodayKey } from '../../lib/dates'
 import { logError } from '../../lib/logger'
 import { requireAdminAccess, showAdminControls } from '../../lib/pin-guard'
 import {
+  DEFAULT_CATEGORY_NAMES,
   MAX_CATEGORY_NAME_LENGTH,
+  MEAL_CATEGORY_KEYS,
   SWATCH_KEYS,
   SWATCH_LABELS,
   categoriesFromOverrides,
   categoryColor,
   hasCustomNamesOrColors,
   hideConfirmMessage,
+  humanCategoryError,
   resetNamesAndColors,
   shownCategories,
   validateCategoriesChange,
@@ -26,8 +30,8 @@ import {
   type MealCategoryKey,
   type SwatchKey,
 } from '../../lib/meal-plan/categories'
-import { resolveMealPlanSettings, saveMealPlanSettings } from '../../lib/meal-plan/settings'
-import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme'
+import { MealPlanSettingsError, resolveMealPlanSettings, saveMealPlanSettings } from '../../lib/meal-plan/settings'
+import { useAppTheme, readableOn, MIN_TAP_TARGET, type Palette } from '../../theme'
 
 /**
  * Settings > Tasks & meals > Meal categories (issue #307, design 10.4).
@@ -41,6 +45,7 @@ import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme'
  */
 export default function MealCategoriesScreen() {
   const router = useRouter()
+  const navigation = useNavigation()
   const { allowed } = useAdminGate('Meal category settings')
   const { household, currentMember, timezone } = useHousehold()
   const pinSet = usePinSet()
@@ -52,57 +57,111 @@ export default function MealCategoriesScreen() {
   const stored = useMemo(() => resolveMealPlanSettings(household?.settings).categories, [household?.settings])
   const categories = useMemo(() => categoriesFromOverrides(stored), [stored])
   const storedKey = JSON.stringify(stored)
-  const textOf = useCallback((cs: MealCategory[]) => Object.fromEntries(cs.map((c) => [c.key, c.customName ?? ''])) as Record<MealCategoryKey, string>, [])
+  const storedRef = useRef(stored)
+  storedRef.current = stored
+  const categoriesRef = useRef(categories)
+  categoriesRef.current = categories
+  const textOf = (cs: MealCategory[]) => Object.fromEntries(cs.map((c) => [c.key, c.customName ?? ''])) as Record<MealCategoryKey, string>
   const [names, setNames] = useState(() => textOf(categories))
+  const namesRef = useRef(names)
+  namesRef.current = names
+  // Names typed but not saved yet. A saved change elsewhere must never overwrite them, and every save sends them first.
+  const dirty = useRef(new Set<MealCategoryKey>())
   const [errors, setErrors] = useState<Partial<Record<MealCategoryKey, string>>>({})
-  const [saving, setSaving] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const queue = useRef<Promise<unknown>>(Promise.resolve())
+  const pending = useRef(0)
 
-  // Follow what is stored (another device, a restore, a saved change).
+  // Follow what is stored (another device, a restore, a saved change), except names being typed.
   useEffect(() => {
-    setNames(textOf(categories))
-    setErrors({})
+    setNames((current) => {
+      const next = textOf(categoriesRef.current)
+      for (const key of dirty.current) next[key] = current[key]
+      return next
+    })
+    setErrors((e) => Object.fromEntries(Object.entries(e).filter(([k]) => dirty.current.has(k as MealCategoryKey))))
     // Keyed on storedKey, the value of `stored`.
   }, [storedKey])
 
+  /** The change the typed, unsaved names make. */
+  const nameChange = (): CategoriesChange => {
+    const change: CategoriesChange = {}
+    for (const key of dirty.current) {
+      const typed = (namesRef.current[key] ?? '').trim()
+      // The default name typed out is no name at all.
+      const text = typed === DEFAULT_CATEGORY_NAMES[key] ? '' : typed
+      const current = storedRef.current[key].name ?? ''
+      if (text !== current) change[key] = { name: text === '' ? null : text }
+    }
+    return change
+  }
+
+  /**
+   * Save `change` after the typed names, one save at a time. Typed names that are not valid (a clash, 25 characters)
+   * keep their text and show their message; the rest still saves. Resolves true when something was saved.
+   */
   const save = useCallback(
-    async (change: CategoriesChange, key?: MealCategoryKey): Promise<boolean> => {
-      if (!canEdit) return false
-      const checked = validateCategoriesChange(stored, change)
-      if (!checked.ok) {
-        if (key) setErrors((e) => ({ ...e, [key]: checked.errors[0].replace(/^categories(\.\w+)*: /, '') }))
-        else Alert.alert('Could not save', checked.errors[0])
-        setNames(textOf(categories))
-        return false
-      }
-      if (key) setErrors((e) => ({ ...e, [key]: undefined }))
-      setSaving(true)
-      try {
-        if (!(await requireAdminAccess('Change meal categories'))) {
-          setNames(textOf(categories))
+    (change: CategoriesChange = {}): Promise<boolean> => {
+      if (!canEdit) return Promise.resolve(false)
+      pending.current++
+      setBusy(true)
+      const run = async (): Promise<boolean> => {
+        try {
+          let typed = nameChange()
+          const keys = Object.keys(typed) as MealCategoryKey[]
+          const typedCheck = validateCategoriesChange(storedRef.current, typed)
+          if (!typedCheck.ok) {
+            // Show the problem on the first typed name that is wrong on its own, keep the text, send the rest.
+            const failing = keys.find((k) => !validateCategoriesChange(storedRef.current, { [k]: typed[k] }).ok) ?? keys[0]
+            setErrors((e) => ({ ...e, [failing]: humanCategoryError(typedCheck.errors[0]) }))
+            typed = {}
+          } else {
+            setErrors((e) => Object.fromEntries(Object.entries(e).filter(([k]) => !keys.includes(k as MealCategoryKey))))
+          }
+          const combined: CategoriesChange = { ...typed }
+          for (const k of MEAL_CATEGORY_KEYS) if (change[k]) combined[k] = { ...typed[k], ...change[k] }
+          if (Object.keys(combined).length === 0) return false
+          if (!(await requireAdminAccess('Change meal categories'))) return false
+          await saveMealPlanSettings((await getRepos()).households, { categories: combined })
+          for (const k of Object.keys(typed) as MealCategoryKey[]) dirty.current.delete(k)
+          return true
+        } catch (err) {
+          logError('meal-categories', err)
+          Alert.alert('Could not save', err instanceof MealPlanSettingsError ? humanCategoryError(err.errors[0]) : err instanceof Error ? err.message : 'Please try again.')
           return false
+        } finally {
+          if (--pending.current === 0) setBusy(false)
         }
-        await saveMealPlanSettings((await getRepos()).households, { categories: change })
-        return true
-      } catch (err) {
-        logError('meal-categories', err)
-        setNames(textOf(categories))
-        Alert.alert('Could not save', err instanceof Error ? err.message : 'Please try again.')
-        return false
-      } finally {
-        setSaving(false)
       }
+      const result = queue.current.then(run, run)
+      queue.current = result
+      return result
     },
-    [canEdit, stored, categories, textOf]
+    // nameChange reads refs only.
+    [canEdit]
   )
 
-  const commitName = (c: MealCategory) => {
-    const text = (names[c.key] ?? '').trim()
-    if (text === (c.customName ?? '')) {
-      setNames((n) => ({ ...n, [c.key]: c.customName ?? '' }))
-      return
-    }
-    void save({ [c.key]: { name: text === '' ? null : text } }, c.key)
+  const editName = (key: MealCategoryKey, text: string) => {
+    dirty.current.add(key)
+    setNames((n) => ({ ...n, [key]: text }))
+    setErrors((e) => (e[key] ? { ...e, [key]: undefined } : e))
   }
+  const commitNames = () => {
+    if (Object.keys(nameChange()).length > 0) void save()
+    else {
+      // Nothing to save (typed the saved name again): show the saved text.
+      dirty.current.clear()
+      setNames(textOf(categoriesRef.current))
+    }
+  }
+
+  // Leaving the screen (back, swipe, Done) saves what is still typed.
+  useEffect(() => {
+    const off = navigation.addListener('beforeRemove', () => {
+      if (Object.keys(nameChange()).length > 0) void save()
+    })
+    return off
+  }, [navigation, save])
 
   const setHidden = async (c: MealCategory, hidden: boolean) => {
     if (!hidden) {
@@ -117,7 +176,13 @@ export default function MealCategoriesScreen() {
         upcoming = meals.filter((m) => m.meal_type === c.key).length
       }
     } catch (err) {
+      // Could not count: ask anyway, rather than hide without telling what may be affected.
       logError('meal-categories', err)
+      Alert.alert(`Hide ${c.name}?`, `${c.name} may have planned meals. They stay saved and come back when you show ${c.name} again. Until then they are not shown on the meal planner and not added to the shopping list.`, [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Hide', style: 'destructive', onPress: () => void save({ [c.key]: { hidden: true } }) },
+      ])
+      return
     }
     if (upcoming === 0) {
       void save({ [c.key]: { hidden: true } })
@@ -129,6 +194,11 @@ export default function MealCategoriesScreen() {
     ])
   }
 
+  const done = async () => {
+    if (Object.keys(nameChange()).length > 0) await save()
+    router.back()
+  }
+
   if (!allowed) {
     return (
       <View style={[styles.container, styles.wait]}>
@@ -138,6 +208,7 @@ export default function MealCategoriesScreen() {
   }
 
   const onlyShown = shownCategories(categories).length === 1 ? shownCategories(categories)[0].key : null
+  const locked = !canEdit || busy
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={[contentStyle, styles.content]} keyboardShouldPersistTaps="handled">
@@ -161,8 +232,9 @@ export default function MealCategoriesScreen() {
             <TextInput
               style={[styles.input, !canEdit && styles.dim]}
               value={names[c.key] ?? ''}
-              onChangeText={(text) => setNames((n) => ({ ...n, [c.key]: text }))}
-              onEndEditing={() => commitName(c)}
+              onChangeText={(text) => editName(c.key, text)}
+              onEndEditing={commitNames}
+              onSubmitEditing={commitNames}
               placeholder={c.defaultName}
               placeholderTextColor={colors.placeholder}
               maxLength={MAX_CATEGORY_NAME_LENGTH}
@@ -182,63 +254,57 @@ export default function MealCategoriesScreen() {
             <View style={styles.swatchRow} accessibilityRole="radiogroup" accessibilityLabel={`Colour for ${c.name}`}>
               {SWATCH_KEYS.map((swatch: SwatchKey) => {
                 const selected = c.color === swatch
+                const fill = categoryColor(colors, { color: swatch })
                 return (
                   <TouchableOpacity
                     key={swatch}
-                    style={[styles.swatchButton, !canEdit && styles.dim]}
-                    disabled={!canEdit}
+                    style={[styles.swatchButton, locked && styles.dim]}
+                    disabled={locked}
                     onPress={() => void save({ [c.key]: { color: swatch } })}
                     accessibilityRole="radio"
                     accessibilityLabel={SWATCH_LABELS[swatch]}
-                    accessibilityState={{ selected, disabled: !canEdit }}
+                    accessibilityHint={`Colour for ${c.name}`}
+                    accessibilityState={{ selected, checked: selected, disabled: locked }}
                   >
-                    <View
-                      style={[
-                        styles.swatch,
-                        { backgroundColor: categoryColor(colors, { color: swatch }) },
-                        selected && { borderColor: colors.textPrimary },
-                      ]}
-                    >
-                      {selected ? <Ionicons name="checkmark" size={20} color={colors.white} /> : null}
+                    <View style={[styles.swatch, { backgroundColor: fill }, selected && { borderColor: colors.textPrimary }]}>
+                      {selected ? <Ionicons name="checkmark" size={20} color={readableOn(fill)} /> : null}
                     </View>
                   </TouchableOpacity>
                 )
               })}
             </View>
 
-            <View style={styles.row}>
-              <View style={styles.rowText}>
-                <Text style={styles.label}>Show on the meal planner</Text>
-                {last ? <Text style={styles.hint}>At least one meal stays shown.</Text> : null}
-              </View>
-              <Switch
-                value={!c.hidden}
-                onValueChange={(show) => void setHidden(c, !show)}
-                disabled={!canEdit || (last && !c.hidden)}
-                accessibilityLabel={`Show ${c.name} on the meal planner`}
-                accessibilityHint={last ? 'At least one meal stays shown' : undefined}
-                trackColor={{ true: accent }}
-              />
-            </View>
+            <ToggleRow
+              label="Show on the meal planner"
+              accessibilityLabel={`Show ${c.name} on the meal planner`}
+              hint={last ? 'At least one meal stays shown.' : undefined}
+              value={!c.hidden}
+              onValueChange={(show) => void setHidden(c, !show)}
+              disabled={locked || (last && !c.hidden)}
+            />
           </View>
         )
       })}
 
       {hasCustomNamesOrColors(stored) ? (
         <TouchableOpacity
-          style={[styles.resetButton, (!canEdit || saving) && styles.dim]}
-          disabled={!canEdit || saving}
-          onPress={() => void save(resetNamesAndColors())}
+          style={[styles.resetButton, locked && styles.dim]}
+          disabled={locked}
+          onPress={() => {
+            // Reset puts back every name and colour, so typed text goes too.
+            dirty.current.clear()
+            void save(resetNamesAndColors())
+          }}
           accessibilityRole="button"
           accessibilityLabel="Reset names and colours"
           accessibilityHint="Puts back the original names and colours"
-          accessibilityState={{ disabled: !canEdit || saving }}
+          accessibilityState={{ disabled: locked }}
         >
           <Text style={[styles.doneText, { color: accent }]}>Reset</Text>
         </TouchableOpacity>
       ) : null}
 
-      <TouchableOpacity onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Done" style={styles.done}>
+      <TouchableOpacity onPress={() => void done()} accessibilityRole="button" accessibilityLabel="Done" style={styles.done}>
         <Text style={[styles.doneText, { color: accent }]}>Done</Text>
       </TouchableOpacity>
     </ScrollView>
@@ -270,9 +336,6 @@ const makeStyles = (colors: Palette) =>
     swatchRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
     swatchButton: { width: MIN_TAP_TARGET, height: MIN_TAP_TARGET, alignItems: 'center', justifyContent: 'center' },
     swatch: { width: 36, height: 36, borderRadius: 18, borderWidth: 2, borderColor: 'transparent', alignItems: 'center', justifyContent: 'center' },
-    row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: MIN_TAP_TARGET, gap: 12, marginTop: 12 },
-    rowText: { flex: 1 },
-    label: { fontSize: 16, fontWeight: '500', color: colors.textPrimary },
     hint: { fontSize: 13, color: colors.textSecondary, marginTop: 4, marginBottom: 8 },
     dim: { opacity: 0.5 },
     resetButton: { minHeight: MIN_TAP_TARGET, alignItems: 'center', justifyContent: 'center' },

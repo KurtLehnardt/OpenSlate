@@ -142,11 +142,11 @@ const palettes: ReadonlyArray<readonly [string, Palette, boolean]> = [
 describe('meal category swatches: every theme and the classic palette', () => {
   const cases = palettes.flatMap(([name, p]) => SWATCHES.map(([swatch, tint]) => [name, p, swatch, tint] as const))
 
-  it.each(cases)('%s: %s reaches 3:1 on the page, card and muted surface', (_name, p, swatch) => {
+  it.each(cases.map(([name, p, swatch, tint]) => ({ name, p, swatch, tint })))('$name: $swatch reaches 3:1 on the page, card and muted surface', ({ p, swatch }) => {
     for (const bg of SWATCH_SURFACES) expect(contrastRatio(p[swatch], p[bg]), bg).toBeGreaterThanOrEqual(AA_NON_TEXT)
   })
 
-  it.each(cases)('%s: textPrimary reaches 4.5:1 on %s tint', (_name, p, _swatch, tint) => {
+  it.each(cases.map(([name, p, swatch, tint]) => ({ name, p, swatch, tint })))('$name: textPrimary reaches 4.5:1 on $tint', ({ p, tint }) => {
     expect(contrastRatio(p.textPrimary, p[tint])).toBeGreaterThanOrEqual(AA_TEXT)
   })
 

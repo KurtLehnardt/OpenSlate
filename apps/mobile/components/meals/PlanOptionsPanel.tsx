@@ -1,5 +1,5 @@
 import React, { useMemo, useRef } from 'react';
-import { View, Text, TouchableOpacity, Switch, StyleSheet } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import type { PlanSlot } from '@skylite/shared';
 import { normalizeTag } from '@skylite/shared';
@@ -7,6 +7,9 @@ import { useHousehold } from '../../contexts/HouseholdContext';
 import { categoriesOf, shownCategories } from '../../lib/meal-plan/categories';
 import { useAppTheme, spacing, MIN_TAP_TARGET, type Palette } from '../../theme';
 import { ChipSelect } from '../ui/ChipSelect';
+import { ToggleRow } from '../ui/ToggleRow';
+
+export { ToggleRow };
 import { addDaysToKey } from '../../lib/meal-week';
 import { mergeOptions, sameOption } from '../../lib/chips';
 import { ALLERGEN_CHOICES, ALLERGY_DISCLAIMER, DIET_CHOICES } from '../../lib/meal-plan/settings';
@@ -24,50 +27,6 @@ function useStickyOptions(defaults: readonly string[], selected: readonly string
   const seen = useRef<string[]>([]);
   seen.current = mergeOptions(defaults, seen.current, selected);
   return seen.current;
-}
-
-/** A labelled on/off row. The whole row is the 44pt target. */
-export function ToggleRow({
-  label,
-  hint,
-  value,
-  onValueChange,
-  disabled,
-}: {
-  label: string;
-  hint?: string;
-  value: boolean;
-  onValueChange: (next: boolean) => void;
-  disabled?: boolean;
-}) {
-  const { accent, colors } = useAppTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
-  return (
-    <TouchableOpacity
-      style={[styles.toggleRow, disabled && styles.disabled]}
-      onPress={() => onValueChange(!value)}
-      disabled={disabled}
-      accessibilityRole="switch"
-      accessibilityLabel={label}
-      accessibilityHint={hint}
-      accessibilityState={{ checked: value, disabled: !!disabled }}
-    >
-      <View style={styles.toggleText}>
-        <Text style={styles.toggleLabel}>{label}</Text>
-        {hint ? <Text style={styles.hint}>{hint}</Text> : null}
-      </View>
-      <Switch
-        value={value}
-        onValueChange={onValueChange}
-        disabled={disabled}
-        trackColor={{ false: colors.border, true: accent }}
-        thumbColor={value ? colors.textOnAccent : colors.textSecondary}
-        accessible={false}
-        importantForAccessibility="no"
-        pointerEvents="none"
-      />
-    </TouchableOpacity>
-  );
 }
 
 /**

@@ -329,7 +329,8 @@ export default function MealPlanningSettingsScreen() {
                 onPress={() => {
                   // At least one meal stays on.
                   if (onlyOne) return
-                  change({ slots: PLAN_SLOTS.filter((s) => (s === slot ? !selected : planned.includes(s))) })
+                  // Toggle against the saved list so a hidden category's saved choice survives (it plans again when shown).
+                  change({ slots: PLAN_SLOTS.filter((s) => (s === slot ? !selected : planned.includes(s) || draft.slots.includes(s))) })
                 }}
                 accessibilityRole="button"
                 accessibilityLabel={`Plan ${slotLabel(slot, slotNames)}`}

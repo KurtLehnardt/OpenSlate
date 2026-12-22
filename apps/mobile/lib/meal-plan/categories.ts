@@ -90,7 +90,11 @@ export function defaultOverrides(): CategoryOverrides {
 }
 
 /** A name as it would be saved: trimmed, inner whitespace collapsed. '' when it is not text. */
-const cleanName = (v: unknown): string => (typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : '')
+const cleanName = (v: unknown): string => (typeof v === 'string' ? v.replace(/\p{Cf}/gu, '').trim().replace(/\s+/g, ' ') : '')
+
+/** A name must show something: at least one letter, number or symbol (never only invisible characters). */
+const VISIBLE = /[\p{L}\p{N}\p{S}]/u
+const isVisibleName = (name: string): boolean => VISIBLE.test(name)
 
 /**
  * The overrides in a stored `meal_plan.categories` value. LENIENT: each field is read on its own, a bad one is the
@@ -104,18 +108,27 @@ export function readCategoryOverrides(raw: unknown): CategoryOverrides {
     const entry = raw[key]
     if (!isObject(entry)) continue
     const name = cleanName(entry.name)
-    if (name !== '' && name.length <= MAX_CATEGORY_NAME_LENGTH) out[key].name = name
+    if (name !== '' && name.length <= MAX_CATEGORY_NAME_LENGTH && isVisibleName(name)) out[key].name = name
     if (isSwatch(entry.color)) out[key].color = entry.color
     if (entry.hidden === true) out[key].hidden = true
   }
   // Distinct shown names: a saved name that another category already shows (its own saved name, if earlier, or its
   // default) goes back to the default.
+  // Putting one name back to its default can clash with another, so repeat until nothing changes (each pass clears
+  // at least one saved name, so four passes at most).
   const shownName = (k: MealCategoryKey) => nameKey(out[k].name ?? DEFAULT_CATEGORY_NAMES[k])
-  MEAL_CATEGORY_KEYS.forEach((key, i) => {
-    if (out[key].name === null) return
-    const clash = MEAL_CATEGORY_KEYS.some((other, j) => other !== key && shownName(other) === shownName(key) && (out[other].name === null || j < i))
-    if (clash) out[key].name = null
-  })
+  for (let pass = 0; pass < MEAL_CATEGORY_KEYS.length; pass++) {
+    let changed = false
+    MEAL_CATEGORY_KEYS.forEach((key, i) => {
+      if (out[key].name === null) return
+      const clash = MEAL_CATEGORY_KEYS.some((other, j) => other !== key && shownName(other) === shownName(key) && (out[other].name === null || j < i))
+      if (clash) {
+        out[key].name = null
+        changed = true
+      }
+    })
+    if (!changed) break
+  }
   // Never all hidden (a hand-edited value): show them all, as if nothing were hidden.
   if (MEAL_CATEGORY_KEYS.every((k) => out[k].hidden)) for (const key of MEAL_CATEGORY_KEYS) out[key].hidden = false
   return out
@@ -233,7 +246,9 @@ export function validateCategoriesChange(current: CategoryOverrides, input: unkn
       else {
         const name = cleanName(raw.name)
         if (name.length > MAX_CATEGORY_NAME_LENGTH) errors.push(`categories.${key}.name: at most ${MAX_CATEGORY_NAME_LENGTH} characters`)
-        else entry.name = name === '' ? null : name
+        else if (raw.name.trim() !== '' && !isVisibleName(name)) errors.push(`categories.${key}.name: needs at least one letter or number`)
+        // The default name typed out stores nothing.
+        else entry.name = name === '' || name === DEFAULT_CATEGORY_NAMES[key] ? null : name
       }
     }
     if (raw.color !== undefined) {
@@ -298,12 +313,11 @@ export function hideConfirmMessage(name: string, count: number): string {
   const they = count === 1 ? 'It stays' : 'They stay'
   const comeBack = count === 1 ? 'comes back' : 'come back'
   const are = count === 1 ? 'it is' : 'they are'
-  return `${name} has ${count} ${noun} from today on. ${they} saved and ${comeBack} when you show ${name} again. Until then ${are} not shown and not added to the shopping list.`
+  return `${name} has ${count} ${noun} from today on. ${they} saved and ${comeBack} when you show ${name} again. Until then ${are} not shown on the meal planner and not added to the shopping list.`
 }
 
-/** What a screen reader says for a category column or cell: its name, never its colour. */
-export const swatchA11yLabel = (key: SwatchKey): string => SWATCH_LABELS[key]
-
-/** `Dinner, Tuesday 23 December` style prefix for the grid's cells; the colour is never the only cue. */
-export const slotNameForA11y = (category: Pick<MealCategory, 'name' | 'defaultName' | 'key'>): string =>
-  category.name === category.defaultName ? category.key : category.name
+/** A validation message for a person: `categories.snack.name: "x" is already used by Dinner` loses its key path. */
+export function humanCategoryError(message: string): string {
+  const text = message.replace(/^categories(\.\w+)*: /, '')
+  return text.charAt(0).toUpperCase() + text.slice(1)
+}
