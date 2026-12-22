@@ -779,7 +779,9 @@ export class SyncEngine {
     //    overrides whose master is not in the cloud or has a pending save here: the
     //    held-back change may be the end of the series (UNTIL or COUNT) that a split
     //    moved them off, which other devices need to tell the move from a concurrent
-    //    edit (8.3, a move survives), and a split's new master is always one of those.
+    //    edit (8.3, a move survives). A split's new master is one of those until the old
+    //    series' end has gone: masters in the cloud go first (orderForPush), so the new one
+    //    never lands ahead of it, and waits with its moves while it is held back (below).
     //    The overrides of a master in the cloud with nothing pending go (#288, R2-1).
     //  - Meanwhile a split waits whole: a new master that an override in the cloud moves
     //    to, and every pending save of a series in the cloud that ends (the old master a
@@ -2178,8 +2180,9 @@ function isNewerShape(rec: RemoteRecord, codec: SyncCodec): boolean {
  * exceptions to a new master and deletes the old one, and the move must not
  * reach another device after the deletion, whose cascade would remove the
  * exception (#286); a split that keeps the old master ends it, and that end
- * goes with the moves too (R2-2). Masters and exceptions never hold a natural
- * key (events_meal_single).
+ * goes with the moves too (R2-2), ahead of the new master: masters already in
+ * the cloud go first. Masters and exceptions never hold a natural key
+ * (events_meal_single).
  */
 export function orderForPush<
   T extends { table: string; id: string; op: BatchOp; child: boolean; master?: string | null; series?: boolean; rank?: number; keyMove?: boolean },
@@ -2203,10 +2206,14 @@ export function orderForPush<
       const from = out.length
       if (early.some((d) => d.table === 'events')) {
         // Moves before deletions: the exceptions and every pending series master (a kept old
-        // master's end among them), masters first.
+        // master's end among them), masters first, and among them those already in the cloud
+        // first, so a split's old master lands no later than its new one: should CloudKit refuse
+        // the old one, the new one is still pending and its moves wait with it (8.1 step 3).
         const masters = new Set(saves.filter((s) => s.child && !sent.has(s)).map((s) => s.master))
-        for (const s of saves) {
-          if (s.table !== 'events' || sent.has(s) || !(s.child || s.series || masters.has(s.op.name))) continue
+        const inCloudFirst = (s: T) => Number(s.op.kind === 'save' && s.op.systemFields !== null)
+        const movers = saves.filter((s) => s.table === 'events' && !sent.has(s) && (s.child || s.series || masters.has(s.op.name)))
+        movers.sort((a, b) => Number(a.child) - Number(b.child) || inCloudFirst(b) - inCloudFirst(a))
+        for (const s of movers) {
           out.push(s)
           sent.add(s)
         }

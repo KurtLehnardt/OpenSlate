@@ -819,6 +819,8 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   const r = rng(seed)
   const ck = new FakeCloudKit()
   ck.itemLimit = 7 // small enough that pushes get halved
+  // Half the seeds send each half as a call of its own, so a later half can fail as a whole after an earlier one saved (R2-3).
+  ck.separateHalves = r.chance(0.5)
   const ledger = new Ledger()
   const onFold = (f: Fold) => ledger.fold(f)
   // maxGroup: one request of the fake (itemLimit), as MAX_GROUP is one CloudKit request.
