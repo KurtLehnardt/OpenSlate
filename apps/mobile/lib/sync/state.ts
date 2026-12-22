@@ -42,7 +42,15 @@ export async function kvReadJson<T>(d: Driver, key: KvKey): Promise<T | null> {
 export const kvWriteJson = (d: Driver, key: KvKey, value: unknown) => kvWrite(d, key, JSON.stringify(value))
 
 /** Why sync is paused on this device (spec 14.4 sync.status). */
-export type PauseReason = 'newer_shape' | 'account_changed' | 'quota' | 'household_mismatch' | 'needs_verification' | 'permission'
+export type PauseReason =
+  | 'newer_shape'
+  | 'account_changed'
+  | 'quota'
+  | 'household_mismatch'
+  | 'needs_verification'
+  | 'permission'
+  /** CloudKit keeps refusing a deletion for good (8.1 step 3); sync.status.pausedRecord names it. */
+  | 'deletion_refused'
 
 /** Why the engine turned sync off by itself (8.9), shown once by the screen. */
 export type OffNotice = 'zone_gone' | 'upload_taken_over'
@@ -52,10 +60,21 @@ export interface SyncStatus {
   /** The last error code, or null after a successful cycle. */
   lastError: string | null
   paused: PauseReason | null
+  /**
+   * The app build that recorded `paused`. A first upload or Replace paused for
+   * a newer shape is not run again on the same build (8.1 step 6, 11.2).
+   */
+  pausedBuild?: string | null
+  /** The record a pause is about ('deletion_refused'). */
+  pausedRecord?: string | null
   /** Records held in quarantine on this device. */
   quarantined: number
   /** Local changes CloudKit refuses for good (sync.heldBack). */
   heldBack: number
+  /** Saves that wait for a held-back change (8.1 step 3), as of the last push; the screen shows them. */
+  savesWaiting?: number
+  /** Deletions that wait for a held-back change (8.1 step 3), as of the last push. */
+  deletionsWaiting?: number
   /** When the cycle should not run again before (rate limits, backoff), ISO. */
   retryAt?: string | null
   /** When tombstones were last compacted (at most once a day), ISO. */
@@ -72,6 +91,8 @@ export async function readStatus(d: Driver): Promise<SyncStatus> {
 
 export async function writeStatus(d: Driver, patch: Partial<SyncStatus>): Promise<SyncStatus> {
   const next = { ...(await readStatus(d)), ...patch }
+  // pausedRecord belongs to a deletion_refused pause only.
+  if (next.paused !== 'deletion_refused' && next.pausedRecord) next.pausedRecord = null
   await kvWriteJson(d, KV_KEYS.syncStatus, next)
   return next
 }
@@ -102,6 +123,8 @@ export interface UploadMarker {
   table: string | null
   /** The sort key of the last row uploaded in `table` (null: none yet). */
   afterId: string | null
+  /** Natural-key tables whose rows that hold a key wait for a held-back row of the zone (Replace, 8.1 step 3). */
+  waitTables?: string[]
 }
 
 export const readUploadMarker = (d: Driver) => kvReadJson<UploadMarker>(d, KV_KEYS.syncUpload)
@@ -116,6 +139,49 @@ export interface HeldBackEntry {
 
 export async function readHeldBack(d: Driver): Promise<Record<string, HeldBackEntry>> {
   return (await kvReadJson<Record<string, HeldBackEntry>>(d, KV_KEYS.syncHeldBack)) ?? {}
+}
+
+/** Stamps kept per record in sync.inflight (a few sends of one row whose acknowledgements were lost). */
+const INFLIGHT_PER_RECORD = 4
+
+export async function readInflight(d: Driver): Promise<Record<string, string[]>> {
+  return (await kvReadJson<Record<string, string[]>>(d, KV_KEYS.syncInflight)) ?? {}
+}
+
+/** Record the stamps of saves about to be sent (8.3 rule 4), before the request. */
+export async function addInflight(d: Driver, sends: readonly { name: string; stamp: string }[]): Promise<void> {
+  if (sends.length === 0) return
+  const inflight = await readInflight(d)
+  for (const { name, stamp } of sends) {
+    const list = (inflight[name] ?? []).filter((s) => s !== stamp)
+    list.push(stamp)
+    inflight[name] = list.slice(-INFLIGHT_PER_RECORD)
+  }
+  await kvWriteJson(d, KV_KEYS.syncInflight, inflight)
+}
+
+/** Forget the sends of these records (acknowledged, or nothing pending for them any more). */
+export async function clearInflight(d: Driver, names: Iterable<string>): Promise<void> {
+  const inflight = await readInflight(d)
+  let changed = false
+  for (const name of names) {
+    if (!(name in inflight)) continue
+    delete inflight[name]
+    changed = true
+  }
+  if (!changed) return
+  if (Object.keys(inflight).length === 0) await kvDelete(d, KV_KEYS.syncInflight)
+  else await kvWriteJson(d, KV_KEYS.syncInflight, inflight)
+}
+
+/** A deletion CloudKit refused for good, counted across cycles (8.1 step 3). */
+export interface RefusedDeletion {
+  name: string
+  code: string
+  /** Cycles that sent it and had it refused. */
+  cycles: number
+  /** The app build that first saw it refused. */
+  build: string
 }
 
 export async function isSyncEnabled(d: Driver): Promise<boolean> {

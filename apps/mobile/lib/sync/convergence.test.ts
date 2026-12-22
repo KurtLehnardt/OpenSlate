@@ -11,9 +11,10 @@
  * removals and cascades. Syncs interleave at random, and failures are injected:
  * failed batches and fetches, rate limits, crashes before the acknowledgement,
  * expired change tokens (reconcile), saves of records deleted meanwhile
- * (unknownItem), records CloudKit refuses for good (held back), and sync turned
- * off mid-run and the household joined again. One device has a stricter
- * validator that is later updated.
+ * (unknownItem), records CloudKit refuses for good (parents and children, saves
+ * and deletions), and sync turned off mid-run (often while rows are held back)
+ * and the household joined again. One device has a stricter validator, on
+ * list names and on rows of the natural-key tables, that is later updated.
  *
  * When every device then syncs until quiet:
  *   - the three databases export (exportBackup, device-only kv left out) to the
@@ -65,6 +66,14 @@ function rng(seed: number) {
 type Rng = ReturnType<typeof rng>
 
 const DATES = ['2026-12-01', '2026-12-02', '2026-12-03']
+/** A value whose row is over the record size limit (MAX_ROW_DATA_BYTES). */
+const HUGE = 'x'.repeat(1_050_000)
+/** The columns the test makes too large, edited back by the person before the end. */
+const HUGE_COLUMNS = [
+  ['list_items', 'text'],
+  ['meals', 'title'],
+  ['recipes', 'description'],
+] as const
 const PANTRY = ['Rice', 'rice', 'Milk', 'Eggs', 'eggs ', 'Oat milk']
 const LIST_NAMES = ['Groceries', 'Hardware', 'Party X', 'Camping', 'Gifts X']
 // Every completion in the test is at 15:00Z on 1 December, the same household day in each of these.
@@ -89,7 +98,8 @@ async function randomOp(d: SimDevice, r: Rng, n: number): Promise<void> {
       }
       case 1: {
         const item = await any('list_items')
-        if (item) await d.update('list_items', item, r.chance(0.5) ? { text: `edit ${n}` } : { checked: r.int(2) })
+        // Now and then too large to send (held back on every build until edited again).
+        if (item) await d.update('list_items', item, r.chance(0.04) ? { text: HUGE } : r.chance(0.5) ? { text: `edit ${n}` } : { checked: r.int(2) })
         break
       }
       case 2: {
@@ -119,7 +129,7 @@ async function randomOp(d: SimDevice, r: Rng, n: number): Promise<void> {
         // A dinner for a day: the app upserts by (household, date, meal_type).
         const date = r.pick(DATES)
         const existing = await d.db.get<{ id: string }>(`SELECT id FROM meals WHERE date = ? AND meal_type = 'dinner'`, [date])
-        if (existing) await d.update('meals', existing.id, { title: `Dinner ${n}` })
+        if (existing) await d.update('meals', existing.id, { title: r.chance(0.04) ? HUGE : `Dinner ${n}` })
         else await d.insert('meals', { id: id('ml'), household_id: hh, date, meal_type: 'dinner', title: `Dinner ${n}` })
         break
       }
@@ -231,7 +241,7 @@ async function randomOp(d: SimDevice, r: Rng, n: number): Promise<void> {
         const recipe = await any('recipes')
         const roll = r.int(4)
         if (roll === 0 || !recipe) await d.insert('recipes', { id: id('rc'), household_id: hh, title: `Recipe ${n}` })
-        else if (roll === 1) await d.update('recipes', recipe, { title: `Recipe edit ${n}` })
+        else if (roll === 1) await d.update('recipes', recipe, { title: `Recipe edit ${n}`, description: r.chance(0.1) ? HUGE : null })
         else if (roll === 2) await d.remove('recipes', recipe)
         else {
           const meal = await any('meals')
@@ -257,12 +267,24 @@ async function randomOp(d: SimDevice, r: Rng, n: number): Promise<void> {
         break
       }
       case 21: {
-        // Keys change hands: the dinner moves to a free day and a new dinner is planned in its old slot.
+        // Keys change hands: the dinner moves to a free day (now and then with a new recipe, too large to
+        // send half the time) and a new dinner is planned in its old slot; or a dinner is deleted and
+        // another planned in its slot.
         const meals = await d.db.all<{ id: string; date: string }>(`SELECT id, date FROM meals WHERE meal_type = 'dinner' ORDER BY id`)
         const free = DATES.filter((x) => !meals.some((m) => m.date === x))
-        if (meals.length === 0 || free.length === 0) break
+        if (meals.length === 0) break
         const m = r.pick(meals)
-        await d.update('meals', m.id, { date: r.pick(free) })
+        const how = r.int(3)
+        if (how === 2) await d.remove('meals', m.id)
+        else {
+          if (free.length === 0) break
+          let recipe: string | null = null
+          if (how === 1) {
+            recipe = id('rc')
+            await d.insert('recipes', { id: recipe, household_id: hh, title: `Recipe ${n}`, description: r.chance(0.5) ? HUGE : null })
+          }
+          await d.update('meals', m.id, { date: r.pick(free), ...(recipe ? { recipe_id: recipe } : {}) })
+        }
         await d.insert('meals', { id: id('ml'), household_id: hh, date: m.date, meal_type: 'dinner', title: `Dinner ${n}` })
         break
       }
@@ -332,6 +354,17 @@ async function syncedRows(d: SimDevice): Promise<Map<string, Record<string, unkn
  * rows it cascades to (children's deletions are pushed first, including a
  * child that arrived after the person deleted its parent, 8.4): those
  * children count as deleted by that person.
+ *
+ * A collision excuses a loss only when it can happen: two devices each put a
+ * row on the key. When both rows were last written on one device (a change or
+ * a deletion), and no other device changed either without having seen that
+ * write, that device never had them on one key: the sync lost the row. The
+ * sync's own writes count as changes by another device: a fold's survivor,
+ * and any version a device saves that is not the last one a person wrote
+ * (a merge, the orphan rule, or a stale edit that wins on its stamp). So does
+ * a row the writing device holds in quarantine: its person cannot see it. A
+ * person's write of a converged row (the same in the cloud and on every device
+ * that is on, nothing pending for it) starts it afresh.
  */
 class Ledger {
   readonly created = new Map<string, string[]>()
@@ -341,6 +374,19 @@ class Ledger {
   readonly discarded = new Set<string>()
   readonly lostTo = new Map<string, Set<string>>()
   readonly everInCloud = new Set<string>()
+  /** The device whose person last changed or deleted each row, and what the row then was (null: deleted). */
+  readonly lastWriter = new Map<string, string>()
+  readonly lastContent = new Map<string, string | null>()
+  /** Rows a device changed without having the last version another wrote, or that the sync wrote. */
+  readonly contested = new Set<string>()
+  /** Collisions between rows both last written on one device: not an excuse for a loss. */
+  readonly oneDevice: string[] = []
+  /** Rows with a pending log entry on the device of the person write being noted. */
+  writerPending = new Set<string>()
+  /** Rows the sync wrote since the last person write. */
+  readonly syncWrote = new Set<string>()
+  /** Whether a record is the same on the cloud and every device that is on, nothing pending for it (the writer's copy given). */
+  converged: ((n: string, writerBefore: string | null, writer: SimDevice) => Promise<boolean>) | null = null
   folds = 0
 
   async noteCreated(d: SimDevice, names: Iterable<string>): Promise<void> {
@@ -360,17 +406,58 @@ class Ledger {
   fold(f: Fold): void {
     this.folds++
     const loser = `${f.table}:${f.loser}`
+    const winner = `${f.table}:${f.winner}`
+    const by = this.lastWriter.get(loser)
+    const oneDevice = by !== undefined && by === this.lastWriter.get(winner) && !this.contested.has(loser) && !this.contested.has(winner)
+    // The survivor of a fold is merged (pantry) or kept by the device that folded: a write of its own.
+    this.contested.add(winner)
+    this.syncWrote.add(winner)
+    if (oneDevice) {
+      this.oneDevice.push(`${loser} lost to ${winner}, both last written on ${by}`)
+      return
+    }
     const set = this.lostTo.get(loser) ?? new Set<string>()
-    set.add(`${f.table}:${f.winner}`)
+    set.add(winner)
     this.lostTo.set(loser, set)
+  }
+
+  /** Versions saved to the cloud: one that is not the last a person wrote is the sync's own write. */
+  noteSaved(saved: readonly { name: string; data: unknown }[]): void {
+    for (const { name, data } of saved) {
+      if (typeof data === 'string' && this.lastContent.has(name) && data !== this.lastContent.get(name)) {
+        this.contested.add(name)
+        this.syncWrote.add(name)
+      }
+    }
+  }
+
+  /** What `d`'s person wrote: each row whose content changed (or went), with what it is now. */
+  async noteWrites(d: SimDevice, before: Map<string, Record<string, unknown>>, after: Map<string, Record<string, unknown>>): Promise<void> {
+    for (const n of new Set([...before.keys(), ...after.keys()])) {
+      const b = before.has(n) ? JSON.stringify(before.get(n)) : null
+      const a = after.has(n) ? JSON.stringify(after.get(n)) : null
+      if (a === b) continue
+      if ((this.lastContent.has(n) && this.lastContent.get(n) !== b) || this.syncWrote.has(n)) this.contested.add(n)
+      else if (this.converged && (await this.converged(n, b, d))) this.contested.delete(n)
+      this.syncWrote.delete(n)
+      this.lastWriter.set(n, d.name)
+      this.lastContent.set(n, a)
+    }
   }
 
   /** Run a person's operation on `d`: rows that appear were created, rows that go were deleted by that person. */
   async userOp(d: SimDevice, op: () => Promise<void>): Promise<void> {
-    const before = new Set((await syncedRows(d)).keys())
+    const quarantined = (await d.quarantine()).map((q) => q.record_name)
+    const rowsBefore = await syncedRows(d)
+    const pendingBefore = new Set((await d.changeLog()).map((e: { table_name: string; row_id: string }) => `${e.table_name}:${e.row_id}`))
+    this.writerPending = pendingBefore
+    const before = new Set(rowsBefore.keys())
     await op()
-    const after = new Set((await syncedRows(d)).keys())
+    const rowsAfter = await syncedRows(d)
+    const after = new Set(rowsAfter.keys())
     await this.noteCreated(d, [...after].filter((n) => !before.has(n)))
+    await this.noteWrites(d, rowsBefore, rowsAfter)
+    for (const q of quarantined) this.contested.add(q)
     for (const n of before) {
       if (after.has(n)) continue
       const set = this.deletedBy.get(n) ?? new Set<string>()
@@ -414,6 +501,23 @@ class Ledger {
   }
 }
 
+/** Device b's stricter rule (an older build). */
+function stricter(table: string, row: Readonly<Record<string, unknown>>): string | null {
+  if (table === 'lists' && String(row.name).includes('X')) return 'stricter'
+  if ((table === 'meals' || table === 'events') && /[37]$/.test(String(row.title))) return 'stricter'
+  if (table === 'pantry_items' && row.quantity === '2') return 'stricter'
+  return null
+}
+
+/** Record names CloudKit refuses for good in one injection: each group has parents and their children. */
+const REFUSED = [
+  /^(lists|list_items):/,
+  /^(events|event_members|recipes):/,
+  /^(meals|rewards|reward_redemptions):/,
+  /^(households|members|tasks|task_members|task_completions):/,
+  /^pantry_items:/,
+]
+
 interface SeedStats {
   seed: number
   ops: number
@@ -422,6 +526,12 @@ interface SeedStats {
   rejoins: number
   expired: number
   folds: number
+  /** Turn-offs of a device that had rows held back (their changes, and their children's, are discarded by the join). */
+  heldBackTurnOffs: number
+  /** Syncs after which a too-large row was held back. */
+  tooLarge: number
+  /** Syncs that paused on a deletion refused cycle after cycle. */
+  deletionPauses: number
   cloud: FakeCloudKit['stats']
 }
 
@@ -436,8 +546,10 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     name: 'b',
     user: 'p2',
     scope: 'shared',
-    // An older, stricter build: refuses list names with an X until it is updated.
-    engine: { batchSize: 12, pageSize: 9, onFold, extraValidate: (table, row) => (table === 'lists' && String(row.name).includes('X') ? 'stricter' : null) },
+    // An older, stricter build until it is updated: refuses list names with an X, and rows of the
+    // natural-key tables (meals and events by title, pantry items by quantity), so keys move and
+    // collide around rows it holds in quarantine.
+    engine: { batchSize: 12, pageSize: 9, onFold, extraValidate: stricter },
   })
   const c = await makeDevice(ck, { name: 'c', user: 'owner', scope: 'private', engine: { batchSize: 12, pageSize: 9, onFold } })
   // Clocks that disagree: b is ten minutes behind.
@@ -450,10 +562,23 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   const devices = [a, b, c]
   const zone = await setupHousehold(ck, a, [b, c])
   await ledger.noteCreated(a, (await syncedRows(a)).keys())
+  await ledger.noteWrites(a, new Map(), await syncedRows(a))
   for (const n of ck.rowNames(zone)) ledger.everInCloud.add(n)
 
-  const stats: SeedStats = { seed, ops, syncs: 0, turnOffs: 0, rejoins: 0, expired: 0, folds: 0, cloud: ck.stats }
+  const stats: SeedStats = { seed, ops, syncs: 0, turnOffs: 0, rejoins: 0, expired: 0, folds: 0, heldBackTurnOffs: 0, tooLarge: 0, deletionPauses: 0, cloud: ck.stats }
   const off = new Set<SimDevice>()
+  ledger.converged = async (n, writerBefore, writer) => {
+    const c = ck.record(zone, n)?.fields.data
+    if (typeof c !== 'string' || writerBefore !== c || ledger.writerPending.has(n)) return false
+    const [table, rowId] = [n.slice(0, n.indexOf(':')), n.slice(n.indexOf(':') + 1)]
+    for (const d of devices) {
+      if (d === writer || off.has(d)) continue
+      const row = await d.db.get(`SELECT * FROM "${table}" WHERE id = ?`, [rowId])
+      if (!row || JSON.stringify(row) !== c) return false
+      if ((await d.changeLog()).some((e: { table_name: string; row_id: string }) => e.table_name === table && e.row_id === rowId)) return false
+    }
+    return true
+  }
   const turnOff = async (d: SimDevice) => {
     await turnOffSync(d.db)
     off.add(d)
@@ -505,7 +630,10 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
 
   let crashArmed: string | null = null
   ck.onAfter((call) => {
-    if (call.method === 'modifyAtomic') for (const n of ck.rowNames(zone)) ledger.everInCloud.add(n)
+    if (call.method === 'modifyAtomic') {
+      for (const n of ck.rowNames(zone)) ledger.everInCloud.add(n)
+      ledger.noteSaved((call.saves ?? []).map((n) => ({ name: n, data: ck.record(zone, n)?.fields.data })))
+    }
     if (crashArmed && call.method === 'modifyAtomic' && call.user === crashArmed) {
       crashArmed = null
       throw new Error('simulated crash before the acknowledgement')
@@ -527,14 +655,18 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
       const failure = r.next()
       if (failure < 0.08) ck.inject({ method: 'modifyAtomic', code: 'serviceUnavailable', user: d.user, retryAfterSeconds: 3 })
       else if (failure < 0.14) ck.inject({ method: 'modifyAtomic', code: 'zoneBusy', record: /^list_items:/, user: d.user })
-      // A save CloudKit refuses for good is held back (8.1 step 3). Only saves, and only of rows nothing
-      // references: a held-back parent's children are still pushed (and a held-back child's deletion lets
-      // its parent's go first), which a later join that discards the held-back change leaves dangling.
-      else if (failure < 0.18) {
-        ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: /^(list_items|reward_redemptions|pantry_items):/, op: 'save', user: d.user })
+      // A record CloudKit refuses for good, parents included (8.1 step 3): once (saves and deletions
+      // alike), every time until the app update (saves: held back on every build until then), or a
+      // deletion refused cycle after cycle (the device pauses on it).
+      else if (failure < 0.2) {
+        const kind = r.next()
+        const record = r.pick(REFUSED)
+        if (kind < 0.55) ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record, user: d.user })
+        else if (kind < 0.8) ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record, op: 'save', user: d.user, times: 1_000_000 })
+        else ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record, op: 'delete', user: d.user, times: 2 + r.int(6) })
       }
-      else if (failure < 0.22) ck.inject({ method: 'fetchChanges', code: 'networkUnavailable', user: d.user })
-      else if (failure < 0.27) crashArmed = d.user
+      else if (failure < 0.24) ck.inject({ method: 'fetchChanges', code: 'networkUnavailable', user: d.user })
+      else if (failure < 0.29) crashArmed = d.user
       if (r.chance(0.03)) {
         ck.expireTokens(zone)
         stats.expired++
@@ -542,22 +674,41 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
       try {
         current = d
         stats.syncs++
-        await d.sync()
+        const res = await d.sync()
+        if (res.kind === 'paused' && res.reason === 'deletion_refused') stats.deletionPauses++
       } catch (err) {
         if (!(err instanceof Error) || !err.message.startsWith('simulated crash')) throw err
       }
       crashArmed = null
       current = null
+      // Sync turned off while rows are held back: the join discards them and the rows waiting for them.
+      const held = Object.values(JSON.parse((await d.kv('sync.heldBack')) ?? '{}') as Record<string, { code: string }>)
+      if (held.some((h) => h.code === 'tooLarge')) stats.tooLarge++
+      if (!off.has(d) && held.length > 0 && r.chance(0.3)) {
+        stats.heldBackTurnOffs++
+        await turnOff(d)
+      }
     }
     d.tick(r.int(4000))
   }
 
   ck.clearInjections()
   ck.onAfter((call) => {
-    if (call.method === 'modifyAtomic') for (const n of ck.rowNames(zone)) ledger.everInCloud.add(n)
+    if (call.method === 'modifyAtomic') {
+      for (const n of ck.rowNames(zone)) ledger.everInCloud.add(n)
+      ledger.noteSaved((call.saves ?? []).map((n) => ({ name: n, data: ck.record(zone, n)?.fields.data })))
+    }
   })
   ck.onBefore(null)
   for (const d of [...off]) await ledger.rejoin(d)
+  // The person shortens what was too large to send.
+  for (const d of devices) {
+    for (const [table, column] of HUGE_COLUMNS) {
+      for (const { id } of await d.db.all<{ id: string }>(`SELECT id FROM "${table}" WHERE length("${column}") > 100000 ORDER BY id`)) {
+        await ledger.userOp(d, () => d.update(table, id, { [column]: `shortened ${id}` }))
+      }
+    }
+  }
   // Every device is updated: b's stricter rule goes, held-back records are tried again (8.1 step 3).
   b.remake({ build: '2', extraValidate: undefined })
   a.remake({ build: '2' })
@@ -575,7 +726,7 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   const local = await syncedRows(a)
   expect(ck.rows(zone), `seed ${seed}: cloud records`).toEqual(Object.fromEntries(local))
   // Nothing was lost.
-  expect(ledger.unaccounted(new Set(local.keys())), `seed ${seed}: rows lost`).toEqual([])
+  expect(ledger.unaccounted(new Set(local.keys())), `seed ${seed}: rows lost (${ledger.oneDevice.join('; ')})`).toEqual([])
   stats.folds = ledger.folds
   for (const d of devices) d.db.close()
   return stats
@@ -610,6 +761,9 @@ describe('three devices converge after random operations, failures and interleav
     expect(total((s) => s.cloud.recordFailures)).toBeGreaterThan(0)
     expect(total((s) => s.turnOffs)).toBeGreaterThan(0)
     expect(total((s) => s.rejoins)).toBeGreaterThan(0)
+    expect(total((s) => s.heldBackTurnOffs)).toBeGreaterThan(0)
+    expect(total((s) => s.tooLarge)).toBeGreaterThan(0)
+    expect(total((s) => s.deletionPauses)).toBeGreaterThan(0)
     expect(total((s) => s.folds)).toBeGreaterThan(0)
   })
 })

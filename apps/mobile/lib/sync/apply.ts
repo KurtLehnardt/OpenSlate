@@ -33,7 +33,7 @@ import {
 } from './codec'
 import { decide, keyWinner, NATURAL_KEYS, parkedValue, type Decision, type NaturalKey } from './merge'
 import { addMs, isStamp, makeStamp, maxIso, stampTime } from './stamps'
-import { deleteLogEntries, type PauseReason } from './state'
+import { deleteLogEntries, readInflight, type PauseReason } from './state'
 import { RECORD_TYPES, type MetaFields, type RemoteRecord } from './types'
 
 export interface ApplyEnv {
@@ -91,6 +91,9 @@ export interface Fold {
   winner: string
 }
 
+/** sync_records entries per SELECT (two bound values each). */
+const KNOWN_CHUNK = 300
+
 /** Quarantine detail of a row that waits for another row to give up its natural key (8.5). */
 export const KEY_TAKEN_DETAIL = 'waiting for another row to give up its key'
 
@@ -139,6 +142,8 @@ interface Write {
   row: BackupRow
   /** The row as received (validated and upgraded): echo removal compares with it. */
   received: BackupRow
+  /** The local row when the batch decided (null: none): the natural key its write gives up. */
+  before: BackupRow | null
   rec: RemoteRecord
   stamp: string
   decision: Decision
@@ -209,22 +214,63 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   await t.exec('PRAGMA defer_foreign_keys = ON')
 
   // --- state this batch reads -------------------------------------------------
-  const known = new Map<string, Known>()
-  for (const r of await t.all<{
+  // sync_records holds an entry for every synced row, so only the entries this
+  // batch looks at are read: its records, its deletions and the quarantine's
+  // entries up front, a parent when a reference is resolved. null: no entry.
+  const known = new Map<string, Known | null>()
+  const loadKnown = async (names: Iterable<string>) => {
+    const want: { table: string; rowId: string }[] = []
+    for (const name of names) {
+      if (known.has(name)) continue
+      known.set(name, null)
+      const p = parseRecordName(name)
+      if (p) want.push(p)
+    }
+    for (let i = 0; i < want.length; i += KNOWN_CHUNK) {
+      const chunk = want.slice(i, i + KNOWN_CHUNK)
+      for (const r of await t.all<{
+        table_name: string
+        row_id: string
+        change_tag: string | null
+        system_fields: string | null
+        stamp: string
+        deleted: number
+      }>(
+        `SELECT table_name, row_id, change_tag, system_fields, stamp, deleted FROM sync_records
+          WHERE (table_name, row_id) IN (VALUES ${chunk.map(() => '(?, ?)').join(', ')})`,
+        chunk.flatMap((p) => [p.table, p.rowId])
+      )) {
+        known.set(recordName(r.table_name, r.row_id), {
+          changeTag: r.change_tag,
+          systemFields: r.system_fields,
+          stamp: r.stamp,
+          deleted: r.deleted === 1,
+        })
+      }
+    }
+  }
+  const knownOf = async (name: string): Promise<Known | null> => {
+    if (!known.has(name)) await loadKnown([name])
+    return known.get(name) ?? null
+  }
+  const quarantineAtStart = await t.all<{
+    record_name: string
     table_name: string
     row_id: string
-    change_tag: string | null
-    system_fields: string | null
+    reason: string
+    shape: number
     stamp: string
-    deleted: number
-  }>('SELECT table_name, row_id, change_tag, system_fields, stamp, deleted FROM sync_records')) {
-    known.set(recordName(r.table_name, r.row_id), {
-      changeTag: r.change_tag,
-      systemFields: r.system_fields,
-      stamp: r.stamp,
-      deleted: r.deleted === 1,
-    })
-  }
+    change_tag: string
+    system_fields: string
+    data: string
+    first_seen_at: string
+  }>('SELECT * FROM sync_quarantine')
+  // A join has just emptied sync_records: nothing to read.
+  const upFront = [...input.records.map((r) => r.name), ...input.deletions, ...quarantineAtStart.map((e) => e.record_name)]
+  if (input.mode === 'join') for (const name of upFront) known.set(name, null)
+  else await loadKnown(upFront)
+  // Stamps of this device's saves whose acknowledgement it has not recorded (8.3 rule 4).
+  const inflight = await readInflight(t)
   // The last op of each row up to dropUpTo. GROUP BY, not a correlated
   // subquery: change_log has no (table_name, row_id) index.
   const pending = new Map<string, 'I' | 'U' | 'D'>()
@@ -310,18 +356,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   const recordNames = new Set(input.records.map((r) => r.name))
   const deletionNames = new Set(input.deletions)
   const candidates: Candidate[] = input.records.map((rec) => ({ rec, firstSeenAt: null }))
-  for (const e of await t.all<{
-    record_name: string
-    table_name: string
-    row_id: string
-    reason: string
-    shape: number
-    stamp: string
-    change_tag: string
-    system_fields: string
-    data: string
-    first_seen_at: string
-  }>('SELECT * FROM sync_quarantine')) {
+  for (const e of quarantineAtStart) {
     quarantinedAtStart.set(e.record_name, e.stamp)
     if (recordNames.has(e.record_name) || deletionNames.has(e.record_name)) continue
     if (input.mode === 'reconcile' && input.zoneNames && !input.zoneNames.has(e.record_name)) {
@@ -410,6 +445,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       localMatches: !!local && isPlainObject(decoded.data) && sameColumns(local, decoded.data),
       pendingOp: pending.get(rec.name) ?? null,
       deviceId: env.deviceId,
+      ownSend: inflight[rec.name]?.includes(stamp) ?? false,
     })
     if (decision === 'own' || decision === 'local_delete') {
       release(rec.name)
@@ -481,7 +517,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
         row.updated_at = maxIso(nowIso, addMs(stampTime(stamp), 1))
       }
     }
-    toWrite.set(rec.name, { name: rec.name, table, id: rowId, row, received, rec, stamp, decision, firstSeenAt: c.firstSeenAt })
+    toWrite.set(rec.name, { name: rec.name, table, id: rowId, row, received, before: local, rec, stamp, decision, firstSeenAt: c.firstSeenAt })
   }
 
   // --- step 4.2: natural keys, after this batch's deletions --------------------
@@ -601,7 +637,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
         if (await rowExists(fk.table, String(v))) continue
         // Known deleted: a tombstone, this batch deleted it or lost it its key,
         // or this device deleted it and has not pushed the deletion yet.
-        if (!unknownParents.has(parent) && (lost.has(parent) || known.get(parent)?.deleted || pending.get(parent) === 'D')) {
+        if (!unknownParents.has(parent) && (lost.has(parent) || (await knownOf(parent))?.deleted || pending.get(parent) === 'D')) {
           // The orphan rule (8.4): the parent's delete wins.
           if (fk.on_delete.toUpperCase() === 'CASCADE') {
             await loseIncoming(w)
@@ -648,10 +684,17 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
         const failed = new Set<string>()
         const parked = new Set<string>()
         let waitingRows: Write[] = [...group]
+        const keyText = (row: BackupRow) => (nk ? JSON.stringify(nk.columns.map((c) => row[c] ?? null)) : '')
+        // One pass over the waiting rows. A row that fails on its key waits on that
+        // key, and a write that moves a row off its old key tries the rows waiting
+        // on that key again at once: a chain of moves (every dinner one day later)
+        // is written in one pass, not one row per pass.
         const pass = async (): Promise<boolean> => {
           let progress = false
-          const again: Write[] = []
-          for (const w of waitingRows) {
+          const settled = new Set<Write>()
+          const onKey = new Map<string, Write[]>()
+          /** Try `w`; returns the key its write gave up, if any. */
+          const attempt = async (w: Write): Promise<string | null> => {
             let blocked: string | null = null
             for (const fk of await foreignKeys(w.table, s)) {
               const v = w.row[fk.from]
@@ -664,22 +707,43 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
             if (blocked) {
               outcomes.set(w.name, { kind: 'held', reason: 'parent_unknown', detail: `waiting for its ${blocked.replace(/_/g, ' ')} row` })
               failed.add(w.name)
+              settled.add(w)
               progress = true
-              continue
+              return null
             }
             const err = await tryPut(s, w)
             if (err === null) {
               outcomes.set(w.name, { kind: 'written' })
+              settled.add(w)
               progress = true
-            } else if (/UNIQUE constraint failed/.test(err)) {
-              again.push(w)
+              const freed = nk && w.before ? keyText(w.before) : null
+              return freed !== null && freed !== keyText(w.row) ? freed : null
+            }
+            if (/UNIQUE constraint failed/.test(err)) {
+              const k = keyText(w.row)
+              const list = onKey.get(k)
+              if (list) list.push(w)
+              else onKey.set(k, [w])
             } else {
               outcomes.set(w.name, { kind: 'held', reason: 'invalid', detail: `this device's database refused it (${err.slice(0, 120)})` })
               failed.add(w.name)
+              settled.add(w)
               progress = true
             }
+            return null
           }
-          waitingRows = again
+          for (const first of waitingRows) {
+            const queue = [first]
+            while (queue.length > 0) {
+              const freed = await attempt(queue.pop()!)
+              const next = freed === null ? undefined : onKey.get(freed)
+              if (next) {
+                onKey.delete(freed!)
+                queue.push(...next)
+              }
+            }
+          }
+          waitingRows = waitingRows.filter((w) => !settled.has(w))
           return progress
         }
         while (waitingRows.length > 0 && (await pass())) {
@@ -851,24 +915,35 @@ class UndoTable extends Error {
 
 /**
  * Write `row` (every column of `table`) exactly as given: insert it, or update
- * the row with its id. The touch trigger replaces updated_at when an update
- * leaves it as it was, which would make two devices that write the same
- * version store different rows; so a row whose updated_at stays while other
- * columns change has its updated_at moved aside first.
+ * the row with its id; a row that is already so is not touched. The touch
+ * trigger replaces updated_at when an update leaves it as it was, which would
+ * make two devices that write the same version store different rows; so a row
+ * whose updated_at stays while other columns change has its updated_at moved
+ * aside first.
+ *
+ * Without reading the row first: an insert, or an update that changes
+ * updated_at too (a pulled newer version), is one statement. Only when that
+ * statement changed nothing is the row checked for the other case.
  */
 async function putRow(d: Driver, table: string, row: BackupRow): Promise<void> {
   const cols = Object.keys(row)
-  const id = row.id as SqlValue
-  const cur = await d.get<BackupRow>(`SELECT * FROM ${q(table)} WHERE id = ?`, [id])
-  if (cur) {
-    if (cols.every((c) => (cur[c] ?? null) === (row[c] ?? null))) return
-    if ('updated_at' in cur && cur.updated_at === row.updated_at) await d.run(`UPDATE ${q(table)} SET updated_at = '#' WHERE id = ?`, [id])
-  }
-  await d.run(
+  const values = cols.map((c) => row[c] as SqlValue)
+  const differs = `(${cols.map((c) => `${q(table)}.${q(c)}`).join(', ')}) IS NOT (${cols.map((c) => `excluded.${q(c)}`).join(', ')})`
+  const upsert = (when: string) =>
     `INSERT INTO ${q(table)} (${cols.map(q).join(', ')}) VALUES (${cols.map(() => '?').join(', ')}) ` +
-      `ON CONFLICT (id) DO UPDATE SET ${cols.filter((c) => c !== 'id').map((c) => `${q(c)} = excluded.${q(c)}`).join(', ')}`,
-    cols.map((c) => row[c] as SqlValue)
+    `ON CONFLICT (id) DO UPDATE SET ${cols.filter((c) => c !== 'id').map((c) => `${q(c)} = excluded.${q(c)}`).join(', ')} WHERE ${when}`
+  if (!cols.includes('updated_at')) {
+    await d.run(upsert(differs), values)
+    return
+  }
+  const { changes } = await d.run(upsert(`${differs} AND ${q(table)}.updated_at IS NOT excluded.updated_at`), values)
+  if (changes > 0) return
+  // The row is already as given, or only columns besides updated_at change.
+  const moved = await d.run(
+    `UPDATE ${q(table)} SET updated_at = '#' WHERE id = ? AND updated_at IS ? AND (${cols.map(q).join(', ')}) IS NOT (${cols.map(() => '?').join(', ')})`,
+    [row.id as SqlValue, row.updated_at as SqlValue, ...values]
   )
+  if (moved.changes > 0) await d.run(upsert(differs), values)
 }
 
 /** members.deleted_at of a decoded row that is a valid instant, else null (the row may be one that failed validation). */

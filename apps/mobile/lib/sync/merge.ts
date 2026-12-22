@@ -3,7 +3,7 @@
  * (docs/specs/household-sync.md 8.3 to 8.5). Pure functions: every device runs
  * the same ones on the same versions, so every device reaches the same winner.
  */
-import { compareStamps, nextStamp } from './stamps'
+import { compareStamps, nextStamp, stampDevice } from './stamps'
 
 /** What the conflict rule decides for a pulled record R of row X (8.3). */
 export type Decision =
@@ -15,7 +15,11 @@ export type Decision =
   | 'accept'
   /** Rule 4: concurrent, R wins: apply R and drop X's pending entries. */
   | 'remote_wins'
-  /** Rule 4: concurrent, the pending local edit wins: keep it, store R's system fields. */
+  /**
+   * Rule 4: concurrent, the pending local edit wins: keep it, store R's system
+   * fields. Also when R is a save this device sent whose acknowledgement was
+   * lost and the row was edited since (8.3 rule 4).
+   */
   | 'local_wins'
   /**
    * 8.4: X has a pending local delete: delete wins, R is skipped and the delete
@@ -42,6 +46,13 @@ export interface DecideInput {
   /** The last pending change_log op for X (null: none). */
   pendingOp: 'I' | 'U' | 'D' | null
   deviceId: string
+  /**
+   * Whether R's stamp is one this device recorded as sent for X and never saw
+   * acknowledged (kv sync.inflight). A device restored from a backup of this one
+   * has the same device id but did not send the later versions: their stamps
+   * are not in its set.
+   */
+  ownSend?: boolean
 }
 
 /**
@@ -58,6 +69,10 @@ export function decide(input: DecideInput): Decision {
   if (input.localExists && input.localMatches && remote.stamp === localStamp(input.localUpdatedAt, known?.stamp, deviceId)) return 'ack_lost'
   if (pendingOp === null) return 'accept'
   if (pendingOp === 'D' || !input.localExists) return 'local_delete'
+  // R is a save this device sent and never saw acknowledged, and the row
+  // changed since: the pending edit came after R on this device, even when a
+  // clock that stepped back gives it an older stamp than R (8.3 rule 4).
+  if (input.ownSend && stampDevice(remote.stamp) === deviceId && !input.localMatches) return 'local_wins'
   return compareStamps(remote.stamp, localStamp(input.localUpdatedAt, known?.stamp, deviceId)) > 0 ? 'remote_wins' : 'local_wins'
 }
 
@@ -116,8 +131,12 @@ export const parkedValue = (id: string): string => `#park:${id}`
 /**
  * The tables whose rows are removed by an ON DELETE CASCADE from a natural-key
  * table: the push sends their deletions with the table's own, ahead of its
- * first save (8.1 step 2). These children never move to another parent, so
- * sending their deletions early cannot cascade away a moved row elsewhere.
+ * first save (8.1 step 2). A meal's linked event and an event's member rows
+ * never move to another parent. An event's overrides do: a series split ("this
+ * and following", lib/event-series.ts) moves them to a new master and can
+ * delete the old one. If the old master's deletion reaches another device in an
+ * earlier batch than the override's move, that device's cascade removes the
+ * override (#286).
  */
 export const CASCADE_CHILDREN: Readonly<Record<string, readonly string[]>> = {
   meals: ['events', 'event_members'],
