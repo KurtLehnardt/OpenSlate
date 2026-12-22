@@ -384,11 +384,23 @@ export class FakeCloudKit {
     return result
   }
 
-  /** limitExceeded: the module halves in order (never splitting a group) and stops at the first failing half. */
+  /**
+   * limitExceeded: the module halves in order, never splitting a group (the
+   * nearest boundary after the middle, else before it), and stops at the first
+   * failing half. A single record or a single group over the limit fails with
+   * limitExceeded, as the transport reports it (cloudkit-transport.ts splitPoint).
+   */
   private modifyHalving(user: string, z: FakeZone, ops: readonly BatchOp[]): ModifyResult {
     if (ops.length <= this.itemLimit) return this.modifyOnce(user, z, ops)
-    let mid = Math.ceil(ops.length / 2)
-    while (mid < ops.length && ops[mid].group !== undefined && ops[mid].group === ops[mid - 1].group) mid++
+    const sameGroup = (i: number) => ops[i].group !== undefined && ops[i].group === ops[i - 1].group
+    const half = Math.ceil(ops.length / 2)
+    let mid: number | null = null
+    for (let i = half; i < ops.length && mid === null; i++) if (!sameGroup(i)) mid = i
+    for (let i = half - 1; i > 0 && mid === null; i--) if (!sameGroup(i)) mid = i
+    if (ops.length === 1 || mid === null) {
+      this.stats.recordFailures += ops.length
+      return { ok: false, saved: [], deleted: [], conflicts: [], gone: [], failed: ops.map((o) => ({ name: o.name, code: 'limitExceeded' })) }
+    }
     const first = this.modifyHalving(user, z, ops.slice(0, mid))
     if (!first.ok) return first
     const second = this.modifyHalving(user, z, ops.slice(mid))

@@ -134,9 +134,9 @@ export const parkedValue = (id: string): string => `#park:${id}`
  * first save (8.1 step 2). A meal's linked event and an event's member rows
  * never move to another parent. An event's overrides do: a series split ("this
  * and following", lib/event-series.ts) moves them to a new master and can
- * delete the old one. If the old master's deletion reaches another device in an
- * earlier batch than the override's move, that device's cascade removes the
- * override (#286).
+ * delete the old one. So the push sends the moves ahead of these deletions, and
+ * a receiver moves an override before the deletion's cascade (8.1 step 2, 8.2
+ * step 5, #286).
  */
 export const CASCADE_CHILDREN: Readonly<Record<string, readonly string[]>> = {
   meals: ['events', 'event_members'],

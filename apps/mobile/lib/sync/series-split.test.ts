@@ -1,0 +1,241 @@
+/**
+ * Series splits across devices (docs/specs/household-sync.md 8.1 step 2 and
+ * 8.2 step 5, #286). "This and following" (lib/event-series.ts) moves the
+ * overrides after the cut to a new master and, when nothing of the series
+ * comes before the cut, deletes the old master. The push sends the moves ahead
+ * of the old master's deletion, and a device that receives both in one pull
+ * moves the override before the deletion's cascade runs, so the override and
+ * its member rows survive on every device.
+ */
+import { describe, expect, it } from 'vitest'
+import { createRepos } from '../db/repos'
+import { updateEvent } from '../event-series'
+import { FakeCloudKit } from './testing/fake-cloudkit'
+import { makePair, sentNames, syncUntilQuiet, type SimDevice } from './testing/device'
+
+/** A weekly series S with an override O (member m2 on it), on both devices. */
+async function seriesPair(ck: FakeCloudKit, opts: Parameters<typeof makePair>[1] = {}) {
+  return makePair(ck, {
+    ...opts,
+    seed: async (d) => {
+      await d.insert('events', { id: 'S', household_id: 'h1', title: 'Soccer', start_time: '2026-12-02T17:00:00', end_time: '2026-12-02T18:00:00', recurrence_rule: 'FREQ=WEEKLY' })
+      await d.insert('events', {
+        id: 'O',
+        household_id: 'h1',
+        title: 'Soccer at the far field',
+        start_time: '2026-12-09T18:00:00',
+        end_time: '2026-12-09T19:00:00',
+        recurrence_parent_id: 'S',
+        original_start: '2026-12-09T17:00:00',
+      })
+      await d.insert('event_members', { id: 'emO', event_id: 'O', member_id: 'm2' })
+    },
+  })
+}
+
+/** What "this and following" does with nothing of the series before the cut: a new master N, O moved to it, S deleted. */
+async function split(d: SimDevice, title = 'Soccer') {
+  await d.insert('events', { id: 'N', household_id: 'h1', title, start_time: '2026-12-01T17:00:00', end_time: '2026-12-01T18:00:00', recurrence_rule: 'FREQ=WEEKLY' })
+  await d.update('events', 'O', { recurrence_parent_id: 'N', original_start: '2026-12-08T17:00:00' })
+  await d.remove('events', 'S')
+}
+
+const events = async (d: SimDevice) => (await d.all('events')).map((e) => `${e.id}<${e.recurrence_parent_id ?? '-'}`)
+const members = async (d: SimDevice) => (await d.all('event_members')).map((m) => `${m.id}@${m.event_id}`)
+
+async function expectSplitEverywhere(ck: FakeCloudKit, zone: Parameters<FakeCloudKit['rowNames']>[0], devices: SimDevice[]) {
+  for (const d of devices) {
+    expect(await events(d), d.name).toEqual(['N<-', 'O<N'])
+    expect(await members(d), d.name).toEqual(['emO@O'])
+    expect(await d.quarantine(), d.name).toEqual([])
+  }
+  expect(ck.rowNames(zone).filter((n) => /^event/.test(n))).toEqual(['event_members:emO', 'events:N', 'events:O'])
+}
+
+describe('a series split reaches every device with its override (#286)', () => {
+  it('pushed one record per batch, the other device syncing after the first batch: the move goes ahead of the old master\'s deletion', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await seriesPair(ck, { phone: { engine: { batchSize: 1 } } })
+    await split(phone)
+    let n = 0
+    ck.onAfter(async (call) => {
+      if (call.method === 'modifyAtomic' && call.user === 'parent2' && ++n === 1) {
+        ck.onAfter(null)
+        expect((await ipad.sync()).kind).toBe('ok')
+      }
+    })
+    const from = ck.calls.length
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(sentNames(ck, 'parent2', from)).toEqual([['events:N'], ['events:O'], ['events:S']])
+    await syncUntilQuiet([ipad, phone])
+    await syncUntilQuiet([phone, ipad])
+    await expectSplitEverywhere(ck, zone, [ipad, phone])
+  })
+
+  it('the other device syncing between every batch, with deletions of meals and their events sent early too', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await seriesPair(ck, { phone: { engine: { batchSize: 1 } } })
+    await ipad.insert('meals', { id: 'ml1', household_id: 'h1', date: '2026-12-07', meal_type: 'dinner', title: 'Tacos' })
+    await ipad.insert('events', { id: 'E1', household_id: 'h1', title: 'Tacos', start_time: '2026-12-07T18:00:00', meal_id: 'ml1' })
+    await syncUntilQuiet([ipad, phone])
+    // The dinner is deleted (with its event) and another planned on its day, in the same push as the split.
+    await phone.remove('meals', 'ml1')
+    await phone.insert('meals', { id: 'ml2', household_id: 'h1', date: '2026-12-07', meal_type: 'dinner', title: 'Pizza' })
+    await split(phone)
+    ck.onBefore(async (call) => {
+      if (call.method === 'modifyAtomic' && call.user === 'parent2') await ipad.sync()
+    })
+    const from = ck.calls.length
+    expect((await phone.sync()).kind).toBe('ok')
+    ck.onBefore(null)
+    const flat = sentNames(ck, 'parent2', from).flat()
+    expect(flat.indexOf('events:O')).toBeLessThan(flat.indexOf('events:S'))
+    expect(flat.indexOf('events:N')).toBeLessThan(flat.indexOf('events:O'))
+    expect(flat.indexOf('meals:ml1')).toBeLessThan(flat.indexOf('meals:ml2'))
+    await syncUntilQuiet([ipad, phone])
+    await syncUntilQuiet([phone, ipad])
+    await expectSplitEverywhere(ck, zone, [ipad, phone])
+    for (const d of [ipad, phone]) expect((await d.all('meals')).map((m) => m.id), d.name).toEqual(['ml2'])
+  })
+
+  it('a batch halved after limitExceeded whose second half fails: the move is in the half that was saved, the deletion in the half that failed', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await seriesPair(ck)
+    await split(phone)
+    await phone.remove('list_items', 'li1')
+    // Four items, two per request: the deletions of S and of the list item form the second half, which fails once.
+    ck.itemLimit = 2
+    ck.inject({ method: 'modifyAtomic', code: 'zoneBusy', record: 'list_items:li1', op: 'delete', user: 'parent2', retryAfterSeconds: 5 })
+    const from = ck.calls.length
+    expect(await phone.sync()).toEqual({ kind: 'error', code: 'zoneBusy', retryAfterSeconds: 5 })
+    expect(sentNames(ck, 'parent2', from)).toEqual([['events:N', 'events:O', 'events:S', 'list_items:li1']])
+    expect(ck.rowNames(zone)).toContain('events:S')
+    expect(ck.rows(zone)['events:O']).toMatchObject({ recurrence_parent_id: 'N' })
+    // The iPad pulls the saved half before the phone tries again.
+    expect((await ipad.sync()).kind).toBe('ok')
+    expect(await events(ipad)).toEqual(['N<-', 'O<N', 'S<-'])
+    await syncUntilQuiet([phone, ipad])
+    await expectSplitEverywhere(ck, zone, [ipad, phone])
+  })
+
+  it('in one batch: the receiver moves the override before the old master\'s deletion cascades, so its member row stays', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await seriesPair(ck)
+    await split(phone)
+    expect((await phone.sync()).kind).toBe('ok')
+    expect((await ipad.sync()).kind).toBe('ok')
+    // Nothing for the iPad to push back: the cascade did not reach the override or its member.
+    expect(await ipad.changeLog()).toEqual([])
+    await syncUntilQuiet([phone, ipad])
+    await expectSplitEverywhere(ck, zone, [ipad, phone])
+  })
+
+  it('made by lib/event-series ("this and following" moved before the series start), pushed one record per batch with the other device syncing in between', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck, { phone: { engine: { batchSize: 1 } } })
+    const ipadRepos = createRepos(ipad.db)
+    const seriesId = (
+      await ipadRepos.events.create({
+        household_id: 'h1',
+        title: 'Standup',
+        start_time: '2027-01-01T09:00:00',
+        end_time: '2027-01-01T09:15:00',
+        recurrence_rule: 'RRULE:FREQ=DAILY',
+        memberIds: ['m1'],
+      })
+    ).id
+    const override = await updateEvent(ipadRepos, { id: `${seriesId}~20270105T090000`, editMode: 'this', fields: { title: 'Late standup' } })
+    await syncUntilQuiet([ipad, phone])
+    expect((await phone.all('event_members')).map((m) => m.event_id)).toContain(override.id)
+
+    const res = await updateEvent(createRepos(phone.db), {
+      id: `${seriesId}~20270102T090000`,
+      editMode: 'thisAndFollowing',
+      fields: { start_time: '2026-12-31T09:00:00', end_time: '2026-12-31T09:15:00' },
+    })
+    const newId = res.id.split('~')[0]
+    expect(await phone.get('events', seriesId)).toBeNull()
+    expect(await phone.get('events', override.id)).toMatchObject({ recurrence_parent_id: newId })
+    ck.onBefore(async (call) => {
+      if (call.method === 'modifyAtomic' && call.user === 'parent2') await ipad.sync()
+    })
+    expect((await phone.sync()).kind).toBe('ok')
+    ck.onBefore(null)
+    await syncUntilQuiet([ipad, phone])
+    await syncUntilQuiet([phone, ipad])
+    for (const d of [ipad, phone]) {
+      expect(await d.get('events', override.id), d.name).toMatchObject({ recurrence_parent_id: newId, title: 'Late standup' })
+      expect((await d.all('event_members')).filter((m) => m.event_id === override.id).map((m) => m.member_id), d.name).toEqual(['m1'])
+      expect(await d.get('events', seriesId), d.name).toBeNull()
+      expect(await d.quarantine(), d.name).toEqual([])
+    }
+    expect(ck.rowNames(zone)).toContain(`events:${override.id}`)
+    expect(ck.rowNames(zone)).not.toContain(`events:${seriesId}`)
+  })
+})
+
+describe('a save of the old master answered unknownItem (#286)', () => {
+  it('another device split the series while this one renamed the master: the deletion is pulled with the move, so the override survives', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await seriesPair(ck)
+    await ipad.update('events', 'S', { title: 'Soccer (renamed)' })
+    // The phone splits the series and syncs while the iPad's save of S is on its way: S is gone when it lands.
+    let raced = false
+    ck.onBefore(async (call) => {
+      if (raced || call.method !== 'modifyAtomic' || call.user !== 'owner') return
+      raced = true
+      await split(phone)
+      expect((await phone.sync()).kind).toBe('ok')
+    })
+    expect((await ipad.sync()).kind).toBe('ok')
+    ck.onBefore(null)
+    expect(ck.stats.unknownItem).toBe(1)
+    await syncUntilQuiet([ipad, phone])
+    await syncUntilQuiet([phone, ipad])
+    await expectSplitEverywhere(ck, zone, [ipad, phone])
+  })
+})
+
+describe('a receiver that cannot write the moved override yet keeps it (#286)', () => {
+  it('the override\'s new version fails its validator: the override and its member stay, under the new master, nothing is pushed; after the update it applies', async () => {
+    const ck = new FakeCloudKit()
+    const strict = (table: string, row: Readonly<Record<string, unknown>>) => (table === 'events' && row.title === 'Soccer, far field' ? 'stricter' : null)
+    const { ipad, phone, zone } = await seriesPair(ck, { ipad: { engine: { extraValidate: strict } } })
+    await phone.update('events', 'O', { title: 'Soccer, far field' })
+    await split(phone)
+    expect((await phone.sync()).kind).toBe('ok')
+    expect((await ipad.sync()).kind).toBe('ok')
+    expect(await events(ipad)).toEqual(['N<-', 'O<N'])
+    expect(await members(ipad)).toEqual(['emO@O'])
+    expect((await ipad.quarantine()).map((q) => q.record_name)).toEqual(['events:O'])
+    expect(await ipad.changeLog()).toEqual([])
+    // Nothing reached the cloud from the iPad: the phone's versions stand.
+    await syncUntilQuiet([phone, ipad])
+    expect(ck.rows(zone)['events:O']).toMatchObject({ title: 'Soccer, far field', recurrence_parent_id: 'N' })
+    ipad.remake({ build: '2', extraValidate: undefined })
+    await syncUntilQuiet([ipad, phone])
+    await expectSplitEverywhere(ck, zone, [ipad, phone])
+    expect(await ipad.get('events', 'O')).toMatchObject({ title: 'Soccer, far field' })
+  })
+
+  it('the new master fails its validator: the override waits for it with no master, keeps its member, and nothing is pushed; after the update it is under the new master', async () => {
+    const ck = new FakeCloudKit()
+    const strict = (table: string, row: Readonly<Record<string, unknown>>) => (table === 'events' && row.title === 'Soccer!' ? 'stricter' : null)
+    const { ipad, phone, zone } = await seriesPair(ck, { ipad: { engine: { extraValidate: strict } } })
+    await split(phone, 'Soccer!')
+    expect((await phone.sync()).kind).toBe('ok')
+    expect((await ipad.sync()).kind).toBe('ok')
+    expect(await events(ipad)).toEqual(['O<-'])
+    expect(await members(ipad)).toEqual(['emO@O'])
+    expect((await ipad.quarantine()).map((q) => [q.record_name, q.reason])).toEqual([
+      ['events:N', 'invalid'],
+      ['events:O', 'parent_unknown'],
+    ])
+    expect(await ipad.changeLog()).toEqual([])
+    await syncUntilQuiet([phone, ipad])
+    expect(ck.rows(zone)['events:O']).toMatchObject({ recurrence_parent_id: 'N' })
+    ipad.remake({ build: '2', extraValidate: undefined })
+    await syncUntilQuiet([ipad, phone])
+    await expectSplitEverywhere(ck, zone, [ipad, phone])
+  })
+})
