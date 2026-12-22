@@ -12,13 +12,14 @@
  * on its longest side and saved as a JPEG (lib/photo-downscale) before it is
  * copied.
  */
+import { RECIPE_IMAGE_LONG_EDGE, fitLongEdge } from './media-limits'
 import { FILE_PREFIX, isSafeRewardImageName } from './reward-image'
 
 /** Folder under the app's documents directory. */
 export const RECIPE_IMAGE_DIR = 'recipe-images'
 
 /** Longest side, in pixels, of a stored recipe picture. */
-export const MAX_RECIPE_IMAGE_SIDE = 1600
+export const MAX_RECIPE_IMAGE_SIDE = RECIPE_IMAGE_LONG_EDGE
 
 export const RECIPE_IMAGE_UNREADABLE_MESSAGE = 'That picture could not be read. Choose a different one.'
 
@@ -49,8 +50,5 @@ export function recipeImageFileName(uniqueId: string): string {
  * side becomes MAX_RECIPE_IMAGE_SIDE; the other follows.
  */
 export function recipeImageTarget(width: number, height: number): { width: number; height: number } | null {
-  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null
-  if (Math.max(width, height) <= MAX_RECIPE_IMAGE_SIDE) return null
-  const scale = MAX_RECIPE_IMAGE_SIDE / Math.max(width, height)
-  return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) }
+  return fitLongEdge(width, height, MAX_RECIPE_IMAGE_SIDE)
 }

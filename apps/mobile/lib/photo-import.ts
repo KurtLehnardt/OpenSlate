@@ -7,21 +7,25 @@
  */
 import { imageExtensionOf } from './reward-image'
 import { MAX_MEDIA_ITEMS, PHOTO_EXTENSIONS, isIsoUtc, toTakenAt, type MediaType } from './media'
+import {
+  IMAGE_JPEG_QUALITY, MAX_IMAGE_LONG_EDGE, fitLongEdge, isSourceImageTooBig, isSourceImageTooManyPixels,
+  sourceImagePixelsMessage, sourceImageTooBigMessage,
+} from './media-limits'
 import { VIDEO_TYPE_REASON, durationSecondsOf, videoExtensionOf, videoLimitReason } from './video'
 
 /** Most photos one pick can add. The picker enforces it and the plan checks it again. */
 export const MAX_IMPORT_BATCH = 50
 
 /**
- * Longest side, in pixels, a stored photo may have. A bigger photo (a 48 MP
- * iPhone photo is 8064 x 6048) is shrunk on import with expo-image-manipulator,
- * keeping its aspect ratio, because a 4096 px photo is already about 64 MB
- * decoded and the iPad has 2 GB of memory.
+ * Longest side, in pixels, a stored photo may have (lib/media-limits). A bigger
+ * photo (a 48 MP iPhone photo is 8064 x 6048) is shrunk on import with
+ * expo-image-manipulator, keeping its aspect ratio, because a 2048 px photo is
+ * about 16 MB decoded and the device has little memory.
  */
-export const MAX_PHOTO_SIDE = 4096
+export const MAX_PHOTO_SIDE = MAX_IMAGE_LONG_EDGE
 
 /** JPEG quality of a shrunk photo (0 to 1). */
-export const DOWNSCALE_JPEG_QUALITY = 0.85
+export const DOWNSCALE_JPEG_QUALITY = IMAGE_JPEG_QUALITY
 
 /**
  * How many photos the picker may offer: at most MAX_IMPORT_BATCH and at most
@@ -46,7 +50,7 @@ export interface PickedAsset {
   exif?: Record<string, unknown> | null
   /** Videos: length in milliseconds, as the picker reports it. */
   duration?: number | null
-  /** Videos: file size in bytes, when the picker reports it. */
+  /** File size in bytes, when the picker reports it (checked against the source and video caps). */
   fileSize?: number | null
 }
 
@@ -112,13 +116,7 @@ export const PHOTO_TYPE_REASON = 'Only JPG, PNG, GIF, WebP and HEIC pictures can
  * ratio (each side at least 1). A photo that already fits keeps its size.
  */
 export function downscaleTarget(width: number, height: number): { width: number; height: number } {
-  const longest = Math.max(width, height)
-  if (longest <= MAX_PHOTO_SIDE) return { width, height }
-  const k = MAX_PHOTO_SIDE / longest
-  return {
-    width: Math.max(1, Math.min(MAX_PHOTO_SIDE, Math.round(width * k))),
-    height: Math.max(1, Math.min(MAX_PHOTO_SIDE, Math.round(height * k))),
-  }
+  return fitLongEdge(width, height, MAX_PHOTO_SIDE) ?? { width, height }
 }
 
 /**
@@ -235,6 +233,8 @@ export function checkPickedPhoto(asset: PickedAsset, index: number, now: Date = 
   }
   const ext = photoExtensionOf(asset)
   if (!ext) return skip(PHOTO_TYPE_REASON)
+  if (isSourceImageTooBig(asset.fileSize)) return skip(sourceImageTooBigMessage())
+  if (isSourceImageTooManyPixels(asset.width, asset.height)) return skip(sourceImagePixelsMessage())
   const size = downscaleDecision(asset.width, asset.height)
   if (size.action === 'reject') return skip(size.reason)
   const shrunk = size.action === 'downscale'
