@@ -81,7 +81,19 @@ describe('Kroger screens: accessibility and design rules', () => {
   it('the send screen never calls a checkout address and offers the cart page only', () => {
     const src = read('app/grocery/kroger-send.tsx')
     expect(src).not.toMatch(/\/checkout/i)
-    expect(src).toMatch(/cartLinkFor/)
+    expect(src).toMatch(/cartLinkForStore\(ready\?\.ok \? ready\.store : null\)/)
+    expect(src).not.toMatch(/cartLinkFor\(/)
+  })
+
+  it('the cart note sits above the cart button, and the button names the banner', () => {
+    const src = read('app/grocery/kroger-send.tsx')
+    expect(src).toMatch(/accessibilityLabel=\{`Open my \$\{cart\.banner\} cart`\}/)
+    expect(src).not.toMatch(/Open my Kroger cart|"Open cart"/)
+    const notes = [...src.matchAll(/cartStoreNote\(/g)].map((m) => m.index as number)
+    const buttons = [...src.matchAll(/Linking\.openURL\(cart\.url\)/g)].map((m) => m.index as number)
+    expect(notes).toHaveLength(2)
+    expect(buttons).toHaveLength(2)
+    notes.forEach((n, i) => expect(n).toBeLessThan(buttons[i]))
   })
 })
 

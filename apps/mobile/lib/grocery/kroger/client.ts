@@ -14,6 +14,7 @@
  */
 import { brokerRefresh } from './broker'
 import { KrogerHttpError, codeForStatus, hardenedFetch, parseJson, type KrogerFetch } from './http'
+import { normalizeChain } from './links'
 import { parseProducts, type KrogerProduct } from './match'
 import { KROGER_API_ORIGIN, clientCredentialsToken, refreshTokens, tokenMode, type KrogerCredentials, type KrogerTokens, type TokenIssuer } from './oauth'
 import type { KrogerStorage } from './storage'
@@ -57,6 +58,8 @@ export interface ClientDeps {
 
 export interface KrogerClient {
   searchStores(zip: string, signal?: AbortSignal): Promise<KrogerStoreChoice[]>
+  /** One store by id (to learn its banner chain). Null when the answer has no valid store with that id. */
+  getStore(locationId: string, signal?: AbortSignal): Promise<KrogerStoreChoice | null>
   searchProducts(term: string, locationId: string, signal?: AbortSignal): Promise<KrogerProduct[]>
   addToCart(lines: readonly CartLine[], modality: Modality, signal?: AbortSignal): Promise<void>
 }
@@ -87,10 +90,16 @@ export function parseStores(body: unknown): KrogerStoreChoice[] {
     const parts = [text(a?.addressLine1), text(a?.city), [text(a?.state), text(a?.zipCode)].filter(Boolean).join(' ') || null].filter(
       (p): p is string => p !== null
     )
-    const chain = text(s.chain)
+    const chain = normalizeChain(s.chain)
     out.push({ locationId, name, ...(chain ? { chain } : {}), addressLine: parts.join(', ') })
   }
   return out
+}
+
+/** The store in a Locations API answer for one location (`data` is one object, not a list). */
+export function parseStore(body: unknown): KrogerStoreChoice | null {
+  const data = obj(body)?.data
+  return parseStores({ data: [data] })[0] ?? null
 }
 
 export function createKrogerClient(deps: ClientDeps): KrogerClient {
@@ -277,6 +286,12 @@ export function createKrogerClient(deps: ClientDeps): KrogerClient {
       if (!ZIP.test(zip)) throw new KrogerHttpError('bad_request')
       const res = await send(`/v1/locations?filter.zipCode.near=${zip}&filter.limit=10`, 'GET', undefined, 'app', signal)
       return parseStores(parseJson(res.text))
+    },
+    async getStore(locationId, signal) {
+      if (!LOCATION_ID.test(locationId)) throw new KrogerHttpError('bad_request')
+      const res = await send(`/v1/locations/${locationId}`, 'GET', undefined, 'app', signal)
+      const store = parseStore(parseJson(res.text))
+      return store && store.locationId === locationId ? store : null
     },
     async searchProducts(term, locationId, signal) {
       if (!LOCATION_ID.test(locationId) || term.trim().length < 3) throw new KrogerHttpError('bad_request')

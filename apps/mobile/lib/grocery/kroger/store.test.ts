@@ -11,7 +11,7 @@ const { KV_KEYS, kvGet, kvSet } = await import('../../db/kv')
 const { runMigrations } = await import('../../db/migrations')
 const { openNodeDriver } = await import('../../db/testing/node-driver')
 const { isKrogerLabsOn, setKrogerLabs } = await import('./labs')
-const { clearStore, getSavedStore, saveStore } = await import('./store')
+const { backfillStoreChain, clearStore, getSavedStore, saveStore } = await import('./store')
 
 let db: ReturnType<typeof openNodeDriver>
 beforeEach(async () => {
@@ -61,9 +61,44 @@ describe('saved store', () => {
     expect(got).toEqual(store)
     expect(got?.chain).toBeUndefined()
   })
-  it('ignores a chain value that is not a plain word', async () => {
+  it('ignores a chain value that is not a plain word, and rewrites the saved value without it', async () => {
     await kvSet(db, KV_KEYS.krogerStore, JSON.stringify({ ...store, chain: 'https://evil.test' }))
     expect(await getSavedStore(db)).toEqual(store)
+    expect(JSON.parse((await kvGet(db, KV_KEYS.krogerStore)) ?? '{}')).toEqual(store)
+  })
+  it('saves the chain trimmed and upper case, and drops one that is not a plain word', async () => {
+    await saveStore(db, { ...store, chain: ' smiths ' })
+    expect(JSON.parse((await kvGet(db, KV_KEYS.krogerStore)) ?? '{}')).toEqual({ ...store, chain: 'SMITHS' })
+    await saveStore(db, { ...store, chain: 'a b' })
+    expect(JSON.parse((await kvGet(db, KV_KEYS.krogerStore)) ?? '{}')).toEqual(store)
+    await saveStore(db, { ...store, chain: 'A'.repeat(33) })
+    expect(JSON.parse((await kvGet(db, KV_KEYS.krogerStore)) ?? '{}')).toEqual(store)
+  })
+  describe('backfill for a store saved before the chain was kept', () => {
+    const old = { locationId: '70100123', name: "Smith's Provo" }
+    it('looks the chain up once and saves it', async () => {
+      await saveStore(db, old)
+      const lookup = vi.fn(async () => ({ locationId: '70100123', name: "Smith's Provo", chain: 'SMITHS' }))
+      expect(await backfillStoreChain(db, old, lookup)).toEqual({ ...old, chain: 'SMITHS' })
+      expect(lookup).toHaveBeenCalledWith('70100123')
+      expect(await getSavedStore(db)).toEqual({ ...old, chain: 'SMITHS' })
+    })
+    it('does not look up a store that already has a chain', async () => {
+      const lookup = vi.fn(async () => null)
+      const has = { ...old, chain: 'SMITHS' }
+      expect(await backfillStoreChain(db, has, lookup)).toBe(has)
+      expect(lookup).not.toHaveBeenCalled()
+    })
+    it('keeps the store as it was when the lookup fails, finds nothing, or answers for another store', async () => {
+      await saveStore(db, old)
+      const errors: unknown[] = []
+      expect(await backfillStoreChain(db, old, async () => { throw new Error('offline') }, (_s, e) => errors.push(e))).toBe(old)
+      expect(errors).toHaveLength(1)
+      expect(await backfillStoreChain(db, old, async () => null)).toBe(old)
+      expect(await backfillStoreChain(db, old, async () => ({ locationId: '01400376', name: 'x', chain: 'KROGER' }))).toBe(old)
+      expect(await backfillStoreChain(db, old, async () => ({ locationId: '70100123', name: 'x' }))).toBe(old)
+      expect(await getSavedStore(db)).toEqual(old)
+    })
   })
   it('clears, and reads damaged values as no store', async () => {
     await saveStore(db, store)

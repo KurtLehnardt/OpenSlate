@@ -13,6 +13,7 @@ import { isKrogerLabsOn } from '../../lib/grocery/kroger/labs'
 import { KROGER_DEVELOPER_URL } from '../../lib/grocery/kroger/links'
 import { KROGER_REDIRECT_URI, KROGER_SCOPES } from '../../lib/grocery/kroger/oauth'
 import { connectedLabel, connectionLayout, validateCredentials, validateZip } from '../../lib/grocery/kroger/settings-state'
+import { CHOOSE_STORE_AGAIN_HINT } from '../../lib/grocery/kroger/links'
 import { clearStore, getSavedStore, saveStore } from '../../lib/grocery/kroger/store'
 import { logError } from '../../lib/logger'
 import { requireAdminAccess } from '../../lib/pin-guard'
@@ -292,6 +293,7 @@ export default function GrocerySettingsScreen() {
       <Text style={styles.status} accessibilityLiveRegion="polite">
         {store ? store.name : 'No store chosen.'}
       </Text>
+      {store && !store.chain ? <Text style={styles.hint}>{CHOOSE_STORE_AGAIN_HINT}</Text> : null}
       <Text style={styles.hint}>Enter a ZIP code to see nearby stores. The ZIP code is used for this search only and is not saved.</Text>
       <View style={styles.zipRow}>
         <TextInput
