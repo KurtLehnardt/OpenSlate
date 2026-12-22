@@ -222,7 +222,7 @@ export default function DataSettingsScreen() {
             <Text style={[styles.nudgeText, { color: colors.textPrimary }]}>
               {lastBackupAt
                 ? 'It has been more than two weeks since your last backup.'
-                : 'You have never backed up. Your data lives only on this iPad.'}
+                : 'You have never backed up. Your data lives only on this device.'}
             </Text>
           </View>
         )}
@@ -279,7 +279,7 @@ export default function DataSettingsScreen() {
       <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.black }]}>
         <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>Restore</Text>
         <Text style={[styles.hint, { color: colors.textSecondary }]}>
-          Replaces all data on this iPad with a backup file. You will see what the backup contains before anything is
+          Replaces all data on this device with a backup file. You will see what the backup contains before anything is
           changed.
         </Text>
         <TouchableOpacity
@@ -303,7 +303,7 @@ export default function DataSettingsScreen() {
       <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.black }]}>
         <Text style={[styles.sectionTitle, { color: colors.dangerText }]}>Danger zone</Text>
         <Text style={[styles.hint, { color: colors.textSecondary }]}>
-          Deletes all data on this iPad and starts setup again. This cannot be undone.
+          Deletes all data on this device and starts setup again. This cannot be undone.
         </Text>
         <TouchableOpacity
           style={[styles.button, { backgroundColor: colors.danger }, (disabled || adminLocked) && styles.disabled]}

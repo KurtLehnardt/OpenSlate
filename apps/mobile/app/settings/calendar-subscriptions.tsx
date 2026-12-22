@@ -98,7 +98,7 @@ export default function CalendarsSettingsScreen() {
     <ScrollView style={styles.container} contentContainerStyle={[contentStyle, styles.content]}>
       <View style={styles.card}>
         <Text style={styles.intro}>
-          Show school, team, club and other calendars here. OpenSlate downloads them straight from the address you paste, on this iPad, and only reads them. Nothing goes through an OpenSlate server and nothing is written back.
+          Show school, team, club and other calendars here. OpenSlate downloads them straight from the address you paste, on this device, and only reads them. Nothing goes through an OpenSlate server and nothing is written back.
         </Text>
         <TouchableOpacity
           style={[styles.primary, { backgroundColor: accent }]}

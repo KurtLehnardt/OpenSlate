@@ -476,7 +476,7 @@ export function hasRoomFor(io: BackupIo, bytes: number): boolean {
 }
 
 export function notEnoughSpaceMessage(bytes: number): string {
-  return `There is not enough free space on this iPad (about ${formatBytes(bytes + DISK_MARGIN_BYTES)} is needed). Free up some space, then try again.`
+  return `There is not enough free space on this device (about ${formatBytes(bytes + DISK_MARGIN_BYTES)} is needed). Free up some space, then try again.`
 }
 
 export interface StagedFile {

@@ -277,7 +277,7 @@ const syncTableList = () => SYNC_TABLES.map(() => '?').join(', ')
 
 /**
  * Local changes that have not reached iCloud: rows of the synced tables with
- * an entry in change_log ("12 changes on this iPad have not been sent", 11.1).
+ * an entry in change_log ("12 changes on this device have not been sent", 11.1).
  */
 export async function pendingChangeCount(d: Driver): Promise<number> {
   const row = await d.get<{ n: number }>(

@@ -350,7 +350,7 @@ export default function RecipeFormScreen() {
             disabled={pickRequested || saving}
             accessibilityRole="button"
             accessibilityLabel={photoButtonLabel(photo)}
-            accessibilityHint="Chooses a picture from your photos. It stays on this iPad."
+            accessibilityHint="Chooses a picture from your photos. It stays on this device."
             accessibilityState={{ disabled: pickRequested || saving, busy: pickRequested }}
           >
             {pickRequested ? (

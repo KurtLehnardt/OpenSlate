@@ -60,6 +60,7 @@ describe('planAlbumDelete', () => {
     expect(p.choices.find((c) => c.key === 'delete')).toMatchObject({ destructive: true, label: expect.stringContaining('12 photos') })
     expect(p.choices.find((c) => c.key === 'keep')?.destructive).toBeFalsy()
     expect(p.message).toContain('All photos')
+    expect(p.message).toContain('does not touch your Photos library or iCloud Photos')
     expect(p.message).toContain('cannot be recovered from a backup')
   })
   it('says 1 photo in the singular', () => {
@@ -69,11 +70,12 @@ describe('planAlbumDelete', () => {
 
 describe('copy and counts', () => {
   it('states the #175 requirements', () => {
-    expect(PHOTOS_STAY_NOTE).toContain('stay on this iPad')
+    expect(PHOTOS_STAY_NOTE).toContain('stay on this device')
     expect(PHOTOS_BACKUP_NOTE).toContain('not include the photos')
     expect(PHOTOS_BACKUP_NOTE).toContain('Include photos')
     expect(PHOTOS_BACKUP_NOTE).toContain('30 days')
     expect(photoDeleteMessage(1).message).toContain('cannot be recovered from a backup')
+    expect(photoDeleteMessage(1).message).toContain('does not touch your Photos library or iCloud Photos')
     expect(photoDeleteMessage(3).title).toBe('Delete 3 photos?')
   })
   it('labels counts', () => {

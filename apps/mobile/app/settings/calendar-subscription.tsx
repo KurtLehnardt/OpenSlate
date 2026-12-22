@@ -257,7 +257,7 @@ export default function CalendarSubscriptionScreen() {
             </TouchableOpacity>
           ) : (
             <View style={styles.confirm} accessibilityRole="alert">
-              <Text style={styles.confirmText}>Remove {existing.name}? Its events leave the calendar and the saved copy on this iPad is deleted.</Text>
+              <Text style={styles.confirmText}>Remove {existing.name}? Its events leave the calendar and the saved copy on this device is deleted.</Text>
               <View style={styles.confirmRow}>
                 <TouchableOpacity style={styles.keep} onPress={() => dispatchDelete('keep')} accessibilityRole="button" accessibilityLabel="Keep calendar">
                   <Text style={[styles.linkText, { color: accent }]}>Keep</Text>

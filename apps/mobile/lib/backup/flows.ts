@@ -241,7 +241,7 @@ export function restoreArchiveNote(scan: { files: number; bytes: number; present
   const total = scan.files + scan.present
   return (
     `This backup also contains ${total} photo, video and picture file(s).` +
-    (scan.present > 0 ? ` ${scan.present} of them are already on this iPad.` : '') +
+    (scan.present > 0 ? ` ${scan.present} of them are already on this device.` : '') +
     (scan.files > 0 ? ` About ${formatBytes(scan.bytes)} will be copied.` : '')
   )
 }
@@ -306,9 +306,9 @@ async function restoreUnlocked(deps: RestoreDeps, gate: Gate): Promise<ImportRes
     text = null // only the validated copy is kept from here on
 
     const ok = await deps.confirm(
-      'Replace all data on this iPad?',
+      'Replace all data on this device?',
       `This backup from ${await formatExportedAt(d, checked.backup.exportedAt)} contains:\n\n${describeCounts(checked.counts)}\n\n` +
-        'Everything currently on this iPad will be replaced. The Security PIN is not part of a backup and will ' +
+        'Everything currently on this device will be replaced. The Security PIN is not part of a backup and will ' +
         `need to be set again.\n\n${RESTORE_PHOTOS_NOTE}`,
       'Replace'
     )
@@ -345,10 +345,10 @@ async function restoreArchive(
   if (!hasRoomFor(io, scan.bytes)) throw new BackupError(notEnoughSpaceMessage(scan.bytes))
 
   const ok = await deps.confirm(
-    'Replace all data on this iPad?',
+    'Replace all data on this device?',
     `This backup from ${await formatExportedAt(d, checked.backup.exportedAt)} contains:\n\n${describeCounts(checked.counts)}\n\n` +
       `${restoreArchiveNote(scan)}\n\n` +
-      'Everything currently on this iPad will be replaced. The Security PIN is not part of a backup and will ' +
+      'Everything currently on this device will be replaced. The Security PIN is not part of a backup and will ' +
       `need to be set again.\n\n${RESTORE_PHOTOS_NOTE}`,
     'Replace'
   )
@@ -371,7 +371,7 @@ async function finishRestore(deps: RestoreDeps, d: Driver, result: ImportResult,
   }
   const base = result.secureCleared
     ? 'Your data has been restored. Set a Security PIN again in More > Security PIN.'
-    : 'Your data has been restored, but the old Security PIN could not be removed from this iPad yet ' +
+    : 'Your data has been restored, but the old Security PIN could not be removed from this device yet ' +
       '(it may be locked). It will be removed automatically; until then you cannot set a new PIN.'
   await deps.alert('Restore complete', filesFailed ? `${base}\n\n${RESTORE_FILES_FAILED}` : base)
 }
@@ -388,7 +388,7 @@ export const ERASE_CACHES_FAILED =
   'They are removed the next time OpenSlate starts.'
 
 export const ERASE_SECURE_FAILED =
-  'All data was erased, but the Security PIN could not be removed from this iPad (it may be locked). ' +
+  'All data was erased, but the Security PIN could not be removed from this device (it may be locked). ' +
   'It will be removed automatically the next time OpenSlate starts; until then a new PIN cannot be set.'
 
 /**
@@ -407,7 +407,7 @@ async function eraseUnlocked(deps: EraseDeps, opts: { stale: boolean }): Promise
   const first = await deps.confirm(
     'Erase all data?',
     'This deletes every member, event, chore, list, meal, recipe, reward, photo album, photo and video on this ' +
-      'iPad, and the Security PIN.',
+      'device, and the Security PIN.',
     'Continue'
   )
   if (!first) return null
@@ -484,7 +484,7 @@ export function includePhotosConfirmMessage(
   return (
     `This backup includes ${files} photo, video and picture file(s), about ${formatBytes(extraBytes)} more than a ` +
     'backup without them, so the file will be much larger.' +
-    (left.missing > 0 ? ` ${left.missing} file(s) are not on this iPad and are left out.` : '') +
+    (left.missing > 0 ? ` ${left.missing} file(s) are not on this device and are left out.` : '') +
     (left.skipped > 0 ? ` ${left.skipped} file(s) have names too long for a backup and are left out.` : '') +
     `\n\n${INCLUDE_PHOTOS_PRIVACY_NOTE}`
   )
@@ -499,7 +499,7 @@ export function includePhotosConfirmMessage(
 export function backupNulledMessage(n: number): string {
   return (
     `${n} link(s) to items that no longer exist (for example a chore that was deleted) were left out of this ` +
-    'backup so that it can be restored. Nothing on this iPad was changed.'
+    'backup so that it can be restored. Nothing on this device was changed.'
   )
 }
 
