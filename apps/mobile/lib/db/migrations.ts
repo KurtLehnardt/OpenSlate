@@ -15,8 +15,24 @@
  * migrations-v3.test.ts, v4 (v4-schema.json) in migrations-v4.test.ts, v5
  * (v5-schema.json) in migrations-v5.test.ts, v6 (v6-schema.json) in
  * migrations-v6.test.ts, v7 (v7-schema.json) in migrations-v7.test.ts, v8
- * (v8-schema.json) in migrations-v8.test.ts, and v9 (v9-schema.json) in
- * migrations-v9.test.ts.
+ * (v8-schema.json) in migrations-v8.test.ts, v9 (v9-schema.json) in
+ * migrations-v9.test.ts, and v10 (v10-schema.json) in migrations-v10.test.ts.
+ *
+ * House rule for synced rows (from v10 on; docs/specs/household-sync.md 8.7):
+ * migrations never write change_log because every device runs the same steps,
+ * and with household sync that holds only when every device computes the same
+ * result from the same row. So a step that changes a SYNCED table must be
+ * row-local and deterministic: the new value of a row is a function of that
+ * row only, and that same function is the step's SYNC_ROW_UPGRADES entry
+ * (lib/sync/codec.ts) and is applied to every row of the table by the step's
+ * BACKUP_UPGRADES entry (lib/db/backup.ts). A step never back-fills synced rows
+ * with random ids (as v4 did) or from other tables: rows that must exist are
+ * created with an id derived from their source row, or by the repository at
+ * the next write (as lib/db/repos/assignees.ts reconciles the legacy member
+ * columns). Such a step also bumps SYNC_SHAPE_VERSION; the sync shape golden
+ * test (lib/sync/shape.test.ts) fails when a synced table's columns or CHECKs
+ * change without it. A device-only step (v10 is one) bumps SCHEMA_VERSION
+ * only, never the shape.
  *
  * Conventions (v1):
  *   - ids: TEXT uuid v4 (generated in JS by lib/utils generateId)
@@ -40,8 +56,8 @@
  *     lib/db for it.
  *
  * ---------------------------------------------------------------------------
- * Sync readiness (no sync is built; a later, optional, user-provided
- * sync target would read change_log)
+ * Sync readiness (the optional household sync engine in lib/sync reads
+ * change_log; docs/specs/household-sync.md, section 8)
  * ---------------------------------------------------------------------------
  * Every syncable table carries created_at + updated_at. A single AFTER UPDATE
  * trigger per table (a) bumps updated_at to now when the statement did not
@@ -67,7 +83,9 @@
  * whatever a step changes is not a user edit. `runMigrations` deletes any
  * change_log rows a step produced before committing it.
  *
- * A future sync engine works like this:
+ * lib/sync refines the outline below (per-batch acknowledgement, held-back
+ * records, quarantine; see docs/specs/household-sync.md 8.1 and 8.2). In
+ * outline, a sync engine works like this:
  *   1. Read a batch:  SELECT seq, table_name, row_id, op FROM change_log
  *                     WHERE seq <= :high ORDER BY seq
  *      Collapse by (table_name, row_id) keeping the last op. For 'I'/'U' read
@@ -938,6 +956,67 @@ async function installV9Triggers(t: Driver): Promise<void> {
   await installSyncTriggers(t, 'task_completions')
 }
 
+/**
+ * v10: household sync bookkeeping (docs/specs/household-sync.md, section 14.1;
+ * the engine is lib/sync).
+ *
+ * Two new DEVICE-ONLY tables, created with CREATE TABLE only: no synced table
+ * is rebuilt or altered, no row is copied, deleted or rewritten, nothing is
+ * back-filled, no trigger is regenerated and the step does not need fkOff. So
+ * v10 does not change the sync shape (SYNC_SHAPE_VERSION stays 1) and other
+ * devices on v9 keep syncing with this one. An app build from before v10
+ * still opens a v10 database: it never reads the new tables.
+ *
+ * Neither table has an updated_at trigger or change_log entries, neither is in
+ * a backup (DEVICE_ONLY_TABLES in lib/db/backup.ts), and both are wiped by
+ * eraseAll and when sync is turned off on this device.
+ *
+ * sync_records: what this device knows about each synced row's record in the
+ * household zone. change_tag is the CloudKit recordChangeTag (compared in JS to
+ * recognise this device's own versions, 8.3 rule 1); system_fields the
+ * record's encoded system fields, opaque to JS and sent with the next save;
+ * stamp the version stamp '<ISO-8601 UTC ms>|<device_id>' (8.3) of the
+ * version this device last applied or pushed. A tombstone (deleted = 1, with
+ * deleted_at) remembers that a row was deleted, so a child that arrives later
+ * is known to be an orphan rather than early (8.4); tombstones are dropped
+ * after 180 days.
+ *
+ * sync_quarantine: remote records this device cannot apply yet (invalid here,
+ * or a parent not arrived), held with everything needed to apply them later;
+ * never applied or pushed as they are, checked again when the parent arrives
+ * or after an app or iOS update (8.6). detail is a short reason for the status
+ * screen, never row content.
+ */
+const V10 = `
+CREATE TABLE sync_records (
+  table_name TEXT NOT NULL,
+  row_id TEXT NOT NULL,
+  change_tag TEXT,
+  system_fields TEXT,
+  stamp TEXT NOT NULL CHECK (stamp GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*Z|*'),
+  deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1)),
+  deleted_at TEXT,
+  CHECK ((deleted = 0 AND change_tag IS NOT NULL AND system_fields IS NOT NULL AND deleted_at IS NULL)
+      OR (deleted = 1 AND deleted_at IS NOT NULL)),
+  PRIMARY KEY (table_name, row_id)
+) WITHOUT ROWID;
+CREATE INDEX sync_records_tombstones ON sync_records (deleted_at) WHERE deleted = 1;
+
+CREATE TABLE sync_quarantine (
+  record_name TEXT PRIMARY KEY,
+  table_name TEXT NOT NULL,
+  row_id TEXT NOT NULL,
+  reason TEXT NOT NULL CHECK (reason IN ('invalid', 'parent_unknown')),
+  detail TEXT,
+  shape INTEGER NOT NULL,
+  stamp TEXT NOT NULL,
+  change_tag TEXT NOT NULL,
+  system_fields TEXT NOT NULL,
+  data TEXT NOT NULL,
+  first_seen_at TEXT NOT NULL
+) WITHOUT ROWID;
+`
+
 /** Ordered, append-only. */
 export const MIGRATIONS: readonly Migration[] = [
   { v: 1, name: 'initial', sql: V1, run: installV1Triggers },
@@ -949,6 +1028,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { v: 7, name: 'completion_completed_by', sql: V7, run: installV7Triggers },
   { v: 8, name: 'ics_subscriptions', sql: V8, run: installV8Triggers },
   { v: 9, name: 'task_scheduling', sql: V9, run: installV9Triggers },
+  { v: 10, name: 'household_sync', sql: V10 },
 ]
 
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v

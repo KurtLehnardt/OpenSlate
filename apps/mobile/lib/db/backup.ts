@@ -9,8 +9,9 @@
  * Rows are the raw SQLite rows (booleans as 0/1, JSON columns as TEXT), so a
  * restore writes back exactly what was read. schemaVersion is the backup's
  * format number: the schema version that wrote it (9 since the task
- * scheduling columns and task_completions.status; 8 added the calendar
- * subscriptions, ics_subscriptions). An older backup is upgraded step by step
+ * scheduling columns and task_completions.status, 10 since household sync; 8 added the calendar
+ * subscriptions, ics_subscriptions; 10 changed no backed-up table, it added the
+ * device-only sync tables). An older backup is upgraded step by step
  * (BACKUP_UPGRADES); a newer one is refused before anything is changed.
  *
  * What is NOT in a backup:
@@ -52,8 +53,9 @@
  *     routine blocks start, and weather.settings, the weather switch, place and unit) are
  *     exported or restored. device_id (sync identity of THIS device),
  *     secure_reset_done / secure_reset_pending (THIS Keychain's state),
- *     last_backup_at (when THIS device last backed up) and backgrounded_at
- *     (THIS device's session state) are excluded on export and ignored on
+ *     last_backup_at (when THIS device last backed up), backgrounded_at
+ *     (THIS device's session state) and every sync.* key (THIS device's
+ *     household sync state) are excluded on export and ignored on
  *     import. onboarding_complete is not carried either: a restore always
  *     sets it, because a backup must contain a household. Any kv key a later
  *     task adds stays out of backups until it is added to BACKUP_KV_KEYS.
@@ -76,23 +78,18 @@
  * If the app dies or the Keychain is locked after the commit, the wipe is
  * retried at the next launch and before any PIN write (assertSecureReady).
  */
-import { assertTimeZone } from './repos/households'
-import { isWallClock } from '../wallclock'
-import { isDateKey, pantryNameKey } from '../pantry-key'
 import { INGREDIENT_KEY_VERSION } from '@skylite/shared'
 import { foldDuplicates, type PantryFields } from './pantry-keys'
-import { isListType } from '../list-types'
-import { isTimeBlock } from '../time-blocks'
-import { parseHHmm } from '../screensaver/sleep-window'
-import { MAX_CAPTION_CHARS, MAX_MEDIA_ITEMS, isIsoUtc, isMediaType, isSafeMediaFileName } from '../media'
+import { MAX_MEDIA_ITEMS } from '../media'
 import { generateId } from '../utils'
 import { emitAll } from './bus'
 import type { Driver, SqlParams, SqlValue } from './driver'
 import { KV_KEYS, ensureFreshInstallSecureReset } from './kv'
 import { LOCAL_TOUCHED_TABLES, SCHEMA_VERSION, SYNCED_TABLES, v6SourceFromDescription } from './migrations'
-import { isStorableSourceUrl, MAX_SOURCE_URL_CHARS } from '../recipe-source-url'
-import { isStorableFeedUrl } from '../external-calendar/ics/url'
 import { MAX_ICS_SUBSCRIPTIONS } from './repos/ics-subscriptions'
+import { BackupError, checkSemantics, checkType, columnsOf, type BackupRow } from './row-validator'
+
+export { BackupError, MAX_REMINDER_MINUTES, isValidRecordName, validateRow, type BackupRow, type ColumnInfo, type SyncRowCheck } from './row-validator'
 
 export const BACKUP_FORMAT = 'openslate-backup'
 
@@ -115,8 +112,10 @@ export type BackupTable = (typeof BACKUP_TABLES)[number]
  * Device-only tables: never in a backup, kept by a restore, wiped by eraseAll.
  * ics_feed_cache holds the downloaded copy of each subscribed calendar and its update status (last success, last error, validators),
  * so after a restore every subscription reads "Not updated yet" until it is refreshed.
+ * sync_records and sync_quarantine (v10) are this device's household sync bookkeeping (lib/sync): a backup never
+ * carries sync state, and a restore is refused while sync is on (importBackup), so they never describe restored rows.
  */
-export const DEVICE_ONLY_TABLES = [...LOCAL_TOUCHED_TABLES, 'ics_feed_cache'] as const
+export const DEVICE_ONLY_TABLES = [...LOCAL_TOUCHED_TABLES, 'ics_feed_cache', 'sync_records', 'sync_quarantine'] as const
 
 /** kv keys that travel with a backup. See the header comment. */
 export const BACKUP_KV_KEYS = [
@@ -150,10 +149,7 @@ export const MAX_JOIN_ROWS_PER_TABLE = 10 * MAX_ROWS_PER_TABLE
  * produce restores.
  */
 export const MAX_MEDIA_ROWS = MAX_MEDIA_ITEMS
-/** Largest accepted events.reminder_minutes: four weeks. */
-export const MAX_REMINDER_MINUTES = 4 * 7 * 24 * 60
 
-export type BackupRow = Record<string, string | number | null>
 type BackupTables = Partial<Record<BackupTable | 'kv', BackupRow[]>>
 
 export interface BackupFile {
@@ -179,13 +175,6 @@ export interface ValidatedBackup {
 }
 const validated = new WeakSet<object>()
 
-/** Thrown for any backup the importer refuses. `message` is fit to show the user. */
-export class BackupError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'BackupError'
-  }
-}
 
 /**
  * Backup upgrades, one per schema version: BACKUP_UPGRADES[v] turns the
@@ -240,6 +229,10 @@ export const BACKUP_UPGRADES: Readonly<Record<number, (tables: Record<string, un
   // date and a schedule repeat, and every completion as 'done', exactly what
   // the v9 migration leaves on an upgraded device.
   9: (tables) => withTaskSchedulingDefaults(tables),
+  // v10 added sync_records and sync_quarantine, device-only tables that are
+  // never in a backup (DEVICE_ONLY_TABLES), and changed no backed-up table.
+  // Nothing to rewrite.
+  10: (tables) => tables,
 }
 
 /** The v9 defaults, written only where a row lacks the column. */
@@ -376,16 +369,6 @@ function isPlainObject(v: unknown): v is Record<string, unknown> {
 
 const has = (o: object, k: string) => Object.prototype.hasOwnProperty.call(o, k)
 
-interface ColumnInfo {
-  name: string
-  type: string
-}
-
-/** Columns of `table`, read from the live schema. `table` must come from BACKUP_TABLES/kv. */
-async function columnsOf(d: Driver, table: BackupTable | 'kv'): Promise<Map<string, ColumnInfo>> {
-  const rows = await d.all<ColumnInfo>(`PRAGMA table_info(${quoteIdent(table)})`)
-  return new Map(rows.map((r) => [r.name, { name: r.name, type: r.type.toUpperCase() }]))
-}
 
 // ---------------------------------------------------------------------------
 // Export
@@ -562,175 +545,7 @@ export function backupFileName(now: Date = new Date()): string {
 // Validation
 // ---------------------------------------------------------------------------
 
-const damaged = (what: string) => new BackupError(`This backup is damaged: ${what}.`)
-
-/**
- * The free-text columns, where a NUL character (U+0000) is stripped instead of
- * failing the restore: the driver refuses NUL in bound text (iOS would cut the
- * value at it), and a stray NUL in a name or a note is not worth losing the
- * whole backup. Every other text column (ids, keys, dates and times, enums,
- * JSON, urls, colors, zones) must not contain NUL: stripping there would
- * change what the value means, so the backup is refused as damaged.
- */
-const FREE_TEXT_COLUMNS: Readonly<Record<string, readonly string[]>> = {
-  households: ['name'],
-  members: ['name'],
-  events: ['title', 'description', 'location'],
-  tasks: ['title', 'description', 'category'],
-  lists: ['name'],
-  list_items: ['text'],
-  recipes: ['title', 'description'],
-  meals: ['title'],
-  rewards: ['title', 'description'],
-  pantry_items: ['name', 'quantity', 'unit', 'category'],
-  albums: ['title'],
-  media: ['caption'],
-  // The address, colour and members are not free text: a NUL there refuses the backup.
-  ics_subscriptions: ['name'],
-}
-
-/** Storage-class check against the column's declared type. `onStrip` is told about each NUL-stripped value. */
-function checkType(table: string, col: ColumnInfo, v: unknown, onStrip: () => void): string | number | null {
-  if (v === null) return null
-  if (col.type === 'INTEGER') {
-    if (typeof v === 'number' && Number.isSafeInteger(v)) return v
-    throw damaged(`${table}.${col.name} must be a whole number`)
-  }
-  if (col.type === 'TEXT') {
-    if (typeof v !== 'string') throw damaged(`${table}.${col.name} must be text`)
-    if (!v.includes('\u0000')) return v
-    if (!FREE_TEXT_COLUMNS[table]?.includes(col.name)) throw damaged(`${table}.${col.name} contains a NUL character`)
-    onStrip()
-    return v.replaceAll('\u0000', '')
-  }
-  // No other declared types exist in the schema; refuse rather than guess.
-  throw damaged(`${table}.${col.name} has an unsupported type`)
-}
-
-/** Rules the SQL CHECKs do not cover. */
-function checkSemantics(table: string, row: BackupRow): void {
-  if (table === 'pantry_items') {
-    if (has(row, 'expires_on') && row.expires_on !== null && !isDateKey(row.expires_on)) {
-      throw damaged('a pantry item has an invalid expiry date')
-    }
-    // name_key is always recomputed from name (the file's value is ignored),
-    // so a restored pantry follows this app's normaliser.
-    if (typeof row.name !== 'string') throw damaged('a pantry item has no name')
-    const key = pantryNameKey(row.name)
-    if (key === '') throw damaged('a pantry item has an empty name')
-    row.name_key = key
-  }
-  if (table === 'media') {
-    // The file name is joined to the photos folder: only a bare, known name
-    // whose extension matches the type ever gets that far. Every media row
-    // has a file name (NOT NULL; a missing one is left to SQLite to reject).
-    // A row without a type column gets the default, 'photo'; an unknown type
-    // is left to the CHECK.
-    const type = has(row, 'type') ? row.type : 'photo'
-    if (has(row, 'file_name') && !isSafeMediaFileName(row.file_name, isMediaType(type) ? type : undefined)) {
-      throw damaged('a photo has an invalid file name')
-    }
-    if (has(row, 'taken_at') && row.taken_at !== null && !isIsoUtc(row.taken_at)) {
-      throw damaged('a photo has an invalid date')
-    }
-    if (typeof row.caption === 'string' && row.caption.length > MAX_CAPTION_CHARS) {
-      throw damaged(`a photo caption is longer than ${MAX_CAPTION_CHARS} characters`)
-    }
-  }
-  // A source link must meet the schema's rule (http:// or https://, at most
-  // MAX_SOURCE_URL_CHARS), checked here so the message is clear. It is not
-  // free text, so a NUL in it refuses the backup (checkType) rather than being
-  // stripped. The stricter app rule (no spaces or credentials) is not applied:
-  // every row the database accepted must back up and restore.
-  if (table === 'recipes' && has(row, 'source_url') && row.source_url !== null) {
-    if (typeof row.source_url === 'string' && row.source_url.length > MAX_SOURCE_URL_CHARS) {
-      throw damaged(`a recipe source link is longer than ${MAX_SOURCE_URL_CHARS} characters`)
-    }
-    if (!isStorableSourceUrl(row.source_url)) throw damaged('a recipe has an invalid source link')
-  }
-  if (table === 'tasks') {
-    // Schema v9. The SQL CHECKs only test the shape (a date GLOB admits
-    // 2026-13-45); these give a clear message and refuse impossible values.
-    for (const col of ['due_date', 'end_date'] as const) {
-      if (has(row, col) && row[col] !== null && !isDateKey(row[col])) throw damaged(`a task has an invalid ${col === 'due_date' ? 'due date' : 'end date'}`)
-    }
-    if (has(row, 'due_time') && row.due_time !== null && parseHHmm(row.due_time) === null) throw damaged('a task has an invalid due time')
-    if (has(row, 'time_block') && row.time_block !== null && !isTimeBlock(row.time_block)) throw damaged('a task has an unknown time of day')
-    if (has(row, 'repeat_mode') && row.repeat_mode !== 'schedule' && row.repeat_mode !== 'completion') {
-      throw damaged('a task has an unknown repeat mode')
-    }
-    if (has(row, 'schedule_from') && row.schedule_from !== null && !isIsoUtc(row.schedule_from)) throw damaged('a task has an invalid schedule start')
-    // The SQL CHECKs refuse these too, with a message that names no task.
-    if (has(row, 'repeat_mode') && row.repeat_mode === 'completion') {
-      const n = has(row, 'repeat_every_days') ? row.repeat_every_days : null
-      if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > 365) {
-        throw damaged('a task that repeats after it is done has no number of days between 1 and 365')
-      }
-    }
-    if (has(row, 'repeat_every_days') && row.repeat_every_days !== null) {
-      const n = row.repeat_every_days
-      if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > 365) throw damaged('a task repeats every number of days outside 1 to 365')
-    }
-    if (has(row, 'due_date') && has(row, 'end_date') && typeof row.due_date === 'string' && typeof row.end_date === 'string' && row.end_date < row.due_date) {
-      throw damaged('a task ends before it starts')
-    }
-  }
-  if (table === 'task_completions' && has(row, 'status') && row.status !== 'done' && row.status !== 'skipped') {
-    throw damaged('a completion has an unknown status')
-  }
-  if (table === 'task_completions' && has(row, 'status') && row.status === 'skipped' && has(row, 'stars_earned') && row.stars_earned !== 0) {
-    throw damaged('a skipped completion earned stars')
-  }
-  if (table === 'ics_subscriptions') {
-    // The schema CHECKs these too; the checks here give a plain message. The
-    // address is never put into a message.
-    if (has(row, 'url') && !isStorableFeedUrl(row.url)) throw damaged('a calendar subscription has an invalid address')
-    if (has(row, 'name') && (typeof row.name !== 'string' || row.name.length < 1 || row.name.length > 100)) {
-      throw damaged('a calendar subscription has an invalid name')
-    }
-    if (has(row, 'color') && (typeof row.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(row.color))) {
-      throw damaged('a calendar subscription has an invalid colour')
-    }
-    if (has(row, 'member_ids') && row.member_ids !== null) {
-      let list: unknown
-      try {
-        list = JSON.parse(row.member_ids as string)
-      } catch {
-        list = null
-      }
-      if (!Array.isArray(list) || list.length > 100 || !list.every((x) => typeof x === 'string' && x.length > 0 && x.length <= 100)) {
-        throw damaged('a calendar subscription has invalid members')
-      }
-    }
-  }
-  if (table === 'lists' && has(row, 'list_type') && !isListType(row.list_type)) {
-    throw damaged('a list has an unknown type')
-  }
-  if (table === 'households' && has(row, 'timezone')) {
-    try {
-      assertTimeZone(row.timezone)
-    } catch {
-      throw damaged('the household timezone is not a valid timezone')
-    }
-  }
-  if (table === 'events') {
-    const r = row.reminder_minutes
-    if (typeof r === 'number' && (r < 0 || r > MAX_REMINDER_MINUTES)) {
-      throw damaged('an event has an out-of-range reminder')
-    }
-    if (has(row, 'exdates') && row.exdates !== null) {
-      let list: unknown
-      try {
-        list = JSON.parse(row.exdates as string)
-      } catch {
-        throw damaged('an event has unreadable excluded dates')
-      }
-      if (!Array.isArray(list) || !list.every((x) => isWallClock(x))) {
-        throw damaged('an event has invalid excluded dates')
-      }
-    }
-  }
-}
+const damaged = (what: string) => new BackupError(`This backup is damaged: ${what}.`, what)
 
 function upgradeTables(from: number, tables: Record<string, unknown>): Record<string, unknown> {
   let out = tables
@@ -956,6 +771,10 @@ async function insertRows(t: Driver, table: BackupTable | 'kv', rows: readonly B
 const upsertKv = (t: Driver, key: string, value: string) =>
   t.run('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', [key, value])
 
+/** Why importBackup refuses while household sync is on (docs/specs/household-sync.md 12.2). */
+export const RESTORE_WHILE_SYNC_MESSAGE =
+  'Turn off household sharing on this device first. A restore would replace the household on every device that shares it.'
+
 export interface ImportResult {
   counts: BackupCounts
   /** Free-text values restored with a NUL character stripped (see FREE_TEXT_COLUMNS). */
@@ -971,6 +790,8 @@ export interface ImportResult {
 /**
  * Replace ALL backed-up data with a backup. Works on a fresh install too (no
  * household yet): the backup always carries the household and its members.
+ * Refused (BackupError, nothing changed) while household sync is on: kv
+ * sync.enabled is checked inside the transaction.
  *
  * Pass the ValidatedBackup from validateBackup (not re-validated) or raw input
  * (validated first). Then in ONE transaction: deletes every backed-up row in
@@ -987,6 +808,12 @@ export async function importBackup(d: Driver, input: ValidatedBackup | unknown):
       : await validateBackup(d, input)
 
   await d.tx(async (t) => {
+    // Household sync (docs/specs/household-sync.md 12.2): with sync on, a
+    // restore would replace the household on every device, possibly with an
+    // old backup. Checked inside the transaction, not only by the screen.
+    const sync = await t.get<{ value: string | null }>('SELECT value FROM kv WHERE key = ?', [KV_KEYS.syncEnabled])
+    if (sync?.value === '1') throw new BackupError(RESTORE_WHILE_SYNC_MESSAGE)
+
     // Checked at COMMIT instead of per statement: rows inside a table (events
     // series and their exceptions) may come in any order. Reset by SQLite at
     // the end of the transaction.

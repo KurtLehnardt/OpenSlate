@@ -1,0 +1,154 @@
+/**
+ * When a sync cycle runs (docs/specs/household-sync.md 8.8), and the gate that
+ * makes "sync off" mean "no call" (G1).
+ *
+ * Nothing runs unless kv sync.enabled is '1' on this device: every trigger
+ * (app start, return to the foreground, a local write, the timer) reads it
+ * first, so with sync off the engine, and therefore the transport, is never
+ * called. While the upload marker exists, a run resumes the upload instead of
+ * a cycle (the engine's run()). A run never starts while a backup, restore,
+ * erase, join or photo import holds its lock.
+ *
+ * Phase 1: nothing in the app creates a scheduler yet. Phase 3 binds it to the
+ * app state, the db bus and the screensaver in components/sync/syncRuntime.ts.
+ */
+import { currentBackupJob } from '../backup/busy'
+import type { Driver } from '../db/driver'
+import { isImportLockHeld } from '../photo-import-lock'
+import type { CycleResult } from './engine'
+import { isSyncEnabled } from './state'
+
+/** The app's locks a run waits for: a backup, restore, erase or join (lib/backup/busy.ts), or a photo import. */
+export const appLocksHeld = (): boolean => currentBackupJob() !== null || isImportLockHeld()
+
+/** About 3 seconds after a local write (debounced). */
+export const LOCAL_WRITE_DELAY_MS = 3_000
+/** Every 60 seconds in the foreground. */
+export const FOREGROUND_INTERVAL_MS = 60_000
+/** Every 5 minutes while the screensaver or sleep mode is on. */
+export const DIMMED_INTERVAL_MS = 5 * 60_000
+/** Retries back off exponentially up to this. */
+export const MAX_BACKOFF_MS = 15 * 60_000
+
+export interface SchedulerDeps {
+  db: Driver
+  /** The engine's run(): the upload while its marker exists, otherwise a cycle. */
+  run: () => Promise<CycleResult>
+  /** True while a backup, restore, erase, join or photo import holds its lock. */
+  isBlocked: () => boolean
+  setTimer?: (fn: () => void, ms: number) => unknown
+  clearTimer?: (handle: unknown) => void
+  /** Reports an unexpected failure of a run (a bug); the scheduler keeps going. */
+  onError?: (err: unknown) => void
+}
+
+export interface SyncScheduler {
+  /** App start. */
+  start(): void
+  /** The app returned to the foreground. */
+  foreground(): void
+  /** The app went to the background: no timer runs. */
+  background(): void
+  /** A local write (the db bus): a run about 3 seconds later. */
+  localWrite(): void
+  /** The screensaver or sleep mode: the timer slows down. */
+  setDimmed(dimmed: boolean): void
+  /** Stop every timer for good. */
+  stop(): void
+  /** Run now (Sync now); resolves with what the run did, or null when nothing ran. */
+  runNow(): Promise<CycleResult | null>
+}
+
+export function createSyncScheduler(deps: SchedulerDeps): SyncScheduler {
+  const setTimer = deps.setTimer ?? ((fn, ms) => setTimeout(fn, ms))
+  const clearTimer = deps.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>))
+  let timer: unknown = null
+  let foreground = false
+  let dimmed = false
+  let stopped = false
+  let running: Promise<CycleResult | null> | null = null
+  let again = false
+  let failures = 0
+
+  const schedule = (ms: number) => {
+    if (stopped) return
+    if (timer !== null) clearTimer(timer)
+    timer = setTimer(() => {
+      timer = null
+      void runNow()
+    }, ms)
+  }
+
+  const interval = () => (dimmed ? DIMMED_INTERVAL_MS : FOREGROUND_INTERVAL_MS)
+
+  const nextDelay = (result: CycleResult | null): number => {
+    if (result && result.kind === 'error') {
+      failures++
+      const backoff = Math.min(MAX_BACKOFF_MS, 5_000 * 2 ** Math.min(failures - 1, 10))
+      return Math.max(backoff, (result.retryAfterSeconds ?? 0) * 1000)
+    }
+    failures = 0
+    return interval()
+  }
+
+  async function runOnce(): Promise<CycleResult | null> {
+    // G1: sync off means no call. Read on every run, never cached.
+    if (!(await isSyncEnabled(deps.db))) return null
+    if (deps.isBlocked()) return null
+    return deps.run()
+  }
+
+  function runNow(): Promise<CycleResult | null> {
+    if (stopped) return Promise.resolve(null)
+    if (running) {
+      again = true
+      return running
+    }
+    running = (async () => {
+      let result: CycleResult | null = null
+      try {
+        do {
+          again = false
+          result = await runOnce()
+        } while (again && !stopped)
+      } catch (err) {
+        deps.onError?.(err)
+        result = { kind: 'error', code: 'internal' }
+      } finally {
+        running = null
+      }
+      if (foreground && !stopped && result !== null && result.kind !== 'off' && result.kind !== 'turned_off') schedule(nextDelay(result))
+      else if (foreground && !stopped && result === null) schedule(interval())
+      return result
+    })()
+    return running
+  }
+
+  return {
+    start() {
+      foreground = true
+      void runNow()
+    },
+    foreground() {
+      foreground = true
+      void runNow()
+    },
+    background() {
+      foreground = false
+      if (timer !== null) clearTimer(timer)
+      timer = null
+    },
+    localWrite() {
+      if (foreground) schedule(LOCAL_WRITE_DELAY_MS)
+    },
+    setDimmed(next: boolean) {
+      dimmed = next
+    },
+    stop() {
+      stopped = true
+      if (timer !== null) clearTimer(timer)
+      timer = null
+    },
+    runNow,
+  }
+}

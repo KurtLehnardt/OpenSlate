@@ -733,3 +733,92 @@ describe('the Open-Meteo network allowance', () => {
     expect(scanKroger({ ...tree, 'lib/weather/client.ts': "const o = 'https://api.kroger.com'" }).join('\n')).toContain('lib/weather/client.ts')
   })
 })
+
+/**
+ * The household sync engine (docs/specs/household-sync.md, phase 1: dormant).
+ *
+ * lib/sync is pure TypeScript over a database driver and an injected
+ * transport. In phase 1 nothing in the app uses it, so sync stays off and no
+ * CloudKit call can happen; phases 2 and 3 add the one native module, its one
+ * transport file and the one runtime, each with its own allowance here.
+ *   - no app file (anything outside lib/sync, test files apart) imports lib/sync,
+ *     by any import form the file's other rules read (IMPORT_RE: static,
+ *     re-export, side effect, dynamic, require), resolved against the tree;
+ *   - nothing under lib/sync calls fetch, globalThis.fetch or imports expo/fetch (rule 4).
+ */
+
+/** Whether a relative import from `file` lands in lib/sync (a file that exists there, or a path into it). */
+function importsSync(files: Files, file: string, spec: string): boolean {
+  if (!spec.startsWith('.')) return false
+  const target = resolveInTree(files, file, spec)
+  if (target !== null && target !== spec) return target.startsWith('lib/sync/')
+  // Not in the tree (or outside the app root): judge by the path itself.
+  const parts: string[] = []
+  for (const part of [...file.split('/').slice(0, -1), ...spec.split('/')]) {
+    if (part === '.' || part === '') continue
+    if (part === '..') parts.pop()
+    else parts.push(part)
+  }
+  return parts.join('/') === 'lib/sync' || parts.join('/').startsWith('lib/sync/')
+}
+
+/** Every phase-1 household sync rule broken in the given source files. Empty means clean. */
+export function scanSync(files: Files): string[] {
+  const problems: string[] = []
+  for (const [file, raw] of Object.entries(files)) {
+    if (/\.test\.(ts|tsx)$/.test(file)) continue
+    const text = stripComments(raw)
+    const inSync = file.startsWith('lib/sync/')
+    if (!inSync && specsOf(text).some((spec) => importsSync(files, file, spec))) {
+      problems.push(`${file} imports lib/sync; nothing in the app may use the sync engine yet (phase 1)`)
+    }
+    if (inSync && ANY_FETCH.test(text)) problems.push(`${file} calls fetch or imports expo/fetch; the sync engine reaches iCloud only through its transport`)
+  }
+  return problems
+}
+
+describe('the household sync engine (phase 1: dormant, no network)', () => {
+  const tree = loadTree()
+
+  it('finds the engine files it is supposed to guard', () => {
+    for (const f of ['lib/sync/engine.ts', 'lib/sync/apply.ts', 'lib/sync/scheduler.ts', 'lib/sync/testing/fake-cloudkit.ts']) expect(Object.keys(tree)).toContain(f)
+  })
+
+  it('passes on the clean tree: no app code imports lib/sync, nothing in lib/sync calls fetch', () => {
+    expect(scanSync(tree)).toEqual([])
+  })
+
+  describe('mutation tests', () => {
+    const withFile = (path: string, text: string): Files => ({ ...tree, [path]: text })
+
+    it.each([
+      ['app/settings/sharing.tsx', "import { SyncEngine } from '../../lib/sync/engine'"],
+      ['components/sync/syncRuntime.ts', "export { createSyncScheduler } from '../../lib/sync/scheduler'"],
+      ['hooks/useSync.ts', "const s = await import('../lib/sync/state')"],
+      ['app/_layout.tsx', "const e = require('../lib/sync/engine')"],
+      ['lib/db/backup2.ts', "import { turnOffSync } from '../sync/state'"],
+      // A side-effect import, a re-export of everything, the folder's index, and a file that is not there yet.
+      ['app/side.tsx', "import '../lib/sync/engine'"],
+      ['hooks/all.ts', "export * from '../lib/sync/state'"],
+      ['components/x/y.ts', "import * as sync from '../../lib/sync'"],
+      ['lib/z.ts', "import { x } from './sync/not-written-yet'"],
+      ['lib/sync/engine.ts', "const r = await fetch('https://example.com')"],
+      ['lib/sync/x.ts', 'const r = await globalThis.fetch(u)'],
+      ['lib/sync/testing/y.ts', "import { fetch } from 'expo/fetch'"],
+    ])('fails when %s breaks the rules', (path, text) => {
+      expect(scanSync(withFile(path, text)).join('\n')).toContain(path)
+    })
+
+    it('allows lib/sync its own imports, comments and test files', () => {
+      expect(scanSync(withFile('lib/sync/z.ts', "import { applyBatch } from './apply'\nimport { SYNCED_TABLES } from '../db/migrations'"))).toEqual([])
+      expect(scanSync(withFile('app/x.tsx', "// import { SyncEngine } from '../lib/sync/engine'\nconst s = 'form-sync'"))).toEqual([])
+      expect(scanSync(withFile('lib/form-sync-x.ts', "import { x } from './form-sync'"))).toEqual([])
+      expect(scanSync(withFile('app/y.test.ts', "import { SyncEngine } from '../lib/sync/engine'"))).toEqual([])
+    })
+  })
+
+  it('does not widen the Kroger or weather rules', () => {
+    expect(scanKroger({ ...tree, 'lib/sync/x.ts': "const o = 'https://api.kroger.com'" }).join('\n')).toContain('lib/sync/x.ts')
+    expect(scanWeather({ ...tree, 'lib/sync/x.ts': "const o = 'https://api.open-meteo.com'" }).join('\n')).toContain('lib/sync/x.ts')
+  })
+})

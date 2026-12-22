@@ -6,8 +6,13 @@
  * screens read it to disable their buttons, and the launch file sweep
  * (lib/backup/orphan-files) leaves the cache and staging folders alone while
  * it is held.
+ *
+ * 'join' is joining a household through the sync engine (lib/sync/engine.ts
+ * join, docs/specs/household-sync.md 12.4). It holds this lock from its
+ * pre-flight to its commit, so a backup, a restore or Erase all data cannot
+ * start meanwhile (they say "Please wait"), and no sync cycle starts.
  */
-export type BackupJob = 'backup' | 'restore' | 'erase'
+export type BackupJob = 'backup' | 'restore' | 'erase' | 'join'
 
 let current: BackupJob | null = null
 const listeners = new Set<() => void>()
@@ -51,6 +56,7 @@ export function subscribeBackupJob(listener: () => void): () => void {
 export const BACKUP_BUSY_TITLE = 'Please wait'
 
 export function backupBusyMessage(job: BackupJob): string {
-  const what = job === 'backup' ? 'A backup' : job === 'restore' ? 'A restore' : 'Erase all data'
+  const what =
+    job === 'backup' ? 'A backup' : job === 'restore' ? 'A restore' : job === 'join' ? 'Joining a household' : 'Erase all data'
   return `${what} is still running. Try again when it has finished.`
 }

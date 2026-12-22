@@ -1,0 +1,182 @@
+/**
+ * The transport seam of household sync (docs/specs/household-sync.md 4 and
+ * 4.2). The engine (./engine.ts) only talks to SyncTransport. Phase 2 adds
+ * cloudkit-transport.ts over the native module; tests use the in-memory
+ * FakeCloudKit (./testing/fake-cloudkit.ts) with the same semantics.
+ *
+ * Nothing here calls the network: these are types and one error class.
+ */
+
+/** The one record zone a household lives in. */
+export const ZONE_NAME = 'household'
+
+/** The owner's private database, or a participant's shared database. */
+export type Scope = 'private' | 'shared'
+
+/** A record zone: its name and the CloudKit user record name of its owner. */
+export interface ZoneRef {
+  zoneName: string
+  ownerName: string
+}
+
+export type AccountStatus = 'available' | 'noAccount' | 'restricted' | 'temporarilyUnavailable' | 'unknown'
+
+/** The record types of protocol version 1 (4.1), fixed for the life of the protocol. */
+export const RECORD_TYPES = { row: 'Row', file: 'File', meta: 'Meta', share: 'cloudkit.share' } as const
+
+/** The plain fields of a `Row` record (4.1). `data` is the row as JSON and is sent in encryptedValues. */
+export interface RowFields {
+  /** Table name. */
+  t: string
+  /** Row id. */
+  rid: string
+  /** The sync shape version of the build that wrote it (8.7), not SCHEMA_VERSION. */
+  shape: number
+  /** '<ISO-8601 UTC ms>|<device_id>' (8.3). */
+  stamp: string
+  /** The raw SQLite row as JSON, as backups store it. */
+  data: string
+}
+
+/** The fields of the `Meta` record (4.1). */
+export interface MetaFields {
+  /** Sync protocol version; starts at 1. */
+  proto: number
+  householdId: string
+  /** 1 once the first upload or a Replace has finished (8.1 step 6). */
+  ready: 0 | 1
+  /** device_id of the device running that upload. */
+  uploader: string
+  /** ISO-8601 UTC: when the uploader last showed it is still uploading. */
+  heartbeatAt: string
+}
+
+/** A record as the transport returns it (the native module's NativeRecord, decoded). */
+export interface RemoteRecord {
+  name: string
+  type: string
+  /** recordChangeTag as a plain string. */
+  changeTag: string
+  /** Encoded system fields, opaque to JavaScript; sent with the next save. */
+  systemFields: string
+  fields: Record<string, string | number | null>
+}
+
+/**
+ * One item of an atomic batch. Order matters: the transport halves a batch in
+ * order (limitExceeded), so a deletion placed ahead of a save stays ahead of
+ * it. Items with the same `group` are never split across halves.
+ */
+export type BatchOp =
+  | { kind: 'save'; name: string; fields: RowFields; systemFields: string | null; group?: string }
+  | { kind: 'delete'; name: string; group?: string }
+
+export interface SavedRecord {
+  name: string
+  changeTag: string
+  systemFields: string
+}
+
+export interface FailedRecord {
+  name: string
+  code: string
+  retryAfterSeconds?: number
+}
+
+/**
+ * The result of one atomic batch (4.2). On failure, `saved` and `deleted` list
+ * what halves sent before the failing one saved (limitExceeded halving), which
+ * the engine acknowledges; nothing of the failing half was saved.
+ */
+export type ModifyResult =
+  | { ok: true; saved: SavedRecord[]; deleted: string[] }
+  | {
+      ok: false
+      saved: SavedRecord[]
+      deleted: string[]
+      /** serverRecordChanged, with the server's record. */
+      conflicts: { name: string; server: RemoteRecord }[]
+      /** A save answered unknownItem: the record was deleted meanwhile. */
+      gone: string[]
+      failed: FailedRecord[]
+    }
+
+export interface ZoneChanges {
+  records: RemoteRecord[]
+  deleted: string[]
+  token: string
+  moreComing: boolean
+}
+
+export interface DatabaseChanges {
+  changed: ZoneRef[]
+  deleted: ZoneRef[]
+  purged: ZoneRef[]
+  token: string
+}
+
+export type CreateMetaResult = { created: true; systemFields: string } | { created: false; server: RemoteRecord }
+export type SaveMetaResult = { ok: true; systemFields: string } | { ok: false; server: RemoteRecord }
+
+/**
+ * What the engine needs from CloudKit, bound to one database: the device's
+ * private database (the owner, and devices on the owner's Apple ID) or its
+ * shared database (a participant).
+ */
+export interface SyncTransport {
+  readonly scope: Scope
+  accountStatus(): Promise<AccountStatus>
+  findZones(): Promise<{ private: ZoneRef[]; shared: ZoneRef[] }>
+  createZone(name: string): Promise<ZoneRef>
+  deleteZone(zone: ZoneRef): Promise<void>
+  /** The database change feed since `token` (8.2 step 1): deleted and purged zones. */
+  fetchDatabaseChanges(token: string | null): Promise<DatabaseChanges>
+  /** One page of the zone change feed since `token` (null: the whole zone). */
+  fetchChanges(zone: ZoneRef, token: string | null, pageSize: number): Promise<ZoneChanges>
+  /** One atomic batch, saved whole or not at all (halved on limitExceeded, 4.2). Saves use ifServerRecordUnchanged. */
+  modifyAtomic(zone: ZoneRef, ops: readonly BatchOp[]): Promise<ModifyResult>
+  /** Saves Meta with no system fields, so it fails if a Meta already exists (7.2). */
+  createMeta(zone: ZoneRef, meta: MetaFields): Promise<CreateMetaResult>
+  fetchMeta(zone: ZoneRef): Promise<RemoteRecord | null>
+  /** ifServerRecordUnchanged: a heartbeat, ready = 1, or a Replace claiming the upload. */
+  saveMeta(zone: ZoneRef, meta: MetaFields, systemFields: string): Promise<SaveMetaResult>
+}
+
+/** Codes a whole transport call can fail with (CloudKit's CKError names). */
+export type SyncErrorCode =
+  | 'networkUnavailable'
+  | 'changeTokenExpired'
+  | 'zoneNotFound'
+  | 'userDeletedZone'
+  | 'notAuthenticated'
+  | 'accountChanged'
+  | 'quotaExceeded'
+  | 'permissionFailure'
+  | 'participantMayNeedVerification'
+  | 'requestRateLimited'
+  | 'zoneBusy'
+  | 'serviceUnavailable'
+  | 'internalError'
+
+/** A failed transport call. */
+export class SyncTransportError extends Error {
+  readonly code: SyncErrorCode
+  readonly retryAfterSeconds: number | undefined
+  constructor(code: SyncErrorCode, message?: string, retryAfterSeconds?: number) {
+    super(message ?? code)
+    this.name = 'SyncTransportError'
+    this.code = code
+    this.retryAfterSeconds = retryAfterSeconds
+  }
+}
+
+/** Per-record codes that cannot succeed on a retry: the record is held back (8.1 step 3). */
+export const PERMANENT_RECORD_CODES: ReadonlySet<string> = new Set([
+  'invalidArguments',
+  'constraintViolation',
+  'limitExceeded',
+  'assetFileNotFound',
+])
+
+/** Codes that only say "not now": the cycle waits at least retryAfterSeconds. */
+export const RETRYABLE_CODES: ReadonlySet<string> = new Set(['requestRateLimited', 'zoneBusy', 'serviceUnavailable', 'networkUnavailable', 'internalError'])

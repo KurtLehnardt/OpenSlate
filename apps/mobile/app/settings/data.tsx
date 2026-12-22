@@ -35,7 +35,8 @@ import { logError } from '../../lib/logger'
 import { resetKrogerClient, sendGuard } from '../../components/grocery/krogerRuntime'
 import { HOME_PATH, ONBOARDING_PATH } from '../../lib/shell/route'
 
-type Busy = null | 'backup' | 'restore' | 'erase'
+// 'join' (household sync) holds the same lock: every button is disabled, with no spinner of its own.
+type Busy = null | 'backup' | 'restore' | 'erase' | 'join'
 
 /**
  * Backup & Restore. "Back up now" is open to every profile (it changes
