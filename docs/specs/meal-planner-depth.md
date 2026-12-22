@@ -1,6 +1,6 @@
 # Meal planner depth: several dishes, repeating meals, meal categories, meals for some members
 
-Status: design for review. Refs #252. Part of #191 (Skylight parity). Related: #244 and `docs/specs/household-sync.md` (household sync), #279 (sync phase 3), #281 (sync phase 5). No code changes in this document; the build plan in section 12 is split into small pull requests that each merge on their own.
+Status: design for review, revision 2 (after the round-1 review of #304 and the owner's answers, recorded in section 13). Refs #252. Part of #191 (Skylight parity). Related: #244 and `docs/specs/household-sync.md` (household sync), #279 (sync phase 3), #281 (sync phase 5). No code changes in this document; the build plan in section 12 is split into small pull requests that each merge on their own.
 
 ## 1. Problem
 
@@ -12,7 +12,7 @@ Today the schema forbids the first, the app has no concept of the second or thir
 
 Source: [Using the Meal Planner](https://skylight.zendesk.com/hc/en-us/articles/44739809442587-Using-the-Meal-Planner) (cited by #252, read on 2026-12-22).
 
-- Up to four meal categories, Breakfast, Lunch, Dinner and Snack by default. Each can be renamed (and given a colour) with a pencil icon, and shown or hidden from the Filter menu.
+- Up to four meal categories, Breakfast, Lunch, Dinner and Snack by default. Each can be renamed and given a colour with a pencil icon, and shown or hidden from the Filter menu.
 - "Meals can contain multiple menu items." An item can come from the recipe box or be a new entry.
 - An item can repeat: the person chooses how often and when the repeat stops.
 - A meal made from a recipe can be assigned to one or more profiles "to assign this meal to only those Profiles".
@@ -25,17 +25,19 @@ The article does not say whether categories can be reordered, which repeat frequ
 In scope:
 
 - Several dishes per meal, in an order the family chooses, each a typed name or a recipe.
-- Repeating meals: every day, or every 1 to 4 weeks on chosen weekdays, with an optional end date, and "this day only" or "this and future days" when one is changed.
-- Rename and hide each of the four meal categories.
-- Meals for some members only, with a member filter on the planner (optional; last in the build plan, but its column ships with the schema so it never needs a second sync shape change).
-- A way to edit and remove a planned meal from the grid. Today there is none: tapping a typed meal does nothing, tapping a recipe meal opens the recipe, and `useRemoveMeal` (`apps/mobile/hooks/mutations/useMealMutations.ts`) is not called from anywhere.
+- Repeating meals: every day, or every 1 to 4 weeks on chosen weekdays, with an optional end date, and "this day only" or "this and future days" when one is changed. Repeats show on the calendar (phase 7).
+- Rename, hide and colour each of the four meal categories, with a palette of four category colours in the theme tokens (section 10.7).
+- Meals for some members only, with a member filter on the planner (optional; late in the build plan, but its column ships with the schema so it never needs a second sync shape change).
+- Diet warnings (#173) for every linked dish and every repeat, not only the first dish.
+- A way to edit, rename and remove a planned meal from the grid. Today there is none: tapping a typed meal does nothing, tapping a recipe meal opens the recipe, and `useRemoveMeal` (`apps/mobile/hooks/mutations/useMealMutations.ts`) is not called from anywhere.
 - Schema v11, backup format 11 and sync shape 2.
 
 Non-goals:
 
-- More than four categories, reordering categories and category colours. Four fixed keys keep the schema and the sync shape as they are (section 5.2); colours would need a palette decision under the theme-token rule (`apps/mobile/theme/no-color-literals.test.ts`).
+- More than four categories, and reordering categories. Four fixed keys keep the schema and the sync shape as they are (section 5.2).
 - Plan my week proposing sides. The planner (`packages/shared/src/meal-planner`) keeps proposing one recipe per slot.
 - Monthly or yearly repeats. The repeat is stored as an `RRULE:` line, so they can come later by relaxing a validator, with no migration (section 5.3).
+- A per-dish merge of concurrent edits. Last write wins on a meal's dishes, for good (section 7.6).
 - Per-dish members and per-member quantities on the shopping list.
 - The web app (section 11).
 
@@ -46,12 +48,15 @@ Non-goals:
 | `apps/mobile/lib/db/migrations.ts`, v1 | `meals` has `UNIQUE (household_id, date, meal_type)` and `CHECK (meal_type IN ('breakfast', 'lunch', 'dinner', 'snack'))`. |
 | `apps/mobile/lib/db/migrations.ts`, v2 | `events.meal_id REFERENCES meals(id) ON DELETE CASCADE`, the partial unique index `events_meal`, and CHECK `events_meal_single`: a meal has at most one linked event and that event never recurs. |
 | `apps/mobile/lib/db/repos/meals.ts` | `upsertSlot` writes with `ON CONFLICT (household_id, date, meal_type)`, so planning a slot again replaces its meal. |
-| `apps/mobile/lib/db/repos/events.ts` | `upsertForMeal` links one event per meal and only ever updates its title, so times the person edited survive a replan. |
+| `apps/mobile/lib/db/repos/events.ts` | `upsertForMeal` inserts the linked event when there is none, and otherwise updates only its title, so times the person edited survive a replan. |
+| `apps/mobile/lib/meal-plan/apply.ts`, `hooks/mutations/useMealMutations.ts` | Only Plan my week's apply creates meal events, and only when its "Add to calendar" option is on (from `meal_plan.add_to_calendar`, `lib/meal-plan/review.ts`). A meal planned by hand with the picker (`usePlanMeal`) gets no event. Apply leaves the event of an unchanged meal alone, so a title edited on the calendar survives. |
 | `apps/mobile/lib/meal-event-time.ts` | `MEAL_SLOTS`, `DEFAULT_MEAL_TIMES`, `mealEventTitle` (a blank title becomes the capitalised slot key). |
 | `apps/mobile/app/(tabs)/meals/index.tsx`, `components/meals/MealCell.tsx` | `MEAL_TYPES` hard-coded, headers made by capitalising the key, `getMeal(date, type)` finds one meal per cell. |
-| `apps/mobile/lib/meal-plan/apply.ts`, `hooks/useMealPlanReview.ts` | Plan my week keys existing meals by slot and writes with `upsertSlot`. |
+| `apps/mobile/lib/meal-plan/diet-check.ts`, `app/(tabs)/meals/index.tsx`, `components/meals/MealCell.tsx` | Diet warnings (#173): `recipeDietProblem` checks a recipe against the household's restrictions. The grid computes problems keyed by meal id from the first dish's recipe only, the cell shows a badge and puts "Warning: <problem>" in its accessibility label, and the picker asks "Check this recipe" before planning a recipe with a problem. |
+| `apps/mobile/hooks/useMealPlanReview.ts`, `lib/meal-plan/review.ts` | Plan my week keys existing meals by slot with one recipe each. `fixedMeals` passes each existing slot's recipe as `alreadyPlanned`, and `pastMeals` passes meals before the range as `recentlyEaten`, which the planner's no-repeat window counts. |
+| `apps/mobile/lib/meal-plan/apply.ts` | Writes with `upsertSlot`; with "include existing meals" (`includeLocked`) it buys only each locked slot's `recipeId`. |
 | `apps/mobile/lib/meal-plan/week-groceries.ts`, `components/meals/AddWeekToListSheet.tsx` | The week's groceries come from each meal's `recipe_id`. |
-| `apps/mobile/lib/meal-plan/settings.ts` | `households.settings.meal_plan` holds `meal_times` and `slots` keyed by the four meal types. |
+| `apps/mobile/lib/meal-plan/settings.ts` | `households.settings.meal_plan` holds `meal_times` and `slots` keyed by the four meal types; an empty or invalid `slots` falls back to `['dinner']`. |
 | `apps/mobile/lib/sync/merge.ts` | `NATURAL_KEYS` has `meals (household_id, date, meal_type)` (fold `created_last`) and `events (meal_id)`; `CASCADE_CHILDREN.meals` is `events, event_members`. |
 
 The pantry is not tied to meals: the in-stock check and "Add missing to list" work per recipe (`lib/meal-plan/recipe-stock.ts`, `app/recipe/[id].tsx`), and the pantry repository never reads `meals`.
@@ -62,18 +67,20 @@ The schema change has one hard constraint that decides most of the choices below
 
 ### 5.1 Several dishes per meal
 
-| | A. One row per dish (rebuild `meals`, add `position`, key `(household_id, date, meal_type, position)`), as #252 suggests | B. A `meal_items` child table | C. The first dish stays in `meals.title` and `meals.recipe_id`; the others go in a JSON column `meals.extra_dishes` (recommended) |
+| | A. One row per dish (rebuild `meals`, add `position`, key `(household_id, date, meal_type, position)`), as #252 suggests | B. A `meal_items` child table | C. The first dish stays in `meals.title` and `meals.recipe_id`; the others go in a JSON column `meals.extra_dishes` of dish objects with ids (recommended) |
 | --- | --- | --- | --- |
-| Migration | Table rebuild with `fkOff` (the UNIQUE is an inline constraint). It would be the first shipped step to use `fkOff`, and `events.meal_id` references the table. | `CREATE TABLE` only. | `ADD COLUMN` with a constant default only. |
+| Migration | Table rebuild with `fkOff` (the UNIQUE is an inline constraint). It would be the first shipped step to use `fkOff`, and `events.meal_id` references the table. | `CREATE TABLE` only. | `ADD COLUMN` only (constant default or NULL). |
 | Existing meals | Each row becomes position 0. Lossless. | Unchanged, or back-filled as the first item (ids derived from the meal id). | Unchanged. Lossless by construction. |
-| Two devices add a dish to the same meal at once | Both take position 1: a natural-key collision, and the fold deletes one dish on every device. | Two rows, both kept. | Last write wins on the meal row: one dish is kept (section 7.6). |
-| Reordering dishes | Swapping positions is a key swap, the hardest case of the sync push (household-sync 8.1, #292). | Several row updates. | One row update. |
+| Two devices add a dish to the same meal at once | Both take position 1: a natural-key collision, and the fold deletes one dish on every device. | Two rows, both kept. | Last write wins on the meal row: one version of the dish list is kept (section 7.6). |
+| Reordering dishes | Swapping positions is a key swap, the hardest case of the sync push (household-sync 8.1, #292). | Several row updates. | One row update; dish ids stay stable keys. |
 | The slot | No row stands for the slot, so the linked event, members and repeats have nothing to hang on. | `meals` stays the slot. | `meals` stays the slot. |
 | Sync engine | Natural key changes; new swap and fold cases. | New cascade child of a natural-key table (`CASCADE_CHILDREN`, push ordering of its deletions, the losing meal's items in a fold). | None. |
 | Recipe link of a later dish | Foreign key. | Foreign key. | Not a foreign key: the recipes repository clears it on delete, and readers treat an unknown id as no link (5.6). |
 | An app build from before v11 | Sees one dish per row, and its `upsertSlot` conflict target no longer exists. | Sees the first dish only. | Sees the first dish only. |
 
-Recommendation: C. A meal's dishes are a short list that is always read and written with the meal, which is the reason `ics_subscriptions.member_ids` is a JSON column rather than a join table (`migrations.ts`, v8). C keeps the slot row, its natural key, its linked event and its fold exactly as they are, needs no rebuild, and makes a reorder atomic. Its cost, a lost dish when two people edit the same meal within one sync interval, is the same class of conflict household-sync 8.3 already accepts for every row ("renaming a chore on the phone while ticking it done on the iPad").
+Recommendation: C. A meal's dishes are a short list that is always read and written with the meal, which is the reason `ics_subscriptions.member_ids` is a JSON column rather than a join table (`migrations.ts`, v8). C keeps the slot row, its natural key, its linked event and its fold exactly as they are, needs no rebuild, and makes a reorder atomic.
+
+Its cost is permanent, and the owner accepted it (section 13): when two people edit the same meal's dishes within one sync interval, one version of the whole list is kept (household-sync 8.3, rule 4). No later fold can fix that: a fold resolves two rows on one natural key, while this is one row edited twice, and the change log keeps no earlier version to merge against. Each dish is still an object with an id generated by the repository (`{ "id", "title", "recipe_id" }`, section 5.5), so reordering has stable keys and a per-dish merge would stay possible if it were ever designed. It would need more than ids (removed dishes would need tombstones, a later shape change), so this plan does not count on it.
 
 ### 5.2 Meal categories
 
@@ -86,10 +93,10 @@ Recommendation: C. A meal's dishes are a short list that is always read and writ
 Recommendation: settings JSON, as #252 suggests. `households.settings.meal_plan.categories` holds an optional entry per key:
 
 ```json
-{ "meal_plan": { "categories": { "snack": { "name": "Dessert" }, "breakfast": { "hidden": true } } } }
+{ "meal_plan": { "categories": { "snack": { "name": "Dessert", "color": "raspberry" }, "breakfast": { "hidden": true } } } }
 ```
 
-A missing entry, name or flag means the default name ("Breakfast", "Lunch", "Dinner", "Snack") and shown. Reading is lenient and writing is strict, as for every other `meal_plan` key (`lib/meal-plan/settings.ts`): a name is trimmed, 1 to 24 characters, unique among the four (ignoring case), and at least one category stays shown. The order stays breakfast, lunch, dinner, snack. Older builds ignore the key, and `households.patchSettings` merges with `json_patch`, so an older build saving its meal settings keeps it.
+A missing entry, name, colour or flag means the default name ("Breakfast", "Lunch", "Dinner", "Snack"), the default colour (section 10.7) and shown. Reading is lenient and writing is strict, as for every other `meal_plan` key (`lib/meal-plan/settings.ts`): a name is trimmed, 1 to 24 characters, unique among the four (ignoring case); a colour is one of the four swatch keys, never a hex value (several categories may share one); at least one category stays shown. The order stays breakfast, lunch, dinner, snack. Older builds ignore the key, and `households.patchSettings` merges with `json_patch`, so an older build saving its meal settings keeps it.
 
 ### 5.3 Repeating meals
 
@@ -97,21 +104,44 @@ A missing entry, name or flag means the default name ("Breakfast", "Lunch", "Din
 | --- | --- | --- | --- |
 | Where the series lives | On a meals row, which holds its first slot through the natural key, so an override of the first day cannot exist. | A template row plus generated rows. | Its own row, which holds no slot. |
 | Linked calendar event | Would have to recur, which `events_meal_single` forbids; dropping that CHECK means rebuilding `events`, and the sync push relies on it (household-sync 8.1). | One ordinary event per occurrence. | None stored; a read-only calendar source shows the occurrences (section 8, phase 7). |
-| Sync | Override moves and series splits, the source of most sync fixes so far (#286, #288, #289). | Two devices generating the same occurrences: needs derived ids, and a device that generates a day another deleted brings it back unless every device prunes against the exceptions. Generated rows also fold against a meal the family planned in that slot, and `created_last` can delete the family's meal. | One plain row. No natural key, no generated rows. |
+| Sync | Override moves and series splits, the source of most sync fixes so far (#286, #288, #289). | Two devices generating the same occurrences: needs derived ids, and a device that generates a day another deleted brings it back unless every device prunes against the exceptions. Generated rows also fold against a meal the family planned in that slot, and `created_last` can delete the family's meal. | Plain rows. No natural key, no generated rows; a split writes one row (below). |
 | Readers | Every reader expands. | No reader changes. | The grid, the shopping list, Plan my week and the calendar source expand, through one pure function. |
 
-Recommendation: C. The rule is stored as an `RRULE:` line, the format tasks and events already use, so the series reuses `lib/event-repeat.ts` (build, parse, describe), the custom repeat editor of the task form (`lib/task-form-schedule.ts`) and the date-key expansion of `lib/task-schedule.ts` (`scheduleDays`: anchor day, rule and end date expanded with `rrule` in floating UTC through `lib/recurrence.ts`, so a daylight saving change can never move a day). That expansion becomes a shared helper for tasks and meal series. What C does not take from events is the override model: an exception is a skipped date, and a changed day is an ordinary meal in that slot.
+Recommendation: C. What C does not take from events is the override model: an exception is a skipped date, and a changed day is an ordinary meal in that slot.
 
-The rule subset accepted in v11: `FREQ=DAILY` (interval 1), or `FREQ=WEEKLY` with `INTERVAL` 1 to 4 and optional `BYDAY` (default: the start date's weekday). No `COUNT` and no `UNTIL`: the end is the `end_date` column, as for tasks (v9). The subset is enforced by the repository and the row validator, not by a CHECK, so a later build can accept more (a monthly repeat) without a migration; an older build then holds such a series in quarantine (household-sync 8.6), which is the designed behaviour.
+**The rule.** Stored as an `RRULE:` line, the format tasks and events already use, and built only through `buildCustomRule` (`lib/event-repeat.ts`). Accepted in v11:
+
+- `RRULE:FREQ=DAILY` (interval 1, no `BYDAY`);
+- `RRULE:FREQ=WEEKLY;INTERVAL=n;BYDAY=<days>;WKST=SU` with `n` from 1 to 4, `BYDAY` required (it always holds the start date's weekday, below), and `WKST=SU` required when `n` is above 1. `buildCustomRule` writes exactly this: it adds `WKST=SU` whenever weekdays are chosen and the interval is above 1, because the app's weeks start on Sunday and rrule's default is Monday, and the two disagree about which days share a week. `INTERVAL=1` is left out, as `buildCustomRule` leaves it out. The validator reads the parts as a set, so their order does not matter.
+
+No `COUNT` and no `UNTIL`: the end is the `end_date` column, as for tasks (v9). The subset is enforced by the repository and the row validator, not by a CHECK, so a later build can accept more (a monthly repeat) without a migration; an older build then holds such a series in quarantine (household-sync 8.6), which is the designed behaviour. Expansion reuses the date-key expansion of `lib/task-schedule.ts` (`scheduleDays`: anchor day, rule and end date expanded with `rrule` in floating UTC through `lib/recurrence.ts`, so a daylight saving change can never move a day), which becomes a shared helper for tasks and meal series.
+
+**Every series starts on an occurrence.** As for events (`repeatProblem` in `lib/event-repeat.ts`: "the start date has to fall on one of the chosen weekdays"), the editor shows the start date's weekday selected and does not let it be cleared, and the repository refuses a weekly rule whose `BYDAY` lacks the start date's weekday. So `start_date` is always the first occurrence, and a stop or a split can never leave a series whose days all lie before its start.
 
 **A slot shows its meal and every repeat that falls on it.** The day's meals row (if any) is listed first, then each series that occurs that day in that category and has not skipped it, oldest series first (`created_at`, then `id`). There is no shadowing rule. So a one-dish series ("salad every day") adds to whatever else is planned, which also covers Skylight's repeating menu items, and a whole-meal series ("taco night: tacos, rice, beans") fills the slot on its own.
 
+**Lineage: a split writes one row.** `meal_series.split_from` names the series a series was split off (a soft reference: no foreign key, and a name that matches no live series is ignored). A series' effective end is the earliest of:
+
+- its own `end_date`;
+- the day before the start of its first successor: a live series whose `split_from` is its id and that starts after it;
+- for a successor, the day before the start of its next sibling: a live series with the same `split_from` that starts after it (`start_date`, then `id`).
+
+This is a pure function of the rows, the same on every device. "This and future days" therefore inserts the successor and does not write the old series at all: there is no pair of rows that must change together, so no concurrent edit of the old series can undo the split or show both menus from the split day on.
+
+**Derived ids.** Two devices doing the same thing produce the same row, which then resolves as one row (household-sync 8.3) instead of two:
+
+- a successor split off series S on day D gets `uuidv5("split|" + S.id + "|" + D)`;
+- the series made from meal M ("make this meal repeat") gets `uuidv5("repeat|" + M.id)`.
+
+`uuidv5` is RFC 4122 version 5 under one fixed OpenSlate namespace, computed with `sha1` from `@noble/hashes/legacy` (`@noble/hashes` 1.8 is already a dependency); no new package. Every other new id is `generateId()`.
+
 Changing a repeat on day D:
 
-- **This day only.** D is added to `skip_dates`, and the edited dishes are written into D's meals row (created if the slot has none, appended as extra dishes if it has one), with the series' members.
-- **This and future days.** If D is the series' `start_date`, the series is updated in place. Otherwise the series is split: its `end_date` becomes D minus one day, and a new series starts on D with the edited content, the same rule and the skip dates from D on (the old series keeps the earlier ones). D is an occurrence, so a weekly rule keeps its phase.
-- **Skip this day** adds D to `skip_dates`. **Stop repeating from this day** sets `end_date` to D minus one day, or deletes the series when D is its start.
-- **Make a meal repeat.** Setting a repeat on a planned meal moves its dishes and members into a new series that starts on the meal's date, and deletes the meals row (its linked event goes with it, by cascade) in the same transaction.
+- **This day only.** Refused, before anything is written, when the day's meal plus the edited dishes would exceed 8 dishes ("Tuesday's dinner already has 7 dishes. Remove one first."). Otherwise D is added to `skip_dates` and the edited dishes are written into D's meals row: created when the slot has none (with the series' members), appended as extra dishes when it has one (the existing meal keeps its own members). If D's occurrence was on the calendar (section 8), the new or changed meals row gets its linked event, so the day does not drop off the calendar.
+- **This and future days.** If D is the series' `start_date`, the series is updated in place. Otherwise a successor is inserted with the derived id above, `split_from` = S, `start_date` = D, the edited content, the rule (with D's weekday kept in `BYDAY`), S's `end_date`, and the skip dates of S from D on. S is not written.
+- **Skip this day** adds D to `skip_dates`.
+- **Stop repeating from this day** sets `end_date` to D minus one day, or deletes the series when D is its start, and deletes its successors (and theirs) that start on or after D.
+- **Make a meal repeat.** The meal stays as it is, with its dishes, members and linked event: it is that day's meal. A series with the derived id above starts on the meal's date, with the meal's content and members, the meal's weekday forced into `BYDAY`, and that date in `skip_dates`, so the first day is not shown twice. Later days come from the series.
 
 ### 5.4 Meals for some members
 
@@ -126,15 +156,25 @@ Recommendation: `member_ids` on `meals` and on `meal_series`. Empty means the wh
 
 ### 5.5 The recommended model
 
-- `meals` stays the slot: one row per household, date and category, natural key unchanged. `title` and `recipe_id` are the first dish. New: `extra_dishes` (JSON array of `{ "title": string, "recipe_id": string or null }`, the dishes after the first, in order) and `member_ids` (JSON array of member ids).
-- `meal_series`, a new synced table: one row per repeating meal, with the same content columns as `meals` (`meal_type`, `title`, `recipe_id`, `extra_dishes`, `member_ids`) plus `recurrence`, `start_date`, `end_date` and `skip_dates`.
-- Categories in `households.settings.meal_plan.categories`; the four `meal_type` keys are the stable ids.
+- `meals` stays the slot: one row per household, date and category, natural key unchanged. `title` and `recipe_id` are the first dish. New:
+  - `extra_dishes`: JSON array of dish objects `{ "id": string, "title": string, "recipe_id": string or null }`, the dishes after the first, in order;
+  - `first_dish_id`: the first dish's id, NULL meaning the row's own `id` (every existing row, with no rewrite). When a dish moves to the front its id moves into this column, and the old first dish takes its id into `extra_dishes`, so every dish keeps one id through any reorder;
+  - `member_ids`: JSON array of member ids.
+- `meal_series`, a new synced table: one row per repeating meal, with the same content columns as `meals` (`meal_type`, `title`, `recipe_id`, `first_dish_id`, `extra_dishes`, `member_ids`) plus `recurrence`, `start_date`, `end_date`, `skip_dates` and `split_from`.
+- Categories (names, colours, hidden flags) in `households.settings.meal_plan.categories`; the four `meal_type` keys are the stable ids.
 
-### 5.6 Rules
+Dish ids are generated by the repository (`generateId()`) when a dish is added. Copying dishes from a series into a meal ("this day only") keeps their ids; they are unique within a meal, which is all a dish id must be.
 
-- At most 8 dishes per meal or series (`extra_dishes` at most 7). A dish title is trimmed, 1 to 200 characters, no control characters. The repository enforces both on every write; the row validator checks `extra_dishes` entries (it does not start checking the length of `meals.title`, so no existing backup is refused).
-- Removing the first dish promotes the second into `title` and `recipe_id`. Removing the last dish removes the meal.
-- `skip_dates`: sorted, unique `YYYY-MM-DD` keys, at most 400. The repository drops keys outside `[start_date, end_date]` when it writes.
+### 5.6 Rules and limits
+
+- At most 8 dishes per meal or series (`extra_dishes` at most 7). The repository enforces every limit on every write and refuses with a message; the row validator enforces the limits below on every row from a backup or another device. There is no legacy data in the new columns to protect, so the limits are strict from the start:
+  - a dish title: trimmed, 1 to 200 characters, no control characters;
+  - a dish id, `first_dish_id`, a `recipe_id` inside a dish, a member id and `split_from`: strings of 1 to 100 characters;
+  - dish ids unique within the meal, the first dish's id included;
+  - `member_ids` at most 100 entries; `skip_dates` at most 400 entries.
+  The validator does not start checking the length of `meals.title`, so no existing backup is refused.
+- Removing the first dish promotes the second into `title`, `recipe_id` and `first_dish_id`. Removing the last dish removes the meal.
+- `skip_dates`: sorted, unique `YYYY-MM-DD` keys. The repository drops keys outside `[start_date, end_date]` when it writes.
 - Recipe links: `meals.recipe_id` and `meal_series.recipe_id` are foreign keys with `ON DELETE SET NULL`. A link inside `extra_dishes` is not a foreign key, so `recipes.remove` clears matching ids in `meals.extra_dishes` and `meal_series.extra_dishes` in the same transaction (the writes are logged like any edit, so other devices receive them). Every reader treats an id that names no recipe as a dish without a link: a row from sync, a backup or an older build can still carry one.
 - Hidden categories hide, never delete: their meals and series stay in the database and come back when the category is shown again (section 10.4).
 - Days are household calendar days (`YYYY-MM-DD`, as `meals.date`); no time zone arithmetic is involved in expanding a series.
@@ -146,6 +186,7 @@ Recommendation: `member_ids` on `meals` and on `meal_series`. Empty means the wh
 ```sql
 ALTER TABLE meals ADD COLUMN extra_dishes TEXT NOT NULL DEFAULT '[]'
   CONSTRAINT meals_extra_dishes CHECK (CASE WHEN json_valid(extra_dishes) THEN json_type(extra_dishes) = 'array' ELSE 0 END);
+ALTER TABLE meals ADD COLUMN first_dish_id TEXT;
 ALTER TABLE meals ADD COLUMN member_ids TEXT NOT NULL DEFAULT '[]'
   CONSTRAINT meals_member_ids CHECK (CASE WHEN json_valid(member_ids) THEN json_type(member_ids) = 'array' ELSE 0 END);
 
@@ -155,54 +196,65 @@ CREATE TABLE meal_series (
   meal_type TEXT NOT NULL CHECK (meal_type IN ('breakfast', 'lunch', 'dinner', 'snack')),
   title TEXT NOT NULL,
   recipe_id TEXT REFERENCES recipes(id) ON DELETE SET NULL,
+  first_dish_id TEXT,
   extra_dishes TEXT NOT NULL DEFAULT '[]' CHECK (CASE WHEN json_valid(extra_dishes) THEN json_type(extra_dishes) = 'array' ELSE 0 END),
   member_ids TEXT NOT NULL DEFAULT '[]' CHECK (CASE WHEN json_valid(member_ids) THEN json_type(member_ids) = 'array' ELSE 0 END),
   recurrence TEXT NOT NULL CHECK (substr(recurrence, 1, 6) = 'RRULE:' AND length(recurrence) <= 200),
   start_date TEXT NOT NULL CHECK (start_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
   end_date TEXT CHECK (end_date IS NULL OR (end_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND end_date >= start_date)),
   skip_dates TEXT NOT NULL DEFAULT '[]' CHECK (CASE WHEN json_valid(skip_dates) THEN json_type(skip_dates) = 'array' ELSE 0 END),
+  -- Lineage (section 5.3): the series this one was split off. A soft reference, not a foreign key.
+  split_from TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX meal_series_household ON meal_series (household_id, meal_type, start_date);
 CREATE INDEX meal_series_recipe ON meal_series (recipe_id) WHERE recipe_id IS NOT NULL;
+CREATE INDEX meal_series_split ON meal_series (split_from) WHERE split_from IS NOT NULL;
 ```
 
 The step's `run` calls `installSyncTriggers(t, 'meals')` (the no-op guard must cover the new columns) and `installSyncTriggers(t, 'meal_series')`. `meal_series` is appended to `SYNCED_TABLES` (its parents, `households` and `recipes`, come earlier, and appending keeps every other table's position, as v4, v5 and v8 did), so it is in backups, the change log and the synced set without further code. `rows.ts` gets the columns, with `json: { extra_dishes: [], member_ids: [], skip_dates: [] }`. Written with the `migrations.ts` helpers (`jsonOf`, `DATE_GLOB`, `timestamps`), as earlier steps are. Name: `meal_planner_depth`.
+
+`split_from` is deliberately not a foreign key: a self-reference with `ON DELETE SET NULL` would add a held-back and orphan case to the sync push for a column only the reader uses, and deleting a parent must not rewrite its successors. The three indexes are plain, so none is a natural key.
 
 CHECKs stay at the JSON type and the date shape on purpose. A CHECK cannot be relaxed without a table rebuild and a shape change, while the validator can (household-sync 8.6), so counts, lengths and the rule subset live in the repository and the row validator.
 
 ### 6.2 The house rules
 
-- **No rebuild, no `fkOff`, no back-fill.** Two `ADD COLUMN`s with a constant default (as v3 and v9 did) and one `CREATE TABLE`. SQLite tests each new column's CHECK against every existing row while adding it; `'[]'` passes. No row is copied, deleted or rewritten, no cascade fires, no `updated_at` moves, and nothing is logged (the runner deletes any `change_log` row a step writes in any case).
-- **Row-local and deterministic** (the synced-row rule in the `migrations.ts` header): the new value of a `meals` row is a function of that row only (`extra_dishes = '[]'`, `member_ids = '[]'`). The same function is `SYNC_ROW_UPGRADES[2]` (`lib/sync/codec.ts`) and is applied to every `meals` row by `BACKUP_UPGRADES[11]`. One exported function serves all three, and a test applies it to the same row through each path.
+- **No rebuild, no `fkOff`, no back-fill.** Three `ADD COLUMN`s, each nullable or with a constant default (as v3 and v9 did), and one `CREATE TABLE`. SQLite tests each new column's CHECK against every existing row while adding it; `'[]'` passes. No row is copied, deleted or rewritten, no cascade fires, no `updated_at` moves, and nothing is logged (the runner deletes any `change_log` row a step writes in any case).
+- **Row-local and deterministic** (the synced-row rule in the `migrations.ts` header): the new value of a `meals` row is a function of that row only (`extra_dishes = '[]'`, `first_dish_id = NULL`, `member_ids = '[]'`). The migration produces it with SQL column defaults; one exported function produces the same row for `SYNC_ROW_UPGRADES[2]` (`lib/sync/codec.ts`) and for every `meals` row in `BACKUP_UPGRADES[11]`. A test migrates a row and checks it equals that function's output for the same row.
 - **No random ids.** No row is created, so no synced row gets an id.
 - **Frozen schemas.** `migrations-v1-golden.test.ts` and `v1-schema.json` to `v10-schema.json` are not edited. v11 is pinned the same way: `v11-schema.json` in `migrations-v11.test.ts`, and the `migrations.ts` header lists it.
 
 ### 6.3 Existing meals
 
-Every existing meal keeps its `id`, `household_id`, `date`, `meal_type`, `title`, `recipe_id`, `created_at` and `updated_at`, and reads as a meal with one dish for the whole family. Its linked event keeps its id, times, title and members: the title rule of section 8 gives a one-dish meal the same title as today. Nothing needs mapping, so the migration is lossless by construction, and `migrations-v11.test.ts` proves it on data rather than by argument (section 12, phase 1).
+Every existing meal keeps its `id`, `household_id`, `date`, `meal_type`, `title`, `recipe_id`, `created_at` and `updated_at`, and reads as a meal with one dish (whose id is the meal's id) for the whole family. Its linked event keeps its id, times, title and members: the title rule of section 8 gives a one-dish meal the same title as today. Nothing needs mapping, so the migration is lossless by construction, and `migrations-v11.test.ts` proves it on data rather than by argument (section 12, phase 1).
 
 ### 6.4 Backup format 11
 
-- `schemaVersion` becomes 11. `BACKUP_UPGRADES[11]` adds `extra_dishes: '[]'` and `member_ids: '[]'` to every `meals` row that lacks them (every row, because `validateBackup` requires one shape per table; a value already present is kept), and a backup without `meal_series` restores with none. So a backup from format 1 to 10 restores exactly as an upgraded device reads.
-- A format 11 backup round-trips `extra_dishes`, `member_ids`, `meal_series` and the category settings unchanged.
+- `schemaVersion` becomes 11. `BACKUP_UPGRADES[11]` adds `extra_dishes: '[]'`, `first_dish_id: null` and `member_ids: '[]'` to every `meals` row that lacks them (every row, because `validateBackup` requires one shape per table; a value already present is kept), and a backup without `meal_series` restores with none. So a backup from format 1 to 10 restores exactly as an upgraded device reads.
+- A format 11 backup round-trips the new columns, `meal_series` and the category settings unchanged.
 - An app on v10 refuses a format 11 backup with the update message (`backup-v11-on-v10.test.ts`, as `backup-v10-on-v9.test.ts`).
-- The row validator (`lib/db/row-validator.ts`, shared by restore and sync) checks `extra_dishes` entries (an object with a string `title` and a string or null `recipe_id`, at most 7), `member_ids` (strings, at most 100, as for subscriptions), `recurrence` (the subset of 5.3), `skip_dates` (date keys, at most 400) and `end_date >= start_date`. A raw NUL in a JSON column refuses the row, as for every column that is not free text; a NUL inside a decoded dish title is refused too (the repository strips control characters when it writes).
+- The row validator (`lib/db/row-validator.ts`, shared by restore and sync) checks every limit of section 5.6: `extra_dishes` entries (an object with a string `id`, a string `title` and a string or null `recipe_id`), unique dish ids, `member_ids`, `recurrence` (the subset of 5.3, including the start weekday in `BYDAY`), `skip_dates`, `end_date >= start_date` and `split_from` (not the row's own id). `meal_series.title` joins `meals.title` in `FREE_TEXT_COLUMNS`, so a NUL there is stripped rather than refusing the whole backup. A raw NUL in a JSON column refuses the row, as for every column that is not free text; a NUL inside a decoded dish title is refused too (the repository strips control characters when it writes).
+- The restore summary (`lib/backup/flows.ts`, `COUNT_LABELS`) lists `meal_series` as "repeating meals".
 
 ### 6.5 An older build on a v11 database
 
-Installed by hand only (the App Store does not downgrade). `runMigrations` skips every step at or below `user_version`; the older build selects `*` and drops unknown columns (`rows.ts`, `decodeRow`), so it shows the first dish of each meal and no repeats. Its `upsertSlot` replaces `title` and `recipe_id` and leaves `extra_dishes` in place, so a meal it re-plans keeps the old extra dishes. Accepted for a hand-installed downgrade.
+Installed by hand only (the App Store does not downgrade). `runMigrations` skips every step at or below `user_version`; the older build selects `*` and drops unknown columns (`rows.ts`, `decodeRow`), so it shows the first dish of each meal and no repeats. Its `upsertSlot` replaces `title` and `recipe_id` and leaves `extra_dishes` and `first_dish_id` in place, so a meal it re-plans keeps the old extra dishes, and the first dish keeps the old id. Accepted for a hand-installed downgrade.
 
 ### 6.6 Numbering against the sync plan
 
-`docs/specs/household-sync.md` names the phase 5 step `v11 sync_files` (14.2) and calls the phase 5 synced set "shape 2" (8.7, 9, 17). Migrations are append-only, so whichever merges first takes the number. This plan lands first (section 7.5), so phase 5 becomes v12 `sync_files` and shape 3. The phase 1 pull request of this plan updates those references in `household-sync.md` (8.7, 12.5, 14.2, 14.3, 16.4 and 17) and the scope of #281. It is not done in this documentation pull request because #302 is editing that file.
+`docs/specs/household-sync.md` names the phase 5 step "v11 `sync_files`" and calls the phase 5 synced set "shape 2". Migrations are append-only, so whichever merges first takes the number. This plan lands first (section 7.5), so phase 5 takes the next free schema version and the next sync shape (v12 and shape 3 if nothing else lands in between). The phase 1 pull request of this plan updates every such reference in `household-sync.md`, wording them as "the next free version" rather than a number: sections 4 (the changed files list), 8.1 (the aside about a `sync_records` column "(schema v11)"), 8.7, 9, 12.5, 14.2, 14.3, 16.4 and 17, and the scope of #281. It is not done in this documentation pull request because #302 is editing that file.
 
 ## 7. Household sync impact
 
 ### 7.1 Sync shape 2
 
-v11 changes a synced table (`meals` gains two columns) and adds one to the synced set (`meal_series`), so it bumps `SYNC_SHAPE_VERSION` to 2 with `lib/sync/testing/shape-2.json` (`shape-1.json` stays as it is). `SYNC_ROW_UPGRADES[2]` is the row function of 6.2 and touches only `meals`. The shape test's "shape 1 is every logged table but albums and media" becomes the same statement for shape 2, with `meal_series` included: `SYNC_TABLES` is derived from `SYNCED_TABLES`, so the table joins with no codec change. Records are generic `Row` records with the row as JSON in `data` (`modules/openslate-household-sync/cloudkit-schema.ckdb`), so CloudKit needs no schema change.
+v11 changes a synced table (`meals` gains three columns) and adds one to the synced set (`meal_series`), so it bumps `SYNC_SHAPE_VERSION` to 2 with `lib/sync/testing/shape-2.json`. `SYNC_ROW_UPGRADES[2]` is the row function of 6.2 and touches only `meals`. The shape test's "shape 1 is every logged table but albums and media" becomes the same statement for shape 2, with `meal_series` included: `SYNC_TABLES` is derived from `SYNCED_TABLES`, so the table joins with no codec change.
+
+`shape-1.json` stays as it is, and a new test keeps it meaningful: every table of shape 1, with its columns run through `SYNC_ROW_UPGRADES[2]`, has exactly the columns of that table in the current shape, and every table the current shape adds is listed as new in shape 2. Without it nothing would read `shape-1.json` after the bump.
+
+Records are generic `Row` records with the row as JSON in `data` (`modules/openslate-household-sync/cloudkit-schema.ckdb`), so CloudKit needs no schema change.
 
 ### 7.2 Natural keys and folds
 
@@ -210,90 +262,111 @@ v11 changes a synced table (`meals` gains two columns) and adds one to the synce
 | --- | --- | --- |
 | `meals` | `(household_id, date, meal_type)`, fold `created_last` | None. The loser of a fold (two devices planning the same empty slot at once) now loses its extra dishes and members with it. |
 | `events` | `meal_id`, `events_meal` | None: still one linked event per meals row. |
-| `meal_series` | none | New table without a unique key besides `id`, and not a cascade child of a natural-key table, so `NATURAL_KEYS` and `CASCADE_CHILDREN` (`lib/sync/merge.ts`) do not change. |
+| `meal_series` | none | New table without a unique key besides `id`, and not a cascade child of a natural-key table, so `NATURAL_KEYS` and `CASCADE_CHILDREN` (`lib/sync/merge.ts`) do not change. Two devices doing the same split or the same "make repeat" write the same derived id (5.3), which the engine treats as one row. |
 
-Its foreign keys (`households` CASCADE, `recipes` SET NULL) are read by the engine from `PRAGMA foreign_key_list`, so the held-back and orphan rules (household-sync 8.1 step 3, 8.4) apply to it with no new code. The ids inside the JSON columns are not foreign keys: the engine never waits for, quarantines or orphans a row because of them, and readers tolerate ids they do not know (5.4, 5.6).
+Its foreign keys (`households` CASCADE, `recipes` SET NULL) are read by the engine from `PRAGMA foreign_key_list`, so the held-back and orphan rules (household-sync 8.1 step 3, 8.4) apply to it with no new code. `split_from` and the ids inside the JSON columns are not foreign keys: the engine never orders, waits for, quarantines or orphans a row because of them, and readers tolerate ids they do not know (5.3, 5.4, 5.6).
 
 ### 7.3 Phases 1 and 2 (merged)
 
-No engine logic changes. The phase 1 pull request of this plan touches `SYNC_SHAPE_VERSION`, `SYNC_ROW_UPGRADES`, `shape-2.json`, the shape test, the row validator, and adds scenario tests to the existing suites: an older-shape device pauses on a shape 2 record (`versions.test.ts`), a shape 1 `meals` record from a fake older device is upgraded and applied, and the convergence test (`convergence.test.ts`) edits dishes, members and series on two fake devices. The CloudKit module of phase 2 is unaffected.
+No engine logic changes. The phase 1 pull request of this plan touches `SYNC_SHAPE_VERSION`, `SYNC_ROW_UPGRADES`, `shape-2.json`, the shape tests (7.1), the row validator, and adds scenario tests to the existing suites: an older-shape device pauses on a shape 2 record (`versions.test.ts`), a shape 1 `meals` record from a fake older device is upgraded and applied, and the convergence test (`convergence.test.ts`) edits dishes, members and series. The CloudKit module of phase 2 is unaffected.
 
 ### 7.4 Phases 3 to 5 (not shipped)
 
 - Phase 3 (#279), the first build that can turn sync on: no change, provided v11 has landed (7.5). The first upload sends `meal_series` with everything else.
 - Phase 4 (#280): no change.
-- Phase 5 (#281): v12 and shape 3 instead of v11 and shape 2 (6.6), including its acceptance test "a phase 4 build pauses on shape 2", which becomes shape 3.
+- Phase 5 (#281): the next free version and shape instead of v11 and shape 2 (6.6), including its acceptance test "a phase 4 build pauses on shape 2".
 
 ### 7.5 Ordering: ship v11 before sync phase 3
 
-Recommended: merge phase 1 of this plan (schema v11 and shape 2) before #279. Until #279 ships, no build can turn sync on, so no household's data is in iCloud and no family's device holds a shape 1 record. Landing shape 2 first means the first record any household ever uploads is shape 2: no device in the field ever pauses with "Update OpenSlate" because of this feature, and no cloud row ever needs the shape 1 to 2 upgrade. The row upgrade is still written and tested (the shape test requires it, and a developer testing #279 from a branch may hold shape 1 records), but it never runs on a family's data.
+Recommended: merge phase 1 of this plan (schema v11 and shape 2, #305) before #279. Until #279 ships, no build can turn sync on, so no household's data is in iCloud and no family's device holds a shape 1 record. Landing shape 2 first means the first record any household ever uploads is shape 2: no device in the field ever pauses with "Update OpenSlate" because of this feature, and no cloud row ever needs the shape 1 to 2 upgrade. The row upgrade is still written and tested (the shape test requires it, and a developer testing #279 from a branch may hold shape 1 records), but it never runs on a family's data.
 
-If #279 shipped first, the design would still be correct (household-sync 8.7): devices still on shape 1 pause until updated, and cloud rows move to shape 2 when edited. It would cost every family that turned sync on a paused device until each device is updated. Bundling every synced column of this feature (dishes, members, series) into the one migration, even though the members and repeat screens come later, is what makes a single shape change enough.
+If #279 shipped first, the design would still be correct (household-sync 8.7): devices still on shape 1 pause until updated, and cloud rows move to shape 2 when edited. It would cost every family that turned sync on a paused device until each device is updated. Bundling every synced column of this feature (dishes with ids, members, series with lineage) into the one migration, even though the members and repeat screens come later, is what makes a single shape change enough.
 
-Phase 1 is small and does not depend on anything in #279, so it can land first without holding up the sync work.
+Phase 1 is small and does not depend on anything in #279, so it can land first without holding up the sync work. #279 is marked as blocked by #305 (a comment on each), so the order is visible where phase 3 is tracked.
 
 ### 7.6 Accepted conflict behaviour
 
-Last write wins per row (household-sync 8.3), so:
+Last write wins per row (household-sync 8.3), and for a meal's dishes that is the permanent design (5.1; owner's answer in section 13). Every case, with what the family sees:
 
-- Two people editing the same meal's dishes or members at once: one version is kept.
-- Two people planning the same empty slot at once: one meal survives with its dishes (the existing `meals` fold).
-- Two people changing or skipping days of the same series at once: one version of the series is kept, so a skipped day can come back.
-- A category rename at the same time as another household settings change: one is kept (the `households` row).
-
-If families report lost dishes, a later shape can add a merging fold for `meals` (like `pantry_fold`: the winner is still chosen from `created_at` and `id`, and takes the loser's dishes). It is not part of this plan, because it changes the engine.
+| Concurrent actions | Result on every device |
+| --- | --- |
+| Two people edit the same meal's dishes or members. | One version of the meal is kept; the other person's changes to that meal are gone. |
+| Two people plan the same empty slot. | One meal survives with its dishes and members (the existing `meals` fold, `created_last`). |
+| Two people skip, or one skips and one edits, the same series. | One version of the series is kept, so a skipped day can come back. |
+| "This day only" on day D (a skip on the series plus a meals row) and an edit of the same series elsewhere. | If the skip is lost, day D shows the edited meal and the repeat until someone skips D again. One day, never a run of days. |
+| "This and future days" from D on one device, and an edit or a skip of the old series on another. | No doubling: the split wrote only the successor, and the lineage rule ends the old series the day before D whatever its version says. A skip the other device made on the old series for a day after D is lost (the successor carries the skip dates the old series had when it was split). |
+| Two splits of the same series on different days. | The lineage rule orders them: the old series, then the earlier successor until the day before the later one, then the later one, as if they had been made one after the other. Two splits on the same day write one row (derived id). |
+| "Stop repeating" and an edit of the same series. | If the end date is lost, the series goes on; the family stops it again. A split made elsewhere at the same time survives the stop, so its days come back too. |
+| Two people make the same meal repeat. | One series (derived id). |
+| A category change and another household settings change. | One is kept (the `households` row). |
 
 ## 8. Linked calendar events
 
-- **One event per meals row, as today.** Not one per dish: three events at 18:00 for one dinner clutter the calendar, dishes in a JSON list have no ids to link to, and `events_meal` already ties one event to one meal. `events_meal`, `events_meal_single` and `upsertForMeal`'s conflict target do not change.
-- **Title.** `mealEventTitle` joins the dish titles with ", " ("Tacos, rice, beans"). Over 60 characters it keeps whole titles that fit and adds "+N". A blank first title falls back to the category's display name ("Supper"), not the capitalised key. A one-dish meal keeps exactly today's title, so no existing event changes on upgrade. `upsertForMeal` keeps updating only the title, so a time the person edited on the calendar survives.
-- **Members.** When a meal's `member_ids` change, `meals.update` sets the linked event's members to match in the same transaction (through `lib/db/repos/assignees.ts`), as it already moves the event when the date changes. Members changed on the calendar stay until the meal's members change again.
-- **Repeating meals have no stored events.** `events_meal_single` forbids a recurring meal event, and one event per occurrence would mean generated rows (5.3, option B). Phase 7 adds a read-only calendar source instead: a provider in `lib/external-calendar/providers.ts`, the seam ICS subscriptions use ("Registering one is a single entry"), lists each occurrence at the category's meal time for 45 minutes (`mealEventTimes`), titled like a meal event, filtered by the series' members, never written to SQLite, and opens the Meals tab at that week when tapped. A day changed with "this day only" is a meals row and gets an ordinary linked event.
+- **One event per meals row, as today.** Not one per dish: three events at 18:00 for one dinner clutter the calendar, and `events_meal` already ties one event to one meal. `events_meal`, `events_meal_single` and `upsertForMeal`'s conflict target do not change.
+- **When an event exists.** As today, only Plan my week's apply creates linked events, when its "Add to calendar" option is on (section 4). The meal sheet never creates one; the one exception is "this day only" (below).
+- **Title.** `mealEventTitle` joins the dish titles with ", " ("Tacos, rice, beans"). Over 60 characters it keeps whole titles that fit and adds "+N". A blank first title falls back to the category's display name ("Supper"), not the capitalised key. A one-dish meal keeps exactly today's title, so no existing event changes on upgrade.
+- **Retitling** when the dishes change in the meal sheet goes through a new `events.retitleForMeal(mealId)`: an `UPDATE events SET title = ? WHERE meal_id = ?` that changes an existing linked event and never inserts one, so a meal planned by hand still gets no event. It runs only when the dish titles changed, so an unchanged meal keeps a title edited on the calendar, as apply already does (`apply.ts`). Apply itself keeps using `upsertForMeal` as today.
+- **Members.** When a meal's `member_ids` change, `meals.update` sets the linked event's members to match in the same transaction, through `lib/db/repos/assignees.ts`, copying only ids that name a member row of the household (`setMembers` throws on any other id, and a member id can arrive by sync while its member record waits in quarantine). So the event's members can differ from the meal's: an id not yet here is left out, and members changed on the calendar stay until the meal's members change again. The planner reads the meal's members, the calendar reads the event's.
+- **Repeating meals have no stored events.** `events_meal_single` forbids a recurring meal event, and one event per occurrence would mean generated rows (5.3, option B). Phase 7 adds a read-only calendar source instead: a provider in `lib/external-calendar/providers.ts`, the seam ICS subscriptions use ("Registering one is a single entry"). It lists each occurrence at the category's meal time for 45 minutes (`mealEventTimes`), titled like a meal event and drawn in the category's colour (10.7), only while `meal_plan.add_to_calendar` is on, leaving out hidden categories and skipped days, filtered by the series' members and the calendar's member filter. It writes nothing to SQLite and opens the Meals tab at that week when tapped.
+- **"This day only" keeps the day on the calendar.** The day's occurrence was on the calendar when `add_to_calendar` is on and the category is shown. In that case the meals row that now holds the day gets its linked event (`upsertForMeal`), because the provider stops listing the skipped day. Otherwise no event is created.
+- **Making a meal repeat** keeps the meal and its event (5.3); the series' first day is skipped, so the provider does not list that day twice.
 - **Hidden categories** create no new events (they cannot be planned into); existing linked events are ordinary events and stay.
 
 ## 9. Plan my week, the shopping list and the pantry
 
-- **Existing meals for planning** (`hooks/useMealPlanReview.ts`). A slot counts as existing when it has a meals row or a series occurs in it; the title shown is its first dish. Existing slots stay locked as today, and the review's Replace action still lets the family plan into one.
-- **Apply** (`lib/meal-plan/apply.ts`). A created meal has one dish and no members (the whole family). A replaced meal gets the planned recipe as its only dish: `upsertSlot` takes the dish list, and replacing clears `extra_dishes`; `member_ids` stay. Replacing a slot that holds a series occurrence also adds that day to the series' `skip_dates`, in the same transaction. A meal whose first dish is already the planned recipe is `unchanged`, whatever its extra dishes. Idempotence and the `previous` plan rule are unchanged.
-- **Hidden categories** are left out of the planning slots: `resolveMealPlanSettings` drops hidden keys from `slots`, the slot chips show only shown categories by their names, and a plan never writes into a hidden category.
-- **Add week to shopping list** (`lib/meal-plan/week-groceries.ts`). The week's recipes are every linked dish (first and extra) of every meals row in the range, plus every linked dish of every series occurrence in the range, leaving out hidden categories and skipped days. A dish without a recipe adds nothing, as a typed meal does today. The member filter on the grid does not narrow the shopping list. Merging, pantry and staples subtraction, and topping up are unchanged.
+- **Existing meals for planning** (`hooks/useMealPlanReview.ts`, `lib/meal-plan/review.ts`). A slot counts as existing when it has a meals row or a series occurs in it. The planner sees every linked dish, not only the first:
+  - `fixedMeals` passes, per existing slot, its first linked dish as `alreadyPlanned` (the planner takes one recipe per slot);
+  - every other linked dish of every meals row and every occurrence, inside the range and in the days before it, goes to `recentlyEaten` with its date. The planner counts `recentlyEaten` entries on any day for its no-repeat window, so a side eaten on Monday is not proposed again on Tuesday.
+  Existing slots stay locked as today, and the review's Replace action still lets the family plan into one.
+- **Apply** (`lib/meal-plan/apply.ts`).
+  - A created meal has one dish and no members (the whole family).
+  - A replaced meal gets the planned recipe as its only dish: `upsertSlot` takes the dish list, and replacing clears `extra_dishes` and `first_dish_id`; `member_ids` stay.
+  - A slot that holds only a series occurrence whose first linked dish is the planned recipe is `unchanged`: nothing is written.
+  - Replacing a slot that holds a series occurrence with another recipe adds that day to the series' `skip_dates`, in the same transaction, and writes the meal.
+  - A meal whose first dish is already the planned recipe is `unchanged`, whatever its extra dishes. Idempotence and the `previous` plan rule are unchanged.
+  - "Include existing meals" (`includeLocked`) buys every linked dish of each locked slot, meals and occurrences, the same set "Add week to shopping list" buys.
+- **Hidden categories** are left out of the planning slots: `resolveMealPlanSettings` drops hidden keys from `slots`, and when that leaves none it falls back to the first shown category (not to `dinner`, which may be hidden). The slot chips show only shown categories by their names, and a plan never writes into a hidden category.
+- **Add week to shopping list** (`lib/meal-plan/week-groceries.ts`). The week's recipes are every linked dish (first and extra) of every meals row in the range, plus every linked dish of every series occurrence in the range, leaving out hidden categories (owner's answer, section 13) and skipped days. A dish without a recipe adds nothing, as a typed meal does today. The member filter on the grid does not narrow the shopping list. Merging, pantry and staples subtraction, and topping up are unchanged.
 - **Pantry.** Unchanged. The in-stock check and "Add missing to list" stay per recipe, and each linked dish opens its recipe from the meal sheet.
 
 ## 10. UI
 
 ### 10.1 The grid
 
-- Columns are the shown categories in the fixed order, headed by their names (`numberOfLines={1}`, full name in the accessibility label). Hiding categories gives the others more width.
+- Columns are the shown categories in the fixed order, headed by their names (`numberOfLines={1}`, full name in the accessibility label) with the category colour (10.7). Hiding categories gives the others more width.
 - A cell lists its dishes: on iPad (regular width) up to three dish lines, then "+N more"; on iPhone (compact) the first dish on up to two lines and a "+N" badge. A dish from a series shows a repeat glyph; a meal for some members shows their avatars (up to three, then "+N"). Row height grows to the tallest cell, capped at three dish lines.
+- **Diet warnings** (#173). Problems are computed per linked dish (`recipeDietProblem`) for the meals row's dishes and every occurrence's dishes, and kept per slot, not per meal id. The cell shows the badge when any of them has a problem.
 - An empty cell opens the picker as today. A filled cell opens the meal sheet (10.2); the recipe opens from there.
 - A member filter row, with the selection logic the calendar uses (`lib/calendar-filter.ts`), shows only dishes of meals and series that include a selected member or the whole family (phase 5).
 
 ### 10.2 The meal sheet
 
-A page sheet like the picker, headed "Dinner · Tuesday 23 December" (category name, and the date through the `lib/dates.ts` helpers). It is new, and it is also the first way to edit or remove a planned meal.
+A page sheet like the picker, headed "Dinner · Tuesday 23 December" (category name and colour, and the date through the `lib/dates.ts` helpers). It is new, and it is also the first way to edit or remove a planned meal.
 
-- **Dishes:** each row shows the title (opens the recipe when linked) with Move up, Move down and Remove buttons. Buttons, not drag and drop, so VoiceOver can reorder. "Add dish" opens the picker in add mode, which appends instead of replacing.
+- **Dishes:** each row shows the title (opens the recipe when linked), the diet warning when its recipe has one (icon and text), and Rename, Move up, Move down and Remove buttons. Rename edits the dish title in place (a recipe dish keeps its link). Buttons, not drag and drop, so VoiceOver can reorder. "Add dish" opens the picker in add mode, which appends instead of replacing; it keeps the "Check this recipe" question before adding a recipe with a diet problem.
 - **For** (phase 5): "Everyone" and one chip per active member, several at once.
-- **Repeat** (phase 6): Does not repeat, Every day, Every week on <day>, Every 2, 3 or 4 weeks on <day>, Custom (weekdays and interval, the task form's editor); Ends: Never or On a date. Summarised with `describeCustomRepeat`.
+- **Repeat** (phase 6): Does not repeat, Every day, Every week on <day>, Every 2, 3 or 4 weeks on <day>, Custom (weekdays and interval). Ends: Never or On a date (stored in `end_date`). The editor is the event form's `components/events/CustomRepeatEditor.tsx`, trimmed by props for meals: frequencies Daily and Weekly only, interval 1 to 4 for weekly and 1 for daily, no "after a number of times" end, the start weekday shown selected and locked. The rule is built with `buildCustomRule` only (5.3). Summarised with `describeCustomRepeat`. Adding a dish with a diet problem to a series asks first, as the picker does.
 - **Remove meal**, with a confirmation.
 - A series occurrence shows its section as "Repeats every Tuesday", with Skip this day, Edit and Stop repeating.
 
 ### 10.3 Editing a repeat
 
-Saving an edit or removal of an occurrence asks "This day only" or "This and future days", with the action sheet and alert shapes of `lib/event-edit-prompt.ts` (modes `this` and `thisAndFollowing`; on the series' first day the second choice changes the whole series). The results are those of section 5.3. Single-day changes after this day stay as they are: they are ordinary meals, and their days stay skipped in the new series.
+Saving an edit or removal of an occurrence asks "This day only" or "This and future days", with the action sheet and alert shapes of `lib/event-edit-prompt.ts` (modes `this` and `thisAndFollowing`; on the series' first day the second choice changes the whole series). The results are those of section 5.3. Single-day changes after this day stay as they are: they are ordinary meals, and their days stay skipped in the new series. "This day only" is refused with its message when the day would exceed 8 dishes (5.3).
 
 ### 10.4 Category settings
 
-A new row in Settings, Tasks & meals (`lib/settings/menu.ts`, category `tasks-meals`): "Meal categories", subtitle "Names and which ones show", screen `app/settings/meal-categories.tsx`, behind the same admin gate as Meal planning (`showAdminControls`, `requireAdminAccess`).
+A new row in Settings, Tasks & meals (`lib/settings/menu.ts`, category `tasks-meals`): "Meal categories", subtitle "Names, colours and which ones show", screen `app/settings/meal-categories.tsx`, behind the same admin gate as Meal planning (`showAdminControls`, `requireAdminAccess`).
 
-- Four rows, one per key: a name field (placeholder: the default name; empty restores it) and a "Show on the meal planner" switch. The last shown category's switch is disabled, with a hint saying why. "Reset names" restores all four names.
+- Four rows, one per key: a name field (placeholder: the default name; empty restores it), four colour swatches (10.7) and a "Show on the meal planner" switch. The last shown category's switch is disabled, with a hint saying why. "Reset" restores all four names and colours.
 - Hiding a category that has meals or repeats from today on asks first: "Snack has 3 planned meals from today on. They stay saved and come back when you show Snack again. Until then they are not shown and not added to the shopping list."
-- The meal times in Meal planning and every other place that names a category read the names through one pure helper, `lib/meal-plan/categories.ts`.
+- The meal times in Meal planning and every other place that names or colours a category read it through one pure helper, `lib/meal-plan/categories.ts`.
 
 ### 10.5 Accessibility
 
 - A cell reads as one sentence: "Dinner, Tuesday 23 December: tacos, rice and beans. For Ann and Bo. Taco night repeats every Tuesday." (member names joined with `joinNames`, `lib/member-assign.ts`). An empty cell: "Add dinner for Tuesday 23 December".
-- Every control is at least `MIN_TAP_TARGET` (44 points) with an `accessibilityRole` and an `accessibilityLabel` ("Move rice up", "Remove rice", "Skip taco night on Tuesday 23 December").
+- When a dish has a diet problem, the sentence ends with a warning per flagged dish, as the cell's label does today: "Warning: satay sauce: contains peanut." The meal sheet reads the same warning on the dish's row.
+- Every control is at least `MIN_TAP_TARGET` (44 points) with an `accessibilityRole` and an `accessibilityLabel` ("Move rice up", "Rename rice", "Remove rice", "Skip taco night on Tuesday 23 December"). A colour swatch is a radio button named by its colour ("Saffron"), with its selected state.
+- Colour is never the only cue: a category is always named, and a dish's repeat and diet state have their own glyphs and words (WCAG 1.4.1).
 - Colours come from `useAppTheme()` tokens; times shown (meal times, the calendar source) go through `lib/dates.ts` (`time-format-guard.test.ts`); new copy stays device-neutral (`device-neutral-copy.test.ts`).
 - Long names and larger text (#255) truncate on screen and are read in full.
 
@@ -302,35 +375,74 @@ A new row in Settings, Tasks & meals (`lib/settings/menu.ts`, category `tasks-me
 - iPad: the seven-by-four grid stays the default; the meal sheet is a page sheet over the grid; the settings screen uses the split layout's detail pane like the other Tasks & meals rows.
 - iPhone: the compact grid keeps its full-width layout with one dish per cell and the count badge; the meal sheet is a full-height page sheet; the member filter scrolls horizontally.
 
+### 10.7 Category colours
+
+Four swatches, named after food so the names read well aloud: `saffron`, `basil`, `raspberry` and `blueberry`. Defaults: breakfast saffron, lunch basil, dinner raspberry, snack blueberry. A category stores a swatch key, never a colour value, so every theme draws its own variant.
+
+Tokens, added to `Palette` (`theme/colors.ts`) and to every theme (`theme/themes.ts`), two per swatch:
+
+- `mealSaffron`, `mealBasil`, `mealRaspberry`, `mealBlueberry`: the category colour, for graphics only (the header dot and underline, the cell's edge stripe, the calendar item colour). Never text.
+- `mealSaffronTint` and the three others: a fill behind text (filled cells, the meal sheet header). Derived like `accentLight`: `mix(colour, background, 88%)` in light themes and `mix(colour, background, 80%)` in the dark theme. Only `textPrimary` is drawn on a tint.
+
+| Swatch | Light, high contrast, sepia, pastel (and the classic palette) | Dark |
+| --- | --- | --- |
+| saffron | `#B45309` | `#FBBF24` |
+| basil | `#15803D` | `#4ADE80` |
+| raspberry | `#BE185D` | `#F472B6` |
+| blueberry | `#4338CA` | `#A5B4FC` |
+
+The colours sit in the semantic groups of `theme/themes.ts` (light, dark, high contrast), as `success` and `purple` do. Contrast, measured on the web themes' base colours (page, card and muted surface):
+
+| Theme | Colour against page, card, muted (WCAG 1.4.11 needs 3:1) | `textPrimary` on the tint (1.4.3 needs 4.5:1) |
+| --- | --- | --- |
+| Light | 4.60 to 7.25 | 16.2 to 16.9 |
+| Dark | 5.71 to 9.07 | 12.8 to 14.3 |
+| High contrast | 4.32 to 6.81 | 17.2 to 17.9 |
+| Sepia | 3.83 to 6.03 | 12.0 to 12.5 |
+| Pastel | 3.98 to 6.27 | 8.4 to 8.7 |
+
+`textSecondary` reaches only about 3.9:1 on the light tints, which is why only `textPrimary` goes on a tint. The authority is the final palette, not this table: phase 3 adds the pairs to `theme/contrast.test.ts` (each colour at 3:1 against `background`, `surface` and `surfaceSecondary`, and `textPrimary` at 4.5:1 on each tint, in every theme), and a value that fails there is darkened (light) or lightened (dark) until it passes. The four hues differ in lightness as well as hue, but they are not chosen to be told apart by colour alone; the names and glyphs carry the meaning (10.5).
+
 ## 11. The web app
 
 Recommended: out of scope. `apps/web` keeps its own Supabase schema (`supabase/migrations/00006_meals_recipes.sql`, with the same one-meal-per-slot key), shares no data with the iOS app, and is a non-goal of household sync. Bringing it along would mean a Postgres migration, row-level security and a second UI for no shared benefit. `packages/shared` changes stay additive: `MealType`, `PLAN_SLOTS`, the planner and the shared `Meal` type do not change, and the mobile meal types move to `apps/mobile/lib/db/rows.ts` (`useMealsQuery` stops extending the shared `Meal`). Web parity, if wanted, is a separate issue under #191.
 
 ## 12. Build plan
 
-Each phase is one pull request that merges on its own and leaves the app working. Phase 1 should merge before sync phase 3 (#279), section 7.5. Phases 5 and 6 both touch the meal sheet; run them one after the other or rebase the second.
+Each phase is one pull request that merges on its own and leaves the app working. Phase 1 merges before sync phase 3 (#279), section 7.5. Phases 3, 4 and 6 all touch `app/(tabs)/meals/index.tsx`, `lib/meal-plan/apply.ts` and `lib/meal-plan/week-groceries.ts`, and phases 5 and 6 both touch the meal sheet: whichever lands second rebases on the first.
 
 | Phase | Scope | Acceptance tests | Depends on |
 | --- | --- | --- | --- |
-| 1. Schema v11, backup format 11, sync shape 2 | Migration v11 `meal_planner_depth` (6.1) with its triggers; `meal_series` in `SYNCED_TABLES`; `rows.ts`; row validator checks (6.4); `BACKUP_UPGRADES[11]`; `SYNC_SHAPE_VERSION = 2`, `shape-2.json`, `SYNC_ROW_UPGRADES[2]` (one exported row function shared with the backup step); the `migrations.ts` header; the renumbering in `household-sync.md` (6.6). No repository or screen change. | `migrations-v11.test.ts`: from the shipped v10 schema (and the v1, v4 and v9 chains), a database of real-looking meals (every category, with and without a recipe, linked events with edited times and members, long and non-ASCII titles) keeps every column of every row, reads `extra_dishes` and `member_ids` as `[]`, keeps `updated_at`, writes no `change_log` row, keeps every `events.meal_id` link, passes `foreign_key_check`, and matches the golden `v11-schema.json`; an update of only `extra_dishes` logs a `U` and moves `updated_at`; `meal_series` inserts, updates and deletes are logged. Backup: formats 1 and 10 restore with the defaults and no series; format 11 round-trips the new columns and table; `backup-v11-on-v10.test.ts`; the validator refuses each malformed value of 6.4. Sync: the shape test passes on shape 2; the row upgrade equals the backup step's function on the same row; a shape 1 `meals` record is upgraded and applied; a shape 1 device pauses on a shape 2 record; the convergence test edits dishes, members and series. `test`, `typecheck` and `lint` pass. | none |
-| 2. Repositories and pure helpers for dishes, members and series (no UI) | `meals` repository: dish list read and write (add, reorder, remove, promote the second dish, remove the meal with the last dish), `setMembers`, `upsertSlot` taking dishes and clearing extra dishes on replace, limits of 5.6. `meal_series` repository: create, update, skip, split, stop, delete. Pure `lib/meal-series.ts` (occurrences in a date range through the expansion shared with `lib/task-schedule.ts`) and `lib/meal-dishes.ts` (a slot's dishes in the order of 5.3, member filter, active members). `recipes.remove` clears JSON recipe links. `mealEventTitle` from dishes; linked event members follow meal members. Mobile meal types in `rows.ts`. | Adding a second dish keeps the first; reorder and remove, including removing the first and the last; replace clears extra dishes and keeps members; limits refused with a message; occurrences for daily, weekly, every 2 weeks with several weekdays, an inclusive end date, skipped days and range edges; split and stop at the start and mid-series; slot order with a meal and two series; inactive members ignored; deleting a recipe clears its JSON links in one transaction, and an unknown recipe id reads as no link; a one-dish meal's event title is unchanged over the phase 1 fixture; changing members updates the linked event's members in the same transaction. | 1 |
-| 3. Rename and hide meal categories (no migration) | `meal_plan.categories` in `lib/meal-plan/settings.ts` (lenient read, strict patch), `lib/meal-plan/categories.ts`, the settings screen and menu row (10.4), category names on the grid headers, picker, Plan my week chips and review, meal times and the blank-title event fallback; hidden categories left out of the grid, planning slots and the week's shopping list; the hide confirmation. | Settings: names trimmed, 1 to 24 characters, unique; at least one shown; unknown keys refused; a patch leaves the other `meal_plan` keys alone; the choice survives backup and restore. Screen: admin gate, 44-point targets, labels, no colour literals. Grid and Plan my week show only shown categories under their names; a hidden category's meals stay in the database and come back when shown; the week's shopping list leaves them out; a blank meal event title uses the category name. | none (can land before phase 1) |
-| 4. Several dishes per meal | The meal sheet (dishes, add, reorder, remove, remove meal, open recipe), the picker's add mode, multi-dish cells (10.1), extra dishes in "Add week to shopping list", Plan my week apply as in section 9. | A slot holds more than one dish and adding a second does not replace the first; reorder and removal from the sheet; a typed meal can now be edited and removed; cells show three lines on iPad and one with a count on iPhone; the linked event's title lists the dishes and the event is still created, retitled and deleted with the meal; the week's shopping list includes extra dishes' recipes; replace in Plan my week clears extra dishes; accessibility labels, 44-point targets, tokens and the date helpers; `no-color-literals`, `time-format-guard` and `no-cloud-code` pass. | 2 |
-| 5. Meals for some members (optional) | "For" chips in the meal sheet, the member filter on the grid, member avatars in cells, accessibility sentences. | A meal assigned to some members shows only for them when the grid is filtered by member, and for everyone when no member is selected; a meal whose members are all removed shows for everyone; the linked event's members follow; the assignment survives backup and restore. | 4 |
-| 6. Repeating meals | The repeat editor in the meal sheet, occurrences on the grid with the repeat glyph, Skip this day, "This day only" and "This and future days" (10.3), Stop repeating, make a meal repeat, series in Plan my week (existing, replace skips the day) and in the week's shopping list. | A meal can repeat every day or weekly on chosen weekdays and its repeats appear on the grid; skip, single-day edit (skip plus a meals row), split, stop and delete each give the documented rows; making a meal repeat removes its row and linked event in one transaction; Plan my week shows occurrences as existing and a replace skips that day; the week's shopping list includes occurrences and leaves out skipped days and hidden categories; series survive backup and restore; a two-device scenario on the fake CloudKit converges after series edits. | 2, 4 |
-| 7. Repeating meals on the calendar | A read-only `meal_series` provider in `lib/external-calendar` (section 8), respecting hidden categories, skipped days, members and the calendar's member filter; tapping opens the Meals tab at that week. | Occurrences appear at the category's meal time for 45 minutes, including on a daylight saving change day; a skipped day and a hidden category show nothing; nothing is written to SQLite; the provider's events open the right week; accessibility labels. | 6 |
+| 1. Schema v11, backup format 11, sync shape 2 (#305) | Migration v11 `meal_planner_depth` (6.1) with its triggers; `meal_series` in `SYNCED_TABLES`; `rows.ts`; row validator checks and `meal_series.title` in `FREE_TEXT_COLUMNS` (6.4); `BACKUP_UPGRADES[11]`; "repeating meals" in the restore summary (`lib/backup/flows.ts`); `meal_series: ['meals']` in `LOCAL_TABLE_QUERY_KEYS` (`hooks/useLocalInvalidation.ts`); `SYNC_SHAPE_VERSION = 2`, `shape-2.json`, `SYNC_ROW_UPGRADES[2]` (one exported row function shared with the backup step); the `migrations.ts` header; `buildShippedV10` in `lib/db/testing/v1-fixture.ts`; the version and table list pinned in `lib/db/migrations.test.ts`; the renumbering in `household-sync.md` (6.6). No repository or screen change. | `migrations-v11.test.ts`: from the shipped v10 schema (and the v1, v4 and v9 chains), a database of real-looking meals (every category, with and without a recipe, linked events with edited times and members, long and non-ASCII titles) keeps every column of every row, reads `extra_dishes` and `member_ids` as `[]` and `first_dish_id` as NULL, keeps `updated_at`, writes no `change_log` row, keeps every `events.meal_id` link, passes `foreign_key_check`, and matches the golden `v11-schema.json`; a migrated row equals the exported row function's output; an update of only `extra_dishes` logs a `U` and moves `updated_at`; `meal_series` inserts, updates and deletes are logged. Backup: formats 1 and 10 restore with the defaults and no series; format 11 round-trips the new columns and table; `backup-v11-on-v10.test.ts`; the validator refuses each malformed value of 6.4 and strips a NUL in `meal_series.title`. Sync: the shape test passes on shape 2; the shape 1 test of 7.1; a shape 1 `meals` record is upgraded and applied; a shape 1 device pauses on a shape 2 record; the convergence test edits dishes, members and series. `useLocalInvalidation.test.ts` and `migrations.test.ts` pass with the new table. `test`, `typecheck` and `lint` pass. | none; blocks #279 |
+| 2. Repositories and pure helpers for dishes, members and series, no UI (#306) | `meals` repository: dish list read and write with repository-generated dish ids (add, rename, reorder keeping ids through `first_dish_id`, remove, promote the second dish, remove the meal with its last dish), `setMembers`, `upsertSlot` taking dishes and clearing extra dishes on replace, the limits of 5.6. `meal_series` repository: create, update, skip, split (successor with the derived id, `split_from`, writing one row), stop (with successors), delete, make-repeat (derived id, row kept, start weekday forced, first day skipped), "this day only" (cap check, members kept, event when the day was on the calendar). Pure `lib/meal-series.ts` (rule subset validation, occurrences in a date range through the expansion shared with `lib/task-schedule.ts`, the lineage rule of 5.3, `uuidv5` with `@noble/hashes`) and `lib/meal-dishes.ts` (a slot's dishes in the order of 5.3, member filter, active members, per-dish diet problems). `recipes.remove` clears JSON recipe links. `mealEventTitle` from dishes; `events.retitleForMeal`; linked event members follow meal members, existing member ids only. Mobile meal types in `rows.ts`. | Adding a second dish keeps the first; reorder keeps every dish id; rename; remove, including the first dish (the second is promoted with its id) and the last (the meal and its event go); replace clears extra dishes and keeps members; limits refused with a message. Occurrences for daily, weekly, every 2 weeks with several weekdays (`WKST=SU`), an inclusive end date, skipped days and range edges; a rule outside the subset, or without the start weekday, refused. Lineage: a split writes exactly one row; the old series ends the day before the successor; two successors on different days order as in 5.3; the same split twice gives the same id. Make-repeat keeps the meal and its event and skips its day; the same make-repeat twice gives the same id. "This day only" into a meal with 7 dishes plus 2 is refused before any write; into an existing meal it keeps that meal's members; it creates the linked event only when the day was on the calendar. Retitling changes an existing linked event and never creates one; an unchanged meal keeps a calendar-edited title. Changing members updates the event's members in the same transaction and skips an id with no member row. Deleting a recipe clears its JSON links in one transaction; an unknown recipe id reads as no link. A one-dish meal's event title is unchanged over the phase 1 fixture. | #305 |
+| 3. Rename, colour and hide meal categories, no migration (#307) | `meal_plan.categories` (names, colour swatch keys, hidden flags) in `lib/meal-plan/settings.ts` (lenient read, strict patch; 5.2), `lib/meal-plan/categories.ts`, the settings screen and menu row (10.4), the category palette tokens (10.7) in `theme/colors.ts` and `theme/themes.ts` with their contrast pairs. Category names and colours on the grid headers, picker, Plan my week slot chips and review, meal times and the blank-title event fallback; hidden categories left out of the grid, planning slots (falling back to the first shown category) and the week's shopping list; the hide confirmation. | Names trimmed, 1 to 24 characters, unique; colours limited to the four swatch keys; at least one shown; unknown keys refused; a patch leaves the other `meal_plan` keys alone; the choice survives backup and restore. `theme/contrast.test.ts`: every swatch at 3:1 against `background`, `surface` and `surfaceSecondary`, and `textPrimary` at 4.5:1 on every tint, in every theme. Screen: admin gate, swatches as labelled radio buttons. Grid and Plan my week show only shown categories under their names and colours; with `slots: ['dinner']` and dinner hidden, planning uses the first shown category; a hidden category's meals stay in the database and come back when shown; the week's shopping list leaves them out; a blank meal event title uses the category name. Common UI criteria (below). | none (can land before #305) |
+| 4. Several dishes per meal (#308) | The meal sheet (dishes, add, rename, reorder, remove, remove meal, open recipe, per-dish diet warning), the picker's add mode, multi-dish cells (10.1) with the diet badge over every linked dish, extra dishes in "Add week to shopping list", Plan my week as in section 9 (all linked dishes to the planner, `includeLocked` buying every linked dish, replace clearing extra dishes). | A slot holds more than one dish and adding a second does not replace the first; rename, reorder and removal from the sheet; a typed meal can now be renamed and removed; cells show three lines on iPad and one with a count on iPhone; an extra dish whose recipe breaks a restriction shows the badge on the cell, its warning in the cell's VoiceOver sentence and on its row in the sheet; the add-mode picker asks before adding such a recipe; the linked event's title lists the dishes, an existing event is retitled, and no event is created for a meal planned by hand; the week's shopping list and "include existing meals" both include extra dishes' recipes; a side planned on Monday is not proposed on Tuesday within the no-repeat window; replace in Plan my week clears extra dishes. Common UI criteria. | #306 |
+| 5. Meals for some members, optional (#309) | "For" chips in the meal sheet, the member filter on the grid, member avatars in cells, accessibility sentences. | A meal assigned to some members shows only for them when the grid is filtered by member, and for everyone when no member is selected; a meal whose members are all removed shows for everyone; the linked event's members follow (existing members only); the assignment survives backup and restore. Common UI criteria. | #308 |
+| 6. Repeating meals (#310) | The repeat editor (the trimmed `CustomRepeatEditor`, 10.2), occurrences on the grid with the repeat glyph and the diet badge, Skip this day, "This day only" and "This and future days" (10.3), Stop repeating, make a meal repeat, series in Plan my week (existing, every linked dish to the planner, same-recipe slot `unchanged`, replace skips the day) and in the week's shopping list. | A meal can repeat every day or weekly on chosen weekdays (every 1 to 4 weeks) and its repeats appear on the grid; the editor offers no other frequency, no count end, and keeps the start weekday; skip, single-day edit (the day skipped, a meals row with the edited dishes, its event when the day was on the calendar), split, stop and delete each give the rows of 5.3; making a meal repeat keeps the meal and its event and the first day shows once; an occurrence whose recipe breaks a restriction shows the badge and the VoiceOver warning, and adding such a recipe to a series asks first; Plan my week shows occurrences as existing, a same-recipe slot is unchanged, and a replace skips that day; the week's shopping list includes occurrences and leaves out skipped days and hidden categories; series survive backup and restore. Two devices on the fake CloudKit (`lib/sync/testing`): A splits series S from D while B skips a later day of S with a later stamp; after both sync, every device shows S until the day before D and the successor from D, never both menus on one day; two splits of S on different days converge to the order of 5.3; A and B making the same meal repeat converge to one series. Common UI criteria. | #306, #308 |
+| 7. Repeating meals on the calendar (#311) | A read-only `meal_series` provider in `lib/external-calendar` (section 8): occurrences at the category's meal time for 45 minutes in the category colour, only while `meal_plan.add_to_calendar` is on, respecting hidden categories, skipped days, the series' members and the calendar's member filter; tapping opens the Meals tab at that week. Freshness: `'external-events'` added to the invalidation keys of `meal_series` and `households` (`hooks/useLocalInvalidation.ts`), because providers otherwise refresh only on the five-minute poll (`lib/external-calendar/refresh.ts`). | Occurrences appear at the category's meal time for 45 minutes, including on a daylight saving change day; nothing appears while "Add to calendar" is off; a skipped day and a hidden category show nothing; a skip or an edit shows on the calendar at once, without waiting for the poll; nothing is written to SQLite; tapping opens the right week; accessibility labels. Common UI criteria. | #310 |
 
-## 13. Open questions
+Common UI criteria, for phases 3 to 7: colours from theme tokens through `useAppTheme()` (`no-color-literals.test.ts`); every new control at least 44 by 44 points with an `accessibilityLabel` and `accessibilityRole`; dates and times through `lib/dates.ts` (`time-format-guard.test.ts`); device-neutral copy; no network code (`no-cloud-code.test.ts`); new logic in pure functions with unit tests; `test`, `typecheck` and `lint` pass.
 
-For the owner:
+## 13. Decisions and open questions
 
-- Concurrent edits of one meal's dishes, or of one series, keep one version (7.6). Accept for now, with the merging fold as a later option? Recommended: yes.
-- Should a hidden category's meals stay off the shopping list (recommended) or still be bought?
-- Repeating meals on the calendar through a read-only source (phase 7), or not on the calendar at all? Recommended: phase 7.
-- Making a planned meal repeat removes its linked event (5.3); until phase 7 the day has no calendar entry. Acceptable?
-- Category colours (Skylight has them): defer (recommended) or design a palette of theme tokens?
+The owner's answers to the first revision (2026-12-22):
+
+- **Concurrent edits keep one version.** Last write wins on a meal's dishes and on a series is accepted, for good (5.1, 7.6). Dish objects carry ids from v11 so reordering has stable keys, but no per-dish merge is planned.
+- **Hidden categories stay off the shopping list** (section 9).
+- **Repeats show on the calendar:** phase 7 is in the plan (section 8).
+- **Category colours are designed now,** as part of phase 3: four swatches in the theme tokens, light and dark, with WCAG contrast (10.7).
+
+Decided in this revision, from the round-1 review:
+
+- A lineage column (`split_from`) and derived ids, rather than accepting a doubled or resumed series (5.3, 7.6).
+- Repeats appear on the calendar only while "Add to calendar" is on (section 8).
+- A "this day only" edit gets a linked event exactly when that day was on the calendar (section 8).
+- Diet warnings cover every linked dish and every repeat: badge, VoiceOver sentence and the questions before adding (10.1, 10.2, 10.5).
+- Extra dishes count for the no-repeat window and for "include existing meals" groceries (section 9).
+- Making a meal repeat keeps the meal and its event (5.3).
 
 For the implementation:
 
-- The exact title length for the event title join (60 characters proposed) and the dish limits (8 dishes, 200 characters) are starting values.
+- The event title join length (60 characters) and the limits of 5.6 are starting values.
 - Whether the series expansion helper takes over `scheduleDays` in `lib/task-schedule.ts` or wraps it; either way tasks and meals must fall on the same days for the same rule.
+- The OpenSlate `uuidv5` namespace value is chosen once in phase 2 and never changed (changing it would make two builds derive different ids).
