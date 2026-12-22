@@ -798,7 +798,7 @@ export class SyncEngine {
       return !!m && moved.size > 0 && (moved.has(item.name) || (m.live && m.ends))
     }
     let moves: readonly PushItem[] = []
-    const ordered = orderForPush(items, (run) => (moves = run))
+    const ordered = orderForPush(items, (run) => (moves = run), moved.size > 0)
     const deleting = new Set(ordered.filter((i) => i.op.kind === 'delete').map((i) => i.table))
     const waiting = new Set<string>()
     let keep = new Set<string>()
@@ -825,6 +825,13 @@ export class SyncEngine {
     // pending override saves, every pending series master save and the deletions sent with
     // them go as one atomic group when they fit in one request, so no device receives a move
     // without the deletion, or the end, of the master it left (or those without the move).
+    // The group forms whenever an events deletion goes with the moves or a split is pending
+    // (#314): a split that keeps the old series sends no deletion, and without the group the
+    // old series' end could land in one batch or half while another series' save, refused
+    // for good in a later one, holds back the new master (the wait rule above). Residual:
+    // more than maxGroup of them, or refused as one request (limitExceeded for each, which
+    // the push does not count as a failure), they go one by one in this order, and that case
+    // remains (8.1 step 2).
     const inMoves = new Set(moves)
     const at = out.flatMap((item, i) => (inMoves.has(item) ? [i] : []))
     if (
@@ -833,7 +840,7 @@ export class SyncEngine {
       at.length <= this.maxGroup &&
       at[at.length - 1] - at[0] === at.length - 1 &&
       at.some((i) => out[i].op.kind === 'save') &&
-      at.some((i) => out[i].op.kind === 'delete')
+      (moved.size > 0 || at.some((i) => out[i].op.kind === 'delete'))
     ) {
       for (const i of at) out[i] = { ...out[i], group: 'moves', op: { ...out[i].op, group: 'moves' } }
     }
@@ -1041,10 +1048,22 @@ export class SyncEngine {
       // and the device pauses on it when it keeps being refused.
       // A group of key-holding saves CloudKit cannot take in one request (limitExceeded for
       // each of them) is not held back: it is sent again without the group (#292).
+      const dropped = new Set<string>()
       for (const g of new Set(batch.flatMap((b) => (b.group ? [b.group] : [])))) {
         const members = batch.filter((b) => b.group === g)
-        if (members.length > 1 && members.every((m) => res.failed.some((f) => f.name === m.name && f.code === 'limitExceeded'))) ungrouped.add(g)
+        if (members.length > 1 && !ungrouped.has(g) && members.every((m) => res.failed.some((f) => f.name === m.name && f.code === 'limitExceeded'))) {
+          ungrouped.add(g)
+          dropped.add(g)
+        }
       }
+      // A batch whose only failures are those of a group just dropped does not count as a
+      // failure of the push (#314): the rest goes without the group in the same push, and a
+      // refusal there still gets its own resend. Bounded: `ungrouped` only grows.
+      const onlyDropped =
+        dropped.size > 0 &&
+        res.conflicts.length === 0 &&
+        res.gone.length === 0 &&
+        res.failed.every((f) => f.code === 'limitExceeded' && batch.some((b) => b.name === f.name && b.group !== undefined && dropped.has(b.group)))
       const permanent = res.failed.filter(
         (f) => PERMANENT_RECORD_CODES.has(f.code) && batch.some((b) => b.name === f.name && b.op.kind === 'save' && !(b.group && ungrouped.has(b.group) && f.code === 'limitExceeded'))
       )
@@ -1070,7 +1089,7 @@ export class SyncEngine {
         const code = other.some((f) => f.code === 'quotaExceeded') ? 'quotaExceeded' : other[0].code
         return { pushed, hadConflicts, stop: { code, retryAfterSeconds: retry || undefined } }
       }
-      failuresInRow++
+      if (!onlyDropped) failuresInRow++
       if (failuresInRow >= 2) return { pushed, hadConflicts, stop: { code: 'batchFailed' } }
       // Planned again with what the resolution logged (a merged row, the orphan rule): a
       // child's deletion it logged goes with its parent's, and a merged override with its
@@ -2181,12 +2200,17 @@ function isNewerShape(rec: RemoteRecord, codec: SyncCodec): boolean {
  * reach another device after the deletion, whose cascade would remove the
  * exception (#286); a split that keeps the old master ends it, and that end
  * goes with the moves too (R2-2), ahead of the new master: masters already in
- * the cloud go first. Masters and exceptions never hold a natural key
- * (events_meal_single).
+ * the cloud go first. `split`: a series split is pending (an override in the
+ * cloud moves to a new master); every pending exception save (of any series,
+ * the moved ones among them) and every pending series master save then form
+ * the same run at the events table even when no events deletion is sent,
+ * followed by the events-family deletions not sent yet (event_members, when no
+ * meals save went first), so they can go as one group (#314). Masters and exceptions
+ * never hold a natural key (events_meal_single).
  */
 export function orderForPush<
   T extends { table: string; id: string; op: BatchOp; child: boolean; master?: string | null; series?: boolean; rank?: number; keyMove?: boolean },
->(items: readonly T[], onMoves?: (run: readonly T[]) => void): T[] {
+>(items: readonly T[], onMoves?: (run: readonly T[]) => void, split = false): T[] {
   const byId = (a: T, b: T) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   const saves = items
     .filter((i) => i.op.kind === 'save')
@@ -2204,11 +2228,13 @@ export function orderForPush<
       const family = new Set([table, ...(CASCADE_CHILDREN[table] ?? [])])
       const early = deletes.filter((d) => !moved.has(d) && family.has(d.table))
       const from = out.length
-      if (early.some((d) => d.table === 'events')) {
+      if (early.some((d) => d.table === 'events') || (split && table === 'events')) {
         // Moves before deletions: the exceptions and every pending series master (a kept old
         // master's end among them), masters first, and among them those already in the cloud
         // first, so a split's old master lands no later than its new one: should CloudKit refuse
         // the old one, the new one is still pending and its moves wait with it (8.1 step 3).
+        // A pending split without an events deletion forms the same run (#314), so its moves
+        // and the old series' end can go as one group too.
         const masters = new Set(saves.filter((s) => s.child && !sent.has(s)).map((s) => s.master))
         const inCloudFirst = (s: T) => Number(s.op.kind === 'save' && s.op.systemFields !== null)
         const movers = saves.filter((s) => s.table === 'events' && !sent.has(s) && (s.child || s.series || masters.has(s.op.name)))
@@ -2223,7 +2249,7 @@ export function orderForPush<
         out.push(d)
         moved.add(d)
       }
-      // The moves and the deletions sent with them, which the push may send as one group.
+      // The moves and the deletions sent with them (if any), which the push may send as one group.
       if (movesEnd > from) onMoves?.(out.slice(from))
     }
     // In a natural-key table, the saves of records already in the cloud (a row moving off its
