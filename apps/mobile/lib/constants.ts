@@ -19,12 +19,3 @@ export const GITHUB_NEW_ISSUE_URL = `${GITHUB_REPO_URL}/issues/new`
  * together.
  */
 export const PRIVACY_URL = `${GITHUB_REPO_URL}/blob/main/PRIVACY.md`
-
-/**
- * Open the prefilled issue in an in-app browser (SFSafariViewController)
- * instead of handing the github.com link to the system. The GitHub iOS app can
- * claim github.com universal links and drop the prefill; the in-app browser
- * keeps it. Cost: its cookies are separate from Safari, so the user may need
- * to sign in to GitHub again. Set false to use Linking.openURL.
- */
-export const OPEN_ISSUE_IN_APP_BROWSER = true

@@ -11,6 +11,9 @@ hand, filling in the two store listings is transcription rather than authorship.
 | [`assets-spec.md`](./assets-spec.md) | Exact icon and screenshot requirements, an audit of what is in `assets/images/` today, and the spec for the art that must be supplied |
 | [`privacy-policy.md`](./privacy-policy.md) | Pointer to the privacy policy (`PRIVACY.md` at the repository root), written from what the code actually does |
 | [`data-safety.md`](./data-safety.md) | Filled-in Play Data Safety form answers and Apple Privacy Nutrition Label answers |
+| [`app-privacy.md`](./app-privacy.md) | The App Store Connect App Privacy answers in questionnaire order, with the points the owner must confirm |
+| [`review-notes.md`](./review-notes.md) | App Review Information: the reviewer notes to paste, sign-in setting and export compliance |
+| [`../../../docs/support.md`](../../../docs/support.md) | The App Store support page (Support URL): contact methods and common questions |
 | [`IAP-ASSESSMENT.md`](./IAP-ASSESSMENT.md) | Apple Guideline 3.1.1 risk analysis for the planned Stripe monetization layer, and the recorded decision: iOS v1 ships with no premium gating and no purchase surface |
 
 The ordered zero-to-submitted runbook is one level up:
@@ -47,37 +50,35 @@ Guideline 2.3.1 ("misleading users") and a Play "misrepresentation" violation,
 and it is also the fastest route to one-star reviews.
 
 Every claim in `app-store-listing.md` and `play-store-listing.md` was checked
-against the mobile source. These features are **web-only and are deliberately
-absent from the copy**:
-
-| Not claimed | Where it actually lives |
-|---|---|
-| Photo slideshow and screensaver photos | web only. The app has a Photos screen (More > Display > Photos: albums and adding photos with the iOS photo picker), which the listing copy does not claim yet |
-| Weather | web only — no weather code in `apps/mobile` |
-| Google Calendar / Outlook / ICS sync **setup** on the web | web only. The app separately shows and edits the calendars already on the device (More > Calendars & weather > Calendars, EventKit), and the listing copy claims that |
-| Google Photos / Google Drive import | web only |
-| Kroger and Instacart grocery ordering | web only |
-| "Magic import" of school calendars from a PDF or photo | web only |
-| Wall-display pairing | web only; the app's Devices screen is an information page |
-| Approving or rejecting a reward redemption | web only; the phone can request, not approve |
-| Setting the Security PIN | web only; the phone can verify, not set |
-
-And these are in the app but **too weak to advertise**:
+against the mobile source on `main` on 2026-12-22 (#258, #296). These are
+**not in the shipped app and are deliberately absent from the copy**:
 
 | Not claimed | Why |
 |---|---|
-| Recurring events | You can create one, but no mobile calendar view expands the rule, so it shows on a single day. Claiming "repeating events" would be a live bug in the first screenshot. |
-| Push reminders and the daily digest | The app only schedules local notifications on the device and has no remote push. Do not promise reminders until a delivery has been observed on a device. |
-| Dark mode | `userInterfaceStyle: 'automatic'` is set but no screen has a dark palette. |
-| Cloud sync or backup | The app is local first and has no sync. The only backup is a file the user saves and restores by hand. |
-| Multi-member events, multi-assignee tasks | Single assignee only on mobile. |
+| The calendar, lists or chores shared across family members' devices | Household sync (`docs/specs/household-sync.md`) is not shipped and is off. Each device holds its own household. Add it to the copy when sync ships (#296). |
+| A web dashboard, wall-display pairing, Google Photos or Drive import, Instacart | Web app only (`apps/web`), a separate product. The mobile app points to none of them. |
+| AI recipe generation | Not in the mobile app. |
+| Cloud backup | The only backup is a file the user saves and restores by hand. |
 
-### 3. Two things in the copy are aspirational and must be true before you submit
+And these are in the app and **claimed**, so keep them working:
+
+| Claimed | Where |
+|---|---|
+| Month, week, day and schedule views; repeating events; member filter | `app/(tabs)/calendar/index.tsx`, `lib/recurrence.ts`, `components/calendar/MemberFilterBar.tsx` |
+| Device calendars (EventKit) and iCal subscriptions | More > Calendars & weather |
+| Import events from a photo or PDF, read on the device (iOS only) | Calendar > + > Import events |
+| Chores with stars, routines, rewards with adult approval behind the PIN | Tasks tab, `components/rewards/RewardsView.tsx` |
+| Recipes typed, pasted, from a web page, or from a photo (photo is iOS only); pantry | Meals tab |
+| Screensaver with photos, sleep mode, colour themes | More > Display |
+| Security PIN set on the device | More > Security & data |
+| Weather and Kroger Labs, both off by default | More > Calendars & weather > Weather; More > Help & about > Labs (Kroger is iPad and iPhone only) |
+
+### 3. Links in the copy must resolve before you submit
 
 Both listings reference the privacy policy at
-**`https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md`** (the `PRIVACY_URL` constant, which `app/settings/about.tsx` opens from inside the app) and a terms page at **`https://skylite.app/terms`**, which does not exist yet. Apple requires the privacy policy both in the
+**`https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md`** (the `PRIVACY_URL` constant, which `app/settings/about.tsx` opens from inside the app; it resolved on 2026-12-22). The listings no longer link a terms page: `https://skylite.app/terms` did not resolve on 2026-12-22, so it was removed from both descriptions. Apple requires the privacy policy both in the
 listing metadata *and* reachable in the app (5.1.1(i)); Play requires it in the
-listing and in the app. Those two pages must exist and resolve before
+listing and in the app. The page must resolve before
 submission — a dead privacy link is one of Apple's named common rejections.
 `PRIVACY.md` at the repository root is the policy text; `privacy-policy.md` here only points to it.
 

@@ -33,8 +33,8 @@ paste. This file is about getting from here to a build in review.
 |---|---|---|---|
 | A | ~~A working backend.~~ **Not needed.** The app is local first and talks to no backend of its own. | none | none |
 | B | **App icons.** Real icons exist (letter-S stopgap derived from the web icon); a designer-made mark is still open. | designer | days |
-| C | **Privacy policy: done** (`PRIVACY.md`, linked from the About screen; have it reviewed first). **`https://skylite.app/terms` must still exist** if the listings reference it. | hosting | hours |
-| D | **A public account-deletion page.** Play requires one *in addition to* the in-app path. | hosting | hours |
+| C | **Privacy policy: done** (`PRIVACY.md`, linked from the About screen; have it reviewed first). The listings no longer link `https://skylite.app/terms`, which does not resolve. | none | none |
+| D | ~~A public account-deletion page.~~ **Not needed.** The app has no accounts, so neither store's account-deletion rules apply. Erase all data is the in-app path. | none | none |
 | E | **Expo account** — needed for the project ID and every build | Free | minutes |
 | F | **Apple Developer Program** | **$99/yr** | hours–days (identity verification) |
 | G | **Google Play Console** | **$25 once** | hours–days |
@@ -68,10 +68,9 @@ the build needs is `EXPO_PUBLIC_EAS_PROJECT_ID` (see
 
 ### 0.3 Seed a demo household
 
-You need this twice: once for screenshots, once as the App Review and Play
-"App access" demo account. Both stores list "missing demo credentials" among
-the top causes of first-submission rejection, and an empty account looks like a
-broken app.
+You need this for screenshots. App Review needs no demo account, because the
+app has no sign-in: the reviewer sets up a household in about a minute (see
+[`store/review-notes.md`](./store/review-notes.md)).
 
 Seed it with four or five members in different colours, a dozen events spread
 across the current week, several chores with completion history, two or three
@@ -82,7 +81,7 @@ meal plan.
 
 - Hand [`store/assets-spec.md`](./store/assets-spec.md) to a designer. It has
   exact sizes, formats, alpha requirements, and the Android safe-zone geometry.
-- The privacy policy is [`PRIVACY.md`](../../PRIVACY.md) at the repository root; the About screen links to its GitHub address (see [`store/privacy-policy.md`](./store/privacy-policy.md)). Terms at `/terms` and a deletion page at `/delete-account` are still open, and Apple's named rejection causes include broken links.
+- The privacy policy is [`PRIVACY.md`](../../PRIVACY.md) at the repository root; the About screen links to its GitHub address (see [`store/privacy-policy.md`](./store/privacy-policy.md)). There are no accounts, so no account-deletion page is needed for the App Store, and the listings no longer link a terms page. Apple's named rejection causes include broken links.
 
 ---
 
@@ -362,8 +361,9 @@ Install the preview build on a real device and walk the whole app. Guideline
 2.1 "App Completeness" — crashes, bugs, placeholder content — accounts for
 **over 40%** of Apple's unresolved rejections
 ([App Review](https://developer.apple.com/distribute/app-review/)). Check
-specifically: sign-in with each method, notification permission, creating an
-event, completing a chore, redeeming a reward, and **account deletion**.
+specifically: first-run setup, notification permission, creating an event,
+completing a chore, redeeming and approving a reward, opening a recipe's source
+link (it must open in Safari), Backup & Restore, and **Erase all data**.
 
 ### iPad dev / ad-hoc install
 
@@ -404,13 +404,82 @@ npx eas-cli@latest submit --profile production --platform android
 `eas submit` uploads the binary. It does **not** fill in listing metadata,
 screenshots, or the privacy forms — do those in the two consoles first.
 
-On iOS, after the upload processes, select the build in App Store Connect,
-complete **App Review Information** (demo account, contact, notes — see the
-listing file), and click Submit for Review.
+On iOS, after the upload processes, follow the
+[App Store Connect checklist](#app-store-connect-checklist-owner) below:
+select the build, complete **App Review Information** (no demo account; notes
+from [`store/review-notes.md`](./store/review-notes.md)), and click Submit for
+Review.
 
 On Android, `track: "internal"` in `eas.json` puts the build on the internal
 track. Promote it through closed → open → production in the Console once the
 testing requirement is satisfied.
+
+---
+
+## App Store Connect checklist (owner)
+
+Build 3 (version 1.0.0) is already on App Store Connect through EAS (`ascAppId` 6843408994, team KNGB46K68M). Everything below happens in App Store Connect unless it says otherwise. The files named are in `apps/mobile/store/`.
+
+**0. Before you start**
+- [ ] Merge the pull request that adds this checklist, so the privacy policy URL shows the current text.
+- [ ] Production build environment: `OPENSLATE_ICLOUD_SYNC` is unset or `0` (household sync stays off). Check whether `EXPO_PUBLIC_KROGER_CLIENT_ID` and `EXPO_PUBLIC_KROGER_BROKER_URL` are set: that decides whether Sign in with Kroger is in the build (see `app-privacy.md` point 2 and `review-notes.md`).
+- [ ] Make a new build after the merge (`eas build -p ios --profile production --auto-submit` from `apps/mobile`). Build 3 still opens recipe links and Report an issue in an in-app browser, so it does not match the "Unrestricted Web Access: No" answer, and its camera and photo permission texts mention only recipes although event import also uses them (the new texts in `app.config.ts` are native settings that only a new build carries). Submit the new build, not build 3.
+
+**1. App Information (General > App Information)**
+- [ ] Name `OpenSlate: Family Calendar`, subtitle `Chores, lists & meal plans` (`app-store-listing.md`, Metadata). Trademark clearance for the name is still open (`README.md`).
+- [ ] Primary category **Productivity**, secondary **Lifestyle**. Not Kids.
+- [ ] Content Rights: "Does your app contain, show, or access third-party content?" **Yes** (Kroger product data and pictures, Open-Meteo weather under CC BY 4.0 with credit in the app, recipe pages and calendars the user chooses), then confirm you have the necessary rights. The Kroger part is why step 5 matters.
+- [ ] **Age rating > Set Up Age Ratings**, answers in `app-store-listing.md` > "Age rating questionnaire":
+  - In-app controls: Parental Controls **Yes** (or No; neither changes the rating), Age Assurance **No**.
+  - Capabilities: Unrestricted Web Access **No**, User-Generated Content **No**, Social Media **No**, Messaging and Chat **No**, Shared Location **No**, Advertising **No**.
+  - Every Mature Themes, Medical or Wellness, Sexuality or Nudity, Violence and Chance-Based Activities question: **None** or **No**.
+  - Age Categories and Override: **Not Applicable**. Expected calculated rating **4+**. If it shows anything else, recheck the answers before saving.
+
+**2. Pricing and Availability**
+- [ ] Price **Free** (the USD 0.00 price point). No in-app purchases (`IAP-ASSESSMENT.md`).
+- [ ] Availability: all countries is fine for the app itself. The Kroger Labs feature works only with Kroger-family stores, which are in the United States.
+- [ ] **EU Digital Services Act trader status** (App Store Connect > Business, or the prompt in App Information). Without a status, the app is not offered in EU storefronts. Choose on purpose: a trader's address, phone and email are shown publicly on EU product pages; a free, non-commercial open-source app can usually declare non-trader. This is the owner's call (and a legal one if unsure).
+
+**3. App Privacy**
+- [ ] Privacy Policy URL: `https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md`.
+- [ ] Decide Sign in with Kroger first. The same rule is in `app-privacy.md` and `data-safety.md`:
+
+> **Decision rule: Sign in with Kroger and the App Privacy label (owner decision).**
+> "Data Not Collected" holds only if one of these is true for the release build:
+>
+> - **(a)** The release build does not set `EXPO_PUBLIC_KROGER_CLIENT_ID` and `EXPO_PUBLIC_KROGER_BROKER_URL`. Sign in with Kroger is then not offered, Kroger Labs works only with the user's own Kroger developer app, and the app sends the developer nothing.
+> - **(b)** The release build sets them, and both the request logs for `/api/grocery/kroger/token` and the Vercel Firewall records of client IP addresses for that route are turned off or cannot be read by the developer. (b) may not be achievable on Vercel: no setting is known that hides the client IP addresses on the Firewall Traffic page, so in practice the choice may be between (a) and declaring.
+>
+> Otherwise, answer **Yes, we collect data** and declare the IP address as Apple's guidance says: "Declare the relevant data types based on how you use IP address, such as precise location, coarse location, device ID, or diagnostics." The address to declare is the one kept in Vercel's logs and Firewall records, not the token server's in-memory rate-limit key. Default answer: **Other Data > Other Data Types** (or **Diagnostics** if those records are used to diagnose problems), purpose **App Functionality** (which covers security measures), **Linked to You**, **Not used for tracking**; also declare **Location > Coarse Location** if the Vercel dashboard shows the address's country or city. On linking: Apple says "'Personal Information' and 'Personal Data', as defined under relevant privacy laws, are considered linked to the user", and an IP address is personal data under the GDPR, so the answer is likely **Linked to You** unless legal advice says otherwise.
+>
+> Facts for the decision, from Vercel's documentation checked on 2026-12-22: runtime logs are kept for 1 hour on Hobby, 1 day on Pro, 3 days on Enterprise, and 30 days with Observability Plus. On all plans, the Firewall Traffic page groups requests by Client IP Addresses, and its default view covers the past day. The token server writes no IP address into its own log lines (`apps/web/src/lib/kroger-broker/server.ts`). Whether Vercel's own request records for the route show the client address is for the owner to check in the dashboard.
+>
+> Neither option is recommended over the other here; the owner chooses. With (a), use the bring-your-own Labs paragraph in `app-store-listing.md` and the matching sentence in `review-notes.md`.
+
+- [ ] "Do you or your third-party partners collect data from this app?": **No** (label **Data Not Collected**) only if (a) or (b) above holds; otherwise **Yes**, declared as the rule says.
+- [ ] Weather: keep "Data Not Collected", or declare Coarse Location as the conservative option (`app-privacy.md` point 2).
+
+**4. Version page (iOS App > 1.0 Prepare for Submission)**
+- [ ] Private vulnerability reporting is on (the docs/support.md security link works). Repository Settings > Code security > Private vulnerability reporting, or `gh api -X PUT repos/KurtLehnardt/OpenSlate/private-vulnerability-reporting`. If you do not want it, delete the security bullet from `docs/support.md` instead.
+- [ ] Labs paragraph: if the release build has no Kroger variables (option (a) in step 3), paste the bring-your-own LABS paragraph from `app-store-listing.md` instead of the default one, and use the matching sentence in `review-notes.md`.
+- [ ] Promotional text, description, keywords, support URL (`https://github.com/KurtLehnardt/OpenSlate/blob/main/docs/support.md`) from `app-store-listing.md`. Leave the marketing URL blank. Copyright: your legal name or entity.
+- [ ] Screenshots: **13" iPad** (2064×2752) and **6.3" iPhone** (1206×2622) are required by Apple's current page, and **6.9" iPhone** (1320×2868) is recommended. Use 1 to 10 per set (aim for at least 3), from a filled demo household and with no real names. See `assets-spec.md` section 3 for the screens and the `simctl` commands.
+- [ ] App Review Information: Sign-in required **off**. Paste the Notes block from `review-notes.md`. Enter a contact name, phone and email (in App Store Connect only). If the build offers Sign in with Kroger, you may add a separate test Kroger account (not your own) in the App Review Notes only (Sign-in required stays off, because the app itself has no sign-in), in App Store Connect only, never in this repository; or choose option (a) in step 3.
+- [ ] Build: choose the new build from step 0. The **export compliance** question is already answered, because `usesNonExemptEncryption: false` sets `ITSAppUsesNonExemptEncryption = NO`. If App Store Connect asks anyway, answer that the app uses no non-exempt encryption.
+- [ ] Release: Manual release is safest for a first version.
+- [ ] Add for Review, then Submit.
+
+**5. Kroger (recommended before submitting)**
+- [ ] Get written confirmation from Kroger (developer support at developer.kroger.com) that a free public App Store app may use the Kroger public API this way: Sign in with Kroger through the project's Kroger app and token server, product search, and adding to the user's own cart, with the Kroger name shown in the app. Guideline 5.2.2 says an app that uses a third-party service must be "specifically permitted to do so under the service's terms of use", and "authorization must be provided upon request". Keep the reply ready in case App Review asks.
+- [ ] If you do not have it yet, either submit anyway (the feature is Labs, off by default, and the reviewer can skip it), or choose option (a) of the decision rule in step 3 (no Kroger variables in the release build, so Sign in with Kroger is not offered).
+
+**6. Only when household sync ships (not for this submission)**
+- [ ] CloudKit Console, container `iCloud.com.openslate.app`: import `modules/openslate-household-sync/cloudkit-schema.ckdb` into Development (Console, or `xcrun cktool import-schema` after `xcrun cktool save-token`), then **Deploy Schema Changes to Production**. Builds are pinned to Production and cannot create the record types themselves (`docs/specs/household-sync.md` sections 6 and 18).
+- [ ] Build with `OPENSLATE_ICLOUD_SYNC=1`, add the sync copy back to both listings (#296), and recheck `app-privacy.md` and the age rating answers.
+
+**Later, not blocking this submission**
+- [ ] #272: move the production EAS image to Xcode 27 / the iOS 27 SDK before April 2027 (ITMS-90725).
+- [ ] #268: an on-device error log with Send report. It keeps "Data Not Collected" only if nothing is sent without a tap.
 
 ---
 
@@ -445,9 +514,10 @@ testing requirement is satisfied.
 2. **Placeholder content.** All images and text must be final. *OpenSlate's
    icons are a letter-S stopgap today; the designer mark is still open.*
 3. **Broken links.** Privacy policy and support URLs are mandatory and must
-   resolve. *Both of OpenSlate's point at pages that do not exist yet.*
-4. **Missing demo account.** OpenSlate is entirely behind sign-in, so a reviewer
-   without credentials sees a login screen and stops.
+   resolve. *Both of OpenSlate's resolve (GitHub); the dead `skylite.app`
+   links were removed from the listings.*
+4. **Missing demo account.** Not applicable: OpenSlate has no sign-in. Say so
+   in the review notes (`store/review-notes.md`).
 5. **Screenshots that do not show the app in use** (Guideline 2.3.3) or do not
    match the device type.
 6. **Privacy policy that fails to identify collected data or third-party
@@ -464,12 +534,14 @@ OpenSlate-specific risks worth pre-empting:
 - **iPad.** `supportsTablet: true` means review happens on iPad too, and
   13-inch iPad screenshots become mandatory. Several screens have never been
   looked at on a tablet. Consider shipping iPhone-only for v1.
-- **The Security PIN lock.** `verify_parental_pin` returns true when no PIN is
-  configured, so on a fresh household the "lock" opens for anyone. If you
-  answered "Yes" to Parental Controls in the age-rating questionnaire, a
-  reviewer may test it.
-- **Account deletion** must be findable. It is at More → Delete Account; say so
-  in the review notes.
+- **The Security PIN lock.** The PIN is optional and set on the device
+  (More > Security & data > Security PIN). Until one is set, admin screens are
+  open. If you answer "Yes" to Parental Controls, a reviewer may test it.
+- **Account deletion** does not apply (no accounts). Erase all data is under
+  More > Security & data > Backup & Restore; the review notes say so.
+- **Age rating.** Unrestricted Web Access is answered No because every web
+  link opens outside the app (#216). `lib/no-in-app-browser.test.ts` guards
+  it.
 
 **Google Play** — from [Google's common policy violations](https://android-developers.googleblog.com/2020/10/developer-tips-and-guides-common-policy.html):
 
@@ -480,8 +552,8 @@ OpenSlate-specific risks worth pre-empting:
    avoids it.
 3. **Incomplete declarations** — Data safety, ads, target audience, content
    rating. Any blank one blocks publishing.
-4. **Missing the account-deletion web URL.** Play requires it *in addition to*
-   the in-app path, and OpenSlate does not have one yet.
+4. **Missing the account-deletion web URL.** Play requires it only for apps
+   that let users create accounts. OpenSlate has none, so it does not apply.
 
 ---
 
@@ -492,11 +564,7 @@ They are documented here so the decision to ship anyway is a decision.
 
 | Gap | Effect |
 |---|---|
-| **Recurring events never repeat in the app.** No mobile calendar view expands the recurrence rule. | You can create a weekly event and it shows on one day. This is why neither listing mentions recurring events. |
-| **Password reset cannot be completed in the app.** The email link routes back to the *request* screen; there is no set-a-new-password screen. | A locked-out user stays locked out. |
-| **Sign-up does not sign you in.** It shows an alert and returns to the login screen. | Confusing first run. |
-| **The Security PIN cannot be set from the app**, and verification passes when no PIN exists. | The lock is not a lock until someone configures it on the web. |
-| **Reward redemptions can be requested but not approved** from a phone. | The star economy needs the web dashboard to function. |
+| **Household sync is not shipped.** Each device holds its own household. | Families with several devices enter data on each one. The listings do not claim sharing (#296). |
 | **A planned meal cannot be removed or changed.** `useRemoveMeal` exists and is imported by nothing. | A typo in the meal plan is permanent. |
 | **`notification-icon.png` had no alpha channel.** | Was a solid white square on every Android notification. Fixed: the stopgap icon has real alpha. |
 
