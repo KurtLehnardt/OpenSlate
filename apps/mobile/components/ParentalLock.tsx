@@ -40,7 +40,7 @@ type Mode =
 function deviceAuthMessage(reason: DeviceAuthFailure): string | null {
   switch (reason) {
     case 'cancelled': return null
-    case 'unavailable': return 'This iPad has no passcode, so the PIN cannot be reset.'
+    case 'unavailable': return 'This device has no passcode, so the PIN cannot be reset.'
     case 'lockout': return 'Device authentication is locked.'
     default: return 'Device authentication failed. Try again.'
   }

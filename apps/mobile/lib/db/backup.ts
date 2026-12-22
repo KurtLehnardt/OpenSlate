@@ -521,7 +521,7 @@ export async function assertRestorable(d: Driver, exported: ExportResult, text: 
   if (brokenReferences.length > 0) {
     const first = brokenReferences[0]
     throw new BackupError(
-      `This backup was not made because some data on this iPad is damaged: ${brokenReferences.length} ` +
+      `This backup was not made because some data on this device is damaged: ${brokenReferences.length} ` +
         `broken link(s), first in ${first.table}.${first.column} (to ${first.parent}). ${REPORT_THIS}`
     )
   }

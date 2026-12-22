@@ -88,7 +88,7 @@ export default function CalendarSettingsScreen() {
   const calendarRow = (c: DeviceCalendar) => {
     const on = settings.selected.includes(c.id)
     const assigned = settings.members[c.id] ?? []
-    const spoken = `${c.title}, ${c.sourceName || 'this iPad'}${c.allowsModifications ? '' : ', read only'}`
+    const spoken = `${c.title}, ${c.sourceName || 'this device'}${c.allowsModifications ? '' : ', read only'}`
     return (
       <View key={c.id} style={styles.calendarBlock}>
         <View style={styles.row}>
@@ -161,7 +161,7 @@ export default function CalendarSettingsScreen() {
         <>
           {groups.length === 0 ? (
             <View style={styles.section}>
-              <Text style={styles.body}>There are no calendars on this iPad yet. Add an account in the iPad's Settings, then come back.</Text>
+              <Text style={styles.body}>There are no calendars on this device yet. Add an account in the Settings app, then come back.</Text>
             </View>
           ) : null}
           {groups.map((g) => (

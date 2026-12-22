@@ -116,7 +116,7 @@ export default function ImportPhotoScreen() {
         automaticallyAdjustKeyboardInsets
       >
         <Text style={styles.help}>
-          Choose a photo of a printed recipe or a recipe card, or take one. The iPad reads the text itself: the photo is
+          Choose a photo of a printed recipe or a recipe card, or take one. This device reads the text itself: the photo is
           not uploaded, and it is not kept. Printed text works best; handwriting may need more corrections. You can edit
           everything before saving.
         </Text>
@@ -145,7 +145,7 @@ export default function ImportPhotoScreen() {
         {busy ? (
           <View style={styles.busyRow} accessibilityLiveRegion="polite">
             <ActivityIndicator color={accent} />
-            <Text style={styles.busyText}>Reading the photo on this iPad...</Text>
+            <Text style={styles.busyText}>Reading the photo on this device...</Text>
           </View>
         ) : null}
         {message ? (

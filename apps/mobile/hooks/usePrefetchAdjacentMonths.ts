@@ -7,6 +7,7 @@ import { EXTERNAL_PROVIDERS, prefetchExternalEvents } from '../lib/external-cale
 import { EXTERNAL_EVENTS_KEY, POLL_INTERVAL_MS, PREFETCH_GC_TIME_MS } from '../lib/external-calendar/refresh'
 import type { ExternalEventProvider } from '../lib/external-calendar/types'
 import { eventsQueryOptions } from './queries/useEventsQuery'
+import { calSpan, calTrace, monthToken, watchJsStalls } from '../lib/calendar-trace'
 
 /** How long the calendar must have been idle (nothing it shows being read) before the neighbours are read. */
 export const PREFETCH_IDLE_MS = 400
@@ -27,13 +28,28 @@ export async function prefetchAdjacentMonths(
 ): Promise<void> {
   // One month at a time, the next first: ICS expansion is synchronous (up to 1.5 s a read on the JS thread), so two at once would block longer.
   // Skipped while read within the poll interval. Stops between months once `isCurrent` says the screen moved on.
-  const ranges = adjacentMonthQueryRanges(month)
-  for (const range of [ranges[1], ranges[0]]) {
-    if (!isCurrent()) return
-    const reads: Promise<void>[] = [queryClient.prefetchQuery(eventsQueryOptions(householdId, timezone, range.start, range.end))]
-    const external = wallClockRange(range, timezone)
-    if (external) reads.push(prefetchExternalEvents(queryClient, external, providers))
-    await Promise.all(reads)
+  const [previous, next] = adjacentMonthQueryRanges(month)
+  const order = [
+    { range: next, month: new Date(month.getFullYear(), month.getMonth() + 1, 1) },
+    { range: previous, month: new Date(month.getFullYear(), month.getMonth() - 1, 1) },
+  ]
+  // Calendar trace: the whole prefetch, each month it read, and any JS stall while it runs.
+  const done = calSpan('prefetch', { month: monthToken(month.getFullYear(), month.getMonth()) })
+  watchJsStalls()
+  let read = 0
+  try {
+    for (const { range, month: neighbour } of order) {
+      if (!isCurrent()) return
+      const monthStart = Date.now()
+      const reads: Promise<void>[] = [queryClient.prefetchQuery(eventsQueryOptions(householdId, timezone, range.start, range.end, 'prefetch'))]
+      const external = wallClockRange(range, timezone)
+      if (external) reads.push(prefetchExternalEvents(queryClient, external, providers))
+      await Promise.all(reads)
+      read += 1
+      calTrace('prefetch.month', { month: monthToken(neighbour.getFullYear(), neighbour.getMonth()), ms: Date.now() - monthStart })
+    }
+  } finally {
+    done({ months: read, stopped: read < 2 })
   }
 }
 

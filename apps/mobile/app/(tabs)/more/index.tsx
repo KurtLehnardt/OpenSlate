@@ -153,7 +153,7 @@ export default function MoreScreen() {
       items: [
         {
           label: 'Calendars',
-          subtitle: "Show and edit this iPad's calendars",
+          subtitle: "Show and edit this device's calendars",
           route: '/settings/calendars',
         },
       ],
@@ -163,7 +163,7 @@ export default function MoreScreen() {
       items: [
         {
           label: 'Photos',
-          subtitle: 'Albums and pictures on this iPad',
+          subtitle: 'Albums and pictures on this device',
           route: '/photos',
         },
       ],

@@ -4,6 +4,7 @@ vi.mock('expo-calendar', () => ({}))
 vi.mock('../../db/client', () => ({ getDb: async () => ({}) }))
 vi.mock('../../db/kv', () => ({ KV_KEYS: {}, kvGet: async () => null, kvSet: async () => {} }))
 const { createDeviceProvider } = await import('./provider')
+const { calendarTraceLines, resetCalendarTraceForTests } = await import('../../calendar-trace')
 
 const cal = (id: string, mod = true) => ({
   id,
@@ -103,5 +104,16 @@ describe('device provider (R1.5, R2.2, R4)', () => {
       ]),
     })
     expect((await createDeviceProvider(d as never).list(range)).map((e) => e.eventId)).toEqual(['z'])
+  })
+
+  it('records one calendar trace line per read, with counts and timings and no titles or calendar names', async () => {
+    resetCalendarTraceForTests()
+    const d = deps({ events: vi.fn(async () => [rawEv('x', 'a', '2026-12-05T10:00:00Z'), rawEv('y', 'a', '2026-12-06T10:00:00Z', { status: 'cancelled' })]) })
+    await createDeviceProvider(d as never).list(range)
+    const lines = calendarTraceLines()
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatch(/ device\.list cals=1 days=30 setupMs=\d+ eventsMs=\d+ mapMs=\d+ raw=2 n=1$/)
+    expect(lines[0]).not.toMatch(/Event|Cal a|iCloud/)
+    resetCalendarTraceForTests()
   })
 })

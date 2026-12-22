@@ -50,16 +50,16 @@ export function describeAccess(access: CalendarAccess): AccessCopy {
     case 'granted':
       return {
         title: 'Calendar access is on',
-        body: 'OpenSlate reads and writes the calendars you choose below, on this iPad only. Nothing is sent anywhere by OpenSlate.',
+        body: 'OpenSlate reads and writes the calendars you choose below, on this device only. Nothing is sent anywhere by OpenSlate.',
         action: null,
         actionLabel: null,
       }
     case 'undetermined':
       return {
-        title: 'Show your iPad calendars',
+        title: 'Show your calendars',
         body:
-          'OpenSlate can show events from the calendars on this iPad, such as iCloud, Google, Outlook and Exchange, ' +
-          'and save new events to them. Events are read from and written to the iPad itself. Nothing is sent to OpenSlate ' +
+          'OpenSlate can show events from the calendars on this device, such as iCloud, Google, Outlook and Exchange, ' +
+          'and save new events to them. Events are read from and written to the device itself. Nothing is sent to OpenSlate ' +
           'or to anyone else by OpenSlate. You choose which calendars to show, and none are shown until you do.',
         action: 'request',
         actionLabel: 'Allow calendar access',
@@ -68,7 +68,7 @@ export function describeAccess(access: CalendarAccess): AccessCopy {
       return {
         title: 'Calendar access is off',
         body:
-          'OpenSlate cannot see the calendars on this iPad. It needs full access to show and change your events. ' +
+          'OpenSlate cannot see the calendars on this device. It needs full access to show and change your events. ' +
           'To turn it on, open Settings, choose OpenSlate, then Calendars, and choose Full Calendar Access. ' +
           'If it says Add Events Only, that is not enough: OpenSlate cannot read events with it, so change it to Full Calendar Access. ' +
           'If the choice cannot be changed, it may be restricted, for example by Screen Time or by ' +

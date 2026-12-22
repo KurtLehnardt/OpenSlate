@@ -77,7 +77,7 @@ export function planAlbumDelete(title: string, mediaCount: number): AlbumDeleteP
     title: `Delete "${title}"?`,
     message:
       `It has ${photoCountLabel(mediaCount)}. Keep them and they move to All photos, ` +
-      'or delete them too. Deleted photos are removed from this iPad and cannot be recovered from a backup.',
+      'or delete them too. Deleted photos are removed from this device and cannot be recovered from a backup. This does not touch your Photos library or iCloud Photos.',
     choices: [
       { key: 'cancel', label: 'Cancel' },
       { key: 'keep', label: 'Keep photos' },
@@ -92,17 +92,17 @@ export function photoDeleteMessage(count: number, kind: 'photo' | 'video' = 'pho
   const what = count === 1 ? `this ${one}` : `these ${count} photos`
   return {
     title: count === 1 ? `Delete this ${one}?` : `Delete ${count} photos?`,
-    message: `${count === 1 ? 'It is' : 'They are'} removed from this iPad and cannot be recovered from a backup. Deleting ${what} does not touch your iPhone or iCloud photo library.`,
+    message: `${count === 1 ? 'It is' : 'They are'} removed from this device and cannot be recovered from a backup. Deleting ${what} does not touch your Photos library or iCloud Photos.`,
   }
 }
 
 /** Shown on the Photos screen wherever backups are explained (issue 175 copy requirements; the Include photos option is issue 207). */
-export const PHOTOS_STAY_NOTE = 'Photos and videos stay on this iPad. They are never uploaded.'
+export const PHOTOS_STAY_NOTE = 'Photos and videos stay on this device. They are never uploaded.'
 export const PHOTOS_BACKUP_NOTE =
   'Backup files do not include the photos yet, only the albums, captions, dates and file names, until an Include photos option is added. ' +
   `Restoring an older backup keeps photos it does not list for ${MEDIA_TRASH_DAYS} days, in case you restore a newer one.`
 
-export const PHOTO_MISSING_LABEL = 'Photo not on this iPad'
+export const PHOTO_MISSING_LABEL = 'Photo not on this device'
 
 /** Space between thumbnails, in points. */
 export const GRID_GAP = 4

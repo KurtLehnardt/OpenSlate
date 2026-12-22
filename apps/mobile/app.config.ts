@@ -188,9 +188,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       'expo-image-picker',
       {
         photosPermission:
-          'OpenSlate reads the photos you choose, either to copy them into its albums on this iPad or to read the text of a recipe. They stay on the iPad and are never uploaded.',
+          'OpenSlate reads the photos you choose, either to copy them into its albums on this device or to read the text of a recipe. They stay on this device and are never uploaded.',
         cameraPermission:
-          'OpenSlate uses the camera only when you tap Take a photo to import a recipe from a printed page or card. The picture is read on this iPad, then deleted. It is never uploaded.',
+          'OpenSlate uses the camera only when you tap Take a photo to import a recipe from a printed page or card. The picture is read on this device, then deleted. It is never uploaded.',
         microphonePermission: false,
       },
     ],
@@ -208,7 +208,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       'expo-calendar',
       {
         calendarPermission:
-          'OpenSlate shows the events of the calendars on this iPad that you choose, and saves new events to the calendars you pick. Your calendar data stays on this iPad and is never sent anywhere by OpenSlate.',
+          'OpenSlate shows the events of the calendars on this device that you choose, and saves new events to the calendars you pick. Your calendar data stays on this device and is never sent anywhere by OpenSlate.',
         remindersPermission: false,
       },
     ],

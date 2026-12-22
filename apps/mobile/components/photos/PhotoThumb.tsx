@@ -55,7 +55,7 @@ function PhotoThumbComponent({ fileName, size, style, fit = 'cover', thumbnail =
       <View
         style={[box, styles.placeholder, { backgroundColor: colors.surfaceSecondary }]}
         accessible
-        accessibilityLabel={video ? 'Video not on this iPad' : PHOTO_MISSING_LABEL}
+        accessibilityLabel={video ? 'Video not on this device' : PHOTO_MISSING_LABEL}
         accessibilityRole="image"
       >
         <Ionicons name={video ? 'videocam-outline' : 'image-outline'} size={size && size < 80 ? 20 : 32} color={colors.textTertiary} />

@@ -77,7 +77,7 @@ describe('privacy documents cover the Kroger Labs feature', () => {
 
   it('keeps what the Calendar sync change (#259) added, next to the Kroger text', () => {
     expect(policy).toMatch(/\*\*Calendars\.\*\* Calendar data is read and written on this device only/)
-    expect(policy).toMatch(/- \[x\] Calendar sync with the iPad's own calendars/)
+    expect(policy).toMatch(/- \[x\] Calendar sync with the device's own calendars/)
     expect(policy).toMatch(/- \[ \] Any new network calendar feature/)
     expect(policy).toMatch(/- \[x\] Kroger \(Labs, bring your own credentials\)/)
     expect(policy).toMatch(/\| 2026-12-12 \|[^\n]*videos/)
