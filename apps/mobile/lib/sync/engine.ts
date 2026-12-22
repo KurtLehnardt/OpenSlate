@@ -20,7 +20,7 @@ import type { Driver } from '../db/driver'
 import { KV_KEYS } from '../db/kv-keys'
 import { columnsOf, validateRow, isValidRecordName, BackupError, type BackupRow } from '../db/row-validator'
 import { endBackupJob, tryStartBackupJob } from '../backup/busy'
-import { applyBatch, ForeignKeyCheckError, type ApplyEnv, type ApplyInput, type ApplyResult } from './apply'
+import { applyBatch, ForeignKeyCheckError, type ApplyEnv, type ApplyInput, type ApplyResult, type Fold } from './apply'
 import {
   DEFAULT_CODEC,
   encodeRow,
@@ -41,6 +41,7 @@ import {
   assertEpoch,
   compactTombstones,
   currentEpoch,
+  deleteLogEntries,
   EpochChangedError,
   kvDelete,
   kvRead,
@@ -101,6 +102,8 @@ export interface SyncEngineOptions {
   pageSize?: number
   /** The join's busy lock (lib/backup/busy.ts, job 'join'). */
   joinLock?: { tryStart(): boolean; end(): void }
+  /** Called after a commit for each row a natural-key collision or fold deleted (tests check that no row is lost). */
+  onFold?: (fold: Fold) => void
 }
 
 export type CycleResult =
@@ -199,6 +202,7 @@ export class SyncEngine {
   private readonly batchSize: number
   private readonly pageSize: number
   private readonly joinLock: { tryStart(): boolean; end(): void }
+  private readonly onFold: (fold: Fold) => void
   private deviceIdCache: string | null = null
 
   constructor(opts: SyncEngineOptions) {
@@ -214,6 +218,7 @@ export class SyncEngine {
     this.batchSize = opts.batchSize ?? BATCH_SIZE
     this.pageSize = opts.pageSize ?? PAGE_SIZE
     this.joinLock = opts.joinLock ?? { tryStart: () => tryStartBackupJob('join'), end: () => endBackupJob('join') }
+    this.onFold = opts.onFold ?? (() => undefined)
   }
 
   /** Swap the stricter rule, as an app update would (tests). */
@@ -354,8 +359,8 @@ export class SyncEngine {
   }
 
   private async turnOffWithNotice(ctx: Ctx, notice: OffNotice): Promise<CycleResult> {
-    if ((await currentEpoch(this.db)) !== ctx.epoch) return { kind: 'stopped' }
-    await turnOffSync(this.db, { notice })
+    // The epoch is checked inside turnOffSync's transaction: a join that commits first is never turned off.
+    if (!(await turnOffSync(this.db, { notice, epoch: ctx.epoch }))) return { kind: 'stopped' }
     return { kind: 'turned_off', notice }
   }
 
@@ -469,6 +474,7 @@ export class SyncEngine {
       res = await attempt(new Set(err.names))
     }
     for (const table of res.touched) this.emit(table)
+    for (const f of res.folds) this.onFold(f)
     return res
   }
 
@@ -480,16 +486,21 @@ export class SyncEngine {
   private async plan(ctx: Ctx, high: number): Promise<PushItem[]> {
     const deviceId = await this.deviceId()
     const tables = SYNC_TABLES
+    // The last entry of each row up to `high`. GROUP BY, not a correlated
+    // subquery: change_log has no (table_name, row_id) index, and the wall
+    // iPad keeps albums and media entries in it until phase 5.
     const entries = await this.db.all<{ table_name: string; row_id: string; seq: number; op: 'I' | 'U' | 'D' }>(
       `SELECT c.table_name, c.row_id, c.seq, c.op FROM change_log c
-        WHERE c.seq = (SELECT max(seq) FROM change_log x WHERE x.table_name = c.table_name AND x.row_id = c.row_id AND x.seq <= ?)
-          AND c.table_name IN (${tables.map(() => '?').join(', ')})`,
+         JOIN (SELECT max(seq) AS seq FROM change_log
+                WHERE seq <= ? AND table_name IN (${tables.map(() => '?').join(', ')})
+                GROUP BY table_name, row_id) last ON last.seq = c.seq`,
       [high, ...tables]
     )
     const heldBack = await readHeldBack(this.db)
+    const lastSeq = new Map(entries.map((e) => [recordName(e.table_name, e.row_id), e.seq]))
     const stale = Object.keys(heldBack).filter((name) => {
-      const e = entries.find((x) => recordName(x.table_name, x.row_id) === name)
-      return !e || e.seq > heldBack[name].seq || heldBack[name].build !== this.build
+      const seq = lastSeq.get(name)
+      return seq === undefined || seq > heldBack[name].seq || heldBack[name].build !== this.build
     })
     const items: PushItem[] = []
     const toHold: { item: PushItem; code: string }[] = []
@@ -531,23 +542,28 @@ export class SyncEngine {
         for (const name of stale) delete hb[name]
         for (const { item, code } of toHold) hb[item.name] = { seq: item.seq, code, build: this.build }
         await kvWriteJson(t, KV_KEYS.syncHeldBack, hb)
-        for (const item of localAcks) await this.ackDelete(t, item, high)
+        await this.ackDeletes(t, localAcks, high)
         await writeStatus(t, await this.counts(t))
       })
     }
     return orderForPush(items)
   }
 
-  private async ackDelete(t: Driver, item: PushItem, high: number): Promise<void> {
+  /** Acknowledge deletions: their log entries up to `high` go, each keeps a tombstone. */
+  private async ackDeletes(t: Driver, items: readonly PushItem[], high: number): Promise<void> {
+    if (items.length === 0) return
     const now = this.nowIso()
-    await t.run('DELETE FROM change_log WHERE table_name = ? AND row_id = ? AND seq <= ?', [item.table, item.id, high])
-    await t.run(
-      `INSERT INTO sync_records (table_name, row_id, change_tag, system_fields, stamp, deleted, deleted_at)
-       VALUES (?, ?, NULL, NULL, ?, 1, ?)
-       ON CONFLICT (table_name, row_id) DO UPDATE SET change_tag = NULL, system_fields = NULL, deleted = 1, deleted_at = excluded.deleted_at`,
-      [item.table, item.id, makeStamp(now, await this.deviceId()), now]
-    )
-    await t.run('DELETE FROM sync_quarantine WHERE record_name = ?', [item.name])
+    const stamp = makeStamp(now, await this.deviceId())
+    await deleteLogEntries(t, items, { upTo: high })
+    for (const item of items) {
+      await t.run(
+        `INSERT INTO sync_records (table_name, row_id, change_tag, system_fields, stamp, deleted, deleted_at)
+         VALUES (?, ?, NULL, NULL, ?, 1, ?)
+         ON CONFLICT (table_name, row_id) DO UPDATE SET change_tag = NULL, system_fields = NULL, deleted = 1, deleted_at = excluded.deleted_at`,
+        [item.table, item.id, stamp, now]
+      )
+      await t.run('DELETE FROM sync_quarantine WHERE record_name = ?', [item.name])
+    }
   }
 
   /** Acknowledge what a batch saved and deleted, in one epoch-checked transaction (8.1 step 4). */
@@ -558,10 +574,14 @@ export class SyncEngine {
       await assertEpoch(t, ctx.epoch)
       const hb = await readHeldBack(t)
       let hbChanged = false
+      await deleteLogEntries(
+        t,
+        saved.flatMap((s) => byName.get(s.name) ?? []),
+        { upTo: high }
+      )
       for (const s of saved) {
         const item = byName.get(s.name)
         if (!item) continue
-        await t.run('DELETE FROM change_log WHERE table_name = ? AND row_id = ? AND seq <= ?', [item.table, item.id, high])
         await t.run(
           `INSERT INTO sync_records (table_name, row_id, change_tag, system_fields, stamp, deleted, deleted_at)
            VALUES (?, ?, ?, ?, ?, 0, NULL)
@@ -575,12 +595,11 @@ export class SyncEngine {
           hbChanged = true
         }
       }
-      for (const name of deleted) {
-        const item = byName.get(name)
-        if (!item) continue
-        await this.ackDelete(t, item, high)
-        if (hb[name]) {
-          delete hb[name]
+      const deletedItems = deleted.flatMap((name) => byName.get(name) ?? [])
+      await this.ackDeletes(t, deletedItems, high)
+      for (const item of deletedItems) {
+        if (hb[item.name]) {
+          delete hb[item.name]
           hbChanged = true
         }
       }
@@ -734,10 +753,20 @@ export class SyncEngine {
       return { kind: 'uploading', mode: 'first' }
     }
     if (readMeta(metaRec).proto > SYNC_PROTOCOL_VERSION) return { kind: 'update_required' }
+    // A record of a newer shape would be overwritten with this build's older
+    // row (dropping its newer columns), or deleted as a table this build does
+    // not know: Replace is refused before anything changes (8.7, 11.2).
+    if (await this.zoneHasNewerShape(z)) return { kind: 'update_required' }
     const saved = await this.transport.saveMeta(z, claim, metaRec.systemFields)
     if (!saved.ok) return { kind: 'conflict' }
     await this.startUpload(z, 'replace')
     return { kind: 'uploading', mode: 'replace' }
+  }
+
+  /** Whether the zone holds a Row record of a newer sync shape than this build's (a newer build's columns or tables). */
+  private async zoneHasNewerShape(zone: ZoneRef): Promise<boolean> {
+    const { records } = await this.fetchAll(null, zone, null)
+    return records.some((r) => isNewerShape(r, this.codec))
   }
 
   /** Delete the household from iCloud (7.2 step 4, 11.1): the zone and its share go; local data stays, sync off. */
@@ -821,6 +850,9 @@ export class SyncEngine {
       let zoneRecords: Map<string, RemoteRecord> | null = null
       if (marker0.mode === 'replace') {
         const fetched = await this.fetchAll(ctx, zone, null)
+        // A newer build wrote a record since Replace was chosen: nothing is
+        // overwritten or deleted; the upload waits, paused, for an app update.
+        if (fetched.records.some((r) => isNewerShape(r, this.codec))) return this.recordError(ctx, 'newer_shape', undefined, 'newer_shape')
         zoneRecords = new Map(fetched.records.map((r) => [r.name, r]))
         await this.db.tx(async (t) => {
           await assertEpoch(t, ctx.epoch)
@@ -919,6 +951,11 @@ export class SyncEngine {
         if (savedNames.has(up.name)) continue
         const conflict = res.conflicts.find((c) => c.name === up.name)
         const failed = res.failed.find((f) => f.name === up.name)
+        if (conflict && isNewerShape(conflict.server, this.codec)) {
+          // Never overwrite a newer build's record (8.7): keep what saved, pause until an app update.
+          await this.ackUpload(ctx, null, done, held)
+          return this.recordError(ctx, 'newer_shape', undefined, 'newer_shape')
+        }
         if (conflict) {
           const rStamp = conflict.server.fields.stamp
           if (rStamp === up.stamp) {
@@ -983,16 +1020,18 @@ export class SyncEngine {
     })
   }
 
-  /** Replace, step 4: delete every Row record the zone has and this device does not, children first. */
+  /**
+   * Replace, step 4: delete every Row record of the synced set that the zone
+   * has and this device does not, children first. A record of any other table
+   * (albums and media until phase 5, or a table of a newer build) is never
+   * deleted: this build cannot tell whether this device would have it.
+   */
   private async replaceDeletions(ctx: Ctx, zoneRecords: Map<string, RemoteRecord>): Promise<CycleResult | null> {
     const names: { name: string; table: string; id: string }[] = []
     for (const name of zoneRecords.keys()) {
       const p = parseRecordName(name)
-      if (!p) continue
-      const exists = isSyncTable(p.table)
-        ? await this.db.get(`SELECT 1 AS x FROM "${p.table}" WHERE id = ?`, [p.rowId])
-        : null
-      if (!exists) names.push({ name, table: p.table, id: p.rowId })
+      if (!p || !isSyncTable(p.table)) continue
+      if (!(await this.db.get(`SELECT 1 AS x FROM "${p.table}" WHERE id = ?`, [p.rowId]))) names.push({ name, table: p.table, id: p.rowId })
     }
     names.sort((a, b) => tableOrder(b.table) - tableOrder(a.table))
     for (let i = 0; i < names.length; i += this.batchSize) {
@@ -1007,7 +1046,7 @@ export class SyncEngine {
         await assertEpoch(t, ctx.epoch)
         const now = this.nowIso()
         for (const n of batch) {
-          if (!deleted.has(n.name) || !isSyncTable(n.table)) continue
+          if (!deleted.has(n.name)) continue
           await t.run(
             `INSERT INTO sync_records (table_name, row_id, change_tag, system_fields, stamp, deleted, deleted_at)
              VALUES (?, ?, NULL, NULL, ?, 1, ?)
@@ -1062,7 +1101,7 @@ export class SyncEngine {
       if (meta.proto > SYNC_PROTOCOL_VERSION) return { kind: 'update_required' }
       if (meta.ready !== 1) return { kind: 'not_ready' }
       const fetched = await this.fetchAll(null, zone, null, stillOurs)
-      if (fetched.records.some((r) => typeof r.fields.shape === 'number' && r.fields.shape > this.codec.shape)) {
+      if (fetched.records.some((r) => isNewerShape(r, this.codec))) {
         return { kind: 'update_required' }
       }
       const household = fetched.records.find((r) => r.name === recordName('households', meta.householdId))
@@ -1112,6 +1151,7 @@ export class SyncEngine {
         res = await attempt(new Set(err.names))
       }
       if (res === null) return { kind: 'cancelled' }
+      for (const f of res.folds) this.onFold(f)
       this.emitAll()
       return { kind: 'joined', quarantined: res.quarantined.length }
     } catch (err) {
@@ -1142,6 +1182,11 @@ export class SyncEngine {
 }
 
 class JoinCancelled extends Error {}
+
+/** A record written by a build with a newer sync shape than `codec`'s. */
+function isNewerShape(rec: RemoteRecord, codec: SyncCodec): boolean {
+  return typeof rec.fields.shape === 'number' && rec.fields.shape > codec.shape
+}
 
 /**
  * Order the push (8.1 step 2): saves in foreign-key order (series masters

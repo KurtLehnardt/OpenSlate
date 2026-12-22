@@ -59,6 +59,32 @@ describe('the sync epoch', () => {
     expect((await phone.all('list_items')).length).toBe(4)
   })
 
+  it('turning sync off from a cycle checks the epoch inside its own transaction: a newer session is never turned off (F11)', async () => {
+    const ck = new FakeCloudKit()
+    const { phone } = await makePair(ck)
+    const epoch = (await phone.kv('sync.epoch'))!
+    // A cycle of an older session (a join or a new turn-on committed meanwhile).
+    expect(await turnOffSync(phone.db, { notice: 'zone_gone', epoch: 'an-older-session' })).toBe(false)
+    expect(await phone.kv('sync.enabled')).toBe('1')
+    expect(await phone.kv('sync.epoch')).toBe(epoch)
+    expect(await turnOffSync(phone.db, { notice: 'zone_gone', epoch })).toBe(true)
+    expect(await phone.kv('sync.enabled')).toBeNull()
+    expect(JSON.parse((await phone.kv('sync.status'))!)).toMatchObject({ notice: 'zone_gone' })
+  })
+
+  it('the zone is gone, but a join committed while the cycle ran: the cycle stops and the join stands', async () => {
+    const ck = new FakeCloudKit()
+    const { phone, zone } = await makePair(ck)
+    ck.removeParticipant(zone, 'parent2')
+    ck.onAfter(async (call) => {
+      if (call.user === 'parent2' && call.method === 'fetchDatabaseChanges') await phone.db.run(`UPDATE kv SET value = 'joined-meanwhile' WHERE key = 'sync.epoch'`)
+    })
+    expect(await phone.sync()).toEqual({ kind: 'stopped' })
+    ck.onAfter(null)
+    expect(await phone.kv('sync.enabled')).toBe('1')
+    expect(await phone.kv('sync.epoch')).toBe('joined-meanwhile')
+  })
+
   it('a join during an in-flight pull: the pull writes nothing; the join\'s result stands', async () => {
     const ck = new FakeCloudKit()
     const { ipad, phone, zone } = await makePair(ck)

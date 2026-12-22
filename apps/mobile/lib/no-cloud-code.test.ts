@@ -729,11 +729,26 @@ describe('the Open-Meteo network allowance', () => {
  * transport. In phase 1 nothing in the app uses it, so sync stays off and no
  * CloudKit call can happen; phases 2 and 3 add the one native module, its one
  * transport file and the one runtime, each with its own allowance here.
- *   - no app file (anything outside lib/sync, test files apart) imports lib/sync, by
- *     path or dynamically;
+ *   - no app file (anything outside lib/sync, test files apart) imports lib/sync,
+ *     by any import form the file's other rules read (IMPORT_RE: static,
+ *     re-export, side effect, dynamic, require), resolved against the tree;
  *   - nothing under lib/sync calls fetch, globalThis.fetch or imports expo/fetch (rule 4).
  */
-const SYNC_IMPORT = /(?:from\s*|(?:\bimport|\brequire)\s*\(\s*)['"`][^'"`]*\/sync(?:\/[^'"`]*)?['"`]/
+
+/** Whether a relative import from `file` lands in lib/sync (a file that exists there, or a path into it). */
+function importsSync(files: Files, file: string, spec: string): boolean {
+  if (!spec.startsWith('.')) return false
+  const target = resolveInTree(files, file, spec)
+  if (target !== null && target !== spec) return target.startsWith('lib/sync/')
+  // Not in the tree (or outside the app root): judge by the path itself.
+  const parts: string[] = []
+  for (const part of [...file.split('/').slice(0, -1), ...spec.split('/')]) {
+    if (part === '.' || part === '') continue
+    if (part === '..') parts.pop()
+    else parts.push(part)
+  }
+  return parts.join('/') === 'lib/sync' || parts.join('/').startsWith('lib/sync/')
+}
 
 /** Every phase-1 household sync rule broken in the given source files. Empty means clean. */
 export function scanSync(files: Files): string[] {
@@ -742,7 +757,9 @@ export function scanSync(files: Files): string[] {
     if (/\.test\.(ts|tsx)$/.test(file)) continue
     const text = stripComments(raw)
     const inSync = file.startsWith('lib/sync/')
-    if (!inSync && SYNC_IMPORT.test(text)) problems.push(`${file} imports lib/sync; nothing in the app may use the sync engine yet (phase 1)`)
+    if (!inSync && specsOf(text).some((spec) => importsSync(files, file, spec))) {
+      problems.push(`${file} imports lib/sync; nothing in the app may use the sync engine yet (phase 1)`)
+    }
     if (inSync && ANY_FETCH.test(text)) problems.push(`${file} calls fetch or imports expo/fetch; the sync engine reaches iCloud only through its transport`)
   }
   return problems
@@ -768,6 +785,11 @@ describe('the household sync engine (phase 1: dormant, no network)', () => {
       ['hooks/useSync.ts', "const s = await import('../lib/sync/state')"],
       ['app/_layout.tsx', "const e = require('../lib/sync/engine')"],
       ['lib/db/backup2.ts', "import { turnOffSync } from '../sync/state'"],
+      // A side-effect import, a re-export of everything, the folder's index, and a file that is not there yet.
+      ['app/side.tsx', "import '../lib/sync/engine'"],
+      ['hooks/all.ts', "export * from '../lib/sync/state'"],
+      ['components/x/y.ts', "import * as sync from '../../lib/sync'"],
+      ['lib/z.ts', "import { x } from './sync/not-written-yet'"],
       ['lib/sync/engine.ts', "const r = await fetch('https://example.com')"],
       ['lib/sync/x.ts', 'const r = await globalThis.fetch(u)'],
       ['lib/sync/testing/y.ts', "import { fetch } from 'expo/fetch'"],

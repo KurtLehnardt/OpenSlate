@@ -84,15 +84,20 @@ describe('codec', () => {
 })
 
 describe('the conflict rule', () => {
-  const base = { deviceId: 'me', localExists: true, localUpdatedAt: '2026-12-01T10:00:00.000Z' }
+  const base = { deviceId: 'me', localExists: true, localMatches: true, localUpdatedAt: '2026-12-01T10:00:00.000Z' }
   const known = { changeTag: 'tag1', stamp: '2026-12-01T09:00:00.000Z|other', deleted: false }
 
   it('rule 1: own change tag; rule 2: own stamp; rule 3: nothing pending; delete wins', () => {
     expect(decide({ ...base, remote: { changeTag: 'tag1', stamp: 'x' }, known, pendingOp: 'U' })).toBe('own')
     const mine = localStamp(base.localUpdatedAt, known.stamp, 'me')
     expect(decide({ ...base, remote: { changeTag: 'tag2', stamp: mine }, known, pendingOp: 'U' })).toBe('ack_lost')
+    // The same stamp on another version of the row (an edit made after an unacknowledged save, the clock
+    // behind): not this save; the local edit is kept and pushed.
+    expect(decide({ ...base, localMatches: false, remote: { changeTag: 'tag2', stamp: mine }, known, pendingOp: 'U' })).toBe('local_wins')
     expect(decide({ ...base, remote: { changeTag: 'tag2', stamp: '2026-12-01T08:00:00.000Z|z' }, known, pendingOp: null })).toBe('accept')
     expect(decide({ ...base, localExists: false, remote: { changeTag: 'tag2', stamp: '2026-12-02T00:00:00.000Z|z' }, known, pendingOp: 'D' })).toBe('local_delete')
+    // A pending save of a row deleted here after the push collected it: the later delete is pushed (F6).
+    expect(decide({ ...base, localExists: false, remote: { changeTag: 'tag2', stamp: '2026-12-02T00:00:00.000Z|z' }, known, pendingOp: 'U' })).toBe('local_delete')
   })
 
   it('rule 4: concurrent edits compare stamps, the device id breaking ties', () => {
@@ -103,14 +108,16 @@ describe('the conflict rule', () => {
     expect(decide({ ...base, remote: at('2026-12-01T10:00:00.000Z', 'ma'), known, pendingOp: 'U' })).toBe('local_wins')
   })
 
-  it('natural-key winners and the sticky deleted_at', () => {
+  it('natural-key winners (never a version stamp) and the sticky deleted_at', () => {
     const holders = [
-      { id: 'b', stamp: '2026-12-01T10:00:00.000Z|x' },
-      { id: 'a', stamp: '2026-12-01T09:00:00.000Z|x' },
-      { id: 'c', stamp: '2026-12-01T10:00:00.000Z|x' },
+      { id: 'b', createdAt: '2026-12-01T10:00:00.000Z' },
+      { id: 'a', createdAt: '2026-12-01T09:00:00.000Z' },
+      { id: 'c', createdAt: '2026-12-01T10:00:00.000Z' },
     ]
     expect(keyWinner('smaller_id', holders).id).toBe('a')
-    expect(keyWinner('newer_stamp', holders).id).toBe('b')
+    expect(keyWinner('created_last', holders).id).toBe('b')
+    // The same winner whatever order the holders come in.
+    expect(keyWinner('created_last', [...holders].reverse()).id).toBe('b')
     expect(stickyDeletedAt(null, '2026-12-01T00:00:00.000Z')).toBe('2026-12-01T00:00:00.000Z')
     expect(stickyDeletedAt('2026-12-02T00:00:00.000Z', '2026-12-01T00:00:00.000Z')).toBeUndefined()
     expect(stickyDeletedAt(null, null)).toBeUndefined()

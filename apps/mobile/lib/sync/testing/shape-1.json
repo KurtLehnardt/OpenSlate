@@ -1,6 +1,6 @@
 {
   "shape": 1,
-  "source": "schema v10 (migrations v1..v10); the synced set of sync shape 1: every logged table but albums and media",
+  "source": "schema v10 (migrations v1..v10); the synced set of sync shape 1: every logged table but albums and media; unique: every UNIQUE index but the primary key [name, columns, partial, sha256 of CREATE INDEX or null]",
   "tables": {
     "households": {
       "columns": [
@@ -68,7 +68,17 @@
           0
         ]
       ],
-      "sha256": "08625872596efdd9effa08cd7105329988cecec1b18a87924049d86c36581891"
+      "sha256": "08625872596efdd9effa08cd7105329988cecec1b18a87924049d86c36581891",
+      "unique": [
+        [
+          "sqlite_autoindex_households_2",
+          [
+            "singleton"
+          ],
+          0,
+          null
+        ]
+      ]
     },
     "members": {
       "columns": [
@@ -143,7 +153,8 @@
           0
         ]
       ],
-      "sha256": "561254056445ebb2ce7d850ce9599f215dfe6fde6fb406c62bab78fc4209a9a7"
+      "sha256": "561254056445ebb2ce7d850ce9599f215dfe6fde6fb406c62bab78fc4209a9a7",
+      "unique": []
     },
     "tasks": {
       "columns": [
@@ -267,7 +278,8 @@
           0
         ]
       ],
-      "sha256": "3ef6513d6dd41aafd48a58f44e8c72016069d005dacbc60a588d9491c015fed6"
+      "sha256": "3ef6513d6dd41aafd48a58f44e8c72016069d005dacbc60a588d9491c015fed6",
+      "unique": []
     },
     "task_completions": {
       "columns": [
@@ -335,7 +347,8 @@
           0
         ]
       ],
-      "sha256": "f9a533bbb94aa59d56272c02a20283ca0f52a6ed3ec51ad3d5596fdbf8ccbe4a"
+      "sha256": "f9a533bbb94aa59d56272c02a20283ca0f52a6ed3ec51ad3d5596fdbf8ccbe4a",
+      "unique": []
     },
     "lists": {
       "columns": [
@@ -396,7 +409,8 @@
           0
         ]
       ],
-      "sha256": "78527ffd90bbddd1e30e12fc4aae60b2cbf019b32109265f74624c9f900b689e"
+      "sha256": "78527ffd90bbddd1e30e12fc4aae60b2cbf019b32109265f74624c9f900b689e",
+      "unique": []
     },
     "list_items": {
       "columns": [
@@ -450,7 +464,8 @@
           0
         ]
       ],
-      "sha256": "aa326f1f64dff1745bba15ac7f618ffcd7bb3ac83e985725b59d77f5e1a415fd"
+      "sha256": "aa326f1f64dff1745bba15ac7f618ffcd7bb3ac83e985725b59d77f5e1a415fd",
+      "unique": []
     },
     "recipes": {
       "columns": [
@@ -539,7 +554,8 @@
           0
         ]
       ],
-      "sha256": "7969697cfc9178e1111ef964255c20e3798bb67df93322ea23d73bf857657790"
+      "sha256": "7969697cfc9178e1111ef964255c20e3798bb67df93322ea23d73bf857657790",
+      "unique": []
     },
     "meals": {
       "columns": [
@@ -600,7 +616,19 @@
           0
         ]
       ],
-      "sha256": "1814105666a5a5e5eb968981d279ede6de98648f40402c8bc1c69707f39fbc3d"
+      "sha256": "1814105666a5a5e5eb968981d279ede6de98648f40402c8bc1c69707f39fbc3d",
+      "unique": [
+        [
+          "sqlite_autoindex_meals_2",
+          [
+            "household_id",
+            "date",
+            "meal_type"
+          ],
+          0,
+          null
+        ]
+      ]
     },
     "events": {
       "columns": [
@@ -731,7 +759,17 @@
           0
         ]
       ],
-      "sha256": "e98c5872b21b7dd7612238a070ee70c3ac928e791aa5f5eb5b0c14c3c33bd398"
+      "sha256": "e98c5872b21b7dd7612238a070ee70c3ac928e791aa5f5eb5b0c14c3c33bd398",
+      "unique": [
+        [
+          "events_meal",
+          [
+            "meal_id"
+          ],
+          1,
+          "da5a92609b91d8b152a6e51dae378b4907026dc302fa4660523011ae8b40a255"
+        ]
+      ]
     },
     "rewards": {
       "columns": [
@@ -799,7 +837,8 @@
           0
         ]
       ],
-      "sha256": "09fca5c46d8cc16e45390a66ec2a62925fce5ec9d2940ad7282c9c7195085cd5"
+      "sha256": "09fca5c46d8cc16e45390a66ec2a62925fce5ec9d2940ad7282c9c7195085cd5",
+      "unique": []
     },
     "reward_redemptions": {
       "columns": [
@@ -860,7 +899,8 @@
           0
         ]
       ],
-      "sha256": "611d175404b154026acc50610d177f3779e70d72d8723ae409ef44617f249191"
+      "sha256": "611d175404b154026acc50610d177f3779e70d72d8723ae409ef44617f249191",
+      "unique": []
     },
     "pantry_items": {
       "columns": [
@@ -942,7 +982,18 @@
           0
         ]
       ],
-      "sha256": "c391323c03ba00f273f3f32b8975cf2523743d8244d2537bca9f19fa876cee14"
+      "sha256": "c391323c03ba00f273f3f32b8975cf2523743d8244d2537bca9f19fa876cee14",
+      "unique": [
+        [
+          "sqlite_autoindex_pantry_items_2",
+          [
+            "household_id",
+            "name_key"
+          ],
+          0,
+          null
+        ]
+      ]
     },
     "event_members": {
       "columns": [
@@ -982,7 +1033,18 @@
           0
         ]
       ],
-      "sha256": "eed9a91dae0ec12a749e74c36d93bab63dd47c50163d25d938a0cba9ffe547e4"
+      "sha256": "eed9a91dae0ec12a749e74c36d93bab63dd47c50163d25d938a0cba9ffe547e4",
+      "unique": [
+        [
+          "sqlite_autoindex_event_members_2",
+          [
+            "event_id",
+            "member_id"
+          ],
+          0,
+          null
+        ]
+      ]
     },
     "task_members": {
       "columns": [
@@ -1022,7 +1084,18 @@
           0
         ]
       ],
-      "sha256": "6be63d6e8d602cd6f6e35130d237b75d0b918ec82ff09a24815b419c994e4ac4"
+      "sha256": "6be63d6e8d602cd6f6e35130d237b75d0b918ec82ff09a24815b419c994e4ac4",
+      "unique": [
+        [
+          "sqlite_autoindex_task_members_2",
+          [
+            "task_id",
+            "member_id"
+          ],
+          0,
+          null
+        ]
+      ]
     },
     "ics_subscriptions": {
       "columns": [
@@ -1090,7 +1163,8 @@
           0
         ]
       ],
-      "sha256": "a788017f71b535b46e6f8ede036f702be097801722979bb8343e1673e33c338c"
+      "sha256": "a788017f71b535b46e6f8ede036f702be097801722979bb8343e1673e33c338c",
+      "unique": []
     }
   }
 }

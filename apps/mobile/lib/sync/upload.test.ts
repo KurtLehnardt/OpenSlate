@@ -5,7 +5,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import { FakeCloudKit } from './testing/fake-cloudkit'
-import { makeDevice, makePair, ownerZone, seedHousehold, syncUntilQuiet, type SimDevice } from './testing/device'
+import { makeDevice, makePair, ownerZone, putRow, seedHousehold, syncUntilQuiet, type SimDevice } from './testing/device'
 import { createSyncScheduler } from './scheduler'
 import { turnOffSync } from './state'
 
@@ -203,6 +203,43 @@ describe('an upload that stopped', () => {
 })
 
 describe('Replace iCloud with this device\'s data', () => {
+  it('a record of a newer sync shape in the zone: Replace is refused with update_required, and nothing changes (F4)', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone } = await makePair(ck)
+    // A newer build (shape 2) edited the list.
+    const newer = { ...(await phone.get('lists', 'l1'))!, name: 'From a newer build', icon: 'cart' }
+    putRow(ck, zone, 'lists', newer, `2026-12-01T12:00:00.000Z|dev-new`, 2)
+    await turnOffSync(ipad.db)
+    const before = { meta: ck.meta(zone), rows: ck.rows(zone) }
+    expect(await ipad.engine.turnOn()).toEqual({ kind: 'choose', zone, householdId: 'h1' })
+    expect(await ipad.engine.replace(zone)).toEqual({ kind: 'update_required' })
+    expect(ck.meta(zone)).toEqual(before.meta)
+    expect(ck.rows(zone)).toEqual(before.rows)
+    expect(await ipad.kv('sync.enabled')).toBeNull()
+  })
+
+  it('a newer-shape record lands after Replace was chosen: the upload pauses and overwrites nothing (F4)', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone } = await makePair(ck)
+    await turnOffSync(ipad.db)
+    expect(await ipad.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
+    const newer = { ...(await phone.get('lists', 'l1'))!, name: 'From a newer build', icon: 'cart' }
+    putRow(ck, zone, 'lists', newer, `2026-12-01T12:00:00.000Z|dev-new`, 2)
+    expect(await ipad.engine.run()).toEqual({ kind: 'paused', reason: 'newer_shape' })
+    expect(ck.rows(zone)['lists:l1']).toEqual(newer)
+    expect(ck.record(zone, 'lists:l1')?.fields.shape).toBe(2)
+  })
+
+  it('records of tables outside the synced set (a later phase\'s albums) are never deleted by Replace (F4)', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad } = await makePair(ck)
+    putRow(ck, zone, 'albums', { id: 'al1', household_id: 'h1', name: 'Trip' }, `2026-12-01T12:00:00.000Z|dev-new`)
+    await turnOffSync(ipad.db)
+    expect(await ipad.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
+    expect(await ipad.upload()).toEqual({ kind: 'uploaded' })
+    expect(ck.rowNames(zone)).toContain('albums:al1')
+  })
+
   it('after restoring an older backup while the cloud has newer edits: the cloud equals this device, records it lacks are deleted, others converge', async () => {
     const ck = new FakeCloudKit()
     const { ipad, phone } = await makePair(ck)

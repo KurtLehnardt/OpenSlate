@@ -105,6 +105,54 @@ describe('failed batches', () => {
   })
 })
 
+describe('a save whose acknowledgement was lost (8.3 rule 2)', () => {
+  it('an edit made after it on a device whose clock is behind gets the same stamp: it is pushed, not taken as already saved', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck)
+    phone.clock -= 10 * 60_000
+    await ipad.update('lists', 'l1', { name: 'A' })
+    await ipad.sync()
+    await phone.sync()
+    // The phone's edits are older than the iPad's version by its clock: each is stamped the iPad's time + 1 ms.
+    await phone.update('lists', 'l1', { name: 'B' })
+    ck.onAfter((call) => {
+      if (call.user === 'parent2' && call.method === 'modifyAtomic') throw new Error('simulated crash before the acknowledgement')
+    })
+    await expect(phone.sync()).rejects.toThrow('simulated crash')
+    ck.onAfter(null)
+    await phone.update('lists', 'l1', { name: 'C' })
+    await syncUntilQuiet([phone, ipad])
+    expect((await phone.get('lists', 'l1'))?.name).toBe('C')
+    expect((await ipad.get('lists', 'l1'))?.name).toBe('C')
+    expect(ck.rows(zone)['lists:l1']).toMatchObject({ name: 'C' })
+  })
+})
+
+describe('a conflict on a row deleted here after the push collected it (F6)', () => {
+  it('delete wins: the row is not written back, the deletion is pushed, and it is gone on both devices and in the cloud', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck)
+    await phone.update('list_items', 'li1', { text: 'Milk (2%)' })
+    let armed = true
+    ck.onBefore(async (call) => {
+      if (!armed || call.user !== 'parent2' || call.method !== 'modifyAtomic') return
+      armed = false
+      // While the phone's save is in flight: the iPad edits the item and syncs; the person on the phone deletes it.
+      await ipad.update('list_items', 'li1', { text: 'Oat milk' })
+      await ipad.sync()
+      await phone.remove('list_items', 'li1')
+    })
+    await phone.sync()
+    ck.onBefore(null)
+    // Not written back while its deletion waits to be pushed.
+    expect(await phone.get('list_items', 'li1')).toBeNull()
+    await syncUntilQuiet([phone, ipad])
+    expect(await phone.get('list_items', 'li1')).toBeNull()
+    expect(await ipad.get('list_items', 'li1')).toBeNull()
+    expect(ck.rowNames(zone)).not.toContain('list_items:li1')
+  })
+})
+
 describe('held-back records', () => {
   it('a row CloudKit refuses for good is held back and listed; later batches still push; it is tried again after its next edit', async () => {
     const ck = new FakeCloudKit()

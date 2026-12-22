@@ -87,6 +87,8 @@ export interface Injection {
   code: string
   /** modifyAtomic: fail only this record (exact name or pattern); the batch fails with it. */
   record?: string | RegExp
+  /** modifyAtomic with `record`: fail only its saves, or only its deletes (default both). */
+  op?: 'save' | 'delete'
   /** Only calls by this user. */
   user?: string
   retryAfterSeconds?: number
@@ -104,6 +106,8 @@ export class FakeCloudKit {
   network = true
   /** Every call, in order (the "transport never called" spy). */
   readonly calls: FakeCall[] = []
+  /** How often each answer that is not a plain success was given (the convergence test reports them). */
+  readonly stats = { serverRecordChanged: 0, unknownItem: 0, changeTokenExpired: 0, recordFailures: 0 }
   private readonly zones = new Map<string, FakeZone>()
   /** Per user and scope: the database change feed. */
   private readonly dbEvents = new Map<string, { seq: number; zone: ZoneRef; kind: 'changed' | 'deleted' | 'purged' }[]>()
@@ -258,11 +262,12 @@ export class FakeCloudKit {
     return z
   }
 
-  private recordFailure(user: string, name: string): { code: string; retryAfterSeconds?: number } | null {
+  private recordFailure(user: string, name: string, kind: BatchOp['kind']): { code: string; retryAfterSeconds?: number } | null {
     const i = this.injections.findIndex(
       (x) =>
         x.method === 'modifyAtomic' &&
         x.record !== undefined &&
+        (!x.op || x.op === kind) &&
         (!x.user || x.user === user) &&
         x.left > 0 &&
         (typeof x.record === 'string' ? x.record === name : x.record.test(name))
@@ -338,7 +343,10 @@ export class FakeCloudKit {
     let since = 0
     if (token !== null) {
       const [epoch, seq] = token.split(':').map(Number)
-      if (epoch !== z.tokenEpoch) throw new SyncTransportError('changeTokenExpired')
+      if (epoch !== z.tokenEpoch) {
+        this.stats.changeTokenExpired++
+        throw new SyncTransportError('changeTokenExpired')
+      }
       since = seq
     }
     // The latest event of each name since the token, in feed order.
@@ -392,7 +400,7 @@ export class FakeCloudKit {
     const gone: string[] = []
     const failed: { name: string; code: string; retryAfterSeconds?: number }[] = []
     for (const op of ops) {
-      const f = this.recordFailure(user, op.name)
+      const f = this.recordFailure(user, op.name, op.kind)
       if (f) {
         failed.push({ name: op.name, ...f })
         continue
@@ -406,6 +414,9 @@ export class FakeCloudKit {
       }
     }
     if (conflicts.length > 0 || gone.length > 0 || failed.length > 0) {
+      this.stats.serverRecordChanged += conflicts.length
+      this.stats.unknownItem += gone.length
+      this.stats.recordFailures += failed.length
       // Atomic: the other items answered batchRequestFailed; nothing was saved.
       return { ok: false, saved: [], deleted: [], conflicts, gone, failed }
     }

@@ -154,14 +154,52 @@ export async function assertEpoch(d: Driver, epoch: string): Promise<void> {
  * never deleted, and change_log keeps recording. The epoch goes with the keys,
  * so a cycle in flight writes nothing more (8.10). With `notice` (the engine
  * turned sync off by itself, 8.9) sync.status keeps that notice for the screen.
+ *
+ * With `epoch` (the engine turning sync off from inside a cycle), nothing
+ * happens unless sync is still on under that epoch, checked inside the same
+ * transaction: a join or a new turn-on that committed meanwhile is never turned
+ * off by a cycle of the session it replaced. Returns whether sync was turned off.
  */
-export async function turnOffSync(d: Driver, opts: { notice?: OffNotice } = {}): Promise<void> {
-  await d.tx(async (t) => {
+export async function turnOffSync(d: Driver, opts: { notice?: OffNotice; epoch?: string } = {}): Promise<boolean> {
+  return d.tx(async (t) => {
+    if (opts.epoch !== undefined && (await currentEpoch(t)) !== opts.epoch) return false
     await t.run(`DELETE FROM kv WHERE key LIKE 'sync.%'`)
     await t.run('DELETE FROM sync_records')
     await t.run('DELETE FROM sync_quarantine')
     if (opts.notice) await kvWriteJson(t, KV_KEYS.syncStatus, { ...EMPTY_STATUS, notice: opts.notice })
+    return true
   })
+}
+
+/** Row pairs per DELETE in deleteLogEntries (two bound values each). */
+const LOG_DELETE_CHUNK = 300
+
+/**
+ * Delete the change_log entries of these rows in one seq range: `upTo` (seq <=)
+ * or `above` (seq >). change_log has no index on (table_name, row_id), so one
+ * statement per row would scan the range once per row; this scans it once per
+ * chunk of rows.
+ */
+export async function deleteLogEntries(
+  d: Driver,
+  rows: readonly { table: string; id: string }[],
+  range: { upTo: number } | { above: number }
+): Promise<void> {
+  const seen = new Set<string>()
+  const unique = rows.filter((r) => {
+    const k = `${r.table}\u0001${r.id}`
+    if (seen.has(k)) return false
+    seen.add(k)
+    return true
+  })
+  const [cond, bound] = 'upTo' in range ? ['seq <= ?', range.upTo] : ['seq > ?', range.above]
+  for (let i = 0; i < unique.length; i += LOG_DELETE_CHUNK) {
+    const chunk = unique.slice(i, i + LOG_DELETE_CHUNK)
+    await d.run(
+      `DELETE FROM change_log WHERE ${cond} AND (table_name, row_id) IN (VALUES ${chunk.map(() => '(?, ?)').join(', ')})`,
+      [bound, ...chunk.flatMap((r) => [r.table, r.id])]
+    )
+  }
 }
 
 /** Cancel a running join (12.4): its transaction then sees another token and writes nothing. */
