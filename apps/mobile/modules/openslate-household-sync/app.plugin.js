@@ -27,6 +27,13 @@
  * introspected config test (lib/no-cloud-code.test.ts, rule 6) checks the
  * final entitlements, so a change of order cannot drop the key silently.
  *
+ * The hook works only while the app has no scene life cycle: with a scene
+ * manifest, iOS calls windowScene(_:userDidAcceptCloudKitShareWith:) on a scene
+ * delegate instead and a tapped invitation would be dropped without a sound
+ * (Apple TN3187; spec section 5). So the plugin fails the prebuild when the
+ * real Info.plist has UIApplicationSceneManifest or the AppDelegate configures
+ * scenes, and the scene path has to be added before that build can ship.
+ *
  * This file names the native module's Swift module only in the Swift source it
  * writes into AppDelegate.swift; it never loads the native module.
  */
@@ -86,8 +93,14 @@ function setHouseholdSyncEntitlements(entitlements, container) {
   }
 }
 
-/** Info.plist with sharing support and the container the module uses (pure, for tests). */
+const SCENE_ERROR =
+  'household sync: the app now uses the scene life cycle, so iOS would send CloudKit invitations to ' +
+  'windowScene(_:userDidAcceptCloudKitShareWith:) and the AppDelegate hook would never run. ' +
+  'Add the scene delegate path to app.plugin.js first (docs/specs/household-sync.md, section 5).'
+
+/** Info.plist with sharing support and the container the module uses (pure, for tests). Refuses a scene manifest. */
 function setHouseholdSyncInfoPlist(infoPlist, container) {
+  if (infoPlist && infoPlist.UIApplicationSceneManifest !== undefined) throw new Error(SCENE_ERROR)
   return { ...infoPlist, CKSharingSupported: true, [CONTAINER_INFO_KEY]: container }
 }
 
@@ -97,6 +110,7 @@ function setHouseholdSyncInfoPlist(infoPlist, container) {
  * expects, so an Expo upgrade fails the prebuild instead of dropping the hook.
  */
 function addInvitationHook(contents) {
+  if (/\bSceneDelegate\b|configurationForConnecting/.test(contents)) throw new Error(SCENE_ERROR)
   if (contents.includes(HOOK_BEGIN)) return contents
   if (contents.includes(HOOK_METHOD)) {
     throw new Error(

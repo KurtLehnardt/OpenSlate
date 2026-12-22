@@ -18,7 +18,10 @@
  *     server's record, and batchRequestFailed (the collateral of an atomic
  *     batch) is not a failure of its own;
  *   - a database change token that expired is replaced by a fetch from the
- *     start, which reports every zone as changed and none as deleted.
+ *     start, which reports every zone as changed and none as deleted;
+ *   - a native call that does not answer within `timeoutMs` (CloudKit's own
+ *     timeouts come first, section 4.2) fails as networkUnavailable, so a hung
+ *     call never stalls a sync cycle; its late answer is dropped.
  *
  * Nothing here calls the network; the native module does, through CloudKit.
  * Phase 2 has no caller: components/sync/syncRuntime.ts arrives in phase 3.
@@ -181,20 +184,39 @@ export function splitPoint(ops: readonly BatchOp[]): number | null {
 /** The request was too large for CloudKit: the caller halves it. */
 const TOO_LARGE = Symbol('limitExceeded')
 
+/** The longest a native call may take. The module's CloudKit timeouts (60 s a request, 120 s a call) answer first. */
+export const NATIVE_CALL_TIMEOUT_MS = 180_000
+
+class NativeCallTimedOut extends Error {}
+
 export class CloudKitTransport implements SyncTransport {
+  private readonly timeoutMs: number
+
   constructor(
     private readonly native: HouseholdSyncModule,
-    readonly scope: Scope
-  ) {}
+    readonly scope: Scope,
+    opts: { timeoutMs?: number } = {}
+  ) {
+    this.timeoutMs = opts.timeoutMs ?? NATIVE_CALL_TIMEOUT_MS
+  }
 
   /** A native call's envelope: its value, or CloudKit's error as the module reported it. */
   private async raw<T>(run: () => Promise<NativeResult<T>>): Promise<{ value: T } | { error: NativeError }> {
     let res: NativeResult<T>
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      res = await run()
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new NativeCallTimedOut()), this.timeoutMs)
+      })
+      res = await Promise.race([run(), timeout])
     } catch (err) {
+      if (err instanceof NativeCallTimedOut) {
+        throw new SyncTransportError('networkUnavailable', `The household sync module did not answer within ${Math.round(this.timeoutMs / 1000)} s.`)
+      }
       // The native call itself failed (bad arguments, a missing native method): not a CloudKit answer.
       throw new SyncTransportError('internalError', err instanceof Error ? err.message : String(err))
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
     }
     if (!isObject(res)) throw malformed('answer')
     if (res.error !== undefined) {
@@ -297,8 +319,10 @@ export class CloudKitTransport implements SyncTransport {
     if (callLevel) throw toTransportError(callLevel)
 
     const real = failures.filter((f) => f.code !== 'batchRequestFailed')
-    // limitExceeded on every failing item of a batch of several: the request was too large, not one record.
-    if (ops.length > 1 && real.length > 0 && real.every((f) => f.code === 'limitExceeded')) return TOO_LARGE
+    // limitExceeded on every failing item of a batch of several (a delete of a record already
+    // gone aside, which the halves answer again): the request was too large, not one record.
+    const blocking = real.filter((f) => !(f.op === 'delete' && f.code === 'unknownItem'))
+    if (ops.length > 1 && blocking.length > 0 && blocking.every((f) => f.code === 'limitExceeded')) return TOO_LARGE
 
     const conflicts: { name: string; server: RemoteRecord }[] = []
     const gone: string[] = []

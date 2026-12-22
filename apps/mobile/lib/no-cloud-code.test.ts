@@ -13,10 +13,10 @@
  * feed it a new file in a new folder and prove that it fails.
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { CART_HOST_ALLOW_LIST } from './grocery/kroger/links'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -856,7 +856,8 @@ describe('the household sync engine (phase 1: dormant, no network)', () => {
  *   2. CloudKit only, private sharing only, no push: the module's Swift and the
  *      Swift its config plugin writes into AppDelegate.swift use no URLSession,
  *      NWConnection or NSURLConnection and no http(s) address; they never name
- *      publicCloudDatabase or .allowPublic, never set publicPermission to
+ *      publicCloudDatabase or .allowPublic, never open CKContainer.default()
+ *      (only the configured container), never set publicPermission to
  *      anything but .none, and name no subscription (CKDatabaseSubscription,
  *      CKRecordZoneSubscription, CKQuerySubscription, ...) and no
  *      registerForRemoteNotifications.
@@ -907,6 +908,7 @@ function syncSwiftProblems(file: string, raw: string): string[] {
   if (/\bhttps?:\/\//i.test(text)) out.push(`${file} has an http(s) address; household sync talks to CloudKit only`)
   if (/\bpublicCloudDatabase\b/.test(text)) out.push(`${file} names publicCloudDatabase; household sync uses the private and shared databases only`)
   if (/\ballowPublic\b/.test(text)) out.push(`${file} offers .allowPublic; a household share is never public`)
+  if (/\bCKContainer\s*\.\s*default\s*\(/.test(text)) out.push(`${file} opens CKContainer.default(); household sync uses only the container the build names (OpenSlateICloudContainer)`)
   for (const m of text.matchAll(/\bpublicPermission\s*=(?!=)\s*([^\n;]+)/g)) {
     if (!/^(?:CKShare\.ParticipantPermission)?\.none\b/.test(m[1].trim())) out.push(`${file} sets publicPermission to ${m[1].trim()}; only .none is allowed`)
   }
@@ -1027,6 +1029,7 @@ describe('the household sync allowance (iCloud, opt-in)', () => {
       ['URLSession', 'let task = URLSession.shared.dataTask(with: url)'],
       ['NWConnection', 'let c = NWConnection(host: "h", port: 443, using: .tls)'],
       ['an address', 'let u = URL(string: "https://example.com/upload")'],
+      ['the default container', 'let c = CKContainer.default()'],
     ])('fails when the module Swift adds %s (rule 2)', (_name, line) => {
       expect(scanSyncNative(withSwift(SYNC_SWIFT, line), plugin).join('\n')).toContain(SYNC_SWIFT)
     })
@@ -1110,39 +1113,67 @@ interface IntrospectedIos {
   entitlements: Record<string, unknown>
   infoPlist: Record<string, unknown>
   usesIcloudStorage?: unknown
+  /** The plugins that ran, by name (from the config's plugin history). */
+  plugins: string[]
 }
 
 const nodeRequire = createRequire(import.meta.url)
 const BASE_ENV = { EXPO_NO_DOTENV: '1', EXPO_NO_TELEMETRY: '1', CI: '1', EXPO_PUBLIC_EAS_PROJECT_ID: '00000000-0000-4000-8000-000000000000' }
 
-function introspect(flags: { OPENSLATE_ICLOUD_SYNC?: string; OPENSLATE_ICLOUD_CONTAINER?: string }): IntrospectedIos {
+/**
+ * A project folder with the app's config, package.json, modules and assets
+ * linked in, and no ios/ folder: introspection reads an existing ios/ (and may
+ * write into it), so a local ios/ left by the install script must not change
+ * what this test sees. It sits under the repository's node_modules/.cache, so
+ * the config's plugins resolve exactly as from apps/mobile.
+ */
+function hermeticProject(): string {
+  const cache = join(ROOT, '..', '..', 'node_modules', '.cache')
+  mkdirSync(cache, { recursive: true })
+  const dir = mkdtempSync(join(cache, 'openslate-introspect-'))
+  for (const name of ['app.config.ts', 'package.json', 'tsconfig.json', 'modules', 'assets']) symlinkSync(join(ROOT, name), join(dir, name))
+  return dir
+}
+
+function introspect(cwd: string, flags: { OPENSLATE_ICLOUD_SYNC?: string; OPENSLATE_ICLOUD_CONTAINER?: string }): IntrospectedIos {
   const env: Record<string, string | undefined> = { ...process.env, ...BASE_ENV }
   delete env.OPENSLATE_ICLOUD_SYNC
   delete env.OPENSLATE_ICLOUD_CONTAINER
   const out = execFileSync(process.execPath, [nodeRequire.resolve('expo/bin/cli'), 'config', '--type', 'introspect', '--json'], {
-    cwd: ROOT,
+    cwd,
     env: { ...env, ...flags } as NodeJS.ProcessEnv,
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
-  const config = JSON.parse(out) as { ios: IntrospectedIos }
-  return config.ios
+  const config = JSON.parse(out) as { ios: IntrospectedIos; _internal?: { pluginHistory?: Record<string, unknown> } }
+  return { ...config.ios, plugins: Object.keys(config._internal?.pluginHistory ?? {}) }
 }
 
 const ICLOUD_KEY = /^com\.apple\.developer\.(icloud|ubiquity)/
 const without = (obj: Record<string, unknown>, keys: string[]) => Object.fromEntries(Object.entries(obj).filter(([k]) => !keys.includes(k)))
 
 describe('rule 6: the final entitlements and Info.plist, after every plugin', () => {
+  let project: string
   let off: IntrospectedIos
   let on: IntrospectedIos
   let fork: IntrospectedIos
 
   beforeAll(() => {
-    off = introspect({})
-    on = introspect({ OPENSLATE_ICLOUD_SYNC: '1' })
-    fork = introspect({ OPENSLATE_ICLOUD_SYNC: '1', OPENSLATE_ICLOUD_CONTAINER: 'iCloud.com.example.fork' })
+    project = hermeticProject()
+    off = introspect(project, {})
+    on = introspect(project, { OPENSLATE_ICLOUD_SYNC: '1' })
+    fork = introspect(project, { OPENSLATE_ICLOUD_SYNC: '1', OPENSLATE_ICLOUD_CONTAINER: 'iCloud.com.example.fork' })
   }, 120_000)
+
+  // rm removes the links themselves, never what they point to.
+  afterAll(() => rmSync(project, { recursive: true, force: true }))
+
+  it('runs hermetically: no ios/ folder in the project it introspects, and expo-document-picker in the plugin chain', () => {
+    expect(existsSync(join(project, 'ios'))).toBe(false)
+    // The picker strips the iCloud environment key; the household plugin's keys below survive it.
+    expect(on.plugins).toContain('expo-document-picker')
+  })
 
   it('without the flag: no iCloud key, no CKSharingSupported, no container for the module', () => {
     expect(Object.keys(off.entitlements).filter((k) => ICLOUD_KEY.test(k))).toEqual([])
@@ -1151,7 +1182,7 @@ describe('rule 6: the final entitlements and Info.plist, after every plugin', ()
   })
 
   it('OPENSLATE_ICLOUD_SYNC=0 is the same as no flag', () => {
-    const zero = introspect({ OPENSLATE_ICLOUD_SYNC: '0' })
+    const zero = introspect(project, { OPENSLATE_ICLOUD_SYNC: '0' })
     expect(zero.entitlements).toEqual(off.entitlements)
     expect(zero.infoPlist).toEqual(off.infoPlist)
   }, 60_000)
@@ -1197,6 +1228,6 @@ describe('rule 6: the final entitlements and Info.plist, after every plugin', ()
   })
 
   it('refuses a flag value other than 0 or 1, so a typo never builds without sync silently', () => {
-    expect(() => introspect({ OPENSLATE_ICLOUD_SYNC: 'yes' })).toThrow()
+    expect(() => introspect(project, { OPENSLATE_ICLOUD_SYNC: 'yes' })).toThrow()
   }, 60_000)
 })

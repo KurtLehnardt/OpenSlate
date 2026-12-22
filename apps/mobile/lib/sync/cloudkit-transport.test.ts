@@ -29,6 +29,7 @@ import {
 } from './types'
 
 const ZONE = { zoneName: 'household', ownerName: '__defaultOwner__' }
+type NativeZoneChangesLike = { records: NativeRecord[]; deleted: string[]; token: string; moreComing: boolean }
 const META: MetaFields = { proto: 1, householdId: 'h1', ready: 0, uploader: 'dev-a', heartbeatAt: '2026-12-21T10:00:00.000Z' }
 
 const ok = <T>(value: T): NativeResult<T> => ({ value })
@@ -157,6 +158,29 @@ describe('CloudKit error codes to the engine codes', () => {
   it('a native call that rejects (not a CloudKit answer) is internalError', async () => {
     const { native } = nativeModule({ findZones: async () => Promise.reject(new Error('Argument of an incompatible class')) })
     expect((await thrown(new CloudKitTransport(native, 'private').findZones())).code).toBe('internalError')
+  })
+
+  it('a native call that never answers fails as networkUnavailable after the timeout, and its late answer is dropped', async () => {
+    let answer: ((v: NativeResult<NativeZoneChangesLike>) => void) | undefined
+    const { native } = nativeModule({
+      fetchZoneChanges: () => new Promise((resolve) => (answer = resolve as typeof answer)) as never,
+    })
+    const t = new CloudKitTransport(native, 'private', { timeoutMs: 20 })
+    const e = await thrown(t.fetchChanges(ZONE, 'tok', 400))
+    expect(e.code).toBe('networkUnavailable')
+    expect(e.message).toMatch(/did not answer/)
+    answer?.(ok({ records: [], deleted: [], token: 'late', moreComing: false }))
+  })
+
+  it('a call that answers in time clears its timer', async () => {
+    vi.useFakeTimers()
+    try {
+      const { native } = nativeModule({ fetchMeta: async () => ok(null) })
+      await new CloudKitTransport(native, 'private').fetchMeta(ZONE)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('a malformed answer is internalError, not a crash in the engine', async () => {
@@ -469,6 +493,21 @@ describe('modifyAtomic: halving after limitExceeded', () => {
     const res = await new CloudKitTransport(native, 'private').modifyAtomic(ZONE, [save(1), save(2)])
     expect(res.ok).toBe(true)
     expect(modifyCalls).toHaveLength(3)
+  })
+
+  it('limitExceeded next to a delete of a record already gone still halves, and the delete is done', async () => {
+    const { native, modifyCalls } = nativeModule({
+      modifyAtomic: modifyWith((s, d) => {
+        const missing: Record<string, { code: string }> = d.includes('tasks:d1') ? { 'tasks:d1': { code: 'unknownItem' } } : {}
+        if (s.length + d.length > 2) return failedBatch(s, d, { ...missing, ...Object.fromEntries(s.map((x) => [x.name, { code: 'limitExceeded' }])) })
+        return Object.keys(missing).length > 0 ? failedBatch(s, d, missing) : savedAll(s, d)
+      }),
+    })
+    const res = await new CloudKitTransport(native, 'private').modifyAtomic(ZONE, [del(1), save(2), save(3), save(4)])
+    expect(res.ok).toBe(true)
+    expect(res.saved.map((x) => x.name)).toEqual(['tasks:r2', 'tasks:r3', 'tasks:r4'])
+    expect(res.deleted).toEqual(['tasks:d1'])
+    expect(modifyCalls.length).toBeGreaterThan(1)
   })
 
   it('one record CloudKit cannot take is a held-back limitExceeded, and the batch stops there', async () => {

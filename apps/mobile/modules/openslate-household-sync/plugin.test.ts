@@ -84,6 +84,12 @@ describe('the household sync plugin with the flag', () => {
     expect(plugin.CONTAINER_INFO_KEY).toBe('OpenSlateICloudContainer')
   })
 
+  it('fails the prebuild when the real Info.plist has a scene manifest (iOS would send invitations to a scene delegate)', () => {
+    const scenes = { UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: false } }
+    expect(() => plugin.setHouseholdSyncInfoPlist(scenes, 'iCloud.com.openslate.app')).toThrow(/scene life cycle/)
+    expect(() => plugin.setHouseholdSyncInfoPlist({ UIApplicationSceneManifest: {} }, 'iCloud.com.openslate.app')).toThrow(/windowScene/)
+  })
+
   it('uses iCloud.com.openslate.app for com.openslate.app, and a fork its own container', () => {
     expect(plugin.DEFAULT_CONTAINER).toBe('iCloud.com.openslate.app')
     expect(plugin.resolveContainer(config(), {})).toBe('iCloud.com.openslate.app')
@@ -155,6 +161,13 @@ describe('the AppDelegate invitation hook (fixture: the Expo SDK 54 AppDelegate.
     expect(() => plugin.addInvitationHook(FIXTURE.replace('public class AppDelegate: ExpoAppDelegate {', 'public class AppDelegate: UIResponder {'))).toThrow(
       /could not find/
     )
+  })
+
+  it.each([
+    ['a scene configuration', '  func application(_ a: UIApplication, configurationForConnecting s: UISceneSession, options o: UIScene.ConnectionOptions) -> UISceneConfiguration { fatalError() }'],
+    ['a scene delegate', 'class SceneDelegate: UIResponder, UIWindowSceneDelegate {}'],
+  ])('fails the prebuild when the AppDelegate has %s (the hook would never run)', (_name, line) => {
+    expect(() => plugin.addInvitationHook(FIXTURE.replace('  var window: UIWindow?', `  var window: UIWindow?\n${line}`))).toThrow(/scene life cycle/)
   })
 
   it('fails the prebuild when the AppDelegate already handles invitations some other way', () => {

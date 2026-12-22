@@ -92,6 +92,22 @@ describe('openslate-household-sync native files', () => {
     expect(read('app.plugin.js')).toContain("['CloudKit', 'OpenSlateHouseholdSync']")
   })
 
+  it('a zone fetch asks for every protocol field but File.asset (phase 5 downloads assets one by one)', () => {
+    const cloud = read('ios/HouseholdSyncCloud.swift')
+    expect(cloud).toContain('desiredKeys: keys')
+    expect(cloud).toContain('let keys = HouseholdSyncCoding.fetchedKeys')
+    expect(read('ios/HouseholdSyncCoding.swift')).toContain('return plainKeys + encryptedKeys.sorted()')
+  })
+
+  it('every CloudKit call has a bounded timeout', () => {
+    const cloud = read('ios/HouseholdSyncCloud.swift')
+    expect(cloud).toContain('configuration.timeoutIntervalForResource = Self.resourceTimeout')
+    // Every database call runs inside timed(...), which sets those timeouts.
+    const calls = [...cloud.matchAll(/(?:\bdb|CloudDatabase)\.(allRecordZones|modifyRecordZones|databaseChanges|recordZoneChanges|modifyRecords|records|record)\(/g)]
+    expect(calls.length).toBeGreaterThanOrEqual(9)
+    for (const m of calls) expect(cloud.slice(Math.max(0, m.index - 90), m.index), m[0]).toMatch(/timed\(/)
+  })
+
   it('the module reads the container key the plugin writes', () => {
     expect(read('ios/HouseholdSyncCloud.swift')).toContain('static let containerInfoKey = "OpenSlateICloudContainer"')
     expect(read('app.plugin.js')).toContain("const CONTAINER_INFO_KEY = 'OpenSlateICloudContainer'")

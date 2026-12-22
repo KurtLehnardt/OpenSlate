@@ -54,6 +54,20 @@ final class HouseholdSyncCloud: @unchecked Sendable {
     }
   }
 
+  /// How long one request, and one whole call, may take before CloudKit gives
+  /// up with a network error, so a hung call never stalls a sync cycle.
+  static let requestTimeout: TimeInterval = 60
+  static let resourceTimeout: TimeInterval = 120
+
+  /// Runs `body` on `db` with the timeouts above.
+  private func timed<R>(_ db: CKDatabase, _ body: @Sendable (CKDatabase) async throws -> R) async throws -> R {
+    let configuration = CKOperation.Configuration()
+    configuration.timeoutIntervalForRequest = Self.requestTimeout
+    configuration.timeoutIntervalForResource = Self.resourceTimeout
+    configuration.qualityOfService = .userInitiated
+    return try await db.configuredWith(configuration: configuration, body: body)
+  }
+
   // MARK: - Account and zones
 
   func accountStatus() async throws -> String {
@@ -69,10 +83,10 @@ final class HouseholdSyncCloud: @unchecked Sendable {
   /// The custom zones of the private database and the zones shared with this Apple ID.
   func findZones() async throws -> [String: Any] {
     let defaultZoneName = CKRecordZone.default().zoneID.zoneName
-    let own = try await container.privateCloudDatabase.allRecordZones()
+    let own = try await timed(container.privateCloudDatabase) { db in try await db.allRecordZones() }
       .map { $0.zoneID }
       .filter { $0.zoneName != defaultZoneName }
-    let shared = try await container.sharedCloudDatabase.allRecordZones().map { $0.zoneID }
+    let shared = try await timed(container.sharedCloudDatabase) { db in try await db.allRecordZones() }.map { $0.zoneID }
     return ["private": own.map(HouseholdSyncCoding.zone), "shared": shared.map(HouseholdSyncCoding.zone)]
   }
 
@@ -81,26 +95,33 @@ final class HouseholdSyncCloud: @unchecked Sendable {
     guard Self.zoneNames.contains(name) else {
       throw HouseholdSyncFailure("invalidArguments", "Only the household and probe zones can be created.")
     }
-    let result = try await container.privateCloudDatabase.modifyRecordZones(saving: [CKRecordZone(zoneName: name)], deleting: [])
+    let zone = CKRecordZone(zoneName: name)
+    let result = try await timed(container.privateCloudDatabase) { db in try await db.modifyRecordZones(saving: [zone], deleting: []) }
     guard let saved = result.saveResults.values.first else {
       throw HouseholdSyncFailure("internalError", "CloudKit did not report the zone.")
     }
     return HouseholdSyncCoding.zone(try saved.get().zoneID)
   }
 
-  /// Deletes the household zone and its share from the owner's private database.
+  /// Deletes the household (or probe) zone and its share from the owner's private database.
   func deleteZone(_ scope: String, _ zone: [String: Any]) async throws {
     guard scope == "private" else {
       throw HouseholdSyncFailure("permissionFailure", "Only the owner can delete the household zone.")
     }
     let zoneID = try HouseholdSyncCoding.zoneID(zone)
-    let result = try await container.privateCloudDatabase.modifyRecordZones(saving: [], deleting: [zoneID])
+    guard Self.zoneNames.contains(zoneID.zoneName) else {
+      throw HouseholdSyncFailure("invalidArguments", "Only the household and probe zones can be deleted.")
+    }
+    let result = try await timed(container.privateCloudDatabase) { db in try await db.modifyRecordZones(saving: [], deleting: [zoneID]) }
     for (_, outcome) in result.deleteResults {
       try outcome.get()
     }
   }
 
   // MARK: - Change feeds
+
+  /// The most pages one database feed fetch reads before it gives up instead of returning a token from the middle of the feed.
+  static let maxDatabasePages = 10_000
 
   /// The database change feed since `token`, all of it: zones changed, deleted and purged (8.2, step 1; 8.9).
   func fetchDatabaseChanges(_ scope: String, _ token: String?) async throws -> [String: Any] {
@@ -109,9 +130,10 @@ final class HouseholdSyncCloud: @unchecked Sendable {
     var changed: [CKRecordZone.ID] = []
     var deleted: [CKRecordZone.ID] = []
     var purged: [CKRecordZone.ID] = []
-    var last: CKServerChangeToken?
-    for _ in 0..<10_000 {
-      let page = try await db.databaseChanges(since: since)
+    var end: CKServerChangeToken?
+    for _ in 0..<Self.maxDatabasePages {
+      let from = since
+      let page = try await timed(db) { db in try await db.databaseChanges(since: from) }
       changed.append(contentsOf: page.modifications.map { $0.zoneID })
       for deletion in page.deletions {
         if Self.isPurge(deletion) {
@@ -121,11 +143,13 @@ final class HouseholdSyncCloud: @unchecked Sendable {
         }
       }
       since = page.changeToken
-      last = page.changeToken
-      if !page.moreComing { break }
+      if !page.moreComing {
+        end = page.changeToken
+        break
+      }
     }
-    guard let end = last else {
-      throw HouseholdSyncFailure("internalError", "CloudKit returned no database change token.")
+    guard let end else {
+      throw HouseholdSyncFailure("serviceUnavailable", "The database change feed did not end within \(Self.maxDatabasePages) pages.")
     }
     return [
       "changed": changed.map(HouseholdSyncCoding.zone),
@@ -144,11 +168,16 @@ final class HouseholdSyncCloud: @unchecked Sendable {
   }
 
   /// One page of the zone change feed since `token` (nil: the whole zone, without deletions).
+  /// File assets are left out (phase 5 downloads them one by one).
   func fetchZoneChanges(_ scope: String, _ zone: [String: Any], _ token: String?, _ pageSize: Int) async throws -> [String: Any] {
     let db = try database(scope)
     let zoneID = try HouseholdSyncCoding.zoneID(zone)
     let since = try HouseholdSyncCoding.changeToken(token)
-    let page = try await db.recordZoneChanges(inZoneWith: zoneID, since: since, desiredKeys: nil, resultsLimit: max(1, pageSize))
+    let limit = max(1, pageSize)
+    let keys = HouseholdSyncCoding.fetchedKeys
+    let page = try await timed(db) { db in
+      try await db.recordZoneChanges(inZoneWith: zoneID, since: since, desiredKeys: keys, resultsLimit: limit)
+    }
     var records: [[String: Any]] = []
     for (_, outcome) in page.modificationResultsByID {
       // A record that cannot be read fails the page, so its change is never skipped past.
@@ -172,23 +201,65 @@ final class HouseholdSyncCloud: @unchecked Sendable {
   func modifyAtomic(_ scope: String, _ zone: [String: Any], _ saves: [[String: Any]], _ deletes: [String]) async throws -> [String: Any] {
     let db = try database(scope)
     let zoneID = try HouseholdSyncCoding.zoneID(zone)
-    let records = try saves.map { try HouseholdSyncCoding.recordToSave($0, zoneID: zoneID, type: Self.rowRecordType) }
+
+    // Each record is built on its own. One that cannot be (damaged system fields,
+    // another zone, a field outside the protocol) is invalidArguments, which the
+    // engine holds back; nothing is sent, so the batch stays atomic, and the
+    // others answer batchRequestFailed and go again without it.
+    var records: [CKRecord] = []
+    var unbuildable: [[String: Any]] = []
+    for save in saves {
+      do {
+        records.append(try HouseholdSyncCoding.recordToSave(save, zoneID: zoneID, scope: scope, type: Self.rowRecordType))
+      } catch {
+        let failure = error as? HouseholdSyncFailure ?? HouseholdSyncFailure("invalidArguments", "The record could not be built.")
+        unbuildable.append(["name": save["name"] as? String ?? "", "op": "save", "code": "invalidArguments", "message": failure.message])
+      }
+    }
+    if !unbuildable.isEmpty {
+      let collateral = records.map { ["name": $0.recordID.recordName, "op": "save", "code": "batchRequestFailed"] as [String: Any] }
+        + deletes.map { ["name": $0, "op": "delete", "code": "batchRequestFailed"] as [String: Any] }
+      return ["saved": [] as [Any], "deleted": [] as [Any], "failures": unbuildable + collateral]
+    }
     let deleteIDs = deletes.map { CKRecord.ID(recordName: $0, zoneID: zoneID) }
 
     var saveOutcomes: [String: Result<CKRecord, Error>] = [:]
     var deleteOutcomes: [String: Result<Void, Error>] = [:]
     do {
-      let result = try await db.modifyRecords(saving: records, deleting: deleteIDs, savePolicy: .ifServerRecordUnchanged, atomically: true)
+      let toSave = records
+      let result = try await timed(db) { db in
+        try await db.modifyRecords(saving: toSave, deleting: deleteIDs, savePolicy: .ifServerRecordUnchanged, atomically: true)
+      }
       for (id, outcome) in result.saveResults { saveOutcomes[id.recordName] = outcome }
       for (id, outcome) in result.deleteResults { deleteOutcomes[id.recordName] = outcome }
     } catch let error as CKError where error.code == .partialFailure {
+      var attributed = false
       for (key, itemError) in error.partialErrorsByItemID ?? [:] {
         guard let id = key.base as? CKRecord.ID else { continue }
+        attributed = true
         if deletes.contains(id.recordName) && !records.contains(where: { $0.recordID.recordName == id.recordName }) {
           deleteOutcomes[id.recordName] = .failure(itemError)
         } else {
           saveOutcomes[id.recordName] = .failure(itemError)
         }
+      }
+      // Errors CloudKit did not tie to a record (a zone, say) are the call's own failure,
+      // not collateral: errorInfo picks the one that decides what the engine does.
+      if !attributed || Self.onlyCollateral(saveOutcomes, deleteOutcomes) {
+        throw error
+      }
+    }
+
+    // serverRecordChanged without the server's record: fetch it, so the engine can resolve the conflict.
+    let missingServer = records.filter {
+      if case .failure(let e as CKError)? = saveOutcomes[$0.recordID.recordName] { return e.code == .serverRecordChanged && e.serverRecord == nil }
+      return false
+    }.map { $0.recordID }
+    var fetchedServer: [String: Result<CKRecord, Error>] = [:]
+    if !missingServer.isEmpty {
+      let ids = missingServer
+      if let fetched = try? await timed(db, { db in try await db.records(for: ids) }) {
+        for (id, outcome) in fetched { fetchedServer[id.recordName] = outcome }
       }
     }
 
@@ -201,7 +272,15 @@ final class HouseholdSyncCloud: @unchecked Sendable {
       case .success(let server)?:
         saved.append(["name": name, "changeTag": server.recordChangeTag ?? "", "systemFields": HouseholdSyncCoding.systemFields(server)])
       case .failure(let error)?:
-        failures.append(HouseholdSyncCoding.itemFailure(name: name, op: "save", error: error))
+        switch fetchedServer[name] {
+        case .success(let server)?:
+          failures.append(HouseholdSyncCoding.itemFailure(name: name, op: "save", error: error, server: server))
+        case .failure(let fetchError as CKError)? where fetchError.code == .unknownItem:
+          // Changed, then deleted: the save meets a record that is gone.
+          failures.append(HouseholdSyncCoding.itemFailure(name: name, op: "save", error: fetchError))
+        default:
+          failures.append(HouseholdSyncCoding.itemFailure(name: name, op: "save", error: error))
+        }
       case nil:
         // Not reported: the atomic batch failed, so it was not saved.
         failures.append(["name": name, "op": "save", "code": "batchRequestFailed"])
@@ -220,13 +299,20 @@ final class HouseholdSyncCloud: @unchecked Sendable {
     return ["saved": saved, "deleted": deleted, "failures": failures]
   }
 
+  /// Whether every reported item failure is collateral (batchRequestFailed).
+  private static func onlyCollateral(_ saves: [String: Result<CKRecord, Error>], _ deletes: [String: Result<Void, Error>]) -> Bool {
+    let errors = saves.values.compactMap { r -> Error? in if case .failure(let e) = r { return e } else { return nil } }
+      + deletes.values.compactMap { r -> Error? in if case .failure(let e) = r { return e } else { return nil } }
+    return errors.allSatisfy { ($0 as? CKError)?.code == .batchRequestFailed }
+  }
+
   // MARK: - Meta (7.2, 8.1 step 6, 11.2)
 
   func fetchMeta(_ scope: String, _ zone: [String: Any]) async throws -> [String: Any]? {
     let db = try database(scope)
     let id = CKRecord.ID(recordName: Self.metaRecordName, zoneID: try HouseholdSyncCoding.zoneID(zone))
     do {
-      return HouseholdSyncCoding.record(try await db.record(for: id))
+      return HouseholdSyncCoding.record(try await timed(db) { db in try await db.record(for: id) })
     } catch let error as CKError where error.code == .unknownItem {
       return nil
     }
@@ -256,7 +342,7 @@ final class HouseholdSyncCloud: @unchecked Sendable {
     let record = try HouseholdSyncCoding.recordFromSystemFields(systemFields)
     guard record.recordID.recordName == Self.metaRecordName,
           record.recordType == Self.metaRecordType,
-          record.recordID.zoneID.zoneName == zoneID.zoneName else {
+          HouseholdSyncCoding.sameZone(record.recordID.zoneID, zoneID, scope: scope) else {
       throw HouseholdSyncFailure("invalidArguments", "The system fields are not the household's Meta record.")
     }
     try HouseholdSyncCoding.setFields(fields, on: record)
@@ -274,7 +360,9 @@ final class HouseholdSyncCloud: @unchecked Sendable {
   /// Saves one record with ifServerRecordUnchanged; the record's own failure is returned, a whole-call failure thrown.
   private func saveOne(_ db: CKDatabase, _ record: CKRecord) async throws -> Result<CKRecord, Error> {
     do {
-      let result = try await db.modifyRecords(saving: [record], deleting: [], savePolicy: .ifServerRecordUnchanged, atomically: true)
+      let result = try await timed(db) { db in
+        try await db.modifyRecords(saving: [record], deleting: [], savePolicy: .ifServerRecordUnchanged, atomically: true)
+      }
       guard let outcome = result.saveResults.values.first else {
         throw HouseholdSyncFailure("internalError", "CloudKit did not report the save.")
       }
@@ -288,6 +376,6 @@ final class HouseholdSyncCloud: @unchecked Sendable {
   /// The server's version from a serverRecordChanged error, fetched when the error does not carry it.
   private func serverRecord(_ error: CKError, _ db: CKDatabase, _ id: CKRecord.ID) async throws -> CKRecord {
     if let server = error.serverRecord { return server }
-    return try await db.record(for: id)
+    return try await timed(db) { db in try await db.record(for: id) }
   }
 }

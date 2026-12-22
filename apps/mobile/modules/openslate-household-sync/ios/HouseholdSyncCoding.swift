@@ -17,6 +17,12 @@ struct HouseholdSyncFailure: Error {
 /// Conversions between CloudKit values and the plain dictionaries the module
 /// hands to JavaScript (docs/specs/household-sync.md 4.1 and 4.2).
 enum HouseholdSyncCoding {
+  /// The fields a zone fetch asks for: every protocol field except File.asset,
+  /// which phase 5 downloads on its own, so a pull never downloads photos.
+  static var fetchedKeys: [CKRecord.FieldKey] {
+    return plainKeys + encryptedKeys.sorted()
+  }
+
   /// The plain fields of protocol version 1: Row (t, rid, shape, stamp), Meta
   /// (proto, householdId, ready, uploader, heartbeatAt) and File (kind, name,
   /// bytes, stamp; phase 5). Every other name is refused.
@@ -37,6 +43,15 @@ enum HouseholdSyncCoding {
       throw HouseholdSyncFailure("invalidArguments", "A zone needs a zoneName and an ownerName.")
     }
     return CKRecordZone.ID(zoneName: name, ownerName: owner)
+  }
+
+  /// Whether two zone IDs name the same zone: the same name and the same owner.
+  /// In the private database the owner can also appear as CKCurrentUserDefaultName,
+  /// the alias of the signed-in user, who owns every zone there.
+  static func sameZone(_ a: CKRecordZone.ID, _ b: CKRecordZone.ID, scope: String) -> Bool {
+    guard a.zoneName == b.zoneName else { return false }
+    if a.ownerName == b.ownerName { return true }
+    return scope == "private" && (a.ownerName == CKCurrentUserDefaultName || b.ownerName == CKCurrentUserDefaultName)
   }
 
   // MARK: - Records
@@ -69,7 +84,7 @@ enum HouseholdSyncCoding {
   /// A record to save from `{ name, type, fields, systemFields }`. With system
   /// fields the record carries its change tag, so ifServerRecordUnchanged
   /// detects a concurrent change; without, it is new.
-  static func recordToSave(_ save: [String: Any], zoneID: CKRecordZone.ID, type expectedType: String) throws -> CKRecord {
+  static func recordToSave(_ save: [String: Any], zoneID: CKRecordZone.ID, scope: String, type expectedType: String) throws -> CKRecord {
     guard let name = save["name"] as? String, !name.isEmpty else {
       throw HouseholdSyncFailure("invalidArguments", "A record to save needs a name.")
     }
@@ -83,7 +98,7 @@ enum HouseholdSyncCoding {
     if let encoded = save["systemFields"] as? String {
       record = try recordFromSystemFields(encoded)
       guard record.recordID.recordName == name,
-            record.recordID.zoneID.zoneName == zoneID.zoneName,
+            sameZone(record.recordID.zoneID, zoneID, scope: scope),
             record.recordType == type else {
         throw HouseholdSyncFailure("invalidArguments", "The system fields belong to another record.")
       }
@@ -113,6 +128,11 @@ enum HouseholdSyncCoding {
       } else if let text = value as? String {
         record[key] = text as NSString
       } else if let number = value as? NSNumber {
+        // Every number of the protocol is a whole number; a fraction, NaN or infinity is a bug, not data to round.
+        let double = number.doubleValue
+        guard double.isFinite, double == double.rounded(), abs(double) <= 9_007_199_254_740_992 else {
+          throw HouseholdSyncFailure("invalidArguments", "Field \(key) must be a whole number.")
+        }
         record[key] = NSNumber(value: number.int64Value)
       } else {
         throw HouseholdSyncFailure("invalidArguments", "Field \(key) must be text or a whole number.")
@@ -134,7 +154,13 @@ enum HouseholdSyncCoding {
     guard let data = Data(base64Encoded: encoded) else {
       throw HouseholdSyncFailure("invalidArguments", "The system fields are not base64.")
     }
-    let coder = try NSKeyedUnarchiver(forReadingFrom: data)
+    let coder: NSKeyedUnarchiver
+    do {
+      coder = try NSKeyedUnarchiver(forReadingFrom: data)
+    } catch {
+      // Damaged system fields are this record's problem, never a reason to retry the whole call.
+      throw HouseholdSyncFailure("invalidArguments", "The system fields could not be read.")
+    }
     coder.requiresSecureCoding = true
     defer { coder.finishDecoding() }
     guard let record = CKRecord(coder: coder) else {
@@ -166,6 +192,9 @@ enum HouseholdSyncCoding {
       return ["code": failure.code, "message": failure.message]
     }
     if let ckError = error as? CKError {
+      if ckError.code == .partialFailure, let inner = significantInnerError(ckError) {
+        return errorInfo(inner)
+      }
       var out: [String: Any] = ["code": codeName(ckError.code), "message": ckError.localizedDescription]
       if let retry = ckError.retryAfterSeconds {
         out["retryAfterSeconds"] = retry
@@ -175,13 +204,37 @@ enum HouseholdSyncCoding {
     return ["code": "internalError", "message": error.localizedDescription]
   }
 
-  /// A failed item of a batch, with the server's record for serverRecordChanged.
-  static func itemFailure(name: String, op: String, error: Error) -> [String: Any] {
+  /// Codes that mean the call cannot go on (the zone, the account or the token), most decisive first.
+  static let callLevelCodes: [String] = [
+    "userDeletedZone", "zoneNotFound", "changeTokenExpired", "notAuthenticated",
+    "accountTemporarilyUnavailable", "participantMayNeedVerification", "quotaExceeded", "permissionFailure",
+  ]
+
+  /// The inner error of a partialFailure that decides what the engine does: a
+  /// zone, account or token error first, then the one that asks to wait
+  /// longest, then any other. Nil when every inner error is collateral.
+  static func significantInnerError(_ error: CKError) -> CKError? {
+    let inner = (error.partialErrorsByItemID ?? [:]).values
+      .compactMap { $0 as? CKError }
+      .filter { $0.code != .batchRequestFailed && $0.code != .partialFailure }
+    guard !inner.isEmpty else { return nil }
+    for name in callLevelCodes {
+      if let hit = inner.first(where: { codeName($0.code) == name }) { return hit }
+    }
+    if let wait = inner.filter({ $0.retryAfterSeconds != nil }).max(by: { ($0.retryAfterSeconds ?? 0) < ($1.retryAfterSeconds ?? 0) }) {
+      return wait
+    }
+    return inner.min { codeName($0.code) < codeName($1.code) }
+  }
+
+  /// A failed item of a batch, with the server's record for serverRecordChanged
+  /// (from the error, or `server` when it had to be fetched).
+  static func itemFailure(name: String, op: String, error: Error, server: CKRecord? = nil) -> [String: Any] {
     var out = errorInfo(error)
     out["name"] = name
     out["op"] = op
-    if let ckError = error as? CKError, ckError.code == .serverRecordChanged, let server = ckError.serverRecord {
-      out["server"] = record(server)
+    if let ckError = error as? CKError, ckError.code == .serverRecordChanged, let found = ckError.serverRecord ?? server {
+      out["server"] = record(found)
     }
     return out
   }
