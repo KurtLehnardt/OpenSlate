@@ -55,7 +55,7 @@ describe('parsing', () => {
 describe('search term', () => {
   it('keeps at most 8 words and drops odd characters', () => {
     expect(searchTermFor('one two three four five six seven eight nine ten')?.split(' ')).toHaveLength(MAX_SEARCH_WORDS)
-    expect(searchTermFor('  milk  2%!! ')).toBe('milk 2%')
+    expect(searchTermFor('  milk,  2%!! ')).toBe('milk 2%')
   })
   it('is null for an item that is too short', () => {
     expect(searchTermFor('ab')).toBeNull()
@@ -83,6 +83,24 @@ describe('core name search term', () => {
   })
 })
 
+describe('plain list items keep the shopper\'s variant', () => {
+  it.each([
+    ['milk, 2%', 'milk 2%'],
+    ['bread, whole wheat', 'bread whole wheat'],
+    ['tomatoes (canned)', 'tomatoes canned'],
+    ['minced garlic', 'minced garlic'],
+    ['medium salsa', 'medium salsa'],
+    ['7 Up', '7 Up'],
+    ['2 percent milk', '2 percent milk'],
+    ['3 Musketeers', '3 Musketeers'],
+    ['5 Hour Energy', '5 Hour Energy'],
+    ['12 grain bread', '12 grain bread'],
+    ['Coffee, Starbucks', 'Coffee Starbucks'],
+  ])('%s -> %s', (text, term) => {
+    expect(searchTermFor(text)).toBe(term)
+  })
+})
+
 describe('ranking', () => {
   it('ranks a candy that holds the words below plain milk for "1 cup milk"', () => {
     const reeses = p({ upc: 'r', description: "Reese's Milk Chocolate Peanut Butter Cups", brand: "Reese's" })
@@ -90,15 +108,47 @@ describe('ranking', () => {
     const ranked = rankProducts('1 cup milk', [reeses, milk])
     expect(ranked.map((x) => x.upc)).toEqual(['m', 'r'])
   })
-  it('does not penalize a category word the item asks for', () => {
-    const choc = p({ upc: 'c', description: 'Chocolate Milk' })
-    const plain = p({ upc: 'm', description: 'Milk' })
-    expect(rankProducts('chocolate milk', [plain, choc])[0].upc).toBe('c')
+  it('does not penalize a category word the item asks for, even as a plural', () => {
+    const a = p({ upc: 'a', description: 'Chocolate Milk' })
+    const b = p({ upc: 'b', description: 'Plain Milk' })
+    expect(rankProducts('chocolate milk', [b, a])[0].upc).toBe('a')
+    // Plural item word, singular product word: both products hold both words, so only the plural-aware asked-for check separates them.
+    const single = p({ upc: 's', description: 'Chocolate Bar' })
+    const plural = p({ upc: 'p', description: 'Chocolates Bar' })
+    expect(rankProducts('chocolates bars', [single, plural]).map((x) => x.upc)).toEqual(['s', 'p'])
   })
-  it('prefers a product holding every core word as a whole word', () => {
+  it('does not demote single-serve cups or snack packs', () => {
+    const tub = p({ upc: 't', description: 'Plain Yogurt Tub', brand: 'Acme' })
+    const cup = p({ upc: 'c', description: 'Yogurt Cup', brand: 'Acme' })
+    expect(rankProducts('yogurt', [cup, tub])[0].upc).toBe('c')
+  })
+  it('does not demote a candy or chocolate brand typed by name', () => {
+    const bar = p({ upc: 'b', description: 'Milk Chocolate Candy Bar', brand: "Hershey's" })
+    const syrup = p({ upc: 'o', description: "Hershey's Syrup", brand: 'Acme' })
+    expect(rankProducts("Hershey's", [bar, syrup])[0].upc).toBe('b')
+    const snickers = p({ upc: 's', description: 'Snickers Chocolate Candy Bar', brand: 'Snickers' })
+    const ice = p({ upc: 'i', description: 'Snickers Ice Cream Candy Bars', brand: 'Mars' })
+    expect(rankProducts('Snickers', [snickers, ice])[0].upc).toBe('s')
+  })
+  it('treats a plural brand typed by name as the brand (Oreos finds Oreo cookies)', () => {
+    const cereal = p({ upc: 'c', description: "OREO O's Cereal Candy", brand: 'OREO' })
+    const cookies = p({ upc: 'k', description: 'OREO Sandwich Cookies Chocolate', brand: 'OREO' })
+    expect(rankProducts('Oreos', [cookies, cereal]).map((x) => x.upc)).toEqual(['k', 'c'])
+  })
+  it('puts hit count before the category penalty among partial matches', () => {
+    const shells = p({ upc: 's', description: 'Velveeta Shells & Cheese', brand: 'Velveeta' })
+    const mac = p({ upc: 'm', description: 'Easy Mac Macaroni & Cheese Chocolate Cups', brand: 'Kraft' })
+    expect(rankProducts('mac and cheese', [shells, mac])[0].upc).toBe('m')
+  })
+  it('prefers a product holding more core words', () => {
     const half = p({ upc: 'h', description: 'Ground Turkey' })
     const full = p({ upc: 'f', description: 'Ground Beef 80/20' })
     expect(rankProducts('2 lbs ground beef', [half, full])[0].upc).toBe('f')
+  })
+  it('ranks milk with 2% first for "milk, 2%"', () => {
+    const whole = p({ upc: 'w', description: 'Whole Milk' })
+    const two = p({ upc: 't', description: 'Reduced Fat 2% Milk' })
+    expect(rankProducts('milk, 2%', [whole, two])[0].upc).toBe('t')
   })
 
   it('puts the product with the most matching words first, using plurals', () => {
