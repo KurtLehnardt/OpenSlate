@@ -219,6 +219,7 @@ function RootLayoutInner() {
           <Stack.Screen name="photos/index" options={{ title: 'Photos' }} />
           <Stack.Screen name="photos/[albumId]" options={{ title: 'Album' }} />
 
+          <Stack.Screen name="settings/menu/[category]" options={{ title: 'Settings' }} />
           <Stack.Screen name="settings/profile" options={{ title: 'Profile' }} />
           <Stack.Screen name="settings/household" options={{ title: 'Household' }} />
           <Stack.Screen name="settings/notifications" options={{ title: 'Notifications' }} />

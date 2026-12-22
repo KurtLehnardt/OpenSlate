@@ -101,7 +101,7 @@ By hand, after `npx expo prebuild -p ios` in `apps/mobile`: delete the `aps-envi
 
 ### Update without losing data
 
-1. Take a backup first: Settings > Backup & Restore > Back up now, then save the file somewhere outside the app (Files, AirDrop, iCloud Drive).
+1. Take a backup first: Settings > Security & data > Backup & Restore > Back up now, then save the file somewhere outside the app (Files, AirDrop, iCloud Drive).
 2. Pull the new version and run the same script again with the same `BUNDLE_ID`:
 
    ```bash
@@ -125,8 +125,8 @@ If you have a backup, use "Have a backup? Restore from a backup file" on the Wel
 ### Your data
 
 - Everything lives in a local database in the app's private storage on the device. There is no account and no server copy.
-- Backups are files you create yourself in Settings > Backup & Restore.
-- To erase everything: Settings > Backup & Restore > Erase all data, or delete the app from the device.
+- Backups are files you create yourself in Settings > Security & data > Backup & Restore.
+- To erase everything: Settings > Security & data > Backup & Restore > Erase all data, or delete the app from the device.
 
 ### Known limitations
 
