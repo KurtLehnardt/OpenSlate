@@ -39,7 +39,7 @@
 #                  Default: ${TMPDIR:-/tmp}/openslate-ios-install
 #
 # The script installs OVER any existing copy of the app and never uninstalls
-# it, so your data is kept. Take a backup first (Settings > Backup & Restore).
+# it, so your data is kept. Take a backup first (Settings > Security & data > Backup & Restore).
 #
 # Do not commit the generated apps/mobile/ios folder.
 set -euo pipefail

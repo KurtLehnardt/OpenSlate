@@ -370,7 +370,7 @@ async function finishRestore(deps: RestoreDeps, d: Driver, result: ImportResult,
     deps.onError?.(err)
   }
   const base = result.secureCleared
-    ? 'Your data has been restored. Set a Security PIN again in More > Security PIN.'
+    ? 'Your data has been restored. Set a Security PIN again in More > Security & data > Security PIN.'
     : 'Your data has been restored, but the old Security PIN could not be removed from this device yet ' +
       '(it may be locked). It will be removed automatically; until then you cannot set a new PIN.'
   await deps.alert('Restore complete', filesFailed ? `${base}\n\n${RESTORE_FILES_FAILED}` : base)

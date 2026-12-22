@@ -277,7 +277,7 @@ describe('token refresh: what survives a bad refresh', () => {
     const { mem, client } = setup([{ status: 401, body: {} }], stale)
     await expect(client.addToCart([{ upc: '1', quantity: 1 }], 'PICKUP')).rejects.toMatchObject({
       code: 'signed_out',
-      message: 'Kroger signed you out. Connect again in Settings, Grocery store.',
+      message: 'Kroger signed you out. Connect again in More > Tasks & meals > Grocery store.',
     })
     expect(mem.peek().tokens).toEqual(stale)
     expect(mem.writes).not.toContain('clearTokens')

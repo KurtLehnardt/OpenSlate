@@ -502,7 +502,7 @@ export const BACKUP_TOO_LARGE_MESSAGE =
   'This backup would be too large to restore (more than 16 MB), so it was not made. Delete old events, lists, ' +
   'photos or other things you no longer need, then try again.'
 
-const REPORT_THIS = 'Please report this with More > Report an issue.'
+const REPORT_THIS = 'Please report this with More > Help & about > Report an issue.'
 
 /**
  * Refuse a backup this app could not restore, before it is saved or shared,

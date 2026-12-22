@@ -702,7 +702,7 @@ export default function EventForm({
         ) : null}
         {isDeviceEvent ? (
           <Text style={styles.deviceNote}>
-            Members and color come from this calendar's setting in More, Calendars.
+            Members and color come from this calendar's setting in More, Calendars & weather, Calendars.
           </Text>
         ) : null}
 

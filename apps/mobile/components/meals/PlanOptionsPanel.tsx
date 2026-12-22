@@ -153,7 +153,7 @@ export function PlanOptionsPanel({ options, onChange, showPastOption = false }: 
               accessible
               accessibilityRole="text"
               accessibilityLabel={`${name}, household exclusion, locked`}
-              accessibilityHint="Change in Settings, Meal planning"
+              accessibilityHint="Change in More, Tasks & meals, Meal planning"
               accessibilityState={{ disabled: true }}
             >
               <Ionicons name="lock-closed" size={14} color={colors.textSecondary} accessibilityElementsHidden importantForAccessibility="no" />
@@ -162,7 +162,7 @@ export function PlanOptionsPanel({ options, onChange, showPastOption = false }: 
           ))}
         </View>
       ) : null}
-      {locked.length > 0 ? <Text style={styles.hint}>Household exclusions. Change in Settings &gt; Meal planning.</Text> : null}
+      {locked.length > 0 ? <Text style={styles.hint}>Household exclusions. Change in More &gt; Tasks &amp; meals &gt; Meal planning.</Text> : null}
       <ChipSelect
         options={excludeOptions}
         selected={extras}

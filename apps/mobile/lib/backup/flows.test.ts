@@ -64,7 +64,7 @@ function makeUi(opts: { confirm?: boolean[]; pin?: boolean; pinSet?: boolean; ac
       calls.push(`confirm:${title}`)
       return confirms.shift() ?? false
     }),
-    alert: vi.fn(async (title: string) => {
+    alert: vi.fn(async (title: string, _message?: string) => {
       calls.push(`alert:${title}`)
     }),
   }
@@ -118,6 +118,10 @@ describe('restoreFlow', () => {
     ])
     expect(String(ui.confirm.mock.calls[0][1])).toMatch(/1 members/)
     expect(await householdName()).toBe('From backup')
+    // The PIN was cleared by the restore: the alert names where to set it again on the More menu.
+    expect(ui.alert.mock.calls.at(-1)?.[1]).toBe(
+      'Your data has been restored. Set a Security PIN again in More > Security & data > Security PIN.'
+    )
   })
 
   it('the restore confirm shows photo counts and says photos not in the backup are kept for 30 days', async () => {

@@ -20,23 +20,45 @@ export interface SettingsMenuRow {
   placeholder?: boolean
 }
 
+export type SettingsRowHandle = React.ComponentRef<typeof TouchableOpacity>
+
 /**
  * One card of settings rows with an optional section title, the row style the
  * More screen has always used. VoiceOver reads the rows in order: label, then
  * the subtitle as the hint.
  */
-export function SettingsMenuSection({ title, rows }: { title?: string; rows: SettingsMenuRow[] }) {
+export function SettingsMenuSection({
+  title,
+  rows,
+  rowRefs,
+}: {
+  title?: string
+  rows: SettingsMenuRow[]
+  /** Filled with each row's handle by key, so a caller can move VoiceOver focus back to a row. */
+  rowRefs?: React.RefObject<Record<string, SettingsRowHandle | null>>
+}) {
   const { colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
   if (rows.length === 0) return null
 
   return (
     <View style={styles.section}>
-      {title ? <Text style={styles.sectionTitle}>{title}</Text> : null}
+      {title ? (
+        <Text style={styles.sectionTitle} accessibilityRole="header">
+          {title}
+        </Text>
+      ) : null}
       <View style={styles.sectionCard}>
         {rows.map((row, index) => (
           <TouchableOpacity
             key={row.key}
+            ref={
+              rowRefs
+                ? (el: SettingsRowHandle | null) => {
+                    rowRefs.current[row.key] = el
+                  }
+                : undefined
+            }
             style={[
               styles.menuItem,
               index < rows.length - 1 && styles.menuItemBorder,
@@ -71,7 +93,13 @@ export function SettingsMenuSection({ title, rows }: { title?: string; rows: Set
               ) : null}
             </View>
             {row.chevron ? (
-              <Ionicons name="chevron-forward" size={16} color={colors.textDisabled} accessibilityElementsHidden />
+              <Ionicons
+                name="chevron-forward"
+                size={16}
+                color={colors.textDisabled}
+                accessibilityElementsHidden
+                importantForAccessibility="no"
+              />
             ) : null}
           </TouchableOpacity>
         ))}

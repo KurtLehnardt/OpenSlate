@@ -15,7 +15,7 @@ type Props = Record<string, unknown> & { children?: React.ReactNode }
 
 const handlerName = (k: string) => /^on[A-Z]/.test(k)
 
-/** A host component for `tag`: keeps test ids, labels, roles and tap/touch handlers; drops the rest. */
+/** A host component for `tag`: keeps test ids, labels, roles, accessibility state, refs and tap/touch handlers; drops the rest. */
 function host(tag: string, role?: string) {
   const Comp = ({ children, ...props }: Props) => {
     const dom: Record<string, unknown> = {}
@@ -24,6 +24,10 @@ function host(tag: string, role?: string) {
     if (props.accessibilityHint !== undefined) dom['data-hint'] = props.accessibilityHint
     if (props.accessibilityRole !== undefined) dom.role = props.accessibilityRole
     else if (role) dom.role = role
+    const selected = (props.accessibilityState as { selected?: boolean } | undefined)?.selected
+    if (selected !== undefined) dom['aria-selected'] = String(selected)
+    // React 19 passes ref as a prop: the DOM element stands in for the native view (focus targets in tests).
+    if (props.ref !== undefined) dom.ref = props.ref
     if (props.disabled === true) dom['aria-disabled'] = 'true'
     else if (typeof props.accessibilityState === 'object' && props.accessibilityState && (props.accessibilityState as { disabled?: boolean }).disabled)
       dom['aria-disabled'] = 'true'

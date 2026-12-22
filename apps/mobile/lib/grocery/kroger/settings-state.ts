@@ -1,4 +1,4 @@
-/** Checks for the Settings > Grocery store form. */
+/** Checks for the More > Tasks & meals > Grocery store form. */
 import { KROGER_REDIRECT_URI } from './oauth'
 
 export { KROGER_REDIRECT_URI }

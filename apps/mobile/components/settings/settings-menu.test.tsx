@@ -5,7 +5,7 @@
  * the Labs Kroger row keeps its condition; the split layout still fills the detail pane with Profile, Household
  * and Notifications; and the admin screens keep their own PIN gate.
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement, type ReactNode } from 'react'
@@ -15,10 +15,11 @@ const state = vi.hoisted(() => ({
   split: false,
   kroger: false,
   params: {} as { category?: string },
-  title: undefined as string | undefined,
+  canGoBack: false,
   push: [] as string[],
   replace: [] as string[],
-  focus: 0,
+  focused: null as unknown,
+  backHandlers: [] as (() => boolean)[],
 }))
 
 vi.mock('react-native', async () => {
@@ -27,11 +28,18 @@ vi.mock('react-native', async () => {
     ...reactNativeMock,
     ScrollView: reactNativeMock.View,
     Keyboard: { dismiss: () => {} },
-    findNodeHandle: () => 1,
+    // The DOM element stands in for the native node, so a test can see which element got VoiceOver focus.
+    findNodeHandle: (el: unknown) => el ?? null,
     AccessibilityInfo: {
       ...reactNativeMock.AccessibilityInfo,
-      setAccessibilityFocus: () => {
-        state.focus += 1
+      setAccessibilityFocus: (node: unknown) => {
+        state.focused = node
+      },
+    },
+    BackHandler: {
+      addEventListener: (_event: string, handler: () => boolean) => {
+        state.backHandlers.push(handler)
+        return { remove: () => void (state.backHandlers = state.backHandlers.filter((h) => h !== handler)) }
       },
     },
   }
@@ -39,17 +47,19 @@ vi.mock('react-native', async () => {
 vi.mock('react-native-safe-area-context', () => ({
   SafeAreaView: ({ children }: { children?: ReactNode }) => createElement('div', null, children),
 }))
-vi.mock('expo-router', () => {
-  const router = { push: (r: string) => state.push.push(r), replace: (r: string) => state.replace.push(r) }
+vi.mock('expo-router', async () => {
+  const { useEffect } = await import('react')
+  const router = {
+    push: (r: string) => state.push.push(r),
+    replace: (r: string) => state.replace.push(r),
+    back: () => state.push.push('<back>'),
+    canGoBack: () => state.canGoBack,
+  }
   return {
     useRouter: () => router,
     useLocalSearchParams: () => state.params,
-    Stack: {
-      Screen: ({ options }: { options?: { title?: string } }) => {
-        state.title = options?.title
-        return null
-      },
-    },
+    // The screen is always focused here: run the effect like useEffect.
+    useFocusEffect: (effect: () => void | (() => void)) => useEffect(effect, [effect]),
   }
 })
 vi.mock('expo-constants', () => ({ default: { expoConfig: { version: '4.5.6' } } }))
@@ -85,9 +95,9 @@ vi.mock('../../app/settings/household', () => ({
     createElement('div', { 'data-testid': 'pane-household', 'data-active': String(embedded?.active) }),
 }))
 
-const more = await import('../../app/(tabs)/more/index')
+const { default: MoreScreen } = await import('../../app/(tabs)/more/index')
 const { default: SettingsCategoryScreen } = await import('../../app/settings/menu/[category]')
-const MoreScreen = more.default
+const menu = await import('../../lib/settings/menu')
 
 const MOBILE = join(import.meta.dirname, '..', '..')
 const src = (rel: string) => readFileSync(join(MOBILE, rel), 'utf8')
@@ -125,14 +135,13 @@ const labels = (host: HTMLElement) => buttons(host).map((b) => b.getAttribute('a
 function reachableRows(): Map<string, { route: string; category: string }> {
   const found = new Map<string, { route: string; category: string }>()
   const m = mount(createElement(MoreScreen))
-  for (const c of more.SETTINGS_CATEGORIES) {
+  for (const c of menu.SETTINGS_CATEGORIES) {
     state.push = []
     m.act(() => button(m.host, c.title).click())
     expect(state.push).toEqual([`/settings/menu/${c.id}`])
 
     state.params = { category: c.id }
     const screen = mount(createElement(SettingsCategoryScreen))
-    expect(state.title).toBe(c.title)
     for (const b of buttons(screen.host)) {
       state.push = []
       screen.act(() => b.click())
@@ -149,29 +158,33 @@ beforeEach(() => {
   state.split = false
   state.kroger = false
   state.params = {}
-  state.title = undefined
+  state.canGoBack = false
   state.push = []
   state.replace = []
-  state.focus = 0
+  state.focused = null
+  state.backHandlers = []
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   document.body.innerHTML = ''
 })
 
 describe('More: categories', () => {
-  it('lists Switch profile and 5 to 7 categories, nothing else', () => {
+  it('lists Switch profile and 5 to 7 categories, nothing else, under section headings', () => {
     const m = mount(createElement(MoreScreen))
-    const cats = more.SETTINGS_CATEGORIES.map((c) => c.title)
+    const cats = menu.SETTINGS_CATEGORIES.map((c) => c.title)
     expect(cats.length).toBeGreaterThanOrEqual(5)
     expect(cats.length).toBeLessThanOrEqual(7)
     expect(labels(m.host)).toEqual(['Switch profile', ...cats])
+    const headers = Array.from(m.host.querySelectorAll('[role="header"]')).map((h) => h.textContent)
+    expect(headers).toEqual(['More', 'Profile', 'Settings'])
     m.unmount()
   })
 
   it('each category row says what is inside it, for VoiceOver too', () => {
     const m = mount(createElement(MoreScreen))
-    for (const c of more.SETTINGS_CATEGORIES) {
+    for (const c of menu.SETTINGS_CATEGORIES) {
       expect(button(m.host, c.title).getAttribute('data-hint')).toBe(c.summary)
       expect(c.summary.length).toBeGreaterThan(0)
     }
@@ -191,7 +204,7 @@ describe('More: categories', () => {
   })
 
   it('each row is listed in exactly one category', () => {
-    const routes = more.SETTINGS_CATEGORIES.flatMap((c) => c.items.map((i) => i.route))
+    const routes = menu.SETTINGS_CATEGORIES.flatMap((c) => c.items.map((i) => i.route))
     expect(new Set(routes).size).toBe(routes.length)
   })
 
@@ -204,7 +217,7 @@ describe('More: categories', () => {
     state.kroger = true
     expect(reachableRows().get('Grocery store')).toEqual({ route: '/settings/grocery', category: 'Tasks & meals' })
 
-    const conditional = more.SETTINGS_CATEGORIES.flatMap((c) => c.items).filter((i) => i.krogerLabs)
+    const conditional = menu.SETTINGS_CATEGORIES.flatMap((c) => c.items).filter((i) => i.krogerLabs)
     expect(conditional.map((i) => i.route)).toEqual(['/settings/grocery'])
   })
 
@@ -213,8 +226,12 @@ describe('More: categories', () => {
     const family = mount(createElement(SettingsCategoryScreen))
     expect(button(family.host, 'Profile').getAttribute('data-hint')).toBe('Sam')
     expect(button(family.host, 'Household').getAttribute('data-hint')).toBe('Lee family')
-    expect(button(family.host, 'Notifications').getAttribute('data-hint')).toBe('Reminders, digest, quiet hours')
     family.unmount()
+
+    state.params = { category: 'calendars' }
+    const calendars = mount(createElement(SettingsCategoryScreen))
+    expect(button(calendars.host, 'Notifications').getAttribute('data-hint')).toBe('Reminders, digest, quiet hours')
+    calendars.unmount()
 
     state.params = { category: 'help' }
     const help = mount(createElement(SettingsCategoryScreen))
@@ -222,59 +239,173 @@ describe('More: categories', () => {
     help.unmount()
   })
 
-  it('an unknown category goes back to More', () => {
+  it('an unknown category goes back, or to More when there is nothing to go back to', () => {
     state.params = { category: 'nope' }
-    const m = mount(createElement(SettingsCategoryScreen))
-    expect(m.host.textContent).toBe('')
+    state.canGoBack = true
+    const a = mount(createElement(SettingsCategoryScreen))
+    expect(a.host.textContent).toBe('')
+    expect(state.push).toEqual(['<back>'])
+    expect(state.replace).toEqual([])
+    a.unmount()
+
+    state.push = []
+    state.canGoBack = false
+    const b = mount(createElement(SettingsCategoryScreen))
+    expect(state.push).toEqual([])
     expect(state.replace).toEqual(['/(tabs)/more'])
-    m.unmount()
+    b.unmount()
+  })
+
+  it('the category screen header is named from its route params on the first frame', () => {
+    for (const c of menu.SETTINGS_CATEGORIES) expect(menu.categoryScreenTitle({ category: c.id })).toBe(c.title)
+    expect(menu.categoryScreenTitle({ category: 'nope' })).toBe('Settings')
+    expect(menu.categoryScreenTitle(undefined)).toBe('Settings')
+    expect(src('app/_layout.tsx')).toMatch(
+      /name="settings\/menu\/\[category\]"\s*options=\{\(\{ route \}\) => \(\{ title: categoryScreenTitle\(route\.params\) \}\)\}/
+    )
   })
 })
 
 describe('More: split layout', () => {
+  const masterOf = (host: HTMLElement) => host.querySelector<HTMLElement>('[data-testid="master"]')!
+  const selectedOf = (host: HTMLElement, label: string) => button(host, label).getAttribute('aria-selected')
+
   it('opens a category in the master pane; Profile, Household and Notifications fill the detail pane', () => {
     state.split = true
     const m = mount(createElement(MoreScreen))
-    const master = m.host.querySelector<HTMLElement>('[data-testid="master"]')!
+    const master = masterOf(m.host)
     expect(m.host.querySelector('[data-testid="pane-profile"]')).not.toBeNull()
 
     m.act(() => button(master, 'Family & members').click())
     expect(state.push).toEqual([])
-    expect(state.focus).toBe(1) // VoiceOver moves to the category heading
-    expect(labels(master)).toEqual(['Back to More', 'Profile', 'Household', 'Notifications'])
-
+    expect(labels(master)).toEqual(['Back to More', 'Profile', 'Household'])
     m.act(() => button(master, 'Household').click())
-    m.act(() => button(master, 'Notifications').click())
     expect(state.push).toEqual([])
-    expect(m.host.querySelector('[data-testid="pane-household"]')!.getAttribute('data-active')).toBe('false')
-    expect(m.host.querySelector('[data-testid="pane-notifications"]')).not.toBeNull()
+    expect(selectedOf(master, 'Household')).toBe('true')
+    expect(selectedOf(master, 'Profile')).toBe('false')
 
     m.act(() => button(master, 'Back to More').click())
-    expect(labels(master)).toContain('Display')
+    m.act(() => button(master, 'Calendars & weather').click())
+    m.act(() => button(master, 'Notifications').click())
+    expect(state.push).toEqual([])
+    expect(m.host.querySelector('[data-testid="pane-notifications"]')).not.toBeNull()
+    m.act(() => button(master, 'Calendars').click())
+    expect(state.push).toEqual(['/settings/calendars'])
+
+    m.act(() => button(master, 'Back to More').click())
     m.act(() => button(master, 'Display').click())
     m.act(() => button(master, 'Photos').click())
-    expect(state.push).toEqual(['/photos'])
+    expect(state.push).toEqual(['/settings/calendars', '/photos'])
+    m.unmount()
+  })
+
+  it('marks the category whose pane the detail view shows', () => {
+    state.split = true
+    const m = mount(createElement(MoreScreen))
+    const master = masterOf(m.host)
+    // Profile is shown at first.
+    expect(selectedOf(master, 'Family & members')).toBe('true')
+    for (const c of menu.SETTINGS_CATEGORIES.filter((c) => c.id !== 'family')) expect(selectedOf(master, c.title)).toBe('false')
+
+    m.act(() => button(master, 'Calendars & weather').click())
+    m.act(() => button(master, 'Notifications').click())
+    m.act(() => button(master, 'Back to More').click())
+    expect(selectedOf(master, 'Calendars & weather')).toBe('true')
+    expect(selectedOf(master, 'Family & members')).toBe('false')
+    m.unmount()
+
+    // Compact rows are plain buttons, with no selected state.
+    state.split = false
+    const c = mount(createElement(MoreScreen))
+    expect(button(c.host, 'Family & members').getAttribute('aria-selected')).toBeNull()
+    c.unmount()
+  })
+
+  it('moves VoiceOver to the category heading once the pane settles, and back to the category row on close', () => {
+    vi.useFakeTimers()
+    state.split = true
+    const m = mount(createElement(MoreScreen))
+    const master = masterOf(m.host)
+
+    m.act(() => button(master, 'Display').click())
+    expect(state.focused).toBeNull() // not while the tapped row is still going away
+    m.act(() => void vi.advanceTimersByTime(150))
+    const heading = state.focused as HTMLElement
+    expect(heading.getAttribute('role')).toBe('header')
+    expect(heading.textContent).toBe('Display')
+
+    m.act(() => button(master, 'Back to More').click())
+    m.act(() => void vi.advanceTimersByTime(150))
+    expect(state.focused).toBe(button(master, 'Display'))
     m.unmount()
   })
 
   it('the embedded Household pane is PIN-gated only while shown', () => {
     state.split = true
     const m = mount(createElement(MoreScreen))
-    const master = m.host.querySelector<HTMLElement>('[data-testid="master"]')!
+    const master = masterOf(m.host)
     m.act(() => button(master, 'Family & members').click())
+    expect(m.host.querySelector('[data-testid="pane-household"]')).toBeNull()
     m.act(() => button(master, 'Household').click())
     expect(m.host.querySelector('[data-testid="pane-household"]')!.getAttribute('data-active')).toBe('true')
+    m.act(() => button(master, 'Profile').click())
+    expect(m.host.querySelector('[data-testid="pane-household"]')!.getAttribute('data-active')).toBe('false')
+    m.unmount()
+  })
+
+  it('going narrower closes an open category; categories then open as their own screen', () => {
+    state.split = true
+    const m = mount(createElement(MoreScreen))
+    m.act(() => button(masterOf(m.host), 'Display').click())
+    expect(labels(masterOf(m.host))).toContain('Back to More')
+
+    state.split = false
+    m.rerender(createElement(MoreScreen))
+    const master = masterOf(m.host)
+    expect(labels(master)).toEqual(['Switch profile', ...menu.SETTINGS_CATEGORIES.map((c) => c.title)])
+    m.act(() => button(master, 'Display').click())
+    expect(state.push).toEqual(['/settings/menu/display'])
+    m.unmount()
+  })
+
+  it('shows the Labs Kroger row in the master pane only while it is allowed', () => {
+    state.split = true
+    state.kroger = false
+    const off = mount(createElement(MoreScreen))
+    off.act(() => button(masterOf(off.host), 'Tasks & meals').click())
+    expect(labels(masterOf(off.host))).toEqual(['Back to More', 'Routines', 'Meal planning'])
+    off.unmount()
+
+    state.kroger = true
+    const on = mount(createElement(MoreScreen))
+    on.act(() => button(masterOf(on.host), 'Tasks & meals').click())
+    on.act(() => button(masterOf(on.host), 'Grocery store').click())
+    expect(state.push).toEqual(['/settings/grocery'])
+    on.unmount()
+  })
+
+  it('Android back closes an open category before it leaves the tab', () => {
+    state.split = true
+    const m = mount(createElement(MoreScreen))
+    expect(state.backHandlers).toHaveLength(0)
+    m.act(() => button(masterOf(m.host), 'Display').click())
+    expect(state.backHandlers).toHaveLength(1)
+    let handled = false
+    m.act(() => void (handled = state.backHandlers[0]()))
+    expect(handled).toBe(true)
+    expect(labels(masterOf(m.host))).toContain('Switch profile')
+    expect(state.backHandlers).toHaveLength(0)
     m.unmount()
   })
 })
 
-describe('More: routes and gates', () => {
+describe('More: routes, gates and copy', () => {
   const routeFile = (route: string) =>
     [`app${route}.tsx`, `app${route}/index.tsx`].find((rel) => existsSync(join(MOBILE, rel)))
 
   it('every row and the category screen open a route that exists and is registered', () => {
     const layout = src('app/_layout.tsx')
-    for (const item of more.SETTINGS_CATEGORIES.flatMap((c) => c.items)) {
+    for (const item of menu.SETTINGS_CATEGORIES.flatMap((c) => c.items)) {
       const file = routeFile(item.route)
       expect(file, item.route).toBeDefined()
       const name = file!.replace(/^app\//, '').replace(/\.tsx$/, '')
@@ -282,7 +413,7 @@ describe('More: routes and gates', () => {
     }
     expect(existsSync(join(MOBILE, 'app/settings/menu/[category].tsx'))).toBe(true)
     expect(layout).toContain('name="settings/menu/[category]"')
-    for (const c of more.SETTINGS_CATEGORIES) expect(c.id).toMatch(/^[a-z-]+$/)
+    for (const c of menu.SETTINGS_CATEGORIES) expect(c.id).toMatch(/^[a-z-]+$/)
   })
 
   it('admin screens keep their own PIN gate, so they are locked from any category', () => {
@@ -300,6 +431,39 @@ describe('More: routes and gates', () => {
       'household',
     ]) {
       expect(src(`app/settings/${screen}.tsx`), screen).toMatch(/useAdminGate\(/)
+    }
+  })
+
+  it('Backup & Restore keeps its own gate: restore and erase locked for non-admins, and checked again in the flows', () => {
+    const data = src('app/settings/data.tsx')
+    expect(data).toMatch(/const isAdmin = showAdminControls\(currentMember, pinSet === true\)/)
+    expect(data).toMatch(/const adminLocked = requireAdmin && !isAdmin/)
+    expect(data.match(/disabled=\{disabled \|\| adminLocked\}/g)?.length).toBeGreaterThanOrEqual(2)
+    expect(data).toMatch(/runRestoreFlow\(currentMemberNow, \{ requireAdmin, pin: true \}\)/)
+    expect(src('lib/backup/flows.ts')).toMatch(/if \(!gate\.requireAdmin \|\| isAdminMember\(deps\.currentMember\(\)\)\) return true/)
+  })
+
+  it('in-app text that names a menu path ("More > Category > Row") names a real category and row', () => {
+    const dirs = ['app', 'components', 'lib', 'hooks', 'contexts']
+    const files = dirs.flatMap((d) =>
+      (readdirSync(join(MOBILE, d), { recursive: true }) as string[])
+        .map((rel) => join(d, rel))
+        .filter((rel) => /\.tsx?$/.test(rel) && !/\.test\.tsx?$/.test(rel))
+    )
+    const paths: { rel: string; cat: string; row?: string }[] = []
+    for (const rel of files) {
+      const text = src(rel).replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+      // Comments are skipped; only text a user can see counts.
+      const code = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+      for (const m of code.matchAll(/\bMore > ([^>\n]+?)(?: > ([^>\n]+?))?(?=[.,)'"`]|$)/gm)) paths.push({ rel, cat: m[1], row: m[2] })
+      for (const m of code.matchAll(/\bMore, ([A-Z][^,\n]*?), ([A-Z][A-Za-z&' ]*?)(?=[.,)'"`]|$)/gm)) paths.push({ rel, cat: m[1], row: m[2] })
+    }
+    expect(paths.length).toBeGreaterThanOrEqual(10)
+    for (const { rel, cat, row } of paths) {
+      const where = `${rel}: More > ${cat}${row ? ` > ${row}` : ''}`
+      const category = menu.SETTINGS_CATEGORIES.find((c) => c.title === cat)
+      expect(category, where).toBeDefined()
+      if (row) expect(category!.items.map((i) => i.label), where).toContain(row)
     }
   })
 })

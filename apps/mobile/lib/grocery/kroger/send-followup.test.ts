@@ -114,7 +114,7 @@ describe('leaving the foreground wipes the rows', () => {
 describe('the token endpoint 401 message', () => {
   it('is not the circular "connect again"', () => {
     const e = new KrogerHttpError('bad_credentials', 401)
-    expect(e.message).toBe('Kroger did not accept your client id or secret. Check them in Settings, Grocery store.')
+    expect(e.message).toBe('Kroger did not accept your client id or secret. Check them in More > Tasks & meals > Grocery store.')
     expect(e.message).not.toMatch(/Connect again/)
   })
 })

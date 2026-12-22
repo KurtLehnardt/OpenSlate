@@ -118,13 +118,13 @@ Each requirement has acceptance criteria. Test files are under apps/mobile and t
 - Errors: 401 after one refresh asks to reconnect; 403 says the Kroger app is missing the cart permission; 429 says the daily limit was reached; others say Kroger could not be reached. Nothing is retried automatically after a successful 204. The cart add is additive, so a second add puts the items in the cart twice: only one confirmation can be open, only that confirmation can start a send, and the send phase is a pure state machine in send-state.ts. When a PUT times out, loses its connection or gets a 5xx, Kroger may have added the items: the screen says "Kroger may have added these items. Open your Kroger cart to check before trying again.", offers Open my <Banner> cart, and keeps Add disabled until the user taps "I checked my Kroger cart". A 400 on several lines offers "Send items one at a time" and marks the items Kroger refused. Merged quantities never pass the product's own maximum. The confirmation says: "Prices shown are for {store}; your Kroger cart uses the store set in your Kroger account."
 - Tests: client.test.ts ("cart"), send-state.test.ts ("what is sent"), send-flow.test.ts ("one confirmation and one send at a time", "a send whose outcome is unknown", "sending one at a time", "nothing happens before the user asks").
 
-### R11. Settings > Grocery store (issue #92)
+### R11. More > Tasks & meals > Grocery store (issue #92)
 - Fields: client id, client secret (secure text entry), a Save button, Connect, ZIP then Choose store, Disconnect. The screen shows the exact redirect URI to register. Every change is behind the admin PIN gate like other settings (`useAdminGate`, `requireAdminAccess`). The sign-in sheet registers with the screensaver presentation gate before it opens and releases it when it closes, cancels or fails (auth-session.ts), so keep-awake cannot hold the screen on all night.
 - Disconnect deletes the tokens, the id and secret, and the saved store.
 - Tests: settings-state.test.ts, connect.test.ts ("disconnect"), storage.test.ts ("clearTokens keeps the credentials; clearAll removes everything"), a11y-source.test.ts (PIN gate, secret field hidden).
 
 ### R12. Entry point on shopping lists only (issue #93)
-- A "Send to Kroger" button on a list whose type is shopping, only when Labs is on. If not connected or no store chosen it says what is missing and opens Settings > Grocery store.
+- A "Send to Kroger" button on a list whose type is shopping, only when Labs is on. If not connected or no store chosen it says what is missing and opens More > Tasks & meals > Grocery store.
 - Tests: entry.test.ts ("is hidden on to-do and other lists", "shows on shopping lists", "sends the user to setup"), availability.test.ts ("the Send to Kroger button on a list", "turning Labs off").
 
 ### R13. Privacy and store copy
@@ -144,7 +144,7 @@ Each requirement has acceptance criteria. Test files are under apps/mobile and t
 ## Manual checklist (needs the owner)
 
 1. Create an app at developer.kroger.com with redirect URI `skylite://kroger/callback`. If the form refuses a non-https value, stop: the spike (#90) answer is "custom scheme rejected", and the GitHub Pages forwarder in the deferred list is the next step.
-2. In OpenSlate: More > Labs > turn on Kroger grocery cart. More > Grocery store: paste the client id and secret, Save, Connect, sign in with a Kroger account, allow, and see "Connected".
+2. In OpenSlate: More > Help & about > Labs > turn on Kroger grocery cart. More > Tasks & meals > Grocery store: paste the client id and secret, Save, Connect, sign in with a Kroger account, allow, and see "Connected".
 3. Confirm after a force quit that the app is still connected, then wait 31 minutes and send a list to confirm the refresh works with Basic auth on refresh.
 4. Enter a ZIP, check that stores appear (this verifies the Locations call with the client credentials token), choose one.
 5. Open a shopping list, tap Send to Kroger, check matches show image, size and price with nothing cropped.

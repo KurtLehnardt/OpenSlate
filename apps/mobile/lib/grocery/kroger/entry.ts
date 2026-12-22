@@ -14,7 +14,7 @@ export function decideEntry(input: { labsOn: boolean; listType: string | null | 
 }
 
 export function setupMessage(connected: boolean, storeChosen: boolean): string {
-  if (!connected) return 'Connect your Kroger account first, in Settings, Grocery store.'
-  if (!storeChosen) return 'Choose your Kroger store first, in Settings, Grocery store.'
+  if (!connected) return 'Connect your Kroger account first, in More > Tasks & meals > Grocery store.'
+  if (!storeChosen) return 'Choose your Kroger store first, in More > Tasks & meals > Grocery store.'
   return ''
 }
