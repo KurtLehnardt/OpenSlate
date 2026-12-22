@@ -32,6 +32,31 @@ function easProjectId(): string {
   return projectId
 }
 
+/**
+ * Household sync through the user's own iCloud (docs/specs/household-sync.md,
+ * section 6). Off unless the build sets OPENSLATE_ICLOUD_SYNC=1; without it the
+ * generated project claims no iCloud entitlement and the sync module answers
+ * every call with `notConfigured`.
+ *
+ * OPENSLATE_ICLOUD_CONTAINER names a fork's own container (a build with another
+ * team or BUNDLE_ID); the plugin refuses the default container
+ * iCloud.com.openslate.app for any bundle id but com.openslate.app.
+ *
+ * The entitlements are written by the module's config plugin, never through a
+ * static `ios.entitlements` here, and `ios.usesIcloudStorage` stays unset: the
+ * automatically applied expo-document-picker plugin removes the iCloud
+ * environment key from any entitlements it sees, and with that setting it would
+ * add iCloud Documents and the key-value store (section 6).
+ */
+function householdSync(): { enabled: boolean; container?: string } {
+  const flag = process.env.OPENSLATE_ICLOUD_SYNC ?? ''
+  if (flag !== '' && flag !== '0' && flag !== '1') {
+    throw new Error(`OPENSLATE_ICLOUD_SYNC must be 1 (household sync) or 0 (off), got "${flag}".`)
+  }
+  const container = process.env.OPENSLATE_ICLOUD_CONTAINER || undefined
+  return container ? { enabled: flag === '1', container } : { enabled: flag === '1' }
+}
+
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: 'OpenSlate',
@@ -211,6 +236,13 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         color: '#3B82F6',
       },
     ],
+    /**
+     * Household sync (issue #244), off by default: see householdSync() above.
+     * With OPENSLATE_ICLOUD_SYNC=1 it adds the iCloud (CloudKit) entitlements,
+     * CKSharingSupported and the invitation hook in AppDelegate.swift. Changing
+     * the flag needs a native rebuild.
+     */
+    ['./modules/openslate-household-sync/app.plugin.js', householdSync()],
   ],
   experiments: {
     typedRoutes: true,

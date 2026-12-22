@@ -1,0 +1,404 @@
+/**
+ * The CloudKit transport (docs/specs/household-sync.md 4 and 4.2): the
+ * SyncTransport the engine talks to, over the native household sync module.
+ *
+ * This is the only app file that imports the module's wrapper
+ * (modules/openslate-household-sync/index.ts); lib/no-cloud-code.test.ts
+ * enforces that. It has the same semantics as the FakeCloudKit the engine is
+ * tested against (./testing/fake-cloudkit.ts):
+ *   - a failed call throws SyncTransportError with the engine's code
+ *     (CloudKit's own name where the engine knows it, internalError otherwise);
+ *   - modifyAtomic sends one atomic batch with ifServerRecordUnchanged. When
+ *     CloudKit answers limitExceeded for the request, the batch is halved in
+ *     order, never splitting a group, and the halves are sent one after the
+ *     other, stopping at the first failure; what earlier halves saved is still
+ *     reported. A delete of a missing record (unknownItem) counts as done, and
+ *     when nothing else failed the rest of the batch is sent again once. A save
+ *     answered unknownItem is `gone`, serverRecordChanged is a conflict with the
+ *     server's record, and batchRequestFailed (the collateral of an atomic
+ *     batch) is not a failure of its own;
+ *   - a database change token that expired is replaced by a fetch from the
+ *     start, which reports every zone as changed and none as deleted;
+ *   - a native call that does not answer within `timeoutMs` (CloudKit's own
+ *     timeouts come first, section 4.2) fails as networkUnavailable, so a hung
+ *     call never stalls a sync cycle; its late answer is dropped.
+ *
+ * Nothing here calls the network; the native module does, through CloudKit.
+ * Phase 2 has no caller: components/sync/syncRuntime.ts arrives in phase 3.
+ */
+import {
+  getHouseholdSync,
+  type HouseholdSyncModule,
+  type NativeError,
+  type NativeItemFailure,
+  type NativeResult,
+  type NativeSave,
+  type NativeZone,
+} from '../../modules/openslate-household-sync'
+import {
+  RECORD_TYPES,
+  SyncTransportError,
+  type AccountStatus,
+  type BatchOp,
+  type CreateMetaResult,
+  type DatabaseChanges,
+  type FailedRecord,
+  type MetaFields,
+  type ModifyResult,
+  type RemoteRecord,
+  type SaveMetaResult,
+  type SavedRecord,
+  type Scope,
+  type SyncErrorCode,
+  type SyncTransport,
+  type ZoneChanges,
+  type ZoneRef,
+} from './types'
+
+/** CloudKit code names that are the engine's codes as they are. */
+const SAME_CODES: ReadonlySet<SyncErrorCode> = new Set<SyncErrorCode>([
+  'networkUnavailable',
+  'changeTokenExpired',
+  'zoneNotFound',
+  'userDeletedZone',
+  'notAuthenticated',
+  'accountChanged',
+  'quotaExceeded',
+  'permissionFailure',
+  'participantMayNeedVerification',
+  'requestRateLimited',
+  'zoneBusy',
+  'serviceUnavailable',
+  'internalError',
+])
+
+/** CloudKit code names the engine knows under another name. */
+const RENAMED_CODES: Readonly<Record<string, SyncErrorCode>> = {
+  // The request may or may not have reached iCloud; saves are conditional, so a retry is safe.
+  networkFailure: 'networkUnavailable',
+  serverResponseLost: 'networkUnavailable',
+  // The account needs attention in iOS Settings: pause like a signed-out account.
+  accountTemporarilyUnavailable: 'notAuthenticated',
+}
+
+/** The engine's code for a CloudKit code name. Unknown names (missingEntitlement, badContainer, notConfigured, ...) are internalError. */
+export function engineCode(cloudKitCode: string): SyncErrorCode {
+  if (SAME_CODES.has(cloudKitCode as SyncErrorCode)) return cloudKitCode as SyncErrorCode
+  return RENAMED_CODES[cloudKitCode] ?? 'internalError'
+}
+
+/** A native error as the engine's error; the message keeps CloudKit's name. */
+export function toTransportError(error: NativeError): SyncTransportError {
+  const code = engineCode(error.code)
+  const message = error.message ? `${error.code}: ${error.message}` : error.code
+  const retry = typeof error.retryAfterSeconds === 'number' && error.retryAfterSeconds > 0 ? error.retryAfterSeconds : undefined
+  return new SyncTransportError(code, message, retry)
+}
+
+/**
+ * Per-item codes that mean the whole call cannot go on (the zone or the account
+ * is gone), not that one record is wrong: they fail the call like a whole-call
+ * error, so the engine turns sync off or pauses instead of holding a row back.
+ */
+const CALL_LEVEL_ITEM_CODES: ReadonlySet<string> = new Set([
+  'zoneNotFound',
+  'userDeletedZone',
+  'notAuthenticated',
+  'accountTemporarilyUnavailable',
+  'participantMayNeedVerification',
+])
+
+const ACCOUNT_STATUSES: ReadonlySet<string> = new Set(['available', 'noAccount', 'restricted', 'temporarilyUnavailable', 'unknown'])
+
+const malformed = (what: string) => new SyncTransportError('internalError', `The household sync module returned a malformed ${what}.`)
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v)
+}
+
+function asZone(v: unknown): ZoneRef {
+  if (!isObject(v) || typeof v.zoneName !== 'string' || typeof v.ownerName !== 'string') throw malformed('zone')
+  return { zoneName: v.zoneName, ownerName: v.ownerName }
+}
+
+function asZones(v: unknown): ZoneRef[] {
+  if (!Array.isArray(v)) throw malformed('zone list')
+  return v.map(asZone)
+}
+
+function asStrings(v: unknown, what: string): string[] {
+  if (!Array.isArray(v) || !v.every((x) => typeof x === 'string')) throw malformed(what)
+  return v as string[]
+}
+
+/** A native record as the engine's RemoteRecord: text and finite numbers kept, anything else dropped. */
+export function asRemoteRecord(v: unknown): RemoteRecord {
+  if (!isObject(v)) throw malformed('record')
+  const { name, type, changeTag, systemFields, fields } = v
+  if (typeof name !== 'string' || typeof type !== 'string' || typeof changeTag !== 'string' || typeof systemFields !== 'string' || !isObject(fields)) {
+    throw malformed('record')
+  }
+  const out: Record<string, string | number | null> = {}
+  for (const [k, value] of Object.entries(fields)) {
+    if (typeof value === 'string' || value === null) out[k] = value
+    else if (typeof value === 'number' && Number.isFinite(value)) out[k] = value
+    else if (typeof value === 'boolean') out[k] = value ? 1 : 0
+  }
+  return { name, type, changeTag, systemFields, fields: out }
+}
+
+function asSaved(v: unknown): SavedRecord {
+  if (!isObject(v) || typeof v.name !== 'string' || typeof v.changeTag !== 'string' || typeof v.systemFields !== 'string') throw malformed('saved record')
+  return { name: v.name, changeTag: v.changeTag, systemFields: v.systemFields }
+}
+
+function asItemFailure(v: unknown): NativeItemFailure {
+  if (!isObject(v) || typeof v.name !== 'string' || (v.op !== 'save' && v.op !== 'delete') || typeof v.code !== 'string') throw malformed('batch failure')
+  return v as unknown as NativeItemFailure
+}
+
+const toNativeZone = (z: ZoneRef): NativeZone => ({ zoneName: z.zoneName, ownerName: z.ownerName })
+
+const toNativeMeta = (m: MetaFields) => ({ proto: m.proto, householdId: m.householdId, ready: m.ready, uploader: m.uploader, heartbeatAt: m.heartbeatAt })
+
+/** The placeholder the fake answers with when Meta was deleted meanwhile: no device is its uploader. */
+function goneMeta(): RemoteRecord {
+  return {
+    name: 'meta',
+    type: RECORD_TYPES.meta,
+    changeTag: 'none',
+    systemFields: '',
+    fields: { proto: 1, householdId: '', ready: 0, uploader: '', heartbeatAt: '' },
+  }
+}
+
+/** Where to split a batch in half without separating a group, or null when the whole batch is one group. */
+export function splitPoint(ops: readonly BatchOp[]): number | null {
+  const sameGroup = (i: number) => ops[i].group !== undefined && ops[i].group === ops[i - 1].group
+  const half = Math.ceil(ops.length / 2)
+  for (let mid = half; mid < ops.length; mid++) if (!sameGroup(mid)) return mid
+  for (let mid = half - 1; mid > 0; mid--) if (!sameGroup(mid)) return mid
+  return null
+}
+
+/** The request was too large for CloudKit: the caller halves it. */
+const TOO_LARGE = Symbol('limitExceeded')
+
+/** The longest a native call may take. The module's CloudKit timeouts (60 s a request, 120 s a call) answer first. */
+export const NATIVE_CALL_TIMEOUT_MS = 180_000
+
+class NativeCallTimedOut extends Error {}
+
+export class CloudKitTransport implements SyncTransport {
+  private readonly timeoutMs: number
+
+  constructor(
+    private readonly native: HouseholdSyncModule,
+    readonly scope: Scope,
+    opts: { timeoutMs?: number } = {}
+  ) {
+    this.timeoutMs = opts.timeoutMs ?? NATIVE_CALL_TIMEOUT_MS
+  }
+
+  /** A native call's envelope: its value, or CloudKit's error as the module reported it. */
+  private async raw<T>(run: () => Promise<NativeResult<T>>): Promise<{ value: T } | { error: NativeError }> {
+    let res: NativeResult<T>
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new NativeCallTimedOut()), this.timeoutMs)
+      })
+      res = await Promise.race([run(), timeout])
+    } catch (err) {
+      if (err instanceof NativeCallTimedOut) {
+        throw new SyncTransportError('networkUnavailable', `The household sync module did not answer within ${Math.round(this.timeoutMs / 1000)} s.`)
+      }
+      // The native call itself failed (bad arguments, a missing native method): not a CloudKit answer.
+      throw new SyncTransportError('internalError', err instanceof Error ? err.message : String(err))
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
+    if (!isObject(res)) throw malformed('answer')
+    if (res.error !== undefined) {
+      if (!isObject(res.error) || typeof res.error.code !== 'string') throw malformed('error')
+      return { error: res.error }
+    }
+    return { value: res.value as T }
+  }
+
+  /** The value of a native call, or its error as a SyncTransportError. */
+  private async call<T>(run: () => Promise<NativeResult<T>>): Promise<T> {
+    const answer = await this.raw(run)
+    if ('error' in answer) throw toTransportError(answer.error)
+    return answer.value
+  }
+
+  async accountStatus(): Promise<AccountStatus> {
+    const status = await this.call(() => this.native.accountStatus())
+    return typeof status === 'string' && ACCOUNT_STATUSES.has(status) ? (status as AccountStatus) : 'unknown'
+  }
+
+  async findZones(): Promise<{ private: ZoneRef[]; shared: ZoneRef[] }> {
+    const zones = await this.call(() => this.native.findZones())
+    if (!isObject(zones)) throw malformed('zone list')
+    return { private: asZones(zones.private), shared: asZones(zones.shared) }
+  }
+
+  async createZone(name: string): Promise<ZoneRef> {
+    // Only the owner creates the household zone, in its private database.
+    if (this.scope !== 'private') throw new SyncTransportError('permissionFailure', 'A zone is created only in the private database.')
+    return asZone(await this.call(() => this.native.createZone(name)))
+  }
+
+  async deleteZone(zone: ZoneRef): Promise<void> {
+    // A participant leaves a share (phase 4); it never deletes the owner's zone.
+    if (this.scope !== 'private') throw new SyncTransportError('permissionFailure', 'Only the owner deletes the household zone.')
+    await this.call(() => this.native.deleteZone(this.scope, toNativeZone(zone)))
+  }
+
+  async fetchDatabaseChanges(token: string | null): Promise<DatabaseChanges> {
+    let res: unknown
+    try {
+      res = await this.call(() => this.native.fetchDatabaseChanges(this.scope, token))
+    } catch (err) {
+      // The engine keeps no recovery for an expired database token: start over, which reports
+      // every zone as changed. A zone deleted meanwhile then answers zoneNotFound on its own fetch.
+      if (token === null || !(err instanceof SyncTransportError) || err.code !== 'changeTokenExpired') throw err
+      res = await this.call(() => this.native.fetchDatabaseChanges(this.scope, null))
+    }
+    if (!isObject(res) || typeof res.token !== 'string') throw malformed('database change feed')
+    return { changed: asZones(res.changed), deleted: asZones(res.deleted), purged: asZones(res.purged), token: res.token }
+  }
+
+  async fetchChanges(zone: ZoneRef, token: string | null, pageSize: number): Promise<ZoneChanges> {
+    const res = await this.call(() => this.native.fetchZoneChanges(this.scope, toNativeZone(zone), token, Math.max(1, Math.floor(pageSize))))
+    if (!isObject(res) || typeof res.token !== 'string' || typeof res.moreComing !== 'boolean' || !Array.isArray(res.records)) throw malformed('zone change feed')
+    return { records: res.records.map(asRemoteRecord), deleted: asStrings(res.deleted, 'deletion list'), token: res.token, moreComing: res.moreComing }
+  }
+
+  async modifyAtomic(zone: ZoneRef, ops: readonly BatchOp[]): Promise<ModifyResult> {
+    if (ops.length === 0) return { ok: true, saved: [], deleted: [] }
+    return this.modifyHalving(toNativeZone(zone), ops)
+  }
+
+  /** limitExceeded for the request: halve in order (never splitting a group) and stop at the first failing half. */
+  private async modifyHalving(zone: NativeZone, ops: readonly BatchOp[]): Promise<ModifyResult> {
+    const res = await this.modifyOnce(zone, ops, true)
+    if (res !== TOO_LARGE) return res
+    const mid = ops.length > 1 ? splitPoint(ops) : null
+    if (mid === null) {
+      // One record, or one group, that CloudKit cannot take in one request: held back (8.1 step 3).
+      return { ok: false, saved: [], deleted: [], conflicts: [], gone: [], failed: ops.map((o) => ({ name: o.name, code: 'limitExceeded' })) }
+    }
+    const first = await this.modifyHalving(zone, ops.slice(0, mid))
+    if (!first.ok) return first
+    const second = await this.modifyHalving(zone, ops.slice(mid))
+    return { ...second, saved: [...first.saved, ...second.saved], deleted: [...first.deleted, ...second.deleted] }
+  }
+
+  /** One atomic request; `resend` allows sending it once more without the deletes of records already gone. */
+  private async modifyOnce(zone: NativeZone, ops: readonly BatchOp[], resend: boolean): Promise<ModifyResult | typeof TOO_LARGE> {
+    const saves: NativeSave[] = []
+    const deletes: string[] = []
+    for (const op of ops) {
+      if (op.kind === 'save') saves.push({ name: op.name, type: RECORD_TYPES.row, fields: { ...op.fields }, systemFields: op.systemFields })
+      else deletes.push(op.name)
+    }
+    const answer = await this.raw(() => this.native.modifyAtomic(this.scope, zone, saves, deletes))
+    if ('error' in answer) {
+      if (answer.error.code === 'limitExceeded') return TOO_LARGE
+      throw toTransportError(answer.error)
+    }
+    const res = answer.value
+    if (!isObject(res)) throw malformed('batch result')
+    const saved = Array.isArray(res.saved) ? res.saved.map(asSaved) : []
+    const deleted = asStrings(res.deleted ?? [], 'deleted list')
+    const failures = Array.isArray(res.failures) ? res.failures.map(asItemFailure) : []
+
+    const callLevel = failures.find((f) => CALL_LEVEL_ITEM_CODES.has(f.code))
+    if (callLevel) throw toTransportError(callLevel)
+
+    const real = failures.filter((f) => f.code !== 'batchRequestFailed')
+    // limitExceeded on every failing item of a batch of several (a delete of a record already
+    // gone aside, which the halves answer again): the request was too large, not one record.
+    const blocking = real.filter((f) => !(f.op === 'delete' && f.code === 'unknownItem'))
+    if (ops.length > 1 && blocking.length > 0 && blocking.every((f) => f.code === 'limitExceeded')) return TOO_LARGE
+
+    const conflicts: { name: string; server: RemoteRecord }[] = []
+    const gone: string[] = []
+    const failed: FailedRecord[] = []
+    const missingDeletes: string[] = []
+    for (const f of real) {
+      if (f.op === 'delete' && f.code === 'unknownItem') missingDeletes.push(f.name)
+      else if (f.op === 'save' && f.code === 'unknownItem') gone.push(f.name)
+      else if (f.op === 'save' && f.code === 'serverRecordChanged' && f.server) conflicts.push({ name: f.name, server: asRemoteRecord(f.server) })
+      else {
+        const retry = typeof f.retryAfterSeconds === 'number' && f.retryAfterSeconds > 0 ? f.retryAfterSeconds : undefined
+        failed.push(retry === undefined ? { name: f.name, code: f.code } : { name: f.name, code: f.code, retryAfterSeconds: retry })
+      }
+    }
+
+    if (conflicts.length === 0 && gone.length === 0 && failed.length === 0) {
+      if (missingDeletes.length === 0) {
+        if (failures.length > 0) {
+          // Only collateral answers and no real failure: nothing was saved; the engine sends it again.
+          return { ok: false, saved, deleted, conflicts, gone, failed }
+        }
+        return { ok: true, saved, deleted }
+      }
+      // A delete of a record that is already gone counts as done (4.2): send the rest again once.
+      const rest = ops.filter((o) => !(o.kind === 'delete' && missingDeletes.includes(o.name)))
+      if (resend) {
+        const again = rest.length === 0 ? { ok: true as const, saved: [], deleted: [] } : await this.modifyOnce(zone, rest, false)
+        if (again === TOO_LARGE) return TOO_LARGE
+        return { ...again, saved: [...saved, ...again.saved], deleted: [...deleted, ...missingDeletes, ...again.deleted] }
+      }
+    }
+    // The batch failed. The missing records' deletes are still done, so they are acknowledged.
+    return { ok: false, saved, deleted: [...deleted, ...missingDeletes], conflicts, gone, failed }
+  }
+
+  async createMeta(zone: ZoneRef, meta: MetaFields): Promise<CreateMetaResult> {
+    const res = await this.call(() => this.native.createMeta(this.scope, toNativeZone(zone), toNativeMeta(meta)))
+    if (!isObject(res)) throw malformed('Meta result')
+    if (res.created === true && typeof res.systemFields === 'string') return { created: true, systemFields: res.systemFields }
+    if (res.created === false) return { created: false, server: asRemoteRecord(res.server) }
+    throw malformed('Meta result')
+  }
+
+  async fetchMeta(zone: ZoneRef): Promise<RemoteRecord | null> {
+    const res = await this.call(() => this.native.fetchMeta(this.scope, toNativeZone(zone)))
+    return res === null || res === undefined ? null : asRemoteRecord(res)
+  }
+
+  async saveMeta(zone: ZoneRef, meta: MetaFields, systemFields: string): Promise<SaveMetaResult> {
+    const answer = await this.raw(() => this.native.saveMeta(this.scope, toNativeZone(zone), toNativeMeta(meta), systemFields))
+    if ('error' in answer) {
+      // Meta was deleted meanwhile: answered like the fake, as a Meta that names no uploader.
+      if (answer.error.code === 'unknownItem') return { ok: false, server: goneMeta() }
+      throw toTransportError(answer.error)
+    }
+    const res = answer.value
+    if (!isObject(res)) throw malformed('Meta result')
+    if (res.ok === true && typeof res.systemFields === 'string') return { ok: true, systemFields: res.systemFields }
+    if (res.ok === false) return { ok: false, server: asRemoteRecord(res.server) }
+    throw malformed('Meta result')
+  }
+}
+
+/**
+ * The CloudKit transport for this device's private (owner) or shared
+ * (participant) database, or null when the build cannot sync: no native module
+ * (Expo Go, Android, the web, tests) or a build made without
+ * OPENSLATE_ICLOUD_SYNC=1.
+ */
+export function createCloudKitTransport(scope: Scope, native: HouseholdSyncModule | null = getHouseholdSync()): SyncTransport | null {
+  if (!native) return null
+  try {
+    if (!native.isConfigured()) return null
+  } catch {
+    return null
+  }
+  return new CloudKitTransport(native, scope)
+}
+
