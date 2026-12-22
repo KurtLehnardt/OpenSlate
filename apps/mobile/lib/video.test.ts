@@ -39,8 +39,8 @@ describe('videoLimitReason', () => {
     expect(videoLimitReason(undefined, undefined)).toBeNull()
   })
   it('refuses a clip just over a cap, using the exact milliseconds', () => {
-    expect(videoLimitReason(MAX_VIDEO_SECONDS * 1000 + 1, 1)).toMatch(/at most 120 seconds/)
-    expect(videoLimitReason(1000, MAX_VIDEO_BYTES + 1)).toMatch(/at most 200 MB/)
+    expect(videoLimitReason(MAX_VIDEO_SECONDS * 1000 + 1, 1)).toMatch(/at most 60 seconds/)
+    expect(videoLimitReason(1000, MAX_VIDEO_BYTES + 1)).toMatch(/at most 100 MB/)
   })
 })
 

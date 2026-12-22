@@ -9,10 +9,10 @@
  * (lib/backup/archive.ts). A restore that points at a missing file shows the
  * fallback icon. Erase all data deletes the whole folder.
  */
+import { STORED_IMAGE_TOO_BIG_MESSAGE } from './media-limits'
 import { Directory, File, Paths } from 'expo-file-system'
 import type { Driver } from './db/driver'
 import {
-  IMAGE_TOO_LARGE_MESSAGE,
   REWARD_IMAGE_DIR,
   isSafeRewardImageName,
   isWithinImageSizeCap,
@@ -49,7 +49,7 @@ export function storeRewardImage(sourceUri: string, name: string): string {
   new File(sourceUri).copy(dest)
   if (!isWithinImageSizeCap(dest.size)) {
     deleteRewardImageFile(name)
-    throw new Error(IMAGE_TOO_LARGE_MESSAGE)
+    throw new Error(STORED_IMAGE_TOO_BIG_MESSAGE)
   }
   return name
 }

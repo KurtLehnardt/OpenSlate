@@ -29,12 +29,14 @@ import {
   DEFAULT_REWARD_ICON,
   IMAGE_UNREADABLE_MESSAGE,
   checkPickedImage,
-  imageDimensionsError,
+  imageSizeError,
   rewardImageFileName,
   type ImageExtension,
 } from '../../lib/reward-image'
 import { deleteRewardImageFile, storeRewardImage } from '../../lib/reward-image-files'
 import { deleteFileQuietly } from '../../lib/backup/cache-files'
+import { MAX_IMAGE_LONG_EDGE, fitLongEdge } from '../../lib/media-limits'
+import { downscalePhoto } from '../../lib/photo-downscale'
 import { RewardIconBadge } from './RewardImage'
 
 const MIN_STAR_COST = 1
@@ -129,16 +131,26 @@ export function RewardForm({ visible, onClose, onSaved }: RewardFormProps) {
         return
       }
       const { width, height } = await imageSize(asset.uri).catch(() => ({ width: 0, height: 0 }))
-      const sizeError = imageDimensionsError(width, height)
+      const sizeError = imageSizeError(width, height)
       if (sizeError) {
         deleteFileQuietly(asset.uri)
         Alert.alert('Picture not used', sizeError)
         return
       }
+      // Always re-encode: the stored picture is a JPEG of at most MAX_IMAGE_LONG_EDGE pixels.
+      let shrunk: { uri: string }
+      try {
+        shrunk = await downscalePhoto(asset.uri, fitLongEdge(width, height, MAX_IMAGE_LONG_EDGE) ?? { width, height })
+      } catch {
+        Alert.alert('Picture not used', IMAGE_UNREADABLE_MESSAGE)
+        return
+      } finally {
+        deleteFileQuietly(asset.uri)
+      }
       dropTemp()
-      tempUri.current = asset.uri
+      tempUri.current = shrunk.uri
       setPreviewFailed(false)
-      setChoice({ kind: 'picture', uri: asset.uri, ext: check.ext })
+      setChoice({ kind: 'picture', uri: shrunk.uri, ext: 'jpg' })
     } catch (err) {
       Alert.alert('Could not choose a picture', err instanceof Error ? err.message : 'Please try again.')
     } finally {

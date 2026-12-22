@@ -3,11 +3,11 @@
  * Bound to PhotoImportDeps.downscale by hooks/usePhotoImport.
  */
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator'
-import { DOWNSCALE_JPEG_QUALITY } from './photo-import'
+import { IMAGE_JPEG_QUALITY } from './media-limits'
 
 /**
  * Resize to `target` (the longest side is given, the other follows, so the
- * aspect ratio holds) and save a JPEG at DOWNSCALE_JPEG_QUALITY in the cache
+ * aspect ratio holds) and save a JPEG at IMAGE_JPEG_QUALITY in the cache
  * folder. The decoded image and the context are released before this
  * resolves or throws, so the next photo starts with the memory free again.
  */
@@ -20,7 +20,7 @@ export async function downscalePhoto(
   try {
     context.resize(target.width >= target.height ? { width: target.width } : { height: target.height })
     image = await context.renderAsync()
-    const out = await image.saveAsync({ format: SaveFormat.JPEG, compress: DOWNSCALE_JPEG_QUALITY })
+    const out = await image.saveAsync({ format: SaveFormat.JPEG, compress: IMAGE_JPEG_QUALITY })
     return { uri: out.uri, width: out.width, height: out.height }
   } finally {
     image?.release()

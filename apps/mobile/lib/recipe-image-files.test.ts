@@ -56,9 +56,9 @@ describe('storeRecipeImage', () => {
     expect(fs.files.has('/cache/shrunk.jpg')).toBe(true) // the caller removes its own temporary copy
   })
 
-  it('deletes a copy over 2 MB and says why', () => {
-    fs.files.set('/cache/big.jpg', 3 * 1024 * 1024)
-    expect(() => storeRecipeImage('/cache/big.jpg', 'big.jpg')).toThrow(/2 MB/)
+  it('deletes a copy over the stored size cap and says why', () => {
+    fs.files.set('/cache/big.jpg', 11 * 1024 * 1024)
+    expect(() => storeRecipeImage('/cache/big.jpg', 'big.jpg')).toThrow(/too large/)
     expect(fs.files.has(`${DIR}/big.jpg`)).toBe(false)
   })
 

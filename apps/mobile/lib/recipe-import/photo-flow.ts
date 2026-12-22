@@ -14,7 +14,12 @@ export const OCR_MAX_DIMENSION = 3072
 
 export type PhotoSource = 'library' | 'camera'
 
-export type PickOutcome = { kind: 'picked'; uri: string } | { kind: 'cancelled' } | { kind: 'denied' }
+export type PickOutcome =
+  | { kind: 'picked'; uri: string }
+  | { kind: 'cancelled' }
+  | { kind: 'denied' }
+  /** The choice was refused before reading (for example, over the source size cap); `uri` is still discarded. */
+  | { kind: 'refused'; message: string; uri?: string }
 
 /** What the native recogniser returns (a subset: boxes are fractions of the image, top left origin). */
 export interface RecognisedImage {
@@ -58,6 +63,10 @@ export async function importTextFromPhoto(source: PhotoSource, deps: PhotoImport
     const picked = await deps.pick(source)
     if (picked.kind === 'cancelled') return { kind: 'cancelled' }
     if (picked.kind === 'denied') return { kind: 'denied', message: CAMERA_DENIED_MESSAGE }
+    if (picked.kind === 'refused') {
+      uri = picked.uri ?? null
+      return { kind: 'error', message: picked.message }
+    }
     uri = picked.uri
     const result = await recogniser.recognizeAsync(uri, OCR_MAX_DIMENSION)
     const aspect = result && result.width && result.height ? result.width / result.height : 1

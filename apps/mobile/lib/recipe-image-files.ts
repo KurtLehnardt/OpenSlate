@@ -11,10 +11,11 @@
  * Nothing here throws except storeRecipeImage (a user-facing problem), the
  * folder delete and the two sweeps (see each).
  */
+import { STORED_IMAGE_TOO_BIG_MESSAGE } from './media-limits'
 import { Directory, File, Paths } from 'expo-file-system'
 import type { Driver } from './db/driver'
 import { MEDIA_TRASH_DIR, trashStamp } from './media-files'
-import { IMAGE_TOO_LARGE_MESSAGE, isSafeRewardImageName, isWithinImageSizeCap } from './reward-image'
+import { isSafeRewardImageName, isWithinImageSizeCap } from './reward-image'
 import { RECIPE_IMAGE_DIR, recipeImageFileNameOf } from './recipe-image'
 
 const imagesDir = () => new Directory(Paths.document, RECIPE_IMAGE_DIR)
@@ -58,7 +59,7 @@ export function storeRecipeImage(sourceUri: string, name: string): string {
   new File(sourceUri).copy(dest)
   if (!isWithinImageSizeCap(dest.size)) {
     deleteRecipeImageFile(name)
-    throw new Error(IMAGE_TOO_LARGE_MESSAGE)
+    throw new Error(STORED_IMAGE_TOO_BIG_MESSAGE)
   }
   return name
 }

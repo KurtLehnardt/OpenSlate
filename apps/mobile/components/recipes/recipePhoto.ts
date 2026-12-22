@@ -7,6 +7,7 @@
 import * as ImagePicker from 'expo-image-picker'
 import { deleteFileQuietly } from '../../lib/backup/cache-files'
 import { downscalePhoto } from '../../lib/photo-downscale'
+import { isSourceImageTooBig, sourceImageTooBigMessage } from '../../lib/media-limits'
 import { RECIPE_IMAGE_UNREADABLE_MESSAGE, recipeImageTarget } from '../../lib/recipe-image'
 
 export type PickRecipePhotoResult =
@@ -34,6 +35,7 @@ export async function pickRecipePhoto(): Promise<PickRecipePhotoResult> {
     const asset = picked.canceled ? null : picked.assets?.[0]
     if (!asset) return { kind: 'cancelled' }
     pickedUri = asset.uri
+    if (isSourceImageTooBig(asset.fileSize)) return { kind: 'error', message: sourceImageTooBigMessage() }
     const size = { width: asset.width, height: asset.height }
     if (!(size.width > 0 && size.height > 0)) return { kind: 'error', message: RECIPE_IMAGE_UNREADABLE_MESSAGE }
     // Re-encode even a small picture: it becomes a JPEG (HEIC, PNG and GIF too) and sheds its metadata.

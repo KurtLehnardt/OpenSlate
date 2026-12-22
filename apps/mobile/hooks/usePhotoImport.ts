@@ -1,3 +1,4 @@
+import { MAX_VIDEO_SECONDS } from '../lib/media-limits'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, Image as RNImage } from 'react-native'
 import * as ImagePicker from 'expo-image-picker'
@@ -95,6 +96,9 @@ export function usePhotoImport(householdId: string | undefined): {
           orderedSelection: true,
           exif: true,
           quality: 1,
+          // The system picker does not trim or filter library videos, so this is a hint
+          // (it applies to recording); the duration and size are checked after picking (lib/video).
+          videoMaxDuration: MAX_VIDEO_SECONDS,
         })
         if (result.canceled || result.assets.length === 0) return
         const assets: PickedAsset[] = result.assets.map((a) => ({

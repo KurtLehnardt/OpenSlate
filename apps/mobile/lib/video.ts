@@ -9,12 +9,10 @@
  */
 import { imageExtensionOf } from './reward-image'
 import { VIDEO_EXTENSIONS } from './media'
+import { MAX_VIDEO_BYTES, MAX_VIDEO_SECONDS, videoTooBigMessage, videoTooLongMessage } from './media-limits'
 
-/** Largest video file one import accepts, in bytes. */
-export const MAX_VIDEO_BYTES = 200 * 1024 * 1024
-
-/** Longest video one import accepts, in seconds. Longer clips are skipped, not cut. */
-export const MAX_VIDEO_SECONDS = 120
+// The limits live in lib/media-limits; re-exported here for the video code.
+export { MAX_VIDEO_BYTES, MAX_VIDEO_SECONDS }
 
 /**
  * How long past its own length a video may hold the screen when it does not
@@ -24,8 +22,8 @@ export const VIDEO_END_GRACE_MS = 5000
 
 export const VIDEO_TYPE_REASON = 'Only MOV, MP4 and M4V videos can be added.'
 export const VIDEO_UNREADABLE_REASON = 'The video could not be read.'
-export const videoTooLongReason = (): string => `Videos can be at most ${MAX_VIDEO_SECONDS} seconds long.`
-export const videoTooBigReason = (): string => `Videos can be at most ${Math.round(MAX_VIDEO_BYTES / 1024 / 1024)} MB.`
+export const videoTooLongReason = videoTooLongMessage
+export const videoTooBigReason = videoTooBigMessage
 
 const MIME_EXTENSION: Readonly<Record<string, string>> = {
   'video/quicktime': 'mov',
