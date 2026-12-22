@@ -3,6 +3,7 @@ import { useHousehold } from '../../contexts/HouseholdContext'
 import { getRepos } from '../../lib/db/client'
 import type { EventView } from '../../lib/db/repos/types'
 import { expandEventRows, rangeBoundToWallClock, type Occurrence } from '../../lib/recurrence'
+import { PREFETCH_GC_TIME_MS } from '../../lib/external-calendar/refresh'
 import { joinNames } from '../../lib/member-assign'
 
 /**
@@ -97,6 +98,7 @@ export function eventsQueryOptions(
 ) {
   return {
     queryKey: ['events', householdId, startDate, endDate, timezone],
+    gcTime: PREFETCH_GC_TIME_MS,
     queryFn: async (): Promise<CalendarEventData[]> => {
       const start = rangeBoundToWallClock(startDate)
       const end = rangeBoundToWallClock(endDate)

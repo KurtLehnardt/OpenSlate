@@ -3,8 +3,8 @@ import { InteractionManager } from 'react-native'
 import { useIsFetching, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useHousehold } from '../contexts/HouseholdContext'
 import { adjacentMonthQueryRanges, wallClockRange } from '../lib/calendar-layout'
-import { EXTERNAL_PROVIDERS, PREFETCH_GC_TIME_MS, prefetchExternalEvents } from '../lib/external-calendar/providers'
-import { EXTERNAL_EVENTS_KEY } from '../lib/external-calendar/refresh'
+import { EXTERNAL_PROVIDERS, prefetchExternalEvents } from '../lib/external-calendar/providers'
+import { EXTERNAL_EVENTS_KEY, POLL_INTERVAL_MS, PREFETCH_GC_TIME_MS } from '../lib/external-calendar/refresh'
 import type { ExternalEventProvider } from '../lib/external-calendar/types'
 import { eventsQueryOptions } from './queries/useEventsQuery'
 
@@ -22,18 +22,15 @@ export async function prefetchAdjacentMonths(
   month: Date,
   householdId: string,
   timezone: string,
-  providers: readonly ExternalEventProvider[] = EXTERNAL_PROVIDERS
+  providers: readonly ExternalEventProvider[] = EXTERNAL_PROVIDERS,
+  isCurrent: () => boolean = () => true
 ): Promise<void> {
   // One month at a time, the next first: ICS expansion is synchronous (up to 1.5 s a read on the JS thread), so two at once would block longer.
-  // Kept 45 min with no screen on it (the default 5 min would drop it on a display left on one month), and skipped while read within the poll interval.
+  // Skipped while read within the poll interval. Stops between months once `isCurrent` says the screen moved on.
   const ranges = adjacentMonthQueryRanges(month)
   for (const range of [ranges[1], ranges[0]]) {
-    const reads: Promise<void>[] = [
-      queryClient.prefetchQuery({
-        ...eventsQueryOptions(householdId, timezone, range.start, range.end),
-        gcTime: PREFETCH_GC_TIME_MS,
-      }),
-    ]
+    if (!isCurrent()) return
+    const reads: Promise<void>[] = [queryClient.prefetchQuery(eventsQueryOptions(householdId, timezone, range.start, range.end))]
     const external = wallClockRange(range, timezone)
     if (external) reads.push(prefetchExternalEvents(queryClient, external, providers))
     await Promise.all(reads)
@@ -48,7 +45,7 @@ const isCalendarQuery = (key: readonly unknown[]) => key[0] === 'events' || key[
  * its events at once instead of waiting for SQLite and EventKit. It waits until
  * no calendar query is running and the screen has been idle a moment, so it
  * never competes with the month on screen. Each month's neighbours are read
- * once per visit; a neighbour invalidated later (a write, a settings change)
+ * once per visit and again every ~40 min while it stays on screen; a neighbour invalidated later (a write, a settings change)
  * is read again when it comes on screen, as any month is.
  */
 export function usePrefetchAdjacentMonths(month: Date, enabled: boolean): void {
@@ -58,18 +55,26 @@ export function usePrefetchAdjacentMonths(month: Date, enabled: boolean): void {
   const busy = useIsFetching({ predicate: (q) => isCalendarQuery(q.queryKey) }) > 0
   const year = month.getFullYear()
   const monthIndex = month.getMonth()
-  const done = useRef<string | null>(null)
+  const done = useRef<{ key: string; at: number } | null>(null)
+  // Bumped on a month or household change only (not in the effect cleanup: the prefetch's own reads flip `busy`, which would abort every second month).
+  const token = useRef(0)
+  const viewKey = `${householdId}|${timezone}|${year}-${monthIndex}`
+  useEffect(() => {
+    token.current += 1
+  }, [viewKey])
 
   useEffect(() => {
     if (!enabled || busy || !householdId || !timezone) return
     const key = `${householdId}|${timezone}|${year}-${monthIndex}`
-    if (done.current === key) return
+    // Read again about 5 min before the neighbours would be dropped from the cache, so a display left on one month keeps them.
+    if (done.current?.key === key && Date.now() - done.current.at < PREFETCH_GC_TIME_MS - POLL_INTERVAL_MS) return
     let task: { cancel: () => void } | null = null
     const timer = setTimeout(() => {
       // After running animations and touches finish, so a tap on next is not queued behind a read.
       task = InteractionManager.runAfterInteractions(() => {
-        done.current = key
-        void prefetchAdjacentMonths(queryClient, new Date(year, monthIndex, 1), householdId, timezone)
+        done.current = { key, at: Date.now() }
+        const mine = token.current
+        void prefetchAdjacentMonths(queryClient, new Date(year, monthIndex, 1), householdId, timezone, undefined, () => token.current === mine)
       })
     }, PREFETCH_IDLE_MS)
     return () => {

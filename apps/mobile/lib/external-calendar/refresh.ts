@@ -9,6 +9,9 @@ export const EXTERNAL_EVENTS_KEY = 'external-events'
 
 export const POLL_INTERVAL_MS = 5 * 60 * 1000
 
+/** How long a month's calendar query stays cached with no screen on it (the default 5 min would drop it on a wall display left on one month). */
+export const PREFETCH_GC_TIME_MS = 45 * 60_000
+
 /** The query key of the events of `range`. The range is part of it, so a new range reads again. */
 export function externalEventsKey(range: { start: Date; end: Date }): [string, number, number] {
   return [EXTERNAL_EVENTS_KEY, range.start.getTime(), range.end.getTime()]

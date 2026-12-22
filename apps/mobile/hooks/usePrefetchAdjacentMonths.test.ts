@@ -13,8 +13,9 @@ vi.mock('../lib/db/kv', () => ({ KV_KEYS: {}, kvGet: async () => null, kvSet: as
 vi.mock('../lib/logger', () => ({ logError: () => {} }))
 
 const { prefetchAdjacentMonths } = await import('./usePrefetchAdjacentMonths')
+const { POLL_INTERVAL_MS, PREFETCH_GC_TIME_MS } = await import('../lib/external-calendar/refresh')
 const { eventsQueryOptions } = await import('./queries/useEventsQuery')
-const { providerEventsQuery } = await import('../lib/external-calendar/providers')
+const { providerEventsQuery, screenProviderEventsQuery } = await import('../lib/external-calendar/providers')
 const { monthQueryRange, wallClockRange } = await import('../lib/calendar-layout')
 
 const TZ = 'America/Denver'
@@ -140,11 +141,61 @@ describe('prefetchAdjacentMonths', () => {
     await prefetchAdjacentMonths(client, new Date(2026, 11, 21), 'h1', TZ, [device])
     version = 'jan-v2' // changed in another app since the prefetch
     const janExternal = wallClockRange(monthQueryRange(new Date(2027, 0, 1)), TZ)!
-    // The options the screen's observer uses (providers.ts useExternalEvents).
-    const observer = new QueryObserver(client, { ...providerEventsQuery(device, janExternal), staleTime: 0 })
+    // The options the screen's observer uses (useExternalEvents builds them with the same function).
+    const observer = new QueryObserver<ExternalEvent[]>(client, screenProviderEventsQuery(device, janExternal))
     expect(observer.getCurrentResult().data).toEqual([event('jan-v1')])
     const unsubscribe = observer.subscribe(() => {})
     await vi.waitFor(() => expect(observer.getCurrentResult().data).toEqual([event('jan-v2')]))
     unsubscribe()
+  })
+
+  it('the screen options revalidate (staleTime 0) and keep the month for 45 min', () => {
+    const opts = screenProviderEventsQuery(fakeProvider('device', async () => []), wallClockRange(monthQueryRange(new Date(2027, 0, 1)), TZ)!)
+    expect(opts.staleTime).toBe(0)
+    expect(opts.gcTime).toBe(PREFETCH_GC_TIME_MS)
+    expect(eventsQueryOptions('h1', TZ, 'a', 'b').gcTime).toBe(PREFETCH_GC_TIME_MS)
+  })
+
+  it('stops after the first month once the screen moved on', async () => {
+    const client = appClient()
+    let current = true
+    const device = fakeProvider('device', async () => {
+      current = false
+      return []
+    })
+    await prefetchAdjacentMonths(client, new Date(2026, 11, 21), 'h1', TZ, [device], () => current)
+    expect(device.list).toHaveBeenCalledTimes(1)
+  })
+
+  describe('wall display flows (45 min retention)', () => {
+    const setup = () => {
+      environmentManager.setIsServer(() => false)
+      vi.useFakeTimers()
+      const client = appClient()
+      const device = fakeProvider('device', async () => [event('jan')])
+      const janRange = wallClockRange(monthQueryRange(new Date(2027, 0, 1)), TZ)!
+      const decRange = wallClockRange(monthQueryRange(new Date(2026, 11, 1)), TZ)!
+      return { client, device, janKey: providerEventsQuery(device, janRange).queryKey, decKey: providerEventsQuery(device, decRange).queryKey }
+    }
+
+    it('left on December for 50 min: January is still cached after the re-read at the gate interval', async () => {
+      const { client, device, janKey } = setup()
+      await prefetchAdjacentMonths(client, new Date(2026, 11, 21), 'h1', TZ, [device])
+      // The hook re-runs its prefetch once PREFETCH_GC_TIME_MS - POLL_INTERVAL_MS has passed (hook gate).
+      await vi.advanceTimersByTimeAsync(PREFETCH_GC_TIME_MS - POLL_INTERVAL_MS)
+      await prefetchAdjacentMonths(client, new Date(2026, 11, 21), 'h1', TZ, [device])
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      expect(client.getQueryData(janKey)).toEqual([event('jan')])
+    })
+
+    it('Dec to Jan then 6 min: December is still cached (no observer left on it)', async () => {
+      const { client, device, decKey } = setup()
+      const observer = new QueryObserver<ExternalEvent[]>(client, screenProviderEventsQuery(device, wallClockRange(monthQueryRange(new Date(2026, 11, 1)), TZ)!))
+      const unsubscribe = observer.subscribe(() => {})
+      await vi.advanceTimersByTimeAsync(10)
+      unsubscribe() // the screen moved to January
+      await vi.advanceTimersByTimeAsync(6 * 60_000)
+      expect(client.getQueryData(decKey)).toEqual([event('jan')])
+    })
   })
 })

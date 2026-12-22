@@ -28,7 +28,7 @@ import { getRepos } from '../db/client'
 import { deviceProvider } from './device/provider'
 import { createIcsProvider, TOO_COMPLEX_MESSAGE } from './ics/provider'
 import { collectEvents, listFromProvider, mergeExternalEvents } from './merge'
-import { EXTERNAL_EVENTS_KEY, POLL_INTERVAL_MS, providerEventsKey } from './refresh'
+import { EXTERNAL_EVENTS_KEY, POLL_INTERVAL_MS, PREFETCH_GC_TIME_MS, providerEventsKey } from './refresh'
 import type { ExternalEvent, ExternalEventProvider } from './types'
 
 /** iCal subscriptions (Settings, Calendar subscriptions). */
@@ -80,9 +80,6 @@ export async function anyProviderActive(providers: readonly ExternalEventProvide
   return answers.some(Boolean)
 }
 
-/** How long a prefetched month stays in the cache with no screen showing it (the default 5 min would drop it on a wall display). */
-export const PREFETCH_GC_TIME_MS = 45 * 60_000
-
 /**
  * One provider's query for `range`: the hook reads it and the calendar prefetches it
  * (prefetchExternalEvents) under the same key, so a prefetched month shows at once.
@@ -101,7 +98,13 @@ export function providerEventsQuery(provider: ExternalEventProvider, range: Exte
       }
     },
     retry: false,
+    gcTime: PREFETCH_GC_TIME_MS,
   }
+}
+
+/** The options the screen's observer uses for one provider's range: it always revalidates, and keeps the previous month's data while the next loads. */
+export function screenProviderEventsQuery(provider: ExternalEventProvider, range: ExternalRange) {
+  return { ...providerEventsQuery(provider, range), staleTime: 0, placeholderData: (previous: ExternalEvent[] | undefined) => previous }
 }
 
 const NONE: ExternalEvent[] = []
@@ -123,10 +126,9 @@ export async function prefetchExternalEvents(
   providers: readonly ExternalEventProvider[] = EXTERNAL_PROVIDERS
 ): Promise<void> {
   await Promise.all(providers.map((provider) => queryClient.prefetchQuery({
-        ...providerEventsQuery(provider, range),
-        staleTime: POLL_INTERVAL_MS,
-        gcTime: PREFETCH_GC_TIME_MS,
-      })))
+    ...providerEventsQuery(provider, range),
+    staleTime: POLL_INTERVAL_MS,
+  })))
 }
 
 /**
@@ -153,7 +155,7 @@ export function useExternalEvents(
   const results = useQueries({
     queries: EXTERNAL_PROVIDERS.map((provider) =>
       range
-        ? { ...providerEventsQuery(provider, range), staleTime: 0, placeholderData: (previous: ExternalEvent[] | undefined) => previous }
+        ? screenProviderEventsQuery(provider, range)
         : {
             queryKey: ['external-events', 'none', provider.kind],
             queryFn: async (): Promise<ExternalEvent[]> => [],
