@@ -195,8 +195,9 @@ function gate(input: ApplyInput, localHousehold: string | null, codec: SyncCodec
 }
 
 /**
- * Apply one batch: gate, deletions, the conflict rule, validation and
- * quarantine, natural keys, references, the writes, the task_completions fold,
+ * Apply one batch: gate, the conflict rule, validation and quarantine,
+ * deletions (a row the batch moves off a deleted row moved first), natural
+ * keys, references, the writes, the task_completions fold,
  * foreign_key_check, then echo removal, sync_records and quarantine
  * bookkeeping. Call inside a transaction. Throws ForeignKeyCheckError when
  * the writes left a broken reference (the caller rolls back and retries).
@@ -302,6 +303,22 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   }
   const localRow = (table: string, id: string, d: Driver = t) => d.get<BackupRow>(`SELECT * FROM ${q(table)} WHERE id = ?`, [id])
   const rowExists = async (table: string, id: string, d: Driver = t) => !!(await d.get(`SELECT 1 AS x FROM ${q(table)} WHERE id = ?`, [id]))
+  /**
+   * Set an override's master on a local row and keep its updated_at (the touch
+   * trigger would replace an unchanged one), in a savepoint: false, and nothing
+   * changed, when SQLite refuses it.
+   */
+  const setMaster = async (id: string, value: string | null, updatedAt: unknown): Promise<boolean> => {
+    try {
+      await t.tx(async (sp) => {
+        await sp.run(`UPDATE events SET recurrence_parent_id = ?, updated_at = '#' WHERE id = ?`, [value, id])
+        await sp.run(`UPDATE events SET updated_at = ? WHERE id = ?`, [updatedAt as SqlValue, id])
+      })
+      return true
+    } catch {
+      return false
+    }
+  }
 
   const quarantineOut = new Map<string, QuarantineEntry>()
   const quarantineDrop = new Set<string>()
@@ -382,32 +399,6 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       firstSeenAt: e.first_seen_at,
     })
   }
-
-  // --- step 5 (first part): deletions, children first ---------------------------
-  const deletedAsReceived: string[] = []
-  const deletions = [...deletionNames]
-    .map((name) => ({ name, p: parseRecordName(name) }))
-    .filter((x): x is { name: string; p: { table: string; rowId: string } } => !!x.p && isSyncTable(x.p.table) && x.p.table !== 'households')
-    .sort((a, b) => tableOrder(b.p.table) - tableOrder(a.p.table))
-  for (const { name, p } of deletions) {
-    await t.run(`DELETE FROM ${q(p.table)} WHERE id = ?`, [p.rowId])
-    await t.run(
-      `INSERT INTO sync_records (table_name, row_id, change_tag, system_fields, stamp, deleted, deleted_at)
-       VALUES (?, ?, NULL, NULL, ?, 1, ?)
-       ON CONFLICT (table_name, row_id) DO UPDATE SET change_tag = NULL, system_fields = NULL, deleted = 1, deleted_at = excluded.deleted_at`,
-      [p.table, p.rowId, makeStamp(nowIso, env.deviceId), nowIso]
-    )
-    const k = known.get(name)
-    known.set(name, { changeTag: null, systemFields: null, stamp: k?.stamp ?? makeStamp(nowIso, env.deviceId), deleted: true })
-    release(name)
-    deletedAsReceived.push(name)
-  }
-  // Delete wins over a pending local edit (8.4).
-  await deleteLogEntries(
-    t,
-    deletions.map(({ p }) => ({ table: p.table, id: p.rowId })),
-    { upTo: startSeq }
-  )
 
   // --- steps 3 and 4.1: decode, the conflict rule, validation -------------------
   for (const c of candidates) {
@@ -542,6 +533,81 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     return !k || stamp > k.stamp
   }
 
+  // --- step 5 (first part): deletions, children first ---------------------------
+  // Decided above (4.1) and written before the natural-key lookup (4.2), so the
+  // lookup sees the local rows as they are after them.
+  const deletedAsReceived: string[] = []
+  const deletions = [...deletionNames]
+    .map((name) => ({ name, p: parseRecordName(name) }))
+    .filter((x): x is { name: string; p: { table: string; rowId: string } } => !!x.p && isSyncTable(x.p.table) && x.p.table !== 'households')
+    .sort((a, b) => tableOrder(b.p.table) - tableOrder(a.p.table))
+
+  // A move goes before a deletion's cascade (8.2 step 5, #286). An override
+  // whose version in this batch, or a newer version waiting in quarantine, names
+  // another master than the local row does, while this batch deletes the local
+  // row's master (a series split moved it to a new master), takes that version's
+  // master first: the new master when it is here or the batch writes it, none
+  // otherwise. The cascade then spares the override and its member rows. This is
+  // the only CASCADE reference that moves (a meal's event, an event's member rows
+  // and a list's items never do), so no other reference is touched. `moved` keeps
+  // the overrides moved, so one whose version is not written keeps a master that
+  // holds, and its adjustment is not pushed.
+  const moved = new Set<string>()
+  if (deletions.some((d) => d.p.table === 'events')) {
+    const deleting = new Set(deletions.map((d) => d.name))
+    const versions: { name: string; id: string; local: BackupRow; row: Record<string, unknown> }[] = []
+    for (const w of toWrite.values()) if (w.table === 'events' && w.before) versions.push({ name: w.name, id: w.id, local: w.before, row: w.row })
+    const held = new Map<string, { data: string; shape: number }>()
+    for (const e of quarantineAtStart) held.set(e.record_name, { data: e.data, shape: e.shape })
+    for (const e of quarantineOut.values()) held.set(e.name, { data: e.data, shape: e.shape })
+    for (const [name, h] of held) {
+      const p = parseRecordName(name)
+      if (p?.table !== 'events' || toWrite.has(name) || deleting.has(name) || !waiting(name)) continue
+      // As this build reads it: the row upgrades of its shape first (8.7).
+      let row: Record<string, unknown>
+      try {
+        const data: unknown = JSON.parse(h.data)
+        if (!isPlainObject(data) || h.shape > env.codec.shape) continue
+        row = upgradeRow('events', data, h.shape, env.codec)
+      } catch {
+        continue
+      }
+      const local = await localRow('events', p.rowId)
+      if (local) versions.push({ name, id: p.rowId, local, row })
+    }
+    for (const v of versions) {
+      if (!Object.hasOwn(v.row, 'recurrence_parent_id')) continue
+      const was = v.local.recurrence_parent_id
+      if (was === null || was === undefined || !deleting.has(recordName('events', String(was)))) continue
+      const next = v.row.recurrence_parent_id
+      if (next !== null && typeof next !== 'string') continue
+      if (next === String(was)) continue
+      const nextName = next === null ? null : recordName('events', next)
+      const here = nextName !== null && (toWrite.has(nextName) || (!deleting.has(nextName) && (await rowExists('events', next!))))
+      if (await setMaster(v.id, here ? next : null, v.local.updated_at)) moved.add(v.name)
+    }
+  }
+
+  for (const { name, p } of deletions) {
+    await t.run(`DELETE FROM ${q(p.table)} WHERE id = ?`, [p.rowId])
+    await t.run(
+      `INSERT INTO sync_records (table_name, row_id, change_tag, system_fields, stamp, deleted, deleted_at)
+       VALUES (?, ?, NULL, NULL, ?, 1, ?)
+       ON CONFLICT (table_name, row_id) DO UPDATE SET change_tag = NULL, system_fields = NULL, deleted = 1, deleted_at = excluded.deleted_at`,
+      [p.table, p.rowId, makeStamp(nowIso, env.deviceId), nowIso]
+    )
+    const k = known.get(name)
+    known.set(name, { changeTag: null, systemFields: null, stamp: k?.stamp ?? makeStamp(nowIso, env.deviceId), deleted: true })
+    release(name)
+    deletedAsReceived.push(name)
+  }
+  // Delete wins over a pending local edit (8.4).
+  await deleteLogEntries(
+    t,
+    deletions.map(({ p }) => ({ table: p.table, id: p.rowId })),
+    { upTo: startSeq }
+  )
+
   for (const nk of NATURAL_KEYS) {
     const tableWrites = [...toWrite.values()].filter((x) => x.table === nk.table)
     if (tableWrites.length === 0) continue
@@ -636,8 +702,12 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
         // newer version of it is held in quarantine.
         if (await rowExists(fk.table, String(v))) continue
         // Known deleted: a tombstone, this batch deleted it or lost it its key,
-        // or this device deleted it and has not pushed the deletion yet.
-        if (!unknownParents.has(parent) && (lost.has(parent) || (await knownOf(parent))?.deleted || pending.get(parent) === 'D')) {
+        // or this device deleted it and has not pushed the deletion yet. A
+        // tombstone whose row has a newer version waiting in quarantine is not:
+        // the row was created again (a Replace brings back a row it has), and
+        // this device cannot apply that version yet. The child waits for it.
+        const tombstone = (await knownOf(parent))?.deleted === true && !waiting(parent)
+        if (!unknownParents.has(parent) && (lost.has(parent) || tombstone || pending.get(parent) === 'D')) {
           // The orphan rule (8.4): the parent's delete wins.
           if (fk.on_delete.toUpperCase() === 'CASCADE') {
             await loseIncoming(w)
@@ -851,6 +921,23 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     }
   }
 
+  // A row moved off a deleted row whose version was not written (it waits in
+  // quarantine): it keeps a reference that holds (none, when the new master is not
+  // here after all), and the adjustment is not pushed (8.2 step 5).
+  const movedOnly: { table: string; id: string }[] = []
+  if (moved.size > 0) {
+    const writtenNames = new Set(written.map((w) => w.name))
+    for (const name of moved) {
+      if (writtenNames.has(name) || lost.has(name)) continue
+      const id = parseRecordName(name)!.rowId
+      const cur = await localRow('events', id)
+      if (!cur) continue
+      const v = cur.recurrence_parent_id
+      if (v !== null && v !== undefined && !(await rowExists('events', String(v)))) await setMaster(id, null, cur.updated_at)
+      movedOnly.push({ table: 'events', id })
+    }
+  }
+
   // --- foreign_key_check must be empty -----------------------------------------
   const broken = await t.all<{ table: string; rowid: number | null }>('PRAGMA foreign_key_check')
   if (broken.length > 0) {
@@ -880,6 +967,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   const named = (names: Iterable<string>) =>
     [...names].map((n) => parseRecordName(n)!).map((p) => ({ table: p.table, id: p.rowId }))
   await deleteLogEntries(t, named(dropEntries), { upTo: dropUpTo })
+  await deleteLogEntries(t, movedOnly, { above: startSeq })
   const goneAsReceived: { table: string; id: string }[] = []
   for (const r of named(deletedAsReceived)) if (!(await rowExists(r.table, r.id))) goneAsReceived.push(r)
   await deleteLogEntries(t, goneAsReceived, { above: startSeq })

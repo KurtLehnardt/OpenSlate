@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { encodeRow, holdBackReason, parseRecordName, readRowRecord, recordName, upgradeRow, utf8Bytes, MAX_ROW_DATA_BYTES } from './codec'
-import { orderForPush } from './engine'
+import { orderForPush, stronglyConnected } from './engine'
 import { decide, keyWinner, localStamp, stickyDeletedAt } from './merge'
 import { addMs, compareStamps, EPOCH_ISO, isStamp, makeStamp, nextStamp, stampTime } from './stamps'
 import { isValidRecordName } from '../db/row-validator'
@@ -138,8 +138,29 @@ describe('the conflict rule', () => {
   })
 })
 
+describe('strongly connected components (the Replace movers order)', () => {
+  it('dependencies first, cycles together, and a long chain without recursion', () => {
+    const graph: Record<string, string[]> = { a: ['b'], b: ['c'], c: ['b'], d: [], e: ['a', 'd'] }
+    expect(stronglyConnected(['e', 'a', 'b', 'c', 'd'], (n) => graph[n] ?? [])).toEqual([['b', 'c'], ['a'], ['d'], ['e']])
+    const n = 50_000
+    const chain = stronglyConnected(['n0'], (x) => {
+      const i = Number(x.slice(1))
+      return i + 1 < n ? [`n${i + 1}`] : []
+    })
+    expect(chain).toHaveLength(n)
+    expect(chain[0]).toEqual([`n${n - 1}`])
+    expect(chain[n - 1]).toEqual(['n0'])
+  })
+})
+
 describe('the push order', () => {
-  const save = (table: string, id: string, child = false) => ({ table, id, child, op: { kind: 'save', name: `${table}:${id}` } as BatchOp })
+  const save = (table: string, id: string, master: string | null = null) => ({
+    table,
+    id,
+    child: master !== null,
+    master: master === null ? null : `events:${master}`,
+    op: { kind: 'save', name: `${table}:${id}` } as BatchOp,
+  })
   const del = (table: string, id: string) => ({ table, id, child: false, op: { kind: 'delete', name: `${table}:${id}` } as BatchOp })
 
   it('saves in foreign-key order (series masters first), deletions children first, natural-key deletions ahead of their table\'s first save', () => {
@@ -147,7 +168,7 @@ describe('the push order', () => {
       del('lists', 'l9'),
       save('event_members', 'em2'),
       del('event_members', 'em1'),
-      save('events', 'x1', true),
+      save('events', 'x1', 'e0'),
       save('events', 'e1'),
       del('list_items', 'li9'),
       save('pantry_items', 'p2'),
@@ -159,19 +180,62 @@ describe('the push order', () => {
     ]).map((i) => `${i.op.kind === 'save' ? '+' : '-'}${i.op.name}`)
     expect(ordered).toEqual([
       '+households:h1',
+      // An exception (whose master is not pending) goes ahead of the events deletions sent early (#286).
+      '+events:x1',
       // meals: its own deletions and its cascade children's (events, event_members), children first.
       '-event_members:em1',
       '-events:e9',
       '-meals:m1',
       '+meals:m2',
       '+events:e1',
-      '+events:x1',
       '-pantry_items:p1',
       '+pantry_items:p2',
       '+event_members:em2',
       // Every other deletion after the saves, children first.
       '-list_items:li9',
       '-lists:l9',
+    ])
+  })
+
+  it('a series split: the moved exceptions and their new master go ahead of the old master\'s deletion, masters first; other saves keep their place (#286)', () => {
+    const ordered = orderForPush([
+      del('events', 'S'),
+      del('event_members', 'emS'),
+      save('events', 'O2', 'N'),
+      save('events', 'O1', 'N'),
+      save('events', 'N'),
+      save('events', 'plain'),
+      save('events', 'X', 'other'),
+      save('event_members', 'emO1'),
+      save('meals', 'm1'),
+      save('recipes', 'r1'),
+    ]).map((i) => `${i.op.kind === 'save' ? '+' : '-'}${i.op.name}`)
+    expect(ordered).toEqual([
+      '+recipes:r1',
+      '+events:N',
+      '+events:O1',
+      '+events:O2',
+      '+events:X',
+      '-event_members:emS',
+      '-events:S',
+      '+meals:m1',
+      '+events:plain',
+      '+event_members:emO1',
+    ])
+    // In a natural-key table, a record already in the cloud (it may move off its key) goes ahead of new rows.
+    const saved = (table: string, id: string, systemFields: string | null) => ({ table, id, child: false, op: { kind: 'save', name: `${table}:${id}`, fields: {} as never, systemFields } as BatchOp })
+    expect(orderForPush([saved('meals', 'a1', null), saved('meals', 'z1', 'sf'), saved('lists', 'b1', null), saved('lists', 'a9', 'sf')]).map((i) => i.op.name)).toEqual([
+      'lists:a9',
+      'lists:b1',
+      'meals:z1',
+      'meals:a1',
+    ])
+    // Without an events deletion sent early, nothing moves.
+    expect(orderForPush([save('events', 'O1', 'N'), save('events', 'N'), save('events', 'plain'), del('lists', 'l1')]).map((i) => i.op.name)).toEqual([
+      'events:N',
+      'events:plain',
+      'events:O1',
+      'lists:l1',
     ])
   })
 })

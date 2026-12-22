@@ -5,7 +5,7 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 import { FakeCloudKit } from './testing/fake-cloudkit'
-import { makeDevice, makePair, ownerZone, putRow, seedHousehold, syncUntilQuiet, type SimDevice } from './testing/device'
+import { makeDevice, makePair, ownerZone, putRow, seedHousehold, sentNames, syncUntilQuiet, type SimDevice } from './testing/device'
 import { createSyncScheduler } from './scheduler'
 import { turnOffSync } from './state'
 
@@ -288,6 +288,319 @@ describe('Replace iCloud with this device\'s data', () => {
         ])
         expect(await d.quarantine()).toEqual([])
       }
+    }
+  })
+
+  it("a dinner here on a day whose dinner in the zone this device does not have: the zone's dinner is deleted before the new one is saved, so a device syncing in between folds nothing away (#285)", async () => {
+    for (const batchSize of [200, 1]) {
+      const ck = new FakeCloudKit()
+      const { ipad, phone } = await makePair(ck, { ipad: { engine: { batchSize } } })
+      await turnOffSync(ipad.db)
+      // While the iPad is off: it plans Monday's dinner Y; the phone plans Monday's dinner P later, with its event.
+      await ipad.insert('meals', { id: 'Y', household_id: 'h1', date: '2026-12-07', meal_type: 'dinner', title: 'Tacos' })
+      phone.clock += 60_000
+      await phone.insert('meals', { id: 'P', household_id: 'h1', date: '2026-12-07', meal_type: 'dinner', title: 'Pizza' })
+      await phone.insert('events', { id: 'EP', household_id: 'h1', title: 'Pizza', start_time: '2026-12-07T18:00:00', meal_id: 'P' })
+      await phone.insert('event_members', { id: 'emP', event_id: 'EP', member_id: 'm1' })
+      await syncUntilQuiet([phone])
+      expect(await ipad.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
+      // The phone syncs before every batch the iPad sends.
+      ck.onBefore(async (call) => {
+        if (call.method === 'modifyAtomic' && call.user === 'owner') await phone.sync()
+      })
+      const from = ck.calls.length
+      expect(await ipad.upload(), `batch ${batchSize}`).toEqual({ kind: 'uploaded' })
+      ck.onBefore(null)
+      const flat = sentNames(ck, 'owner', from).flat()
+      // The family of the lacked dinner goes children first, ahead of the dinner taking its day.
+      expect(flat.indexOf('event_members:emP')).toBeLessThan(flat.indexOf('events:EP'))
+      expect(flat.indexOf('events:EP')).toBeLessThan(flat.indexOf('meals:P'))
+      expect(flat.indexOf('meals:P')).toBeLessThan(flat.indexOf('meals:Y'))
+      await syncUntilQuiet([phone, ipad])
+      for (const d of [ipad, phone]) {
+        expect((await d.all('meals')).map((m) => m.id), `${d.name} batch ${batchSize}`).toEqual(['Y'])
+        expect(await d.all('events'), d.name).toEqual([])
+        expect(await d.quarantine(), d.name).toEqual([])
+      }
+      expect(ck.rowNames(zone).filter((n) => /^(meals|events|event_members):/.test(n))).toEqual(['meals:Y'])
+    }
+  })
+
+  it('moved dinners: a chain of moves, a swap and a dinner moved with a new one on its old day, sent in small batches while another device syncs in between: nothing is folded away (#285)', async () => {
+    // A record per batch; and batches of 4 halved into requests of 2, which never split the swap.
+    for (const [batchSize, itemLimit] of [
+      [1, 400],
+      [4, 2],
+    ]) {
+      const ck = new FakeCloudKit()
+      ck.itemLimit = itemLimit
+      const days = ['2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12', '2026-12-13']
+      const { ipad, phone } = await makePair(ck, {
+        ipad: { engine: { batchSize } },
+        seed: async (d) => {
+          for (const [i, id] of ['m1', 'm3', 'm4', 'm5', 'm6'].entries()) {
+            await d.insert('meals', { id, household_id: 'h1', date: days[i], meal_type: 'dinner', title: `Dinner ${id}` })
+          }
+        },
+      })
+      await turnOffSync(ipad.db)
+      // m1 moves to Sunday and a new dinner (sorted first) takes Monday.
+      await ipad.update('meals', 'm1', { date: days[6] })
+      await ipad.insert('meals', { id: 'a0', household_id: 'h1', date: days[0], meal_type: 'dinner', title: 'New' })
+      // m3 and m4 swap Tuesday and Wednesday (through Saturday, as the app has to).
+      await ipad.update('meals', 'm3', { date: days[5] })
+      await ipad.update('meals', 'm4', { date: days[1] })
+      await ipad.update('meals', 'm3', { date: days[2] })
+      // A chain: m5 moves from Thursday to Saturday, and m6 from Friday to Thursday.
+      await ipad.update('meals', 'm5', { date: days[5] })
+      await ipad.update('meals', 'm6', { date: days[3] })
+      const want = (await ipad.all('meals')).map((m) => [m.id, m.date])
+      expect(await ipad.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
+      ck.onBefore(async (call) => {
+        if (call.method === 'modifyAtomic' && call.user === 'owner') await phone.sync()
+      })
+      const from = ck.calls.length
+      expect(await ipad.upload()).toEqual({ kind: 'uploaded' })
+      ck.onBefore(null)
+      const batches = sentNames(ck, 'owner', from)
+      const batchOf = (n: string) => batches.findIndex((b) => b.includes(n))
+      // The swap goes in one atomic batch; a moved dinner no later than the one taking its day; nothing is held back.
+      expect(batchOf('meals:m3')).toBe(batchOf('meals:m4'))
+      expect(batchOf('meals:m1')).toBeLessThanOrEqual(batchOf('meals:a0'))
+      expect(batchOf('meals:m5')).toBeLessThanOrEqual(batchOf('meals:m6'))
+      if (batchSize === 1) expect(batchOf('meals:m1')).toBeLessThan(batchOf('meals:a0'))
+      expect(await ipad.kv('sync.heldBack')).toBeNull()
+      await syncUntilQuiet([phone, ipad])
+      for (const d of [ipad, phone]) {
+        expect((await d.all('meals')).map((m) => [m.id, m.date]), `${d.name} batch ${batchSize}`).toEqual(want)
+        expect(await d.quarantine()).toEqual([])
+      }
+    }
+  })
+
+  it('a rotation of dinners larger than one request cannot go as one group: it waits, nothing is folded, and the push sends it after the Replace', async () => {
+    const ck = new FakeCloudKit()
+    const days = ['2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10']
+    const { ipad, phone } = await makePair(ck, {
+      ipad: { engine: { batchSize: 1, maxGroup: 2 } },
+      seed: async (d) => {
+        for (const [i, id] of ['m1', 'm2', 'm3'].entries()) await d.insert('meals', { id, household_id: 'h1', date: days[i], meal_type: 'dinner', title: `Dinner ${id}` })
+      },
+    })
+    await turnOffSync(ipad.db)
+    // Each dinner moves one day on, the last to the first day (through a free day, as the app has to).
+    await ipad.update('meals', 'm3', { date: days[3] })
+    await ipad.update('meals', 'm2', { date: days[2] })
+    await ipad.update('meals', 'm1', { date: days[1] })
+    await ipad.update('meals', 'm3', { date: days[0] })
+    const want = (await ipad.all('meals')).map((m) => [m.id, m.date])
+    expect(await ipad.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
+    ck.onBefore(async (call) => {
+      if (call.method === 'modifyAtomic' && call.user === 'owner') await phone.sync()
+    })
+    expect(await ipad.upload()).toEqual({ kind: 'uploaded' })
+    ck.onBefore(null)
+    // The zone still has the old days; the rotation waits in the log, not held back.
+    expect(Object.entries(ck.rows(zone)).filter(([n]) => n.startsWith('meals:')).map(([n, r]) => [n, (r as { date: string }).date])).toEqual([
+      ['meals:m1', days[0]],
+      ['meals:m2', days[1]],
+      ['meals:m3', days[2]],
+    ])
+    expect(await ipad.kv('sync.heldBack')).toBeNull()
+    ipad.remake({ batchSize: 200 })
+    await syncUntilQuiet([ipad, phone])
+    for (const d of [ipad, phone]) {
+      expect((await d.all('meals')).map((m) => [m.id, m.date]), d.name).toEqual(want)
+      expect(await d.quarantine(), d.name).toEqual([])
+    }
+  })
+
+  it('a moved dinner whose save CloudKit refuses, and a new dinner on its old day sorted before it: the new dinner is not sent before the hold is known; it waits with the held one (#285)', async () => {
+    for (const [batchSize, itemLimit] of [
+      [1, 400],
+      [4, 2],
+    ]) {
+      const ck = new FakeCloudKit()
+      ck.itemLimit = itemLimit
+      const { ipad, phone } = await makePair(ck, {
+        ipad: { engine: { batchSize } },
+        seed: async (d) => {
+          await d.insert('meals', { id: 'm1', household_id: 'h1', date: '2026-12-07', meal_type: 'dinner', title: 'Tacos' })
+        },
+      })
+      await turnOffSync(ipad.db)
+      await ipad.update('meals', 'm1', { date: '2026-12-08' })
+      await ipad.insert('meals', { id: 'a0', household_id: 'h1', date: '2026-12-07', meal_type: 'dinner', title: 'Pizza' })
+      expect(await ipad.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
+      ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'meals:m1', op: 'save', times: 1_000_000 })
+      ck.onBefore(async (call) => {
+        if (call.method === 'modifyAtomic' && call.user === 'owner') await phone.sync()
+      })
+      expect(await ipad.upload()).toEqual({ kind: 'uploaded' })
+      ck.onBefore(null)
+      ck.clearInjections()
+      expect(ck.rows(zone)['meals:m1']).toMatchObject({ date: '2026-12-07' })
+      expect(ck.rowNames(zone)).not.toContain('meals:a0')
+      await syncUntilQuiet([phone, ipad])
+      expect((await phone.all('meals')).map((m) => [m.id, m.date])).toEqual([['m1', '2026-12-07']])
+      // Edited, m1 goes, and a0 with it.
+      await ipad.update('meals', 'm1', { title: 'Tacos again' })
+      await syncUntilQuiet([ipad, phone])
+      for (const d of [ipad, phone]) {
+        expect((await d.all('meals')).map((m) => [m.id, m.date]), `${d.name} batch ${batchSize}`).toEqual([
+          ['a0', '2026-12-07'],
+          ['m1', '2026-12-08'],
+        ])
+        expect(await d.quarantine()).toEqual([])
+      }
+    }
+  })
+
+  it("a held-back redemption whose record in the zone still names a reward this device deleted: the reward's deletion waits in the log instead of leaving a dangling reference (#285)", async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone } = await makePair(ck, {
+      seed: async (d) => {
+        await d.insert('rewards', { id: 'rw1', household_id: 'h1', title: 'Ice cream', star_cost: 3 })
+        await d.insert('reward_redemptions', { id: 'rd1', reward_id: 'rw1', member_id: 'm2', stars_spent: 3 })
+      },
+    })
+    await turnOffSync(ipad.db)
+    // Off: the reward is deleted here (the redemption's reward_id is cleared, ON DELETE SET NULL).
+    await ipad.remove('rewards', 'rw1')
+    expect(await ipad.get('reward_redemptions', 'rd1')).toMatchObject({ reward_id: null })
+    expect(await ipad.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
+    ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'reward_redemptions:rd1', op: 'save', times: 1_000_000 })
+    expect(await ipad.upload()).toEqual({ kind: 'uploaded' })
+    // The zone keeps the reward the held-back redemption's record still names.
+    expect(ck.rows(zone)['reward_redemptions:rd1']).toMatchObject({ reward_id: 'rw1' })
+    expect(ck.rowNames(zone)).toContain('rewards:rw1')
+    expect(await ipad.changeLog()).toEqual(expect.arrayContaining([{ table_name: 'rewards', row_id: 'rw1', op: 'D' }]))
+    expect((await ipad.sync()).kind).toBe('ok')
+    expect(JSON.parse((await ipad.kv('sync.status'))!)).toMatchObject({ heldBack: 1, deletionsWaiting: 1 })
+    expect(ck.rowNames(zone)).toContain('rewards:rw1')
+    // A device that joins now quarantines nothing.
+    const c = await makeDevice(ck, { name: 'c', user: 'owner', scope: 'private' })
+    expect((await c.engine.join(zone)).kind).toBe('joined')
+    expect(await c.quarantine()).toEqual([])
+    await syncUntilQuiet([phone, c])
+    expect(await phone.quarantine()).toEqual([])
+    // Once the redemption goes (edited, CloudKit takes it), the reward's deletion follows.
+    ck.clearInjections()
+    await ipad.update('reward_redemptions', 'rd1', { status: 'approved' })
+    await syncUntilQuiet([ipad, phone, c])
+    expect(ck.rowNames(zone)).not.toContain('rewards:rw1')
+    for (const d of [ipad, phone, c]) {
+      expect(await d.get('rewards', 'rw1'), d.name).toBeNull()
+      expect(await d.get('reward_redemptions', 'rd1'), d.name).toMatchObject({ reward_id: null, status: 'approved' })
+      expect(await d.quarantine(), d.name).toEqual([])
+    }
+  })
+
+  it('turned off before that deletion is sent: the reward stays in the household and comes back here on joining; nothing dangles (#285)', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone } = await makePair(ck, {
+      seed: async (d) => {
+        await d.insert('rewards', { id: 'rw1', household_id: 'h1', title: 'Ice cream', star_cost: 3 })
+        await d.insert('reward_redemptions', { id: 'rd1', reward_id: 'rw1', member_id: 'm2', stars_spent: 3 })
+      },
+    })
+    await turnOffSync(ipad.db)
+    await ipad.remove('rewards', 'rw1')
+    expect(await ipad.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
+    ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'reward_redemptions:rd1', op: 'save', times: 1_000_000 })
+    expect(await ipad.upload()).toEqual({ kind: 'uploaded' })
+    await turnOffSync(ipad.db)
+    expect((await ipad.engine.join(zone)).kind).toBe('joined')
+    await syncUntilQuiet([ipad, phone])
+    for (const d of [ipad, phone]) {
+      expect(await d.get('rewards', 'rw1'), d.name).not.toBeNull()
+      expect(await d.get('reward_redemptions', 'rd1'), d.name).toMatchObject({ reward_id: 'rw1' })
+      expect(await d.quarantine(), d.name).toEqual([])
+    }
+  })
+
+  it("a held-back override whose record in the zone still names the old master of a series split made while off: the master's deletion waits, so no device's cascade removes the override (#285, #286)", async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone: z } = await makePair(ck, {
+      seed: async (d) => {
+        await d.insert('events', { id: 'S', household_id: 'h1', title: 'Soccer', start_time: '2026-12-02T17:00:00', recurrence_rule: 'FREQ=WEEKLY' })
+        await d.insert('events', { id: 'O', household_id: 'h1', title: 'Far field', start_time: '2026-12-09T18:00:00', recurrence_parent_id: 'S', original_start: '2026-12-09T17:00:00' })
+        await d.insert('event_members', { id: 'emO', event_id: 'O', member_id: 'm2' })
+      },
+    })
+    await turnOffSync(ipad.db)
+    await ipad.insert('events', { id: 'N', household_id: 'h1', title: 'Soccer', start_time: '2026-12-01T17:00:00', recurrence_rule: 'FREQ=WEEKLY' })
+    await ipad.update('events', 'O', { recurrence_parent_id: 'N', original_start: '2026-12-08T17:00:00' })
+    await ipad.remove('events', 'S')
+    expect(await ipad.engine.replace(z)).toEqual({ kind: 'uploading', mode: 'replace' })
+    ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'events:O', op: 'save', times: 1_000_000 })
+    expect(await ipad.upload()).toEqual({ kind: 'uploaded' })
+    expect(ck.rows(z)['events:O']).toMatchObject({ recurrence_parent_id: 'S' })
+    expect(ck.rowNames(z)).toContain('events:S')
+    await syncUntilQuiet([phone, ipad])
+    expect(await phone.get('events', 'O')).toMatchObject({ recurrence_parent_id: 'S' })
+    expect(await phone.get('event_members', 'emO')).not.toBeNull()
+    const c = await makeDevice(ck, { name: 'c', user: 'owner', scope: 'private' })
+    expect((await c.engine.join(z)).kind).toBe('joined')
+    expect(await c.quarantine()).toEqual([])
+    ck.clearInjections()
+    await ipad.update('events', 'O', { title: 'Far field, again' })
+    await syncUntilQuiet([ipad, phone, c])
+    for (const d of [ipad, phone, c]) {
+      expect((await d.all('events')).map((e) => `${e.id}<${e.recurrence_parent_id ?? '-'}`), d.name).toEqual(['N<-', 'O<N'])
+      expect((await d.all('event_members')).map((m) => m.id), d.name).toEqual(['emO'])
+      expect(await d.quarantine(), d.name).toEqual([])
+    }
+    expect(ck.rowNames(z)).not.toContain('events:S')
+  })
+
+  it('a Replace that stops and runs again: what another device changed between the runs in rows already saved still reaches this device (the first run\'s token stays)', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone } = await makePair(ck, { ipad: { engine: { batchSize: 1 } } })
+    await turnOffSync(ipad.db)
+    expect(await ipad.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
+    // The first run stops after the list item is saved (the rewards after it fail).
+    await ipad.insert('rewards', { id: 'rw9', household_id: 'h1', title: 'Late', star_cost: 1 })
+    ck.inject({ method: 'modifyAtomic', code: 'serviceUnavailable', record: 'rewards:rw9', retryAfterSeconds: 1 })
+    expect(await ipad.engine.run()).toMatchObject({ kind: 'error', code: 'serviceUnavailable' })
+    expect(ck.rowNames(zone)).toContain('list_items:li1')
+    // Meanwhile the phone, having pulled them, deletes the item and renames the list, both saved by that first run.
+    expect((await phone.sync()).kind).toBe('ok')
+    await phone.remove('list_items', 'li1')
+    await phone.update('lists', 'l1', { name: 'Shops' })
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(await ipad.upload()).toEqual({ kind: 'uploaded' })
+    await syncUntilQuiet([ipad, phone])
+    for (const d of [ipad, phone]) {
+      expect(await d.get('list_items', 'li1'), d.name).toBeNull()
+      expect((await d.get('lists', 'l1'))?.name, d.name).toBe('Shops')
+      expect(await d.get('rewards', 'rw9'), d.name).not.toBeNull()
+    }
+  })
+
+  it('a Replace brings back a list the phone deleted, under a name its stricter build refuses: the item waits for the list instead of being deleted as an orphan', async () => {
+    const ck = new FakeCloudKit()
+    const strict = (table: string, row: Readonly<Record<string, unknown>>) => (table === 'lists' && String(row.name).includes('X') ? 'stricter' : null)
+    const { ipad, phone } = await makePair(ck, { phone: { engine: { extraValidate: strict } } })
+    await turnOffSync(ipad.db)
+    // While the iPad is off the phone deletes the list (and its item); the iPad renames it.
+    await phone.remove('lists', 'l1')
+    await syncUntilQuiet([phone])
+    await ipad.update('lists', 'l1', { name: 'Groceries X' })
+    expect(await ipad.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
+    expect(await ipad.upload()).toEqual({ kind: 'uploaded' })
+    await syncUntilQuiet([phone, ipad])
+    expect((await phone.quarantine()).map((q) => [q.record_name, q.reason])).toEqual([
+      ['list_items:li1', 'parent_unknown'],
+      ['lists:l1', 'invalid'],
+    ])
+    expect(ck.rowNames(zone)).toEqual(expect.arrayContaining(['lists:l1', 'list_items:li1']))
+    phone.remake({ build: '2', extraValidate: undefined })
+    await syncUntilQuiet([phone, ipad])
+    for (const d of [ipad, phone]) {
+      expect((await d.get('lists', 'l1'))?.name, d.name).toBe('Groceries X')
+      expect(await d.get('list_items', 'li1'), d.name).not.toBeNull()
+      expect(await d.quarantine(), d.name).toEqual([])
     }
   })
 

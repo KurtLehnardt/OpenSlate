@@ -20,6 +20,7 @@ import type { Driver } from '../db/driver'
 import { KV_KEYS } from '../db/kv-keys'
 import { columnsOf, validateRow, isValidRecordName, BackupError, type BackupRow } from '../db/row-validator'
 import { endBackupJob, tryStartBackupJob } from '../backup/busy'
+import { pantryNameKey } from '../pantry-key'
 import { applyBatch, ForeignKeyCheckError, type ApplyEnv, type ApplyInput, type ApplyResult, type Fold } from './apply'
 import {
   DEFAULT_CODEC,
@@ -82,6 +83,8 @@ import {
 
 /** Records per atomic batch (4.2): CloudKit takes about 400 per request. */
 export const BATCH_SIZE = 200
+/** The largest atomic group the upload sends (Replace movers that take each other's keys): one CloudKit request. */
+export const MAX_GROUP = 400
 /** A deletion CloudKit refuses for good on this many cycles that sent it pauses the device (8.1 step 3). */
 export const REFUSED_DELETION_CYCLES = 3
 /** Records per page of the zone change feed. */
@@ -107,6 +110,8 @@ export interface SyncEngineOptions {
   emitAll?: () => void
   batchSize?: number
   pageSize?: number
+  /** The largest atomic group a Replace sends (default MAX_GROUP; tests make it small). */
+  maxGroup?: number
   /** The join's busy lock (lib/backup/busy.ts, job 'join'). */
   joinLock?: { tryStart(): boolean; end(): void }
   /** Called after a commit for each row a natural-key collision or fold deleted (tests check that no row is lost). */
@@ -167,6 +172,8 @@ interface PushItem {
   stamp: string
   /** events: exceptions after their series masters. */
   child: boolean
+  /** events: the record name of an exception's master (recurrence_parent_id). */
+  master?: string | null
 }
 
 interface PushOutcome {
@@ -174,6 +181,8 @@ interface PushOutcome {
   hadConflicts: boolean
   paused?: PauseReason
   stop?: { code: string; retryAfterSeconds?: number; paused?: PauseReason; record?: string }
+  /** A pull the push ran (after unknownItem) ended the cycle: paused, turned off or stopped. */
+  ended?: Exclude<CycleResult, { kind: 'ok' }>
 }
 
 /** A row the upload does not save: held back (with its code) or waiting for one that is. */
@@ -192,6 +201,22 @@ interface UploadRun {
   live: Map<string, boolean>
   /** Natural-key tables whose rows that hold a key wait (8.1 step 3); kept in the marker. */
   keysWait: Set<string>
+  /** Replace: natural-key tables whose lacked records and movers this run has sent (11.2 step 3). */
+  prepared: Set<string>
+  /** Replace: batches of a natural-key table's movers still to send, before the rest of the table. */
+  queue: UploadRow[][]
+  /** Replace: rows the movers part handled; the walk of their table skips them. */
+  handled: Set<string>
+}
+
+/** A row the upload walks: its table, the row, its sort key, and the atomic group it must not be split from. */
+interface UploadRow {
+  table: string
+  row: BackupRow
+  key: string
+  group?: string
+  /** Replace: a mover in a key cycle too large for one batch; it waits for the ordinary push. */
+  wait?: boolean
 }
 
 interface ForeignKeyRef {
@@ -233,6 +258,7 @@ export class SyncEngine {
   private readonly emitAll: () => void
   private readonly batchSize: number
   private readonly pageSize: number
+  private readonly maxGroup: number
   private readonly joinLock: { tryStart(): boolean; end(): void }
   private readonly onFold: (fold: Fold) => void
   private deviceIdCache: string | null = null
@@ -250,6 +276,7 @@ export class SyncEngine {
     this.emitAll = opts.emitAll ?? busEmitAll
     this.batchSize = opts.batchSize ?? BATCH_SIZE
     this.pageSize = opts.pageSize ?? PAGE_SIZE
+    this.maxGroup = opts.maxGroup ?? MAX_GROUP
     this.joinLock = opts.joinLock ?? { tryStart: () => tryStartBackupJob('join'), end: () => endBackupJob('join') }
     this.onFold = opts.onFold ?? (() => undefined)
   }
@@ -312,6 +339,7 @@ export class SyncEngine {
       const first = await this.pull(ctx)
       if (first.kind !== 'ok') return first
       const push = await this.push(ctx)
+      if (push.ended) return push.ended
       if (push.paused) return { kind: 'paused', reason: push.paused }
       let applied = first.applied
       if (push.hadConflicts) {
@@ -561,6 +589,17 @@ export class SyncEngine {
     return out
   }
 
+  /** The change tag of the record's live sync_records entry; undefined when it has none (or a tombstone). */
+  private async liveTag(name: string): Promise<string | null | undefined> {
+    const p = parseRecordName(name)
+    if (!p) return undefined
+    const r = await this.db.get<{ deleted: number; change_tag: string | null }>(
+      'SELECT deleted, change_tag FROM sync_records WHERE table_name = ? AND row_id = ?',
+      [p.table, p.rowId]
+    )
+    return r && r.deleted === 0 ? r.change_tag : undefined
+  }
+
   /** Whether this device knows the record is in the cloud (a live sync_records entry). */
   private async isLive(name: string): Promise<boolean> {
     const p = parseRecordName(name)
@@ -656,6 +695,7 @@ export class SyncEngine {
         op: { kind: 'save', name, fields, systemFields: known && known.deleted === 0 ? known.system_fields : null },
         stamp,
         child: e.table_name === 'events' && row.recurrence_parent_id !== null,
+        master: e.table_name === 'events' && row.recurrence_parent_id !== null ? recordName('events', String(row.recurrence_parent_id)) : null,
       }
       const reason = holdBackReason(name, fields)
       if (reason) {
@@ -858,8 +898,22 @@ export class SyncEngine {
         if (r.paused) return { pushed, hadConflicts, paused: r.paused }
       }
       if (res.gone.length > 0) {
-        // unknownItem on a save: the record was deleted meanwhile, a pulled deletion (8.4).
-        await this.applyTx(ctx, { mode: 'conflict', records: [], deletions: res.gone, dropUpTo: high })
+        // unknownItem on a save: the record was deleted meanwhile, a pulled deletion (8.4). It
+        // is pulled, so it arrives with what else changed since: an override a series split
+        // moved off a deleted master is moved before the deletion's cascade (8.2 step 5,
+        // #286). A deletion the feed does not carry is applied as it is, but only to the
+        // version this device had: if the pull brought a newer one (the record was created
+        // again meanwhile, a Replace), that version stands.
+        const before = new Map<string, string | null>()
+        for (const name of res.gone) {
+          const tag = await this.liveTag(name)
+          if (tag !== undefined) before.set(name, tag)
+        }
+        const pulled = await this.pull(ctx)
+        if (pulled.kind !== 'ok') return { pushed, hadConflicts, ended: pulled }
+        const gone: string[] = []
+        for (const [name, tag] of before) if ((await this.liveTag(name)) === tag) gone.push(name)
+        if (gone.length > 0) await this.applyTx(ctx, { mode: 'conflict', records: [], deletions: gone, dropUpTo: high })
       }
       // Only a save is held back. A deletion never is: its parent's deletion, sent
       // after it, would leave the child in the cloud without its parent, and the
@@ -1088,26 +1142,52 @@ export class SyncEngine {
         // overwritten or deleted; the upload waits, paused, for an app update.
         if (fetched.records.some((r) => isNewerShape(r, this.codec))) return this.recordError(ctx, 'newer_shape', undefined, 'newer_shape')
         zoneRecords = new Map(fetched.records.map((r) => [r.name, r]))
+        // The first run's token stays: a resumed Replace still pulls, once it is done, what
+        // other devices changed between its runs in rows an earlier run already saved.
         await this.db.tx(async (t) => {
           await assertEpoch(t, ctx.epoch)
-          await kvWriteJson(t, KV_KEYS.syncTokens, { zone: fetched.token, db: null })
+          if ((await readTokens(t)).zone === null) await kvWriteJson(t, KV_KEYS.syncTokens, { zone: fetched.token, db: null })
         })
       }
 
       let marker = marker0
-      const run: UploadRun = { live: new Map(), keysWait: new Set(marker0.waitTables ?? []) }
+      const run: UploadRun = { live: new Map(), keysWait: new Set(marker0.waitTables ?? []), prepared: new Set(), queue: [], handled: new Set() }
+      const waitTables = () => (run.keysWait.size > 0 ? { waitTables: [...run.keysWait] } : {})
       for (;;) {
         await heartbeat()
-        const rows = await this.nextUploadRows(marker, this.batchSize)
+        const movers = run.queue.shift()
+        if (movers) {
+          // Replace: a natural-key table's movers, before the rest of it; the cursor stays (11.2 step 3).
+          const result = await this.uploadBatch(ctx, marker, movers, zoneRecords, run, false)
+          if (result) return result
+          marker = { ...marker, ...waitTables() }
+          continue
+        }
+        let rows = await this.nextUploadRows(marker, this.batchSize)
         if (rows.length === 0) break
+        if (zoneRecords) {
+          // Replace: before a natural-key table's first row, the records of its family that
+          // this device lacks are deleted and its movers queued (11.2 step 3). The batch
+          // stops short of it, so the tables before it are sent first.
+          const i = rows.findIndex((r) => NATURAL_KEY_TABLES.has(r.table) && !run.prepared.has(r.table))
+          if (i === 0) {
+            const table = rows[0].table
+            run.prepared.add(table)
+            const stop = await this.sendReplaceDeletions(ctx, await this.lackedFamily(table, zoneRecords), zoneRecords, heartbeat)
+            if (stop) return stop
+            run.queue.push(...(await this.moverBatches(table, zoneRecords, run)))
+            continue
+          }
+          if (i > 0) rows = rows.slice(0, i)
+        }
         const result = await this.uploadBatch(ctx, marker, rows, zoneRecords, run)
         if (result) return result
         const last = rows[rows.length - 1]
-        marker = { ...marker, table: last.table, afterId: last.key, ...(run.keysWait.size > 0 ? { waitTables: [...run.keysWait] } : {}) }
+        marker = { ...marker, table: last.table, afterId: last.key, ...waitTables() }
       }
 
       if (marker0.mode === 'replace' && zoneRecords) {
-        const stop = await this.replaceDeletions(ctx, zoneRecords)
+        const stop = await this.replaceDeletions(ctx, zoneRecords, marker0.high, heartbeat)
         if (stop) return stop
       }
 
@@ -1127,9 +1207,10 @@ export class SyncEngine {
   private async uploadBatch(
     ctx: Ctx,
     marker: UploadMarker,
-    rows: readonly { table: string; row: BackupRow; key: string }[],
+    rows: readonly UploadRow[],
     zoneRecords: Map<string, RemoteRecord> | null,
-    run: UploadRun
+    run: UploadRun,
+    advance = true
   ): Promise<CycleResult | null> {
     const deviceId = await this.deviceId()
     const nowIso = this.nowIso()
@@ -1144,6 +1225,8 @@ export class SyncEngine {
       parents: string[]
       /** It holds a natural key. */
       holdsKey: boolean
+      /** The atomic group it goes in (Replace: movers that take each other's keys). */
+      group?: string
     }
     const held: NotUploaded[] = []
     /** Rows that wait for a held-back row (8.1 steps 3 and 6). */
@@ -1181,9 +1264,16 @@ export class SyncEngine {
       [...parentsByRow.values()].flat().filter((p) => !zoneRecords?.has(p)),
       run.live
     )
-    for (const { table, row } of rows) {
+    for (const { table, row, group, wait } of rows) {
       const name = recordName(table, String(row.id))
+      // Sent (or held back, or left waiting) by its table's movers part in this run.
+      if (advance && run.handled.has(name)) continue
       const r = zoneRecords?.get(name)
+      if (wait) {
+        waiting.push({ name, table, id: String(row.id), zone: r })
+        drop(name, table)
+        continue
+      }
       let stamp: string
       if (zoneRecords) {
         // Replace overwrites: the stamp outranks the record in the zone (11.2 step 3).
@@ -1213,7 +1303,7 @@ export class SyncEngine {
         drop(name, table)
         continue
       }
-      pending.push({ name, table, id: String(row.id), stamp, fields, systemFields: r?.systemFields ?? null, parents, holdsKey })
+      pending.push({ name, table, id: String(row.id), stamp, fields, systemFields: r?.systemFields ?? null, parents, holdsKey, ...(group ? { group } : {}) })
       pendingNames.add(name)
     }
     // A row of a table whose keys wait, held back after rows of it were taken into this batch.
@@ -1232,7 +1322,7 @@ export class SyncEngine {
       await this.noteInflight(ctx, pending)
       const res = await this.transport.modifyAtomic(
         ctx.zone,
-        pending.map((u) => ({ kind: 'save', name: u.name, fields: u.fields, systemFields: u.systemFields }) as BatchOp)
+        pending.map((u) => ({ kind: 'save', name: u.name, fields: u.fields, systemFields: u.systemFields, ...(u.group ? { group: u.group } : {}) }) as BatchOp)
       )
       const byName = new Map(pending.map((u) => [u.name, u]))
       for (const s of res.saved) {
@@ -1289,7 +1379,8 @@ export class SyncEngine {
     }
     for (const d of done) run.live.set(d.up.name, true)
     const last = rows[rows.length - 1]
-    const nextMarker: UploadMarker = { ...marker, table: last.table, afterId: last.key, ...(run.keysWait.size > 0 ? { waitTables: [...run.keysWait] } : {}) }
+    const waitTables = run.keysWait.size > 0 ? { waitTables: [...run.keysWait] } : {}
+    const nextMarker: UploadMarker = advance ? { ...marker, table: last.table, afterId: last.key, ...waitTables } : { ...marker, ...waitTables }
     await this.ackUpload(ctx, nextMarker, done, held, waiting)
     return null
   }
@@ -1348,22 +1439,130 @@ export class SyncEngine {
     })
   }
 
-  /**
-   * Replace, step 4: delete every Row record of the synced set that the zone
-   * has and this device does not, children first. A record of any other table
-   * (albums and media until phase 5, or a table of a newer build) is never
-   * deleted: this build cannot tell whether this device would have it.
-   */
-  private async replaceDeletions(ctx: Ctx, zoneRecords: Map<string, RemoteRecord>): Promise<CycleResult | null> {
+  /** The Row records of the synced set in `zoneRecords` whose rows this device does not have, children first. */
+  private async lackedRecords(
+    zoneRecords: Map<string, RemoteRecord>,
+    want: (table: string, name: string) => boolean
+  ): Promise<{ name: string; table: string; id: string }[]> {
     const names: { name: string; table: string; id: string }[] = []
     for (const name of zoneRecords.keys()) {
       const p = parseRecordName(name)
-      if (!p || !isSyncTable(p.table)) continue
+      if (!p || !isSyncTable(p.table) || !want(p.table, name)) continue
       if (!(await this.db.get(`SELECT 1 AS x FROM "${p.table}" WHERE id = ?`, [p.rowId]))) names.push({ name, table: p.table, id: p.rowId })
     }
-    names.sort((a, b) => tableOrder(b.table) - tableOrder(a.table))
+    return names.sort((a, b) => tableOrder(b.table) - tableOrder(a.table) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+  }
+
+  /**
+   * Replace, step 3 part 1 (#285): the records of a natural-key table's family
+   * (8.1 step 2) that this device does not have, deleted before the table's first
+   * save, so no record of a row it lacks holds a key that a row here takes. An
+   * events record that a record of a row this device has names as its master waits
+   * for step 4: that row is an override whose save may yet be held back.
+   */
+  private async lackedFamily(table: string, zoneRecords: Map<string, RemoteRecord>): Promise<{ name: string; table: string; id: string }[]> {
+    const family = new Set([table, ...(CASCADE_CHILDREN[table] ?? [])])
+    const masters = new Set<string>()
+    if (family.has('events')) {
+      for (const [name, rec] of zoneRecords) {
+        const p = parseRecordName(name)
+        if (p?.table !== 'events') continue
+        const parent = this.zoneRow(rec)?.recurrence_parent_id
+        if (parent === null || parent === undefined) continue
+        if (await this.db.get('SELECT 1 AS x FROM events WHERE id = ?', [p.rowId])) masters.add(recordName('events', String(parent)))
+      }
+    }
+    return this.lackedRecords(zoneRecords, (t, name) => family.has(t) && !masters.has(name))
+  }
+
+  /** A zone record's row as this build reads it, or null. */
+  private zoneRow(rec: RemoteRecord): Record<string, unknown> | null {
+    const decoded = readRowRecord(rec)
+    if ('error' in decoded || typeof decoded.data !== 'object' || decoded.data === null || Array.isArray(decoded.data)) return null
+    try {
+      return upgradeRow(decoded.table, decoded.data as Record<string, unknown>, decoded.shape, this.codec)
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * Replace, step 3 part 2 (#285): a natural-key table's movers, the rows whose
+   * record in the zone holds another key than the row here, in batches. A mover
+   * whose old key another mover takes goes no later than that one (dependencies
+   * first), and movers that take each other's keys (a swap, a rotation) share an
+   * atomic group, which neither these batches nor a halving split.
+   */
+  private async moverBatches(table: string, zoneRecords: Map<string, RemoteRecord>, run: UploadRun): Promise<UploadRow[][]> {
+    const nk = NATURAL_KEYS.find((k) => k.table === table)
+    if (!nk) return []
+    // The key as a receiving device sees it: pantry name keys are computed from the name (8.5).
+    const keyOf = (row: Record<string, unknown>): string | null => {
+      const values = nk.columns.map((c) => (table === 'pantry_items' && c === 'name_key' ? (typeof row.name === 'string' ? pantryNameKey(row.name) : null) : row[c]))
+      return values.some((v) => v === null || v === undefined) ? null : JSON.stringify(values)
+    }
+    const zoneKeys = new Map<string, string>()
+    const holders = new Map<string, string[]>()
+    for (const [name, rec] of zoneRecords) {
+      if (parseRecordName(name)?.table !== table) continue
+      const row = this.zoneRow(rec)
+      const key = row ? keyOf(row) : null
+      if (key === null) continue
+      zoneKeys.set(name, key)
+      holders.set(key, [...(holders.get(key) ?? []), name])
+    }
+    const movers = new Map<string, { up: UploadRow; key: string | null }>()
+    for (const r of await this.db.all<BackupRow & { _k: string }>(`SELECT *, ${uploadKey(table)} AS _k FROM "${table}" ORDER BY _k`)) {
+      const { _k, ...row } = r
+      const name = recordName(table, String(row.id))
+      const key = keyOf(row)
+      if (zoneKeys.has(name) && zoneKeys.get(name) !== key) movers.set(name, { up: { table, row: row as BackupRow, key: _k }, key })
+    }
+    if (movers.size === 0) return []
+    // A mover depends on the movers whose old key it takes. Strongly connected
+    // components come out dependencies first (Tarjan, iterative: a chain of moves
+    // can be as long as the table).
+    const deps = (name: string) => {
+      const key = movers.get(name)!.key
+      return key === null ? [] : (holders.get(key) ?? []).filter((h) => h !== name && movers.has(h))
+    }
+    const components = stronglyConnected([...movers.keys()], deps)
+    const batches: UploadRow[][] = []
+    let current: UploadRow[] = []
+    for (const component of components) {
+      // Movers that take each other's keys go in one atomic batch, larger than a batch if
+      // need be. A cycle larger than one request cannot: its rows wait like a held-back
+      // row's (the rest of the table's key-holding rows with them), and the ordinary
+      // push sends them later.
+      const wait = component.length > this.maxGroup
+      if (!wait && current.length > 0 && current.length + component.length > this.batchSize) {
+        batches.push(current)
+        current = []
+      }
+      const group = component.length > 1 && !wait ? `keys:${component[0]}` : undefined
+      for (const name of component) {
+        current.push({ ...movers.get(name)!.up, ...(group ? { group } : {}), ...(wait ? { wait } : {}) })
+        run.handled.add(name)
+      }
+    }
+    if (current.length > 0) batches.push(current)
+    return batches
+  }
+
+  /**
+   * Delete records of the zone (Replace) in atomic batches, in the order given,
+   * with tombstones; they leave `zoneRecords`. The upload's heartbeat runs between
+   * batches, so a long run of them does not look like a stopped upload (7.2 step 4).
+   */
+  private async sendReplaceDeletions(
+    ctx: Ctx,
+    names: readonly { name: string; table: string; id: string }[],
+    zoneRecords: Map<string, RemoteRecord>,
+    heartbeat: () => Promise<void>
+  ): Promise<CycleResult | null> {
     for (let i = 0; i < names.length; i += this.batchSize) {
       const batch = names.slice(i, i + this.batchSize)
+      await heartbeat()
       await this.guard(ctx)
       const res = await this.transport.modifyAtomic(
         ctx.zone,
@@ -1383,12 +1582,62 @@ export class SyncEngine {
           )
         }
       })
+      for (const n of batch) if (deleted.has(n.name)) zoneRecords.delete(n.name)
       if (!res.ok) {
         const f = res.failed[0]
         return this.recordError(ctx, f?.code ?? 'batchFailed', f?.retryAfterSeconds)
       }
     }
     return null
+  }
+
+  /**
+   * Replace, step 4: delete every Row record of the synced set that the zone
+   * has and this device does not, children first. A record of any other table
+   * (albums and media until phase 5, or a table of a newer build) is never
+   * deleted: this build cannot tell whether this device would have it.
+   *
+   * What a row held back or left waiting during the Replace may still reference
+   * in the zone is not deleted here (#285): the deletions that 8.1 step 3 keeps
+   * waiting for such a row in the cloud get a log entry 'D' instead, which the
+   * ordinary push sends once nothing keeps it waiting. The rows that count are
+   * those with a log entry above the upload's `high` and a live sync_records
+   * entry (held back, waiting, or edited during the Replace).
+   */
+  private async replaceDeletions(
+    ctx: Ctx,
+    zoneRecords: Map<string, RemoteRecord>,
+    high: number,
+    heartbeat: () => Promise<void>
+  ): Promise<CycleResult | null> {
+    const names = await this.lackedRecords(zoneRecords, () => true)
+    if (names.length === 0) return null
+    const notSentInCloud = new Set(
+      (
+        await this.db.all<{ table_name: string }>(
+          `SELECT DISTINCT c.table_name FROM change_log c
+             JOIN sync_records r ON r.table_name = c.table_name AND r.row_id = c.row_id AND r.deleted = 0
+            WHERE c.seq > ?`,
+          [high]
+        )
+      )
+        .map((r) => r.table_name)
+        .filter((t) => isSyncTable(t))
+    )
+    const keep = notSentInCloud.size > 0 ? await this.keptDeletionTables(notSentInCloud, new Set(names.map((n) => n.table))) : new Set<string>()
+    const later = names.filter((n) => keep.has(n.table))
+    if (later.length > 0) {
+      await this.db.tx(async (t) => {
+        await assertEpoch(t, ctx.epoch)
+        for (const n of later) await t.run(`INSERT INTO change_log (table_name, row_id, op) VALUES (?, ?, 'D')`, [n.table, n.id])
+      })
+    }
+    return this.sendReplaceDeletions(
+      ctx,
+      names.filter((n) => !keep.has(n.table)),
+      zoneRecords,
+      heartbeat
+    )
   }
 
   /** The end of the upload: drop the synced tables' log entries up to its high-water mark and the marker. */
@@ -1511,6 +1760,55 @@ export class SyncEngine {
 
 class JoinCancelled extends Error {}
 
+/**
+ * The strongly connected components of a graph (Tarjan's algorithm, iterative),
+ * each sorted, in an order where a component comes after every component it
+ * reaches: following `next` from a node finds what it depends on, which comes first.
+ */
+export function stronglyConnected(nodes: readonly string[], next: (node: string) => readonly string[]): string[][] {
+  const index = new Map<string, number>()
+  const low = new Map<string, number>()
+  const stack: string[] = []
+  const onStack = new Set<string>()
+  const out: string[][] = []
+  for (const root of nodes) {
+    if (index.has(root)) continue
+    const frames: { node: string; edges: readonly string[]; i: number }[] = []
+    const enter = (node: string) => {
+      index.set(node, index.size)
+      low.set(node, index.get(node)!)
+      stack.push(node)
+      onStack.add(node)
+      frames.push({ node, edges: next(node), i: 0 })
+    }
+    enter(root)
+    while (frames.length > 0) {
+      const f = frames[frames.length - 1]
+      if (f.i < f.edges.length) {
+        const w = f.edges[f.i++]
+        if (!index.has(w)) enter(w)
+        else if (onStack.has(w)) low.set(f.node, Math.min(low.get(f.node)!, index.get(w)!))
+        continue
+      }
+      frames.pop()
+      if (frames.length > 0) {
+        const parent = frames[frames.length - 1].node
+        low.set(parent, Math.min(low.get(parent)!, low.get(f.node)!))
+      }
+      if (low.get(f.node) === index.get(f.node)) {
+        const component: string[] = []
+        for (let w = stack.pop()!; ; w = stack.pop()!) {
+          onStack.delete(w)
+          component.push(w)
+          if (w === f.node) break
+        }
+        out.push(component.sort())
+      }
+    }
+  }
+  return out
+}
+
 /** A record written by a build with a newer sync shape than `codec`'s. */
 function isNewerShape(rec: RemoteRecord, codec: SyncCodec): boolean {
   return typeof rec.fields.shape === 'number' && rec.fields.shape > codec.shape
@@ -1521,9 +1819,15 @@ function isNewerShape(rec: RemoteRecord, codec: SyncCodec): boolean {
  * before their exceptions), deletions in reverse order (children first),
  * except that each natural-key table's deletions, with its cascade children's,
  * go just ahead of that table's first save, so another device never receives
- * a key's new holder without the old holder's deletion.
+ * a key's new holder without the old holder's deletion; within such a table,
+ * saves of records already in the cloud go ahead of new rows. Every pending save of
+ * an events exception, with its master's when that is pending too, goes ahead
+ * of the events deletions sent that early: a series split moves exceptions to
+ * a new master and deletes the old one, and the move must not reach another
+ * device after the deletion, whose cascade would remove the exception (#286).
+ * Masters and exceptions never hold a natural key (events_meal_single).
  */
-export function orderForPush<T extends { table: string; id: string; op: BatchOp; child: boolean }>(items: readonly T[]): T[] {
+export function orderForPush<T extends { table: string; id: string; op: BatchOp; child: boolean; master?: string | null }>(items: readonly T[]): T[] {
   const byId = (a: T, b: T) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   const saves = items
     .filter((i) => i.op.kind === 'save')
@@ -1532,20 +1836,38 @@ export function orderForPush<T extends { table: string; id: string; op: BatchOp;
     .filter((i) => i.op.kind === 'delete')
     .sort((a, b) => tableOrder(b.table) - tableOrder(a.table) || byId(a, b))
   const moved = new Set<T>()
+  const sent = new Set<T>()
   const out: T[] = []
   for (const table of SYNC_TABLES) {
-    const tableSaves = saves.filter((s) => s.table === table)
-    if (tableSaves.length === 0) continue
+    if (!saves.some((s) => s.table === table && !sent.has(s))) continue
     if (NATURAL_KEY_TABLES.has(table)) {
       const family = new Set([table, ...(CASCADE_CHILDREN[table] ?? [])])
-      for (const d of deletes) {
-        if (!moved.has(d) && family.has(d.table)) {
-          out.push(d)
-          moved.add(d)
+      const early = deletes.filter((d) => !moved.has(d) && family.has(d.table))
+      if (early.some((d) => d.table === 'events')) {
+        // Moves before deletions: the exceptions and their pending masters, masters first.
+        const masters = new Set(saves.filter((s) => s.child && !sent.has(s)).map((s) => s.master))
+        for (const s of saves) {
+          if (s.table !== 'events' || sent.has(s) || !(s.child || masters.has(s.op.name))) continue
+          out.push(s)
+          sent.add(s)
         }
       }
+      for (const d of early) {
+        out.push(d)
+        moved.add(d)
+      }
     }
-    out.push(...tableSaves)
+    // In a natural-key table, the saves of records already in the cloud (a row moving off its
+    // key) go ahead of new rows (which may take that key), masters still ahead of exceptions:
+    // across a batch boundary another device would otherwise fold the new row with the old
+    // version of the moved one (8.1 step 2).
+    const inCloud = (s: T) => Number(s.op.kind === 'save' && s.op.systemFields !== null)
+    const rest = saves.filter((s) => s.table === table && !sent.has(s))
+    if (NATURAL_KEY_TABLES.has(table)) rest.sort((a, b) => Number(a.child) - Number(b.child) || inCloud(b) - inCloud(a))
+    for (const s of rest) {
+      out.push(s)
+      sent.add(s)
+    }
   }
   for (const d of deletes) if (!moved.has(d)) out.push(d)
   return out
