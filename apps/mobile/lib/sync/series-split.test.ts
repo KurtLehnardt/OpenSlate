@@ -721,6 +721,63 @@ describe('a held-back series master keeps back only the override saves it may co
       })
     }
   }
+
+  // #314: a split that keeps the old series S (no events deletion in the push) while another
+  // series T is edited, CloudKit refusing T's save for good. S's end, T, the new master N and
+  // the move go as one group, so S's end never lands in a batch or half ahead of T's refusal,
+  // which then holds back N and the move (the old series ending at the cut without the new one).
+  for (const how of ['one record per batch', 'halved after limitExceeded'] as const) {
+    it(`a split that keeps the old series while another series' save is refused for good, ${how}: the old series' end, the other series, the new master and the move go as one group, so no device sees the old series end without the new one (#314)`, async () => {
+      const ck = new FakeCloudKit()
+      const { ipad, phone, zone } = await seriesPair(ck, how === 'one record per batch' ? { phone: { engine: { batchSize: 1 } } } : {})
+      await phone.insert('events', { id: 'T', household_id: 'h1', title: 'Piano', start_time: '2026-12-03T17:00:00', end_time: '2026-12-03T18:00:00', recurrence_rule: 'FREQ=WEEKLY' })
+      expect((await phone.sync()).kind).toBe('ok')
+      expect((await ipad.sync()).kind).toBe('ok')
+      phone.tick(60_000)
+      await phone.insert('events', { id: 'N', household_id: 'h1', title: 'Soccer', start_time: '2026-12-09T17:00:00', end_time: '2026-12-09T18:00:00', recurrence_rule: 'FREQ=WEEKLY' })
+      await phone.update('events', 'O', { recurrence_parent_id: 'N' })
+      await phone.update('events', 'S', { recurrence_rule: 'FREQ=WEEKLY;UNTIL=20261208T235959Z' })
+      await phone.update('events', 'T', { title: 'Piano (new teacher)' })
+      if (how === 'halved after limitExceeded') {
+        // Three lists ahead of the events: without the group, the first half (l1, l2, l3, S) carries S's end and saves.
+        for (const id of ['l1x', 'l2x', 'l3x']) await phone.insert('lists', { id, household_id: 'h1', name: `List ${id}` })
+        ck.itemLimit = 4
+      }
+      ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: 'events:T', op: 'save', user: 'parent2', times: 1_000_000 })
+      const from = ck.calls.length
+      for (let i = 0; i < 3; i++) {
+        phone.tick(60_000)
+        await phone.sync()
+      }
+      const cloud = ck.rows(zone) as Record<string, { recurrence_rule?: string; recurrence_parent_id?: string }>
+      expect(cloud['events:S'].recurrence_rule).toBe('FREQ=WEEKLY')
+      expect(cloud['events:O'].recurrence_parent_id).toBe('S')
+      expect(ck.rowNames(zone)).not.toContain('events:N')
+      if (how === 'halved after limitExceeded') expect(ck.rowNames(zone)).toContain('lists:l3x')
+      expect(await heldBack(phone)).toEqual(['events:T'])
+      expect(await status(phone)).toMatchObject({ heldBack: 1, savesWaiting: 3 })
+      ck.itemLimit = 400
+      expect((await ipad.sync()).kind).toBe('ok')
+      expect(await events(ipad)).toEqual(['O<S', 'S<-', 'T<-'])
+      expect((await ipad.get('events', 'S'))?.recurrence_rule).toBe('FREQ=WEEKLY')
+      expect(sentNames(ck, 'parent2', from)[0]).toEqual(
+        how === 'one record per batch' ? ['events:S', 'events:T', 'events:N', 'events:O'] : ['lists:l1x', 'lists:l2x', 'lists:l3x', 'events:S', 'events:T', 'events:N', 'events:O']
+      )
+      expect(ck.calls.slice(from).find((c) => c.method === 'modifyAtomic' && c.user === 'parent2')?.groups).toEqual(['moves'])
+      // Once T goes (edited again), the split goes whole.
+      ck.clearInjections()
+      phone.tick(60_000)
+      await phone.update('events', 'T', { title: 'Piano (Ms. Lee)' })
+      await syncUntilQuiet([phone, ipad])
+      await syncUntilQuiet([ipad, phone])
+      for (const d of [ipad, phone]) {
+        expect(await events(d), d.name).toEqual(['N<-', 'O<N', 'S<-', 'T<-'])
+        expect((await d.get('events', 'S'))?.recurrence_rule, d.name).toBe('FREQ=WEEKLY;UNTIL=20261208T235959Z')
+        expect((await d.get('events', 'T'))?.title, d.name).toBe('Piano (Ms. Lee)')
+      }
+      expect(await phone.changeLog()).toEqual([])
+    })
+  }
 })
 
 describe('a push conflict pulled first, the pull bringing a newer state of the record (#288, round 1)', () => {
