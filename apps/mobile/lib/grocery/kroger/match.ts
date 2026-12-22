@@ -3,6 +3,7 @@
  * a list item. Kroger's terms forbid changing product data, so nothing about a product is edited
  * here: values are copied as returned and the ranking only chooses and orders products.
  */
+import { parseIngredientLine } from '@skylite/shared'
 import { safeImageUrl } from './image-url'
 
 export interface KrogerPrice {
@@ -91,9 +92,31 @@ export function parseProducts(body: unknown): KrogerProduct[] {
 export const MAX_SEARCH_WORDS = 8
 export const MIN_SEARCH_CHARS = 3
 
+/**
+ * The item's core name: "1 cup milk" is "milk", "3 cloves garlic, minced" is "garlic". The amount and
+ * unit come off through the shared ingredient parser, but only when it found both; a plain list item
+ * ("milk, 2%", "yogurt (greek)", "7 Up") is the shopper's product choice and goes out as typed. Falls
+ * back to the original text when nothing useful is left.
+ */
+const SIZE_UNITS = new Set(['l', 'ml', 'liter', 'litre', 'gallon', 'quart', 'pack', 'package'])
+// "4 C batteries": a single capital letter after the amount is a product size, not a cup.
+const CAPITAL_UNIT = /^[\d\s./\u00bc-\u00be\u2150-\u215e-]+\s[A-Z]\s+\S/u
+
+export function coreName(itemText: string): string {
+  const original = itemText.trim()
+  const parsed = parseIngredientLine(original)
+  if (parsed.quantity === null || parsed.unit === null) return original
+  // Size and package units describe the product ("2 liter Coke", "24 pack water"), so keep them.
+  if (SIZE_UNITS.has(parsed.unit) || CAPITAL_UNIT.test(original)) return original
+  const core = parsed.item.trim()
+  // Nothing left, a bare number, or too short to search: send what was typed.
+  if (core.length < MIN_SEARCH_CHARS || /^[\d\s.,/\u00bc-\u00be\u2150-\u215e-]+$/u.test(core)) return original
+  return core
+}
+
 /** The words sent to Kroger for a list item, or null when the item is too short to search. Kroger allows at most 8 words. */
 export function searchTermFor(itemText: string): string | null {
-  const words = itemText
+  const words = coreName(itemText)
     .replace(/[^\p{L}\p{N}%&'.-]+/gu, ' ')
     .trim()
     .split(/\s+/)
@@ -115,15 +138,22 @@ function wordMatches(itemWord: string, haystack: Set<string>): boolean {
   return false
 }
 
+/** Words that mark a different kind of product (candy, chocolate) when the item itself does not ask for them. */
+const OFF_CATEGORY_WORDS = ['candy', 'candies', 'chocolate']
+
 export const TOP_MATCHES = 3
 
 /**
- * The best three for an item: most of the item's words in the description or brand first, then
- * products Kroger does not mark temporarily out of stock, then products with a price, then
- * Kroger's own order. Products with the same upc appear once.
+ * The best three for an item: most of the item's words in the description or brand (plurals count)
+ * first, then fewer unrelated category words (candy, chocolate) the item did not ask for, then
+ * products Kroger does not mark temporarily out of stock, then products with a price, then Kroger's
+ * own order. Products with the same upc appear once.
  */
 export function rankProducts(itemText: string, products: readonly KrogerProduct[]): KrogerProduct[] {
-  const itemWords = words(itemText)
+  const itemWords = words(coreName(itemText))
+  const squash = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+  const itemKey = squash(coreName(itemText))
+  const asked = (w: string) => itemWords.some((iw) => iw === w || wordMatches(iw, new Set([w])) || wordMatches(w, new Set([iw])))
   const seen = new Set<string>()
   const scored = products
     .filter((p) => {
@@ -133,15 +163,21 @@ export function rankProducts(itemText: string, products: readonly KrogerProduct[
     })
     .map((p, index) => {
       const hay = new Set(words(`${p.description} ${p.brand ?? ''}`))
+      const brandWords = new Set(words(p.brand ?? ''))
+      const hits = itemWords.filter((w) => wordMatches(w, hay)).length
       return {
         p,
         index,
-        hits: itemWords.filter((w) => wordMatches(w, hay)).length,
+        hits,
+        // A product named for the brand the shopper typed ("Hershey's", "Snickers") is the thing asked for.
+        off: (() => { const named = [...brandWords].filter((b) => b.length > 2); const bk = squash(p.brand ?? ''); return (named.length > 0 && named.every(asked)) || (bk.length >= 3 && (itemKey === bk || itemKey === `${bk}s`)) })()
+          ? 0
+          : OFF_CATEGORY_WORDS.filter((w) => hay.has(w) && !asked(w)).length,
         available: p.stockLevel === 'TEMPORARILY_OUT_OF_STOCK' ? 0 : 1,
         priced: p.price && (p.price.regular !== null || p.price.promo !== null) ? 1 : 0,
       }
     })
-  scored.sort((a, b) => b.hits - a.hits || b.available - a.available || b.priced - a.priced || a.index - b.index)
+  scored.sort((a, b) => b.hits - a.hits || a.off - b.off || b.available - a.available || b.priced - a.priced || a.index - b.index)
   return scored.slice(0, TOP_MATCHES).map((s) => s.p)
 }
 
