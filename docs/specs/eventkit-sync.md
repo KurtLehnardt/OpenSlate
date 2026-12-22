@@ -82,10 +82,10 @@ Settings, Calendars explains what is read and asks for full calendar access thro
 
 ### R5. Create
 
-- R5.1 The event form has a "Calendar" field with the choices "OpenSlate (this iPad)" and every selected calendar that allows modifications. The default is "OpenSlate (this iPad)", or the default calendar the user chose in Settings.
+- R5.1 The event form has a "Calendar" field with the choices "OpenSlate (this device)" and every selected calendar that allows modifications. The default is "OpenSlate (this device)", or the default calendar the user chose in Settings.
 - R5.2 Saving with a device calendar creates the event in EventKit in that calendar with the title, start, end, all-day flag, location, notes, a repeat rule and a reminder, and the event then appears in the views.
 - R5.3 With a device calendar chosen, the form hides the member picker and the colour picker, because a device event takes its members and colour from its calendar. It says so in one line.
-- R5.4 Saving with "OpenSlate (this iPad)" behaves exactly as it does today.
+- R5.4 Saving with "OpenSlate (this device)" behaves exactly as it does today.
 - R5.5 Repeat presets and the custom repeat that the form already offers are converted to an EventKit recurrence rule. A rule that EventKit cannot express is refused with a clear message before anything is written.
 - R5.6 If EventKit rejects the write, the form stays open with the error shown and nothing is lost.
 
@@ -238,7 +238,7 @@ Needs a native rebuild (`expo-calendar` is a native module, patched by `patches/
 9e. Create an event that starts at 14:52 and ends at 15:52 in Calendar.app, and another at 23:58 to 00:28. Edit only the title of each in OpenSlate: the start and end times and the day stay exactly as they were. Do the same for a weekly event at 14:52 with "All future events": no occurrence moves. Then change a time: the new time is saved.
 9f. Change the Repeat of a repeating event with "This event only": OpenSlate refuses and asks for "All future events". An invitation that someone else organizes shows as read only (no Edit button).
 11. Change an event in the system Calendar app, return to OpenSlate: it updates on return. Leave OpenSlate on the Calendar tab, change an event on another device and wait up to 5 minutes: it updates.
-12. Settings, Calendars, "New events go to": choose a calendar. A new event's form defaults to it. Choose "OpenSlate (this iPad)" to go back.
+12. Settings, Calendars, "New events go to": choose a calendar. A new event's form defaults to it. Choose "OpenSlate (this device)" to go back.
 13. Back up, erase, restore (or restore on another iPad): the selection, mapping and default come back for calendars that exist and nothing crashes for those that do not.
 14. Turn Calendars off for OpenSlate in iPad Settings, return: device events disappear, OpenSlate events stay, no error.
 15. VoiceOver: a device event reads its title, time and source calendar. Every control in Settings, Calendars can be reached and has a role and state.

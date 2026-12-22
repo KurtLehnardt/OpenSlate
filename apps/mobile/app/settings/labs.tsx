@@ -80,7 +80,7 @@ export default function LabsSettingsScreen() {
       {!krogerSupported(Platform.OS) ? (
         <View style={styles.section}>
           <Text style={styles.label}>Kroger grocery cart</Text>
-          <Text style={styles.hint}>This Labs feature is available on iOS only.</Text>
+          <Text style={styles.hint}>This Labs feature is available on iPad and iPhone only.</Text>
         </View>
       ) : (
       <View style={styles.section}>

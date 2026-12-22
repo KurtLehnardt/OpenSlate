@@ -148,7 +148,7 @@ export default function DataSettingsScreen() {
 
   const handleBackup = async () => {
     if (Platform.OS !== 'ios') {
-      Alert.alert('Not available', 'Backups can only be shared from iOS for now.')
+      Alert.alert('Not available', 'Backups can only be shared from iPad or iPhone for now.')
       return
     }
     setBusy('backup')

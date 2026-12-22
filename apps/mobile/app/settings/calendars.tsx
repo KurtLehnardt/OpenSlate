@@ -161,7 +161,7 @@ export default function CalendarSettingsScreen() {
         <>
           {groups.length === 0 ? (
             <View style={styles.section}>
-              <Text style={styles.body}>There are no calendars on this device yet. Add an account in your device's Settings, then come back.</Text>
+              <Text style={styles.body}>There are no calendars on this device yet. Add an account in the Settings app, then come back.</Text>
             </View>
           ) : null}
           {groups.map((g) => (

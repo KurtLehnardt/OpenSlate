@@ -74,6 +74,7 @@ describe('copy and counts', () => {
     expect(PHOTOS_BACKUP_NOTE).toContain('Include photos')
     expect(PHOTOS_BACKUP_NOTE).toContain('30 days')
     expect(photoDeleteMessage(1).message).toContain('cannot be recovered from a backup')
+    expect(photoDeleteMessage(1).message).toContain('does not touch your Photos library or iCloud Photos')
     expect(photoDeleteMessage(3).title).toBe('Delete 3 photos?')
   })
   it('labels counts', () => {

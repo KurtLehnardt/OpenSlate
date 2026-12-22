@@ -77,7 +77,7 @@ export function planAlbumDelete(title: string, mediaCount: number): AlbumDeleteP
     title: `Delete "${title}"?`,
     message:
       `It has ${photoCountLabel(mediaCount)}. Keep them and they move to All photos, ` +
-      'or delete them too. Deleted photos are removed from this device and cannot be recovered from a backup.',
+      'or delete them too. Deleted photos are removed from this device and cannot be recovered from a backup. This does not touch your Photos library or iCloud Photos.',
     choices: [
       { key: 'cancel', label: 'Cancel' },
       { key: 'keep', label: 'Keep photos' },
@@ -92,7 +92,7 @@ export function photoDeleteMessage(count: number, kind: 'photo' | 'video' = 'pho
   const what = count === 1 ? `this ${one}` : `these ${count} photos`
   return {
     title: count === 1 ? `Delete this ${one}?` : `Delete ${count} photos?`,
-    message: `${count === 1 ? 'It is' : 'They are'} removed from this device and cannot be recovered from a backup. Deleting ${what} does not touch your Photos library or iCloud.`,
+    message: `${count === 1 ? 'It is' : 'They are'} removed from this device and cannot be recovered from a backup. Deleting ${what} does not touch your Photos library or iCloud Photos.`,
   }
 }
 

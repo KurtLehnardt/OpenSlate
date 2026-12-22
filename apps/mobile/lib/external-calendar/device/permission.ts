@@ -56,7 +56,7 @@ export function describeAccess(access: CalendarAccess): AccessCopy {
       }
     case 'undetermined':
       return {
-        title: 'Show your device calendars',
+        title: 'Show your calendars',
         body:
           'OpenSlate can show events from the calendars on this device, such as iCloud, Google, Outlook and Exchange, ' +
           'and save new events to them. Events are read from and written to the device itself. Nothing is sent to OpenSlate ' +
