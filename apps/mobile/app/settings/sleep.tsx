@@ -7,11 +7,11 @@ import { useSleepSettings } from '../../hooks/useSleepSettings'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { requireAdminAccess } from '../../lib/pin-guard'
-import { SLEEP_HINT_TEXT, SLEEP_MINUTE_STEPS, WEEKDAY_LABELS, describeSleepWindow, setTimeOfDay, splitTimeOfDay, toggleWeekday } from '../../lib/screensaver/sleep-form'
+import { SLEEP_HINT_TEXT, WEEKDAY_LABELS, describeSleepWindow, toggleWeekday } from '../../lib/screensaver/sleep-form'
 import type { SleepPatch } from '../../lib/screensaver/sleep-persist'
+import { TimeSelect } from '../../components/ui/TimeSelect'
 import { useAppTheme, type Palette } from '../../theme'
 
-const HOURS = Array.from({ length: 24 }, (_, h) => h)
 const WEEKDAY_ORDER = [0, 1, 2, 3, 4, 5, 6]
 
 /**
@@ -27,8 +27,9 @@ export default function SleepSettingsScreen() {
   const contentStyle = useContentStyle('form')
   const { household } = useHousehold()
   const { settings, loading, update } = useSleepSettings()
-  const { formatHour: hourLabel, formatHHmm } = useTimeFormat()
+  const { formatHHmm } = useTimeFormat()
   const [saving, setSaving] = useState(false)
+  const [openPicker, setOpenPicker] = useState<'bedtime' | 'wakeTime' | null>(null)
 
   const change = useCallback(
     async (patch: SleepPatch) => {
@@ -62,26 +63,20 @@ export default function SleepSettingsScreen() {
     </TouchableOpacity>
   )
 
-  const timePicker = (title: string, field: 'bedtime' | 'wakeTime') => {
-    const { hour, minute } = splitTimeOfDay(settings[field])
-    return (
-      <>
-        <Text style={[styles.sectionTitle, styles.spaced]}>{title}</Text>
-        <Text style={styles.subLabel}>Hour</Text>
-        <View style={styles.chipRow} accessibilityRole="radiogroup">
-          {HOURS.map((h) =>
-            chip(hourLabel(h), hour === h, () => void change((cur) => ({ [field]: setTimeOfDay(cur[field], { hour: h }) })), `${field}-h-${h}`, `${title} hour`)
-          )}
-        </View>
-        <Text style={[styles.subLabel, styles.spaced]}>Minutes</Text>
-        <View style={styles.chipRow} accessibilityRole="radiogroup">
-          {SLEEP_MINUTE_STEPS.map((m) =>
-            chip(`:${String(m).padStart(2, '0')}`, minute === m, () => void change((cur) => ({ [field]: setTimeOfDay(cur[field], { minute: m }) })), `${field}-m-${m}`, `${title} minutes`)
-          )}
-        </View>
-      </>
-    )
-  }
+  const timePicker = (title: string, field: 'bedtime' | 'wakeTime') => (
+    <View style={styles.spaced}>
+      <TimeSelect
+        label={title}
+        value={settings[field]}
+        onChange={(v) => {
+          setOpenPicker(null)
+          if (v !== settings[field]) void change({ [field]: v })
+        }}
+        open={openPicker === field}
+        onToggle={() => setOpenPicker(openPicker === field ? null : field)}
+      />
+    </View>
+  )
 
   const summary = describeSleepWindow(settings, formatHHmm)
 
@@ -159,7 +154,6 @@ const makeStyles = (colors: Palette) =>
     row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44, gap: 12 },
     rowText: { flex: 1 },
     label: { fontSize: 16, fontWeight: '500', color: colors.textPrimary },
-    subLabel: { fontSize: 13, color: colors.textSecondary, marginBottom: 8 },
     hint: { fontSize: 13, color: colors.textSecondary, marginTop: 6 },
     chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
     chip: {

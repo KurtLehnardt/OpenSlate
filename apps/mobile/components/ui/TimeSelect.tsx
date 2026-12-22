@@ -25,8 +25,9 @@ const ROW_HEIGHT = MIN_TAP_TARGET;
 
 /**
  * A time field: a button showing the time that opens a list of five-minute
- * steps, the same picker the event form uses (lib/dates timeOptions5Min, no
- * native module). The list opens scrolled to the chosen time.
+ * steps (or whole hours with `wholeHours`), the same picker the event form
+ * uses (lib/dates timeOptions5Min, no native module). The list opens scrolled
+ * to the chosen time. `isOptionDisabled` dims times that cannot be picked.
  */
 export function TimeSelect({ label, value, onChange, open, onToggle, disabled, wholeHours, isOptionDisabled, disabledOptionHint }: Props) {
   const { accent, colors } = useAppTheme();
@@ -63,7 +64,7 @@ export function TimeSelect({ label, value, onChange, open, onToggle, disabled, w
             return (
               <TouchableOpacity
                 key={interval.value}
-                style={[styles.option, selected && { backgroundColor: colors.primaryLight }, blocked && styles.disabled]}
+                style={[styles.option, selected && { backgroundColor: colors.primaryLight }, blocked && styles.optionDisabled]}
                 onPress={() => onChange(interval.value)}
                 disabled={blocked}
                 accessibilityHint={blocked ? disabledOptionHint : undefined}
@@ -85,7 +86,7 @@ const makeStyles = (colors: Palette) =>
   StyleSheet.create({
     field: { marginBottom: 8 },
     row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: MIN_TAP_TARGET, gap: 12 },
-    label: { fontSize: 16, fontWeight: '500', color: colors.textPrimary },
+    label: { flexShrink: 1, fontSize: 16, fontWeight: '500', color: colors.textPrimary },
     button: {
       minHeight: MIN_TAP_TARGET,
       minWidth: 110,
@@ -98,7 +99,8 @@ const makeStyles = (colors: Palette) =>
       alignItems: 'center',
     },
     buttonText: { fontSize: 15, color: colors.textPrimary },
-    disabled: { opacity: 0.4 },
+    disabled: { opacity: 0.6 },
+    optionDisabled: { opacity: 0.4 },
     list: { maxHeight: ROW_HEIGHT * 4, borderWidth: 1, borderColor: colors.border, borderRadius: 8 },
     option: {
       minHeight: ROW_HEIGHT,

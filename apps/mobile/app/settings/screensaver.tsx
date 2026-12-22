@@ -27,6 +27,8 @@ const HOURS_MODE_ORDER: HoursMode[] = ['always', 'night', 'custom']
 const SOURCE_LABELS: Record<ScreensaverSource, string> = { clock: 'Clock and date', photos: 'Photos with clock' }
 const SOURCE_ORDER: ScreensaverSource[] = ['clock', 'photos']
 
+const DIFFER_HINT = 'Start and end must differ, so the hour chosen for one is unavailable for the other.'
+
 /**
  * Screensaver settings (device-level, kv). An admin area (issue #96): with a
  * parental PIN set, entering asks for it unless the unlock window is open
@@ -41,7 +43,8 @@ export default function ScreensaverSettingsScreen() {
   const contentStyle = useContentStyle('form')
   const { household } = useHousehold()
   const { settings, loading, update } = useScreensaverSettings()
-  const { formatHour: hourLabel } = useTimeFormat()
+  const { formatHour: hourLabel, formatHHmm } = useTimeFormat()
+  const timeLabel = (h: number) => formatHHmm(hourToHHmm(h))
   const HOURS_MODE_LABELS: Record<HoursMode, string> = {
     always: 'Any time',
     night: `Night only (${hourLabel(NIGHT_WINDOW.fromHour)} to ${hourLabel(NIGHT_WINDOW.toHour)})`,
@@ -66,6 +69,16 @@ export default function ScreensaverSettingsScreen() {
     [update]
   )
 
+  const pickHour = useCallback(
+    (field: 'fromHour' | 'toHour', value: string) => {
+      setOpenPicker(null)
+      const hour = hhmmToHour(value)
+      if (hour === null || hour === settings[field]) return
+      void change({ [field]: hour })
+    },
+    [change, settings]
+  )
+
   const showPreview = useCallback(() => {
     // The overlay is drawn over this screen; a touch on it dismisses it.
     preview()
@@ -73,16 +86,15 @@ export default function ScreensaverSettingsScreen() {
 
   if (!allowed || loading) return <View style={styles.container} />
 
-  const chip = (label: string, selected: boolean, onPress: () => void, key: string, hint?: string, disabled = false) => (
+  const chip = (label: string, selected: boolean, onPress: () => void, key: string, hint?: string) => (
     <TouchableOpacity
       key={key}
-      style={[styles.chip, selected && { backgroundColor: accent }, disabled && styles.chipDisabled]}
+      style={[styles.chip, selected && { backgroundColor: accent }]}
       onPress={onPress}
-      disabled={disabled}
       accessibilityRole="radio"
       accessibilityLabel={label}
-      accessibilityHint={disabled ? 'Not available: From and Until must differ' : hint}
-      accessibilityState={{ selected, disabled }}
+      accessibilityHint={hint}
+      accessibilityState={{ selected }}
     >
       <Text style={[styles.chipText, selected && { color: colors.textOnAccent }]}>{label}</Text>
     </TouchableOpacity>
@@ -117,7 +129,7 @@ export default function ScreensaverSettingsScreen() {
         <Text style={[styles.sectionTitle, styles.spaced]}>Allowed hours</Text>
         <View style={styles.chipRow} accessibilityRole="radiogroup">
           {HOURS_MODE_ORDER.map((mode) =>
-            chip(HOURS_MODE_LABELS[mode], settings.hoursMode === mode, () => void change({ hoursMode: mode }), mode)
+            chip(HOURS_MODE_LABELS[mode], settings.hoursMode === mode, () => { setOpenPicker(null); void change({ hoursMode: mode }) }, mode)
           )}
         </View>
         <Text style={styles.hint}>
@@ -130,38 +142,30 @@ export default function ScreensaverSettingsScreen() {
               <TimeSelect
                 label="Screensaver starts"
                 value={hourToHHmm(settings.fromHour)}
-                onChange={(v) => {
-                  setOpenPicker(null)
-                  void change({ fromHour: hhmmToHour(v) })
-                }}
+                onChange={(v) => pickHour('fromHour', v)}
                 open={openPicker === 'from'}
                 onToggle={() => setOpenPicker(openPicker === 'from' ? null : 'from')}
-                disabled={saving}
                 wholeHours
                 isOptionDisabled={(v) => hhmmToHour(v) === settings.toHour}
-                disabledOptionHint="Not available: starts and ends must differ"
+                disabledOptionHint={DIFFER_HINT}
               />
               <TimeSelect
                 label="Screensaver ends"
                 value={hourToHHmm(settings.toHour)}
-                onChange={(v) => {
-                  setOpenPicker(null)
-                  void change({ toHour: hhmmToHour(v) })
-                }}
+                onChange={(v) => pickHour('toHour', v)}
                 open={openPicker === 'to'}
                 onToggle={() => setOpenPicker(openPicker === 'to' ? null : 'to')}
-                disabled={saving}
                 wholeHours
                 isOptionDisabled={(v) => hhmmToHour(v) === settings.fromHour}
-                disabledOptionHint="Not available: starts and ends must differ"
+                disabledOptionHint={DIFFER_HINT}
               />
             </View>
             <Text style={styles.hint}>
               {settings.fromHour > settings.toHour
-                ? `Runs overnight, from ${hourLabel(settings.fromHour)} to ${hourLabel(settings.toHour)} the next day.`
-                : `Runs from ${hourLabel(settings.fromHour)} to ${hourLabel(settings.toHour)}.`}
+                ? `Runs overnight, from ${timeLabel(settings.fromHour)} to ${timeLabel(settings.toHour)} the next day.`
+                : `Runs from ${timeLabel(settings.fromHour)} to ${timeLabel(settings.toHour)}.`}
             </Text>
-            <Text style={styles.hint}>Start and end must differ, so the hour chosen for one is unavailable for the other.</Text>
+            <Text style={styles.hint}>{DIFFER_HINT}</Text>
           </>
         )}
 
@@ -213,7 +217,6 @@ const makeStyles = (colors: Palette) =>
     row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 44, gap: 12 },
     rowText: { flex: 1 },
     label: { fontSize: 16, fontWeight: '500', color: colors.textPrimary },
-    subLabel: { fontSize: 13, color: colors.textSecondary, marginBottom: 8 },
     hint: { fontSize: 13, color: colors.textSecondary, marginTop: 6 },
     chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
     chip: {
@@ -224,7 +227,6 @@ const makeStyles = (colors: Palette) =>
       minHeight: 44,
       justifyContent: 'center',
     },
-    chipDisabled: { opacity: 0.35 },
     chipText: { fontSize: 14, fontWeight: '600', color: colors.textSecondary },
     button: { minHeight: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
     buttonText: { fontSize: 16, fontWeight: '700' },

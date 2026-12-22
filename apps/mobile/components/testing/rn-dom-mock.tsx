@@ -24,7 +24,10 @@ function host(tag: string, role?: string) {
     if (props.accessibilityHint !== undefined) dom['data-hint'] = props.accessibilityHint
     if (props.accessibilityRole !== undefined) dom.role = props.accessibilityRole
     else if (role) dom.role = role
-    if (typeof props.onPress === 'function') dom.onClick = props.onPress
+    if (props.disabled === true) dom['aria-disabled'] = 'true'
+    else if (typeof props.accessibilityState === 'object' && props.accessibilityState && (props.accessibilityState as { disabled?: boolean }).disabled)
+      dom['aria-disabled'] = 'true'
+    if (typeof props.onPress === 'function' && props.disabled !== true) dom.onClick = props.onPress
     if (typeof props.onTouchEnd === 'function') dom.onTouchEnd = props.onTouchEnd
     if (props.visible !== undefined) dom['data-visible'] = String(props.visible)
     for (const k of Object.keys(props)) if (handlerName(k) && k.startsWith('onTouch') && k !== 'onTouchEnd') dom[k] = props[k]
@@ -64,6 +67,7 @@ const Modal = ({ children, visible = true }: Props) => (visible === false ? null
 export const reactNativeMock = {
   View: host('div'),
   Text: host('span'),
+  ScrollView: host('div'),
   Pressable: host('div', 'button'),
   TouchableOpacity: host('div', 'button'),
   Modal,

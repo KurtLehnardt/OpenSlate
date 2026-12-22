@@ -10,6 +10,8 @@
  * not discard the others (the same rule the web parseSettings follows).
  */
 
+import { parseHHmm, toHHmm } from './sleep-window'
+
 /** Idle timeout choices, in minutes (the same list as the web form, without "Never": use Enable). */
 export const IDLE_MINUTES_OPTIONS = [1, 2, 5, 10, 15, 30] as const
 
@@ -58,13 +60,13 @@ export interface ScreensaverSettings {
 
 /** An hour (0-23) as the 'HH:mm' value the time picker uses. Stored settings stay whole hours. */
 export function hourToHHmm(hour: number): string {
-  return `${String(hour).padStart(2, '0')}:00`
+  return toHHmm(hour * 60)
 }
 
-/** The hour (0-23) of an 'HH:mm' picker value; the minutes are dropped (the picker offers whole hours only). */
-export function hhmmToHour(value: string): number {
-  const h = Number.parseInt(value.slice(0, 2), 10)
-  return Number.isInteger(h) && h >= 0 && h <= 23 ? h : 0
+/** The hour (0-23) of an 'HH:mm' picker value (minutes dropped: the picker offers whole hours), or null when it is not a time. */
+export function hhmmToHour(value: string): number | null {
+  const total = parseHHmm(value)
+  return total === null ? null : Math.floor(total / 60)
 }
 
 /** The 'night' preset: from 21:00 to 06:00. */
