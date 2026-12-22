@@ -87,7 +87,7 @@ export function cartStoreNote(banner: string, domain: string): string {
 }
 
 /** Shown instead of the note when the saved store has no banner yet and could not be looked up. */
-export const CHOOSE_STORE_AGAIN_HINT = "To open your store's own site, choose your store again in Settings > Grocery store."
+export const CHOOSE_STORE_AGAIN_HINT = "To open your store's own site, choose your store again in More > Tasks & meals > Grocery store."
 
-/** Where the user registers their own Kroger app (shown as a link in Settings > Grocery store). */
+/** Where the user registers their own Kroger app (shown as a link in More > Tasks & meals > Grocery store). */
 export const KROGER_DEVELOPER_URL = 'https://developer.kroger.com'

@@ -52,9 +52,9 @@ absent from the copy**:
 
 | Not claimed | Where it actually lives |
 |---|---|
-| Photo slideshow and screensaver photos | web only. The app has a Photos screen (More > Photos: albums and adding photos with the iOS photo picker), which the listing copy does not claim yet |
+| Photo slideshow and screensaver photos | web only. The app has a Photos screen (More > Display > Photos: albums and adding photos with the iOS photo picker), which the listing copy does not claim yet |
 | Weather | web only — no weather code in `apps/mobile` |
-| Google Calendar / Outlook / ICS sync **setup** on the web | web only. The app separately shows and edits the calendars already on the device (More > Calendars, EventKit), and the listing copy claims that |
+| Google Calendar / Outlook / ICS sync **setup** on the web | web only. The app separately shows and edits the calendars already on the device (More > Calendars & weather > Calendars, EventKit), and the listing copy claims that |
 | Google Photos / Google Drive import | web only |
 | Kroger and Instacart grocery ordering | web only |
 | "Magic import" of school calendars from a PDF or photo | web only |

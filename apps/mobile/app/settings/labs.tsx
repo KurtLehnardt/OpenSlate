@@ -88,7 +88,7 @@ export default function LabsSettingsScreen() {
           <View style={styles.rowText}>
             <Text style={styles.label}>Kroger grocery cart</Text>
             <Text style={styles.hint}>
-              Adds a Grocery store screen to More, and a Send to Kroger button on shopping lists. You use your own Kroger developer app.
+              Adds a Grocery store screen to More, and a Send to Kroger button on shopping lists. Grocery store appears in Tasks & meals. You use your own Kroger developer app.
               When you tap Search on a list, the item names on it, and the store you chose, are sent to Kroger. Your Kroger sign-in
               details stay in the iOS Keychain on this device.
             </Text>

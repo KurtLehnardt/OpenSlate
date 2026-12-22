@@ -1,0 +1,155 @@
+/**
+ * The settings menu on the More tab: a few categories, each opening its own
+ * list (app/settings/menu/[category].tsx). Pure data, no react-native import,
+ * so it stays unit-testable under plain node.
+ *
+ * Every route is an existing settings screen; the categories only group them.
+ * The PIN gate stays where it always was, on each admin screen
+ * (useAdminGate), so a row locked for a child is locked wherever it is listed.
+ */
+import type { Ionicons } from '@expo/vector-icons'
+import type { ComponentProps } from 'react'
+
+/** Settings screens that can be embedded in the More detail pane at expanded width. */
+export type DetailKey = 'profile' | 'household' | 'notifications'
+
+export type SettingsCategoryId = 'family' | 'calendars' | 'display' | 'tasks-meals' | 'security-data' | 'help'
+
+/** One settings row. */
+export interface SettingsItem {
+  label: string
+  subtitle?: string
+  route: string
+  /** When set, expanded layouts show this screen in the detail pane instead of pushing the route. */
+  detail?: DetailKey
+  /** The subtitle is live: the current profile's name, the household's name or the app version. */
+  live?: 'member' | 'household' | 'version'
+  /** Labs: shown only while useKrogerGroceryRow() is true. */
+  krogerLabs?: boolean
+}
+
+export interface SettingsCategory {
+  id: SettingsCategoryId
+  title: string
+  summary: string
+  icon: ComponentProps<typeof Ionicons>['name']
+  items: SettingsItem[]
+}
+
+export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
+  {
+    id: 'family',
+    title: 'Family & members',
+    summary: 'Profile, household',
+    icon: 'people-outline',
+    items: [
+      { label: 'Profile', route: '/settings/profile', detail: 'profile', live: 'member' },
+      { label: 'Household', route: '/settings/household', detail: 'household', live: 'household' },
+    ],
+  },
+  {
+    id: 'calendars',
+    title: 'Calendars & weather',
+    summary: 'Calendars, reminders, weather',
+    icon: 'calendar-outline',
+    items: [
+      { label: 'Calendars', subtitle: "Show and edit this device's calendars", route: '/settings/calendars' },
+      {
+        label: 'Calendar subscriptions',
+        subtitle: 'Subscribe to school, team and Google calendars',
+        route: '/settings/calendar-subscriptions',
+      },
+      {
+        label: 'Notifications',
+        subtitle: 'Reminders, digest, quiet hours',
+        route: '/settings/notifications',
+        detail: 'notifications',
+      },
+      { label: 'Weather', subtitle: 'Forecast on the calendar (off by default)', route: '/settings/weather' },
+    ],
+  },
+  {
+    id: 'display',
+    title: 'Display',
+    summary: 'Appearance, screensaver, sleep mode, photos',
+    icon: 'tv-outline',
+    items: [
+      { label: 'Appearance', subtitle: 'Accent color', route: '/settings/appearance' },
+      { label: 'Screensaver', subtitle: 'Idle clock, timeout, hours', route: '/settings/screensaver' },
+      { label: 'Sleep mode', subtitle: 'Bedtime and wake time', route: '/settings/sleep' },
+      { label: 'Photos', subtitle: 'Albums and pictures on this device', route: '/photos' },
+    ],
+  },
+  {
+    id: 'tasks-meals',
+    title: 'Tasks & meals',
+    summary: 'Routines, meal planning',
+    icon: 'restaurant-outline',
+    items: [
+      { label: 'Routines', subtitle: 'When morning, afternoon and evening start', route: '/settings/routines' },
+      { label: 'Meal planning', subtitle: 'Meal times, diet, staples', route: '/settings/meal-planning' },
+      // Labs: while the Kroger switch is on, and while Kroger details are still saved after it was turned off.
+      { label: 'Grocery store', subtitle: 'Kroger cart (Labs)', route: '/settings/grocery', krogerLabs: true },
+    ],
+  },
+  {
+    id: 'security-data',
+    title: 'Security & data',
+    summary: 'Security PIN, backup and restore',
+    icon: 'lock-closed-outline',
+    items: [
+      { label: 'Security PIN', subtitle: 'Set, change or reset the PIN', route: '/settings/security' },
+      { label: 'Backup & Restore', subtitle: 'Back up, restore or erase all data', route: '/settings/data' },
+    ],
+  },
+  {
+    id: 'help',
+    title: 'Help & about',
+    summary: 'Version, report an issue, labs',
+    icon: 'help-circle-outline',
+    items: [
+      { label: 'About', route: '/settings/about', live: 'version' },
+      { label: 'Report an issue', subtitle: 'Send a bug report on GitHub', route: '/settings/report-issue' },
+      { label: 'Labs', subtitle: 'Experimental features', route: '/settings/labs' },
+    ],
+  },
+]
+
+/** The stack screen that lists one category's rows. */
+export function categoryRoute(id: SettingsCategoryId): string {
+  return `/settings/menu/${id}`
+}
+
+export function findSettingsCategory(id: unknown): SettingsCategory | undefined {
+  return typeof id === 'string' ? SETTINGS_CATEGORIES.find((c) => c.id === id) : undefined
+}
+
+/** Header title of the category screen, read from its route params so it is right on the first frame. */
+export function categoryScreenTitle(params: unknown): string {
+  const id = params && typeof params === 'object' ? (params as { category?: unknown }).category : undefined
+  return findSettingsCategory(id)?.title ?? 'Settings'
+}
+
+/** The category whose rows include this detail pane (the split layout marks it selected). */
+export function categoryOfDetail(detail: DetailKey): SettingsCategory | undefined {
+  return SETTINGS_CATEGORIES.find((c) => c.items.some((i) => i.detail === detail))
+}
+
+export interface ItemContext {
+  memberName: string
+  householdName: string
+  appVersion: string
+  krogerGroceryRow: boolean
+}
+
+/** A category's rows as this device shows them: live subtitles filled in, the Kroger row only while allowed. */
+export function visibleItems(category: SettingsCategory, ctx: ItemContext): SettingsItem[] {
+  return category.items
+    .filter((item) => !item.krogerLabs || ctx.krogerGroceryRow)
+    .map((item) => {
+      if (item.live === 'member') return { ...item, subtitle: ctx.memberName }
+      if (item.live === 'household') return { ...item, subtitle: ctx.householdName }
+      if (item.live === 'version') return { ...item, subtitle: `Version ${ctx.appVersion}` }
+      return item
+    })
+}

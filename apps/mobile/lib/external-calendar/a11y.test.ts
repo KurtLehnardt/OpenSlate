@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { SETTINGS_CATEGORIES } from '../settings/menu'
 
 // There is no React renderer in this repo, so these read the source, as lib/calendar-screen-a11y.test.ts does.
 const MOBILE = join(import.meta.dirname, '..', '..')
@@ -34,9 +35,8 @@ describe('device calendar accessibility and design (R10)', () => {
   })
 
   it('the More row for Calendars links to a route that exists', () => {
-    const more = src('app/(tabs)/more/index.tsx')
-    const href = more.match(/['"`](\/settings\/calendars)['"`]/)?.[1]
-    expect(href).toBe('/settings/calendars')
+    const rows = SETTINGS_CATEGORIES.flatMap((c) => c.items).filter((i) => i.label === 'Calendars')
+    expect(rows.map((r) => r.route)).toEqual(['/settings/calendars'])
     expect(existsSync(join(MOBILE, 'app', 'settings', 'calendars.tsx'))).toBe(true)
   })
 

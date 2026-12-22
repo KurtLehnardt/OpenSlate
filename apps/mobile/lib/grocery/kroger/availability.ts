@@ -14,7 +14,7 @@ export function krogerSupported(os: string): boolean {
   return os === 'ios'
 }
 
-/** More > Grocery store: shown while Labs is on, and while Kroger details are still saved after Labs was turned off. */
+/** More > Tasks & meals > Grocery store: shown while Labs is on, and while Kroger details are still saved after Labs was turned off. */
 export function groceryRowVisible(input: { os: string; labsOn: boolean; hasDetails: boolean }): boolean {
   return krogerSupported(input.os) && (input.labsOn || input.hasDetails)
 }

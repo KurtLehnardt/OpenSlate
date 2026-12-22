@@ -84,7 +84,7 @@ describe('cartStoreNote', () => {
     expect(cartStoreNote('Ralphs', 'ralphs.com')).toContain('set on the Ralphs site (ralphs.com).')
   })
   it('has a hint for a store with no banner', () => {
-    expect(CHOOSE_STORE_AGAIN_HINT).toContain('Settings > Grocery store')
+    expect(CHOOSE_STORE_AGAIN_HINT).toContain('More > Tasks & meals > Grocery store')
   })
 })
 

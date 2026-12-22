@@ -20,7 +20,7 @@ import { requireAdminAccess } from '../../lib/pin-guard'
 import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme'
 
 /**
- * Settings > Grocery store (Labs). When this build has the OpenSlate token server
+ * More > Tasks & meals > Grocery store (Labs). When this build has the OpenSlate token server
  * (EXPO_PUBLIC_KROGER_CLIENT_ID and EXPO_PUBLIC_KROGER_BROKER_URL), the user signs in with their
  * normal Kroger account, and the own-developer-app form is folded under Advanced. Otherwise, or
  * under Advanced, the user pastes the client id and secret of their own Kroger developer app, connects (Kroger's own sign-in page opens in a system sheet), and picks a store

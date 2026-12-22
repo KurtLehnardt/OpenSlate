@@ -21,7 +21,7 @@ function Master({ selected, onSelect }: { selected: string; onSelect: (id: strin
 }
 
 /**
- * Photos (More > Photos): albums as cover cards. On an iPad wide enough for
+ * Photos (More > Display > Photos): albums as cover cards. On an iPad wide enough for
  * two panes the chosen album's photos show beside the list; otherwise tapping
  * an album opens it (app/photos/[albumId].tsx).
  */

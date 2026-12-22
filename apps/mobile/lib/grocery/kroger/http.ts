@@ -35,22 +35,22 @@ const MESSAGES: Record<KrogerErrorCode, string> = {
   network: 'Could not reach Kroger. Check your internet connection and try again.',
   timeout: 'Kroger took too long to answer. Try again later.',
   cancelled: 'Cancelled.',
-  unauthorized: 'Kroger did not accept the sign-in. Connect again in Settings, Grocery store.',
+  unauthorized: 'Kroger did not accept the sign-in. Connect again in More > Tasks & meals > Grocery store.',
   forbidden: 'Kroger refused this request. Check that your Kroger app has the Cart, Products and Locations APIs selected.',
   rate_limited: 'Kroger says the daily limit for your Kroger app was reached. Try again tomorrow.',
   bad_request: 'Kroger did not accept the request.',
-  invalid_grant: 'Kroger no longer accepts this sign-in. Connect again in Settings, Grocery store.',
-  bad_credentials: 'Kroger did not accept your client id or secret. Check them in Settings, Grocery store.',
-  signed_out: 'Kroger signed you out. Connect again in Settings, Grocery store.',
+  invalid_grant: 'Kroger no longer accepts this sign-in. Connect again in More > Tasks & meals > Grocery store.',
+  bad_credentials: 'Kroger did not accept your client id or secret. Check them in More > Tasks & meals > Grocery store.',
+  signed_out: 'Kroger signed you out. Connect again in More > Tasks & meals > Grocery store.',
   server: 'Kroger reported a problem. Try again later.',
   bad_response: 'Kroger sent an answer the app could not read.',
-  not_connected: 'Connect your Kroger account in Settings, Grocery store.',
+  not_connected: 'Connect your Kroger account in More > Tasks & meals > Grocery store.',
   refused: 'The app refused to send that request.',
   storage_not_ready: 'Secure storage on this device is not ready yet. Unlock the device and try again in a moment.',
   token_server: "OpenSlate's Kroger sign-in server could not be reached or could not finish the sign-in. Try again later.",
   token_server_busy: "OpenSlate's Kroger sign-in server is busy. Wait a minute and try again.",
   shared_limit:
-    'Kroger says the daily limit shared by everyone who signs in with Kroger through OpenSlate was reached. Try again tomorrow, or use your own Kroger developer app (Settings, Grocery store, Advanced).',
+    'Kroger says the daily limit shared by everyone who signs in with Kroger through OpenSlate was reached. Try again tomorrow, or use your own Kroger developer app (More > Tasks & meals > Grocery store, Advanced).',
 }
 
 export class KrogerHttpError extends Error {

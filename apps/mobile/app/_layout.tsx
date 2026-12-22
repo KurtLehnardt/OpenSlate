@@ -27,6 +27,7 @@ import { createTapRouter } from '../lib/notifications/tap-route'
 import { decideShellRoute } from '../lib/shell/route'
 import { watchDeviceTimeZone } from '../lib/wallclock'
 import { startupWatchdog } from '../lib/startup/watchdog'
+import { categoryScreenTitle } from '../lib/settings/menu'
 
 // Refresh the cached device timezone whenever the app returns to the
 // foreground (idempotent; deviceTimeZone() may already have started it).
@@ -219,6 +220,10 @@ function RootLayoutInner() {
           <Stack.Screen name="photos/index" options={{ title: 'Photos' }} />
           <Stack.Screen name="photos/[albumId]" options={{ title: 'Album' }} />
 
+          <Stack.Screen
+            name="settings/menu/[category]"
+            options={({ route }) => ({ title: categoryScreenTitle(route.params) })}
+          />
           <Stack.Screen name="settings/profile" options={{ title: 'Profile' }} />
           <Stack.Screen name="settings/household" options={{ title: 'Household' }} />
           <Stack.Screen name="settings/notifications" options={{ title: 'Notifications' }} />
