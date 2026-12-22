@@ -3,6 +3,7 @@
  * a list item. Kroger's terms forbid changing product data, so nothing about a product is edited
  * here: values are copied as returned and the ranking only chooses and orders products.
  */
+import { parseIngredientLine } from '@skylite/shared'
 import { safeImageUrl } from './image-url'
 
 export interface KrogerPrice {
@@ -91,9 +92,26 @@ export function parseProducts(body: unknown): KrogerProduct[] {
 export const MAX_SEARCH_WORDS = 8
 export const MIN_SEARCH_CHARS = 3
 
+/**
+ * The item's core name: "1 cup milk" is "milk", "3 cloves garlic, minced" is "garlic". The quantity,
+ * unit, size in parentheses and preparation note come off through the shared ingredient parser, so
+ * what the shopper wrote about amounts never reaches the product search. Brand and descriptive words
+ * ("whole milk", "black beans") stay. Falls back to the original text when nothing is left.
+ */
+export function coreName(itemText: string): string {
+  const original = itemText.trim()
+  const item = parseIngredientLine(original).item.trim()
+  if (item === '') return original
+  // The parser lowercases the name; keep the shopper's own casing when the name sits in the text.
+  const at = original.toLowerCase().indexOf(item.toLowerCase())
+  const core = at >= 0 ? original.slice(at, at + item.length) : item
+  // A bare number is no product: send what was typed.
+  return /^[\d\s.,/\u00bc-\u00be\u2150-\u215e-]+$/u.test(core) ? original : core
+}
+
 /** The words sent to Kroger for a list item, or null when the item is too short to search. Kroger allows at most 8 words. */
 export function searchTermFor(itemText: string): string | null {
-  const words = itemText
+  const words = coreName(itemText)
     .replace(/[^\p{L}\p{N}%&'.-]+/gu, ' ')
     .trim()
     .split(/\s+/)
@@ -115,15 +133,20 @@ function wordMatches(itemWord: string, haystack: Set<string>): boolean {
   return false
 }
 
+/** Words that mark a different kind of product (candy, snacks) when the item itself does not ask for them. */
+const OFF_CATEGORY_WORDS = ['candy', 'candies', 'chocolate', 'cup', 'cups', 'snack', 'snacks', 'cookie', 'cookies']
+
 export const TOP_MATCHES = 3
 
 /**
- * The best three for an item: most of the item's words in the description or brand first, then
- * products Kroger does not mark temporarily out of stock, then products with a price, then
+ * The best three for an item: products holding every core-name word as a whole word first, then
+ * fewer unrelated category words (candy, chocolate, cups, snack, cookie) the item did not ask for,
+ * then most of the item's words in the description or brand, then products Kroger does not mark temporarily out of stock, then products with a price, then
  * Kroger's own order. Products with the same upc appear once.
  */
 export function rankProducts(itemText: string, products: readonly KrogerProduct[]): KrogerProduct[] {
-  const itemWords = words(itemText)
+  const itemWords = words(coreName(itemText))
+  const itemSet = new Set(itemWords)
   const seen = new Set<string>()
   const scored = products
     .filter((p) => {
@@ -133,15 +156,18 @@ export function rankProducts(itemText: string, products: readonly KrogerProduct[
     })
     .map((p, index) => {
       const hay = new Set(words(`${p.description} ${p.brand ?? ''}`))
+      const hits = itemWords.filter((w) => wordMatches(w, hay)).length
       return {
         p,
         index,
-        hits: itemWords.filter((w) => wordMatches(w, hay)).length,
+        hits,
+        complete: itemWords.length > 0 && hits === itemWords.length ? 1 : 0,
+        off: OFF_CATEGORY_WORDS.filter((w) => hay.has(w) && !itemSet.has(w)).length,
         available: p.stockLevel === 'TEMPORARILY_OUT_OF_STOCK' ? 0 : 1,
         priced: p.price && (p.price.regular !== null || p.price.promo !== null) ? 1 : 0,
       }
     })
-  scored.sort((a, b) => b.hits - a.hits || b.available - a.available || b.priced - a.priced || a.index - b.index)
+  scored.sort((a, b) => b.complete - a.complete || a.off - b.off || b.hits - a.hits || b.available - a.available || b.priced - a.priced || a.index - b.index)
   return scored.slice(0, TOP_MATCHES).map((s) => s.p)
 }
 

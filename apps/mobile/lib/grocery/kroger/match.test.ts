@@ -55,7 +55,7 @@ describe('parsing', () => {
 describe('search term', () => {
   it('keeps at most 8 words and drops odd characters', () => {
     expect(searchTermFor('one two three four five six seven eight nine ten')?.split(' ')).toHaveLength(MAX_SEARCH_WORDS)
-    expect(searchTermFor('  milk,  2%!! ')).toBe('milk 2%')
+    expect(searchTermFor('  milk  2%!! ')).toBe('milk 2%')
   })
   it('is null for an item that is too short', () => {
     expect(searchTermFor('ab')).toBeNull()
@@ -63,7 +63,44 @@ describe('search term', () => {
   })
 })
 
+describe('core name search term', () => {
+  it.each([
+    ['1 cup milk', 'milk'],
+    ['2 lbs ground beef', 'ground beef'],
+    ['3 cloves garlic, minced', 'garlic'],
+    ['1/2 tsp salt', 'salt'],
+    ['1 (15 oz) can black beans', 'black beans'],
+    ['\u00bd cup sugar', 'sugar'],
+    ['2\u00bd cups flour', 'flour'],
+    ['1-2 tbsp of olive oil', 'olive oil'],
+    ['a pinch of salt', 'salt'],
+    ['eggs', 'eggs'],
+    ['Milk', 'Milk'],
+    ['whole milk', 'whole milk'],
+    ['123', '123'],
+  ])('%s -> %s', (text, term) => {
+    expect(searchTermFor(text)).toBe(term)
+  })
+})
+
 describe('ranking', () => {
+  it('ranks a candy that holds the words below plain milk for "1 cup milk"', () => {
+    const reeses = p({ upc: 'r', description: "Reese's Milk Chocolate Peanut Butter Cups", brand: "Reese's" })
+    const milk = p({ upc: 'm', description: 'Vitamin D Whole Milk' })
+    const ranked = rankProducts('1 cup milk', [reeses, milk])
+    expect(ranked.map((x) => x.upc)).toEqual(['m', 'r'])
+  })
+  it('does not penalize a category word the item asks for', () => {
+    const choc = p({ upc: 'c', description: 'Chocolate Milk' })
+    const plain = p({ upc: 'm', description: 'Milk' })
+    expect(rankProducts('chocolate milk', [plain, choc])[0].upc).toBe('c')
+  })
+  it('prefers a product holding every core word as a whole word', () => {
+    const half = p({ upc: 'h', description: 'Ground Turkey' })
+    const full = p({ upc: 'f', description: 'Ground Beef 80/20' })
+    expect(rankProducts('2 lbs ground beef', [half, full])[0].upc).toBe('f')
+  })
+
   it('puts the product with the most matching words first, using plurals', () => {
     const ranked = rankProducts('whole milks', [p({ upc: '1', description: 'Chocolate Syrup' }), p({ upc: '2', description: 'Organic Whole Milk' }), p({ upc: '3', description: 'Skim Milk' })])
     expect(ranked.map((r) => r.upc)).toEqual(['2', '3', '1'])
