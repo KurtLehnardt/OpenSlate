@@ -188,7 +188,12 @@ const isV5Table = (t: string) => t === 'albums' || t === 'media'
 /** Tables a shipped v1-v3 database does not have. */
 /** Calendar subscriptions arrived in v8: no older backup has them (backup-v8.test.ts covers them). */
 const isV8Table = (t: string) => t === 'ics_subscriptions'
-const isAfterV3 = (t: string) => isV4JoinTable(t) || isV5Table(t) || isV8Table(t)
+/** Repeating meals arrived in v11: no older backup has them (backup-v11.test.ts covers them). */
+const isV11Table = (t: string) => t === 'meal_series'
+const isAfterV3 = (t: string) => isV4JoinTable(t) || isV5Table(t) || isV8Table(t) || isV11Table(t)
+
+/** What a pre-v11 meal restores with (schema v11): one dish, for the whole family. */
+const V11_MEAL_DEFAULTS = { extra_dishes: '[]', first_dish_id: null, member_ids: '[]' } as const
 
 /** What a pre-v9 task restores with (schema v9): a dateless chore with a schedule repeat. */
 const V9_TASK_DEFAULTS = {
@@ -791,7 +796,7 @@ describe('schema v2 backups (pantry_items, events.meal_id)', () => {
       const restored = await db.all<Record<string, unknown>>(`SELECT * FROM "${t}" ORDER BY rowid`)
       // v1 rows gain the later columns' defaults: an unlinked event (v2), a shopping list (v3),
       // no recipe source link (v6), nobody recorded as marking a completion done (v7), a dateless
-      // chore and a 'done' completion (v9).
+      // chore and a 'done' completion (v9), a one-dish meal for the whole family (v11).
       const expected =
         t === 'events'
           ? rows[t].map((r) => ({ ...(r as object), meal_id: null }))
@@ -803,7 +808,9 @@ describe('schema v2 backups (pantry_items, events.meal_id)', () => {
                 ? rows[t].map((r) => ({ ...(r as object), completed_by: null, status: 'done' }))
                 : t === 'tasks'
                   ? rows[t].map((r) => ({ ...(r as object), ...V9_TASK_DEFAULTS }))
-                  : rows[t]
+                  : t === 'meals'
+                    ? rows[t].map((r) => ({ ...(r as object), ...V11_MEAL_DEFAULTS }))
+                    : rows[t]
       expect(restored, t).toEqual(expected)
     }
     expect(await db.all('PRAGMA foreign_key_check')).toEqual([])
@@ -1159,7 +1166,9 @@ describe('schema v3 backups (lists.list_type)', () => {
               ? rows[t].map((r) => ({ ...r, completed_by: null, status: 'done' })) // v7, v9
               : t === 'tasks'
                 ? rows[t].map((r) => ({ ...r, ...V9_TASK_DEFAULTS })) // v9
-                : rows[t]
+                : t === 'meals'
+                  ? rows[t].map((r) => ({ ...r, ...V11_MEAL_DEFAULTS })) // v11
+                  : rows[t]
       expect(restored, t).toEqual(expected)
     }
     expect(await db.all('PRAGMA foreign_key_check')).toEqual([])
@@ -1512,7 +1521,7 @@ describe('schema v5 backups (albums, media)', () => {
       await seedRich(old)
       const tables: Record<string, unknown[]> = {}
       for (const t of BACKUP_TABLES) {
-        if (isV5Table(t) || isV8Table(t) || (version < 4 && isV4JoinTable(t)) || (version === 1 && t === 'pantry_items')) continue
+        if (isV5Table(t) || isV8Table(t) || isV11Table(t) || (version < 4 && isV4JoinTable(t)) || (version === 1 && t === 'pantry_items')) continue
         tables[t] = await old.all(`SELECT * FROM "${t}" ORDER BY rowid`)
       }
       tables.kv = await old.all(`SELECT key, value FROM kv WHERE key = 'current_member_id'`)
@@ -1841,7 +1850,7 @@ describe('schema v6 backups (recipes.source_url)', () => {
       await old.run(`INSERT INTO recipes (id, household_id, title, description) VALUES ('rn', 'h1', 'Note', 'Source: Grandma')`)
       const tables: Record<string, unknown[]> = {}
       for (const t of BACKUP_TABLES) {
-        if ((version < 5 && isV5Table(t)) || isV8Table(t) || (version < 4 && isV4JoinTable(t)) || (version === 1 && t === 'pantry_items')) continue
+        if ((version < 5 && isV5Table(t)) || isV8Table(t) || isV11Table(t) || (version < 4 && isV4JoinTable(t)) || (version === 1 && t === 'pantry_items')) continue
         tables[t] = await old.all(`SELECT * FROM "${t}" ORDER BY rowid`)
       }
       tables.kv = await old.all(`SELECT key, value FROM kv WHERE key = 'current_member_id'`)
@@ -1999,7 +2008,7 @@ describe('schema v7 backups (task_completions.completed_by)', () => {
       await seedRich(old)
       const tables: Record<string, unknown[]> = {}
       for (const t of BACKUP_TABLES) {
-        if ((version < 5 && isV5Table(t)) || isV8Table(t) || (version < 4 && isV4JoinTable(t)) || (version === 1 && t === 'pantry_items')) continue
+        if ((version < 5 && isV5Table(t)) || isV8Table(t) || isV11Table(t) || (version < 4 && isV4JoinTable(t)) || (version === 1 && t === 'pantry_items')) continue
         tables[t] = await old.all(`SELECT * FROM "${t}" ORDER BY rowid`)
       }
       tables.kv = await old.all(`SELECT key, value FROM kv WHERE key = 'current_member_id'`)
@@ -2154,7 +2163,7 @@ describe('schema v9 backups (task scheduling and skips)', () => {
       await buildShippedV7(old)
       await seedRich(old)
       const tables: Record<string, unknown[]> = {}
-      for (const t of BACKUP_TABLES) if (!isV8Table(t)) tables[t] = await old.all(`SELECT * FROM "${t}" ORDER BY rowid`)
+      for (const t of BACKUP_TABLES) if (!isV8Table(t) && !isV11Table(t)) tables[t] = await old.all(`SELECT * FROM "${t}" ORDER BY rowid`)
       tables.kv = await old.all(`SELECT key, value FROM kv WHERE key = 'current_member_id'`)
       for (const r of tables.tasks as Record<string, unknown>[]) expect(r).not.toHaveProperty('due_date')
       for (const r of tables.task_completions as Record<string, unknown>[]) expect(r).not.toHaveProperty('status')
@@ -2172,7 +2181,7 @@ describe('schema v9 backups (task scheduling and skips)', () => {
       await seedRich(old)
       await old.exec(`INSERT INTO ics_subscriptions (id, household_id, url, name, color) VALUES ('ics1', 'h1', 'https://cal.example.com/f.ics', 'School', '#336699')`)
       const tables: Record<string, unknown[]> = {}
-      for (const t of BACKUP_TABLES) tables[t] = await old.all(`SELECT * FROM "${t}" ORDER BY rowid`)
+      for (const t of BACKUP_TABLES) if (!isV11Table(t)) tables[t] = await old.all(`SELECT * FROM "${t}" ORDER BY rowid`)
       tables.kv = await old.all(`SELECT key, value FROM kv WHERE key = 'current_member_id'`)
       for (const r of tables.tasks as Record<string, unknown>[]) expect(r).not.toHaveProperty('due_date')
       for (const r of tables.task_completions as Record<string, unknown>[]) expect(r).not.toHaveProperty('status')
@@ -2182,12 +2191,12 @@ describe('schema v9 backups (task scheduling and skips)', () => {
     }
   }
 
-  it('the backup format is the schema version (10 since household sync): exports every scheduling column and the completion status', async () => {
+  it('the backup format is the schema version (11 since meal planner depth): exports every scheduling column and the completion status', async () => {
     await seedRich(db)
     await seedSchedules(db)
     const backup = await exportJson(db)
-    expect(SCHEMA_VERSION).toBe(10)
-    expect(backup.schemaVersion).toBe(10)
+    expect(SCHEMA_VERSION).toBe(11)
+    expect(backup.schemaVersion).toBe(11)
     const t1 = backup.tables.tasks!.find((r) => r.id === 't1')!
     expect(t1).toMatchObject({ time_block: 'morning', due_date: '2026-12-01', end_date: '2027-06-30', repeat_mode: 'schedule' })
     const t2 = backup.tables.tasks!.find((r) => r.id === 't2')!

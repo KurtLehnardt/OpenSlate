@@ -9,7 +9,9 @@
  * only when the synced data changes (a synced table gains, loses or changes a
  * column or a CHECK, or a table joins the synced set). Device-only migrations
  * (v10) bump SCHEMA_VERSION but not the shape, so they never pause other
- * devices. lib/sync/shape.test.ts pins the synced tables of each shape.
+ * devices. lib/sync/shape.test.ts pins the synced tables of each shape. Shape
+ * 2 is schema v11 (meal planner depth): meals gained extra_dishes,
+ * first_dish_id and member_ids, and meal_series joined the synced set.
  *
  * Row upgrades: a record from an older shape is upgraded with
  * SYNC_ROW_UPGRADES[shape], a function of one row (the migrations.ts house
@@ -17,14 +19,14 @@
  * apply to sync.
  */
 import { isValidRecordName } from '../db/row-validator'
-import { SYNCED_TABLES, type SyncedTable } from '../db/migrations'
+import { SYNCED_TABLES, v11MealRow, type SyncedTable } from '../db/migrations'
 import type { RemoteRecord, RowFields } from './types'
 
 /** The sync protocol (record layout, stamp format). Meta.proto above it pauses the device. */
 export const SYNC_PROTOCOL_VERSION = 1
 
 /** The sync shape this build writes and understands (8.7). */
-export const SYNC_SHAPE_VERSION = 1
+export const SYNC_SHAPE_VERSION = 2
 
 export type RowUpgrade = (table: string, row: Record<string, unknown>) => Record<string, unknown>
 
@@ -33,12 +35,19 @@ export type RowUpgrade = (table: string, row: Record<string, unknown>) => Record
  * that changes a synced table adds its entry here, the same function its
  * migration and its BACKUP_UPGRADES step apply (migrations.ts header).
  */
-export const SYNC_ROW_UPGRADES: Readonly<Record<number, RowUpgrade>> = {}
+export const SYNC_ROW_UPGRADES: Readonly<Record<number, RowUpgrade>> = {
+  // Schema v11: a meals row gets extra_dishes '[]', first_dish_id NULL and
+  // member_ids '[]' (v11MealRow, which the v11 migration and BACKUP_UPGRADES[11]
+  // apply too). No other shape 1 table changed; meal_series is new in shape 2,
+  // so no shape 1 record of it exists.
+  2: (table, row) => (table === 'meals' ? v11MealRow(row) : row),
+}
 
 /**
- * The synced set of shape 1, parents before children (foreign-key order):
- * every logged table but albums and media, which join with their files in
- * phase 5 (section 9). Their change_log entries wait meanwhile.
+ * The synced set, parents before children (foreign-key order): every logged
+ * table but albums and media, which join with their files in phase 5 (section
+ * 9). Their change_log entries wait meanwhile. Shape 2 added meal_series
+ * (schema v11), which comes after its parents.
  */
 export const SYNC_TABLES: readonly SyncedTable[] = SYNCED_TABLES.filter((t) => t !== 'albums' && t !== 'media')
 

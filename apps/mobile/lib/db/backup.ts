@@ -11,7 +11,8 @@
  * format number: the schema version that wrote it (9 since the task
  * scheduling columns and task_completions.status, 10 since household sync; 8 added the calendar
  * subscriptions, ics_subscriptions; 10 changed no backed-up table, it added the
- * device-only sync tables). An older backup is upgraded step by step
+ * device-only sync tables; 11 added the meals dish and member columns and
+ * meal_series, the repeating meals). An older backup is upgraded step by step
  * (BACKUP_UPGRADES); a newer one is refused before anything is changed.
  *
  * What is NOT in a backup:
@@ -85,7 +86,7 @@ import { generateId } from '../utils'
 import { emitAll } from './bus'
 import type { Driver, SqlParams, SqlValue } from './driver'
 import { KV_KEYS, ensureFreshInstallSecureReset } from './kv'
-import { LOCAL_TOUCHED_TABLES, SCHEMA_VERSION, SYNCED_TABLES, v6SourceFromDescription } from './migrations'
+import { LOCAL_TOUCHED_TABLES, SCHEMA_VERSION, SYNCED_TABLES, v11MealRow, v6SourceFromDescription } from './migrations'
 import { MAX_ICS_SUBSCRIPTIONS } from './repos/ics-subscriptions'
 import { BackupError, checkSemantics, checkType, columnsOf, type BackupRow } from './row-validator'
 
@@ -100,10 +101,11 @@ export const BACKUP_FORMAT = 'openslate-backup'
  * references itself (recurrence_parent_id); the import defers FK checks to the
  * end of its transaction, so the order of rows inside a table does not matter.
  * event_members and task_members (v4) come next: they reference events, tasks
- * and members. albums and media (v5) come last. They reference each other
+ * and members. albums and media (v5) come next. They reference each other
  * (media.album_id, and the cover albums.cover_media_id); the import defers FK
  * checks, so that is fine, and a delete in reverse order removes media first,
- * which nulls the covers of albums deleted right after.
+ * which nulls the covers of albums deleted right after. ics_subscriptions (v8)
+ * and meal_series (v11, which references households and recipes) come last.
  */
 export const BACKUP_TABLES = SYNCED_TABLES
 export type BackupTable = (typeof BACKUP_TABLES)[number]
@@ -233,6 +235,23 @@ export const BACKUP_UPGRADES: Readonly<Record<number, (tables: Record<string, un
   // never in a backup (DEVICE_ONLY_TABLES), and changed no backed-up table.
   // Nothing to rewrite.
   10: (tables) => tables,
+  // v11 added meals.extra_dishes, first_dish_id and member_ids, and the
+  // meal_series table (repeating meals). A v1-v10 backup has neither: every
+  // meals row gets the columns at the migration's defaults through v11MealRow,
+  // the same row function the v11 migration and SYNC_ROW_UPGRADES[2] apply (a
+  // value a row already has is kept), and the missing table restores as
+  // empty, which is what that data means (the app could not repeat a meal yet).
+  11: (tables) => withMealRowsV11(tables),
+}
+
+/**
+ * The v11 upgrade: v11MealRow on every meals row. Every row, not only some
+ * (validateBackup requires one shape per table). Rows are only read when they
+ * have the expected shape; anything else is left for validateBackup.
+ */
+function withMealRowsV11(tables: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(tables.meals)) return tables
+  return { ...tables, meals: tables.meals.map((row: unknown) => (isPlainObject(row) ? v11MealRow(row) : row)) }
 }
 
 /** The v9 defaults, written only where a row lacks the column. */

@@ -13,6 +13,7 @@ import { MIGRATIONS, runMigrations, type Migration } from '../../db/migrations'
 import { openNodeDriver } from '../../db/testing/node-driver'
 import type { BackupRow } from '../../db/row-validator'
 import { MEMBER_COLORS } from '../../member-colors'
+import { SYNC_SHAPE_VERSION } from '../codec'
 import { SyncEngine, type CycleResult, type SyncEngineOptions } from '../engine'
 import { pendingChangeCount } from '../state'
 import { ZONE_NAME, type Scope, type ZoneRef } from '../types'
@@ -262,8 +263,11 @@ export function sentNames(ck: FakeCloudKit, user: string, from = 0): string[][] 
     .map((c) => c.names ?? [])
 }
 
-/** Plant a Row record in the fake as another device would write it (bypassing that device's engine). */
-export function putRow(ck: FakeCloudKit, zone: ZoneRef, table: string, row: Record<string, unknown>, stamp: string, shape = 1) {
+/**
+ * Plant a Row record in the fake as another device would write it (bypassing that device's engine): a device of
+ * this build by default, or of an older or newer one with `shape`.
+ */
+export function putRow(ck: FakeCloudKit, zone: ZoneRef, table: string, row: Record<string, unknown>, stamp: string, shape = SYNC_SHAPE_VERSION) {
   return ck.put(zone, `${table}:${String(row.id)}`, 'Row', { t: table, rid: String(row.id), shape, stamp, data: JSON.stringify(row) })
 }
 

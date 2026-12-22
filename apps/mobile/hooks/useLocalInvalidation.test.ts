@@ -89,6 +89,12 @@ describe('planInvalidation (local table -> query keys)', () => {
     expect(plan.household).toBe(true)
   })
 
+  it('meal_series (v11, repeating meals) refreshes the meal planner', () => {
+    expect(SYNCED_TABLES).toContain('meal_series')
+    expect(planInvalidation(['meal_series'])).toEqual({ keys: ['meals'], household: false })
+    expect(sorted(planInvalidation(['meal_series', 'meals']).keys)).toEqual(['event', 'events', 'meals'])
+  })
+
   it('covers every synced local table', () => {
     for (const table of SYNCED_TABLES) {
       const covered = table in LOCAL_TABLE_QUERY_KEYS || HOUSEHOLD_CONTEXT_TABLES.includes(table)

@@ -16,7 +16,8 @@
  * (v5-schema.json) in migrations-v5.test.ts, v6 (v6-schema.json) in
  * migrations-v6.test.ts, v7 (v7-schema.json) in migrations-v7.test.ts, v8
  * (v8-schema.json) in migrations-v8.test.ts, v9 (v9-schema.json) in
- * migrations-v9.test.ts, and v10 (v10-schema.json) in migrations-v10.test.ts.
+ * migrations-v9.test.ts, v10 (v10-schema.json) in migrations-v10.test.ts, and
+ * v11 (v11-schema.json) in migrations-v11.test.ts.
  *
  * House rule for synced rows (from v10 on; docs/specs/household-sync.md 8.7):
  * migrations never write change_log because every device runs the same steps,
@@ -32,7 +33,9 @@
  * columns). Such a step also bumps SYNC_SHAPE_VERSION; the sync shape golden
  * test (lib/sync/shape.test.ts) fails when a synced table's columns or CHECKs
  * change without it. A device-only step (v10 is one) bumps SCHEMA_VERSION
- * only, never the shape.
+ * only, never the shape. v11 (meal_planner_depth) is the first step under
+ * this rule that changes synced tables: sync shape 2, with v11MealRow as its
+ * row function.
  *
  * Conventions (v1):
  *   - ids: TEXT uuid v4 (generated in JS by lib/utils generateId)
@@ -173,6 +176,8 @@ export const SYNCED_TABLES = [
   'albums',
   'media',
   'ics_subscriptions',
+  // v11: after its parents (households, recipes); appending keeps every other table's position.
+  'meal_series',
 ] as const
 
 export type SyncedTable = (typeof SYNCED_TABLES)[number]
@@ -1017,6 +1022,107 @@ CREATE TABLE sync_quarantine (
 ) WITHOUT ROWID;
 `
 
+/**
+ * v11: meal planner depth (#252; docs/specs/meal-planner-depth.md, section 6):
+ * several dishes per meal, meals for some members, and repeating meals.
+ *
+ * meals gains three columns, all added in place with ADD COLUMN, not a table
+ * rebuild: each is nullable or has a constant default, so SQLite only appends
+ * to the stored CREATE TABLE text. SQLite tests each new column's CHECK against
+ * every existing row while adding it, and '[]' passes. No row is copied,
+ * deleted or rewritten, no cascade fires, no updated_at is touched, nothing is
+ * logged and the step does not need fkOff. The meals natural key (UNIQUE
+ * (household_id, date, meal_type)) and events.meal_id are unchanged.
+ *   - extra_dishes: the dishes after the first, in order, as a JSON array of
+ *     { "id", "title", "recipe_id" } objects. title and recipe_id stay the
+ *     first dish. A recipe_id inside a dish is not a foreign key.
+ *   - first_dish_id: the first dish's id; NULL means the row's own id (every
+ *     existing row), so dish ids stay stable through any reorder.
+ *   - member_ids: a JSON array of member ids, empty for the whole family, as
+ *     ics_subscriptions.member_ids (v8).
+ *
+ * meal_series: a new synced table, one row per repeating meal, with the
+ * content columns of meals plus the repeat: recurrence (an RRULE: line of the
+ * subset the row validator accepts), start_date, end_date (inclusive) and
+ * skip_dates (a JSON array of 'YYYY-MM-DD' keys). split_from names the root of
+ * the lineage a series was split into, NULL on a root. It is a soft reference
+ * on purpose, not a foreign key: the lineage rule must keep working when the
+ * root is gone, and the sync push needs no held-back or orphan case for it.
+ * No natural key (its indexes are plain), and not a cascade child of a
+ * natural-key table, so the sync engine's NATURAL_KEYS and CASCADE_CHILDREN do
+ * not change.
+ *
+ * CHECKs stay at the JSON type and the date shape: counts, lengths and the
+ * repeat rule subset live in the repositories and the row validator
+ * (lib/db/row-validator.ts), which a later build can relax without a rebuild.
+ *
+ * A synced-table step under the house rule in the header: row-local and
+ * deterministic. The new value of a meals row is v11MealRow of that row
+ * (extra_dishes '[]', first_dish_id NULL, member_ids '[]'), produced here by
+ * the column defaults and by the same function in SYNC_ROW_UPGRADES[2]
+ * (lib/sync/codec.ts) and BACKUP_UPGRADES[11] (lib/db/backup.ts). Sync shape 2.
+ *
+ * An app build from before v11 still opens a v11 database: it selects * and
+ * drops the unknown columns (rows.ts decodeRow), never reads meal_series, and
+ * its upsertSlot leaves extra_dishes and first_dish_id in place.
+ */
+const V11 = `
+ALTER TABLE meals ADD COLUMN extra_dishes TEXT NOT NULL DEFAULT '[]'
+  CONSTRAINT meals_extra_dishes ${jsonOf('extra_dishes', 'array')};
+ALTER TABLE meals ADD COLUMN first_dish_id TEXT;
+ALTER TABLE meals ADD COLUMN member_ids TEXT NOT NULL DEFAULT '[]'
+  CONSTRAINT meals_member_ids ${jsonOf('member_ids', 'array')};
+
+CREATE TABLE meal_series (
+  id TEXT PRIMARY KEY,
+  household_id TEXT NOT NULL REFERENCES households(id) ON DELETE CASCADE,
+  meal_type TEXT NOT NULL CHECK (meal_type IN ('breakfast', 'lunch', 'dinner', 'snack')),
+  title TEXT NOT NULL,
+  recipe_id TEXT REFERENCES recipes(id) ON DELETE SET NULL,
+  first_dish_id TEXT,
+  ${jsonArray('extra_dishes')},
+  ${jsonArray('member_ids')},
+  recurrence TEXT NOT NULL CHECK (substr(recurrence, 1, 6) = 'RRULE:' AND length(recurrence) <= 200),
+  start_date TEXT NOT NULL CHECK (start_date GLOB ${DATE_GLOB}),
+  end_date TEXT CHECK (end_date IS NULL OR (end_date GLOB ${DATE_GLOB} AND end_date >= start_date)),
+  ${jsonArray('skip_dates')},
+  -- Lineage (meal-planner-depth.md 5.3): the root of the lineage this series was split into, NULL on a root. A soft reference, not a foreign key.
+  split_from TEXT,${timestamps}
+);
+CREATE INDEX meal_series_household ON meal_series (household_id, meal_type, start_date);
+CREATE INDEX meal_series_recipe ON meal_series (recipe_id) WHERE recipe_id IS NOT NULL;
+CREATE INDEX meal_series_split ON meal_series (split_from) WHERE split_from IS NOT NULL;
+`
+
+/** The values v11 gives a meals row that predates it (the column defaults), as raw SQLite values. */
+const V11_MEAL_DEFAULTS: Readonly<Record<string, string | null>> = {
+  extra_dishes: '[]',
+  first_dish_id: null,
+  member_ids: '[]',
+}
+
+/**
+ * The v11 row function for meals (the house rule in the header): a meals row
+ * from before v11, as raw SQLite values, with the columns v11 added at their
+ * defaults. A column the row already has is kept, so it is the identity on a
+ * v11 row. Pure and deterministic; SYNC_ROW_UPGRADES[2] and
+ * BACKUP_UPGRADES[11] apply it to every meals row, and migrations-v11.test.ts
+ * checks that a migrated row equals its output.
+ */
+export function v11MealRow(row: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...row }
+  for (const [col, value] of Object.entries(V11_MEAL_DEFAULTS)) {
+    if (!Object.prototype.hasOwnProperty.call(out, col)) out[col] = value
+  }
+  return out
+}
+
+async function installV11Triggers(t: Driver): Promise<void> {
+  // meals gained columns: regenerate its triggers so the no-op guard covers them.
+  await installSyncTriggers(t, 'meals')
+  await installSyncTriggers(t, 'meal_series')
+}
+
 /** Ordered, append-only. */
 export const MIGRATIONS: readonly Migration[] = [
   { v: 1, name: 'initial', sql: V1, run: installV1Triggers },
@@ -1029,6 +1135,7 @@ export const MIGRATIONS: readonly Migration[] = [
   { v: 8, name: 'ics_subscriptions', sql: V8, run: installV8Triggers },
   { v: 9, name: 'task_scheduling', sql: V9, run: installV9Triggers },
   { v: 10, name: 'household_sync', sql: V10 },
+  { v: 11, name: 'meal_planner_depth', sql: V11, run: installV11Triggers },
 ]
 
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].v

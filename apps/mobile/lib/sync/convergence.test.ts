@@ -10,7 +10,10 @@
  * day, a pantry item renamed, a member taken off an event and put back), member
  * removals and cascades, and recurring series with edited occurrences split
  * "this and following" (the overrides moved to a new master, the old master
- * deleted or ended). Syncs interleave at random, and failures are injected:
+ * deleted or ended), and meals with several dishes and members and repeating
+ * meals (created, edited, skipped, split into a lineage member that names its
+ * root, emptied and deleted; schema v11). Syncs interleave at random, and
+ * failures are injected:
  * failed batches and fetches, rate limits, crashes before the acknowledgement,
  * expired change tokens (reconcile), saves of records deleted meanwhile
  * (unknownItem), records CloudKit refuses for good (parents and children, saves
@@ -105,7 +108,7 @@ async function randomOp(d: SimDevice, r: Rng, n: number): Promise<void> {
   }
   const hh = (await d.db.get<{ id: string }>('SELECT id FROM households'))!.id
   try {
-    switch (r.int(29)) {
+    switch (r.int(30)) {
       case 0: {
         const list = await any('lists')
         if (list) await d.insert('list_items', { id: id('li'), list_id: list, text: `item ${n}` })
@@ -394,6 +397,60 @@ async function randomOp(d: SimDevice, r: Rng, n: number): Promise<void> {
         if (o) await d.update('events', o, r.chance(0.5) ? { title: `Override edit ${n}` } : { start_time: '2026-12-09T19:00:00' })
         break
       }
+      case 29: {
+        // Schema v11: a meal's dishes and members (last write wins on the row), and repeating meals.
+        const dishes = async (prefix: string) => {
+          const out: { id: string; title: string; recipe_id: string | null }[] = []
+          for (let i = r.int(3) + 1; i > 0; i--) out.push({ id: `${prefix}-${i}`, title: `Side ${n}.${i}`, recipe_id: r.chance(0.3) ? await any('recipes') : null })
+          return JSON.stringify(out)
+        }
+        const members = async () => JSON.stringify([...new Set([await any('members'), await any('members')].filter((x) => x !== null))])
+        const how = r.int(6)
+        if (how <= 1) {
+          const meal = await any('meals')
+          if (meal) await d.update('meals', meal, r.chance(0.5) ? { extra_dishes: await dishes(`dish-${d.name}-${n}`) } : { member_ids: await members() })
+          break
+        }
+        const all = await d.db.all<{ id: string; start_date: string; split_from: string | null; skip_dates: string }>(
+          'SELECT id, start_date, split_from, skip_dates FROM meal_series ORDER BY id'
+        )
+        const s = all.length && how > 2 ? r.pick(all) : null
+        if (!s) {
+          const start = r.pick(DATES)
+          await d.insert('meal_series', {
+            id: id('ms'),
+            household_id: hh,
+            meal_type: r.pick(['breakfast', 'dinner']),
+            title: `Repeat ${n}`,
+            recipe_id: r.chance(0.3) ? await any('recipes') : null,
+            recurrence: seriesRule(start, r),
+            start_date: start,
+            extra_dishes: await dishes(`dish-${d.name}-${n}`),
+            member_ids: await members(),
+          })
+        } else if (how === 3) {
+          // Skip a day, or edit the menu.
+          if (r.chance(0.5)) {
+            const days = [...new Set([...(JSON.parse(s.skip_dates) as string[]), r.pick(SERIES_DAYS)])].filter((x) => x >= s.start_date).sort()
+            await d.update('meal_series', s.id, { skip_dates: JSON.stringify(days) })
+          } else await d.update('meal_series', s.id, { title: `Repeat edit ${n}`, extra_dishes: await dishes(`dish-${d.name}-${n}`), member_ids: await members() })
+        } else if (how === 4) {
+          // "This and future days": one new member of the lineage, naming its root; the old series is not written.
+          // Its id derives from the root and the day, so the same split on two devices is one row (written again here).
+          const root = s.split_from ?? s.id
+          const later = SERIES_DAYS.filter((x) => x > s.start_date)
+          if (later.length === 0) break
+          const day = r.pick(later)
+          const member = { meal_type: 'dinner', title: `Split repeat ${n}`, recurrence: seriesRule(day, r), start_date: day, end_date: null, split_from: root }
+          const splitId = `split-${root}-${day}`
+          if (await d.get('meal_series', splitId)) await d.update('meal_series', splitId, member)
+          else await d.insert('meal_series', { id: splitId, household_id: hh, ...member })
+        } else if (r.chance(0.5)) {
+          // Stop on its first day: emptied, so it still ends the member before it.
+          await d.update('meal_series', s.id, { end_date: s.start_date, skip_dates: JSON.stringify([s.start_date]) })
+        } else await d.remove('meal_series', s.id)
+        break
+      }
       default: {
         const m = await any('members')
         if (m && r.chance(0.3)) await d.update('members', m, { deleted_at: null })
@@ -407,6 +464,19 @@ async function randomOp(d: SimDevice, r: Rng, n: number): Promise<void> {
   } catch (err) {
     if (!(err instanceof Error) || !/constraint/i.test(err.message)) throw err
   }
+}
+
+/** Days a repeating meal can start or skip on (DATES come first). */
+const SERIES_DAYS = ['2026-12-01', '2026-12-02', '2026-12-03', '2026-12-08', '2026-12-15']
+
+/** A repeat rule of the meal series subset that holds the weekday of `start` (5.3). */
+function seriesRule(start: string, r: Rng): string {
+  const [y, m, day] = start.split('-').map(Number)
+  const weekday = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'][new Date(Date.UTC(y, m - 1, day)).getUTCDay()]
+  if (r.chance(0.3)) return 'RRULE:FREQ=DAILY'
+  const interval = r.int(4) + 1
+  const days = [...new Set([weekday, r.pick(['SU', 'WE', 'FR'])])].join(',')
+  return interval === 1 ? `RRULE:FREQ=WEEKLY;BYDAY=${days}` : `RRULE:FREQ=WEEKLY;INTERVAL=${interval};BYDAY=${days};WKST=SU`
 }
 
 /** The household as exportBackup sees it, rows sorted by id, without kv (device state). */
@@ -812,6 +882,10 @@ interface SeedStats {
   detachedSaves: number
   /** Saves of an override sent while its device held back the save of another series master in the cloud (R2-1). */
   heldMasterOverrides: number
+  /** In the converged household: meals with extra dishes or members, repeating meals, and lineage members (split_from set). Schema v11. */
+  mealsWithDishesOrMembers: number
+  mealSeries: number
+  lineageMembers: number
   cloud: FakeCloudKit['stats']
 }
 
@@ -892,6 +966,9 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     detached: 0,
     detachedSaves: 0,
     heldMasterOverrides: 0,
+    mealsWithDishesOrMembers: 0,
+    mealSeries: 0,
+    lineageMembers: 0,
     cloud: ck.stats,
   }
   const off = new Set<SimDevice>()
@@ -1227,6 +1304,11 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   expect(ledger.unaccounted(new Set(local.keys())), `seed ${seed}: rows lost (${ledger.oneDevice.join('; ')})`).toEqual([])
   expect(ledger.wrongMasters(local), `seed ${seed}: overrides not under the last master a person gave them`).toEqual([])
   stats.folds = ledger.folds
+  const meals = (ea.meals ?? []) as Record<string, unknown>[]
+  const series = (ea.meal_series ?? []) as Record<string, unknown>[]
+  stats.mealsWithDishesOrMembers = meals.filter((m) => m.extra_dishes !== '[]' || m.member_ids !== '[]').length
+  stats.mealSeries = series.length
+  stats.lineageMembers = series.filter((x) => x.split_from !== null).length
   for (const d of devices) d.db.close()
   return stats
 }
@@ -1317,5 +1399,8 @@ describe('three devices converge after random operations, failures and interleav
     expect(total((s) => s.keyGroups)).toBeGreaterThan(0)
     expect(total((s) => s.detached)).toBeGreaterThan(0)
     expect(total((s) => s.heldMasterOverrides)).toBeGreaterThan(0)
+    expect(total((s) => s.mealsWithDishesOrMembers)).toBeGreaterThan(0)
+    expect(total((s) => s.mealSeries)).toBeGreaterThan(0)
+    expect(total((s) => s.lineageMembers)).toBeGreaterThan(0)
   })
 })

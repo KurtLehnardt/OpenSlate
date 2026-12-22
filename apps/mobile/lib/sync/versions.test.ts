@@ -7,12 +7,14 @@
  * households row, pauses with nothing applied.
  */
 import { describe, expect, it } from 'vitest'
-import { installSyncTriggers, MIGRATIONS, type Migration } from '../db/migrations'
+import { installSyncTriggers, MIGRATIONS, v11MealRow, type Migration } from '../db/migrations'
 import { FakeCloudKit } from './testing/fake-cloudkit'
 import { makePair, putRow, savedNames, sentNames, type SimDevice } from './testing/device'
-import type { SyncCodec } from './codec'
+import { DEFAULT_CODEC, SYNC_ROW_UPGRADES, SYNC_SHAPE_VERSION, type SyncCodec } from './codec'
 
-const SHAPE_2: SyncCodec = { shape: 2, upgrades: { 2: (_t, row) => row } }
+/** A build one sync shape newer than this one. */
+const NEWER_SHAPE = SYNC_SHAPE_VERSION + 1
+const NEWER: SyncCodec = { shape: NEWER_SHAPE, upgrades: { ...SYNC_ROW_UPGRADES, [NEWER_SHAPE]: (_t, row) => row } }
 
 const snapshot = async (d: SimDevice) => ({
   lists: await d.all('lists'),
@@ -25,7 +27,7 @@ describe('a newer sync shape', () => {
   it('the older device applies nothing, pushes nothing and reports newer_shape; local data unchanged; an update resumes', async () => {
     const ck = new FakeCloudKit()
     const { ipad, phone } = await makePair(ck)
-    ipad.remake({ codec: SHAPE_2 })
+    ipad.remake({ codec: NEWER })
     await ipad.update('lists', 'l1', { name: 'From a newer build' })
     await ipad.insert('list_items', { id: 'li3', list_id: 'l1', text: 'Eggs' })
     await ipad.sync()
@@ -38,7 +40,7 @@ describe('a newer sync shape', () => {
     expect(JSON.parse((await phone.kv('sync.status'))!)).toMatchObject({ paused: 'newer_shape' })
     // Still paused on the next cycle (the token did not move).
     expect(await phone.sync()).toEqual({ kind: 'paused', reason: 'newer_shape' })
-    phone.remake({ build: '2', codec: SHAPE_2 })
+    phone.remake({ build: '2', codec: NEWER })
     expect((await phone.sync()).kind).toBe('ok')
     expect((await phone.get('lists', 'l1'))?.name).toBe('From a newer build')
     expect(JSON.parse((await phone.kv('sync.status'))!)).toMatchObject({ paused: null })
@@ -47,7 +49,7 @@ describe('a newer sync shape', () => {
   it('a newer-shape record lands between the pull and the push on a row this device edited: the device pauses and resends nothing', async () => {
     const ck = new FakeCloudKit()
     const { ipad, phone, zone } = await makePair(ck)
-    ipad.remake({ codec: SHAPE_2 })
+    ipad.remake({ codec: NEWER })
     await phone.update('lists', 'l1', { name: 'Phone' })
     let done = false
     ck.onBefore(async (c) => {
@@ -61,7 +63,7 @@ describe('a newer sync shape', () => {
     ck.onBefore(null)
     expect(savedNames(ck, 'parent2', from)).toEqual(['lists:l1']) // sent once, never resent
     // The cloud keeps the newer record; the local edit stays pending until the app is updated.
-    expect(ck.record(zone, 'lists:l1')?.fields.shape).toBe(2)
+    expect(ck.record(zone, 'lists:l1')?.fields.shape).toBe(NEWER_SHAPE)
     expect(ck.rows(zone)['lists:l1']).toMatchObject({ name: 'Newer build' })
     expect((await phone.get('lists', 'l1'))?.name).toBe('Phone')
     expect((await phone.changeLog()).map((e) => e.row_id)).toEqual(['l1'])
@@ -92,14 +94,17 @@ describe('schema versions and row upgrades', () => {
   })
 
   it('a record from an older shape is upgraded with SYNC_ROW_UPGRADES and applied, and not pushed back', async () => {
-    // A later build adds a synced column (lists.icon): shape 2, with its row upgrade.
+    // A later build adds a synced column (lists.icon): the next shape, with its row upgrade.
     const addIcon: Migration = {
       v: MIGRATIONS.length + 1,
       name: 'list_icon',
       sql: 'ALTER TABLE lists ADD COLUMN icon TEXT',
       run: (t) => installSyncTriggers(t, 'lists'),
     }
-    const codec: SyncCodec = { shape: 2, upgrades: { 2: (t, row) => (t === 'lists' && !('icon' in row) ? { ...row, icon: null } : row) } }
+    const codec: SyncCodec = {
+      shape: NEWER_SHAPE,
+      upgrades: { ...SYNC_ROW_UPGRADES, [NEWER_SHAPE]: (t, row) => (t === 'lists' && !('icon' in row) ? { ...row, icon: null } : row) },
+    }
     const ck = new FakeCloudKit()
     const { ipad, phone, zone } = await makePair(ck, { phone: { migrations: [...MIGRATIONS, addIcon], engine: { codec } } })
     await ipad.insert('lists', { id: 'l2', household_id: 'h1', name: 'Hardware' })
@@ -108,7 +113,103 @@ describe('schema versions and row upgrades', () => {
     expect((await phone.sync()).kind).toBe('ok')
     expect(await phone.get('lists', 'l2')).toMatchObject({ name: 'Hardware', icon: null })
     expect(sentNames(ck, 'parent2', from)).toEqual([])
-    expect(ck.record(zone, 'lists:l2')?.fields.shape).toBe(1)
+    expect(ck.record(zone, 'lists:l2')?.fields.shape).toBe(SYNC_SHAPE_VERSION)
+  })
+})
+
+describe('sync shape 2 (schema v11: dishes, members and repeating meals)', () => {
+  const SHAPE_1: SyncCodec = { shape: 1, upgrades: {} }
+  const DISHES = JSON.stringify([
+    { id: 'd2', title: 'Rice', recipe_id: null },
+    { id: 'd3', title: 'Beans é', recipe_id: null },
+  ])
+
+  it('a shape 1 meals record from an older device is upgraded with SYNC_ROW_UPGRADES[2] and applied, and not pushed back', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck)
+    // What a build of shape 1 (schema v10) writes: a meals row without the v11 columns.
+    const v10Meal = {
+      id: 'ml1',
+      household_id: 'h1',
+      date: '2026-12-08',
+      meal_type: 'dinner',
+      title: 'Tacos "al pastor" 🌮',
+      recipe_id: null,
+      created_at: '2026-12-01T11:00:00.000Z',
+      updated_at: '2026-12-01T11:00:00.000Z',
+    }
+    putRow(ck, zone, 'meals', v10Meal, '2026-12-01T11:00:00.000Z|dev-old', 1)
+    const from = ck.calls.length
+    expect((await phone.sync()).kind).toBe('ok')
+    // Exactly the row the v11 migration gives a v10 meal: one dish, for the whole family.
+    expect(await phone.get('meals', 'ml1')).toEqual(v11MealRow(v10Meal))
+    expect(await phone.get('meals', 'ml1')).toMatchObject({ extra_dishes: '[]', first_dish_id: null, member_ids: '[]' })
+    expect(sentNames(ck, 'parent2', from)).toEqual([])
+    expect(await phone.changeLog()).toEqual([])
+    expect(ck.record(zone, 'meals:ml1')?.fields.shape).toBe(1)
+    // Edited here, it goes back at shape 2 with the new columns, and the other device of shape 2 applies it.
+    await phone.update('meals', 'ml1', { extra_dishes: DISHES, member_ids: '["m2"]' })
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(ck.record(zone, 'meals:ml1')?.fields.shape).toBe(2)
+    expect((await ipad.sync()).kind).toBe('ok')
+    expect(await ipad.get('meals', 'ml1')).toMatchObject({ title: v10Meal.title, extra_dishes: DISHES, first_dish_id: null, member_ids: '["m2"]' })
+  })
+
+  it('a device still on shape 1 pauses on a shape 2 record: it applies and pushes nothing until it is updated', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone } = await makePair(ck, {
+      seed: async (d) => {
+        await d.insert('meals', { id: 'ml1', household_id: 'h1', date: '2026-12-08', meal_type: 'dinner', title: 'Tacos' })
+      },
+    })
+    phone.remake({ codec: SHAPE_1 })
+    await ipad.update('meals', 'ml1', { extra_dishes: DISHES, member_ids: '["m2"]' })
+    expect((await ipad.sync()).kind).toBe('ok')
+    await phone.insert('list_items', { id: 'li4', list_id: 'l1', text: 'Ham' })
+    const before = await snapshot(phone)
+    const meals = await phone.all('meals')
+    const from = ck.calls.length
+    expect(await phone.sync()).toEqual({ kind: 'paused', reason: 'newer_shape' })
+    expect(sentNames(ck, 'parent2', from)).toEqual([])
+    expect(await snapshot(phone)).toEqual(before)
+    expect(await phone.all('meals')).toEqual(meals)
+    expect(JSON.parse((await phone.kv('sync.status'))!)).toMatchObject({ paused: 'newer_shape' })
+    // Updated to a build of shape 2, it resumes and gets the dishes and members.
+    phone.remake({ build: '2', codec: DEFAULT_CODEC })
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(await phone.get('meals', 'ml1')).toMatchObject({ title: 'Tacos', extra_dishes: DISHES, member_ids: '["m2"]' })
+  })
+
+  it('meal_series rows sync like any row (insert, edit, skip, delete), and a lineage member whose root is gone still applies', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone } = await makePair(ck)
+    const series = {
+      household_id: 'h1',
+      meal_type: 'dinner',
+      title: 'Taco night',
+      recurrence: 'RRULE:FREQ=WEEKLY;INTERVAL=2;BYDAY=TU,FR;WKST=SU',
+      start_date: '2026-12-01',
+      extra_dishes: DISHES,
+      member_ids: '["m1","m2"]',
+    }
+    await ipad.insert('meal_series', { id: 'root', ...series })
+    expect((await ipad.sync()).kind).toBe('ok')
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(await phone.get('meal_series', 'root')).toEqual(await ipad.get('meal_series', 'root'))
+    // Skip a day on the phone; split from a later day on the iPad (a member naming the root).
+    await phone.update('meal_series', 'root', { skip_dates: '["2026-12-04"]' })
+    await ipad.insert('meal_series', { id: 'member', ...series, start_date: '2026-12-15', split_from: 'root', title: 'Taco night (new)' })
+    // The root is deleted on the iPad: split_from is a soft reference, so the member is neither held back nor an orphan.
+    await ipad.remove('meal_series', 'root')
+    expect((await phone.sync()).kind).toBe('ok')
+    expect((await ipad.sync()).kind).toBe('ok')
+    expect((await phone.sync()).kind).toBe('ok')
+    for (const d of [ipad, phone]) {
+      expect(await d.get('meal_series', 'root'), d.name).toBeNull()
+      expect(await d.get('meal_series', 'member'), d.name).toMatchObject({ split_from: 'root', start_date: '2026-12-15', title: 'Taco night (new)' })
+      expect(await d.quarantine(), d.name).toEqual([])
+    }
+    expect(await phone.all('meal_series')).toEqual(await ipad.all('meal_series'))
   })
 })
 

@@ -118,7 +118,45 @@ export type ListRecord = Tables<'lists'> & { list_type: ListType }
 export type ListItemRecord = Tables<'list_items'> & { updated_at: string }
 /** source_url (v6): the http(s) page the recipe came from, or null (lib/recipe-source-url.ts validates it). */
 export type RecipeRecord = Tables<'recipes'> & { source_url: string | null }
-export type MealRecord = Tables<'meals'>
+/** A dish after a meal's first one (v11): its id is unique within the meal; recipe_id is not a foreign key. */
+export interface MealDish {
+  id: string
+  title: string
+  recipe_id: string | null
+}
+/**
+ * title and recipe_id are the first dish. v11: extra_dishes are the dishes
+ * after it, in order; first_dish_id is the first dish's id (null: the meal's
+ * own id); member_ids is who the meal is for (empty: the whole family).
+ */
+export type MealRecord = Tables<'meals'> & {
+  extra_dishes: MealDish[]
+  first_dish_id: string | null
+  member_ids: string[]
+}
+/**
+ * A repeating meal (v11, meal_series): the content columns of a meal, plus
+ * the repeat (an RRULE: line), its first day, its last day (inclusive, or
+ * null), the days skipped, and split_from, the root of the lineage it was
+ * split into (null on a root; docs/specs/meal-planner-depth.md 5.3).
+ */
+export interface MealSeriesRecord {
+  id: string
+  household_id: string
+  meal_type: 'breakfast' | 'lunch' | 'dinner' | 'snack'
+  title: string
+  recipe_id: string | null
+  first_dish_id: string | null
+  extra_dishes: MealDish[]
+  member_ids: string[]
+  recurrence: string
+  start_date: string
+  end_date: string | null
+  skip_dates: string[]
+  split_from: string | null
+  created_at: string
+  updated_at: string
+}
 export type RewardRecord = Tables<'rewards'>
 /**
  * reward_id is null once the reward has been deleted: the redemption (and the
@@ -225,6 +263,7 @@ export interface RecordByTable {
   albums: AlbumRecord
   media: MediaRecord
   ics_subscriptions: IcsSubscriptionRecord
+  meal_series: MealSeriesRecord
   notification_prefs: NotificationPrefsRecord
 }
 
@@ -288,7 +327,8 @@ export const TABLES: Readonly<Record<LocalTable, TableSpec>> = {
     json: { ingredients: [], instructions: [], tags: [] },
   },
   meals: {
-    columns: ['id', 'household_id', 'date', 'meal_type', 'title', 'recipe_id', ...TS],
+    columns: ['id', 'household_id', 'date', 'meal_type', 'title', 'recipe_id', ...TS, 'extra_dishes', 'first_dish_id', 'member_ids'],
+    json: { extra_dishes: [], member_ids: [] },
   },
   rewards: {
     columns: ['id', 'household_id', 'title', 'description', 'star_cost', 'image_url', 'is_active', ...TS],
@@ -319,6 +359,13 @@ export const TABLES: Readonly<Record<LocalTable, TableSpec>> = {
     ],
     bools: ['enabled'],
     json: { member_ids: [] },
+  },
+  meal_series: {
+    columns: [
+      'id', 'household_id', 'meal_type', 'title', 'recipe_id', 'first_dish_id', 'extra_dishes', 'member_ids',
+      'recurrence', 'start_date', 'end_date', 'skip_dates', 'split_from', ...TS,
+    ],
+    json: { extra_dishes: [], member_ids: [], skip_dates: [] },
   },
   notification_prefs: {
     columns: [

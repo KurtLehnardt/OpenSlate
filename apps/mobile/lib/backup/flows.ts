@@ -139,6 +139,7 @@ const COUNT_LABELS: [keyof BackupCounts, string][] = [
   ['albums', 'photo albums'],
   ['media', 'photos and videos'],
   ['ics_subscriptions', 'calendar subscriptions'],
+  ['meal_series', 'repeating meals'],
 ]
 
 /** A backup holds the address of every calendar subscription, and an address may be a secret. */
