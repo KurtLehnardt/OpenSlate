@@ -1,0 +1,834 @@
+# Household sync across devices (iCloud sharing)
+
+Status: draft for review, revision 3 (after the second design review). Refs #244. Related: #186 (photos from family phones), #188 to #190 (EventKit calendars), #191 (gap analysis). No code changes in this document; the build plan in section 17 is split into small pull requests that each keep sync off by default.
+
+## 1. Problem
+
+OpenSlate keeps every household on one device. The wall iPad has the calendar, chores, lists and meals, and the only way to move data to another device is backup and restore (`apps/mobile/lib/db/backup.ts`, `apps/mobile/lib/backup/`). `README.md` lists "No sync between devices yet" as a known limitation.
+
+The concrete need: a second parent, with a different Apple ID, a different Google account and their own iPhone, joins the household of the wall iPad. Both of them see and edit the same calendar, chores, lists and meals, at home and away from home (adding a grocery item at the store is the most common case). The owner of the wall iPad asked whether the second parent "gets an email invite when I add her". An invite flow by link, Messages, email or QR code is wanted.
+
+Skylight solves this with its own hosted service and a free phone app. OpenSlate cannot: the app is local first, `apps/mobile/lib/no-cloud-code.test.ts` fails if cloud code or a hosted backend dependency comes back, and issue #244 rules out any hosted backend that the project runs.
+
+The database was prepared for this. Every synced table has `created_at` and `updated_at`, triggers append to `change_log` on every insert, update and delete, and kv `device_id` was seeded by migration v1 "to identify this device to a future sync engine". The header of `apps/mobile/lib/db/migrations.ts` already describes how a sync engine reads and acknowledges `change_log` and how it applies remote changes without echoing them. Nothing reads the change log yet.
+
+## 2. Goals, constraints and non-goals
+
+Goals and constraints (from issue #244 and the owner):
+
+- G1. Opt-in. A default install stays fully local and sends nothing anywhere. No CloudKit call is made until a person turns sync on or confirms joining a household.
+- G2. No hosted backend that the project runs, and no OpenSlate account. A device that turns sync on uses the iCloud account it is already signed in to; nothing needs an account while sync is off (section 19 asks the maintainer to confirm this reading of "never require an account").
+- G3. Works between people with different Apple IDs.
+- G4. Works away from home (mobile data, another Wi-Fi), not only on the home network.
+- G5. An invite flow: link, Messages, email or QR code.
+- G6. Shares the calendar (OpenSlate's own events), chores and routines, rewards, lists, meals, recipes, pantry, members and calendar subscriptions. Photo albums, photos and pictures follow in a later phase, together with their files (section 9).
+- G7. Sync can be turned off again on any device, and turning it off never deletes local data.
+- G8. The PIN stays per device. Joining a household or turning sync on again never removes it.
+
+Non-goals (for this design):
+
+- Android and the web app. The app is an iPad app first; the transport seam in section 4 leaves room for another transport later.
+- Field-level or character-level merging. Last write wins per row, as issue #244 suggests.
+- Syncing device settings (theme, screensaver, notification preferences, the chosen device calendars, the Kroger connection, the "who am I" choice). See section 10.
+- Copying EventKit device calendar events. They are not OpenSlate rows (`docs/specs/eventkit-sync.md`); each device shows its own iPadOS accounts.
+- Background sync while the app is closed (v1 syncs while the app is open; the wall iPad is always open). Silent push is listed as a later option in section 19.
+- More than one household per device. `households` is a singleton table (`singleton ... UNIQUE CHECK (singleton = 1)`).
+
+## 3. Options compared
+
+### 3.1 Option 1: iCloud with CloudKit
+
+CloudKit stores records in the user's own iCloud account. The project runs no server, pays nothing, holds no keys and cannot read the data.
+
+A private database alone does not meet G3: it is visible only to devices signed in to the same Apple ID. CloudKit sharing does. The owner's device keeps the household in a custom record zone of the owner's private database and shares the whole zone with a zone-wide `CKShare` (iOS 15 and later). A participant who accepts the share sees the same zone in their shared database and can read and write it with their own Apple ID. The owner invites people through Apple's sharing interface (`UICloudSharingController`), which sends the invitation by Messages, Mail, AirDrop or a copied link. The share URL can also be shown as a QR code.
+
+What CloudKit gives the sync engine for free: authentication, transport encryption, a per-zone change feed with server change tokens (including a deletion feed), optimistic concurrency through record change tags (a save with the `ifServerRecordUnchanged` policy fails with `serverRecordChanged` and returns the server's record), atomic batches within a zone, binary assets (`CKAsset`) for photos, and per-field encryption (`encryptedValues`).
+
+Costs: Apple devices only. It needs a paid Apple Developer team with the iCloud capability and a container, which free personal teams cannot sign. Everything stored counts against the owner's iCloud storage. It needs one native Swift module, because no Expo package covers CloudKit sharing.
+
+### 3.2 Option 2: peer-to-peer sync on the local network, paired by QR code
+
+Devices find each other with Bonjour on the home network, pair once by scanning a QR code that carries a pairing key, and exchange changes directly.
+
+It meets G2 and G3 (no accounts at all) and copies photos quickly. It fails G4: the phone can only sync when it and the wall iPad are on the same network at the same time, so a grocery item added at the store reaches the iPad only after the parent gets home and opens the app. iOS also suspends an app in the background, so the phone syncs only while OpenSlate is open on it.
+
+It also moves most of the hard work into OpenSlate: peer authentication and transport security (TLS with a pre-shared key, or app-level encryption), a multi-master protocol where every device syncs with every other one (version vectors, tombstones that must be kept until every peer has seen them), a Local Network permission prompt (`NSLocalNetworkUsageDescription`, `NSBonjourServices`), and a native module for Network.framework. Home networks with client isolation or separate bands break discovery. App-level cryptography would reopen the export compliance answer in `app.config.ts` (`usesNonExemptEncryption: false`, "must be revisited if the app ever ships its own cryptography").
+
+### 3.3 Option 3: a user-supplied shared folder
+
+Each device writes its changes as files into a folder that the family already shares (a shared iCloud Drive folder, Google Drive, Dropbox) and reads the other devices' files.
+
+It meets G2 and G3, and it could later serve Android. But the substrate is weak for a database:
+
+- Keeping access to a folder across launches needs security-scoped bookmarks and `NSFileCoordinator`; `expo-document-picker` only copies single files. So it needs a native module too.
+- File providers sync on their own schedule. Third-party providers often do not update a folder until the Files app or the provider's app runs, so changes can take minutes or longer. There is no change notification.
+- Files can be placeholders that are not downloaded yet, partially written, or duplicated as "conflict copies" by the provider.
+- OpenSlate would have to build an append-only log format, compaction, tombstones, partial-file detection and conflict handling, with no server to serialize writes.
+- The invite flow happens outside OpenSlate: share the folder in the provider's app, then pick the folder on each device. There is no single "Invite" button.
+- The household's data, including children's names, would sit as plain files readable by anyone with folder access. Encrypting it means app-level cryptography (the export compliance question again) and a household key to exchange.
+
+### 3.4 Comparison
+
+| Criterion | 1. CloudKit sharing | 2. LAN peer to peer | 3. Shared folder |
+| --- | --- | --- | --- |
+| Different Apple IDs (G3) | Yes, zone-wide `CKShare` | Yes, no accounts | Yes, if the provider shares folders |
+| Away from home (G4) | Yes | No | Yes, with provider delay |
+| Server the project runs (G2) | None | None | None |
+| Invite (G5) | Apple share sheet: Messages, Mail, AirDrop, link; QR of the link | QR pairing in person only | Outside the app, two steps |
+| Typical delay | Seconds to about a minute (polling, section 8.8) | Instant at home, never away | Minutes, unpredictable |
+| Conflicts | Server change tags detect concurrent writes | Must build multi-master merge | Must build, no serialization |
+| Deletes | Deletion feed from the server, plus short-lived local tombstones (8.4) | Must keep tombstones until all peers ack | Must keep tombstones in files |
+| Photos | `CKAsset` | Direct transfer | Copy files (doubles storage) |
+| Native work on Expo SDK 54 | One Swift module and a config plugin (precedent: `modules/openslate-text-recognition`) | Network.framework module, Bonjour, Local Network permission | Bookmarks and file coordination module |
+| App-level cryptography | None (Apple's) | Likely | Likely |
+| Owner setup | Developer portal: iCloud capability, container, schema deploy | None | Share a folder, pick it on each device |
+| Android later | No | Possible | Possible |
+| Data at rest | Owner's iCloud, row contents encrypted with `encryptedValues` | Devices only | Plain files at the provider |
+
+### 3.5 Recommendation
+
+**CloudKit with a zone-wide share (option 1).** It is the only option that meets G3, G4 and G5 together without a server the project runs: the household lives in the owner's iCloud, the second parent joins with her own Apple ID through Apple's invite sheet, and changes reach the wall iPad from anywhere. CloudKit also supplies the parts that options 2 and 3 would have to build and secure by hand (serialized writes with change tags, a deletion feed, atomic batches, assets, authentication and encryption), so OpenSlate ships no cryptography of its own.
+
+The costs are accepted and handled: Apple-only (the transport seam keeps a later option-3 transport possible for Android), a paid team and portal steps (section 18), the owner's iCloud quota (photos are opt-out, section 9), and one native module (section 5). Option 2 can be added later as a fast local path for large photo transfers, on top of the same engine.
+
+## 4. Architecture
+
+```
+  Wall iPad (owner's Apple ID)            Second parent's iPhone (her Apple ID)
+  +----------------------------------+    +----------------------------------+
+  | openslate.db                     |    | openslate.db                     |
+  |   synced tables -> change_log    |    |   synced tables -> change_log    |
+  |   sync_records, sync_quarantine  |    |   sync_records, sync_quarantine  |
+  |     (device only)                |    |     (device only)                |
+  | lib/sync engine (TypeScript)     |    | lib/sync engine (TypeScript)     |
+  |   SyncTransport interface        |    |   SyncTransport interface        |
+  |   cloudkit-transport.ts          |    |   cloudkit-transport.ts          |
+  |   OpenSlateHouseholdSync (Swift) |    |   OpenSlateHouseholdSync (Swift) |
+  +----------------+-----------------+    +----------------+-----------------+
+                   | private database                      | shared database
+                   v                                       v
+  +--------------------------------------------------------------------------+
+  | iCloud container iCloud.com.openslate.app, in the owner's iCloud account |
+  | zone "household": Row, File and Meta records, shared with a zone CKShare |
+  +--------------------------------------------------------------------------+
+```
+
+Components (all new unless noted):
+
+- `apps/mobile/lib/sync/types.ts`: `SyncTransport`, `RemoteRecord`, `RecordRef` and the error kinds. The engine only talks to this interface.
+- `apps/mobile/lib/sync/codec.ts`: a row to a record and back (section 4.1), the sync shape version and the row upgrades (section 8.7).
+- `apps/mobile/lib/sync/apply.ts`: the apply pipeline: validate, resolve conflicts, natural keys and references before writing, quarantine, echo removal (section 8.2).
+- `apps/mobile/lib/sync/engine.ts`: push, pull, first upload, reconcile and join (sections 8 and 12.4). Pure TypeScript over a `Driver` and a `SyncTransport`, so it runs under vitest in node.
+- `apps/mobile/lib/sync/merge.ts`: the version stamp, the conflict rule, the sticky member merge and the natural-key folds.
+- `apps/mobile/lib/sync/scheduler.ts`: when a sync cycle runs (section 8.8), the "sync off means no call" gate, and the sync epoch (section 8.10).
+- `apps/mobile/lib/sync/cloudkit-transport.ts`: the only app file that imports the native module's wrapper.
+- `apps/mobile/lib/sync/testing/fake-cloudkit.ts`: an in-memory CloudKit with the same semantics, for the two-device tests (section 16).
+- `apps/mobile/modules/openslate-household-sync/`: the local Expo module in Swift, its `index.ts` wrapper (the only file that names the native module, with `requireOptionalNativeModule('OpenSlateHouseholdSync')`, null in Expo Go, on Android and in tests, as `modules/openslate-text-recognition/index.ts` does for its module), and its config plugin (section 5).
+- `apps/mobile/components/sync/syncRuntime.ts`: builds the engine with the CloudKit transport, as `weatherRuntime.ts` and `krogerRuntime.ts` do for their features.
+- `apps/mobile/app/settings/sharing.tsx`: Settings, Household sharing (sections 7 and 11).
+- Changed: `lib/db/migrations.ts` (v10, v11, and the synced-row rule in its header, section 8.7), `lib/db/kv-keys.ts`, `lib/db/backup.ts` (device-only tables, an exported row validator, the restore guard), `lib/backup/busy.ts` (a `join` job, 12.4), `app/onboarding/index.tsx` (Join a household), `lib/no-cloud-code.test.ts`, `app.config.ts`, `scripts/ios-device-install.sh`, `PRIVACY.md`, `apps/mobile/store/data-safety.md`, `README.md`.
+
+### 4.1 CloudKit layout
+
+- Container: `iCloud.com.openslate.app`, set at build time (section 6).
+- One custom zone named `household` in the owner's private database. Participants reach it through their shared database (same zone name, the owner's user record as zone owner).
+- Record types, fixed for the life of the protocol, so a schema migration in the app never needs a CloudKit schema change:
+
+| Record type | Record name | Fields |
+| --- | --- | --- |
+| `Row` | `<table>:<row id>`, for example `tasks:6f1c...` | `t` (String, table name), `rid` (String, row id), `shape` (Int64, the sync shape version of the build that wrote it, section 8.7; not `SCHEMA_VERSION`), `stamp` (String, section 8.3), `data` (String in `encryptedValues`, the row as JSON: the raw SQLite row as backups store it) |
+| `File` | `file:<kind>:<file name>`, kind `photo`, `reward` or `recipe` | `kind`, `name` (String), `asset` (Asset), `bytes` (Int64), `stamp` |
+| `Meta` | `meta` | `proto` (Int64, sync protocol version, starts at 1), `householdId` (String), `ready` (Int64, 1 once the first upload or a Replace has finished, section 8.1), `uploader` (String, the `device_id` of the device running that upload), `heartbeatAt` (String, ISO-8601 UTC, when the uploader last showed it is still uploading) |
+
+The zone also holds the share record (type `cloudkit.share`), which CloudKit reports in the zone change feed like any record. The codec ignores it; it is never decoded as a row or reported as a bad one.
+
+One `Row` type with the row as JSON, rather than one record type per table with one field per column, is deliberate: migrations add columns often (v2 to v9 all did), CloudKit Production schemas can only grow and must be deployed by hand, and a JSON payload in one encrypted field keeps every column's content end-to-end encrypted. The cost is that rows cannot be queried on the server, which sync never needs (it reads the zone change feed). The record name and the `t`, `rid`, `shape` and `stamp` fields are plain fields (section 15). A record holds at most 1 MB besides assets; app limits keep rows far below that. An oversized row is held back with a status message instead of blocking the rest (8.1, step 3), and other devices keep its children in quarantine (section 8.2), never delete them.
+
+### 4.2 Native module interface (sketch)
+
+```ts
+interface HouseholdSyncModule {
+  accountStatus(): Promise<'available' | 'noAccount' | 'restricted' | 'temporarilyUnavailable' | 'unknown'>
+  findZones(): Promise<{ private: ZoneRef[]; shared: ZoneRef[] }>
+  // 'probe' is a throwaway zone for the development-only CloudKit check (16.5, item 16).
+  createZone(name: 'household' | 'probe'): Promise<ZoneRef>
+  deleteZone(zone: ZoneRef): Promise<void>
+  // CKFetchDatabaseChangesOperation on the private or shared database (section 8.2, step 1).
+  fetchDatabaseChanges(scope: 'private' | 'shared', token: string | null): Promise<{
+    changed: ZoneRef[]; deleted: ZoneRef[]; purged: ZoneRef[]; token: string
+  }>
+  fetchChanges(zone: ZoneRef, token: string | null, pageSize: number): Promise<{
+    records: NativeRecord[] // name, type, changeTag, systemFields, fields
+    deleted: string[]; token: string; moreComing: boolean
+  }> // throws { code: 'changeTokenExpired' | 'zoneNotFound' | 'userDeletedZone' | ... }
+  // One atomic batch (isAtomic = true): saved whole or not at all.
+  modifyAtomic(zone: ZoneRef, saves: NativeSave[], deletes: string[]): Promise<
+    | { ok: true; saved: { name: string; changeTag: string; systemFields: string }[]; deleted: string[] }
+    | { ok: false
+        // What halves sent before the failing one saved (limitExceeded halving); the engine acknowledges it.
+        saved: { name: string; changeTag: string; systemFields: string }[]; deleted: string[]
+        conflicts: { name: string; server: NativeRecord }[] // serverRecordChanged
+        gone: string[] // a save answered unknownItem: the record was deleted meanwhile
+        failed: { name: string; code: string; retryAfterSeconds?: number }[] }
+  >
+  // Saves Meta with no system fields, so it fails if a Meta already exists (section 7.2).
+  createMeta(zone: ZoneRef, meta: MetaFields): Promise<{ created: true; systemFields: string } | { created: false; server: NativeRecord }>
+  fetchMeta(zone: ZoneRef): Promise<NativeRecord | null>
+  // ifServerRecordUnchanged: a heartbeat, ready = 1, or a Replace claiming the upload (8.1, step 6; 11.2).
+  saveMeta(zone: ZoneRef, meta: MetaFields, systemFields: string): Promise<
+    { ok: true; systemFields: string } | { ok: false; server: NativeRecord }
+  >
+  downloadAsset(zone: ZoneRef, name: string, destPath: string): Promise<void>
+  ensureShare(zone: ZoneRef, title: string): Promise<{ url: string; publicPermission: 'none' | 'readOnly' | 'readWrite' }>
+  resetPublicPermission(zone: ZoneRef): Promise<void> // sets publicPermission back to none
+  presentShareSheet(zone: ZoneRef): Promise<{ changed: boolean }>
+  participants(zone: ZoneRef): Promise<Participant[]>
+  removeParticipant(zone: ZoneRef, participantId: string): Promise<void>
+  stopSharing(zone: ZoneRef): Promise<void>
+  // Invitations: held by the module until the person confirms (section 5).
+  takePendingInvitation(): Promise<Invitation | null> // set by the AppDelegate hook, survives a cold start
+  fetchInvitation(url: string): Promise<Invitation> // paste-link fallback, CKFetchShareMetadataOperation
+  acceptInvitation(id: string): Promise<ZoneRef> // CKAcceptSharesOperation, only after the person confirms
+  leaveShare(zone: ZoneRef): Promise<void>
+  qrCodePng(text: string, size: number): Promise<string> // file:// URI, CoreImage, no network
+  // event: onInvitation(Invitation), for a link tapped while the app is running
+}
+// Invitation: { id, title, ownerName, url }; id names the CKShare.Metadata the module holds.
+```
+
+`systemFields` is the record's encoded system fields (`encodeSystemFields`, base64). JavaScript treats it as opaque and stores it in `sync_records`, so the next save carries the right change tag. `changeTag` is the record's `recordChangeTag` as a plain string, stored next to it so that the engine can recognise its own versions without decoding the system fields (8.3, rule 1).
+
+Saves are sent with `ifServerRecordUnchanged` in atomic batches. `isAtomic` is true by default in a custom zone and the module sets it explicitly: when one item fails, CloudKit fails the others with `batchRequestFailed`, and nothing in the batch is saved. The module reports the real failures and the engine resends (8.1). A delete answered `unknownItem` counts as done: the module drops it from the batch and sends the rest again once. The engine sends at most 200 records per batch; if CloudKit still answers `limitExceeded` (about 400 items per request), the module halves the batch in order and sends the halves one after the other, stopping at the first failure. Halving never separates records the engine marked as one group (an album and its cover, 8.1 step 2), and keeps the order, so a deletion placed ahead of a save stays ahead of it. A failure result still lists in `saved` and `deleted` what the earlier halves saved, so those acknowledgements are not lost. It returns `retryAfterSeconds` for `requestRateLimited`, `zoneBusy` and `serviceUnavailable`.
+
+## 5. Expo native-module feasibility (SDK 54)
+
+The app is on Expo `~54.0.38`, React Native 0.81.5, expo-modules-core 3.0.30. Findings:
+
+- **A local Swift module is proven here.** `modules/openslate-text-recognition` is an autolinked local Expo module (`expo-module.config.json`, a podspec with iOS 15.1, `requireOptionalNativeModule` in `index.ts`, a test that the native files are tracked by git). The new `modules/openslate-household-sync` copies that shape. CloudKit, UIKit and CoreImage are system frameworks (`s.frameworks = 'CloudKit'`), so no third-party pod is added.
+- **iOS 15 is enough.** Zone-wide sharing (`CKShare(recordZoneID:)`) and `encryptedValues` need iOS 15; the pods already target 15.1.
+- **Entitlements and Info.plist come from a config plugin.** `scripts/ios-device-install.sh` runs `expo prebuild --clean` every time, so hand edits to `ios/` do not survive (section 6.1). The module ships `app.plugin.js`, referenced from `app.config.ts`, which adds the iCloud entitlements and `CKSharingSupported = true` (section 6).
+- **The invitation callback needs an AppDelegate hook.** When a person taps an invitation link, iOS calls `application(_:userDidAcceptCloudKitShareWith:)` on the app delegate. The generated `AppDelegate.swift` subclasses `ExpoAppDelegate`, and expo-modules-core 3.0.30's `ExpoAppDelegateSubscriberManager` does not forward that method (checked in `node_modules/expo-modules-core/ios/AppDelegates/`; `ExpoAppDelegate.swift` only has `// TODO: - Handling CloudKit Invitations`). The app has no scene manifest, so the app-delegate method is the one iOS calls. The config plugin therefore adds that method to `AppDelegate.swift` with `withAppDelegate`. The method only hands the `CKShare.Metadata` to the module, which keeps it in a static slot. It does not accept the share: the person confirms first (7.4, step 2), and only then does JavaScript call `acceptInvitation`, which runs `CKAcceptSharesOperation`.
+- **Cold start.** A tapped link often launches the app. iOS then calls the method before JavaScript runs, and an event sent with no listener is dropped. So the slot, not the event, is the source of truth: the root layout calls `takePendingInvitation()` when it mounts and when the app returns to the foreground, and the `onInvitation` event only wakes a screen that is already open. An invitation the person has not confirmed lives only in memory; if the app is closed before that, tapping the link again brings it back.
+- **A fallback that needs no hook.** The join screen also accepts a pasted invitation link (or one opened from a QR code). The module resolves it with `CKFetchShareMetadataOperation(shareURLs:)`, holds it the same way, and accepts it after the person confirms. If the AppDelegate hook ever breaks after an Expo upgrade, joining still works.
+- **Presentation on iPad.** `UICloudSharingController` is presented from the root view controller as a popover anchored to the Invite button, as the share sheet already is elsewhere.
+- **Expo Go, simulator, tests.** In Expo Go and on Android the module is absent and Settings, Household sharing says that sync needs the installed app. CloudKit works in the simulator with an iCloud account signed in, but accepting a share between two Apple IDs must be tested on devices (section 16.5).
+- **Expo upgrades.** The AppDelegate insertion is the fragile part, in three ways, each with a guard:
+  - A test reads the plugin's output against a fixture `AppDelegate.swift` (as `native-patch.test.ts` guards the expo-calendar patch).
+  - If a later expo-modules-core implements the method in `ExpoAppDelegate`, the inserted method needs `override` and the build breaks, which the fixture test cannot see. A second test reads the installed `expo-modules-core/ios/AppDelegates/*.swift` and fails when they mention `userDidAcceptCloudKitShareWith`, so the upgrade pull request must switch the plugin to an `ExpoAppDelegateSubscriber` (or add `override`) before it merges.
+  - Apple's TN3187 says the UIScene life cycle becomes mandatory in a later SDK. Once the app has a scene manifest, iOS calls `windowScene(_:userDidAcceptCloudKitShareWith:)` on the scene delegate instead, and the plugin needs that path. The config test (13, rule 6) fails when the final Info.plist gains `UIApplicationSceneManifest`, so the switch cannot happen silently; the paste-link fallback keeps joining usable meanwhile.
+
+Verdict: feasible on SDK 54 with one local module (estimated 600 to 800 lines of Swift) and one config plugin.
+
+## 6. Entitlements, container and build setup
+
+The config plugin adds, only when the build flag is set:
+
+| Key | Value |
+| --- | --- |
+| `com.apple.developer.icloud-container-identifiers` | `["iCloud.com.openslate.app"]` |
+| `com.apple.developer.icloud-services` | `["CloudKit"]` |
+| `com.apple.developer.icloud-container-environment` | `Production` (see below) |
+| Info.plist `CKSharingSupported` | `true` |
+
+Nothing else: no `CloudDocuments`, no key-value store identifier, no new background mode, no change to `aps-environment`.
+
+- **Build flag.** `OPENSLATE_ICLOUD_SYNC=1` turns the plugin on. Without it the generated project claims no iCloud entitlement (section 6.1), and Settings, Household sharing says this build has no sync. `scripts/ios-device-install.sh` passes the flag through and refuses it together with `FREE_ACCOUNT=1`, because personal teams cannot sign the iCloud capability (the script already removes `aps-environment` for them). Once the owner has finished the portal steps and the device checklist, a later pull request can make the flag default to on for the owner's bundle id.
+- **Container per team.** The container belongs to the team in `eas.json` (`KNGB46K68M`) and the bundle id `com.openslate.app`. A fork that builds with another team or `BUNDLE_ID` sets `OPENSLATE_ICLOUD_CONTAINER` to a container of its own; the plugin refuses to add the default container to a different bundle id.
+- **Environment.** CloudKit keeps Development and Production data apart. Builds installed by the script are development-signed and would use Development by default, while TestFlight and App Store builds use Production. If the household moved from one to the other, its data would seem to disappear. The plugin therefore pins `com.apple.developer.icloud-container-environment` to `Production` from the first build, and the owner deploys the schema to Production before the first device test (section 18). This must be confirmed on a device in phase 3, the first phase that makes a CloudKit call (16.5, item 2; section 19).
+- **The environment key is fragile.** `@expo/prebuild-config` applies the `expo-document-picker` plugin automatically (the package is a dependency), and that plugin's entitlements step always removes `com.apple.developer.icloud-container-environment`; with `ios.usesIcloudStorage` set it would also add `CloudDocuments` and the key-value store. The key survives only because the household-sync plugin's entitlements step runs after it. So the entitlements are written only by the household-sync plugin's `withEntitlementsPlist` step, never through a static `ios.entitlements` in `app.config.ts`; `ios.usesIcloudStorage` stays unset; and the config test checks the final entitlements after every plugin has run, not the evaluated `app.config.ts` (13, rule 6). Otherwise a tidy-looking move into static config would silently drop the key, development builds would use Development, and the household would seem to vanish on TestFlight.
+- **Schema.** Because every build is pinned to Production, no development run can create the record types (CloudKit creates them on first save only in Development). They come from `modules/openslate-household-sync/cloudkit-schema.ckdb`: the owner imports the file into the Development environment with `xcrun cktool import-schema` (or in the CloudKit Console) and then deploys it to Production in the Console (section 18). The three record types of section 4.1 never change for protocol version 1.
+
+### 6.1 Where the entitlements really come from
+
+`apps/mobile/ios/` is generated and ignored by git (`apps/mobile/.gitignore` has `/ios/`). `scripts/ios-device-install.sh` runs `expo prebuild -p ios --clean` on every install, which rebuilds `ios/OpenSlate/OpenSlate.entitlements` from `app.config.ts` and its plugins. Two sources of truth decide whether a build can use CloudKit, and a build can use it only when both allow it:
+
+| Where | What it decides | Kept in |
+| --- | --- | --- |
+| The App ID in the Developer portal: the iCloud capability with CloudKit, and the container assigned to it | What a provisioning profile allows | Apple's servers |
+| `app.config.ts` and the household-sync config plugin, with the build flag | What the app claims | This repository |
+
+A profile that allows iCloud while the app claims nothing is normal and gives no CloudKit access. Turning on iCloud in Xcode's Signing & Capabilities with automatic signing changes both at once: it registers the container and enables the capability on the App ID (section 18, steps 1 and 2, which persist), and it writes the keys into the generated entitlements file (which the next `expo prebuild --clean` discards). So a local checkout's generated `OpenSlate.entitlements` can list `com.apple.developer.icloud-services` `[CloudKit]` and the container while the repository claims nothing. A file written by Xcode also lacks the Production environment key, so a build made from it would use the Development environment.
+
+The statement "without the flag the build claims no iCloud entitlement" is about what `expo prebuild --clean` generates from the repository. The config test checks that (13, rule 6), and the device checklist checks the installed app with `codesign -d --entitlements :- <path to OpenSlate.app>` (16.5, item 1).
+
+## 7. Invite and join flow
+
+### 7.1 Does the second parent get an email when she is added?
+
+Not automatically, and not from OpenSlate, which has no server and sends nothing. When the owner taps Invite on the wall iPad, Apple's sharing sheet opens. The owner adds her by the email address or phone number of her Apple ID and sends the invitation through Messages, Mail, AirDrop or Copy Link. That message is sent from the owner's own Messages or Mail account. She then taps the link on her iPhone. (Whether iOS also sends a notice of its own is checked on the device in phase 4; the flow does not depend on it.)
+
+### 7.2 Owner turns sync on (wall iPad)
+
+1. Settings, Household sharing. The screen is an admin area gated by the PIN like Backup & Restore (`lib/pin-guard.ts`). It says, in plain words: the household is stored in this iPad's iCloud account and shared only with the people invited; Apple stores it; OpenSlate has no server and cannot see it; sync is off until turned on; the PIN and device settings stay on each device; secret calendar subscription addresses are shared too (section 15).
+2. Turn on. The app checks `accountStatus`. If no iCloud account is signed in, it explains how to sign in (iPadOS Settings) and stops.
+3. If the private database has no `household` zone, or the zone has no `Meta` (a crash between the two calls), the app creates what is missing: the zone, then `Meta` with `ready` 0, `uploader` this device's `device_id` and `heartbeatAt` now, using a save that fails if a `Meta` already exists. If it fails (another device with the same Apple ID got there first), the app does not upload and goes to step 4. Otherwise, before any row is saved, one transaction sets kv `sync.enabled` to `1`, a new `sync.epoch`, `sync.zone` and the resume marker `sync.upload`. From then on the upload belongs to the scheduler: while the marker exists, every scheduled run resumes the upload instead of running a sync cycle (8.8), so a crash, a reboot or closing the app never strands it. The upload sends every row of the synced tables as a snapshot (8.1, step 6), with progress while the screen is open, and sets `Meta.ready` to 1 at the end.
+4. If the zone already has a `Meta` (sync was on before, or another device with the same Apple ID created it):
+   - `Meta` is ready: the app asks which copy to keep (section 11.2).
+   - `Meta` is not ready and names this device as `uploader` (this device's upload was stopped by Turn off, Erase all data, or a crash before step 3's transaction): the upload starts over through the Replace mechanism (11.2), which reuses what already reached iCloud and deletes what this device no longer has. Nobody else depends on the zone yet, because nobody can join a household that is not ready (12.4).
+   - `Meta` is not ready, names another device, and `heartbeatAt` is less than 10 minutes old: "Another device is uploading the household. Try again when it has finished." Nothing changes.
+   - `Meta` is not ready and `heartbeatAt` is older: that device's upload stopped (it was turned off, erased or reinstalled, which gives it a new `device_id`). The app offers Replace iCloud with this device's data (11.2, confirmation and PIN) and Delete the household from iCloud (confirmation and PIN), after which Turn on starts afresh. Use the household in iCloud is not offered: the household there is incomplete.
+5. Sync is on from step 3's transaction, or from the join or Replace chosen in step 4. The scheduler runs ordinary cycles once the upload's marker is gone.
+
+### 7.3 Owner invites the second parent
+
+1. Household sharing, Invite a parent. The app creates the zone-wide share if there is none (`publicPermission` none; title: the household name) and presents `UICloudSharingController` with `availablePermissions = [.allowPrivate, .allowReadWrite]`, so the sheet does not offer "Anyone with the link". When the sheet closes, and at the start of every sync cycle on the owner's device, the app reads the share's `publicPermission`. If it is not none (changed on another device or by another build), the app sets it back to none and shows a warning.
+2. The owner adds her by her Apple ID email or phone number, leaves the permission at "Can make changes", and sends the invitation by Messages or Mail, or copies the link.
+3. In person, the owner can instead tap Show QR code after adding her. The QR code holds the same share link (generated on the iPad with CoreImage). She scans it with the iPhone Camera app. A QR code alone cannot let anyone in: the share is never public (step 1), so only people added in step 2 can open the link.
+
+### 7.4 The second parent joins (iPhone)
+
+She needs OpenSlate installed on her iPhone first. The app is not in the App Store yet, so the owner installs it from source on her phone or through TestFlight (section 18). Her phone must be signed in to iCloud with the Apple ID the owner invited.
+
+1. She taps the link in Messages or Mail (or scans the QR code). iOS opens OpenSlate, and the AppDelegate hook hands the invitation to the module, which holds it, even when the tap launched the app (section 5). If the hook did not fire, she opens OpenSlate, chooses Join a household (on the welcome screen of a fresh install, or in Settings, Household sharing) and pastes the link.
+2. OpenSlate shows: "Join <household name>, shared by <owner name>? The household's calendar, chores, lists and meals replace what is on this iPhone." The owner's name is the share owner's identity as iCloud reports it (`Invitation.ownerName`), not the title, which whoever sends the invitation chooses; so a household made to look like the wall iPad's still shows who really shares it. On a phone that already has a household, it offers Back up first, asks for its PIN if one is set, and says that this phone's albums and photos go with its old household (until phase 5, the household's photos are not shared). On a fresh install there is nothing to replace and onboarding is skipped.
+3. Only after she confirms does the app accept the share. It then checks the household before changing anything: `Meta` has a protocol version this app knows and is ready, no record has a newer sync shape, and the `households` record named by `Meta.householdId` passes validation on this phone (for example, its timezone is one this iOS knows). If a check fails, it stops with a message ("Update OpenSlate" or "Update iOS"), and the phone's data is untouched. Otherwise it fetches the whole zone and installs it through the sync engine (section 12.4), not through backup restore.
+4. "Who are you?": the existing profile picker, plus Add me. She picks or adds her own member (role admin). Her choice is kv `current_member_id`, which stays on her phone. A `current_member_id` that names a member of the joined household is kept (re-joining the same household), so the picker is skipped.
+5. Her own PIN, if her phone had one, stays: joining never touches the Keychain (section 10). The wall iPad's PIN never reaches her phone.
+
+### 7.5 Another device with the same Apple ID
+
+A device signed in to the owner's Apple ID (for example the owner's own iPhone) needs no invitation: Turn on finds the existing `household` zone in the private database and offers to join it, with steps 2 to 5 above. This uses the same join pipeline (12.4) and lands in phase 3, before invitations.
+
+### 7.6 People
+
+Household sharing lists the participants with their name as iCloud reports it and their status (invited, joined). The owner can remove a participant; that phone keeps its local copy and stops syncing (section 11). In v1 only the owner can invite or remove people.
+
+## 8. Sync protocol
+
+### 8.1 Use of change_log (push)
+
+`change_log` is used as the header of `lib/db/migrations.ts` describes, with these refinements:
+
+1. **Collect.** `high = max(seq)`. Read every row with `seq <= high` for the tables in the synced set (8.7; until phase 5 that leaves out `albums` and `media`, whose entries wait), and collapse by `(table_name, row_id)` keeping the last op. For `I` and `U` read the current row (if it is gone, treat it as `D`); for `D` send a delete of `<table>:<row id>`.
+2. **Order and batch.** Saves go in foreign-key order (`SYNCED_TABLES` order; inside `events`, series masters before their exceptions), then deletes in reverse order (children first). Rows that reference each other (an album and its cover photo, phase 5) go in the same batch. Each record is built with the codec, carries the stored system fields from `sync_records`, and is saved with `ifServerRecordUnchanged`, in atomic batches of at most 200 (4.2): a batch is saved whole or not at all.
+   - **Natural keys change hands.** A row can take a natural key (8.5) that a row this device deleted held before: a member removed from an event and added again (a new `event_members` id), a pantry item deleted and added again under the same name. The log does not say which deleted row held the key, so for each table with a natural key, that table's pending deletions (with its children's deletions ahead of them, as for every delete) are sent ahead of the table's first save: in the same atomic batch when they fit, otherwise in the batches just before it, which step 3 keeps in order. Another device therefore never receives a key's new holder without the old holder's deletion. The children of these tables (a meal's linked event, an event's member rows and exceptions) never move to another parent, so sending their deletions early cannot cascade away a moved row on another device.
+3. **Stop at the first failed batch.** If a batch fails, no later batch is sent in this cycle. Because parents are sent before children and children are deleted before parents, the cloud never holds a child whose parent this device has not saved (a held-back row, below, is the one exception, and other devices keep its children in quarantine). The failures in the batch are handled per record:
+   - `serverRecordChanged`: resolved through the pull pipeline (step 5, 8.3), and the batch is sent again once in the same cycle, unless the resolution paused the device (a newer shape), which abandons the push.
+   - `unknownItem` on a save: handled as a pulled deletion (8.4). The batches not sent yet are then rebuilt from the log, so children that the deletion's local cascade removed are not pushed.
+   - A code that cannot succeed on a retry: `invalidArguments`, `constraintViolation`, `limitExceeded` for a single record, and in phase 5 `assetFileNotFound`. The record is held back and the batch is sent again without it. The codec holds back a row before any save when its record would be over the size limit (4.1) or its record name is not a valid CloudKit name (ASCII, at most 255 characters, not starting with `_`; restore accepts any string as an id, `lib/db/backup.ts`). A held-back record keeps its log entry and is listed in kv `sync.heldBack` with the `seq` of that entry, the code and the app build. The push skips it until the row is edited again (a newer entry) or the build changes, and the status reports it ("1 change on this iPad cannot be shared").
+   - Any other failure waits for the next cycle and at least its `retryAfterSeconds`.
+4. **Acknowledge per batch.** When a batch is saved, one transaction deletes each of its rows' log entries with `seq <= high`, updates `sync_records` (change tag, system fields and stamp; a tombstone for a delete), and drops the quarantine entry of each saved record (8.6). The transaction first checks the sync epoch (8.10). Rows of a failed batch keep their entries, except those the failure result lists as saved by an earlier half (4.2), which are acknowledged. (The header's single `DELETE FROM change_log WHERE seq <= :high` would lose the rows of a batch that failed.)
+5. **Resolving a push conflict** re-reads the local row and its pending entries inside the transaction, because the person may have edited the row while the push was in flight. It drops only entries with `seq <= high`; an edit made during the push has a larger `seq` and is pushed next. The server's record goes through the pull pipeline in that transaction, as 8.3 describes: gate, validation and quarantine, natural keys and references, then the write and its bookkeeping.
+6. **First upload.** `Meta` exists with `ready` 0 and this device as `uploader` before anything else is saved, and one transaction then writes `sync.enabled`, a new epoch and the resume marker kv `sync.upload` with `high` (7.2, step 3). The engine uploads every row of the synced tables in foreign-key order, moves the marker forward in the acknowledgement transaction of each saved batch, and refreshes `Meta.heartbeatAt` at most once a minute. While the marker exists, the scheduler runs this upload instead of a cycle (8.8), so it resumes after a crash, a reboot or a closed app. Each run first reads `Meta`. If it no longer names this device as `uploader` (another device replaced the household after this one stopped, 7.2 step 4), or a heartbeat save conflicts for the same reason, the device stops uploading, turns sync off with a notice ("Another device replaced the household in iCloud") and keeps its data. If the zone is gone, 8.9 applies. A batch that was saved but not yet marked comes back as conflicts with this device's own versions, which rule 2 of 8.3 recognises. At the end the engine sets `Meta.ready` to 1, then one transaction deletes the synced tables' log entries with `seq <= high` and removes the marker. A run that finds `Meta` ready and naming this device does only that transaction. Edits made during the upload have a larger `seq` and are pushed next. Turning off, Erase all data or a reinstall during the upload leaves `Meta` not ready; 7.2 step 4 says how the household gets out of that state. A Replace (11.2) runs the same way, with the marker's `mode` set to `replace`.
+
+`compactChangeLog()` at startup stays as it is. While sync is off the log keeps recording, bounded by compaction to one entry per row.
+
+### 8.2 Pull and apply
+
+A pull resolves before it writes. Unique keys and references, which SQLite would reject for the whole statement or the whole transaction, are resolved before any row is upserted, on the buffered records and the local rows left after the batch's deletions; a CHECK is caught per row (step 5). A record that cannot be written yet is held in a device-only quarantine, never skipped for good and never turned into a delete.
+
+1. **Fetch.** First the database changes since `sync.tokens.db` (`fetchDatabaseChanges` on this device's private or shared database), to notice a deleted or purged `household` zone (8.9). Then the zone's changes since `sync.tokens.zone`, page by page, until `moreComing` is false. All pages are buffered before anything is applied, because a child row can arrive in an earlier page than its parent. Records of type `cloudkit.share` are ignored.
+2. **Gate.** Nothing is applied and nothing is pushed, and the device pauses, when:
+   - `Meta.proto` is newer than the app knows, or any record has a `shape` above this build's `SYNC_SHAPE_VERSION` (8.7): "Update OpenSlate on this device to keep syncing" (`newer_shape`);
+   - a `households` record has an id other than this device's `households` row, a changed `Meta` names another `householdId`, or the batch deletes this device's `households` row (after a Replace with another household's data, 11.2, or from a damaged participant): "This device belongs to a different household" (`household_mismatch`). A deletion of the `households` row would cascade to every table, so it is never applied; the person chooses Use the household in iCloud or turns sync off.
+3. **Decode and validate.** Each `Row` is upgraded to this build's shape with the row upgrades (8.7) and checked with the row validator (8.6). A record that fails goes to quarantine as `invalid`.
+4. **Resolve before writing**, inside the apply transaction, which first checks the sync epoch (8.10):
+   1. The conflict rule (8.3) and delete wins (8.4) decide whether each record is applied, ignored or merged (the sticky member merge, 8.4).
+   2. Natural keys (8.5), after this batch's deletions: the deletions decided in 4.1 are written first (step 5), so the lookup sees the local rows as they are after them, and a row this batch deletes, or that a deletion removes by cascade, never holds a key. Each record that will be written is then looked up by its natural key among those rows and the other records of the batch. The table's rule picks the winner. A losing incoming record is not written, a losing local row is deleted, and either way the loser's delete is logged so that it reaches the cloud.
+   3. References: for every foreign key (`PRAGMA foreign_key_list`) of every record that will be written, the parent must exist after the batch. If the parent is known to be deleted (it has a tombstone, this batch deletes it, or it is an incoming record that lost its natural key in 4.2 and is never written, as a losing meal is for its linked event), the orphan rule applies (8.4). If the parent is unknown, the record goes to quarantine as `parent_unknown`. This repeats until nothing changes, because a parent held in quarantine makes its children unknown too.
+5. **Write**, in the same transaction, with `PRAGMA defer_foreign_keys = ON` and in foreign-key order: deletions first, before the natural-key lookup of step 4.2 (local `ON DELETE` actions run as usual), then upserts. Writes are `INSERT ... ON CONFLICT (id) DO UPDATE` with every column, never `INSERT OR REPLACE`, and carry the remote `updated_at`, so the touch trigger leaves it alone. Each upsert runs in its own savepoint: a CHECK failure undoes only that row, which goes to quarantine as `invalid`, and the records not yet written are resolved again (step 4.3). `PRAGMA foreign_key_check` must then be empty. If it is not, the transaction rolls back and the pull runs once more with the offending records quarantined from the start; a second failure is a bug, reported as a sync error, and nothing is half applied.
+6. **Bookkeeping**, in the same transaction:
+   - Echo removal by identity: delete the log entries this transaction wrote for rows that were written or deleted exactly as received. A recomputed derived column (`pantry_items.name_key`) does not count as a difference, so two devices on different pantry key versions never push a row back and forth. Every other entry the transaction wrote stays and is pushed: folds, sticky merges, the orphan rule, and local cascades to rows the batch did not delete.
+   - `sync_records`: the change tag, system fields and stamp of every applied record; a tombstone for every deletion.
+   - Quarantine: an entry is dropped when this device applies any version of the record or its deletion (a version that is held too replaces the entry), as 8.6 says. `parent_unknown` entries whose parent now exists, or is now known to be deleted, go through steps 3 to 6 again, with the stamp check of 8.6.
+   - The new change tokens. Data, bookkeeping and tokens commit together, so a crash repeats the whole pull.
+7. **After commit:** `emit(table)` for every table touched, so the screens and the notification scheduler refresh.
+
+### 8.3 Conflicts: last write wins per row
+
+Each version of a row carries a **stamp**: `<time>|<device_id>`, where time is an ISO-8601 UTC instant with milliseconds. When a device pushes a row it sets `time = max(row.updated_at, previous stamp time + 1 ms)`, where the previous stamp is the one stored in `sync_records` for that row (the version this edit replaced). Stamps compare as strings: time first, then `device_id` (kv `device_id`, a random uuid) as the tie-break. The `+ 1 ms` makes the stamp a per-row hybrid logical clock: an edit always outranks the version it was made on, even when this device's clock is behind the device that wrote that version. No full hybrid logical clock is needed, because CloudKit's change tags already tell a sequential edit from a concurrent one; the stamp only decides between truly concurrent edits.
+
+The rule for a pulled record R of row X:
+
+1. If `sync_records[X].change_tag` equals R's change tag, R is this device's own version coming back. Ignore it.
+2. If R's stamp equals the stamp this device gives X's current local row (same time, this device's `device_id`), R is this device's own save whose acknowledgement was lost (a crash between save and acknowledgement, or an interrupted first upload). Store R's change tag and system fields and drop X's pending entries; the row is already right.
+3. Otherwise, if X has no pending entry in `change_log`, accept R: apply it and store its change tag, system fields and stamp.
+4. Otherwise both devices changed X concurrently. Compare R's stamp with the stamp the pending local edit would get. If R wins, apply R and drop X's pending entries. If the local edit wins, keep it and store R's system fields, so the next push overwrites R without another conflict. In both cases the sticky member rule (8.4) can change the result, and the merged row is then pushed.
+
+A push that gets `serverRecordChanged` resolves the server's record R as a pull would, not with the comparison alone. Inside the resolution transaction (which checks the epoch, 8.10), R goes through 8.2 steps 2 to 6:
+
+- Gate (step 2): if R has a newer shape (or is a `households` record of another household), the device pauses as for a pulled record and abandons the push: nothing more is sent in this cycle, nothing in R's batch is acknowledged, and the pending entries stay. A resend would otherwise drop R's newer columns (8.7). The next pull receives R again and keeps the pause.
+- Validation and parents (steps 3 and 4.3): an R that fails validation here, or whose parent is unknown here, goes to quarantine. Rules 2 to 4 still decide on R's stamp, which is a plain field. If R wins, X's pending entries with `seq <= high` are dropped and nothing is written: the row stays as it is here until a version arrives that this device can apply, or the quarantine recheck applies R (8.6). `sync_records` keeps the version this device had, so that recheck sees R as newer. If the local edit wins, R's system fields are stored and the local row is sent again, overwriting R; acknowledging that save drops the quarantine entry.
+- Otherwise rules 1 to 4, the natural keys (step 4.2) and the references (4.3) are resolved, and the result is written with its bookkeeping (steps 5 and 6), exactly as in a pull. The batch is then sent again without the records whose entries were dropped.
+
+Without this, an R that this device cannot write would fail with the same CHECK, foreign-key or unique error in every cycle and, because the push stops at the first failed batch, block every later batch. Both sides use the same pure functions, so every device reaches the same winner.
+
+Consequences, accepted for a family: concurrent edits to different fields of the same row keep only one of them (renaming a chore on the phone while ticking it done on the iPad). Rows that are naturally separate never conflict: two people adding items to the same list create separate `list_items` rows.
+
+### 8.4 Deletes, tombstones and orphans
+
+- **Missing is not deleted.** The engine never infers a delete from a row it has not seen. When this device pushes or applies a deletion, it keeps the row's `sync_records` entry as a tombstone (`deleted = 1`, with the time). Tombstones are how a device knows that a parent was deleted, as opposed to not yet arrived. They are dropped after 180 days by the startup compaction and, because the wall iPad rarely restarts, also after a successful cycle at most once a day. CloudKit's change feed still reports every deletion to every device; the tombstone keeps that knowledge on the device after the feed has moved on.
+- **Members** are soft-deleted (`members.deleted_at`). That is an update and syncs as one. In a conflict (8.3, rule 4) a non-null `deleted_at` is sticky, and the merge is a fold that is pushed: when the two concurrent versions of a member disagree on `deleted_at`, the merged row is the winning version with the non-null `deleted_at` (the winner's if both are set). A sequential edit that clears `deleted_at` is not a conflict and applies as usual.
+  - R wins and the local version was removed: the device writes R with the local `deleted_at`, gives it a new stamp (`max(now, R's time + 1 ms)`) and keeps its log entry, so the merged row is pushed.
+  - The local version wins and R was removed: the device also writes R's `deleted_at` into its local row, which is pushed with the local edit.
+  - Every device that sees both versions computes the same merged row, so a removed member never comes back because of a concurrent rename, on any device or in the cloud.
+- **Every other table deletes rows.** The trigger logs `D` with the row id, the push deletes the record, and CloudKit's change feed reports the deletion to every other device.
+- **Delete wins** over a concurrent update, in both directions. A pulled deletion of a row with a pending local edit deletes the row and drops the edit. A pulled update of a row with a pending local `D` is skipped and the delete is pushed. A save that comes back as `unknownItem` (the record was deleted meanwhile) is treated as a pulled deletion. (If CloudKit instead re-creates the record, every device still converges on the re-created row; the fake transport models `unknownItem`, and phase 3 checks which one CloudKit does with the development-only CloudKit check, 16.5 item 16.)
+- **Cascades.** A delete that cascades locally (a list and its items) logs `D` for every child on the device that made it, and the children's deletions are pushed first (8.1). On a receiving device the same cascade runs while applying. Echo removal drops the entries for children whose deletion the batch carried and keeps the entries for children the origin did not know about (an item added on the receiving device), so those deletions are pushed too. `ON DELETE SET NULL` children are updated locally on both sides and converge when the origin's updates arrive.
+- **Orphans, only when the parent is known to be deleted.** If a record arrives whose parent has a tombstone or is deleted in the same batch (one parent deleted a list while the other added an item to it), the parent's delete wins: a `CASCADE` child is not written and its delete is logged, and a `SET NULL` column is cleared and the change logged; both are pushed. A parent that is only missing (not arrived yet, held in quarantine, or in a batch that failed on another device) never deletes anything: its children wait in quarantine (8.2) until the parent or its deletion arrives.
+- **Expired change token.** If CloudKit answers `changeTokenExpired`, the engine fetches the whole zone and reconciles. Records in the zone go through the normal pull (8.2). A local row of a synced table that is not in the zone:
+  - with a live `sync_records` entry was in the cloud and has been deleted elsewhere. It is deleted locally and any pending edit is dropped (delete wins), as for a pulled deletion.
+  - with no `sync_records` entry never reached the cloud (a pending insert, or a row no log entry describes). It is kept and pushed.
+  - A record in the zone whose row has a tombstone here and no pending `D` was re-created after this device deleted it, and is applied.
+  - The gate of 8.2 step 2 applies: if the zone has no record for this device's `households` row, nothing is deleted and the device pauses with `household_mismatch`.
+  - Quarantine entries whose record is not in the zone are dropped (the feed that would have reported the deletion has expired).
+
+### 8.5 Natural keys and folds
+
+Some tables have a unique key besides `id`. Two devices can create the same thing with different ids at the same time. SQLite checks a unique key at every statement and cannot defer it, so these collisions are resolved before writing (8.2, step 4.2), never by letting an insert fail: the engine looks the incoming record up by its natural key, among the local rows that remain after the batch's deletions, picks the winner by the table's rule, and writes only the winner. The loser's delete is logged and pushed (for an incoming loser that was never written, the engine logs a `D` for its id itself). Every device that sees both versions keeps the same one.
+
+A key can also change hands on one device: a member removed from an event and added again gets a new `event_members` row, and so does a pantry item deleted and added again. That is not a collision. The push sends the old holder's deletion ahead of the new holder (8.1, step 2), and the receiver applies deletions before it looks keys up, so the new row survives everywhere. Without both, the smaller id or the oldest row could win against a row that is about to be deleted, and the item would be gone on every device.
+
+| Table | Unique key | Fold |
+| --- | --- | --- |
+| `event_members`, `task_members` | `(event_id, member_id)`, `(task_id, member_id)` | Keep the row with the smaller `id`; delete the other. (The v4 comment in `migrations.ts` already asks for apply by pair.) |
+| `pantry_items` | `(household_id, name_key)` | Recompute `name_key` from `name` with `pantryNameKey`, never trust the remote value (a recomputed key is not a change, 8.2 step 6), and fold collisions with `foldDuplicates` (`lib/db/pantry-keys.ts`), as restore does: the oldest row survives with the merged fields, the others are deleted. |
+| `meals` | `(household_id, date, meal_type)` | Keep the row with the newer stamp (then the smaller `id`); delete the other, which cascades to its linked event. |
+| `events` | `meal_id`, partial unique index `events_meal` | Two devices add the calendar event for the same synced meal (the events repository upserts it by `meal_id`, `lib/db/repos/events.ts`). Keep the row with the newer stamp (then the smaller `id`); delete the other with its `event_members` rows. |
+| `media` (phase 5) | `file_name`, ignoring case (`media_file_name`) | File names come from a fresh id (`mediaFileName` in `lib/media.ts`), so a collision means a damaged or hostile record. Neither row is deleted: the incoming record goes to quarantine as `invalid` and is reported ("A photo could not be added: its file name is already used"). |
+| `households` | singleton | Only installed by joining, which applies only the record named by `Meta.householdId` (12.4). A remote `households` record with another id, or a deletion of this device's row, pauses sync before anything is applied (8.2, step 2: "This device belongs to a different household"). |
+| `task_completions` | none in the schema | Two people marking the same chore done for the same member on the same household day would pay the stars twice. No SQLite key is involved, so this fold runs after writing: keep the row with the smaller `id` when both are `done` for a task that counts one completion per day; confirm the exact rule against `lib/taskDay.ts` in phase 1 (section 19). |
+
+Concurrent reward redemptions can take a balance below zero; parents approve redemptions anyway, so this is accepted.
+
+### 8.6 Remote data is validated like a backup, one row at a time
+
+Records come from other devices, possibly running another version or a buggy build. Every remote row goes through the same per-row checks as a restored backup: column types, the semantic checks and NUL stripping in `lib/db/backup.ts` (exported as a row validator in phase 1), an id check that sync turns on (the row's `id` equals the record name's row id and makes a valid record name, 8.1 step 3; restore keeps accepting any string id, so an old backup still restores), the feed address policy for `ics_subscriptions` (`isStorableFeedUrl`), safe file names for `media.file_name` and `file:` picture values (`isSafeMediaFileName`), and finally the SQLite CHECK constraints (caught per row by a savepoint, 8.2 step 5). The whole-backup rules of `validateBackup` (row limits, one shape per table, the join-row back-fill) do not apply to sync.
+
+A row that fails is held in quarantine and reported in the sync status. It never aborts the pull, is never deleted, and never makes its children orphans. Quarantine is device-only: its records are not applied and not pushed.
+
+A newer build, or a newer iOS, may accept what an older one rejects: a validator relaxed without a migration (a longer caption, a wider reminder range), or a timezone the older iOS did not know. So when the app build or the iOS version changes (kv `sync.quarantineChecked` holds the pair that last checked), every `invalid` entry is checked again through 8.2 steps 3 to 6. Every recheck, this one or a `parent_unknown` entry's when its parent arrives, applies an entry only if its stamp is greater than the stamp in `sync_records` for that row (or the row has no entry there). Otherwise this device has since applied or pushed a newer version, the entry is stale, and it is dropped; applying it would revert the row to an older version that this device would then push. An entry is also dropped when this device applies any version of the record or its deletion, when it acknowledges its own save of the record (8.1, step 4), and by the reconcile after an expired token when the record is no longer in the zone (8.4).
+
+A `households` update that fails is held the same way and the old row stays; for a join, a `households` record that fails stops the join before anything changes (7.4, step 3).
+
+### 8.7 Different app versions on different devices
+
+The app is built from source, so the wall iPad and the phone will often run different builds.
+
+- **Sync shape, not schema version.** Each record carries `shape`, the build's `SYNC_SHAPE_VERSION`, not `SCHEMA_VERSION`. The shape changes only when the synced data changes: a synced table gains, loses or changes a column or a CHECK, or a table joins the synced set (`albums` and `media` in phase 5 make shape 2). Device-only migrations (v10, v11 and any later one like them) bump `SCHEMA_VERSION` but not the shape, so they never pause other devices. A golden test pins the synced tables' columns for each shape and fails when a migration changes them without a bump.
+- **Row upgrades.** A record from an older shape is upgraded with `SYNC_ROW_UPGRADES[shape]`, a function of one row, `(table, row) => row`. `BACKUP_UPGRADES` cannot be reused as they are: they work on a whole backup and can be cross-table (the v4 step back-fills join rows with random ids). No record is older than shape 1, so the v1 to v9 backup steps never apply to sync.
+- **House rule for migrations**, added to the header of `lib/db/migrations.ts` in phase 1. The header says migrations never write `change_log` because "every device runs the same steps". With sync that holds only when every device computes the same result from the same row. So from v10 on, a migration that changes a synced table must be row-local and deterministic: the new value of a row is a function of that row only, and that same function is its `SYNC_ROW_UPGRADES` step and is applied to every row of the table in its `BACKUP_UPGRADES` step. A migration never back-fills synced rows with random ids. Rows that must exist are created with an id derived from their source row, or by the repository at the next write (as `lib/db/repos/assignees.ts` reconciles the legacy member columns).
+- A record from a newer shape pauses the older device (8.2, step 2) instead of applying a row it does not fully understand. Pausing also stops it from pushing: otherwise its edit of a row written by the newer build would drop the newer columns. If its push reaches a newer record first (one written between this device's pull and its push), the save conflicts, the conflict resolution runs the same gate (8.3), and the device pauses and abandons the push before it resends anything.
+- Rows in the cloud are not rewritten when a device upgrades. They move to the new shape when someone edits them.
+- `Meta.proto` versions the sync protocol itself (record layout, stamp format). A device that does not know the protocol version pauses the same way.
+
+### 8.8 When sync runs
+
+Nothing runs unless kv `sync.enabled` is `1` on this device (G1). When it is:
+
+- A cycle is pull, then push, then a second pull if the push had conflicts.
+- While the upload marker `sync.upload` exists (a first upload or a Replace, 8.1 step 6), a scheduled run resumes the upload instead of running a cycle. Ordinary cycles start once it has finished.
+- At app start and when the app returns to the foreground.
+- About 3 seconds after a local write (debounced through the db bus, `lib/db/bus.ts`).
+- Every 60 seconds while the app is in the foreground. The wall iPad is always in the foreground, so a grocery item added on the phone away from home appears there within about a minute. While the screensaver or sleep mode is on, every 5 minutes.
+- Never while a backup, restore, erase, join or photo import holds its lock (`lib/backup/busy.ts`, `lib/photo-import-lock.ts`). A cycle already running when one of them starts is stopped by the sync epoch (8.10).
+- Retries back off exponentially up to 15 minutes, and always wait at least the `retryAfterSeconds` CloudKit returns.
+
+No background task and no silent push in v1. The phone syncs when OpenSlate is opened on it.
+
+### 8.9 Errors and recovery
+
+| Situation | What the device does |
+| --- | --- |
+| No network | Keeps working locally; edits wait in `change_log`; status shows the last successful sync. |
+| iCloud signed out, another Apple ID signed in (`CKAccountChanged`), or `notAuthenticated` | Pauses. The screen explains; turning sync off or signing back in resolves it. Local data is kept. |
+| Owner's iCloud storage is full (`quotaExceeded`) | Pushes pause, pulls continue; the status says iCloud storage is full. |
+| Share removed, participant removed, or zone deleted in iOS Settings (`zoneNotFound`, `userDeletedZone`, the zone reported deleted or purged by the database change feed, or gone from the shared database) | Turns sync off on this device with a notice. Local data is kept as this device's own household. |
+| `permissionFailure` | Pushes pause. The next database fetch decides: if the zone is gone, the row above applies; otherwise the status says this device can no longer make changes and asks the owner to check the invitation. |
+| `participantMayNeedVerification` | Pauses. The screen asks the person to open the invitation link again, which lets iOS verify them. |
+| Change token expired | Full fetch and reconcile (8.4). |
+| Newer sync shape or protocol | Pauses until the app is updated (8.7). |
+| A `households` record of another household, or a deletion of this device's `households` row | Pauses with nothing applied; the person chooses Use the household in iCloud or turns sync off (8.2, step 2). |
+| A record CloudKit refuses for good (`invalidArguments` and the other codes of 8.1, step 3), or a row too large or with an id that is not a valid record name | Held back with a status message; the rest pushes. Tried again after the row's next edit or an app update. |
+| The first upload or a Replace stopped on another device (`Meta` not ready, heartbeat older than 10 minutes) | Turn on offers Replace iCloud with this device's data and Delete the household from iCloud (7.2, step 4). |
+| Another device took over this device's upload | Stops uploading, turns sync off with a notice, keeps its data (8.1, step 6). |
+| Rate limited, zone busy, service unavailable | Waits `retryAfterSeconds`, then retries. |
+| One bad row | Held in quarantine and reported; the rest applies. Checked again after an app or iOS update (8.6). |
+| A child whose parent has not arrived | Held in quarantine until the parent or its deletion arrives (8.4). |
+
+### 8.10 Sync epoch
+
+A cycle can take seconds, and Erase all data, Turn off and Join can commit while one of its fetches or saves is in flight. (Restore is refused while sync is on, 12.2, so it cannot race a cycle.) The busy lock (`lib/backup/busy.ts`) only stops a new job from starting. So the engine keeps kv `sync.epoch`, a random value written whenever sync is turned on or a household is joined; erase and turn-off delete it together with `sync.enabled`. A cycle reads the epoch when it starts, and every transaction the cycle runs (apply, acknowledge, conflict resolution, quarantine retry, upload marker) first checks that `sync.enabled` is still `1` and the epoch is unchanged, and rolls back otherwise. The first upload and a Replace set both before their first save (7.2 step 3, 11.2), so their own marker writes pass this check. The results of native calls still in flight are then dropped. A cycle also reads the epoch before each native call and each batch it sends, and stops when it has changed, so it sends nothing more after a turn-off or an erase. A cycle can therefore never write rows, tokens or `sync_records` into a database that was erased, turned off or replaced meanwhile. A join, which runs outside a cycle, is guarded by the busy lock and its own token instead (12.4).
+
+## 9. Photos and other files
+
+Photos (`<documents>/photos/<file_name>`), reward pictures (`reward-images/`) and recipe pictures (`recipe-images/`) are files; their rows hold only a file name (`media.file_name`, `image_url` `file:<name>`).
+
+**Albums and photos sync only from phase 5, rows and files together.** Syncing `media` rows without their files would show every photo as a placeholder on the other devices, and a parent who deleted those "broken" tiles would delete the wall iPad's photos (the launch sweep then moves the files to `photos-trash`). So in phases 1 to 4, `albums` and `media` are outside the synced set: their rows are neither pushed nor applied, their log entries wait, and re-joining the same household keeps them (12.4). Reward and recipe rows do sync before that. Until phase 5, a `file:` picture whose file is on another device shows a labelled placeholder ("Picture on another device"), and Change photo or Remove photo on it asks first, so nobody removes the wall iPad's picture by mistake (phase 3). Phase 5 adds `albums` and `media` to the synced set (sync shape 2), and the files sync as `File` records with a `CKAsset`:
+
+- On each device that already syncs, phase 5 first uploads every `albums` and `media` row once, like the first upload (8.1).
+- When a row that names a file is pushed and the file exists locally, the file is queued for upload (`sync_files`, section 14.2). When a row arrives whose file is missing here, the file is queued for download.
+- Until a file arrives, its tile shows a labelled placeholder ("Downloading", or "Not shared yet" when its device has not uploaded it), not the plain placeholder used after a restore. Deleting a photo whose file is not on this device asks first: "This photo is not on this iPhone yet. Delete it on every device?"
+- Files larger than `MAX_SYNC_FILE_BYTES` (proposed 100 MB; videos can be up to 200 MB, `MAX_VIDEO_BYTES` in `lib/video.ts`) are not uploaded. Their `sync_files` state is `too_large`, and other devices show "Too large to share" (owner decision, section 19).
+- The zone change feed delivers `File` records without their asset (the asset key is left out of the desired keys), and the queue downloads each asset with its own request, so a large library never blocks row sync.
+- A downloaded file is written only under a name that passes `isSafeMediaFileName` (or the picture name checks), into the right folder. The module never writes outside the app's documents folder.
+- Deleting a row deletes its `File` record when no other row names that file. The existing sweeps (move unnamed files to `photos-trash`, recover named files from it) keep working, because they only look at local rows.
+- Settings, Household sharing has "Include photos and videos" (on by default once sync is on, with the iCloud storage note). Off means rows sync and this device's files stay on it; the other devices show "Not shared yet".
+- Files count against the owner's iCloud storage, including the ones the second parent adds.
+- **Copy that becomes false in phase 5** and is changed in the same pull request: the photo permission string in `apps/mobile/app.config.ts` ("They stay on the iPad and are never uploaded"), and in `PRIVACY.md` the recipe photo paragraph ("It makes no network request and is never uploaded"), the Photos and albums paragraph ("They are never uploaded anywhere") and the photo picker paragraph under Permissions ("They are never uploaded").
+
+This is what lets a family phone send photos to the wall iPad (row 14 of the gap analysis, #186).
+
+## 10. What stays per device
+
+| Data | Why it does not sync |
+| --- | --- |
+| PIN, wrong-attempt count, lockout, reset notice (SecureStore `SECURE_KEYS`) | Keychain items written with `WHEN_UNLOCKED_THIS_DEVICE_ONLY`. Sync never reads or writes `SECURE_KEYS`. Each device sets its own PIN, or none. Joining a household and turning sync on again keep the device's PIN, so a wall iPad that re-joins stays locked for children. Only restore and erase wipe it, as today. |
+| Kroger client id, secret and tokens; chosen Kroger store | Keychain, this device only; a personal connection. Joining keeps it. |
+| kv `current_member_id` | "Who am I" on this device. |
+| kv `theme_mode`, `tasks.collapsedGroups`, `screensaver.settings`, `backup.includePhotos`, `labs.kroger`, `weather.cache` | Device preferences or device state. |
+| kv `calendar.device.selected`, `.members`, `.target` | EventKit calendar ids are different on every device. Each person turns on their own iPadOS accounts on their own device. (A calendar subscription in `ics_subscriptions` does sync, so a feed added on either device shows on both.) |
+| kv `time_format`, `sleep.settings`, `tasks.timeBlocks`, `weather.settings` | Household-wide in spirit, but kv is not in `change_log`. In v1 they stay per device. Moving the household-wide ones into `households.settings` (a synced JSON column) is a later step (section 19). |
+| `notification_prefs`, `ics_feed_cache` | Device-local tables. Each device schedules its own reminders for the synced events and fetches subscribed feeds itself. |
+| kv `device_id`, `secure_reset_*`, `last_backup_at`, `file_erase_pending`, `pantry.keyVersion` and the new `sync.*` keys | This device's own state. |
+
+## 11. Turning sync off
+
+### 11.1 Ways to stop
+
+No way of stopping deletes local data. After stopping, the `sync.*` kv keys, `sync_records`, `sync_quarantine` (and `sync_files`) are cleared on that device, the sync epoch stops any cycle in flight (8.10), and `change_log` keeps recording as it does today. Before turning off, the screen says how many local changes have not reached iCloud yet ("12 changes on this iPad have not been sent"); they stay on this device either way. If this device is still uploading the household (a first upload or a Replace), the screen says so: turning off stops the upload, and the household in iCloud stays incomplete until this device turns sync on again (the upload starts over) or the household is deleted from iCloud (7.2, step 4).
+
+| Who | Action | This device | iCloud | Other devices |
+| --- | --- | --- | --- | --- |
+| Any device | Turn off sync on this device | Keeps its data, stops syncing | Unchanged | Keep syncing with each other |
+| Participant | Leave household | Keeps its data as its own household, or erases it if chosen | Participation removed | Unaffected |
+| Owner | Remove a participant | Unchanged | That person loses access | That device turns sync off with a notice and keeps its data |
+| Owner | Stop sharing with everyone | Keeps syncing alone (with its same-Apple-ID devices) | Share deleted, zone kept | Participants turn sync off with a notice and keep their data |
+| Owner | Delete the household from iCloud | Keeps its data, sync off | Zone and share deleted (confirmation and PIN) | All turn sync off with a notice and keep their data |
+| Any device | Erase all data | Erased, back to onboarding | Unchanged; erase never pushes deletes | Unaffected |
+| Outside the app | iCloud sign-out, or Delete Data in iOS Settings, Apple Account, iCloud | Pauses or turns off with a notice (8.9) | As done by iOS | As above |
+
+The stop actions on the wall iPad are admin actions behind the PIN, so a child at the wall cannot stop sharing or invite someone.
+
+### 11.2 Turning it back on
+
+If the zone still exists, Turn on asks which copy to keep:
+
+- "Use the household in iCloud": this device joins like a new device (7.4, steps 2 to 5, through the join pipeline of 12.4). Its local data in the synced tables is replaced. Before that, the screen says how many local changes have not reached iCloud and will be lost (the synced tables' pending entries in `change_log`), and offers Back up first. Its PIN stays.
+- "Replace iCloud with this device's data" (owner only, confirmation and PIN). The cloud must end up equal to this device, not merged with it. `sync_records` was cleared at turn-off and saves use `ifServerRecordUnchanged`, so plain saves would all conflict and the conflict rule would keep the cloud's newer rows. Replace is therefore an upload that overwrites, resumable like the first upload (marker `mode` `replace`, 8.1 step 6):
+  1. If `Meta.proto` is newer than this build knows, Replace is refused ("Update OpenSlate first"). Otherwise the device saves `Meta` with `ready` 0, itself as `uploader`, `heartbeatAt` now and its own household id, using the system fields of the `Meta` it read. Of two devices that replace at once only one succeeds; the other gets a conflict and goes back to the choice. Then the transaction of 7.2 step 3 sets `sync.enabled`, a new epoch, `sync.zone` and the marker.
+  2. It fetches the whole zone from a nil token, which gives every record's system fields and stamp, and keeps that fetch's token as `sync.tokens.zone`. A resumed Replace fetches again.
+  3. It saves every local row of the synced tables, in foreign-key order and atomic batches, with the fetched system fields and a stamp of `max(now, R's time + 1 ms)`, where R is the record in the zone (`now` when there is none). The conflict rule and the sticky member merge do not run, because the point is to overwrite. A save that still conflicts (another device wrote meanwhile) takes the server's system fields and stamp and is sent again.
+  4. It deletes every `Row` record that the zone has and this device does not, children first, and keeps tombstones for them.
+  5. It sets `Meta.ready` to 1 last, then deletes the synced tables' log entries with `seq <= high` and removes the marker, as the first upload does.
+
+  The share and its participants stay. Every other device receives the result as ordinary changes; an edit another device makes during the Replace is an ordinary later edit. If this device's household has another id than the previous `Meta.householdId` (it was restored from another household's backup), the other devices pause at once with "This device belongs to a different household" (8.2, step 2) until they choose Use the household in iCloud. The same mechanism restarts this device's own stopped upload and takes over another device's stalled one (7.2, step 4).
+
+There is no automatic merge of two copies that drifted apart while sync was off; a person chooses.
+
+## 12. Backup, restore and erase
+
+### 12.1 Backup
+
+Unchanged in content. `sync_records`, `sync_quarantine` and `sync_files` are device-only tables (added to `DEVICE_ONLY_TABLES`), and the `sync.*` kv keys are not in `BACKUP_KV_KEYS`, so a backup never carries sync state. Sync is not a backup: a deletion syncs to every device. The Backup screen keeps recommending backups, and the stale-backup reminder (`BACKUP_STALE_DAYS`) stays.
+
+### 12.2 Restore while sync is on
+
+A restore is a full local rewrite that logs a `D` for every old row and an `I` for every restored one. With sync on, that would replace the household for everyone, possibly with an old backup. So **restore is refused while sync is on**, with the message "Turn off household sharing on this device first". After restoring, a person who wants the restored data everywhere turns sync on and chooses "Replace iCloud with this device's data" (11.2), which says plainly that it changes the household for everyone. The guard is in `importBackup` itself (a kv check inside its transaction), not only in the screen.
+
+### 12.3 Erase all data
+
+`eraseAll` already clears `change_log` so that a device starting over never pushes "delete the whole household" to a shared copy. It also deletes every kv key but `device_id` (so `sync.enabled` and `sync.epoch` go, and a cycle in flight writes nothing, 8.10) and every row of the device-only tables, so the sync state is gone too. A participant's iCloud participation stays until the household is joined again or the owner removes it; erase does not call CloudKit.
+
+### 12.4 Join goes through the sync engine, not restore
+
+Restore is all or nothing by design. `validateBackup` rejects the whole file for one bad row (or two photos naming the same file, or a row limit), and `importBackup` rolls back for one broken reference. That is right for a file a person chose, and wrong for a zone that other devices keep writing: one record from another build, one household timezone this iOS does not know, or one transient orphan would make every join fail, for good, because nothing removes the bad record from the zone. `validateBackup` also back-fills join rows with random ids (`withLegacyMembersJoined`), which would give the joining device rows no other device has. So joining (7.4, 7.5, and Use the household in iCloud in 11.2) uses the engine.
+
+The join holds the busy lock (`lib/backup/busy.ts`, a new job `join`) from the pre-flight to the commit, so backup, restore and Erase all data cannot start meanwhile (they say "Please wait"), and no sync cycle starts (8.8). When it starts it also writes a random join token, kv `sync.join`. Cancel and Turn off delete it (Turn off clears every `sync.*` key), and the join's transaction checks it first and writes nothing if it has changed. Without both, an erase or a turn-off tapped during the zone fetch would be undone by the join's commit, which sets `onboarding_complete` and `sync.enabled`.
+
+1. Pre-flight (7.4, step 3): `Meta` is known and ready, no record has a newer shape, and the `households` record named by `Meta.householdId` passes validation here. Otherwise the join stops and nothing local changes.
+2. Fetch the whole zone from a nil token, buffered as for any pull.
+3. One transaction, which checks the join token and then writes a new sync epoch:
+   - Delete every row of the tables in the synced set, in reverse foreign-key order, except the `households` row when the zone's household has the same id (re-joining the same household). Tables outside the synced set (`albums` and `media` until phase 5) therefore keep their rows when the household is the same, and go with the old household (by cascade) when it is not; the join screen says so (7.4, step 2).
+   - Delete the synced tables' entries in `change_log` (they describe the replaced data, and 11.2 warned about them), and clear `sync_records` and `sync_quarantine`.
+   - Apply every record through the pull pipeline (8.2, steps 3 to 6) as if the synced tables were empty. Only the `households` record named by `Meta.householdId` is applied; any other `households` record goes to quarantine as `invalid`. Invalid records and orphans go to quarantine and are reported; the join still completes. Natural-key collisions inside the zone are folded, and the log entries those folds write stay and are pushed. The legacy member columns are left to the repositories' read rule (`lib/db/repos/assignees.ts`); no join row is invented.
+   - Set kv `onboarding_complete`, `pantry.keyVersion` (keys were recomputed on apply), the `sync.*` keys and both tokens, and delete `sync.join`. Keep `current_member_id` only if it names a member of the joined household.
+4. `SECURE_KEYS` are not touched: the PIN and the Kroger connection belong to the device, not to the replaced data (section 10).
+5. After commit: `emitAll()`; the notification scheduler reschedules from the new rows. The busy lock is released whether the join committed, stopped or failed.
+
+Phase 1 builds the join pipeline against the fake; phase 3 uses it for Use the household in iCloud and for a device on the same Apple ID (7.5); phase 4 puts the invitation in front of it.
+
+### 12.5 Backup format and device_id
+
+The backup format gets no new fields. `schemaVersion` becomes 10, then 11, because every migration bumps it; `BACKUP_UPGRADES[10]` and `[11]` are the identity, since neither step changes a backed-up table. As today, a backup from a newer build is refused by an older one. `device_id` stays out of backups, so a device restored from a backup keeps its own sync identity.
+
+## 13. Keeping no-cloud-code.test.ts meaningful
+
+The test keeps everything it checks today: the removed packages, the removed modules, the Kroger, token server and Open-Meteo allowances. Its header changes from "no cloud backend" to "no cloud backend that the project runs, and one opt-in exception: household sync through the user's own iCloud". A new block, "the household sync allowance (iCloud, opt-in)", follows the Kroger and weather pattern, with mutation tests for each rule:
+
+1. **One native module.** Only `modules/openslate-household-sync/ios/*.swift` may `import CloudKit`. The test scans Swift files under `apps/mobile/modules/*/ios/` (the generated `apps/mobile/ios/` stays skipped). A `CloudKit` import in any other module fails.
+2. **CloudKit only, private sharing only, no push.** The sync module's Swift must not use `URLSession`, `NWConnection`, `NSURLConnection` or any `http://` or `https://` address. It must not name `publicCloudDatabase` or `.allowPublic`, or set `publicPermission` to anything but `.none`. It must not name `CKDatabaseSubscription`, `CKRecordZoneSubscription`, `CKQuerySubscription` or `registerForRemoteNotifications`.
+3. **One loader.** Only `modules/openslate-household-sync/index.ts` may name `OpenSlateHouseholdSync` (the module's own wrapper, as `modules/openslate-text-recognition/index.ts` names its module), and only `lib/sync/cloudkit-transport.ts` may import that wrapper. No other file may require the native module, import the wrapper dynamically or re-export it, the same checks the token server allowance makes for `krogerBroker`.
+4. **No network in the engine.** Nothing under `lib/sync/` may call `fetch`, `globalThis.fetch` or import `expo/fetch`.
+5. **One runtime.** Only `components/sync/syncRuntime.ts` builds the engine with the CloudKit transport, and the scheduler checks kv `sync.enabled` before every cycle (a source guard plus the unit test in 16.2: with sync off, the transport is never called).
+6. **Exact entitlements, after every plugin.** The test runs the config through every plugin in introspection mode (`expo config --type introspect`, or `getPrebuildConfigAsync` with `compileModsAsync` in introspect mode), with and without `OPENSLATE_ICLOUD_SYNC`, and checks the final entitlements and Info.plist, not the evaluated `app.config.ts`, because the automatically applied `expo-document-picker` plugin rewrites the iCloud keys (section 6). Without the flag: no iCloud key and no `CKSharingSupported`. With it: the container list is exactly `iCloud.com.openslate.app` (or the fork's override), the services are exactly `CloudKit`, the environment is exactly `Production`, and there is no `CloudDocuments`, no `com.apple.developer.ubiquity-container-identifiers`, no `com.apple.developer.ubiquity-kvstore-identifier` and no new background mode. Either way, `ios.usesIcloudStorage` is unset and the Info.plist has no `UIApplicationSceneManifest` (section 5).
+7. **No second sync path.** A short deny-list of third-party sync and backend SDKs (for example `firebase`, `@react-native-firebase/*`, `aws-amplify`, `realm`, `react-native-cloud-store`) joins `REMOVED_PACKAGES`.
+
+The weather and Kroger blocks also get a "does not widen" check that the new allowance does not affect them, as the weather block already does for Kroger.
+
+## 14. Data model changes
+
+### 14.1 Migration v10 `household_sync` (phase 1, with the engine)
+
+v10 lands in the same pull request as the engine. A shipped step is frozen, and only the engine shows which columns the step needs (the change tag for rule 1 of 8.3, tombstones, quarantine), so the table is not shipped ahead of it.
+
+```sql
+-- Device-only: no updated_at trigger, not in change_log, not in backups,
+-- wiped by eraseAll and when sync is turned off.
+CREATE TABLE sync_records (
+  table_name TEXT NOT NULL,
+  row_id TEXT NOT NULL,
+  -- CKRecord recordChangeTag, compared in JS (8.3, rule 1).
+  change_tag TEXT,
+  -- CKRecord system fields, base64, opaque to JS; sent with the next save.
+  system_fields TEXT,
+  -- Stamp of the version this device last saw or pushed: '<ISO ms>|<device_id>'.
+  stamp TEXT NOT NULL CHECK (stamp GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T*Z|*'),
+  -- Tombstone: 1 once this device pushed or applied the row's deletion (8.4).
+  deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1)),
+  deleted_at TEXT,
+  CHECK ((deleted = 0 AND change_tag IS NOT NULL AND system_fields IS NOT NULL AND deleted_at IS NULL)
+      OR (deleted = 1 AND deleted_at IS NOT NULL)),
+  PRIMARY KEY (table_name, row_id)
+) WITHOUT ROWID;
+CREATE INDEX sync_records_tombstones ON sync_records (deleted_at) WHERE deleted = 1;
+
+-- Device-only: remote records this device cannot apply yet (8.2). Never
+-- applied or pushed as they are; checked again when their parent arrives
+-- or after an app update (8.6).
+CREATE TABLE sync_quarantine (
+  record_name TEXT PRIMARY KEY, -- '<table>:<row id>'
+  table_name TEXT NOT NULL,
+  row_id TEXT NOT NULL,
+  reason TEXT NOT NULL CHECK (reason IN ('invalid', 'parent_unknown')),
+  detail TEXT, -- short reason for the status screen, never row content
+  shape INTEGER NOT NULL,
+  stamp TEXT NOT NULL,
+  change_tag TEXT NOT NULL,
+  system_fields TEXT NOT NULL,
+  data TEXT NOT NULL, -- the record's row JSON as received
+  first_seen_at TEXT NOT NULL
+) WITHOUT ROWID;
+```
+
+Two new tables, no change to any synced table, no trigger regeneration, no back-fill and no `fkOff`. An older build still opens a v10 database and ignores the tables. The step follows the house rules: `migrations-v10.test.ts` with a golden `v10-schema.json`, `BACKUP_UPGRADES[10]` as the identity, a `backup-v10-on-v9` test, and both tables added to `DEVICE_ONLY_TABLES`. The same pull request adds the synced-row rule to the header of `migrations.ts` (8.7).
+
+### 14.2 Migration v11 `sync_files` (phase 5)
+
+```sql
+CREATE TABLE sync_files (
+  kind TEXT NOT NULL CHECK (kind IN ('photo', 'reward', 'recipe')),
+  name TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('upload', 'download', 'done', 'too_large')),
+  system_fields TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  last_error TEXT,
+  PRIMARY KEY (kind, name)
+) WITHOUT ROWID;
+```
+
+Device-only in the same way. Kept out of v10 so the file design can still change after phases 1 to 4 have shipped (shipped steps are frozen).
+
+### 14.3 Backup format
+
+No change in content (12.1, 12.5). `BACKUP_UPGRADES[10]` and `[11]` are identities.
+
+### 14.4 New kv keys
+
+All device state: none is added to `BACKUP_KV_KEYS`, and all are cleared when sync is turned off and by Erase all data.
+
+| Key | Value | Default |
+| --- | --- | --- |
+| `sync.enabled` | `'1'` when this device syncs | absent (off) |
+| `sync.epoch` | A random value, new at every turn-on and join (8.10) | absent |
+| `sync.zone` | JSON `{ "scope": "private" or "shared", "zoneName": "household", "ownerName": "<CloudKit owner record name>" }` | absent |
+| `sync.tokens` | JSON `{ "zone": "<base64 zone change token>", "db": "<base64 database change token>" }` (8.2, step 1) | absent |
+| `sync.status` | JSON `{ "lastSuccessAt", "lastError", "paused": null or "newer_shape", "account_changed", "quota", "household_mismatch", "needs_verification", "quarantined": <count>, "heldBack": <count> }` | absent |
+| `sync.upload` | Upload resume marker, JSON `{ "mode": "first" or "replace", "high": <seq>, "table": "<table>", "afterId": "<row id>" }` (8.1, step 6; 11.2). While it exists the scheduler resumes the upload instead of running cycles. | absent |
+| `sync.heldBack` | JSON `{ "<record name>": { "seq": <seq>, "code": "<code>", "build": "<app build>" } }`, records the push skips until their row changes or the build changes (8.1, step 3) | absent |
+| `sync.join` | The running join's random token (12.4) | absent |
+| `sync.quarantineChecked` | The app build and iOS version that last checked the quarantine, `<app build>\|<iOS version>` (8.6) | absent |
+| `sync.includeFiles` | `'1'` or `'0'` (phase 5) | `'1'` once sync is on |
+
+The existing `device_id` gets its intended use as the stamp's tie-break. No new SecureStore key: CloudKit authenticates through iOS, and change tokens are not secrets.
+
+## 15. Privacy and security
+
+- **Where the data goes.** With sync on, the household's rows and (in phase 5) its files are stored in the owner's iCloud account and on every participant's device. The project runs no server and cannot read them. The row payload is in an `encryptedValues` field, encrypted with keys held in the participants' iCloud Keychains. Assets are encrypted at rest by Apple; with Advanced Data Protection off, Apple holds those keys.
+- **Plain fields.** The record names and the `Row` fields `t`, `rid`, `shape` and `stamp` (which table, which row id, when a row was edited and by which `device_id`), the `File` fields `kind`, `name` and `bytes`, and the `Meta` fields (including the uploading device's `device_id` and its heartbeat time) are not in `encryptedValues`. Apple encrypts them at rest with keys it holds, as it does for assets. They show how much and when the household edits, not what.
+- **The developer team.** The project's team can see the container's usage metadata in the CloudKit Console (request counts, errors, record types, storage). It cannot read the records in the owner's private database or in a share.
+- **Who can see it.** Everyone the owner invited, with full read and write access. Removing a person stops their access to new data; what their phone already has stays on it.
+- **Calendar subscription addresses.** `ics_subscriptions` syncs, so a secret calendar address (for example Google Calendar's "secret address in iCal format") added on one device reaches every participant's device. The Household sharing screen says so (7.2), and the calendar subscriptions paragraph of `PRIVACY.md` is updated.
+- **Children's data.** Names, chores and photos of children reach iCloud only after an adult turns sync on, behind the PIN, with the explanation of 7.2.
+- **device_id.** `PRIVACY.md` says the random device identifier "is never sent anywhere". With sync on it is stored in each record's stamp in the household's iCloud, visible to its members. The sentence changes to say so; with sync off it stays true.
+- **Copy to update with phase 3:** `PRIVACY.md` (the "stays on your device" summary, the device identifier sentence, the "change bookkeeping ... for a future sync feature" line, the calendar subscriptions paragraph, the Erase paragraph, and the children paragraph), `apps/mobile/store/data-safety.md`, `apps/mobile/store/privacy-policy.md`, the App Store privacy answers (check whether data kept in the user's own iCloud and never accessible to the developer needs a label change), and the README known limitation. The photo statements change in phase 5 (section 9).
+- **Export compliance.** Unchanged. OpenSlate adds no cryptography of its own; CloudKit's encryption is Apple's.
+- **Trust in participants.** A participant can write anything into the zone. Validation (8.6) and the CHECK constraints keep bad data from crashing a device or writing outside its folders, but they cannot stop a participant from deleting things. That is the same trust as handing someone the wall iPad, and backups remain the safety net.
+- **No public share.** The share is created with `publicPermission` none, the sharing sheet offers only private, read-write participation, the owner's device resets any other value and warns (7.3), and no-cloud-code rule 2 forbids public permissions and the public database in the source. A QR code on the wall, a photographed QR code or a forwarded link is useless to anyone who was not invited.
+- **The PIN survives joining.** Joining and turning sync on again never touch the Keychain (section 10), so re-enabling sync on the wall iPad never removes the child lock.
+
+## 16. Test strategy
+
+### 16.1 Two simulated devices with a fake CloudKit
+
+All engine tests run under vitest in node, without Xcode. Each simulated device is an in-memory database from `lib/db/testing/node-driver.ts`, migrated to the current schema, with its own `device_id` and an injected clock. The devices share one `FakeCloudKit` (`lib/sync/testing/fake-cloudkit.ts`) and each gets a `SyncTransport` handle on it (the owner through the private scope, a participant through the shared scope after accepting a fake share).
+
+`FakeCloudKit` models the CloudKit behaviour the engine depends on: zones; records with change tags from a counter; a change feed that returns the latest version of each changed record and the deletions since a token (including records created and deleted between two fetches), in pages with `moreComing`, with the share record in it; a database change feed that reports deleted and purged zones; `ifServerRecordUnchanged` saves that fail with `serverRecordChanged` and the server record; atomic batches, where one failing item fails the batch and the others answer `batchRequestFailed`; per-record refusals such as `invalidArguments`; a create-only save for `Meta` and conditional `Meta` saves with change tags; `unknownItem` for a deleted record; `limitExceeded` above a batch size; `requestRateLimited` with `retryAfterSeconds`; `changeTokenExpired` on demand; share acceptance, participant removal and zone deletion; `quotaExceeded`, `permissionFailure` and `participantMayNeedVerification`; and a switch that takes the network down. Failures can be injected per call. The device harness can also crash a device between a native call and the transaction that records its result.
+
+### 16.2 Scenario tests
+
+| Scenario | Expected |
+| --- | --- |
+| Sync off (kv `sync.enabled` absent): app start, foreground, local writes, timers | The transport is never called (spy has zero calls). |
+| Phone adds a list item | After one cycle on each device the iPad has the same row; `change_log` is empty on both. |
+| Echo | After applying remote rows, a push sends nothing. A pantry row whose `name_key` this device recomputes differently is not pushed back. |
+| Concurrent edits to the same row | Both devices end with the version with the higher stamp; equal times break on `device_id`. |
+| Concurrent edits to different rows | Both kept. |
+| Sequential edits with the second device's clock 10 minutes behind | The later edit wins everywhere (per-row stamp `+ 1 ms`). |
+| Crash between a save and its acknowledgement (equal stamps) | The next cycle recognises its own versions (8.3, rule 2): no data change, no extra conflict, `change_log` empty. |
+| An edit made while a push is in flight, and the push conflicts | The edit survives and is pushed next (8.1, step 5). |
+| Delete on one device, edit on the other | The row is gone on both, whichever syncs first. |
+| List deleted with items; item added concurrently to that list | All gone on both; no foreign key failure; no echo; the added item's record is deleted in the cloud too. |
+| A parent the receiver rejects (stricter validator on the receiver), with children | Parent and children are quarantined on the receiver, not deleted, and nothing is pushed; the sender keeps them. After the receiver is "updated" (validator relaxed), all are applied. |
+| A parent's batch fails while its child's batch would succeed | The push stops at the parent's batch; the child never reaches the cloud alone; the next cycle sends both. |
+| A child arrives without its parent | Quarantined; applied when the parent arrives; removed only when the parent's deletion arrives. |
+| Child record in page 1, parent in page 2 | Applied in one transaction without failure. |
+| Atomic batch with one conflicting record | The conflict is resolved and the batch sent again; nothing in it is acknowledged before it is saved. |
+| Batch halved after `limitExceeded`, and the second half fails | The first half is acknowledged from the failure result; only the second half is sent again. |
+| A save answered `unknownItem` whose local cascade removes rows queued for later batches | The later batches are rebuilt; the removed children are not pushed. |
+| A row CloudKit refuses for good (`invalidArguments`), and a restored row whose id is not a valid record name (non-ASCII, longer than the limit) | Held back with a status message and listed in `sync.heldBack`; the later batches still push in the same cycle; the row is tried again after its next edit or an app update. |
+| Push conflict with a record this device rejects (stricter validator here, or a parent unknown here), the record's stamp newer | The record is quarantined, the local edit's entries are dropped and nothing is written; later batches push in the same cycle, with no retry loop. After the validator is relaxed, the record applies. |
+| The same, the local edit's stamp newer | The local row overwrites the record in the cloud; the quarantine entry is dropped when the save is acknowledged. |
+| A record of a newer shape lands between this device's pull and its push, on a row this device edited | The push conflicts; the device pauses with `newer_shape` and resends nothing; the cloud keeps the newer columns; the local edit stays pending until the app is updated. |
+| Natural keys: concurrent dinner for the same day; same member added to an event on both; same pantry item; same chore marked done on both | One row survives on every device, by the rules in 8.5. No pull aborts on a unique key. The losing incoming meal's linked event is dropped by the orphan rule, not quarantined. |
+| On an offline device, a member removed from an event and added again, and a pantry item deleted and added again under the same name; then sync, once with everything in one batch and once with more than 200 records so the deletions and saves fall in different batches | The member stays on the event and the item stays in the pantry on every device; only the old rows are deleted. |
+| Concurrent linked events for the same synced meal | One event survives on every device; the other is deleted with its member rows. |
+| Two media rows with the same file name, different case (phase 5) | The incoming row is quarantined and reported; neither row is deleted. |
+| Member removed on one device, renamed concurrently on the other: removal has the newer stamp, then the rename has the newer stamp | In both cases the member is removed on every device and in the cloud, with the winning name. |
+| Change token expired | Full reconcile; remote deletions applied. |
+| Expired token, with a pending local edit on a row deleted elsewhere | The row is deleted locally and the edit dropped; nothing is pushed back. |
+| Expired token, with a local row that never reached the cloud | Kept and pushed. |
+| Record from a newer sync shape | The older device applies nothing, pushes nothing, and reports `newer_shape`; local data unchanged. |
+| A device-only migration on one device (`SCHEMA_VERSION` up, shape unchanged) | The other devices keep syncing. |
+| Record from an older shape | Upgraded with `SYNC_ROW_UPGRADES` and applied. |
+| Invalid remote row (bad CHECK value, unsafe file name, feed address that is not https) | Quarantined and reported; other rows applied. |
+| A quarantined record, then a local edit of the same row that wins in the cloud, then an app update that would accept the record | The recheck drops the entry (its stamp is not newer than `sync_records`); the row keeps the local edit on every device. |
+| A record quarantined for a timezone this iOS does not know, then an iOS update | Checked again (the recheck key includes the iOS version) and applied. |
+| Expired token, with quarantine entries for records no longer in the zone | The entries are dropped. |
+| A pulled batch deletes this device's `households` row, or carries a `households` record with another id; an expired token whose zone has no record for this device's `households` row | Nothing applied, nothing pushed, paused with `household_mismatch`; local data unchanged. |
+| The share record in the zone change feed | Ignored, not reported. |
+| Join on a device with data | Synced tables replaced; PIN and Kroger Keychain items kept; `current_member_id` cleared; only fold entries in `change_log`; `sync_records` filled. |
+| Join with one invalid row and one orphan in the zone | The join completes; both are quarantined and reported; everything else is applied. |
+| Join where the `households` record fails here (unknown timezone) | Refused before any local change. |
+| Re-join the same household (Use the household in iCloud) | `albums` and `media` rows kept (phases 1 to 4); PIN kept; `current_member_id` kept. |
+| A zone with a second `households` record besides the one `Meta.householdId` names | The join applies only the named one; the other is quarantined and reported. |
+| Erase all data or restore started during a join; Cancel or Turn off during the join's zone fetch | Erase and restore are refused with "Please wait" until the join ends (busy lock); after a cancel or turn-off the join's transaction sees the changed token and writes nothing. |
+| Two devices on the same Apple ID turn sync on at once | One `Meta`, one household. The second device is told that another device is uploading, and once `Meta` is ready it is asked which copy to keep. |
+| First upload killed part way (crash or reboot), then the app is opened again | The scheduler resumes from the marker without a tap; no duplicate conflicts; `Meta.ready` set only at the end. |
+| Turn off during the first upload, then Turn on again on the same device | The upload starts over through Replace; the zone ends with exactly this device's rows and `Meta.ready` 1. |
+| Erase all data during the first upload, then Turn on | The upload starts over through Replace; the zone ends with the new household only, and the erased household's records are deleted. |
+| The uploading device stops (`Meta` not ready, heartbeat older than 10 minutes); another device on the same Apple ID turns on | Offered Replace and Delete. After Replace the zone is ready; when the first device runs again it stops, turns sync off with a notice and keeps its data. With a fresh heartbeat: "still uploading", and nothing changes. |
+| Two devices choose Replace at once | One claims `Meta`; the other gets the conflict and is asked again. |
+| Replace iCloud with this device's data after restoring an older backup, while the cloud has newer edits of the same rows | Every record in the cloud equals this device's row (no last-write-wins merge, no sticky merge); records this device does not have are deleted; the other devices converge on it. |
+| Erase during an in-flight pull; turn-off during an in-flight push; join during an in-flight pull | Nothing is written after the change, and no native call or batch is started after it (sync epoch, 8.10). |
+| `albums` and `media` in phases 1 to 4 | Their rows are neither pushed nor applied; their log entries stay. |
+| Restore while sync is on | Refused inside `importBackup`; nothing changed. |
+| Erase while sync is on | Nothing pushed; sync state cleared. |
+| Participant removed, share stopped, zone deleted (also when reported by the database change feed) | Device turns sync off, keeps its data, reports why. |
+| `participantMayNeedVerification` | Pauses and asks for the invitation link again. |
+| Quota exceeded | Pushes pause, pulls continue. |
+
+### 16.3 Convergence test
+
+A seeded random test runs three devices through a few hundred random operations (create, edit, delete across tables, including natural-key collisions, member removals and cascades), random sync interleavings, injected failures (failed batches, crashes before acknowledgement) and one device with a stricter validator that is later "updated". When all devices then sync until quiet, the test exports each database with `exportBackup` (device-only kv removed) and expects the three to be identical, with empty quarantines. It runs a fixed set of seeds in CI and prints the seed on failure.
+
+### 16.4 Guards
+
+- `lib/no-cloud-code.test.ts` (section 13) with mutation tests, including the public-share and push rules.
+- The introspected config with and without the flag (13, rule 6): entitlements, the Production environment, no `usesIcloudStorage`, no scene manifest.
+- `modules/openslate-household-sync/files.test.ts`: native files on disk and tracked by git, as for text recognition; the podspec names only system frameworks; `swiftc -parse` on the Swift sources when `swiftc` is available.
+- The config plugin applied to a fixture `AppDelegate.swift` produces exactly one invitation method, which stores the invitation and does not accept it.
+- The installed `expo-modules-core` AppDelegate sources do not mention `userDidAcceptCloudKitShareWith` (section 5).
+- The sync shape golden test (8.7).
+- `migrations-v10.test.ts` and `migrations-v11.test.ts` with golden schemas, and backup round trips that leave out the sync tables and keys.
+
+### 16.5 Manual device checklist (two Apple IDs)
+
+Needs a build with `OPENSLATE_ICLOUD_SYNC=1` on the wall iPad (owner's Apple ID) and on an iPhone signed in to a different Apple ID.
+
+1. Entitlements (phase 2): `codesign -d --entitlements :- <path to OpenSlate.app>` shows exactly the entitlements of section 6 for the flagged build; for an unflagged build it shows no iCloud key. Fresh install of the flagged build (phase 3, which adds the screen): the app behaves as before; Household sharing shows Off and nothing is in iCloud.
+2. Turn on with no iCloud account: the screen explains and stops. Sign in, Turn on: the progress finishes; the CloudKit Console shows the zone in Production.
+3. Invite by Messages to the second parent's Apple ID phone number; the sheet offers no "Anyone with the link" option. On the iPhone, tap the link: OpenSlate opens and offers to join, naming the household and the owner as iCloud reports the owner. Join: the household appears; pick her member.
+4. Repeat with the QR code (Camera app) and with Copy Link pasted into Join a household.
+5. Close OpenSlate on the iPhone completely, then tap the invitation link: the app starts and shows the join question.
+6. Add a grocery item on the iPhone on mobile data: it appears on the iPad within about a minute. Add an event on the iPad: it appears on the iPhone when OpenSlate is opened.
+7. Edit the same chore title on both within a few seconds while both are offline, then reconnect: both show the same title.
+8. Delete a list on the iPad while the iPhone is offline and adds an item to it; reconnect: the list is gone on both.
+9. Set a PIN on the iPad only: the iPhone has none, and its own PIN can be set separately. Turn sync off and on again on the iPad with Use the household in iCloud: its PIN is still set.
+10. Add a photo on the iPhone (phase 5): it appears in the iPad's album and in the screensaver.
+11. Remove the second parent on the iPad: the iPhone shows the notice and keeps its data. Invite again, join again.
+12. Make a change on the iPad while offline, then turn off: the screen shows the pending change. Turn on again and choose Use the household in iCloud: the count is shown again, and the data is the same as on the other devices.
+13. Try to restore a backup while sync is on: refused with the message.
+14. Install an older build on the iPhone after the iPad has written records with a newer sync shape: the iPhone pauses with "Update OpenSlate".
+15. Turn on sync on a second device signed in to the owner's Apple ID: it offers to join the existing household; both converge.
+16. CloudKit check (phase 3). Development builds only, Household sharing, behind the PIN: in a throwaway zone `probe` the app saves a record, deletes it, saves it again with the old system fields, deletes a missing record in an atomic batch, and fetches the zone's changes since before the first save. It shows whether the save answered `unknownItem` or re-created the record, whether the delete answered `unknownItem`, and whether the feed reported the deletion (8.4; section 19), then deletes the zone. Record the answers in the phase 3 pull request.
+
+## 17. Build plan
+
+Each phase is one pull request that can merge on its own, keeps sync off by default, and leaves the app working without it. The first draft's schema-only phase is merged into the engine phase, so migration v10 is frozen only once the engine that uses it is complete. The issue's suggested split maps as follows: "tests with two simulated devices", "push of local changes" and "pull and merge" are phase 1; "settings screen" is phase 3; "pairing" is phase 4. Follow-up issues are filed and linked from #244 once this design is accepted.
+
+| Phase | Scope | Acceptance tests |
+| --- | --- | --- |
+| 1. Sync engine, schema v10 and fake CloudKit | Migration v10 (`sync_records` with change tags and tombstones, `sync_quarantine`), the `sync.*` kv keys in `kv-keys.ts`, `DEVICE_ONLY_TABLES`, `BACKUP_UPGRADES[10]`, `eraseAll` clearing, the synced-row rule in the `migrations.ts` header. `lib/sync/` (types, codec with sync shape 1, row upgrades and record-name checks, merge, the apply pipeline with quarantine and its stamp-checked recheck, the engine with push (held-back records, natural-key deletions ahead of saves, push conflicts through the pull pipeline), pull, the resumable first upload with `Meta` uploader and heartbeat, Replace, reconcile and join, the scheduler gate and the sync epoch), `FakeCloudKit`, the exported row validator in `backup.ts`, the restore guard in `importBackup` (dormant until a device can turn sync on), and the `join` job in `lib/backup/busy.ts`. `albums` and `media` stay outside the synced set. Nothing in `app/`, `components/` or `hooks/` imports `lib/sync` yet. | `migrations-v10.test.ts` with golden `v10-schema.json`; `backup-v10-on-v9.test.ts`; backup export has no sync table or key; erase clears them; the sync shape golden test; every scenario in 16.2 except the screen and phase 5 ones; the convergence test (16.3); a guard that no app code imports `lib/sync`. |
+| 2. CloudKit module and config plugin (build flag) | `modules/openslate-household-sync` (Swift and its `index.ts`), `cloudkit-transport.ts`, `app.plugin.js` (entitlements, `CKSharingSupported`, the AppDelegate hook with the invitation slot), `OPENSLATE_ICLOUD_SYNC` and `OPENSLATE_ICLOUD_CONTAINER` in `app.config.ts` and the install script, the `.ckdb` schema file, the no-cloud-code allowance. No screen, so this phase makes no CloudKit call; the device checks that need one (the Production environment, `unknownItem`) are in phase 3. | Introspected config test with and without the flag; module files and `swiftc -parse` test; AppDelegate fixture test; the expo-modules-core and scene manifest guards; no-cloud-code mutations, including the public-share and push rules; owner: a flagged build signs, installs and launches, and the entitlements check of 16.5 item 1 passes. |
+| 3. Household sharing screen (owner and same Apple ID) | `app/settings/sharing.tsx` (turn on with the conditional `Meta` and the resumable first upload, the stopped-upload choices of 7.2 step 4 (start over, Replace, Delete), status with the quarantine and held-back counts, sync now, turn off with the pending count and the unfinished-upload warning, choose a copy when turning on again), `syncRuntime.ts`, scheduler and epoch wiring, the join pipeline for Use the household in iCloud and for same-Apple-ID devices, error states, the restore refusal message on the Backup screen, the development-only CloudKit check (16.5, item 16), labelled placeholders for pictures on another device (9), privacy copy for rows (15), README. | Sync-off spy test through the real runtime; first upload, resume, stopped-upload and re-enable choices against the fake; the Backup screen shows the restore refusal while on; erase pushes nothing; manual: 16.5 item 1 (fresh install) and items 2, 12, 13, 15 and 16 (the CloudKit Console shows the zone in Production; a second device on the same Apple ID joins and both converge; the CloudKit check's answers are recorded). |
+| 4. Invite and join across Apple IDs | Zone share with private-only permissions and the public-permission reset, `UICloudSharingController`, QR code, the invitation slot and event, confirm (household and owner name) then accept, paste-link fallback, join flow with Back up first, Join a household in onboarding, people list, remove, stop sharing, leave. | Join (including an invalid row and an orphan in the zone), leave, remove and stop-sharing scenarios against the fake; manual: 16.5 items 3 to 9 and 11 on two Apple IDs. |
+| 5. Photos, pictures and albums | Migration v11 (`sync_files`); `albums` and `media` join the synced set (sync shape 2), with a one-time upload of their rows; `File` records, the upload and download queue with the size cap; Include photos and videos; labelled placeholders and the delete question; safe-name checks; quota handling; the photo privacy copy (9). Unblocks #186. | Photo added on device A appears on device B after its file downloads; labelled placeholder until then; deleting a photo that is not on the device asks first; delete removes the `File` record; unsafe names refused; a file over the cap stays local and shows "Too large to share"; a phase 4 build pauses on shape 2; quota pause; manual: 16.5 items 10 and 14. |
+
+## 18. What needs the owner
+
+Apple Developer portal (team `KNGB46K68M`, bundle id `com.openslate.app`), before phase 2 can be tested on a device:
+
+1. Certificates, Identifiers & Profiles, Identifiers, iCloud Containers: register `iCloud.com.openslate.app`.
+2. Identifiers, App IDs, `com.openslate.app`: enable the iCloud capability with CloudKit, then Edit and assign the container `iCloud.com.openslate.app`. The install script's automatic signing (`-allowProvisioningUpdates`) then fetches profiles that include it. Turning on iCloud with CloudKit and this container in Xcode's Signing & Capabilities with automatic signing also does steps 1 and 2; check in the portal that the App ID shows iCloud with CloudKit and the container assigned. The keys Xcode writes into the generated `ios/` folder do not count: the next `expo prebuild --clean` discards them (section 6.1).
+3. CloudKit Console (icloud.developer.apple.com), container `iCloud.com.openslate.app`: import `cloudkit-schema.ckdb` (from phase 2) into Development, either in the Console or with `xcrun cktool import-schema` after storing a management token with `xcrun cktool save-token` (the token stays in the Mac's Keychain and is never committed), then Deploy Schema Changes to Production. A build cannot create the record types itself, because it is pinned to Production (section 6).
+
+Devices and accounts, for phases 2 to 5:
+
+4. Install OpenSlate on the second parent's iPhone: connect it to the Mac once with Developer Mode on, so the script registers it to the team, or distribute through TestFlight (external testers need a Beta App Review).
+5. Make sure the wall iPad's Apple ID has iCloud storage for the household and, in phase 5, its photos. The second parent's additions count against it too.
+6. Run the manual checklist (16.5) on the wall iPad and an iPhone with a different Apple ID, and report the results in each phase's pull request. Simulators cannot cover accepting a share between two Apple IDs.
+7. Decide the open questions in section 19 marked "owner".
+
+## 19. Open questions and decisions
+
+To verify on a device (phases 3 and 4; phase 2 makes no CloudKit call, and the CloudKit check of 16.5 item 16 answers the third and fourth questions):
+
+- That a development-signed build with `com.apple.developer.icloud-container-environment` set to `Production` reads and writes the Production environment. If not, the household starts in Development and must be set up again for a TestFlight or App Store build.
+- That `encryptedValues` works for records in a zone-wide share on both sides. If not, `data` becomes a plain field (still encrypted at rest by Apple), and the privacy copy says so.
+- Whether saving a record that was deleted meanwhile fails with `unknownItem` or re-creates it (8.4), and whether a delete of a missing record inside an atomic batch answers `unknownItem` (4.2). Both converge; the copy of the user-facing rule depends on it.
+- That the zone change feed reports the deletion of a record created and deleted between two fetches of a device (8.4). If not, such a record's children wait in quarantine on that device.
+- That `availablePermissions` without `.allowPublic` hides "Anyone with the link" on iPadOS and iOS (7.3).
+- That a link tapped while OpenSlate is not running reaches `takePendingInvitation` (section 5).
+- Whether iOS sends any email of its own when a participant is added (7.1). The flow does not rely on it.
+
+Owner decisions:
+
+- Issue #244 asks that sync "never require an account". This design reads that as "no OpenSlate account": nothing needs an account while sync is off, and a device that turns sync on uses the iCloud account it is already signed in to. Please confirm this reading.
+- Should a participant be able to invite others (CloudKit administrator role)? Recommended: no for v1.
+- Default of Include photos and videos once sync is on (proposed: on).
+- `MAX_SYNC_FILE_BYTES` (proposed: 100 MB; larger videos stay on the device that has them).
+- Move the household-wide kv settings (`time_format`, `sleep.settings`, `tasks.timeBlocks`, `weather.settings`) into `households.settings` so they sync? Proposed as a follow-up after phase 4.
+
+Decided in this revision: no public share ("Anyone with the link"), enforced in code and by source rules (7.3, 13, 15).
+
+For the implementation:
+
+- The exact one-completion-per-day rule for `task_completions` (8.5), checked against `lib/taskDay.ts` and the repeat modes of v9 in phase 1.
+- Polling intervals (60 s foreground, 5 min while the screensaver is on), the tombstone retention (180 days) and the upload heartbeat (refreshed at most once a minute, stale after 10 minutes) are starting values to tune.
+
+Deferred, not in this plan:
+
+- Silent push (`CKDatabaseSubscription`) for updates within seconds and while the phone's app is closed. It needs remote notification registration (Apple's push service, still no server of the project's), a change to no-cloud-code rule 2, and a privacy copy change.
+- A local-network fast path (option 2) for large photo transfers at home, on top of the same engine.
+- An Android or web participant through a different transport (option 3), using the same `SyncTransport` seam.
