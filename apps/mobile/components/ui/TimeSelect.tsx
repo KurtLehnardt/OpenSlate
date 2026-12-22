@@ -13,6 +13,12 @@ interface Props {
   open: boolean;
   onToggle: () => void;
   disabled?: boolean;
+  /** Offer only whole hours (the ':00' steps) instead of five-minute steps. */
+  wholeHours?: boolean;
+  /** Times that cannot be picked (shown dimmed, not pressable). */
+  isOptionDisabled?: (value: string) => boolean;
+  /** Spoken hint for a time that cannot be picked. */
+  disabledOptionHint?: string;
 }
 
 const ROW_HEIGHT = MIN_TAP_TARGET;
@@ -22,10 +28,10 @@ const ROW_HEIGHT = MIN_TAP_TARGET;
  * steps, the same picker the event form uses (lib/dates timeOptions5Min, no
  * native module). The list opens scrolled to the chosen time.
  */
-export function TimeSelect({ label, value, onChange, open, onToggle, disabled }: Props) {
+export function TimeSelect({ label, value, onChange, open, onToggle, disabled, wholeHours, isOptionDisabled, disabledOptionHint }: Props) {
   const { accent, colors } = useAppTheme();
   const { formatHHmm, timeOptions } = useTimeFormat();
-  const intervals = useMemo(() => timeOptions(), [timeOptions]);
+  const intervals = useMemo(() => (wholeHours ? timeOptions().filter((i) => i.value.endsWith(':00')) : timeOptions()), [timeOptions, wholeHours]);
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const index = intervals.findIndex((i) => i.value === value);
 
@@ -53,14 +59,17 @@ export function TimeSelect({ label, value, onChange, open, onToggle, disabled }:
         >
           {intervals.map((interval) => {
             const selected = interval.value === value;
+            const blocked = isOptionDisabled?.(interval.value) ?? false;
             return (
               <TouchableOpacity
                 key={interval.value}
-                style={[styles.option, selected && { backgroundColor: colors.primaryLight }]}
+                style={[styles.option, selected && { backgroundColor: colors.primaryLight }, blocked && styles.disabled]}
                 onPress={() => onChange(interval.value)}
+                disabled={blocked}
+                accessibilityHint={blocked ? disabledOptionHint : undefined}
                 accessibilityRole="button"
                 accessibilityLabel={`${label} at ${interval.label}`}
-                accessibilityState={{ selected }}
+                accessibilityState={{ selected, disabled: blocked }}
               >
                 <Text style={[styles.optionText, selected && { color: accent, fontWeight: '600' }]}>{interval.label}</Text>
               </TouchableOpacity>
@@ -89,7 +98,7 @@ const makeStyles = (colors: Palette) =>
       alignItems: 'center',
     },
     buttonText: { fontSize: 15, color: colors.textPrimary },
-    disabled: { opacity: 0.6 },
+    disabled: { opacity: 0.4 },
     list: { maxHeight: ROW_HEIGHT * 4, borderWidth: 1, borderColor: colors.border, borderRadius: 8 },
     option: {
       minHeight: ROW_HEIGHT,

@@ -56,6 +56,17 @@ export interface ScreensaverSettings {
   showCaption: boolean
 }
 
+/** An hour (0-23) as the 'HH:mm' value the time picker uses. Stored settings stay whole hours. */
+export function hourToHHmm(hour: number): string {
+  return `${String(hour).padStart(2, '0')}:00`
+}
+
+/** The hour (0-23) of an 'HH:mm' picker value; the minutes are dropped (the picker offers whole hours only). */
+export function hhmmToHour(value: string): number {
+  const h = Number.parseInt(value.slice(0, 2), 10)
+  return Number.isInteger(h) && h >= 0 && h <= 23 ? h : 0
+}
+
 /** The 'night' preset: from 21:00 to 06:00. */
 export const NIGHT_WINDOW = { fromHour: 21, toHour: 6 } as const
 

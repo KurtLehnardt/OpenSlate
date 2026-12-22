@@ -12,19 +12,20 @@ import { useTimeFormat } from '../../hooks/useTimeFormat'
 import {
   IDLE_MINUTES_OPTIONS,
   KEEP_AWAKE_HINT,
+  hhmmToHour,
+  hourToHHmm,
   NIGHT_WINDOW,
   type HoursMode,
   type ScreensaverSettings,
   type ScreensaverSource,
 } from '../../lib/screensaver/settings'
+import { TimeSelect } from '../../components/ui/TimeSelect'
 import { useAppTheme, type Palette } from '../../theme'
 
 const HOURS_MODE_ORDER: HoursMode[] = ['always', 'night', 'custom']
 
 const SOURCE_LABELS: Record<ScreensaverSource, string> = { clock: 'Clock and date', photos: 'Photos with clock' }
 const SOURCE_ORDER: ScreensaverSource[] = ['clock', 'photos']
-
-const HOURS = Array.from({ length: 24 }, (_, h) => h)
 
 /**
  * Screensaver settings (device-level, kv). An admin area (issue #96): with a
@@ -48,6 +49,7 @@ export default function ScreensaverSettingsScreen() {
   }
   const { preview } = useScreensaver()
   const [saving, setSaving] = useState(false)
+  const [openPicker, setOpenPicker] = useState<'from' | 'to' | null>(null)
 
   const change = useCallback(
     async (patch: Partial<ScreensaverSettings>) => {
@@ -124,38 +126,42 @@ export default function ScreensaverSettingsScreen() {
 
         {settings.hoursMode === 'custom' && (
           <>
-            <Text style={[styles.subLabel, styles.spaced]}>From</Text>
-            <View style={styles.chipRow} accessibilityRole="radiogroup">
-              {HOURS.map((h) =>
-                chip(
-                  hourLabel(h),
-                  settings.fromHour === h,
-                  () => void change({ fromHour: h }),
-                  `from-${h}`,
-                  'First hour it may start',
-                  h === settings.toHour
-                )
-              )}
-            </View>
-            <Text style={[styles.subLabel, styles.spaced]}>Until</Text>
-            <View style={styles.chipRow} accessibilityRole="radiogroup">
-              {HOURS.map((h) =>
-                chip(
-                  hourLabel(h),
-                  settings.toHour === h,
-                  () => void change({ toHour: h }),
-                  `to-${h}`,
-                  'First hour it may not start',
-                  h === settings.fromHour
-                )
-              )}
+            <View style={styles.spaced}>
+              <TimeSelect
+                label="Screensaver starts"
+                value={hourToHHmm(settings.fromHour)}
+                onChange={(v) => {
+                  setOpenPicker(null)
+                  void change({ fromHour: hhmmToHour(v) })
+                }}
+                open={openPicker === 'from'}
+                onToggle={() => setOpenPicker(openPicker === 'from' ? null : 'from')}
+                disabled={saving}
+                wholeHours
+                isOptionDisabled={(v) => hhmmToHour(v) === settings.toHour}
+                disabledOptionHint="Not available: starts and ends must differ"
+              />
+              <TimeSelect
+                label="Screensaver ends"
+                value={hourToHHmm(settings.toHour)}
+                onChange={(v) => {
+                  setOpenPicker(null)
+                  void change({ toHour: hhmmToHour(v) })
+                }}
+                open={openPicker === 'to'}
+                onToggle={() => setOpenPicker(openPicker === 'to' ? null : 'to')}
+                disabled={saving}
+                wholeHours
+                isOptionDisabled={(v) => hhmmToHour(v) === settings.fromHour}
+                disabledOptionHint="Not available: starts and ends must differ"
+              />
             </View>
             <Text style={styles.hint}>
               {settings.fromHour > settings.toHour
                 ? `Runs overnight, from ${hourLabel(settings.fromHour)} to ${hourLabel(settings.toHour)} the next day.`
                 : `Runs from ${hourLabel(settings.fromHour)} to ${hourLabel(settings.toHour)}.`}
             </Text>
-            <Text style={styles.hint}>From and Until must differ, so the hour chosen for one is unavailable for the other.</Text>
+            <Text style={styles.hint}>Start and end must differ, so the hour chosen for one is unavailable for the other.</Text>
           </>
         )}
 

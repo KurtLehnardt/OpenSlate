@@ -9,6 +9,8 @@ import {
   SCREENSAVER_DEFAULTS,
   SCREENSAVER_SOURCES,
   applyPatch,
+  hhmmToHour,
+  hourToHHmm,
   idleTimeoutMs,
   normalizeSettings,
   parseSettings,
@@ -194,5 +196,34 @@ describe('KEEP_AWAKE_HINT', () => {
     expect(KEEP_AWAKE_HINT).toBe(
       'Keeps the screen on while OpenSlate is open and the screensaver is on. If you use Guided Access, set its Display Auto-Lock to Never.'
     )
+  })
+})
+
+describe('hour <-> picker value', () => {
+  it('round-trips every hour', () => {
+    for (let h = 0; h < 24; h++) expect(hhmmToHour(hourToHHmm(h))).toBe(h)
+  })
+
+  it('formats whole hours as HH:00', () => {
+    expect(hourToHHmm(6)).toBe('06:00')
+    expect(hourToHHmm(21)).toBe('21:00')
+  })
+
+  it('drops minutes and falls back to 0 on junk', () => {
+    expect(hhmmToHour('22:35')).toBe(22)
+    expect(hhmmToHour('zz')).toBe(0)
+    expect(hhmmToHour('')).toBe(0)
+  })
+})
+
+describe('stored format is unchanged (whole hours, overnight window)', () => {
+  it('loads a saved overnight window and re-saves identical hours', () => {
+    const stored = JSON.stringify({ hoursMode: 'custom', fromHour: 22, toHour: 6 })
+    const s = parseSettings(stored)
+    expect(s.fromHour).toBe(22)
+    expect(s.toHour).toBe(6)
+    const back = JSON.parse(serializeSettings(applyPatch(s, { fromHour: hhmmToHour('23:00') })))
+    expect(back.fromHour).toBe(23)
+    expect(back.toHour).toBe(6)
   })
 })
