@@ -1,40 +1,69 @@
 /**
  * A model of React Native 0.81's native-driven Animated.timing under Fabric, for
- * tests that care what an Animated.Value's JS side holds once an animation
- * ends. Tests only, from a vi.mock('react-native', ...) factory (with
+ * tests that care what an Animated.Value's JS side holds after an animation ends
+ * or is stopped. Tests only, from a vi.mock('react-native', ...) factory (with
  * rn-dom-mock's components for the rest).
  *
- * When a native-driven animation ends, React Native runs, in this order and in
- * one go (node_modules/react-native/Libraries/Animated/animations/Animation.js,
- * __startAnimationIfNative):
- *   1. the start() callback (__notifyAnimationEnd, through AnimatedValue.animate,
- *      which first clears the value's current animation);
- *   2. the copy of the value the native animation ended at into the JS value
- *      (AnimatedValue.__onAnimatedValueUpdateReceived);
- *   3. an update of every AnimatedProps node on the value, which on Fabric
- *      re-renders the Animated component (createAnimatedPropsHook scheduleUpdate).
- * setValue on a native-driven value changes the JS value and the native one and
- * re-renders nothing (AnimatedValue.setValue: no flush when __isNative).
+ * What it follows (node_modules/react-native/...):
+ * - start() on a value first stops the value's running animation
+ *   (AnimatedValue.animate).
+ * - Stopping an animation from JS (TimingAnimation.stop) calls its start()
+ *   callback at once with { finished: false }, and asks the native side to stop
+ *   it. The native side then sends back { finished: false, value: <where it
+ *   stopped> } (RCTFrameAnimation stopAnimation), which reaches JS as a later
+ *   task. An animation that already ended natively sends nothing more.
+ * - When an animation ends natively, the end ({ finished: true, value: toValue })
+ *   reaches JS as a later task.
+ * - Each such task (Animation.js __startAnimationIfNative) runs the start()
+ *   callback if it has not run yet, then copies the value into the JS value
+ *   (__onAnimatedValueUpdateReceived), then re-renders the Animated components
+ *   still using the value (AnimatedProps.update, scheduleUpdate on Fabric).
+ * - setValue on a native-driven value stops its animation (as above) and sets
+ *   the JS and native value, and re-renders nothing.
+ * - An Animated.View that unmounts detaches its value, which stops its
+ *   animation (AnimatedNode __detach, in a microtask after the commit).
  *
- * Animations end when the test calls finishNativeAnimations(), as the native
- * side would once the duration is up. Animated.View renders the translateX it
- * would hand to Fabric as data-translate-x.
+ * The test drives the native side: endNativeAnimation() makes the oldest running
+ * animation reach its end, and runNativeTask() delivers one task to JS. Call
+ * runNativeTask inside `await act(async () => ...)`, one task per await, so
+ * microtasks and React's render run between tasks, as on the device.
+ * Animated.View renders the translateX it would hand to Fabric as
+ * data-translate-x, and its slot as data-slide-view.
  */
-import React, { useEffect, useReducer } from 'react'
+import React, { useEffect, useLayoutEffect, useReducer, useRef } from 'react'
 
-type EndResult = { finished: boolean; value: number }
+type EndResult = { finished: boolean; value?: number }
+
+interface Anim {
+  value: NativeDrivenValue
+  from: number
+  to: number
+  /** Ended or stopped on the native side. */
+  nativeDone: boolean
+  /** The start() callback, until it has run. */
+  onEnd: ((result: EndResult) => void) | null
+}
+
+const running: Anim[] = []
+const tasks: (() => void)[] = []
+let views = 0
 
 export class NativeDrivenValue {
+  /** The JS side (what a render reads). */
   value: number
+  /** The native side. */
+  native: number
   readonly listeners = new Set<() => void>()
   animation: { stop(): void } | null = null
   constructor(value = 0) {
     this.value = value
+    this.native = value
   }
   setValue(value: number) {
     this.animation?.stop()
     this.animation = null
     this.value = value
+    this.native = value
   }
   stopAnimation() {
     this.animation?.stop()
@@ -42,33 +71,81 @@ export class NativeDrivenValue {
   }
 }
 
-const pending: (() => void)[] = []
-
-/** Ends every running native animation, in the order React Native does (see the file comment). */
-export function finishNativeAnimations(): void {
-  while (pending.length > 0) pending.shift()!()
+/** Animation.js's native end callback, as a task for JS. */
+function deliver(anim: Anim, result: { finished: boolean; value: number }) {
+  return () => {
+    const callback = anim.onEnd
+    anim.onEnd = null
+    callback?.(result)
+    anim.value.value = result.value
+    for (const listener of [...anim.value.listeners]) listener()
+  }
 }
 
 function timing(value: NativeDrivenValue, config: { toValue: number }) {
   return {
     start(callback?: (result: EndResult) => void) {
-      let running = true
-      const end = (finished: boolean) => {
-        if (!running) return
-        running = false
-        const result = { finished, value: finished ? config.toValue : value.value }
-        if (value.animation === anim) value.animation = null
-        callback?.(result) // 1
-        value.value = result.value // 2
-        for (const listener of [...value.listeners]) listener() // 3
-      }
-      const anim = { stop: () => pending.push(() => end(false)) }
       value.animation?.stop()
-      value.animation = anim
-      pending.push(() => end(true))
+      const anim: Anim = { value, from: value.native, to: config.toValue, nativeDone: false, onEnd: null }
+      const handle = {
+        stop() {
+          if (!anim.nativeDone) {
+            anim.nativeDone = true
+            running.splice(running.indexOf(anim), 1)
+            const at = (anim.from + anim.to) / 2
+            value.native = at
+            tasks.push(deliver(anim, { finished: false, value: at }))
+          }
+          const end = anim.onEnd
+          anim.onEnd = null
+          end?.({ finished: false })
+        },
+      }
+      anim.onEnd = (result) => {
+        if (value.animation === handle) value.animation = null
+        callback?.(result)
+      }
+      value.animation = handle
+      running.push(anim)
     },
     stop() {},
   }
+}
+
+/** The oldest running animation reaches its end on the native side; its end reaches JS with the next runNativeTask(). */
+export function endNativeAnimation(): void {
+  const anim = running.shift()
+  if (!anim) throw new Error('no running native animation')
+  anim.nativeDone = true
+  anim.value.native = anim.to
+  tasks.push(deliver(anim, { finished: true, value: anim.to }))
+}
+
+/** Delivers the oldest native task to JS. Returns false when there was none. */
+export function runNativeTask(): boolean {
+  const task = tasks.shift()
+  if (!task) return false
+  task()
+  return true
+}
+
+export function runningNativeAnimations(): number {
+  return running.length
+}
+
+export function pendingNativeTasks(): number {
+  return tasks.length
+}
+
+/** Animated.Views mounted now. */
+export function mountedAnimatedViews(): number {
+  return views
+}
+
+export function resetNativeDriverForTests(): void {
+  running.length = 0
+  tasks.length = 0
+  views = 0
 }
 
 function translateXOf(style: unknown): NativeDrivenValue | null {
@@ -77,9 +154,13 @@ function translateXOf(style: unknown): NativeDrivenValue | null {
   return tx instanceof NativeDrivenValue ? tx : null
 }
 
-/** Re-renders when an animation on its translateX ends (step 3), and shows the value it renders with. */
+let nextSlot = 0
+
+/** Re-renders when a native task updates its value, shows the value it renders with, and detaches it on unmount. */
 function AnimatedView({ style, children }: { style?: unknown; children?: React.ReactNode }) {
   const [, rerender] = useReducer((n: number) => n + 1, 0)
+  const slot = useRef(0)
+  if (slot.current === 0) slot.current = ++nextSlot
   const tx = translateXOf(style)
   useEffect(() => {
     if (!tx) return
@@ -88,7 +169,18 @@ function AnimatedView({ style, children }: { style?: unknown; children?: React.R
       tx.listeners.delete(rerender)
     }
   }, [tx])
-  return React.createElement('div', { 'data-translate-x': tx ? String(tx.value) : undefined }, children)
+  useLayoutEffect(() => {
+    views += 1
+    return () => {
+      views -= 1
+      if (tx) queueMicrotask(() => tx.stopAnimation())
+    }
+  }, [tx])
+  return React.createElement(
+    'div',
+    { 'data-translate-x': tx ? String(tx.value) : undefined, 'data-slide-view': String(slot.current) },
+    children
+  )
 }
 
 export const nativeDrivenAnimated = {

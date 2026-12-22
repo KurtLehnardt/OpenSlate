@@ -29,6 +29,7 @@ import EventForm from '../../../components/events/EventForm'
 import { TwoPane } from '../../../components/layout/TwoPane'
 import { useCalendarTargets } from '../../../hooks/useDeviceCalendars'
 import { routeForExternalEvent, useExternalEvents } from '../../../lib/external-calendar/providers'
+import { POLL_INTERVAL_MS } from '../../../lib/external-calendar/refresh'
 import { externalToCalendarEvent, isExternalCalendarEvent } from '../../../lib/external-calendar/to-calendar-event'
 import { createDeviceEvent, type DeviceEventInput } from '../../../lib/external-calendar/device/write'
 import { LOCAL_TARGET } from '../../../lib/external-calendar/device/constants'
@@ -196,14 +197,15 @@ export default function CalendarScreen() {
   const { data: dayQueryLocal } = useEventsQuery(dayQuery.start, dayQuery.end)
   // The same for the iPad's calendars: in the split view, while the month covers the selected day, the pane's
   // external reads observe the month's own entries (deduped). So when the next month no longer covers the day,
-  // the pane keeps those events as placeholder data until the day's own reads answer, as its local read does.
-  // Before, the pane's external reads started from nothing, and the selected day's EventKit and ICS events
-  // dropped out of the pane for as long as those reads took.
+  // the hook keeps those events (createExternalCombine) until the day's own reads answer, as the local read
+  // keeps its placeholder. Before, the pane's external reads started from nothing, and the selected day's
+  // EventKit and ICS events dropped out of the pane for as long as those reads took. staleTime: the pane joins
+  // the month's entries right after the month's own observer read them, so it does not read them again.
   const dayExternalRange = useMemo(
     () => (splitMonth && timezone ? wallClockRange(dayQuery, timezone) : null),
     [splitMonth, dayQuery, timezone]
   )
-  const { events: dayExternalRaw } = useExternalEvents(dayExternalRange, { poll: false })
+  const { events: dayExternalRaw } = useExternalEvents(dayExternalRange, { poll: false, staleTime: POLL_INTERVAL_MS })
   // Only built while the pane has its own range; otherwise the pane shows the month's events (scheduleEvents below).
   const dayQueryEvents = useMemo(
     () =>

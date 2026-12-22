@@ -147,7 +147,6 @@ function MonthView({
   }, [])
   const { accent, colors } = useAppTheme()
   const styles = useMemo(() => makeStyles(colors), [colors])
-  const translateX = useRef(new Animated.Value(0)).current
 
   const year = currentMonth.getFullYear()
   const month = currentMonth.getMonth()
@@ -172,39 +171,60 @@ function MonthView({
   )
 
   const reduceMotion = useReduceMotion()
+  const monthKey = `${year}-${month}`
+  /**
+   * The grid's slide: a native-driven translateX. Every slide that finishes gets a new value and a new
+   * Animated.View (keyed by `gen` below), and nothing ever resets a value that slid. React Native copies the
+   * native position back into the JS value after an animation ends: after the start() callback for a slide
+   * that finishes (Animation.js __startAnimationIfNative), and as a later task for one stopped part-way by the
+   * next tap or swipe. A grid reset with setValue(0) lost to that copy, and the next render put it one width
+   * (or part of one) off screen, blank until a view switch remounted it. Those copies now land in a value that
+   * nothing renders any more.
+   */
+  const [slide, setSlide] = useState(() => ({ gen: 0, value: new Animated.Value(0) }))
+  /** The month the last tap or swipe asked for, until it is on screen, so quick taps add up (two taps, two months). */
+  const target = useRef<Date | null>(null)
+  /** Slides started and not ended yet. */
+  const sliding = useRef(0)
+  /** A finished slide asked for its month, which is not on screen yet (the grid is about to be replaced). */
+  const changing = useRef(false)
+  useEffect(() => {
+    changing.current = false
+    if (sliding.current === 0) target.current = null
+  }, [monthKey, slide.gen])
   /** When the last month change was asked for (calendar trace). */
   const tapAt = useRef(0)
   const navigateMonth = useCallback(
     (delta: number) => {
-      const newDate = new Date(year, month + delta, 1)
-      tapAt.current = calTrace('month.tap', { from: monthToken(year, month), delta, slide: !reduceMotion })
+      const from = target.current ?? new Date(year, month, 1)
+      const next = new Date(from.getFullYear(), from.getMonth() + delta, 1)
+      target.current = next
+      tapAt.current = calTrace('month.tap', { from: monthToken(from.getFullYear(), from.getMonth()), delta, slide: !reduceMotion })
       watchJsStalls()
-      // Reduce Motion: change the month at once instead of sliding the grid.
-      if (reduceMotion) {
-        onMonthChange(newDate)
+      // Reduce Motion: change the month at once instead of sliding the grid. Likewise while a finished slide's
+      // month is still on its way to the screen: that grid is about to be replaced, so there is nothing to slide.
+      if (reduceMotion || changing.current) {
+        onMonthChange(next)
         return
       }
       const direction = delta > 0 ? -containerWidth : containerWidth
-      Animated.timing(translateX, {
+      sliding.current += 1
+      Animated.timing(slide.value, {
         toValue: direction,
         duration: 200,
         useNativeDriver: true,
       }).start(({ finished }) => {
+        sliding.current -= 1
         calTrace('month.slide-end', { finished, sinceTapMs: Date.now() - tapAt.current })
-        // Bring the grid back only once React Native has finished ending the slide. For a native-driven value,
-        // React Native 0.81 calls this callback first and then copies the value the native animation ended at
-        // (one width off screen) back into translateX's JS value (Animation.js, __startAnimationIfNative), then
-        // re-renders the Animated.View. A setValue(0) made here directly was undone by that copy, so the new
-        // month's render handed Fabric the grid one width off screen: the new month flashed in (the native side
-        // was at 0), then the grid went blank until a view switch remounted it. A microtask runs after that copy
-        // and before React renders.
-        queueMicrotask(() => {
-          translateX.setValue(0)
-          onMonthChange(newDate)
-        })
+        // Stopped part-way: by the next tap or swipe, whose slide goes on to the month after this one, or by the
+        // month view going away (the value is detached). Either way the month does not change here.
+        if (!finished) return
+        changing.current = true
+        setSlide((s) => ({ gen: s.gen + 1, value: new Animated.Value(0) }))
+        onMonthChange(next)
       })
     },
-    [year, month, onMonthChange, translateX, containerWidth, reduceMotion]
+    [year, month, onMonthChange, slide.value, containerWidth, reduceMotion]
   )
 
   const swipe = usePeriodSwipe(navigateMonth)
@@ -445,8 +465,9 @@ function MonthView({
         onLayout={onGridLayout}
       >
       <Animated.View
+        key={slide.gen}
         {...swipe.panHandlers}
-        style={{ transform: [{ translateX }] }}
+        style={{ transform: [{ translateX: slide.value }] }}
       >
         {rows.map((row, rowIndex) => (
           <View key={rowIndex} style={styles.weekRow}>

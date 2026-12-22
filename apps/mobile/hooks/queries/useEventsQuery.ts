@@ -5,7 +5,7 @@ import type { EventView } from '../../lib/db/repos/types'
 import { expandEventRows, rangeBoundToWallClock, type Occurrence } from '../../lib/recurrence'
 import { PREFETCH_GC_TIME_MS } from '../../lib/external-calendar/refresh'
 import { joinNames } from '../../lib/member-assign'
-import { calSpan, dayToken } from '../../lib/calendar-trace'
+import { calSpan, dayToken, traceWord } from '../../lib/calendar-trace'
 
 /**
  * Shape consumed by the calendar views, which declare nullable columns as
@@ -104,7 +104,7 @@ export function eventsQueryOptions(
     queryKey: ['events', householdId, startDate, endDate, timezone],
     gcTime: PREFETCH_GC_TIME_MS,
     queryFn: async (): Promise<CalendarEventData[]> => {
-      const done = calSpan('local', { origin, from: dayToken(startDate), to: dayToken(endDate) })
+      const done = calSpan('local', { origin: traceWord(origin), from: dayToken(startDate), to: dayToken(endDate) })
       try {
         const start = rangeBoundToWallClock(startDate)
         const end = rangeBoundToWallClock(endDate)

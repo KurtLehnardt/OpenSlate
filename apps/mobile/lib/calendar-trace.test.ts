@@ -14,8 +14,16 @@ import {
   rangeDays,
   resetCalendarTraceForTests,
   setCalendarTraceWriter,
+  traceWord,
   watchJsStalls,
+  type TraceStep,
+  type TraceToken,
 } from './calendar-trace'
+
+/** A string that did not come from monthToken, dayToken or traceWord, as a careless caller could pass. */
+const raw = (text: string) => text as TraceToken
+/** A step that is not on the list, as a careless caller could pass. */
+const rawStep = (text: string) => text as TraceStep
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -31,58 +39,92 @@ afterEach(() => {
 describe('calendar trace', () => {
   it('writes one line per step: UTC time, ms since start, step and detail', () => {
     vi.advanceTimersByTime(1234)
-    calTrace('month.tap', { from: '2026-12', delta: 1, slide: true })
+    calTrace('month.tap', { from: monthToken(2026, 11), delta: 1, slide: true })
     expect(calendarTraceLines()).toEqual(['2026-12-22T15:00:01.234Z +1234ms month.tap from=2026-12 delta=1 slide=true'])
   })
 
-  it('never records free text: a value that is not a number, a boolean or a short token is written as ?', () => {
-    calTrace('x', { title: 'Dentist for Ann', n: 3.6, ok: false, kind: 'device', skip: undefined, nan: Number.NaN, nil: null })
-    expect(calendarTraceLines()[0]).toMatch(/ x title=\? n=4 ok=false kind=device nan=\? nil=\?$/)
+  it('never records free text: a string that is not a month, a date or a fixed word is written as ?', () => {
+    calTrace('ext', {
+      title: raw('Dentist for Ann'),
+      word: raw('Dentist'),
+      name: raw('Ann'),
+      lower: raw('dentist'),
+      n: 3.6,
+      ok: false,
+      kind: traceWord('device'),
+      skip: undefined,
+      nan: Number.NaN,
+      nil: null,
+    })
+    expect(calendarTraceLines()[0]).toMatch(/ ext title=\? word=\? name=\? lower=\? n=4 ok=false kind=device nan=\? nil=\?$/)
   })
 
-  it('keeps only the last 200 lines', () => {
-    for (let i = 0; i < CALENDAR_TRACE_MAX_LINES + 50; i++) calTrace('step', { i })
+  it('records only the listed steps and code-style keys', () => {
+    calTrace(rawStep('Dentist'), { n: 1 })
+    calTrace('ext', { ['Ann Smith' as string]: 1, n: 2 })
+    const lines = calendarTraceLines()
+    expect(lines[0]).toMatch(/ \? n=1$/)
+    expect(lines[1]).toMatch(/ ext n=2$/)
+  })
+
+  it('dayToken keeps only a date', () => {
+    expect(dayToken('Dentist at 9')).toBe('?')
+  })
+
+  it('keeps only the last 500 lines', () => {
+    expect(CALENDAR_TRACE_MAX_LINES).toBe(500)
+    for (let i = 0; i < CALENDAR_TRACE_MAX_LINES + 50; i++) calTrace('js.stall', { i })
     const lines = calendarTraceLines()
     expect(lines).toHaveLength(CALENDAR_TRACE_MAX_LINES)
-    expect(lines[0]).toMatch(/ step i=50$/)
+    expect(lines[0]).toMatch(/ js\.stall i=50$/)
+  })
+
+  it('never writes an empty trace (it would wipe the file before anything was recorded)', () => {
+    const writes: string[] = []
+    setCalendarTraceWriter((t) => writes.push(t))
+    vi.advanceTimersByTime(10 * CALENDAR_TRACE_FLUSH_MS)
+    expect(writes).toEqual([])
+    calTrace('month.tap')
+    vi.advanceTimersByTime(CALENDAR_TRACE_FLUSH_MS)
+    expect(writes).toHaveLength(1)
   })
 
   it('writes the file at most once a second, a second after the first unwritten line, never at the mark', () => {
     const writes: string[] = []
     setCalendarTraceWriter((t) => writes.push(t))
-    calTrace('a')
-    calTrace('b')
+    calTrace('month.tap')
+    calTrace('month.slide-end')
     expect(writes).toHaveLength(0)
     vi.advanceTimersByTime(CALENDAR_TRACE_FLUSH_MS - 1)
-    calTrace('c')
+    calTrace('month.commit')
     expect(writes).toHaveLength(0)
     vi.advanceTimersByTime(1)
     expect(writes).toHaveLength(1)
-    expect(writes[0].trim().split('\n').map((l) => l.split(' ')[2])).toEqual(['a', 'b', 'c'])
+    expect(writes[0].trim().split('\n').map((l) => l.split(' ')[2])).toEqual(['month.tap', 'month.slide-end', 'month.commit'])
     vi.advanceTimersByTime(10 * CALENDAR_TRACE_FLUSH_MS)
     expect(writes).toHaveLength(1)
   })
 
   it('writes what was recorded before the writer was installed', () => {
-    calTrace('early')
+    calTrace('month.tap')
     const writes: string[] = []
     setCalendarTraceWriter((t) => writes.push(t))
     vi.advanceTimersByTime(CALENDAR_TRACE_FLUSH_MS)
-    expect(writes[0]).toContain(' early')
+    expect(writes[0]).toContain(' month.tap')
   })
 
   it('keeps working in memory when the file write throws', () => {
     setCalendarTraceWriter(() => {
       throw new Error('disk full')
     })
-    calTrace('a')
+    calTrace('month.tap')
     expect(() => vi.advanceTimersByTime(CALENDAR_TRACE_FLUSH_MS)).not.toThrow()
-    calTrace('b')
-    expect(calendarTraceLines().map((l) => l.split(' ')[2])).toEqual(['a', 'b'])
+    calTrace('month.commit')
+    expect(calendarTraceLines().map((l) => l.split(' ')[2])).toEqual(['month.tap', 'month.commit'])
   })
 
   it('a span is a start line and an end line with its duration', () => {
-    const end = calSpan('ext', { kind: 'device', origin: 'view' })
+    const end = calSpan('ext', { kind: traceWord('device'), origin: traceWord('view') })
     vi.advanceTimersByTime(840)
     expect(end({ n: 12 })).toBe(840)
     expect(calendarTraceLines().map((l) => l.split(' ').slice(2).join(' '))).toEqual([

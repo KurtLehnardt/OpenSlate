@@ -19,7 +19,7 @@
  * provider that does not answer in `PROVIDER_TIMEOUT_MS` is given up on, and
  * the views open an event through its own provider's `routeFor`.
  */
-import { useCallback, useMemo } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useExternalRefresh } from '../../hooks/useExternalRefresh'
 import { deviceTimeZone } from '../wallclock'
@@ -30,7 +30,7 @@ import { createIcsProvider, TOO_COMPLEX_MESSAGE } from './ics/provider'
 import { collectEvents, listFromProvider, mergeExternalEvents } from './merge'
 import { EXTERNAL_EVENTS_KEY, POLL_INTERVAL_MS, PREFETCH_GC_TIME_MS, providerEventsKey } from './refresh'
 import type { ExternalEvent, ExternalEventProvider } from './types'
-import { calSpan, dayToken, rangeDays } from '../calendar-trace'
+import { calSpan, dayToken, rangeDays, traceWord } from '../calendar-trace'
 
 /** iCal subscriptions (Settings, Calendar subscriptions). */
 export const icsProvider = createIcsProvider({
@@ -92,13 +92,14 @@ export function providerEventsQuery(provider: ExternalEventProvider, range: Exte
     queryKey: providerEventsKey(range, provider.kind),
     queryFn: async (): Promise<ExternalEvent[]> => {
       // `origin` labels the read in the calendar trace only; it is not part of the key.
-      const done = calSpan('ext', { kind: provider.kind, origin, from: dayToken(range.start.toISOString()), days: rangeDays(range.start, range.end) })
+      const kind = traceWord(provider.kind)
+      const done = calSpan('ext', { kind, origin: traceWord(origin), from: dayToken(range.start.toISOString()), days: rangeDays(range.start, range.end) })
       try {
         const events = await listFromProvider(provider, range)
-        done({ kind: provider.kind, n: events.length })
+        done({ kind, n: events.length })
         return events
       } catch (error) {
-        done({ kind: provider.kind, failed: true })
+        done({ kind, failed: true })
         logError('external-calendar', error, { kind: provider.kind })
         throw error
       }
@@ -108,17 +109,63 @@ export function providerEventsQuery(provider: ExternalEventProvider, range: Exte
   }
 }
 
-/** The options the screen's observer uses for one provider's range: it always revalidates, and keeps the previous month's data while the next loads. */
-export function screenProviderEventsQuery(provider: ExternalEventProvider, range: ExternalRange) {
-  return { ...providerEventsQuery(provider, range), staleTime: 0, placeholderData: (previous: ExternalEvent[] | undefined) => previous }
+/**
+ * The options the screen's observers use for one provider's range. With the default `staleTime` of 0 (the month on
+ * screen) an observer that comes onto a range always reads it again. The split view's day pane passes
+ * POLL_INTERVAL_MS, so when it joins an entry the month's observer read moments ago it does not read it again.
+ * No placeholderData: useQueries gives each new key a new observer, so it would never see the previous range's
+ * data (useExternalEvents keeps that itself, see createExternalCombine).
+ */
+export function screenProviderEventsQuery(provider: ExternalEventProvider, range: ExternalRange, staleTime = 0) {
+  return { ...providerEventsQuery(provider, range), staleTime }
 }
 
 const NONE: ExternalEvent[] = []
 
-/** Merging the per-provider results; a provider without data yet (or one that failed) adds nothing. TanStack keeps the result's identity while it is deep-equal. */
-const combineLists = (results: readonly { data: ExternalEvent[] | undefined }[]): ExternalEvent[] => {
-  const merged = mergeExternalEvents(results.map((r) => r.data ?? NONE))
-  return merged.length === 0 ? NONE : merged
+/** The part of a provider query's result the merge reads. */
+export interface ProviderListResult {
+  data: ExternalEvent[] | undefined
+  isPending: boolean
+}
+
+/**
+ * The `combine` of one useExternalEvents instance: every provider's list, merged and sorted.
+ *
+ * When the range changes, useQueries builds a new observer for each new key (TanStack queriesObserver), and a new
+ * observer has no previous data, so a query's placeholderData cannot carry the last range's events over. This
+ * does instead: while `hold()` says the hook has a range, a provider whose query for the new range has no data
+ * yet (still pending) keeps the list it gave for the last one. The month grid keeps the events it showed until
+ * the new month answers, and the split view's day pane keeps the selected day's events when it moves from the
+ * month's entries to the day's own. A provider whose read failed adds nothing, and nothing is held once the hook
+ * has no range.
+ *
+ * The merge (a sort of the whole range) runs only when a provider's list changed, not on each fetch-state change
+ * that makes TanStack call `combine` again.
+ */
+export function createExternalCombine(hold: () => boolean): (results: readonly ProviderListResult[]) => ExternalEvent[] {
+  const last: (ExternalEvent[] | undefined)[] = []
+  let lastLists: ExternalEvent[][] | null = null
+  let merged: ExternalEvent[] = NONE
+  return (results) => {
+    const keep = hold()
+    const lists = results.map((r, i) => {
+      if (r.data !== undefined) {
+        last[i] = r.data
+        return r.data
+      }
+      const held = last[i]
+      if (keep && r.isPending && held !== undefined) return held
+      last[i] = undefined
+      return NONE
+    })
+    const previous = lastLists
+    if (previous === null || previous.length !== lists.length || lists.some((list, i) => list !== previous[i])) {
+      const next = mergeExternalEvents(lists)
+      merged = next.length === 0 ? NONE : next
+      lastLists = lists
+    }
+    return merged
+  }
 }
 
 /**
@@ -137,6 +184,25 @@ export async function prefetchExternalEvents(
   })))
 }
 
+/** The queries useExternalEvents observes: one per provider for `range`, or one disabled query each without a range. */
+export function externalEventsQueries(
+  range: ExternalRange | null,
+  staleTime = 0,
+  providers: readonly ExternalEventProvider[] = EXTERNAL_PROVIDERS
+) {
+  return providers.map((provider) =>
+    range
+      ? screenProviderEventsQuery(provider, range, staleTime)
+      : {
+          queryKey: ['external-events', 'none', provider.kind],
+          queryFn: async (): Promise<ExternalEvent[]> => [],
+          enabled: false,
+          retry: false,
+          staleTime,
+        }
+  )
+}
+
 /**
  * The external events of the visible range, merged and sorted, read live. They
  * read again when the range or the settings change, and, when `poll` is true,
@@ -146,10 +212,13 @@ export async function prefetchExternalEvents(
  * produce events. Pass `poll: false` to leave polling to another instance of
  * the hook on the same screen: `refresh` reads every external query that is
  * on screen, so one instance is enough. Pass a `null` range to read nothing.
+ * `staleTime` is how old an entry may be before an observer coming onto it
+ * reads it again (see screenProviderEventsQuery). While a new range is being
+ * read, each provider's events for the last range are kept (createExternalCombine).
  */
 export function useExternalEvents(
   range: ExternalRange | null,
-  options: { poll?: boolean } = {}
+  options: { poll?: boolean; staleTime?: number } = {}
 ): { events: ExternalEvent[]; refresh: () => Promise<unknown> } {
   const queryClient = useQueryClient()
   // Under the external events key, so the foreground and permission handlers that invalidate it ask again.
@@ -158,20 +227,11 @@ export function useExternalEvents(
     queryFn: () => anyProviderActive(),
   })
   const poll = (options.poll ?? true) && active
-  const results = useQueries({
-    queries: EXTERNAL_PROVIDERS.map((provider) =>
-      range
-        ? screenProviderEventsQuery(provider, range)
-        : {
-            queryKey: ['external-events', 'none', provider.kind],
-            queryFn: async (): Promise<ExternalEvent[]> => [],
-            enabled: false,
-            retry: false,
-            placeholderData: (previous: ExternalEvent[] | undefined) => previous,
-          }
-    ),
-    combine: combineLists,
-  })
+  // Read by the combine, which TanStack also calls outside render (when a query answers).
+  const hasRange = useRef(range !== null)
+  hasRange.current = range !== null
+  const [combine] = useState(() => createExternalCombine(() => hasRange.current))
+  const results = useQueries({ queries: externalEventsQueries(range, options.staleTime), combine })
   const refresh = useCallback(
     () => (range ? queryClient.refetchQueries({ queryKey: [EXTERNAL_EVENTS_KEY], type: 'active' }) : Promise.resolve()),
     [queryClient, range]
