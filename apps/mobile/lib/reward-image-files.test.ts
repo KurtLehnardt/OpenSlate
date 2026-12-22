@@ -88,8 +88,8 @@ describe('storeRewardImage', () => {
   })
 
   it('deletes a copy over the stored size cap and says why', () => {
-    fs.files.set('/cache/big.png', 11 * 1024 * 1024)
-    expect(() => storeRewardImage('/cache/big.png', 'big.png')).toThrow(/too large/)
+    fs.files.set('/cache/big.png', 7 * 1024 * 1024)
+    expect(() => storeRewardImage('/cache/big.png', 'big.png')).toThrow(/larger than 6 MB/)
     expect(fs.files.has('/docs/reward-images/big.png')).toBe(false)
   })
 

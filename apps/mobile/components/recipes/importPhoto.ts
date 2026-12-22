@@ -9,7 +9,6 @@ import * as ImagePicker from 'expo-image-picker'
 import { deleteFileQuietly } from '../../lib/backup/cache-files'
 import { importTextFromPhoto, type PhotoImportDeps, type PhotoImportResult, type PhotoSource, type PickOutcome } from '../../lib/recipe-import/photo-flow'
 import { IMPORT_FEATURES, withPhotoAvailability, type ImportFeatures } from '../../lib/recipe-import/sources'
-import { isSourceImageTooBig, sourceImageTooBigMessage } from '../../lib/media-limits'
 import { getTextRecognition } from '../../modules/openslate-text-recognition'
 
 /** True when this build can read text from a photo (the native module is present). */
@@ -20,12 +19,6 @@ export function photoRecognitionAvailable(): boolean {
 /** The import flags for this build: photo import only where the text recognition module is present. */
 export function currentImportFeatures(): ImportFeatures {
   return withPhotoAvailability(photoRecognitionAvailable(), IMPORT_FEATURES)
-}
-
-function toOutcome(asset: ImagePicker.ImagePickerAsset | null | undefined): PickOutcome {
-  if (!asset) return { kind: 'cancelled' }
-  if (isSourceImageTooBig(asset.fileSize)) return { kind: 'refused', message: sourceImageTooBigMessage(), uri: asset.uri }
-  return { kind: 'picked', uri: asset.uri }
 }
 
 async function pickPhoto(source: PhotoSource): Promise<PickOutcome> {
@@ -40,12 +33,12 @@ async function pickPhoto(source: PhotoSource): Promise<PickOutcome> {
     if (!permission.granted) return { kind: 'denied' }
     const shot = await ImagePicker.launchCameraAsync(options)
     const asset = shot.canceled ? null : shot.assets?.[0]
-    return toOutcome(asset)
+    return asset ? { kind: 'picked', uri: asset.uri } : { kind: 'cancelled' }
   }
   // The library uses the system picker, which needs no permission and shows the app only the chosen photo.
   const picked = await ImagePicker.launchImageLibraryAsync(options)
   const asset = picked.canceled ? null : picked.assets?.[0]
-  return toOutcome(asset)
+  return asset ? { kind: 'picked', uri: asset.uri } : { kind: 'cancelled' }
 }
 
 /** Picks a photo (library or camera), reads its text on the device and removes the cache copy. */

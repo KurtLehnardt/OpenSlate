@@ -55,20 +55,20 @@ describe('photoExtensionOf', () => {
 })
 
 describe('downscaleDecision and downscaleTarget', () => {
-  it('keeps photos up to 2048 on the longest side', () => {
-    expect(downscaleDecision(2048, 1536)).toEqual({ action: 'keep' })
+  it('keeps photos up to 2732 on the longest side', () => {
+    expect(downscaleDecision(2732, 2049)).toEqual({ action: 'keep' })
     expect(downscaleDecision(100, MAX_PHOTO_SIDE)).toEqual({ action: 'keep' })
     expect(downscaleDecision(2000, 1500)).toEqual({ action: 'keep' })
   })
-  it('shrinks bigger photos to 2048 on the longest side, same aspect ratio', () => {
-    expect(downscaleDecision(8064, 6048)).toEqual({ action: 'downscale', width: 2048, height: 1536 })
-    expect(downscaleDecision(6048, 8064)).toEqual({ action: 'downscale', width: 1536, height: 2048 })
-    expect(downscaleDecision(2049, 2049)).toEqual({ action: 'downscale', width: 2048, height: 2048 })
+  it('shrinks bigger photos to 2732 on the longest side, same aspect ratio', () => {
+    expect(downscaleDecision(8064, 6048)).toEqual({ action: 'downscale', width: 2732, height: 2049 })
+    expect(downscaleDecision(6048, 8064)).toEqual({ action: 'downscale', width: 2049, height: 2732 })
+    expect(downscaleDecision(2733, 2733)).toEqual({ action: 'downscale', width: 2732, height: 2732 })
   })
   it('rounds the short side and never drops it below 1 pixel', () => {
-    expect(downscaleTarget(10000, 3)).toEqual({ width: 2048, height: 1 })
-    expect(downscaleTarget(9001, 5003)).toEqual({ width: 2048, height: 1138 })
-    expect(downscaleTarget(3000, 2000)).toEqual({ width: 2048, height: 1365 })
+    expect(downscaleTarget(10000, 3)).toEqual({ width: 2732, height: 1 })
+    expect(downscaleTarget(9001, 5003)).toEqual({ width: 2732, height: 1519 })
+    expect(downscaleTarget(3000, 2000)).toEqual({ width: 2732, height: 1821 })
     expect(downscaleTarget(2000, 1500)).toEqual({ width: 2000, height: 1500 })
   })
   it('keeps the aspect ratio within a pixel for many sizes', () => {
@@ -203,7 +203,7 @@ describe('checkPickedPhoto and planImport', () => {
     )
     expect(r).toMatchObject({
       ok: true,
-      item: { ext: 'jpg', width: 2048, height: 1536, downscale: { width: 2048, height: 1536 }, takenAt: '2026-12-05T17:04:11.000Z' },
+      item: { ext: 'jpg', width: 2732, height: 2049, downscale: { width: 2732, height: 2049 }, takenAt: '2026-12-05T17:04:11.000Z' },
     })
   })
   it('does not mark a photo that fits', () => {
@@ -218,6 +218,13 @@ describe('checkPickedPhoto and planImport', () => {
       ok: false,
       skipped: { label: 'IMG_0001.JPG', reason: 'That picture is larger than 50 MB. Choose a smaller one.' },
     })
+  })
+  it('refuses a photo with more than 100 megapixels before any decode, naming the limit', () => {
+    expect(checkPickedPhoto(asset({ width: 20000, height: 20000 }), 0)).toEqual({
+      ok: false,
+      skipped: { label: 'IMG_0001.JPG', reason: 'That picture is too large (over 100 megapixels). Choose a smaller one.' },
+    })
+    expect(checkPickedPhoto(asset({ width: 8064, height: 6048 }), 0)).toMatchObject({ ok: true })
   })
   it('refuses a photo with no usable size', () => {
     expect(checkPickedPhoto(asset({ width: 0, height: 0, fileName: null }), 2)).toEqual({

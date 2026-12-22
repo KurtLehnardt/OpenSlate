@@ -57,8 +57,8 @@ describe('storeRecipeImage', () => {
   })
 
   it('deletes a copy over the stored size cap and says why', () => {
-    fs.files.set('/cache/big.jpg', 11 * 1024 * 1024)
-    expect(() => storeRecipeImage('/cache/big.jpg', 'big.jpg')).toThrow(/too large/)
+    fs.files.set('/cache/big.jpg', 7 * 1024 * 1024)
+    expect(() => storeRecipeImage('/cache/big.jpg', 'big.jpg')).toThrow(/larger than 6 MB/)
     expect(fs.files.has(`${DIR}/big.jpg`)).toBe(false)
   })
 

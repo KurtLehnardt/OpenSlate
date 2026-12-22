@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PlaylistEntry } from './playlist'
 import { buildPlaylist, passSeed } from './playlist'
-import { MAX_VIDEO_SECONDS, VIDEO_END_GRACE_MS } from '../video'
+import { VIDEO_END_GRACE_MS } from '../video'
+import { LEGACY_MAX_VIDEO_SECONDS } from '../media-limits'
 import { MIN_INTERVAL_MS, createSlideshow, type Arrange, type Slideshow, type SlideshowOptions } from './slideshow'
 
 const entry = (id: string, caption: string | null = null): PlaylistEntry => ({ id, fileName: `${id}.jpg`, caption, kind: 'photo', durationSeconds: null })
@@ -511,7 +512,7 @@ describe('videos (#179)', () => {
     const s = make(10_000)
     s.setEntries([video('v', null), entry('a')])
     s.start()
-    vi.advanceTimersByTime(MAX_VIDEO_SECONDS * 1000 + VIDEO_END_GRACE_MS - 1)
+    vi.advanceTimersByTime(LEGACY_MAX_VIDEO_SECONDS * 1000 + VIDEO_END_GRACE_MS - 1)
     expect(cur(s)).toBe('v')
     vi.advanceTimersByTime(1)
     expect(cur(s)).toBe('a')

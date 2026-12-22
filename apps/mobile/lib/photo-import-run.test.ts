@@ -214,9 +214,9 @@ describe('large photos are shrunk', () => {
       deps({
         downscale: async (uri, target) => {
           expect(uri).toBe('file:///cache/0.jpg')
-          expect(target).toEqual({ width: 2048, height: 1536 })
+          expect(target).toEqual({ width: 2732, height: 2049 })
           // The shrunk file carries no EXIF; the date must come from the picker.
-          return { uri: 'file:///cache/shrunk.jpg', width: 2048, height: 1536 }
+          return { uri: 'file:///cache/shrunk.jpg', width: 2732, height: 2049 }
         },
         storeFile: (src, name) => {
           copied.push({ src, name })
@@ -230,7 +230,7 @@ describe('large photos are shrunk', () => {
     expect(r).toMatchObject({ imported: 1, skipped: [] })
     expect(copied).toEqual([{ src: 'file:///cache/shrunk.jpg', name: 'id1.jpg' }])
     const [row] = await repos.media.list('h1')
-    expect(row).toMatchObject({ file_name: 'id1.jpg', width: 2048, height: 1536, taken_at: '2026-12-05T17:04:11.000Z' })
+    expect(row).toMatchObject({ file_name: 'id1.jpg', width: 2732, height: 2049, taken_at: '2026-12-05T17:04:11.000Z' })
     expect(discarded).toContain('file:///cache/shrunk.jpg')
     expect(discarded).toContain('file:///cache/0.jpg')
   })
@@ -335,6 +335,14 @@ describe('runPhotoImport: videos (#179)', () => {
     expect(r.skipped[0].reason).toMatch(/at most 100 MB/)
     expect(files.size).toBe(0)
     expect(discarded).toContain('file:///cache/c0.mov')
+  })
+  it('reads the file size of a photo when the picker gives none, and refuses one over 50 MB', async () => {
+    const readFileSize = vi.fn(() => 60 * 1024 * 1024)
+    const r = await runPhotoImport(deps({ readFileSize }), pick(1, { fileSize: null }), { householdId: 'h1', albumId: null })
+    expect(readFileSize).toHaveBeenCalled()
+    expect(r.imported).toBe(0)
+    expect(r.skipped[0].reason).toMatch(/larger than 50 MB/)
+    expect(files.size).toBe(0)
   })
   it('does not ask the image decoder for the size of a video and mixes with photos', async () => {
     const readSize = vi.fn(async () => ({ width: 800, height: 600 }))

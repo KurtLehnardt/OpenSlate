@@ -9,7 +9,7 @@
  */
 import { imageExtensionOf } from './reward-image'
 import { VIDEO_EXTENSIONS } from './media'
-import { MAX_VIDEO_BYTES, MAX_VIDEO_SECONDS, videoTooBigMessage, videoTooLongMessage } from './media-limits'
+import { LEGACY_MAX_VIDEO_SECONDS, MAX_VIDEO_BYTES, MAX_VIDEO_SECONDS, videoTooBigMessage, videoTooLongMessage } from './media-limits'
 
 // The limits live in lib/media-limits; re-exported here for the video code.
 export { MAX_VIDEO_BYTES, MAX_VIDEO_SECONDS }
@@ -94,11 +94,12 @@ export function spokenDuration(seconds: number | null | undefined): string {
  * its own and the slideshow moves on then (once the cycle interval has also
  * passed). This is the limit for a clip that never reports its end: its own
  * length plus a little, never below the interval and never more than
- * MAX_VIDEO_SECONDS plus the grace (a stored row's duration may be wrong or
+ * LEGACY_MAX_VIDEO_SECONDS plus the grace (clips stored before the 60 s import
+ * limit may be 120 s; a stored row's duration may be wrong or
  * missing, so the cap does not trust it).
  */
 export function videoMaxHoldMs(durationSeconds: number | null | undefined, intervalMs: number): number {
-  const ceiling = MAX_VIDEO_SECONDS * 1000 + VIDEO_END_GRACE_MS
+  const ceiling = LEGACY_MAX_VIDEO_SECONDS * 1000 + VIDEO_END_GRACE_MS
   const own =
     typeof durationSeconds === 'number' && Number.isFinite(durationSeconds) && durationSeconds >= 0
       ? durationSeconds * 1000 + VIDEO_END_GRACE_MS

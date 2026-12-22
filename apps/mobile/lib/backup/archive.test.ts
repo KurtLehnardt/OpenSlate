@@ -3,6 +3,7 @@
  * real backup and restore flows, and a byte-accurate in-memory file system
  * that records the largest buffer ever read or written.
  */
+import { MAX_STORED_IMAGE_BYTES } from '../media-limits'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runMigrations } from '../db/migrations'
 import { openNodeDriver } from '../db/testing/node-driver'
@@ -527,6 +528,10 @@ describe('videos in a backup with photos (#179)', () => {
     expect(srcIo.readTextCalls).toEqual([])
     expect(archiveUri).toContain('with-photos')
   }, 120_000)
+
+  it('a stored reward or recipe picture always fits the restore limit', () => {
+    expect(MAX_STORED_IMAGE_BYTES).toBeLessThanOrEqual(archive.MAX_ARCHIVE_REWARD_IMAGE_BYTES)
+  })
 
   it('the per-file limit leaves room for every video the importer accepts', () => {
     expect(MAX_VIDEO_BYTES).toBeLessThan(archive.MAX_ARCHIVE_PHOTO_BYTES)

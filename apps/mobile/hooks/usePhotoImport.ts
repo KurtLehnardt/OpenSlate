@@ -96,8 +96,9 @@ export function usePhotoImport(householdId: string | undefined): {
           orderedSelection: true,
           exif: true,
           quality: 1,
-          // The system picker does not trim or filter library videos, so this is a hint
-          // (it applies to recording); the duration and size are checked after picking (lib/video).
+          // The library picker (PHPicker) ignores this and this flow never records, so it
+          // is only a statement of intent; the real limits (length and size) are checked
+          // after picking (lib/video).
           videoMaxDuration: MAX_VIDEO_SECONDS,
         })
         if (result.canceled || result.assets.length === 0) return

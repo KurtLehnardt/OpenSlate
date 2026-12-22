@@ -7,7 +7,10 @@
  */
 import { imageExtensionOf } from './reward-image'
 import { MAX_MEDIA_ITEMS, PHOTO_EXTENSIONS, isIsoUtc, toTakenAt, type MediaType } from './media'
-import { IMAGE_JPEG_QUALITY, MAX_IMAGE_LONG_EDGE, fitLongEdge, isSourceImageTooBig, sourceImageTooBigMessage } from './media-limits'
+import {
+  IMAGE_JPEG_QUALITY, MAX_IMAGE_LONG_EDGE, fitLongEdge, isSourceImageTooBig, isSourceImageTooManyPixels,
+  sourceImagePixelsMessage, sourceImageTooBigMessage,
+} from './media-limits'
 import { VIDEO_TYPE_REASON, durationSecondsOf, videoExtensionOf, videoLimitReason } from './video'
 
 /** Most photos one pick can add. The picker enforces it and the plan checks it again. */
@@ -231,6 +234,7 @@ export function checkPickedPhoto(asset: PickedAsset, index: number, now: Date = 
   const ext = photoExtensionOf(asset)
   if (!ext) return skip(PHOTO_TYPE_REASON)
   if (isSourceImageTooBig(asset.fileSize)) return skip(sourceImageTooBigMessage())
+  if (isSourceImageTooManyPixels(asset.width, asset.height)) return skip(sourceImagePixelsMessage())
   const size = downscaleDecision(asset.width, asset.height)
   if (size.action === 'reject') return skip(size.reason)
   const shrunk = size.action === 'downscale'

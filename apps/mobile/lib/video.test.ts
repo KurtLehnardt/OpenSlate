@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { LEGACY_MAX_VIDEO_SECONDS } from './media-limits'
 import {
   MAX_VIDEO_BYTES,
   MAX_VIDEO_SECONDS,
@@ -58,12 +59,17 @@ describe('duration labels', () => {
 })
 
 describe('videoMaxHoldMs', () => {
+  it('lets a clip stored under the old 120 s limit play to its end', () => {
+    expect(videoMaxHoldMs(120, 20_000)).toBe(125_000)
+    expect(videoMaxHoldMs(90, 20_000)).toBe(95_000)
+    expect(MAX_VIDEO_SECONDS).toBeLessThanOrEqual(LEGACY_MAX_VIDEO_SECONDS)
+  })
   it('is the clip length plus the grace, never below the interval', () => {
     expect(videoMaxHoldMs(30, 20_000)).toBe(30_000 + VIDEO_END_GRACE_MS)
     expect(videoMaxHoldMs(2, 20_000)).toBe(20_000)
   })
   it('never exceeds the longest allowed clip plus the grace, whatever the row says', () => {
-    const ceiling = MAX_VIDEO_SECONDS * 1000 + VIDEO_END_GRACE_MS
+    const ceiling = LEGACY_MAX_VIDEO_SECONDS * 1000 + VIDEO_END_GRACE_MS
     expect(videoMaxHoldMs(99_999, 20_000)).toBe(ceiling)
     expect(videoMaxHoldMs(null, 20_000)).toBe(ceiling)
     expect(videoMaxHoldMs(NaN, 20_000)).toBe(ceiling)
