@@ -4,6 +4,7 @@ import { parseCalendar } from './parse'
 import { GOOGLE, ICLOUD } from './testing/fixtures'
 import { makeSub } from './testing/fake-store'
 import type { IcsSubscription } from './types'
+import { calendarTraceLines, resetCalendarTraceForTests } from '../../calendar-trace'
 
 const range = { start: new Date('2026-09-01T00:00:00Z'), end: new Date('2027-04-01T00:00:00Z') }
 
@@ -132,6 +133,19 @@ describe('R5 the ICS provider', () => {
     expect(new Set(events.map((e) => e.sourceName))).toEqual(new Set(['A', 'B']))
     const starts = events.map((e) => e.start.getTime())
     expect(starts).toEqual([...starts].sort((x, y) => x - y))
+  })
+
+  it('records each feed in the calendar trace by position, with parse and expansion timings and no names', async () => {
+    resetCalendarTraceForTests()
+    const { provider } = setup([{ sub: makeSub({ id: 'sub-1', name: 'Family cal' }), body: GOOGLE() }])
+    await provider.list(range)
+    await provider.list(range)
+    const lines = calendarTraceLines()
+    expect(lines).toHaveLength(2)
+    expect(lines[0]).toMatch(/ ics\.feed i=0 parseMs=\d+ cached=false expandMs=\d+ n=[1-9]\d* tooComplex=false$/)
+    expect(lines[1]).toMatch(/ ics\.feed i=0 cached=true expandMs=\d+ n=[1-9]\d* tooComplex=false$/)
+    expect(lines.join('\n')).not.toMatch(/Family|sub-1|Dentist/)
+    resetCalendarTraceForTests()
   })
 
   it('parses a cached copy once, not once per window', async () => {

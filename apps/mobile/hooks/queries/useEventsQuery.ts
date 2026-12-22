@@ -5,6 +5,7 @@ import type { EventView } from '../../lib/db/repos/types'
 import { expandEventRows, rangeBoundToWallClock, type Occurrence } from '../../lib/recurrence'
 import { PREFETCH_GC_TIME_MS } from '../../lib/external-calendar/refresh'
 import { joinNames } from '../../lib/member-assign'
+import { calSpan, dayToken, traceWord } from '../../lib/calendar-trace'
 
 /**
  * Shape consumed by the calendar views, which declare nullable columns as
@@ -89,22 +90,35 @@ export function toCalendarEvent(e: Occurrence<EventView>): CalendarEventData {
  * calendar prefetches the months either side of the one on screen with it,
  * under the same key. The household timezone is part of the key: stored times
  * are wall-clock in it, so a timezone change must not reuse cached entries.
+ * `origin` only labels the read in the calendar trace ('view' or 'prefetch');
+ * it is not part of the key.
  */
 export function eventsQueryOptions(
   householdId: string | undefined,
   timezone: string | undefined,
   startDate: string,
-  endDate: string
+  endDate: string,
+  origin: 'view' | 'prefetch' = 'view'
 ) {
   return {
     queryKey: ['events', householdId, startDate, endDate, timezone],
     gcTime: PREFETCH_GC_TIME_MS,
     queryFn: async (): Promise<CalendarEventData[]> => {
-      const start = rangeBoundToWallClock(startDate)
-      const end = rangeBoundToWallClock(endDate)
-      const repos = await getRepos()
-      const rows = await repos.events.listRange(householdId!, start, end)
-      return expandEventRows(rows, start, end).map(toCalendarEvent)
+      const done = calSpan('local', { origin: traceWord(origin), from: dayToken(startDate), to: dayToken(endDate) })
+      try {
+        const start = rangeBoundToWallClock(startDate)
+        const end = rangeBoundToWallClock(endDate)
+        const repos = await getRepos()
+        const sqlStart = Date.now()
+        const rows = await repos.events.listRange(householdId!, start, end)
+        const expandStart = Date.now()
+        const out = expandEventRows(rows, start, end).map(toCalendarEvent)
+        done({ rows: rows.length, n: out.length, sqlMs: expandStart - sqlStart, expandMs: Date.now() - expandStart })
+        return out
+      } catch (error) {
+        done({ failed: true })
+        throw error
+      }
     },
   }
 }
