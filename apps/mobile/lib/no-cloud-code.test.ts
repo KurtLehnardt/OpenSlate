@@ -1,6 +1,9 @@
 /**
- * The app is local first: it has no cloud backend, sign-in, remote push or
- * analytics. This guards against that code coming back by accident.
+ * The app is local first: it has no cloud backend that the project runs, no
+ * sign-in, no remote push and no analytics, with one opt-in exception: household
+ * sync through the user's own iCloud (docs/specs/household-sync.md, section 13;
+ * the household sync allowance below). This guards against cloud code coming
+ * back by accident.
  *
  * It scans every source file under apps/mobile (everything except
  * node_modules, ios, android and dist, whatever the folder is called), looking
@@ -9,9 +12,11 @@
  * a pure function over a map of path to text, so the mutation tests below can
  * feed it a new file in a new folder and prove that it fails.
  */
+import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
 import { CART_HOST_ALLOW_LIST } from './grocery/kroger/links'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -26,6 +31,16 @@ const REMOVED_PACKAGES = [
   'expo-apple-authentication',
   'posthog-react-native',
   '@react-native-community/netinfo',
+  // No second sync path besides the user's own iCloud (docs/specs/household-sync.md 13, rule 7):
+  // third-party sync and backend SDKs, by package or by scope.
+  'firebase',
+  '@firebase',
+  '@react-native-firebase',
+  'aws-amplify',
+  '@aws-amplify',
+  'realm',
+  '@realm',
+  'react-native-cloud-store',
 ]
 
 /** Module files that were removed with the cloud code. */
@@ -141,7 +156,7 @@ describe('no cloud code in the mobile app', () => {
       devDependencies?: Record<string, string>
     }
     const declared = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies })
-    expect(REMOVED_PACKAGES.filter((p) => declared.includes(p))).toEqual([])
+    expect(declared.filter(isRemovedPackage)).toEqual([])
   })
 
   it('has no Apple sign-in plugin, entitlement or cloud values in the app config', () => {
@@ -178,6 +193,13 @@ describe('the scanner catches cloud code that comes back (mutation tests)', () =
     ['lib/template-import.ts', 'const s = await import(`posthog-react-native`)'],
     ['a/b/c/deep.tsx', "import { createClient } from '@supabase/supabase-js'"],
     ['tools/script.mjs', "import { createClient } from '@supabase/supabase-js'"],
+    ['lib/sync/firebase.ts', "import { initializeApp } from 'firebase/app'"],
+    ['lib/rn-firebase.ts', "import firestore from '@react-native-firebase/firestore'"],
+    ['lib/amplify.ts', "import { Amplify } from 'aws-amplify'"],
+    ['lib/amplify-scope.ts', "import { generateClient } from '@aws-amplify/api'"],
+    ['lib/realm.ts', "import Realm from 'realm'"],
+    ['lib/realm-react.ts', "import { RealmProvider } from '@realm/react'"],
+    ['lib/icloud-kv.ts', "import { CloudStorage } from 'react-native-cloud-store'"],
   ])('fails when %s imports a removed package', (path, text) => {
     expect(scan(withFile(path, text)).join('\n')).toContain(path)
   })
@@ -821,4 +843,360 @@ describe('the household sync engine (phase 1: dormant, no network)', () => {
     expect(scanKroger({ ...tree, 'lib/sync/x.ts': "const o = 'https://api.kroger.com'" }).join('\n')).toContain('lib/sync/x.ts')
     expect(scanWeather({ ...tree, 'lib/sync/x.ts': "const o = 'https://api.open-meteo.com'" }).join('\n')).toContain('lib/sync/x.ts')
   })
+})
+
+/**
+ * The household sync allowance (iCloud, opt-in; docs/specs/household-sync.md,
+ * section 13). Household sync reaches the user's own iCloud through one native
+ * module, and only when the build sets OPENSLATE_ICLOUD_SYNC=1 and a person turns
+ * sync on. The allowance is narrow:
+ *   1. One native module: only modules/openslate-household-sync/ios/*.swift may
+ *      import CloudKit. Swift files under apps/mobile/modules/<name>/ios/ are
+ *      scanned; the generated apps/mobile/ios/ is not.
+ *   2. CloudKit only, private sharing only, no push: the module's Swift and the
+ *      Swift its config plugin writes into AppDelegate.swift use no URLSession,
+ *      NWConnection or NSURLConnection and no http(s) address; they never name
+ *      publicCloudDatabase or .allowPublic, never set publicPermission to
+ *      anything but .none, and name no subscription (CKDatabaseSubscription,
+ *      CKRecordZoneSubscription, CKQuerySubscription, ...) and no
+ *      registerForRemoteNotifications.
+ *   3. One loader: only modules/openslate-household-sync/index.ts names the
+ *      native module OpenSlateHouseholdSync (app.plugin.js may name the Swift
+ *      module in the code it writes, and never loads a native module), and only
+ *      lib/sync/cloudkit-transport.ts imports that wrapper, with a static named
+ *      import: no namespace import, require, dynamic import or re-export.
+ *   4. No network in the engine: nothing under lib/sync calls fetch (the phase 1
+ *      block above).
+ *   6. Exact entitlements, after every plugin: the config is run through every
+ *      plugin in introspection mode (`expo config --type introspect`), with and
+ *      without the flag, and the final entitlements and Info.plist are checked,
+ *      because the automatically applied expo-document-picker plugin rewrites
+ *      the iCloud keys (section 6).
+ *   7. No second sync path: third-party sync SDKs are in REMOVED_PACKAGES above.
+ * Rule 5 (one runtime, components/sync/syncRuntime.ts) arrives with the runtime
+ * in phase 3; until then the phase 1 rule keeps every app file away from lib/sync.
+ */
+const SYNC_MODULE_DIR = 'modules/openslate-household-sync'
+const SYNC_LOADER = `${SYNC_MODULE_DIR}/index.ts`
+const SYNC_PLUGIN = `${SYNC_MODULE_DIR}/app.plugin.js`
+const SYNC_TRANSPORT = 'lib/sync/cloudkit-transport.ts'
+const SYNC_NATIVE_NAME = /\bOpenSlateHouseholdSync\b/
+
+/** Swift sources of the local Expo modules, modules/<name>/ios/**, by path relative to the app root. */
+function loadModuleSwift(): Files {
+  const out: Files = {}
+  const modulesDir = join(ROOT, 'modules')
+  // The type declarations in use know only the recursive form; keep the top level.
+  const mods = readdirSync(modulesDir, { recursive: true }).map(String).filter((n) => !/[\\/]/.test(n))
+  for (const mod of mods) {
+    const iosDir = join(modulesDir, mod, 'ios')
+    if (!existsSync(iosDir)) continue
+    for (const name of readdirSync(iosDir, { recursive: true })) {
+      const rel = String(name).split('\\').join('/')
+      if (rel.endsWith('.swift')) out[`modules/${mod}/ios/${rel}`] = readFileSync(join(iosDir, rel), 'utf8')
+    }
+  }
+  return out
+}
+
+/** Rule 2 for one piece of Swift (the module's own, or what the plugin writes into AppDelegate.swift). */
+function syncSwiftProblems(file: string, raw: string): string[] {
+  const text = stripComments(raw)
+  const out: string[] = []
+  if (/\bURLSession\b|\bNWConnection\b|\bNSURLConnection\b|^\s*import\s+Network\b/m.test(text)) out.push(`${file} opens a network connection of its own; household sync uses CloudKit only`)
+  if (/\bhttps?:\/\//i.test(text)) out.push(`${file} has an http(s) address; household sync talks to CloudKit only`)
+  if (/\bpublicCloudDatabase\b/.test(text)) out.push(`${file} names publicCloudDatabase; household sync uses the private and shared databases only`)
+  if (/\ballowPublic\b/.test(text)) out.push(`${file} offers .allowPublic; a household share is never public`)
+  for (const m of text.matchAll(/\bpublicPermission\s*=(?!=)\s*([^\n;]+)/g)) {
+    if (!/^(?:CKShare\.ParticipantPermission)?\.none\b/.test(m[1].trim())) out.push(`${file} sets publicPermission to ${m[1].trim()}; only .none is allowed`)
+  }
+  if (/\bCK\w*Subscription\w*\b|\bmodifySubscriptions\b|\bregisterForRemoteNotifications\b/.test(text)) out.push(`${file} subscribes to changes or registers for push; household sync has no push (section 19)`)
+  return out
+}
+
+/** Every native household sync rule (1 and 2) broken in the given Swift files and plugin source. Empty means clean. */
+export function scanSyncNative(swift: Files, plugin: string | undefined): string[] {
+  const problems: string[] = []
+  for (const [file, raw] of Object.entries(swift)) {
+    const inSync = file.startsWith(`${SYNC_MODULE_DIR}/ios/`)
+    if (!inSync && /^\s*(?:@\w+\s+)*import\s+(?:(?:class|struct|enum|protocol|func|var|let|typealias)\s+)?CloudKit\b/m.test(stripComments(raw))) {
+      problems.push(`${file} imports CloudKit; only ${SYNC_MODULE_DIR}/ios may`)
+    }
+    if (inSync) problems.push(...syncSwiftProblems(file, raw))
+  }
+  if (plugin === undefined) problems.push(`${SYNC_PLUGIN} is missing`)
+  else problems.push(...syncSwiftProblems(SYNC_PLUGIN, plugin))
+  return problems
+}
+
+/** Whether a relative import from `file` lands on the module's wrapper (the file, or the folder that holds it). */
+function importsSyncLoader(files: Files, file: string, spec: string): boolean {
+  if (!spec.startsWith('.')) return false
+  const target = resolveInTree(files, file, spec)
+  if (target !== null && target !== spec) return target === SYNC_LOADER
+  const parts: string[] = []
+  for (const part of [...file.split('/').slice(0, -1), ...spec.split('/')]) {
+    if (part === '.' || part === '') continue
+    if (part === '..') parts.pop()
+    else parts.push(part)
+  }
+  const path = parts.join('/').replace(/\.(ts|tsx|js)$/, '')
+  return path === SYNC_MODULE_DIR || path === `${SYNC_MODULE_DIR}/index`
+}
+
+/** Every loader rule (3) broken in the given source files. Empty means clean. */
+export function scanSyncLoader(files: Files): string[] {
+  const problems: string[] = []
+  for (const [file, raw] of Object.entries(files)) {
+    if (/\.test\.(ts|tsx)$/.test(file)) continue
+    const text = stripComments(raw)
+    if (SYNC_NATIVE_NAME.test(text) && file !== SYNC_LOADER && file !== SYNC_PLUGIN) {
+      problems.push(`${file} names the native module OpenSlateHouseholdSync; only ${SYNC_LOADER} may load it`)
+    }
+    if (file === SYNC_PLUGIN && /\brequire(?:Optional)?NativeModule\b|\bNativeModules\b/.test(text)) problems.push(`${file} loads a native module; the config plugin only edits the generated project`)
+    const loaderSpecs = specsOf(text).filter((spec) => importsSyncLoader(files, file, spec))
+    if (loaderSpecs.length === 0) continue
+    if (file !== SYNC_TRANSPORT) {
+      problems.push(`${file} imports ${SYNC_LOADER}; only ${SYNC_TRANSPORT} may`)
+      continue
+    }
+    for (const m of text.matchAll(/\bexport\b[^;'"`]*?\bfrom\s*['"`]([^'"`]+)['"`]/g)) {
+      if (importsSyncLoader(files, file, m[1])) problems.push(`${file} re-exports ${SYNC_LOADER}`)
+    }
+    for (const m of [
+      ...text.matchAll(/import\s*\*\s*as\s+\w+\s+from\s*['"`]([^'"`]+)['"`]/g),
+      ...text.matchAll(/\b(?:require|import)\s*\(\s*['"`]([^'"`]+)['"`]/g),
+    ]) {
+      if (importsSyncLoader(files, file, m[1])) problems.push(`${file} imports ${SYNC_LOADER} as a namespace, with require or dynamically; import named bindings`)
+    }
+  }
+  if (!(SYNC_LOADER in files)) problems.push(`${SYNC_LOADER} is missing`)
+  else if (!/requireOptionalNativeModule<\w+>\('OpenSlateHouseholdSync'\)/.test(files[SYNC_LOADER])) problems.push(`${SYNC_LOADER} must load the module with requireOptionalNativeModule, so a build without it gets null`)
+  return problems
+}
+
+describe('the household sync allowance (iCloud, opt-in)', () => {
+  const tree = loadTree()
+  const swift = loadModuleSwift()
+  const plugin = tree[SYNC_PLUGIN]
+
+  it('finds the module, its Swift, its plugin and the transport', () => {
+    for (const f of [SYNC_LOADER, SYNC_PLUGIN, SYNC_TRANSPORT]) expect(Object.keys(tree)).toContain(f)
+    expect(Object.keys(swift)).toContain(`${SYNC_MODULE_DIR}/ios/HouseholdSyncCloud.swift`)
+    expect(Object.keys(swift)).toContain('modules/openslate-text-recognition/ios/OpenSlateTextRecognitionModule.swift')
+    expect(Object.keys(swift).some((f) => !f.startsWith('modules/'))).toBe(false)
+  })
+
+  it('passes on the clean tree: CloudKit only in the one module, one loader, one importer', () => {
+    expect(scanSyncNative(swift, plugin)).toEqual([])
+    expect(scanSyncLoader(tree)).toEqual([])
+  })
+
+  it('keeps the phase 1 rules: no app file imports lib/sync, nothing in lib/sync calls fetch', () => {
+    expect(scanSync(tree)).toEqual([])
+  })
+
+  it('the transport imports the wrapper with named bindings, and the plugin names the Swift module only in Swift it writes', () => {
+    expect(tree[SYNC_TRANSPORT]).toMatch(/^import \{[^}]*\bgetHouseholdSync\b[^}]*\} from '\.\.\/\.\.\/modules\/openslate-household-sync'$/m)
+    const named = stripComments(plugin).split('\n').filter((l) => SYNC_NATIVE_NAME.test(l))
+    expect(named).toEqual(["  const imports = ['CloudKit', 'OpenSlateHouseholdSync'].filter((m) => !new RegExp(`^import\\\\s+${m}\\\\s*$`, 'm').test(out))"])
+  })
+
+  describe('mutation tests: native rules 1 and 2', () => {
+    const SYNC_SWIFT = `${SYNC_MODULE_DIR}/ios/HouseholdSyncCloud.swift`
+    const withSwift = (path: string, text: string): Files => ({ ...swift, [path]: `${swift[path] ?? ''}\n${text}\n` })
+
+    it.each([
+      ['modules/openslate-text-recognition/ios/OpenSlateTextRecognitionModule.swift', 'import CloudKit'],
+      ['modules/new-module/ios/Thing.swift', '@preconcurrency import CloudKit'],
+      ['modules/new-module/ios/Deep/Other.swift', 'import class CloudKit.CKContainer'],
+    ])('fails when %s imports CloudKit (rule 1)', (path, line) => {
+      expect(scanSyncNative(withSwift(path, line), plugin).join('\n')).toContain(path)
+    })
+
+    it.each([
+      ['the public database', 'let db = container.publicCloudDatabase'],
+      ['a public share option', 'controller.availablePermissions = [.allowPublic, .allowReadWrite]'],
+      ['a read-write public permission', 'share.publicPermission = .readWrite'],
+      ['a read-only public permission', 'share.publicPermission = CKShare.ParticipantPermission.readOnly'],
+      ['a database subscription', 'let s = CKDatabaseSubscription(subscriptionID: "household")'],
+      ['a zone subscription', 'let s = CKRecordZoneSubscription(zoneID: zoneID)'],
+      ['a query subscription', 'let s = CKQuerySubscription(recordType: "Row", predicate: p)'],
+      ['a subscription save', 'try await db.modifySubscriptions(saving: [s], deleting: [])'],
+      ['push registration', 'UIApplication.shared.registerForRemoteNotifications()'],
+      ['URLSession', 'let task = URLSession.shared.dataTask(with: url)'],
+      ['NWConnection', 'let c = NWConnection(host: "h", port: 443, using: .tls)'],
+      ['an address', 'let u = URL(string: "https://example.com/upload")'],
+    ])('fails when the module Swift adds %s (rule 2)', (_name, line) => {
+      expect(scanSyncNative(withSwift(SYNC_SWIFT, line), plugin).join('\n')).toContain(SYNC_SWIFT)
+    })
+
+    it('fails when the AppDelegate code the plugin writes registers for push or accepts a public share', () => {
+      const hook = 'HouseholdSyncInvitations.hold(cloudKitShareMetadata)'
+      expect(plugin).toContain(hook)
+      expect(scanSyncNative(swift, plugin.replace(hook, `${hook}\n    application.registerForRemoteNotifications()`)).join('\n')).toContain(SYNC_PLUGIN)
+      expect(scanSyncNative(swift, plugin.replace(hook, `${hook}\n    let u = "http://example.com"`)).join('\n')).toContain(SYNC_PLUGIN)
+    })
+
+    it('allows a publicPermission reset to .none, comments that name the rules, and the public words of docs', () => {
+      expect(scanSyncNative(withSwift(SYNC_SWIFT, 'share.publicPermission = .none'), plugin)).toEqual([])
+      expect(scanSyncNative(withSwift(SYNC_SWIFT, 'if share.publicPermission == .readWrite { reset() }'), plugin)).toEqual([])
+      expect(scanSyncNative(withSwift(SYNC_SWIFT, '// never publicCloudDatabase, never CKDatabaseSubscription, never https://x'), plugin)).toEqual([])
+    })
+
+    it('fails when the plugin is missing', () => {
+      expect(scanSyncNative(swift, undefined).join('\n')).toContain('missing')
+    })
+  })
+
+  describe('mutation tests: loader rule 3', () => {
+    const withFile = (path: string, text: string): Files => ({ ...tree, [path]: `${tree[path] ?? ''}\n${text}\n` })
+
+    it.each([
+      ['app/settings/sharing.tsx', "import { getHouseholdSync } from '../../modules/openslate-household-sync'"],
+      ['components/sync/syncRuntime.ts', "import { getHouseholdSync } from '../../modules/openslate-household-sync/index'"],
+      ['lib/sync/engine.ts', "import { getHouseholdSync } from '../../modules/openslate-household-sync'"],
+      ['hooks/useInvite.ts', "const m = await import('../modules/openslate-household-sync')"],
+      ['lib/x.ts', "const m = require('../modules/openslate-household-sync')"],
+      ['lib/y.ts', "export * from '../modules/openslate-household-sync'"],
+      ['lib/z.ts', "export { getHouseholdSync } from '../modules/openslate-household-sync/index.ts'"],
+      ['app/_layout.tsx', "const m = requireOptionalNativeModule('OpenSlateHouseholdSync')"],
+      ['components/Invite.tsx', 'const m = NativeModules.OpenSlateHouseholdSync'],
+      ['lib/backup/x.ts', "const m = requireNativeModule(`OpenSlateHouseholdSync`)"],
+      [`${SYNC_MODULE_DIR}/extra.ts`, "export const m = requireOptionalNativeModule('OpenSlateHouseholdSync')"],
+      [SYNC_TRANSPORT, "export { getHouseholdSync } from '../../modules/openslate-household-sync'"],
+      [SYNC_TRANSPORT, "export * from '../../modules/openslate-household-sync'"],
+      [SYNC_TRANSPORT, "import * as native from '../../modules/openslate-household-sync'"],
+      [SYNC_TRANSPORT, "const native = require('../../modules/openslate-household-sync')"],
+      [SYNC_TRANSPORT, "const native = await import('../../modules/openslate-household-sync')"],
+      [SYNC_TRANSPORT, "const n = requireOptionalNativeModule('OpenSlateHouseholdSync')"],
+      [SYNC_PLUGIN, "const m = require('expo').requireNativeModule('Anything')"],
+    ])('fails when %s breaks the rules', (path, text) => {
+      expect(scanSyncLoader(withFile(path, text)).join('\n')).toContain(path)
+    })
+
+    it('fails when the loader stops loading the module optionally, or is gone', () => {
+      expect(scanSyncLoader({ ...tree, [SYNC_LOADER]: tree[SYNC_LOADER].replace('requireOptionalNativeModule<', 'requireNativeModule<') }).join('\n')).toContain(SYNC_LOADER)
+      const { [SYNC_LOADER]: _gone, ...rest } = tree
+      expect(scanSyncLoader(rest).join('\n')).toContain('missing')
+    })
+
+    it('allows comments, test files and look-alike names', () => {
+      expect(scanSyncLoader(withFile('app/x.tsx', '// the OpenSlateHouseholdSync module is loaded in one place'))).toEqual([])
+      expect(scanSyncLoader(withFile('lib/sync/x.test.ts', "import { getHouseholdSync } from '../../modules/openslate-household-sync'"))).toEqual([])
+      expect(scanSyncLoader(withFile('lib/a.ts', "const n = 'OpenSlateHouseholdSyncing'"))).toEqual([])
+    })
+
+    it('keeps the phase 1 rule for the module: the wrapper may not import the engine', () => {
+      expect(scanSync(withFile(SYNC_LOADER, "import { ZONE_NAME } from '../../lib/sync/types'")).join('\n')).toContain(SYNC_LOADER)
+    })
+  })
+
+  it('does not widen the Kroger, weather or engine rules', () => {
+    expect(scanKroger({ ...tree, [SYNC_TRANSPORT]: "const o = 'https://api.kroger.com'" }).join('\n')).toContain(SYNC_TRANSPORT)
+    expect(scanWeather({ ...tree, [SYNC_LOADER]: "const o = 'https://api.open-meteo.com'" }).join('\n')).toContain(SYNC_LOADER)
+    expect(scanSync({ ...tree, [SYNC_TRANSPORT]: `${tree[SYNC_TRANSPORT]}\nconst r = await fetch('https://example.com')` }).join('\n')).toContain(SYNC_TRANSPORT)
+    expect(scan({ ...tree, [SYNC_TRANSPORT]: "import { initializeApp } from 'firebase/app'" }).join('\n')).toContain(SYNC_TRANSPORT)
+  })
+})
+
+/**
+ * Rule 6: the entitlements and Info.plist of the final config, after every
+ * plugin (expo-document-picker included, which prebuild applies on its own and
+ * which deletes the iCloud environment key), from `expo config --type
+ * introspect` with and without OPENSLATE_ICLOUD_SYNC.
+ */
+interface IntrospectedIos {
+  entitlements: Record<string, unknown>
+  infoPlist: Record<string, unknown>
+  usesIcloudStorage?: unknown
+}
+
+const nodeRequire = createRequire(import.meta.url)
+const BASE_ENV = { EXPO_NO_DOTENV: '1', EXPO_NO_TELEMETRY: '1', CI: '1', EXPO_PUBLIC_EAS_PROJECT_ID: '00000000-0000-4000-8000-000000000000' }
+
+function introspect(flags: { OPENSLATE_ICLOUD_SYNC?: string; OPENSLATE_ICLOUD_CONTAINER?: string }): IntrospectedIos {
+  const env: Record<string, string | undefined> = { ...process.env, ...BASE_ENV }
+  delete env.OPENSLATE_ICLOUD_SYNC
+  delete env.OPENSLATE_ICLOUD_CONTAINER
+  const out = execFileSync(process.execPath, [nodeRequire.resolve('expo/bin/cli'), 'config', '--type', 'introspect', '--json'], {
+    cwd: ROOT,
+    env: { ...env, ...flags } as NodeJS.ProcessEnv,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  const config = JSON.parse(out) as { ios: IntrospectedIos }
+  return config.ios
+}
+
+const ICLOUD_KEY = /^com\.apple\.developer\.(icloud|ubiquity)/
+const without = (obj: Record<string, unknown>, keys: string[]) => Object.fromEntries(Object.entries(obj).filter(([k]) => !keys.includes(k)))
+
+describe('rule 6: the final entitlements and Info.plist, after every plugin', () => {
+  let off: IntrospectedIos
+  let on: IntrospectedIos
+  let fork: IntrospectedIos
+
+  beforeAll(() => {
+    off = introspect({})
+    on = introspect({ OPENSLATE_ICLOUD_SYNC: '1' })
+    fork = introspect({ OPENSLATE_ICLOUD_SYNC: '1', OPENSLATE_ICLOUD_CONTAINER: 'iCloud.com.example.fork' })
+  }, 120_000)
+
+  it('without the flag: no iCloud key, no CKSharingSupported, no container for the module', () => {
+    expect(Object.keys(off.entitlements).filter((k) => ICLOUD_KEY.test(k))).toEqual([])
+    expect(off.infoPlist.CKSharingSupported).toBeUndefined()
+    expect(off.infoPlist.OpenSlateICloudContainer).toBeUndefined()
+  })
+
+  it('OPENSLATE_ICLOUD_SYNC=0 is the same as no flag', () => {
+    const zero = introspect({ OPENSLATE_ICLOUD_SYNC: '0' })
+    expect(zero.entitlements).toEqual(off.entitlements)
+    expect(zero.infoPlist).toEqual(off.infoPlist)
+  }, 60_000)
+
+  it('with the flag: exactly the container, CloudKit and the Production environment, and nothing else changes', () => {
+    expect(on.entitlements['com.apple.developer.icloud-container-identifiers']).toEqual(['iCloud.com.openslate.app'])
+    expect(on.entitlements['com.apple.developer.icloud-services']).toEqual(['CloudKit'])
+    expect(on.entitlements['com.apple.developer.icloud-container-environment']).toBe('Production')
+    expect(Object.keys(on.entitlements).filter((k) => ICLOUD_KEY.test(k)).sort()).toEqual([
+      'com.apple.developer.icloud-container-environment',
+      'com.apple.developer.icloud-container-identifiers',
+      'com.apple.developer.icloud-services',
+    ])
+    // No CloudDocuments, no ubiquity container or key-value store, aps-environment untouched.
+    expect(without(on.entitlements, ['com.apple.developer.icloud-container-environment', 'com.apple.developer.icloud-container-identifiers', 'com.apple.developer.icloud-services'])).toEqual(off.entitlements)
+  })
+
+  it('with the flag: CKSharingSupported and the container key in Info.plist, and no new background mode or other change', () => {
+    expect(on.infoPlist.CKSharingSupported).toBe(true)
+    expect(on.infoPlist.OpenSlateICloudContainer).toBe('iCloud.com.openslate.app')
+    expect(without(on.infoPlist, ['CKSharingSupported', 'OpenSlateICloudContainer'])).toEqual(off.infoPlist)
+    expect(on.infoPlist.UIBackgroundModes).toEqual(off.infoPlist.UIBackgroundModes)
+  })
+
+  it("a fork's OPENSLATE_ICLOUD_CONTAINER replaces the container everywhere", () => {
+    expect(fork.entitlements['com.apple.developer.icloud-container-identifiers']).toEqual(['iCloud.com.example.fork'])
+    expect(fork.infoPlist.OpenSlateICloudContainer).toBe('iCloud.com.example.fork')
+    expect(fork.entitlements['com.apple.developer.icloud-container-environment']).toBe('Production')
+  })
+
+  it('either way: ios.usesIcloudStorage is unset and Info.plist has no scene manifest (the invitation hook is an app delegate method)', () => {
+    for (const ios of [off, on, fork]) {
+      expect(ios.usesIcloudStorage).toBeUndefined()
+      expect(ios.infoPlist.UIApplicationSceneManifest).toBeUndefined()
+    }
+  })
+
+  it('app.config.ts sets no static entitlements and no usesIcloudStorage (the plugin writes them after expo-document-picker)', () => {
+    const config = stripComments(readFileSync(join(ROOT, 'app.config.ts'), 'utf8'))
+    expect(config).not.toMatch(/\bentitlements\s*:/)
+    expect(config).not.toMatch(/usesIcloudStorage/)
+    expect(config).toContain("['./modules/openslate-household-sync/app.plugin.js', householdSync()]")
+  })
+
+  it('refuses a flag value other than 0 or 1, so a typo never builds without sync silently', () => {
+    expect(() => introspect({ OPENSLATE_ICLOUD_SYNC: 'yes' })).toThrow()
+  }, 60_000)
 })
