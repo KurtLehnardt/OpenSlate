@@ -18,6 +18,7 @@
  * quarantine together, so a crash repeats the whole batch.
  */
 import type { Driver, SqlValue } from '../db/driver'
+import { KV_KEYS } from '../db/kv-keys'
 import { foldDuplicates, type PantryFields } from '../db/pantry-keys'
 import { BackupError, columnsOf, validateRow, type BackupRow, type ColumnInfo } from '../db/row-validator'
 import { toWallClock } from '../wallclock'
@@ -33,7 +34,7 @@ import {
 } from './codec'
 import { decide, keyWinner, NATURAL_KEYS, parkedValue, type Decision, type NaturalKey } from './merge'
 import { addMs, isStamp, makeStamp, maxIso, stampTime } from './stamps'
-import { deleteLogEntries, readInflight, type PauseReason } from './state'
+import { deleteLogEntries, kvDelete, kvReadJson, kvWriteJson, readInflight, type PauseReason } from './state'
 import { RECORD_TYPES, type MetaFields, type RemoteRecord } from './types'
 
 export interface ApplyEnv {
@@ -272,6 +273,9 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   else await loadKnown(upFront)
   // Stamps of this device's saves whose acknowledgement it has not recorded (8.3 rule 4).
   const inflight = await readInflight(t)
+  // Overrides held here without their master while their version names one that is not here (8.2 step 5, #289).
+  const detached = (await kvReadJson<Record<string, string>>(t, KV_KEYS.syncDetached)) ?? {}
+  const detachedAtStart = JSON.stringify(detached)
   // The last op of each row up to dropUpTo. GROUP BY, not a correlated
   // subquery: change_log has no (table_name, row_id) index.
   const pending = new Map<string, 'I' | 'U' | 'D'>()
@@ -308,10 +312,12 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
    * trigger would replace an unchanged one), in a savepoint: false, and nothing
    * changed, when SQLite refuses it.
    */
-  const setMaster = async (id: string, value: string | null, updatedAt: unknown): Promise<boolean> => {
+  const setMaster = async (id: string, value: string | null, updatedAt: unknown, originalStart?: unknown): Promise<boolean> => {
     try {
       await t.tx(async (sp) => {
         await sp.run(`UPDATE events SET recurrence_parent_id = ?, updated_at = '#' WHERE id = ?`, [value, id])
+        // A series split moves the occurrence's original start with it (lib/event-series.ts).
+        if (typeof originalStart === 'string') await sp.run(`UPDATE events SET original_start = ? WHERE id = ?`, [originalStart, id])
         await sp.run(`UPDATE events SET updated_at = ? WHERE id = ?`, [updatedAt as SqlValue, id])
       })
       return true
@@ -326,6 +332,10 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   const lost = new Set<string>()
   const folds: Fold[] = []
   const toWrite = new Map<string, Write>()
+  /** Events rows whose local version is pushed over a version this device cannot apply (8.3, a move survives). */
+  const pushLocal: string[] = []
+  /** Events versions that lost to a pending local edit (8.3 rule 4): their master can still move the row (#288). */
+  const losing: { name: string; id: string; local: BackupRow; row: Record<string, unknown> }[] = []
   /** Stamps of the quarantine entries this batch started with. */
   const quarantinedAtStart = new Map<string, string>()
 
@@ -382,9 +392,12 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       continue
     }
     if (e.reason !== 'parent_unknown' && !(e.reason === 'invalid' && env.recheckInvalid)) continue
-    // The stamp check of 8.6: a stale entry would revert the row to an older version.
+    // The stamp check of 8.6: a stale entry would revert the row to an older version. Not
+    // against a tombstone: applying or acknowledging a deletion drops the record's entry, so
+    // an entry next to a tombstone arrived after the deletion (the record was created again,
+    // a Replace), whatever its stamp says about another device's clock.
     const k = known.get(e.record_name)
-    if (k && !(e.stamp > k.stamp)) {
+    if (k && !k.deleted && !(e.stamp > k.stamp)) {
       quarantineDrop.add(e.record_name)
       continue
     }
@@ -398,6 +411,40 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       },
       firstSeenAt: e.first_seen_at,
     })
+  }
+
+  // Whether a newer version of the record waits in quarantine here. A local row whose
+  // newer version waits is represented by that version, which may have moved it to
+  // another key: it holds no key here, so it is never deleted for a collision on a key
+  // it may already have left. A row that wants its key waits instead (step 5).
+  const waiting = (name: string): boolean => {
+    const stamp = quarantineOut.get(name)?.stamp ?? (quarantineDrop.has(name) ? undefined : quarantinedAtStart.get(name))
+    if (stamp === undefined) return false
+    const k = known.get(name)
+    // Next to a tombstone an entry is a version that came after the deletion (see the recheck).
+    return !k || k.deleted || stamp > k.stamp
+  }
+  /**
+   * Whether a row is known to be deleted: by this batch, a pending local deletion, or a
+   * tombstone (8.4) that no version in this batch or in quarantine has made stale.
+   */
+  const knownDeleted = async (name: string): Promise<boolean> =>
+    deletionNames.has(name) || pending.get(name) === 'D' || ((await knownOf(name))?.deleted === true && !waiting(name) && !recordNames.has(name))
+  /** Whether a master (events row) is there after the batch: written by it, or here and not deleted by it. */
+  const masterHolds = async (id: string): Promise<boolean> => {
+    const name = recordName('events', id)
+    return toWrite.has(name) || (!deletionNames.has(name) && pending.get(name) !== 'D' && (await rowExists('events', id)))
+  }
+  const masterStart = async (id: string): Promise<string> =>
+    String(toWrite.get(recordName('events', id))?.row.start_time ?? (await t.get<{ start_time: string }>('SELECT start_time FROM events WHERE id = ?', [id]))?.start_time ?? '')
+  /**
+   * Of two masters that hold, the one a series split made ("this and following",
+   * lib/event-series.ts): a split that keeps the old series starts the new one after
+   * the old one's start, so it is the one that starts later (then the larger id).
+   */
+  const splitMaster = async (a: string, b: string): Promise<string> => {
+    const [sa, sb] = [await masterStart(a), await masterStart(b)]
+    return sa !== sb ? (sa > sb ? a : b) : a > b ? a : b
   }
 
   // --- steps 3 and 4.1: decode, the conflict rule, validation -------------------
@@ -476,8 +523,32 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
         // kept and pushed over R instead.
         effective = 'local_wins'
       }
+      if ((effective === 'remote_wins' || effective === 'accept') && table === 'events' && local && isPlainObject(decoded.data)) {
+        // A move survives (8.4, #288) the same way: R names a master known to be deleted
+        // here (or, concurrent with a local edit, an older master than the split that
+        // moved the local row), the local row another master that holds. R cannot be
+        // merged here, so the local version is kept and pushed over R.
+        const theirs = decoded.data.recurrence_parent_id
+        const ours = local.recurrence_parent_id
+        if (typeof theirs === 'string' && ours !== null && ours !== undefined && String(ours) !== theirs && (await masterHolds(String(ours)))) {
+          const gone = await knownDeleted(recordName('events', theirs))
+          const split = effective === 'remote_wins' && (await masterHolds(theirs)) && (await splitMaster(String(ours), theirs)) === String(ours)
+          if (gone || split) {
+            // Pushed over R even without a pending edit here: logged once the bookkeeping is done.
+            if (!pending.has(rec.name)) pushLocal.push(rowId)
+            effective = 'local_wins'
+          }
+        }
+      }
       if (effective === 'remote_wins') dropEntries.add(rec.name)
       if (effective === 'local_wins') {
+        if (table === 'events' && local && isPlainObject(decoded.data)) {
+          try {
+            losing.push({ name: rec.name, id: rowId, local, row: upgradeRow(table, decoded.data, shape, env.codec) })
+          } catch {
+            // A version this build cannot read names no master it could take.
+          }
+        }
         await upsertKnown(rec.name, rec.changeTag, rec.systemFields, stamp)
         if (table === 'members' && local && local.deleted_at === null && remoteRemoval !== null) {
           // Sticky removal (8.4): the local version wins and R was removed.
@@ -489,6 +560,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
 
     if (decision === 'local_wins') {
       // Keep the local edit; the next push overwrites R without another conflict.
+      if (table === 'events' && local) losing.push({ name: rec.name, id: rowId, local, row })
       await upsertKnown(rec.name, rec.changeTag, rec.systemFields, stamp)
       release(rec.name)
       if (table === 'members' && local && local.deleted_at === null && typeof row.deleted_at === 'string') {
@@ -522,16 +594,6 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     lost.add(recordName(table, id))
     await t.run(`DELETE FROM ${q(table)} WHERE id = ?`, [id])
   }
-  // A local row whose newer version waits in quarantine is represented by that
-  // version, which may have moved it to another key: it holds no key here, so
-  // it is never deleted for a collision on a key it may already have left. A
-  // row that wants its key waits instead (step 5).
-  const waiting = (name: string): boolean => {
-    const stamp = quarantineOut.get(name)?.stamp ?? (quarantineDrop.has(name) ? undefined : quarantinedAtStart.get(name))
-    if (stamp === undefined) return false
-    const k = known.get(name)
-    return !k || stamp > k.stamp
-  }
 
   // --- step 5 (first part): deletions, children first ---------------------------
   // Decided above (4.1) and written before the natural-key lookup (4.2), so the
@@ -543,48 +605,78 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     .sort((a, b) => tableOrder(b.p.table) - tableOrder(a.p.table))
 
   // A move goes before a deletion's cascade (8.2 step 5, #286). An override
-  // whose version in this batch, or a newer version waiting in quarantine, names
-  // another master than the local row does, while this batch deletes the local
-  // row's master (a series split moved it to a new master), takes that version's
-  // master first: the new master when it is here or the batch writes it, none
-  // otherwise. The cascade then spares the override and its member rows. This is
-  // the only CASCADE reference that moves (a meal's event, an event's member rows
-  // and a list's items never do), so no other reference is touched. `moved` keeps
-  // the overrides moved, so one whose version is not written keeps a master that
-  // holds, and its adjustment is not pushed.
+  // whose version in this batch, a newer version waiting in quarantine, or a
+  // version that lost to a pending local edit here (#288), names another master
+  // than the local row does, while this batch deletes the local row's master (a
+  // series split moved it to a new master), takes that version's master first:
+  // the new master when it is here or the batch writes it, none otherwise (kept
+  // in sync.detached, #289). The cascade then spares the override and its member
+  // rows. This is the only CASCADE reference that moves (a meal's event, an
+  // event's member rows and a list's items never do), so no other reference is
+  // touched. `moved` keeps the overrides moved, so one whose version is not
+  // written keeps a master that holds; the adjustment itself is not pushed, but a
+  // pending local edit of the row is, with its new master.
   const moved = new Set<string>()
-  if (deletions.some((d) => d.p.table === 'events')) {
+  {
     const deleting = new Set(deletions.map((d) => d.name))
-    const versions: { name: string; id: string; local: BackupRow; row: Record<string, unknown> }[] = []
-    for (const w of toWrite.values()) if (w.table === 'events' && w.before) versions.push({ name: w.name, id: w.id, local: w.before, row: w.row })
-    const held = new Map<string, { data: string; shape: number }>()
-    for (const e of quarantineAtStart) held.set(e.record_name, { data: e.data, shape: e.shape })
-    for (const e of quarantineOut.values()) held.set(e.name, { data: e.data, shape: e.shape })
-    for (const [name, h] of held) {
-      const p = parseRecordName(name)
-      if (p?.table !== 'events' || toWrite.has(name) || deleting.has(name) || !waiting(name)) continue
-      // As this build reads it: the row upgrades of its shape first (8.7).
-      let row: Record<string, unknown>
-      try {
-        const data: unknown = JSON.parse(h.data)
-        if (!isPlainObject(data) || h.shape > env.codec.shape) continue
-        row = upgradeRow('events', data, h.shape, env.codec)
-      } catch {
-        continue
+    type Version = { name: string; id: string; local: BackupRow; row: Record<string, unknown>; w?: Write; lost?: boolean }
+    const versions: Version[] = losing.map((v) => ({ ...v, lost: true }))
+    for (const w of toWrite.values()) if (w.table === 'events' && w.before) versions.push({ name: w.name, id: w.id, local: w.before, row: w.row, w })
+    if (deletions.some((d) => d.p.table === 'events')) {
+      const held = new Map<string, { data: string; shape: number }>()
+      for (const e of quarantineAtStart) held.set(e.record_name, { data: e.data, shape: e.shape })
+      for (const e of quarantineOut.values()) held.set(e.name, { data: e.data, shape: e.shape })
+      for (const [name, h] of held) {
+        const p = parseRecordName(name)
+        if (p?.table !== 'events' || toWrite.has(name) || deleting.has(name) || !waiting(name)) continue
+        // As this build reads it: the row upgrades of its shape first (8.7).
+        let row: Record<string, unknown>
+        try {
+          const data: unknown = JSON.parse(h.data)
+          if (!isPlainObject(data) || h.shape > env.codec.shape) continue
+          row = upgradeRow('events', data, h.shape, env.codec)
+        } catch {
+          continue
+        }
+        const local = await localRow('events', p.rowId)
+        if (local) versions.push({ name, id: p.rowId, local, row })
       }
-      const local = await localRow('events', p.rowId)
-      if (local) versions.push({ name, id: p.rowId, local, row })
     }
     for (const v of versions) {
       if (!Object.hasOwn(v.row, 'recurrence_parent_id')) continue
-      const was = v.local.recurrence_parent_id
-      if (was === null || was === undefined || !deleting.has(recordName('events', String(was)))) continue
+      // A row held without its master (sync.detached) has that master as its own.
+      const own = v.local.recurrence_parent_id === null || v.local.recurrence_parent_id === undefined ? null : String(v.local.recurrence_parent_id)
+      const was = own ?? detached[v.name] ?? null
       const next = v.row.recurrence_parent_id
-      if (next !== null && typeof next !== 'string') continue
-      if (next === String(was)) continue
-      const nextName = next === null ? null : recordName('events', next)
-      const here = nextName !== null && (toWrite.has(nextName) || (!deleting.has(nextName) && (await rowExists('events', next!))))
-      if (await setMaster(v.id, here ? next : null, v.local.updated_at)) moved.add(v.name)
+      if (was === null || (next !== null && typeof next !== 'string') || next === was) continue
+      if (deleting.has(recordName('events', was))) {
+        const here = next !== null && (await masterHolds(next))
+        if (own === null) {
+          // Already without a master here: only the master its version names changes.
+          if (here && (await setMaster(v.id, next, v.local.updated_at, v.row.original_start))) moved.add(v.name)
+          else if (next !== null) detached[v.name] = next
+          else delete detached[v.name]
+          continue
+        }
+        if (await setMaster(v.id, here ? next : null, v.local.updated_at, v.row.original_start)) {
+          moved.add(v.name)
+          if (!here && next !== null) detached[v.name] = next
+        }
+        continue
+      }
+      // Two concurrent versions under two masters that both hold (8.3 rule 4): the move
+      // wins, whichever version wins on stamps. The merged row is pushed.
+      if (own === null || next === null || !(v.lost || v.w?.decision === 'remote_wins')) continue
+      if (!(await masterHolds(own)) || !(await masterHolds(next))) continue
+      const winner = await splitMaster(own, next)
+      if (v.lost && winner === next) {
+        // The local edit wins on every other column, and its push carries the move.
+        if (await setMaster(v.id, next, v.local.updated_at, v.row.original_start)) moved.add(v.name)
+      } else if (v.w && winner === own) {
+        v.w.row.recurrence_parent_id = own
+        v.w.row.original_start = v.local.original_start
+        v.w.row.updated_at = maxIso(nowIso, addMs(stampTime(v.w.stamp), 1))
+      }
     }
   }
 
@@ -624,13 +716,30 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     }
     for (const [keyText, group] of byKey) {
       const incoming = group.filter((x) => toWrite.has(x.name))
-      const locals = (
+      let locals = (
         await t.all<BackupRow>(
           `SELECT * FROM ${q(nk.table)} WHERE ${nk.columns.map((c) => `${q(c)} = ?`).join(' AND ')}`,
           JSON.parse(keyText) as SqlValue[]
         )
       ).filter((r) => !incomingIds.has(String(r.id)) && !waiting(recordName(nk.table, String(r.id))))
       if (incoming.length + locals.length < 2) continue
+      if (input.mode === 'reconcile' && incoming.length > 0) {
+        // The whole zone, without its deletions (8.4): a local row it lacks whose save this
+        // device sent without recording the acknowledgement (sync.inflight, no sync_records
+        // entry) may have been saved and then deleted elsewhere, its key taken by the
+        // incoming row. It holds no key against a record of the zone: it loses, unmerged.
+        const unconfirmed: BackupRow[] = []
+        for (const r of locals) {
+          const name = recordName(nk.table, String(r.id))
+          if (inflight[name] && !(await knownOf(name))) unconfirmed.push(r)
+        }
+        for (const r of unconfirmed) {
+          folds.push({ table: nk.table, loser: String(r.id), winner: incoming[0].id })
+          await loseLocal(nk.table, String(r.id))
+        }
+        locals = locals.filter((r) => !unconfirmed.includes(r))
+        if (incoming.length + locals.length < 2) continue
+      }
 
       if (nk.rule === 'pantry_fold') {
         type Holder = { id: string; created_at: unknown; updated_at: unknown; row: BackupRow; w: Write | null }
@@ -682,6 +791,11 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
 
   // --- step 4.3: references, until nothing changes -----------------------------
   const unknownParents = new Set<string>(quarantineOut.keys())
+  // A full fetch (join, reconcile) sees every record in the zone. The push never puts a
+  // child in the cloud before its parent (8.1 step 3), so a parent missing from it was
+  // deleted, even when the deletion never reached this device (8.4, #291).
+  const inZone: ReadonlySet<string> | null =
+    input.mode === 'join' ? new Set(input.records.map((r) => r.name)) : input.mode === 'reconcile' ? (input.zoneNames ?? null) : null
   const byOrder = () =>
     [...toWrite.values()].sort(
       (a, b) =>
@@ -707,7 +821,23 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
         // the row was created again (a Replace brings back a row it has), and
         // this device cannot apply that version yet. The child waits for it.
         const tombstone = (await knownOf(parent))?.deleted === true && !waiting(parent)
-        if (!unknownParents.has(parent) && (lost.has(parent) || tombstone || pending.get(parent) === 'D')) {
+        const absent = inZone !== null && isSyncTable(fk.table) && !inZone.has(parent)
+        if (!unknownParents.has(parent) && (lost.has(parent) || tombstone || absent || pending.get(parent) === 'D')) {
+          // A move survives (8.4, #288): an override whose version names a master known to be
+          // deleted, while this device's row of it is under another master that holds (a series
+          // split moved it here, and the version was edited without that move), keeps this
+          // device's master. The merged row gets a new stamp and is pushed.
+          const keep = w.table === 'events' && fk.from === 'recurrence_parent_id' ? w.before?.recurrence_parent_id : null
+          if (keep !== null && keep !== undefined && String(keep) !== String(v)) {
+            const keepName = recordName('events', String(keep))
+            if (!unknownParents.has(keepName) && (toWrite.has(keepName) || (await rowExists('events', String(keep))))) {
+              w.row.recurrence_parent_id = keep
+              w.row.original_start = w.before!.original_start
+              w.row.updated_at = maxIso(nowIso, addMs(stampTime(w.stamp), 1))
+              changed = true
+              break
+            }
+          }
           // The orphan rule (8.4): the parent's delete wins.
           if (fk.on_delete.toUpperCase() === 'CASCADE') {
             await loseIncoming(w)
@@ -933,9 +1063,41 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       const cur = await localRow('events', id)
       if (!cur) continue
       const v = cur.recurrence_parent_id
-      if (v !== null && v !== undefined && !(await rowExists('events', String(v)))) await setMaster(id, null, cur.updated_at)
+      if (v !== null && v !== undefined && !(await rowExists('events', String(v))) && (await setMaster(id, null, cur.updated_at))) detached[name] = String(v)
       movedOnly.push({ table: 'events', id })
     }
+  }
+
+  // Overrides held without their master (sync.detached, #289): one whose master is here
+  // now takes it back, which is not pushed (the cloud's version names it already); one
+  // whose master is known to be deleted goes with it (the orphan rule, 8.4), and its
+  // deletion is pushed. An entry goes once its row is gone or has a master again.
+  for (const [name, master] of Object.entries(detached)) {
+    const id = parseRecordName(name)?.rowId
+    const cur = id === undefined ? null : await localRow('events', id)
+    if (!cur || (cur.recurrence_parent_id !== null && cur.recurrence_parent_id !== undefined)) {
+      delete detached[name]
+      continue
+    }
+    const masterName = recordName('events', master)
+    if (await rowExists('events', master)) {
+      if (await setMaster(id!, master, cur.updated_at)) {
+        delete detached[name]
+        movedOnly.push({ table: 'events', id: id! })
+      }
+      continue
+    }
+    const k = await knownOf(masterName)
+    if ((k?.deleted === true && !waiting(masterName)) || lost.has(masterName) || pending.get(masterName) === 'D') {
+      await t.run('DELETE FROM events WHERE id = ?', [id!])
+      delete detached[name]
+      // Its deletion is pushed: not an adjustment to drop.
+      for (let i = movedOnly.length - 1; i >= 0; i--) if (movedOnly[i].id === id) movedOnly.splice(i, 1)
+    }
+  }
+  if (JSON.stringify(detached) !== detachedAtStart) {
+    if (Object.keys(detached).length === 0) await kvDelete(t, KV_KEYS.syncDetached)
+    else await kvWriteJson(t, KV_KEYS.syncDetached, detached)
   }
 
   // --- foreign_key_check must be empty -----------------------------------------
@@ -971,6 +1133,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   const goneAsReceived: { table: string; id: string }[] = []
   for (const r of named(deletedAsReceived)) if (!(await rowExists(r.table, r.id))) goneAsReceived.push(r)
   await deleteLogEntries(t, goneAsReceived, { above: startSeq })
+  for (const id of pushLocal) if (await rowExists('events', id)) await t.run(`INSERT INTO change_log (table_name, row_id, op) VALUES ('events', ?, 'U')`, [id])
   for (const name of quarantineDrop) if (!quarantineOut.has(name)) await t.run('DELETE FROM sync_quarantine WHERE record_name = ?', [name])
   for (const e of quarantineOut.values()) {
     await t.run(

@@ -17,15 +17,18 @@
  * and deletions), and sync turned off mid-run (often while rows are held back)
  * and the household joined again, or, on an owner device whose data drifted
  * while it was off, replaced with its data (Replace, often with saves CloudKit
- * refuses while it runs, and turned off part way). One device has a stricter
- * validator, on
- * list names and on rows of the natural-key tables, that is later updated.
+ * refuses while it runs, and deletions it refuses for good, and turned off part
+ * way). Overrides moved by a split are edited concurrently elsewhere, and dinners
+ * move along chains and rotations through a free day. One device has a stricter
+ * validator, on list names, on rows of the natural-key tables and on half the
+ * masters splits make, that is later updated.
  *
  * When every device then syncs until quiet:
  *   - the three databases export (exportBackup, device-only kv left out) to the
  *     same data, every quarantine is empty and every reference holds;
  *   - the cloud holds exactly the household, record by record and content by
  *     content;
+ *   - every override is under a master a person gave it;
  *   - nothing was lost: every row ever created is still there, unless a person
  *     deleted it (or a parent it cascades from), a join replaced it before it
  *     ever reached iCloud, a Replace deleted it (it was in the zone when the
@@ -44,7 +47,7 @@ import { SYNC_TABLES } from './codec'
 import { turnOffSync } from './state'
 import { FakeCloudKit, type FakeCall } from './testing/fake-cloudkit'
 import { SyncTransportError } from './types'
-import { makeDevice, ownerZone, seedHousehold, setupHousehold, syncUntilQuiet, type SimDevice } from './testing/device'
+import { makeDevice, makePair, ownerZone, seedHousehold, setupHousehold, syncUntilQuiet, type SimDevice } from './testing/device'
 
 vi.mock('expo-secure-store', () => ({
   deleteItemAsync: async () => undefined,
@@ -98,7 +101,7 @@ async function randomOp(d: SimDevice, r: Rng, n: number): Promise<void> {
   }
   const hh = (await d.db.get<{ id: string }>('SELECT id FROM households'))!.id
   try {
-    switch (r.int(27)) {
+    switch (r.int(29)) {
       case 0: {
         const list = await any('lists')
         if (list) await d.insert('list_items', { id: id('li'), list_id: list, text: `item ${n}` })
@@ -336,7 +339,11 @@ async function randomOp(d: SimDevice, r: Rng, n: number): Promise<void> {
         // the old master is deleted (nothing of it before the cut) or ends before the cut.
         const master = await any('events', 'recurrence_rule IS NOT NULL')
         if (!master) break
-        const cut = r.pick(['2026-12-09T17:00:00', '2026-12-16T17:00:00'])
+        // As the app does: a cut after the series' start (a cut at its start edits the whole series).
+        const start = (await d.db.get<{ start_time: string }>('SELECT start_time FROM events WHERE id = ?', [master]))!.start_time
+        const cuts = ['2026-12-09T17:00:00', '2026-12-16T17:00:00'].filter((x) => x > start)
+        if (cuts.length === 0) break
+        const cut = r.pick(cuts)
         const split = id('sn')
         await d.insert('events', { id: split, household_id: hh, title: `Split ${n}`, start_time: cut, recurrence_rule: 'FREQ=WEEKLY' })
         for (const o of await d.db.all<{ id: string }>('SELECT id FROM events WHERE recurrence_parent_id = ? AND original_start >= ? ORDER BY id', [master, cut])) {
@@ -344,6 +351,27 @@ async function randomOp(d: SimDevice, r: Rng, n: number): Promise<void> {
         }
         if (r.chance(0.6)) await d.remove('events', master)
         else await d.update('events', master, { recurrence_rule: 'FREQ=WEEKLY;UNTIL=20261208T235959Z' })
+        break
+      }
+      case 27: {
+        // Keys move along a chain (#292): dinners each move one day later through a free day, the
+        // last into the free day, and now and then the chain closes into a rotation (that dinner
+        // moves on to the first day). All are updates; the push cannot tell which frees which key.
+        const days = [...DATES, '2026-12-04']
+        const meals = await d.db.all<{ id: string; date: string }>(`SELECT id, date FROM meals WHERE meal_type = 'dinner' ORDER BY date`)
+        const free = days.filter((x) => !meals.some((m) => m.date === x))
+        if (meals.length < 2 || free.length === 0) break
+        const chain = meals.slice(r.int(meals.length - 1))
+        await d.update('meals', chain[chain.length - 1].id, { date: r.pick(free) })
+        for (let i = chain.length - 2; i >= 0; i--) await d.update('meals', chain[i].id, { date: chain[i + 1].date })
+        if (r.chance(0.5)) await d.update('meals', chain[chain.length - 1].id, { date: chain[0].date })
+        break
+      }
+      case 28: {
+        // An edited occurrence is edited again, most often one this device holds without its
+        // master (it shows as a single event there, #289).
+        const o = (r.chance(0.7) ? await any('events', 'original_start IS NOT NULL AND recurrence_parent_id IS NULL') : null) ?? (await any('events', 'original_start IS NOT NULL'))
+        if (o) await d.update('events', o, r.chance(0.5) ? { title: `Override edit ${n}` } : { start_time: '2026-12-09T19:00:00' })
         break
       }
       default: {
@@ -431,6 +459,16 @@ class Ledger {
    * drops the parent's own unsent deletion, a Replace that brings it back).
    */
   readonly deletedWithParent = new Set<string>()
+  /**
+   * Per row, the parents a person moved it away from (an override a series split
+   * moves to its new master), with the devices of those persons. Deleting such a
+   * parent on one of those devices never accounts for the row: that person meant
+   * the row to outlive it, even when another device edited the row concurrently
+   * under its old parent (#288).
+   */
+  readonly movedAway = new Map<string, Map<string, Set<string>>>()
+  /** Per override, every master a person gave it (an override's master is never cleared by a person in this test). */
+  readonly masters = new Map<string, Set<string | null>>()
   readonly discarded = new Set<string>()
   /**
    * Records in the zone when a Replace fetched it whose rows the replacing device
@@ -513,8 +551,21 @@ class Ledger {
       // A row a person moves to another parent (an override a series split moves) goes with that parent from
       // now on. If the person did not have its last version, the versions it competes with keep their parents too.
       if (a !== null && this.created.has(n)) {
-        const parents = await cascadeParents(d, n.slice(0, n.indexOf(':')), after.get(n) ?? null)
+        const table = n.slice(0, n.indexOf(':'))
+        const parents = await cascadeParents(d, table, after.get(n) ?? null)
+        for (const p of await cascadeParents(d, table, before.get(n) ?? null)) {
+          if (parents.includes(p)) continue
+          const byParent = this.movedAway.get(n) ?? new Map<string, Set<string>>()
+          byParent.set(p, (byParent.get(p) ?? new Set<string>()).add(d.name))
+          this.movedAway.set(n, byParent)
+        }
         this.created.set(n, this.contested.has(n) ? [...new Set([...this.created.get(n)!, ...parents])] : parents)
+      }
+      // A master the person gave it: at creation, or by moving it (not an edit of a row whose master the sync set).
+      const row = after.get(n)
+      const was = before.get(n)
+      if (row && n.startsWith('events:') && row.original_start !== null && (!was || was.recurrence_parent_id !== row.recurrence_parent_id)) {
+        this.masters.set(n, (this.masters.get(n) ?? new Set<string | null>()).add((row.recurrence_parent_id as string | null) ?? null))
       }
     }
   }
@@ -548,31 +599,84 @@ class Ledger {
    * never reached iCloud, accounted here.
    */
   async rejoin(d: SimDevice): Promise<void> {
-    const unsent = await d.db.all<{ table_name: string; row_id: string }>(
-      `SELECT c.table_name, c.row_id FROM change_log c
-         JOIN (SELECT max(seq) AS seq FROM change_log GROUP BY table_name, row_id) last ON last.seq = c.seq
-        WHERE c.op = 'D'`
-    )
-    await this.noteDeletions(d, unsent.map((e) => `${e.table_name}:${e.row_id}`))
+    await this.noteUnsent(d)
     const before = new Set((await syncedRows(d)).keys())
     const res = await d.engine.join(ownerZone('owner'))
     if (res.kind !== 'joined') throw new Error(`rejoin ${d.name}: ${JSON.stringify(res)}`)
     const after = new Set((await syncedRows(d)).keys())
     for (const n of before) if (!after.has(n) && !this.everInCloud.has(n)) this.discarded.add(n)
-    for (const n of after) if (!before.has(n)) this.deletedBy.get(n)?.delete(d.name)
+    for (const n of after) {
+      if (!before.has(n)) this.deletedBy.get(n)?.delete(d.name)
+      // Back in the household: a later loss of it needs an account of its own.
+      this.deletedWithParent.delete(n)
+    }
   }
 
-  /** `d` sent deletions: each of a row whose parent is deleted on `d` right then went with that parent. */
+  /**
+   * The deletions `d` has not sent, of rows that never reached iCloud (the join
+   * brings back the others, N2): noted when sync is turned off, while its
+   * tombstones still say which parents are deleted, and again at the join.
+   */
+  async noteUnsent(d: SimDevice): Promise<void> {
+    const unsent = await d.db.all<{ table_name: string; row_id: string }>(
+      `SELECT c.table_name, c.row_id FROM change_log c
+         JOIN (SELECT max(seq) AS seq FROM change_log GROUP BY table_name, row_id) last ON last.seq = c.seq
+        WHERE c.op = 'D'`
+    )
+    await this.noteDeletions(
+      d,
+      unsent.map((e) => `${e.table_name}:${e.row_id}`).filter((n) => !this.everInCloud.has(n))
+    )
+  }
+
+  /**
+   * `d` sent deletions: each of a row whose parent is deleted on `d` right then
+   * went with that parent, when that parent's deletion is accounted for itself
+   * (a person deleted it, it lost a fold, ...), or comes from such a deletion
+   * of its own parent that it was not meant to outlive. A parent the sync
+   * deleted on `d` by mistake (#288) accounts for nothing.
+   */
   async noteDeletions(d: SimDevice, names: readonly string[]): Promise<void> {
     for (const n of names) {
       if (this.deletedWithParent.has(n) || !this.created.has(n)) continue
-      for (const p of [...this.created.get(n)!, ...(this.replaceParents.get(n) ?? [])]) {
-        if (await deletedOn(d, p)) {
+      const replaced = this.replaceParents.get(n) ?? new Set<string>()
+      for (const p of [...this.created.get(n)!, ...replaced]) {
+        if ((replaced.has(p) || !this.outlives(n, p)) && (await this.deletedFor(d, p, new Set()))) {
           this.deletedWithParent.add(n)
           break
         }
       }
     }
+  }
+
+  /** Whether `p` is deleted on `d` for a reason the ledger accounts for. */
+  private async deletedFor(d: SimDevice, p: string, seen: Set<string>): Promise<boolean> {
+    if (seen.has(p) || !(await deletedOn(d, p))) return false
+    seen.add(p)
+    if ((this.deletedBy.get(p)?.size ?? 0) > 0 || this.lostTo.has(p) || this.replacedAway.has(p) || this.discarded.has(p) || this.deletedWithParent.has(p)) return true
+    const replaced = this.replaceParents.get(p) ?? new Set<string>()
+    for (const q of [...(this.created.get(p) ?? []), ...replaced]) {
+      if ((replaced.has(q) || !this.outlives(p, q)) && (await this.deletedFor(d, q, seen))) return true
+    }
+    return false
+  }
+
+  /** Whether `n` was meant to outlive `p`: every person who deleted `p` had moved `n` away from it first. */
+  outlives(n: string, p: string): boolean {
+    const movers = this.movedAway.get(n)?.get(p)
+    const deleters = this.deletedBy.get(p)
+    return !!movers && !!deleters && deleters.size > 0 && [...deleters].every((x) => movers.has(x))
+  }
+
+  /** Overrides whose master is none a person gave them (#289: a master adjusted for a move, then pushed). */
+  wrongMasters(rows: ReadonlyMap<string, Record<string, unknown>>): string[] {
+    const out: string[] = []
+    for (const [n, row] of rows) {
+      const want = this.masters.get(n)
+      const got = (row.recurrence_parent_id as string | null) ?? null
+      if (want && !want.has(got)) out.push(`${n} has master ${got}, people gave it ${[...want].join(', ')}`)
+    }
+    return out.sort()
   }
 
   /** Created rows that are missing from `present` with no account of why. */
@@ -586,7 +690,10 @@ class Ledger {
       changed = false
       for (const [n, parents] of this.created) {
         if (ok.has(n)) continue
-        const viaParent = [...parents, ...(this.replaceParents.get(n) ?? [])].some((p) => !present.has(p) && ok.has(p))
+        // A version a Replace saved goes with its parent even when a person had moved the row away (see noteReplaceSaves).
+        const viaParent =
+          parents.some((p) => !present.has(p) && ok.has(p) && !this.outlives(n, p)) ||
+          [...(this.replaceParents.get(n) ?? [])].some((p) => !present.has(p) && ok.has(p))
         const viaFold = [...(this.lostTo.get(n) ?? [])].some((w) => ok.has(w))
         if (viaParent || viaFold) {
           ok.add(n)
@@ -613,6 +720,8 @@ async function deferredDeletions(d: SimDevice): Promise<number> {
 function stricter(table: string, row: Readonly<Record<string, unknown>>): string | null {
   if (table === 'lists' && String(row.name).includes('X')) return 'stricter'
   if ((table === 'meals' || table === 'events') && /[37]$/.test(String(row.title))) return 'stricter'
+  // Half the masters series splits make: their moved overrides are held here without a master (#289).
+  if (table === 'events' && /^Split \d*[13579]$/.test(String(row.title))) return 'stricter'
   if (table === 'pantry_items' && row.quantity === '2') return 'stricter'
   return null
 }
@@ -649,6 +758,14 @@ interface SeedStats {
   replaceHolds: number
   /** Deletions a Replace left in the log for the push (what a held-back row may still reference, #285). */
   deferredDeletions: number
+  /** Replaces with a deletion CloudKit refuses for good (#290). */
+  replaceRefusals: number
+  /** Batches of the ordinary push with a group of key-holding saves (#292). */
+  keyGroups: number
+  /** Syncs after which an override was held without its master (#289). */
+  detached: number
+  /** Saves of an override its device holds without its master (#289: sent with that master; a few seeds in a hundred). */
+  detachedSaves: number
   cloud: FakeCloudKit['stats']
 }
 
@@ -658,7 +775,8 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   ck.itemLimit = 7 // small enough that pushes get halved
   const ledger = new Ledger()
   const onFold = (f: Fold) => ledger.fold(f)
-  const a = await makeDevice(ck, { name: 'a', user: 'owner', scope: 'private', engine: { batchSize: 12, pageSize: 9, onFold } })
+  // maxGroup: one request of the fake (itemLimit), as MAX_GROUP is one CloudKit request.
+  const a = await makeDevice(ck, { name: 'a', user: 'owner', scope: 'private', engine: { batchSize: 12, pageSize: 9, maxGroup: 7, onFold } })
   const b = await makeDevice(ck, {
     name: 'b',
     user: 'p2',
@@ -666,9 +784,10 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     // An older, stricter build until it is updated: refuses list names with an X, and rows of the
     // natural-key tables (meals and events by title, pantry items by quantity), so keys move and
     // collide around rows it holds in quarantine.
-    engine: { batchSize: 12, pageSize: 9, onFold, extraValidate: stricter },
+    engine: { batchSize: 12, pageSize: 9, maxGroup: 7, onFold, extraValidate: stricter },
   })
-  const c = await makeDevice(ck, { name: 'c', user: 'owner', scope: 'private', engine: { batchSize: 12, pageSize: 9, onFold } })
+  // c pushes two records per batch: many batch boundaries, with other devices syncing between them (#292).
+  const c = await makeDevice(ck, { name: 'c', user: 'owner', scope: 'private', engine: { batchSize: 2, pageSize: 9, maxGroup: 7, onFold } })
   // Clocks that disagree: b is ten minutes behind.
   b.clock -= 10 * 60_000
   await seedHousehold(a)
@@ -685,10 +804,15 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
       d[method] = async () => {
         const prev = syncing
         syncing = d
+        const before = new Set((await syncedRows(d)).keys())
         try {
           return await run()
         } finally {
           syncing = prev
+          // Rows the sync removed here (a pulled deletion's cascade): gone with their parent, right
+          // now, even if that parent comes back later (a Replace that has it).
+          const after = new Set((await syncedRows(d)).keys())
+          await ledger.noteDeletions(d, [...before].filter((n) => !after.has(n)))
         }
       }
     }
@@ -715,6 +839,10 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     resumedReplaces: 0,
     replaceHolds: 0,
     deferredDeletions: 0,
+    replaceRefusals: 0,
+    keyGroups: 0,
+    detached: 0,
+    detachedSaves: 0,
     cloud: ck.stats,
   }
   const off = new Set<SimDevice>()
@@ -731,6 +859,7 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     return true
   }
   const turnOff = async (d: SimDevice) => {
+    await ledger.noteUnsent(d)
     await turnOffSync(d.db)
     off.add(d)
     stats.turnOffs++
@@ -757,8 +886,13 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
     }
     off.delete(d)
     stats.replaces++
-    // Often with saves CloudKit refuses while it runs (held back on this build).
+    // Often with saves CloudKit refuses while it runs (held back on this build), and now and then
+    // a deletion it refuses for good (#290: left to the ordinary push, which pauses on it).
     if (r.chance(0.5)) ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: r.pick(REFUSED), op: 'save', user: d.user, times: 1_000_000 })
+    if (r.chance(0.3)) {
+      ck.inject({ method: 'modifyAtomic', code: 'invalidArguments', record: r.pick(REFUSED), op: 'delete', user: d.user, times: 1_000_000 })
+      stats.replaceRefusals++
+    }
   }
   /** The device was turned off during its own Replace: Turn on starts the upload over (7.2 step 4). */
   const resume = async (d: SimDevice) => {
@@ -855,6 +989,8 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
       ledger.syncWrote.add(n)
       const data = ck.record(zone, n)?.fields.data
       if (typeof data !== 'string') continue
+      // Saved again by a Replace: back in the household (N2, #287 round 2).
+      ledger.deletedWithParent.delete(n)
       const set = ledger.replaceParents.get(n) ?? new Set<string>()
       for (const parent of await cascadeParents(d, n.slice(0, n.indexOf(':')), JSON.parse(data) as Record<string, unknown>)) set.add(parent)
       ledger.replaceParents.set(n, set)
@@ -863,6 +999,12 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
 
   /** What a call did, for the ledger: a Replace's fetch and saves, and the deletions a device sent. */
   const noteSent = async (call: FakeCall) => {
+    // The ordinary push groups a table's key-holding saves ('keys:<table>'; a Replace's mover groups name a record).
+    if (call.method === 'modifyAtomic' && call.groups?.some((g) => /^keys:[a-z_]+$/.test(g))) stats.keyGroups++
+    if (call.method === 'modifyAtomic' && syncing) {
+      const held = JSON.parse((await syncing.kv('sync.detached')) ?? '{}') as Record<string, string>
+      stats.detachedSaves += (call.saves ?? []).filter((n) => held[n]).length
+    }
     await noteReplaceFetch(call, syncing)
     await noteReplaceSaves(call, syncing)
     if (call.method === 'modifyAtomic' && syncing) {
@@ -948,6 +1090,8 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
         stats.syncs++
         const res = await d.sync()
         if (res.kind === 'paused' && res.reason === 'deletion_refused') stats.deletionPauses++
+        // A record CloudKit refuses for good never stops a Replace (#290): it is held back, or left to the push.
+        if (replacing && res.kind === 'error' && res.code === 'invalidArguments') throw new Error(`seed ${seed}: the Replace on ${d.name} stopped on a refused record`)
       } catch (err) {
         if (!(err instanceof Error) || !err.message.startsWith('simulated crash')) throw err
       }
@@ -958,6 +1102,7 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
         if ((await uploadMode(d)) === null) stats.deferredDeletions += await deferredDeletions(d)
       }
       await settleReplaces()
+      if (await d.kv('sync.detached')) stats.detached++
       // Sync turned off while rows are held back: the join discards them and the rows waiting for them.
       const held = Object.values(JSON.parse((await d.kv('sync.heldBack')) ?? '{}') as Record<string, { code: string }>)
       if (held.some((h) => h.code === 'tooLarge')) stats.tooLarge++
@@ -1014,10 +1159,57 @@ async function runSeed(seed: number, ops: number): Promise<SeedStats> {
   expect(ck.rows(zone), `seed ${seed}: cloud records`).toEqual(Object.fromEntries(local))
   // Nothing was lost.
   expect(ledger.unaccounted(new Set(local.keys())), `seed ${seed}: rows lost (${ledger.oneDevice.join('; ')})`).toEqual([])
+  expect(ledger.wrongMasters(local), `seed ${seed}: overrides under a master nobody gave them`).toEqual([])
   stats.folds = ledger.folds
   for (const d of devices) d.db.close()
   return stats
 }
+
+describe('the no-loss check itself', () => {
+  /** A ledger that knows the seed household, as runSeed starts one. */
+  async function ledgerFor(ck: FakeCloudKit, d: SimDevice): Promise<Ledger> {
+    const ledger = new Ledger()
+    await ledger.noteCreated(d, (await syncedRows(d)).keys())
+    await ledger.noteWrites(d, new Map(), await syncedRows(d))
+    for (const n of ck.rowNames(ownerZone('owner'))) ledger.everInCloud.add(n)
+    return ledger
+  }
+
+  it('a list deleted on a device that turns sync off before pushing comes back with the join: a later loss of its item is not excused (N2)', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone } = await makePair(ck)
+    const ledger = await ledgerFor(ck, ipad)
+    await ledger.userOp(phone, () => phone.remove('lists', 'l1'))
+    await ledger.noteUnsent(phone)
+    await turnOffSync(phone.db)
+    await ledger.rejoin(phone)
+    await syncUntilQuiet([ipad, phone])
+    const present = new Set((await syncedRows(phone)).keys())
+    expect(present.has('lists:l1') && present.has('list_items:li1')).toBe(true)
+    present.delete('list_items:li1')
+    expect(ledger.unaccounted(present)).toEqual(['list_items:li1'])
+  })
+
+  it('an override a person moved off a master they then deleted: its loss is not excused by that master, even when another device edited it concurrently under the old one (#288)', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone } = await makePair(ck, {
+      seed: async (d) => {
+        await d.insert('events', { id: 'S', household_id: 'h1', title: 'Soccer', start_time: '2026-12-02T17:00:00', recurrence_rule: 'FREQ=WEEKLY' })
+        await d.insert('events', { id: 'O', household_id: 'h1', title: 'Far field', start_time: '2026-12-09T18:00:00', recurrence_parent_id: 'S', original_start: '2026-12-09T17:00:00' })
+      },
+    })
+    const ledger = await ledgerFor(ck, ipad)
+    await ledger.userOp(phone, async () => {
+      await phone.insert('events', { id: 'N', household_id: 'h1', title: 'Soccer', start_time: '2026-12-01T17:00:00', recurrence_rule: 'FREQ=WEEKLY' })
+      await phone.update('events', 'O', { recurrence_parent_id: 'N' })
+      await phone.remove('events', 'S')
+    })
+    await ledger.userOp(ipad, () => ipad.update('events', 'O', { title: 'Far field (iPad)' }))
+    const present = new Set((await syncedRows(phone)).keys())
+    present.delete('events:O')
+    expect(ledger.unaccounted(present)).toEqual(['events:O'])
+  })
+})
 
 /** "1-20,40" to [1, ..., 20, 40]. */
 function parseSeeds(spec: string): number[] {
@@ -1055,5 +1247,8 @@ describe('three devices converge after random operations, failures and interleav
     expect(total((s) => s.splits)).toBeGreaterThan(0)
     expect(total((s) => s.replaces)).toBeGreaterThan(0)
     expect(total((s) => s.replaceHolds)).toBeGreaterThan(0)
+    expect(total((s) => s.replaceRefusals)).toBeGreaterThan(0)
+    expect(total((s) => s.keyGroups)).toBeGreaterThan(0)
+    expect(total((s) => s.detached)).toBeGreaterThan(0)
   })
 })

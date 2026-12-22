@@ -79,6 +79,8 @@ export interface FakeCall {
   /** Record names a modifyAtomic call carried, and those it saved (the rest are deletes). */
   names?: string[]
   saves?: string[]
+  /** The atomic groups a modifyAtomic call carried (BatchOp.group), each once. */
+  groups?: string[]
 }
 
 /** A failure to inject. Whole-call failures throw; per-record ones fail the batch (modifyAtomic only). */
@@ -376,6 +378,7 @@ export class FakeCloudKit {
       method: 'modifyAtomic',
       names: ops.map((o) => o.name),
       saves: ops.filter((o) => o.kind === 'save').map((o) => o.name),
+      groups: [...new Set(ops.flatMap((o) => (o.group ? [o.group] : [])))],
     }
     await this.enter(call)
     const z = this.access(user, scope, ref)
