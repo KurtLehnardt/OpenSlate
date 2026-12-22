@@ -12,6 +12,7 @@ import { MemberAvatarStack } from '../household/MemberAvatarStack'
 import { useTimeFormat } from '../../hooks/useTimeFormat'
 import { useBreakpoint } from '../../hooks/useBreakpoint'
 import { calendarFontSize, eventsOnDay } from '../../lib/calendar-layout'
+import { calTimed } from '../../lib/calendar-trace'
 import { resolveEventColor } from '../../lib/event-colors'
 
 interface CalendarEvent {
@@ -116,7 +117,11 @@ export default function ScheduleView({
       // Same household-timezone day test as the month grid, so the pane lists
       // exactly what the selected cell shows, multi-day spans included.
       const key = toLocalDateKey(selectedDate)
-      const dayEvents = eventsOnDay(events, selectedDate, householdTimezone)
+      // Timed for the calendar trace: every event of the range goes through the household-zone conversion.
+      const dayEvents = calTimed('day.layout', () => eventsOnDay(events, selectedDate, householdTimezone), (shown) => ({
+        events: events.length,
+        shown: shown.length,
+      }))
       return [
         {
           title: formatSectionDate(key),

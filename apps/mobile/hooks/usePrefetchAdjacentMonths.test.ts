@@ -17,6 +17,7 @@ const { POLL_INTERVAL_MS, PREFETCH_GC_TIME_MS } = await import('../lib/external-
 const { eventsQueryOptions } = await import('./queries/useEventsQuery')
 const { providerEventsQuery, screenProviderEventsQuery } = await import('../lib/external-calendar/providers')
 const { monthQueryRange, wallClockRange } = await import('../lib/calendar-layout')
+const { calendarTraceLines, resetCalendarTraceForTests } = await import('../lib/calendar-trace')
 
 const TZ = 'America/Denver'
 
@@ -68,6 +69,22 @@ describe('prefetchAdjacentMonths', () => {
     expect(client.getQueryData(providerEventsQuery(device, nov).queryKey)).toBeDefined()
     expect(device.list).toHaveBeenCalledTimes(2)
     expect(listRange).toHaveBeenCalledWith('h1', jan.start, jan.end)
+  })
+
+  it('records the prefetch, each month it read and each read in the calendar trace, labelled as the prefetch', async () => {
+    resetCalendarTraceForTests()
+    const client = appClient()
+    const device = fakeProvider('device', async () => [event('jan')])
+    await prefetchAdjacentMonths(client, new Date(2026, 11, 21), 'h1', TZ, [device])
+    const steps = calendarTraceLines().map((l) => l.split(' ').slice(2).join(' ').replace(/(\w*[mM]s)=\d+/g, '$1=N'))
+    expect(steps[0]).toBe('prefetch:start month=2026-12')
+    expect(steps).toContain('local:start origin=prefetch from=2026-12-25 to=2027-02-07')
+    expect(steps).toContain('local:end rows=0 n=0 sqlMs=N expandMs=N ms=N')
+    expect(steps).toContain('ext:start kind=device origin=prefetch from=2026-12-25 days=44')
+    expect(steps).toContain('ext:end kind=device n=1 ms=N')
+    expect(steps.filter((s) => s.startsWith('prefetch.month'))).toEqual(['prefetch.month month=2027-01 ms=N', 'prefetch.month month=2026-11 ms=N'])
+    expect(steps.at(-1)).toBe('prefetch:end months=2 stopped=false ms=N')
+    resetCalendarTraceForTests()
   })
 
   it('does not read a month again while its cached entry is fresh', async () => {

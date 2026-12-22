@@ -1,4 +1,4 @@
-import React, { memo, useMemo, useCallback, useRef, useState } from 'react'
+import React, { memo, useEffect, useMemo, useCallback, useRef, useState } from 'react'
 import {
   View,
   Text,
@@ -26,6 +26,7 @@ import {
   toHouseholdDate as toHouseholdDateIn,
 } from '../../lib/calendar-layout'
 import { resolveEventColor } from '../../lib/event-colors'
+import { calTrace, monthToken, watchJsStalls } from '../../lib/calendar-trace'
 
 const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 /** Horizontal padding of the grid (8pt each side). */
@@ -171,11 +172,16 @@ function MonthView({
   )
 
   const reduceMotion = useReduceMotion()
+  /** When the last month change was asked for (calendar trace). */
+  const tapAt = useRef(0)
   const navigateMonth = useCallback(
     (delta: number) => {
+      const newDate = new Date(year, month + delta, 1)
+      tapAt.current = calTrace('month.tap', { from: monthToken(year, month), delta, slide: !reduceMotion })
+      watchJsStalls()
       // Reduce Motion: change the month at once instead of sliding the grid.
       if (reduceMotion) {
-        onMonthChange(new Date(year, month + delta, 1))
+        onMonthChange(newDate)
         return
       }
       const direction = delta > 0 ? -containerWidth : containerWidth
@@ -183,16 +189,28 @@ function MonthView({
         toValue: direction,
         duration: 200,
         useNativeDriver: true,
-      }).start(() => {
-        const newDate = new Date(year, month + delta, 1)
-        onMonthChange(newDate)
-        translateX.setValue(0)
+      }).start(({ finished }) => {
+        calTrace('month.slide-end', { finished, sinceTapMs: Date.now() - tapAt.current })
+        // Bring the grid back only once React Native has finished ending the slide. For a native-driven value,
+        // React Native 0.81 calls this callback first and then copies the value the native animation ended at
+        // (one width off screen) back into translateX's JS value (Animation.js, __startAnimationIfNative), then
+        // re-renders the Animated.View. A setValue(0) made here directly was undone by that copy, so the new
+        // month's render handed Fabric the grid one width off screen: the new month flashed in (the native side
+        // was at 0), then the grid went blank until a view switch remounted it. A microtask runs after that copy
+        // and before React renders.
+        queueMicrotask(() => {
+          translateX.setValue(0)
+          onMonthChange(newDate)
+        })
       })
     },
     [year, month, onMonthChange, translateX, containerWidth, reduceMotion]
   )
 
   const swipe = usePeriodSwipe(navigateMonth)
+
+  // The layout passes below, timed for the calendar trace (a memo that did not re-run costs nothing).
+  const layoutStart = Date.now()
 
   /** Events with household-local start/end resolved once. */
   const resolved = useMemo(
@@ -352,6 +370,17 @@ function MonthView({
     }
     return max
   }, [barsByRow])
+  const layoutMs = Date.now() - layoutStart
+
+  // After each commit of the grid (it is memoized, so only when what it draws changed): what it drew and how long the layout took.
+  useEffect(() => {
+    calTrace('month.commit', {
+      month: monthToken(year, month),
+      events: events.length,
+      layoutMs,
+      sinceTapMs: tapAt.current ? Date.now() - tapAt.current : undefined,
+    })
+  })
 
   const barHeight = isLarge ? BAR_HEIGHT_LARGE : BAR_HEIGHT
   const barLaneHeight = barHeight + BAR_GAP

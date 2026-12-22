@@ -30,6 +30,7 @@ import { createIcsProvider, TOO_COMPLEX_MESSAGE } from './ics/provider'
 import { collectEvents, listFromProvider, mergeExternalEvents } from './merge'
 import { EXTERNAL_EVENTS_KEY, POLL_INTERVAL_MS, PREFETCH_GC_TIME_MS, providerEventsKey } from './refresh'
 import type { ExternalEvent, ExternalEventProvider } from './types'
+import { calSpan, dayToken, rangeDays } from '../calendar-trace'
 
 /** iCal subscriptions (Settings, Calendar subscriptions). */
 export const icsProvider = createIcsProvider({
@@ -86,13 +87,18 @@ export async function anyProviderActive(providers: readonly ExternalEventProvide
  * Staleness is set by each caller: the screen's observer always revalidates (staleTime 0),
  * the prefetch skips a month read within the poll interval.
  */
-export function providerEventsQuery(provider: ExternalEventProvider, range: ExternalRange) {
+export function providerEventsQuery(provider: ExternalEventProvider, range: ExternalRange, origin: 'view' | 'prefetch' = 'view') {
   return {
     queryKey: providerEventsKey(range, provider.kind),
     queryFn: async (): Promise<ExternalEvent[]> => {
+      // `origin` labels the read in the calendar trace only; it is not part of the key.
+      const done = calSpan('ext', { kind: provider.kind, origin, from: dayToken(range.start.toISOString()), days: rangeDays(range.start, range.end) })
       try {
-        return await listFromProvider(provider, range)
+        const events = await listFromProvider(provider, range)
+        done({ kind: provider.kind, n: events.length })
+        return events
       } catch (error) {
+        done({ kind: provider.kind, failed: true })
         logError('external-calendar', error, { kind: provider.kind })
         throw error
       }
@@ -126,7 +132,7 @@ export async function prefetchExternalEvents(
   providers: readonly ExternalEventProvider[] = EXTERNAL_PROVIDERS
 ): Promise<void> {
   await Promise.all(providers.map((provider) => queryClient.prefetchQuery({
-    ...providerEventsQuery(provider, range),
+    ...providerEventsQuery(provider, range, 'prefetch'),
     staleTime: POLL_INTERVAL_MS,
   })))
 }

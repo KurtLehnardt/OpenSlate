@@ -12,6 +12,7 @@ import { DEFAULT_BUDGET_MS, expandFeedWithin } from './expand'
 import { routeForIcsEvent } from './key'
 import { parseCalendar, type ParsedCalendar } from './parse'
 import type { IcsFeedCache, IcsSubscription } from './types'
+import { calTrace } from '../../calendar-trace'
 
 export interface IcsProviderDeps {
   /** The household and its time zone (floating times are read in it), and the zone all-day dates are read in (default: the household's); null before onboarding. */
@@ -43,18 +44,23 @@ export function createIcsProvider(deps: IcsProviderDeps): IcsProvider {
   const parse = deps.parse ?? parseCalendar
   const memo = new Map<string, { fetchedAt: string; feed: ParsedCalendar }>()
 
-  /** The parsed copy of an enabled subscription; the body is read and parsed only when the memo does not hold this copy. */
-  const feedOf = async (sub: IcsSubscription, outOfTime: () => boolean): Promise<ParsedCalendar | null> => {
+  /**
+   * The parsed copy of an enabled subscription; the body is read and parsed only when the memo does not hold this copy.
+   * `parseMs` is the parse's duration for the calendar trace, null when the memo held it.
+   */
+  const feedOf = async (sub: IcsSubscription, outOfTime: () => boolean): Promise<{ feed: ParsedCalendar; parseMs: number | null } | null> => {
     if (sub.fetched_at === null) return null
     const hit = memo.get(sub.id)
-    if (hit && hit.fetchedAt === sub.fetched_at) return hit.feed
+    if (hit && hit.fetchedAt === sub.fetched_at) return { feed: hit.feed, parseMs: null }
     // A parse cannot be stopped half way, so none starts once the budget is spent; the next call parses it.
     if (outOfTime()) return null
     const cache = await deps.loadCache(sub.id)
     if (!cache || outOfTime()) return null
+    const parseStart = Date.now()
     const feed = parse(cache.body)
+    const parseMs = Date.now() - parseStart
     memo.set(sub.id, { fetchedAt: cache.fetched_at, feed })
-    return feed
+    return { feed, parseMs }
   }
 
   return {
@@ -75,18 +81,32 @@ export function createIcsProvider(deps: IcsProviderDeps): IcsProvider {
       const began = now()
       const total = deps.budgetMs ?? DEFAULT_BUDGET_MS
       const outOfTime = () => now() - began >= total
+      let feedIndex = -1
       for (const sub of await deps.list(ctx.householdId)) {
         live.add(sub.id)
         if (!sub.enabled) continue
+        feedIndex += 1
         try {
           if (outOfTime()) continue
-          const feed = await feedOf(sub, outOfTime)
-          if (!feed) continue
+          const parsed = await feedOf(sub, outOfTime)
+          if (!parsed) continue
+          const { feed, parseMs } = parsed
+          const expandStart = Date.now()
           const { occurrences, tooComplex } = expandFeedWithin(feed, range, {
             floatingZone: ctx.timezone,
             allDayZone: ctx.allDayZone ?? ctx.timezone,
             budgetMs: Math.max(1, total - (now() - began)),
             now: deps.now,
+          })
+          // Calendar trace: the feed by its position only (never its name or address), the parse (null: memo hit)
+          // and the expansion, both synchronous on the JS thread, and the occurrences found.
+          calTrace('ics.feed', {
+            i: feedIndex,
+            parseMs: parseMs ?? undefined,
+            cached: parseMs === null,
+            expandMs: Date.now() - expandStart,
+            n: occurrences.length,
+            tooComplex,
           })
           if (tooComplex && sub.last_error !== TOO_COMPLEX_MESSAGE) {
             try {
