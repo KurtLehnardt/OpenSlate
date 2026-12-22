@@ -83,6 +83,8 @@ import {
 
 /** Records per atomic batch (4.2): CloudKit takes about 400 per request. */
 export const BATCH_SIZE = 200
+/** The largest atomic group the upload sends (Replace movers that take each other's keys): one CloudKit request. */
+export const MAX_GROUP = 400
 /** A deletion CloudKit refuses for good on this many cycles that sent it pauses the device (8.1 step 3). */
 export const REFUSED_DELETION_CYCLES = 3
 /** Records per page of the zone change feed. */
@@ -108,6 +110,8 @@ export interface SyncEngineOptions {
   emitAll?: () => void
   batchSize?: number
   pageSize?: number
+  /** The largest atomic group a Replace sends (default MAX_GROUP; tests make it small). */
+  maxGroup?: number
   /** The join's busy lock (lib/backup/busy.ts, job 'join'). */
   joinLock?: { tryStart(): boolean; end(): void }
   /** Called after a commit for each row a natural-key collision or fold deleted (tests check that no row is lost). */
@@ -211,6 +215,8 @@ interface UploadRow {
   row: BackupRow
   key: string
   group?: string
+  /** Replace: a mover in a key cycle too large for one batch; it waits for the ordinary push. */
+  wait?: boolean
 }
 
 interface ForeignKeyRef {
@@ -252,6 +258,7 @@ export class SyncEngine {
   private readonly emitAll: () => void
   private readonly batchSize: number
   private readonly pageSize: number
+  private readonly maxGroup: number
   private readonly joinLock: { tryStart(): boolean; end(): void }
   private readonly onFold: (fold: Fold) => void
   private deviceIdCache: string | null = null
@@ -269,6 +276,7 @@ export class SyncEngine {
     this.emitAll = opts.emitAll ?? busEmitAll
     this.batchSize = opts.batchSize ?? BATCH_SIZE
     this.pageSize = opts.pageSize ?? PAGE_SIZE
+    this.maxGroup = opts.maxGroup ?? MAX_GROUP
     this.joinLock = opts.joinLock ?? { tryStart: () => tryStartBackupJob('join'), end: () => endBackupJob('join') }
     this.onFold = opts.onFold ?? (() => undefined)
   }
@@ -581,6 +589,17 @@ export class SyncEngine {
     return out
   }
 
+  /** The change tag of the record's live sync_records entry; undefined when it has none (or a tombstone). */
+  private async liveTag(name: string): Promise<string | null | undefined> {
+    const p = parseRecordName(name)
+    if (!p) return undefined
+    const r = await this.db.get<{ deleted: number; change_tag: string | null }>(
+      'SELECT deleted, change_tag FROM sync_records WHERE table_name = ? AND row_id = ?',
+      [p.table, p.rowId]
+    )
+    return r && r.deleted === 0 ? r.change_tag : undefined
+  }
+
   /** Whether this device knows the record is in the cloud (a live sync_records entry). */
   private async isLive(name: string): Promise<boolean> {
     const p = parseRecordName(name)
@@ -882,11 +901,18 @@ export class SyncEngine {
         // unknownItem on a save: the record was deleted meanwhile, a pulled deletion (8.4). It
         // is pulled, so it arrives with what else changed since: an override a series split
         // moved off a deleted master is moved before the deletion's cascade (8.2 step 5,
-        // #286). A deletion the feed does not carry is applied as it is.
+        // #286). A deletion the feed does not carry is applied as it is, but only to the
+        // version this device had: if the pull brought a newer one (the record was created
+        // again meanwhile, a Replace), that version stands.
+        const before = new Map<string, string | null>()
+        for (const name of res.gone) {
+          const tag = await this.liveTag(name)
+          if (tag !== undefined) before.set(name, tag)
+        }
         const pulled = await this.pull(ctx)
         if (pulled.kind !== 'ok') return { pushed, hadConflicts, ended: pulled }
         const gone: string[] = []
-        for (const name of res.gone) if (await this.isLive(name)) gone.push(name)
+        for (const [name, tag] of before) if ((await this.liveTag(name)) === tag) gone.push(name)
         if (gone.length > 0) await this.applyTx(ctx, { mode: 'conflict', records: [], deletions: gone, dropUpTo: high })
       }
       // Only a save is held back. A deletion never is: its parent's deletion, sent
@@ -1147,7 +1173,7 @@ export class SyncEngine {
           if (i === 0) {
             const table = rows[0].table
             run.prepared.add(table)
-            const stop = await this.sendReplaceDeletions(ctx, await this.lackedFamily(table, zoneRecords), zoneRecords)
+            const stop = await this.sendReplaceDeletions(ctx, await this.lackedFamily(table, zoneRecords), zoneRecords, heartbeat)
             if (stop) return stop
             run.queue.push(...(await this.moverBatches(table, zoneRecords, run)))
             continue
@@ -1161,7 +1187,7 @@ export class SyncEngine {
       }
 
       if (marker0.mode === 'replace' && zoneRecords) {
-        const stop = await this.replaceDeletions(ctx, zoneRecords, marker0.high)
+        const stop = await this.replaceDeletions(ctx, zoneRecords, marker0.high, heartbeat)
         if (stop) return stop
       }
 
@@ -1238,11 +1264,16 @@ export class SyncEngine {
       [...parentsByRow.values()].flat().filter((p) => !zoneRecords?.has(p)),
       run.live
     )
-    for (const { table, row, group } of rows) {
+    for (const { table, row, group, wait } of rows) {
       const name = recordName(table, String(row.id))
       // Sent (or held back, or left waiting) by its table's movers part in this run.
       if (advance && run.handled.has(name)) continue
       const r = zoneRecords?.get(name)
+      if (wait) {
+        waiting.push({ name, table, id: String(row.id), zone: r })
+        drop(name, table)
+        continue
+      }
       let stamp: string
       if (zoneRecords) {
         // Replace overwrites: the stamp outranks the record in the zone (11.2 step 3).
@@ -1489,48 +1520,28 @@ export class SyncEngine {
     }
     if (movers.size === 0) return []
     // A mover depends on the movers whose old key it takes. Strongly connected
-    // components (Tarjan) come out dependencies first.
+    // components come out dependencies first (Tarjan, iterative: a chain of moves
+    // can be as long as the table).
     const deps = (name: string) => {
       const key = movers.get(name)!.key
       return key === null ? [] : (holders.get(key) ?? []).filter((h) => h !== name && movers.has(h))
     }
-    const index = new Map<string, number>()
-    const low = new Map<string, number>()
-    const stack: string[] = []
-    const onStack = new Set<string>()
-    const components: string[][] = []
-    const visit = (v: string) => {
-      index.set(v, index.size)
-      low.set(v, index.get(v)!)
-      stack.push(v)
-      onStack.add(v)
-      for (const w of deps(v)) {
-        if (!index.has(w)) {
-          visit(w)
-          low.set(v, Math.min(low.get(v)!, low.get(w)!))
-        } else if (onStack.has(w)) low.set(v, Math.min(low.get(v)!, index.get(w)!))
-      }
-      if (low.get(v) === index.get(v)) {
-        const component: string[] = []
-        for (let w = stack.pop()!; ; w = stack.pop()!) {
-          onStack.delete(w)
-          component.push(w)
-          if (w === v) break
-        }
-        components.push(component.sort())
-      }
-    }
-    for (const name of movers.keys()) if (!index.has(name)) visit(name)
+    const components = stronglyConnected([...movers.keys()], deps)
     const batches: UploadRow[][] = []
     let current: UploadRow[] = []
     for (const component of components) {
-      if (current.length > 0 && current.length + component.length > this.batchSize) {
+      // Movers that take each other's keys go in one atomic batch, larger than a batch if
+      // need be. A cycle larger than one request cannot: its rows wait like a held-back
+      // row's (the rest of the table's key-holding rows with them), and the ordinary
+      // push sends them later.
+      const wait = component.length > this.maxGroup
+      if (!wait && current.length > 0 && current.length + component.length > this.batchSize) {
         batches.push(current)
         current = []
       }
-      const group = component.length > 1 ? `keys:${component[0]}` : undefined
+      const group = component.length > 1 && !wait ? `keys:${component[0]}` : undefined
       for (const name of component) {
-        current.push({ ...movers.get(name)!.up, ...(group ? { group } : {}) })
+        current.push({ ...movers.get(name)!.up, ...(group ? { group } : {}), ...(wait ? { wait } : {}) })
         run.handled.add(name)
       }
     }
@@ -1538,14 +1549,20 @@ export class SyncEngine {
     return batches
   }
 
-  /** Delete records of the zone (Replace) in atomic batches, in the order given, with tombstones; they leave `zoneRecords`. */
+  /**
+   * Delete records of the zone (Replace) in atomic batches, in the order given,
+   * with tombstones; they leave `zoneRecords`. The upload's heartbeat runs between
+   * batches, so a long run of them does not look like a stopped upload (7.2 step 4).
+   */
   private async sendReplaceDeletions(
     ctx: Ctx,
     names: readonly { name: string; table: string; id: string }[],
-    zoneRecords: Map<string, RemoteRecord>
+    zoneRecords: Map<string, RemoteRecord>,
+    heartbeat: () => Promise<void>
   ): Promise<CycleResult | null> {
     for (let i = 0; i < names.length; i += this.batchSize) {
       const batch = names.slice(i, i + this.batchSize)
+      await heartbeat()
       await this.guard(ctx)
       const res = await this.transport.modifyAtomic(
         ctx.zone,
@@ -1587,7 +1604,12 @@ export class SyncEngine {
    * those with a log entry above the upload's `high` and a live sync_records
    * entry (held back, waiting, or edited during the Replace).
    */
-  private async replaceDeletions(ctx: Ctx, zoneRecords: Map<string, RemoteRecord>, high: number): Promise<CycleResult | null> {
+  private async replaceDeletions(
+    ctx: Ctx,
+    zoneRecords: Map<string, RemoteRecord>,
+    high: number,
+    heartbeat: () => Promise<void>
+  ): Promise<CycleResult | null> {
     const names = await this.lackedRecords(zoneRecords, () => true)
     if (names.length === 0) return null
     const notSentInCloud = new Set(
@@ -1613,7 +1635,8 @@ export class SyncEngine {
     return this.sendReplaceDeletions(
       ctx,
       names.filter((n) => !keep.has(n.table)),
-      zoneRecords
+      zoneRecords,
+      heartbeat
     )
   }
 
@@ -1737,6 +1760,55 @@ export class SyncEngine {
 
 class JoinCancelled extends Error {}
 
+/**
+ * The strongly connected components of a graph (Tarjan's algorithm, iterative),
+ * each sorted, in an order where a component comes after every component it
+ * reaches: following `next` from a node finds what it depends on, which comes first.
+ */
+export function stronglyConnected(nodes: readonly string[], next: (node: string) => readonly string[]): string[][] {
+  const index = new Map<string, number>()
+  const low = new Map<string, number>()
+  const stack: string[] = []
+  const onStack = new Set<string>()
+  const out: string[][] = []
+  for (const root of nodes) {
+    if (index.has(root)) continue
+    const frames: { node: string; edges: readonly string[]; i: number }[] = []
+    const enter = (node: string) => {
+      index.set(node, index.size)
+      low.set(node, index.get(node)!)
+      stack.push(node)
+      onStack.add(node)
+      frames.push({ node, edges: next(node), i: 0 })
+    }
+    enter(root)
+    while (frames.length > 0) {
+      const f = frames[frames.length - 1]
+      if (f.i < f.edges.length) {
+        const w = f.edges[f.i++]
+        if (!index.has(w)) enter(w)
+        else if (onStack.has(w)) low.set(f.node, Math.min(low.get(f.node)!, index.get(w)!))
+        continue
+      }
+      frames.pop()
+      if (frames.length > 0) {
+        const parent = frames[frames.length - 1].node
+        low.set(parent, Math.min(low.get(parent)!, low.get(f.node)!))
+      }
+      if (low.get(f.node) === index.get(f.node)) {
+        const component: string[] = []
+        for (let w = stack.pop()!; ; w = stack.pop()!) {
+          onStack.delete(w)
+          component.push(w)
+          if (w === f.node) break
+        }
+        out.push(component.sort())
+      }
+    }
+  }
+  return out
+}
+
 /** A record written by a build with a newer sync shape than `codec`'s. */
 function isNewerShape(rec: RemoteRecord, codec: SyncCodec): boolean {
   return typeof rec.fields.shape === 'number' && rec.fields.shape > codec.shape
@@ -1747,7 +1819,8 @@ function isNewerShape(rec: RemoteRecord, codec: SyncCodec): boolean {
  * before their exceptions), deletions in reverse order (children first),
  * except that each natural-key table's deletions, with its cascade children's,
  * go just ahead of that table's first save, so another device never receives
- * a key's new holder without the old holder's deletion. Every pending save of
+ * a key's new holder without the old holder's deletion; within such a table,
+ * saves of records already in the cloud go ahead of new rows. Every pending save of
  * an events exception, with its master's when that is pending too, goes ahead
  * of the events deletions sent that early: a series split moves exceptions to
  * a new master and deletes the old one, and the move must not reach another
@@ -1784,8 +1857,14 @@ export function orderForPush<T extends { table: string; id: string; op: BatchOp;
         moved.add(d)
       }
     }
-    for (const s of saves) {
-      if (s.table !== table || sent.has(s)) continue
+    // In a natural-key table, the saves of records already in the cloud (a row moving off its
+    // key) go ahead of new rows (which may take that key), masters still ahead of exceptions:
+    // across a batch boundary another device would otherwise fold the new row with the old
+    // version of the moved one (8.1 step 2).
+    const inCloud = (s: T) => Number(s.op.kind === 'save' && s.op.systemFields !== null)
+    const rest = saves.filter((s) => s.table === table && !sent.has(s))
+    if (NATURAL_KEY_TABLES.has(table)) rest.sort((a, b) => Number(a.child) - Number(b.child) || inCloud(b) - inCloud(a))
+    for (const s of rest) {
       out.push(s)
       sent.add(s)
     }

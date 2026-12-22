@@ -303,19 +303,21 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   }
   const localRow = (table: string, id: string, d: Driver = t) => d.get<BackupRow>(`SELECT * FROM ${q(table)} WHERE id = ?`, [id])
   const rowExists = async (table: string, id: string, d: Driver = t) => !!(await d.get(`SELECT 1 AS x FROM ${q(table)} WHERE id = ?`, [id]))
-  const notNullCache = new Map<string, Set<string>>()
-  const nullable = async (table: string, column: string) => {
-    let c = notNullCache.get(table)
-    if (!c) {
-      c = new Set((await t.all<{ name: string; notnull: number }>(`PRAGMA table_info(${q(table)})`)).filter((x) => x.notnull === 1).map((x) => x.name))
-      notNullCache.set(table, c)
+  /**
+   * Set an override's master on a local row and keep its updated_at (the touch
+   * trigger would replace an unchanged one), in a savepoint: false, and nothing
+   * changed, when SQLite refuses it.
+   */
+  const setMaster = async (id: string, value: string | null, updatedAt: unknown): Promise<boolean> => {
+    try {
+      await t.tx(async (sp) => {
+        await sp.run(`UPDATE events SET recurrence_parent_id = ?, updated_at = '#' WHERE id = ?`, [value, id])
+        await sp.run(`UPDATE events SET updated_at = ? WHERE id = ?`, [updatedAt as SqlValue, id])
+      })
+      return true
+    } catch {
+      return false
     }
-    return !c.has(column)
-  }
-  /** Set one column of a local row and keep its updated_at (the touch trigger would replace an unchanged one). */
-  const setColumn = async (table: string, id: string, column: string, value: SqlValue, updatedAt: unknown) => {
-    await t.run(`UPDATE ${q(table)} SET ${q(column)} = ?, updated_at = '#' WHERE id = ?`, [value, id])
-    await t.run(`UPDATE ${q(table)} SET updated_at = ? WHERE id = ?`, [updatedAt as SqlValue, id])
   }
 
   const quarantineOut = new Map<string, QuarantineEntry>()
@@ -540,48 +542,49 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
     .filter((x): x is { name: string; p: { table: string; rowId: string } } => !!x.p && isSyncTable(x.p.table) && x.p.table !== 'households')
     .sort((a, b) => tableOrder(b.p.table) - tableOrder(a.p.table))
 
-  // A move goes before a deletion's cascade (8.2 step 5, #286). A local row whose
-  // version in this batch, or a newer version waiting in quarantine, references
-  // another row than the local row does through a CASCADE reference that can be
-  // empty, to a row this batch deletes (an override a series split moved to its
-  // new master), takes that version's reference first: the new master when it is
-  // here or the batch writes it, no master otherwise. The cascade then spares the
-  // row and its own children (an override's member rows). `moved` remembers the
-  // column, so a row whose version is not written keeps a reference that holds
-  // and its adjustment is not pushed.
-  const moved = new Map<string, { table: string; id: string; column: string; parentTable: string }>()
-  if (deletions.length > 0) {
+  // A move goes before a deletion's cascade (8.2 step 5, #286). An override
+  // whose version in this batch, or a newer version waiting in quarantine, names
+  // another master than the local row does, while this batch deletes the local
+  // row's master (a series split moved it to a new master), takes that version's
+  // master first: the new master when it is here or the batch writes it, none
+  // otherwise. The cascade then spares the override and its member rows. This is
+  // the only CASCADE reference that moves (a meal's event, an event's member rows
+  // and a list's items never do), so no other reference is touched. `moved` keeps
+  // the overrides moved, so one whose version is not written keeps a master that
+  // holds, and its adjustment is not pushed.
+  const moved = new Set<string>()
+  if (deletions.some((d) => d.p.table === 'events')) {
     const deleting = new Set(deletions.map((d) => d.name))
-    const versions: { name: string; table: string; id: string; local: BackupRow; row: Record<string, unknown> }[] = []
-    for (const w of toWrite.values()) if (w.before) versions.push({ name: w.name, table: w.table, id: w.id, local: w.before, row: w.row })
-    const heldData = new Map<string, string>()
-    for (const e of quarantineAtStart) heldData.set(e.record_name, e.data)
-    for (const e of quarantineOut.values()) heldData.set(e.name, e.data)
-    for (const [name, data] of heldData) {
-      if (toWrite.has(name) || deleting.has(name) || !waiting(name)) continue
+    const versions: { name: string; id: string; local: BackupRow; row: Record<string, unknown> }[] = []
+    for (const w of toWrite.values()) if (w.table === 'events' && w.before) versions.push({ name: w.name, id: w.id, local: w.before, row: w.row })
+    const held = new Map<string, { data: string; shape: number }>()
+    for (const e of quarantineAtStart) held.set(e.record_name, { data: e.data, shape: e.shape })
+    for (const e of quarantineOut.values()) held.set(e.name, { data: e.data, shape: e.shape })
+    for (const [name, h] of held) {
       const p = parseRecordName(name)
-      if (!p || !isSyncTable(p.table)) continue
-      let row: unknown
+      if (p?.table !== 'events' || toWrite.has(name) || deleting.has(name) || !waiting(name)) continue
+      // As this build reads it: the row upgrades of its shape first (8.7).
+      let row: Record<string, unknown>
       try {
-        row = JSON.parse(data)
+        const data: unknown = JSON.parse(h.data)
+        if (!isPlainObject(data) || h.shape > env.codec.shape) continue
+        row = upgradeRow('events', data, h.shape, env.codec)
       } catch {
         continue
       }
-      const local = isPlainObject(row) ? await localRow(p.table, p.rowId) : null
-      if (local) versions.push({ name, table: p.table, id: p.rowId, local, row: row as Record<string, unknown> })
+      const local = await localRow('events', p.rowId)
+      if (local) versions.push({ name, id: p.rowId, local, row })
     }
     for (const v of versions) {
-      for (const fk of await foreignKeys(v.table)) {
-        if (fk.on_delete.toUpperCase() !== 'CASCADE' || !(await nullable(v.table, fk.from))) continue
-        const was = v.local[fk.from]
-        if (was === null || was === undefined || !deleting.has(recordName(fk.table, String(was)))) continue
-        const next = v.row[fk.from]
-        if (next !== null && next !== undefined && String(next) === String(was)) continue
-        const nextName = next === null || next === undefined ? null : recordName(fk.table, String(next))
-        const here = nextName !== null && (toWrite.has(nextName) || (!deleting.has(nextName) && (await rowExists(fk.table, String(next)))))
-        await setColumn(v.table, v.id, fk.from, here ? String(next) : null, v.local.updated_at)
-        moved.set(v.name, { table: v.table, id: v.id, column: fk.from, parentTable: fk.table })
-      }
+      if (!Object.hasOwn(v.row, 'recurrence_parent_id')) continue
+      const was = v.local.recurrence_parent_id
+      if (was === null || was === undefined || !deleting.has(recordName('events', String(was)))) continue
+      const next = v.row.recurrence_parent_id
+      if (next !== null && typeof next !== 'string') continue
+      if (next === String(was)) continue
+      const nextName = next === null ? null : recordName('events', next)
+      const here = nextName !== null && (toWrite.has(nextName) || (!deleting.has(nextName) && (await rowExists('events', next!))))
+      if (await setMaster(v.id, here ? next : null, v.local.updated_at)) moved.add(v.name)
     }
   }
 
@@ -924,13 +927,14 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
   const movedOnly: { table: string; id: string }[] = []
   if (moved.size > 0) {
     const writtenNames = new Set(written.map((w) => w.name))
-    for (const [name, m] of moved) {
+    for (const name of moved) {
       if (writtenNames.has(name) || lost.has(name)) continue
-      const cur = await localRow(m.table, m.id)
+      const id = parseRecordName(name)!.rowId
+      const cur = await localRow('events', id)
       if (!cur) continue
-      const v = cur[m.column]
-      if (v !== null && v !== undefined && !(await rowExists(m.parentTable, String(v)))) await setColumn(m.table, m.id, m.column, null, cur.updated_at)
-      movedOnly.push({ table: m.table, id: m.id })
+      const v = cur.recurrence_parent_id
+      if (v !== null && v !== undefined && !(await rowExists('events', String(v)))) await setMaster(id, null, cur.updated_at)
+      movedOnly.push({ table: 'events', id })
     }
   }
 

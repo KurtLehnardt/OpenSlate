@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { encodeRow, holdBackReason, parseRecordName, readRowRecord, recordName, upgradeRow, utf8Bytes, MAX_ROW_DATA_BYTES } from './codec'
-import { orderForPush } from './engine'
+import { orderForPush, stronglyConnected } from './engine'
 import { decide, keyWinner, localStamp, stickyDeletedAt } from './merge'
 import { addMs, compareStamps, EPOCH_ISO, isStamp, makeStamp, nextStamp, stampTime } from './stamps'
 import { isValidRecordName } from '../db/row-validator'
@@ -138,6 +138,21 @@ describe('the conflict rule', () => {
   })
 })
 
+describe('strongly connected components (the Replace movers order)', () => {
+  it('dependencies first, cycles together, and a long chain without recursion', () => {
+    const graph: Record<string, string[]> = { a: ['b'], b: ['c'], c: ['b'], d: [], e: ['a', 'd'] }
+    expect(stronglyConnected(['e', 'a', 'b', 'c', 'd'], (n) => graph[n] ?? [])).toEqual([['b', 'c'], ['a'], ['d'], ['e']])
+    const n = 50_000
+    const chain = stronglyConnected(['n0'], (x) => {
+      const i = Number(x.slice(1))
+      return i + 1 < n ? [`n${i + 1}`] : []
+    })
+    expect(chain).toHaveLength(n)
+    expect(chain[0]).toEqual([`n${n - 1}`])
+    expect(chain[n - 1]).toEqual(['n0'])
+  })
+})
+
 describe('the push order', () => {
   const save = (table: string, id: string, master: string | null = null) => ({
     table,
@@ -206,6 +221,14 @@ describe('the push order', () => {
       '+meals:m1',
       '+events:plain',
       '+event_members:emO1',
+    ])
+    // In a natural-key table, a record already in the cloud (it may move off its key) goes ahead of new rows.
+    const saved = (table: string, id: string, systemFields: string | null) => ({ table, id, child: false, op: { kind: 'save', name: `${table}:${id}`, fields: {} as never, systemFields } as BatchOp })
+    expect(orderForPush([saved('meals', 'a1', null), saved('meals', 'z1', 'sf'), saved('lists', 'b1', null), saved('lists', 'a9', 'sf')]).map((i) => i.op.name)).toEqual([
+      'lists:a9',
+      'lists:b1',
+      'meals:z1',
+      'meals:a1',
     ])
     // Without an events deletion sent early, nothing moves.
     expect(orderForPush([save('events', 'O1', 'N'), save('events', 'N'), save('events', 'plain'), del('lists', 'l1')]).map((i) => i.op.name)).toEqual([

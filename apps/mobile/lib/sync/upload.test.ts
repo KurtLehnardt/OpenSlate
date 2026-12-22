@@ -378,6 +378,43 @@ describe('Replace iCloud with this device\'s data', () => {
     }
   })
 
+  it('a rotation of dinners larger than one request cannot go as one group: it waits, nothing is folded, and the push sends it after the Replace', async () => {
+    const ck = new FakeCloudKit()
+    const days = ['2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10']
+    const { ipad, phone } = await makePair(ck, {
+      ipad: { engine: { batchSize: 1, maxGroup: 2 } },
+      seed: async (d) => {
+        for (const [i, id] of ['m1', 'm2', 'm3'].entries()) await d.insert('meals', { id, household_id: 'h1', date: days[i], meal_type: 'dinner', title: `Dinner ${id}` })
+      },
+    })
+    await turnOffSync(ipad.db)
+    // Each dinner moves one day on, the last to the first day (through a free day, as the app has to).
+    await ipad.update('meals', 'm3', { date: days[3] })
+    await ipad.update('meals', 'm2', { date: days[2] })
+    await ipad.update('meals', 'm1', { date: days[1] })
+    await ipad.update('meals', 'm3', { date: days[0] })
+    const want = (await ipad.all('meals')).map((m) => [m.id, m.date])
+    expect(await ipad.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
+    ck.onBefore(async (call) => {
+      if (call.method === 'modifyAtomic' && call.user === 'owner') await phone.sync()
+    })
+    expect(await ipad.upload()).toEqual({ kind: 'uploaded' })
+    ck.onBefore(null)
+    // The zone still has the old days; the rotation waits in the log, not held back.
+    expect(Object.entries(ck.rows(zone)).filter(([n]) => n.startsWith('meals:')).map(([n, r]) => [n, (r as { date: string }).date])).toEqual([
+      ['meals:m1', days[0]],
+      ['meals:m2', days[1]],
+      ['meals:m3', days[2]],
+    ])
+    expect(await ipad.kv('sync.heldBack')).toBeNull()
+    ipad.remake({ batchSize: 200 })
+    await syncUntilQuiet([ipad, phone])
+    for (const d of [ipad, phone]) {
+      expect((await d.all('meals')).map((m) => [m.id, m.date]), d.name).toEqual(want)
+      expect(await d.quarantine(), d.name).toEqual([])
+    }
+  })
+
   it('a moved dinner whose save CloudKit refuses, and a new dinner on its old day sorted before it: the new dinner is not sent before the hold is known; it waits with the held one (#285)', async () => {
     for (const [batchSize, itemLimit] of [
       [1, 400],

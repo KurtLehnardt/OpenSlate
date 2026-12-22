@@ -535,6 +535,40 @@ describe('held-back records', () => {
   })
 })
 
+describe('a natural key that moves across a batch boundary', () => {
+  it('a dinner moved to Tuesday and a new one on Monday (sorted first), one record per batch, the iPad syncing in between: both stay', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone } = await makePair(ck, {
+      phone: { engine: { batchSize: 1 } },
+      seed: async (d) => {
+        await d.insert('meals', { id: 'z1', household_id: 'h1', date: '2026-12-07', meal_type: 'dinner', title: 'Tacos' })
+      },
+    })
+    await phone.update('meals', 'z1', { date: '2026-12-08' })
+    await phone.insert('meals', { id: 'a1', household_id: 'h1', date: '2026-12-07', meal_type: 'dinner', title: 'Pizza' })
+    let n = 0
+    ck.onAfter(async (call) => {
+      if (call.method === 'modifyAtomic' && call.user === 'parent2' && ++n === 1) {
+        ck.onAfter(null)
+        expect((await ipad.sync()).kind).toBe('ok')
+      }
+    })
+    const from = ck.calls.length
+    expect((await phone.sync()).kind).toBe('ok')
+    // The record already in the cloud (the move) goes ahead of the new row taking its old day.
+    expect(sentNames(ck, 'parent2', from)).toEqual([['meals:z1'], ['meals:a1']])
+    await syncUntilQuiet([ipad, phone])
+    await syncUntilQuiet([phone, ipad])
+    for (const d of [ipad, phone]) {
+      expect((await d.all('meals')).map((m) => [m.id, m.date]), d.name).toEqual([
+        ['a1', '2026-12-07'],
+        ['z1', '2026-12-08'],
+      ])
+      expect(await d.quarantine(), d.name).toEqual([])
+    }
+  })
+})
+
 describe('natural keys that change hands on one device', () => {
   async function offlineChanges(batchSize: number, fillers: number) {
     const ck = new FakeCloudKit()

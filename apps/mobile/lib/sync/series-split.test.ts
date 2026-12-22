@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest'
 import { createRepos } from '../db/repos'
 import { updateEvent } from '../event-series'
 import { FakeCloudKit } from './testing/fake-cloudkit'
-import { makePair, sentNames, syncUntilQuiet, type SimDevice } from './testing/device'
+import { makePair, putRow, sentNames, syncUntilQuiet, type SimDevice } from './testing/device'
 
 /** A weekly series S with an override O (member m2 on it), on both devices. */
 async function seriesPair(ck: FakeCloudKit, opts: Parameters<typeof makePair>[1] = {}) {
@@ -193,6 +193,66 @@ describe('a save of the old master answered unknownItem (#286)', () => {
     await syncUntilQuiet([ipad, phone])
     await syncUntilQuiet([phone, ipad])
     await expectSplitEverywhere(ck, zone, [ipad, phone])
+  })
+})
+
+describe('a save of the old master answered unknownItem, the record created again before the pull (#286)', () => {
+  it('the stale deletion is not applied over the new version: every device keeps the list and its item', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck)
+    const l1 = (await ipad.get('lists', 'l1'))!
+    const li1 = (await ipad.get('list_items', 'li1'))!
+    await phone.update('lists', 'l1', { name: 'Groceries (phone)' })
+    // While the phone's save is on its way the iPad deletes the list; right after it is
+    // refused, a Replace on another of the owner's devices brings the list back with its item.
+    ck.onBefore(async (call) => {
+      if (call.method !== 'modifyAtomic' || call.user !== 'parent2') return
+      ck.onBefore(null)
+      await ipad.remove('lists', 'l1')
+      expect((await ipad.sync()).kind).toBe('ok')
+    })
+    ck.onAfter(async (call) => {
+      if (call.method !== 'modifyAtomic' || call.user !== 'parent2') return
+      ck.onAfter(null)
+      putRow(ck, zone, 'lists', { ...l1, name: 'Groceries (replace)', updated_at: '2026-12-01T11:00:00.000Z' }, '2026-12-01T11:00:00.000Z|dev-mac')
+      putRow(ck, zone, 'list_items', { ...li1, updated_at: '2026-12-01T11:00:00.000Z' }, '2026-12-01T11:00:00.000Z|dev-mac')
+    })
+    expect((await phone.sync()).kind).toBe('ok')
+    expect(ck.stats.unknownItem).toBe(1)
+    await syncUntilQuiet([phone, ipad])
+    await syncUntilQuiet([ipad, phone])
+    expect(ck.rowNames(zone)).toEqual(expect.arrayContaining(['lists:l1', 'list_items:li1']))
+    for (const d of [ipad, phone]) {
+      expect((await d.get('lists', 'l1'))?.name, d.name).toBe('Groceries (replace)')
+      expect(await d.get('list_items', 'li1'), d.name).not.toBeNull()
+    }
+  })
+})
+
+describe('only an override\'s master moves before a cascade (#286)', () => {
+  it('a pulled event that names another meal, its old meal deleted in the same pull: no reference is touched early, the pull is not wedged', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck, {
+      seed: async (d) => {
+        await d.insert('meals', { id: 'M1', household_id: 'h1', date: '2026-12-07', meal_type: 'dinner', title: 'Tacos' })
+        await d.insert('meals', { id: 'M2', household_id: 'h1', date: '2026-12-08', meal_type: 'dinner', title: 'Pizza' })
+        await d.insert('events', { id: 'E1', household_id: 'h1', title: 'Tacos', start_time: '2026-12-07T18:00:00', meal_id: 'M1' })
+        await d.insert('events', { id: 'E2', household_id: 'h1', title: 'Pizza', start_time: '2026-12-08T18:00:00', meal_id: 'M2' })
+      },
+    })
+    const e1 = (await ipad.get('events', 'E1'))!
+    await ipad.remove('meals', 'M1')
+    expect((await ipad.sync()).kind).toBe('ok')
+    // Another build (or a damaged participant) writes E1 linked to M2, which has an event already.
+    putRow(ck, zone, 'events', { ...e1, meal_id: 'M2', updated_at: '2026-12-01T11:00:00.000Z' }, '2026-12-01T11:00:00.000Z|dev-x')
+    expect((await phone.sync()).kind).toBe('ok')
+    expect((await phone.sync()).kind).toBe('ok')
+    await syncUntilQuiet([phone, ipad])
+    for (const d of [ipad, phone]) {
+      expect((await d.all('events')).filter((e) => e.meal_id === 'M2'), d.name).toHaveLength(1)
+      expect(await d.get('meals', 'M1'), d.name).toBeNull()
+      expect(await d.quarantine(), d.name).toEqual([])
+    }
   })
 })
 
