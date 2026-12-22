@@ -93,8 +93,10 @@ describe('normalizeChain', () => {
     [' smiths ', 'SMITHS'],
     ['Fred', 'FRED'],
     ['A'.repeat(32), 'A'.repeat(32)],
+    ['FRED MEYER', 'FREDMEYER'],
+    ["Pick 'n Save", 'PICKNSAVE'],
   ])('keeps %j as %j', (v, want) => expect(normalizeChain(v)).toBe(want))
-  it.each([undefined, null, 7, {}, '', '  ', "Pick 'n Save", 'FRED MEYER', 'https://evil.test', 'A'.repeat(33)])('drops %j', (v) => {
+  it.each([undefined, null, 7, {}, '', '  ', '!!', '://', 'A'.repeat(33)])('drops %j', (v) => {
     expect(normalizeChain(v)).toBeUndefined()
   })
 })

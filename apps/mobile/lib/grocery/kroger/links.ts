@@ -60,12 +60,13 @@ export function cartLinkForStore(store: { chain?: string } | null | undefined): 
 }
 
 /**
- * A chain name as it may be saved: trimmed, upper case, letters and digits only, 1 to 32 long.
- * Anything else gives undefined (the store is then treated as having no chain).
+ * A chain name as it may be saved: upper case, with anything but letters and digits removed (so
+ * "Fred Meyer" gives FREDMEYER), 1 to 32 long. It only picks a key, so this stays safe. Anything
+ * else gives undefined (the store is then treated as having no chain).
  */
 export function normalizeChain(v: unknown): string | undefined {
   if (typeof v !== 'string') return undefined
-  const c = v.trim().toUpperCase()
+  const c = v.replace(/[^A-Za-z0-9]/g, '').toUpperCase()
   return /^[A-Z0-9]{1,32}$/.test(c) ? c : undefined
 }
 

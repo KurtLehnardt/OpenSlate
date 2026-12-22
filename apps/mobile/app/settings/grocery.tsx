@@ -173,7 +173,7 @@ export default function GrocerySettingsScreen() {
   const choose = (s: KrogerStoreChoice) =>
     guarded('Choose a Kroger store', async () => {
       // Only the id, name and chain are kept; the address was shown for choosing and is dropped.
-      await saveStore(await getDb(), { locationId: s.locationId, name: s.name, chain: s.chain })
+      await saveStore(await getDb(), { locationId: s.locationId, name: s.name, chain: s.chain, chainChecked: true })
       // The ZIP is not kept.
       setZip('')
       setChoices(null)
@@ -293,7 +293,7 @@ export default function GrocerySettingsScreen() {
       <Text style={styles.status} accessibilityLiveRegion="polite">
         {store ? store.name : 'No store chosen.'}
       </Text>
-      {store && !store.chain ? <Text style={styles.hint}>{CHOOSE_STORE_AGAIN_HINT}</Text> : null}
+      {store && !store.chain && !store.chainChecked ? <Text style={styles.hint}>{CHOOSE_STORE_AGAIN_HINT}</Text> : null}
       <Text style={styles.hint}>Enter a ZIP code to see nearby stores. The ZIP code is used for this search only and is not saved.</Text>
       <View style={styles.zipRow}>
         <TextInput

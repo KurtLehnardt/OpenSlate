@@ -29,6 +29,8 @@ export interface KrogerStore {
   name: string
   /** The Locations API `chain` value (e.g. "SMITHS"). Absent on a store saved by an earlier build. */
   chain?: string
+  /** True once Kroger has been asked for the banner (or the store came from Kroger's own list), so it is not asked again. */
+  chainChecked?: boolean
 }
 
 /** A store in a list of search results, with its address shown while the user chooses. Not saved. */

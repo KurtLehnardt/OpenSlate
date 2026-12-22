@@ -54,10 +54,11 @@ describe('store chain', () => {
     ['FRED', 'FRED'],
     ['FREDMEYER', 'FREDMEYER'],
     [' smiths ', 'SMITHS'],
+    ["Pick 'n Save", 'PICKNSAVE'],
   ])('keeps chain %j as %j', (chain, want) => {
     expect(parseStores(loc(chain))[0].chain).toBe(want)
   })
-  it.each([[undefined], [''], ['   '], [7], [null], [{}], [['SMITHS']], ["Pick 'n Save"], ['https://evil.test'], ['A'.repeat(33)]])('leaves out a chain of %j', (chain) => {
+  it.each([[undefined], [''], ['   '], [7], [null], [{}], [['SMITHS']], ['://'], ['A'.repeat(33)]])('leaves out a chain of %j', (chain) => {
     const [store] = parseStores(loc(chain))
     expect(store).toBeDefined()
     expect('chain' in store).toBe(false)

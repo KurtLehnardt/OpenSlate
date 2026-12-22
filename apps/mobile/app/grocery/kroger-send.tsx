@@ -28,7 +28,7 @@ import {
   showSearch,
 } from '../../lib/grocery/kroger/send-state'
 import type { GuardState } from '../../lib/grocery/kroger/send-guard'
-import { backfillStoreChain, getSavedStore } from '../../lib/grocery/kroger/store'
+import { createChainBackfill, getSavedStore } from '../../lib/grocery/kroger/store'
 import type { KrogerStore } from '../../lib/grocery/kroger/client'
 import { logError } from '../../lib/logger'
 import { useAppTheme, MIN_TAP_TARGET, type Palette } from '../../theme'
@@ -52,9 +52,11 @@ export default function KrogerSendScreen() {
 
   const [ready, setReady] = useState<null | { ok: true; store: KrogerStore } | { ok: false; message: string }>(null)
   const cart = cartLinkForStore(ready?.ok ? ready.store : null)
-  // A store saved before the banner was kept has no chain until the lookup below fills it in.
-  const noBanner = ready?.ok === true && !ready.store.chain
-  const chainLookedUp = useRef(new Set<string>())
+  // A store saved before the banner was kept has no chain until the lookup after the Search tap fills it in.
+  const noBanner = ready?.ok === true && !ready.store.chain && !ready.store.chainChecked
+  // The banner lookup: only after a Search tap, once per store, stopped when the screen is left.
+  const backfill = useRef<ReturnType<typeof createChainBackfill> | null>(null)
+  const backfillAbort = useRef<AbortController | null>(null)
   const [modality, setModality] = useState<Modality>('PICKUP')
 
   // The send, search and wipe rules live in the controller (lib/grocery/kroger/send-controller.ts).
@@ -104,13 +106,8 @@ export default function KrogerSendScreen() {
         const d = await getDb()
         const labsOn = await isKrogerLabsOn(d)
         const connected = await isConnected(krogerStorage, krogerProjectApp)
-        let store = await getSavedStore(d)
+        const store = await getSavedStore(d)
         const decision = decideEntry({ labsOn, listType: list?.list_type ?? undefined, connected, storeChosen: store !== null })
-        // A store saved before the banner was kept: ask Kroger for it once per visit (no sign-in needed beyond the app token).
-        if (decision === 'open' && store && !store.chain && !chainLookedUp.current.has(store.locationId)) {
-          chainLookedUp.current.add(store.locationId)
-          store = await backfillStoreChain(d, store, (id) => getKrogerClient().getStore(id), logError)
-        }
         if (!current) return
         if (decision === 'open' && store) setReady({ ok: true, store })
         else if (decision === 'hidden') setReady({ ok: false, message: 'Kroger is not turned on for this list.' })
@@ -121,6 +118,8 @@ export default function KrogerSendScreen() {
       })
       return () => {
         current = false
+        // Leaving the screen stops a banner lookup that is still waiting for Kroger.
+        backfillAbort.current?.abort()
       }
     }, [list?.list_type, listPending, listId])
   )
@@ -132,7 +131,22 @@ export default function KrogerSendScreen() {
   }, [ctl, list, searched, added])
 
   const search = useCallback(() => {
-    if (ready?.ok) void ctl.search(ready.store)
+    if (!ready?.ok) return
+    const store = ready.store
+    void ctl.search(store)
+    // A store saved before the banner was kept: the Search tap already sends Kroger the store id, so ask
+    // for its banner now (once per store, with the sign-in the search uses). It never delays the search.
+    if (!store.chain && !store.chainChecked) {
+      // One controller serves every tap until the screen is left (which aborts it).
+      const abort = backfillAbort.current && !backfillAbort.current.signal.aborted ? backfillAbort.current : new AbortController()
+      backfillAbort.current = abort
+      void (async () => {
+        backfill.current ??= createChainBackfill(await getDb(), (id, signal) => getKrogerClient().getStore(id, signal), logError)
+        const next = await backfill.current.run(store, abort.signal)
+        if (abort.signal.aborted || next === store) return
+        setReady((prev) => (prev?.ok && prev.store.locationId === next.locationId ? { ok: true, store: next } : prev))
+      })().catch((err) => logError('kroger-send', err))
+    }
   }, [ready, ctl])
   const retry = useCallback(
     (itemId: string) => {

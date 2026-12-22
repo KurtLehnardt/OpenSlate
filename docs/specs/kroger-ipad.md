@@ -84,7 +84,7 @@ Each requirement has acceptance criteria. Test files are under apps/mobile and t
 
 ### R4. Credentials and tokens only in SecureStore (issue #92)
 - `SECURE_KEYS` gains the client id, client secret, access token, refresh token and expiry. They use `WHEN_UNLOCKED_THIS_DEVICE_ONLY`, so they are not in iCloud or device backups.
-- Erase all and restore delete them (the existing `clearSecureKeys` loop, proven by a test), and they are not in any OpenSlate backup file or kv key. An iOS device backup includes the app's own data (the database), so the saved store (id and name) can be in one; the credentials and tokens cannot, because they are this-device-only Keychain items.
+- Erase all and restore delete them (the existing `clearSecureKeys` loop, proven by a test), and they are not in any OpenSlate backup file or kv key. An iOS device backup includes the app's own data (the database), so the saved store (id, name and banner) can be in one; the credentials and tokens cannot, because they are this-device-only Keychain items.
 - The store the user picked is a kv key that is not in `BACKUP_KV_KEYS`, so it is not in OpenSlate backup files.
 - Tests: storage.test.ts ("keeps the credentials and tokens only in the Keychain, this device only", "is wiped by clearSecureKeys", "has no Kroger value in the backup key list"). The existing loops over every `SECURE_KEYS` entry in lib/db/kv.test.ts and lib/db/backup.test.ts (restore, erase, and the exported text holding no key name) now cover the five Kroger keys.
 
@@ -149,7 +149,7 @@ Each requirement has acceptance criteria. Test files are under apps/mobile and t
 4. Enter a ZIP, check that stores appear (this verifies the Locations call with the client credentials token), choose one.
 5. Open a shopping list, tap Send to Kroger, check matches show image, size and price with nothing cropped.
 6. Include two items, change a quantity, tap Add 2 to Kroger cart, confirm. Open the cart through the button and see exactly those items.
-6a. Repeat step 6 with a Smith's account and a Smith's store (for example in Utah): the button reads "Open my Smith's cart", opens smithsfoodanddrug.com/cart, and shows the same two items. This is the assumption the banner link rests on (items added through the Cart API appear in the cart on the banner's site) and it has not been checked on a device yet. Also check a store saved before the banner was kept: opening the send screen fills in its banner once.
+6a. Repeat step 6 with a Smith's account and a Smith's store (for example in Utah): the button reads "Open my Smith's cart", opens smithsfoodanddrug.com/cart, and shows the same two items. This is the assumption the banner link rests on (items added through the Cart API appear in the cart on the banner's site) and it has not been checked on a device yet. Also check a store saved before the banner was kept: tapping Search fills in its banner once (and the "choose your store again" hint then goes away).
 7. Disconnect, and check that Settings shows no id, secret or store, and that Send to Kroger asks to connect.
 8. Erase all data, and confirm no Kroger key is left (a fresh install shows an empty Grocery store screen).
 9. VoiceOver pass over the three screens, and the screensaver coming on while a Kroger sheet is up.
