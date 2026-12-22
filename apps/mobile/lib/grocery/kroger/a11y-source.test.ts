@@ -81,7 +81,7 @@ describe('Kroger screens: accessibility and design rules', () => {
   it('the send screen never calls a checkout address and offers the cart page only', () => {
     const src = read('app/grocery/kroger-send.tsx')
     expect(src).not.toMatch(/\/checkout/i)
-    expect(src).toMatch(/KROGER_CART_URL/)
+    expect(src).toMatch(/cartLinkFor/)
   })
 })
 

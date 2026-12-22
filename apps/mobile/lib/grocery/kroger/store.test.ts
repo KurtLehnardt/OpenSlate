@@ -48,8 +48,22 @@ describe('saved store', () => {
   })
   it('drops an address that an earlier build saved, the first time the store is read', async () => {
     await kvSet(db, KV_KEYS.krogerStore, JSON.stringify({ ...store, chain: 'KROGER', addressLine: '2900 W. St. Rt. 22 & 3, Maineville, OH 45039' }))
+    expect(await getSavedStore(db)).toEqual({ ...store, chain: 'KROGER' })
+    expect(JSON.parse((await kvGet(db, KV_KEYS.krogerStore)) ?? '{}')).toEqual({ ...store, chain: 'KROGER' })
+  })
+  it('saves and reads the chain with the store', async () => {
+    await saveStore(db, { locationId: '70100123', name: "Smith's Provo", chain: 'SMITHS' })
+    expect(await getSavedStore(db)).toEqual({ locationId: '70100123', name: "Smith's Provo", chain: 'SMITHS' })
+  })
+  it('reads a store saved without a chain as a store with no chain', async () => {
+    await kvSet(db, KV_KEYS.krogerStore, JSON.stringify(store))
+    const got = await getSavedStore(db)
+    expect(got).toEqual(store)
+    expect(got?.chain).toBeUndefined()
+  })
+  it('ignores a chain value that is not a plain word', async () => {
+    await kvSet(db, KV_KEYS.krogerStore, JSON.stringify({ ...store, chain: 'https://evil.test' }))
     expect(await getSavedStore(db)).toEqual(store)
-    expect(JSON.parse((await kvGet(db, KV_KEYS.krogerStore)) ?? '{}')).toEqual(store)
   })
   it('clears, and reads damaged values as no store', async () => {
     await saveStore(db, store)

@@ -11,7 +11,7 @@ import type { Modality } from '../../lib/grocery/kroger/client'
 import { isConnected } from '../../lib/grocery/kroger/connect'
 import { decideEntry, setupMessage } from '../../lib/grocery/kroger/entry'
 import { isKrogerLabsOn } from '../../lib/grocery/kroger/labs'
-import { KROGER_CART_URL } from '../../lib/grocery/kroger/links'
+import { cartLinkFor, cartStoreNote } from '../../lib/grocery/kroger/links'
 import { choiceMemory } from '../../lib/grocery/kroger/session'
 import { createSendController } from '../../lib/grocery/kroger/send-controller'
 import {
@@ -51,6 +51,7 @@ export default function KrogerSendScreen() {
   const { data: list, isPending: listPending } = useListDetailQuery(listId)
 
   const [ready, setReady] = useState<null | { ok: true; store: KrogerStore } | { ok: false; message: string }>(null)
+  const cart = cartLinkFor(ready?.ok ? ready.store.chain : null)
   const [modality, setModality] = useState<Modality>('PICKUP')
 
   // The send, search and wipe rules live in the controller (lib/grocery/kroger/send-controller.ts).
@@ -176,9 +177,10 @@ export default function KrogerSendScreen() {
             {addedMessage(added)}
           </Text>
           <Text style={styles.panelText}>Nothing has been bought. Open your Kroger cart to review the items and check out.</Text>
-          <TouchableOpacity style={[styles.primary, { backgroundColor: accent }]} onPress={() => void Linking.openURL(KROGER_CART_URL)} accessibilityRole="button" accessibilityLabel="Open my Kroger cart">
+          <TouchableOpacity style={[styles.primary, { backgroundColor: accent }]} onPress={() => void Linking.openURL(cart.url)} accessibilityRole="button" accessibilityLabel="Open my Kroger cart">
             <Text style={styles.primaryText}>Open my Kroger cart</Text>
           </TouchableOpacity>
+          <Text style={styles.panelText}>{cartStoreNote(cart.banner)}</Text>
           <TouchableOpacity style={styles.secondary} onPress={() => router.back()} accessibilityRole="button" accessibilityLabel="Done">
             <Text style={styles.secondaryText}>Done</Text>
           </TouchableOpacity>
@@ -246,9 +248,10 @@ export default function KrogerSendScreen() {
             <Text style={styles.panelTitle} accessibilityRole="alert">
               {UNCERTAIN_MESSAGE}
             </Text>
-            <TouchableOpacity style={[styles.primary, { backgroundColor: accent }]} onPress={() => void Linking.openURL(KROGER_CART_URL)} accessibilityRole="button" accessibilityLabel="Open cart">
+            <TouchableOpacity style={[styles.primary, { backgroundColor: accent }]} onPress={() => void Linking.openURL(cart.url)} accessibilityRole="button" accessibilityLabel="Open cart">
               <Text style={styles.primaryText}>Open cart</Text>
             </TouchableOpacity>
+            <Text style={styles.panelText}>{cartStoreNote(cart.banner)}</Text>
             <TouchableOpacity style={styles.secondary} onPress={ctl.acknowledge} accessibilityRole="button" accessibilityLabel="I checked my Kroger cart">
               <Text style={styles.secondaryText}>I checked my Kroger cart</Text>
             </TouchableOpacity>

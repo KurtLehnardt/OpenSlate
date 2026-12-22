@@ -171,8 +171,8 @@ export default function GrocerySettingsScreen() {
 
   const choose = (s: KrogerStoreChoice) =>
     guarded('Choose a Kroger store', async () => {
-      // Only the id and name are kept; the address was shown for choosing and is dropped.
-      await saveStore(await getDb(), { locationId: s.locationId, name: s.name })
+      // Only the id, name and chain are kept; the address was shown for choosing and is dropped.
+      await saveStore(await getDb(), { locationId: s.locationId, name: s.name, chain: s.chain })
       // The ZIP is not kept.
       setZip('')
       setChoices(null)

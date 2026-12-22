@@ -22,10 +22,12 @@ export const REFRESH_MARGIN_MS = 60_000
 /** The shared token refresh has its own timeout, longer than a normal request, because it cannot be repeated safely. */
 export const REFRESH_TIMEOUT_MS = 30_000
 
-/** The store the app keeps: only its id and name. The address is never saved. */
+/** The store the app keeps: its id, name and banner chain. The address is never saved. */
 export interface KrogerStore {
   locationId: string
   name: string
+  /** The Locations API `chain` value (e.g. "SMITHS"). Absent on a store saved by an earlier build. */
+  chain?: string
 }
 
 /** A store in a list of search results, with its address shown while the user chooses. Not saved. */
@@ -85,7 +87,8 @@ export function parseStores(body: unknown): KrogerStoreChoice[] {
     const parts = [text(a?.addressLine1), text(a?.city), [text(a?.state), text(a?.zipCode)].filter(Boolean).join(' ') || null].filter(
       (p): p is string => p !== null
     )
-    out.push({ locationId, name, addressLine: parts.join(', ') })
+    const chain = text(s.chain)
+    out.push({ locationId, name, ...(chain ? { chain } : {}), addressLine: parts.join(', ') })
   }
   return out
 }
