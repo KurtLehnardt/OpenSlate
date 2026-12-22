@@ -18,10 +18,10 @@ file.
 |---|---|---|---|
 | App Name | 2–30 chars | **26** | `OpenSlate: Family Calendar` |
 | Subtitle | 30 chars | **26** | `Chores, lists & meal plans` |
-| Promotional Text | 170 chars | **156** | see below |
-| Description | 4,000 chars | **3,544** | see below |
-| Keywords | 100 **bytes** | **95** | see below |
-| What's New | 4,000 chars | **330** | see below |
+| Promotional Text | 170 chars | **151** | see below |
+| Description | 4,000 chars | **3,988** | see below |
+| Keywords | 100 **bytes** | **96** | see below |
+| What's New | 4,000 chars | **280** | see below |
 | Copyright | — | — | `2026 OpenSlate` — replace with the legal entity name once one exists |
 
 Promotional text is the **only** field on this list that can be changed without
@@ -41,9 +41,7 @@ Names the three things the app does that the word "calendar" does not cover.
 ### Promotional Text
 
 ```
-One shared family calendar on everyone's phone — plus chores worth stars,
-a shopping list that stays in sync, and next week's dinners, all planned
-together.
+The family calendar, chores that earn stars, shopping lists and a week of meals in one app. Everything stays on your device, with no account to create.
 ```
 
 ### Description
@@ -51,90 +49,70 @@ together.
 ```
 OpenSlate keeps a household on the same page.
 
-One calendar everybody can see, chores that are actually worth something, a
-shopping list for the whole family, and a meal plan for the week ahead. It is
-local first: everything is stored on your device, with no account to create.
+A family calendar you can read at a glance, chores that are actually worth something, shopping lists, and a meal plan for the week ahead. No account to create, nothing to sign in to.
 
-A SHARED FAMILY CALENDAR
-See the week in whichever view fits: month, week, day, or a running agenda.
-Add an event in a few taps, give it to a family member, and it appears in their
-colour. All-day events, events that run past
-midnight, and events from calendars you subscribe to (a school, team or Google Calendar link,
-which the app downloads straight from the address you paste and only reads) all
-show up in the same place.
+A FAMILY CALENDAR
+See the week in whichever view fits: month, week, day, or a running schedule. Add an event in a few taps, give it to a family member, and it shows in their colour. Repeating events, all-day events and events that run past midnight all show up in the same place. Tap a name to see one person's week.
 
 YOUR OWN CALENDARS
-Turn on the iCloud, Google, Outlook or Exchange calendars already set up on your device, give each one to a family member, and add or change events in them from OpenSlate. Calendar data is read and written on this device only. OpenSlate never sends it anywhere, and you choose which calendars it can see.
+Turn on the iCloud, Google, Outlook or Exchange calendars already set up on your device, give each one to a family member, and add or change events in them from OpenSlate. Calendar data is read and written on this device only, and you choose which calendars OpenSlate can see.
+
+SCHOOL AND TEAM CALENDARS
+Paste a school, team or Google Calendar link and its events appear next to yours. The app downloads the calendar straight from the address you paste and only reads it. Got a school letter instead? Import its dates from a photo or a PDF: the text is read on your device, and you check each event before it is added.
 
 CHORES THAT EARN STARS
-Set up the jobs that need doing, decide what each one is worth from one to five
-stars, and assign them — or leave them open to whoever gets there first. Swipe
-to mark one done. Stars land in that person's balance immediately, and every
-completion is kept, so you can see who did what and when.
+Set up the jobs that need doing, decide what each one is worth in stars, and assign them, or leave them open to whoever gets there first. Morning, afternoon and evening routines keep the day in order. Mark a chore done and the stars land in that person's balance straight away. Every completion is kept, so you can see who did what.
 
 REWARDS WORTH SAVING FOR
-Build a list of rewards with a star price on each: screen time, a trip to the
-pool, picking Friday's dinner. Kids can see how close they are and put in a
-request when they can afford it. Grown-ups review requests from the web
-dashboard.
+Build a list of rewards with a star price on each: screen time, a trip to the pool, picking Friday's dinner. Kids can see how close they are and ask for a reward when they have saved enough. A grown-up approves it.
 
 LISTS FOR EVERYTHING
-Groceries, packing, the hardware store. Add items, tick them off as you go and
-clear the list when you are done.
+Groceries, packing, the hardware store. Add items, tick them off as you go, and clear the list when done.
 
 PLAN THE WEEK'S MEALS
-A simple grid — seven days, four meal slots. Drop in a saved recipe or just
-type what you're making. Add a recipe's ingredients straight to a shopping
-list. Short on ideas? Describe what you have and what you feel like, and
-OpenSlate will write a recipe for it.
+Seven days, four meal slots. Drop in a saved recipe or type what you are making, and add a recipe's ingredients straight to a shopping list. Save recipes by typing them, pasting the text, importing them from a web page, or taking a photo of a recipe card, which is read on your device. Keep track of what is in the pantry too.
+
+AT HOME ON THE KITCHEN COUNTER
+Leave OpenSlate open where everyone can see it. When nobody is using it, a screensaver shows the time and your family photos, and sleep mode dims it overnight.
 
 BUILT FOR A HOUSEHOLD
-Add the family, give each person a colour and a role. Admins can lock the
-settings behind a PIN. There is no OpenSlate account to create.
+Add the family, give each person a colour and a role, and pick a colour theme. Set a PIN to keep settings and reward approvals for grown-ups. Reminders are scheduled on the device itself.
 
 LOCAL FIRST, WORKS OFFLINE
-Everything is stored on your iPad or iPhone, so OpenSlate works with no signal
-at all. Your data is not uploaded anywhere. Back it up to a file whenever you
-like, and restore it from that file.
-
-A COMPANION TO THE OPENSLATE WALL DISPLAY
-OpenSlate also runs on a screen in the kitchen, showing the same calendar,
-chores, and lists to the whole house. This app is how everyone keeps it up to
-date from wherever they are. The wall display, external calendar sync, photos,
-and grocery ordering are set up from the OpenSlate web dashboard.
-
-LABS (OPTIONAL, OFF BY DEFAULT)
-Kroger grocery cart: sign in with your Kroger account or connect your own Kroger
-developer app, search Kroger for the items on a shopping list, pick the products
-you want, and add them to your Kroger cart. When you tap Search, the item names
-on the list and your chosen store are sent from your device to Kroger. If you
-choose Sign in with Kroger, the one-time sign-in code and renewal token pass
-through the OpenSlate token server, which stores neither (its host may log your
-IP address); your list items still go straight to Kroger. Your Kroger sign-in
-details stay on your device, in the iOS Keychain. OpenSlate never checks out for
-you.
+Everything is stored on your device, so OpenSlate works with no signal. Your data is not uploaded anywhere. Back it up to a file whenever you like, and restore it from that file.
 
 WEATHER (OPTIONAL, OFF BY DEFAULT)
-Weather: turn it on in Settings, choose your town, and see today's forecast on
-the Calendar, with a 7 day forecast one tap away. With Weather on, a rounded location
-(about 1 km, for the town you chose, never your device's location) is
-sent from your device to Open-Meteo, a free weather service with no account.
-Nothing goes through OpenSlate. Weather data by Open-Meteo.com (CC BY 4.0).
+Turn it on in Settings, choose your town, and see today's forecast on the Calendar, with 7 days one tap away. With Weather on, a rounded location (about 1 km, for the town you chose, never your device's location) is sent from your device to Open-Meteo, a free weather service with no account. Nothing goes through OpenSlate. Weather data by Open-Meteo.com (CC BY 4.0).
+
+LABS (OPTIONAL, OFF BY DEFAULT)
+Kroger grocery cart: sign in with your Kroger account or connect your own Kroger developer app, search Kroger for the items on a shopping list, pick the products you want, and add them to your Kroger cart. When you tap Search, the item names on the list and your chosen store are sent from your device to Kroger. With Sign in with Kroger, the one-time sign-in code and renewal token pass through the OpenSlate token server, which stores neither (its host may log your IP address). Your Kroger sign-in details stay in the iOS Keychain. OpenSlate never checks out for you.
 
 OpenSlate is free to use.
 
 Privacy policy: https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md
-Terms of service: https://skylite.app/terms
 ```
+
+> **Copy rule (#296).** Describe only what the shipped build does. Household
+> sync (`docs/specs/household-sync.md`) is not shipped and is off, so the copy
+> does not say the calendar or lists are shared across family members' devices,
+> and there is no web dashboard to point to. When sync ships, add a sync
+> section back and update the promotional text, which can change without a
+> new build.
+>
+> **No Terms of service line.** `https://skylite.app/terms` did not resolve when
+> checked on 2026-12-22, and a dead link in the description invites a
+> Guideline 2.1 rejection. Without a custom licence agreement, Apple's standard
+> EULA applies, which is fine for a free app with no accounts. Add the line
+> back only once the page exists.
 
 ### Keywords
 
-Comma-separated, **no spaces** — every space costs a byte against the 100-byte
+Comma-separated, **no spaces**: every space costs a byte against the 100-byte
 budget. Terms already in the name or subtitle are omitted because Apple indexes
 those fields too.
 
 ```
-chores,household,kids,stars,allowance,routine,todo,shared,organizer,planner,grocery,tasks,chart
+chores,household,kids,stars,allowance,routine,todo,recipes,organizer,planner,grocery,tasks,chart
 ```
 
 ### What's New (version 1.0.0)
@@ -142,17 +120,17 @@ chores,household,kids,stars,allowance,routine,todo,shared,organizer,planner,groc
 ```
 First release.
 
-OpenSlate brings the family calendar to your phone: month, week, day and agenda
-views, chores that earn stars, a rewards list to spend them on, shopping
-lists and a weekly meal planner. Everything is stored on your device, so it
-works offline, and there is no account to create.
+OpenSlate is a family calendar with month, week, day and schedule views,
+chores that earn stars, a rewards list to spend them on, shopping lists and a
+weekly meal planner. Everything is stored on your device, so it works offline,
+and there is no account to create.
 ```
 
 ---
 
 ## Categories
 
-Apple has **no** Parenting, Family, or House & Home category — that list is
+Apple has **no** Parenting, Family, or House & Home category; that list is
 Play's. The full iOS list is at
 [developer.apple.com/app-store/categories](https://developer.apple.com/app-store/categories/).
 
@@ -161,10 +139,11 @@ Play's. The full iOS list is at
 | Primary | **Productivity** | Where Cozi, FamilyWall, and the rest of this category sit. |
 | Secondary | **Lifestyle** | Broader household/family discovery. |
 
-**Do not choose the Kids category.** It triggers Guidelines 1.3 and 5.1.4 —
-no third-party analytics, no behavioural advertising, parental gates on every
-external link, and a much harsher review. OpenSlate is used *by* families; it is
-not a children's app in Apple's sense.
+**Do not choose the Kids category** (and choose "Not Applicable", not "Made
+for Kids", at the end of the age rating questionnaire). Kids triggers
+Guidelines 1.3 and 5.1.4: parental gates on every external link and a much
+harsher review, and the choice cannot be undone after approval. OpenSlate is
+used *by* families; it is not a children's app in Apple's sense.
 
 Subcategories exist only for Games and Stickers, so there is nothing further to
 pick.
@@ -175,13 +154,12 @@ pick.
 
 | Field | Required? | Value |
 |---|---|---|
-| Privacy Policy URL | **Mandatory** (Guideline 5.1.1(i)) | `https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md` |
-| Support URL | **Mandatory** — "must lead to actual contact information" | `https://github.com/KurtLehnardt/OpenSlate/issues` (GitHub issues; the app's Report an issue opens a prefilled issue here) |
-| Marketing URL | Optional | `https://skylite.app` |
+| Privacy Policy URL | **Mandatory** (Guideline 5.1.1(i)) | `https://github.com/KurtLehnardt/OpenSlate/blob/main/PRIVACY.md` (resolved, HTTP 200, on 2026-12-22) |
+| Support URL | **Mandatory**: "must lead to actual contact information" | `https://github.com/KurtLehnardt/OpenSlate/issues` (GitHub issues; the app's Report an issue opens a prefilled issue here) |
+| Marketing URL | Optional | Leave blank. `https://skylite.app` did not resolve on 2026-12-22. |
 
-All three must resolve over HTTPS before submission. Apple lists broken links
-and empty websites among its most common rejection causes, and Guideline 2.1
-requires placeholder content to be "scrubbed before submission".
+All URLs entered must resolve over HTTPS before submission. Apple lists broken
+links and empty websites among its most common rejection causes.
 
 The privacy policy must also be reachable **inside** the app. It already is:
 `app/settings/about.tsx` opens the same URL (`PRIVACY_URL` in `lib/constants.ts`).
@@ -194,86 +172,86 @@ The repository must be public for it to resolve.
 Apple replaced the old bands on **24 July 2025**: the tiers are now **4+, 9+,
 13+, 16+, 18+**; 12+ and 17+ are gone
 ([Apple Developer News](https://developer.apple.com/news/?id=ks775ehf)).
+Definitions are from
+[Age ratings values and definitions](https://developer.apple.com/help/app-store-connect/reference/app-information/age-ratings-values-and-definitions/),
+checked on 2026-12-22.
 
-Answers below are derived from the mobile source. Where the honest answer
-depends on a product decision rather than on code, that is called out.
+### Unrestricted Web Access: No (decision #216)
+
+Apple's definition: "Users can navigate to any webpage within the app or freely
+browse the web. *May include: embedded browser functionality or browser app.*"
+It puts an app in the **16+** tier on its own.
+
+Earlier builds opened a recipe's source link (any address a user typed or
+imported) and the Report an issue page in an in-app browser
+(SFSafariViewController through `expo-web-browser` `openBrowserAsync`). That
+is browsing "within the app", so the honest answer was Yes and the rating 16+.
+
+Since #216 every web link opens **outside** the app with `Linking.openURL`
+(Safari or the user's default browser): the recipe source link
+(`lib/open-source-url.ts`), Report an issue (`lib/open-issue.ts`), the privacy
+policy, the Kroger cart page, the Kroger developer site, the weather credit
+links and the App Store link. `lib/no-in-app-browser.test.ts` fails if an
+in-app browser or a web view comes back. The remaining web surfaces are not
+browsing:
+
+- **Kroger sign-in** (Labs, off by default, behind the PIN when one is set)
+  uses `WebBrowser.openAuthSessionAsync`, the system sign-in sheet
+  (ASWebAuthenticationSession), for Kroger's own sign-in page. It closes when
+  sign-in finishes and has no address bar.
+- **Recipe import from a web page** and **calendar subscriptions** download
+  one address the user typed, read it as data on the device and show no web
+  page.
+- **Pinterest links** are recognised from the text and never fetched; the app
+  tells the user to find the original recipe site in Pinterest instead.
+
+If a build ever brings back an in-app browser, the answer becomes Yes and the
+rating 16+.
 
 ### In-App Controls
 | Question | Answer | Basis |
 |---|---|---|
-| Parental Controls | **Yes** | `components/ParentalLock.tsx` gates admin actions behind a household PIN. See the caveat below. |
+| Parental Controls | **Yes** | The optional Security PIN (Settings > Security & data > Security PIN, also offered during setup) is set on the device and gates admin settings, Labs, reward approvals and marking chores done for someone else (`lib/pin-guard.ts`, `components/ParentalLock.tsx`). It is off until an adult sets one. "No" is also defensible, because the PIN restricts settings rather than content. Neither answer raises the rating. |
 | Age Assurance | **No** | No age verification of any kind. |
 
-> **Caveat on "Parental Controls".** On mobile the PIN can only be *verified*,
-> not *set* — setting it is a web-dashboard action — and
-> `verify_parental_pin` returns `true` when a household has no PIN configured,
-> so on a household that never set one the dialog opens for anyone. Answering
-> "Yes" is defensible because the control exists and is enforced server-side,
-> but if an App Review tester taps into settings on a fresh household and walks
-> straight through the "lock", expect a question. Fixing the mobile-side PIN
-> setup before submission is the cleaner answer.
-
 ### Capabilities
-
-> **Unrestricted Web Access is Yes since the recipe source link (#148).**
-> Apple treats an app that can open arbitrary web pages as giving unrestricted
-> web access, and this answer raises the age rating it computes. Check the
-> rating shown after the questionnaire before submitting. If a lower rating is
-> needed, the source link would have to open in the system browser
-> (`Linking.openURL`, outside the app) instead of the in-app browser.
 | Question | Answer | Basis |
 |---|---|---|
-| Unrestricted Web Access | **Yes** | A recipe's source link is any `http://` or `https://` address the user typed or imported (`recipes.source_url`). Tapping it on the recipe screen opens that address with `expo-web-browser` `openBrowserAsync` (SFSafariViewController, `lib/open-source-url.ts`), where the user can follow links to any site. Report an issue also opens GitHub in the same in-app browser. The app has no filter or allow-list for these pages. See the note below on the age rating. |
-| User-Generated Content | **Yes** | Event titles and descriptions, task titles, list items, recipes, reward names, and member names are all free text typed by users. |
-| **Social Media** | **No** — but see below | There is no feed, no profiles, no following, no comments, no cross-household visibility. Content is visible only to members of one household, all invited by an admin. |
-| Social Media Disabled for Users Under 13 | n/a | Only asked if the Social Media answer is Yes. |
-| Messaging and Chat | **No** | There is no chat feature and no messages table anywhere in the schema. |
+| Unrestricted Web Access | **No** | See the section above. |
+| User-Generated Content | **No** | Apple's definition is "the broad distribution of content created by users". Everything users type stays on the one device (and in backup files the user shares by hand); nothing is published or shown to anyone outside the device. Household sync is not shipped. Revisit when it ships: even then the content is shared only inside one household. |
+| Social Media | **No** | No feed, no profiles, no following, no comments, no distribution to other users. This question has been compulsory since September 2026 ([Apple Developer News](https://developer.apple.com/news/?id=tlur8uvi)). |
+| Messaging and Chat | **No** | No chat or messaging feature. |
+| Shared Location | **No** | The app does not use the device's location. Weather uses a town the user types, rounded to about 1 km, and sends it only to Open-Meteo. |
 | Advertising | **No** | No ad SDK, no ad inventory, no sponsored content. |
 
-> **The Social Media question is new and is now compulsory.** Apple added it in
-> June 2026, and as of **September 2026 it must be answered for new
-> submissions, updates, and notarization**
-> ([Apple Developer News](https://developer.apple.com/news/?id=tlur8uvi)).
-> Declaring it adds a Social Media content descriptor to the product page.
-> "No" is the right answer for a closed, invite-only household, but be ready
-> to explain the household-invite model if asked.
+### Mature Themes / Medical or Wellness / Sexuality or Nudity / Violence / Chance-Based Activities
+All **None** or **No**. The app ships no editorial content of any kind: every
+word on screen is either interface text or something a household member
+typed. There is no AI or generative feature. Stars and rewards are a chore
+chart, not a contest, gambling or loot box: nothing is random and nothing is
+bought.
 
-### Mature Themes / Sexuality / Violence / Chance-Based Activities
-All **No**. The app ships no editorial content of any kind — every word on
-screen is either UI chrome or something a household member typed.
-
-There is one AI surface: `app/recipe/generate.tsx` sends a cuisine, dietary
-restrictions, ingredients, and a serving count to a Supabase edge function
-which calls Anthropic, and displays the returned recipe. It is constrained to
-recipes and is not a general-purpose chat. It is still worth mentioning in the
-App Review notes, because reviewers increasingly ask about generative features.
+### Age Categories and Override
+**Not Applicable.** Do not choose Made for Kids (it cannot be undone after
+approval) and do not override.
 
 ### Expected rating
 
-**4+**, with a User-Generated Content declaration. UGC is the one thing that
-could push it higher, and for a household-scoped, invite-only app it normally
-does not.
-
-You may raise the rating manually above Apple's computed value if you want a
-higher stated minimum age; you cannot lower it.
+**4+.** Check the calculated rating shown under Additional Information before
+saving. If it is higher than 4+, one of the answers above was entered
+differently.
 
 ---
 
 ## App Review Information (the reviewer-facing form, not the public listing)
 
-This is where Apple's single largest rejection bucket lives — over 40% of
-unresolved issues are Guideline 2.1 App Completeness, and "missing demo
-account" is a named cause. Fill in **all** of it:
+Paste from [`review-notes.md`](./review-notes.md). In short:
 
-- **Sign-in required:** Yes.
-- **Demo account:** create a real account on the production Supabase project,
-  seeded with a household that has several members, a handful of events across
-  the current week, four or five chores with completions, two rewards, a
-  populated shopping list, and a meal plan. An empty account looks like a
-  broken app.
-- **Notes:** explain (a) that OpenSlate also runs as a web wall display and that
-  calendar sync, photos, and grocery ordering are configured there, not in the
-  app; (b) that the AI recipe generator calls Anthropic's API with the
-  parameters the user selects; (c) that account deletion is under
-  More → Delete Account and is permanent.
-- **Contact:** a phone number and email that a human answers.
+- **Sign-in required:** No. There is no OpenSlate account, so leave the demo
+  account fields empty.
+- **Notes:** the text in `review-notes.md` (what the app does, how to reach
+  each feature, that Weather and Kroger Labs are off by default, and that
+  the Kroger feature needs the reviewer's own Kroger account and can be
+  skipped).
+- **Contact:** a phone number and email that a human answers. These are
+  private to Apple; do not put them in this repository.

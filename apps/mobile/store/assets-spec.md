@@ -122,41 +122,69 @@ scale the proportions: on a 1024 px canvas the safe zone is the **centre
 
 ## 3. Screenshots
 
-### You cannot take these yet, and faking them is a rejection
+### How to take them (no tool needed)
 
-The Supabase project has been deleted. With no backend the app cannot sign in,
-so every screen renders either a login form, a spinner, or an empty state.
-Screenshots of empty states fail Guideline 2.3.3 — *"Screenshots should show
-the app in use, and not merely the title art, login page, or splash screen"* —
-and mocked-up screenshots that do not match the shipping UI fail 2.3.1
-("inaccurate screenshots" is on Apple's published common-rejections list).
+The app is local first and needs no backend or account, so screenshots can be
+taken today from a simulator or a device, once a realistic household has been
+entered. There is no screenshot script in the repository (checked
+2026-12-22: nothing in `scripts/` or in either `package.json`), and the
+simulator's own commands are enough:
 
-**Order of operations: restore a backend → seed a realistic demo household →
-run the app on a device or simulator of the right size → capture.** The same
-seeded household serves as the App Review demo account.
+1. Run a development build in the iOS simulator (`npx expo run:ios` from
+   `apps/mobile`, or the `development` EAS profile, which builds for the
+   simulator). Expo Go is not enough: the app has its own native modules.
+   Use these simulators, which produce the exact sizes
+   below: **iPad Pro 13-inch (M5 or M4)**, **iPhone 17 Pro Max** (6.9")
+   and **iPhone 17 Pro** (6.3").
+2. Enter a demo household once (#258, contributor item 1, would automate
+   this): four or five members with different colours and invented names,
+   about a dozen events this week (school run, practice, dentist, a birthday),
+   chores with some done, a few rewards and a star balance, a half-ticked
+   shopping list, a filled meal week with two or three recipes. Never use a
+   real person's name, email address or photo.
+3. Copy it to the other simulators instead of retyping it: More > Security &
+   data > Backup & Restore > Back up now, save to Files, drag the `.json` file
+   onto the next simulator's Files app, then Restore from backup.
+4. Give every capture the same clean status bar, then capture:
+
+   ```bash
+   xcrun simctl status_bar booted override --time 9:41 --dataNetwork wifi \
+     --wifiBars 3 --cellularBars 4 --batteryState charged --batteryLevel 100
+   xcrun simctl io booted screenshot ~/Desktop/openslate-01-calendar.png
+   ```
+
+5. Check there is no alpha channel before uploading (Apple rejects it):
+   `sips -g hasAlpha ~/Desktop/openslate-*.png` must print `hasAlpha: no`;
+   if not, `sips -s format jpeg in.png --out out.jpg`.
+
+Screenshots of empty states fail Guideline 2.3.3 (*"Screenshots should show
+the app in use, and not merely the title art, login page, or splash
+screen"*), and screenshots that do not match the shipping build fail 2.3.1.
 
 ### Apple — required sizes
 
-Apple has consolidated this. Supply the top tier and Apple scales it down:
-*"If your app's user interface is the same across multiple device sizes and
-localizations, provide only the highest resolution screenshots required."*
+From [Screenshot specifications](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/),
+checked 2026-12-22. Apple's "Required device sizes" section says: *"iPhone: At
+least one screenshot for iPhone with Dynamic Island (medium display). iPad (if
+your app supports iPadOS): At least one screenshot for iPad 13-inch
+display."* Apple scales a set down to the smaller sizes when the layout is
+the same, but the scaling chain on that page is not a clean "largest wins", so
+supply all three sets below. It is one extra simulator run.
 
-| Size | Required? | Accepted portrait dimensions |
-|---|---|---|
-| **6.9″ iPhone** | The one to supply | **1290×2796**, 1320×2868, or 1260×2736 |
-| 6.5″ iPhone | Required *only* if you do not supply 6.9″ | 1284×2778 or 1242×2688 |
-| **13″ iPad** | **Required, because `supportsTablet: true`** | **2064×2752** or 2048×2732 |
-| 12.9″ iPad, 11″ iPad, 6.3″/6.1″/5.5″/4.7″ iPhone | Optional — auto-scaled | — |
+| Set | Apple's name | Required? | Portrait size to supply | Simulator |
+|---|---|---|---|---|
+| **13" iPad** | iPad 13-inch display | **Required**: the app runs on iPad (`supportsTablet: true`) | **2064×2752** (2048×2732 also accepted) | iPad Pro 13-inch (M5 or M4) |
+| **6.9" iPhone** | iPhone with Dynamic Island (large display) | Recommended: the largest iPhone set, and the one 6.5" falls back to | **1320×2868** (1290×2796 and 1260×2736 also accepted) | iPhone 17 Pro Max |
+| **6.3" iPhone** | iPhone with Dynamic Island (medium display) | **Required** by the current page | **1206×2622** (1179×2556 also accepted) | iPhone 17 Pro |
+| 6.5" iPhone | iPhone with Face ID (large display) | Only if 6.9" is not supplied | — | — |
+| iPhone Duo | iPhone Duo | Not yet. Apple: required "starting in April 2027" for apps built with the iOS 27.1 SDK or later (see #272) | — | — |
 
 - **1 to 10 per size**, per localisation. Landscape is the same numbers
-  transposed.
+  transposed. The iPad set can be landscape (the app supports both
+  orientations, and the calendar reads best wide); keep one orientation within
+  a set.
 - **No alpha channel and no transparency.** `.png`, `.jpg`, or `.jpeg`.
-- **The iPad obligation is a choice you can revisit.** `app.config.ts` sets
-  `ios.supportsTablet: true`. Leaving it true means producing and maintaining a
-  second complete screenshot set, and it means App Review will test the app on
-  an iPad — where several of these screens have never been looked at. Setting
-  it to `false` removes both burdens for v1. That is a product decision, not a
-  technical one.
+- App Review tests on iPad too, because the app supports it.
 
 ### Apple — app preview video
 
@@ -190,15 +218,22 @@ strongest and the most self-explanatory.
 |---|---|---|---|
 | 1 | **Calendar — month view**, a busy week, several members' colours visible | `app/(tabs)/calendar/index.tsx` | The single frame that says what the product is. Seed real-looking family events: school pickup, football practice, dentist. |
 | 2 | **Tasks list** with a mix of done and not-done, star values showing | `app/(tabs)/tasks/index.tsx` | The differentiator. Shows the chores-earn-stars idea without needing a caption. |
-| 3 | **Rewards** with per-member star balances and a couple of rewards | `app/rewards/index.tsx` | Closes the loop the previous frame opens. |
+| 3 | **Rewards** (the Rewards segment of the Tasks tab) with star balances and a couple of rewards | `components/rewards/RewardsView.tsx` | Closes the loop the previous frame opens. |
 | 4 | **Calendar — week or day view** with overlapping events | `components/calendar/WeekView.tsx` / `DayView.tsx` | Demonstrates that there is more than one view. |
 | 5 | **A shopping list** mid-shop, some items ticked | `app/list/[id].tsx` | Everyday utility; broadens the appeal past families with young children. |
 | 6 | **Meal planner** week grid, most slots filled | `app/(tabs)/meals/index.tsx` | The fourth pillar of the description. |
 | 7 | **Task detail** with completion history | `app/task/[id].tsx` | Depth — shows the app is not a to-do skin. |
 | 8 | *(Play only, 8-slot budget)* **Household members** with colours and roles | `app/settings/household.tsx` | Sells the multi-user idea. |
 
-Do **not** screenshot: the login screen, the onboarding chooser, any empty
-state, the About screen, or anything showing a real person's email address.
+Optional extra frames: the Calendar with the Weather strip on (only if Weather
+is on in the shot, with the Open-Meteo credit visible on its screen), and the
+screensaver with a photo album on the iPad.
+
+Do **not** screenshot: setup (onboarding), any empty state, the About screen,
+Labs or the Kroger screens (an experimental, off-by-default feature with a
+third-party brand), or anything showing a real person's name, email address
+or photo. Nothing in a screenshot may suggest the calendar is shared across
+family members' devices: household sync is not shipped (#296).
 
 ### Caption overlays
 
