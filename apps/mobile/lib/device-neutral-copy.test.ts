@@ -8,12 +8,16 @@ import { describe, expect, it } from 'vitest'
  * This scans string literals, template text and JSX text (never comments) for the word iPad.
  */
 const ROOT = join(__dirname, '..')
-const DIRS = ['app', 'components', 'lib']
-const WORD = /\biPad\b/
-// Strings that really are the device name: the bug-report label for an iPad (shown only when Platform.isPad).
-// Strings that name both devices (the iOS-only notices shown on Android and web) are accurate and allowed.
-const BOTH = /\biPad (and|or) iPhone\b/
-const ALLOWED = new Set(['app/settings/report-issue.tsx'])
+const DIRS = ['app', 'components', 'lib', 'hooks', 'contexts', 'modules']
+const FILES = ['app.config.ts']
+const WORD = /\biPad(OS)?\b/
+// Text that names both devices (the iOS-only notices shown on Android and web) is accurate; it is removed before the check.
+const BOTH = /\biPad (and|or) iPhone\b/g
+// The only literals that really are a device or OS name, matched exactly.
+const ALLOWED: Record<string, readonly string[]> = {
+  'app/settings/report-issue.tsx': ['iPad'], // bug-report label, shown only when Platform.isPad
+  'lib/report-issue.ts': ['iOS/iPadOS'], // diagnostics OS label
+}
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir, { recursive: true })
@@ -36,9 +40,10 @@ function offenders(file: string): string[] {
       ts.isTemplateTail(node) ||
       ts.isJsxText(node)
     ) {
-      if (WORD.test(node.text) && !BOTH.test(node.text)) {
+      const rel = relative(ROOT, file)
+      if (WORD.test(node.text.replace(BOTH, '')) && !ALLOWED[rel]?.includes(node.text)) {
         const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf))
-        found.push(`${relative(ROOT, file)}:${line + 1}: ${node.text.trim().slice(0, 80)}`)
+        found.push(`${rel}:${line + 1}: ${node.text.trim().slice(0, 80)}`)
       }
     }
     ts.forEachChild(node, visit)
@@ -49,7 +54,7 @@ function offenders(file: string): string[] {
 
 describe('device-neutral copy', () => {
   it('has no string literal that names iPad outside the allow-list', () => {
-    const files = DIRS.flatMap((d) => sourceFiles(join(ROOT, d))).filter((f) => !ALLOWED.has(relative(ROOT, f)))
+    const files = [...DIRS.flatMap((d) => sourceFiles(join(ROOT, d))), ...FILES.map((f) => join(ROOT, f))]
     expect(files.length).toBeGreaterThan(100)
     expect(files.flatMap(offenders)).toEqual([])
   })

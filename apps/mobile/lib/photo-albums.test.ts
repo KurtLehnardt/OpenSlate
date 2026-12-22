@@ -60,6 +60,7 @@ describe('planAlbumDelete', () => {
     expect(p.choices.find((c) => c.key === 'delete')).toMatchObject({ destructive: true, label: expect.stringContaining('12 photos') })
     expect(p.choices.find((c) => c.key === 'keep')?.destructive).toBeFalsy()
     expect(p.message).toContain('All photos')
+    expect(p.message).toContain('does not touch your Photos library or iCloud Photos')
     expect(p.message).toContain('cannot be recovered from a backup')
   })
   it('says 1 photo in the singular', () => {
