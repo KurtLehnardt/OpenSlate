@@ -78,6 +78,13 @@ describe('core name search term', () => {
     ['Milk', 'Milk'],
     ['whole milk', 'whole milk'],
     ['123', '123'],
+    ['1 can V8', '1 can V8'],
+    ['2 liter Coke', '2 liter Coke'],
+    ['24 pack water', '24 pack water'],
+    ['1 gallon Ziploc bags', '1 gallon Ziploc bags'],
+    ['4 C batteries', '4 C batteries'],
+    ['2 tbsp butter', 'butter'],
+    ['1 lb ground beef', 'ground beef'],
   ])('%s -> %s', (text, term) => {
     expect(searchTermFor(text)).toBe(term)
   })
@@ -131,9 +138,20 @@ describe('ranking', () => {
     expect(rankProducts('Snickers', [snickers, ice])[0].upc).toBe('s')
   })
   it('treats a plural brand typed by name as the brand (Oreos finds Oreo cookies)', () => {
-    const cereal = p({ upc: 'c', description: "OREO O's Cereal Candy", brand: 'OREO' })
+    const cereal = p({ upc: 'c', description: "OREO O's Cereal", brand: 'OREO' })
     const cookies = p({ upc: 'k', description: 'OREO Sandwich Cookies Chocolate', brand: 'OREO' })
     expect(rankProducts('Oreos', [cookies, cereal]).map((x) => x.upc)).toEqual(['k', 'c'])
+  })
+  it('matches a squashed brand typed with or without punctuation (M&Ms, M&M\'s)', () => {
+    const candy = p({ upc: 'm', description: 'Peanut Candy Chocolate', brand: "M&M'S" })
+    const other = p({ upc: 'o', description: "Peanut Butter Cookies Chocolate", brand: 'Acme' })
+    expect(rankProducts('M&Ms', [other, candy])[0].upc).toBe('m')
+    expect(rankProducts("M&M's", [other, candy])[0].upc).toBe('m')
+  })
+  it('does not treat a brand sharing a word as the brand (Milk Bar vs milk)', () => {
+    const bar = p({ upc: 'b', description: 'Birthday Cake Truffles Chocolate', brand: 'Milk Bar' })
+    const milk = p({ upc: 'k', description: 'Whole Milk', brand: 'Acme' })
+    expect(rankProducts('1 cup milk', [bar, milk])[0].upc).toBe('k')
   })
   it('puts hit count before the category penalty among partial matches', () => {
     const shells = p({ upc: 's', description: 'Velveeta Shells & Cheese', brand: 'Velveeta' })

@@ -98,10 +98,16 @@ export const MIN_SEARCH_CHARS = 3
  * ("milk, 2%", "yogurt (greek)", "7 Up") is the shopper's product choice and goes out as typed. Falls
  * back to the original text when nothing useful is left.
  */
+const SIZE_UNITS = new Set(['l', 'ml', 'liter', 'litre', 'gallon', 'quart', 'pack', 'package'])
+// "4 C batteries": a single capital letter after the amount is a product size, not a cup.
+const CAPITAL_UNIT = /^[\d\s./\u00bc-\u00be\u2150-\u215e-]+\s[A-Z]\s+\S/u
+
 export function coreName(itemText: string): string {
   const original = itemText.trim()
   const parsed = parseIngredientLine(original)
   if (parsed.quantity === null || parsed.unit === null) return original
+  // Size and package units describe the product ("2 liter Coke", "24 pack water"), so keep them.
+  if (SIZE_UNITS.has(parsed.unit) || CAPITAL_UNIT.test(original)) return original
   const core = parsed.item.trim()
   // Nothing left, a bare number, or too short to search: send what was typed.
   if (core.length < MIN_SEARCH_CHARS || /^[\d\s.,/\u00bc-\u00be\u2150-\u215e-]+$/u.test(core)) return original
@@ -145,6 +151,8 @@ export const TOP_MATCHES = 3
  */
 export function rankProducts(itemText: string, products: readonly KrogerProduct[]): KrogerProduct[] {
   const itemWords = words(coreName(itemText))
+  const squash = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+  const itemKey = squash(coreName(itemText))
   const asked = (w: string) => itemWords.some((iw) => iw === w || wordMatches(iw, new Set([w])) || wordMatches(w, new Set([iw])))
   const seen = new Set<string>()
   const scored = products
@@ -162,7 +170,7 @@ export function rankProducts(itemText: string, products: readonly KrogerProduct[
         index,
         hits,
         // A product named for the brand the shopper typed ("Hershey's", "Snickers") is the thing asked for.
-        off: itemWords.some((w) => w.length > 2 && wordMatches(w, brandWords))
+        off: (() => { const named = [...brandWords].filter((b) => b.length > 2); const bk = squash(p.brand ?? ''); return (named.length > 0 && named.every(asked)) || (bk.length >= 3 && (itemKey === bk || itemKey === `${bk}s`)) })()
           ? 0
           : OFF_CATEGORY_WORDS.filter((w) => hay.has(w) && !asked(w)).length,
         available: p.stockLevel === 'TEMPORARILY_OUT_OF_STOCK' ? 0 : 1,
