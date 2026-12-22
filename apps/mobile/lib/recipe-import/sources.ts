@@ -19,7 +19,7 @@ export const IMPORT_SOURCES: readonly ImportSource[] = [
   { id: 'paste', label: 'Paste text', hint: 'Paste a recipe you copied' },
   { id: 'file', label: 'From a file', hint: 'Choose a plain text or Markdown file' },
   { id: 'web', label: 'From a web page', hint: 'Fetch a recipe from a link' },
-  { id: 'photo', label: 'From a photo', hint: 'Read a recipe from a picture, on this iPad' },
+  { id: 'photo', label: 'From a photo', hint: 'Read a recipe from a picture, on this device' },
 ]
 
 export type ImportFeatures = Readonly<Record<ImportSourceId, boolean>>

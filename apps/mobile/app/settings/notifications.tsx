@@ -85,7 +85,7 @@ function PermissionBanner({
   if (permission === null || permission === 'granted') return null
   const text =
     permission === 'denied'
-      ? 'Notifications are turned off for OpenSlate in iPadOS Settings, so no reminders will appear.'
+      ? 'Notifications are turned off for OpenSlate in Settings, so no reminders will appear.'
       : permission === 'undetermined'
         ? 'Allow notifications so OpenSlate can remind you of events and tasks, even when the app is closed.'
         : 'Notifications are not available on this device.'

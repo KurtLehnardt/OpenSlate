@@ -1792,7 +1792,7 @@ describe('dangling references at export (foreign keys once off)', () => {
     const err = await assertRestorable(db, exported, text).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(BackupError)
     expect((err as Error).message).toMatch(
-      /^This backup was not made because some data on this iPad is damaged: 1 broken link\(s\), first in list_items\.list_id \(to lists\)\. Please report this/
+      /^This backup was not made because some data on this device is damaged: 1 broken link\(s\), first in list_items\.list_id \(to lists\)\. Please report this/
     )
     // Proof the refusal is needed: this file would fail at restore time.
     const other = openNodeDriver()

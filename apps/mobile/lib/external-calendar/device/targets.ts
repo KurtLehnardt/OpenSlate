@@ -5,7 +5,7 @@ import type { DeviceCalendarSettings } from './settings'
 
 export { LOCAL_TARGET }
 
-export const LOCAL_TARGET_LABEL = 'OpenSlate (this iPad)'
+export const LOCAL_TARGET_LABEL = 'OpenSlate (this device)'
 
 export interface CalendarTarget {
   id: string

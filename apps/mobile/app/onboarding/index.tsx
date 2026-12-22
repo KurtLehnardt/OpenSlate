@@ -243,7 +243,7 @@ export default function OnboardingScreen() {
       if (!(err instanceof SecureStoreNotReadyError)) logError('onboarding', err, { step: 'pin' })
       setPinError(
         err instanceof SecureStoreNotReadyError
-          ? 'Secure storage is not ready. Unlock the iPad and try again, or skip for now.'
+          ? 'Secure storage is not ready. Unlock this device and try again, or skip for now.'
           : 'Could not save the PIN. Try again, or skip.'
       )
     } finally {
@@ -650,7 +650,7 @@ export default function OnboardingScreen() {
 
   const permissionText: Record<PermissionState, string> = {
     granted: 'Notifications are on.',
-    denied: 'Notifications are off. You can turn them on in the iPad Settings app.',
+    denied: 'Notifications are off. You can turn them on in the Settings app.',
     undetermined: '',
     unavailable: 'Notifications are not available on this device.',
   }

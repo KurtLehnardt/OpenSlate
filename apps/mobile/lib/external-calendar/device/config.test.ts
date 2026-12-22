@@ -15,7 +15,7 @@ describe('app config (R1.3, R9.3)', () => {
     expect(entry).toBeDefined()
     const text = String(entry![1].calendarPermission)
     expect(text.length).toBeGreaterThan(40)
-    expect(text).toMatch(/this iPad/i)
+    expect(text).toMatch(/this device/i)
     expect(text).toMatch(/never (sent|uploaded)|not (sent|uploaded)/i)
   })
 

@@ -28,7 +28,7 @@ function describeFailure(r: Exclude<VerifyResult, { ok: true }>): string {
 function describeDeviceAuth(reason: DeviceAuthFailure): Notice {
   switch (reason) {
     case 'cancelled': return null
-    case 'unavailable': return { tone: 'error', text: 'This iPad has no passcode, so the PIN cannot be reset.' }
+    case 'unavailable': return { tone: 'error', text: 'This device has no passcode, so the PIN cannot be reset.' }
     case 'lockout': return { tone: 'error', text: 'Device authentication is locked.' }
     default: return { tone: 'error', text: 'Device authentication failed. Please try again.' }
   }

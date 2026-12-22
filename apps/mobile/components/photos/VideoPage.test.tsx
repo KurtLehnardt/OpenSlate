@@ -62,7 +62,7 @@ describe('VideoPage', () => {
 
   it('a video file that is not on the device shows a placeholder and never a player', () => {
     const m = mount(page({ fileName: 'gone.mov' }))
-    expect(m.host.querySelector('[aria-label="Video not on this iPad"]')).not.toBeNull()
+    expect(m.host.querySelector('[aria-label="Video not on this device"]')).not.toBeNull()
     expect(players).toHaveLength(0)
     m.unmount()
   })

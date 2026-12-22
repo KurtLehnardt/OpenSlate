@@ -15,7 +15,7 @@ export const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] 
  * screen really turns off, and iOS does not turn it back on), how a tap wakes it, and what it does to notifications.
  */
 export const SLEEP_HINT_TEXT =
-  'Between bedtime and wake time the screen goes dark and the iPad is no longer held awake. The screen turns off only when iOS Auto-Lock is not set to Never. If you use Guided Access, set its Display Auto-Lock to a time as well, or the screen stays lit behind the dark overlay. iOS does not turn the screen back on by itself at wake time: touch the iPad. A tap wakes it until nobody has touched it for the screensaver\'s Start after time. Notifications are not affected.'
+  'Between bedtime and wake time the screen goes dark and the device is no longer held awake. The screen turns off only when iOS Auto-Lock is not set to Never. If you use Guided Access, set its Display Auto-Lock to a time as well, or the screen stays lit behind the dark overlay. iOS does not turn the screen back on by itself at wake time: touch the screen. A tap wakes it until nobody has touched it for the screensaver\'s Start after time. Notifications are not affected.'
 
 /** 'HH:mm' split into its hour and minute (a bad value reads as 00:00). */
 export function splitTimeOfDay(value: string): { hour: number; minute: number } {

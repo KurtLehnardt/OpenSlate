@@ -13,11 +13,11 @@ const cal = (id: string, mod = true, sourceName = 'iCloud') => ({
 const settings = (selected: string[], target = 'local') => ({ selected, members: {}, target })
 
 describe('calendar field choices (R5.1)', () => {
-  it('always starts with OpenSlate (this iPad)', () => {
+  it('always starts with OpenSlate (this device)', () => {
     const t = calendarTargets([], settings([]))
     expect(t).toHaveLength(1)
-    expect(t[0]).toMatchObject({ id: LOCAL_TARGET, label: 'OpenSlate (this iPad)' })
-    expect(LOCAL_TARGET_LABEL).toBe('OpenSlate (this iPad)')
+    expect(t[0]).toMatchObject({ id: LOCAL_TARGET, label: 'OpenSlate (this device)' })
+    expect(LOCAL_TARGET_LABEL).toBe('OpenSlate (this device)')
   })
 
   it('adds each selected calendar that allows modifications, and no other', () => {
@@ -29,7 +29,7 @@ describe('calendar field choices (R5.1)', () => {
     const t = calendarTargets([cal('a', true, 'Gmail')], settings(['a']))
     expect(t[1].label).toBe('Cal a')
     expect(targetLabel(t[1])).toBe('Cal a, Gmail')
-    expect(targetLabel(t[0])).toBe('OpenSlate (this iPad)')
+    expect(targetLabel(t[0])).toBe('OpenSlate (this device)')
   })
 })
 

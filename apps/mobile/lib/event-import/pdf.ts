@@ -10,7 +10,7 @@ export const MAX_PDF_BYTES = 20 * 1024 * 1024
 export const PDF_UNAVAILABLE_MESSAGE =
   'Reading a PDF is not available in this version of the app. Paste the text instead, or take a photo of the page.'
 export const PDF_NO_TEXT_MESSAGE =
-  'That PDF has no text the iPad can read, which usually means it is a scan. Take a photo of the page instead.'
+  'That PDF has no text this device can read, which usually means it is a scan. Take a photo of the page instead.'
 export const PDF_FAILED_MESSAGE = 'Could not read that PDF. Try another one, or paste its text.'
 export const PDF_TOO_LARGE_MESSAGE = 'That PDF is too large to read here (over 20 MB). Choose a smaller one.'
 export const PDF_PASSWORD_MESSAGE = 'That PDF is password protected.'

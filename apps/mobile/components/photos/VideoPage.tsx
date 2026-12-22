@@ -37,7 +37,7 @@ function VideoPageComponent({ fileName, durationSeconds, active, label, insetTop
 
   if (!uri) {
     return (
-      <View style={styles.page} accessible accessibilityRole="image" accessibilityLabel="Video not on this iPad">
+      <View style={styles.page} accessible accessibilityRole="image" accessibilityLabel="Video not on this device">
         <Ionicons name="videocam-outline" size={48} color={colors.textTertiary} />
       </View>
     )

@@ -259,7 +259,7 @@ describe('size estimate', () => {
     const { ui: u } = await runBackup({ includePhotos: true, confirm: [false] })
     const message = String(u.confirm.mock.calls[0][1])
     expect(message).toMatch(/includes 1 photo, video and picture file\(s\)/)
-    expect(message).toMatch(/ 1 file\(s\) are not on this iPad and are left out\./)
+    expect(message).toMatch(/ 1 file\(s\) are not on this device and are left out\./)
     expect(message).toMatch(/ 1 file\(s\) have names too long for a backup and are left out\./)
   })
 
@@ -287,7 +287,7 @@ describe('round trip with photos', () => {
     expect(ok).toBe(true)
     expect(sharedUri).toBe(`${P.cache}/${archiveFileName(NOW)}`)
     expect(sharedUri).toMatch(/openslate-backup-2026-12-11-with-photos\.tar$/)
-    expect(String(bu.confirm.mock.calls[0][1])).toMatch(/1 file\(s\) are not on this iPad/)
+    expect(String(bu.confirm.mock.calls[0][1])).toMatch(/1 file\(s\) are not on this device/)
     expect(srcIo.filesUnder(P.cache)).toEqual([]) // share copy and temporary JSON removed
     expect(srcIo.openHandles).toBe(0)
     expect(await kvGet(src, KV_KEYS.lastBackupAt)).toBe(NOW.toISOString())
@@ -340,7 +340,7 @@ describe('round trip with photos', () => {
     }
     const { result, ui: u } = await runRestore(shared!)
     expect(result?.counts.media).toBe(10)
-    expect(String(u.confirm.mock.calls[0][1])).toMatch(/10 photo, video and picture file\(s\)\. 9 of them are already on this iPad\. About 1 MB will be copied/)
+    expect(String(u.confirm.mock.calls[0][1])).toMatch(/10 photo, video and picture file\(s\)\. 9 of them are already on this device\. About 1 MB will be copied/)
     expect(staged).toEqual([`${P.staging}/photos/p9.jpg`])
     expect(dstIo.fileSize(`${P.photos}/p9.jpg`)).toBe(1024 * 1024)
   })
@@ -575,7 +575,7 @@ describe('recipe pictures', () => {
     const { ok, shared, ui: bu } = await runBackup({ includePhotos: true })
     expect(ok).toBe(true)
     expect(String(bu.confirm.mock.calls[0][1])).toMatch(/includes 2 photo, video and picture file\(s\)/)
-    expect(String(bu.confirm.mock.calls[0][1])).toMatch(/1 file\(s\) are not on this iPad/)
+    expect(String(bu.confirm.mock.calls[0][1])).toMatch(/1 file\(s\) are not on this device/)
     const names = [...new TextDecoder('latin1').decode(shared!).matchAll(/recipe-images\/[a-z.]+/g)].map((m) => m[0])
     expect(names).toEqual(['recipe-images/dish.jpg'])
 

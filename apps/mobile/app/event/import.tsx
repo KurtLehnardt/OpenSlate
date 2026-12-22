@@ -331,7 +331,7 @@ export default function ImportEventsScreen() {
         {header}
         <ScrollView contentContainerStyle={[contentStyle, styles.content]} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets>
           <Text style={styles.help}>
-            Choose a photo or a PDF of a school calendar, a team schedule or an invitation, or paste an email. The iPad reads
+            Choose a photo or a PDF of a school calendar, a team schedule or an invitation, or paste an email. This device reads
             it on this device: nothing is uploaded and photos are not kept. You check every event before anything is added.
           </Text>
           <View style={styles.buttons}>
@@ -343,7 +343,7 @@ export default function ImportEventsScreen() {
           {busy ? (
             <View style={styles.busyRow} accessibilityLiveRegion="polite">
               <ActivityIndicator color={accent} />
-              <Text style={styles.small}>Reading on this iPad...</Text>
+              <Text style={styles.small}>Reading on this device...</Text>
             </View>
           ) : null}
           {message ? (

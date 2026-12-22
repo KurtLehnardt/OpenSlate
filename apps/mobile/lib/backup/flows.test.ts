@@ -112,7 +112,7 @@ describe('restoreFlow', () => {
       'pick',
       'read:file:///cache/DocumentPicker/x.json',
       'delete:file:///cache/DocumentPicker/x.json',
-      'confirm:Replace all data on this iPad?',
+      'confirm:Replace all data on this device?',
       'access-now', // the unlock window is re-checked right before the write
       'alert:Restore complete',
     ])
@@ -497,7 +497,7 @@ describe('backupFlow', () => {
     expect(await backupFlow(refused)).toBe(false)
     expect(refused.writeFile).not.toHaveBeenCalled()
     expect(refused.share).not.toHaveBeenCalled()
-    expect(refused.alert).toHaveBeenCalledWith('Backup failed', expect.stringMatching(/some data on this iPad is damaged.*Please report this/))
+    expect(refused.alert).toHaveBeenCalledWith('Backup failed', expect.stringMatching(/some data on this device is damaged.*Please report this/))
   })
 
   it('refuses a backup its own restore would reject, with a clear message', async () => {

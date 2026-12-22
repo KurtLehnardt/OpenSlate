@@ -42,10 +42,10 @@ describe('calendar access state (R1)', () => {
 })
 
 describe('permission screen copy (R1.1, R1.4)', () => {
-  it('explains what is read and that it stays on this iPad, with a request button', () => {
+  it('explains what is read and that it stays on this device, with a request button', () => {
     const c = describeAccess('undetermined')
     expect(c.action).toBe('request')
-    expect(c.body).toMatch(/this iPad/i)
+    expect(c.body).toMatch(/this device/i)
     expect(c.body).toMatch(/not sent|never sent|nothing is sent/i)
   })
 
