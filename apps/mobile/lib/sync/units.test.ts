@@ -253,4 +253,17 @@ describe('the push order', () => {
     ]).map((i) => `${i.op.kind === 'save' ? '+' : '-'}${i.op.name}`)
     expect(ordered).toEqual(['+events:S', '+events:T', '+events:N', '+events:O', '-events:X', '+meals:m1', '+events:plain'])
   })
+
+  it('a pending split without an events deletion: every pending series master and the moves form the same run, masters in the cloud first, reported as the moves (#314)', () => {
+    const series = (id: string, systemFields: string | null) => ({ ...save('events', id), series: true, op: { kind: 'save', name: `events:${id}`, fields: {} as never, systemFields } as BatchOp })
+    const items = [save('events', 'O', 'N'), series('S', 'sf'), series('N', null), series('T', 'sf'), save('events', 'plain'), save('meals', 'm1'), del('lists', 'l1')]
+    let moves: readonly { op: BatchOp }[] = []
+    const ordered = orderForPush(items, (run) => (moves = run), true).map((i) => i.op.name)
+    expect(ordered).toEqual(['meals:m1', 'events:S', 'events:T', 'events:N', 'events:O', 'events:plain', 'lists:l1'])
+    expect(moves.map((i) => i.op.name)).toEqual(['events:S', 'events:T', 'events:N', 'events:O'])
+    // Without a split, the same saves keep the plain order and report no moves.
+    moves = []
+    expect(orderForPush(items, (run) => (moves = run)).map((i) => i.op.name)).toEqual(['meals:m1', 'events:S', 'events:T', 'events:plain', 'events:N', 'events:O', 'lists:l1'])
+    expect(moves).toEqual([])
+  })
 })

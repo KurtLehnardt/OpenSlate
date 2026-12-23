@@ -83,11 +83,12 @@ export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
   {
     id: 'tasks-meals',
     title: 'Tasks & meals',
-    summary: 'Routines, meal planning',
+    summary: 'Routines, meal planning, meal categories',
     icon: 'restaurant-outline',
     items: [
       { label: 'Routines', subtitle: 'When morning, afternoon and evening start', route: '/settings/routines' },
       { label: 'Meal planning', subtitle: 'Meal times, diet, staples', route: '/settings/meal-planning' },
+      { label: 'Meal categories', subtitle: 'Names, colours and which ones show', route: '/settings/meal-categories' },
       // Labs: while the Kroger switch is on, and while Kroger details are still saved after it was turned off.
       { label: 'Grocery store', subtitle: 'Kroger cart (Labs)', route: '/settings/grocery', krogerLabs: true },
     ],

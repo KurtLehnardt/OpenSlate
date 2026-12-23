@@ -44,6 +44,7 @@ import { addDaysToKey, shortDateLabel } from '../meal-week'
 import { groceryAdditions, type GroceryResult } from './grocery'
 import type { ApplyOptions, ApplySummary, AppliedSlot, SkipReason, SlotRef } from './apply'
 import { groceriesTarget, isShoppingList } from '../list-types'
+import { effectiveSlots, categoriesFromOverrides } from './categories'
 import type { MealPlanSettings } from './settings'
 
 // --- Keys and labels -------------------------------------------------------------------------------
@@ -55,7 +56,8 @@ export const slotKey = (date: string, slot: string): SlotKey => `${date}|${slot}
 const SLOT_LABELS: Readonly<Record<PlanSlot, string>> = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Dinner', snack: 'Snack' }
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
-export const slotLabel = (slot: PlanSlot): string => SLOT_LABELS[slot]
+/** The name of a slot: the household's own (`names`, from lib/meal-plan/categories.ts) or the default. */
+export const slotLabel = (slot: PlanSlot, names?: Readonly<Partial<Record<PlanSlot, string>>>): string => names?.[slot] ?? SLOT_LABELS[slot]
 
 /** `Tue 8` for a `YYYY-MM-DD` key. */
 export function dayLabel(date: string): string {
@@ -65,8 +67,8 @@ export function dayLabel(date: string): string {
 }
 
 /** `Tue 8 dinner`, for messages and accessibility labels. */
-export function slotName(date: string, slot: PlanSlot): string {
-  return `${dayLabel(date)} ${slot}`
+export function slotName(date: string, slot: PlanSlot, names?: Readonly<Partial<Record<PlanSlot, string>>>): string {
+  return `${dayLabel(date)} ${names?.[slot] ?? slot}`
 }
 
 // --- Data and state -----------------------------------------------------------------------------------
@@ -98,6 +100,19 @@ export interface ReviewData {
   today?: string | null
   /** Keeps parsed ingredient lines between plans, so a Shuffle or Swap skips parsing. */
   parseCache?: ParseCache
+  /** The household's names for the meal categories (lib/meal-plan/categories.ts), for the rows. Absent: the defaults. */
+  categoryNames?: Readonly<Partial<Record<PlanSlot, string>>>
+  /** Categories the household hides right now (lib/meal-plan/categories.ts). A plan never reads or writes them, whatever the sheet's options say. */
+  hiddenSlots?: readonly PlanSlot[]
+}
+
+/** The slots the planner gets: the sheet's, without hidden categories (all hidden: the first shown one). */
+export function plannedSlots(options: Pick<ReviewOptions, 'slots'>, data: Pick<ReviewData, 'hiddenSlots'>): PlanSlot[] {
+  const hidden = data.hiddenSlots ?? []
+  const kept = options.slots.filter((s) => !hidden.includes(s))
+  if (kept.length > 0 || hidden.length === 0) return kept.length > 0 ? [...kept] : [...options.slots]
+  const first = PLAN_SLOTS.find((s) => !hidden.includes(s))
+  return first ? [first] : [...options.slots]
 }
 
 export interface ReviewOptions {
@@ -181,7 +196,8 @@ export function optionsFromSettings(
 ): ReviewOptions {
   return {
     ...initialOptions(startDate, resolveTargetListId(settings.listId, lists)),
-    slots: [...settings.slots],
+    // Hidden categories are not planned; with none left, the first shown category (never silently dinner).
+    slots: effectiveSlots(settings.slots, categoriesFromOverrides(settings.categories)),
     diet: [...settings.diet],
     excludeIngredients: [...settings.excludeIngredients],
     lockedExclusions: [...settings.excludeIngredients],
@@ -343,7 +359,7 @@ export function planKey(state: ReviewState, data: ReviewData): string {
     o.startDate,
     o.includePast,
     data.today ?? null,
-    o.slots,
+    plannedSlots(o, data),
     o.diet,
     o.excludeIngredients,
     o.excludeTags,
@@ -398,7 +414,7 @@ function baseInput(state: ReviewState, data: ReviewData): Omit<PlanInput, 'seed'
     pantry: data.pantry,
     startDate: planStart(o, data.today),
     endDate: weekEnd(o.startDate),
-    slots: o.slots,
+    slots: plannedSlots(o, data),
     householdSize: data.householdSize,
     ...(data.preferredCuisines && data.preferredCuisines.length > 0 ? { preferredCuisines: data.preferredCuisines } : {}),
     options: { parseCache: data.parseCache },
@@ -461,7 +477,7 @@ export function swapSlot(state: ReviewState, key: SlotKey, data: ReviewData): Sw
   // Meals of meal types that are not planned still count for repeats and variety.
   for (const [k, meal] of data.existing) {
     const [date, slot] = k.split('|')
-    if (!state.options.slots.includes(slot as PlanSlot)) held.push({ date, slot: slot as PlanSlot, recipeId: meal.recipeId })
+    if (!plannedSlots(state.options, data).includes(slot as PlanSlot)) held.push({ date, slot: slot as PlanSlot, recipeId: meal.recipeId })
   }
   const next = planMeals({
     ...baseInput(state, data),
@@ -470,7 +486,7 @@ export function swapSlot(state: ReviewState, key: SlotKey, data: ReviewData): Sw
   })
   const fresh = next.slots.find((s) => slotKey(s.date, s.slot) === key)
   if (!fresh || fresh.source !== 'planned' || !fresh.recipeId || fresh.recipeId === current.recipeId) {
-    return { plan, notice: `No other recipe fits ${slotName(current.date, current.slot)}.` }
+    return { plan, notice: `No other recipe fits ${slotName(current.date, current.slot, data.categoryNames)}.` }
   }
   return {
     plan: { ...plan, slots: plan.slots.map((s) => (slotKey(s.date, s.slot) === key ? fresh : s)) },
@@ -508,8 +524,12 @@ export const ACTION_LABELS: Readonly<Record<RowAction, string>> = {
 }
 
 /** Screen reader label of a row button: "Swap Tue 8 dinner, Pasta". */
-export function actionA11yLabel(row: Pick<PlanRow, 'day' | 'slot' | 'title'>, action: RowAction): string {
-  return `${ACTION_LABELS[action]} ${row.day} ${row.slot}${row.title ? `, ${row.title}` : ''}`
+/** The slot as a screen reader says it: the household's own name when it renamed the category, else the meal key ("dinner"). */
+const spokenSlot = (row: Pick<PlanRow, 'slot'> & { slotText?: string }): string =>
+  row.slotText && row.slotText.toLowerCase() !== SLOT_LABELS[row.slot].toLowerCase() ? row.slotText : row.slot
+
+export function actionA11yLabel(row: Pick<PlanRow, 'day' | 'slot' | 'title'> & { slotText?: string }, action: RowAction): string {
+  return `${ACTION_LABELS[action]} ${row.day} ${spokenSlot(row)}${row.title ? `, ${row.title}` : ''}`
 }
 
 /** One accessible sentence for a whole row: "Tue 8 dinner: Pasta, locked. Pantry covers 3 of 5". */
@@ -521,7 +541,7 @@ export function rowA11ySummary(row: PlanRow): string {
         ? 'left empty'
         : row.title ?? 'nothing planned'
   const extra = [row.status === 'past' ? 'past, not planned' : null, row.locked && row.status !== 'kept' ? 'locked' : null, row.replacesTitle ? `replaces ${row.replacesTitle}` : null, row.coverage]
-  return [`${row.day} ${row.slot}: ${what}`, ...extra.filter(Boolean)].join(', ')
+  return [`${row.day} ${spokenSlot(row)}: ${what}`, ...extra.filter(Boolean)].join(', ')
 }
 
 export type RowStatus = 'proposal' | 'replacing' | 'kept' | 'empty' | 'skipped' | 'past'
@@ -562,7 +582,7 @@ export function buildRows(state: ReviewState, data: ReviewData): PlanRow[] {
   const titles = new Map(data.recipes.map((r) => [r.id, r.title]))
   const plan = state.plan
   if (!plan) return []
-  const past: PlanRow[] = slotRefs(state.options)
+  const past: PlanRow[] = slotRefs({ ...state.options, slots: plannedSlots(state.options, data) })
     .filter((r) => isPastDate(r.date, state.options, data.today))
     .map((r) => {
       const key = slotKey(r.date, r.slot)
@@ -571,7 +591,7 @@ export function buildRows(state: ReviewState, data: ReviewData): PlanRow[] {
         date: r.date,
         slot: r.slot,
         day: dayLabel(r.date),
-        slotText: slotLabel(r.slot),
+        slotText: slotLabel(r.slot, data.categoryNames),
         status: 'past' as const,
         title: data.existing.get(key)?.title ?? null,
         replacesTitle: null,
@@ -585,7 +605,7 @@ export function buildRows(state: ReviewState, data: ReviewData): PlanRow[] {
   const planned = plan.slots.map((entry): PlanRow => {
     const key = slotKey(entry.date, entry.slot)
     const existing = data.existing.get(key) ?? null
-    const base = { key, date: entry.date, slot: entry.slot, day: dayLabel(entry.date), slotText: slotLabel(entry.slot) }
+    const base = { key, date: entry.date, slot: entry.slot, day: dayLabel(entry.date), slotText: slotLabel(entry.slot, data.categoryNames) }
     if (existing && !state.opened[key]) {
       return {
         ...base,
@@ -829,7 +849,11 @@ export interface ResultLines {
 }
 
 /** The text of the result screen, from the summary applyMealPlan returned. */
-export function formatSummary(summary: ApplySummary, listName?: string | null): ResultLines {
+export function formatSummary(
+  summary: ApplySummary,
+  listName?: string | null,
+  categoryNames?: Readonly<Partial<Record<PlanSlot, string>>>
+): ResultLines {
   const m = summary.meals
   const parts = [`${plural(m.created, 'meal')} added`]
   if (m.replaced) parts.push(`${m.replaced} replaced`)
@@ -844,10 +868,10 @@ export function formatSummary(summary: ApplySummary, listName?: string | null): 
     groceries: g ? `${plural(g.added.length, 'item')} added to ${listName ?? 'your list'}` : null,
     replaced: summary.slots
       .filter((s) => s.status === 'replaced')
-      .map((s) => `${slotName(s.date, s.slot)}: ${title(s)} replaced ${s.previousTitle ?? 'a meal'}`),
+      .map((s) => `${slotName(s.date, s.slot, categoryNames)}: ${title(s)} replaced ${s.previousTitle ?? 'a meal'}`),
     skipped: summary.skipped
       .filter((s) => s.reason !== 'locked' && s.reason !== 'empty')
-      .map((s) => `${slotName(s.date, s.slot)}: ${skipReasonText(s.reason)}${s.title ? ` (${s.title})` : ''}`),
+      .map((s) => `${slotName(s.date, s.slot, categoryNames)}: ${skipReasonText(s.reason)}${s.title ? ` (${s.title})` : ''}`),
     notes: g ? [...g.shortfalls.map(shortfallText), ...g.unparseable.map((u) => `Not an ingredient: ${u.line}`)] : [],
   }
 }

@@ -8,6 +8,7 @@ import { emit } from '../bus'
 import { decodeRow, encodeRow, type EventRecord } from '../rows'
 import { assertWallClock } from '../../wallclock'
 import { generateId } from '../../utils'
+import { categoriesOf, categoryName } from '../../meal-plan/categories'
 import { isMealSlot, mealEventTimes, mealEventTitle, mealSlotTime } from '../../meal-event-time'
 import {
   EVENT_ASSIGNEES as A,
@@ -285,7 +286,7 @@ export function createEventsRepo(d: Driver): EventsRepo {
         // The conflict target repeats the partial index's WHERE (events_meal).
         // Only the title is updated: a replan must keep times the user edited.
         // The title is the meal's title, trimmed; a blank one becomes the slot name.
-        const title = mealEventTitle({ title: meal.title, meal_type: meal.meal_type })
+        const title = mealEventTitle({ title: meal.title, meal_type: meal.meal_type }, categoryName(categoriesOf(settings), meal.meal_type))
         await t.run(
           `INSERT INTO events (id, household_id, title, start_time, end_time, reminder_minutes, meal_id)
            VALUES (?, ?, ?, ?, ?, NULL, ?)

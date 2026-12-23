@@ -14,9 +14,13 @@ interface MealCellProps {
   onAddMeal: (date: string, mealType: MealType) => void;
   /** Why this meal breaks the household's dietary restrictions (lib/meal-plan/diet-check.ts), if it does. Shows a badge. */
   dietProblem?: string;
+  /** The household's name for the category (lib/meal-plan/categories.ts), for the label. */
+  categoryName: string;
+  /** The category's theme colour, drawn as an edge stripe (graphics only; the name is always spoken). */
+  stripeColor: string;
 }
 
-function MealCellComponent({ meal, date, mealType, onAddMeal, dietProblem }: MealCellProps) {
+function MealCellComponent({ meal, date, mealType, onAddMeal, dietProblem, categoryName, stripeColor }: MealCellProps) {
   const router = useRouter();
   const { breakpoint } = useBreakpoint();
   const roomy = breakpoint !== 'compact';
@@ -37,7 +41,7 @@ function MealCellComponent({ meal, date, mealType, onAddMeal, dietProblem }: Mea
         style={[styles.cell, roomy && styles.cellRoomy, styles.emptyCell]}
         onPress={handlePress}
         accessibilityRole="button"
-        accessibilityLabel={`Add ${mealType} for ${date}`}
+        accessibilityLabel={`Add ${categoryName} for ${date}`}
       >
         <Text style={[styles.addText, roomy && styles.textRoomy]}>+ Add</Text>
       </TouchableOpacity>
@@ -46,10 +50,10 @@ function MealCellComponent({ meal, date, mealType, onAddMeal, dietProblem }: Mea
 
   return (
     <TouchableOpacity
-      style={[styles.cell, roomy && styles.cellRoomy, styles.filledCell]}
+      style={[styles.cell, roomy && styles.cellRoomy, styles.filledCell, styles.stripe, { borderLeftColor: stripeColor }]}
       onPress={handlePress}
       accessibilityRole="button"
-      accessibilityLabel={dietProblem ? `${mealType}: ${meal.title}. Warning: ${dietProblem}` : `${mealType}: ${meal.title}`}
+      accessibilityLabel={dietProblem ? `${categoryName}: ${meal.title}. Warning: ${dietProblem}` : `${categoryName}: ${meal.title}`}
     >
       <Text style={[styles.mealTitle, roomy && styles.textRoomy]} numberOfLines={2}>
         {meal.title}
@@ -97,6 +101,7 @@ const makeStyles = (colors: Palette) => StyleSheet.create({
     borderWidth: 1,
     borderColor: withAlpha(colors.success, 0.4),
   },
+  stripe: { borderLeftWidth: 4 },
   addText: {
     fontSize: 14,
     color: colors.textTertiary,

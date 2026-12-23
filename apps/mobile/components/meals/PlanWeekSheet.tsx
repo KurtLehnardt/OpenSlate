@@ -102,7 +102,7 @@ export function PlanWeekSheet({ visible, onClose, startDate }: Props) {
         setError(outcome.error.message);
         return;
       }
-      setResult(formatSummary(outcome.summary, targetList?.name));
+      setResult(formatSummary(outcome.summary, targetList?.name, data.categoryNames));
     } catch {
       setError('Could not apply the plan. Nothing was changed. Please try again.');
     } finally {
