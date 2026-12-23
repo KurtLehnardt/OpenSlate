@@ -1615,6 +1615,9 @@ export class SyncEngine {
         await this.db.tx(async (t) => {
           await assertEpoch(t, ctx.epoch)
           if ((await readTokens(t)).zone === null) await kvWriteJson(t, KV_KEYS.syncTokens, { zone: fetched.token, db: null })
+          // The File records in the zone (phase 5): the pulls after the Replace start from this token, so they would
+          // never see them otherwise. Those no row here names are deleted once the Replace is done (./files.ts).
+          await noteFileRecords(t, fetched.files, [])
         })
       }
 

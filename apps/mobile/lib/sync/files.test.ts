@@ -711,6 +711,29 @@ describe('turning off and the setting (11.1, 14.4)', () => {
     expect(ck.rowNames(zone)).not.toContain('media:p1')
   })
 
+  it('a Replace notes the File records in the zone: a photo it has but has not downloaded yet comes after, and the files of photos it does not have are deleted (found by the fuzz, seed 330338)', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck)
+    const kept = await phone.addPhoto('x2')
+    expect((await phone.sync()).kind).toBe('ok')
+    ck.inject({ method: 'downloadFile', code: 'responseLost', user: 'owner' })
+    expect((await ipad.sync()).kind).toBe('ok')
+    expect(ipad.hasFile('photo', kept)).toBe(false)
+    // A photo the iPad never gets before its Replace.
+    const dropped = await phone.addPhoto('p1')
+    expect((await phone.sync()).kind).toBe('ok')
+    await turnOffSync(ipad.db)
+    expect(await ipad.engine.replace(zone)).toEqual({ kind: 'uploading', mode: 'replace' })
+    expect(await ipad.upload()).toEqual({ kind: 'uploaded' })
+    expect(ck.rowNames(zone)).not.toContain('media:p1')
+    await syncUntilQuiet([ipad, phone])
+    expect(ipad.hasFile('photo', kept)).toBe(true)
+    expect(ck.fileNames(zone)).toEqual([`file:photo:${kept}`])
+    expect(await phone.get('media', 'p1')).toBeNull()
+    // The phone's own file stays on it (the sweep's job), as for any deleted photo.
+    expect(phone.hasFile('photo', dropped)).toBe(true)
+  })
+
   it('with sync off, the file step never runs (no transport call)', async () => {
     const ck = new FakeCloudKit()
     const { phone } = await makePair(ck)

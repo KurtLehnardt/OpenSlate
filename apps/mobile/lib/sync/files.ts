@@ -424,11 +424,13 @@ export class FileSync {
     // Only files a synced row here names: never one that only a record waiting in quarantine names (a damaged or
     // colliding record), nor one no row names. Fewest failed attempts first.
     const named = await namedFiles(this.o.db, true)
+    // A file whose record this device never saw (no system fields) is tried once too, as a safety net for a
+    // record the feed did not bring here: unknownItem then marks it, and it waits for its record to be seen.
     const due = (
       await this.o.db.all<Entry>(
         `SELECT kind, name, state, system_fields, attempts FROM sync_files
-          WHERE state = 'download' AND system_fields IS NOT NULL AND attempts < ?
-          ORDER BY attempts, kind, name`,
+          WHERE state = 'download' AND (system_fields IS NOT NULL OR last_error IS NULL) AND attempts < ?
+          ORDER BY system_fields IS NULL, attempts, kind, name`,
         [MAX_FILE_ATTEMPTS]
       )
     )
