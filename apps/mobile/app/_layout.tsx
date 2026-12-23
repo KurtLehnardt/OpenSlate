@@ -14,6 +14,7 @@ import { useLocalInvalidation } from '../hooks/useLocalInvalidation'
 import { useNotificationScheduler } from '../hooks/useNotificationScheduler'
 import { usePinLifecycle } from '../hooks/usePinLifecycle'
 import { useRewardImageSweep } from '../hooks/useRewardImageSweep'
+import { useHouseholdSyncStart } from '../hooks/useHouseholdSync'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 import { PinPromptHost } from '../components/PinPromptHost'
 import { ScreensaverProvider } from '../components/display/ScreensaverProvider'
@@ -125,6 +126,10 @@ function RootLayoutInner() {
 
   // Keep the weather forecast current while the app is open and weather is on (no background tasks).
   useWeatherAutoRefresh(ready)
+
+  // Household sync (issue #244): only in a build made with OPENSLATE_ICLOUD_SYNC=1, and it calls
+  // iCloud only once a person turned it on. In any other build this does nothing at all.
+  useHouseholdSyncStart(ready)
 
   const readyRef = useRef(ready)
   useEffect(() => {
@@ -238,6 +243,7 @@ function RootLayoutInner() {
           <Stack.Screen name="settings/report-issue" options={{ title: 'Report an issue' }} />
           <Stack.Screen name="settings/security" options={{ title: 'Security PIN' }} />
           <Stack.Screen name="settings/data" options={{ title: 'Backup & Restore' }} />
+          <Stack.Screen name="settings/sharing" options={{ title: 'Household sharing' }} />
           <Stack.Screen name="settings/meal-planning" options={{ title: 'Meal planning' }} />
           <Stack.Screen name="settings/meal-categories" options={{ title: 'Meal categories' }} />
           <Stack.Screen name="settings/weather" options={{ title: 'Weather' }} />

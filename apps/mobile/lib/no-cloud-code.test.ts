@@ -757,17 +757,41 @@ describe('the Open-Meteo network allowance', () => {
 })
 
 /**
- * The household sync engine (docs/specs/household-sync.md, phase 1: dormant).
+ * The household sync engine and its one runtime (docs/specs/household-sync.md,
+ * section 13, rules 4 and 5).
  *
- * lib/sync is pure TypeScript over a database driver and an injected
- * transport. In phase 1 nothing in the app uses it, so sync stays off and no
- * CloudKit call can happen; phases 2 and 3 add the one native module, its one
- * transport file and the one runtime, each with its own allowance here.
- *   - no app file (anything outside lib/sync, test files apart) imports lib/sync,
- *     by any import form the file's other rules read (IMPORT_RE: static,
- *     re-export, side effect, dynamic, require), resolved against the tree;
- *   - nothing under lib/sync calls fetch, globalThis.fetch or imports expo/fetch (rule 4).
+ * lib/sync is pure TypeScript over a database driver and an injected transport.
+ * Phase 3 (#279) wires it into the app through one file,
+ * components/sync/syncRuntime.ts, which builds the runtime (lib/sync/runtime.ts)
+ * and the engine with the CloudKit transport, and only in a build made with
+ * OPENSLATE_ICLOUD_SYNC=1. Every other screen and hook reaches sync through that
+ * file or reads the plain flags in components/sync/syncStore.ts.
+ *   - rule 5: no app file outside lib/sync but components/sync/syncRuntime.ts
+ *     imports lib/sync, by any import form the file's other rules read
+ *     (IMPORT_RE: static, re-export, side effect, dynamic, require), resolved
+ *     against the tree;
+ *   - rule 5: no file but components/sync/syncRuntime.ts imports the CloudKit
+ *     transport (lib/sync/cloudkit-transport.ts), lib/sync's own files included,
+ *     and no file but those two names createCloudKitTransport or CloudKitTransport;
+ *   - rule 5: the scheduler reads kv sync.enabled first in every run, before it
+ *     calls the engine (with the sync-off spy tests in lib/sync/runtime.test.ts and
+ *     components/sync/syncRuntime.test.ts);
+ *   - rule 4: nothing under lib/sync calls fetch, globalThis.fetch or imports expo/fetch.
  */
+const SYNC_RUNTIME = 'components/sync/syncRuntime.ts'
+const SYNC_SCHEDULER = 'lib/sync/scheduler.ts'
+const SYNC_TRANSPORT_FILE = 'lib/sync/cloudkit-transport.ts'
+
+/** The tree path a relative import from `file` names, judged by the path itself (no extension). */
+function importPath(file: string, spec: string): string {
+  const parts: string[] = []
+  for (const part of [...file.split('/').slice(0, -1), ...spec.split('/')]) {
+    if (part === '.' || part === '') continue
+    if (part === '..') parts.pop()
+    else parts.push(part)
+  }
+  return parts.join('/')
+}
 
 /** Whether a relative import from `file` lands in lib/sync (a file that exists there, or a path into it). */
 function importsSync(files: Files, file: string, spec: string): boolean {
@@ -775,38 +799,60 @@ function importsSync(files: Files, file: string, spec: string): boolean {
   const target = resolveInTree(files, file, spec)
   if (target !== null && target !== spec) return target.startsWith('lib/sync/')
   // Not in the tree (or outside the app root): judge by the path itself.
-  const parts: string[] = []
-  for (const part of [...file.split('/').slice(0, -1), ...spec.split('/')]) {
-    if (part === '.' || part === '') continue
-    if (part === '..') parts.pop()
-    else parts.push(part)
-  }
-  return parts.join('/') === 'lib/sync' || parts.join('/').startsWith('lib/sync/')
+  const path = importPath(file, spec)
+  return path === 'lib/sync' || path.startsWith('lib/sync/')
 }
 
-/** Every phase-1 household sync rule broken in the given source files. Empty means clean. */
+/** Whether a relative import from `file` lands on the CloudKit transport. */
+function importsTransport(files: Files, file: string, spec: string): boolean {
+  if (!spec.startsWith('.')) return false
+  const target = resolveInTree(files, file, spec)
+  if (target !== null && target !== spec) return target === SYNC_TRANSPORT_FILE
+  return importPath(file, spec).replace(/\.(ts|tsx|js)$/, '') === SYNC_TRANSPORT_FILE.replace(/\.ts$/, '')
+}
+
+/** Every engine and runtime rule (4 and 5) broken in the given source files. Empty means clean. */
 export function scanSync(files: Files): string[] {
   const problems: string[] = []
   for (const [file, raw] of Object.entries(files)) {
     if (/\.test\.(ts|tsx)$/.test(file)) continue
     const text = stripComments(raw)
     const inSync = file.startsWith('lib/sync/')
-    if (!inSync && specsOf(text).some((spec) => importsSync(files, file, spec))) {
-      problems.push(`${file} imports lib/sync; nothing in the app may use the sync engine yet (phase 1)`)
+    const specs = specsOf(text)
+    if (!inSync && file !== SYNC_RUNTIME && specs.some((spec) => importsSync(files, file, spec))) {
+      problems.push(`${file} imports lib/sync; only ${SYNC_RUNTIME} may (rule 5: one runtime)`)
+    }
+    if (file !== SYNC_RUNTIME && file !== SYNC_TRANSPORT_FILE) {
+      if (specs.some((spec) => importsTransport(files, file, spec))) {
+        problems.push(`${file} imports the CloudKit transport; only ${SYNC_RUNTIME} builds the engine with it (rule 5)`)
+      } else if (/\bcreateCloudKitTransport\b|\bCloudKitTransport\b/.test(text)) {
+        problems.push(`${file} names the CloudKit transport; only ${SYNC_RUNTIME} builds the engine with it (rule 5)`)
+      }
     }
     if (inSync && ANY_FETCH.test(text)) problems.push(`${file} calls fetch or imports expo/fetch; the sync engine reaches iCloud only through its transport`)
+  }
+  if (!(SYNC_RUNTIME in files)) problems.push(`${SYNC_RUNTIME} is missing`)
+  else if (!/\bcreateCloudKitTransport\(/.test(stripComments(files[SYNC_RUNTIME])) || !/\bcreateSyncRuntime\(/.test(stripComments(files[SYNC_RUNTIME]))) {
+    problems.push(`${SYNC_RUNTIME} must build the runtime (createSyncRuntime) with the CloudKit transport (createCloudKitTransport)`)
+  }
+  const scheduler = files[SYNC_SCHEDULER]
+  if (scheduler === undefined) problems.push(`${SYNC_SCHEDULER} is missing`)
+  else if (!/async function runOnce\(\)[^{]*\{\s*if \(!\(await isSyncEnabled\(deps\.db\)\)\) return null\b[\s\S]*?return deps\.run\(\)/.test(stripComments(scheduler))) {
+    problems.push(`${SYNC_SCHEDULER} must read sync.enabled (isSyncEnabled) first in every run, before it calls the engine (G1)`)
   }
   return problems
 }
 
-describe('the household sync engine (phase 1: dormant, no network)', () => {
+describe('the household sync engine and its one runtime (rules 4 and 5)', () => {
   const tree = loadTree()
 
-  it('finds the engine files it is supposed to guard', () => {
-    for (const f of ['lib/sync/engine.ts', 'lib/sync/apply.ts', 'lib/sync/scheduler.ts', 'lib/sync/testing/fake-cloudkit.ts']) expect(Object.keys(tree)).toContain(f)
+  it('finds the engine, runtime and binding files it is supposed to guard', () => {
+    for (const f of ['lib/sync/engine.ts', 'lib/sync/apply.ts', SYNC_SCHEDULER, 'lib/sync/runtime.ts', 'lib/sync/testing/fake-cloudkit.ts', SYNC_RUNTIME]) {
+      expect(Object.keys(tree)).toContain(f)
+    }
   })
 
-  it('passes on the clean tree: no app code imports lib/sync, nothing in lib/sync calls fetch', () => {
+  it('passes on the clean tree: only the runtime binding imports lib/sync, the scheduler gates on sync.enabled, nothing in lib/sync calls fetch', () => {
     expect(scanSync(tree)).toEqual([])
   })
 
@@ -815,7 +861,7 @@ describe('the household sync engine (phase 1: dormant, no network)', () => {
 
     it.each([
       ['app/settings/sharing.tsx', "import { SyncEngine } from '../../lib/sync/engine'"],
-      ['components/sync/syncRuntime.ts', "export { createSyncScheduler } from '../../lib/sync/scheduler'"],
+      ['components/sync/other.ts', "export { createSyncScheduler } from '../../lib/sync/scheduler'"],
       ['hooks/useSync.ts', "const s = await import('../lib/sync/state')"],
       ['app/_layout.tsx', "const e = require('../lib/sync/engine')"],
       ['lib/db/backup2.ts', "import { turnOffSync } from '../sync/state'"],
@@ -824,24 +870,48 @@ describe('the household sync engine (phase 1: dormant, no network)', () => {
       ['hooks/all.ts', "export * from '../lib/sync/state'"],
       ['components/x/y.ts', "import * as sync from '../../lib/sync'"],
       ['lib/z.ts', "import { x } from './sync/not-written-yet'"],
+      ['components/sync/syncStore.ts', "import type { SyncView } from '../../lib/sync/runtime'"],
+      // The transport is built only by the binding: not by the runtime, the engine or another file.
+      ['lib/sync/runtime.ts', "import { createCloudKitTransport } from './cloudkit-transport'"],
+      ['lib/sync/engine.ts', "export { CloudKitTransport } from './cloudkit-transport.ts'"],
+      ['lib/sync/x.ts', 'const t = createCloudKitTransport(scope)'],
       ['lib/sync/engine.ts', "const r = await fetch('https://example.com')"],
       ['lib/sync/x.ts', 'const r = await globalThis.fetch(u)'],
       ['lib/sync/testing/y.ts', "import { fetch } from 'expo/fetch'"],
     ])('fails when %s breaks the rules', (path, text) => {
-      expect(scanSync(withFile(path, text)).join('\n')).toContain(path)
+      expect(scanSync(withFile(path, `${tree[path] ?? ''}\n${text}\n`)).join('\n')).toContain(path)
     })
 
-    it('allows lib/sync its own imports, comments and test files', () => {
+    it('fails when the binding stops building the runtime with the CloudKit transport, or is gone', () => {
+      expect(scanSync(withFile(SYNC_RUNTIME, "export const nothing = 1")).join('\n')).toContain(SYNC_RUNTIME)
+      const { [SYNC_RUNTIME]: _gone, ...rest } = tree
+      expect(scanSync(rest).join('\n')).toContain('missing')
+    })
+
+    it('fails when the scheduler stops reading sync.enabled before every run', () => {
+      const scheduler = tree[SYNC_SCHEDULER]
+      const gate = 'if (!(await isSyncEnabled(deps.db))) return null'
+      expect(scheduler).toContain(gate)
+      expect(scanSync(withFile(SYNC_SCHEDULER, scheduler.replace(gate, ''))).join('\n')).toContain(SYNC_SCHEDULER)
+      expect(scanSync(withFile(SYNC_SCHEDULER, scheduler.replace(gate, 'if (deps.isBlocked()) return null'))).join('\n')).toContain(SYNC_SCHEDULER)
+      expect(scanSync(withFile(SYNC_SCHEDULER, scheduler.replace(gate, `const result = deps.run()\n    ${gate}`))).join('\n')).toContain(SYNC_SCHEDULER)
+    })
+
+    it('allows the binding its lib/sync imports, lib/sync its own imports, comments and test files', () => {
+      expect(scanSync(withFile(SYNC_RUNTIME, `${tree[SYNC_RUNTIME]}\nimport { SyncEngine } from '../../lib/sync/engine'`))).toEqual([])
       expect(scanSync(withFile('lib/sync/z.ts', "import { applyBatch } from './apply'\nimport { SYNCED_TABLES } from '../db/migrations'"))).toEqual([])
       expect(scanSync(withFile('app/x.tsx', "// import { SyncEngine } from '../lib/sync/engine'\nconst s = 'form-sync'"))).toEqual([])
       expect(scanSync(withFile('lib/form-sync-x.ts', "import { x } from './form-sync'"))).toEqual([])
       expect(scanSync(withFile('app/y.test.ts', "import { SyncEngine } from '../lib/sync/engine'"))).toEqual([])
+      expect(scanSync(withFile('lib/sync/x.test.ts', "import { createCloudKitTransport } from './cloudkit-transport'"))).toEqual([])
     })
   })
 
   it('does not widen the Kroger or weather rules', () => {
     expect(scanKroger({ ...tree, 'lib/sync/x.ts': "const o = 'https://api.kroger.com'" }).join('\n')).toContain('lib/sync/x.ts')
     expect(scanWeather({ ...tree, 'lib/sync/x.ts': "const o = 'https://api.open-meteo.com'" }).join('\n')).toContain('lib/sync/x.ts')
+    expect(scanKroger({ ...tree, [SYNC_RUNTIME]: "const o = 'https://api.kroger.com'" }).join('\n')).toContain(SYNC_RUNTIME)
+    expect(scanWeather({ ...tree, [SYNC_RUNTIME]: "const o = 'https://api.open-meteo.com'" }).join('\n')).toContain(SYNC_RUNTIME)
   })
 })
 
@@ -866,16 +936,17 @@ describe('the household sync engine (phase 1: dormant, no network)', () => {
  *      module in the code it writes, and never loads a native module), and only
  *      lib/sync/cloudkit-transport.ts imports that wrapper, with a static named
  *      import: no namespace import, require, dynamic import or re-export.
- *   4. No network in the engine: nothing under lib/sync calls fetch (the phase 1
- *      block above).
+ *   4. No network in the engine: nothing under lib/sync calls fetch (the block
+ *      above).
+ *   5. One runtime: only components/sync/syncRuntime.ts imports lib/sync and
+ *      builds the engine with the CloudKit transport, and the scheduler reads kv
+ *      sync.enabled before every run (the block above).
  *   6. Exact entitlements, after every plugin: the config is run through every
  *      plugin in introspection mode (`expo config --type introspect`), with and
  *      without the flag, and the final entitlements and Info.plist are checked,
  *      because the automatically applied expo-document-picker plugin rewrites
  *      the iCloud keys (section 6).
  *   7. No second sync path: third-party sync SDKs are in REMOVED_PACKAGES above.
- * Rule 5 (one runtime, components/sync/syncRuntime.ts) arrives with the runtime
- * in phase 3; until then the phase 1 rule keeps every app file away from lib/sync.
  */
 const SYNC_MODULE_DIR = 'modules/openslate-household-sync'
 const SYNC_LOADER = `${SYNC_MODULE_DIR}/index.ts`
@@ -994,7 +1065,7 @@ describe('the household sync allowance (iCloud, opt-in)', () => {
     expect(scanSyncLoader(tree)).toEqual([])
   })
 
-  it('keeps the phase 1 rules: no app file imports lib/sync, nothing in lib/sync calls fetch', () => {
+  it('keeps rules 4 and 5: only the runtime binding imports lib/sync, nothing in lib/sync calls fetch', () => {
     expect(scanSync(tree)).toEqual([])
   })
 

@@ -1,0 +1,371 @@
+import React, { useRef, useState } from 'react'
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import { Ionicons } from '@expo/vector-icons'
+import { useRouter } from 'expo-router'
+import { useAppTheme } from '../../theme'
+import { useTimeFormat } from '../../hooks/useTimeFormat'
+import { useAdminGate } from '../../hooks/useAdminGate'
+import { useHouseholdSyncView } from '../../hooks/useHouseholdSync'
+import { useContentStyle } from '../../components/layout/ScreenContainer'
+import { useHousehold } from '../../contexts/HouseholdContext'
+import { sharingCopy, type CloudKitCheckReport, type ZoneRef } from '../../components/sync/syncRuntime'
+import { requireAdminAccess } from '../../lib/pin-guard'
+import { logError } from '../../lib/logger'
+
+const {
+  CHOOSE_TEXT,
+  DELETE_QUESTION,
+  REPLACE_QUESTION,
+  SHARING_EXPLANATION,
+  STALLED_CHANGED,
+  STALLED_TEXT,
+  countLines,
+  errorText,
+  joinMessage,
+  joinQuestion,
+  noticeText,
+  statusText,
+  turnOffQuestion,
+  turnOnMessage,
+} = sharingCopy
+
+type Busy = null | 'on' | 'join' | 'replace' | 'delete' | 'off' | 'sync' | 'check'
+type Choice = { kind: 'choose'; zone: ZoneRef; householdId: string } | { kind: 'stalled'; zone: ZoneRef } | null
+
+const isDevBuild = typeof __DEV__ !== 'undefined' && __DEV__ === true
+
+function alert(m: { title: string; message: string }): Promise<void> {
+  return new Promise((resolve) => {
+    Alert.alert(m.title, m.message, [{ text: 'OK', onPress: () => resolve() }], { cancelable: true, onDismiss: () => resolve() })
+  })
+}
+
+/** Ask with the given choices; resolves the chosen value, or null on Cancel. */
+function ask<T extends string>(title: string, message: string, choices: { text: string; value: T; destructive?: boolean }[]): Promise<T | null> {
+  return new Promise((resolve) => {
+    Alert.alert(
+      title,
+      message,
+      [
+        { text: 'Cancel', style: 'cancel', onPress: () => resolve(null) },
+        ...choices.map((c) => ({ text: c.text, style: c.destructive ? ('destructive' as const) : ('default' as const), onPress: () => resolve(c.value) })),
+      ],
+      { cancelable: true, onDismiss: () => resolve(null) }
+    )
+  })
+}
+
+const FAILED = { title: 'Something went wrong', message: 'Household sharing could not finish. Nothing on this device was lost. Try again.' }
+
+/**
+ * Settings, Household sharing (docs/specs/household-sync.md 7.2, 7.5, 11; issue
+ * #279): turn on (the first upload), the choices when iCloud already has a
+ * household or another device's upload stopped, the status with what waits, Sync
+ * now and Turn off. An admin area behind the PIN, like Backup & Restore; every
+ * action that changes something checks admin access again (the PIN unless its
+ * unlock window is open, or an admin profile when no PIN is set).
+ *
+ * Listed in Settings only in a build made with OPENSLATE_ICLOUD_SYNC=1; anywhere
+ * else this screen only says that the build has no household sync.
+ */
+export default function HouseholdSharingScreen() {
+  const { accent, colors } = useAppTheme()
+  const { formatDateTime } = useTimeFormat()
+  const contentStyle = useContentStyle('form')
+  const router = useRouter()
+  const { allowed } = useAdminGate('Household sharing')
+  const { currentMember, refresh: refreshHousehold } = useHousehold()
+  const memberRef = useRef(currentMember)
+  memberRef.current = currentMember
+  const { runtime, view, refresh } = useHouseholdSyncView()
+  const [busy, setBusy] = useState<Busy>(null)
+  const [choice, setChoice] = useState<Choice>(null)
+  const [check, setCheck] = useState<CloudKitCheckReport | null>(null)
+
+  const formatTime = (iso: string) => {
+    const d = new Date(iso)
+    return Number.isNaN(d.getTime()) ? 'at an unknown time' : formatDateTime(d)
+  }
+
+  /** The PIN (or, with no PIN set, an admin profile) right before an action. */
+  const mayAct = (reason: string) => requireAdminAccess(reason, { destructive: { member: memberRef.current } })
+
+  const run = async (kind: Exclude<Busy, null>, fn: () => Promise<void>) => {
+    if (busy) return
+    setBusy(kind)
+    try {
+      await fn()
+    } catch (err) {
+      logError('sync', err, { op: kind })
+      await alert(FAILED)
+    } finally {
+      setBusy(null)
+      await refresh()
+    }
+  }
+
+  if (!allowed) {
+    return (
+      <View style={[styles.wait, { backgroundColor: colors.background }]}>
+        <ActivityIndicator color={accent} />
+      </View>
+    )
+  }
+
+  if (!runtime) {
+    return (
+      <ScrollView style={{ flex: 1, backgroundColor: colors.background }} contentContainerStyle={[contentStyle, styles.content]}>
+        <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.black }]}>
+          <Text style={[styles.body, { color: colors.textPrimary }]}>
+            This build of OpenSlate has no household sharing. It needs the installed app built with household sync turned on.
+          </Text>
+        </View>
+      </ScrollView>
+    )
+  }
+
+  const turnOn = () =>
+    run('on', async () => {
+      if (!(await mayAct('Turn on household sharing'))) return
+      const r = await runtime.turnOn()
+      if (r.kind === 'choose') {
+        setChoice({ kind: 'choose', zone: r.zone, householdId: r.householdId })
+        return
+      }
+      if (r.kind === 'stalled') {
+        setChoice({ kind: 'stalled', zone: r.zone })
+        return
+      }
+      setChoice(null)
+      const m = turnOnMessage(r)
+      if (m) await alert(m)
+    })
+
+  /** `householdId`: the household in iCloud, when known; null (a household_mismatch pause) means another household. */
+  const useHouseholdInICloud = (zone: ZoneRef, householdId: string | null) =>
+    run('join', async () => {
+      // Read now, not from the last view: the count of changes it loses, and whether it removes this device's photos.
+      const q = joinQuestion(await runtime.joinPreview(householdId))
+      const pick = await ask(q.title, q.message, [
+        { text: q.backUp, value: 'backup' },
+        { text: 'Use the household in iCloud', value: 'join', destructive: true },
+      ])
+      if (pick === 'backup') {
+        router.push('/settings/data' as never)
+        return
+      }
+      if (pick !== 'join' || !(await mayAct('Use the household in iCloud'))) return
+      const r = await runtime.useHouseholdInICloud(zone)
+      if (r.kind === 'joined') {
+        setChoice(null)
+        await refreshHousehold()
+      }
+      const m = joinMessage(r)
+      if (m) await alert(m)
+    })
+
+  const replace = (zone: ZoneRef) =>
+    run('replace', async () => {
+      if ((await ask(REPLACE_QUESTION.title, REPLACE_QUESTION.message, [{ text: 'Replace', value: 'yes', destructive: true }])) !== 'yes') return
+      if (!(await mayAct("Replace iCloud with this device's data"))) return
+      const r = await runtime.replace(zone)
+      setChoice(null)
+      const m = turnOnMessage(r)
+      if (m) await alert(m)
+    })
+
+  const deleteFromICloud = (zone: ZoneRef) =>
+    run('delete', async () => {
+      if ((await ask(DELETE_QUESTION.title, DELETE_QUESTION.message, [{ text: 'Delete from iCloud', value: 'yes', destructive: true }])) !== 'yes') return
+      if (!(await mayAct('Delete the household from iCloud'))) return
+      const r = await runtime.deleteFromICloud(zone)
+      setChoice(null)
+      if (r === 'changed') await alert(STALLED_CHANGED)
+      else if (r === 'app_busy') await alert(turnOnMessage({ kind: 'app_busy' })!)
+    })
+
+  const turnOff = () =>
+    run('off', async () => {
+      const current = await runtime.view()
+      const q = turnOffQuestion({ pending: current.pending, uploading: current.upload !== null, status: current.status })
+      if ((await ask(q.title, q.message, [{ text: 'Turn off', value: 'yes', destructive: true }])) !== 'yes') return
+      if (!(await mayAct('Turn off household sharing'))) return
+      await runtime.turnOff()
+      setChoice(null)
+    })
+
+  const syncNow = () =>
+    run('sync', async () => {
+      await runtime.syncNow()
+    })
+
+  const runCheck = () =>
+    run('check', async () => {
+      if (!(await mayAct('CloudKit check'))) return
+      setCheck(await runtime.cloudKitCheck())
+    })
+
+  const enabled = view?.enabled === true
+  const status = view?.status
+  const disabled = busy !== null
+  const counts = status ? countLines(status) : []
+  const mismatch = enabled && status?.paused === 'household_mismatch' && view?.zone
+
+  const button = (label: string, onPress: () => void, kind: 'primary' | 'outline' | 'danger', which: Exclude<Busy, null>) => {
+    const color = kind === 'primary' ? colors.textOnAccent : kind === 'danger' ? colors.textOnDanger : accent
+    return (
+      <TouchableOpacity
+        key={label}
+        style={[
+          styles.button,
+          kind === 'primary' && { backgroundColor: accent },
+          kind === 'danger' && { backgroundColor: colors.danger },
+          kind === 'outline' && [styles.outline, { borderColor: accent }],
+          disabled && styles.disabled,
+        ]}
+        onPress={onPress}
+        disabled={disabled}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityState={{ disabled, busy: busy === which }}
+      >
+        {busy === which ? <ActivityIndicator color={color} /> : <Text style={[styles.buttonText, { color }]}>{label}</Text>}
+      </TouchableOpacity>
+    )
+  }
+
+  return (
+    <ScrollView style={{ flex: 1, backgroundColor: colors.background }} contentContainerStyle={[contentStyle, styles.content]}>
+      <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.black }]}>
+        <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>Household sharing</Text>
+        {SHARING_EXPLANATION.map((p) => (
+          <Text key={p} style={[styles.hint, { color: colors.textSecondary }]}>
+            {p}
+          </Text>
+        ))}
+      </View>
+
+      {status?.notice && !enabled ? (
+        <View style={[styles.nudge, { backgroundColor: colors.warningLight }]} accessibilityRole="alert">
+          <Ionicons name="information-circle-outline" size={18} color={colors.warning} />
+          <Text style={[styles.nudgeText, { color: colors.textPrimary }]}>{noticeText(status.notice)}</Text>
+          <TouchableOpacity onPress={() => void runtime.dismissNotice()} accessibilityRole="button" accessibilityLabel="Dismiss notice">
+            <Text style={[styles.link, { color: accent }]}>OK</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
+      <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.black }]}>
+        <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>Status</Text>
+        {view ? (
+          <Text style={[styles.body, { color: colors.textPrimary }]} accessibilityLiveRegion="polite">
+            {statusText(view, formatTime)}
+          </Text>
+        ) : (
+          <ActivityIndicator color={accent} />
+        )}
+        {enabled && view?.upload && view.status.lastError && !view.status.paused ? (
+          <Text style={[styles.hint, { color: colors.textSecondary }]}>{errorText(view.status.lastError)}</Text>
+        ) : null}
+        {enabled && view && view.pending > 0 && !view.upload ? (
+          <Text style={[styles.hint, { color: colors.textSecondary }]}>
+            {view.pending === 1 ? '1 change on this device has not been sent yet.' : `${view.pending} changes on this device have not been sent yet.`}
+          </Text>
+        ) : null}
+        {enabled
+          ? counts.map((line) => (
+              <Text key={line} style={[styles.hint, { color: colors.textPrimary }]}>
+                {line}
+              </Text>
+            ))
+          : null}
+        {enabled ? (
+          <>
+            {mismatch && view?.zone ? button('Use the household in iCloud', () => useHouseholdInICloud(view.zone!, null), 'primary', 'join') : null}
+            {button('Sync now', syncNow, mismatch ? 'outline' : 'primary', 'sync')}
+            {button('Turn off on this device', turnOff, 'outline', 'off')}
+          </>
+        ) : choice === null ? (
+          button('Turn on', turnOn, 'primary', 'on')
+        ) : null}
+      </View>
+
+      {!enabled && choice?.kind === 'choose' ? (
+        <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.black }]}>
+          <Text style={[styles.body, { color: colors.textPrimary }]}>{CHOOSE_TEXT}</Text>
+          {button('Use the household in iCloud', () => useHouseholdInICloud(choice.zone, choice.householdId), 'primary', 'join')}
+          {button("Replace iCloud with this device's data", () => replace(choice.zone), 'outline', 'replace')}
+          {button('Cancel', () => setChoice(null), 'outline', 'on')}
+        </View>
+      ) : null}
+
+      {!enabled && choice?.kind === 'stalled' ? (
+        <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.black }]}>
+          <Text style={[styles.body, { color: colors.textPrimary }]}>{STALLED_TEXT}</Text>
+          {button("Replace iCloud with this device's data", () => replace(choice.zone), 'primary', 'replace')}
+          {button('Delete the household from iCloud', () => deleteFromICloud(choice.zone), 'danger', 'delete')}
+          {button('Cancel', () => setChoice(null), 'outline', 'on')}
+        </View>
+      ) : null}
+
+      {isDevBuild ? (
+        <View style={[styles.card, { backgroundColor: colors.surface, shadowColor: colors.black }]}>
+          <Text style={[styles.sectionTitle, { color: colors.textSecondary }]}>CloudKit check (development builds)</Text>
+          <Text style={[styles.hint, { color: colors.textSecondary }]}>
+            Saves, deletes and fetches a few test records in a throwaway zone of your iCloud, reports what iCloud answered, then deletes the zone. It never touches the household.
+          </Text>
+          {button('Run the CloudKit check', runCheck, 'outline', 'check')}
+          {check ? (
+            <View accessibilityLiveRegion="polite">
+              <Text style={[styles.mono, { color: colors.textPrimary }]}>
+                {[
+                  `Save after delete: ${check.saveAfterDelete}`,
+                  `Delete of a missing record: ${check.deleteMissing} (the batch's save: ${check.deleteMissingBatchSave})`,
+                  `Feed reports the deletion: ${check.feedReportsDeletion === null ? 'not run' : check.feedReportsDeletion ? 'yes' : 'no'}`,
+                  `Deletion answers: ${check.deletionCodes.join(', ') || 'none'}`,
+                  `Probe zone deleted: ${check.zoneDeleted ? 'yes' : 'no'}`,
+                  '',
+                  ...check.steps,
+                ].join('\n')}
+              </Text>
+            </View>
+          ) : null}
+        </View>
+      ) : null}
+    </ScrollView>
+  )
+}
+
+const styles = StyleSheet.create({
+  // Side padding and max width come from useContentStyle.
+  content: { paddingVertical: 24, gap: 16 },
+  wait: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  card: {
+    borderRadius: 12,
+    padding: 16,
+    gap: 12,
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  sectionTitle: { fontSize: 13, fontWeight: '600', textTransform: 'uppercase', letterSpacing: 0.5 },
+  body: { fontSize: 16, lineHeight: 22 },
+  hint: { fontSize: 14, lineHeight: 20 },
+  mono: { fontSize: 13, lineHeight: 18, fontFamily: 'Menlo' },
+  nudge: { flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 8, padding: 12 },
+  nudgeText: { flex: 1, fontSize: 14, lineHeight: 20 },
+  link: { fontSize: 15, fontWeight: '600', padding: 4 },
+  button: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+    paddingHorizontal: 24,
+    paddingVertical: 14,
+    minHeight: 52,
+  },
+  outline: { borderWidth: 2, backgroundColor: 'transparent' },
+  disabled: { opacity: 0.5 },
+  buttonText: { fontSize: 16, fontWeight: '700', textAlign: 'center' },
+})

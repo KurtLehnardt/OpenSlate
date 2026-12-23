@@ -52,8 +52,13 @@ export type PauseReason =
   /** CloudKit keeps refusing a deletion for good (8.1 step 3); sync.status.pausedRecord names it. */
   | 'deletion_refused'
 
-/** Why the engine turned sync off by itself (8.9), shown once by the screen. */
-export type OffNotice = 'zone_gone' | 'upload_taken_over'
+/**
+ * Why sync was turned off without the person asking, shown by the screen until
+ * dismissed: the zone is gone or another device took over this device's upload
+ * (the engine, 8.9), or this database was copied from another device by an iOS
+ * restore or migration (the runtime, ./runtime.ts, #279 F12).
+ */
+export type OffNotice = 'zone_gone' | 'upload_taken_over' | 'device_copied'
 
 export interface SyncStatus {
   lastSuccessAt: string | null
@@ -213,6 +218,23 @@ export async function isSyncEnabled(d: Driver): Promise<boolean> {
   return (await kvRead(d, KV_KEYS.syncEnabled)) === '1'
 }
 
+/** The kv keys that only exist while this device syncs, uploads or joins (a notice in sync.status is not one). */
+const SESSION_KEYS = [KV_KEYS.syncEnabled, KV_KEYS.syncEpoch, KV_KEYS.syncZone, KV_KEYS.syncTokens, KV_KEYS.syncUpload, KV_KEYS.syncJoin]
+
+/**
+ * Whether this database holds household sync state: a sync session's kv keys, or
+ * rows in sync_records or sync_quarantine. A database with sync state whose device
+ * marker is missing from this device's Keychain was copied from another device
+ * (./runtime.ts, #279 F12). A notice left in sync.status after a turn-off is not
+ * sync state.
+ */
+export async function hasSyncState(d: Driver): Promise<boolean> {
+  const kv = await d.get<{ n: number }>(`SELECT count(*) AS n FROM kv WHERE key IN (${SESSION_KEYS.map(() => '?').join(', ')})`, SESSION_KEYS)
+  if ((kv?.n ?? 0) > 0) return true
+  const rows = await d.get<{ n: number }>('SELECT (SELECT count(*) FROM sync_records) + (SELECT count(*) FROM sync_quarantine) AS n')
+  return (rows?.n ?? 0) > 0
+}
+
 /** A random value for sync.epoch and sync.join. */
 export const newEpoch = (): string => generateId()
 
@@ -317,8 +339,8 @@ export const TOMBSTONE_RETENTION_DAYS = 180
 
 /**
  * Drop tombstones older than TOMBSTONE_RETENTION_DAYS. Run after a successful
- * cycle at most once a day (the engine does), and by the startup compaction
- * once sync is wired into the app (phase 3).
+ * cycle at most once a day (the engine does), and at every app start by the sync
+ * runtime (./runtime.ts) in a build that can sync.
  */
 export async function compactTombstones(d: Driver, now: Date): Promise<number> {
   const before = new Date(now.getTime() - TOMBSTONE_RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString()

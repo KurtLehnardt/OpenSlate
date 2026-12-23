@@ -3,6 +3,9 @@ import type { StyleProp, ViewStyle } from 'react-native'
 import { Image } from 'expo-image'
 import { recipeImageFileNameOf } from '../../lib/recipe-image'
 import { recipeImageUri } from '../../lib/recipe-image-files'
+import { isPictureElsewhere } from '../../lib/picture-elsewhere'
+import { useHouseholdSyncFlags } from '../../hooks/useHouseholdSyncFlags'
+import { PictureElsewhere } from '../sync/PictureElsewhere'
 
 interface RecipeImageProps {
   /** The stored recipes.image_url value. */
@@ -22,12 +25,16 @@ interface RecipeImageProps {
  * photos) or when it fails to load, so a card simply has no thumbnail. Never
  * loads a web address. expo-image decodes at the size of the view and, since
  * the file is already local, keeps no disk copy, and keeps the small thumbnail in memory so a list scrolls smoothly.
+ * While household sharing is on, a picture whose file is on another device shows a
+ * labelled placeholder in the same place instead (lib/picture-elsewhere.ts).
  */
 function RecipeImageComponent({ value, uri: pickedUri, style, label }: RecipeImageProps) {
   // Resolved on every render (a cheap exists check), so a file that comes back after a restore shows up.
   const name = pickedUri ? null : recipeImageFileNameOf(value)
   const uri = pickedUri ?? (name ? recipeImageUri(name) : null)
+  const sharingOn = useHouseholdSyncFlags().enabled
 
+  if (!uri && isPictureElsewhere(sharingOn, name, false)) return <PictureElsewhere style={style} />
   if (!uri) return null
   // Keyed on the uri, so a failure is forgotten when the file changes or comes back (a restore).
   return <RecipeImageFile key={uri} uri={uri} style={style} label={label} />
