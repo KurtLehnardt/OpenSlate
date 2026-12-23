@@ -265,7 +265,7 @@ export function joinQuestion(impact: JoinImpact): Message & { backUp: string } {
 export const REPLACE_QUESTION: Message = {
   title: "Replace iCloud with this device's data?",
   message:
-    "The household in iCloud becomes exactly what is on this device, for every device that shares it. Changes made on other devices that this device does not have are deleted.",
+    "The household in iCloud becomes exactly what is on this device, for every device that shares it. Changes made on other devices that this device does not have are deleted, photos and videos included.",
 }
 
 /** The question before Delete the household from iCloud (7.2 step 4, 11.1). */
