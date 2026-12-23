@@ -359,6 +359,8 @@ export function createSlideshow(deps: SlideshowDeps, initialIntervalMs: number, 
         if (failed.has(e.id)) continue
         if (!deps.resolveUri(e)) continue
         clearTimer()
+        // Landing on the photo that was shown before this pass opened (the new order starts with it): the step back would only show it again.
+        if (backStep && backStep.entries[backStep.cursor]?.id === e.id) backStep = null
         cursor = index
         refresh()
         arm()

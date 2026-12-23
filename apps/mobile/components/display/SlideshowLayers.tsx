@@ -105,6 +105,8 @@ export function SlideshowLayers({ current, next, fadeMs, onFailed, muted, playVi
     if (prevMotion.current === 'none') restId.current = state.slots[state.front]?.id ?? null
     prevMotion.current = motion
   }
+  // Once another photo is in front the hold is over: the photo comes back later with its motion, never snapped to rest again.
+  if (restId.current !== null && state.slots[state.front]?.id !== restId.current) restId.current = null
   const holdRest = (i: 0 | 1) => (motion === 'none' && moved.current) || (i === state.front && state.slots[i] !== null && state.slots[i]?.id === restId.current)
   const transforms = [
     useSlotTransform(progress[0], state.slots[0]?.id ?? null, motion, size, holdRest(0)),

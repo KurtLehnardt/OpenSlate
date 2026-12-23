@@ -187,6 +187,15 @@ describe('SlideshowLayers motion', () => {
     m.rerender(layers(photo('b'), photo('c'), { motion: 'ken-burns' }))
     load(photo('b'))
     expect(motionRuns()).toHaveLength(1)
+    // The held photo comes back later (a short playlist): it gets its motion this time, and is not snapped to rest again.
+    m.rerender(layers(photo('a'), photo('b'), { motion: 'ken-burns' }))
+    load(photo('a'))
+    expect(motionRuns()).toHaveLength(2)
+    const again = transformOf(m.host, 1)!
+    const path = motionPath('ken-burns', 'a', { width: 1024, height: 768 })!
+    expect(again[2].scale.interpolation.outputRange).toEqual([path.from.scale, path.to.scale])
+    expect(again[0].translateX.interpolation.outputRange).toEqual([path.from.x, path.to.x])
+    expect(again[1].translateY.interpolation.outputRange).toEqual([path.from.y, path.to.y])
     m.unmount()
   })
 

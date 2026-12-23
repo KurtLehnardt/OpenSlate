@@ -759,6 +759,26 @@ describe('Previous across a pass boundary with shuffle', () => {
     expect(vi.getTimerCount()).toBe(1)
   })
 
+  it('when the new pass starts with the photo just shown, Previous never shows that photo twice in a row', () => {
+    const four = Array.from({ length: 4 }, (_, i) => entry(`p${i}`))
+    const ids = (seed: number, pass: number) => buildPlaylist(four, { shuffle: true, seed: passSeed(seed, pass) }).map((e) => e.id)
+    let seed = -1
+    for (let n = 1; n < 500 && seed < 0; n++) if (ids(n, 1)[0] === ids(n, 0)[3]) seed = n
+    expect(seed).toBeGreaterThan(0)
+    const arr: Arrange = (e, pass) => buildPlaylist(e, { shuffle: true, seed: passSeed(seed, pass) })
+    const s = make(10_000, arr)
+    s.setEntries(four)
+    s.start()
+    for (let i = 0; i < 4; i++) s.showNext() // the last photo of pass 0 is skipped as the opening of pass 1, so we are on its second
+    expect(cur(s)).toBe(ids(seed, 1)[1])
+    s.showPrevious()
+    expect(cur(s)).toBe(ids(seed, 0)[3]) // the photo just shown, at the start of pass 1
+    const shown = cur(s)
+    s.showPrevious()
+    expect(cur(s)).not.toBe(shown) // not a dead press
+    expect(cur(s)).toBe(ids(seed, 1)[3]) // it wraps to the last photo of the pass
+  })
+
   it('a changed playlist forgets the step back, and the first pass still wraps to its last photo', () => {
     const s = make(10_000, shuffled)
     s.setEntries(photos)
