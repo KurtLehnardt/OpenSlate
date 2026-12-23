@@ -171,9 +171,12 @@ export default function WeekView({
   useEffect(() => {
     const now = new Date()
     const scrollY = Math.max(0, now.getHours() * HOUR_HEIGHT - 100)
-    setTimeout(() => {
-      scrollRef.current?.scrollTo({ y: scrollY, animated: false })
+    const timer = setTimeout(() => {
+      // Gone after unmount, and a test renderer's stand-in may not implement scrollTo.
+      const view = scrollRef.current
+      if (typeof view?.scrollTo === 'function') view.scrollTo({ y: scrollY, animated: false })
     }, 100)
+    return () => clearTimeout(timer)
   }, [])
 
   // Update current time every minute
