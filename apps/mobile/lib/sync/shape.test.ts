@@ -5,18 +5,24 @@
  * counts too). A migration that changes a synced table without bumping
  * SYNC_SHAPE_VERSION (and adding its row upgrade and a new shape-N.json) fails
  * here; a device-only migration, or a plain (non-unique) index added for
- * speed, does not.
+ * speed, does not. Older shapes stay pinned too: every table of each older
+ * shape, run through the row upgrades, must have exactly its current columns.
  */
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { MIGRATIONS, SYNCED_TABLES, runMigrations } from '../db/migrations'
 import { openNodeDriver } from '../db/testing/node-driver'
 import { sha256 } from '../db/testing/v1-fixture'
-import { SYNC_ROW_UPGRADES, SYNC_SHAPE_VERSION, SYNC_TABLES } from './codec'
+import { DEFAULT_CODEC, SYNC_ROW_UPGRADES, SYNC_SHAPE_VERSION, SYNC_TABLES, upgradeRow } from './codec'
 
 interface ShapeFixture {
   shape: number
-  tables: Record<string, { columns: unknown[]; sha256: string; unique: unknown[] }>
+  tables: Record<string, { columns: [string, ...unknown[]][]; sha256: string; unique: unknown[] }>
+}
+
+/** The tables each shape added to the synced set (shape 1 is the first set). */
+const NEW_TABLES_IN_SHAPE: Readonly<Record<number, readonly string[]>> = {
+  2: ['meal_series'],
 }
 
 const loadShape = (n: number): ShapeFixture | null => {
@@ -34,7 +40,7 @@ async function currentShape(migrations = MIGRATIONS) {
   for (const t of SYNC_TABLES) {
     const sql = (await d.get<{ sql: string }>(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?`, [t]))!.sql
     const columns = (await d.all<{ name: string; type: string; notnull: number; dflt_value: string | null; pk: number }>(`PRAGMA table_info("${t}")`)).map(
-      (c) => [c.name, c.type, c.notnull, c.dflt_value, c.pk]
+      (c): [string, ...unknown[]] => [c.name, c.type, c.notnull, c.dflt_value, c.pk]
     )
     // Every UNIQUE index but the primary key's: name, columns, whether partial, and its SQL (null for a
     // constraint written in CREATE TABLE, which the table's own text already pins).
@@ -60,9 +66,44 @@ describe('sync shape', () => {
     expect(await currentShape()).toEqual(fixture!.tables)
   })
 
-  it('shape 1 is every logged table but albums and media, in foreign-key order', () => {
+  it(`shape ${SYNC_SHAPE_VERSION} is every logged table but albums and media, in foreign-key order`, () => {
     expect(SYNC_TABLES).toEqual(SYNCED_TABLES.filter((t) => t !== 'albums' && t !== 'media'))
-    expect(Object.keys(loadShape(1)!.tables)).toEqual([...SYNC_TABLES])
+    expect(Object.keys(loadShape(SYNC_SHAPE_VERSION)!.tables)).toEqual([...SYNC_TABLES])
+    expect(SYNC_TABLES).toContain('meal_series')
+  })
+
+  it('every table of every older shape, run through the row upgrades, has exactly its current columns; every added table is listed as new', async () => {
+    const current = loadShape(SYNC_SHAPE_VERSION)!.tables
+    for (let shape = 1; shape < SYNC_SHAPE_VERSION; shape++) {
+      const old = loadShape(shape)
+      expect(old, `lib/sync/testing/shape-${shape}.json`).not.toBeNull()
+      expect(old!.shape).toBe(shape)
+      for (const [table, { columns }] of Object.entries(old!.tables)) {
+        expect(current, `${table} left the synced set after shape ${shape}`).toHaveProperty(table)
+        // A row of the old shape: every old column, each with its own non-null value of the column's type, so an
+        // upgrade that clears, swaps or rewrites any of them fails below.
+        const row = Object.fromEntries(
+          columns.map(([name, type], i) => [name, type === 'INTEGER' ? 7 + i : `${table}.${name}`] as const)
+        )
+        const upgraded = upgradeRow(table, row, shape, DEFAULT_CODEC)
+        expect(Object.keys(upgraded).sort(), `${table} from shape ${shape}`).toEqual(current[table].columns.map(([name]) => name).sort())
+        // An old value is never dropped or rewritten by the upgrade.
+        for (const [name] of columns) expect(upgraded[name], `${table}.${name}`).toBe(row[name])
+      }
+      const added: string[] = []
+      for (let v = shape + 1; v <= SYNC_SHAPE_VERSION; v++) added.push(...(NEW_TABLES_IN_SHAPE[v] ?? []))
+      expect(Object.keys(current).filter((t) => !(t in old!.tables)).sort(), `tables added after shape ${shape}`).toEqual([...added].sort())
+    }
+  })
+
+  it('SYNC_ROW_UPGRADES[2] is the v11 row function on meals, and the identity on every other table', () => {
+    const meal = { id: 'ml1', household_id: 'h1', date: '2026-12-08', meal_type: 'dinner', title: 'Tacos', recipe_id: 'r1', created_at: 'c', updated_at: 'u' }
+    expect(SYNC_ROW_UPGRADES[2]('meals', meal)).toEqual({ ...meal, extra_dishes: '[]', first_dish_id: null, member_ids: '[]' })
+    // A value the row already has is kept: the upgrade of a shape 2 row changes nothing.
+    const v11 = { ...meal, extra_dishes: '[{"id":"d2","title":"Rice","recipe_id":null}]', first_dish_id: 'd1', member_ids: '["m1"]' }
+    expect(SYNC_ROW_UPGRADES[2]('meals', v11)).toEqual(v11)
+    const list = { id: 'l1', name: 'Groceries' }
+    for (const table of SYNC_TABLES.filter((t) => t !== 'meals')) expect(SYNC_ROW_UPGRADES[2](table, list), table).toBe(list)
   })
 
   it('every shape after 1 has its row upgrade', () => {

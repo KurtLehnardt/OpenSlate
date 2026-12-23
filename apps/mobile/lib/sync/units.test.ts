@@ -4,7 +4,7 @@
  * and the push order (8.1 step 2, 8.5).
  */
 import { describe, expect, it } from 'vitest'
-import { encodeRow, holdBackReason, parseRecordName, readRowRecord, recordName, upgradeRow, utf8Bytes, MAX_ROW_DATA_BYTES } from './codec'
+import { encodeRow, holdBackReason, parseRecordName, readRowRecord, recordName, upgradeRow, utf8Bytes, MAX_ROW_DATA_BYTES, SYNC_SHAPE_VERSION } from './codec'
 import { orderForPush, stronglyConnected } from './engine'
 import { decide, keyWinner, localStamp, stickyDeletedAt } from './merge'
 import { addMs, compareStamps, EPOCH_ISO, isStamp, makeStamp, nextStamp, stampTime } from './stamps'
@@ -57,7 +57,7 @@ describe('codec', () => {
 
   it('encodes the raw row as JSON with t, rid, shape and stamp; holds back bad names and oversized rows', () => {
     const fields = encodeRow('lists', { id: 'l1', name: 'A', is_default: 0 }, '2026-12-01T10:00:00.000Z|d')
-    expect(fields).toEqual({ t: 'lists', rid: 'l1', shape: 1, stamp: '2026-12-01T10:00:00.000Z|d', data: '{"id":"l1","name":"A","is_default":0}' })
+    expect(fields).toEqual({ t: 'lists', rid: 'l1', shape: SYNC_SHAPE_VERSION, stamp: '2026-12-01T10:00:00.000Z|d', data: '{"id":"l1","name":"A","is_default":0}' })
     expect(holdBackReason('lists:l1', fields)).toBeNull()
     expect(holdBackReason('lists:é', fields)).toBe('badName')
     const big = encodeRow('recipes', { id: 'r', description: 'é'.repeat(MAX_ROW_DATA_BYTES / 2 + 1) }, 's|d')

@@ -19,7 +19,13 @@ vi.mock('expo-secure-store', () => ({
 }))
 vi.mock('./migrations', async (importOriginal) => {
   const real = await importOriginal<typeof import('./migrations')>()
-  return { ...real, MIGRATIONS: real.MIGRATIONS.filter((m) => m.v <= 9), SCHEMA_VERSION: 9 }
+  // A v9 app: no v10 or later step, and none of the synced tables later steps added (meal_series, v11).
+  return {
+    ...real,
+    MIGRATIONS: real.MIGRATIONS.filter((m) => m.v <= 9),
+    SCHEMA_VERSION: 9,
+    SYNCED_TABLES: real.SYNCED_TABLES.filter((t) => t !== 'meal_series'),
+  }
 })
 
 const { BackupError, importBackup, validateBackup } = await import('./backup')

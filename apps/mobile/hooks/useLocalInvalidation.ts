@@ -20,6 +20,7 @@ import { ALL_TABLES, ICS_STATUS_TABLE, subscribe, type BusListener } from '../li
  *     calendar event (events.meal_id, v2), which changes and is deleted
  *     (ON DELETE CASCADE) with its meal
  *   - pantry_items -> 'pantry' (v2)
+ *   - meal_series -> 'meals' (v11): repeating meals show on the meal planner
  *
  * Keys in use (hooks/queries/*, app/task/[id].tsx):
  *   ['events', householdId, start, end]   ['event', id]
@@ -64,6 +65,8 @@ export const LOCAL_TABLE_QUERY_KEYS: Readonly<Record<string, readonly string[]>>
   ics_subscriptions: ['ics-subscriptions', 'external-events'],
   // Only the update status moved (a 304, an error): the settings list, not the events.
   [ICS_STATUS_TABLE]: ['ics-subscriptions'],
+  // Schema v11 repeating meals: the meal planner reads them with the meals.
+  meal_series: ['meals'],
 }
 
 /**

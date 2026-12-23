@@ -495,7 +495,7 @@ export async function applyBatch(t: Driver, env: ApplyEnv, input: ApplyInput): P
       known: k ? { changeTag: k.changeTag, stamp: k.stamp, deleted: k.deleted } : null,
       localUpdatedAt: local?.updated_at,
       localExists: !!local,
-      localMatches: !!local && isPlainObject(decoded.data) && sameColumns(local, decoded.data),
+      localMatches: !!local && isPlainObject(decoded.data) && sameColumns(local, atCodecShape(table, decoded.data, shape, env.codec)),
       pendingOp: pending.get(rec.name) ?? null,
       deviceId: env.deviceId,
       ownSend: inflight[rec.name]?.includes(stamp) ?? false,
@@ -1244,6 +1244,19 @@ function removalOf(data: unknown): string | null {
 }
 
 /** True when `a` and `b` have the same columns with the same values. */
+/**
+ * A record's row at this build's shape, for comparing with the local row: a row of an older shape lacks the
+ * columns its row upgrades add, so it would never match. The row as received when it cannot be upgraded (the
+ * validator then holds the record).
+ */
+function atCodecShape(table: string, data: Record<string, unknown>, shape: number, codec: SyncCodec): Record<string, unknown> {
+  try {
+    return upgradeRow(table, data, shape, codec)
+  } catch {
+    return data
+  }
+}
+
 function sameColumns(a: Readonly<Record<string, unknown>>, b: Readonly<Record<string, unknown>>): boolean {
   const keys = Object.keys(a)
   if (keys.length !== Object.keys(b).length) return false

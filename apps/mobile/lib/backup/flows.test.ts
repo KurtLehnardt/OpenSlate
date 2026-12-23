@@ -529,3 +529,13 @@ describe('F12 calendar subscriptions in the backup screens', () => {
     expect(BACKUP_ADDRESS_NOTE).toMatch(/private/)
   })
 })
+
+describe('repeating meals in the backup screens (schema v11)', () => {
+  it('the restore confirmation counts them as "repeating meals", after the meals', async () => {
+    const { describeCounts } = await import('./flows')
+    const counts = { meals: 12, meal_series: 2 } as Parameters<typeof describeCounts>[0]
+    const lines = describeCounts(counts).split('\n')
+    expect(lines).toContain('2 repeating meals')
+    expect(lines.indexOf('2 repeating meals')).toBeGreaterThan(lines.indexOf('12 meals'))
+  })
+})
