@@ -1224,6 +1224,49 @@ describe('a split whose own new master is held back (#317)', () => {
     expect(await phone.changeLog()).toEqual([])
   })
 
+  // The rest of that cost (8.1 step 3). A series in the cloud that waits for X counts as a held-back master:
+  // an edit of one of its overrides waits with it, and that override, in the cloud and not sent, keeps the
+  // events deletions back, and with an events deletion pending, the dinner moves. Through events.member_id
+  // (ON DELETE SET NULL), member deletions wait too.
+  it('an edit of an occurrence of a series that waits for an unrelated held-back new series waits too, and keeps back the events deletions, the dinner moves and member deletions', async () => {
+    const ck = new FakeCloudKit()
+    const { ipad, phone, zone } = await makePair(ck, {
+      seed: async (d) => {
+        await d.insert('members', { id: 'm9', household_id: 'h1', name: 'Gran', role: 'child', color: '#123456' })
+        await d.insert('events', { id: 'E', household_id: 'h1', title: 'Swim', start_time: '2026-12-03T17:00:00', recurrence_rule: 'FREQ=WEEKLY;COUNT=10' })
+        await d.insert('events', { id: 'Eo', household_id: 'h1', title: 'Swim (gala)', start_time: '2026-12-10T18:00:00', recurrence_parent_id: 'E', original_start: '2026-12-10T17:00:00' })
+        await d.insert('events', { id: 'Z', household_id: 'h1', title: 'Dentist', start_time: '2026-12-04T09:00:00' })
+        await d.insert('meals', { id: 'D1', household_id: 'h1', date: '2026-12-07', meal_type: 'dinner', title: 'Tacos' })
+      },
+    })
+    phone.tick(60_000)
+    await phone.insert('events', { id: 'X', household_id: 'h1', title: 'Huge', description: 'x'.repeat(1_050_000), start_time: '2027-03-01T09:00:00', recurrence_rule: 'FREQ=MONTHLY' })
+    await phone.update('events', 'E', { title: 'Swim (pool B)' })
+    await phone.update('events', 'Eo', { title: 'Swim (gala, pool B)' })
+    await phone.remove('events', 'Z')
+    await phone.update('meals', 'D1', { date: '2026-12-08' })
+    await phone.remove('members', 'm9')
+    for (let i = 0; i < 3; i++) {
+      phone.tick(3_600_000)
+      expect((await phone.sync()).kind).toBe('ok')
+    }
+    const cloud = ck.rows(zone) as Record<string, { title?: string; date?: string }>
+    expect(cloud['events:E'].title).toBe('Swim')
+    expect(cloud['events:Eo'].title).toBe('Swim (gala)')
+    expect('events:Z' in cloud).toBe(true)
+    expect(cloud['meals:D1'].date).toBe('2026-12-07')
+    expect('members:m9' in cloud).toBe(true)
+    expect(JSON.parse((await phone.kv('sync.status'))!)).toMatchObject({ heldBack: 1, savesWaiting: 3, deletionsWaiting: 2 })
+    // X shortened: everything goes.
+    await phone.update('events', 'X', { description: 'Monthly meeting' })
+    await syncUntilQuiet([phone, ipad])
+    expect((await ipad.get('events', 'Eo'))?.title).toBe('Swim (gala, pool B)')
+    expect((await ipad.get('meals', 'D1'))?.date).toBe('2026-12-08')
+    expect((await ipad.all('events')).map((e) => e.id)).toEqual(['E', 'Eo', 'X'])
+    expect(await ipad.get('members', 'm9')).toBeNull()
+    expect(await phone.changeLog()).toEqual([])
+  })
+
   // The fuzz's seed 45 shape: a split that deletes S moves O to a new master N1, and a second split
   // keeps N1, ending it at a later cut, with a new master N2 that is held back. N1 is not in the cloud,
   // but it ends where N2 begins: it waits with N2, and so do O's move and S's deletion.
