@@ -38,10 +38,17 @@ function host(tag: string, role?: string) {
     // React 19 passes ref as a prop: the DOM element stands in for the native view (focus targets in tests).
     if (props.ref !== undefined) dom.ref = props.ref
     // onLayout: keep the handler on the element, so a test can report a size with `layout(el, w, h)` (nothing is laid out here).
-    if (typeof props.onLayout === 'function') {
+    if (props.accessible !== undefined) dom['data-accessible'] = String(props.accessible)
+    if (props.importantForAccessibility !== undefined) dom['data-important'] = String(props.importantForAccessibility)
+    const value = props.accessibilityValue as { text?: string } | undefined
+    if (value?.text !== undefined) dom['data-value'] = value.text
+    if (typeof props.onLayout === 'function' || typeof props.onAccessibilityAction === 'function') {
       const own = dom.ref
-      dom.ref = (el: (HTMLElement & { __onLayout?: unknown }) | null) => {
-        if (el) el.__onLayout = props.onLayout
+      dom.ref = (el: (HTMLElement & { __onLayout?: unknown; __onAccessibilityAction?: unknown }) | null) => {
+        if (el) {
+          el.__onLayout = props.onLayout
+          el.__onAccessibilityAction = props.onAccessibilityAction
+        }
         if (typeof own === 'function') return own(el)
         if (own && typeof own === 'object') (own as { current: unknown }).current = el
       }
@@ -64,6 +71,12 @@ function host(tag: string, role?: string) {
 export function layout(el: HTMLElement, width: number, height: number) {
   const handler = (el as HTMLElement & { __onLayout?: (e: { nativeEvent: { layout: { width: number; height: number } } }) => void }).__onLayout
   handler?.({ nativeEvent: { layout: { width, height } } })
+}
+
+/** Perform an accessibility action (VoiceOver's 'increment' and 'decrement') on a view that handles them. Call inside act. */
+export function accessibilityAction(el: HTMLElement, actionName: string) {
+  const handler = (el as HTMLElement & { __onAccessibilityAction?: (e: { nativeEvent: { actionName: string } }) => void }).__onAccessibilityAction
+  handler?.({ nativeEvent: { actionName } })
 }
 
 class AnimatedValue {

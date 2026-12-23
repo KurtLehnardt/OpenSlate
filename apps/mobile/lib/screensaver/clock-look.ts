@@ -47,19 +47,28 @@ export interface ClockLook {
 
 const scaled = (base: number, factor: number) => Math.round(base * factor)
 
+/**
+ * Over a photo, a panel less opaque than this no longer guarantees the text
+ * is readable (legibility.ts), so at least a Soft shadow is kept even when
+ * the shadow is set to Off.
+ */
+export const MIN_PANEL_OPACITY_WITHOUT_SHADOW = 0.3
+
 /** The numbers for the clock, alone on black (`onPhoto` false) or over a photo (`onPhoto` true). */
 export function clockLook(s: ClockLookSettings, onPhoto: boolean): ClockLook {
   const factor = s.clockScalePercent / 100
   const base = onPhoto ? CLOCK_BASE.photo : CLOCK_BASE.big
   const textOpacity = (100 - s.clockTextTransparency) / 100
-  const shadow = s.clockShadow === 'off' ? null : SHADOW_BASE[s.clockShadow]
+  const scrimOpacity = (100 - s.clockBackgroundTransparency) / 100
+  const lowPanel = onPhoto && scrimOpacity < MIN_PANEL_OPACITY_WITHOUT_SHADOW
+  const shadow = s.clockShadow === 'off' ? (lowPanel ? SHADOW_BASE.soft : null) : SHADOW_BASE[s.clockShadow]
   return {
     timeFontSize: scaled(base.time, factor),
     dateFontSize: scaled(base.date, factor),
     dateMarginTop: scaled(base.dateMarginTop, factor),
     timeOpacity: textOpacity,
     dateOpacity: base.dateOpacity * textOpacity,
-    scrimOpacity: (100 - s.clockBackgroundTransparency) / 100,
+    scrimOpacity,
     scrimPaddingHorizontal: scaled(CLOCK_SCRIM_PADDING.horizontal, factor),
     scrimPaddingVertical: scaled(CLOCK_SCRIM_PADDING.vertical, factor),
     scrimRadius: scaled(CLOCK_SCRIM_RADIUS, factor),
@@ -101,9 +110,10 @@ export function clockMargins(insets: Insets): Insets {
 
 /**
  * The top-left corner of a `box` placed at `pos` inside `container`, keeping
- * `margins` from each edge. A box bigger than the free space is pinned to the
- * left and top margin rather than pushed off the screen (like burnin.placeBox,
- * which this equals for equal margins).
+ * `margins` from each edge (like burnin.placeBox, which this equals for equal
+ * margins). It does NOT shrink anything: a box bigger than the free space
+ * starts at the left and top margin and runs past the other edges. Use
+ * placeClock, which scales the box down to fit first.
  */
 export function placeBoxWithMargins(
   pos: BurnInPosition,
@@ -124,4 +134,77 @@ export function placeBoxWithMargins(
 export function stepValue(current: number, direction: 1 | -1, step: number, min: number, max: number): number {
   const next = direction === 1 ? (Math.floor(current / step) + 1) * step : (Math.ceil(current / step) - 1) * step
   return Math.min(max, Math.max(min, next))
+}
+
+/** The margins of a clock over a photo grow to hold the panel behind it (its padding scales with the size, so it can outgrow the margin). */
+export function withPanelPadding(margins: Insets, paddingHorizontal: number, paddingVertical: number): Insets {
+  return {
+    left: Math.max(margins.left, paddingHorizontal),
+    right: Math.max(margins.right, paddingHorizontal),
+    top: Math.max(margins.top, paddingVertical),
+    bottom: Math.max(margins.bottom, paddingVertical),
+  }
+}
+
+/** The smallest the clock is ever scaled to (a degenerate area must not collapse it to nothing). */
+export const MIN_FIT = 0.1
+
+/**
+ * How much to shrink the clock so it fits inside the margins on both axes:
+ * 1 when it already fits (so the default look is untouched), less when the
+ * clock at the chosen size is wider or taller than the room. `box` is the
+ * clock at its requested size, measured unscaled. 1 until both are measured.
+ */
+export function clockFit(
+  box: { width: number; height: number },
+  area: { width: number; height: number },
+  margins: Insets
+): number {
+  if (box.width <= 0 || box.height <= 0 || area.width <= 0 || area.height <= 0) return 1
+  const availW = area.width - margins.left - margins.right
+  const availH = area.height - margins.top - margins.bottom
+  return Math.max(MIN_FIT, Math.min(1, availW / box.width, availH / box.height))
+}
+
+/**
+ * Where the clock goes and how much it is scaled: `fit` from clockFit, and the
+ * top-left corner of the SCALED box (box * fit) at `pos` inside `area`. The
+ * result always lies within the margins, whatever the size (down to MIN_FIT).
+ */
+export function placeClock(
+  pos: BurnInPosition,
+  area: { width: number; height: number },
+  box: { width: number; height: number },
+  margins: Insets
+): { left: number; top: number; fit: number } {
+  const fit = clockFit(box, area, margins)
+  return { ...placeBoxWithMargins(pos, area, { width: box.width * fit, height: box.height * fit }, margins), fit }
+}
+
+/** How far a pinned clock hops from its place, in points (6 to 10: enough to move the lit pixels, too little to read as moving). */
+export const PIN_DRIFT = 8
+
+/** The hops, in turn: a ring around the pinned point, in units of PIN_DRIFT. */
+const PIN_DRIFT_RING: readonly (readonly [number, number])[] = [
+  [0, 0],
+  [1, 0],
+  [1, 1],
+  [0, 1],
+  [-1, 1],
+  [-1, 0],
+  [-1, -1],
+  [0, -1],
+]
+
+/** The offset of a pinned clock at a burn-in step (burnin.burnInStep). It jumps; it never glides. */
+export function pinnedDrift(step: number): { x: number; y: number } {
+  const n = PIN_DRIFT_RING.length
+  const [x, y] = PIN_DRIFT_RING[((step % n) + n) % n]
+  return { x: x * PIN_DRIFT, y: y * PIN_DRIFT }
+}
+
+/** The margins of a pinned clock: the safe area, plus room for the hop so it stays inside. */
+export function pinnedMargins(insets: Insets): Insets {
+  const m = clockMargins(insets)
+  return { left: m.left + PIN_DRIFT, top: m.top + PIN_DRIFT, right: m.right + PIN_DRIFT, bottom: m.bottom + PIN_DRIFT }
 }

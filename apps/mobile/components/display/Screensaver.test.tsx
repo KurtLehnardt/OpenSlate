@@ -8,7 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { SCREENSAVER_DEFAULTS } from '../../lib/screensaver/settings'
 import type { Slide } from '../../lib/screensaver/slideshow'
-import { BURN_IN_MARGIN, burnInPosition } from '../../lib/screensaver/burnin'
+import { BURN_IN_MARGIN, burnInPosition, burnInStep } from '../../lib/screensaver/burnin'
+import { PIN_DRIFT, pinnedDrift } from '../../lib/screensaver/clock-look'
 import { byTestId, mount } from '../testing/mount'
 import { layout } from '../testing/rn-dom-mock'
 
@@ -136,8 +137,27 @@ const timeStyle = (host: HTMLElement) => styleOf(byTestId(host, 'screensaver-clo
 const dateStyle = (host: HTMLElement) => styleOf(byTestId(host, 'screensaver-clock-date'))
 const scrimStyle = (host: HTMLElement) => styleOf(byTestId(host, 'screensaver-clock-scrim'))
 const clockTransform = (host: HTMLElement) => {
-  const t = (styleOf(byTestId(host, 'screensaver-clock')).transform as { translateX?: number; translateY?: number }[]) ?? []
+  const t = (styleOf(byTestId(host, 'screensaver-clock')).transform as { translateX?: number; translateY?: number; scale?: number }[]) ?? []
   return { x: t.find((e) => e.translateX !== undefined)?.translateX, y: t.find((e) => e.translateY !== undefined)?.translateY }
+}
+const clockScale = (host: HTMLElement) =>
+  ((styleOf(byTestId(host, 'screensaver-clock')).transform as { scale?: number }[]).find((e) => e.scale !== undefined) ?? {}).scale
+
+/** Where a pinned clock goes: the safe margin plus room for its hop, then the hop of the current burn-in step. */
+function pinnedAt(place: { x: number; y: number }, screen: [number, number], box: [number, number], insets = { left: 0, top: 0, right: 0, bottom: 0 }) {
+  const m = {
+    left: Math.max(BURN_IN_MARGIN, insets.left) + PIN_DRIFT,
+    top: Math.max(BURN_IN_MARGIN, insets.top) + PIN_DRIFT,
+    right: Math.max(BURN_IN_MARGIN, insets.right) + PIN_DRIFT,
+    bottom: Math.max(BURN_IN_MARGIN, insets.bottom) + PIN_DRIFT,
+  }
+  const fit = Math.min(1, (screen[0] - m.left - m.right) / box[0], (screen[1] - m.top - m.bottom) / box[1])
+  const hop = pinnedDrift(burnInStep(Date.now()))
+  return {
+    x: m.left + place.x * Math.max(0, screen[0] - box[0] * fit - m.left - m.right) + hop.x,
+    y: m.top + place.y * Math.max(0, screen[1] - box[1] * fit - m.top - m.bottom) + hop.y,
+    fit,
+  }
 }
 
 /** Mount the overlay with `patch` over the defaults, tell it the screen and clock sizes, and return it. */
@@ -148,7 +168,7 @@ function look(patch: Partial<typeof SCREENSAVER_DEFAULTS> = {}, o: { insets?: { 
   const [w, h] = o.screen ?? [1024, 768]
   const [bw, bh] = o.box ?? [300, 150]
   m.act(() => layout(byTestId(m.host, 'screensaver-area')!, w, h))
-  m.act(() => layout(byTestId(m.host, 'screensaver-clock')!, bw, bh))
+  m.act(() => layout(byTestId(m.host, 'screensaver-clock-box')!, bw, bh))
   return m
 }
 
@@ -228,15 +248,24 @@ describe('Screensaver clock look: the options', () => {
     m.unmount()
   })
 
-  it('a pinned clock sits in its place of the grid, and stays there across burn-in steps', () => {
+  it('a pinned clock sits in its place of the grid, hops a few points each burn-in step, and never glides', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-01-01T10:00:00Z'))
     try {
       const m = look({ clockPosition: 'bottom-right' })
-      const expected = { x: 1024 - 300 - BURN_IN_MARGIN, y: 768 - 150 - BURN_IN_MARGIN }
-      expect(clockTransform(m.host)).toEqual(expected)
-      m.act(() => vi.advanceTimersByTime(9 * 60_000))
-      expect(clockTransform(m.host)).toEqual(expected)
+      const first = pinnedAt({ x: 1, y: 1 }, [1024, 768], [300, 150])
+      expect(clockTransform(m.host)).toEqual({ x: first.x, y: first.y })
+      expect(clockScale(m.host)).toBe(1)
+      // Within a step nothing moves.
+      m.act(() => vi.advanceTimersByTime(60_000))
+      expect(clockTransform(m.host)).toEqual({ x: first.x, y: first.y })
+      // A step later it hopped by a few points (at most PIN_DRIFT on each axis, inside the margin).
+      for (let i = 0; i < 4; i++) m.act(() => vi.advanceTimersByTime(60_000))
+      const next = pinnedAt({ x: 1, y: 1 }, [1024, 768], [300, 150])
+      expect(clockTransform(m.host)).toEqual({ x: next.x, y: next.y })
+      expect(next.x !== first.x || next.y !== first.y).toBe(true)
+      expect(Math.abs(next.x - first.x)).toBeLessThanOrEqual(2 * PIN_DRIFT)
+      expect(Math.abs(next.y - first.y)).toBeLessThanOrEqual(2 * PIN_DRIFT)
       m.unmount()
     } finally {
       vi.useRealTimers()
@@ -244,44 +273,95 @@ describe('Screensaver clock look: the options', () => {
   })
 
   it.each([
-    ['top-left', 40, 40],
-    ['top-center', 362, 40],
-    ['middle-center', 362, 309],
-    ['bottom-left', 40, 578],
+    ['top-left', 0, 0],
+    ['top-center', 0.5, 0],
+    ['middle-center', 0.5, 0.5],
+    ['bottom-left', 0, 1],
   ])('pinned %s', (position, x, y) => {
-    const m = look({ clockPosition: position as 'top-left' })
-    expect(clockTransform(m.host)).toEqual({ x, y })
-    m.unmount()
-  })
-
-  it('a pinned clock stays inside the safe area of a phone in landscape', () => {
-    const insets = { left: 62, top: 0, right: 62, bottom: 21 }
-    const topLeft = look({ clockPosition: 'top-left' }, { insets, screen: [852, 393], box: [300, 150] })
-    expect(clockTransform(topLeft.host)).toEqual({ x: 62, y: 40 })
-    topLeft.unmount()
-    const bottomRight = look({ clockPosition: 'bottom-right' }, { insets, screen: [852, 393], box: [300, 150] })
-    expect(clockTransform(bottomRight.host)).toEqual({ x: 852 - 300 - 62, y: 393 - 150 - 40 })
-    bottomRight.unmount()
-  })
-
-  it('a pinned clock stays inside the safe area of a phone in portrait', () => {
-    const insets = { left: 0, top: 59, right: 0, bottom: 34 }
-    const m = look({ clockPosition: 'top-center' }, { insets, screen: [393, 852], box: [200, 150] })
-    expect(clockTransform(m.host)).toEqual({ x: 96.5, y: 59 })
-    m.unmount()
-  })
-
-  it('the clock is not re-placed by the minute tick when pinned: the style numbers stay the same', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-01-01T10:00:00Z'))
     try {
-      const m = look({ clockPosition: 'middle-right', clockScalePercent: 120 })
-      const before = timeStyle(m.host)
-      m.act(() => vi.advanceTimersByTime(60_000))
-      expect(timeStyle(m.host)).toEqual(before)
+      const m = look({ clockPosition: position as 'top-left' })
+      const at = pinnedAt({ x, y }, [1024, 768], [300, 150])
+      expect(clockTransform(m.host)).toEqual({ x: at.x, y: at.y })
       m.unmount()
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('a pinned clock stays inside the safe area of a phone in landscape and portrait', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T10:00:00Z'))
+    try {
+      const land = { left: 62, top: 0, right: 62, bottom: 21 }
+      const a = look({ clockPosition: 'top-left' }, { insets: land, screen: [852, 393], box: [300, 150] })
+      expect(clockTransform(a.host)).toEqual({ x: pinnedAt({ x: 0, y: 0 }, [852, 393], [300, 150], land).x, y: pinnedAt({ x: 0, y: 0 }, [852, 393], [300, 150], land).y })
+      expect(clockTransform(a.host).x).toBeGreaterThanOrEqual(land.left)
+      a.unmount()
+      const port = { left: 0, top: 59, right: 0, bottom: 34 }
+      const b = look({ clockPosition: 'top-center' }, { insets: port, screen: [393, 852], box: [200, 150] })
+      expect(clockTransform(b.host).y).toBeGreaterThanOrEqual(port.top)
+      b.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a clock bigger than the screen is scaled down to fit inside the margins on both axes (sizes above 100 percent)', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T10:00:00Z'))
+    try {
+      // iPhone landscape, box 1400 x 520 at 200 percent: too wide and too tall.
+      const insets = { left: 59, top: 0, right: 59, bottom: 21 }
+      const screen: [number, number] = [852, 393]
+      const box: [number, number] = [1400, 520]
+      for (const position of ['top-left', 'middle-center', 'bottom-right'] as const) {
+        const m = look({ clockPosition: position, clockScalePercent: 200 }, { insets, screen, box })
+        const fit = clockScale(m.host)!
+        expect(fit).toBeLessThan(1)
+        const { x, y } = clockTransform(m.host)
+        expect(x!).toBeGreaterThanOrEqual(insets.left)
+        expect(y!).toBeGreaterThanOrEqual(insets.top)
+        expect(x! + box[0] * fit).toBeLessThanOrEqual(screen[0] - insets.right + 1e-6)
+        expect(y! + box[1] * fit).toBeLessThanOrEqual(screen[1] - insets.bottom + 1e-6)
+        m.unmount()
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('the automatic clock is scaled down too when it does not fit, and not at all when it does', () => {
+    const big = look({ clockScalePercent: 200 }, { screen: [393, 852], box: [900, 400] })
+    expect(clockScale(big.host)).toBeCloseTo((393 - 2 * BURN_IN_MARGIN) / 900)
+    big.unmount()
+    const ok = look({}, { screen: [1024, 768], box: [500, 200] })
+    expect(clockScale(ok.host)).toBe(1)
+    ok.unmount()
+  })
+
+  it('the clock text is not shrunk by font fitting (RN caps it at 96 pt): no adjustsFontSizeToFit, sizes come from the setting', () => {
+    const m = look({ clockScalePercent: 200 })
+    expect(timeStyle(m.host).fontSize).toBe(288)
+    m.unmount()
+  })
+
+  it('the panel keeps on screen when its padding outgrows the margin (large size, over a photo)', () => {
+    state.current = photo
+    const m = look({ source: 'photos', clockScalePercent: 200, clockPosition: 'top-left' }, { box: [300, 150] })
+    // Panel padding at 200 percent is 48 x 28; the pinned margin is 48 (40 + hop room), so the box starts at the padding.
+    expect(clockTransform(m.host).x!).toBeGreaterThanOrEqual(48 - PIN_DRIFT)
+    m.unmount()
+  })
+
+  it('a very transparent panel over a photo keeps at least a soft shadow, even with the shadow Off', () => {
+    state.current = photo
+    const m = look({ source: 'photos', clockShadow: 'off', clockBackgroundTransparency: 80 })
+    expect(timeStyle(m.host).textShadowRadius).toBe(8)
+    m.unmount()
+    const clear = look({ source: 'photos', clockShadow: 'off', clockBackgroundTransparency: 60 })
+    expect(timeStyle(clear.host).textShadowRadius).toBeUndefined()
+    clear.unmount()
   })
 })

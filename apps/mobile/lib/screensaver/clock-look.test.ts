@@ -3,11 +3,18 @@ import { BURN_IN_MARGIN, BURN_IN_POSITIONS, placeBox } from './burnin'
 import {
   CLOCK_BASE,
   NO_INSETS,
+  MIN_FIT,
+  PIN_DRIFT,
+  clockFit,
   clockLook,
   clockMargins,
+  pinnedDrift,
+  pinnedMargins,
   pinnedPlace,
   placeBoxWithMargins,
+  placeClock,
   stepValue,
+  withPanelPadding,
 } from './clock-look'
 import { CLOCK_SCRIM_OPACITY, CLOCK_SCRIM_PADDING, CLOCK_SCRIM_RADIUS, DATE_OPACITY_ON_PHOTO } from './legibility'
 import { CLOCK_POSITIONS, SCREENSAVER_DEFAULTS } from './settings'
@@ -140,9 +147,118 @@ describe('safe area', () => {
     }
   })
 
-  it('a box bigger than the free space is pinned to the top left margin, not pushed off the screen', () => {
+  it('placeBoxWithMargins itself does not shrink: a box bigger than the room starts at the margin and runs past the far edges', () => {
     const at = placeBoxWithMargins({ x: 1, y: 1 }, { width: 300, height: 300 }, { width: 400, height: 400 }, clockMargins(NO_INSETS))
     expect(at).toEqual({ left: 40, top: 40 })
+    expect(at.left + 400).toBeGreaterThan(300)
+  })
+})
+
+describe('clockFit and placeClock: a clock too big for the room is scaled down, never run off the screen', () => {
+  const margins = clockMargins({ left: 59, top: 0, right: 59, bottom: 21 })
+  const phone = { width: 852, height: 393 }
+
+  it('is 1 when the clock fits (so the default look is untouched), and while nothing is measured', () => {
+    expect(clockFit({ width: 500, height: 200 }, phone, margins)).toBe(1)
+    expect(clockFit({ width: 0, height: 0 }, phone, margins)).toBe(1)
+    expect(clockFit({ width: 500, height: 200 }, { width: 0, height: 0 }, margins)).toBe(1)
+  })
+
+  it('shrinks to the narrower axis: width, height, or both', () => {
+    // Room: 852 - 59 - 59 = 734 wide, and 393 - 40 - 40 = 313 tall.
+    expect(clockFit({ width: 1468, height: 100 }, phone, margins)).toBeCloseTo(0.5)
+    expect(clockFit({ width: 100, height: 626 }, phone, margins)).toBeCloseTo(0.5)
+    expect(clockFit({ width: 1468, height: 1252 }, phone, margins)).toBeCloseTo(0.25)
+  })
+
+  it('never goes below MIN_FIT, even with no room at all', () => {
+    expect(clockFit({ width: 500, height: 500 }, { width: 50, height: 50 }, margins)).toBe(MIN_FIT)
+  })
+
+  it.each(CLOCK_POSITIONS.filter((p) => p !== 'auto'))('%s: a huge clock lands inside the margins on a notched phone, both orientations', (position) => {
+    const place = pinnedPlace(position)!
+    const cases = [
+      { area: { width: 393, height: 852 }, insets: { left: 0, top: 59, right: 0, bottom: 34 } },
+      { area: { width: 852, height: 393 }, insets: { left: 59, top: 0, right: 59, bottom: 21 } },
+      { area: { width: 1366, height: 1024 }, insets: NO_INSETS },
+    ]
+    for (const c of cases) {
+      const m = pinnedMargins(c.insets)
+      for (const box of [{ width: 300, height: 120 }, { width: 1500, height: 560 }, { width: 3000, height: 1200 }]) {
+        const at = placeClock(place, c.area, box, m)
+        const w = box.width * at.fit
+        const h = box.height * at.fit
+        expect(at.left).toBeGreaterThanOrEqual(c.insets.left)
+        expect(at.top).toBeGreaterThanOrEqual(c.insets.top)
+        expect(at.left + w).toBeLessThanOrEqual(c.area.width - c.insets.right + 1e-6)
+        expect(at.top + h).toBeLessThanOrEqual(c.area.height - c.insets.bottom + 1e-6)
+        // The hop stays inside the safe area too.
+        for (let step = 0; step < 8; step++) {
+          const d = pinnedDrift(step)
+          expect(at.left + d.x).toBeGreaterThanOrEqual(c.insets.left)
+          expect(at.top + d.y).toBeGreaterThanOrEqual(c.insets.top)
+          expect(at.left + d.x + w).toBeLessThanOrEqual(c.area.width - c.insets.right + 1e-6)
+          expect(at.top + d.y + h).toBeLessThanOrEqual(c.area.height - c.insets.bottom + 1e-6)
+        }
+      }
+    }
+  })
+
+  it('the old failing case: iPhone landscape at 170 percent (box about 348 tall at 160) no longer reaches the home indicator', () => {
+    const at = placeClock({ x: 0, y: 0 }, phone, { width: 700, height: 410 }, pinnedMargins({ left: 59, top: 0, right: 59, bottom: 21 }))
+    expect(at.fit).toBeLessThan(1)
+    expect(at.top + 410 * at.fit).toBeLessThanOrEqual(393 - 21)
+  })
+
+  it('the caption reserve is kept by passing the shorter area', () => {
+    const at = placeClock({ x: 0.5, y: 1 }, { width: 1024, height: 768 - 96 }, { width: 400, height: 900 }, clockMargins(NO_INSETS))
+    expect(at.top + 900 * at.fit).toBeLessThanOrEqual(768 - 96 - 40 + 1e-6)
+  })
+})
+
+describe('panel padding', () => {
+  it('a margin is never smaller than the panel padding, and equals the margin when padding is smaller (the default)', () => {
+    const m = clockMargins(NO_INSETS)
+    expect(withPanelPadding(m, 24, 14)).toEqual(m)
+    expect(withPanelPadding(m, 48, 28)).toEqual({ left: 48, right: 48, top: 40, bottom: 40 })
+    expect(withPanelPadding(m, 60, 60)).toEqual({ left: 60, right: 60, top: 60, bottom: 60 })
+  })
+})
+
+describe('pinned hop', () => {
+  it('moves 8 points around the pinned place, in a ring, and comes back', () => {
+    expect(PIN_DRIFT).toBeGreaterThanOrEqual(6)
+    expect(PIN_DRIFT).toBeLessThanOrEqual(10)
+    expect(pinnedDrift(0)).toEqual({ x: 0, y: 0 })
+    const seen = new Set<string>()
+    for (let step = 0; step < 8; step++) {
+      const d = pinnedDrift(step)
+      expect(Math.abs(d.x)).toBeLessThanOrEqual(PIN_DRIFT)
+      expect(Math.abs(d.y)).toBeLessThanOrEqual(PIN_DRIFT)
+      seen.add(`${d.x},${d.y}`)
+    }
+    expect(seen.size).toBe(8)
+    expect(pinnedDrift(8)).toEqual(pinnedDrift(0))
+    expect(pinnedDrift(-3)).toEqual(pinnedDrift(5))
+  })
+
+  it('the pinned margins are the safe margins plus room for the hop', () => {
+    expect(pinnedMargins(NO_INSETS)).toEqual({ left: 48, top: 48, right: 48, bottom: 48 })
+  })
+})
+
+describe('very transparent panel keeps a shadow', () => {
+  const s = (patch: object) => ({ ...SCREENSAVER_DEFAULTS, ...patch })
+
+  it('over a photo with the panel under 30 percent opaque, Off becomes Soft', () => {
+    expect(clockLook(s({ clockShadow: 'off', clockBackgroundTransparency: 80 }), true).shadow).toEqual({ radius: 8, offsetY: 1 })
+    expect(clockLook(s({ clockShadow: 'off', clockBackgroundTransparency: 100 }), true).shadow).not.toBeNull()
+  })
+
+  it('Off stays off with a clearer-than-30-percent panel, on black, and Strong is not weakened', () => {
+    expect(clockLook(s({ clockShadow: 'off', clockBackgroundTransparency: 70 }), true).shadow).toBeNull()
+    expect(clockLook(s({ clockShadow: 'off', clockBackgroundTransparency: 100 }), false).shadow).toBeNull()
+    expect(clockLook(s({ clockShadow: 'strong', clockBackgroundTransparency: 100 }), true).shadow!.radius).toBe(16)
   })
 })
 

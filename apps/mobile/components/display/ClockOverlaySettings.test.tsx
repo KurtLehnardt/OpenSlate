@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { SCREENSAVER_DEFAULTS, type ScreensaverSettings } from '../../lib/screensaver/settings'
 import { byTestId, mount } from '../testing/mount'
-import { layout } from '../testing/rn-dom-mock'
+import { accessibilityAction, layout } from '../testing/rn-dom-mock'
 
 vi.mock('react-native', async () => (await import('../testing/rn-dom-mock')).reactNativeMock)
 vi.mock('../../theme', () => ({
@@ -17,7 +17,7 @@ vi.mock('../../theme', () => ({
   useAppTheme: () => ({ colors: new Proxy({}, { get: (_t, k) => String(k) }), accent: 'accent' }),
 }))
 
-const { ClockOverlaySettings, TEXT_TRANSPARENCY_HINT } = await import('./ClockOverlaySettings')
+const { ClockOverlaySettings, FIXED_PLACE_HINT, TEXT_TRANSPARENCY_HINT } = await import('./ClockOverlaySettings')
 
 afterEach(() => {
   document.body.innerHTML = ''
@@ -56,15 +56,62 @@ describe('ClockOverlaySettings', () => {
       'Make the clock text less transparent',
       'Make the clock text more transparent',
       'Reset the clock look',
-      'Clock size 100 percent',
-      'Background transparency 40 percent',
-      'Clock text transparency 0 percent',
+      'Clock size',
+      'Background transparency',
+      'Clock text transparency',
+      'Clock position',
       'Preview of the clock with these settings',
     ]
     for (const l of labels) expect(byLabel(m.host, l), l).not.toBeNull()
     // Nothing interactive is left unlabelled.
     for (const el of Array.from(m.host.querySelectorAll('[role="button"], [role="radio"]'))) expect(el.getAttribute('aria-label'), el.outerHTML).toBeTruthy()
     m.unmount()
+  })
+
+  it('position is one radio group (Automatic and the grid together), and each stepper is one adjustable element with a spoken value', () => {
+    const { m } = render({ clockScalePercent: 120, clockBackgroundTransparency: 30, clockTextTransparency: 50 })
+    const groups = m.host.querySelectorAll('[role="radiogroup"][aria-label="Clock position"]')
+    expect(groups).toHaveLength(1)
+    expect(groups[0].contains(byLabel(m.host, 'Automatic'))).toBe(true)
+    expect(groups[0].contains(byTestId(m.host, 'clock-position-top-left'))).toBe(true)
+    const size = byTestId(m.host, 'clock-size-adjustable')!
+    expect(size.getAttribute('role')).toBe('adjustable')
+    expect(size.getAttribute('data-accessible')).toBe('true')
+    expect(size.getAttribute('aria-label')).toBe('Clock size')
+    expect(size.getAttribute('data-value')).toBe('120 percent')
+    expect(byTestId(m.host, 'clock-background-adjustable')!.getAttribute('data-value')).toBe('30 percent')
+    expect(byTestId(m.host, 'clock-text-adjustable')!.getAttribute('data-value')).toBe('50 percent')
+    m.unmount()
+  })
+
+  it('VoiceOver increment and decrement change a stepper by one step, and stop at the ends', () => {
+    const { m, change } = render({ clockScalePercent: 100 })
+    const size = byTestId(m.host, 'clock-size-adjustable')!
+    m.act(() => accessibilityAction(size, 'increment'))
+    expect(change).toHaveBeenLastCalledWith({ clockScalePercent: 110 })
+    m.act(() => accessibilityAction(size, 'decrement'))
+    expect(change).toHaveBeenLastCalledWith({ clockScalePercent: 90 })
+    m.unmount()
+    const top = render({ clockScalePercent: 200, clockTextTransparency: 80 })
+    top.m.act(() => accessibilityAction(byTestId(top.m.host, 'clock-size-adjustable')!, 'increment'))
+    top.m.act(() => accessibilityAction(byTestId(top.m.host, 'clock-text-adjustable')!, 'increment'))
+    expect(top.change).not.toHaveBeenCalled()
+    top.m.unmount()
+  })
+
+  it('a fixed place shows the plain warning about a lasting mark on some iPhone screens; Automatic does not', () => {
+    const fixed = render({ clockPosition: 'top-right' })
+    expect(byTestId(fixed.m.host, 'clock-fixed-hint')!.textContent).toBe(FIXED_PLACE_HINT)
+    expect(FIXED_PLACE_HINT).toContain('lasting mark on some iPhone screens')
+    fixed.m.unmount()
+    const auto = render()
+    expect(byTestId(auto.m.host, 'clock-fixed-hint')).toBeNull()
+    auto.m.unmount()
+  })
+
+  it('does not claim the clock text "cannot disappear"', () => {
+    expect(TEXT_TRANSPARENCY_HINT).not.toContain('cannot disappear')
+    expect(TEXT_TRANSPARENCY_HINT).toContain('20%')
   })
 
   it('shows the current choices: Automatic, Soft, and no grid cell selected by default', () => {
@@ -189,14 +236,24 @@ describe('the live preview', () => {
     r.m.unmount()
   })
 
-  it('at the defaults it is the overlay over a photo, at half size (512 of 1024 pt)', () => {
-    const { m } = previewed()
+  it('with the Photos source it is the overlay over a photo, at half size (512 of 1024 pt)', () => {
+    const { m } = previewed({ source: 'photos' })
     expect(style(byTestId(m.host, 'clock-preview-time'))).toMatchObject({ fontSize: 52, opacity: 1, textShadowRadius: 4 })
+    expect(style(byTestId(m.host, 'clock-preview'))).not.toHaveProperty('backgroundColor', 'black')
+    m.unmount()
+  })
+
+  it('with the Clock source it is the clock alone on black: 72 pt at half size, no panel, no shadow', () => {
+    const { m } = previewed({ source: 'clock' })
+    const t = style(byTestId(m.host, 'clock-preview-time'))
+    expect(t.fontSize).toBe(72)
+    expect(t.textShadowRadius).toBeUndefined()
+    expect(byTestId(m.host, 'clock-preview')!.getAttribute('data-style')).toContain('"backgroundColor":"black"')
     m.unmount()
   })
 
   it('follows size, text transparency and shadow', () => {
-    const { m } = previewed({ clockScalePercent: 200, clockTextTransparency: 60, clockShadow: 'off' })
+    const { m } = previewed({ source: 'photos', clockScalePercent: 200, clockTextTransparency: 60, clockShadow: 'off' })
     const t = style(byTestId(m.host, 'clock-preview-time'))
     expect(t.fontSize).toBe(104)
     expect(t.opacity).toBeCloseTo(0.4)
@@ -204,9 +261,13 @@ describe('the live preview', () => {
     m.unmount()
   })
 
-  it('is a described picture for VoiceOver', () => {
+  it('is one described picture for VoiceOver, with the sample digits hidden', () => {
     const { m } = previewed()
-    expect(byTestId(m.host, 'clock-preview')!.getAttribute('role')).toBe('image')
+    const p = byTestId(m.host, 'clock-preview')!
+    expect(p.getAttribute('role')).toBe('image')
+    expect(p.getAttribute('data-accessible')).toBe('true')
+    expect(p.querySelector('[data-important="no-hide-descendants"]')).not.toBeNull()
+    expect(p.querySelector('[data-important="no-hide-descendants"]')!.contains(byTestId(m.host, 'clock-preview-time'))).toBe(true)
     m.unmount()
   })
 })

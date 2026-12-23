@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react'
 import { StyleSheet, Text, TouchableOpacity, View, type LayoutChangeEvent } from 'react-native'
-import { clockLook, pinnedPlace, placeBoxWithMargins, stepValue } from '../../lib/screensaver/clock-look'
+import { PIN_DRIFT, clockLook, pinnedPlace, placeClock, stepValue, withPanelPadding } from '../../lib/screensaver/clock-look'
 import {
   CLOCK_BACKGROUND_TRANSPARENCY_MAX,
   CLOCK_BACKGROUND_TRANSPARENCY_MIN,
@@ -54,7 +54,11 @@ const PREVIEW_REFERENCE_WIDTH = 1024
 const PREVIEW_ASPECT = 0.62
 
 /** The text under the text transparency stepper; also the screen's explanation of the floor. */
-export const TEXT_TRANSPARENCY_HINT = `The clock text is never less than ${CLOCK_TEXT_MIN_OPACITY_PERCENT}% visible, so it cannot disappear.`
+export const TEXT_TRANSPARENCY_HINT = `The clock text is never less than ${CLOCK_TEXT_MIN_OPACITY_PERCENT}% visible. Very transparent text can still be hard to read on a bright photo.`
+
+/** Shown while a fixed place is chosen. */
+export const FIXED_PLACE_HINT =
+  'A clock that never moves can leave a lasting mark on some iPhone screens. A fixed clock shifts a few points every few minutes to lessen this; Automatic moves it much further.'
 
 /**
  * The clock options of the screensaver settings (#333): position, size, text
@@ -114,7 +118,24 @@ export function ClockOverlaySettings({ settings, change, disabled = false }: Pro
   }) => (
     <View style={styles.stepper}>
       <Text style={styles.label}>{o.title}</Text>
-      <View style={styles.stepperControls}>
+      <View
+        style={styles.stepperControls}
+        // One adjustable element for VoiceOver (swipe up or down); the buttons are for touch.
+        accessible
+        accessibilityRole="adjustable"
+        accessibilityLabel={o.noun}
+        accessibilityValue={{ text: `${o.value} percent` }}
+        accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+        onAccessibilityAction={(e: { nativeEvent: { actionName: string } }) => {
+          if (disabled) return
+          const name = e.nativeEvent.actionName
+          if (name !== 'increment' && name !== 'decrement') return
+          const next = stepValue(o.value, name === 'increment' ? 1 : -1, o.step, o.min, o.max)
+          // At an end nothing changes: no save.
+          if (next !== o.value) o.onChange(next)
+        }}
+        testID={`${o.id}-adjustable`}
+      >
         <TouchableOpacity
           style={[styles.stepButton, o.value <= o.min && styles.stepButtonOff]}
           onPress={() => o.onChange(stepValue(o.value, -1, o.step, o.min, o.max))}
@@ -126,7 +147,7 @@ export function ClockOverlaySettings({ settings, change, disabled = false }: Pro
         >
           <Text style={styles.stepGlyph}>-</Text>
         </TouchableOpacity>
-        <Text style={styles.stepValue} accessibilityLabel={`${o.noun} ${o.value} percent`} testID={`${o.id}-value`}>
+        <Text style={styles.stepValue} testID={`${o.id}-value`}>
           {o.value}%
         </Text>
         <TouchableOpacity
@@ -151,19 +172,26 @@ export function ClockOverlaySettings({ settings, change, disabled = false }: Pro
       <ClockPreview settings={settings} />
 
       <Text style={[styles.title, styles.spaced]}>Clock position</Text>
-      <View style={styles.chipRow} accessibilityRole="radiogroup">
-        {chip('Automatic', settings.clockPosition === 'auto', () => change({ clockPosition: 'auto' }), 'auto', 'Moves the clock to a new place every few minutes')}
+      <View accessibilityRole="radiogroup" accessibilityLabel="Clock position">
+        <View style={styles.chipRow}>
+          {chip('Automatic', settings.clockPosition === 'auto', () => change({ clockPosition: 'auto' }), 'auto', 'Moves the clock to a new place every few minutes')}
+        </View>
+        <View style={styles.grid}>
+          {GRID.map((row, i) => (
+            <View key={i} style={styles.gridRow}>
+              {row.map((c) => cell(c.position, c.name))}
+            </View>
+          ))}
+        </View>
       </View>
       <Text style={styles.hint}>
         Automatic moves the clock every few minutes, which protects the screen. A fixed place keeps it inside the safe area, away from the edges.
       </Text>
-      <View style={styles.grid} accessibilityRole="radiogroup" accessibilityLabel="Clock position grid">
-        {GRID.map((row, i) => (
-          <View key={i} style={styles.gridRow}>
-            {row.map((c) => cell(c.position, c.name))}
-          </View>
-        ))}
-      </View>
+      {settings.clockPosition !== 'auto' && (
+        <Text style={styles.hint} testID="clock-fixed-hint">
+          {FIXED_PLACE_HINT}
+        </Text>
+      )}
 
       <Text style={[styles.title, styles.spaced]}>Clock size</Text>
       {stepper({
@@ -178,13 +206,13 @@ export function ClockOverlaySettings({ settings, change, disabled = false }: Pro
         lessLabel: 'Make the clock smaller',
         moreLabel: 'Make the clock larger',
       })}
-      <Text style={styles.hint}>{`${SCREENSAVER_DEFAULTS.clockScalePercent}% is the usual size. A very large clock shrinks to fit the screen.`}</Text>
+      <Text style={styles.hint}>{`${SCREENSAVER_DEFAULTS.clockScalePercent}% is the usual size. A clock too big for the screen is scaled down to fit inside the safe area.`}</Text>
 
       <Text style={[styles.title, styles.spaced]}>Text shadow</Text>
       <View style={styles.chipRow} accessibilityRole="radiogroup">
         {CLOCK_SHADOWS.map((sh) => chip(SHADOW_LABELS[sh], settings.clockShadow === sh, () => change({ clockShadow: sh }), sh, 'Shadow behind the clock text'))}
       </View>
-      <Text style={styles.hint}>The shadow shows when photos are playing. On the plain black screen it cannot be seen.</Text>
+      <Text style={styles.hint}>The shadow shows when photos are playing. On the plain black screen it cannot be seen. With a very transparent background a soft shadow is always kept.</Text>
 
       <Text style={[styles.title, styles.spaced]}>Background transparency</Text>
       {stepper({
@@ -255,60 +283,74 @@ function ClockPreview({ settings }: { settings: ScreensaverSettings }) {
   const [width, setWidth] = useState(0)
   const [box, setBox] = useState({ width: 0, height: 0 })
   const r = width / PREVIEW_REFERENCE_WIDTH
-  const look = useMemo(() => clockLook(settings, true), [settings])
-  const place = pinnedPlace(settings.clockPosition) ?? { x: 0.5, y: 0.5 }
-  const margin = BURN_IN_MARGIN * r
-  const at = placeBoxWithMargins(
-    place,
-    { width, height: width * PREVIEW_ASPECT },
-    box,
-    { left: margin, top: margin, right: margin, bottom: margin }
-  )
+  // With the Photos source the clock sits on a photo (panel and shadow); with the Clock source it is alone on black.
+  const onPhoto = settings.source === 'photos'
+  const look = useMemo(() => clockLook(settings, onPhoto), [settings, onPhoto])
+  const pinned = pinnedPlace(settings.clockPosition)
+  // The same margin rules as the overlay (without a notch): the pinned clock keeps room for its hop, the panel keeps on screen.
+  const edge = (BURN_IN_MARGIN + (pinned ? PIN_DRIFT : 0)) * r
+  const base = { left: edge, top: edge, right: edge, bottom: edge }
+  const margins = onPhoto ? withPanelPadding(base, look.scrimPaddingHorizontal * r, look.scrimPaddingVertical * r) : base
+  const at = placeClock(pinned ?? { x: 0.5, y: 0.5 }, { width, height: width * PREVIEW_ASPECT }, box, margins)
   const onLayout = (e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)
   const onBoxLayout = (e: LayoutChangeEvent) => {
     const { width: w, height: h } = e.nativeEvent.layout
     setBox((b) => (b.width === w && b.height === h ? b : { width: w, height: h }))
   }
-  const halo = look.shadow && {
-    textShadowColor: colors.black,
-    textShadowOffset: { width: 0, height: look.shadow.offsetY * r },
-    textShadowRadius: look.shadow.radius * r,
-  }
+  const halo = onPhoto &&
+    look.shadow && {
+      textShadowColor: colors.black,
+      textShadowOffset: { width: 0, height: look.shadow.offsetY * r },
+      textShadowRadius: look.shadow.radius * r,
+    }
   return (
     <View
-      style={[styles.preview, { height: width * PREVIEW_ASPECT }]}
+      style={[styles.preview, !onPhoto && styles.previewBlack, { height: width * PREVIEW_ASPECT }]}
       onLayout={onLayout}
+      // One picture for VoiceOver: the sample digits are not real, so they are not read.
+      accessible
       accessibilityRole="image"
       accessibilityLabel="Preview of the clock with these settings"
       testID="clock-preview"
     >
       {width > 0 && (
-        <View style={[styles.previewClock, { left: at.left, top: at.top, opacity: box.width > 0 ? 1 : 0 }]} onLayout={onBoxLayout}>
-          <View
-            style={{
-              position: 'absolute',
-              top: -look.scrimPaddingVertical * r,
-              bottom: -look.scrimPaddingVertical * r,
-              left: -look.scrimPaddingHorizontal * r,
-              right: -look.scrimPaddingHorizontal * r,
-              borderRadius: look.scrimRadius * r,
-              backgroundColor: colors.black,
-              opacity: look.scrimOpacity,
-            }}
-          />
-          <Text
-            style={[styles.previewTime, { fontSize: look.timeFontSize * r, opacity: look.timeOpacity }, halo]}
-            numberOfLines={1}
-            testID="clock-preview-time"
-          >
-            10:42
-          </Text>
-          <Text
-            style={[styles.previewDate, { fontSize: look.dateFontSize * r, marginTop: look.dateMarginTop * r, opacity: look.dateOpacity }, halo]}
-            numberOfLines={1}
-          >
-            Tuesday
-          </Text>
+        <View
+          style={[
+            styles.previewClock,
+            { opacity: box.width > 0 ? 1 : 0, transform: [{ translateX: at.left }, { translateY: at.top }, { scale: at.fit }], transformOrigin: 'top left' },
+          ]}
+          importantForAccessibility="no-hide-descendants"
+          pointerEvents="none"
+        >
+          <View style={styles.previewBox} onLayout={onBoxLayout}>
+            {onPhoto && (
+              <View
+                style={{
+                  position: 'absolute',
+                  top: -look.scrimPaddingVertical * r,
+                  bottom: -look.scrimPaddingVertical * r,
+                  left: -look.scrimPaddingHorizontal * r,
+                  right: -look.scrimPaddingHorizontal * r,
+                  borderRadius: look.scrimRadius * r,
+                  backgroundColor: colors.black,
+                  opacity: look.scrimOpacity,
+                }}
+              />
+            )}
+            <Text
+              style={[styles.previewTime, { fontSize: look.timeFontSize * r, opacity: look.timeOpacity }, halo]}
+              numberOfLines={1}
+              testID="clock-preview-time"
+            >
+              10:42
+            </Text>
+            <Text
+              style={[styles.previewDate, { fontSize: look.dateFontSize * r, marginTop: look.dateMarginTop * r, opacity: look.dateOpacity }, halo]}
+              numberOfLines={1}
+            >
+              Tuesday
+            </Text>
+          </View>
         </View>
       )}
     </View>
@@ -359,7 +401,10 @@ const makeStyles = (colors: Palette) =>
     resetText: { fontSize: 15, fontWeight: '600' },
     // The preview is a sketch of a photo with the clock over it: a mid grey (a text token that is mid-tone in both themes).
     preview: { marginTop: 4, borderRadius: 12, overflow: 'hidden', backgroundColor: colors.textSecondary },
-    previewClock: { position: 'absolute' },
+    previewBlack: { backgroundColor: colors.black },
+    // Wider than the preview, so the sample is measured at its natural size and never truncated (the fit scale brings it in).
+    previewClock: { position: 'absolute', left: 0, top: 0, width: 4096 },
+    previewBox: { alignSelf: 'flex-start' },
     previewTime: { color: colors.white, fontWeight: '300', fontVariant: ['tabular-nums'] },
     previewDate: { color: colors.white, fontWeight: '300' },
   })
