@@ -124,6 +124,8 @@ export interface MealDish {
   title: string
   recipe_id: string | null
 }
+/** A meal category key (meals.meal_type, meal_series.meal_type). */
+export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack'
 /**
  * title and recipe_id are the first dish. v11: extra_dishes are the dishes
  * after it, in order; first_dish_id is the first dish's id (null: the meal's
@@ -143,7 +145,7 @@ export type MealRecord = Tables<'meals'> & {
 export interface MealSeriesRecord {
   id: string
   household_id: string
-  meal_type: 'breakfast' | 'lunch' | 'dinner' | 'snack'
+  meal_type: MealType
   title: string
   recipe_id: string | null
   first_dish_id: string | null

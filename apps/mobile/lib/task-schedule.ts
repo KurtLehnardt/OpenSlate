@@ -191,27 +191,38 @@ export function scheduleOccursOn(task: ScheduleTask, day: string, tz: string): b
 }
 
 /**
- * The days in [from, to] a 'schedule' task falls on (anchor and end date
- * included), expanded once with `rrule.between` instead of once per day.
+ * The days in [from, to] (inclusive 'YYYY-MM-DD' keys) that an RRULE line
+ * anchored on `anchor` falls on, never before the anchor, in order. Expanded
+ * once with `rrule.between` in floating UTC (lib/recurrence.ts), so a daylight
+ * saving change can never move a day. Shared by tasks (scheduleDays) and
+ * repeating meals (lib/meal-series.ts), so the same rule falls on the same
+ * days for both. An unusable rule has no days.
  */
-export function scheduleDays(task: ScheduleTask, from: string, to: string, tz: string): Set<string> {
-  const out = new Set<string>()
-  const rule = repeatRule(task.recurrence)
-  if (!rule) return out
-  const anchor = anchorDay(task, tz)
+export function ruleDays(rule: string, anchor: string, from: string, to: string): string[] {
+  const out: string[] = []
   const first = from < anchor ? anchor : from
-  const last = isDateKey(task.end_date) && task.end_date < to ? task.end_date : to
-  if (first > last) return out
+  if (first > to) return out
   try {
     const lo = floating(`${first}T00:00:00`)
-    const hi = floating(`${last}T00:00:00`)
+    const hi = floating(`${to}T00:00:00`)
     const ff = fastForwardSeries(rule, `${anchor}T00:00:00`, lo)
     const r = new RRule({ ...RRule.fromString(ff.rule).origOptions, dtstart: floating(ff.start) })
-    for (const d of r.between(lo, hi, true)) out.add(fromFloating(d).slice(0, 10))
+    for (const d of r.between(lo, hi, true)) out.push(fromFloating(d).slice(0, 10))
   } catch {
     // an unusable rule has no days
   }
   return out
+}
+
+/**
+ * The days in [from, to] a 'schedule' task falls on (anchor and end date
+ * included), expanded once with `rrule.between` instead of once per day.
+ */
+export function scheduleDays(task: ScheduleTask, from: string, to: string, tz: string): Set<string> {
+  const rule = repeatRule(task.recurrence)
+  if (!rule) return new Set()
+  const last = isDateKey(task.end_date) && task.end_date < to ? task.end_date : to
+  return new Set(ruleDays(rule, anchorDay(task, tz), from, last))
 }
 
 /** The first day after `day` a 'schedule' task falls on, or null (ended, or none within four years). */

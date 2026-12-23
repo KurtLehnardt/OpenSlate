@@ -18,6 +18,7 @@ import { createListsRepo } from './lists'
 import { createListItemsRepo } from './list-items'
 import { createRecipesRepo } from './recipes'
 import { createMealsRepo } from './meals'
+import { createMealSeriesRepo } from './meal-series'
 import { createPantryRepo } from './pantry'
 import { createRewardsRepo } from './rewards'
 import { createRedemptionsRepo } from './redemptions'
@@ -64,6 +65,7 @@ function build(d: Driver, hooks: RepoHooks, queue: Release[] | null): Repos {
     listItems: createListItemsRepo(d),
     recipes: createRecipesRepo(d),
     meals: createMealsRepo(d),
+    mealSeries: createMealSeriesRepo(d),
     pantry: createPantryRepo(d),
     rewards: createRewardsRepo(d, effective),
     redemptions: createRedemptionsRepo(d),
