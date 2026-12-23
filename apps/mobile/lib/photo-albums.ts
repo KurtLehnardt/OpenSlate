@@ -6,6 +6,7 @@
 import { spokenDuration } from './video'
 import { MAX_CAPTION_CHARS, MEDIA_TRASH_DAYS } from './media'
 import { getColumns } from './layout'
+import { photoNotHereQuestion } from './picture-elsewhere'
 
 /** Longest album title, in characters. */
 export const MAX_ALBUM_TITLE_CHARS = 60
@@ -96,8 +97,40 @@ export function photoDeleteMessage(count: number, kind: 'photo' | 'video' = 'pho
   }
 }
 
-/** Shown on the Photos screen wherever backups are explained (issue 175 copy requirements; the Include photos option is issue 207). */
-export const PHOTOS_STAY_NOTE = 'Photos and videos stay on this device. They are never uploaded.'
+/**
+ * The question before deleting photos (one in the viewer, several in the grid). With
+ * household sharing on the deletion reaches every device (section 9), so the message says
+ * so, and when some of them are not on this device yet it asks first: "This photo is not on
+ * this iPhone yet. Delete it on every device?" (photoNotHereQuestion).
+ */
+export function photoDeleteQuestion(opts: {
+  count: number
+  kind?: 'photo' | 'video'
+  sharingOn: boolean
+  /** How many of them have no file on this device. */
+  notHere: number
+  isPad: boolean
+}): { title: string; message: string; confirm: string } {
+  if (opts.sharingOn && opts.notHere > 0) {
+    return photoNotHereQuestion({ isPad: opts.isPad, kind: opts.kind, count: opts.notHere, total: opts.count })
+  }
+  const { title, message } = photoDeleteMessage(opts.count, opts.kind)
+  if (!opts.sharingOn) return { title, message, confirm: 'Delete' }
+  const one = opts.kind === 'video' ? 'video' : 'photo'
+  const what = opts.count === 1 ? `This ${one} is` : 'They are'
+  return {
+    title,
+    message: `${what} removed from every device in the household and cannot be recovered from a backup. Deleting does not touch your Photos library or iCloud Photos.`,
+    confirm: 'Delete',
+  }
+}
+
+/**
+ * Shown on the Photos screen wherever backups are explained (issue 175 copy requirements; the Include photos option is
+ * issue 207). Household sharing (phase 5) shares photos and videos only when it is on with Include photos and videos.
+ */
+export const PHOTOS_STAY_NOTE =
+  'Photos and videos stay on this device unless household sharing is on with Include photos and videos: then they are stored in the household\'s iCloud and on its devices. They are never uploaded anywhere else.'
 export const PHOTOS_BACKUP_NOTE =
   'Backup files do not include the photos yet, only the albums, captions, dates and file names, until an Include photos option is added. ' +
   `Restoring an older backup keeps photos it does not list for ${MEDIA_TRASH_DAYS} days, in case you restore a newer one.`

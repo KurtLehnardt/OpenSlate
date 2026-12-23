@@ -23,6 +23,7 @@
  */
 import { AppState, Platform } from 'react-native'
 import * as SecureStore from 'expo-secure-store'
+import { Directory, File, Paths } from 'expo-file-system'
 import { getAppVersionInfo } from '../../lib/app-info'
 import { getDb } from '../../lib/db/client'
 import { emit, emitAll, subscribe } from '../../lib/db/bus'
@@ -31,6 +32,7 @@ import { presentation } from '../../lib/screensaver/presented'
 import { createCloudKitSharing, createCloudKitTransport, runCloudKitCheck } from '../../lib/sync/cloudkit-transport'
 import { createSyncRuntime, type DeviceMarker, type SyncRuntime } from '../../lib/sync/runtime'
 import { appLocksHeld } from '../../lib/sync/scheduler'
+import { FILE_FOLDER, fileCounts, includesFiles, isSafeSyncFileName, setIncludeFiles, type SyncFileStore } from '../../lib/sync/files'
 import { householdJoin, householdSyncFlags } from './syncStore'
 
 export type { SyncRuntime, SyncView, MarkerFailed, InviteResult, InvitationJoinResult, NotOwner } from '../../lib/sync/runtime'
@@ -66,6 +68,43 @@ function appBuild(): string {
 }
 
 const isDevBuild = (): boolean => typeof __DEV__ !== 'undefined' && __DEV__ === true
+
+/**
+ * This device's photo and picture files for the file step (phase 5, lib/sync/files.ts):
+ * <documents>/photos, reward-images and recipe-images, the folders the app already keeps
+ * them in. Only safe bare names are resolved; the native module checks the path again.
+ */
+const deviceFiles: SyncFileStore = {
+  path: (kind, name) => {
+    if (!isSafeSyncFileName(kind, name)) throw new Error('Invalid file name.')
+    return new File(new Directory(Paths.document, FILE_FOLDER[kind]), name).uri
+  },
+  size: async (kind, name) => {
+    if (!isSafeSyncFileName(kind, name)) return null
+    try {
+      const f = new File(new Directory(Paths.document, FILE_FOLDER[kind]), name)
+      return f.exists ? f.size : null
+    } catch {
+      return null
+    }
+  },
+}
+
+/** Include photos and videos (Settings, Household sharing; section 9): on unless turned off on this device. */
+export async function getIncludePhotosAndVideos(): Promise<boolean> {
+  return includesFiles(await getDb())
+}
+
+/** Turn Include photos and videos on or off on this device, then sync, so the change shows at once. */
+export async function setIncludePhotosAndVideos(on: boolean): Promise<void> {
+  await setIncludeFiles(await getDb(), on)
+  void runtime?.syncNow().catch((err: unknown) => logError('sync', err, { op: 'includeFiles' }))
+}
+
+/** Files waiting to go up or come down, and files too large to share, for the status. */
+export async function sharedFileCounts(): Promise<{ uploading: number; downloading: number; tooLarge: number }> {
+  return fileCounts(await getDb())
+}
 
 let runtime: SyncRuntime | null = null
 let starting: Promise<SyncRuntime | null> | null = null
@@ -124,6 +163,7 @@ export function startHouseholdSync(): Promise<SyncRuntime | null> {
       onError: (err) => logError('sync', err),
       cloudKitCheck: isDevBuild() ? () => runCloudKitCheck() : undefined,
       sharing: createCloudKitSharing() ?? undefined,
+      files: deviceFiles,
     })
     // An invitation the runtime took (a tapped link) or resolved (a pasted one) opens the join sheet.
     rt.onInvitation((invitation) => (invitation ? householdJoin.offer(invitation) : householdJoin.forget()))

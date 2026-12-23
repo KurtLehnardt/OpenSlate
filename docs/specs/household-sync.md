@@ -505,6 +505,19 @@ Photos (`<documents>/photos/<file_name>`), reward pictures (`reward-images/`) an
 - Files count against the owner's iCloud storage, including the ones the second parent adds.
 - **Copy that becomes false in phase 5** and is changed in the same pull request: the photo permission string in `apps/mobile/app.config.ts` ("They stay on this device and are never uploaded"), and in `PRIVACY.md` the recipe photo paragraph ("It makes no network request and is never uploaded"), the Photos and albums paragraph ("They are never uploaded anywhere") and the photo picker paragraph under Permissions ("They are never uploaded").
 
+As built in phase 5 (#281; `lib/sync/files.ts`, schema v12, sync shape 3):
+
+- **Queue.** A file gets its `sync_files` entry once a row that names it is in iCloud (a live `sync_records` entry, pushed or pulled): `upload` when the file is here, `download` otherwise. The file step runs after each cycle's push, at most 12 uploads and 12 downloads per cycle. Its writes check the sync epoch like every other write of the cycle (8.10).
+- **One-time upload.** Rows of `albums` and `media` made before phase 5 still have their log entries, so the first push of a shape 3 build sends them in foreign-key order. Each cycle also logs a `U` for any `albums` or `media` row that has neither a `sync_records` entry nor a pending entry (one whose entry went missing), so every such row reaches iCloud once.
+- **An album and its cover.** When an album and its cover photo both have a pending save, the cover goes right after the album in one atomic group (8.1 step 2), unless the cover's own album is saved later in the push. A device that still receives them apart holds the album in quarantine until the photo arrives, and both apply together.
+- **Too large.** The device that has a file over `MAX_SYNC_FILE_BYTES` saves its `File` record without an asset, with its real `bytes`. Another device that sees a record over the cap marks the file `too_large` and shows "Too large to share" without trying to download it. No schema field is added: `bytes` already says it.
+- **Labels.** "Downloading" is a `download` entry whose `File` record this device has seen (in the change feed, a reconcile or a join); "Not shared yet" is a `download` entry without one, or a row whose file has no entry yet.
+- **Deleting.** When no row here names a file, and no record waiting in quarantine here names it, the device deletes the file's `File` record (a missing record counts as deleted) and drops the entry, whichever device deleted the row. This runs only in a cycle whose push went through. Residual, accepted: a deletion that waits behind a held-back row (8.1 step 3) can see its file's record deleted first; other devices then show "Not shared yet" for that photo until its deletion arrives. A Replace that deletes a photo's row does not delete its `File` record itself; the devices that had that photo delete it when they apply the deletion.
+- **Include photos and videos** off stops this device's uploads only. It still downloads the other devices' files.
+- **iCloud storage full.** `quotaExceeded` on a file upload, or on a whole push request, pauses pushes (`quota`) as for rows; the cycle still pulls and downloads files.
+- **Safe names.** A `File` record whose kind or name fails the checks is never noted or downloaded. The native module (`HouseholdSyncFiles.swift`) checks the destination again: a safe bare name directly inside `photos/`, `reward-images/` or `recipe-images/` of the documents folder, or `invalidArguments`.
+- **The delete question.** Deleting photos while sharing is on says that they go on every device, and asks first when one of them has no file here: "This photo is not on this iPhone yet. Delete it on every device?" (the word is iPad on an iPad).
+
 This is what lets a family phone send photos to the wall iPad (row 14 of the gap analysis, #186).
 
 ## 10. What stays per device

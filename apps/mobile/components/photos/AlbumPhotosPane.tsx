@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ActivityIndicator, Alert, FlatList, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
+import { ActivityIndicator, Alert, FlatList, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import { Ionicons } from '@expo/vector-icons'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { useLayoutWidth } from '../../hooks/useLayoutWidth'
 import { usePhotoImport } from '../../hooks/usePhotoImport'
+import { useHouseholdSyncFlags } from '../../hooks/useHouseholdSyncFlags'
+import { mediaFileUri } from '../../lib/media-files'
 import { ALL_PHOTOS, useAlbumsQuery, useMediaQuery } from '../../hooks/queries/usePhotosQuery'
 import { getRepos } from '../../lib/db/client'
 import type { MediaRecord } from '../../lib/db/rows'
@@ -15,7 +17,7 @@ import {
   gridRowLayout,
   photoAccessibilityLabel,
   photoCountLabel,
-  photoDeleteMessage,
+  photoDeleteQuestion,
   photoGridLayout,
   planAlbumDelete,
 } from '../../lib/photo-albums'
@@ -114,6 +116,7 @@ export function AlbumPhotosPane({ albumId, onGone, showTitle = true }: AlbumPhot
   const [viewerIndex, setViewerIndex] = useState<number | null>(null)
   const [renaming, setRenaming] = useState(false)
   const [choosing, setChoosing] = useState(false)
+  const sharingOn = useHouseholdSyncFlags().enabled
 
   const isAll = albumId === ALL_PHOTOS
   const album = isAll ? null : albums.find((a) => a.id === albumId) ?? null
@@ -185,11 +188,17 @@ export function AlbumPhotosPane({ albumId, onGone, showTitle = true }: AlbumPhot
   const deleteSelected = () => {
     const ids = [...selected]
     if (ids.length === 0) return
-    const { title, message } = photoDeleteMessage(ids.length)
+    const chosen = media.filter((m) => selected.has(m.id))
+    const { title, message, confirm } = photoDeleteQuestion({
+      count: ids.length,
+      sharingOn,
+      notHere: chosen.filter((m) => mediaFileUri(m.file_name) === null).length,
+      isPad: Platform.OS === 'ios' && Platform.isPad,
+    })
     Alert.alert(title, message, [
       { text: 'Cancel', style: 'cancel' },
       {
-        text: 'Delete',
+        text: confirm,
         style: 'destructive',
         onPress: () => {
           void (async () => {

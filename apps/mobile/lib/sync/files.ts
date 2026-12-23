@@ -44,6 +44,7 @@ import type { Driver } from '../db/driver'
 import { KV_KEYS } from '../db/kv-keys'
 import { MEDIA_DIR, isSafeMediaFileName } from '../media'
 import { MAX_VIDEO_BYTES } from '../media-limits'
+import { FILE_STATE_LABELS, fileShareStateOf, type FileShareState } from '../picture-elsewhere'
 import { RECIPE_IMAGE_DIR, recipeImageFileNameOf } from '../recipe-image'
 import { REWARD_IMAGE_DIR, isSafeRewardImageName, rewardImageFileNameOf } from '../reward-image'
 import { makeStamp } from './stamps'
@@ -80,15 +81,8 @@ export const FILES_PER_CYCLE = 12
 /** A transfer refused this many times waits until the app is updated or its file changes state. */
 export const MAX_FILE_ATTEMPTS = 5
 
-/** What a tile shows for a file that is not on this device while sharing is on. */
-export type FileShareState = 'downloading' | 'not_shared' | 'too_large'
-
-/** The labels of the placeholders (section 9), spoken and shown. */
-export const FILE_STATE_LABELS: Readonly<Record<FileShareState, string>> = {
-  downloading: 'Downloading',
-  not_shared: 'Not shared yet',
-  too_large: 'Too large to share',
-}
+/** What a tile shows for a file that is not on this device while sharing is on (lib/picture-elsewhere.ts reads it for the tiles). */
+export { FILE_STATE_LABELS, type FileShareState }
 
 /** The files this device holds: their sizes, and where the native module reads and writes them. */
 export interface SyncFileStore {
@@ -210,17 +204,14 @@ export async function noteFileRecords(t: Driver, records: readonly RemoteRecord[
 
 /** What a tile shows for a file this device does not have while sharing is on (section 9). */
 export async function fileShareState(d: Driver, kind: FileKind, name: string): Promise<FileShareState> {
-  const e = await d.get<{ state: string; system_fields: string | null }>('SELECT state, system_fields FROM sync_files WHERE kind = ? AND name = ?', [kind, name])
-  if (e?.state === 'too_large') return 'too_large'
-  if (e && e.system_fields !== null) return 'downloading'
-  return 'not_shared'
+  return fileShareStateOf(await d.get<{ state: string; system_fields: string | null }>('SELECT state, system_fields FROM sync_files WHERE kind = ? AND name = ?', [kind, name]))
 }
 
 /** The file states of many names at once (the Photos grid and the screensaver). */
 export async function fileShareStates(d: Driver, kind: FileKind): Promise<Map<string, FileShareState>> {
   const out = new Map<string, FileShareState>()
   for (const e of await d.all<{ name: string; state: string; system_fields: string | null }>('SELECT name, state, system_fields FROM sync_files WHERE kind = ?', [kind])) {
-    out.set(e.name, e.state === 'too_large' ? 'too_large' : e.system_fields !== null ? 'downloading' : 'not_shared')
+    out.set(e.name, fileShareStateOf(e))
   }
   return out
 }

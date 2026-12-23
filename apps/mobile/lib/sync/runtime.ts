@@ -46,6 +46,7 @@ import type { Driver } from '../db/driver'
 import { KV_KEYS } from '../db/kv-keys'
 import { generateId } from '../utils'
 import { isSyncTable } from './codec'
+import type { SyncFileStore } from './files'
 import { readMeta, STALE_UPLOAD_MS, SyncEngine, type CycleResult, type JoinResult, type SyncEngineOptions, type TurnOnResult } from './engine'
 import { createSyncScheduler, type SyncScheduler } from './scheduler'
 import {
@@ -124,6 +125,8 @@ export interface SyncRuntimeDeps {
   sharing?: SharingApi
   /** Engine options for tests (batch sizes, a join lock of their own). */
   engine?: Partial<Omit<SyncEngineOptions, 'db' | 'transport' | 'now' | 'build' | 'osVersion' | 'emit' | 'emitAll'>>
+  /** This device's photo and picture files (phase 5, ./files.ts); absent: a cycle syncs rows only. */
+  files?: SyncFileStore
 }
 
 /** What Settings, Household sharing shows. */
@@ -391,6 +394,7 @@ export function createSyncRuntime(deps: SyncRuntimeDeps): SyncRuntime {
     let e = engines.get(scope)
     if (!e) {
       e = new SyncEngine({
+        ...(deps.files ? { files: deps.files } : {}),
         ...deps.engine,
         db,
         transport: deps.transport(scope),

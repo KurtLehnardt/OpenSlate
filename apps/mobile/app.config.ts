@@ -188,7 +188,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       'expo-image-picker',
       {
         photosPermission:
-          'OpenSlate reads the photos you choose, to copy them into its albums on this device, to put a photo on a recipe, or to read the text of a recipe or a calendar document. They stay on this device and are never uploaded.',
+          'OpenSlate reads the photos you choose, to copy them into its albums on this device, to put a photo on a recipe, or to read the text of a recipe or a calendar document. They stay on this device, unless you turn on Household sharing: then album photos and recipe photos are also stored in your own iCloud for your household.',
         cameraPermission:
           'OpenSlate uses the camera only when you tap Take a photo (recipes) or Take photo (events) to read a recipe or a calendar document, such as a school calendar. The picture is read on this device, then deleted. It is never uploaded.',
         microphonePermission: false,
