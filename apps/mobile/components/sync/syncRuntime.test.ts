@@ -63,9 +63,21 @@ const METHODS = [
   'fetchMeta',
   'createMeta',
   'saveMeta',
+  // Phase 4 (#280): sharing and invitations.
+  'ensureShare',
+  'resetPublicPermission',
+  'presentShareSheet',
+  'participants',
+  'removeParticipant',
+  'stopSharing',
+  'takePendingInvitation',
+  'fetchInvitation',
+  'acceptInvitation',
+  'leaveShare',
+  'qrCodePng',
 ] as const
 
-/** A native module whose every method is a spy; only isConfigured answers. */
+/** A native module whose every method is a spy; only isConfigured answers, and the invitation slot is empty. */
 function spyModule(configured: boolean) {
   const calls: string[] = []
   const mod: Record<string, unknown> = {}
@@ -73,11 +85,21 @@ function spyModule(configured: boolean) {
     mod[m] = vi.fn((..._args: unknown[]) => {
       calls.push(m)
       if (m === 'isConfigured') return configured
+      // The pending-invitation slot is memory in the module, not a CloudKit call (section 5).
+      if (m === 'takePendingInvitation') return Promise.resolve({ value: null })
       return Promise.resolve({ error: { code: 'internalError', message: 'not expected in this test' } })
     })
   }
-  return { mod, calls }
+  const listeners: string[] = []
+  mod.addListener = vi.fn((event: string) => {
+    listeners.push(event)
+    return { remove: () => void listeners.splice(listeners.indexOf(event), 1) }
+  })
+  return { mod, calls, listeners }
 }
+
+/** The module calls that reach CloudKit: everything but isConfigured and the invitation slot. */
+const cloudCalls = (calls: string[]) => calls.filter((m) => m !== 'isConfigured' && m !== 'takePendingInvitation')
 
 async function freshDb(): Promise<Driver & { close(): void }> {
   const db = openNodeDriver()
@@ -127,6 +149,9 @@ describe('a build without household sync behaves exactly as before', () => {
     expect(AppState.addEventListener).not.toHaveBeenCalled()
     expect(await kvDump(db)).toEqual(before)
     expect(spy.calls.filter((m) => m !== 'isConfigured')).toEqual([])
+    // Phase 4: no invitation slot read and no event listener either.
+    expect(spy.mod.addListener).not.toHaveBeenCalled()
+    expect(runtimeModule.householdSyncRuntime()).toBeNull()
     // No Household sharing row, no picture placeholder, no restore note: the flags stay off.
     expect(householdSyncFlags.get()).toEqual({ available: false, enabled: false })
   })
@@ -160,9 +185,51 @@ describe('a build with household sync, sync off', () => {
     await vi.advanceTimersByTimeAsync(10 * 60_000)
     expect(await rt!.syncNow()).toBeNull()
 
-    expect(spy.calls.filter((m) => m !== 'isConfigured')).toEqual([])
+    expect(cloudCalls(spy.calls)).toEqual([])
+    // The invitation slot is read at start and on the return to the foreground (section 5), and the
+    // module's event is listened to, so an invitation reaches a device whose sync is off.
+    expect(spy.calls.filter((m) => m === 'takePendingInvitation').length).toBeGreaterThanOrEqual(2)
+    expect(spy.listeners).toEqual(['onInvitation'])
     expect((await rt!.view()).enabled).toBe(false)
     // Nothing of sync's own was written: no sync.* key.
     expect((await kvDump(db)).filter((r) => r.key.startsWith('sync.'))).toEqual([])
+  })
+})
+
+describe('a build with household sync: a tapped invitation reaches the join sheet (phase 4)', () => {
+  it("the module's event wakes the runtime, which takes the invitation from the slot and offers it to the sheet; nothing is accepted", async () => {
+    const spy = spyModule(true)
+    const invitation = { id: 'i1', title: 'Home', ownerName: 'Alex', url: 'https://www.icloud.com/share/x', zoneName: 'household', zoneOwner: '_o', isOwner: false }
+    let held: typeof invitation | null = null
+    spy.mod.takePendingInvitation = vi.fn(async () => {
+      spy.calls.push('takePendingInvitation')
+      const v = held
+      held = null
+      return { value: v }
+    })
+    let wake: () => void = () => undefined
+    spy.mod.addListener = vi.fn((_e: string, fn: () => void) => {
+      wake = fn
+      return { remove: () => undefined }
+    })
+    state.native = spy.mod
+    state.db = await freshDb()
+    loaded = await load()
+    const join = (await import('./syncStore')).householdJoin
+    await loaded.runtimeModule.startHouseholdSync()
+    expect(join.get()).toEqual({ invitation: null, open: false, paste: false })
+    held = invitation
+    wake()
+    await new Promise((r) => setTimeout(r, 0))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(join.get()).toEqual({
+      invitation: { id: 'i1', title: 'Home', ownerName: 'Alex', url: 'https://www.icloud.com/share/x', zone: { zoneName: 'household', ownerName: '_o' }, isOwner: false },
+      open: true,
+      paste: false,
+    })
+    expect(cloudCalls(spy.calls)).toEqual([])
+    // Cancel in the sheet: the runtime forgets it and so does the sheet's state.
+    loaded.runtimeModule.householdSyncRuntime()!.dismissInvitation()
+    expect(join.get().invitation).toBeNull()
   })
 })

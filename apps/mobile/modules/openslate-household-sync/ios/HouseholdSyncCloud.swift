@@ -10,8 +10,9 @@ import Foundation
 /// for no push (lib/no-cloud-code.test.ts, rule 2). Nothing here opens a
 /// network connection of its own: CloudKit does the transport.
 ///
-/// No method runs unless JavaScript calls it, and phase 2 has no caller: the
-/// sync screen and runtime arrive in phase 3.
+/// No method runs unless JavaScript calls it: Settings, Household sharing and the
+/// sync runtime (phase 3), and inviting and joining across Apple IDs
+/// (HouseholdSyncSharing.swift, phase 4).
 final class HouseholdSyncCloud: @unchecked Sendable {
   /// Written by app.plugin.js only when the build sets OPENSLATE_ICLOUD_SYNC=1.
   static let containerInfoKey = "OpenSlateICloudContainer"
@@ -40,13 +41,13 @@ final class HouseholdSyncCloud: @unchecked Sendable {
     HouseholdSyncCloud(container: CKContainer(identifier: $0))
   }
 
-  private let container: CKContainer
+  let container: CKContainer
 
   init(container: CKContainer) {
     self.container = container
   }
 
-  private func database(_ scope: String) throws -> CKDatabase {
+  func database(_ scope: String) throws -> CKDatabase {
     switch scope {
     case "private": return container.privateCloudDatabase
     case "shared": return container.sharedCloudDatabase
@@ -60,7 +61,7 @@ final class HouseholdSyncCloud: @unchecked Sendable {
   static let resourceTimeout: TimeInterval = 120
 
   /// Runs `body` on `db` with the timeouts above.
-  private func timed<R>(_ db: CKDatabase, _ body: @Sendable (CKDatabase) async throws -> R) async throws -> R {
+  func timed<R>(_ db: CKDatabase, _ body: @Sendable (CKDatabase) async throws -> R) async throws -> R {
     let configuration = CKOperation.Configuration()
     configuration.timeoutIntervalForRequest = Self.requestTimeout
     configuration.timeoutIntervalForResource = Self.resourceTimeout

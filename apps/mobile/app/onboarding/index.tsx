@@ -18,6 +18,8 @@ import { Ionicons } from '@expo/vector-icons'
 import { useRouter } from 'expo-router'
 import { useHousehold } from '../../contexts/HouseholdContext'
 import { runRestoreFlow } from '../../components/backup/restoreFlow'
+import { householdJoin } from '../../components/sync/syncStore'
+import { useHouseholdSyncFlags } from '../../hooks/useHouseholdSyncFlags'
 import { HOME_PATH } from '../../lib/shell/route'
 import { useContentStyle } from '../../components/layout/ScreenContainer'
 import { getDb, getRepos } from '../../lib/db/client'
@@ -117,6 +119,8 @@ export default function OnboardingScreen() {
   const finishing = useRef(false)
   const router = useRouter()
   const [restoring, setRestoring] = useState(false)
+  // Household sharing (docs/specs/household-sync.md 7.4): only in a build made with household sync.
+  const { available: canJoinHousehold } = useHouseholdSyncFlags()
 
   // Restore replaces everything (household, members, onboarding_complete) in
   // one transaction, so on success the wizard is simply skipped.
@@ -390,6 +394,22 @@ export default function OnboardingScreen() {
           </Text>
         )}
       </TouchableOpacity>
+
+      {canJoinHousehold ? (
+        <TouchableOpacity
+          style={styles.restoreLink}
+          onPress={() => householdJoin.openPaste()}
+          disabled={restoring || saving}
+          accessibilityRole="button"
+          accessibilityLabel="Join a household"
+          accessibilityHint="Uses a household another parent shares with you instead of setting one up"
+          accessibilityState={{ disabled: restoring || saving }}
+        >
+          <Text style={styles.restorePrompt}>
+            Invited to a household? <Text style={[styles.restoreNote, { color: accent }]}>Join a household</Text>
+          </Text>
+        </TouchableOpacity>
+      ) : null}
 
       <Text style={styles.label}>Household name</Text>
       <TextInput

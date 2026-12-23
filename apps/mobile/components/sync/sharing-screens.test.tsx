@@ -4,7 +4,9 @@
  * restore refusal while sharing is on (and nothing new while it is off or in a build
  * without sync), and Settings, Household sharing turns on, offers the copy to keep,
  * joins after the question, warns before Turn off, and says when the build has no
- * sync.
+ * sync. Phase 4 (#280): the owner's people, Invite a parent, the QR code, Remove and
+ * Stop sharing; Leave on an invited device; Join a household and a waiting invitation
+ * while off.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, createElement, type ReactNode } from 'react'
@@ -27,6 +29,7 @@ vi.mock('react-native', async () => {
     ...reactNativeMock,
     ScrollView: reactNativeMock.View,
     ActivityIndicator: () => null,
+    Image: (p: { source?: { uri?: string }; accessibilityLabel?: string }) => createElement('img', { src: p.source?.uri, alt: p.accessibilityLabel }),
     Share: { share: async () => ({ action: 'dismissedAction' }), sharedAction: 'sharedAction' },
     Platform: { OS: 'ios', isPad: false, select: (o: Record<string, unknown>) => o.ios },
     findNodeHandle: () => null,
@@ -72,7 +75,8 @@ vi.mock('../backup/restoreFlow', () => ({
   runRestoreFlow: async () => null,
 }))
 vi.mock('../../lib/backup/archive', () => ({ estimatePhotoBackup: async () => ({ bytes: 0, count: 0 }), formatBytes: () => '0 B' }))
-vi.mock('../../lib/backup/cache-files', () => ({ deleteFileQuietly: async () => undefined, writeCacheFile: () => ({ uri: 'file:///x' }) }))
+const deleteInviteQrCodes = vi.hoisted(() => vi.fn())
+vi.mock('../../lib/backup/cache-files', () => ({ deleteFileQuietly: async () => undefined, writeCacheFile: () => ({ uri: 'file:///x' }), deleteInviteQrCodes }))
 vi.mock('../../lib/backup/include-photos', () => ({ INCLUDE_PHOTOS_HINT: 'hint', getIncludePhotos: async () => false, setIncludePhotos: async () => undefined }))
 vi.mock('../grocery/krogerRuntime', () => ({ resetKrogerClient: () => {}, sendGuard: { acknowledge: () => {} } }))
 vi.mock('../../hooks/useAdminGate', () => ({ usePinSet: () => true, useAdminGate: () => ({ allowed: true, pinSet: true }) }))
@@ -85,11 +89,15 @@ vi.mock('../../lib/pin-guard', () => ({
 }))
 vi.mock('./syncRuntime', async () => ({
   sharingCopy: await import('../../lib/sync/sharing-copy'),
+  SharingError: (await import('../../lib/sync/types')).SharingError,
   startHouseholdSync: async () => state.runtime,
   householdSyncRuntime: () => state.runtime,
 }))
+const eraseFlow = vi.hoisted(() => vi.fn(async () => null as unknown))
+vi.mock('../../lib/backup/flows', async (importOriginal) => ({ ...(await importOriginal<typeof import('../../lib/backup/flows')>()), eraseFlow }))
 
-const { householdSyncFlags } = await import('./syncStore')
+const { householdJoin, householdSyncFlags, REOPEN_DELAY_MS } = await import('./syncStore')
+const copy = await import('../../lib/sync/sharing-copy')
 const { RESTORE_WHILE_SYNC_MESSAGE } = await import('../../lib/db/backup')
 const { default: DataSettingsScreen } = await import('../../app/settings/data')
 const { default: HouseholdSharingScreen } = await import('../../app/settings/sharing')
@@ -143,7 +151,10 @@ function fakeRuntime(over: Record<string, unknown> = {}) {
       calls.push('replace')
       return { kind: 'uploading', mode: 'replace' }
     },
-    deleteFromICloud: async () => void calls.push('delete'),
+    deleteFromICloud: async () => {
+      calls.push('delete')
+      return 'deleted'
+    },
     turnOff: async () => void calls.push('turnOff'),
     syncNow: async () => {
       calls.push('syncNow')
@@ -155,6 +166,34 @@ function fakeRuntime(over: Record<string, unknown> = {}) {
       calls.push(`preview:${householdId}`)
       return { pending: 3, sameHousehold: householdId === 'h1', albums: 2, photos: 41 }
     },
+    // Phase 4. people() is read whenever the owner's screen shows, so it is counted apart.
+    peopleReads: 0,
+    peopleList: [] as unknown[],
+    people: async () => {
+      rt.peopleReads++
+      return rt.peopleList
+    },
+    invite: async (anchor: unknown) => {
+      calls.push(`invite:${JSON.stringify(anchor)}`)
+      return { kind: 'done', changed: true, publicReset: false }
+    },
+    inviteCode: async (size: number) => {
+      calls.push(`qr:${size}`)
+      return { kind: 'done', uri: 'file:///caches/household-invite/a.png' }
+    },
+    removePerson: async (id: string) => {
+      calls.push(`remove:${id}`)
+      return { kind: 'removed' }
+    },
+    stopSharing: async () => {
+      calls.push('stop')
+      return { kind: 'stopped' }
+    },
+    leave: async () => {
+      calls.push('leave')
+      return 'left'
+    },
+    dismissShareWarning: async () => void calls.push('dismissShareWarning'),
     ...over,
   }
   return rt
@@ -169,6 +208,9 @@ beforeEach(() => {
 })
 afterEach(() => {
   householdSyncFlags.reset()
+  householdJoin.reset()
+  eraseFlow.mockClear()
+  deleteInviteQrCodes.mockClear()
   document.body.innerHTML = ''
 })
 
@@ -285,6 +327,8 @@ describe('Settings, Household sharing', () => {
     state.answers = ['Turn off']
     await press(m.host, 'Turn off on this device')
     expect(rt.calls).toEqual(['turnOff'])
+    // The invitation QR code goes with it (PRIVACY.md item 9).
+    expect(deleteInviteQrCodes).toHaveBeenCalledTimes(1)
     m.unmount()
   })
 
@@ -306,6 +350,7 @@ describe('Settings, Household sharing', () => {
     await press(m.host, 'Delete the household from iCloud')
     expect(rt.calls).toEqual(['turnOn', 'delete'])
     expect(state.admin).toEqual(['Turn on household sharing', 'Delete the household from iCloud'])
+    expect(deleteInviteQrCodes).toHaveBeenCalledTimes(1)
     await press(m.host, 'Turn on')
     state.answers = ['Replace']
     await press(m.host, "Replace iCloud with this device's data")
@@ -322,6 +367,224 @@ describe('Settings, Household sharing', () => {
     expect(text(m.host)).toContain('This device looks like a copy of another one')
     await press(m.host, 'Dismiss notice')
     expect(rt.calls).toEqual(['dismiss'])
+    m.unmount()
+  })
+})
+
+describe('Settings, Household sharing: sharing across Apple IDs (phase 4)', () => {
+  const OWNER_ON = {
+    ...OFF_VIEW,
+    enabled: true,
+    pending: 0,
+    zone: { scope: 'private', zoneName: 'household', ownerName: '_owner' },
+    status: { ...OFF_VIEW.status, lastSuccessAt: '2026-12-22T10:00:00.000Z' },
+  }
+  const PEOPLE = [
+    { id: 'p1', name: 'Alex Doe', owner: true, status: 'joined', me: true },
+    { id: 'p2', name: 'Sam', owner: false, status: 'invited', me: false },
+  ]
+  const labels = (host: HTMLElement) => Array.from(host.querySelectorAll('[role="button"]')).map((b) => b.getAttribute('aria-label'))
+
+  it('the owner sees the people, invites behind the PIN through the sheet, and is warned when the share had been public', async () => {
+    const rt = fakeRuntime({
+      invite: async (anchor: unknown) => {
+        rt.calls.push(`invite:${JSON.stringify(anchor)}`)
+        return { kind: 'done', changed: true, publicReset: true }
+      },
+    })
+    rt.peopleList = PEOPLE
+    rt.setView(OWNER_ON)
+    state.runtime = rt
+    const m = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    expect(text(m.host)).toContain('Alex Doe')
+    expect(text(m.host)).toContain('Owner (this Apple Account)')
+    expect(text(m.host)).toContain('Sam')
+    expect(text(m.host)).toContain('Invited, not joined yet')
+    expect(text(m.host)).toContain(copy.PEOPLE_EXPLANATION)
+    // The owner's own line has no Remove; nothing to stop yet beyond an invitation.
+    expect(labels(m.host)).toContain('Remove Sam')
+    expect(labels(m.host)).not.toContain('Remove Alex Doe')
+    expect(labels(m.host)).toContain('Stop sharing with everyone')
+
+    state.answers = ['OK']
+    await press(m.host, 'Invite a parent')
+    expect(state.admin).toEqual(['Invite a parent'])
+    // No anchor can be measured here: the sheet is centred.
+    expect(rt.calls).toEqual(['invite:null'])
+    expect(state.alerts.at(-1)?.title).toBe(copy.PUBLIC_RESET_WARNING.title)
+    expect(rt.peopleReads).toBeGreaterThanOrEqual(2)
+    m.unmount()
+  })
+
+  it('an owner still uploading has no people card; an owner answer of not_ready is said plainly', async () => {
+    const rt = fakeRuntime({
+      invite: async () => {
+        rt.calls.push('invite')
+        return { kind: 'not_ready' }
+      },
+    })
+    rt.setView({ ...OWNER_ON, upload: { mode: 'first', high: 1, table: null, afterId: null } })
+    state.runtime = rt
+    const m = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    expect(labels(m.host)).not.toContain('Invite a parent')
+    m.unmount()
+
+    rt.setView(OWNER_ON)
+    const n = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    state.answers = ['OK']
+    await press(n.host, 'Invite a parent')
+    expect(state.alerts.at(-1)?.title).toBe('Not ready yet')
+    n.unmount()
+  })
+
+  it('Show QR code draws the share link made on the device, with the hint; Hide QR code removes it', async () => {
+    const rt = fakeRuntime()
+    rt.setView(OWNER_ON)
+    state.runtime = rt
+    const m = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    expect(text(m.host)).toContain('Not shared with anyone yet.')
+    await press(m.host, 'Show QR code')
+    expect(rt.calls).toEqual(['qr:600'])
+    expect(state.admin).toEqual(['Show the invitation QR code'])
+    const img = m.host.querySelector('img')
+    expect(img?.getAttribute('src')).toBe('file:///caches/household-invite/a.png')
+    expect(img?.getAttribute('alt')).toBe('Invitation QR code')
+    expect(text(m.host)).toContain(copy.QR_CODE_HINT)
+    await press(m.host, 'Hide QR code')
+    expect(m.host.querySelector('img')).toBeNull()
+    m.unmount()
+  })
+
+  it('Remove asks first, then the PIN; Stop sharing with everyone the same', async () => {
+    const rt = fakeRuntime()
+    rt.peopleList = PEOPLE
+    rt.setView(OWNER_ON)
+    state.runtime = rt
+    const m = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    state.answers = ['Cancel']
+    await press(m.host, 'Remove Sam')
+    expect(state.alerts.at(-1)?.title).toBe('Remove Sam?')
+    expect(rt.calls).toEqual([])
+    state.answers = ['Remove']
+    await press(m.host, 'Remove Sam')
+    expect(rt.calls).toEqual(['remove:p2'])
+    expect(state.admin).toEqual(['Remove a person from the household'])
+
+    state.answers = ['Stop sharing']
+    await press(m.host, 'Stop sharing with everyone')
+    expect(state.alerts.at(-1)?.title).toBe(copy.STOP_SHARING_QUESTION.title)
+    expect(rt.calls).toEqual(['remove:p2', 'stop'])
+    expect(state.admin).toEqual(['Remove a person from the household', 'Stop sharing the household'])
+    m.unmount()
+  })
+
+  it('shows the warning when the owner device made the share private again, and dismisses it', async () => {
+    const rt = fakeRuntime()
+    rt.setView({ ...OWNER_ON, status: { ...OWNER_ON.status, shareReset: '2026-12-22T11:00:00.000Z' } })
+    state.runtime = rt
+    const m = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    expect(text(m.host)).toContain(copy.PUBLIC_RESET_WARNING.message)
+    await press(m.host, 'Dismiss warning')
+    expect(rt.calls).toEqual(['dismissShareWarning'])
+    m.unmount()
+  })
+
+  it('an invited device: Leave the household, keeping the data or erasing the device', async () => {
+    const rt = fakeRuntime()
+    rt.setView({ ...OWNER_ON, zone: { scope: 'shared', zoneName: 'household', ownerName: '_other' } })
+    state.runtime = rt
+    const m = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    expect(labels(m.host)).not.toContain('Invite a parent')
+    expect(text(m.host)).toContain('Shared with you')
+    expect(rt.peopleReads).toBe(0)
+
+    state.answers = ['Leave, keep the data']
+    await press(m.host, 'Leave the household')
+    expect(state.alerts.at(-1)?.title).toBe(copy.LEAVE_QUESTION.title)
+    expect(state.alerts.at(-1)?.buttons.map((b) => b.text)).toEqual(['Cancel', 'Leave, keep the data', 'Leave and erase this device'])
+    expect(rt.calls).toEqual(['leave'])
+    expect(state.admin).toEqual(['Leave the household'])
+    expect(eraseFlow).not.toHaveBeenCalled()
+
+    state.answers = ['Leave and erase this device']
+    await press(m.host, 'Leave the household')
+    expect(rt.calls).toEqual(['leave', 'leave'])
+    // Erase all data runs its own questions and PIN (lib/backup/flows.ts).
+    expect(eraseFlow).toHaveBeenCalledTimes(1)
+    m.unmount()
+  })
+
+  it('while off: Join a household opens the paste-link sheet; a waiting invitation can be answered again', async () => {
+    const rt = fakeRuntime()
+    state.runtime = rt
+    const m = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    await press(m.host, 'Join a household')
+    expect(householdJoin.get()).toEqual({ invitation: null, open: true, paste: true })
+
+    act(() => {
+      householdJoin.offer({ id: 'i1', title: 'Home', ownerName: 'Alex', url: 'u', zone: { zoneName: 'household', ownerName: '_o' }, isOwner: false })
+      householdJoin.close()
+    })
+    expect(text(m.host)).toContain('An invitation to join Home is waiting for your answer.')
+    await press(m.host, 'Answer the invitation')
+    // It closes and opens again a moment later, so iOS presents it afresh.
+    await act(async () => new Promise((r) => setTimeout(r, REOPEN_DELAY_MS + 20)))
+    expect(householdJoin.get().open).toBe(true)
+    expect(rt.calls).toEqual([])
+    m.unmount()
+  })
+})
+
+describe('Settings, Household sharing, review round 1 (#335)', () => {
+  const OWNER = {
+    ...OFF_VIEW,
+    enabled: true,
+    pending: 0,
+    zone: { scope: 'private', zoneName: 'household', ownerName: '_owner' },
+    status: { ...OFF_VIEW.status, lastSuccessAt: '2026-12-22T10:00:00.000Z' },
+  }
+
+  it('N2: the waiting invitation is shown even while the sheet should be up (iOS may not have presented it)', async () => {
+    const rt = fakeRuntime()
+    state.runtime = rt
+    const m = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    act(() => householdJoin.offer({ id: 'i1', title: 'Home', ownerName: 'Alex', url: 'u', zone: { zoneName: 'household', ownerName: '_o' }, isOwner: false }))
+    expect(householdJoin.get().open).toBe(true)
+    expect(text(m.host)).toContain('An invitation to join Home is waiting for your answer.')
+    await press(m.host, 'Answer the invitation')
+    // Closed now, open again a moment later.
+    expect(householdJoin.get().open).toBe(false)
+    m.unmount()
+  })
+
+  it('N4: removing someone iCloud cannot find says so and reads the list again', async () => {
+    const rt = fakeRuntime({
+      removePerson: async () => {
+        throw new (await import('../../lib/sync/types')).SharingError('participantNotFound')
+      },
+    })
+    rt.peopleList = [
+      { id: 'p1', name: 'Alex Doe', owner: true, status: 'joined', me: true },
+      { id: 'p2', name: 'Sam', owner: false, status: 'joined', me: false },
+    ]
+    rt.setView(OWNER)
+    state.runtime = rt
+    const m = mount(createElement(HouseholdSharingScreen))
+    await settle()
+    const reads = rt.peopleReads
+    state.answers = ['Remove', 'OK']
+    await press(m.host, 'Remove Sam')
+    expect(state.alerts.at(-1)?.message).toBe(copy.sharingErrorText('participantNotFound'))
+    expect(rt.peopleReads).toBe(reads + 1)
     m.unmount()
   })
 })

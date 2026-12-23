@@ -108,3 +108,42 @@ describe('the words of Household sharing (lib/sync/sharing-copy.ts)', () => {
     expect(joinMessage({ kind: 'household_invalid', detail: 'unknown time zone' })?.message).toContain('Nothing on this device was changed.')
   })
 })
+
+describe('sharing across Apple IDs (phase 4)', async () => {
+  const copy = await import('./sharing-copy')
+  const inv = { id: 'i', title: ' The Doe Home ', ownerName: '', url: 'u', zone: { zoneName: 'household', ownerName: '_o' }, isOwner: false }
+
+  it('the join question names the household and the owner as iCloud names them, and what it replaces', () => {
+    const fresh = copy.invitationQuestion(inv, { pending: 0, sameHousehold: false, albums: 0, photos: 0, hasHousehold: false })
+    expect(fresh.title).toBe('Join The Doe Home?')
+    // No owner name from iCloud: the question says so instead of inventing one (#335 N10).
+    expect(fresh.message).toContain("iCloud did not give the owner's name")
+    expect(fresh.message).toContain('Join only if you expected an invitation to this household.')
+    expect(fresh.message).toContain('come to this device')
+    expect(fresh.backUp).toBeNull()
+    const withData = copy.invitationQuestion({ ...inv, ownerName: 'Alex Doe' }, { pending: 1, sameHousehold: false, albums: 0, photos: 0, hasHousehold: true })
+    expect(withData.message).toContain('Shared by Alex Doe')
+    expect(withData.message).toContain('replace what is on this device')
+    expect(withData.message).toContain('1 change on this device has not reached iCloud and will be lost')
+    expect(withData.backUp).toBe('Back up first')
+  })
+
+  it('people lines, removal and errors read plainly', () => {
+    expect(copy.participantLine({ id: 'a', name: '', owner: false, status: 'invited', me: false })).toEqual({ name: 'Someone you invited', status: 'Invited, not joined yet' })
+    expect(copy.participantLine({ id: 'b', name: 'Alex', owner: true, status: 'joined', me: true }).status).toBe('Owner (this Apple Account)')
+    expect(copy.removeQuestion('').title).toBe('Remove this person?')
+    expect(copy.sharingErrorText('networkUnavailable')).toBe(copy.sharingErrorText('responseLost'))
+    expect(copy.sharingErrorText('unknownItem')).toContain('not for the Apple Account')
+    expect(copy.sharingErrorText('zoneBusy')).toBe('iCloud is busy. Try again in a moment.')
+    expect(copy.ownerMessage({ kind: 'not_ready' }).title).toBe('Not ready yet')
+    expect(copy.invitationMessage({ kind: 'already_joined' })?.title).toBe('Already in this household')
+    expect(copy.invitationMessage({ kind: 'sync_on' })?.title).toBe('Turn off Household sharing on this device first')
+    expect(copy.sharingErrorText('participantNotFound')).toContain('no longer in the household')
+    expect(copy.invitationMessage({ kind: 'joined', quarantined: 0 })).toBeNull()
+  })
+
+  it('the explanation no longer says the household stays on one Apple Account', () => {
+    expect(copy.SHARING_EXPLANATION.join(' ')).toContain('the people you invite')
+    expect(copy.SHARING_EXPLANATION.join(' ')).not.toContain('For now it is shared only')
+  })
+})

@@ -17,6 +17,19 @@ import { RESTORE_STAGING_DIR } from './staging'
 
 export const BACKUP_CACHE_FILE = /^openslate-backup-.*\.(json|tar)$/i
 export const PICKER_CACHE_DIR = 'DocumentPicker'
+
+/**
+ * The folder in the caches where household sharing keeps the invitation QR code PNG
+ * (modules/openslate-household-sync/ios/HouseholdSyncSharing.swift, qrFolder). Erase all
+ * data deletes it; the module deletes it itself on Stop sharing and Leave.
+ */
+export const INVITE_QR_CACHE_DIR = 'household-invite'
+
+/** Delete the invitation QR code folder, if there is one (Erase all data; Turn off and Delete the household from iCloud in Settings, Household sharing). */
+export function deleteInviteQrCodes(): void {
+  const dir = new Directory(Paths.cache, INVITE_QR_CACHE_DIR)
+  if (dir.exists) dir.delete()
+}
 export { RESTORE_STAGING_DIR }
 
 /**
